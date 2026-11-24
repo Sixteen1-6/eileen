@@ -24,7 +24,8 @@
 //!   read, and a `Pong` goes only after the stages took the audio read with its `Ping` (tests in
 //!   `pipe::tests`).
 //! - A connection ends on a frame the codec refuses, when the core takes no byte for 2 s while
-//!   some wait, and when it sends nothing for 5 s; reading stops while over 2 MiB waits for it.
+//!   some wait, and when it sends nothing for 5 s while this end reads; reading, and handing
+//!   frames to the stages, stop while over 2 MiB waits for it.
 //! - The shipped `eileen` binary never links ONNX Runtime: `eileen voice` and `eileen setup`
 //!   run this binary through the supervisor (section 3.1's table keeps this crate out of
 //!   `eileen-cli`'s row; check 15 keeps `ort` in the target tables section 4.1 allows).

@@ -10,7 +10,7 @@
 //! stream is out of step after it. The connection also ends when the core closes it (the
 //! ordinary end, after which the process exits and the core decides what follows), when the core
 //! takes no byte for [`WRITE_WITHIN`] while some wait, and when it sends nothing for
-//! [`SILENT_AFTER`]. Nothing here opens the pipe or checks its server; that is the transport's
+//! [`SILENT_AFTER`] while this end reads. Nothing here opens the pipe or checks its server; that is the transport's
 //! half (section 3.3.7), which hands `serve` a connection it has checked.
 
 use std::io;
@@ -31,7 +31,7 @@ pub(crate) const PING_EVERY: Duration = Duration::from_secs(1);
 /// How long the core may take no byte while some wait for it: the core's own write deadline.
 pub(crate) const WRITE_WITHIN: Duration = Duration::from_secs(2);
 
-/// How long the core may send nothing. It sends a `Ping` every second and answers each of ours,
+/// How long the core may send nothing while this end reads. It sends a `Ping` every second and answers each of ours,
 /// so five silent seconds, the time after which the core counts a heartbeat missed (decision
 /// D83), mean the core is no longer serving the connection.
 pub(crate) const SILENT_AFTER: Duration = Duration::from_secs(5);
@@ -39,9 +39,9 @@ pub(crate) const SILENT_AFTER: Duration = Duration::from_secs(5);
 /// The bytes one read takes at most: about half a second of audio frames.
 const READ_BYTES: usize = 16 * 1024;
 
-/// Reading stops while more than this waits for the core: two of the largest frames. The core
-/// then takes some within [`WRITE_WITHIN`] or the connection ends, so what waits stays bounded
-/// by this and one read's replies.
+/// The stages take no more frames, and reading stops, while more than this waits for the core:
+/// two of the largest frames. The core then takes some within [`WRITE_WITHIN`] or the connection
+/// ends, so what waits stays bounded by this and the replies to one frame.
 const WAITING_MAX: usize = 2 * 1024 * 1024;
 
 /// Why a connection ended, other than the core closing it.
@@ -216,6 +216,8 @@ where
     let mut out = Vec::new();
     let mut end = PipeEnd::open(token, &mut out).map_err(PipeError::Unwritable)?;
     let mut buf = vec![0_u8; READ_BYTES];
+    // The part of `buf` the last read filled that the stages have not taken yet.
+    let mut unread = 0..0;
     let start = Instant::now();
     let mut ping = tokio::time::interval_at(start + PING_EVERY, PING_EVERY);
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -223,17 +225,20 @@ where
     let mut write_by = start + WRITE_WITHIN;
     loop {
         let waiting = !out.is_empty();
+        let reading = unread.is_empty() && out.len() <= WAITING_MAX;
         tokio::select! {
             biased;
             _ = ping.tick() => {
-                if heard_at.elapsed() >= SILENT_AFTER {
+                if !reading {
+                    // What the core sent meanwhile waits unread in the pipe: its silence is
+                    // this end's own, so it counts only from when reading starts again.
+                    heard_at = Instant::now();
+                } else if heard_at.elapsed() >= SILENT_AFTER {
                     return Err(PipeError::Silent);
                 }
                 end.ping(&mut out).map_err(PipeError::Unwritable)?;
             }
-            () = tokio::time::sleep_until(write_by), if waiting => {
-                return Err(PipeError::WriteTimedOut);
-            }
+            // Before the deadline, so a write that can go now is not refused for a late check.
             wrote = to_core.write(&out), if waiting => {
                 let wrote = wrote.map_err(|error| PipeError::Write(error.kind()))?;
                 if wrote == 0 {
@@ -242,13 +247,23 @@ where
                 drop(out.drain(..wrote.min(out.len())));
                 write_by = Instant::now() + WRITE_WITHIN;
             }
-            read = from_core.read(&mut buf), if out.len() <= WAITING_MAX => {
+            () = tokio::time::sleep_until(write_by), if waiting => {
+                return Err(PipeError::WriteTimedOut);
+            }
+            read = from_core.read(&mut buf), if reading => {
                 let read = read.map_err(|error| PipeError::Read(error.kind()))?;
                 if read == 0 {
                     return Ok(());
                 }
                 heard_at = Instant::now();
-                take(&mut end, buf.get(..read).unwrap_or_default(), stages, &mut out)?;
+                unread = 0..read;
+            }
+        }
+        if !unread.is_empty() && out.len() <= WAITING_MAX {
+            let bytes = buf.get(unread.clone()).unwrap_or_default();
+            unread.start += take(&mut end, bytes, stages, &mut out)?;
+            if unread.is_empty() {
+                end.pong(stages.open_turn(), &mut out).map_err(PipeError::Unwritable)?;
             }
         }
         if !waiting && !out.is_empty() {
@@ -258,20 +273,23 @@ where
     }
 }
 
-/// Hands every frame in `bytes` to the stages, then answers the `Ping`s among them. The stages
-/// have taken all the audio by then, so the `Pong`'s frame number and turn describe audio they
-/// have heard, and the core's ring may drop it.
+/// Hands the frames in `bytes` to the stages, in order, while no more than [`WAITING_MAX`]
+/// waits for the core, and returns how many bytes it took. Once a read is taken whole, `serve`
+/// answers its `Ping`s: the stages have taken all its audio by then, so the `Pong`'s frame
+/// number and turn describe audio they have heard, and the core's ring may drop it.
 fn take<S: Stages>(
     end: &mut PipeEnd,
-    mut bytes: &[u8],
+    bytes: &[u8],
     stages: &mut S,
     out: &mut Vec<u8>,
-) -> Result<(), PipeError> {
+) -> Result<usize, PipeError> {
+    let mut taken = 0;
     // The reader takes at least one byte of a non-empty input (the `speech_frame` fuzz entry
     // checks it), so this ends.
-    while !bytes.is_empty() {
-        let (taken, frame) = end.feed(bytes).map_err(PipeError::Refused)?;
-        bytes = bytes.get(taken..).unwrap_or_default();
+    while taken < bytes.len() && out.len() <= WAITING_MAX {
+        let (took, frame) =
+            end.feed(bytes.get(taken..).unwrap_or_default()).map_err(PipeError::Refused)?;
+        taken += took;
         let mut replies = Replies { seq: end.heard(), out };
         match frame {
             Some(FromCore::Audio(audio)) => stages.audio(audio, &mut replies),
@@ -279,7 +297,7 @@ fn take<S: Stages>(
             None => {}
         }
     }
-    end.pong(stages.open_turn(), out).map_err(PipeError::Unwritable)
+    Ok(taken)
 }
 
 #[cfg(test)]

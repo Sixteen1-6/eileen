@@ -105,5 +105,6 @@ fn the_seeds_read_as_their_names_say_and_hold_a_frame_of_every_kind() {
         "UnknownKind",
         "WrongDirection",
     ];
-    assert_eq!(refusals, every_refusal.map(str::to_owned).into(), "the refusals the bad seeds reach");
+    let every_refusal: BTreeSet<String> = every_refusal.map(str::to_owned).into();
+    assert_eq!(refusals, every_refusal, "the refusals the bad seeds reach");
 }

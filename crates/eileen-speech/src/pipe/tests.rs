@@ -292,7 +292,8 @@ async fn a_frame_the_core_may_not_send_ends_the_connection() {
         tokio::time::sleep(Duration::from_secs(1)).await;
     })
     .await;
-    assert_eq!(ended, Err(PipeError::Refused(FrameError::WrongDirection { kind: FrameKind::Event })));
+    let refused = FrameError::WrongDirection { kind: FrameKind::Event };
+    assert_eq!(ended, Err(PipeError::Refused(refused)));
     assert_eq!(stages.audio.len(), 1, "nothing after the refused frame is taken");
 }
 
@@ -370,8 +371,43 @@ async fn reading_stops_while_more_than_the_maximum_waits_for_the_core() {
     .await;
     assert_eq!((ended, lasted), (Err(PipeError::WriteTimedOut), WRITE_WITHIN));
     assert_eq!(stages.commands, [1, 2, 3]);
-    assert!(3 * 1_000_000 > WAITING_MAX, "the replies are over the maximum");
+    const { assert!(3 * 1_000_000 > WAITING_MAX, "the replies are over the maximum") };
     assert!(stages.audio.is_empty(), "no audio was read past the maximum");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_frames_of_one_read_are_taken_only_while_what_waits_stays_under_the_maximum() {
+    // Four commands arrive in one read, each answered with a megabyte of PCM. After the third,
+    // over the maximum waits, so the fourth stays unread until the core takes some.
+    let mut stages = Recorder { pcm_samples: 500_000, ..Recorder::default() };
+    let (ended, lasted) = run(4096, &mut stages, |mut core| async move {
+        core.hello().await;
+        core.send(&[command(1), command(2), command(3), command(4)]).await;
+        tokio::time::sleep(Duration::from_secs(10)).await;
+    })
+    .await;
+    assert_eq!((ended, lasted), (Err(PipeError::WriteTimedOut), WRITE_WITHIN));
+    assert_eq!(stages.commands, [1, 2, 3]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_silence_deadline_waits_while_this_end_holds_back_its_reads() {
+    // Three megabytes wait for a core that takes 64 KiB a second and sends nothing: reading
+    // stays off for the whole run, so the core's silence is this end's own doing and never ends
+    // the connection. It ends when the core closes its end.
+    let mut stages = Recorder { pcm_samples: 500_000, ..Recorder::default() };
+    let (ended, lasted) = run(64 * 1024, &mut stages, |mut core| async move {
+        core.send(&[command(1), command(2), command(3)]).await;
+        let mut taken = vec![0_u8; 64 * 1024];
+        for _ in 0..8 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            core.pipe.read_exact(&mut taken).await.unwrap();
+        }
+    })
+    .await;
+    let broken = Err(PipeError::Write(std::io::ErrorKind::BrokenPipe));
+    assert_eq!((ended, lasted), (broken, Duration::from_secs(8)));
+    assert_eq!(stages.commands, [1, 2, 3]);
 }
 
 #[tokio::test(start_paused = true)]

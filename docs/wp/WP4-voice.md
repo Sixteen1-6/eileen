@@ -285,9 +285,10 @@ part takes the next piece of that list that stands alone:
    which takes each audio frame and command in order and answers through `Replies` with events
    and PCM stamped with the audio frame they follow; and `pipe::serve`, which runs one
    connection over any byte stream, reading and writing on one task so neither waits for the
-   other, with a `Ping` every second, at most 2 MiB waiting for the core before reading stops,
-   and a typed end (`PipeError`) when the codec refuses a frame, when the core takes no byte for
-   2 s while some wait, or when it sends nothing for 5 s. `fuzz_entry::speech_frame` gives its
+   other, with a `Ping` every second, at most 2 MiB waiting for the core before the stages take
+   no more frames and reading stops, and a typed end (`PipeError`) when the codec refuses a
+   frame, when the core takes no byte for 2 s while some wait, or when it sends nothing for 5 s
+   while the speech end reads. `fuzz_entry::speech_frame` gives its
    input to all three readers, whole and in pieces whose size the last byte picks, and reports
    `Err` when a reader takes more than it was given or nothing, needs more than a PCM body,
    returns a different error or reads on after its first, or reads a stream differently in
@@ -723,8 +724,12 @@ simulation run. The first part builds no span at all.
   does not fit a pipe's buffer, the core reads only between its own batches of audio, and with
   each end blocked in a write both would wait out their 2 s deadlines and the connection would
   break in the middle of a reply. What waits for the core is bounded instead: over 2 MiB (two
-  of the largest frames) reading stops, and the core then takes a byte within 2 s or the
-  connection ends.
+  of the largest frames) the stages take no more frames, even the rest of a read already in,
+  and reading stops; the core then takes a byte within 2 s or the connection ends. So what
+  waits is at most 2 MiB and the replies to one frame. The write deadline counts from each byte
+  the core takes, which holds for the in-memory duplex the tests use; whether tokio's named
+  pipe client reports a large write as taken before the core has read it is for the part that
+  opens the real pipe to check, since then the deadline would count from the hand-off.
 - The write deadline is the core's own 2 s, counted from when bytes began to wait and again
   from each byte the core takes, not from when a frame was queued: synthesis ahead of playback
   can keep bytes waiting for longer than 2 s while the core reads steadily.
@@ -736,6 +741,8 @@ simulation run. The first part builds no span at all.
   after which the core counts a heartbeat missed (D83), is five missed in a row. The cost is
   open: a core stalled for 5 s by memory pressure loses its speech process and pays a model
   reload, where a longer deadline would ride it out. Proposed for the plan in the pull request.
+  The silence counts only while the speech end reads: while it holds back over 2 MiB, what the
+  core sent waits unread in the pipe, so the count starts again when reading does.
 - A frame the codec refuses ends the connection with `PipeError::Refused`, and nothing after it
   is taken: the reader is out of step. A reply the codec refuses to write (an event over
   256 KiB, PCM over 1 MiB) is the stage's error to handle and is not sent in part; only a
