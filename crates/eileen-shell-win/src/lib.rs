@@ -4,6 +4,9 @@
 //! `SystemMemory`, `MachineIdentity` and `SecretStore`, and the shell `component`. A stub until
 //! WP2 builds it: every call answers `PlatformError::Unavailable`.
 //!
+//! The `zone` module is built: it reads the PC's offsets from UTC and when they change, which
+//! the composition root turns into the core's local time (section 3.3.3, decision D86).
+//!
 //! # Owns
 //!
 //! - `WinShell`, `WinSystemMemory`, `WinMachineIdentity` and `WinSecretStore`, the
@@ -27,6 +30,8 @@
 //! - Its native libraries appear only under its Windows target table (section 4.1, check 15).
 //! - The stub answers `PlatformError::Unavailable` and takes toasts (unit test
 //!   `tests::the_stub_shell_answers_unavailable_and_takes_toasts`, run on Windows).
+//! - The zone reader's offsets are the ones Windows itself converts with, for every zone the
+//!   PC has (unit test `zone::tests::every_zone_of_this_pc_reads_as_windows_converts`).
 //!
 //! # Boundaries
 //!
@@ -34,6 +39,7 @@
 //! - May depend on `eileen-platform`, `eileen-contracts`, `eileen-stdx` and `eileen-trace`, and
 //!   on `keyring-core`, `windows-native-keyring-store`, `tray-icon`, `global-hotkey` and
 //!   `tauri-winrt-notification`.
+//! - The zone reader also uses `windows`, for its Win32 calls, and `thiserror`.
 //! - Must not depend on `eileen-cli` or `eileen-runtime`, another `-win` crate, `eileen-rt` or
 //!   rmcp, nor know vendor CLI flags (section 3.1); nor on a native library that section 4.1
 //!   keeps for other crates, such as `cpal` or `ort` (check 15).
@@ -59,6 +65,10 @@
 //! - The physical-click check for unmute and which chords count only from a device.
 
 #![cfg(windows)]
+
+#[expect(unsafe_code, reason = "the Win32 calls of the zone reader")]
+mod ffi;
+pub mod zone;
 
 use eileen_contracts::core_io::{EffectFamily, Toast};
 use eileen_contracts::jobs::MemoryPressure;

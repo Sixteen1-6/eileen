@@ -165,6 +165,24 @@ Every pull request also meets the rules section 6.1 sets for every package.
   and the events `effect.unserved` and `component.ended`. Unit tests on paused tokio time, one
   with the real core (its speech load deadline fires through the driver at 120 s).
   `eileen run` still says it is not built: `wp2/s1-live` wires the composition root.
+- `wp2/shell-local-time` (feature, W1 order item 6): the zone reader,
+  `eileen_shell_win::zone::local_offsets(year)`. It names the system's zone with
+  `GetDynamicTimeZoneInformation`, reads `GetTimeZoneInformationForYear` for the year before
+  and the two after, since a local year's rules start and end up to a day away from the UTC
+  year, and returns the offset in force at 00:00 UTC on January 1 of `year` with each change
+  until the same instant two years later, as (`WallTime`, minutes east of UTC) pairs in order,
+  one per instant and none that changes nothing. The caller passes the year of its clock's wall
+  time, so the reader reads no clock. When the zone's dynamic rules are disabled, it uses the
+  one fixed rule Windows keeps for every year, as Windows' own documentation of
+  `DynamicDaylightTimeDisabled` says; with "Adjust for daylight saving time automatically" off
+  that rule has no change dates, so there are no changes, as section 3.3.3 asks. Rules that
+  name no real date or an offset over a day are a typed `ZoneError`, for the caller's warning
+  and UTC. The pure conversion is tested over the rules of New York, London, Sydney, Lord Howe,
+  fixed zones, a bias change at the new year and malformed rules; a Windows test checks every
+  zone the PC has, for 2007, 2026 and 2027, against Windows' own
+  `SystemTimeToTzSpecificLocalTimeEx` once a day and on both sides of each change. There is no
+  composition root that builds a `CoreConfig` yet, so the call from `eileen-cli` and its
+  conversion to `LocalTime` land with `wp2/s1-live`.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (this amendment).
