@@ -11,7 +11,8 @@
 use std::cell::RefCell;
 use std::fmt;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -22,8 +23,8 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use crate::WinShell;
 use crate::click::Clicks;
-use crate::ffi::window::{self, Note, Seen, WindowRef};
 use crate::ffi::raw_input;
+use crate::ffi::window::{self, Note, Seen, WindowRef};
 
 /// How many commands may wait for the shell thread.
 const COMMANDS_MAX: usize = 8;
@@ -69,17 +70,37 @@ impl fmt::Debug for ShellThread {
     }
 }
 
+/// Whether a shell thread runs in this process. A process has one Raw Input target per kind
+/// of device, so a second thread would take the first one's mouse watch, and its stop would
+/// remove the watch of the other.
+static RUNNING: AtomicBool = AtomicBool::new(false);
+
 impl ShellThread {
     fn start(sink: Sink) -> Result<Self, PlatformError> {
+        if RUNNING.swap(true, Ordering::AcqRel) {
+            return Err(PlatformError::Refused {
+                what: "WinShell::start",
+                reason: "a shell thread already runs in this process",
+            });
+        }
         let (commands, queue) = sync_channel(COMMANDS_MAX);
         let (ready, started) = sync_channel(1);
         let thread = eileen_stdx::thread::spawn_named("eileen-shell", move || {
             run(sink, queue, &ready);
+            RUNNING.store(false, Ordering::Release);
         })
-        .map_err(|e| PlatformError::io("the shell thread", &e))?;
-        let window = started
-            .recv_timeout(ANSWER_WITHIN)
-            .map_err(|_| PlatformError::DeadlineExceeded { call: "the shell thread's start" })??;
+        .map_err(|e| {
+            RUNNING.store(false, Ordering::Release);
+            PlatformError::io("the shell thread", &e)
+        })?;
+        let window = started.recv_timeout(ANSWER_WITHIN).map_err(|e| match e {
+            RecvTimeoutError::Timeout => {
+                PlatformError::DeadlineExceeded { call: "the shell thread's start" }
+            }
+            RecvTimeoutError::Disconnected => {
+                PlatformError::Unavailable { what: "the shell thread" }
+            }
+        })??;
         Ok(Self { window, commands, thread: Some(thread) })
     }
 
@@ -94,9 +115,12 @@ impl ShellThread {
             }
         })?;
         window::post(self.window, Note::Wake)?;
-        answered
-            .recv_timeout(ANSWER_WITHIN)
-            .map_err(|_| PlatformError::DeadlineExceeded { call: "set_tray" })?
+        answered.recv_timeout(ANSWER_WITHIN).map_err(|e| match e {
+            RecvTimeoutError::Timeout => PlatformError::DeadlineExceeded { call: "set_tray" },
+            RecvTimeoutError::Disconnected => {
+                PlatformError::Unavailable { what: "the shell thread" }
+            }
+        })?
     }
 }
 
@@ -185,6 +209,7 @@ pub(crate) fn on_seen(seen: Seen) {
 fn on_menu(item: &str) {
     // Read before the drain below, which makes its own messages the current ones.
     let at = window::message_time();
+    let sent = window::handling_sent_message();
     let Some(window) = SHELL.with(|cell| cell.try_borrow().ok()?.as_ref().map(|s| s.window)) else {
         return;
     };
@@ -192,7 +217,7 @@ fn on_menu(item: &str) {
     let asked = SHELL.with(|cell| {
         let mut held = cell.try_borrow_mut().ok()?;
         let shell = held.as_mut()?;
-        let input = shell.clicks.menu_click(item, at)?;
+        let input = shell.clicks.menu_click(item, at, sent)?;
         Some((input, Arc::clone(&shell.sink)))
     });
     // The tray crate flips a check item's mark by itself on a click. The marks are drawn

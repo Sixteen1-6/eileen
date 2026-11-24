@@ -182,7 +182,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   button or position (check 25), and any menu command spends it. A default `WinShell`, and
   every call but `set_tray`, still answers `Unavailable`; `component` and `ShellConfig` are
   unchanged, and `wp2/s1-live` wires `on_input` to the input queue and the core's mute state to
-  `set_tray`. Unit tests cover what counts as a physical click; three tests in
+  `set_tray`. Unit tests cover what counts as a physical click; four tests in
   `tests/it/desktop.rs` start the thread, draw and stop on a real desktop under `desktop.lock`.
   Not checked by any test: that a real click's Raw Input arrives with a device handle and
   within the 50 ms, which needs a hand on a mouse. It is a manual check for `wp2/s1-live`'s run
@@ -277,6 +277,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
   a selection, within 50 ms of a real click elsewhere (the right-click that opened the menu,
   say) is read as physical. Section 2.9's hotkey check has the same window; narrowing it, for
   example to clicks while the tray's menu is open, is a question for that section.
+- A menu command another thread sends, rather than posts, is not taken from the queue, so
+  `GetMessageTime` then gives the time of the message before it, which may be the device's own
+  button edge, however long ago. Such a command never vouches (`InSendMessage`).
+- Two shell threads in one process would share one Raw Input mouse target, and the first one's
+  stop would remove the other's watch, so `WinShell::start` refuses a second while one runs.
 
 ## Decisions
 

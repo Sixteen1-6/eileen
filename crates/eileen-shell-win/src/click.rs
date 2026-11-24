@@ -47,9 +47,12 @@ impl Clicks {
     /// other than the mute item ask nothing yet.
     ///
     /// Any menu command spends the edge, so one physical click cannot carry a second,
-    /// injected one.
-    pub(crate) fn menu_click(&mut self, item: &str, at: u32) -> Option<UserInput> {
-        let physical = self.last_device_edge.take().is_some_and(|edge| vouches(edge, at));
+    /// injected one. A command another thread `sent` never vouches: a sent message is not
+    /// taken from the queue, so `at` is then the time of whatever message came before it,
+    /// which may be the device's own edge.
+    pub(crate) fn menu_click(&mut self, item: &str, at: u32, sent: bool) -> Option<UserInput> {
+        let edge = self.last_device_edge.take();
+        let physical = !sent && edge.is_some_and(|edge| vouches(edge, at));
         if item != MUTE_ITEM {
             return None;
         }
@@ -74,20 +77,24 @@ mod tests {
     fn a_click_a_device_made_toggles_mute() {
         let mut clicks = Clicks::default();
         clicks.button_edge(true, 1_000);
-        assert_eq!(clicks.menu_click(MUTE_ITEM, 1_004), Some(UserInput::ToggleMute), "physical");
+        assert_eq!(
+            clicks.menu_click(MUTE_ITEM, 1_004, false),
+            Some(UserInput::ToggleMute),
+            "physical"
+        );
     }
 
     #[test]
     fn an_injected_click_can_mute_but_never_unmute() {
         let mut clicks = Clicks::default();
         assert_eq!(
-            clicks.menu_click(MUTE_ITEM, 1_000),
+            clicks.menu_click(MUTE_ITEM, 1_000, false),
             Some(UserInput::SetMute(true)),
             "no button edge at all"
         );
         clicks.button_edge(false, 2_000);
         assert_eq!(
-            clicks.menu_click(MUTE_ITEM, 2_001),
+            clicks.menu_click(MUTE_ITEM, 2_001, false),
             Some(UserInput::SetMute(true)),
             "an edge without a device handle"
         );
@@ -98,19 +105,19 @@ mod tests {
         let mut clicks = Clicks::default();
         clicks.button_edge(true, 1_000);
         assert_eq!(
-            clicks.menu_click(MUTE_ITEM, 1_000 + VOUCH_MS),
+            clicks.menu_click(MUTE_ITEM, 1_000 + VOUCH_MS, false),
             Some(UserInput::ToggleMute),
             "at the bound"
         );
         clicks.button_edge(true, 1_000);
         assert_eq!(
-            clicks.menu_click(MUTE_ITEM, 1_001 + VOUCH_MS),
+            clicks.menu_click(MUTE_ITEM, 1_001 + VOUCH_MS, false),
             Some(UserInput::SetMute(true)),
             "one millisecond past it"
         );
         clicks.button_edge(true, 5_000);
         assert_eq!(
-            clicks.menu_click(MUTE_ITEM, 4_990),
+            clicks.menu_click(MUTE_ITEM, 4_990, false),
             Some(UserInput::SetMute(true)),
             "an edge stamped after the command"
         );
@@ -120,11 +127,31 @@ mod tests {
     fn one_physical_click_vouches_for_one_command() {
         let mut clicks = Clicks::default();
         clicks.button_edge(true, 1_000);
-        assert_eq!(clicks.menu_click(MUTE_ITEM, 1_001), Some(UserInput::ToggleMute), "the click");
         assert_eq!(
-            clicks.menu_click(MUTE_ITEM, 1_002),
+            clicks.menu_click(MUTE_ITEM, 1_001, false),
+            Some(UserInput::ToggleMute),
+            "the click"
+        );
+        assert_eq!(
+            clicks.menu_click(MUTE_ITEM, 1_002, false),
             Some(UserInput::SetMute(true)),
             "a second command riding on it"
+        );
+    }
+
+    #[test]
+    fn a_command_another_thread_sent_never_vouches() {
+        let mut clicks = Clicks::default();
+        clicks.button_edge(true, 1_000);
+        assert_eq!(
+            clicks.menu_click(MUTE_ITEM, 1_000, true),
+            Some(UserInput::SetMute(true)),
+            "a sent command carries the time of the edge before it"
+        );
+        assert_eq!(
+            clicks.menu_click(MUTE_ITEM, 1_001, false),
+            Some(UserInput::SetMute(true)),
+            "and the sent command spent the edge"
         );
     }
 
@@ -133,23 +160,31 @@ mod tests {
         let mut clicks = Clicks::default();
         clicks.button_edge(true, 1_000);
         clicks.button_edge(false, 1_002);
-        assert_eq!(clicks.menu_click(MUTE_ITEM, 1_003), Some(UserInput::ToggleMute), "still vouched");
+        assert_eq!(
+            clicks.menu_click(MUTE_ITEM, 1_003, false),
+            Some(UserInput::ToggleMute),
+            "still vouched"
+        );
     }
 
     #[test]
     fn the_message_time_may_wrap_between_the_edge_and_the_command() {
         let mut clicks = Clicks::default();
         clicks.button_edge(true, u32::MAX - 3);
-        assert_eq!(clicks.menu_click(MUTE_ITEM, 5), Some(UserInput::ToggleMute), "nine ms apart");
+        assert_eq!(
+            clicks.menu_click(MUTE_ITEM, 5, false),
+            Some(UserInput::ToggleMute),
+            "nine ms apart"
+        );
     }
 
     #[test]
     fn other_items_ask_nothing_and_spend_the_edge() {
         let mut clicks = Clicks::default();
         clicks.button_edge(true, 1_000);
-        assert_eq!(clicks.menu_click("about", 1_001), None, "not the mute item");
+        assert_eq!(clicks.menu_click("about", 1_001, false), None, "not the mute item");
         assert_eq!(
-            clicks.menu_click(MUTE_ITEM, 1_002),
+            clicks.menu_click(MUTE_ITEM, 1_002, false),
             Some(UserInput::SetMute(true)),
             "the edge went with the first command"
         );

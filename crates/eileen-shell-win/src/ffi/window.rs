@@ -11,9 +11,9 @@ use std::ptr;
 use eileen_platform::PlatformError;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageTime, GetMessageW,
-    HWND_MESSAGE, MSG, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassW,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_INPUT, WNDCLASSW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EndMenu, GetMessageTime,
+    GetMessageW, HWND_MESSAGE, InSendMessage, MSG, PM_REMOVE, PeekMessageW, PostMessageW,
+    PostQuitMessage, RegisterClassW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_INPUT, WNDCLASSW,
 };
 use windows::core::{PCWSTR, w};
 
@@ -70,7 +70,8 @@ fn os_error(call: &'static str, error: &windows::core::Error) -> PlatformError {
 
 /// Makes the window on the calling thread, which must then run [`run_loop`].
 pub(crate) fn create() -> Result<WindowRef, PlatformError> {
-    let class = WNDCLASSW { lpfnWndProc: Some(window_proc), lpszClassName: CLASS, ..Default::default() };
+    let class =
+        WNDCLASSW { lpfnWndProc: Some(window_proc), lpszClassName: CLASS, ..Default::default() };
     // SAFETY: `class` lives across the call and its name is a NUL-terminated static. A second
     // registration in one process fails and leaves the first in place, which is the same class.
     let _atom = unsafe { RegisterClassW(&raw const class) };
@@ -137,6 +138,12 @@ pub(crate) fn message_time() -> u32 {
     unsafe { GetMessageTime() }.cast_unsigned()
 }
 
+/// Whether the calling thread is handling a message another thread sent rather than posted.
+pub(crate) fn handling_sent_message() -> bool {
+    // SAFETY: InSendMessage takes nothing and reads the calling thread's own state.
+    unsafe { InSendMessage() }.as_bool()
+}
+
 /// Handles the Raw Input messages that wait for the window now. A posted command can
 /// overtake the input that caused it, so whoever judges a command by that input drains first.
 pub(crate) fn drain_input(window: WindowRef) {
@@ -144,8 +151,9 @@ pub(crate) fn drain_input(window: WindowRef) {
     for _ in 0..DRAIN_MAX {
         // SAFETY: `msg` is a writable MSG that lives across the call, and the filter takes
         // only WM_INPUT for this thread's own window.
-        let got =
-            unsafe { PeekMessageW(&raw mut msg, Some(window.hwnd()), WM_INPUT, WM_INPUT, PM_REMOVE) };
+        let got = unsafe {
+            PeekMessageW(&raw mut msg, Some(window.hwnd()), WM_INPUT, WM_INPUT, PM_REMOVE)
+        };
         if !got.as_bool() {
             return;
         }
@@ -164,6 +172,10 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         WM_WAKE => crate::tray::on_seen(Seen::Wake),
         WM_REDRAW => crate::tray::on_seen(Seen::Redraw),
         WM_STOP => {
+            // A menu left open would keep its modal loop running. EndMenu fails when no menu
+            // is open, which is the usual case.
+            // SAFETY: EndMenu takes no argument and acts only on the calling thread's menu.
+            let _ended = unsafe { EndMenu() };
             // SAFETY: PostQuitMessage takes no pointer and only queues WM_QUIT for the
             // calling thread, which is the one that runs this window's loop.
             unsafe { PostQuitMessage(0) };

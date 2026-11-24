@@ -49,6 +49,17 @@ fn a_shell_stops_when_dropped_and_another_can_start() {
 }
 
 #[test]
+fn a_second_shell_is_refused_while_one_runs() {
+    let (first, _asked) = shell();
+    let second = WinShell::start(|_input| {});
+    assert!(
+        matches!(second, Err(PlatformError::Refused { what: "WinShell::start", .. })),
+        "one Raw Input mouse target per process: {second:?}"
+    );
+    first.set_tray(tray(false)).expect("the first shell keeps its tray");
+}
+
+#[test]
 fn a_started_shell_still_refuses_what_is_not_built() {
     let (shell, _asked) = shell();
     assert_eq!(
