@@ -14,8 +14,7 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
 use tokio::time::Instant;
 
 use super::{
-    AudioIn, PING_EVERY, PipeError, Replies, SILENT_AFTER, Stages, WAITING_MAX, WRITE_WITHIN,
-    serve,
+    AudioIn, PING_EVERY, PipeError, Replies, SILENT_AFTER, Stages, WAITING_MAX, WRITE_WITHIN, serve,
 };
 
 const TOKEN: &str = "a-test-token-not-a-secret";
