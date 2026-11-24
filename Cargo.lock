@@ -1169,10 +1169,12 @@ version = "0.0.0"
 dependencies = [
  "eileen-contracts",
  "eileen-platform",
+ "eileen-stdx",
  "global-hotkey",
  "keyring-core",
  "tauri-winrt-notification",
  "tray-icon",
+ "windows",
  "windows-native-keyring-store",
 ]
 

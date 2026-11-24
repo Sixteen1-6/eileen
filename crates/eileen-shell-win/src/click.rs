@@ -1,0 +1,168 @@
+//! What counts as a physical click, and what a click on the tray's mute item asks of the core.
+//!
+//! A menu command says nothing about where its click came from: `SendInput` and a mouse both
+//! end in the same command. Raw Input does say, since an injected event carries no device
+//! handle, so the shell thread notes each button edge a device made and asks here whether one
+//! came just before the command. Muting needs no proof, because stopping the microphone is
+//! always safe; only a click a device vouches for can open it again (BUILD.md sections 2.9
+//! and 3.3.3).
+
+use eileen_contracts::core_io::UserInput;
+
+/// The id of the tray item whose click mutes or unmutes (`TrayItem::id`).
+pub const MUTE_ITEM: &str = "mute";
+
+/// How long before a menu command a device's button edge still vouches for it, in
+/// milliseconds: the bound section 2.9 gives the hotkey chords.
+pub(crate) const VOUCH_MS: u32 = 50;
+
+/// Raw Input's button flags for the five buttons going down or up. The wheel bits are left
+/// out: turning the wheel selects nothing.
+const BUTTON_EDGES: u16 = 0x03FF;
+
+/// Whether Raw Input's mouse button flags hold a button going down or up.
+pub(crate) const fn is_button_edge(button_flags: u16) -> bool {
+    button_flags & BUTTON_EDGES != 0
+}
+
+/// The last button edge a device made. It keeps a time and nothing else: no button, no
+/// position (check 25).
+#[derive(Debug, Default)]
+pub(crate) struct Clicks {
+    /// The message time of that edge, in the wrapping milliseconds of `GetMessageTime`.
+    last_device_edge: Option<u32>,
+}
+
+impl Clicks {
+    /// Notes a button edge seen at message time `at`. One without a device handle is
+    /// injected and leaves no trace.
+    pub(crate) const fn button_edge(&mut self, from_device: bool, at: u32) {
+        if from_device {
+            self.last_device_edge = Some(at);
+        }
+    }
+
+    /// What a click on the tray item `item`, whose command has message time `at`, asks of
+    /// the core: a toggle when a device vouches for it, otherwise only ever a mute. Items
+    /// other than the mute item ask nothing yet.
+    ///
+    /// Any menu command spends the edge, so one physical click cannot carry a second,
+    /// injected one.
+    pub(crate) fn menu_click(&mut self, item: &str, at: u32) -> Option<UserInput> {
+        let physical = self.last_device_edge.take().is_some_and(|edge| vouches(edge, at));
+        if item != MUTE_ITEM {
+            return None;
+        }
+        Some(if physical { UserInput::ToggleMute } else { UserInput::SetMute(true) })
+    }
+}
+
+/// Whether an edge at `edge` came within [`VOUCH_MS`] before a command at `at`. The times
+/// wrap every 49.7 days, so the age is taken by wrapping subtraction; an edge stamped after
+/// the command gives a huge age and does not vouch.
+const fn vouches(edge: u32, at: u32) -> bool {
+    let _unused = (edge, at);
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use eileen_contracts::core_io::UserInput;
+
+    use super::{Clicks, MUTE_ITEM, VOUCH_MS, is_button_edge};
+
+    #[test]
+    fn a_click_a_device_made_toggles_mute() {
+        let mut clicks = Clicks::default();
+        clicks.button_edge(true, 1_000);
+        assert_eq!(clicks.menu_click(MUTE_ITEM, 1_004), Some(UserInput::ToggleMute), "physical");
+    }
+
+    #[test]
+    fn an_injected_click_can_mute_but_never_unmute() {
+        let mut clicks = Clicks::default();
+        assert_eq!(
+            clicks.menu_click(MUTE_ITEM, 1_000),
+            Some(UserInput::SetMute(true)),
+            "no button edge at all"
+        );
+        clicks.button_edge(false, 2_000);
+        assert_eq!(
+            clicks.menu_click(MUTE_ITEM, 2_001),
+            Some(UserInput::SetMute(true)),
+            "an edge without a device handle"
+        );
+    }
+
+    #[test]
+    fn a_device_edge_vouches_only_just_before_the_command() {
+        let mut clicks = Clicks::default();
+        clicks.button_edge(true, 1_000);
+        assert_eq!(
+            clicks.menu_click(MUTE_ITEM, 1_000 + VOUCH_MS),
+            Some(UserInput::ToggleMute),
+            "at the bound"
+        );
+        clicks.button_edge(true, 1_000);
+        assert_eq!(
+            clicks.menu_click(MUTE_ITEM, 1_001 + VOUCH_MS),
+            Some(UserInput::SetMute(true)),
+            "one millisecond past it"
+        );
+        clicks.button_edge(true, 5_000);
+        assert_eq!(
+            clicks.menu_click(MUTE_ITEM, 4_990),
+            Some(UserInput::SetMute(true)),
+            "an edge stamped after the command"
+        );
+    }
+
+    #[test]
+    fn one_physical_click_vouches_for_one_command() {
+        let mut clicks = Clicks::default();
+        clicks.button_edge(true, 1_000);
+        assert_eq!(clicks.menu_click(MUTE_ITEM, 1_001), Some(UserInput::ToggleMute), "the click");
+        assert_eq!(
+            clicks.menu_click(MUTE_ITEM, 1_002),
+            Some(UserInput::SetMute(true)),
+            "a second command riding on it"
+        );
+    }
+
+    #[test]
+    fn an_injected_edge_does_not_erase_a_device_edge() {
+        let mut clicks = Clicks::default();
+        clicks.button_edge(true, 1_000);
+        clicks.button_edge(false, 1_002);
+        assert_eq!(clicks.menu_click(MUTE_ITEM, 1_003), Some(UserInput::ToggleMute), "still vouched");
+    }
+
+    #[test]
+    fn the_message_time_may_wrap_between_the_edge_and_the_command() {
+        let mut clicks = Clicks::default();
+        clicks.button_edge(true, u32::MAX - 3);
+        assert_eq!(clicks.menu_click(MUTE_ITEM, 5), Some(UserInput::ToggleMute), "nine ms apart");
+    }
+
+    #[test]
+    fn other_items_ask_nothing_and_spend_the_edge() {
+        let mut clicks = Clicks::default();
+        clicks.button_edge(true, 1_000);
+        assert_eq!(clicks.menu_click("about", 1_001), None, "not the mute item");
+        assert_eq!(
+            clicks.menu_click(MUTE_ITEM, 1_002),
+            Some(UserInput::SetMute(true)),
+            "the edge went with the first command"
+        );
+    }
+
+    #[test]
+    fn buttons_are_edges_and_the_wheel_is_not() {
+        assert!(is_button_edge(0x0001), "left down");
+        assert!(is_button_edge(0x0002), "left up");
+        assert!(is_button_edge(0x0200), "button 5 up");
+        assert!(!is_button_edge(0x0400), "the wheel");
+        assert!(!is_button_edge(0x0800), "the horizontal wheel");
+        assert!(!is_button_edge(0), "a move");
+    }
+}

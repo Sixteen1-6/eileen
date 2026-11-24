@@ -14,13 +14,12 @@ owns = "WP2"
 unsafe = "ffi"
 
 # The native libraries of BUILD.md section 4.1, declared from W0 so their build failures show up
-# before WP2 uses them; the stub does not use them yet.
+# before WP2 uses them; the parts still stubbed do not use these yet.
 [package.metadata.cargo-machete]
 ignored = [
   "global-hotkey",
   "keyring-core",
   "tauri-winrt-notification",
-  "tray-icon",
   "windows-native-keyring-store",
 ]
 
@@ -29,10 +28,12 @@ ignored = [
 [target.'cfg(windows)'.dependencies]
 eileen-contracts.workspace = true
 eileen-platform.workspace = true
+eileen-stdx.workspace = true
 global-hotkey.workspace = true
 keyring-core.workspace = true
 tauri-winrt-notification.workspace = true
 tray-icon.workspace = true
+windows.workspace = true
 windows-native-keyring-store.workspace = true
 
 [lints]

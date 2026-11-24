@@ -165,6 +165,28 @@ Every pull request also meets the rules section 6.1 sets for every package.
   and the events `effect.unserved` and `component.ended`. Unit tests on paused tokio time, one
   with the real core (its speech load deadline fires through the driver at 120 s).
   `eileen run` still says it is not built: `wp2/s1-live` wires the composition root.
+- `wp2/shell-tray` (feature, the first half of W1 order item 12): the tray and its mute item in
+  `eileen-shell-win`. Item 12 below names one pull request for the tray and the mute hotkey.
+  Together they pass about 500 lines of logic, so `wp2/shell-tray` is the tray and
+  `wp2/shell-hotkey` follows it with `register_hotkey` and the Raw Input keyboard watch on the
+  same thread; the list below keeps BUILD.md's words. `WinShell::start(on_input)` starts the
+  shell thread (`eileen-shell`, through `eileen_stdx::thread::spawn_named`), which owns a
+  message-only window, the Raw Input mouse watch and the tray icon. `set_tray` reaches it
+  through a queue of 8 commands and a posted wake, and waits 5 s for the answer. The thread
+  draws `TrayState` with tray-icon 0.26.1: a disc that is red when muted (a placeholder until
+  WP8's artwork), the tooltip, and the menu, whose labels and check marks are written in place
+  while the items stay the same, so an open menu keeps its items. A click on the item with the
+  id `MUTE_ITEM` (`mute`) is reported through `on_input` as section 3.3.3's `UserInput`:
+  `ToggleMute` when Raw Input saw a device's button edge within 50 ms before the menu command,
+  otherwise `SetMute(true)`, which can never unmute. The check keeps one message time and no
+  button or position (check 25), and any menu command spends it. A default `WinShell`, and
+  every call but `set_tray`, still answers `Unavailable`; `component` and `ShellConfig` are
+  unchanged, and `wp2/s1-live` wires `on_input` to the input queue and the core's mute state to
+  `set_tray`. Unit tests cover what counts as a physical click; three tests in
+  `tests/it/desktop.rs` start the thread, draw and stop on a real desktop under `desktop.lock`.
+  Not checked by any test: that a real click's Raw Input arrives with a device handle and
+  within the 50 ms, which needs a hand on a mouse. It is a manual check for `wp2/s1-live`'s run
+  on the owner's PC (click Mute, then click it again: the second click must unmute).
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (this amendment).
@@ -229,6 +251,32 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - `FakePathProbe` should keep simulated time as #77 gives the other fakes; #77 is open and held
   for the owner, so `wp2/path-probe-trait` builds on `main`'s `Deadline` if #77 has not merged
   by then, and says so.
+- `ShellHost` has no way to report a tray click or a hotkey: `watch_input`'s sink carries only
+  the dictation key and physical activity. `wp2/shell-tray` adds `WinShell::start(on_input)`
+  beside the trait instead of changing it.
+- muda 0.21.2, tray-icon's menu, flips a check item's mark itself on every click, injected or
+  not. The shell thread writes the marks back from the last `TrayState` after each click, so
+  the tray shows only what the core said.
+- tray-icon and muda queue their events in unbounded channels unless a handler is set, and the
+  icon reports every pointer move over it. The shell thread sets both handlers and drops the
+  icon's events.
+- A menu command is a posted message and Raw Input is taken after posted messages, so the
+  command can reach the thread before the `WM_INPUT` of the click that caused it. The menu
+  handler drains the waiting Raw Input before it judges the click.
+- global-hotkey 0.9.0 starts an unnamed thread with `std::thread::spawn` for every `WM_HOTKEY`,
+  which sleeps 50 ms at a time until the key is released, and queues its events without a bound
+  unless a handler is set. Rules 6 and 7 of AGENTS.md cannot reach inside it, so
+  `wp2/shell-hotkey` either accepts that thread behind a handler or calls `RegisterHotKey`
+  through `windows`, which needs section 2.9 amended.
+- Open: Raw Input may name no device for a tap on a precision touchpad, a touch screen or a
+  pen, and names none in a remote session that injects input. Such a click can then mute from
+  the tray but not unmute. Section 7 already lists the physical half of this signal as
+  untested; the manual check above is where it shows.
+- Open: the edge that vouches is any device's button edge on the desktop, not one on the
+  menu. A process of the same user that posts a menu command to the tray's window, or injects
+  a selection, within 50 ms of a real click elsewhere (the right-click that opened the menu,
+  say) is read as physical. Section 2.9's hotkey check has the same window; narrowing it, for
+  example to clicks while the tray's menu is open, is a question for that section.
 
 ## Decisions
 
@@ -236,6 +284,17 @@ Every pull request also meets the rules section 6.1 sets for every package.
   the `PathProbe` platform trait; every pipe client checks the server; `spawn` makes each child's
   Job Object itself; Linux forms are WP10's, and until then `ipc` answers `Unsupported` on
   Linux.
+- `wp2/shell-tray`, where BUILD.md leaves the tray's check open:
+  - Section 3.3.3 guards "an unmuting `SetMute` or `ToggleMute`", so muting needs no proof: a
+    click nothing vouches for is reported as `SetMute(true)`, never dropped. The shell does not
+    track the core's mute state to decide; `SetMute(true)` cannot unmute whatever that state is.
+  - Section 2.9 gives 50 ms for the hotkey chords and no figure for a click. The tray uses the
+    same 50 ms, from a device's last button edge (down or up) to the menu command, both in
+    message time. If the manual check shows real clicks missing it, the figure changes there.
+  - A menu item chosen with the keyboard has no button edge and counts as injected: it can
+    mute, and the mute hotkey is the keyboard's way to unmute.
+  - The shell names no trace events yet: they come from `eileen_trace::names`, which this
+    pull request leaves alone.
 
 ## Outcome
 

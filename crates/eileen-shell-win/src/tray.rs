@@ -1,0 +1,374 @@
+//! The shell thread and its tray: an icon, a tooltip and a menu drawn from `TrayState`, and
+//! the mute item's click reported as a `UserInput`.
+//!
+//! One thread owns the hidden window, the Raw Input mouse watch and the tray icon, because
+//! Windows ties all three to the thread that made them. Other threads reach it through a
+//! bounded command queue and a posted wake, and wait for the answer with a deadline.
+//!
+//! The menu shows only what the core last said. A click never moves a check mark by itself:
+//! it becomes an input, and the mark changes when the core answers with a new `TrayState`.
+
+use std::cell::RefCell;
+use std::fmt;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use eileen_contracts::core_io::UserInput;
+use eileen_platform::{PlatformError, TrayItem, TrayState};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem};
+use tray_icon::{Icon, TrayIcon, TrayIconBuilder, TrayIconEvent};
+
+use crate::WinShell;
+use crate::click::Clicks;
+use crate::ffi::window::{self, Note, Seen, WindowRef};
+use crate::ffi::raw_input;
+
+/// How many commands may wait for the shell thread.
+const COMMANDS_MAX: usize = 8;
+/// How long a caller waits for the shell thread to start or to answer a command.
+const ANSWER_WITHIN: Duration = Duration::from_secs(5);
+/// The icon's edge in pixels.
+const ICON_EDGE: u32 = 32;
+
+/// Where the shell thread reports what the user asked. It runs on the shell thread, so it
+/// must not block or call back into the shell.
+type Sink = Arc<dyn Fn(UserInput) + Send + Sync>;
+
+type Answer = SyncSender<Result<(), PlatformError>>;
+
+enum Command {
+    SetTray(TrayState, Answer),
+}
+
+impl WinShell {
+    /// Starts the shell thread. `on_input` gets what the user asks through the tray, on that
+    /// thread: it must hand the input on without blocking, and must not call the shell.
+    ///
+    /// The mute item ([`crate::MUTE_ITEM`]) reports `ToggleMute` when Raw Input saw a device
+    /// click just before the menu command, and otherwise `SetMute(true)`, which can never
+    /// unmute.
+    pub fn start(
+        on_input: impl Fn(UserInput) + Send + Sync + 'static,
+    ) -> Result<Self, PlatformError> {
+        ShellThread::start(Arc::new(on_input)).map(|thread| Self { thread: Some(thread) })
+    }
+}
+
+/// A handle on the running shell thread; dropping it stops and joins the thread.
+pub(crate) struct ShellThread {
+    window: WindowRef,
+    commands: SyncSender<Command>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl fmt::Debug for ShellThread {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ShellThread").field("window", &self.window).finish_non_exhaustive()
+    }
+}
+
+impl ShellThread {
+    fn start(sink: Sink) -> Result<Self, PlatformError> {
+        let (commands, queue) = sync_channel(COMMANDS_MAX);
+        let (ready, started) = sync_channel(1);
+        let thread = eileen_stdx::thread::spawn_named("eileen-shell", move || {
+            run(sink, queue, &ready);
+        })
+        .map_err(|e| PlatformError::io("the shell thread", &e))?;
+        let window = started
+            .recv_timeout(ANSWER_WITHIN)
+            .map_err(|_| PlatformError::DeadlineExceeded { call: "the shell thread's start" })??;
+        Ok(Self { window, commands, thread: Some(thread) })
+    }
+
+    pub(crate) fn set_tray(&self, state: TrayState) -> Result<(), PlatformError> {
+        let (answer, answered) = sync_channel(1);
+        self.commands.try_send(Command::SetTray(state, answer)).map_err(|e| match e {
+            TrySendError::Full(_) => {
+                PlatformError::Refused { what: "set_tray", reason: "the shell thread is busy" }
+            }
+            TrySendError::Disconnected(_) => {
+                PlatformError::Unavailable { what: "the shell thread" }
+            }
+        })?;
+        window::post(self.window, Note::Wake)?;
+        answered
+            .recv_timeout(ANSWER_WITHIN)
+            .map_err(|_| PlatformError::DeadlineExceeded { call: "set_tray" })?
+    }
+}
+
+impl Drop for ShellThread {
+    fn drop(&mut self) {
+        // The post fails only when the window is gone, and then the thread has ended.
+        let _posted = window::post(self.window, Note::Stop);
+        if let Some(thread) = self.thread.take() {
+            // A panic on the shell thread has been reported by the panic hook already.
+            let _joined = thread.join();
+        }
+    }
+}
+
+/// What the shell thread keeps, reached from the window procedure and the menu handler,
+/// which Windows calls with no argument of ours.
+struct Shell {
+    window: WindowRef,
+    queue: Receiver<Command>,
+    sink: Sink,
+    clicks: Clicks,
+    drawn: Option<Drawn>,
+}
+
+/// The tray as it is drawn now.
+struct Drawn {
+    icon: TrayIcon,
+    rows: Vec<Row>,
+    state: TrayState,
+}
+
+enum Row {
+    Plain(MenuItem),
+    Check(CheckMenuItem),
+}
+
+thread_local! {
+    static SHELL: RefCell<Option<Shell>> = const { RefCell::new(None) };
+}
+
+fn run(sink: Sink, queue: Receiver<Command>, ready: &SyncSender<Result<WindowRef, PlatformError>>) {
+    let made = window::create().and_then(|window| {
+        raw_input::watch_mouse(window).inspect_err(|_| window::destroy(window)).map(|()| window)
+    });
+    let window = match made {
+        Ok(window) => window,
+        Err(error) => {
+            // The starter may have given up waiting; then nobody reads this.
+            let _told = ready.try_send(Err(error));
+            return;
+        }
+    };
+    MenuEvent::set_event_handler(Some(|event: MenuEvent| on_menu(event.id.as_ref())));
+    // The icon's own click and move events would pile up in the crate's unbounded queue;
+    // the menu is all the shell acts on, so they are dropped here.
+    TrayIconEvent::set_event_handler(Some(|_event: TrayIconEvent| {}));
+    SHELL.set(Some(Shell { window, queue, sink, clicks: Clicks::default(), drawn: None }));
+    // A starter that gave up waiting has dropped its end. Nobody could stop this thread
+    // then, so it skips the loop and ends.
+    if ready.try_send(Ok(window)).is_ok() {
+        window::run_loop();
+    }
+    // Every loop has unwound here, a menu's modal one included, so nothing of the tray
+    // crate's is on the stack while its icon and menu are dropped.
+    drop(SHELL.take());
+    raw_input::unwatch_mouse();
+    window::destroy(window);
+}
+
+/// Called by the window procedure, on the shell thread.
+pub(crate) fn on_seen(seen: Seen) {
+    SHELL.with(|cell| {
+        // A sight that arrives while the shell is at work is dropped. A lost button edge
+        // only makes a click count as injected, which is the safe side.
+        let Ok(mut held) = cell.try_borrow_mut() else { return };
+        let Some(shell) = held.as_mut() else { return };
+        match seen {
+            Seen::Button { from_device, at } => shell.clicks.button_edge(from_device, at),
+            Seen::Wake => shell.serve(),
+            Seen::Redraw => shell.redraw(),
+        }
+    });
+}
+
+/// Called by the tray crate when a menu item is chosen, on the shell thread.
+fn on_menu(item: &str) {
+    // Read before the drain below, which makes its own messages the current ones.
+    let at = window::message_time();
+    let Some(window) = SHELL.with(|cell| cell.try_borrow().ok()?.as_ref().map(|s| s.window)) else {
+        return;
+    };
+    window::drain_input(window);
+    let asked = SHELL.with(|cell| {
+        let mut held = cell.try_borrow_mut().ok()?;
+        let shell = held.as_mut()?;
+        let input = shell.clicks.menu_click(item, at)?;
+        Some((input, Arc::clone(&shell.sink)))
+    });
+    // The tray crate flips a check item's mark by itself on a click. The marks are drawn
+    // again from the core's last word once that crate has finished with the click.
+    let _posted = window::post(window, Note::Redraw);
+    if let Some((input, sink)) = asked {
+        sink(input);
+    }
+}
+
+impl Shell {
+    fn serve(&mut self) {
+        while let Ok(command) = self.queue.try_recv() {
+            match command {
+                Command::SetTray(state, answer) => {
+                    // The caller may have passed its deadline; then nobody reads this.
+                    let _told = answer.try_send(self.set_tray(state));
+                }
+            }
+        }
+    }
+
+    fn set_tray(&mut self, state: TrayState) -> Result<(), PlatformError> {
+        match &mut self.drawn {
+            Some(drawn) => drawn.update(state),
+            None => {
+                self.drawn = Some(Drawn::new(state)?);
+                Ok(())
+            }
+        }
+    }
+
+    fn redraw(&self) {
+        if let Some(drawn) = &self.drawn {
+            drawn.mark();
+        }
+    }
+}
+
+impl Drawn {
+    fn new(state: TrayState) -> Result<Self, PlatformError> {
+        let (menu, rows) = build_menu(&state.menu)?;
+        let icon = TrayIconBuilder::new()
+            .with_menu(Box::new(menu))
+            .with_tooltip(&state.tooltip)
+            .with_icon(icon(state.muted)?)
+            .build()
+            .map_err(|e| tray_error(&e))?;
+        Ok(Self { icon, rows, state })
+    }
+
+    /// Draws `state`. The menu always follows; the icon and the tooltip are recorded as
+    /// drawn only once the taskbar took them, so after a refusal (no taskbar yet, say) the
+    /// next call tries them again.
+    fn update(&mut self, state: TrayState) -> Result<(), PlatformError> {
+        if !same_shape(&self.state.menu, &state.menu) {
+            let (menu, rows) = build_menu(&state.menu)?;
+            self.icon.set_menu(Some(Box::new(menu)));
+            self.rows = rows;
+        }
+        self.state.menu = state.menu;
+        self.mark();
+        if self.state.muted != state.muted {
+            self.icon.set_icon(Some(icon(state.muted)?)).map_err(|e| tray_error(&e))?;
+            self.state.muted = state.muted;
+        }
+        if self.state.tooltip != state.tooltip {
+            self.icon.set_tooltip(Some(&state.tooltip)).map_err(|e| tray_error(&e))?;
+            self.state.tooltip = state.tooltip;
+        }
+        Ok(())
+    }
+
+    /// Writes the state's labels and check marks into the menu's rows, in place: a menu
+    /// that is open keeps its items.
+    fn mark(&self) {
+        for (row, item) in self.rows.iter().zip(&self.state.menu) {
+            match row {
+                Row::Plain(plain) => plain.set_text(&item.label),
+                Row::Check(check) => {
+                    check.set_text(&item.label);
+                    check.set_checked(item.checked.unwrap_or(false));
+                }
+            }
+        }
+    }
+}
+
+fn build_menu(items: &[TrayItem]) -> Result<(Menu, Vec<Row>), PlatformError> {
+    let menu = Menu::new();
+    let mut rows = Vec::with_capacity(items.len());
+    for item in items {
+        let id = item.id.as_str();
+        let row = match item.checked {
+            Some(checked) => {
+                let check = CheckMenuItem::with_id(id, &item.label, true, checked, None);
+                menu.append(&check).map_err(|e| tray_error(&e))?;
+                Row::Check(check)
+            }
+            None => {
+                let plain = MenuItem::with_id(id, &item.label, true, None);
+                menu.append(&plain).map_err(|e| tray_error(&e))?;
+                Row::Plain(plain)
+            }
+        };
+        rows.push(row);
+    }
+    Ok((menu, rows))
+}
+
+/// Whether two menus have the same items of the same kinds in the same order, so one can be
+/// turned into the other by changing labels and check marks.
+fn same_shape(drawn: &[TrayItem], wanted: &[TrayItem]) -> bool {
+    drawn.len() == wanted.len()
+        && drawn
+            .iter()
+            .zip(wanted)
+            .all(|(a, b)| a.id == b.id && a.checked.is_some() == b.checked.is_some())
+}
+
+fn tray_error(error: &dyn fmt::Display) -> PlatformError {
+    PlatformError::Invalid { what: "the tray", detail: error.to_string() }
+}
+
+fn icon(muted: bool) -> Result<Icon, PlatformError> {
+    Icon::from_rgba(icon_pixels(muted), ICON_EDGE, ICON_EDGE).map_err(|e| tray_error(&e))
+}
+
+/// The icon as RGBA: a disc, red when muted as the HUD's microphone is (BUILD.md section 1),
+/// light grey when listening. A placeholder until the HUD package brings the artwork.
+fn icon_pixels(muted: bool) -> Vec<u8> {
+    let colour: [u8; 4] = if muted { [0xD0, 0x30, 0x30, 0xFF] } else { [0xE0, 0xE0, 0xE0, 0xFF] };
+    let edge = i64::from(ICON_EDGE);
+    let mut pixels = Vec::new();
+    for y in 0..edge {
+        for x in 0..edge {
+            // Distances from the centre in half pixels, so the centre sits between pixels.
+            let (dx, dy) = (2 * x + 1 - edge, 2 * y + 1 - edge);
+            let inside = dx * dx + dy * dy <= (edge - 4) * (edge - 4);
+            pixels.extend_from_slice(if inside { &colour } else { &[0; 4] });
+        }
+    }
+    pixels
+}
+
+#[cfg(test)]
+mod tests {
+    use eileen_platform::TrayItem;
+
+    use super::{ICON_EDGE, icon_pixels, same_shape};
+
+    fn item(id: &str, label: &str, checked: Option<bool>) -> TrayItem {
+        TrayItem { id: id.to_owned(), label: label.to_owned(), checked }
+    }
+
+    #[test]
+    fn a_menu_keeps_its_shape_when_only_labels_and_marks_change() {
+        let drawn = [item("mute", "Mute", Some(false)), item("quit", "Quit", None)];
+        let relabelled = [item("mute", "Unmute", Some(true)), item("quit", "Quit Eileen", None)];
+        assert!(same_shape(&drawn, &relabelled), "labels and marks are written in place");
+        let reordered = [item("quit", "Quit", None), item("mute", "Mute", Some(false))];
+        assert!(!same_shape(&drawn, &reordered), "another order");
+        let unchecked = [item("mute", "Mute", None), item("quit", "Quit", None)];
+        assert!(!same_shape(&drawn, &unchecked), "a toggle became a plain item");
+        assert!(!same_shape(&drawn, &drawn[..1]), "an item fewer");
+    }
+
+    #[test]
+    fn the_icon_is_a_disc_that_turns_red_when_muted() {
+        let edge = usize::try_from(ICON_EDGE).unwrap();
+        let (live, muted) = (icon_pixels(false), icon_pixels(true));
+        assert_eq!(live.len(), edge * edge * 4, "four bytes a pixel");
+        assert_eq!(muted.len(), live.len(), "the same size muted");
+        let centre = (edge / 2 * edge + edge / 2) * 4;
+        assert_eq!(muted[centre..centre + 4], [0xD0, 0x30, 0x30, 0xFF], "red when muted");
+        assert_eq!(live[centre..centre + 4], [0xE0, 0xE0, 0xE0, 0xFF], "grey when listening");
+        assert_eq!(live[..4], [0; 4], "the corner is clear");
+    }
+}
