@@ -1,0 +1,286 @@
+//! The speech process's end of the speech pipe (BUILD.md section 3.3.7, decision D81), over any
+//! byte stream: the `Hello` first, then the core's frames in and the heartbeat and replies out.
+//!
+//! [`PipeEnd`] is the protocol with no I/O and no clock: it reads the core's frames with the
+//! contracts' codec, remembers the newest audio frame it read, and writes the frames every
+//! connection needs. [`serve`] runs one connection on it and hands audio and commands to the
+//! [`Stages`] behind the pipe (the models, or the transcript stub), in the order they came.
+//!
+//! The core's bytes are untrusted: a frame the codec refuses ends the connection, since the
+//! stream is out of step after it. The connection also ends when the core closes it (the
+//! ordinary end, after which the process exits and the core decides what follows), when the core
+//! takes no byte for [`WRITE_WITHIN`] while some wait, and when it sends nothing for
+//! [`SILENT_AFTER`]. Nothing here opens the pipe or checks its server; that is the transport's
+//! half (section 3.3.7), which hands `serve` a connection it has checked.
+
+use std::io;
+use std::time::Duration;
+
+use eileen_contracts::harness::SessionToken;
+use eileen_contracts::ids::TurnId;
+use eileen_contracts::speech::{
+    AUDIO_FRAME_SAMPLES, AudioFlags, Frame, FrameBody, FrameError, FrameReader, PcmHeader,
+    SpeechCommandFrame, SpeechEventFrame, SpeechHelloFrame,
+};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
+use tokio::time::{Instant, MissedTickBehavior};
+
+/// A `Ping` goes this often, as the core's does (section 3.3.7).
+pub(crate) const PING_EVERY: Duration = Duration::from_secs(1);
+
+/// How long the core may take no byte while some wait for it: the core's own write deadline.
+pub(crate) const WRITE_WITHIN: Duration = Duration::from_secs(2);
+
+/// How long the core may send nothing. It sends a `Ping` every second and answers each of ours,
+/// so five silent seconds, the time after which the core counts a heartbeat missed (decision
+/// D83), mean the core is no longer serving the connection.
+pub(crate) const SILENT_AFTER: Duration = Duration::from_secs(5);
+
+/// The bytes one read takes at most: about half a second of audio frames.
+const READ_BYTES: usize = 16 * 1024;
+
+/// Reading stops while more than this waits for the core: two of the largest frames. The core
+/// then takes some within [`WRITE_WITHIN`] or the connection ends, so what waits stays bounded
+/// by this and one read's replies.
+const WAITING_MAX: usize = 2 * 1024 * 1024;
+
+/// Why a connection ended, other than the core closing it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum PipeError {
+    /// The core sent a frame the codec refused.
+    #[error("the core sent a frame the speech pipe refuses: {0}")]
+    Refused(#[source] FrameError),
+    /// A frame of this end's own did not encode, such as a `Hello` whose token is too long.
+    #[error("a frame for the core could not be written: {0}")]
+    Unwritable(#[source] FrameError),
+    /// Reading the connection failed.
+    #[error("reading the speech pipe failed: {0}")]
+    Read(io::ErrorKind),
+    /// Writing the connection failed.
+    #[error("writing the speech pipe failed: {0}")]
+    Write(io::ErrorKind),
+    /// The core took no byte for [`WRITE_WITHIN`] while some waited.
+    #[error("the core took nothing from the speech pipe for {} s", WRITE_WITHIN.as_secs())]
+    WriteTimedOut,
+    /// The core sent nothing for [`SILENT_AFTER`].
+    #[error("the core sent nothing on the speech pipe for {} s", SILENT_AFTER.as_secs())]
+    Silent,
+}
+
+/// One audio frame from the core: a 32 ms window at 16 kHz.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AudioIn {
+    /// What was true of the frame at capture, and whether it comes late or after a gap.
+    pub(crate) flags: AudioFlags,
+    /// The audio source; 0 is the PC microphone.
+    pub(crate) source: u16,
+    /// The frame's number among those captured since the core started.
+    pub(crate) seq: u64,
+    /// The samples.
+    pub(crate) samples: Box<[i16; AUDIO_FRAME_SAMPLES]>,
+}
+
+/// What the core sent that the stages act on.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum FromCore {
+    /// Microphone audio.
+    Audio(AudioIn),
+    /// A command.
+    Command(SpeechCommandFrame),
+}
+
+/// The protocol of one connection, with no I/O: it lives as long as the connection does, so a
+/// new connection starts from a fresh one and counts audio from nothing again.
+#[derive(Debug)]
+pub(crate) struct PipeEnd {
+    reader: FrameReader,
+    /// The newest audio frame read on this connection, 0 before the first.
+    heard: u64,
+    /// A `Ping` came and no `Pong` has answered it.
+    owes_pong: bool,
+}
+
+impl PipeEnd {
+    /// Starts a connection: appends the `Hello` with `token` to `out`, so no frame of this end
+    /// can go before it.
+    pub(crate) fn open(token: &SessionToken, out: &mut Vec<u8>) -> Result<Self, FrameError> {
+        let hello = SpeechHelloFrame { token: token.clone() };
+        Frame::new(FrameBody::Hello(hello)).encode_into(out)?;
+        Ok(Self { reader: FrameReader::for_speech(), heard: 0, owes_pong: false })
+    }
+
+    /// The number every frame this end sends carries: the newest audio frame it has read.
+    pub(crate) const fn heard(&self) -> u64 {
+        self.heard
+    }
+
+    /// Takes bytes from the front of `input`, never past the end of the current frame, and
+    /// returns how many it took and what the frame they completed asks of the stages, if
+    /// anything. A `Ping` is remembered for [`PipeEnd::pong`]; the core's `Pong` asks nothing.
+    pub(crate) fn feed(&mut self, input: &[u8]) -> Result<(usize, Option<FromCore>), FrameError> {
+        let (taken, frame) = self.reader.feed(input)?;
+        let Some(Frame { flags, source, seq, turn: _, body }) = frame else {
+            return Ok((taken, None));
+        };
+        let from_core = match body {
+            FrameBody::Audio(samples) => {
+                self.heard = seq;
+                Some(FromCore::Audio(AudioIn { flags, source, seq, samples }))
+            }
+            FrameBody::Command(command) => Some(FromCore::Command(command)),
+            FrameBody::Ping => {
+                self.owes_pong = true;
+                None
+            }
+            // The reader refuses the last three at their headers: only this end sends them.
+            FrameBody::Pong | FrameBody::Event(_) | FrameBody::Pcm { .. } | FrameBody::Hello(_) => {
+                None
+            }
+        };
+        Ok((taken, from_core))
+    }
+
+    /// Appends one `Pong` when a `Ping` waits for its answer, however many came: a `Pong`
+    /// carries nothing of a `Ping`'s. `turn` is the turn open at the newest audio frame, which
+    /// tells the core's ring whether that frame is finished with (decision D81).
+    pub(crate) fn pong(
+        &mut self,
+        turn: Option<TurnId>,
+        out: &mut Vec<u8>,
+    ) -> Result<(), FrameError> {
+        if !self.owes_pong {
+            return Ok(());
+        }
+        let turn = turn.map_or([0; 16], |turn| turn.ulid().to_bytes());
+        Frame { seq: self.heard, turn, ..Frame::new(FrameBody::Pong) }.encode_into(out)?;
+        self.owes_pong = false;
+        Ok(())
+    }
+
+    /// Appends this end's own `Ping`.
+    pub(crate) fn ping(&self, out: &mut Vec<u8>) -> Result<(), FrameError> {
+        Frame { seq: self.heard, ..Frame::new(FrameBody::Ping) }.encode_into(out)
+    }
+}
+
+/// Where the stages put what they send while they take one frame. Each frame carries the number
+/// of the audio frame it follows, so an `EndOfTurn` tells the core's ring which audio is done.
+#[derive(Debug)]
+pub(crate) struct Replies<'a> {
+    seq: u64,
+    out: &'a mut Vec<u8>,
+}
+
+impl Replies<'_> {
+    /// Sends an event. A refused one (a body over the kind's maximum) is not sent at all.
+    pub(crate) fn event(&mut self, event: SpeechEventFrame) -> Result<(), FrameError> {
+        Frame { seq: self.seq, ..Frame::new(FrameBody::Event(event)) }.encode_into(self.out)
+    }
+
+    /// Sends synthesized samples for playback. A refused frame is not sent at all.
+    pub(crate) fn pcm(&mut self, header: PcmHeader, samples: Vec<i16>) -> Result<(), FrameError> {
+        let body = FrameBody::Pcm { header, samples };
+        Frame { seq: self.seq, ..Frame::new(body) }.encode_into(self.out)
+    }
+}
+
+/// What sits behind the pipe: the models, or the transcript stub. Its calls run on the
+/// connection's task between two reads, so each returns quickly; work that takes long belongs
+/// on a thread of the stage's own.
+pub(crate) trait Stages {
+    /// Takes one audio frame, in capture order.
+    fn audio(&mut self, frame: AudioIn, replies: &mut Replies<'_>);
+    /// Takes one command.
+    fn command(&mut self, frame: SpeechCommandFrame, replies: &mut Replies<'_>);
+    /// The turn open after the audio taken so far, which each `Pong` reports.
+    fn open_turn(&self) -> Option<TurnId>;
+}
+
+/// Runs one connection until it ends: `Ok` when the core closed it.
+///
+/// Reading and writing share the task and neither waits for the other, so a long reply on its
+/// way out never keeps the core's audio from being read, which would stall both ends until a
+/// write deadline. `to_core` must deliver what it reports written without a flush, as a named
+/// pipe and a socket do.
+pub(crate) async fn serve<R, W, S>(
+    mut from_core: R,
+    mut to_core: W,
+    token: &SessionToken,
+    stages: &mut S,
+) -> Result<(), PipeError>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+    S: Stages,
+{
+    let mut out = Vec::new();
+    let mut end = PipeEnd::open(token, &mut out).map_err(PipeError::Unwritable)?;
+    let mut buf = vec![0_u8; READ_BYTES];
+    let start = Instant::now();
+    let mut ping = tokio::time::interval_at(start + PING_EVERY, PING_EVERY);
+    ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut heard_at = start;
+    let mut write_by = start + WRITE_WITHIN;
+    loop {
+        let waiting = !out.is_empty();
+        tokio::select! {
+            biased;
+            _ = ping.tick() => {
+                if heard_at.elapsed() >= SILENT_AFTER {
+                    return Err(PipeError::Silent);
+                }
+                end.ping(&mut out).map_err(PipeError::Unwritable)?;
+            }
+            () = tokio::time::sleep_until(write_by), if waiting => {
+                return Err(PipeError::WriteTimedOut);
+            }
+            wrote = to_core.write(&out), if waiting => {
+                let wrote = wrote.map_err(|error| PipeError::Write(error.kind()))?;
+                if wrote == 0 {
+                    return Err(PipeError::Write(io::ErrorKind::WriteZero));
+                }
+                drop(out.drain(..wrote.min(out.len())));
+                write_by = Instant::now() + WRITE_WITHIN;
+            }
+            read = from_core.read(&mut buf), if out.len() <= WAITING_MAX => {
+                let read = read.map_err(|error| PipeError::Read(error.kind()))?;
+                if read == 0 {
+                    return Ok(());
+                }
+                heard_at = Instant::now();
+                take(&mut end, buf.get(..read).unwrap_or_default(), stages, &mut out)?;
+            }
+        }
+        if !waiting && !out.is_empty() {
+            // The deadline counts from when bytes began to wait, then from each byte taken.
+            write_by = Instant::now() + WRITE_WITHIN;
+        }
+    }
+}
+
+/// Hands every frame in `bytes` to the stages, then answers the `Ping`s among them. The stages
+/// have taken all the audio by then, so the `Pong`'s frame number and turn describe audio they
+/// have heard, and the core's ring may drop it.
+fn take<S: Stages>(
+    end: &mut PipeEnd,
+    mut bytes: &[u8],
+    stages: &mut S,
+    out: &mut Vec<u8>,
+) -> Result<(), PipeError> {
+    // The reader takes at least one byte of a non-empty input (the `speech_frame` fuzz entry
+    // checks it), so this ends.
+    while !bytes.is_empty() {
+        let (taken, frame) = end.feed(bytes).map_err(PipeError::Refused)?;
+        bytes = bytes.get(taken..).unwrap_or_default();
+        let mut replies = Replies { seq: end.heard(), out };
+        match frame {
+            Some(FromCore::Audio(audio)) => stages.audio(audio, &mut replies),
+            Some(FromCore::Command(command)) => stages.command(command, &mut replies),
+            None => {}
+        }
+    }
+    end.pong(stages.open_turn(), out).map_err(PipeError::Unwritable)
+}
+
+#[cfg(test)]
+mod tests;
