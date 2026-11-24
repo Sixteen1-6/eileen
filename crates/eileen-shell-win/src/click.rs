@@ -61,8 +61,7 @@ impl Clicks {
 /// wrap every 49.7 days, so the age is taken by wrapping subtraction; an edge stamped after
 /// the command gives a huge age and does not vouch.
 const fn vouches(edge: u32, at: u32) -> bool {
-    let _unused = (edge, at);
-    false
+    at.wrapping_sub(edge) <= VOUCH_MS
 }
 
 #[cfg(test)]

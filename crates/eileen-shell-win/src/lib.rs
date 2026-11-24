@@ -36,8 +36,8 @@
 //!
 //! - Called by `eileen-cli` (under its Windows target table), the composition root.
 //! - May depend on `eileen-platform`, `eileen-contracts`, `eileen-stdx` and `eileen-trace`, and
-//!   on `keyring-core`, `windows-native-keyring-store`, `tray-icon`, `global-hotkey` and
-//!   `tauri-winrt-notification`.
+//!   on `windows`, `keyring-core`, `windows-native-keyring-store`, `tray-icon`, `global-hotkey`
+//!   and `tauri-winrt-notification`.
 //! - Must not depend on `eileen-cli` or `eileen-runtime`, another `-win` crate, `eileen-rt` or
 //!   rmcp, nor know vendor CLI flags (section 3.1); nor on a native library that section 4.1
 //!   keeps for other crates, such as `cpal` or `ort` (check 15).
