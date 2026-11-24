@@ -49,7 +49,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use eileen_contracts::harness::{JobBinding, SessionSpec, SessionToken, WorkerCmd, WorkerEvent};
-use eileen_contracts::ids::WorkerSessionId;
+use eileen_contracts::ids::{Untrusted, WorkerSessionId};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::speech::LanguageSupport;
 use eileen_supervisor::watch::with_deadline;
@@ -150,12 +150,7 @@ impl ClaudeWorker {
     async fn write(&mut self, line: &str) -> Result<(), DriverError> {
         let session = self.session_mut()?;
         let id = session.id;
-        let written = if session.process.io.torn {
-            Err(DriverError::Write { kind: io::ErrorKind::Interrupted })
-        } else {
-            session.process.io.write(line).await
-        };
-        if let Err(error) = written {
+        if let Err(error) = session.process.write_line(line).await {
             tracing::warn!(name: names::WORKER_FAULT, ws_id = %id, fault = %error);
             self.kill().await;
             return Err(error);
@@ -180,7 +175,7 @@ impl ClaudeWorker {
         match line {
             // The CLI writes init at each user turn: every one is checked, the first given out.
             Line::Init(init) => {
-                abandon_open(session);
+                abandon_open(&mut session.requests, session.id);
                 if let Err(reason) = check_init(&init) {
                     self.refuse(reason).await;
                     return;
@@ -192,16 +187,7 @@ impl ClaudeWorker {
                 session.init = Some(*init);
             }
             Line::Control(Message::Response { request_id, error }) => {
-                let fault = match session.requests.settle(&request_id, error) {
-                    Ok(Reply { error: None, .. }) => None,
-                    Ok(Reply { error: Some(_), .. }) => {
-                        Some("an interrupt was answered with an error")
-                    }
-                    Err(_) => Some("a control reply to a request that is not open"),
-                };
-                if let Some(fault) = fault {
-                    tracing::warn!(name: names::WORKER_FAULT, ws_id = %session.id, fault);
-                }
+                settle(&mut session.requests, session.id, &request_id, error);
             }
             // v0.1 answers no request the CLI makes.
             Line::Control(
@@ -240,37 +226,11 @@ impl WorkerDriver for ClaudeWorker {
         if self.session.is_some() {
             return Err(DriverError::AlreadyStarted);
         }
-        unsupported(&spec)?;
-        if !self.cfg.claude_exe.is_absolute() {
-            return Err(DriverError::NoExecutable);
-        }
+        preflight(&self.cfg, &spec)?;
         // An earlier session's exit and its unread events belong to it, not to this one.
         self.finish_ending().await;
         self.pending.clear();
-        let files = session_files(&spec, &self.cfg, &self.cfg.host)?;
-        let secrets = register_tokens(&self.redactor, &spec)?;
-        write_files(&files).await?;
-        let mut process = Process::spawn(&files, &self.cfg.claude_exe)?;
-        if let Err(asked) = process.wait_ready(self.cfg.init_deadline).await {
-            let id = spec.session;
-            // Ended like any session, so its tokens stay registered to its last stderr line.
-            let mut ending = Ending::new(id, process, secrets);
-            let error = match asked {
-                // Its own exit code says why, so it is waited for before any kill.
-                Asked::Ended => DriverError::EndedBeforeReady { code: ending.finish().await },
-                Asked::Failed(error) => {
-                    ending.kill();
-                    ending.finish().await;
-                    error
-                }
-            };
-            if error == DriverError::EileenNotConnected {
-                tracing::warn!(name: names::WORKER_REFUSED, ws_id = %id, reason = %error);
-            } else {
-                tracing::warn!(name: names::WORKER_FAULT, ws_id = %id, fault = %error);
-            }
-            return Err(error);
-        }
+        let (process, secrets) = launch(&self.cfg, &self.redactor, &spec, CHILD_NAME).await?;
         let pid = process.pid;
         self.session = Some(Session {
             id: spec.session,
@@ -370,7 +330,7 @@ struct Session {
 /// A session being ended. The wait it is in keeps its deadline here, so a dropped
 /// `next_event` or `send` resumes that wait where it stopped instead of starting it again.
 #[derive(Debug)]
-struct Ending {
+pub(crate) struct Ending {
     id: WorkerSessionId,
     process: Process,
     step: Step,
@@ -394,13 +354,13 @@ enum Step {
 
 impl Ending {
     /// A session whose stdout closed, waited for until [`EXIT_DEADLINE`] from now.
-    fn new(id: WorkerSessionId, process: Process, secrets: Vec<LiteralGuard>) -> Self {
+    pub(crate) fn new(id: WorkerSessionId, process: Process, secrets: Vec<LiteralGuard>) -> Self {
         Self { id, process, step: Step::Closing { until: exit_deadline() }, _secrets: secrets }
     }
 
     /// Kills the Job Object (on Linux the process group), unless it was killed already or has
     /// been seen to exit.
-    fn kill(&mut self) {
+    pub(crate) fn kill(&mut self) {
         if matches!(self.step, Step::Closing { .. }) {
             // It may have exited already, which leaves nothing to kill.
             let _killed: io::Result<()> = self.process.child.start_kill();
@@ -413,7 +373,7 @@ impl Ending {
     /// deadline in `step`. A session not seen to exit after its kill gives `None` at once,
     /// with a `worker.fault` log: its stderr stays open while it runs, and dropping its child
     /// kills its job once more.
-    async fn finish(&mut self) -> Option<i32> {
+    pub(crate) async fn finish(&mut self) -> Option<i32> {
         loop {
             match self.step {
                 Step::Closing { until } => {
@@ -475,20 +435,20 @@ async fn by_deadline<F: Future>(
 
 /// The CLI's process and its stdio.
 #[derive(Debug)]
-struct Process {
+pub(crate) struct Process {
     child: Child,
-    io: Pipes<ChildStdin, BufReader<ChildStdout>>,
-    pid: u32,
+    pub(crate) io: Pipes<ChildStdin, BufReader<ChildStdout>>,
+    pub(crate) pid: u32,
     /// The task forwarding its stderr into tracing, until `Ending::finish` has seen it end.
     stderr: Option<JoinHandle<()>>,
 }
 
 impl Process {
-    fn spawn(files: &SessionFiles, exe: &Path) -> Result<Self, DriverError> {
+    fn spawn(files: &SessionFiles, exe: &Path, name: &'static str) -> Result<Self, DriverError> {
         let spec = ChildSpec {
             env_clear: true,
             cwd: Some(files.cwd.clone()),
-            ..ChildSpec::new(CHILD_NAME, exe)
+            ..ChildSpec::new(name, exe)
                 .args(&files.argv)
                 .envs(files.env.vars())
                 .class(ChildClass::ClaudeSession)
@@ -517,14 +477,72 @@ impl Process {
         let missed = Err(Asked::Failed(DriverError::ReadyDeadline { secs: deadline.as_secs() }));
         with_deadline("claude.ready", deadline, self.io.ready()).await.unwrap_or(missed)
     }
+
+    /// Writes one line to the session's stdin. A write after one that was dropped partway is
+    /// refused, since part of that line may still be on the CLI's stdin, where this one would
+    /// join it; the caller ends the session on any error.
+    pub(crate) async fn write_line(&mut self, line: &str) -> Result<(), DriverError> {
+        if self.io.torn {
+            return Err(DriverError::Write { kind: io::ErrorKind::Interrupted });
+        }
+        self.io.write(line).await
+    }
+}
+
+/// Refuses a session before anything of an earlier one is touched: a spec asking for what the
+/// drivers do not carry out yet, or a CLI that was never located.
+pub(crate) fn preflight(cfg: &HarnessConfig, spec: &SessionSpec) -> Result<(), DriverError> {
+    unsupported(spec)?;
+    if !cfg.claude_exe.is_absolute() {
+        return Err(DriverError::NoExecutable);
+    }
+    Ok(())
+}
+
+/// Starts the session in `spec` and waits until it is ready (the module doc's `start`), for a
+/// worker and for a brain instance alike: its tokens registered with `redactor`, its run folder
+/// written, the CLI spawned under `name` and found ready within `cfg.init_deadline`. A session
+/// that is not ready in time is killed and its exit waited for before this returns, and the
+/// failure is logged with the session's id.
+pub(crate) async fn launch(
+    cfg: &HarnessConfig,
+    redactor: &Arc<Redactor>,
+    spec: &SessionSpec,
+    name: &'static str,
+) -> Result<(Process, Vec<LiteralGuard>), DriverError> {
+    let files = session_files(spec, cfg, &cfg.host)?;
+    let secrets = register_tokens(redactor, spec)?;
+    write_files(&files).await?;
+    let mut process = Process::spawn(&files, &cfg.claude_exe, name)?;
+    let Err(asked) = process.wait_ready(cfg.init_deadline).await else {
+        return Ok((process, secrets));
+    };
+    let id = spec.session;
+    // Ended like any session, so its tokens stay registered to its last stderr line.
+    let mut ending = Ending::new(id, process, secrets);
+    let error = match asked {
+        // Its own exit code says why, so it is waited for before any kill.
+        Asked::Ended => DriverError::EndedBeforeReady { code: ending.finish().await },
+        Asked::Failed(error) => {
+            ending.kill();
+            ending.finish().await;
+            error
+        }
+    };
+    if error == DriverError::EileenNotConnected {
+        tracing::warn!(name: names::WORKER_REFUSED, ws_id = %id, reason = %error);
+    } else {
+        tracing::warn!(name: names::WORKER_FAULT, ws_id = %id, fault = %error);
+    }
+    Err(error)
 }
 
 /// A session's stdin and stdout, kept apart from its process so the readiness exchange runs
 /// over an in-memory pipe in the unit tests.
 #[derive(Debug)]
-struct Pipes<W, R> {
+pub(crate) struct Pipes<W, R> {
     stdin: W,
-    stdout: Lines<R>,
+    pub(crate) stdout: Lines<R>,
     /// Whether a write was dropped partway, which may have left part of a line on stdin.
     torn: bool,
     /// The number of the last readiness request written.
@@ -605,7 +623,7 @@ enum Asked {
 
 /// The session's stdout, line by line.
 #[derive(Debug)]
-struct Lines<R> {
+pub(crate) struct Lines<R> {
     reader: R,
     /// The line being read. It keeps what was read across calls until the line is whole, so a
     /// dropped `next` loses nothing.
@@ -628,7 +646,7 @@ impl<R: AsyncBufRead + Unpin> Lines<R> {
     /// malformed. The next call gives back what a long line grew the buffer to, down to
     /// [`KEPT_LINE_CAPACITY`]. Cancel-safe: bytes are consumed from the reader only once they
     /// are in `line` or counted in `cut`, and both are kept until the line is whole.
-    async fn next(&mut self) -> Option<&[u8]> {
+    pub(crate) async fn next(&mut self) -> Option<&[u8]> {
         let end = loop {
             if self.done {
                 self.line.clear();
@@ -733,13 +751,29 @@ pub(crate) fn reply_to(line: &[u8], request_id: &str) -> Option<Result<Value, ()
     }
 }
 
-/// Abandons every control request still open on `session`: once the next turn's init arrives
-/// its reply is no longer coming.
-fn abandon_open(session: &mut Session) {
-    if session.requests.abandon_all() > 0 {
+/// Abandons every control request still open on the session `id`: once the next turn's init
+/// arrives its reply is no longer coming.
+pub(crate) fn abandon_open(requests: &mut Requests, id: WorkerSessionId) {
+    if requests.abandon_all() > 0 {
         let fault = "control requests were left unanswered until the next turn";
-        tracing::warn!(name: names::WORKER_FAULT, ws_id = %session.id, fault);
+        tracing::warn!(name: names::WORKER_FAULT, ws_id = %id, fault);
     }
+}
+
+/// Settles the open request of the session `id` that a `control_response` answers. A reply
+/// that carries an error, or matches no open request, is logged without its text.
+pub(crate) fn settle(
+    requests: &mut Requests,
+    id: WorkerSessionId,
+    request_id: &str,
+    error: Option<Untrusted<String>>,
+) {
+    let fault = match requests.settle(request_id, error) {
+        Ok(Reply { error: None, .. }) => return,
+        Ok(Reply { error: Some(_), .. }) => "an interrupt was answered with an error",
+        Err(_) => "a control reply to a request that is not open",
+    };
+    tracing::warn!(name: names::WORKER_FAULT, ws_id = %id, fault);
 }
 
 /// Refuses what the driver does not carry out yet, rather than starting a session without it.
@@ -773,7 +807,7 @@ fn register_tokens(
 
 /// Whether a session may run on: `eileen` connected (section 2.5) and no auto-memory folder
 /// reported (D77: every session runs with vendor memory off until the memory gate passes).
-fn check_init(init: &Init) -> Result<(), DriverError> {
+pub(crate) fn check_init(init: &Init) -> Result<(), DriverError> {
     if !init.connected(EILEEN_SERVER) {
         return Err(DriverError::EileenNotConnected);
     }
@@ -848,7 +882,7 @@ fn first_turn(binding: &JobBinding) -> Result<String, DriverError> {
 
 /// One stream-json user line, without its line ending, in the shape WP3's approval contract
 /// test wrote to the CLI (`worker-command.json`'s `first_user_line`).
-fn user_line(text: &str) -> String {
+pub(crate) fn user_line(text: &str) -> String {
     let line: Value = json!({
         "type": "user",
         "message": { "role": "user", "content": [{ "type": "text", "text": text }] },

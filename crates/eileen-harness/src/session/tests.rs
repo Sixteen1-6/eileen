@@ -119,7 +119,7 @@ fn computer_use_worker() -> SessionSpec {
     spec
 }
 
-fn brain() -> SessionSpec {
+pub(crate) fn brain() -> SessionSpec {
     let mut spec = base_spec(session_id(3), JobKind::Act, vec![Toolset::Brain, Toolset::Act]);
     spec.model = "claude-haiku-5-5".to_owned();
     spec.effort = Some(Effort::Low);

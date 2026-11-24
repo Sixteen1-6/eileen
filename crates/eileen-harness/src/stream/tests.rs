@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use eileen_contracts::harness::{BrainEvent, BrainSlot, WorkerEvent};
 use eileen_contracts::ids::{TurnId, Untrusted, WallTime};
-use eileen_contracts::jobs::{Cost, PlanUsage, Route};
+use eileen_contracts::jobs::{Cost, PlanUsage};
 use eileen_trace::Redactor;
 use serde_json::{Value, json};
 
@@ -618,10 +618,9 @@ fn partial_text_reaches_the_brain_and_not_the_worker() {
     let start = json!({ "type": "stream_event", "event": { "type": "message_start" } });
     assert_eq!(parse_value(&start), Line::Partial, "other partial messages");
     let events = run(PT_ALLOW);
-    let model = "claude-haiku-5-5".to_owned();
-    let ready =
-        BrainEvent::Ready { which: BrainSlot::Spare, instance: 9, route: Route::Claude, model };
-    assert_eq!(brain_events(parse_value(&events[0]), at), [ready], "init makes the brain ready");
+    let init = parse_value(&events[0]);
+    assert!(matches!(init, Line::Init(_)), "the run's first line is its init");
+    assert!(brain_events(init, at).is_empty(), "an init is no Ready: the driver's check gives it");
     let done = brain_events(parse_value(&events[10]), at);
     let [BrainEvent::TurnDone { context_tokens, is_error: false, .. }] = &done[..] else {
         panic!("a result ends the brain's turn: {done:?}")

@@ -1,9 +1,9 @@
 //! Eileen's drivers for vendor CLIs (BUILD.md sections 2.3, 2.5 and 3.3.8): Claude workers and
 //! the Claude brain, the warm pool's session lifecycle, the brain benchmark, and the Codex, ACP,
 //! `DeepSeek` and local routes as designed slots. The stream-json parser, each session's spawn
-//! files, the CLI's location, `eileen doctor claude` and the Claude worker without the pool
-//! ([`ClaudeWorker`]) are built; the brain driver, the pool and the component are stubs until
-//! WP3 builds them.
+//! files, the CLI's location, `eileen doctor claude`, the Claude worker without the pool
+//! ([`ClaudeWorker`]) and the Claude brain without the spare ([`ClaudeBrain`]) are built; the
+//! pool, the spare, recycle and the component are stubs until WP3 builds them.
 //!
 //! # Owns
 //!
@@ -34,10 +34,10 @@
 //!
 //! - Every vendor process starts through `eileen_supervisor`, in a Job Object
 //!   (`disallowed-methods` bans `Command::new`; check 14).
-//! - Only the Claude route has drivers, and every other route is `RouteUnavailable`; the Claude
-//!   brain answers `NotBuilt` until WP3 builds it (unit tests
-//!   `tests::only_the_claude_route_has_a_worker_driver` and
-//!   `tests::the_stub_claude_brain_answers_not_built_and_measures_nothing`).
+//! - Only the Claude route has drivers, and every other route is `RouteUnavailable`
+//!   (`tests::only_the_claude_route_has_a_worker_driver`,
+//!   `tests::only_the_claude_route_has_a_brain_backend`). A brain instance is `Ready` from the
+//!   same readiness check, never from an init (`eileen-stub-harness::it::brain`).
 //! - A Claude worker session is bound to a job only after `mcp_status` lists `eileen` as
 //!   connected, since the CLI writes `system/init` only after the first user line; every init
 //!   it then writes is checked, and one that does not list `eileen` as connected or reports an
@@ -210,8 +210,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 pub use brain::{
-    AnyBrain, BrainBackend, BrainBenchResult, BrainSuite, ClaudeBrain, CodexBrain, DeepSeekBrain,
-    LocalBrain, brain_benchmark, brain_for,
+    AnyBrain, BrainBackend, BrainBenchResult, BrainStart, BrainSuite, ClaudeBrain, CodexBrain,
+    DeepSeekBrain, LocalBrain, brain_benchmark, brain_for,
 };
 use eileen_contracts::config::{ApprovalsConfig, McpConfig};
 use eileen_contracts::core_io::EffectFamily;
@@ -347,6 +347,16 @@ pub enum DriverError {
     /// in clear.
     #[error("a session token could not be registered with the redactor")]
     SecretNotRegistered,
+    /// The spec given to the brain backend lacks the brain toolset, so it would start with a
+    /// worker's flags.
+    #[error("the session's spec is not a brain's")]
+    NotABrain,
+    /// The brain was sent more turns than it may hold before the CLI starts on the oldest.
+    #[error("too many turns are waiting for the brain to start on them")]
+    TurnsWaiting,
+    /// The exits of earlier brain instances were never read, so no further one is started.
+    #[error("the exits of earlier brain instances are unread")]
+    ExitsUnread,
     /// A session is already started on this driver.
     #[error("a session is already started")]
     AlreadyStarted,

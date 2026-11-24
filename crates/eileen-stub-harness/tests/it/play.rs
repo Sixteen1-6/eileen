@@ -242,12 +242,11 @@ async fn a_malformed_line_is_written_as_is() {
 #[tokio::test]
 async fn the_brain_conversation_streams_two_turns_of_deltas() {
     let (lines, code) = play("brain-two-turns.ndjson", 2).await;
+    // Neither turn's init gives a `Ready`: the driver's readiness check does, before any turn.
     let expected = [
-        "ready claude-haiku-5-5",
         "delta It is ",
         "delta half past three.",
         "turn_done is_error=false",
-        "ready claude-haiku-5-5",
         "delta You have ",
         "delta one meeting ",
         "delta at four.",

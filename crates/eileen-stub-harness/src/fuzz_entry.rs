@@ -68,29 +68,8 @@ fn round_trips(step: &StubScriptLine) -> Result<(), &'static str> {
     let (Ok(before), Ok(after)) = (serde_json::to_value(step), serde_json::to_value(again)) else {
         return Err("a loaded line does not serialise to a value");
     };
-    if same(&before, &after) { Ok(()) } else { Err("a line changed through a round trip") }
-}
-
-/// Equal JSON values, except that two floats may differ in their last bits: `serde_json` without
-/// its `float_roundtrip` feature parses a float to the nearest value only on a best effort, so
-/// printing and parsing one again can move it by a few units in the last place.
-fn same(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Number(x), Value::Number(y)) => {
-            x == y
-                || x.as_f64().zip(y.as_f64()).is_some_and(|(x, y)| {
-                    (x - y).abs()
-                        <= f64::EPSILON * 8.0 * x.abs().max(y.abs()).max(f64::MIN_POSITIVE)
-                })
-        }
-        (Value::Array(x), Value::Array(y)) => {
-            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same(x, y))
-        }
-        (Value::Object(x), Value::Object(y)) => {
-            x.len() == y.len() && x.iter().all(|(key, x)| y.get(key).is_some_and(|y| same(x, y)))
-        }
-        _ => a == b,
-    }
+    // Exact, floats included: the workspace's `serde_json` carries `float_roundtrip`.
+    if before == after { Ok(()) } else { Err("a line changed through a round trip") }
 }
 
 fn stdin_holds(data: &[u8]) -> Result<(), &'static str> {

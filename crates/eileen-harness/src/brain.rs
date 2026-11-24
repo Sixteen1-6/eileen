@@ -1,5 +1,8 @@
 //! Brain backends (sections 2.3 and 3.3.8): a warm session that answers, dispatches jobs and
-//! runs the deterministic `act` tools, and the brain benchmark (B10).
+//! runs the deterministic `act` tools, and the brain benchmark (B10). Claude's is built
+//! ([`ClaudeBrain`]); Codex, `DeepSeek` and a local model are designed slots.
+
+mod claude;
 
 use std::future::{Future, ready};
 
@@ -8,6 +11,7 @@ use eileen_contracts::ids::TurnId;
 use eileen_contracts::jobs::Route;
 use eileen_contracts::speech::LanguageSupport;
 
+pub use self::claude::{BrainStart, ClaudeBrain};
 use crate::{DriverError, HarnessConfig};
 
 /// A vendor CLI or API that can be the brain.
@@ -30,8 +34,8 @@ pub trait BrainBackend: Send {
     fn next_event(&mut self) -> impl Future<Output = Option<BrainEvent>> + Send;
 }
 
-/// Declares a brain backend whose every call answers `$error`: `NotBuilt` for the route v0.1
-/// builds, until WP3 builds it, and `RouteUnavailable` for a designed slot.
+/// Declares a brain backend for a designed slot, whose every call answers `$error`
+/// (`RouteUnavailable`).
 macro_rules! stub_brain {
     ($(#[$doc:meta])* $name:ident, $route:expr, $languages:expr, $error:expr) => {
         $(#[$doc])*
@@ -74,15 +78,6 @@ macro_rules! stub_brain {
 }
 
 stub_brain!(
-    /// The Claude brain: a warm `claude -p` session with only Eileen's tools. A stub until WP3
-    /// builds it.
-    ClaudeBrain,
-    Route::Claude,
-    LanguageSupport::Any,
-    DriverError::NotBuilt { route: Route::Claude }
-);
-
-stub_brain!(
     /// The Codex brain, a designed slot.
     CodexBrain,
     Route::Codex,
@@ -109,8 +104,8 @@ stub_brain!(
 /// Every brain backend, dispatched by variant.
 #[derive(Debug)]
 pub enum AnyBrain {
-    /// Claude.
-    Claude(ClaudeBrain),
+    /// Claude, boxed: its session and config make it far larger than the designed slots.
+    Claude(Box<ClaudeBrain>),
     /// Codex.
     Codex(CodexBrain),
     /// `DeepSeek`.
@@ -176,12 +171,12 @@ impl BrainBackend for AnyBrain {
 }
 
 /// The brain backend for `route`; `RouteUnavailable` for every route but Claude in v0.1. The
-/// harness component holds up to three, one per `BrainSlot`, and stamps every event with its
-/// process's instance.
-#[expect(clippy::missing_const_for_fn, reason = "the stub's body; WP3 locates the CLI here")]
-pub fn brain_for(route: Route, _cfg: &HarnessConfig) -> Result<AnyBrain, DriverError> {
+/// harness component holds up to three, one per `BrainSlot`, and numbers each instance it
+/// starts on one ([`BrainStart`]), which stamps every event. Claude's runs `cfg.claude_exe` and
+/// has no instance until [`ClaudeBrain::start`].
+pub fn brain_for(route: Route, cfg: &HarnessConfig) -> Result<AnyBrain, DriverError> {
     match route {
-        Route::Claude => Ok(AnyBrain::Claude(ClaudeBrain)),
+        Route::Claude => Ok(AnyBrain::Claude(Box::new(ClaudeBrain::new(cfg.clone())))),
         Route::Codex | Route::Grok | Route::DeepSeek | Route::Local => {
             Err(DriverError::RouteUnavailable { route })
         }

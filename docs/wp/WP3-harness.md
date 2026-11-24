@@ -371,11 +371,47 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `eileen-record::it::round_trip::stubs_resolve_to_exactly_the_value_written_through_the_disk_store`
   and `eileen-contracts::it::wire::a_written_float_reads_back_exactly` pass in CI with the
   feature reaching every crate through the root entry alone.
-- Next for WP3, issue #186, now that #185 is closed: in `eileen-stub-harness`, `round_trips` in
-  `fuzz_entry` compares a `stub_script` line's value before and after a print-and-parse round
-  trip with `before == after`, and `same`, which lets two floats differ by up to
-  `8 * f64::EPSILON` relative, goes with its doc comment. If the owner declines #157 and its
-  root entry is reverted, the tolerance's reason holds again and #186 closes unchanged.
+- `wp3/claude-brain` (the first half of `wp3/worker-brain`, which is split in two because its
+  second half waits for WP2): `ClaudeBrain`, the Claude `BrainBackend` without the spare
+  (sections 2.3, 3.3.8 and 6.5). `brain_for(Route::Claude)` returns it with no instance, and
+  `ClaudeBrain::start` takes a `BrainStart` (the instance's `SessionSpec`, its slot and its
+  number) and the process's `Redactor`. It starts the instance through the code a worker's
+  session starts through (`worker::claude`'s `launch`, now shared: the same files, token
+  registration, spawn in the Claude class, `initialize` and `mcp_status` within the init
+  deadline, and the same logs), refuses a spec without the brain toolset, and queues
+  `BrainEvent::Ready` with the model the spec named, before any turn. `stream::brain_events`
+  no longer maps an init to `Ready`, as section 6.5 directs. `turn` writes one user line;
+  each `system/init` makes the oldest waiting turn the one in progress and its `result` ends
+  it, so text and `TurnDone` carry the right turn id, and at most four turns wait for their
+  init. Every init is checked as a worker's is, and one that fails kills the instance, which
+  gives `Exited` and nothing else from that turn. `interrupt` is the worker's, `stop` kills the
+  Job Object, `recycle` answers `Unsupported` until the component gives an instance fresh
+  endpoints and a new number, and `brain_benchmark` still measures nothing. A failed `start`
+  queues `Exited` for its instance and returns the reason. The stub plays
+  `stub-script.ndjson` from its working folder when neither an argument nor the environment
+  names a script, and records its environment to `stub-env.ndjson` beside it, because the
+  brain's allowlist drops `EILEEN_STUB_SCRIPT` and `EILEEN_STUB_ENV_FILE`. Tests:
+  `eileen-stub-harness::it::brain` (a `Ready` before the stub has written any init, two turns
+  under their own ids with no second `Ready`, an interrupt refused before the first init and
+  written after it, `eileen` failed at `mcp_status`, a memory folder in a turn's init, a crash
+  mid-turn with its exit code, a new instance after a stop with the old one's exit still
+  given, and the recorded environment holding only the allowlist and the session's own
+  variables), and unit tests in `brain::claude::tests` for the turn bookkeeping and the
+  refusals before a spawn. This is acceptance 2's brain line and the stub half of acceptance
+  4's "the brain's holds only the allowlist".
+- Still to come as `wp3/worker-brain`, the pull request slice S1 waits for: `SessionEndpoints`
+  and `EndpointError` in `eileen-harness`, and the harness component with the Primary slot and
+  one worker, tested against a fake `SessionEndpoints`. It waits for `wp2/supervisor-callers`
+  (section 3.3.15's `component(cfg, jobs, endpoints)` takes the core's `Jobs`, which that pull
+  request adds, with `ChildSpec.job_key`) and for the amendment that hands the component the
+  process's `Redactor` (`wp3/claude-worker-review`, above). `wp3/worker-ready`, the contract
+  pull request, is independent of both and can go first.
+- Issue #186, in `wp3/claude-brain` as WP3's next `eileen-stub-harness` pull request after
+  #185: `round_trips` in `fuzz_entry` compares a `stub_script` line's value before and after a
+  print-and-parse round trip with `before == after`, and `same`, which let two floats differ by
+  up to `8 * f64::EPSILON` relative, is gone with its doc comment. The corpus replay
+  (`eileen-stub-harness::it::fuzz_corpus`) holds the round trip to exact equality. If the
+  owner declines #157 and its root entry is reverted, this change is reverted with it.
 
 ## Surprises
 
@@ -422,6 +458,11 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   in the `.cmd`, `"$basedir/node_modules/..."` in the `.ps1`), so reading the shim finds the
   binary without running node. The desktop app keeps each bundled CLI in a
   `claude-code\<version>` folder, which no npm or native layout uses.
+
+- The brain's constructed allowlist drops every variable a test could use to name the stub's
+  script, and the command line is the harness's own, so `ClaudeBrain` could not be pointed at
+  a script the way `ClaudeWorker` is. The stub now also looks in its working folder, which is
+  the one thing of a brain instance a test controls.
 
 ## Decisions
 
@@ -560,6 +601,27 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   until it merges, a live job does not bind. The replayer (section 3.3.16, WP1) serves `Ready`
   after a `Start`, `Init` after the `Bind` and a `Refused` with its `Exited` in place, and
   D77's `NotesVersion` rides on `Ready`.
+- `brain_for` keeps section 3.3.8's signature, `(route, cfg)`, so the process's `Redactor`
+  reaches the Claude brain through `ClaudeBrain::start`, with the `BrainStart` the trait has no
+  method for. A backend built with a redactor of its own would register each instance's tokens
+  where no log sink looks. The pull request suggests giving `brain_for` the redactor, as
+  `worker_for` has it, in the amendment that gives it to `component`.
+- A brain turn's id is taken at the turn's `system/init`, not at the `result` before it. The
+  CLI writes an init at every user turn (recorded), while what it writes for a turn cut short
+  by an interrupt is not recorded yet (acceptance 3's owner-run check). Counting results would
+  give a turn that ended without one's id to the next turn's text. If the CLI turns out to
+  answer two queued user lines in one turn, with one init, the second turn's id would never
+  be used; the owner-run check settles it.
+- A failed `ClaudeBrain::start` gives `Exited` through `next_event` as well as its error, for
+  every failure once an instance number is taken (a spec that is not a brain's, a CLI not
+  located, a failed spawn, readiness), since section 3.3.8 has a brain that fails its start
+  give `Exited`, which the core handles as a crash. The exits of earlier instances stay
+  queued across a `start`, at most four of them, after which `start` answers `ExitsUnread`;
+  a worker's `start` drops them, because a worker's events carry no instance number.
+- A brain instance's refusals and faults are logged as `worker.refused` and `worker.fault`
+  with its `ws_` id, since it is a Claude session started by the same code. A brain-named
+  event would be a new name in `eileen-trace`'s registry.
+- `AnyBrain::Claude` holds a `Box<ClaudeBrain>`, as `AnyWorker::Claude` holds its driver.
 
 ## Outcome
 

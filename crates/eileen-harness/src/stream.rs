@@ -24,8 +24,9 @@
 //! - A `rate_limit_event` reports one window of the plan; [`PlanWindows`] keeps both and gives
 //!   the contract's [`PlanUsage`], so the mappings give no event for it.
 //! - A failed sign-in is read from the `result` event, never from the exit code.
-//! - The CLI writes `system/init` again at the start of every user turn, so the mappings give an
-//!   `Init` or a `Ready` for each one; the driver passes on the first and checks the rest.
+//! - The CLI writes `system/init` again at the start of every user turn, so the worker mapping
+//!   gives an `Init` for each one; the driver passes on the first and checks the rest. The brain
+//!   mapping gives none: a brain is `Ready` from its driver's readiness check (section 3.3.8).
 //! - The stdio control protocol's lines (`control_request`, `control_response`,
 //!   `control_cancel_request`) travel on the same stdout and are [`Line::Control`], parsed by
 //!   [`control`].
@@ -36,7 +37,7 @@ use std::borrow::Cow;
 
 use eileen_contracts::harness::{BrainEvent, BrainSlot, WorkerEvent};
 use eileen_contracts::ids::{Personal, TurnId, Untrusted, WallTime};
-use eileen_contracts::jobs::{Cost, PlanUsage, Route};
+use eileen_contracts::jobs::{Cost, PlanUsage};
 use eileen_trace::Redactor;
 use serde_json::Value;
 
@@ -476,15 +477,13 @@ pub struct BrainAt {
 
 /// The brain events a line gives. The brain speaks from partial messages, so text comes only
 /// from [`Line::TextDelta`]; a delta or a result with no turn in progress gives nothing, and a
-/// rate-limit line goes through [`PlanWindows`] first.
+/// rate-limit line goes through [`PlanWindows`] first. An init gives nothing: the CLI writes it
+/// only after a turn's user line, so `Ready` comes from the driver, which found the session
+/// ready before any turn (section 3.3.8).
 #[must_use]
 pub fn brain_events(line: Line, at: BrainAt) -> Vec<BrainEvent> {
-    let BrainAt { which, instance, turn } = at;
+    let BrainAt { instance, turn, .. } = at;
     match line {
-        Line::Init(init) => {
-            let Init { model, .. } = *init;
-            vec![BrainEvent::Ready { which, instance, route: Route::Claude, model }]
-        }
         Line::TextDelta(text) => {
             turn.map(|turn| BrainEvent::TextDelta { instance, turn, text }).into_iter().collect()
         }
@@ -498,7 +497,8 @@ pub fn brain_events(line: Line, at: BrainAt) -> Vec<BrainEvent> {
             })
             .into_iter()
             .collect(),
-        Line::Assistant(_)
+        Line::Init(_)
+        | Line::Assistant(_)
         | Line::RateLimit(_)
         | Line::ToolResults(_)
         | Line::Partial

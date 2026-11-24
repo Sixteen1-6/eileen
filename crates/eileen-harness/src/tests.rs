@@ -4,13 +4,14 @@ use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 
 use eileen_contracts::core_io::EffectFamily;
+use eileen_contracts::ids::TurnId;
 use eileen_contracts::jobs::Route;
 use eileen_contracts::speech::LanguageSupport;
 use eileen_trace::Redactor;
 
 use crate::{
-    AnyWorker, BrainBackend, BrainSuite, DriverError, HarnessConfig, WorkerDriver, brain_benchmark,
-    brain_for, component, worker_for,
+    AnyBrain, AnyWorker, BrainBackend, BrainSuite, DriverError, HarnessConfig, WorkerDriver,
+    brain_benchmark, brain_for, component, worker_for,
 };
 
 /// The output of a future that is ready at once, as every stub driver's is.
@@ -45,14 +46,31 @@ fn a_claude_worker_without_a_session_reports_any_language_and_no_events() {
 }
 
 #[test]
-fn the_stub_claude_brain_answers_not_built_and_measures_nothing() {
+fn only_the_claude_route_has_a_brain_backend() {
+    for route in Route::ALL {
+        let brain = brain_for(route, &HarnessConfig::default());
+        if route == Route::Claude {
+            assert!(matches!(brain, Ok(AnyBrain::Claude(_))), "v0.1 builds Claude");
+        } else {
+            let refused = Some(DriverError::RouteUnavailable { route });
+            assert_eq!(brain.err(), refused, "{route:?} is a designed slot");
+        }
+    }
+}
+
+#[test]
+fn a_claude_brain_without_an_instance_takes_no_turn_and_measures_nothing() {
     let mut brain = brain_for(Route::Claude, &HarnessConfig::default()).unwrap();
-    let not_built = Err(DriverError::NotBuilt { route: Route::Claude });
-    assert_eq!(at_once(brain.interrupt()), not_built, "nothing to interrupt until WP3");
+    assert_eq!(brain.route(), Route::Claude, "its route");
+    assert_eq!(brain.languages(), LanguageSupport::Any, "Claude reports any language");
+    let no_session = Err(DriverError::NoSession);
+    let turn = TurnId::from_parts(1, 1);
+    assert_eq!(at_once(brain.turn(turn, "What time is it?".to_owned())), no_session, "no turn");
+    assert_eq!(at_once(brain.interrupt()), no_session, "nothing to interrupt");
+    assert!(at_once(brain.next_event()).is_none(), "no instance, so no event");
     let result = at_once(brain_benchmark(&mut brain, &BrainSuite::default()));
     assert_eq!(result.route, Route::Claude, "the benchmarked route");
-    assert_eq!(result.first_word_p50_ms, None, "the stub measures nothing");
-    assert!(brain_for(Route::Local, &HarnessConfig::default()).is_err(), "a local brain is a slot");
+    assert_eq!(result.first_word_p50_ms, None, "the benchmark measures nothing yet");
 }
 
 #[test]

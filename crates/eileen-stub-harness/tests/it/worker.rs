@@ -37,7 +37,7 @@ use tokio::time::timeout;
 
 /// How long a call may take before the test calls the driver hung: a guard, far above anything
 /// a working stub needs, never a measurement.
-const HANG: Duration = Duration::from_secs(20);
+pub(crate) const HANG: Duration = Duration::from_secs(20);
 
 /// The init deadline of the test whose stub never reports `eileen` connected: short, and in
 /// whole seconds, which the error names. It is a real wait. Paused tokio time cannot stand in
@@ -55,7 +55,8 @@ const SHIM_TOKEN: &str = "shim-token-for-the-stub";
 const HOOK_TOKEN: &str = "hook-token-for-the-stub";
 
 /// The `PATH` the user's environment holds, which a worker gets as it is.
-const USER_PATH: &str = if cfg!(windows) { r"C:\eileen-test\bin" } else { "/eileen-test/bin" };
+pub(crate) const USER_PATH: &str =
+    if cfg!(windows) { r"C:\eileen-test\bin" } else { "/eileen-test/bin" };
 
 /// Variables the user's environment holds that the worker denylist removes (section 2.12).
 const DENIED: [(&str, &str); 6] = [
@@ -69,7 +70,7 @@ const DENIED: [(&str, &str); 6] = [
 
 /// The variables Eileen sets in every session after the policy has run, whatever the user's
 /// environment held (`eileen_harness::session`).
-const SESSION_VARS: [&str; 8] = [
+pub(crate) const SESSION_VARS: [&str; 8] = [
     "ENABLE_CLAUDEAI_MCP_SERVERS",
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
     "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING",
@@ -80,16 +81,16 @@ const SESSION_VARS: [&str; 8] = [
     "TRACEPARENT",
 ];
 
-fn script(name: &str) -> PathBuf {
+pub(crate) fn script(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/harness-scripts").join(name)
 }
 
 /// A fresh folder of this test's own under the system's temporary folder, removed on drop, so
 /// no run leaves its settings file or the stub's environment record behind.
-struct Scratch(PathBuf);
+pub(crate) struct Scratch(PathBuf);
 
 impl Scratch {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("eileen-worker-{}-{n}", std::process::id()));
@@ -295,7 +296,7 @@ fn recorded_envs(dir: &Path) -> Vec<BTreeMap<String, String>> {
 }
 
 /// Runs `test` on a runtime of its own with tracing captured, for the tests that check a log.
-fn with_logs<F: Future>(test: F) -> (F::Output, Captured) {
+pub(crate) fn with_logs<F: Future>(test: F) -> (F::Output, Captured) {
     capture(|| {
         tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(test)
     })
@@ -303,7 +304,7 @@ fn with_logs<F: Future>(test: F) -> (F::Output, Captured) {
 
 /// The `reason` of each `worker.refused` event captured, each checked to carry the session's
 /// id and a reason alone, so no text the CLI wrote and no path reaches the log.
-fn refusals(captured: &Captured) -> Vec<String> {
+pub(crate) fn refusals(captured: &Captured) -> Vec<String> {
     captured
         .events_named(names::WORKER_REFUSED)
         .iter()
@@ -316,7 +317,7 @@ fn refusals(captured: &Captured) -> Vec<String> {
 }
 
 /// The `fault` of each `worker.fault` event captured.
-fn faults(captured: &Captured) -> Vec<String> {
+pub(crate) fn faults(captured: &Captured) -> Vec<String> {
     captured
         .events_named(names::WORKER_FAULT)
         .iter()

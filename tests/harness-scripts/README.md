@@ -36,8 +36,11 @@ never the CLI's, and `eileen-stub-harness::it::corpus` fails on one in any `even
 | `brain-two-turns.ndjson` | A brain conversation of two turns, each streamed as text deltas and ended by a `result` | `stream-events.json`'s `system/init` (with no tools, as the brain runs) and `result`, and the assistant message shape of `stream-pt-allow.json`. The approval runs did not pass `--include-partial-messages`, so no `stream_event` line was recorded; those lines follow the Anthropic streaming events the CLI wraps (`message_start`, `content_block_start`, `content_block_delta` with `text_delta`, `content_block_stop`, `message_delta`, `message_stop`), as `docs/research/2026-10-subscription-harnesses.md` describes them. The owner-run recording replaces them |
 
 `ClaudeWorker` runs jobs (`eileen-stub-harness::it::worker`) against `worker-hello.ndjson`,
-`worker-skill.ndjson` and `worker-crash.ndjson`, and against the `driver-` scripts below, which
-only it plays. Every script here follows the real CLI's order: CLI 2.1.316 writes nothing on
+`worker-skill.ndjson` and `worker-crash.ndjson`, and against the `driver-` scripts below.
+`ClaudeBrain` runs turns (`eileen-stub-harness::it::brain`) against `brain-two-turns.ndjson`,
+and against `worker-crash.ndjson`, `driver-no-eileen.ndjson` and `driver-memory-path.ndjson`
+for an exit mid-turn, a server that failed and a memory folder in an init, which the CLI
+writes the same way for a brain. Every script here follows the real CLI's order: CLI 2.1.316 writes nothing on
 stdout, `system/init` included, until its first user line arrives (`docs/wp/WP3-harness.md`,
 "Surprises"), so each script waits for the first user line before its init, and writes init
 again at each later turn. Before that line the driver asks `initialize` and `mcp_status`, which

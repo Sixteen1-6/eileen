@@ -8,7 +8,10 @@ use std::sync::mpsc;
 use serde_json::Value;
 
 use crate::play::{self, Input, Request};
-use crate::{Ending, InputError, RunError, SCRIPT_ARG, ScriptError, load, script_path};
+use crate::{
+    ENV_FILE, Ending, InputError, RunError, SCRIPT_ARG, SCRIPT_FILE, ScriptError, load,
+    script_path, sources,
+};
 
 /// Plays `script` with `inputs` already read and stdin closed after them, and gives its stdout
 /// lines and how it ended.
@@ -62,6 +65,33 @@ fn the_argument_names_the_script_before_the_environment() {
     );
     assert_eq!(script_path(args(&[SCRIPT_ARG]), None), None, "the flag without a path");
     assert_eq!(script_path(args(&[]), Some(OsString::new())), None, "an empty variable");
+}
+
+#[test]
+fn with_no_script_named_the_working_folders_script_plays_and_records_beside_it() {
+    let named = Some(PathBuf::from("a.ndjson"));
+    let record = Some(OsString::from("env.ndjson"));
+    assert_eq!(
+        sources(named.clone(), record.clone(), true),
+        Some((PathBuf::from("a.ndjson"), Some(PathBuf::from("env.ndjson")))),
+        "a named script wins over the folder's, and records where the variable says"
+    );
+    assert_eq!(
+        sources(named, None, true),
+        Some((PathBuf::from("a.ndjson"), None)),
+        "a named script records nothing unless the variable names a file"
+    );
+    assert_eq!(
+        sources(None, None, true),
+        Some((PathBuf::from(SCRIPT_FILE), Some(PathBuf::from(ENV_FILE)))),
+        "a brain's allowlist drops both variables: the folder's script, recorded beside it"
+    );
+    assert_eq!(
+        sources(None, record, true),
+        Some((PathBuf::from(SCRIPT_FILE), Some(PathBuf::from("env.ndjson")))),
+        "the variable still names the record"
+    );
+    assert_eq!(sources(None, Some(OsString::new()), false), None, "no script anywhere");
 }
 
 #[test]
