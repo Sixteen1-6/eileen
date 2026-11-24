@@ -4,8 +4,7 @@
 //! The model holds section 2.5's graph as a table of edges, each job's state and approval
 //! deadline, its name, slug and fan-out ordinal, the jobs dropped to make room and the
 //! refusals, the decline at the approval deadline, a restart, the job a cancel names, and
-//! where a coding job works. How `Core::step` drives the registry is checked by the core's own
-//! tests (`tests::jobs`), not by this model yet.
+//! where a coding job works. `core_step` holds the other half: `Core::step` with many jobs.
 
 use std::collections::BTreeMap;
 
@@ -20,6 +19,9 @@ use eileen_core::lifecycle::{
 use proptest::prelude::*;
 use proptest::sample::select;
 use proptest_state_machine::{ReferenceStateMachine, StateMachineTest, prop_state_machine};
+
+mod core_step;
+mod ports;
 
 /// 2026-01-01T00:00:00Z, in microseconds: the model's clock starts here.
 const START_US: i64 = 1_767_225_600_000_000;

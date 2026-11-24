@@ -16,7 +16,7 @@ use eileen_contracts::bus::SpeakCause;
 use eileen_contracts::config::{Humor, Verbosity};
 use eileen_contracts::core_io::{AudioCmd, Earcon, Effect};
 use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot};
-use eileen_contracts::ids::{SpeakId, TurnId};
+use eileen_contracts::ids::{JobId, SpeakId, TurnId};
 use eileen_contracts::jobs::{Depth, TurnAuthority};
 
 use crate::clauses::Cutter;
@@ -46,6 +46,8 @@ pub(crate) struct Live {
     transcript: String,
     /// The depth the user's words set, an L1 override such as "think hard about this".
     depth: Option<Depth>,
+    /// The job "it" meant when the user spoke: the one Eileen had just announced.
+    announced: Option<JobId>,
     cutter: Cutter,
     /// The reply's utterance, once it started.
     speak: Option<SpeakId>,
@@ -71,12 +73,21 @@ impl Brain {
     pub(crate) fn live_depth(&self) -> Option<Depth> {
         self.live.as_ref().and_then(|live| live.depth)
     }
+
+    /// The job Eileen had just announced when the turn in flight was heard, which a pronoun in
+    /// it names first (section 2.5). It is taken when the turn is routed, so how long the brain
+    /// takes to call `jobs_control` changes nothing.
+    pub(crate) fn live_announced(&self) -> Option<JobId> {
+        self.live.as_ref().and_then(|live| live.announced)
+    }
 }
 
 impl Core {
-    /// Sends `turn` to the primary brain, with the depth the user's words set, if any. A turn
-    /// still in flight is interrupted, and when it had not answered yet the new turn holds
-    /// both utterances, with the weaker authority and either one's depth.
+    /// Sends `turn` to the primary brain, with the depth the user's words set, if any, and
+    /// keeps the job Eileen had just announced, which "it" in these words means. A turn still
+    /// in flight is interrupted, and when it had not answered yet the new turn holds both
+    /// utterances, with the weaker authority, either one's depth, and the job announced when
+    /// the earlier one was heard if none is now.
     pub(crate) fn send_brain_turn(
         &mut self,
         cx: &mut Cx<'_>,
@@ -85,15 +96,17 @@ impl Core {
         authority: TurnAuthority,
         depth: Option<Depth>,
     ) {
+        let announced = self.announced(cx.now);
         let unanswered = self.interrupt_brain(cx).filter(|old| old.speak.is_none());
         // `Ambient` orders after `Addressed`, so the larger is the weaker.
-        let (words, authority, depth) = match unanswered {
+        let (words, authority, depth, announced) = match unanswered {
             Some(old) => (
                 format!("{} {transcript}", old.transcript),
                 old.authority.max(authority),
                 depth.or(old.depth),
+                announced.or(old.announced),
             ),
-            None => (transcript.to_owned(), authority, depth),
+            None => (transcript.to_owned(), authority, depth, announced),
         };
         let heard = self.turns.take_heard();
         let message = self.message(&words, heard.as_deref());
@@ -110,6 +123,7 @@ impl Core {
             authority,
             transcript: words,
             depth,
+            announced,
             cutter: Cutter::default(),
             speak: None,
             silenced: false,

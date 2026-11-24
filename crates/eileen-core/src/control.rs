@@ -1,9 +1,9 @@
 //! Changing a job the user names (BUILD.md section 2.5): `jobs_control` from the brain's turn in
 //! flight steers, reroutes, focuses or cancels it, and a spoken "cancel" names it on the fast
 //! path. Which job a request names is `lifecycle::Registry::pick`: an explicit name, slug or
-//! ordinal, a kind word, a route word, then for a pronoun the job announced just before, the
-//! focus job and the most recent. Several fitting jobs with none in focus mean one question,
-//! and a name that fits none is said so.
+//! ordinal, a kind word, a route word, then for a pronoun the job announced just before the
+//! request was heard, the focus job and the most recent. Several fitting jobs with none in
+//! focus mean one question, and a name that fits none is said so.
 //!
 //! Steer is an interrupt followed by a new user turn with the words, sent to the job's bound
 //! session; before the session is ready the words wait and go with the task. Each worker
@@ -75,7 +75,8 @@ impl Core {
         let turn = self.acting_turn(request, "Only something the user asked can change a job.")?;
         let args: JobsControl = serde_json::from_value(request.args.get().clone())
             .map_err(|_| refusal("That job request was not valid."))?;
-        let id = match self.jobs.registry.pick(Some(&args.job), self.announced(cx.now)) {
+        // The job announced when the user spoke, not when the brain's call arrives.
+        let id = match self.jobs.registry.pick(Some(&args.job), self.brain.live_announced()) {
             Pick::One(id) => id,
             Pick::Ask(ids) => return Err(text_result(self.which_one(&ids), true, None)),
             Pick::Nothing => return Err(refusal(NOT_FOUND)),
@@ -249,7 +250,8 @@ impl Core {
     }
 
     /// The job Eileen announced last, while "it" can still mean it: no reply since, and
-    /// within the follow-up window of the announcement's end.
+    /// within the follow-up window of the announcement's end. `now` is when the request was
+    /// heard: the fast path asks as it routes the turn, and a brain turn keeps the answer.
     pub(crate) fn announced(&self, now: MonoTime) -> Option<JobId> {
         let last = self.last_spoken.as_ref()?;
         let window = u64::from(self.config.config.conversation.follow_up_s);

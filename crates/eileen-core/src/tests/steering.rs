@@ -5,14 +5,16 @@
 //! the helpers here serve them all.
 
 use eileen_contracts::bus::{BusEvent, CancelSource, SpeakCause};
-use eileen_contracts::core_io::{Effect, Input, ToolCallRequest};
+use eileen_contracts::core_io::{Effect, Input, PlaybackEvent, TimerId, ToolCallRequest};
 use eileen_contracts::harness::{SessionSpec, WorkerCmd, WorkerEvent};
 use eileen_contracts::ids::{JobId, ToolName, TurnId, Untrusted, WorkerSessionId};
 use eileen_contracts::jobs::{Job, JobStatus, Taint};
+use eileen_contracts::speech::VoiceEvent;
 use serde_json::{Value, json};
 
 use super::jobs::{BRAIN, addressed, dispatch_from, finished, init, tool_reply};
-use super::{Harness, ask_brain, done, events};
+use super::{Harness, ask_brain, done, events, spoken};
+use crate::announce::Announcement;
 
 /// A `jobs_control` call from the brain's shim, for `turn`.
 pub(super) fn control(turn: TurnId, args: Value) -> Input {
@@ -407,4 +409,80 @@ fn spoken_words_name_a_job_by_kind_ask_between_two_and_say_when_none_fits() {
             .any(|e| matches!(e, BusEvent::JobCancelled { job, .. } if *job == two)),
         "a route word: the focus moved to the newest, the hotel search: {effects:?}"
     );
+}
+
+/// Two running jobs, the report and then the price check, which holds the focus, and a line
+/// about the report that Eileen has just finished saying; returns the two jobs. Every
+/// announcement the core makes today is about a job that has ended, which a cancel passes
+/// over, so the line is queued here by hand, as the blocked and approval lines of section 2.5
+/// will be.
+fn the_report_announced_while_the_price_check_has_the_focus(h: &mut Harness) -> (JobId, JobId) {
+    let (report, session) = start(h, "general", "the report");
+    h.step(Input::Worker(session, init()));
+    let (price, _) = start(h, "research", "the price check");
+    assert!(row(h, price).focus && !row(h, report).focus, "the focus is on the newer job");
+    let text = "The report is waiting on a download.".to_owned();
+    h.core.announcements.push(Announcement { job: report, text });
+    h.wait(2_000);
+    let effects = h.step(Input::Timer(TimerId(9_999)));
+    let (speak, clauses) = spoken(&effects).first().cloned().expect("announced after the quiet");
+    for clause in 0..clauses.len() {
+        let clause = u16::try_from(clause).unwrap();
+        h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause, chars: 10, samples: 100 }));
+    }
+    h.step(Input::Playback(PlaybackEvent::Drained { speak }));
+    (report, price)
+}
+
+/// The jobs a step cancelled, with who cancelled each.
+fn cancelled(effects: &[Effect]) -> Vec<(JobId, CancelSource)> {
+    events(effects)
+        .into_iter()
+        .filter_map(|e| {
+            if let BusEvent::JobCancelled { job, by } = e { Some((*job, *by)) } else { None }
+        })
+        .collect()
+}
+
+#[test]
+fn it_means_the_job_announced_when_the_request_was_heard_however_late_the_brain_calls() {
+    let mut h = Harness::new();
+    let (report, price) = the_report_announced_while_the_price_check_has_the_focus(&mut h);
+    // Heard 3 s after the line ended, inside the 8 s in which "it" means the report.
+    h.wait(2_600);
+    let turn = ask_brain(&mut h, "Eileen, please cancel it");
+    // The brain's call arrives 12 s after the line ended, long after those 8 s.
+    h.wait(9_000);
+    let effects = h.step(control(turn, json!({ "job": { "name": "it" }, "action": "cancel" })));
+    assert_eq!(
+        cancelled(&effects),
+        [(report, CancelSource::Voice)],
+        "the job announced when the user spoke, not the focus job: {effects:?}"
+    );
+    assert_eq!(row(&h, price).status, JobStatus::Queued, "the focus job goes on");
+}
+
+#[test]
+fn a_request_merged_into_a_later_turn_keeps_the_job_it_meant() {
+    let mut h = Harness::new();
+    let (report, _) = the_report_announced_while_the_price_check_has_the_focus(&mut h);
+    h.wait(2_600);
+    ask_brain(&mut h, "Eileen, please cancel it");
+    // The brain has not answered when the user adds to the request, 10 s after the line ended:
+    // the new turn holds both utterances, and "it" still means what it meant when it was said.
+    h.wait(6_600);
+    let turn = ask_brain(&mut h, "Eileen, right away");
+    h.wait(2_000);
+    let effects = h.step(control(turn, json!({ "job": { "name": "it" }, "action": "cancel" })));
+    assert_eq!(cancelled(&effects), [(report, CancelSource::Voice)], "the report: {effects:?}");
+}
+
+#[test]
+fn it_means_the_focus_job_when_the_request_was_heard_after_the_follow_up_window() {
+    let mut h = Harness::new();
+    let (_, price) = the_report_announced_while_the_price_check_has_the_focus(&mut h);
+    h.wait(8_600);
+    let turn = ask_brain(&mut h, "Eileen, please cancel it");
+    let effects = h.step(control(turn, json!({ "job": { "name": "it" }, "action": "cancel" })));
+    assert_eq!(cancelled(&effects), [(price, CancelSource::Voice)], "the focus job: {effects:?}");
 }

@@ -339,27 +339,44 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `FirstRun` as `Voice`, no variant for `ClaudeSession`, `JobEvent` and `Connector`), says a
   cancel from a CLI turn is recorded as `Voice` today as well as a typed one, and keeps a
   provisional D79 line. The code and its tests are in items 2 and 4 of Next.
+- `wp1/job-model` (#PRNUM): acceptance 3's other half, and the two fixes from review of #190.
+  `tests/it/job_model/core_step.rs` drives `Core::step` with many jobs on 256 random sequences
+  of up to 120 commands: a `jobs_dispatch` of one job or a fan-out of two, three or eight in
+  either mode, a session's `Init`, `TurnDone` (errored or not) and `Exited`, a `jobs_control`
+  steer, reroute, focus and cancel naming a job by id or as "it", a cancel from the HUD, and a
+  restart from `snapshot()` read back from JSON, with the monotonic clock and the random numbers
+  starting again. A second reference model (`core_step/model.rs`), written from section 2.5
+  and the decisions below, says what each command causes: the `Job*` bus events and the worker
+  commands in order, and whether the call is refused (16 live sessions, 32 unfinished jobs, a
+  job that is finished or has no worker, a worker eight turns behind). After every command the
+  core's kept jobs are the model's (state, name, ordinal, parent, kind, session, the one focus
+  job), the last row persisted for each kept job equals the job the core holds, each job's
+  successive rows follow the graph (invariant 5), no dropped job's row is unfinished (invariant
+  4), and no job or session id comes twice across restarts (invariant 12). The core agreed
+  with the model on every sequence; a core changed to complete a fan-out only on a second
+  completed agent is caught. The core now takes the announced job once, when it routes the
+  turn (section 2.5): `send_brain_turn` keeps `announced(cx.now)` on the brain's `Live`, and
+  `control` passes that to `Registry::pick`. Tests:
+  `eileen-core::it::job_model::core_step::the_core_agrees_with_the_reference_model`,
+  `eileen-core::tests::steering::it_means_the_job_announced_when_the_request_was_heard_however_late_the_brain_calls`
+  (announced at t, heard at t + 3 s, called at t + 12 s: `JobCancelled` for the announced job),
+  `eileen-core::tests::steering::a_request_merged_into_a_later_turn_keeps_the_job_it_meant`,
+  `eileen-core::tests::steering::it_means_the_focus_job_when_the_request_was_heard_after_the_follow_up_window`
+  and
+  `eileen-core::lifecycle::tests::a_kind_word_that_fits_two_fan_outs_asks_or_picks_the_parent_of_the_agent_followed`
+  (`choose`'s parent arm). Still open from this item: the simulator's checks of invariants 4,
+  5 and 12 with a core restart in the world, a pull request of its own (item 2 of Next), since
+  it changes `world.rs`, `run.rs` and `inputs.rs`, which `wp1/speech-late` (#195) also changes.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
      of a named command spoken while the speech process restarts and acted on once from the
      replay; WP4's first part added `SpeechStarted.replayed` (#136).
-  2. `wp1/job-model`: acceptance 3's other half, `tests/it/job_model.rs` driving `Core::step`
-     with many jobs (dispatch and fan-out, `Init` or `Ready`, `TurnDone` and `Exited`, steer,
-     reroute, cancel, a restart from `snapshot()`) against the reference model's rows and
-     events, and the simulator's checks of invariants 4, 5 and 12 with a core restart in the
-     world. This pull request, or whichever WP1 pull request touches `control.rs` or
-     `lifecycle` first, also takes two fixes from review of #190. The core takes the announced
-     job once, when it routes the turn: `send_brain_turn` keeps `self.announced(cx.now)` on the
-     brain's `Live`, and `control` passes that to `Registry::pick` instead of reading
-     `announced` when the call arrives (section 2.5), tested in `tests::steering` with job A
-     announced ending at t, the focus on B, "cancel it" heard at t + 3 s and sent to the brain,
-     and `jobs_control { job: "it", action: cancel }` arriving at t + 12 s, giving
-     `JobCancelled` for A, not B. And a test in `lifecycle::tests` of `choose`'s parent arm: in
-     the two coding fan-outs of
-     `an_ordinal_or_an_agents_name_picks_the_agent_of_the_fan_out_in_focus`, "the coding job"
-     gives `Pick::Ask(vec![second, first])` with no focus and `Pick::One(first)` with the focus
-     on `first_one`.
+  2. `wp1/sim-jobs`: the simulator's checks of invariants 4, 5 and 12 as named functions in
+     `eileen-sim::invariants`, checked after every step, with a core restart in the world (a
+     new core from `snapshot()`, its workers gone with it) that the generator draws and a
+     regression can replay, each proved by a hand-built trace that breaks it. It follows
+     `wp1/speech-late`, which changes the same files of the world.
   3. Invariants 2, 3 and 9 in the world's check after every step, with the generator pacing
      barge-in windows at 32 ms (acceptance 1), once #151 is fixed. Invariant 9's microphone
      part waits for the core to act on `MicInUseElsewhere` (#152), and the enumeration gains a
@@ -454,6 +471,14 @@ Every pull request also meets the rules section 6.1 sets for every package.
   runs from the start as instance 1, as the runtime starts it before the core's first step.
 - A memory reading is due every 5 s of virtual time and goes before a timer or a part's answer
   only when strictly earlier, so the readings never reorder what the slice tests deliver.
+
+- No unfinished job is announced yet: every line the core queues is about a job that has
+  ended (a completion, a failure, a loss), and a cancel, focus, steer or reroute passes over a
+  finished job. So "it" right after an announcement names a job through `Core::step` only once
+  the blocked, approval and narration lines of section 2.5 exist. Until then
+  `tests::steering` queues a line about a running job by hand to show the rule.
+- The contracts have no `WorkerEvent::Ready` yet (it comes with WP3's follow-up to #161 and
+  the warm pool), so the model test binds on `Init`, as the core does today.
 
 - The core strips the assistant's name (at the start or the end of the turn) before it calls
   the resolver, and passes the lower-cased words that remain.
@@ -611,10 +636,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - Section 2.5 listed "it right after an announcement" last among the pronoun rules; the core
   tries it first for a pronoun, since the focus job would otherwise always win, and only for
   an unfinished job announced within `conversation.follow_up_s` with no reply since. Section
-  2.5 gives that order since #190. `control` reads that window when the brain's `jobs_control`
-  call arrives, so a slow brain can carry a request heard inside it past its end; section 2.5
-  runs it to when the request was heard since the follow-up to #190, and item 2 of Next keeps
-  the announced job on the brain turn. `pick` passes over finished jobs because its callers
+  2.5 gives that order since #190, and runs the window to when the request was heard: the brain
+  turn keeps the announced job from the moment it is routed, and `control` uses that, however
+  late the brain's `jobs_control` call arrives (`wp1/job-model`). A turn that replaces one the
+  brain had not answered holds both utterances, so it keeps the job announced when the earlier
+  one was heard unless a job is announced now. `pick` passes over finished jobs because its callers
   cancel, focus, steer and reroute; a request about what a job did names finished jobs too
   (section 2.5), which `show_changes`, `keep` and `undo` need when they are built. Names
   match after the articles and the words "job", "task", "please" and "now" are dropped. Kind
@@ -697,6 +723,16 @@ Every pull request also meets the rules section 6.1 sets for every package.
   the same way until the pause of section 2.5 is built (with the hands-off pause and the
   input lock): an interrupted worker waits with no turn in flight, which the job's states
   cannot show yet, and its errored `TurnDone` would end the job as failed.
+- The model of `Core::step` with many jobs judges the rows by what a store would hold, not by
+  the order the core writes them in: after each command the last row of every kept job equals
+  the job in `snapshot()`, and a job's successive rows follow the graph. Bus events and worker
+  commands are compared in order, since the plan fixes it (a cancelled fan-out's children end
+  first, a reroute ends the old session before it starts the new). A job's focus flag is
+  compared only while it is unfinished: a job interrupted by a restart keeps the flag on its
+  row, and the next job to take the focus clears it. The model names jobs by id or as "it";
+  names, slugs, ordinals, kind and route words are the registry model's and
+  `lifecycle::tests`'. The speech process is never up in it, so nothing is announced and "it"
+  is the focus job, then the newest job outside a fan-out.
 
 ## Outcome
 
