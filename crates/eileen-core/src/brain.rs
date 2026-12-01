@@ -87,7 +87,7 @@ impl Core {
     /// keeps the job Eileen had just announced, which "it" in these words means. A turn still
     /// in flight is interrupted, and when it had not answered yet the new turn holds both
     /// utterances, with the weaker authority, either one's depth, and the job announced when
-    /// the earlier one was heard if none is now.
+    /// the earlier one was heard, else the one announced now.
     pub(crate) fn send_brain_turn(
         &mut self,
         cx: &mut Cx<'_>,
@@ -104,7 +104,7 @@ impl Core {
                 format!("{} {transcript}", old.transcript),
                 old.authority.max(authority),
                 depth.or(old.depth),
-                announced.or(old.announced),
+                old.announced.or(announced),
             ),
             None => (transcript.to_owned(), authority, depth, announced),
         };

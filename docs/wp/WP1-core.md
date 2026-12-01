@@ -352,11 +352,13 @@ Every pull request also meets the rules section 6.1 sets for every package.
   core's kept jobs are the model's (state, name, ordinal, parent, kind, session, the one focus
   job), the last row persisted for each kept job equals the job the core holds, each job's
   successive rows follow the graph (invariant 5), no dropped job's row is unfinished (invariant
-  4), and no job or session id comes twice across restarts (invariant 12). The core agreed
-  with the model on every sequence; a core changed to complete a fan-out only on a second
-  completed agent is caught. The core now takes the announced job once, when it routes the
-  turn (section 2.5): `send_brain_turn` keeps `announced(cx.now)` on the brain's `Live`, and
-  `control` passes that to `Registry::pick`. Tests:
+  4), and no job or session id comes twice across restarts (invariant 12; a restart also sets
+  the wall clock back to where the first core started, so only the snapshot's mint counter
+  keeps the IDs apart). The core agreed with the model on every sequence; a core changed to
+  complete a fan-out only on a second completed agent is caught. The core now takes the
+  announced job once, when it routes the turn (section 2.5): `send_brain_turn` keeps
+  `announced(cx.now)` on the brain's `Live`, and `control` passes that to `Registry::pick`.
+  Tests:
   `eileen-core::it::job_model::core_step::the_core_agrees_with_the_reference_model`,
   `eileen-core::tests::steering::it_means_the_job_announced_when_the_request_was_heard_however_late_the_brain_calls`
   (announced at t, heard at t + 3 s, called at t + 12 s: `JobCancelled` for the announced job),
@@ -640,10 +642,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
   turn keeps the announced job from the moment it is routed, and `control` uses that, however
   late the brain's `jobs_control` call arrives (`wp1/job-model`). A turn that replaces one the
   brain had not answered holds both utterances, so it keeps the job announced when the earlier
-  one was heard unless a job is announced now. `pick` passes over finished jobs because its callers
-  cancel, focus, steer and reroute; a request about what a job did names finished jobs too
-  (section 2.5), which `show_changes`, `keep` and `undo` need when they are built. Names
-  match after the articles and the words "job", "task", "please" and "now" are dropped. Kind
+  one was heard, else the one announced now. No line is spoken while the brain thinks (an
+  announcement waits for `Phase::Idle`), so the two cannot differ today. `pick` passes over
+  finished jobs because its callers cancel, focus, steer and reroute; a request about what a
+  job did names finished jobs too (section 2.5), which `show_changes`, `keep` and `undo` need
+  when they are built. Names match after the articles and the words "job", "task", "please"
+  and "now" are dropped. Kind
   and route words name only jobs outside a fan-out, whose children are named by ordinal or
   name, and route words never name an app task or an `Act` job, which no route runs (their
   rows say Claude only because a row needs a route). An ordinal, a name, a kind word or a route

@@ -305,24 +305,28 @@ impl Sut {
     }
 
     /// The core stops and a new one starts from its snapshot, as the store would hand it back,
-    /// with its monotonic clock and its random numbers starting again.
+    /// with its monotonic clock and its random numbers starting again, and the wall clock set
+    /// back to where the first core started: the step after the new core's first has the
+    /// first core's first time and random numbers, so only what the snapshot keeps of the IDs
+    /// already minted stops it minting them again (invariant 12).
     fn restart(&mut self) {
         let saved = serde_json::to_value(self.core.snapshot()).expect("a snapshot is JSON");
         let snapshot: CoreSnapshotV1 = serde_json::from_value(saved).expect("and reads back");
         self.core = Core::new(CoreConfig::default(), ports(), Some(snapshot));
         self.rng = CoreRng::from_seed(SEED);
         self.mono_ms = 0;
+        self.wall_ms = -i64::from(STEP_MS);
         self.step(Input::User(UserInput::SetMute(false)));
     }
 
-    fn take(&mut self, op: Op) {
+    fn take(&mut self, op: &Op) {
         self.got = Outcome::default();
         let done = |is_error| WorkerEvent::TurnDone {
             cost: Cost::default(),
             is_error,
             summary: Untrusted::new("Done.".to_owned()),
         };
-        match op {
+        match *op {
             Op::Dispatch { title, fanout, split } => self.dispatch(title, fanout, split),
             Op::Ready(n) => {
                 self.step(Input::Worker(self.session(n), init()));
@@ -398,7 +402,7 @@ impl StateMachineTest for Jobs {
 
     fn apply(mut state: Sut, ref_state: &Model, transition: Op) -> Sut {
         let op = format!("{transition:?}");
-        state.take(transition);
+        state.take(&transition);
         let (wanted, got) = (&ref_state.expect, &state.got);
         assert_eq!(got.refused, wanted.refused, "{op}: whether the call was refused");
         assert_eq!(got.events, wanted.events, "{op}: the job events, in order");
@@ -447,5 +451,5 @@ prop_state_machine! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
     #[test]
-    fn the_core_agrees_with_the_reference_model(sequential 1..120 => Jobs);
+    fn the_core_agrees_with_the_reference_model(sequential 1..=120 => Jobs);
 }
