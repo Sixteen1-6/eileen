@@ -10,8 +10,9 @@
 
 use std::cell::RefCell;
 use std::fmt;
-use std::sync::Arc;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -75,6 +76,15 @@ impl fmt::Debug for ShellThread {
 /// remove the watch of the other.
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
+/// Clears [`RUNNING`] when the shell thread ends, by returning or by a panic.
+struct Running;
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        RUNNING.store(false, Ordering::Release);
+    }
+}
+
 impl ShellThread {
     fn start(sink: Sink) -> Result<Self, PlatformError> {
         if RUNNING.swap(true, Ordering::AcqRel) {
@@ -85,23 +95,33 @@ impl ShellThread {
         }
         let (commands, queue) = sync_channel(COMMANDS_MAX);
         let (ready, started) = sync_channel(1);
+        let abandoned = Arc::new(Mutex::new(false));
+        let gave_up = Arc::clone(&abandoned);
         let thread = eileen_stdx::thread::spawn_named("eileen-shell", move || {
-            run(sink, queue, &ready);
-            RUNNING.store(false, Ordering::Release);
+            let _running = Running;
+            run(sink, queue, &Ready { ready, abandoned: gave_up });
         })
         .map_err(|e| {
             RUNNING.store(false, Ordering::Release);
             PlatformError::io("the shell thread", &e)
         })?;
-        let window = started.recv_timeout(ANSWER_WITHIN).map_err(|e| match e {
-            RecvTimeoutError::Timeout => {
-                PlatformError::DeadlineExceeded { call: "the shell thread's start" }
+        let answer = match started.recv_timeout(ANSWER_WITHIN) {
+            Ok(answer) => answer,
+            Err(RecvTimeoutError::Disconnected) => {
+                Err(PlatformError::Unavailable { what: "the shell thread" })
             }
-            RecvTimeoutError::Disconnected => {
-                PlatformError::Unavailable { what: "the shell thread" }
+            Err(RecvTimeoutError::Timeout) => {
+                let mut gone = abandoned.lock().unwrap_or_else(PoisonError::into_inner);
+                // The thread answers only while it holds this lock, so its answer is either
+                // here now or never sent: a thread that would run with nobody to stop it
+                // sees `gone` and ends instead.
+                started.try_recv().unwrap_or_else(|_empty| {
+                    *gone = true;
+                    Err(PlatformError::DeadlineExceeded { call: "the shell thread's start" })
+                })
             }
-        })??;
-        Ok(Self { window, commands, thread: Some(thread) })
+        };
+        Ok(Self { window: answer?, commands, thread: Some(thread) })
     }
 
     pub(crate) fn set_tray(&self, state: TrayState) -> Result<(), PlatformError> {
@@ -161,15 +181,30 @@ thread_local! {
     static SHELL: RefCell<Option<Shell>> = const { RefCell::new(None) };
 }
 
-fn run(sink: Sink, queue: Receiver<Command>, ready: &SyncSender<Result<WindowRef, PlatformError>>) {
+/// How the shell thread tells its starter whether it started.
+struct Ready {
+    ready: SyncSender<Result<WindowRef, PlatformError>>,
+    /// Set by a starter that stopped waiting.
+    abandoned: Arc<Mutex<bool>>,
+}
+
+impl Ready {
+    /// Tells the starter, and says whether it still waits to hear.
+    fn tell(&self, answer: Result<WindowRef, PlatformError>) -> bool {
+        let gone = self.abandoned.lock().unwrap_or_else(PoisonError::into_inner);
+        !*gone && self.ready.try_send(answer).is_ok()
+    }
+}
+
+fn run(sink: Sink, queue: Receiver<Command>, ready: &Ready) {
     let made = window::create().and_then(|window| {
         raw_input::watch_mouse(window).inspect_err(|_| window::destroy(window)).map(|()| window)
     });
     let window = match made {
         Ok(window) => window,
         Err(error) => {
-            // The starter may have given up waiting; then nobody reads this.
-            let _told = ready.try_send(Err(error));
+            // The thread ends either way, so whether the starter still waits does not matter.
+            let _told = ready.tell(Err(error));
             return;
         }
     };
@@ -178,9 +213,9 @@ fn run(sink: Sink, queue: Receiver<Command>, ready: &SyncSender<Result<WindowRef
     // the menu is all the shell acts on, so they are dropped here.
     TrayIconEvent::set_event_handler(Some(|_event: TrayIconEvent| {}));
     SHELL.set(Some(Shell { window, queue, sink, clicks: Clicks::default(), drawn: None }));
-    // A starter that gave up waiting has dropped its end. Nobody could stop this thread
-    // then, so it skips the loop and ends.
-    if ready.try_send(Ok(window)).is_ok() {
+    // Nobody could stop this thread for a starter that gave up waiting, so it skips the loop
+    // and ends.
+    if ready.tell(Ok(window)) {
         window::run_loop();
     }
     // Every loop has unwound here, a menu's modal one included, so nothing of the tray
@@ -224,7 +259,10 @@ fn on_menu(item: &str) {
     // again from the core's last word once that crate has finished with the click.
     let _posted = window::post(window, Note::Redraw);
     if let Some((input, sink)) = asked {
-        sink(input);
+        // This runs inside the tray crate's window procedure, which Windows calls with no
+        // unwinding across it: a panic there would abort the whole core. The panic hook has
+        // reported one by the time it is caught.
+        let _ran = panic::catch_unwind(AssertUnwindSafe(|| sink(input)));
     }
 }
 

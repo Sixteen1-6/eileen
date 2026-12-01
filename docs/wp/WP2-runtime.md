@@ -182,11 +182,36 @@ Every pull request also meets the rules section 6.1 sets for every package.
   button or position (check 25), and any menu command spends it. A default `WinShell`, and
   every call but `set_tray`, still answers `Unavailable`; `component` and `ShellConfig` are
   unchanged, and `wp2/s1-live` wires `on_input` to the input queue and the core's mute state to
-  `set_tray`. Unit tests cover what counts as a physical click; four tests in
-  `tests/it/desktop.rs` start the thread, draw and stop on a real desktop under `desktop.lock`.
-  Not checked by any test: that a real click's Raw Input arrives with a device handle and
-  within the 50 ms, which needs a hand on a mouse. It is a manual check for `wp2/s1-live`'s run
-  on the owner's PC (click Mute, then click it again: the second click must unmute).
+  `set_tray`. Where BUILD.md leaves the check open: section 3.3.3 guards only an unmuting
+  `SetMute` or `ToggleMute`, so a click nothing vouches for is reported as `SetMute(true)`,
+  never dropped, and the shell keeps no mute state of its own; section 2.9 gives 50 ms for the
+  hotkey chords and no figure for a click, so the tray takes the same 50 ms, from a device's
+  last button edge (down or up) to the menu command, both in message time; a menu item chosen
+  with the keyboard has no button edge, so it can mute, and the mute hotkey is the keyboard's
+  way to unmute. Found on the way: `ShellHost` has no way to report a tray click or a hotkey
+  (`watch_input`'s sink carries only the dictation key and physical activity), so
+  `WinShell::start` takes the sink beside the trait instead of changing it; muda 0.21.2 flips a
+  check item's mark itself on every click, so the thread writes the marks back from the last
+  `TrayState`; tray-icon and muda queue their events without a bound unless a handler is set,
+  so the thread sets both and drops the icon's own events; a menu command can reach the thread
+  before the `WM_INPUT` of its click, so the menu handler drains waiting Raw Input first; a
+  command another thread sends rather than posts never vouches (`InSendMessage`), because
+  `GetMessageTime` then gives an earlier message's time; and a process has one Raw Input mouse
+  target, so `WinShell::start` refuses a second shell while one runs. global-hotkey 0.9.0
+  starts an unnamed thread with `std::thread::spawn` for every `WM_HOTKEY`, which sleeps in
+  50 ms steps until the key is released, and queues its events without a bound unless a handler
+  is set, so `wp2/shell-hotkey` either accepts that thread behind a handler or calls
+  `RegisterHotKey` through `windows`, which needs section 2.9 amended. Open: Raw Input may name
+  no device for a precision touchpad tap, a touch screen, a pen or a remote session, so such a
+  click can mute from the tray but not unmute; and the edge that vouches is any device's on the
+  desktop, not one on the menu, so a process of the same user that posts a menu command within
+  50 ms of a real click elsewhere is read as physical, the same window section 2.9's hotkey
+  check has. The shell names no trace events yet. Unit tests cover what counts as a physical
+  click; four tests in `tests/it/desktop.rs` start the thread, draw and stop on a real desktop
+  under `desktop.lock`. Not checked by any test: that a real click's Raw Input arrives with a
+  device handle and within the 50 ms, which needs a hand on a mouse. It is a manual check for
+  `wp2/s1-live`'s run on the owner's PC (click Mute, then click it again: the second click must
+  unmute).
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (this amendment).
@@ -251,37 +276,6 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - `FakePathProbe` should keep simulated time as #77 gives the other fakes; #77 is open and held
   for the owner, so `wp2/path-probe-trait` builds on `main`'s `Deadline` if #77 has not merged
   by then, and says so.
-- `ShellHost` has no way to report a tray click or a hotkey: `watch_input`'s sink carries only
-  the dictation key and physical activity. `wp2/shell-tray` adds `WinShell::start(on_input)`
-  beside the trait instead of changing it.
-- muda 0.21.2, tray-icon's menu, flips a check item's mark itself on every click, injected or
-  not. The shell thread writes the marks back from the last `TrayState` after each click, so
-  the tray shows only what the core said.
-- tray-icon and muda queue their events in unbounded channels unless a handler is set, and the
-  icon reports every pointer move over it. The shell thread sets both handlers and drops the
-  icon's events.
-- A menu command is a posted message and Raw Input is taken after posted messages, so the
-  command can reach the thread before the `WM_INPUT` of the click that caused it. The menu
-  handler drains the waiting Raw Input before it judges the click.
-- global-hotkey 0.9.0 starts an unnamed thread with `std::thread::spawn` for every `WM_HOTKEY`,
-  which sleeps 50 ms at a time until the key is released, and queues its events without a bound
-  unless a handler is set. Rules 6 and 7 of AGENTS.md cannot reach inside it, so
-  `wp2/shell-hotkey` either accepts that thread behind a handler or calls `RegisterHotKey`
-  through `windows`, which needs section 2.9 amended.
-- Open: Raw Input may name no device for a tap on a precision touchpad, a touch screen or a
-  pen, and names none in a remote session that injects input. Such a click can then mute from
-  the tray but not unmute. Section 7 already lists the physical half of this signal as
-  untested; the manual check above is where it shows.
-- Open: the edge that vouches is any device's button edge on the desktop, not one on the
-  menu. A process of the same user that posts a menu command to the tray's window, or injects
-  a selection, within 50 ms of a real click elsewhere (the right-click that opened the menu,
-  say) is read as physical. Section 2.9's hotkey check has the same window; narrowing it, for
-  example to clicks while the tray's menu is open, is a question for that section.
-- A menu command another thread sends, rather than posts, is not taken from the queue, so
-  `GetMessageTime` then gives the time of the message before it, which may be the device's own
-  button edge, however long ago. Such a command never vouches (`InSendMessage`).
-- Two shell threads in one process would share one Raw Input mouse target, and the first one's
-  stop would remove the other's watch, so `WinShell::start` refuses a second while one runs.
 
 ## Decisions
 
@@ -289,17 +283,6 @@ Every pull request also meets the rules section 6.1 sets for every package.
   the `PathProbe` platform trait; every pipe client checks the server; `spawn` makes each child's
   Job Object itself; Linux forms are WP10's, and until then `ipc` answers `Unsupported` on
   Linux.
-- `wp2/shell-tray`, where BUILD.md leaves the tray's check open:
-  - Section 3.3.3 guards "an unmuting `SetMute` or `ToggleMute`", so muting needs no proof: a
-    click nothing vouches for is reported as `SetMute(true)`, never dropped. The shell does not
-    track the core's mute state to decide; `SetMute(true)` cannot unmute whatever that state is.
-  - Section 2.9 gives 50 ms for the hotkey chords and no figure for a click. The tray uses the
-    same 50 ms, from a device's last button edge (down or up) to the menu command, both in
-    message time. If the manual check shows real clicks missing it, the figure changes there.
-  - A menu item chosen with the keyboard has no button edge and counts as injected: it can
-    mute, and the mute hotkey is the keyboard's way to unmute.
-  - The shell names no trace events yet: they come from `eileen_trace::names`, which this
-    pull request leaves alone.
 
 ## Outcome
 
