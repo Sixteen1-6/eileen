@@ -22,6 +22,7 @@
 //!   2.3), so the wait is bounded there.
 
 use std::collections::VecDeque;
+use std::future::{Future, ready};
 use std::sync::Arc;
 
 use eileen_contracts::harness::{BrainEvent, BrainSlot, SessionSpec};
@@ -340,10 +341,13 @@ impl BrainBackend for ClaudeBrain {
         self.write(&line).await
     }
 
-    async fn recycle(&mut self, _summary: String) -> Result<(), DriverError> {
+    fn recycle(
+        &mut self,
+        _summary: String,
+    ) -> impl Future<Output = Result<(), DriverError>> + Send {
         // A recycle is a new instance with fresh endpoints and a new number, which only the
         // harness component can give it.
-        Err(DriverError::Unsupported { command: "recycle" })
+        ready(Err(DriverError::Unsupported { command: "recycle" }))
     }
 
     async fn next_event(&mut self) -> Option<BrainEvent> {
