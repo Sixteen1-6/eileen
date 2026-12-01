@@ -177,9 +177,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
   WP8's artwork), the tooltip, and the menu, whose labels and check marks are written in place
   while the items stay the same, so an open menu keeps its items. A click on the item with the
   id `MUTE_ITEM` (`mute`) is reported through `on_input` as section 3.3.3's `UserInput`:
-  `ToggleMute` when Raw Input saw a device's button edge within 50 ms before the menu command,
-  otherwise `SetMute(true)`, which can never unmute. The check keeps one message time and no
-  button or position (check 25), and any menu command spends it. A default `WinShell`, and
+  `ToggleMute` when Raw Input saw a device's button edge on the open menu within 50 ms before
+  the menu command, otherwise `SetMute(true)`, which can never unmute; a click on the icon
+  spends the edges before it, so the click that opened the menu cannot vouch for a selection
+  injected after it. The check keeps the message times of a device's last four edges and no
+  button or position (check 25), and any menu command spends them. A default `WinShell`, and
   every call but `set_tray`, still answers `Unavailable`; `component` and `ShellConfig` are
   unchanged, and `wp2/s1-live` wires `on_input` to the input queue and the core's mute state to
   `set_tray`. Where BUILD.md leaves the check open: section 3.3.3 guards only an unmuting
@@ -192,10 +194,13 @@ Every pull request also meets the rules section 6.1 sets for every package.
   (`watch_input`'s sink carries only the dictation key and physical activity), so
   `WinShell::start` takes the sink beside the trait instead of changing it; muda 0.21.2 flips a
   check item's mark itself on every click, so the thread writes the marks back from the last
-  `TrayState`; tray-icon and muda queue their events without a bound unless a handler is set,
+  `TrayState`; a new menu would destroy one the user has open and lose their click, so a change
+  of the menu's items waits for the menu to close (checked every 100 ms) while labels, marks,
+  the icon and the tooltip change at once; tray-icon and muda queue their events without a bound unless a handler is set,
   so the thread sets both and drops the icon's own events; a menu command can reach the thread
   before the `WM_INPUT` of its click, so the menu handler drains waiting Raw Input first; a
-  command another thread sends rather than posts never vouches (`InSendMessage`), because
+  command another thread sends rather than posts never vouches (`InSendMessageEx`, which also
+  sees `SendNotifyMessage` and `SendMessageCallback`), because
   `GetMessageTime` then gives an earlier message's time; and a process has one Raw Input mouse
   target, so `WinShell::start` refuses a second shell while one runs. global-hotkey 0.9.0
   starts an unnamed thread with `std::thread::spawn` for every `WM_HOTKEY`, which sleeps in
@@ -203,10 +208,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
   is set, so `wp2/shell-hotkey` either accepts that thread behind a handler or calls
   `RegisterHotKey` through `windows`, which needs section 2.9 amended. Open: Raw Input may name
   no device for a precision touchpad tap, a touch screen, a pen or a remote session, so such a
-  click can mute from the tray but not unmute; and the edge that vouches is any device's on the
-  desktop, not one on the menu, so a process of the same user that posts a menu command within
-  50 ms of a real click elsewhere is read as physical, the same window section 2.9's hotkey
-  check has. The shell names no trace events yet. Unit tests cover what counts as a physical
+  click can mute from the tray but not unmute; the edge that vouches is any device's since the
+  menu opened, not one known to be on the menu, so a process of the same user that posts a menu
+  command within 50 ms of a real click elsewhere while the menu is open is read as physical,
+  the window section 2.9's hotkey check has; and the 50 ms runs from the input to the menu's
+  posted command, so a shell thread held up longer than that (a busy or paging PC) turns a real
+  click into a mute, which the manual check below should look for. The shell names no trace events yet. Unit tests cover what counts as a physical
   click; four tests in `tests/it/desktop.rs` start the thread, draw and stop on a real desktop
   under `desktop.lock`. Not checked by any test: that a real click's Raw Input arrives with a
   device handle and within the 50 ms, which needs a hand on a mouse. It is a manual check for

@@ -3,7 +3,7 @@
 //! A menu command says nothing about where its click came from: `SendInput` and a mouse both
 //! end in the same command. Raw Input does say, since an injected event carries no device
 //! handle, so the shell thread notes each button edge a device made and asks here whether one
-//! came just before the command. Muting needs no proof, because stopping the microphone is
+//! came on the open menu just before the command. Muting needs no proof, because stopping the microphone is
 //! always safe; only a click a device vouches for can open it again (BUILD.md sections 2.9
 //! and 3.3.3).
 
@@ -25,34 +25,48 @@ pub(crate) const fn is_button_edge(button_flags: u16) -> bool {
     button_flags & BUTTON_EDGES != 0
 }
 
-/// The last button edge a device made. It keeps a time and nothing else: no button, no
-/// position (check 25).
+/// How many of a device's latest button edges are kept: a click's down and up, and room for an
+/// edge that was handled after the command it would otherwise hide.
+const EDGES_KEPT: usize = 4;
+
+/// The latest button edges a device made since the tray's menu opened. Each is a time and
+/// nothing else: no button, no position (check 25).
 #[derive(Debug, Default)]
 pub(crate) struct Clicks {
-    /// The message time of that edge, in the wrapping milliseconds of `GetMessageTime`.
-    last_device_edge: Option<u32>,
+    /// Message times in the wrapping milliseconds of `GetMessageTime`, newest first.
+    device_edges: [Option<u32>; EDGES_KEPT],
 }
 
 impl Clicks {
     /// Notes a button edge seen at message time `at`. One without a device handle is
     /// injected and leaves no trace.
-    pub(crate) const fn button_edge(&mut self, from_device: bool, at: u32) {
+    pub(crate) fn button_edge(&mut self, from_device: bool, at: u32) {
         if from_device {
-            self.last_device_edge = Some(at);
+            self.device_edges.rotate_right(1);
+            if let Some(newest) = self.device_edges.first_mut() {
+                *newest = Some(at);
+            }
         }
+    }
+
+    /// The tray icon was clicked, which opens its menu. The edges so far belong to that click,
+    /// so they are spent: only a click made on the open menu can vouch for its command, and
+    /// a selection injected right after a real click opened the menu cannot ride on it.
+    pub(crate) fn menu_opened(&mut self) {
+        self.device_edges = [None; EDGES_KEPT];
     }
 
     /// What a click on the tray item `item`, whose command has message time `at`, asks of
     /// the core: a toggle when a device vouches for it, otherwise only ever a mute. Items
     /// other than the mute item ask nothing yet.
     ///
-    /// Any menu command spends the edge, so one physical click cannot carry a second,
+    /// Any menu command spends the edges, so one physical click cannot carry a second,
     /// injected one. A command another thread `sent` never vouches: a sent message is not
     /// taken from the queue, so `at` is then the time of whatever message came before it,
     /// which may be the device's own edge.
     pub(crate) fn menu_click(&mut self, item: &str, at: u32, sent: bool) -> Option<UserInput> {
-        let edge = self.last_device_edge.take();
-        let physical = !sent && edge.is_some_and(|edge| vouches(edge, at));
+        let physical = !sent && self.device_edges.iter().flatten().any(|&edge| vouches(edge, at));
+        self.device_edges = [None; EDGES_KEPT];
         if item != MUTE_ITEM {
             return None;
         }
@@ -164,6 +178,37 @@ mod tests {
             clicks.menu_click(MUTE_ITEM, 1_003, false),
             Some(UserInput::ToggleMute),
             "still vouched"
+        );
+    }
+
+    #[test]
+    fn opening_the_menu_spends_the_click_that_opened_it() {
+        let mut clicks = Clicks::default();
+        clicks.button_edge(true, 1_000);
+        clicks.menu_opened();
+        assert_eq!(
+            clicks.menu_click(MUTE_ITEM, 1_010, false),
+            Some(UserInput::SetMute(true)),
+            "a selection injected just after a real click opened the menu"
+        );
+        clicks.menu_opened();
+        clicks.button_edge(true, 2_000);
+        assert_eq!(
+            clicks.menu_click(MUTE_ITEM, 2_005, false),
+            Some(UserInput::ToggleMute),
+            "a click made on the open menu"
+        );
+    }
+
+    #[test]
+    fn an_edge_handled_after_the_command_does_not_hide_the_one_that_vouches() {
+        let mut clicks = Clicks::default();
+        clicks.button_edge(true, 1_000);
+        clicks.button_edge(true, 1_020);
+        assert_eq!(
+            clicks.menu_click(MUTE_ITEM, 1_010, false),
+            Some(UserInput::ToggleMute),
+            "the edge at 1 000 vouches; the one at 1 020 came after the command"
         );
     }
 

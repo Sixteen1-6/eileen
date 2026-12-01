@@ -12,8 +12,8 @@ use std::cell::RefCell;
 use std::fmt;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -62,6 +62,8 @@ impl WinShell {
 pub(crate) struct ShellThread {
     window: WindowRef,
     commands: SyncSender<Command>,
+    /// Hangs up when the thread ends; nothing is ever sent on it.
+    done: Receiver<()>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -95,9 +97,12 @@ impl ShellThread {
         }
         let (commands, queue) = sync_channel(COMMANDS_MAX);
         let (ready, started) = sync_channel(1);
+        let (ending, done) = sync_channel::<()>(1);
         let abandoned = Arc::new(Mutex::new(false));
         let gave_up = Arc::clone(&abandoned);
         let thread = eileen_stdx::thread::spawn_named("eileen-shell", move || {
+            // Dropped in reverse order: `RUNNING` is clear before `done` hears the end.
+            let _ending = ending;
             let _running = Running;
             run(sink, queue, &Ready { ready, abandoned: gave_up });
         })
@@ -105,23 +110,39 @@ impl ShellThread {
             RUNNING.store(false, Ordering::Release);
             PlatformError::io("the shell thread", &e)
         })?;
-        let answer = match started.recv_timeout(ANSWER_WITHIN) {
-            Ok(answer) => answer,
+        // Whether the thread has answered, and so ends at once unless it runs the tray.
+        let (answer, answered) = match started.recv_timeout(ANSWER_WITHIN) {
+            Ok(answer) => (answer, true),
             Err(RecvTimeoutError::Disconnected) => {
-                Err(PlatformError::Unavailable { what: "the shell thread" })
+                (Err(PlatformError::Unavailable { what: "the shell thread" }), true)
             }
             Err(RecvTimeoutError::Timeout) => {
                 let mut gone = abandoned.lock().unwrap_or_else(PoisonError::into_inner);
                 // The thread answers only while it holds this lock, so its answer is either
                 // here now or never sent: a thread that would run with nobody to stop it
                 // sees `gone` and ends instead.
-                started.try_recv().unwrap_or_else(|_empty| {
-                    *gone = true;
-                    Err(PlatformError::DeadlineExceeded { call: "the shell thread's start" })
-                })
+                match started.try_recv() {
+                    Ok(answer) => (answer, true),
+                    Err(_empty) => {
+                        *gone = true;
+                        let late =
+                            PlatformError::DeadlineExceeded { call: "the shell thread's start" };
+                        (Err(late), false)
+                    }
+                }
             }
         };
-        Ok(Self { window: answer?, commands, thread: Some(thread) })
+        match answer {
+            Ok(window) => Ok(Self { window, commands, done, thread: Some(thread) }),
+            Err(error) => {
+                // A thread that answered with an error is returning, so this join is short,
+                // and a retry straight after it is not refused as a second shell.
+                if answered {
+                    let _joined = thread.join();
+                }
+                Err(error)
+            }
+        }
     }
 
     pub(crate) fn set_tray(&self, state: TrayState) -> Result<(), PlatformError> {
@@ -146,9 +167,15 @@ impl ShellThread {
 
 impl Drop for ShellThread {
     fn drop(&mut self) {
-        // The post fails only when the window is gone, and then the thread has ended.
+        // The post fails when the window is gone, and then the thread has ended; or when the
+        // thread's queue is full, and then the wait below gives up on it.
         let _posted = window::post(self.window, Note::Stop);
-        if let Some(thread) = self.thread.take() {
+        // The thread drops its end of `done` as it ends. One that has not ended within the
+        // deadline (held in a sink that blocks, say) is left behind rather than holding the
+        // caller.
+        if let Err(RecvTimeoutError::Disconnected) = self.done.recv_timeout(ANSWER_WITHIN)
+            && let Some(thread) = self.thread.take()
+        {
             // A panic on the shell thread has been reported by the panic hook already.
             let _joined = thread.join();
         }
@@ -163,6 +190,8 @@ struct Shell {
     sink: Sink,
     clicks: Clicks,
     drawn: Option<Drawn>,
+    /// A change of the menu's items that waits for the open menu to close.
+    pending: Option<TrayState>,
 }
 
 /// The tray as it is drawn now.
@@ -208,11 +237,18 @@ fn run(sink: Sink, queue: Receiver<Command>, ready: &Ready) {
             return;
         }
     };
-    MenuEvent::set_event_handler(Some(|event: MenuEvent| on_menu(event.id.as_ref())));
-    // The icon's own click and move events would pile up in the crate's unbounded queue;
-    // the menu is all the shell acts on, so they are dropped here.
-    TrayIconEvent::set_event_handler(Some(|_event: TrayIconEvent| {}));
-    SHELL.set(Some(Shell { window, queue, sink, clicks: Clicks::default(), drawn: None }));
+    MenuEvent::set_event_handler(Some(|event: MenuEvent| {
+        guarded(|| on_menu(event.id.as_ref()));
+    }));
+    // A click on the icon opens the menu. Its events are handled here, because otherwise they
+    // and the icon's move events would pile up in the crate's unbounded queue.
+    TrayIconEvent::set_event_handler(Some(|event: TrayIconEvent| {
+        if let TrayIconEvent::Click { .. } | TrayIconEvent::DoubleClick { .. } = event {
+            guarded(on_icon_click);
+        }
+    }));
+    let clicks = Clicks::default();
+    SHELL.set(Some(Shell { window, queue, sink, clicks, drawn: None, pending: None }));
     // Nobody could stop this thread for a starter that gave up waiting, so it skips the loop
     // and ends.
     if ready.tell(Ok(window)) {
@@ -225,30 +261,58 @@ fn run(sink: Sink, queue: Receiver<Command>, ready: &Ready) {
     window::destroy(window);
 }
 
+/// Runs `work`, which Windows reached through a window procedure. No unwinding may cross
+/// one, so a panic there would abort the whole core; it is stopped here instead, after the
+/// panic hook has reported it.
+fn guarded(work: impl FnOnce()) {
+    let _ran = panic::catch_unwind(AssertUnwindSafe(work));
+}
+
 /// Called by the window procedure, on the shell thread.
 pub(crate) fn on_seen(seen: Seen) {
-    SHELL.with(|cell| {
-        // A sight that arrives while the shell is at work is dropped. A lost button edge
-        // only makes a click count as injected, which is the safe side.
-        let Ok(mut held) = cell.try_borrow_mut() else { return };
-        let Some(shell) = held.as_mut() else { return };
-        match seen {
-            Seen::Button { from_device, at } => shell.clicks.button_edge(from_device, at),
-            Seen::Wake => shell.serve(),
-            Seen::Redraw => shell.redraw(),
-        }
+    guarded(|| {
+        SHELL.with(|cell| {
+            // A sight that arrives while the shell is at work is dropped. A lost button edge
+            // only makes a click count as injected, which is the safe side.
+            let Ok(mut held) = cell.try_borrow_mut() else { return };
+            let Some(shell) = held.as_mut() else { return };
+            match seen {
+                Seen::Button { from_device, at } => shell.clicks.button_edge(from_device, at),
+                Seen::Wake => shell.serve(),
+                Seen::Redraw => shell.redraw(),
+                Seen::Retry => shell.retry(),
+            }
+        });
     });
+}
+
+/// The shell's window, once the Raw Input that waits for it has been handled. Input can
+/// reach the thread after a menu message the same click caused.
+fn caught_up() -> Option<WindowRef> {
+    let window = SHELL.with(|cell| cell.try_borrow().ok()?.as_ref().map(|s| s.window))?;
+    window::drain_input(window);
+    Some(window)
+}
+
+/// Called by the tray crate when the icon is clicked, just before it opens the menu.
+fn on_icon_click() {
+    if caught_up().is_some() {
+        SHELL.with(|cell| {
+            if let Ok(mut held) = cell.try_borrow_mut()
+                && let Some(shell) = held.as_mut()
+            {
+                shell.clicks.menu_opened();
+            }
+        });
+    }
 }
 
 /// Called by the tray crate when a menu item is chosen, on the shell thread.
 fn on_menu(item: &str) {
-    // Read before the drain below, which makes its own messages the current ones.
+    // Read before the drain, which makes its own messages the current ones.
     let at = window::message_time();
     let sent = window::handling_sent_message();
-    let Some(window) = SHELL.with(|cell| cell.try_borrow().ok()?.as_ref().map(|s| s.window)) else {
-        return;
-    };
-    window::drain_input(window);
+    let Some(window) = caught_up() else { return };
     let asked = SHELL.with(|cell| {
         let mut held = cell.try_borrow_mut().ok()?;
         let shell = held.as_mut()?;
@@ -259,10 +323,7 @@ fn on_menu(item: &str) {
     // again from the core's last word once that crate has finished with the click.
     let _posted = window::post(window, Note::Redraw);
     if let Some((input, sink)) = asked {
-        // This runs inside the tray crate's window procedure, which Windows calls with no
-        // unwinding across it: a panic there would abort the whole core. The panic hook has
-        // reported one by the time it is caught.
-        let _ran = panic::catch_unwind(AssertUnwindSafe(|| sink(input)));
+        sink(input);
     }
 }
 
@@ -279,12 +340,32 @@ impl Shell {
     }
 
     fn set_tray(&mut self, state: TrayState) -> Result<(), PlatformError> {
-        match &mut self.drawn {
-            Some(drawn) => drawn.update(state),
-            None => {
-                self.drawn = Some(Drawn::new(state)?);
-                Ok(())
-            }
+        let Some(drawn) = &mut self.drawn else {
+            self.drawn = Some(Drawn::new(state)?);
+            return Ok(());
+        };
+        if !same_shape(&drawn.state.menu, &state.menu) && window::menu_open() {
+            // A new menu would destroy the one the user has open, and the click they are
+            // making would be lost. The change waits for the menu to close, and a later one
+            // replaces it.
+            self.pending = Some(state);
+            window::start_retry(self.window);
+            return Ok(());
+        }
+        self.pending = None;
+        drawn.update(state)
+    }
+
+    /// Draws a change that waited for the menu to close, once it has.
+    fn retry(&mut self) {
+        if window::menu_open() {
+            return;
+        }
+        window::stop_retry(self.window);
+        if let Some(state) = self.pending.take() {
+            // Its caller has had its answer. A refusal leaves the tray as it was drawn, and
+            // the next change tries the refused parts again.
+            let _drawn = self.set_tray(state);
         }
     }
 

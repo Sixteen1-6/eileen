@@ -10,10 +10,13 @@ use std::ptr;
 
 use eileen_platform::PlatformError;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EndMenu, GetMessageTime,
-    GetMessageW, HWND_MESSAGE, InSendMessage, MSG, PM_REMOVE, PeekMessageW, PostMessageW,
-    PostQuitMessage, RegisterClassW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_INPUT, WNDCLASSW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EndMenu, GUI_INMENUMODE,
+    GUI_POPUPMENUMODE, GUITHREADINFO, GetGUIThreadInfo, GetMessageTime, GetMessageW, HWND_MESSAGE,
+    ISMEX_NOSEND, InSendMessageEx, KillTimer, MSG, PM_REMOVE, PeekMessageW, PostMessageW,
+    PostQuitMessage, RegisterClassW, SetTimer, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_INPUT,
+    WM_TIMER, WNDCLASSW,
 };
 use windows::core::{PCWSTR, w};
 
@@ -25,7 +28,13 @@ const WM_REDRAW: u32 = WM_APP + 2;
 const WM_STOP: u32 = WM_APP + 3;
 
 /// The most Raw Input messages one [`drain_input`] takes, so a flood cannot hold the thread.
-const DRAIN_MAX: u32 = 64;
+/// A mouse polled at 1 000 Hz queues one a millisecond while the thread is busy, so this covers
+/// about a second of moves queued ahead of a click.
+const DRAIN_MAX: u32 = 1_024;
+
+/// The timer that tries a deferred tray change again, and how often, in milliseconds.
+const RETRY_TIMER: usize = 1;
+const RETRY_MS: u32 = 100;
 
 /// What the window saw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +50,8 @@ pub(crate) enum Seen {
     Wake,
     /// The menu's check marks may no longer show what the core said.
     Redraw,
+    /// The retry timer fired.
+    Retry,
 }
 
 /// A note for the shell thread, posted from any thread.
@@ -138,10 +149,43 @@ pub(crate) fn message_time() -> u32 {
     unsafe { GetMessageTime() }.cast_unsigned()
 }
 
-/// Whether the calling thread is handling a message another thread sent rather than posted.
+/// Whether the calling thread is handling a message another thread sent rather than posted,
+/// by any of the send calls (`SendMessage`, `SendNotifyMessage`, `SendMessageCallback`).
 pub(crate) fn handling_sent_message() -> bool {
-    // SAFETY: InSendMessage takes nothing and reads the calling thread's own state.
-    unsafe { InSendMessage() }.as_bool()
+    // SAFETY: InSendMessageEx takes a reserved null pointer and reads the calling thread's
+    // own state.
+    let how = unsafe { InSendMessageEx(None) };
+    how != ISMEX_NOSEND
+}
+
+/// Whether the calling thread has a menu open, the tray's popup menu included.
+pub(crate) fn menu_open() -> bool {
+    // SAFETY: GetCurrentThreadId takes nothing and cannot fail.
+    let thread = unsafe { GetCurrentThreadId() };
+    let mut info = GUITHREADINFO {
+        cbSize: u32::try_from(size_of::<GUITHREADINFO>()).unwrap_or(u32::MAX),
+        ..Default::default()
+    };
+    // SAFETY: `info` is a writable GUITHREADINFO that lives across the call, with its size
+    // set as the call requires, and `thread` is this thread's own id.
+    let read = unsafe { GetGUIThreadInfo(thread, &raw mut info) };
+    // A failed read says the menu is open, so a change waits for the next retry instead of
+    // pulling a menu out from under the user.
+    read.is_err() || info.flags.0 & (GUI_INMENUMODE.0 | GUI_POPUPMENUMODE.0) != 0
+}
+
+/// Starts the retry timer, or restarts it if it runs. If Windows has no timer to give, the
+/// next change to the tray is where the deferred one is overtaken.
+pub(crate) fn start_retry(window: WindowRef) {
+    // SAFETY: the handle is this thread's own window, which outlives the timer (destroying
+    // it kills the timer), and no timer procedure is given, so WM_TIMER goes to the window.
+    let _id = unsafe { SetTimer(Some(window.hwnd()), RETRY_TIMER, RETRY_MS, None) };
+}
+
+/// Stops the retry timer.
+pub(crate) fn stop_retry(window: WindowRef) {
+    // SAFETY: KillTimer checks the handle and the id; failing means no such timer runs.
+    let _stopped = unsafe { KillTimer(Some(window.hwnd()), RETRY_TIMER) };
 }
 
 /// Handles the Raw Input messages that wait for the window now. A posted command can
@@ -171,6 +215,10 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         }
         WM_WAKE => crate::tray::on_seen(Seen::Wake),
         WM_REDRAW => crate::tray::on_seen(Seen::Redraw),
+        WM_TIMER if wparam.0 == RETRY_TIMER => {
+            crate::tray::on_seen(Seen::Retry);
+            return LRESULT(0);
+        }
         WM_STOP => {
             // A menu left open would keep its modal loop running. EndMenu fails when no menu
             // is open, which is the usual case.
