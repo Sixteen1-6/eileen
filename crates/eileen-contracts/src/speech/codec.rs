@@ -87,8 +87,10 @@ impl FrameBody {
 /// Reads a `Hello` body, which must be the JSON object BUILD.md section 3.3.7 gives. Serde would
 /// also read the struct from a one-element array, eight bytes shorter than the object the writer
 /// writes, so an array that fits the 256-byte limit could hold a token too long to write back.
-/// The object never grows when it is written again: spacing, escapes and unknown fields only
-/// make the input longer than the writer's compact form.
+/// The object never grows when it is written again: the writer escapes only the characters the
+/// reader refuses raw (a quote, a backslash and control characters), so every other byte comes
+/// back as it was, every escape in no more bytes than it took, and spacing and unknown fields
+/// are dropped.
 fn read_hello(body: &[u8]) -> Result<SpeechHelloFrame, FrameError> {
     let bad_json = FrameError::BadJson { kind: FrameKind::Hello };
     // The bytes serde_json skips as whitespace before a value.

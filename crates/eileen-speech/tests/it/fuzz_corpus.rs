@@ -67,7 +67,7 @@ fn array_hello(token_len: usize) -> Vec<u8> {
 }
 
 #[test]
-fn the_entry_refuses_an_array_hello_the_writer_could_not_write_back() {
+fn the_reader_refuses_an_array_hello_the_writer_could_not_write_back() {
     // With a 245-byte token the array takes 249 bytes and the object the writer writes 257, one
     // over the limit. The reader refuses every array, so no Hello it accepts outgrows the limit.
     let regression = fuzz_dir().join("regressions/speech_frame/hello-array-245");
