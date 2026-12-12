@@ -80,6 +80,7 @@ parser of untrusted input. WP10's acceptance is BUILD.md section 6.12 (from #31)
 | 31 | #87 | `wp10/desktop-atspi-client` | Merged on 2026-10-26 as 4729302: `eileen-desktop-linux` with a bounded AT-SPI2 client, the first of `eileen-desktop-linux`'s L2 pull requests, which #94 and #112 build on |
 | 32 | #90 | `wp10/audio-rtkit` | Merged on 2026-10-26 as aac5055: `eileen-audio-linux` with `register_audio_thread` through RealtimeKit |
 | 33 | this pull request | `wp10/docs-linux-status` | This file and LINUX.md brought up to date with `main` at a84c198 |
+| 34 | this pull request, a draft on the owner's #213 | `wp10/ipc-linux` | The Linux forms of the `ipc` module #213 adds to `eileen-supervisor` (decision D86): a stream Unix socket in a checked 0700 `$XDG_RUNTIME_DIR/eileen/`, a stale socket replaced, a missing server told from a busy one, and both ends' process ids from `SO_PEERCRED`, with 14 tests on real sockets and helper children (LINUX.md section 5). It advances BUILD.md 6.12 acceptance 3, slice S1 on Linux, by one of its preconditions, the speech and dispatcher pipes' transport; the caller checks remain. It retargets to `main` once #213 merges |
 | none | #29 | `Ubuntu-Compatible-L1` | Closed: the first D-Bus work as one pull request, replaced by orders 8 and 9 |
 
 Open on 2026-10-26, with what each waits for:
@@ -188,6 +189,12 @@ The follow-ups after the chains merged as #55 to #57, and the trait implementati
 - The supervisor (#106, #115): the cgroup scope (Planned above); idle I/O priority for Claude
   sessions and builds, which needs an `ioprio_set` call (LINUX.md section 5); and the rest of
   SU5.
+- The `ipc` module on Linux (`wp10/ipc-linux`, on #213): the caller checks (`Peer` with the
+  peer's pidfd from `SO_PEERPIDFD`, `PeerFacts`, the `Jobs` registry, `tcp_client_pid`,
+  `write_user_only`), which follow WP2's `wp2/supervisor-callers`; the sockets' folder from the
+  runtime's data directory and an error of its own for an unsafe folder, which wait for #213's
+  interface (Findings for other packages); and the inotify watch on the folder that LINUX.md
+  section 5 proposes.
 - The three Linux fuzz targets (#109) have never been built: no workflow runs `cargo fuzz build`
   yet. Until WP0 phase B's fuzz job, the owner or CI builds them from `fuzz/` on Linux after
   copying the root `Cargo.lock` there.
@@ -298,6 +305,35 @@ The guard's fix, #108, leaves three limits, documented in the guard: a process t
 the terminal's foreground group; and a program `nice` cannot start exits 127 instead of failing
 the spawn.
 
+For WP2, from building the Linux forms of the owner's #213 (`wp10/ipc-linux`), as review input
+for its interface, which can stay neutral and take them:
+
+1. **The sockets' folder from the caller.** `PipeServer::bind` and `PipeConn::connect` take a
+   name only, so the Linux form reads `XDG_RUNTIME_DIR` itself, and `EILEEN_DATA_DIR` and
+   `eileen run --data-dir` (BUILD.md 2.15) do not move the sockets, which the runtime cannot
+   fix by exporting the flag (`std::env::set_var` is banned). A folder argument the runtime
+   makes once from its data directory (empty on Windows), and an opaque address that `connect`
+   takes as given (the pipe's name on Windows, the socket's path on Linux), would close that.
+2. **An error for an unsafe folder.** With no `IpcError` variant for it, an unset
+   `XDG_RUNTIME_DIR` is `Os { call: "getenv" }` and a folder that is not the user's alone is
+   `Os { call: "fstat" }` with `PermissionDenied`. A variant of its own keeps the incident plain.
+3. **`Moment::as_filetime` is Windows' unit and epoch.** On Linux it answers 100 ns steps of the
+   boot clock, which `/proc/<pid>/stat` uses; a neutral name, or keeping the value inside the
+   module for `Peer`, would keep the interface true on both.
+4. **One name length for both OSes.** A socket's address holds 108 bytes, so on Linux a name
+   over 85 bytes can fail at `bind` with `ENAMETOOLONG`, where `MAX_PIPE_NAME` allows 128.
+   Lowering it to 80 would make every valid name valid on both, and a longer one `BadName`.
+5. **The name rule apart from the Windows path.** The check lives in `pipe_path`, which also
+   builds `\\.\pipe\<name>`; the Linux form calls it and drops the path. A neutral check would
+   serve both.
+6. **Two leftovers at #213's head (fc21694).** `ipc/win.rs` lines 52 and 123 read
+   `// MUTATION runtime_here()?;`, so the runtime check is off: the Windows build fails clippy
+   (`runtime_here` is never used, under `-D warnings`), and
+   `tests::ipc::win::bind_and_connect_outside_a_runtime_are_errors` meets tokio's panic. And
+   `ffi/pipe.rs`'s `GetProcessTimes` call (line 209) is not as rustfmt writes it, so
+   `cargo fmt --check` fails. With both undone, the Windows clippy of the crate, with this
+   pull request's changes, passes here.
+
 ## Surprises
 
 - zbus 5.19 bounds no connect. `Builder::build` was still connecting after 3 s, with a 500 ms
@@ -323,6 +359,9 @@ the spawn.
 - `setsid` gives every child a new autogroup, which defeats nice-based ordering against the core
   in the root CPU cgroup on Ubuntu's default kernels (#115).
 - tokio reaps only the children it spawned, so nothing reaped the detached guard on Unix (#117).
+- A connect to a file that is not a socket is refused with `ECONNREFUSED`, as one to a socket
+  nothing listens on is, so a stale-socket check that trusted the refusal alone would delete
+  any file at the name; the `ipc` module's `bind` reads the file's type first (`wp10/ipc-linux`).
 - The build guard's slot lock lives on `cargo xtask`'s close-on-exec descriptor, so a killed
   `cargo xtask` freed the slot at once while cargo kept building (#108).
 - RealtimeKit refuses every client that speaks only D-Bus on a default Ubuntu desktop: Linux's
