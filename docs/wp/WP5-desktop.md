@@ -62,7 +62,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
 
 ## Progress
 
-Not started.
+- Item 5, partial. `eileen-desktop` rechecks the focused field before each dictation method and
+  tries another only if no input was sent (`insertion::tests`). The Windows clipboard transaction,
+  read-back and fixture checks remain open.
 
 ## Surprises
 

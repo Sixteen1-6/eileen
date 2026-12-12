@@ -1,8 +1,8 @@
 //! Eileen's desktop control (BUILD.md section 2.6): the neutral MCP server behind the 18
 //! `desktop_*` tools, with their per-op tiers, safety rules, grounding, element indexing,
 //! self-healing selectors, DPI mapping and the insertion ladder, run as the `eileen-desktop`
-//! sidecar. A lib and a binary. A stub until WP5 builds it; the stub binary says it is not built
-//! yet.
+//! sidecar. The library has the dictation insertion rules in [`insertion`]. The server and its
+//! binary are still stubs.
 //!
 //! # Owns
 //!
@@ -60,3 +60,4 @@
 #![forbid(unsafe_code)]
 
 pub mod cli;
+pub mod insertion;
