@@ -80,7 +80,12 @@ impl Thresholds {
 pub fn jobs_for(avail_mb: u32, both_slots: bool, logical_cores: Option<u32>) -> u32 {
     let cap = if both_slots { 8 } else { 6 };
     let by_memory = (avail_mb.saturating_sub(1_536) / 512).clamp(2, cap);
-    logical_cores.map_or(by_memory, |cores| by_memory.min(cores.max(1)))
+    cap_jobs(by_memory, logical_cores)
+}
+
+/// A nested command can have fewer processors available than its slot holder.
+pub(crate) fn cap_jobs(jobs: u32, logical_cores: Option<u32>) -> u32 {
+    logical_cores.map_or(jobs, |cores| jobs.min(cores.max(1)))
 }
 
 /// The PC's logical processors as this process may use them

@@ -159,13 +159,13 @@ impl Store {
         })
     }
 
-    /// The hourly summaries of the `days` before `now_ms`, oldest first.
+    /// Hours ending after the start of the lookback and through `now_ms`, oldest first.
     pub fn hours_at(&self, now_ms: u64, days: u32) -> io::Result<Vec<HourSummary>> {
         let from = now_ms.saturating_sub(u64::from(days) * 86_400_000);
         let mut hours: Vec<HourSummary> =
             read_lines(&self.path(HOURS_FILE), HourSummary::from_line)?
                 .into_iter()
-                .filter(|h| h.at_ms >= from && h.at_ms <= now_ms)
+                .filter(|h| h.at_ms > from && h.at_ms <= now_ms)
                 .collect();
         hours.sort_by_key(|h| h.at_ms);
         Ok(hours)

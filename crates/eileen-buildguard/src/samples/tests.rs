@@ -9,8 +9,8 @@ use std::path::PathBuf;
 
 use super::{
     Baseline, HOURS_FILE, HOURS_TRIM_BYTES, HourSummary, LimitSource, PagingWindow, Sample, Source,
-    Store, USUAL_MIN_HOURS, USUAL_MIN_SAMPLES, Usual, auto_paging_limit, machine_root_from,
-    p75_plus_25, percentile, plus_25, usual_of,
+    Store, USUAL_DAYS, USUAL_MIN_HOURS, USUAL_MIN_SAMPLES, Usual, auto_paging_limit,
+    machine_root_from, p75_plus_25, percentile, plus_25, usual_of,
 };
 use crate::clock::ManualClock;
 use crate::slots::{Holder, Slot, try_take_slot};
@@ -271,6 +271,23 @@ fn usual_leaves_out_hours_under_360_samples() {
         (0..100).map(|i| HourSummary { samples: USUAL_MIN_SAMPLES, ..hour(200 + i, 50, 0) }),
     );
     assert_eq!(usual_of(&exactly).unwrap().available_mb, 50, "360 samples count");
+}
+
+#[test]
+fn usual_excludes_the_hour_ending_at_the_start_of_the_week() {
+    let dir = root("week");
+    let store = Store::at(&dir);
+    let clock = ManualClock::new(NOW);
+    let week = u64::from(USUAL_DAYS) * 24;
+    assert!(store.append_hour(&hour(week, 100, 0), &clock).unwrap(), "at the cutoff");
+    for ago in (1..24).rev() {
+        assert!(store.append_hour(&hour(ago, 1_000, 100), &clock).unwrap(), "{ago} hours ago");
+    }
+    assert_eq!(store.usual_at(NOW, USUAL_DAYS).unwrap(), None, "only 23 hours in the week");
+    assert!(store.append_hour(&hour(0, 1_000, 100), &clock).unwrap(), "ending now");
+    let usual = store.usual_at(NOW, USUAL_DAYS).unwrap().unwrap();
+    assert_eq!(usual.hours, 24, "the hour ending now counts");
+    let _ignored = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

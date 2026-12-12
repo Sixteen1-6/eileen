@@ -12,8 +12,8 @@ use std::fmt;
 use std::time::Duration;
 
 use crate::admission::{
-    Decision, Reason, SAMPLE_EVERY_MS, Thresholds, View, decide_exclusive, decide_second_build,
-    decide_slot0, past_peak, recheck,
+    Decision, Reason, SAMPLE_EVERY_MS, Thresholds, View, cap_jobs, decide_exclusive,
+    decide_second_build, decide_slot0, past_peak, recheck,
 };
 use crate::clock::{Clock, millis};
 use crate::disk::MIN_FREE_DISK_GB;
@@ -339,7 +339,7 @@ pub fn acquire(request: &Request, env: &mut Env<'_>) -> Result<Ticket, Refusal> 
         return Ok(Ticket {
             held: Vec::new(),
             slots: Slots::Nested,
-            jobs,
+            jobs: cap_jobs(jobs, env.logical_cores),
             pid: env.pid,
             nested_value: env.slot_held.clone(),
             thresholds,
