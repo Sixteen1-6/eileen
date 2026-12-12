@@ -11,7 +11,7 @@ use std::time::Duration;
 use eileen_contracts::harness::{
     BuildSlotTicket, JobBinding, SessionSpec, WorkerCmd, WorkerEvent, WorktreeSpec,
 };
-use eileen_contracts::ids::{JobId, Personal, SkillId, TraceCtx, WorkerSessionId};
+use eileen_contracts::ids::{JobId, Personal, SkillId, TraceCtx, Untrusted, WorkerSessionId};
 use eileen_contracts::jobs::JobKind;
 use eileen_contracts::learn::{SkillRef, SnapshotManifest};
 use eileen_supervisor::ChildSpec;
@@ -24,13 +24,13 @@ use tokio::sync::oneshot;
 use tokio::time::{Instant, timeout};
 
 use super::{
-    Asked, ClaudeWorker, EXIT_DEADLINE, KEPT_LINE_CAPACITY, Lines, Pipes, Process, STATUS_POLL,
-    Session, Status, check_init, eileen_status, first_turn, reply_to, unsupported, user_line,
-    write_files,
+    Asked, EXIT_DEADLINE, KEPT_LINE_CAPACITY, Lines, Pipes, Process, STATUS_POLL, Session, Status,
+    check_init, eileen_status, reply_to, unsupported, user_line, write_files,
 };
 use crate::session::session_files;
 use crate::stream::control::Requests;
 use crate::stream::{Init, Line, MAX_LINE_BYTES, parse};
+use crate::worker::{ClaudeWorker, first_turn};
 use crate::{DriverError, HarnessConfig, WorkerDriver as _};
 
 /// How long a call may take before a test calls it hung: a guard above every deadline the
@@ -264,6 +264,20 @@ fn a_spec_the_driver_cannot_carry_out_is_refused_before_a_spawn() {
 }
 
 #[test]
+fn a_failed_restart_cannot_deliver_the_previous_workers_events() {
+    let cfg = HarnessConfig {
+        claude_exe: std::env::temp_dir().join("missing-claude"),
+        ..HarnessConfig::default()
+    };
+    let mut worker = ClaudeWorker::new(cfg, Arc::new(Redactor::new()));
+    // A cancel can leave unread blocks of the previous session's last stdout line.
+    worker.pending.push_back(WorkerEvent::Text { delta: Untrusted::new("old".to_owned()) });
+    let start = at_once(worker.start(coding_spec()));
+    assert_eq!(start, Err(DriverError::Session(crate::session::SessionError::RelativeDataDir)));
+    assert_eq!(at_once(worker.next_event()), None);
+}
+
+#[test]
 fn eileen_must_be_connected_in_mcp_status() {
     let status = |servers: Value| eileen_status(&json!({ "mcpServers": servers }));
     let eileen = |state: &str| json!([{ "name": "other", "status": "connected" }, { "name": "eileen", "status": state }]);
@@ -477,7 +491,6 @@ fn session_of(process: Process, secrets: Vec<LiteralGuard>) -> Session {
         process,
         init: None,
         requests: Requests::default(),
-        bound: true,
         _secrets: secrets,
     }
 }
@@ -485,7 +498,8 @@ fn session_of(process: Process, secrets: Vec<LiteralGuard>) -> Session {
 /// A worker holding `session`, as if it had started it.
 fn worker_with(session: Session, redactor: Arc<Redactor>) -> ClaudeWorker {
     let mut worker = ClaudeWorker::new(HarnessConfig::default(), redactor);
-    worker.session = Some(session);
+    worker.cli.session = Some(session);
+    worker.bound = true;
     worker
 }
 
@@ -495,7 +509,7 @@ fn cancel_kills_a_session_that_a_dropped_call_left_waiting_for_its_own_exit() {
         let mut worker = worker_with(session_of(quiet_process(), Vec::new()), Arc::default());
         // Its stdout closed, so `next_event` ends it without a kill and waits for its exit; a
         // `select!` whose other branch won drops that call inside the wait.
-        let dropped = timeout(Duration::from_millis(100), worker.end(false)).await;
+        let dropped = timeout(Duration::from_millis(100), worker.cli.end(false)).await;
         assert!(dropped.is_err(), "still waiting for it to exit on its own");
         let cancelled = Instant::now();
         timeout(HANG, worker.send(WorkerCmd::Cancel)).await.unwrap().unwrap();
@@ -512,7 +526,7 @@ fn a_wait_for_its_exit_dropped_again_and_again_still_kills_it_at_its_deadline() 
     runtime().block_on(async {
         let mut worker = worker_with(session_of(quiet_process(), Vec::new()), Arc::default());
         let closed = Instant::now();
-        let first = timeout(Duration::from_millis(250), worker.end(false)).await;
+        let first = timeout(Duration::from_millis(250), worker.cli.end(false)).await;
         assert!(first.is_err(), "still waiting for it to exit on its own");
         // Each call dropped well inside the wait, as a `select!` drops it when another of its
         // branches fires more often than the deadline.

@@ -2,12 +2,17 @@
 //! runs the deterministic `act` tools, and the brain benchmark (B10).
 
 use std::future::{Future, ready};
+use std::sync::Arc;
 
-use eileen_contracts::harness::BrainEvent;
+use eileen_contracts::harness::{BrainEvent, BrainSlot, SessionSpec};
 use eileen_contracts::ids::TurnId;
 use eileen_contracts::jobs::Route;
 use eileen_contracts::speech::LanguageSupport;
+use eileen_trace::Redactor;
 
+use crate::session::is_brain;
+use crate::stream::{self, BrainAt, Line};
+use crate::worker::claude::{ClaudeSession, Output};
 use crate::{DriverError, HarnessConfig};
 
 /// A vendor CLI or API that can be the brain.
@@ -30,8 +35,137 @@ pub trait BrainBackend: Send {
     fn next_event(&mut self) -> impl Future<Output = Option<BrainEvent>> + Send;
 }
 
-/// Declares a brain backend whose every call answers `$error`: `NotBuilt` for the route v0.1
-/// builds, until WP3 builds it, and `RouteUnavailable` for a designed slot.
+/// One warm Claude process. The component supplies the slot and a fresh instance number
+/// when it starts the process. A failed start gives just that instance's exit.
+#[derive(Debug)]
+pub struct ClaudeBrain {
+    cfg: Box<HarnessConfig>,
+    active: Option<Box<Active>>,
+    pending: Option<BrainEvent>,
+}
+
+#[derive(Debug)]
+struct Active {
+    cli: ClaudeSession,
+    redactor: Arc<Redactor>,
+    at: BrainAt,
+    awaiting_init: bool,
+}
+
+impl ClaudeBrain {
+    async fn start(
+        &mut self,
+        spec: SessionSpec,
+        which: BrainSlot,
+        instance: u32,
+        redactor: &Arc<Redactor>,
+    ) -> Result<(), DriverError> {
+        if self.active.is_some() || self.pending.is_some() {
+            return Err(DriverError::AlreadyStarted);
+        }
+        let mut cli = ClaudeSession::new();
+        let started = if spec.route != Route::Claude
+            || !is_brain(&spec)
+            || spec.chrome
+            || spec.resume_session.is_some()
+            || !spec.plugin_dirs.is_empty()
+            || spec.model.is_empty()
+        {
+            Err(DriverError::NotBrain)
+        } else {
+            cli.start(&spec, &self.cfg, redactor).await
+        };
+        if let Err(error) = started {
+            let code = if let DriverError::EndedBeforeReady { code } = error { code } else { None };
+            self.pending = Some(BrainEvent::Exited { which, instance, code });
+            return Err(error);
+        }
+        self.active = Some(Box::new(Active {
+            cli,
+            redactor: Arc::clone(redactor),
+            at: BrainAt { which, instance, turn: None },
+            awaiting_init: false,
+        }));
+        self.pending =
+            Some(BrainEvent::Ready { which, instance, route: Route::Claude, model: spec.model });
+        Ok(())
+    }
+}
+
+impl BrainBackend for ClaudeBrain {
+    fn route(&self) -> Route {
+        Route::Claude
+    }
+
+    fn languages(&self) -> LanguageSupport {
+        LanguageSupport::Any
+    }
+
+    async fn turn(&mut self, turn: TurnId, message: String) -> Result<(), DriverError> {
+        let active = self.active.as_mut().ok_or(DriverError::NoSession)?;
+        if !active.cli.running() {
+            return Err(DriverError::NoSession);
+        }
+        if active.at.turn.is_some() {
+            return Err(DriverError::TurnInProgress);
+        }
+        active.cli.prompt(&message).await?;
+        active.at.turn = Some(turn);
+        active.awaiting_init = true;
+        Ok(())
+    }
+
+    async fn interrupt(&mut self) -> Result<(), DriverError> {
+        let active = self.active.as_mut().ok_or(DriverError::NoSession)?;
+        active.cli.interrupt().await
+    }
+
+    fn recycle(
+        &mut self,
+        _summary: String,
+    ) -> impl Future<Output = Result<(), DriverError>> + Send {
+        ready(Err(DriverError::Unsupported { command: "recycle" }))
+    }
+
+    async fn next_event(&mut self) -> Option<BrainEvent> {
+        if let Some(event) = self.pending.take() {
+            return Some(event);
+        }
+        let active = self.active.as_mut()?;
+        loop {
+            match active.cli.next(&active.redactor).await? {
+                Output::Exited { code } => {
+                    let BrainAt { which, instance, .. } = active.at;
+                    self.active = None;
+                    return Some(BrainEvent::Exited { which, instance, code });
+                }
+                Output::Line { line, .. } => {
+                    // A previous turn's init still tells us about interrupts, but cannot
+                    // vouch for this turn's MCP connection or memory settings.
+                    if matches!(line, Line::Init(_)) {
+                        active.awaiting_init = false;
+                    } else if active.awaiting_init
+                        && matches!(
+                            line,
+                            Line::TextDelta(_) | Line::Result(_) | Line::Malformed { .. }
+                        )
+                    {
+                        active.cli.kill().await;
+                        continue;
+                    }
+                    if let Some(event) = stream::brain_events(line, active.at).pop() {
+                        if matches!(event, BrainEvent::TurnDone { .. }) {
+                            active.at.turn = None;
+                        }
+                        return Some(event);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Declares a designed slot whose calls answer `RouteUnavailable`.
 macro_rules! stub_brain {
     ($(#[$doc:meta])* $name:ident, $route:expr, $languages:expr, $error:expr) => {
         $(#[$doc])*
@@ -74,15 +208,6 @@ macro_rules! stub_brain {
 }
 
 stub_brain!(
-    /// The Claude brain: a warm `claude -p` session with only Eileen's tools. A stub until WP3
-    /// builds it.
-    ClaudeBrain,
-    Route::Claude,
-    LanguageSupport::Any,
-    DriverError::NotBuilt { route: Route::Claude }
-);
-
-stub_brain!(
     /// The Codex brain, a designed slot.
     CodexBrain,
     Route::Codex,
@@ -117,6 +242,35 @@ pub enum AnyBrain {
     DeepSeek(DeepSeekBrain),
     /// A local model.
     Local(LocalBrain),
+}
+
+impl AnyBrain {
+    /// Starts one instance with its resolved model and endpoints. Read `Ready` before
+    /// sending the first turn. A failed start leaves an `Exited` for that instance.
+    pub async fn start(
+        &mut self,
+        spec: SessionSpec,
+        which: BrainSlot,
+        instance: u32,
+        redactor: &Arc<Redactor>,
+    ) -> Result<(), DriverError> {
+        match self {
+            Self::Claude(brain) => brain.start(spec, which, instance, redactor).await,
+            Self::Codex(_) | Self::DeepSeek(_) | Self::Local(_) => {
+                Err(DriverError::RouteUnavailable { route: self.route() })
+            }
+        }
+    }
+
+    /// Stops the process and waits for its exit. The next event carries the exit code.
+    pub async fn stop(&mut self) {
+        if let Self::Claude(brain) = self
+            && let Some(active) = &mut brain.active
+        {
+            brain.pending = None;
+            active.cli.kill().await;
+        }
+    }
 }
 
 impl BrainBackend for AnyBrain {
@@ -178,10 +332,13 @@ impl BrainBackend for AnyBrain {
 /// The brain backend for `route`; `RouteUnavailable` for every route but Claude in v0.1. The
 /// harness component holds up to three, one per `BrainSlot`, and stamps every event with its
 /// process's instance.
-#[expect(clippy::missing_const_for_fn, reason = "the stub's body; WP3 locates the CLI here")]
-pub fn brain_for(route: Route, _cfg: &HarnessConfig) -> Result<AnyBrain, DriverError> {
+pub fn brain_for(route: Route, cfg: &HarnessConfig) -> Result<AnyBrain, DriverError> {
     match route {
-        Route::Claude => Ok(AnyBrain::Claude(ClaudeBrain)),
+        Route::Claude => Ok(AnyBrain::Claude(ClaudeBrain {
+            cfg: Box::new(cfg.clone()),
+            active: None,
+            pending: None,
+        })),
         Route::Codex | Route::Grok | Route::DeepSeek | Route::Local => {
             Err(DriverError::RouteUnavailable { route })
         }

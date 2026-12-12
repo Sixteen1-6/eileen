@@ -1,9 +1,8 @@
 //! Eileen's drivers for vendor CLIs (BUILD.md sections 2.3, 2.5 and 3.3.8): Claude workers and
 //! the Claude brain, the warm pool's session lifecycle, the brain benchmark, and the Codex, ACP,
 //! `DeepSeek` and local routes as designed slots. The stream-json parser, each session's spawn
-//! files, the CLI's location, `eileen doctor claude` and the Claude worker without the pool
-//! ([`ClaudeWorker`]) are built; the brain driver, the pool and the component are stubs until
-//! WP3 builds them.
+//! files, the CLI's location, `eileen doctor claude`, the single-session [`ClaudeWorker`] and
+//! [`ClaudeBrain`] are built. The component, the pool and the benchmark are still to come.
 //!
 //! # Owns
 //!
@@ -34,10 +33,9 @@
 //!
 //! - Every vendor process starts through `eileen_supervisor`, in a Job Object
 //!   (`disallowed-methods` bans `Command::new`; check 14).
-//! - Only the Claude route has drivers, and every other route is `RouteUnavailable`; the Claude
-//!   brain answers `NotBuilt` until WP3 builds it (unit tests
-//!   `tests::only_the_claude_route_has_a_worker_driver` and
-//!   `tests::the_stub_claude_brain_answers_not_built_and_measures_nothing`).
+//! - Only Claude has drivers. Other routes are `RouteUnavailable` (`tests`).
+//!   The brain gives one `Ready` after `initialize` and `mcp_status`, before any user line.
+//!   Each turn needs its own checked init before it can speak (`eileen-stub-harness::it::brain`).
 //! - A Claude worker session is bound to a job only after `mcp_status` lists `eileen` as
 //!   connected, since the CLI writes `system/init` only after the first user line; every init
 //!   it then writes is checked, and one that does not list `eileen` as connected or reports an
@@ -148,13 +146,13 @@
 //! - The CLI writes `system/init` again at the start of every user turn, and `system/init`
 //!   lists the subagent tool as `Task` while the model calls it `Agent`.
 //! - CLI 2.1.316 writes nothing on stdout, `system/init` included, until the first user line
-//!   arrives, so a worker's readiness comes from the `initialize` and `mcp_status` control
+//!   arrives, so both drivers get readiness from the `initialize` and `mcp_status` control
 //!   requests, which it answers before any user line, and the D77 memory check runs at the
 //!   first turn's init (the amendment of 2026-11-01, #161). The core binds on
 //!   `WorkerEvent::Init` until the follow-up `wp3/worker-ready` adds `WorkerEvent::Ready` and
 //!   `WorkerEvent::Refused` and moves the core's bind to `Ready`, so a live job does not bind
-//!   until then (`FIXME(#5)` in `worker::claude` marks both places).
-//! - The CLI's `initialize` reply carries the signed-in account, so the worker driver checks
+//!   until then (`FIXME(#5)` in `worker` and `worker::claude`).
+//! - The CLI's `initialize` reply carries the signed-in account, so the shared driver checks
 //!   only that it succeeded and drops it unread: it is never logged, traced, kept or written to
 //!   a script, and the stub answers `initialize` with an empty response.
 //! - Not every denial looks like one: an `approve` call that fails reaches the model as a tool
@@ -180,7 +178,7 @@
 //!
 //! # Logs and tracing
 //!
-//! - `worker.refused` (warn) when a worker session is refused or killed for a policy reason,
+//! - `worker.refused` (warn) when a Claude session is refused or killed for a policy reason,
 //!   with Eileen's session id and the driver's reason; `worker.fault` (warn) for a start that
 //!   failed otherwise (the init deadline, an exit, an error reply), a failed write, a control
 //!   reply that matched nothing or carried an error, requests left unanswered until the next
@@ -282,12 +280,12 @@ pub enum DriverError {
         /// The route asked for.
         route: Route,
     },
-    /// The route is built in this version, and WP3 has not built its driver yet.
-    #[error("the {} route is not built yet (WP3 builds it)", .route.display_name())]
-    NotBuilt {
-        /// The route asked for.
-        route: Route,
-    },
+    /// The spec does not describe a fresh Claude brain with only Eileen's tools.
+    #[error("the session is not a Claude brain")]
+    NotBrain,
+    /// Another prompt would take over the current turn's deltas.
+    #[error("the brain is still answering the previous turn")]
+    TurnInProgress,
     /// The driver does not carry out this command yet: the pool, worktrees and snapshots come
     /// later in WP3.
     #[error("the driver does not carry out {command} yet")]

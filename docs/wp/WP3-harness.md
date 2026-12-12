@@ -325,7 +325,7 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `wp3/worker-ready`, the contract pull request of section 6.5 (`WorkerEvent::Ready`,
   `WorkerEvent::Refused` and `WorkerRefusal`, `pid` out of `Init`, the core's bind on `Ready`
   and its `PreToolUse` hold; until it merges a live job does not bind, and `FIXME(#5)` marks
-  both places in `worker::claude`); the pool, recycle, worktrees, the snapshot check and
+  both places in `worker` and `worker::claude`); the pool, recycle, worktrees, the snapshot check and
   restore, build slots, `JOB_OBJECT_LIMIT_JOB_MEMORY`, rate-limit events, a stub grandchild
   to show the kill takes the whole Job Object, and `session_files` reading the host from
   `HarnessConfig::host` instead of a third argument.
@@ -376,6 +376,18 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `float_roundtrip` in every build. Unit tests in `eileen-stub-harness::fuzz_entry::tests`
   cover the float that exposed the rounding error in #157 and reject a change in an event's
   cost from `0.30000000000000004` to `0.3`, which the old tolerance accepted.
+- `wp3/brain-ready` covers the brain readiness part of acceptance 2 (section 3.3.8).
+  `ClaudeBrain` shares the worker's supervised session and control exchange. It gives one
+  `Ready` with the slot, instance and model passed to `--model` after `initialize` succeeds
+  and `mcp_status` reports `eileen` connected. Each turn's init checks the connection and
+  memory policy and supplies interrupt capabilities. It gives no event.
+  `eileen-stub-harness::it::brain` runs `brain-two-turns.ndjson` from the session's scratch
+  folder so the brain keeps its environment allowlist. The script waits for a user line
+  while the test waits for `Ready`. Both answers then stream on the same instance with
+  their own turn ids. A failed start, a missing init, a reported memory path and a lost
+  connection each give `Exited` before any text from the affected turn. The caller still
+  supplies the session spec and its endpoints. The worker's bind on `Ready`, the pool,
+  approval routing and the component's `SessionEndpoints` lifecycle remain open for item 2.
 
 ## Surprises
 

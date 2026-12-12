@@ -80,16 +80,16 @@ const SESSION_VARS: [&str; 8] = [
     "TRACEPARENT",
 ];
 
-fn script(name: &str) -> PathBuf {
+pub(super) fn script(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/harness-scripts").join(name)
 }
 
 /// A fresh folder of this test's own under the system's temporary folder, removed on drop, so
 /// no run leaves its settings file or the stub's environment record behind.
-struct Scratch(PathBuf);
+pub(super) struct Scratch(PathBuf);
 
 impl Scratch {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("eileen-worker-{}-{n}", std::process::id()));
@@ -154,7 +154,7 @@ fn session_id() -> WorkerSessionId {
 }
 
 /// A coding job's session, as the core builds one, with its endpoints filled in.
-fn spec() -> SessionSpec {
+pub(super) fn spec() -> SessionSpec {
     let session = session_id();
     SessionSpec {
         session,
