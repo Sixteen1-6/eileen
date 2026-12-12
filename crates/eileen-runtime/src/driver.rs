@@ -8,9 +8,9 @@
 //!   receiving end, in the driver, stamps each input's `seq` and its wall and monotonic time from
 //!   the [`Clock`] as it hands the input to the core, overwriting what was sent, and steps the
 //!   core with that same monotonic time (section 3.3.15). A fired timer takes its stamp the same
-//!   way, so `seq` is the order the core sees, counting up by one whatever the source, the
-//!   core's time never runs backwards along it, and a recorded input replays with its own time
-//!   (section 3.3.16).
+//!   way. In the order the core sees, `seq` counts up by one and time never runs backwards.
+//!   [`Driver::record_inputs`] captures that order and each input's time for replay directly
+//!   in the flight recorder's [`InputLane`] (section 3.3.16).
 //! - **Effects.** Each effect goes, in order, to the component whose [`Component::accepts`]
 //!   names its [`EffectFamily`], through that component's own bounded queue, unchanged but for
 //!   `Hud`: section 3.3.3 has the driver hold HUD snapshots to 10 a second, so one goes at most
@@ -64,8 +64,11 @@ use tokio::task::{JoinError, JoinHandle};
 use tokio::time::Instant;
 use tracing::field::Empty;
 
+mod recorder;
 mod timing;
 
+use recorder::Recorder;
+pub use recorder::{InputLane, InputWindow};
 use timing::{HudPace, Timers};
 
 /// The name the driver claims `Timer` under, which a component claiming it is told.
@@ -228,6 +231,7 @@ impl Machine for OwnedCore {
 /// The driver: the core, ready to run with the components the caller wires.
 pub struct Driver {
     machine: Box<dyn Machine>,
+    recorder: Recorder,
     data_dir: PathBuf,
     session: SessionId,
     clock: Arc<dyn Clock>,
@@ -250,7 +254,8 @@ impl Driver {
     pub fn new(config: CoreConfig, ports: CorePorts, setup: Setup) -> Self {
         let Setup { data_dir, session, clock, rng, snapshot, limits } = setup;
         let core = Core::new(config, ports, snapshot);
-        Self { machine: Box::new(OwnedCore { core, rng }), data_dir, session, clock, limits }
+        let machine = Box::new(OwnedCore { core, rng });
+        Self { machine, recorder: Recorder::default(), data_dir, session, clock, limits }
     }
 
     /// Runs the core with `components` until `shutdown` is triggered or a component fails.
@@ -261,7 +266,7 @@ impl Driver {
         components: Vec<Box<dyn Component>>,
         shutdown: Shutdown,
     ) -> Result<(), RunError> {
-        let Self { machine, data_dir, session, clock, limits } = self;
+        let Self { machine, recorder, data_dir, session, clock, limits } = self;
         let routes = Routes::claim(&components)?;
         let (sink, inputs) = channel::bounded(INPUT_QUEUE, limits.inputs);
         let mut outlets = Vec::with_capacity(components.len());
@@ -284,6 +289,7 @@ impl Driver {
         let origin = (Instant::now(), clock.mono());
         let mut run = Run {
             machine,
+            recorder,
             clock,
             inputs: Some(inputs),
             outlets,
@@ -310,7 +316,7 @@ impl Driver {
     #[cfg(test)]
     fn with_machine(machine: Box<dyn Machine>, setup: Setup) -> Self {
         let Setup { data_dir, session, clock, limits, .. } = setup;
-        Self { machine, data_dir, session, clock, limits }
+        Self { machine, recorder: Recorder::default(), data_dir, session, clock, limits }
     }
 }
 
@@ -409,6 +415,7 @@ enum Flow {
 /// The state of one run.
 struct Run {
     machine: Box<dyn Machine>,
+    recorder: Recorder,
     clock: Arc<dyn Clock>,
     /// `None` once every sender is gone, or once the run is finishing.
     inputs: Option<Receiver<Envelope<Input>>>,
@@ -529,6 +536,7 @@ impl Run {
         );
         let mut effects = std::mem::take(&mut self.effects);
         let input = Envelope { seq, at, mono, ctx, body };
+        self.recorder.capture(&input);
         span.in_scope(|| self.machine.step(mono, input, &mut effects));
         span.record("effects", effects.len());
         drop(span);
