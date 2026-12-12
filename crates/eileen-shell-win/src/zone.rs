@@ -23,6 +23,11 @@
 //!   standard time, and the date it ends is in daylight time.
 //! - Windows says "bias" for minutes to add to local time to get UTC, the negative of the
 //!   offset east of UTC that `LocalTime` holds.
+//! - A year's rules take over when the clock, still on the year before's offset, reaches
+//!   midnight on January 1. Morocco's rules for 2025 end on UTC+1 and those for 2026 start on
+//!   UTC+0, so Windows reads 23:00 to 24:00 UTC on 2025-12-31 as UTC+0. A year that starts on
+//!   the other offset says so with a change dated midnight on January 1, which holds from the
+//!   year's first instant.
 
 use eileen_contracts::ids::{Date, WallTime};
 
@@ -138,9 +143,6 @@ pub(crate) fn offsets(
     mut rules_for: impl FnMut(u16) -> Result<YearRules, ZoneError>,
 ) -> Result<ZoneOffsets, ZoneError> {
     check_year(year)?;
-    if year > 0 {
-        return Ok(ZoneOffsets { initial_min: 0, changes: Vec::new() });
-    }
     let mut timeline = Vec::new();
     for of in year - 1..=year + 2 {
         let rules = if now.dynamic_disabled { now.fixed } else { rules_for(of)? };
@@ -168,17 +170,22 @@ fn days_of(year: u16, month: u16, day: u16) -> Result<i64, ZoneError> {
 }
 
 /// Adds the local year `year` under `rules` to `timeline`, as (instant, minutes east of UTC)
-/// pairs: the offset the year starts in, at its first local midnight, and then its changes.
+/// pairs: the offset the year starts in, at its first local midnight on the clock of the
+/// timeline's last offset, and then its changes.
 fn year_timeline(
     year: u16,
     rules: &YearRules,
     timeline: &mut Vec<(i64, i32)>,
 ) -> Result<(), ZoneError> {
+    // The offset the year before ends in; the first year has none, and starts on its own.
+    let before = timeline.last().map(|&(_, offset)| offset);
+    let new_year = |starts_in: i32| -> Result<(i64, i32), ZoneError> {
+        Ok((to_utc(start_of(year)?, before.unwrap_or(starts_in)), starts_in))
+    };
     let no_dates = rules.standard_date.month == 0 && rules.daylight_date.month == 0;
     if no_dates {
         // Windows ignores the standard bias of a rule with no change dates.
-        let offset = offset_of(rules.bias_min, 0)?;
-        timeline.push((to_utc(start_of(year)?, offset), offset));
+        timeline.push(new_year(offset_of(rules.bias_min, 0)?)?);
         return Ok(());
     }
     if rules.standard_date.month == 0 || rules.daylight_date.month == 0 {
@@ -186,8 +193,11 @@ fn year_timeline(
     }
     let standard = offset_of(rules.bias_min, rules.standard_bias_min)?;
     let daylight = offset_of(rules.bias_min, rules.daylight_bias_min)?;
-    let to_daylight = (to_utc(local_micros(year, &rules.daylight_date)?, standard), daylight);
-    let to_standard = (to_utc(local_micros(year, &rules.standard_date)?, daylight), standard);
+    let daylight_local = local_micros(year, &rules.daylight_date)?;
+    let standard_local = local_micros(year, &rules.standard_date)?;
+    // (instant, offset from then on, the local clock time the date names)
+    let to_daylight = (to_utc(daylight_local, standard), daylight, daylight_local);
+    let to_standard = (to_utc(standard_local, daylight), standard, standard_local);
     // North of the equator daylight time starts first and the year starts in standard time;
     // south of it the year starts in daylight time.
     let (first, second) = if to_daylight.0 <= to_standard.0 {
@@ -195,10 +205,18 @@ fn year_timeline(
     } else {
         (to_standard, to_daylight)
     };
-    // The year starts in the offset its second change goes back to.
-    timeline.push((to_utc(start_of(year)?, second.1), second.1));
-    timeline.push(first);
-    timeline.push(second);
+    // The year starts in the offset its second change goes back to, unless its first change
+    // is dated midnight on January 1: Windows compares that date with the clock as the year
+    // starts, so the change holds from the first instant of the year.
+    let starts_in = if first.2 == start_of(year)? { first.1 } else { second.1 };
+    let (starts_at, _) = new_year(starts_in)?;
+    timeline.push((starts_at, starts_in));
+    // A change at or before the year's first instant is already in `starts_in`.
+    for (at, offset, _) in [first, second] {
+        if at > starts_at {
+            timeline.push((at, offset));
+        }
+    }
     Ok(())
 }
 
@@ -426,8 +444,9 @@ mod tests {
             [
                 (WallTime(utc(2026, 4, 4, 15).0 + past_the_hour), 630),
                 (WallTime(utc(2026, 10, 3, 15).0 + 30 * MINUTE + past_the_hour), 660),
-                // 2027 has no daylight time, from its first local midnight at UTC+10:30.
-                (WallTime(utc(2026, 12, 31, 13).0 + 30 * MINUTE), 630),
+                // 2027 has no daylight time, from its first local midnight on 2026's last
+                // offset, UTC+11.
+                (utc(2026, 12, 31, 13), 630),
             ],
             "02:30:15.5 daylight is 15:30:15.5 UTC the day before, and standard 16:00:15.5"
         );
@@ -454,7 +473,63 @@ mod tests {
         })
         .expect("the rules read");
         assert_eq!(zone.initial_min, -300, "2026");
-        assert_eq!(zone.changes, [(utc(2027, 1, 1, 4), -240)], "midnight at UTC-4");
+        assert_eq!(zone.changes, [(utc(2027, 1, 1, 5), -240)], "midnight on 2026's UTC-5");
+    }
+
+    #[test]
+    fn a_year_takes_over_at_midnight_on_the_clock_of_the_year_before() {
+        // Windows' rules for "Morocco Standard Time": UTC+1 but in Ramadan, written as daylight
+        // time over a UTC bias. 2025 ends on UTC+1; 2026's rules start on UTC+0.
+        let morocco = |standard_date, daylight_date| YearRules {
+            bias_min: 0,
+            standard_date,
+            standard_bias_min: 0,
+            daylight_date,
+            daylight_bias_min: -60,
+        };
+        let in_2025 = morocco(weekday(2, 5, 0, 3), weekday(4, 1, 0, 2));
+        let in_2026 = morocco(weekday(9, 3, 0, 2), weekday(3, 4, 0, 2));
+        let zone = offsets(2026, &ZoneNow::default(), |year| {
+            Ok(if year <= 2025 { in_2025 } else { in_2026 })
+        })
+        .expect("the rules read");
+        // Midnight at UTC+1 is 23:00 UTC, an hour before the window opens.
+        assert_eq!(zone.initial_min, 0, "UTC+0 from 2025-12-31T23:00Z");
+        assert_eq!(
+            zone.changes.first(),
+            Some(&(utc(2026, 3, 22, 2), 60)),
+            "the fourth Sunday of March, 2 am at UTC+0"
+        );
+    }
+
+    #[test]
+    fn a_change_dated_midnight_on_january_1_holds_from_the_years_first_instant() {
+        // Venezuela's move from UTC-4 to UTC-4:30 on 2007-12-09, as Windows writes 2007: a
+        // bias of UTC-4:30 with "daylight time" at UTC-4 from midnight on January 1.
+        let on = |month, day, hour| RuleDate { year: 2007, month, day, hour, ..RuleDate::default() };
+        let in_2007 = YearRules {
+            bias_min: 270,
+            standard_date: on(12, 9, 3),
+            standard_bias_min: 0,
+            daylight_date: on(1, 1, 0),
+            daylight_bias_min: -30,
+        };
+        let zone = offsets(2007, &ZoneNow::default(), |year| {
+            Ok(if year == 2007 {
+                in_2007
+            } else if year > 2007 {
+                fixed(270)
+            } else {
+                fixed(240)
+            })
+        })
+        .expect("the rules read");
+        assert_eq!(zone.initial_min, -240, "UTC-4 through the new year");
+        assert_eq!(
+            zone.changes,
+            [(utc(2007, 12, 9, 7), -270)],
+            "no half hour of UTC-4:30 as 2007 starts; 3 am at UTC-4 is 07:00 UTC"
+        );
     }
 
     #[test]

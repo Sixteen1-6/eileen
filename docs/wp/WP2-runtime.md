@@ -180,7 +180,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   and UTC. The pure conversion is tested over the rules of New York, London, Sydney, Lord Howe,
   fixed zones, a bias change at the new year and malformed rules; a Windows test checks every
   zone the PC has, for 2007, 2026 and 2027, against Windows' own
-  `SystemTimeToTzSpecificLocalTimeEx` once a day and on both sides of each change. There is no
+  `SystemTimeToTzSpecificLocalTimeEx` once a day and on both sides of each change. That test
+  found that a year's rules take over when the clock, still on the year before's offset,
+  reaches midnight: Windows' Morocco rules end 2025 on UTC+1 and start 2026 on UTC+0, so
+  Windows reads the last hour of 2025 in UTC as UTC+0, and the reader does too. There is no
   composition root that builds a `CoreConfig` yet, so the call from `eileen-cli` and its
   conversion to `LocalTime` land with `wp2/s1-live`.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
