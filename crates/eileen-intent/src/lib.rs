@@ -21,12 +21,13 @@
 //! - Precedence: safety and control, then the built-in grammar, then learned templates (WP7
 //!   acceptance 3: a template that shadows "stop" or "undo that" is rejected).
 //! - Every content word must match. The core counts a command as addressed, so even a single
-//!   extra word can matter (`tests::nearby_phrases_and_extra_clauses_reach_the_brain`).
+//!   extra word can matter (`tests::negative_controls_reach_the_brain`).
 //! - Pure: no IO, no clock, no native library (check 24).
 //!
 //! # Boundaries
 //!
-//! - For `eileen-core` through the port, and for `eileen-sim`. WP2 wires the port separately.
+//! - For `eileen-core` through the port, and for `eileen-sim`. WP7's first pull request
+//!   replaces WP2's slice resolver in the composition root once live S1 passes.
 //! - May depend on `eileen-skills`, `eileen-contracts` and `eileen-stdx`.
 //! - Must not depend on `eileen-core` (it calls the port), `eileen-speech` (embeddings arrive as
 //!   vectors), `eileen-trace` (the crate logs nothing) or rmcp, nor know vendor CLI flags
@@ -230,7 +231,10 @@ pub fn introspect(
 
 #[cfg(test)]
 mod tests {
+    mod controls;
     mod golden;
+
+    use std::collections::BTreeSet;
 
     use eileen_contracts::intent::{CoreCommand, FollowUp, Resolution, ResolveCtx, SlotValues};
     use eileen_contracts::ports::IntentResolver;
@@ -275,14 +279,34 @@ mod tests {
     }
 
     #[test]
-    fn nearby_phrases_and_extra_clauses_reach_the_brain() {
+    fn unconfirmed_paraphrases_reach_the_brain() {
         let brain = Resolution::Brain { depth: None, addressee_unsure: false };
-        for (phrase, _, nearby) in golden::FIXED {
-            for utterance in nearby {
+        let mut seen = BTreeSet::new();
+        for (phrase, _, paraphrases) in golden::FIXED {
+            for utterance in paraphrases {
+                assert!(seen.insert(utterance), "{phrase:?} repeats {utterance:?}");
                 check(utterance, &brain);
             }
-            check(&format!("don't {phrase}"), &brain);
-            check(&format!("{phrase} and open the file"), &brain);
+        }
+    }
+
+    #[test]
+    fn negative_controls_reach_the_brain() {
+        let negative = |utterance: &str| {
+            for (phrase, _, paraphrases) in golden::FIXED {
+                assert!(
+                    !paraphrases.contains(&utterance),
+                    "{phrase:?} counts the negative control {utterance:?} as a paraphrase"
+                );
+            }
+            check(utterance, &Resolution::Brain { depth: None, addressee_unsure: false });
+        };
+        for (phrase, ..) in golden::FIXED {
+            negative(&format!("don't {phrase}"));
+            negative(&format!("{phrase} and open the file"));
+        }
+        for utterance in controls::CASES {
+            negative(utterance);
         }
     }
 
@@ -300,7 +324,6 @@ mod tests {
             "",
             "   ",
             "uh, um...",
-            "don't stop",
             "stop recording and send it",
             "stopwatch",
             "stop \u{200b} recording",
