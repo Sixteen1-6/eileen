@@ -743,6 +743,27 @@ mod tests {
     }
 
     #[test]
+    fn a_hello_requires_a_token_object() {
+        let kind = FrameKind::Hello;
+        let read = |body: &str| {
+            let header = FrameHeader { len: u32::try_from(body.len()).unwrap(), ..bare(kind) };
+            Frame::decode(&header, body.as_bytes())
+        };
+
+        // The array fits in 249 bytes, but writing the token field would take 257.
+        let array = format!(r#"["{}"]"#, "x".repeat(245));
+        assert_eq!(read(&array), Err(FrameError::BadJson { kind }));
+        assert_eq!(read(r#"  ["x"]"#), Err(FrameError::BadJson { kind }));
+        assert_eq!(read(r#"  { "token" : "\u0078" } "#), Ok(hello("x")));
+
+        let token = "x".repeat(244);
+        let at_limit = format!(r#"{{"token":"{token}"}}"#);
+        let frame = read(&at_limit).unwrap();
+        assert_eq!(frame, hello(&token));
+        assert_eq!(frame.encode().unwrap().len(), FrameHeader::SIZE + 256);
+    }
+
+    #[test]
     fn a_hello_over_256_bytes_is_refused() {
         // `{"token":""}` is 12 bytes, so a 244-byte token is the longest that fits.
         let longest = hello(&"t".repeat(244)).encode().unwrap();
