@@ -244,6 +244,12 @@ owner's review time to WP12 first.
   (2026-12-01). It asks for WP10's review, which is written and not posted. Meanwhile the
   lane's rust-cache step finds no build cache in its scheduled runs on `main`, the last
   49012799674 of 2026-12-12.
+- Dependabot's #166 (`dependabot/github_actions/actions-minor-and-patch-54bf59fbd7`, ready,
+  into `main`, which it conflicts with, opened on 2026-11-04) moves `taiki-e/install-action`
+  from 2.87.29 to 2.90.5 in `ci.yml` and in the desktop lane's `linux-desktop.yml`, where the
+  `session` job installs `cargo-nextest` with it. Its checks, the lane's own `session` run
+  46564190759 among them, passed at 1e0a121 (2026-12-01). The change to `linux-desktop.yml` is
+  an amendment (#83), so it is the owner's to take.
 
 Planned, not yet opened:
 
