@@ -227,6 +227,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "windows_path"
+path = "fuzz_targets/windows_path.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "worker_hook_payload"
 path = "fuzz_targets/worker_hook_payload.rs"
 test = false

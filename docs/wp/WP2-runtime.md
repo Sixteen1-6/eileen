@@ -36,8 +36,8 @@ WAV source, the transcript stub and the stub harness.
   changes to its `spawn`, `ChildSpec` and `Child` (WP0 reviews them), and the `PathProbe` trait
   with its fake in `crates/eileen-platform` (decision D86), `TESTING.md`, `docs/DEBUGGING.md`,
   `scenarios/runtime/`, the fuzz targets `mcp_client_message`, `mcp_tool_arguments`,
-  `dispatch_line`, `worker_hook_payload`, `http_request` and `scenario_file` with their corpora
-  and regressions, and this file.
+  `dispatch_line`, `worker_hook_payload`, `http_request`, `scenario_file` and `windows_path` with
+  their corpora and regressions, and this file.
 
 ## Done when
 
@@ -61,8 +61,8 @@ evidence when it holds. The lines below are reminders; the full text in BUILD.md
    leave the core, and `Record::PurgeJobs` leaves no trace of the purged jobs.
 8. `eileen scenario save`, `share` and `submit --dry-run` give a body that passes `pr-meta` and a
    redacted folder that passes `scenarios check` and still replays, both with the machine hash.
-9. The shuttle tests pass, and the six fuzz targets run clean for 10 minutes each, with their
-   corpora replaying on Windows.
+9. The shuttle tests pass, and the six fuzz targets named in section 6.4 run clean for 10 minutes
+   each, with their corpora replaying on Windows.
 10. Path classification: table tests over real files and links in a temporary folder give the
     classes, flags, `GitFact`s and `UrlFact`s of section 2.12.
 11. `eileen scenario bless` and `stale` behave as specified, and `eileen scenario check` agrees
@@ -167,12 +167,14 @@ Every pull request also meets the rules section 6.1 sets for every package.
   The classifier and both probes share `path_fully_qualified` for inputs to `full_path`
   and `path_allow_listed` for file opens. The `it::paths` tables cover drive and volume
   roots, pipes, devices and UNC spellings. Both checks reject embedded NULs so Windows
-  and the classifier see the same string. Even a prefixed UNC path needs a host and share.
-  The `paths::tests` unit tests cover configured answers and errors, refusal of a device
-  after expansion or a link to a pipe or share, and the raw target of a shortcut. The
-  call record lets a classifier test check that `share` came first and no file method
-  received a UNC path. Until #77 lands, `set_file_time` compares the simulated duration
-  of each call with its `Deadline` budget. Only a longer duration gives `DeadlineExceeded`.
+  and the classifier see the same string. The `windows_path` fuzz target calls both checks
+  through `eileen_runtime::fuzz_entry`. Its `it::fuzz_corpus` test replays seeds from those
+  tables and any regressions on every OS. The `paths::tests` unit tests cover all four file
+  operations on links to pipes, shares and paths that expand to devices. A shortcut's stored
+  target is still just text. The call record lets a classifier test check that `share` came
+  first and no file method received a UNC path. Until #77 lands, `set_file_time` compares
+  the simulated duration of each call with its `Deadline` budget. Only a longer duration
+  gives `DeadlineExceeded`.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (#178, merged).
@@ -263,7 +265,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
     one name, no short name, no shortcut target); a host and share with none are
     `NotThisMachine`, and an extension with none has no handler. A classifier row then sets
     only what makes it differ. For a link the test sets `FinalPath.existing`. The fake
-    refuses an off-list destination even if the test supplied it as a successful answer.
+    checks both the link and that destination against the allow-list, including each one's
+    configured full path, before any file operation.
     A shortcut returns its stored target without opening it.
   - Paths match as written, since case is what `full_path` and `final_path` report and the
     classifier folds; hosts, shares and extensions match without ASCII case.
@@ -272,9 +275,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
     trait has it.
   - The allow-list takes backslashes in the root, and a volume only as `\\?\Volume{GUID}\` with a
     whole GUID, section 2.12's list as written: `C:/x`, `\\.\Volume{...}\` and a drive or
-    volume with no root (`\\.\C:` is the raw volume) are refused. `path_fully_qualified`
-    takes either separator, since `full_path` is what applies them, and a UNC path only with
-    both a host and a share.
+    volume with no root (`\\.\C:` is the raw volume) are refused. `path_fully_qualified` needs
+    both a host and a share for UNC paths. Only a backslash separates components under the
+    exact `\\?\` and `\??\` prefixes. Ordinary paths and `\\.\` take either separator.
 
 ## Outcome
 
