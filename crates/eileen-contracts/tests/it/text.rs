@@ -204,7 +204,7 @@ fn the_machine_profile_s_names_are_wrapped_and_its_plain_strings_listed() {
         found.contains("MachineFacts.os_build"),
         "the walk reaches the machine profile through Input::Machine: {found:#?}"
     );
-    let catalogue = eileen_contracts::schema::catalogue();
+    let catalogue = catalogue();
     let machine = &catalogue.modules["machine"];
     for (definition, kind) in
         [("CpuFacts", "untrusted"), ("AdapterFacts", "untrusted"), ("EndpointFacts", "personal")]
