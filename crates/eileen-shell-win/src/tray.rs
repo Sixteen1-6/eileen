@@ -62,8 +62,9 @@ impl WinShell {
 pub(crate) struct ShellThread {
     window: WindowRef,
     commands: SyncSender<Command>,
-    /// Hangs up when the thread ends; nothing is ever sent on it.
-    done: Receiver<()>,
+    /// Hangs up when the thread ends; nothing is ever sent on it. In a mutex only because a
+    /// receiver cannot be shared between threads, and `ShellHost` is `Sync`.
+    done: Mutex<Receiver<()>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -133,7 +134,9 @@ impl ShellThread {
             }
         };
         match answer {
-            Ok(window) => Ok(Self { window, commands, done, thread: Some(thread) }),
+            Ok(window) => {
+                Ok(Self { window, commands, done: Mutex::new(done), thread: Some(thread) })
+            }
             Err(error) => {
                 // A thread that answered with an error is returning, so this join is short,
                 // and a retry straight after it is not refused as a second shell.
@@ -173,7 +176,8 @@ impl Drop for ShellThread {
         // The thread drops its end of `done` as it ends. One that has not ended within the
         // deadline (held in a sink that blocks, say) is left behind rather than holding the
         // caller.
-        if let Err(RecvTimeoutError::Disconnected) = self.done.recv_timeout(ANSWER_WITHIN)
+        let done = self.done.get_mut().unwrap_or_else(PoisonError::into_inner);
+        if let Err(RecvTimeoutError::Disconnected) = done.recv_timeout(ANSWER_WITHIN)
             && let Some(thread) = self.thread.take()
         {
             // A panic on the shell thread has been reported by the panic hook already.
