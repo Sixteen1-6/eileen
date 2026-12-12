@@ -80,6 +80,9 @@ const PLAYER_CALL: &str = "media player";
 /// What the errors of the bus's name list name.
 const NAME_LIST: &str = "bus name list";
 
+/// A player that is not on the bus: an app that is gone or never existed.
+const GONE: DbusError = DbusError::NotFound { what: PLAYER_CALL };
+
 /// Why every action but `Status` is refused when `CanControl` is false.
 const NOT_CONTROLLABLE: &str = "the player cannot be controlled";
 
@@ -219,8 +222,10 @@ impl MprisSessions {
     ///   is a time that is not a finite number. Without a track id (and `SetPosition` never
     ///   takes the no-track path), it seeks by the distance from `Position`; with neither, it
     ///   is refused.
-    /// - A player that is not on the bus is [`DbusError::Unavailable`]; a session that is not
-    ///   an MPRIS player's bus name is [`DbusError::Invalid`].
+    /// - A player that is not on the bus, or leaves it before it answers, is
+    ///   [`DbusError::NotFound`], as `PlatformError::NotFound` is an app that is gone or never
+    ///   existed (the `MediaSessions` conformance suite's rule); a session that is not an MPRIS
+    ///   player's bus name is [`DbusError::Invalid`].
     ///
     /// It returns once the player has answered. That the player acted shows in the next change
     /// a [`MprisWatch`] reports, as an action is confirmed on Windows (BUILD.md section 2.7).
@@ -231,12 +236,10 @@ impl MprisSessions {
                 detail: "not an MPRIS player's bus name".to_owned(),
             });
         }
-        let owner = name_owner(&self.conn, session)
-            .await?
-            .ok_or(DbusError::Unavailable { what: PLAYER_CALL })?;
-        let player = properties(&self.conn, &owner, PLAYER).await?;
+        let owner = name_owner(&self.conn, session).await?.ok_or(GONE)?;
+        let player = properties(&self.conn, &owner, PLAYER).await.map_err(left)?;
         let call = plan(action, &player)?;
-        let failed = |error: zbus::Error| DbusError::from_zbus(PLAYER_CALL, &error);
+        let failed = |error: zbus::Error| left(DbusError::from_zbus(PLAYER_CALL, &error));
         let proxy = PlayerProxy::builder(&self.conn)
             .destination(owner)
             .map_err(failed)?
@@ -262,6 +265,12 @@ impl MprisSessions {
     pub async fn subscribe(&self) -> Result<MprisWatch, DbusError> {
         MprisWatch::open(&self.conn).await
     }
+}
+
+/// What an error of a call to a player's unique name means: the bus answers one whose owner has
+/// left with `ServiceUnknown`, which reads as [`DbusError::Unavailable`], so the player is gone.
+fn left(error: DbusError) -> DbusError {
+    if matches!(error, DbusError::Unavailable { .. }) { GONE } else { error }
 }
 
 /// The call `action` makes on a player whose `Player` properties are `player`, or why it is

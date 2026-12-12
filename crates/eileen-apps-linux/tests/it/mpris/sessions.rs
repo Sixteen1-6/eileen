@@ -63,14 +63,14 @@ async fn sessions_lists_every_player_with_what_it_reports() {
 }
 
 #[tokio::test]
-async fn a_bus_without_players_has_no_sessions_and_a_missing_player_is_unavailable() {
+async fn a_bus_without_players_has_no_sessions_and_a_missing_player_is_not_found() {
     let bus = PrivateBus::start();
     let mpris = MprisSessions::new(&bus.connect().await);
     assert_eq!(mpris.sessions().await.unwrap(), [], "no players");
     assert_eq!(
         mpris.control("org.mpris.MediaPlayer2.absent", &MediaAction::Pause).await,
-        Err(DbusError::Unavailable { what: "media player" }),
-        "nothing owns the name"
+        Err(DbusError::NotFound { what: "media player" }),
+        "nothing owns the name: an app that is gone, not a service missing from the desktop"
     );
     let not_players = [
         "org.eileen.Test.NotAPlayer",
@@ -132,6 +132,33 @@ async fn a_reply_that_is_not_a_property_map_is_left_out() {
     assert!(
         matches!(control, Err(DbusError::Invalid { what: "media player", .. })),
         "and cannot be controlled: {control:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_player_that_leaves_before_it_answers_is_not_found() {
+    let bus = PrivateBus::start();
+    let leaving = named(&bus, "org.mpris.MediaPlayer2.leaving").await;
+    let mut calls = MessageStream::from(&leaving);
+    // The bus's answer to a call whose unique name has lost its owner on the way.
+    let answer = async {
+        while let Some(call) = next(&mut calls).await {
+            if call.message_type() == Type::MethodCall {
+                let unknown = "org.freedesktop.DBus.Error.ServiceUnknown";
+                leaving.reply_error(&call.header(), unknown, &("gone",)).await.unwrap();
+            }
+        }
+    };
+    let mpris = MprisSessions::new(&bus.connect().await);
+    let control = mpris.control("org.mpris.MediaPlayer2.leaving", &MediaAction::Play);
+    let control = tokio::select! {
+        () = answer => panic!("the leaving player stopped answering"),
+        control = control => control,
+    };
+    assert_eq!(
+        control,
+        Err(DbusError::NotFound { what: "media player" }),
+        "the read of its properties found it gone, as the lookup would have a moment later"
     );
 }
 

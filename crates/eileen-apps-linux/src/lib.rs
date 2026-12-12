@@ -33,7 +33,7 @@
 //! - It starts apps only through the desktop, never as its children: the portal starts the default
 //!   app, and D-Bus activation has the bus start the app (BUILD.md section 2.1). Clippy's
 //!   disallowed methods keep `Command` out. It calls a media player only through the unique name
-//!   that owns it, so no call starts one; a test pins a missing player as `Unavailable`.
+//!   that owns it, so no call starts one; a test pins a missing player as `NotFound`.
 //! - The first data folder holding a desktop file ID decides it, as the specification orders them:
 //!   `XDG_DATA_HOME`, read once into [`Session`] for the recent files too, then `XDG_DATA_DIRS`.
 //! - Another app's text is sanitized and kept to 512 characters: a media player's where the MPRIS
