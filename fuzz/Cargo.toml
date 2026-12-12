@@ -144,6 +144,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "mcp_handshake"
+path = "fuzz_targets/mcp_handshake.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "mcp_tool_arguments"
 path = "fuzz_targets/mcp_tool_arguments.rs"
 test = false

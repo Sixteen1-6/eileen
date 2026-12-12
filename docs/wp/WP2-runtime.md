@@ -61,7 +61,7 @@ evidence when it holds. The lines below are reminders; the full text in BUILD.md
    leave the core, and `Record::PurgeJobs` leaves no trace of the purged jobs.
 8. `eileen scenario save`, `share` and `submit --dry-run` give a body that passes `pr-meta` and a
    redacted folder that passes `scenarios check` and still replays, both with the machine hash.
-9. The shuttle tests pass, and the six fuzz targets named in section 6.4 run clean for 10 minutes
+9. The shuttle tests pass, and the fuzz targets in section 6.4 run clean for 10 minutes
    each, with their corpora replaying on Windows.
 10. Path classification: table tests over real files and links in a temporary folder give the
     classes, flags, `GitFact`s and `UrlFact`s of section 2.12.
@@ -175,6 +175,13 @@ Every pull request also meets the rules section 6.1 sets for every package.
   first and no file method received a UNC path. Until #77 lands, `set_file_time` compares
   the simulated duration of each call with its `Deadline` budget. Only a longer duration
   gives `DeadlineExceeded`.
+- `wp2/fuzz-mcp-handshake` adds `mcp_handshake` for JSON-RPC lines on the shim's stdin.
+  The CLI needs method-not-found on `server/discover` to fall back to `initialize` (section
+  3.3.9). The target checks that reply, the other handshake results, request ids and silence
+  on notifications and responses. For a boolean, array or object id, the shim returns
+  `-32600` with a null id. `eileen-mcp` tests every byte prefix of each seed and
+  replays the seeds and regressions. A follow-up amendment to BUILD.md sections 4.7 and 6.4
+  needs to assign `mcp_handshake` to WP2. `mcp_client_message` is for replies from sidecars.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (#178, merged).
