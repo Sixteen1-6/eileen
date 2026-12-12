@@ -191,9 +191,9 @@ pub struct Registry {
     /// How many children each kept fan-out parent has had. It never goes down while the parent
     /// is kept, so a child dropped to make room never frees its ordinal.
     children: BTreeMap<JobId, u8>,
-    /// The slugs given since the registry started, oldest first, with when each was given, at
-    /// most [`SLUGS_KEPT`] of the last seven days: a job dropped to make room still holds its
-    /// slug, and with it its branch and its worktree folder.
+    /// Slugs from the snapshot and later accepts, oldest first, with when each was given.
+    /// A job dropped to make room still holds its slug, branch and worktree folder for
+    /// seven days, up to [`SLUGS_KEPT`] slugs.
     slugs: VecDeque<(WallTime, String)>,
 }
 
@@ -211,7 +211,13 @@ impl Registry {
                 *seen = seen.saturating_add(1).max(job.ordinal.unwrap_or(0));
             }
         }
-        Self { jobs, children, slugs: VecDeque::new() }
+        // Eviction after a restart must neither free the slug nor restart its seven days.
+        let slugs = jobs
+            .iter()
+            .skip(jobs.len().saturating_sub(SLUGS_KEPT))
+            .map(|job| (job.created, job.slug.clone()))
+            .collect();
+        Self { jobs, children, slugs }
     }
 
     /// Every kept job, in accept order.
