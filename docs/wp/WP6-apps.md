@@ -58,7 +58,20 @@ Every pull request also meets the rules section 6.1 sets for every package.
 
 ## Progress
 
-Not started.
+- The W4 timecode pull request stays in draft until live S1 passes on the owner's PC
+  ([roadmap](../ROADMAP.md)).
+- WP6 pins [`tools/apps`](../../crates/eileen-contracts/src/tools/apps.rs) in its first pull
+  request under BUILD.md section 3.3. `wp6_pinned_the_apps_toolset` checks the pin and owner.
+  `tools_apps_matches_its_snapshot` checks the unchanged schema.
+- Acceptance 1, timecode math only. [`timecode::goto_target`](../../crates/eileen-apps/src/timecode.rs)
+  adds elapsed time to the bridge's numeric start frame. `goto_from_one_hour` checks the 15:30
+  jump at 24, 25, 29.97 drop-frame and 30 fps. At 29.97 it reaches frame 135,764
+  (`01:15:30;00`). `drop_frame_minute_boundaries` checks the first and last labels of all
+  1,440 minutes. The calculation rounds to the nearest frame, ties forward, and refuses a
+  target that would wrap past midnight.
+- Step 0 still needs the owner's PC. No correction route has been chosen. The live `goto`
+  check still needs the adapter to open the Edit page, read `timeline_info`, send the absolute
+  timecode and compare the playhead readback with the target frame on the dedicated project.
 
 ## Surprises
 
