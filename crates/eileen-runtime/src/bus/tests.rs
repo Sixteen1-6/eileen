@@ -1,10 +1,11 @@
 //! The bus on paused tokio time, fed through its effect queue as the driver feeds it: fan-out
 //! in order, the lag notice and its count, and how it ends.
 
-use std::future::Future;
+use std::future::{Future, poll_fn};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
-use std::pin::Pin;
+use std::pin::{Pin, pin};
+use std::task::Poll;
 use std::time::Duration;
 
 use eileen_contracts::bus::BusEvent;
@@ -17,7 +18,7 @@ use eileen_rt::channel::{self, Receiver, Sender};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 
-use super::{BusHandle, NAME, Subscriber, bounded};
+use super::{Bus, BusHandle, NAME, Subscriber, bounded};
 use crate::driver::Shutdown;
 
 /// Long enough for anything the bus owes a test; on paused time a wait that fails costs
@@ -54,20 +55,51 @@ struct Rig {
     handle: BusHandle,
 }
 
+/// Starts `bus` on `effects`, stopped by `shutdown`.
+fn start(
+    bus: Bus,
+    effects: Box<dyn EffectSource>,
+    shutdown: &Shutdown,
+) -> JoinHandle<Result<(), ComponentError>> {
+    let ctx = ComponentCtx {
+        inputs: Box::new(NoInputs),
+        effects,
+        data_dir: PathBuf::from("data"),
+        session: SessionId::from_parts(1, 1),
+        shutdown: Box::new(shutdown.clone()),
+    };
+    eileen_rt::task::spawn("test.bus", Box::new(bus).start(ctx))
+}
+
 /// Starts a bus that keeps `capacity` events.
 fn rig(capacity: usize) -> Rig {
     let (bus, handle) = bounded(nz(capacity));
     let (effects, queue) = channel::bounded("test.bus", nz(64));
     let shutdown = Shutdown::new();
-    let ctx = ComponentCtx {
-        inputs: Box::new(NoInputs),
-        effects: Box::new(Queue(queue)),
-        data_dir: PathBuf::from("data"),
-        session: SessionId::from_parts(1, 1),
-        shutdown: Box::new(shutdown.clone()),
-    };
-    let task = eileen_rt::task::spawn("test.bus", Box::new(bus).start(ctx));
+    let task = start(bus, Box::new(Queue(queue)), &shutdown);
     Rig { effects, shutdown, task, handle }
+}
+
+/// A queue on which, the first time the bus finds it empty, an effect is sent and shutdown is
+/// triggered before the bus looks at shutdown: what other threads can do between its two polls.
+struct Racing {
+    queue: Receiver<Envelope<Effect>>,
+    race: Option<(Sender<Envelope<Effect>>, Shutdown)>,
+}
+
+impl EffectSource for Racing {
+    fn recv(&mut self) -> Pin<Box<dyn Future<Output = Option<Envelope<Effect>>> + Send + '_>> {
+        Box::pin(poll_fn(|cx| {
+            let polled = self.queue.poll_recv(cx);
+            if polled.is_pending()
+                && let Some((effects, shutdown)) = self.race.take()
+            {
+                effects.try_send(emit(1)).unwrap();
+                shutdown.trigger();
+            }
+            polled
+        }))
+    }
 }
 
 /// The event the core emits as its `n`th effect: its job, times and body all follow from `n`.
@@ -211,8 +243,6 @@ async fn every_event_is_delivered_or_counted() {
 async fn the_event_after_a_notice_survives_a_second_overrun() {
     let rig = rig(4);
     let mut subscriber = rig.handle.subscribe();
-    // A recv that waited and was dropped took nothing off the bus.
-    assert!(is_idle(&mut subscriber).await, "nothing yet");
     rig.publish(1, 7).await;
     assert_eq!(next(&mut subscriber).await, Some(lagged(3, 4)), "the notice");
     // The event after the notice is held in the subscriber, so an overrun of the bus between
@@ -221,6 +251,58 @@ async fn the_event_after_a_notice_survives_a_second_overrun() {
     assert_eq!(next(&mut subscriber).await, Some(event(4)), "the event the notice was stamped as");
     assert_eq!(next(&mut subscriber).await, Some(lagged(12, 17)), "then the next gap, counted");
     assert_eq!(next(&mut subscriber).await, Some(event(17)), "and the view resumes");
+}
+
+/// Polls `subscriber.recv()` once with tokio's budget for one more operation on this task, then
+/// drops it: what happens to a `recv` whose task runs out of budget inside it and is cancelled
+/// there. Each poll of a test task starts with a full budget, so one poll counts it and the
+/// next spends all but one unit before polling the `recv`.
+async fn recv_cut_short(subscriber: &mut Subscriber) -> Poll<Option<Envelope<BusEvent>>> {
+    let mut polls = 0_u32;
+    let mut full = 0_usize;
+    poll_fn(|cx| {
+        polls += 1;
+        match polls {
+            // Ends this poll, so that the next one starts with a full budget.
+            1 => {
+                cx.waker().wake_by_ref();
+                Poll::Pending
+            }
+            // Counts the budget; the unit that is refused wakes the task again.
+            2 => {
+                while let Poll::Ready(unit) = tokio::task::coop::poll_proceed(cx) {
+                    unit.made_progress();
+                    full += 1;
+                }
+                Poll::Pending
+            }
+            _ => {
+                for _ in 1..full {
+                    let Poll::Ready(unit) = tokio::task::coop::poll_proceed(cx) else {
+                        return Poll::Ready(None);
+                    };
+                    unit.made_progress();
+                }
+                let mut recv = pin!(subscriber.recv());
+                Poll::Ready(Some(recv.as_mut().poll(cx)))
+            }
+        }
+    })
+    .await
+    .expect("the budget was the same on both polls")
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_recv_cancelled_between_a_count_and_its_event_loses_neither() {
+    let rig = rig(4);
+    let mut subscriber = rig.handle.subscribe();
+    rig.publish(1, 7).await;
+    // The one operation left takes the count of the three missed events off the bus; taking
+    // the event after it then has to wait for the next turn, and the `recv` is dropped there.
+    assert_eq!(recv_cut_short(&mut subscriber).await, Poll::Pending, "the recv was cut short");
+    assert_eq!(next(&mut subscriber).await, Some(lagged(3, 4)), "the count was kept");
+    assert_eq!(next(&mut subscriber).await, Some(event(4)), "and the event after it");
+    assert_eq!(next(&mut subscriber).await, Some(event(5)), "then the rest in order");
 }
 
 #[tokio::test(start_paused = true)]
@@ -251,6 +333,37 @@ async fn the_bus_stops_when_its_queue_closes() {
     assert_eq!(timeout(PATIENCE, task).await.unwrap().unwrap(), Ok(()), "the bus stops well");
     assert_eq!(next(&mut subscriber).await, Some(event(1)), "the queued event was published");
     assert_eq!(next(&mut subscriber).await, None, "and the subscriber is told the bus stopped");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_effect_queued_as_shutdown_comes_still_goes_out() {
+    let (bus, handle) = bounded(nz(4));
+    // This sender stays open, so the bus stops for shutdown, not for a closed queue.
+    let (effects, queue) = channel::bounded("test.bus", nz(4));
+    let shutdown = Shutdown::new();
+    let racing = Racing { queue, race: Some((effects.clone(), shutdown.clone())) };
+    let mut subscriber = handle.subscribe();
+    let task = start(bus, Box::new(racing), &shutdown);
+    assert_eq!(timeout(PATIENCE, task).await.unwrap().unwrap(), Ok(()), "the bus stops well");
+    assert_eq!(next(&mut subscriber).await, Some(event(1)), "the effect queued before shutdown");
+    assert_eq!(next(&mut subscriber).await, None, "then the end");
+    drop(effects);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_bus_goes_on_while_nobody_is_subscribed() {
+    let rig = rig(4);
+    rig.publish(1, 2).await;
+    assert!(!rig.task.is_finished(), "an event nobody reads does not stop the bus");
+    let mut subscriber = rig.handle.subscribe();
+    rig.publish(3, 3).await;
+    assert_eq!(next(&mut subscriber).await, Some(event(3)), "the first event after subscribing");
+    drop(subscriber);
+    rig.publish(4, 4).await;
+    assert!(!rig.task.is_finished(), "nor does one published after every subscriber left");
+    let mut subscriber = rig.handle.subscribe();
+    rig.publish(5, 5).await;
+    assert_eq!(next(&mut subscriber).await, Some(event(5)), "and a new subscriber gets the next");
 }
 
 #[tokio::test(start_paused = true)]

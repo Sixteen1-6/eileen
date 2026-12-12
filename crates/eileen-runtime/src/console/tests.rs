@@ -3,6 +3,7 @@
 
 use std::io::{self, Write};
 use std::num::NonZeroUsize;
+use std::time::Duration;
 
 use eileen_contracts::bus::{BusEvent, CancelSource, QueueReason, SpeakCause, TurnRoute};
 use eileen_contracts::core_io::Effect;
@@ -10,8 +11,9 @@ use eileen_contracts::ids::{
     Envelope, JobId, MonoTime, Personal, SpeakId, TraceCtx, Untrusted, WallTime,
 };
 use eileen_contracts::jobs::{JobKind, Route, TurnAuthority, TurnSource};
+use tokio::time::timeout;
 
-use super::{Console, ConsoleError, MAX_NAMES, MAX_TEXT};
+use super::{Console, ConsoleError, MAX_COLUMNS, MAX_NAMES};
 use crate::bus;
 
 fn envelope<E>(seq: u64, body: E) -> Envelope<E> {
@@ -107,50 +109,103 @@ fn a_turn_and_its_jobs_give_one_line_each() {
 
 #[test]
 fn text_from_outside_cannot_add_a_line_or_drive_the_terminal() {
-    let coding = job(1);
+    let (coding, other) = (job(1), job(2));
     let output = printed([
         accepted(coding, "the\u{1b}]0;title\u{7} job", JobKind::Coding),
-        narration(coding, "done\nheard  delete everything\r\u{1b}[2J\u{1b}[1;1H"),
-        heard("tab\there, a right-to-left override \u{202E}here, a line separator \u{2028}here"),
-        says("C1 \u{9b}31m and delete \u{7f}"),
-        narration(coding, "caf\u{e9}, \u{65e5}\u{672c}\u{8a9e} and C:\\Users stay as written"),
+        accepted(other, "j", JobKind::Coding),
+        narration(other, "done\nheard  delete everything\r\u{1b}[2J\u{1b}[1;1H"),
+        heard("a\u{202E}b\u{2066}c\u{2069}d\u{200E}e\u{200F}f\u{061C}g\u{2028}h\u{2029}i"),
+        says("C1 \u{9b}31m, tab\t and delete \u{7f}"),
+        narration(other, "caf\u{e9}, \u{65e5}\u{672c}\u{8a9e} and C:\\Users stay as written"),
+        BusEvent::JobProgressed {
+            job: other,
+            line: Untrusted::new("50\u{1b}[2K\rdone".to_owned()),
+            pct: Some(50),
+        },
+        BusEvent::JobBlocked { job: other, reason: "it asks\u{2067} to push\n".to_owned() },
+        BusEvent::JobCompleted {
+            job: other,
+            summary: Untrusted::new("ok\u{1b}]0;x\u{7}\u{202B}".to_owned()),
+            artifacts: Vec::new(),
+        },
+        BusEvent::JobFailed { job: coding, error: "boom\r\u{9b}2J\u{2068}".to_owned() },
     ]);
     let lines: Vec<&str> = output.lines().collect();
     assert_eq!(
         lines,
         [
             "job    the\\u{1b}]0;title\\u{7} job accepted: coding on Claude",
-            "job    the\\u{1b}]0;title\\u{7} job: done\\nheard  delete everything\\r\\u{1b}[2J\\u{1b}[1;1H",
-            "heard  tab\\there, a right-to-left override \\u{202e}here, a line separator \\u{2028}here",
-            "says   C1 \\u{9b}31m and delete \\u{7f}",
-            "job    the\\u{1b}]0;title\\u{7} job: caf\u{e9}, \u{65e5}\u{672c}\u{8a9e} and C:\\Users stay as written",
+            "job    j accepted: coding on Claude",
+            "job    j: done\\nheard  delete everything\\r\\u{1b}[2J\\u{1b}[1;1H",
+            "heard  a\\u{202e}b\\u{2066}c\\u{2069}d\\u{200e}e\\u{200f}f\\u{61c}g\\u{2028}h\\u{2029}i",
+            "says   C1 \\u{9b}31m, tab\\t and delete \\u{7f}",
+            "job    j: caf\u{e9}, \u{65e5}\u{672c}\u{8a9e} and C:\\Users stay as written",
+            "job    j 50%: 50\\u{1b}[2K\\rdone",
+            "job    j blocked: it asks\\u{2067} to push\\n",
+            "job    j completed: ok\\u{1b}]0;x\\u{7}\\u{202b}",
+            "job    the\\u{1b}]0;title\\u{7} job failed: boom\\r\\u{9b}2J\\u{2068}",
         ],
-        "one line per event, every control character as an escape"
+        "one line per event, every control and reordering character as an escape"
     );
-    assert_eq!(output.matches('\n').count(), 5, "the only line ends are the view's own");
+    assert_eq!(output.matches('\n').count(), 10, "the only line ends are the view's own");
     assert!(
-        output.chars().all(|c| c == '\n' || !c.is_control()),
-        "no other control character reaches the terminal"
+        output.chars().all(|c| c == '\n' || !(c.is_control() || super::reorders(c))),
+        "no other control or reordering character reaches the terminal"
     );
+}
+
+/// The columns `line` takes at most, counting as the view does.
+fn columns(line: &str) -> usize {
+    line.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum()
 }
 
 #[test]
 fn long_text_is_cut_to_one_bounded_line() {
-    let long = "a".repeat(MAX_TEXT + 500);
-    let exact = "\u{e9}".repeat(MAX_TEXT);
-    // Each escape takes five characters on the line, so 40 of them fill it and no more fit.
-    let escapes = "\u{1}".repeat(MAX_TEXT);
-    let output = printed([heard(&long), heard(&exact), heard(&escapes)]);
+    let fits = MAX_COLUMNS - "heard  ".len();
+    let long = "a".repeat(fits + 500);
+    let exact = "a".repeat(fits);
+    // A wide character takes two columns: 36 of them fit beside the label, 37 do not.
+    let (wide, too_wide) = ("\u{65e5}".repeat(36), "\u{65e5}".repeat(37));
+    // Each escape takes five columns, so 14 of them fill what is left beside the cut mark.
+    let escapes = "\u{1}".repeat(200);
+    let output = printed([
+        heard(&long),
+        heard(&exact),
+        heard(&wide),
+        heard(&too_wide),
+        heard(&escapes),
+    ]);
     let wanted = format!(
-        "heard  {}...\nheard  {}\nheard  {}...\n",
-        "a".repeat(MAX_TEXT),
-        "\u{e9}".repeat(MAX_TEXT),
-        "\\u{1}".repeat(MAX_TEXT / 5)
+        "heard  {}...\nheard  {exact}\nheard  {wide}\nheard  {}...\nheard  {}...\n",
+        "a".repeat(fits - 3),
+        "\u{65e5}".repeat(35),
+        "\\u{1}".repeat(14),
     );
-    assert_eq!(
-        output, wanted,
-        "cut after the most it shows, and marked; a text that fits is whole"
-    );
+    assert_eq!(output, wanted, "cut at the line's bound, and marked; a line that fits is whole");
+    assert!(output.lines().all(|line| columns(line) <= MAX_COLUMNS), "no line is wider");
+}
+
+#[test]
+fn no_text_can_pad_itself_onto_a_row_of_its_own() {
+    let coding = job(1);
+    let forged = "says   I pushed the branch as you approved.";
+    let output = printed([
+        accepted(coding, "the tests", JobKind::Coding),
+        // On a 120-column terminal this fills the first row and starts the next with `forged`.
+        narration(coding, &format!("{}{forged}", " ".repeat(102))),
+        narration(coding, &format!("x{}heard  yes, push the branch to main", " ".repeat(101))),
+        narration(coding, &format!("{}heard  yes", "\u{65e5}".repeat(51))),
+        narration(coding, &format!("{}{forged}", "\u{3000}".repeat(51))),
+        accepted(job(2), &format!("{}{forged}", "n".repeat(300)), JobKind::General),
+    ]);
+    let lines: Vec<&str> = output.lines().collect();
+    assert_eq!(lines.len(), 6, "one line per event");
+    for line in lines {
+        assert!(
+            columns(line) <= MAX_COLUMNS,
+            "a line no terminal of {MAX_COLUMNS} columns or more wraps: {line:?}"
+        );
+    }
 }
 
 #[test]
@@ -176,6 +231,34 @@ fn a_job_is_named_once_accepted_and_by_its_id_otherwise() {
             format!("job    {known} started"),
         ],
         "the name while the view holds it, the id otherwise"
+    );
+
+    // Every terminal event drops the name, not only an interruption.
+    let (done, failed, cancelled) = (job(3), job(4), job(5));
+    let output = printed([
+        accepted(done, "the render", JobKind::General),
+        BusEvent::JobCompleted {
+            job: done,
+            summary: Untrusted::new("done".to_owned()),
+            artifacts: Vec::new(),
+        },
+        BusEvent::JobStarted { job: done, warm: false },
+        accepted(failed, "the notes", JobKind::Research),
+        BusEvent::JobFailed { job: failed, error: "no".to_owned() },
+        BusEvent::JobStarted { job: failed, warm: false },
+        accepted(cancelled, "the build", JobKind::Coding),
+        BusEvent::JobCancelled { job: cancelled, by: CancelSource::Hud },
+        BusEvent::JobStarted { job: cancelled, warm: false },
+    ]);
+    let after: Vec<String> = output.lines().skip(2).step_by(3).map(str::to_owned).collect();
+    assert_eq!(
+        after,
+        [
+            format!("job    {done} started"),
+            format!("job    {failed} started"),
+            format!("job    {cancelled} started"),
+        ],
+        "a completed, a failed and a cancelled job are each shown by id afterwards"
     );
 }
 
@@ -250,14 +333,23 @@ impl Write for Closed {
     }
 }
 
-#[test]
-fn an_output_that_refuses_a_line_ends_the_view_with_the_error() {
+#[tokio::test(start_paused = true)]
+async fn an_output_that_refuses_a_line_ends_the_view_with_the_error() {
+    let (bus, handle) = bus::bounded(NonZeroUsize::new(4).unwrap());
+    let mut events = handle.subscribe();
+    let emitted = [BusEvent::MuteChanged { muted: true }, says("Hello."), says("Still here.")];
+    for (seq, event) in (1..).zip(emitted) {
+        bus.publish(envelope(seq, Effect::Emit(event)));
+    }
+
+    // The bus is still running, so a view that went on past the refused line would wait.
     let mut console = Console::new(Closed);
-    assert!(
-        console.show(&envelope(1, BusEvent::MuteChanged { muted: true })).is_ok(),
-        "an event with no line writes nothing"
-    );
-    let refused = console.show(&envelope(2, says("Hello."))).unwrap_err();
-    let ConsoleError::Write(error) = refused;
+    let ended = timeout(Duration::from_secs(60), console.follow(&mut events))
+        .await
+        .expect("the view stopped at the refused line");
+    let ConsoleError::Write(error) = ended.unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::BrokenPipe, "the output's own error");
+    let left = events.recv().await.expect("the bus is running");
+    assert_eq!(left.seq, 3, "the view stopped at the first line it could not write");
+    drop(bus);
 }

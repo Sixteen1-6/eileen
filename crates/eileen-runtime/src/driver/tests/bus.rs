@@ -3,7 +3,7 @@
 
 use eileen_contracts::bus::BusEvent;
 use eileen_contracts::core_io::Effect;
-use eileen_contracts::ids::{Envelope, TraceCtx};
+use eileen_contracts::ids::{Envelope, JobId, TraceCtx};
 use tokio::time::timeout;
 
 use super::{Limits, PATIENCE, Probes, Shutdown, envelope, nz, scripted, steps_of, toggle};
@@ -33,12 +33,19 @@ async fn a_subscriber_that_never_reads_never_holds_the_core() {
     let sink = sink.await.unwrap();
 
     for n in 1..=INPUTS {
-        sink.send(envelope(toggle())).unwrap();
+        // The stand-in core gives each effect its input's context and stamps.
+        let sent = TraceCtx { job: Some(JobId::from_parts(n, 1)), ..TraceCtx::default() };
+        sink.send(Envelope { ctx: sent, ..envelope(toggle()) }).unwrap();
         for (seq, muted) in [(2 * n - 1, true), (2 * n, false)] {
             let event = timeout(PATIENCE, reader.recv()).await.expect("the reader was held");
-            let Envelope { seq: got, ctx, body, .. } = event.expect("the bus is running");
+            let Envelope { seq: got, at, mono, ctx, body } = event.expect("the bus is running");
             assert_eq!((got, body), (seq, BusEvent::MuteChanged { muted }), "the core's event");
-            assert_eq!(ctx, TraceCtx::default(), "with the context the core gave it");
+            let step = steps_of(&steps).pop().expect("the core was stepped");
+            assert_eq!(
+                (at, mono, ctx),
+                (step.input.at, step.now, sent),
+                "with the times and the context the core gave it"
+            );
         }
     }
     let stepped = u64::try_from(steps_of(&steps).len()).unwrap();

@@ -8,10 +8,12 @@
 //! - **Untrusted text.** A transcript, a job's narration and summary, and the names and
 //!   reasons beside them can hold anything, a model's output and screen text included, and a
 //!   terminal obeys what it is sent. So control characters and the characters that reorder or
-//!   break a line are written as escapes, and a text is cut at [`MAX_TEXT`] characters as
-//!   shown: an event is always one line and never moves the cursor, clears the screen or sets
-//!   a title. Joiners and other invisible characters that scripts and emoji need are left as
-//!   they are, and a backslash is not doubled, so the view is for reading, not for parsing.
+//!   break a line are written as escapes, and a line is cut at [`MAX_COLUMNS`] columns: an
+//!   event is always one line and never moves the cursor, clears the screen or sets a title,
+//!   and on a terminal at least that wide the terminal never wraps it, so no text can pad
+//!   itself onto a row of its own that reads like one of the view's lines. Joiners and other
+//!   invisible characters that scripts and emoji need are left as they are, and a backslash
+//!   is not doubled, so the view is for reading, not for parsing.
 //! - **Bounds.** The view keeps the names of at most [`MAX_NAMES`] unfinished jobs, the oldest
 //!   going first, and forgets a job at its terminal event.
 //! - **Where it runs.** [`Console::show`] writes and flushes before it returns, and a
@@ -30,9 +32,12 @@ use eileen_contracts::jobs::{JobKind, Route};
 
 use crate::bus::Subscriber;
 
-/// The most characters one text takes on a line, escapes counted as they are shown; the rest
-/// is cut and marked `...`.
-pub const MAX_TEXT: usize = 200;
+/// The most columns a line takes, escapes counted as they are shown and every character
+/// outside ASCII as two, as many as a wide one takes; the rest is cut and marked `...`.
+pub const MAX_COLUMNS: usize = 80;
+
+/// What marks a cut line.
+const CUT: &str = "...";
 
 /// The most unfinished jobs whose names the view keeps.
 pub const MAX_NAMES: usize = 256;
@@ -156,7 +161,7 @@ impl<W: Write> Console<W> {
             | BusEvent::IncidentCaptured { .. }
             | BusEvent::SidecarRestarted { .. } => return None,
         };
-        Some(format!("{label:<7}{text}"))
+        Some(fit(format!("{label:<7}{text}")))
     }
 
     /// Keeps an accepted job's name, dropping the oldest job's when the view holds too many,
@@ -183,11 +188,14 @@ impl<W: Write> Console<W> {
 }
 
 /// `text` made safe to print on one line: control characters and the characters that reorder
-/// or break a line as escapes, cut before it would take more than [`MAX_TEXT`] characters.
+/// or break a line as escapes. It stops once it is wider than a line, which [`fit`] then cuts.
 fn plain(text: &str) -> String {
-    let mut out = String::with_capacity(text.len().min(MAX_TEXT));
+    let mut out = String::with_capacity(text.len().min(MAX_COLUMNS));
     let mut shown = 0_usize;
     for c in text.chars() {
+        if shown > MAX_COLUMNS {
+            break;
+        }
         let start = out.len();
         let width = if c.is_control() {
             out.extend(c.escape_default());
@@ -197,17 +205,37 @@ fn plain(text: &str) -> String {
             out.len() - start
         } else {
             out.push(c);
-            1
+            columns(c)
         };
-        // An escape is ASCII, so the bytes it added are the characters it shows.
+        // An escape is ASCII, so the bytes it added are the columns it takes.
         shown = shown.saturating_add(width);
-        if shown > MAX_TEXT {
-            out.truncate(start);
-            out.push_str("...");
-            break;
-        }
     }
     out
+}
+
+/// `line` cut to [`MAX_COLUMNS`] columns, and marked when it was cut.
+fn fit(line: String) -> String {
+    if line.chars().map(columns).sum::<usize>() <= MAX_COLUMNS {
+        return line;
+    }
+    let room = MAX_COLUMNS.saturating_sub(CUT.len());
+    let mut out = String::with_capacity(line.len().min(MAX_COLUMNS));
+    let mut used = 0_usize;
+    for c in line.chars() {
+        used = used.saturating_add(columns(c));
+        if used > room {
+            break;
+        }
+        out.push(c);
+    }
+    out.push_str(CUT);
+    out
+}
+
+/// The columns `c` is counted as: one for ASCII, and for any other character two, as many as a
+/// wide one takes, so a line never takes more columns than it is counted as.
+const fn columns(c: char) -> usize {
+    if c.is_ascii() { 1 } else { 2 }
 }
 
 /// Whether `c` is no control character and still changes where text lands: the bidirectional

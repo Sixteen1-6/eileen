@@ -19,8 +19,9 @@
 //!
 //! # Invariants
 //!
-//! - Every queue is bounded and every task starts through `eileen_rt`; a full input queue
-//!   answers `Backpressure` (`driver::tests::a_full_input_queue_answers_backpressure`).
+//! - Every queue is bounded and every task starts through `eileen_rt` (`disallowed-methods`
+//!   bans `unbounded_channel` and `tokio::spawn`); a full input queue answers `Backpressure`
+//!   (`driver::tests::a_full_input_queue_answers_backpressure`).
 //! - Each effect family has at most one component; a second claim, or a claim on `Timer`,
 //!   refuses to start (`driver::tests::a_family_claimed_twice_refuses_to_start`).
 //! - Inputs, a fired timer's included, reach the core in `seq` order with times that never run
@@ -64,16 +65,15 @@
 //!
 //! - The store's SQLite runs on the blocking pool, never on a runtime worker.
 //! - A component sends an input's `seq` and times as zero: the driver stamps them ([`driver`]).
-//! - A full component queue holds the driver, and the core with it, until there is room, so a
-//!   component keeps taking effects while it waits on anything else. The bus never waits; the
-//!   console writes to a terminal that can stall, so it runs on its own thread ([`console`]).
-//! - `RunError::Component` keeps the component's words as `Personal`, out of its message, since
-//!   they can quote a path: log `message.get()` only under `pii.message`.
+//! - A full component queue holds the driver and the core until there is room, so a component
+//!   keeps taking effects while it waits on anything else. [`console`] blocks: give it a thread.
+//! - `RunError::Component` keeps the component's words `Personal`, out of its message.
 //!
 //! # Logs and tracing
 //!
 //! - Span `core.step` (DEBUG, one per input); events `effect.unserved` (once per family per
-//!   run) and `component.ended`. The bus and the console have none of their own.
+//!   run) and `component.ended` (its error under `pii.message`). The bus and the console log
+//!   nothing; the lag probe and the flight recorder's input tap come with WP2's W2 work.
 //!
 //! # Do not change without a decision record
 //!

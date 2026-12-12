@@ -19,7 +19,7 @@
 
 use std::future::{Future, poll_fn};
 use std::num::NonZeroUsize;
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::task::Poll;
 
 use eileen_contracts::bus::BusEvent;
@@ -80,8 +80,6 @@ impl Component for Bus {
             let mut stop = shutdown.wait();
             loop {
                 let mut next = effects.recv();
-                // An effect already queued goes out before shutdown is looked at, so what
-                // the driver routed here before it stopped still reaches the subscribers.
                 let effect = poll_fn(|cx| {
                     if let Poll::Ready(effect) = next.as_mut().poll(cx) {
                         return Poll::Ready(effect);
@@ -90,7 +88,16 @@ impl Component for Bus {
                 })
                 .await;
                 drop(next);
-                let Some(effect) = effect else { return Ok(()) };
+                let Some(effect) = effect else { break };
+                self.publish(effect);
+            }
+            // On a multi-thread runtime the driver can queue an effect and trigger shutdown
+            // between the two polls above, so what it routed here before it stopped is taken
+            // now. Outside tokio's budget a poll that finds nothing means the queue is empty.
+            loop {
+                let mut next = pin!(tokio::task::unconstrained(effects.recv()));
+                let polled = poll_fn(|cx| Poll::Ready(next.as_mut().poll(cx))).await;
+                let Poll::Ready(Some(effect)) = polled else { return Ok(()) };
                 self.publish(effect);
             }
         })
@@ -142,7 +149,7 @@ impl Subscriber {
     /// count of missed events is kept until it has been given.
     pub async fn recv(&mut self) -> Option<Envelope<BusEvent>> {
         loop {
-            if self.owed > 0 && (self.held.is_some() || self.receiver.is_none()) {
+            if self.owed > 0 && self.held.is_some() {
                 let Stamp { seq, at, mono } = self.stamp;
                 let body = BusEvent::Lagged { missed: std::mem::take(&mut self.owed) };
                 return Some(Envelope { seq, at, mono, ctx: TraceCtx::default(), body });
@@ -150,7 +157,12 @@ impl Subscriber {
             if let Some(event) = self.held.take() {
                 return Some(event);
             }
-            let receiver = self.receiver.as_mut()?;
+            let Some(receiver) = self.receiver.as_mut() else {
+                // tokio gives the oldest event it kept after every lag, so a count is always
+                // followed by an event, and the channel cannot close between the two.
+                eileen_stdx::never!(self.owed > 0, "a bus lag count came with no next event");
+                return None;
+            };
             // Nothing awaits between here and the next turn of the loop, so each outcome is
             // either kept in `self` or was never taken off the bus.
             match receiver.recv().await {

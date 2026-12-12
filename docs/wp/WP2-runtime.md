@@ -264,8 +264,16 @@ Every pull request also meets the rules section 6.1 sets for every package.
     resumes, and an empty `TraceCtx`.
   - The count of missed events is kept in the subscriber until it has been given, so a `recv`
     dropped while it waits loses none, and the event after a notice is held with it, so a
-    second overrun cannot take it. No test reaches a `recv` dropped between a lag and the
-    event after it, since tokio gives that event at once.
+    second overrun cannot take it. tokio gives the event after a lag at once unless the task
+    has run out of its cooperative budget, so the test that drops a `recv` between the two
+    spends the budget down to one operation first. tokio always gives the oldest event it
+    kept after a lag, so a count is never left at the end without one; a soft assertion
+    says so rather than a notice with no event to be stamped as.
+  - At shutdown the bus takes what is still queued for it before it stops, polling its
+    queue outside tokio's cooperative budget so that a poll finding nothing means the queue
+    is empty. Looking at the queue before shutdown is not enough on a multi-thread runtime:
+    the driver can queue an effect and trigger shutdown between the two polls.
+  - A publish that nobody is subscribed to is dropped, and the bus goes on.
   - A subscriber never keeps the bus running: the handle holds a weak reference, and a
     subscriber made after the bus stopped is at its end from the start.
   - The bus writes no log line of its own. Who lagged, and by how much, is known only to that
@@ -284,9 +292,17 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - No time on a line: an envelope's `at` is UTC and the view has no local offset until
     `wp2/shell-local-time`.
   - Control characters, the bidirectional controls and the line and paragraph separators
-    are written as escapes, a text is cut at 200 characters as shown, and the view keeps at
-    most 256 unfinished jobs' names, the oldest going first. Joiners and other invisible
-    characters that scripts and emoji need pass, and a backslash is not doubled.
+    are written as escapes, and the view keeps at most 256 unfinished jobs' names, the oldest
+    going first. Joiners and other invisible characters that scripts and emoji need pass, and
+    a backslash is not doubled.
+  - A line is cut at 80 columns (`console::MAX_COLUMNS`), each character outside ASCII
+    counted as two, since the crate has no width table and a wide character takes two. An
+    escape alone cannot stop a forged line: a text padded with spaces or wide characters
+    past the terminal's width makes the terminal wrap it, and the next row then starts with
+    whatever the text chose, such as `heard  ` or `says   `. A line no wider than the
+    terminal is never wrapped, so on one of 80 columns or more every row starts with the
+    view's own label. The cost is that a long summary or narration shows only its start;
+    the store keeps the whole text.
 
 ## Outcome
 
