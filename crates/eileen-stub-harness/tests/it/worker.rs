@@ -295,7 +295,7 @@ fn recorded_envs(dir: &Path) -> Vec<BTreeMap<String, String>> {
 }
 
 /// Runs `test` on a runtime of its own with tracing captured, for the tests that check a log.
-fn with_logs<F: Future>(test: F) -> (F::Output, Captured) {
+pub(super) fn with_logs<F: Future>(test: F) -> (F::Output, Captured) {
     capture(|| {
         tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(test)
     })
@@ -303,11 +303,13 @@ fn with_logs<F: Future>(test: F) -> (F::Output, Captured) {
 
 /// The `reason` of each `worker.refused` event captured, each checked to carry the session's
 /// id and a reason alone, so no text the CLI wrote and no path reaches the log.
-fn refusals(captured: &Captured) -> Vec<String> {
+pub(super) fn refusals(captured: &Captured) -> Vec<String> {
     captured
         .events_named(names::WORKER_REFUSED)
         .iter()
         .map(|event| {
+            assert_eq!(event.level, "WARN");
+            assert_eq!(event.fields["ws_id"], session_id().to_string());
             let fields: Vec<&str> = event.fields.keys().map(String::as_str).collect();
             assert_eq!(fields, ["reason", "ws_id"], "a refusal logs its session and reason alone");
             event.fields.get("reason").and_then(Value::as_str).unwrap().to_owned()

@@ -145,7 +145,7 @@ impl WorkerDriver for ClaudeWorker {
             if let Some(event) = self.pending.pop_front() {
                 return Some(event);
             }
-            match self.cli.next(&self.redactor).await? {
+            match self.cli.next(&self.redactor, None).await? {
                 Output::Exited { code } => return Some(WorkerEvent::Exited { code }),
                 Output::Line { line, pid } => {
                     if matches!(line, Line::Init(_)) {

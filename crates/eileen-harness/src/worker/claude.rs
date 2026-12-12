@@ -23,8 +23,8 @@
 //! - Control requests still open when the next turn's init arrives are abandoned, so a CLI that
 //!   drops a reply never fills `stream::control::MAX_OPEN_REQUESTS`, while a reply written
 //!   after its turn's `result` still settles its request.
-//! - Its stdout is read without a deadline: a turn's tool call can run for minutes with
-//!   nothing to say, so a session that stalls is ended by the core's cancel, not here.
+//! - An active brain turn supplies its silence deadline for stdout. An idle session can
+//!   wait for its next prompt, and the core controls cancellation of long worker jobs.
 //! - Dropping `next` is safe. A partly read line stays buffered, and a session being ended
 //!   stays in `ending`, with the deadline of the wait it is in, until its exit and its last
 //!   stderr lines are seen. A cancel kills it there too.
@@ -157,7 +157,7 @@ impl ClaudeSession {
     }
 
     /// Kills the session for a policy reason (section 2.5, D77) and logs why.
-    async fn refuse(&mut self, reason: DriverError) {
+    pub(crate) async fn refuse(&mut self, reason: DriverError) {
         if let Some(session) = &self.session {
             tracing::warn!(name: names::WORKER_REFUSED, ws_id = %session.id, reason = %reason);
         }
@@ -271,16 +271,34 @@ impl ClaudeSession {
         self.write(&line).await
     }
 
-    pub(crate) async fn next(&mut self, redactor: &Redactor) -> Option<Output> {
+    pub(crate) async fn next(
+        &mut self,
+        redactor: &Redactor,
+        until: Option<Instant>,
+    ) -> Option<Output> {
         loop {
             self.finish_ending().await;
             if let Some(Exit { code }) = self.exit.take() {
                 return Some(Output::Exited { code });
             }
             let session = self.session.as_mut()?;
-            let parsed =
-                session.process.io.stdout.next().await.map(|body| stream::parse(body, redactor));
-            let Some(line) = parsed else {
+            let stdout = &mut session.process.io.stdout;
+            let body = if let Some(until) = until {
+                // Give the deadline priority even if unrelated control lines keep arriving.
+                tokio::select! {
+                    biased;
+                    () = tokio::time::sleep_until(until) => {
+                        let fault = "the brain turn passed its silence deadline";
+                        tracing::warn!(name: names::WORKER_FAULT, ws_id = %session.id, fault);
+                        self.kill().await;
+                        continue;
+                    }
+                    body = stdout.next() => body,
+                }
+            } else {
+                stdout.next().await
+            };
+            let Some(line) = body.map(|body| stream::parse(body, redactor)) else {
                 self.end(false).await;
                 continue;
             };

@@ -35,11 +35,11 @@
 //!   (`disallowed-methods` bans `Command::new`; check 14).
 //! - Only Claude has drivers. Other routes are `RouteUnavailable` (`tests`).
 //!   The brain gives one `Ready` after `initialize` and `mcp_status`, before any user line.
-//!   Each turn needs its own checked init before it can speak (`eileen-stub-harness::it::brain`).
-//! - A Claude worker session is bound to a job only after `mcp_status` lists `eileen` as
-//!   connected, since the CLI writes `system/init` only after the first user line; every init
-//!   it then writes is checked, and one that does not list `eileen` as connected or reports an
-//!   auto-memory folder (D77) kills the session at that line, before the model's first
+//!   Each turn needs an init listing only `eileen`. After an interrupt one replacement may
+//!   wait behind the old result. The 30 s silence deadline survives dropped reads and pauses
+//!   for outstanding Eileen tools (`eileen-stub-harness::it::brain`).
+//! - A worker binds only after `mcp_status` lists `eileen` as connected. Any init that lacks
+//!   that connection or reports an auto-memory folder (D77) ends the session before its first
 //!   message, with a `worker.refused` log. It spawns through `eileen_supervisor` in the Claude
 //!   class with exactly the session's environment, and its hook and shim tokens are registered
 //!   with the process's redactor until its last stderr line is logged; only its scratch
@@ -94,7 +94,7 @@
 //!
 //! - Called by `eileen-cli` (the component) and `eileen-stub-harness`.
 //! - May depend on `eileen-supervisor`, `eileen-buildguard`, `eileen-rt`, `eileen-contracts`,
-//!   `eileen-stdx` and `eileen-trace`, and on `tokio` for the doctor's deadlines.
+//!   `eileen-stdx` and `eileen-trace`, and on `tokio` for IO and deadlines.
 //! - Must not depend on `eileen-core` or `eileen-runtime` (the core decides), `eileen-mcp` or
 //!   rmcp (section 3.1), or on a `-win` or `-linux` crate (check 15).
 //! - Wire types: the vendors' CLI flags and protocols (stream-json for Claude), which only this
@@ -179,13 +179,13 @@
 //! # Logs and tracing
 //!
 //! - `worker.refused` (warn) when a Claude session is refused or killed for a policy reason,
-//!   with Eileen's session id and the driver's reason; `worker.fault` (warn) for a start that
-//!   failed otherwise (the init deadline, an exit, an error reply), a failed write, a control
-//!   reply that matched nothing or carried an error, requests left unanswered until the next
-//!   turn, and a kill whose exit was not seen. Neither carries CLI text or a path
+//!   with Eileen's session id and the driver's reason. `worker.fault` (warn) covers other
+//!   start failures, failed writes, a silent brain turn, a control reply that matched nothing
+//!   or carried an error, requests left unanswered until the next turn, and a kill whose exit
+//!   was not seen. Neither carries CLI text or a path
 //!   (`worker::claude::tests::the_initialize_reply_is_dropped_unread_and_never_logged`, and the
-//!   refusal tests in `eileen-stub-harness::it::worker`). The
-//!   rest of WP3's spans come with the pool and the brain. Tool inputs are redacted in the
+//!   refusal tests in `eileen-stub-harness::it::worker` and `it::brain`). The rest of WP3's
+//!   spans come with the pool and the brain. Tool inputs are redacted in the
 //!   parser, so no later log sees them whole.
 //!
 //! # Do not change without a decision record
@@ -337,6 +337,12 @@ pub enum DriverError {
     /// never bound, or is killed at that init (section 2.5).
     #[error("the session does not list eileen as connected")]
     EileenNotConnected,
+    /// The brain must start each answer with its own checked `system/init`.
+    #[error("the brain received output before this turn's init")]
+    MissingInit,
+    /// A brain's `system/init` listed another server alongside Eileen.
+    #[error("the brain reported an unexpected MCP server")]
+    UnexpectedMcpServer,
     /// A `system/init` reported an auto-memory folder, though every session starts with vendor
     /// memory off (D77), so the session is killed at that line.
     #[error("the session reported an auto-memory folder with vendor memory off")]

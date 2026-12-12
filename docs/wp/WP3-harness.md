@@ -379,14 +379,20 @@ permission route, which section 6.5's amendment of that date records (see Goal).
 - `wp3/brain-ready` covers the brain readiness part of acceptance 2 (section 3.3.8).
   `ClaudeBrain` shares the worker's supervised session and control exchange. It gives one
   `Ready` with the slot, instance and model passed to `--model` after `initialize` succeeds
-  and `mcp_status` reports `eileen` connected. Each turn's init checks the connection and
-  memory policy and supplies interrupt capabilities. It gives no event.
+  and `mcp_status` reports `eileen` connected. Every brain turn needs its own init listing
+  only `eileen` connected and no memory path. It supplies interrupt capabilities and gives
+  no event. A successful interrupt lets one new prompt go out at once. Deltas through the
+  old result keep the old turn id. The replacement then needs a fresh init.
   `eileen-stub-harness::it::brain` runs `brain-two-turns.ndjson` from the session's scratch
   folder so the brain keeps its environment allowlist. The script waits for a user line
   while the test waits for `Ready`. Both answers then stream on the same instance with
-  their own turn ids. A failed start, a missing init, a reported memory path and a lost
-  connection each give `Exited` before any text from the affected turn. The caller still
-  supplies the session spec and its endpoints. The worker's bind on `Ready`, the pool,
+  their own turn ids. A failed start, a missing init, an extra server, a reported memory
+  path and a lost connection each give `Exited` before any text from the affected turn.
+  Paused-time tests cover the 30 s of silence that end a turn's process, even across dropped
+  reads. The driver tracks calls to Eileen's brain and act tools from `tool_use` to a matching
+  result or denial. Each call pauses the timer for at most `MCP_TOOL_TIMEOUT`. A worker
+  restart clears unread blocks and the old exit together even if the new spec is refused.
+  The caller still supplies the session spec and endpoints. The worker's bind on `Ready`, the pool,
   approval routing and the component's `SessionEndpoints` lifecycle remain open for item 2.
 
 ## Surprises
