@@ -246,6 +246,15 @@ as one pull request, so the lanes that read and write the profile build against 
 - WP1's `Core::step`, `trim::setup_kind` and the simulator's world got one no-op arm each for the
   new variants. `setup_kind` counts `Input::Machine` as no setup input; WP1 decides whether a
   trimmed recording keeps `MachineEvent::Facts` and `Usual`, which set state the plan reads.
+- WP2's driver (#184) merged while this pull request was open, with an exhaustive match over
+  `Input` that names each input's kind on the `core.step` span. Section 6.4 has the driver step
+  every input unchanged and route each effect by family, and gives it no handling of its own for
+  the machine profile (that is `eileen_runtime::machine`, a component), so the narrowest reading
+  is one arm, `Input::Machine(_) => "machine"`, the variant's serde name as every other kind
+  uses. The driver's tests cover it
+  (`driver::tests::a_machine_input_reaches_the_core_unchanged_under_its_own_kind`), and
+  `EffectFamily::Machine` joins their list of every family, so
+  `each_family_reaches_the_component_that_accepts_it` routes a `MachineCmd` too.
 
 ## Acceptance records
 

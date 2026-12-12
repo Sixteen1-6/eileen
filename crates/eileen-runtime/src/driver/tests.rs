@@ -18,10 +18,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use eileen_contracts::core_io::{
-    ActivityEvent, AudioCmd, Effect, EffectFamily, IncidentTrigger, Input, TimerId, Toast,
-    UserInput,
+    ActivityEvent, AudioCmd, Effect, EffectFamily, IncidentTrigger, Input, MachineEvent, TimerId,
+    Toast, UserInput,
 };
 use eileen_contracts::ids::{Envelope, MonoTime, SessionId, TraceCtx, WallTime};
+use eileen_contracts::machine::PowerState;
 use eileen_contracts::ports::{Component, ComponentCtx, ComponentError, InputSink};
 use eileen_rt::channel::{self, Receiver, Sender};
 use eileen_stdx::clock::Clock;
@@ -43,7 +44,7 @@ const EPOCH_US: i64 = 1_767_225_600_000_000;
 const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Every family, in `EffectFamily`'s order.
-const ALL: [EffectFamily; 16] = [
+const ALL: [EffectFamily; 17] = [
     EffectFamily::Speech,
     EffectFamily::Audio,
     EffectFamily::Brain,
@@ -60,6 +61,7 @@ const ALL: [EffectFamily; 16] = [
     EffectFamily::Timer,
     EffectFamily::Incident,
     EffectFamily::Notify,
+    EffectFamily::Machine,
 ];
 
 /// Three components that, with the driver's `Timer`, claim every family between them.
@@ -80,6 +82,7 @@ const REST: &[EffectFamily] = &[
     EffectFamily::Emit,
     EffectFamily::Incident,
     EffectFamily::Notify,
+    EffectFamily::Machine,
 ];
 
 const fn nz(n: usize) -> NonZeroUsize {
@@ -621,5 +624,36 @@ fn an_unserved_family_is_logged_once_and_dropped() {
         "one line per unserved family, however often it comes"
     );
     assert_eq!(captured.spans_named(names::CORE_STEP).len(), 3, "one span per step");
+    captured.assert_schema_ok();
+}
+
+#[test]
+fn a_machine_input_reaches_the_core_unchanged_under_its_own_kind() {
+    let load = Input::Machine(MachineEvent::Load {
+        cpu_busy_pct: 40,
+        power: PowerState { has_battery: true, on_battery: true, battery_saver: false },
+        build_slot_held: true,
+    });
+    let sent = load.clone();
+    let ((outcome, steps), captured) = on_paused_time(async move {
+        let (probes, _seen) = Probes::new();
+        let (feeder, sink) = probes.feeder("machine", &[EffectFamily::Machine]);
+        let (driver, steps) = scripted(Limits::default(), |_| Vec::new());
+        let shutdown = Shutdown::new();
+        let run = eileen_rt::task::spawn("test.driver", driver.run(vec![feeder], shutdown.clone()));
+        sink.await.unwrap().send(envelope(sent)).unwrap();
+        sleep(Duration::from_millis(1)).await;
+        shutdown.trigger();
+        (run.await.unwrap(), steps_of(&steps))
+    });
+    assert_eq!(outcome, Ok(()), "the run ends well");
+    let bodies: Vec<Input> = steps.into_iter().map(|step| step.input.body).collect();
+    assert_eq!(bodies, [load], "the core is stepped once, with the input as sent");
+    let kinds: Vec<&str> = captured
+        .spans_named(names::CORE_STEP)
+        .into_iter()
+        .map(|span| span.fields["input"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["machine"], "the step's span names the input's kind");
     captured.assert_schema_ok();
 }
