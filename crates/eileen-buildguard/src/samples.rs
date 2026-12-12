@@ -15,7 +15,9 @@
 //! - `buildguard.toml`: the baseline's thresholds, written by `cargo xtask slots --baseline`.
 //!
 //! Both line files are appended under a short [`std::fs::File::try_lock`] on
-//! `machine/memory-samples.lock`, so lines never interleave.
+//! `machine/memory-samples.lock`, so lines never interleave. If the unexpired lines still
+//! exceed the size limit, the writer keeps the last complete lines that fit in half the
+//! limit. This leaves room for more appends without rewriting the file under the lock.
 //!
 //! The runtime needs nothing else from the guard: [`slot_held_now`] (and [`Store::slot_held`])
 //! probes the two build slot locks for the `slot_held` flag every sample and window carries.
@@ -465,7 +467,7 @@ fn read_lines<T>(path: &Path, parse: impl Fn(&str) -> Option<T>) -> io::Result<V
     }
 }
 
-/// Rewrites `path` keeping only the lines `keep` accepts, when it has passed `limit` bytes.
+/// Once `path` exceeds `limit` bytes, drop expired lines first, then make room if needed.
 fn trim(path: &Path, limit: u64, keep: impl Fn(&str) -> bool) -> io::Result<()> {
     let size = match fs::metadata(path) {
         Ok(meta) => meta.len(),
@@ -481,11 +483,20 @@ fn trim(path: &Path, limit: u64, keep: impl Fn(&str) -> bool) -> io::Result<()> 
         kept.push_str(line);
         kept.push('\n');
     }
+    // Several guards can fill the file within a day. Advance a slice so dropping each
+    // line never copies the rest of the file.
+    let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+    let mut tail = kept.as_str();
+    if tail.len() > limit {
+        while tail.len() > limit / 2 {
+            tail = tail.split_once('\n').map_or("", |(_, rest)| rest);
+        }
+    }
     let mut temp = path.as_os_str().to_owned();
     temp.push(".tmp");
     let temp = PathBuf::from(temp);
     let mut file = File::create(&temp)?;
-    file.write_all(kept.as_bytes())?;
+    file.write_all(tail.as_bytes())?;
     drop(file);
     fs::rename(temp, path)
 }
@@ -578,7 +589,7 @@ mod tests {
 
     use super::{
         Baseline, LimitSource, PagingWindow, Sample, Source, Store, auto_paging_limit,
-        machine_root_from, p75_plus_25, percentile, plus_25,
+        machine_root_from, p75_plus_25, percentile, plus_25, trim,
     };
     use crate::slots::{Holder, Slot, try_take_slot};
 
@@ -650,6 +661,34 @@ mod tests {
         let window =
             PagingWindow { at_ms: 30_000, paging_kb_s: 9, slot_held: false, src: Source::Runtime };
         assert_eq!(PagingWindow::from_line(&window.to_line()), Some(window), "window round trip");
+    }
+
+    #[test]
+    fn trimming_leaves_room_when_recent_lines_alone_exceed_the_limit() {
+        let path = std::env::temp_dir()
+            .join(format!("eileen-buildguard-samples-{}-trim", std::process::id()));
+        let trimmed = |input: &str| {
+            std::fs::write(&path, input).unwrap();
+            trim(&path, 16, |line| line != "expired").unwrap();
+            let kept = std::fs::read_to_string(&path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            kept
+        };
+        assert_eq!(
+            trimmed("expired\n1\n22\n333\n4444\n"),
+            "1\n22\n333\n4444\n",
+            "keep all 14 recent bytes when expiry alone brings the file under the limit"
+        );
+        assert_eq!(
+            trimmed("1\n22\n333\n4444\n55\n"),
+            "4444\n55\n",
+            "keep the last eight bytes so the next append needs no rewrite"
+        );
+        assert_eq!(
+            trimmed("1\n22\n333\n4444\n555\n"),
+            "555\n",
+            "never split a line to fill the eight bytes"
+        );
     }
 
     #[test]

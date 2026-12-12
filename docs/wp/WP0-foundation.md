@@ -69,6 +69,13 @@ child stderr as `pii.` fields, bounds the Redactor's literals, makes `ThreadTick
 removes the overflow panics from the supervisor's backoff and heartbeat, and tightens the
 span-parent table, with a test for each.
 
+`wp0/trim-memory-samples` avoids rewriting the file under `memory-samples.lock` on every
+append when several guards record more than 5 MiB in 24 hours. After dropping expired lines,
+the writer keeps all remaining lines if they fit. Otherwise it keeps the last whole lines
+that fit in half the limit, so a busy day can leave less than 24 hours of history.
+`eileen-buildguard` checks both cases in
+`samples::tests::trimming_leaves_room_when_recent_lines_alone_exceed_the_limit`.
+
 `wp0/stubs` adds the other 30 crates of section 3.1, every one but the `-linux` crates, which
 WP10 creates itself, and their `[workspace.dependencies]` lines. Each has the crate doc with the
 eight headings of section 4b.4 naming its owner package, `[package.metadata.eileen]`, the
