@@ -12,7 +12,7 @@ use super::{
     ProbeError, ProbeOutput, ProbeRunner, RunningCheck, SupervisedRunner, VERSION_DEADLINE,
     VSWHERE_DEADLINE, VersionCheck, doctor,
 };
-use crate::locate::tests::{Scratch, npm_layout};
+use crate::locate::tests::{Scratch, TRUNCATED_SHIM, npm_layout};
 use crate::locate::{ClaudeVersion, LocateError};
 use crate::session::{HostEnv, worker_env};
 
@@ -108,6 +108,19 @@ fn worker_vars(host: &HostEnv) -> Vec<(OsString, OsString)> {
         .vars()
         .map(|(name, value)| (OsString::from(name), OsString::from(value)))
         .collect()
+}
+
+#[test]
+fn a_truncated_shim_stops_the_doctor_before_any_probe() {
+    let scratch = Scratch::new();
+    let (shim, _) = npm_layout(&scratch, "2.1.304");
+    std::fs::write(shim, TRUNCATED_SHIM).unwrap();
+    let mut runner = FakeRunner::new([]);
+
+    let result = doctor(&npm_inputs(&scratch), &mut runner);
+
+    assert!(runner.asked.is_empty(), "a broken shim must not start a probe");
+    assert!(matches!(result, Err(LocateError::NoUsableCli { .. })));
 }
 
 #[test]
