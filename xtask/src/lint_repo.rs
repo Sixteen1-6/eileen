@@ -1,5 +1,5 @@
-//! `cargo xtask lint-repo`: the fast repository checks of BUILD.md section 4b.3 that phase A
-//! builds, each over the working tree in seconds and with no compilation:
+//! `cargo xtask lint-repo`: the fast repository checks of BUILD.md sections 4b.3 and 6.13,
+//! each over the working tree in seconds and with no compilation:
 //!
 //! - check 1, every crate's guidance in its crate doc ([`crate_docs`]);
 //! - check 2, nested `AGENTS.md` only where section 4b.4 lists one, and the root pair
@@ -11,10 +11,11 @@
 //! - check 14, the credential boundary, process spawns and the sanctioned
 //!   `#[expect(clippy::disallowed_methods)]` sites ([`code`]);
 //! - check 16, no ignored, panicking or sleeping tests, and modules over 800 lines only with a
-//!   reason ([`code`]).
+//!   reason ([`code`]);
+//! - `mesh-hosts`, the host inventory and company domains under `mesh/` ([`mesh_hosts`]).
 //!
-//! Their data lives in `xtask/tidy/`, read through the same [`Tree`] as the code, so every
-//! check runs over an in-memory tree in the tests.
+//! The numbered checks read `xtask/tidy/` through the same [`Tree`] as the code. The Mesh
+//! lane can run just `--check mesh-hosts`, without loading the rest of the tree.
 
 mod code;
 mod crate_docs;
@@ -22,19 +23,24 @@ mod guidance;
 mod lexer;
 #[cfg(test)]
 mod mem;
+mod mesh_hosts;
 mod style;
 mod tidy;
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-/// Directories never walked: build output, git's own folder and installed packages.
-const SKIPPED_DIRS: [&str; 3] = ["target", ".git", "node_modules"];
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scope {
+    All,
+    MeshHosts,
+}
 
-/// The checks `lint-repo` runs, named by their number in BUILD.md section 4b.3.
+/// The checks `lint-repo` runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Check {
     /// Check 1: every crate's guidance is in its crate doc.
@@ -51,19 +57,22 @@ pub(crate) enum Check {
     CredentialBoundary,
     /// Check 16: tests and module sizes.
     Tests,
+    /// Section 6.13, M0: no company hosts under `mesh/`.
+    MeshHosts,
 }
 
 impl Check {
-    /// The check's number in section 4b.3.
-    pub(crate) const fn number(self) -> u8 {
+    /// Section 4b.3 assigns numbers. The Mesh lane names its check directly.
+    const fn id(self) -> &'static str {
         match self {
-            Self::CrateDocs => 1,
-            Self::Guidance => 2,
-            Self::Commands => 4,
-            Self::Style => 6,
-            Self::Unsafe => 10,
-            Self::CredentialBoundary => 14,
-            Self::Tests => 16,
+            Self::CrateDocs => "1",
+            Self::Guidance => "2",
+            Self::Commands => "4",
+            Self::Style => "6",
+            Self::Unsafe => "10",
+            Self::CredentialBoundary => "14",
+            Self::Tests => "16",
+            Self::MeshHosts => "mesh-hosts",
         }
     }
 }
@@ -112,6 +121,8 @@ pub(crate) trait Tree {
     fn files(&self) -> &[String];
     /// A file's text, or `None` when it does not exist or is not UTF-8 (a binary file).
     fn read(&self, path: &str) -> Result<Option<String>, TreeError>;
+    /// Like `read`, skipping files over `limit` bytes instead of reading a prefix.
+    fn read_bounded(&self, path: &str, limit: u64) -> Result<Option<String>, TreeError>;
 }
 
 /// The working tree on disk, walked once when opened.
@@ -122,17 +133,16 @@ pub(crate) struct FsTree {
 }
 
 impl FsTree {
-    /// Walks the tree at `root`, skipping build output and `.git`. Symbolic links are not
-    /// followed.
-    pub(crate) fn open(root: &Path) -> Result<Self, TreeError> {
+    /// Walks the selected part of the tree at `root` without following symbolic links.
+    fn open(root: &Path, scope: Scope) -> Result<Self, TreeError> {
         let mut files = Vec::new();
-        walk(root, "", &mut files)?;
+        walk(root, "", scope, &mut files)?;
         files.sort();
         Ok(Self { root: root.to_path_buf(), files })
     }
 }
 
-fn walk(root: &Path, prefix: &str, files: &mut Vec<String>) -> Result<(), TreeError> {
+fn walk(root: &Path, prefix: &str, scope: Scope, files: &mut Vec<String>) -> Result<(), TreeError> {
     let dir = root.join(prefix);
     let entries = fs::read_dir(&dir)
         .map_err(|error| TreeError(format!("cannot list {}: {error}", dir.display())))?;
@@ -140,13 +150,18 @@ fn walk(root: &Path, prefix: &str, files: &mut Vec<String>) -> Result<(), TreeEr
         let entry =
             entry.map_err(|error| TreeError(format!("cannot list {}: {error}", dir.display())))?;
         let name = entry.file_name().to_string_lossy().into_owned();
+        if scope == Scope::MeshHosts && prefix.is_empty() && name != "mesh" {
+            continue;
+        }
         let kind = entry
             .file_type()
             .map_err(|error| TreeError(format!("cannot stat {prefix}{name}: {error}")))?;
         let path = format!("{prefix}{name}");
         if kind.is_dir() {
-            if !SKIPPED_DIRS.contains(&name.as_str()) {
-                walk(root, &format!("{path}/"), files)?;
+            // A folder named target in the imported sources can contain upstream text.
+            let build_output = name == "target" && !prefix.starts_with("mesh/");
+            if !build_output && !matches!(name.as_str(), "node_modules" | ".git") {
+                walk(root, &format!("{path}/"), scope, files)?;
             }
         } else if !kind.is_symlink() {
             files.push(path);
@@ -167,35 +182,91 @@ impl Tree for FsTree {
             Err(error) => Err(TreeError(format!("cannot read {path}: {error}"))),
         }
     }
+
+    fn read_bounded(&self, path: &str, limit: u64) -> Result<Option<String>, TreeError> {
+        let file = self.root.join(path);
+        let failed = |error| TreeError(format!("cannot read {path}: {error}"));
+        let meta = file.symlink_metadata().map_err(failed)?;
+        if !meta.is_file() || meta.len() > limit {
+            return Ok(None);
+        }
+        // The file can grow after the size check. Read one extra byte to detect that case.
+        let mut bytes = Vec::new();
+        fs::File::open(file)
+            .map_err(failed)?
+            .take(limit.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(failed)?;
+        if bytes.len() as u64 > limit || bytes.contains(&0) {
+            return Ok(None);
+        }
+        Ok(String::from_utf8(bytes).ok())
+    }
 }
 
-/// Runs every check over `tree` and returns the findings, sorted by check, file and line.
-pub(crate) fn run(tree: &dyn Tree) -> Result<Vec<Finding>, TreeError> {
-    let tidy = tidy::Tidy::load(tree)?;
+#[derive(Debug)]
+struct Report {
+    scope: Scope,
+    files: usize,
+    findings: Vec<Finding>,
+    hosts: BTreeMap<String, usize>,
+}
+
+#[derive(Debug)]
+enum LintError<'a> {
+    UnknownCheck(&'a str),
+    Tree(TreeError),
+}
+
+/// Findings from the entire suite for the individual checks' fixture tests.
+#[cfg(test)]
+fn run(tree: &dyn Tree) -> Result<Vec<Finding>, TreeError> {
+    Ok(inspect(tree, Scope::All)?.findings)
+}
+
+/// Runs the selected checks over `tree`, sorting findings by check, file and line.
+fn inspect(tree: &dyn Tree, scope: Scope) -> Result<Report, TreeError> {
     let mut findings = Vec::new();
-    crate_docs::check(tree, &mut findings)?;
-    guidance::check_nested(tree, &tidy, &mut findings)?;
-    guidance::check_commands(tree, &tidy, &mut findings)?;
-    style::check(tree, &tidy, &mut findings)?;
-    code::check(tree, &tidy, &mut findings)?;
+    if scope == Scope::All {
+        let tidy = tidy::Tidy::load(tree)?;
+        crate_docs::check(tree, &mut findings)?;
+        guidance::check_nested(tree, &tidy, &mut findings)?;
+        guidance::check_commands(tree, &tidy, &mut findings)?;
+        style::check(tree, &tidy, &mut findings)?;
+        code::check(tree, &tidy, &mut findings)?;
+    }
+    let hosts = mesh_hosts::check(tree, &mut findings)?;
     findings.sort_by(|a, b| (a.check, &a.path, a.line).cmp(&(b.check, &b.path, b.line)));
-    Ok(findings)
+    Ok(Report { scope, files: tree.files().len(), findings, hosts })
+}
+
+fn check_tree<'a>(root: &Path, only: Option<&'a str>) -> Result<Report, LintError<'a>> {
+    let scope = match only {
+        None => Scope::All,
+        Some(name) if name == Check::MeshHosts.id() => Scope::MeshHosts,
+        Some(name) => return Err(LintError::UnknownCheck(name)),
+    };
+    let tree = FsTree::open(root, scope).map_err(LintError::Tree)?;
+    inspect(&tree, scope).map_err(LintError::Tree)
 }
 
 /// Runs `cargo xtask lint-repo` over the tree at `root` and writes its report.
-pub(crate) fn main(root: &Path, out: &mut dyn Write) -> io::Result<ExitCode> {
-    let outcome = FsTree::open(root).and_then(|tree| Ok((tree.files.len(), run(&tree)?)));
-    match outcome {
-        Ok((files, findings)) => {
+pub(crate) fn main(root: &Path, only: Option<&str>, out: &mut dyn Write) -> io::Result<ExitCode> {
+    match check_tree(root, only) {
+        Ok(report) => {
             let annotate = std::env::var_os("GITHUB_ACTIONS").is_some_and(|value| value == "true");
-            render(files, &findings, annotate, out)?;
-            Ok(if findings.is_empty() {
+            render(&report, annotate, out)?;
+            Ok(if report.findings.is_empty() {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::from(crate::EXIT_FINDINGS)
             })
         }
-        Err(error) => {
+        Err(LintError::UnknownCheck(name)) => {
+            writeln!(out, "xtask: unknown check `{name}`")?;
+            Ok(ExitCode::from(crate::EXIT_ERROR))
+        }
+        Err(LintError::Tree(error)) => {
             writeln!(out, "lint-repo: could not run: {error}")?;
             Ok(ExitCode::from(crate::EXIT_ERROR))
         }
@@ -204,37 +275,40 @@ pub(crate) fn main(root: &Path, out: &mut dyn Write) -> io::Result<ExitCode> {
 
 /// Writes the report: each finding with its check, place and fix, and the command that
 /// reproduces it. On GitHub Actions each finding is also an error annotation on its line.
-fn render(
-    files: usize,
-    findings: &[Finding],
-    annotate: bool,
-    out: &mut dyn Write,
-) -> io::Result<()> {
-    writeln!(out, "lint-repo: checks 1, 2, 4, 6, 10, 14 and 16 over {files} files")?;
-    for finding in findings {
-        let number = finding.check.number();
+fn render(report: &Report, annotate: bool, out: &mut dyn Write) -> io::Result<()> {
+    let checks = match report.scope {
+        Scope::All => "checks 1, 2, 4, 6, 10, 14, 16 and mesh-hosts",
+        Scope::MeshHosts => "check mesh-hosts",
+    };
+    writeln!(out, "lint-repo: {checks} over {}", crate::count(report.files, "file", "files"))?;
+    for (host, count) in &report.hosts {
+        writeln!(out, "{host} {count}")?;
+    }
+    for finding in &report.findings {
+        let id = finding.check.id();
         let place = match finding.line {
             Some(line) => format!("{}:{line}", finding.path),
             None => finding.path.clone(),
         };
-        writeln!(out, "check {number} failed at {place}: {}", finding.problem)?;
+        writeln!(out, "check {id} failed at {place}: {}", finding.problem)?;
         writeln!(out, "  fix: {}", finding.fix)?;
         if annotate {
             let message = format!("{} Fix: {}", finding.problem, finding.fix);
             let line = finding.line.map(|line| format!(",line={line}")).unwrap_or_default();
             writeln!(
                 out,
-                "::error file={}{line},title=lint-repo check {number}::{}",
+                "::error file={}{line},title=lint-repo check {id}::{}",
                 finding.path,
                 escape_annotation(&message)
             )?;
         }
     }
-    if findings.is_empty() {
+    if report.findings.is_empty() {
         writeln!(out, "lint-repo: passed")
     } else {
-        writeln!(out, "reproduce: cargo xtask lint-repo")?;
-        writeln!(out, "lint-repo: {}", crate::count(findings.len(), "problem", "problems"))
+        let flag = if report.scope == Scope::MeshHosts { " --check mesh-hosts" } else { "" };
+        writeln!(out, "reproduce: cargo xtask lint-repo{flag}")?;
+        writeln!(out, "lint-repo: {}", crate::count(report.findings.len(), "problem", "problems"))
     }
 }
 
@@ -264,7 +338,7 @@ pub(crate) fn under(path: &str, dir: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::mem::MemTree;
-    use super::{Check, FsTree, Tree, render, run, under};
+    use super::{Check, FsTree, Scope, Tree, inspect, render, run, under};
 
     #[test]
     fn the_clean_fixture_passes_every_check() {
@@ -276,10 +350,10 @@ mod tests {
     fn a_report_names_the_check_the_place_the_fix_and_the_command() {
         let mut tree = MemTree::clean();
         tree.set("docs/a.md", "one\ntwo \u{2014} three\n");
-        let findings = run(&tree).unwrap();
-        assert_eq!(findings.first().map(|f| f.check), Some(Check::Style), "check 6");
+        let result = inspect(&tree, Scope::All).unwrap();
+        assert_eq!(result.findings.first().map(|f| f.check), Some(Check::Style), "check 6");
         let mut out = Vec::new();
-        render(3, &findings, true, &mut out).unwrap();
+        render(&result, true, &mut out).unwrap();
         let report = String::from_utf8(out).unwrap();
         assert!(report.contains("check 6 failed at docs/a.md:2"), "check and place: {report}");
         assert!(report.contains("  fix: "), "a fix: {report}");
@@ -299,7 +373,7 @@ mod tests {
         std::fs::write(root.join("target/debug/x.md"), "built").unwrap();
         std::fs::write(root.join("docs/a.md"), "text").unwrap();
         std::fs::write(root.join("blob.bin"), [0xff_u8, 0xfe, 0x00]).unwrap();
-        let tree = FsTree::open(&root).unwrap();
+        let tree = FsTree::open(&root, Scope::All).unwrap();
         assert_eq!(tree.files(), ["blob.bin".to_owned(), "docs/a.md".to_owned()], "no target/");
         assert_eq!(tree.read("docs/a.md").unwrap().as_deref(), Some("text"), "text is read");
         assert_eq!(tree.read("blob.bin").unwrap(), None, "a binary file reads as none");

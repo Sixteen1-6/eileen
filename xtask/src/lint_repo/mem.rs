@@ -128,4 +128,8 @@ impl Tree for MemTree {
     fn read(&self, path: &str) -> Result<Option<String>, TreeError> {
         Ok(self.files.get(path).cloned())
     }
+
+    fn read_bounded(&self, path: &str, limit: u64) -> Result<Option<String>, TreeError> {
+        Ok(self.files.get(path).filter(|s| s.len() as u64 <= limit && !s.contains('\0')).cloned())
+    }
 }
