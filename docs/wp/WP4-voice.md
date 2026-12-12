@@ -287,9 +287,13 @@ Since that planning note, work has begun on two parts of the speech series.
   A missing partial gets up to 1.2 s to arrive. The silence cap is 1.2 s, or 2.5 s
   after a continuation. A revision can change the cap without restarting the pause.
   With 32 ms frames the first eligible windows end at 224, 1,216 and 2,528 ms.
-  In `turn::tests`, nine synthetic partials stay open through 2,496 ms with a scripted
-  98 percent vote and finish after the rest is spoken. The tests also cover late words,
-  both caps, resumed speech, a capture break and the eight-second limit. The detector
+  In `turn::tests`, 14 synthetic partials, including "Save that as" and "What's the best
+  place to eat near", stay open through 2,496 ms with a scripted 98 percent vote and
+  finish 224 ms after speech stops again. With the same vote, "What am I looking at?"
+  and "open the file I was working on" finish at 224 ms. "I was working on" still waits
+  for an object. A word needs a letter or number, so `___` gets the ordinary cap,
+  `jump to _` keeps the longer cap and `save_as` stays one word. The tests also cover
+  late words, resumed speech, a capture break and the eight-second limit. The detector
   and recognizer still need wiring to the models and the pipe. The synthetic audio
   check with real models and the owner's consented recordings remain open. Recordings
   stay on the owner's PC.

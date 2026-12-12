@@ -68,6 +68,11 @@ fn a_high_vote_cannot_cut_off_a_half_finished_sentence() {
         ("go back, but", "go back, but keep my changes"),
         ("move this from", "move this from here to the other screen"),
         ("send it WITH…  ", "send it with the attachment"),
+        ("Save that as", "Save that as a test"),
+        ("What's the best place to eat near", "What's the best place to eat near me?"),
+        ("put it on", "put it on the left screen"),
+        ("I was looking at", "I was looking at the photo"),
+        ("I was working on", "I was working on a video"),
     ] {
         let mut turn = Turn::default();
         let mut detector = Detector::new(COMPLETE);
@@ -92,9 +97,12 @@ fn a_high_vote_cannot_cut_off_a_half_finished_sentence() {
 fn silence_caps_end_the_turn_once_with_the_original_score() {
     for (partial, vote, frames, silence_ms) in [
         ("open the editor", UNFINISHED, 38, 1_216),
+        ("What am I looking at?", UNFINISHED, 38, 1_216),
         ("", COMPLETE, 38, 1_216),
+        ("___", COMPLETE, 38, 1_216),
         ("open the", UNFINISHED, 79, 2_528),
         ("open the", COMPLETE, 79, 2_528),
+        ("jump to _", COMPLETE, 79, 2_528),
     ] {
         let mut turn = Turn::default();
         let mut detector = Detector::new(vote);
@@ -120,7 +128,18 @@ fn silence_caps_end_the_turn_once_with_the_original_score() {
 fn only_a_final_whole_word_can_hold_a_complete_turn() {
     let mut turn = Turn::default();
     let mut detector = Detector::new(COMPLETE);
-    for partial in ["play the band", "open Auto.", "let me breathe", "go on", "what time is it?"] {
+    for partial in [
+        "play the band",
+        "open Auto.",
+        "let me breathe",
+        "open save_as",
+        "what time is it?",
+        "go on",
+        "What am I looking at?",
+        "Eileen, WHAT am I looking AT?",
+        "open the file I was working on",
+        "what are you built on?",
+    ] {
         speak(&mut turn, &mut detector, partial);
         let calls = detector.calls;
         wait(&mut turn, &mut detector, partial, 6);

@@ -101,10 +101,12 @@ impl Turn {
 /// A recognizer that has yet to return a word gets the ordinary cap to catch up.
 /// A word arriving late can change the cap, but never the time already spent in silence.
 fn end_reason(silence_ms: u32, vote: Vote, partial: &str) -> Option<TurnEndReason> {
-    let mut words =
-        partial.rsplit(|c: char| !c.is_alphanumeric() && c != '_').filter(|word| !word.is_empty());
+    // Keep identifiers such as "save_as" intact, but skip stray underscores.
+    let mut words = partial
+        .rsplit(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|word| word.chars().any(char::is_alphanumeric));
     let last = words.next();
-    let unfinished = last.is_some_and(|word| continues(word, words.next()));
+    let unfinished = last.is_some_and(|word| continues(word, words));
     let cap = if unfinished { CONTINUATION_CAP_MS } else { SILENCE_CAP_MS };
     if silence_ms >= cap {
         Some(TurnEndReason::Silence)
@@ -115,19 +117,29 @@ fn end_reason(silence_ms: u32, vote: Vote, partial: &str) -> Option<TurnEndReaso
     }
 }
 
-/// English continuation cues for the conversational recognizer. In the spoken command
-/// "go on" (section 2.8), "on" is a particle and needs no object.
-fn continues(last: &str, previous: Option<&str>) -> bool {
+/// English continuation cues for the conversational recognizer.
+fn continues<'a>(last: &'a str, previous: impl Iterator<Item = &'a str> + Clone) -> bool {
     const CUES: &[&str] = &[
         "a", "an", "the", "and", "or", "nor", "but", "because", "if", "unless", "while",
-        "although", "whether", "about", "after", "at", "before", "between", "by", "for", "from",
-        "in", "into", "of", "on", "onto", "over", "through", "to", "under", "until", "with",
-        "without",
+        "although", "whether", "about", "after", "as", "at", "before", "between", "by", "for",
+        "from", "in", "into", "near", "of", "on", "onto", "over", "through", "to", "under",
+        "until", "with", "without",
     ];
-    if last.eq_ignore_ascii_case("on") && previous.is_some_and(|w| w.eq_ignore_ascii_case("go")) {
+    // "Go on" needs no object. In the other requests the object comes earlier
+    // (BUILD.md E4 and section 2.4). "I was working on" alone still needs one.
+    const COMPLETE_ENDINGS: &[&str] =
+        &["go on", "what am i looking at", "file i was working on", "what are you built on"];
+
+    if !CUES.iter().any(|cue| last.eq_ignore_ascii_case(cue)) {
         return false;
     }
-    CUES.iter().any(|cue| last.eq_ignore_ascii_case(cue))
+    let reversed = std::iter::once(last).chain(previous);
+    !COMPLETE_ENDINGS.iter().any(|ending| {
+        let mut words = reversed.clone();
+        ending
+            .rsplit(' ')
+            .all(|expected| words.next().is_some_and(|word| word.eq_ignore_ascii_case(expected)))
+    })
 }
 
 #[cfg(test)]
