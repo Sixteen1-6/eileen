@@ -136,9 +136,10 @@ each item says what it changes for WP10's files or plans:
     "This plan follows the Linux plan"); BUILD.md section 6 says "Linux following as before".
     WP13 also gives `eileen-supervisor` a macOS process model by amendment, beside WP10's Linux
     one.
-  - D91 and D92 (#218): Mesh (WP12, BUILD.md section 6.13) is the first package started from
+  - D91 (#218): Mesh (WP12, BUILD.md section 6.13) is the first package started from
     2026-12-12, and the owner's review time goes to WP12 first; packages with pull requests in
-    review, WP10 among them, continue.
+    review, WP10 among them, continue. D92 (#218), Eileen's own relay between the owner's
+    machines, does not concern WP10.
   - D93 (#219): a yanked lock entry moves back to the newest release past the 14-day
     cooling-off period, else forward to the oldest unyanked one after it.
   - D94 (#249): voice engines register by name behind `Synth`. An out-of-process engine starts
