@@ -5,20 +5,24 @@
 //! replies on the HUD while speech is down or the microphone is muted. Every step keeps every
 //! invariant the world checks.
 
-use eileen_contracts::bus::{BusEvent, SpeakCause};
+use eileen_contracts::bus::{BusEvent, SpeakCause, TurnRoute};
 use eileen_contracts::connectors::{SidecarCmd, SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{AudioCmd, Effect, Input, PlaybackEvent, UserInput};
 use eileen_contracts::harness::{BrainCmd, HookDecision, HookReply};
 use eileen_contracts::hud::MicState;
 use eileen_contracts::ids::{Personal, SpeakId, TurnId};
 use eileen_contracts::speech::{SpeechCmd, TurnEndReason, VoiceEvent};
+use eileen_intent::{Grammar, Resolver};
 use eileen_sim::parts::{LOAD_MS, Process};
 use eileen_sim::world::StepOutcome;
 use eileen_sim::{BrainReply, Profile, World};
 
 /// A world whose core took its first step and whose speech process is ready.
 fn world() -> World {
-    let mut world = World::new(Profile::default_profile().unwrap(), 1);
+    ready(World::new(Profile::default_profile().unwrap(), 1))
+}
+
+fn ready(mut world: World) -> World {
     step(&mut world, Input::User(UserInput::SetMute(false)));
     settle(&mut world, LOAD_MS);
     assert_eq!(world.speech().process(), Process::Up, "speech is ready");
@@ -379,6 +383,31 @@ fn an_unnamed_non_command_outside_the_window_produces_no_bus_event() {
         after.iter().all(|e| matches!(e, Effect::SetTimer { .. })),
         "no effect but the speech process's heartbeat check: {after:?}"
     );
+}
+
+#[test]
+fn extra_tokens_do_not_turn_speech_into_a_stop_command() {
+    for text in ["stop \u{200b} recording", "stop +", "stop+", "+stop"] {
+        let profile = Profile::default_profile().unwrap();
+        let mut world = ready(World::with_resolver(profile, 1, Resolver::new(Grammar)));
+        say(&mut world, 1, text);
+        assert!(
+            world.published().is_empty(),
+            "unexpected events for {text:?}: {:?}",
+            events(&world)
+        );
+
+        say(&mut world, 2, &format!("Eileen, {text}"));
+        let routes: Vec<_> = world
+            .published()
+            .iter()
+            .filter_map(|event| {
+                let BusEvent::TurnRouted { route, .. } = event.body else { return None };
+                Some(route)
+            })
+            .collect();
+        assert_eq!(routes, [TurnRoute::Brain], "named request with {text:?}");
+    }
 }
 
 const START: Effect = Effect::Sidecar(SidecarId::Speech, SidecarCmd::Start);

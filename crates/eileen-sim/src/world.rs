@@ -29,7 +29,7 @@ use eileen_contracts::harness::{BrainCmd, WorkerCmd, WorkerEvent};
 use eileen_contracts::hud::HudState;
 use eileen_contracts::ids::{Envelope, MonoTime, SpeakId, TraceCtx, WallTime, WorkerSessionId};
 use eileen_contracts::jobs::MemoryPressure;
-use eileen_contracts::ports::SettingsValidator;
+use eileen_contracts::ports::{IntentResolver, SettingsValidator};
 use eileen_contracts::record::{FaultRecord, InputRecord};
 use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
 use eileen_core::{Core, CoreConfig, CorePorts};
@@ -209,11 +209,11 @@ impl World {
         Self::with_resolver(profile, seed, SimResolver::default())
     }
 
-    /// A world whose core resolves intents with `resolver`.
+    /// A world whose core resolves intents through the supplied port.
     #[must_use]
-    pub fn with_resolver(profile: Profile, seed: u64, resolver: SimResolver) -> Self {
+    pub fn with_resolver(profile: Profile, seed: u64, port: impl IntentResolver + 'static) -> Self {
         let ports = CorePorts {
-            resolver: Box::new(resolver),
+            resolver: Box::new(port),
             cleaner: Box::new(eileen_dictation::Cleaner),
             settings: Box::new(SimSettings),
             skills: Box::new(eileen_skills::Engine),

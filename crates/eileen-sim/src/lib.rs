@@ -48,8 +48,8 @@
 //!   metadata; no repository check enforces it yet).
 //! - May depend on `eileen-core`, `eileen-record`, `eileen-replay`, `eileen-intent`,
 //!   `eileen-dictation`, `eileen-skills`, `eileen-contracts`, `eileen-stdx` and
-//!   `eileen-trace`; not on `eileen-config`, so it carries its own settings validator, and
-//!   until WP7's resolver it scripts its own (`eileen-intent` is not a dependency today).
+//!   `eileen-trace`. Only tests use `eileen-intent`. Seeded runs use the scripted resolver.
+//!   It may not depend on `eileen-config`, so it carries its own settings validator.
 //! - Must not depend on `eileen-runtime`, `eileen-harness` or `eileen-supervisor`, which its
 //!   `World` simulates, or on rmcp, nor know vendor CLI flags (section 3.1); nor on a `-win` or
 //!   `-linux` crate (check 15).

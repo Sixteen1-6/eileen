@@ -1195,6 +1195,7 @@ dependencies = [
  "eileen-contracts",
  "eileen-core",
  "eileen-dictation",
+ "eileen-intent",
  "eileen-skills",
  "eileen-stdx",
  "eileen-trace",

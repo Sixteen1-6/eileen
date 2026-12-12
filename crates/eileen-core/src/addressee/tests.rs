@@ -65,6 +65,25 @@ fn the_name_is_taken_off_the_start_or_the_end() {
 }
 
 #[test]
+fn stripping_the_name_keeps_extra_tokens_for_the_resolver() {
+    for (text, named, rest) in [
+        ("stop +", false, "stop +"),
+        ("stop \u{200b} recording", false, "stop \u{200b} recording"),
+        ("Eileen, stop +!", true, "stop +"),
+        ("Stop \u{200b} recording, Aileen!", true, "stop \u{200b} recording"),
+        ("Stop+, Eileen", true, "stop+"),
+        ("Eileen, +stop", true, "+stop"),
+        ("Eileen+ stop", false, "eileen+ stop"),
+        ("stop \u{200b}Eileen", false, "stop \u{200b}eileen"),
+        ("Eileen, STOP, please!", true, "stop please"),
+    ] {
+        let stripped = strip_name(text, &names());
+        assert_eq!(stripped.named, named, "{text:?}");
+        assert_eq!(stripped.rest, rest, "{text:?}");
+    }
+}
+
+#[test]
 fn backchannels_are_short_and_from_the_list() {
     for said in ["mm-hm", "Yeah.", "right", "yeah yeah"] {
         assert!(is_backchannel(said), "{said}");

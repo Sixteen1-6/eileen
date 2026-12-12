@@ -26,8 +26,12 @@ const NS_PER_S: u64 = 1_000_000_000;
 /// An utterance's words, lower case, with punctuation stripped from each end of each word
 /// (an apostrophe or hyphen inside a word stays).
 pub(crate) fn words(text: &str) -> Vec<String> {
+    tokens(text, |c| !c.is_alphanumeric())
+}
+
+fn tokens(text: &str, trim: impl Fn(char) -> bool + Copy) -> Vec<String> {
     text.split_whitespace()
-        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase())
+        .map(|word| word.trim_matches(trim).to_lowercase())
         .filter(|word| !word.is_empty())
         .collect()
 }
@@ -43,7 +47,9 @@ pub(crate) struct Stripped {
 
 /// Takes the name, or one of its aliases, off the start or the end of `text`.
 pub(crate) fn strip_name(text: &str, names: &[String]) -> Stripped {
-    let said = words(text);
+    // Only the grammar's sentence punctuation can disappear here. Dropping a symbol or
+    // an invisible token can turn room talk into a full command.
+    let said = tokens(text, |c| matches!(c, '.' | ',' | '!' | '?'));
     for name in names {
         let name_words = words(name);
         let count = name_words.len();
@@ -70,11 +76,14 @@ fn matches_name(said: &[String], name: &[String]) -> bool {
     said.len() == name.len() && said.iter().zip(name).all(|(word, part)| sounds_like(word, part))
 }
 
-/// Whether `word` sounds like `name`: equal, or the same Soundex code and a normalised
-/// Levenshtein distance under one third.
+/// An exact name, or a spelling with the same Soundex code and normalised Levenshtein
+/// distance under one third. A fuzzy match must never swallow an extra symbol.
 pub(crate) fn sounds_like(word: &str, name: &str) -> bool {
     if word == name {
         return true;
+    }
+    if !word.chars().all(char::is_alphanumeric) {
+        return false;
     }
     let (Some(a), Some(b)) = (soundex(word), soundex(name)) else { return false };
     let longest = word.chars().count().max(name.chars().count());
