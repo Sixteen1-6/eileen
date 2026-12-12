@@ -223,8 +223,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
   gives the lines a written lane may hold (section 2.12). Partial text is empty, call speech
   stays empty, and a final keeps its words, redacted, only when the run's bus events hold its
   `Heard` with the same turn and words. Otherwise it reads "[not addressed, n words]", unless
-  `keep_unaddressed` is set. Off the record, nothing is written. With the real core behind the
-  driver, `only_the_addressed_final_reaches_the_bus_and_its_card_is_redacted_on_write` shows a
+  `keep_unaddressed` is set. Off the record, nothing is written. The recorder also follows a
+  turn heard during a call until its final, so the last words before the user hangs up, whose
+  final comes after `MicInUseElsewhere(false)`, leave no copy in the lane or for observers
+  (`a_turn_heard_in_a_call_has_no_words_when_its_final_comes_after`). With the real core
+  behind the driver,
+  `only_the_addressed_final_reaches_the_bus_and_its_card_is_redacted_on_write` shows a
   greyed turn and both partials leaving no words on the bus, in the trace, inline or in a
   blob, and the addressed card number written as `[redacted:card]`. The core's barge-in
   verdict reads the latest partial, so a replay of a barge-in from a written lane can differ.

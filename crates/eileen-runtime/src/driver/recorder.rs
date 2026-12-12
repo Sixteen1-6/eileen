@@ -71,9 +71,9 @@ impl fmt::Debug for InputWindow {
 
 impl InputWindow {
     /// The lines to write when the lane goes to disk for an incident, a recording or a saved
-    /// scenario (sections 2.12 and 2.13). `events` are the bus events of the same run. A final
-    /// transcript keeps its words only when `events` holds its `Heard`, with the same turn and
-    /// the same words, so a missing event costs the replay those words, never the user privacy.
+    /// scenario (sections 2.12 and 2.13). `events` are the bus events of the same run: a final
+    /// counts as heard when they hold its `Heard`, with the same turn and the same words, so a
+    /// missing event costs the replay those words, never the user's privacy.
     ///
     /// - Off the record, nothing is written.
     /// - A partial transcript never leaves the core, so its text is empty.
@@ -82,7 +82,8 @@ impl InputWindow {
     /// - The words a final keeps go through `redactor`.
     /// - Call speech is already empty in the lane and stays empty.
     ///
-    /// Every stamp and every other field stays as the core saw it, and the lane is unchanged.
+    /// `privacy` applies as it stands when the lane is written. Every stamp and every other
+    /// field stays as the core saw it, and the lane is unchanged.
     pub fn recording_lines<'a>(
         &'a self,
         events: &'a [Envelope<BusEvent>],
@@ -135,11 +136,17 @@ impl InputLane {
     }
 }
 
+/// How many turns heard during a call the recorder follows until their final. Turns follow
+/// one another, so one or two are open at a time; past this, the oldest is dropped.
+const OPEN_CALL_TURNS: usize = 8;
+
 #[derive(Default)]
 pub(super) struct Recorder {
     lane: Weak<InputLane>,
     observers: Option<broadcast::Sender<Arc<InputRecord>>>,
     in_call: bool,
+    /// Turns heard during a call whose final has not come yet, oldest first.
+    call_turns: VecDeque<TurnId>,
 }
 
 impl Recorder {
@@ -151,7 +158,8 @@ impl Recorder {
         if let Input::Activity(ActivityEvent::MicInUseElsewhere(active)) = step.body {
             self.in_call = active;
         }
-        let input = if self.in_call { without_words(&step.body) } else { step.body.clone() };
+        let in_call = self.heard_in_call(&step.body);
+        let input = if in_call { without_words(&step.body) } else { step.body.clone() };
         let Envelope { seq, at, mono, ctx, .. } = *step;
         let record = Arc::new(InputRecord { seq, at, mono, ctx, input });
         if let Some(lane) = lane {
@@ -162,6 +170,36 @@ impl Recorder {
         {
             self.observers = None;
         }
+    }
+
+    /// Whether `input` was heard during a call: anything while another app has the
+    /// microphone, and the rest of a turn heard then, whose final comes after the call ends
+    /// when the user hangs up mid-sentence.
+    fn heard_in_call(&mut self, input: &Input) -> bool {
+        let (turn, ended) = if let Input::Voice(
+            VoiceEvent::SpeechStarted { turn, .. }
+            | VoiceEvent::Partial { turn, .. }
+            | VoiceEvent::SpeechEnded { turn },
+        ) = *input
+        {
+            (turn, false)
+        } else if let Input::Voice(VoiceEvent::EndOfTurn { turn, .. }) = *input {
+            (turn, true)
+        } else {
+            return self.in_call;
+        };
+        let known = self.call_turns.iter().position(|open| *open == turn);
+        if let Some(at) = known
+            && ended
+        {
+            self.call_turns.remove(at);
+        } else if known.is_none() && self.in_call && !ended {
+            if self.call_turns.len() == OPEN_CALL_TURNS {
+                self.call_turns.pop_front();
+            }
+            self.call_turns.push_back(turn);
+        }
+        self.in_call || known.is_some()
     }
 }
 
@@ -201,3 +239,6 @@ fn without_words(input: &Input) -> Input {
 fn placeholder(words: &str) -> String {
     format!("[not addressed, {} words]", words.split_whitespace().count())
 }
+
+#[cfg(test)]
+pub(super) mod tests;
