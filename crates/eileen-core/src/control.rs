@@ -75,7 +75,7 @@ impl Core {
         let turn = self.acting_turn(request, "Only something the user asked can change a job.")?;
         let args: JobsControl = serde_json::from_value(request.args.get().clone())
             .map_err(|_| refusal("That job request was not valid."))?;
-        let id = match self.jobs.registry.pick(Some(&args.job), self.announced(cx.now)) {
+        let id = match self.jobs.registry.pick(Some(&args.job), self.brain.live_announced()) {
             Pick::One(id) => id,
             Pick::Ask(ids) => return Err(text_result(self.which_one(&ids), true, None)),
             Pick::Nothing => return Err(refusal(NOT_FOUND)),

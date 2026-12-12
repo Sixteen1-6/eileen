@@ -16,11 +16,11 @@ use eileen_contracts::bus::SpeakCause;
 use eileen_contracts::config::{Humor, Verbosity};
 use eileen_contracts::core_io::{AudioCmd, Earcon, Effect};
 use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot};
-use eileen_contracts::ids::{SpeakId, TurnId};
+use eileen_contracts::ids::{JobId, SpeakId, TurnId};
 use eileen_contracts::jobs::{Depth, TurnAuthority};
 
 use crate::clauses::Cutter;
-use crate::speech::Owner;
+use crate::speech::{AfterStop, Owner};
 use crate::{Core, Cx, turn_ctx};
 
 /// What Eileen says when a brain turn fails before she said anything.
@@ -34,10 +34,10 @@ pub(crate) struct Brain {
     live: Option<Live>,
 }
 
-/// The brain turn in flight.
+/// A brain turn. Only a turn already sent is installed in `Brain::live`.
 #[derive(Debug)]
 pub(crate) struct Live {
-    turn: TurnId,
+    pub(crate) turn: TurnId,
     /// The instance the turn was sent to; the first to answer when none was ready.
     instance: Option<u32>,
     /// The authority the core sent the turn with.
@@ -46,6 +46,8 @@ pub(crate) struct Live {
     transcript: String,
     /// The depth the user's words set, an L1 override such as "think hard about this".
     depth: Option<Depth>,
+    /// The job just announced when the user spoke, even if the brain answers later.
+    announced: Option<JobId>,
     cutter: Cutter,
     /// The reply's utterance, once it started.
     speak: Option<SpeakId>,
@@ -71,12 +73,18 @@ impl Brain {
     pub(crate) fn live_depth(&self) -> Option<Depth> {
         self.live.as_ref().and_then(|live| live.depth)
     }
+
+    /// A slow `jobs_control` call still belongs to the turn's follow-up window.
+    pub(crate) fn live_announced(&self) -> Option<JobId> {
+        self.live.as_ref().and_then(|live| live.announced)
+    }
 }
 
 impl Core {
     /// Sends `turn` to the primary brain, with the depth the user's words set, if any. A turn
     /// still in flight is interrupted, and when it had not answered yet the new turn holds
-    /// both utterances, with the weaker authority and either one's depth.
+    /// both utterances, with the weaker authority, either one's depth and the job the
+    /// first utterance referred to.
     pub(crate) fn send_brain_turn(
         &mut self,
         cx: &mut Cx<'_>,
@@ -85,40 +93,62 @@ impl Core {
         authority: TurnAuthority,
         depth: Option<Depth>,
     ) {
-        let unanswered = self.interrupt_brain(cx).filter(|old| old.speak.is_none());
+        let unanswered = self.interrupt_reply(cx).filter(|old| old.speak.is_none());
         // `Ambient` orders after `Addressed`, so the larger is the weaker.
-        let (words, authority, depth) = match unanswered {
+        let (words, authority, depth, announced) = match unanswered {
             Some(old) => (
                 format!("{} {transcript}", old.transcript),
                 old.authority.max(authority),
                 depth.or(old.depth),
+                old.announced,
             ),
-            None => (transcript.to_owned(), authority, depth),
+            None => (transcript.to_owned(), authority, depth, self.announced(cx.now)),
         };
-        let heard = self.turns.take_heard();
-        let message = self.message(&words, heard.as_deref());
         if !self.turns.muted() {
             cx.push(turn_ctx(turn), Effect::Audio(AudioCmd::Earcon(Earcon::Routed)));
         }
-        let turn_cmd = BrainCmd::Turn { slot: BrainSlot::Primary, turn, message, authority };
-        cx.push(turn_ctx(turn), Effect::Brain(turn_cmd));
         self.turns.think(turn);
-        self.spans.open_brain(turn);
-        self.brain.live = Some(Live {
+        let next = Live {
             turn,
-            instance: self.brain.instance,
+            instance: None,
             authority,
             transcript: words,
             depth,
+            announced,
             cutter: Cutter::default(),
             speak: None,
             silenced: false,
             on_hud: false,
-        });
+        };
+        if self.turns.waiting_for_stop() {
+            self.after_stop = Some(AfterStop::Brain(next));
+        } else {
+            self.start_brain_turn(cx, next);
+        }
     }
 
-    /// Interrupts the brain turn in flight, if any, and returns it.
-    pub(crate) fn interrupt_brain(&mut self, cx: &mut Cx<'_>) -> Option<Live> {
+    /// Only now is the prefix final and the turn allowed to receive text or request a job.
+    pub(crate) fn start_brain_turn(&mut self, cx: &mut Cx<'_>, mut next: Live) {
+        let heard = self.turns.take_heard();
+        let message = self.message(&next.transcript, heard.as_deref());
+        let Live { turn, authority, .. } = next;
+        let turn_cmd = BrainCmd::Turn { slot: BrainSlot::Primary, turn, message, authority };
+        cx.push(turn_ctx(turn), Effect::Brain(turn_cmd));
+        self.spans.open_brain(turn);
+        next.instance = self.brain.instance;
+        self.brain.live = Some(next);
+    }
+
+    /// An unsent turn can still be merged, but has no brain process to interrupt.
+    pub(crate) fn interrupt_reply(&mut self, cx: &mut Cx<'_>) -> Option<Live> {
+        if let Some(waiting) = self.after_stop.take() {
+            self.spans.close_turn_if_done(waiting.turn());
+            if let AfterStop::Brain(old) = waiting {
+                self.turns.thought(old.turn);
+                return Some(old);
+            }
+            return None;
+        }
         let old = self.brain.live.take()?;
         let interrupt = BrainCmd::Interrupt { slot: BrainSlot::Primary };
         cx.push(turn_ctx(old.turn), Effect::Brain(interrupt));
