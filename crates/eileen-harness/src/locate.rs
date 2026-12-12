@@ -17,7 +17,7 @@
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf};
 
 use crate::session::under_claude_folder;
 
@@ -30,7 +30,7 @@ pub const MIN_CLI: ClaudeVersion = ClaudeVersion { major: 2, minor: 1, patch: 28
 pub const TESTED_CLI: ClaudeVersion = ClaudeVersion { major: 2, minor: 1, patch: 304 };
 
 /// The largest `package.json` or shim this module reads; real ones are under 2 KB.
-const MAX_SMALL_FILE: u64 = 64 * 1024;
+pub(crate) const MAX_SMALL_FILE: u64 = 64 * 1024;
 
 /// The package's folder inside npm's `node_modules`.
 const NPM_PACKAGE: [&str; 2] = ["@anthropic-ai", "claude-code"];
@@ -367,45 +367,60 @@ fn lexical(path: &Path) -> PathBuf {
     out
 }
 
-/// Reads an npm shim for the binary it starts: the first quoted path, relative to the shim's
-/// folder, whose file name is `claude.exe`. A shim that names none (it runs `cli.js` through
-/// node) falls back to the package's binary beside it, if that exists.
+/// Use the first quoted executable relative to the shim. Only a legacy Node shim can
+/// fall back to the package's own binary.
 fn through_shim(shim: &Path) -> Result<ClaudeInstall, Refusal> {
     let refuse = |reason| Refusal { path: shim.to_path_buf(), reason };
     let resolved = resolve(shim).map_err(refuse)?;
     let dir = shim.parent().map_or_else(PathBuf::new, Path::to_path_buf);
-    let text = read_small(&resolved).map_err(|_| refuse(RefusalReason::ShimWithoutBinary))?;
-    let named = shim_targets(&text, &dir).into_iter().find(|target| {
-        target
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.eq_ignore_ascii_case("claude.exe"))
-    });
-    let exe = named.unwrap_or_else(|| npm_package_dir(&dir).join("bin").join("claude.exe"));
+    let bytes = read_small(&resolved).map_err(|_| refuse(RefusalReason::ShimWithoutBinary))?;
+    let text = String::from_utf8_lossy(&bytes);
+    let exe = shim_targets(&text, &dir)
+        .next()
+        .or_else(|| legacy_node_binary(&text, &dir))
+        .ok_or_else(|| refuse(RefusalReason::ShimWithoutBinary))?;
     let exe = resolve(&exe).map_err(refuse)?;
     checked(shim, exe, Reached::ThroughShim)
 }
 
-/// Every path a shim starts relative to its own folder: `%dp0%\...` or `%~dp0\...` in
-/// `claude.cmd`, `$basedir/...` in `claude.ps1`, each up to its closing quote.
-fn shim_targets(text: &str, dir: &Path) -> Vec<PathBuf> {
-    const MARKERS: [&str; 3] = ["%dp0%", "%~dp0", "$basedir"];
-    let mut targets = Vec::new();
-    for marker in MARKERS {
-        for (at, _) in text.match_indices(marker) {
-            let rest = text.get(at + marker.len()..).unwrap_or_default();
-            let end = rest.find(['"', '\r', '\n']).unwrap_or(rest.len());
-            let relative = rest.get(..end).unwrap_or_default();
-            let mut target = dir.to_path_buf();
-            for part in relative.split(['\\', '/']).filter(|part| !part.is_empty()) {
-                target.push(part);
-            }
-            if target != dir {
-                targets.push(target);
-            }
-        }
+/// A script-only shim must name this package's `cli.js`. A broken reference to the
+/// executable or an unfinished quote rules out the fallback even if the script is present.
+fn legacy_node_binary(text: &str, dir: &Path) -> Option<PathBuf> {
+    let package = npm_package_dir(dir);
+    let script = package.join("cli.js");
+    if !shim_paths(text, dir).any(|path| path == script)
+        || text.to_ascii_lowercase().contains("claude.exe")
+        || text.split(['\r', '\n']).any(|line| !line.matches('"').count().is_multiple_of(2))
+    {
+        return None;
     }
-    targets
+    Some(package.join("bin").join("claude.exe"))
+}
+
+/// Quoted paths to `claude.exe` relative to the shim, in file order.
+pub(crate) fn shim_targets(text: &str, dir: &Path) -> impl Iterator<Item = PathBuf> {
+    shim_paths(text, dir)
+        .filter(|path| path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("claude.exe")))
+}
+
+/// Pair quotes within each line so a missing quote cannot consume the next line and
+/// repeated markers inside one path cannot each copy the rest of it.
+fn shim_paths(text: &str, dir: &Path) -> impl Iterator<Item = PathBuf> {
+    text.split(['\r', '\n'])
+        .flat_map(|line| line.split_inclusive('"').skip(1).step_by(2))
+        .filter_map(move |field| {
+            let path = field.strip_suffix('"')?;
+            let relative = path
+                .strip_prefix("%dp0%")
+                .or_else(|| path.strip_prefix("%~dp0"))
+                .or_else(|| path.strip_prefix("$basedir")?.strip_prefix(['\\', '/']))?;
+            let relative = relative.trim_start_matches(['\\', '/']);
+            // A drive prefix could replace the shim's folder on Windows.
+            if relative.is_empty() || relative.contains([':', '\0']) {
+                return None;
+            }
+            Some(dir.join(relative.replace(['\\', '/'], MAIN_SEPARATOR_STR)))
+        })
 }
 
 /// `<npm folder>/node_modules/@anthropic-ai/claude-code`.
@@ -451,9 +466,7 @@ fn is_native_release(path: &Path) -> bool {
 fn layout_version(exe: &Path) -> Option<ClaudeVersion> {
     if in_npm_package(exe) {
         let package = exe.parent()?.parent()?.join("package.json");
-        let text = read_small(&package).ok()?;
-        let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-        return value.get("version")?.as_str().and_then(ClaudeVersion::parse);
+        return package_version(&read_small(&package).ok()?);
     }
     if is_native_release(exe) {
         return exe.file_name()?.to_str().and_then(ClaudeVersion::parse);
@@ -461,17 +474,29 @@ fn layout_version(exe: &Path) -> Option<ClaudeVersion> {
     None
 }
 
-/// Reads a small text file, refusing one over [`MAX_SMALL_FILE`] and any under `.claude`.
-fn read_small(path: &Path) -> io::Result<String> {
+/// Read the package's own version only from valid JSON. Lossy decoding could repair a
+/// malformed string elsewhere in the file and make the version look authoritative.
+pub(crate) fn package_version(bytes: &[u8]) -> Option<ClaudeVersion> {
+    let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    ClaudeVersion::parse(value.get("version")?.as_str()?)
+}
+
+/// Reads a small file, refusing one over [`MAX_SMALL_FILE`] and any under `.claude`.
+fn read_small(path: &Path) -> io::Result<Vec<u8>> {
     if under_claude_folder(path) {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "under a .claude folder"));
     }
+    read_small_bytes(File::open(path)?)
+}
+
+/// Read at most one byte past the limit to distinguish an exact fit from a larger file.
+pub(crate) fn read_small_bytes(source: impl Read) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    File::open(path)?.take(MAX_SMALL_FILE + 1).read_to_end(&mut bytes)?;
+    source.take(MAX_SMALL_FILE + 1).read_to_end(&mut bytes)?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_SMALL_FILE {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "larger than a shim"));
     }
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Ok(bytes)
 }
 
 /// The names of `path`'s folders and file, split on both separators, so a Windows path read
