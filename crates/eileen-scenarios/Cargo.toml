@@ -16,6 +16,7 @@ unsafe = "forbid"
 [dependencies]
 clap.workspace = true
 eileen-replay.workspace = true
+eileen-trace.workspace = true
 thiserror.workspace = true
 
 [lints]

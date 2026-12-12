@@ -1,13 +1,115 @@
-//! The entry point of the `scenario_file` fuzz target (BUILD.md section 4.7): contributed
-//! scenarios and their `inputs.jsonl` lines. A stub until WP2 builds the reader; it then returns
-//! `Err` naming the invariant an input broke, and its seed corpus replays as a test.
+//! The `scenario_file` fuzz target and its corpus replay (`it::fuzz_corpus`) share this entry.
+//! Malformed files and privacy violations are normal inputs. Only a broken invariant fails.
 
-/// One scenario file or input line. The stub accepts every input.
-#[expect(
-    clippy::missing_const_for_fn,
-    clippy::unnecessary_wraps,
-    reason = "a stub until WP2's reader, whose checks can fail"
-)]
-pub fn scenario_file(_data: &[u8]) -> Result<(), &'static str> {
-    Ok(())
+use eileen_trace::Redactor;
+use eileen_trace::privacy::{
+    MAX_TEXT_BYTES, PiiKind, Problem, ScenarioFile, check_files, scan_line,
+};
+
+/// Check the same bytes as scenario TOML and replay JSON lines. Both file checks must agree
+/// with the line scanner even when the file does not parse.
+pub fn scenario_file(data: &[u8]) -> Result<(), &'static str> {
+    reports(data).map(drop)
+}
+
+fn reports(data: &[u8]) -> Result<[Vec<Problem>; 2], &'static str> {
+    // Keep the first excess byte so the size check runs, bounding the work on larger inputs.
+    let bytes = data.get(..=MAX_TEXT_BYTES).unwrap_or(data);
+    let redactor = Redactor::new();
+    // Separate folders keep a scenario's custom `sim.inputs` from bypassing replay parsing.
+    let reports = ["scenario.toml", "replay/inputs.jsonl"]
+        .map(|path| check_files(&[ScenarioFile { path, bytes }], &redactor));
+
+    let text = std::str::from_utf8(bytes).ok().filter(|s| !s.contains('\0'));
+    let expected = findings(text.unwrap_or_default(), &redactor)?;
+    for report in &reports {
+        let binary = report.iter().any(|p| matches!(p, Problem::BinaryFile { .. }));
+        if binary != text.is_none() {
+            return Err("the binary file check disagrees with the input bytes");
+        }
+        let oversized = report.iter().any(|p| matches!(p, Problem::TooLarge { .. }));
+        if oversized != text.is_some_and(|s| s.len() > MAX_TEXT_BYTES) {
+            return Err("the size check disagrees with the text length");
+        }
+        let listed = report.iter().filter_map(|p| {
+            if let Problem::Pii { line, kind, .. } = p { Some((*line, *kind)) } else { None }
+        });
+        if !listed.eq(expected.iter().copied()) {
+            return Err("the file check and line scan disagree on personal data");
+        }
+    }
+    Ok(reports)
+}
+
+/// A file reports each kind once per line, even when the scanner found several matches.
+fn findings(text: &str, redactor: &Redactor) -> Result<Vec<(usize, PiiKind)>, &'static str> {
+    let mut found = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        for hit in scan_line(line, redactor) {
+            if hit.start >= hit.end || hit.end > line.len() {
+                return Err("the line scan reported an empty or out-of-bounds byte range");
+            }
+            found.push((index + 1, hit.kind));
+        }
+    }
+    found.sort_unstable();
+    found.dedup();
+    Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use eileen_trace::privacy::{MAX_TEXT_BYTES, Problem};
+
+    use super::reports;
+
+    #[test]
+    fn scenario_seeds_reach_the_personal_field_check() {
+        let [clean, _] = reports(include_bytes!(
+            "../../../fuzz/corpus/scenario_file/resolve-goto-timecode.toml"
+        ))
+        .unwrap();
+        assert!(clean.is_empty(), "the contracts example passes: {clean:?}");
+        let [personal, _] =
+            reports(include_bytes!("../../../fuzz/corpus/scenario_file/personal.toml")).unwrap();
+        assert_eq!(
+            personal,
+            [Problem::NotPlaceholder {
+                path: "scenario.toml".to_owned(),
+                line: None,
+                pointer: "/steps/0/hud/input/set_setting/value".to_owned(),
+            }],
+            "the HUD step sets a name"
+        );
+    }
+
+    #[test]
+    fn replay_checks_personal_fields_on_each_line() {
+        let [_, replay] =
+            reports(include_bytes!("../../../fuzz/corpus/scenario_file/inputs.jsonl")).unwrap();
+        assert_eq!(
+            replay,
+            [Problem::NotPlaceholder {
+                path: "replay/inputs.jsonl".to_owned(),
+                line: Some(2),
+                pointer: "/input/input/user/typed/text".to_owned(),
+            }],
+            "only the second line contains text besides a placeholder"
+        );
+    }
+
+    #[test]
+    fn the_target_stops_one_byte_past_the_text_cap() {
+        let mut data = vec![b' '; MAX_TEXT_BYTES + 1];
+        // Reading this byte would classify both files as binary instead of oversized text.
+        data.push(0xff);
+        for problems in reports(&data).unwrap() {
+            assert!(
+                problems.iter().any(|p| matches!(
+                    p, Problem::TooLarge { bytes, .. } if *bytes == MAX_TEXT_BYTES + 1
+                )),
+                "the over-limit byte reached the size check: {problems:?}"
+            );
+        }
+    }
 }
