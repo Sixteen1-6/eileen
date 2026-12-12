@@ -20,11 +20,13 @@ fn a_drive_and_root_a_unc_share_and_a_prefixed_path_are_fully_qualified() {
         r"z:\..\x",
         r"\\fileserver\team",
         r"\\fileserver\team\plan.docx",
+        r"\\fileserver/team",
         "//fileserver/team/plan.docx",
         r"\\localhost\c$\x",
         r"\\?\C:\job",
         r"\\?\UNC\fileserver\team",
         r"\\.\unc\fileserver\team",
+        r"\\.\UNC\fileserver/team",
         r"\??\UnC\fileserver\team",
         "//?/UNC/fileserver/team",
         r"\\?\Volume{4c1b02c1-d990-11dc-99ae-806e6f6e6963}\x",
@@ -60,6 +62,9 @@ fn a_path_that_needs_a_current_directory_is_not_fully_qualified() {
         // A namespace prefix cannot supply a missing UNC host or share.
         r"\\?\UNC",
         r"\\?\UNC\host",
+        // Only a backslash separates the host from the share under these exact prefixes.
+        r"\\?\UNC\host/share",
+        r"\??\UNC\host/share",
         r"\\.\unc\host\",
         r"\??\UnC\\share",
         "//?/UNC/host",

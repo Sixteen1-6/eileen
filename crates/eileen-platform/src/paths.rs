@@ -118,7 +118,8 @@ pub struct FileHandler {
 
 /// Passes a fully qualified path, the only kind [`PathProbe::full_path`] takes: a drive and
 /// root (`C:\x`, `C:/x`), a UNC share (`\\host\share`, in either separator), or a path under
-/// `\\?\`, `\??\` or `\\.\`.
+/// `\\?\`, `\??\` or `\\.\`. Under the exact `\\?\` and `\??\` prefixes only a backslash
+/// separates the UNC host and share.
 ///
 /// Any other path is [`PlatformError::Refused`]: a relative one (`x\y`), a rooted one with no
 /// drive (`\x`) and a drive-relative one (`C:foo`) all take their meaning from a current
@@ -175,7 +176,8 @@ fn drive_root(path: &[u8], separator: impl Fn(u8) -> bool) -> bool {
 /// A UNC name needs both a host and a share, even under a namespace prefix. In
 /// `\\?\UNC\host\share`, counting `?` as the host and `UNC` as the share would miss both.
 fn names_a_share_or_device(path: &str) -> bool {
-    let mut parts = path.split(['\\', '/']);
+    let verbatim = path.starts_with(VERBATIM) || path.starts_with(OBJECT);
+    let mut parts = path.split(|ch| ch == '\\' || (!verbatim && ch == '/'));
     let named = |part: Option<&str>| part.is_some_and(|name| !name.is_empty());
     match (parts.next(), parts.next()) {
         (Some(""), Some("")) => {
@@ -244,9 +246,19 @@ mod fake {
     }
 
     impl State {
+        /// Every file operation would follow a configured link. Its final destination is
+        /// already resolved, so checking it needs no further link walk.
+        fn check_file(&self, path: &str) -> Result<(), PlatformError> {
+            self.check_full_path(path)?;
+            if let Some(Ok(found)) = self.finals.get(path) {
+                self.check_full_path(&found.existing)?;
+            }
+            Ok(())
+        }
+
         /// A drive path can name a device once Windows expands it. Check the configured
         /// full path as well, without recording a call the classifier did not make.
-        fn check_file(&self, path: &str) -> Result<(), PlatformError> {
+        fn check_full_path(&self, path: &str) -> Result<(), PlatformError> {
             path_allow_listed(path)?;
             match self.full.get(path) {
                 Some(Ok(full)) => path_allow_listed(full),
@@ -351,15 +363,14 @@ mod fake {
             set: impl FnOnce(&State) -> Option<Result<T, PlatformError>>,
             unset: impl FnOnce() -> T,
         ) -> Result<T, PlatformError> {
-            let answer = {
-                let mut state = lock(&self.state);
-                state.calls.push((call, asked.to_owned()));
-                check(&state, asked)?;
-                if state.file_time > deadline.budget() {
-                    return Err(PlatformError::DeadlineExceeded { call });
-                }
-                set(&state)
-            };
+            let mut state = lock(&self.state);
+            state.calls.push((call, asked.to_owned()));
+            check(&state, asked)?;
+            if state.file_time > deadline.budget() {
+                return Err(PlatformError::DeadlineExceeded { call });
+            }
+            let answer = set(&state);
+            drop(state);
             answer.unwrap_or_else(|| Ok(unset()))
         }
     }
@@ -376,15 +387,13 @@ mod fake {
         }
 
         fn final_path(&self, path: &str, deadline: Deadline) -> Result<FinalPath, PlatformError> {
-            let found = self.answer(
+            self.answer(
                 ("final_path", path),
                 State::check_file,
                 deadline,
                 |state| state.finals.get(path).cloned(),
                 || FinalPath { existing: path.to_owned(), missing: Vec::new() },
-            )?;
-            path_allow_listed(&found.existing)?;
-            Ok(found)
+            )
         }
 
         fn link_names(&self, path: &str, deadline: Deadline) -> Result<Vec<String>, PlatformError> {
@@ -513,6 +522,8 @@ mod tests {
 
         // A shortcut reports its target as text. A junction would have to open it.
         let remote = r"\\fileserver\team\notes.txt";
+        let local = FinalPath { existing: r"D:\notes.lnk".to_owned(), missing: vec![] };
+        probe.set_final_path(r"C:\job\notes.lnk", Ok(local));
         probe.set_shortcut_target(r"C:\job\notes.lnk", Ok(Some(remote.to_owned())));
         let target = probe.shortcut_target(r"C:\job\notes.lnk", SOON).unwrap();
         assert_eq!(target.as_deref(), Some(remote), "a shortcut never follows its target");
@@ -560,24 +571,20 @@ mod tests {
         let device = r"C:\x\NUL";
         probe.set_full_path(device, Ok(r"\\.\NUL".to_owned()));
         assert_eq!(probe.full_path(device).unwrap(), r"\\.\NUL");
-        for path in [pipe, unc, long_unc, object_pipe, device] {
-            let found = FinalPath { existing: path.to_owned(), missing: vec![] };
-            probe.set_final_path(path, Ok(found));
-            probe.set_link_names(path, Ok(vec![path.to_owned()]));
-            probe.set_short_path(path, Ok(None));
-            probe.set_shortcut_target(path, Ok(None));
-            assert_eq!(probe.final_path(path, SOON), Err(OFF_ALLOW_LIST), "final_path {path}");
-            assert_eq!(probe.link_names(path, SOON), Err(OFF_ALLOW_LIST), "link_names {path}");
-            assert_eq!(probe.short_path(path, SOON), Err(OFF_ALLOW_LIST), "short_path {path}");
-            let target = probe.shortcut_target(path, SOON);
-            assert_eq!(target, Err(OFF_ALLOW_LIST), "shortcut_target {path}");
-        }
-
-        let link = r"C:\job\link";
-        for target in [pipe, unc] {
-            let found = FinalPath { existing: target.to_owned(), missing: vec![] };
-            probe.set_final_path(link, Ok(found));
-            assert_eq!(probe.final_path(link, SOON), Err(OFF_ALLOW_LIST), "link to {target}");
+        for target in [pipe, unc, long_unc, object_pipe, device] {
+            for path in [target, r"C:\job\link"] {
+                let found = FinalPath { existing: target.to_owned(), missing: vec![] };
+                probe.set_final_path(path, Ok(found));
+                probe.set_link_names(path, Ok(vec![path.to_owned()]));
+                probe.set_short_path(path, Ok(None));
+                probe.set_shortcut_target(path, Ok(None));
+                let case = format!("{path} to {target}");
+                assert_eq!(probe.final_path(path, SOON), Err(OFF_ALLOW_LIST), "final_path {case}");
+                assert_eq!(probe.link_names(path, SOON), Err(OFF_ALLOW_LIST), "link_names {case}");
+                assert_eq!(probe.short_path(path, SOON), Err(OFF_ALLOW_LIST), "short_path {case}");
+                let shortcut = probe.shortcut_target(path, SOON);
+                assert_eq!(shortcut, Err(OFF_ALLOW_LIST), "shortcut_target {case}");
+            }
         }
     }
 
@@ -602,6 +609,9 @@ mod tests {
         assert_eq!(probe.full_path(path).unwrap(), path, "full_path reads no disk");
         let pipe = probe.final_path(r"\\.\pipe\x", short);
         assert_eq!(pipe, Err(OFF_ALLOW_LIST), "a refusal opens nothing, so it takes no time");
+        let found = FinalPath { existing: r"\\.\pipe\x".to_owned(), missing: vec![] };
+        probe.set_final_path(path, Ok(found));
+        assert_eq!(probe.final_path(path, short), Err(OFF_ALLOW_LIST), "known link to a pipe");
     }
 
     #[test]
