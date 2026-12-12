@@ -35,7 +35,7 @@
 //! - Called by `xtask`, `eileen-harness` (slots for coding jobs) and `eileen-runtime` (the
 //!   [`samples`] module only).
 //! - Must not depend on any other crate: no Eileen crate, no serde, no tokio.
-//! - Wire types: the two JSON-lines formats and `buildguard.toml` (see [`samples`]).
+//! - Wire types: the three JSON-lines formats and `buildguard.toml` (see [`samples`]).
 //!
 //! # Testing
 //!

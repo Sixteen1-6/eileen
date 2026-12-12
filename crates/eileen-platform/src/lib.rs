@@ -6,10 +6,10 @@
 //! - The platform traits ([`Grounding`], [`Automation`], [`Input`], [`ShellHost`], ...) and
 //!   the handle and value types only their signatures use ([`PlatformError`], [`Deadline`],
 //!   [`Subscription`], ...).
-//! - The fakes beside each trait, under `cfg(any(test, feature = "fake"))`.
+//! - The fakes beside each trait, under `cfg(any(test, feature = "fake"))`. The fake
+//!   [`MachineProbe`] has three fixtures, each with machine facts and a week of hourly memory
+//!   summaries in `memory-hours.jsonl` format (section 2.16).
 //! - [`machine`]: the OS id normalisation, the machine hash and [`machine::FileMachineIdentity`].
-//! - [`MachineProbe`] (section 2.16) and its fake's three fixture machines, each a fact set and a
-//!   week of hourly memory summaries in `memory-hours.jsonl` form.
 //!
 //! # Does not own
 //!
