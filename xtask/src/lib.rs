@@ -53,6 +53,7 @@
 //!   itself compiles before the guard can run).
 //! - Layers: unit tests over in-memory trees and repositories for every check, the guard with
 //!   fake memory and a manual clock, and scratch git repositories (they need `git` on `PATH`).
+//! - `it::fuzz_corpus` replays the Mesh host parser's seeds through `fuzz_entry::mesh_hosts`.
 //! - A bug here starts as a fixture test: a tree, description or memory reading misjudged.
 //!
 //! # Traps
@@ -85,6 +86,15 @@ mod pr_meta;
 mod repo;
 mod sha256;
 mod workflows;
+
+/// Entry points shared by the Linux fuzz targets and corpus replay on every OS.
+#[doc(hidden)]
+pub mod fuzz_entry {
+    /// Check the Mesh host scanner's handling of arbitrary bytes and literal authorities.
+    pub fn mesh_hosts(data: &[u8]) -> Result<(), &'static str> {
+        crate::lint_repo::mesh_hosts::fuzz(data)
+    }
+}
 
 use std::ffi::OsString;
 use std::io::{self, Write};

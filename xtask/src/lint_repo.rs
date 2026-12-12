@@ -23,7 +23,7 @@ mod guidance;
 mod lexer;
 #[cfg(test)]
 mod mem;
-mod mesh_hosts;
+pub(crate) mod mesh_hosts;
 mod style;
 mod tidy;
 

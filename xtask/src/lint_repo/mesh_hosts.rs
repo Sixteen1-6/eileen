@@ -42,6 +42,7 @@ pub(super) fn check(
     Ok(counts)
 }
 
+#[derive(PartialEq, Eq)]
 struct Hits {
     first_line: usize,
     count: usize,
@@ -164,6 +165,35 @@ fn valid_name(name: &str) -> bool {
                     c.is_ascii_alphanumeric() || c == '-' || (!c.is_ascii() && !c.is_control())
                 })
         })
+}
+
+/// Arbitrary file bytes exercise binary detection and the line cap. Each host must survive
+/// a round trip through a callback in a template, even if the outer URL names the same host.
+pub(crate) fn fuzz(data: &[u8]) -> Result<(), &'static str> {
+    let hosts = match scan_file("mesh/input", data) {
+        Ok(hosts) => hosts,
+        Err(_) if data.split(|&b| b == b'\n').any(|line| line.len() as u64 > MAX_LINE_BYTES) => {
+            return Ok(());
+        }
+        Err(_) => return Err("a bounded in-memory file could not be scanned"),
+    };
+    if !hosts.is_empty() && (data.contains(&0) || str::from_utf8(data).is_err()) {
+        return Err("a binary file contributed hosts");
+    }
+    let source = scan_file("mesh/input.ts", data).map_err(|_| "source changed the line cap")?;
+    for (host, hits) in &hosts {
+        if denied(host) && source.get(host) != Some(hits) {
+            return Err("the source filter changed a company host's count or first line");
+        }
+        let authority = if host.contains(':') { format!("[{host}]") } else { host.clone() };
+        let template = format!("https://example.org/?next=wss://{authority}${{path}}");
+        let mut seen = Vec::new();
+        scan(&template, true, |name| seen.push(name.to_owned()));
+        if seen != ["example.org", host.as_str()] {
+            return Err("a host changed or disappeared in a template callback");
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
