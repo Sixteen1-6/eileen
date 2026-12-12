@@ -72,7 +72,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
 
 ## Progress
 
-Not started.
+- For item 1, `eileen-skills` tests show that a correction overrides both praise and a passed check.
 
 ## Surprises
 
