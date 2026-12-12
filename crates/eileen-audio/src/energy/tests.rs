@@ -1,6 +1,13 @@
-use super::{Canceller, EnergyDetector, EnergyWindow, ONSET_WINDOWS, WINDOW, WindowAssembler};
-use crate::aec::{CHUNK, ChunkReport, Reference};
+use eileen_contracts::ids::SpeakId;
+use eileen_contracts::speech::VoiceEvent;
+
+use super::{
+    Canceller, EnergyDetector, EnergyWindow, Fallback, ONSET_WINDOWS, WINDOW, WindowAssembler,
+};
+use crate::aec::{CHUNK, ChunkReport, EchoCanceller, RATE_HZ, Reference};
 use crate::ring::CaptureFlags;
+use crate::testing::{ms, ramp, recorder, samples};
+use crate::{AudioSink as _, AudioSource as _, Pace, RoomConfig, RoomMixer, StreamFormat, WavClip};
 
 /// A window whose level is `dbfs`: a square wave, whose mean square is its amplitude squared.
 fn at(dbfs: f32) -> [f32; WINDOW] {
@@ -152,6 +159,179 @@ const fn report(learning: bool, other_audio: bool) -> ChunkReport {
         repaired: false,
         flags: CaptureFlags { playback: false, other_audio },
     }
+}
+
+const REPLY: SpeakId = SpeakId::from_parts(1_700_000_000_000, 1);
+
+const fn barge_in(speak: SpeakId, window: u8) -> VoiceEvent {
+    VoiceEvent::BargeInWindow { speak, window, prob_pct: 100 }
+}
+
+#[test]
+fn fallback_numbers_every_speech_window_across_and_after_the_wrap() {
+    let mut fallback = Fallback::new();
+    let mut events = Vec::new();
+    // The first run crosses 255. The second starts after the 256th window. Quiet windows
+    // between them must still advance the number or the core sees one uninterrupted run.
+    for k in 0..265 * WINDOW / CHUNK {
+        let chunk = std::array::from_fn(|n| {
+            let window = 1 + (k * CHUNK + n) / WINDOW;
+            if matches!(window, 254..=257 | 261..=263) { 0.1 } else { 0.0 }
+        });
+        events.extend(fallback.push(&chunk, &chunk, report(false, false), Some(REPLY)));
+    }
+    assert_eq!(
+        events,
+        [254, 255, 0, 1, 5, 6, 7].map(|window| barge_in(REPLY, window)),
+        "the core ducks on the first speech window and pauses on the third consecutive one"
+    );
+}
+
+/// Sixteen chunks make exactly five windows.
+fn five_windows(
+    fallback: &mut Fallback,
+    playing: Option<SpeakId>,
+    level: f32,
+    learning: bool,
+) -> Vec<VoiceEvent> {
+    let chunk = [level; CHUNK];
+    (0..16)
+        .filter_map(|_| fallback.push(&chunk, &chunk, report(learning, false), playing))
+        .collect()
+}
+
+#[test]
+fn fallback_keeps_playback_time_but_relearns_the_floor_after_disconnect() {
+    let mut fallback = Fallback::new();
+    let playing = Some(REPLY);
+    assert!(five_windows(&mut fallback, playing, 0.0, false).is_empty(), "quiet room");
+
+    // A connection cuts a window short. No part of that window, nor the floor learned
+    // before the connection, should reach the new detector.
+    let loud = [0.1; CHUNK];
+    for k in 0..19 {
+        if k == 3 {
+            fallback.set_connected(true);
+        }
+        let event = fallback.push(&loud, &loud, report(false, false), playing);
+        assert_eq!(event, None, "the speech process owns the connected windows");
+    }
+    // Disconnect 30 ms into a window. Count to the end of each new 32 ms window, even
+    // when the chunk that completes it also contains the start of the next one.
+    fallback.set_connected(false);
+    assert!(five_windows(&mut fallback, playing, 0.1, false).is_empty(), "new floor");
+    assert!(five_windows(&mut fallback, playing, 0.0, false).is_empty(), "quiet again");
+    assert_eq!(
+        five_windows(&mut fallback, playing, 0.1, false),
+        [21, 22, 23, 24, 25].map(|window| barge_in(REPLY, window)),
+        "the utterance began before the connection"
+    );
+}
+
+#[test]
+fn fallback_only_interrupts_the_current_reply_once_the_echo_canceller_has_learned() {
+    let mut fallback = Fallback::new();
+    let next = SpeakId::from_parts(1_700_000_000_000, 2);
+    assert!(five_windows(&mut fallback, None, 0.0, false).is_empty(), "quiet room");
+    assert!(five_windows(&mut fallback, None, 0.1, false).is_empty(), "nothing playing");
+    assert!(five_windows(&mut fallback, Some(REPLY), 0.1, true).is_empty(), "learning");
+    assert_eq!(
+        five_windows(&mut fallback, Some(REPLY), 0.1, false),
+        [6, 7, 8, 9, 10].map(|window| barge_in(REPLY, window)),
+        "learning is part of playback time"
+    );
+    // A partial window left by the old reply must never interrupt the new one.
+    let loud = [0.1; CHUNK];
+    let quiet = [0.0; CHUNK];
+    for _ in 0..2 {
+        let event = fallback.push(&loud, &loud, report(false, false), Some(REPLY));
+        assert_eq!(event, None, "partial window of the first reply");
+    }
+    for _ in 0..2 {
+        let event = fallback.push(&quiet, &quiet, report(false, false), Some(next));
+        assert_eq!(event, None, "speech before the new reply cannot interrupt it");
+    }
+    assert_eq!(
+        five_windows(&mut fallback, Some(next), 0.1, false),
+        [1, 2, 3, 4, 5].map(|window| barge_in(next, window)),
+        "the next utterance starts at one and keeps the room's noise floor"
+    );
+}
+
+#[test]
+fn fallback_switches_connections_and_reports_speech_without_allocating() {
+    let mut fallback = Fallback::new();
+    let mut events = 0_usize;
+    let counted = allocation_counter::measure(|| {
+        for connected in [true, false] {
+            fallback.set_connected(connected);
+            for level in [0.0, 0.1] {
+                let chunk = [level; CHUNK];
+                for _ in 0..16 {
+                    let event = fallback.push(&chunk, &chunk, report(false, false), Some(REPLY));
+                    events += usize::from(event.is_some());
+                }
+            }
+        }
+    });
+    assert_eq!(counted, allocation_counter::AllocationInfo::default(), "no allocation or free");
+    assert_eq!(events, 5, "only the five offline speech windows");
+}
+
+#[tokio::test(start_paused = true)]
+async fn fallback_reports_near_end_sound_over_a_long_reply_after_echo_cancellation() {
+    // Two different pitches. The near end joins after the reply's first 256 windows.
+    let format = StreamFormat { sample_rate_hz: RATE_HZ, channels: 1 };
+    let mut near = vec![0.0; 265 * WINDOW];
+    near.extend((0..20 * WINDOW).map(|n| 0.3 * ramp(n * 41)));
+    let room = RoomMixer::new(RoomConfig {
+        format,
+        pace: Pace::RealTime,
+        echo_delay: ms(30),
+        echo_gain: 0.3,
+        near: Some(WavClip::new(format, near).unwrap()),
+        bed: None,
+    })
+    .unwrap();
+    let mut n = 0;
+    let _speaker = room
+        .sink()
+        .start(Box::new(move |buffer, _| {
+            for sample in buffer {
+                *sample = 0.04 * ramp(n * 53);
+                n += 1;
+            }
+        }))
+        .unwrap();
+    let (capture, heard) = recorder();
+    let (reference, played) = recorder();
+    let _mic = room.source().start(capture).unwrap();
+    let _loopback = room.loopback().start(reference).unwrap();
+    tokio::time::sleep(ms(9_200)).await;
+
+    let mut canceller = EchoCanceller::new();
+    let mut fallback = Fallback::new();
+    let mut out = [0.0; CHUNK];
+    let mut events = Vec::new();
+    let mic = samples(&heard);
+    let pcm = samples(&played);
+    for (k, (mic, own)) in mic.as_chunks::<CHUNK>().0.iter().zip(pcm.as_chunks().0).enumerate() {
+        let report = canceller.process(mic, Some(own), own, &mut out).unwrap();
+        if let Some(event) = fallback.push(&out, mic, report, Some(REPLY)) {
+            let position = (k + 1) * CHUNK / WINDOW;
+            assert!(position > 265, "only the far end was speaking at window {position}");
+            assert_eq!(
+                event,
+                barge_in(REPLY, u8::try_from(position % 256).unwrap()),
+                "the event identifies the playing reply and its window"
+            );
+            events.push(position);
+        }
+    }
+    assert!(
+        events.windows(3).any(|run| run[2] == run[0] + 2),
+        "three consecutive windows over the reply: {events:?}"
+    );
 }
 
 #[test]
