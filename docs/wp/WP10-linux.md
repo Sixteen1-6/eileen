@@ -101,7 +101,7 @@ rest of this file up to date with `main`: the open pull requests, the plans, the
 Since 2026-10-28, one line per pull request, each added by the pull request itself:
 
 - `wp10/record-wave-6`, #196 (docs): this file and LINUX.md brought up to date with `main` at
-  af87232: #91, #118 and #121 to #124 recorded, what decision D86 asks of WP10 planned, what
+  b86f96b: #91, #118 and #121 to #124 recorded, what decision D86 asks of WP10 planned, what
   `main` gained around WP10 through 2026-12-12 recorded as other packages' work, the acceptance
   records of BUILD.md section 6.12, the open pull requests' status, and this list in place of
   new table rows.
