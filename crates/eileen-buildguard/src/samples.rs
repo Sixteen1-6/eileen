@@ -15,16 +15,16 @@
 //! - `buildguard.toml`: the baseline's thresholds, written by `cargo xtask slots --baseline`.
 //!
 //! Both line files are appended under a short [`std::fs::File::try_lock`] on
-//! `machine/memory-samples.lock`, so lines never interleave. If the unexpired lines still
-//! exceed the size limit, the writer keeps the last complete lines that fit in half the
-//! limit. This leaves room for more appends without rewriting the file under the lock.
+//! `machine/memory-samples.lock`, so lines never interleave. Size triggers an expiry check.
+//! A busy day can exceed 5 MiB, and the baseline still needs the readings from before a
+//! build took a slot. Writers leave a file of complete, unexpired records in place.
 //!
 //! The runtime needs nothing else from the guard: [`slot_held_now`] (and [`Store::slot_held`])
 //! probes the two build slot locks for the `slot_held` flag every sample and window carries.
 
 use std::ffi::OsString;
 use std::fmt::Write as _;
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{self, OpenOptions, TryLockError};
 use std::io::{self, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -467,7 +467,7 @@ fn read_lines<T>(path: &Path, parse: impl Fn(&str) -> Option<T>) -> io::Result<V
     }
 }
 
-/// Once `path` exceeds `limit` bytes, drop expired lines first, then make room if needed.
+/// Once `path` exceeds `limit` bytes, drop only the lines `keep` rejects.
 fn trim(path: &Path, limit: u64, keep: impl Fn(&str) -> bool) -> io::Result<()> {
     let size = match fs::metadata(path) {
         Ok(meta) => meta.len(),
@@ -478,26 +478,21 @@ fn trim(path: &Path, limit: u64, keep: impl Fn(&str) -> bool) -> io::Result<()> 
         return Ok(());
     }
     let text = fs::read_to_string(path)?;
+    let mut lines = text.lines();
+    let Some(prefix_len) = lines.position(|line| !keep(line)) else {
+        // All records are current. Only a missing separator needs repair before the append.
+        return if text.ends_with('\n') { Ok(()) } else { append_line(path, "") };
+    };
+    // `position` consumed the first rejected line. Copy the prefix without parsing it twice.
     let mut kept = String::with_capacity(text.len() / 2);
-    for line in text.lines().filter(|l| keep(l)) {
+    for line in text.lines().take(prefix_len).chain(lines.filter(|line| keep(line))) {
         kept.push_str(line);
         kept.push('\n');
-    }
-    // Several guards can fill the file within a day. Advance a slice so dropping each
-    // line never copies the rest of the file.
-    let limit = usize::try_from(limit).unwrap_or(usize::MAX);
-    let mut tail = kept.as_str();
-    if tail.len() > limit {
-        while tail.len() > limit / 2 {
-            tail = tail.split_once('\n').map_or("", |(_, rest)| rest);
-        }
     }
     let mut temp = path.as_os_str().to_owned();
     temp.push(".tmp");
     let temp = PathBuf::from(temp);
-    let mut file = File::create(&temp)?;
-    file.write_all(tail.as_bytes())?;
-    drop(file);
+    fs::write(&temp, kept)?;
     fs::rename(temp, path)
 }
 
@@ -584,13 +579,17 @@ pub fn auto_paging_limit(windows: &[PagingWindow], baseline: Option<&Baseline>) 
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
+    use std::fmt::Write as _;
     use std::io::{self, ErrorKind};
     use std::path::PathBuf;
 
     use super::{
-        Baseline, LimitSource, PagingWindow, Sample, Source, Store, auto_paging_limit,
-        machine_root_from, p75_plus_25, percentile, plus_25, trim,
+        Baseline, LimitSource, PagingWindow, SAMPLES_FILE, SAMPLES_KEEP, SAMPLES_TRIM_BYTES,
+        Sample, Source, Store, append_line, auto_paging_limit, machine_root_from, p75_plus_25,
+        percentile, plus_25, trim,
     };
+    use crate::baseline::{compute_baseline, hours_covered};
+    use crate::clock::{ManualClock, millis};
     use crate::slots::{Holder, Slot, try_take_slot};
 
     /// The machine root a process with exactly these variables would use.
@@ -664,31 +663,66 @@ mod tests {
     }
 
     #[test]
-    fn trimming_leaves_room_when_recent_lines_alone_exceed_the_limit() {
+    fn trimming_skips_rewriting_an_oversized_file_of_recent_lines() {
         let path = std::env::temp_dir()
             .join(format!("eileen-buildguard-samples-{}-trim", std::process::id()));
-        let trimmed = |input: &str| {
-            std::fs::write(&path, input).unwrap();
-            trim(&path, 16, |line| line != "expired").unwrap();
-            let kept = std::fs::read_to_string(&path).unwrap();
-            std::fs::remove_file(&path).unwrap();
-            kept
+        std::fs::write(&path, "expired\n1\n22\n333\n4444\n").unwrap();
+        let keep = |line: &str| line != "expired";
+        trim(&path, 16, keep).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "1\n22\n333\n4444\n", "drop expired");
+
+        // A complete record missing its newline still needs repair before the next append.
+        std::fs::write(&path, "1\n22\n333\n4444\n555").unwrap();
+        trim(&path, 16, keep).unwrap();
+        // An open handle sees the next append only if trim leaves the same file in place.
+        let original = std::fs::File::open(&path).unwrap();
+        trim(&path, 16, keep).unwrap();
+        append_line(&path, "6").unwrap();
+        let text = io::read_to_string(original).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(text, "1\n22\n333\n4444\n555\n6\n", "append without replacing the file");
+    }
+
+    #[test]
+    fn trimming_preserves_the_baseline_across_a_long_build() {
+        let dir = std::env::temp_dir()
+            .join(format!("eileen-buildguard-samples-{}-baseline", std::process::id()));
+        let store = Store::at(&dir);
+        let path = store.path(SAMPLES_FILE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let now = millis(SAMPLES_KEEP) + 1;
+        let free = Sample {
+            at_ms: 0,
+            avail_mb: 1_300,
+            headroom_mb: 1_500,
+            paging_kb_s: 1_000,
+            slot_held: false,
+            src: Source::Guard,
         };
-        assert_eq!(
-            trimmed("expired\n1\n22\n333\n4444\n"),
-            "1\n22\n333\n4444\n",
-            "keep all 14 recent bytes when expiry alone brings the file under the limit"
-        );
-        assert_eq!(
-            trimmed("1\n22\n333\n4444\n55\n"),
-            "4444\n55\n",
-            "keep the last eight bytes so the next append needs no rewrite"
-        );
-        assert_eq!(
-            trimmed("1\n22\n333\n4444\n555\n"),
-            "555\n",
-            "never split a line to fill the eight bytes"
-        );
+        // Four hours at five-second intervals, starting exactly at the retention cutoff.
+        let mut text = String::new();
+        for i in 0..2_880 {
+            let reading = Sample { at_ms: 1 + i * 5_000, ..free };
+            writeln!(text, "{}", reading.to_line()).unwrap();
+        }
+        writeln!(text, "{}", free.to_line()).unwrap(); // One expired reading, out of order.
+        let held = Sample { at_ms: now - 5_000, slot_held: true, ..free };
+        let tail = format!("{}\n", held.to_line()).repeat(50_000);
+        assert!(u64::try_from(tail.len()).unwrap() > SAMPLES_TRIM_BYTES, "trigger trimming");
+        text.push_str(&tail);
+        std::fs::write(&path, text).unwrap();
+
+        let next = Sample { at_ms: now, headroom_mb: 4_000, paging_kb_s: 9_000, ..free };
+        store.append(&next, &ManualClock::new(now)).unwrap();
+        let samples = store.samples().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        let baseline = compute_baseline(&samples).unwrap();
+        assert_eq!(baseline.samples, 2_881, "the working day and the new reading");
+        assert_eq!(hours_covered(&samples), 5, "four earlier hours and the new hour");
+        assert_eq!(baseline.slot_held_excluded, 50_000, "held samples stay on record");
+        assert_eq!(baseline.slot0_paging_kb_s, 1_250, "the day's paging rate");
+        assert_eq!(baseline.recheck_paging_kb_s, 2_500, "twice the slot-0 limit");
+        assert_eq!(baseline.headroom_floor_mb, 1_500, "the day's headroom");
     }
 
     #[test]
