@@ -1,0 +1,2 @@
+{"jsonrpc":"2.0","id":"a","result":{}}
+{"jsonrpc":"2.0","id":3,"error":{"code":-32601,"message":"method not found"}}
