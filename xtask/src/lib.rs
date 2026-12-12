@@ -7,8 +7,9 @@
 //! - The command line, its exit codes (0 pass, 1 findings, 2 usage or IO, 75 no build slot) and
 //!   the guard's use: one slot per command, the re-check, the waiting report and the guard's
 //!   log (`guard`, over `eileen-buildguard`).
-//! - `lint-repo` (checks 1, 2, 4, 6, 10, 14 and 16 with `xtask/tidy/*.toml`) and `pr-meta`
-//!   (checks 7, 8, 30 and the fix half of 19), with the path classes of section 4.6.
+//! - `lint-repo` (checks 1, 2, 4, 6, 10, 14 and 16 with `xtask/tidy/*.toml`, and `mesh-hosts`
+//!   with `xtask/data/mesh-denied-hosts.txt`) and `pr-meta` (checks 7, 8, 30 and the fix half of
+//!   19), with the path classes of section 4.6.
 //! - `check`, `test`, `clippy`, `build`, `insta`, `ci`, `pre-push`, `sim`, `setup`, `slots`,
 //!   `desktop-lock`, `fetch-native` (the native table) and `lock`.
 //!
@@ -52,6 +53,7 @@
 //!   itself compiles before the guard can run).
 //! - Layers: unit tests over in-memory trees and repositories for every check, the guard with
 //!   fake memory and a manual clock, and scratch git repositories (they need `git` on `PATH`).
+//! - `it::fuzz_corpus` replays the Mesh host parser's seeds through `fuzz_entry::mesh_hosts`.
 //! - A bug here starts as a fixture test: a tree, description or memory reading misjudged.
 //!
 //! # Traps
@@ -84,6 +86,15 @@ mod pr_meta;
 mod repo;
 mod sha256;
 mod workflows;
+
+/// Entry points shared by the Linux fuzz targets and corpus replay on every OS.
+#[doc(hidden)]
+pub mod fuzz_entry {
+    /// Check the Mesh host scanner's handling of arbitrary bytes and literal authorities.
+    pub fn mesh_hosts(data: &[u8]) -> Result<(), &'static str> {
+        crate::lint_repo::mesh_hosts::fuzz(data)
+    }
+}
 
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -136,7 +147,7 @@ where
             Ok(ExitCode::SUCCESS)
         }
         Ok(cli::Command::PrMeta(options)) => pr_meta::main(&options, out),
-        Ok(cli::Command::LintRepo) => lint_repo::main(&repo_root(), out),
+        Ok(cli::Command::LintRepo(check)) => lint_repo::main(&repo_root(), check.as_deref(), out),
         Ok(cli::Command::Cargo(command)) => cargo_run::cargo(&command, out),
         Ok(cli::Command::Ci(guard)) => cargo_run::ci(guard, out),
         Ok(cli::Command::PrePush(options)) => cargo_run::pre_push(&options, out),
