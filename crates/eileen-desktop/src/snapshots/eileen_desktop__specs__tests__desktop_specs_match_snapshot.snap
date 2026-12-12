@@ -3,47 +3,65 @@ source: crates/eileen-desktop/src/specs.rs
 expression: table
 ---
 desktop_state DesktopStateArgs Uia 5000ms dd7b9a08ac04ab32ca514ce85eb77e10b4976f88a2ec6959da096548079793c5
+  # Read cached desktop state or changes since a sequence.
   "" Fixed(Observe) ByTarget StateOutput idempotent
 desktop_look DesktopLook Vision 5000ms 5254a48fcb59b88244a6ab172b30deeaf9cca8c489b6f6f935e3dffda60439d1
+  # See one image of the screen, foreground or a window.
   "" Fixed(Observe) Fixed(Screen) LookOutput idempotent
 desktop_windows DesktopWindows Uia 5000ms d9124b5c939d5403e9f06060c5bf44a09860d33f5793830c98e6eaf76c0eaa2d
+  # List windows in front-to-back order.
   "" Fixed(Observe) ByTarget WindowsOutput idempotent
 desktop_tree DesktopTree Uia 5000ms 65d11a35ff308bc1bfdf0bfb4cb7ac01f70641fa3b356401ef130af49f8001f9
+  # Find controls and their indices in a window.
   "" Fixed(Observe) ByTarget TreeOutput idempotent
 desktop_screenshot DesktopScreenshot Vision 5000ms 88c26293ae26fb9021d1e931d5e229966ccb2bcd471c7016045516cb8da994a0
+  # Capture a screen, monitor, window or region with optional element marks.
   "" Fixed(Observe) Fixed(Screen) ScreenshotOutput idempotent
 desktop_click_element DesktopClickElement Uia 5000ms 7af405fb5cc5c8404a53c9d6db3854d13105edf01ad9197ebceec5679d77e962
+  # Invoke an indexed control. Prefer this to a coordinate click.
   "" ByArgs ByTarget ClickElementOutput
 desktop_set_value DesktopSetValue Uia 5000ms 2c04ae770493da7cfba9e1c962c65eb71b0f7b4a80d588831cbf6e0507928944
-  "" Fixed(Reversible) ByTarget SetValueOutput idempotent
+  # Replace an indexed field's entire value and verify it.
+  "" ByArgs ByTarget SetValueOutput idempotent
 desktop_type_text DesktopTypeText Uia 30000ms 332237f2480b34a5ad158b9aa14354fc3d9535c43d223564937129de1bc9ba3a
+  # Type into the target window, optionally focusing an element first.
   "" ByArgs ByTarget TypeTextOutput foreground
 desktop_press_keys DesktopPressKeys Uia 5000ms bedbfff2265173503707cb6cf794f032507d885181a7a1df3b904160160fa80f
+  # Press a key or chord such as ctrl+s in the target window.
   "" ByArgs ByTarget PressKeysOutput foreground
 desktop_click DesktopClick Vision 5000ms 746d89ca0b1a2242acd4868f4a1a1b5b381d410f4812aa8fb911effa0139a155
+  # Click at physical screen coordinates in the target window.
   "" ByArgs ByTarget ClickOutput foreground
 desktop_scroll DesktopScroll Vision 5000ms 816874be65e760ceefbab47e9c1b3ad91acbe18487ff9ae263454f16d5ca6a9a
-  "" Fixed(Reversible) ByTarget ScrollOutput foreground
+  # Scroll at physical screen coordinates in the target window.
+  "" ByArgs ByTarget ScrollOutput foreground
 desktop_drag DesktopDrag Vision 5000ms e0d5e238f9c2d5d03202ffdc18336cc23adad65eb2bac7efe15c75f26cca440b
-  "" Fixed(Reversible) ByTarget DragOutput foreground
-desktop_window DesktopWindow AppApi 5000ms 669cdb87deeecd43cc83db1a1d89dabffb950dfa30ff611d579e9cdcda3a701a
+  # Drag between two physical screen points in the target window.
+  "" ByArgs ByTarget DragOutput foreground
+desktop_window DesktopWindow AppApi 5000ms selector=action 121769fd5d19f39d3cb2b6b3a134f295d09cdf38eddc873dc4f27e2e4babf5a0
+  # Focus, minimize, maximize, restore, move, snap, close or show a window.
   "focus" Fixed(Reversible) ByTarget WindowFocusOutput foreground undo=restore previous foreground
   "minimize" Fixed(Reversible) None WindowMinimizeOutput idempotent undo=restore previous window state
-  "maximize" Fixed(Reversible) None WindowMaximizeOutput idempotent undo=restore window rect
-  "restore" Fixed(Reversible) None WindowRestoreOutput idempotent
-  "move" Fixed(Reversible) None WindowMoveOutput idempotent undo=restore window rect
-  "snap" Fixed(Reversible) None WindowSnapOutput idempotent undo=restore window rect
+  "maximize" Fixed(Reversible) None WindowMaximizeOutput idempotent undo=restore previous window rect and state
+  "restore" Fixed(Reversible) None WindowRestoreOutput idempotent undo=restore previous window state
+  "move" Fixed(Reversible) None WindowMoveOutput idempotent undo=restore previous window rect and state
+  "snap" Fixed(Reversible) None WindowSnapOutput idempotent undo=restore previous window rect and state
   "close" ByArgs ByTarget WindowCloseOutput
   "show" Fixed(Reversible) ByTarget WindowShowOutput foreground undo=restore previous foreground
-desktop_launch_app DesktopLaunchApp AppApi 30000ms 63870acc91ca36288a1dee0127ca371acef7cc3ff49875f3582095121659df0c
-  "" Fixed(Reversible) ByTarget LaunchAppOutput
-desktop_wait_for DesktopWaitFor Uia 30000ms a2a801655913c1e1a10be514c39530e4ac78abc48600b0e06e3fe6a11a06bc6e
+desktop_launch_app DesktopLaunchApp AppApi 30000ms dcd6dfb33d2cbc0b7ffdb17426f9a2bac1cfed390f475ed7a80c6938a6c85208
+  # Find an app by name. Launch a clear match or return candidates.
+  "" Fixed(Reversible) ByTarget LaunchAppOutput undo=close the window if newly opened, then restore previous foreground
+desktop_wait_for DesktopWaitFor Uia 35000ms a2a801655913c1e1a10be514c39530e4ac78abc48600b0e06e3fe6a11a06bc6e
+  # Wait up to 30 seconds for a window, focus or element.
   "" Fixed(Observe) ByTarget WaitForOutput idempotent
 desktop_selection DesktopSelection Uia 5000ms 3eae93a2e56b2104eff429c7b8a371b0273a85d2d32e01bc8b607322bf45fe56
+  # Read selected text. Allow clipboard fallback only when asked about copied text.
   "" Fixed(Observe) Fixed(Selection) SelectionOutput idempotent
 desktop_insert_text DesktopInsertText Uia 30000ms a935274ee6b01936b702f6f4ca2c4b9acbae970f795fa4b424ff8073f1fb8ba4
-  "" Fixed(Reversible) ByTarget InsertTextOutput foreground undo=undo text insertion
-desktop_volume DesktopVolume AppApi 5000ms a9175c81b6136683a26ae6624f64ca9918f0529235bf3022a8344a3f2f1da0b0
+  # Insert text at the caret without replacing the entire field.
+  "" ByArgs ByTarget InsertTextOutput foreground undo=undo text insertion
+desktop_volume DesktopVolume AppApi 5000ms selector=action a9175c81b6136683a26ae6624f64ca9918f0529235bf3022a8344a3f2f1da0b0
+  # Read or change the system volume or mute state.
   "set" Fixed(Reversible) None VolumeSetOutput idempotent undo=restore previous volume and mute state
   "step" Fixed(Reversible) None VolumeStepOutput undo=restore previous volume and mute state
   "mute" Fixed(Reversible) None VolumeMuteOutput idempotent undo=restore previous volume and mute state

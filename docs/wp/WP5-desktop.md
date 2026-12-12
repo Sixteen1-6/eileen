@@ -68,6 +68,13 @@ Every pull request also meets the rules section 6.1 sets for every package.
   foreground and retry rules, inverses and schema hashes. Run
   `cargo xtask test -p eileen-desktop`. Handlers and the per-call safety checks in item 10
   remain open.
+- `wp5/tool-specs`, checked against sections 2.6 and 3.3.9 after the result contracts' review
+  fixes: every op that sends input to a window now computes its tier per call
+  (`desktop_set_value`, `desktop_scroll`, `desktop_drag` and `desktop_insert_text` were fixed
+  at tier 1), the window and launch inverses use the new previous-state and newly-opened
+  fields, and `desktop_wait_for` gets 5 s past its 30 s wait to return a timed-out result. Test
+  `input_ops_take_their_tier_per_call` pins the tier split, and the snapshot now also pins
+  each tool's selector and description.
 
 ## Surprises
 
@@ -77,7 +84,11 @@ representation against section 2.6's roughly 15 KB target when the shim serves t
 
 ## Decisions
 
-None yet.
+- An input op's tier is `ByArgs` even where section 3.3.9 writes only "tier 1". `TierRule::Fixed`
+  means always that tier, and section 2.6 raises any input to a terminal, the Run dialog, the
+  registry editor, Task Manager or Settings' security pages to tier 2, and flagged text to tier
+  3. Tier 1 stays the base the server starts from. `desktop_window` geometry ops and
+  `desktop_volume` keep fixed tiers: they send no input to the window's content.
 
 ## Outcome
 

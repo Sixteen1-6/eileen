@@ -12,6 +12,12 @@ use eileen_contracts::tools::{
 const OBSERVE: TierRule = TierRule::Fixed(Tier::Observe);
 const REVERSIBLE: TierRule = TierRule::Fixed(Tier::Reversible);
 
+/// The call deadline of a tool that makes one bounded UIA or window request.
+const UIA_DEADLINE_MS: u32 = 5_000;
+
+/// The longest `desktop_wait_for` wait the contract accepts (section 3.3.9).
+const MAX_WAIT_MS: u32 = 30_000;
+
 /// A desktop tool cannot be published with an incomplete contract or permission table.
 #[derive(Debug, thiserror::Error)]
 pub enum SpecError {
@@ -63,13 +69,12 @@ pub fn tool_specs() -> Result<Vec<ToolSpec>, SpecError> {
         }
 
         // A main window can take longer than one UIA deadline to appear. Paced typing
-        // needs 30 ms per character. Waits are capped at 30 seconds (section 3.3.9).
+        // needs 30 ms per character. A wait may use all of its 30 seconds (section 3.3.9)
+        // and must still return its "nothing matched" result before the call deadline.
         let timeout_ms = match name {
-            "desktop_launch_app"
-            | "desktop_wait_for"
-            | "desktop_type_text"
-            | "desktop_insert_text" => 30_000,
-            _ => 5_000,
+            "desktop_launch_app" | "desktop_type_text" | "desktop_insert_text" => 30_000,
+            "desktop_wait_for" => MAX_WAIT_MS + UIA_DEADLINE_MS,
+            _ => UIA_DEADLINE_MS,
         };
         specs.push(ToolSpec {
             name: ToolName::new(name)?,
@@ -87,8 +92,10 @@ pub fn tool_specs() -> Result<Vec<ToolSpec>, SpecError> {
     Ok(specs)
 }
 
-/// Section 3.3.9 gives the base tiers. The target, password and sensitive-text checks of
-/// section 2.6 apply to every input path, including those with a fixed base tier.
+/// Section 3.3.9 gives the base tiers. A fixed tier is always that tier, so every op that sends
+/// input to a window is `ByArgs`: section 2.6 makes any input to a terminal, the Run dialog,
+/// the registry editor, Task Manager or the security pages of Settings tier 2, and typed or
+/// set text that the Redactor or the Luhn check flags tier 3, whatever the base tier.
 fn declaration(name: &'static str) -> Result<(&'static str, Rung, Vec<OpSpec>), SpecError> {
     use Rung::{AppApi, Uia, Vision};
 
@@ -117,7 +124,7 @@ fn declaration(name: &'static str) -> Result<(&'static str, Rung, Vec<OpSpec>), 
         "desktop_set_value" => (
             "Replace an indexed field's entire value and verify it.",
             Uia,
-            vec![OpSpec { idempotent: true, ..op("", REVERSIBLE, ByTarget) }],
+            vec![OpSpec { idempotent: true, ..op("", ByArgs, ByTarget) }],
         ),
         "desktop_type_text" => (
             "Type into the target window, optionally focusing an element first.",
@@ -133,10 +140,10 @@ fn declaration(name: &'static str) -> Result<(&'static str, Rung, Vec<OpSpec>), 
             pointer("Click at physical screen coordinates in the target window.", ByArgs)
         }
         "desktop_scroll" => {
-            pointer("Scroll at physical screen coordinates in the target window.", REVERSIBLE)
+            pointer("Scroll at physical screen coordinates in the target window.", ByArgs)
         }
         "desktop_drag" => {
-            pointer("Drag between two physical screen points in the target window.", REVERSIBLE)
+            pointer("Drag between two physical screen points in the target window.", ByArgs)
         }
         "desktop_window" => (
             "Focus, minimize, maximize, restore, move, snap, close or show a window.",
@@ -146,7 +153,7 @@ fn declaration(name: &'static str) -> Result<(&'static str, Rung, Vec<OpSpec>), 
         "desktop_launch_app" => (
             "Find an app by name. Launch a clear match or return candidates.",
             AppApi,
-            vec![op("", REVERSIBLE, ByTarget)],
+            vec![launch_op()],
         ),
         "desktop_wait_for" => {
             read("Wait up to 30 seconds for a window, focus or element.", Uia, ByTarget)
@@ -159,10 +166,7 @@ fn declaration(name: &'static str) -> Result<(&'static str, Rung, Vec<OpSpec>), 
         "desktop_insert_text" => (
             "Insert text at the caret without replacing the entire field.",
             Uia,
-            vec![OpSpec {
-                inverse: Some("undo text insertion".to_owned()),
-                ..foreground(REVERSIBLE)
-            }],
+            vec![OpSpec { inverse: Some("undo text insertion".to_owned()), ..foreground(ByArgs) }],
         ),
         "desktop_volume" => {
             ("Read or change the system volume or mute state.", AppApi, volume_ops())
@@ -194,6 +198,16 @@ fn foreground(tier: TierRule) -> OpSpec {
     OpSpec { needs_foreground: true, ..op("", tier, ByTarget) }
 }
 
+/// The result says whether the call opened the window, so undo never closes one it reused.
+fn launch_op() -> OpSpec {
+    OpSpec {
+        inverse: Some(
+            "close the window if newly opened, then restore previous foreground".to_owned(),
+        ),
+        ..op("", REVERSIBLE, ByTarget)
+    }
+}
+
 fn window_ops() -> Vec<OpSpec> {
     // Geometry and show state alone disclose no text. Focus, Show and a close prompt can
     // expose the target's title. Close needs the app's unsaved-state check to decide its tier.
@@ -207,13 +221,16 @@ fn window_ops() -> Vec<OpSpec> {
         inverse: Some("restore previous foreground".to_owned()),
         ..op(tag, REVERSIBLE, ByTarget)
     };
+    // Each geometry result carries the previous state, and the frame where one changed.
+    let state = Some("restore previous window state");
+    let frame = Some("restore previous window rect and state");
     vec![
         bring_forward("focus"),
-        geometry("minimize", Some("restore previous window state")),
-        geometry("maximize", Some("restore window rect")),
-        geometry("restore", None),
-        geometry("move", Some("restore window rect")),
-        geometry("snap", Some("restore window rect")),
+        geometry("minimize", state),
+        geometry("maximize", frame),
+        geometry("restore", state),
+        geometry("move", frame),
+        geometry("snap", frame),
         op("close", ByArgs, ByTarget),
         bring_forward("show"),
     ]
@@ -236,19 +253,20 @@ mod tests {
     use eileen_contracts::jobs::{Tier, Toolset};
     use eileen_contracts::tools::{TierRule, desktop, input_schemas, toolset_members};
 
-    use super::tool_specs;
+    use super::{MAX_WAIT_MS, tool_specs};
 
     #[test]
     fn every_section_2_6_tool_has_a_spec() {
         let build =
             std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/BUILD.md"))
                 .unwrap();
+        // Every code span in the section that names a desktop tool, prose words excluded.
         let documented: BTreeSet<_> = build
             .lines()
             .skip_while(|line| !line.starts_with("### 2.6 "))
             .take_while(|line| !line.starts_with("### 2.7 "))
-            .flat_map(|line| line.split('`'))
-            .filter(|word| word.starts_with("desktop_"))
+            .flat_map(|line| line.split('`').skip(1).step_by(2))
+            .filter(|span| span.starts_with("desktop_"))
             .collect();
         let specs = tool_specs().unwrap();
         let names: BTreeSet<_> = specs.iter().map(|spec| spec.name.as_str()).collect();
@@ -290,6 +308,48 @@ mod tests {
         }
     }
 
+    // Section 2.6 raises the tier of any input by its target (terminals, the Run dialog, the
+    // registry editor, Task Manager, the security pages of Settings) and of flagged text, so no
+    // op that sends input may declare a fixed tier. Reads stay tier 0 whatever they target.
+    #[test]
+    fn input_ops_take_their_tier_per_call() {
+        let input = [
+            "desktop_click_element",
+            "desktop_set_value",
+            "desktop_type_text",
+            "desktop_press_keys",
+            "desktop_click",
+            "desktop_scroll",
+            "desktop_drag",
+            "desktop_insert_text",
+        ];
+        let reads = [
+            "desktop_state",
+            "desktop_look",
+            "desktop_windows",
+            "desktop_tree",
+            "desktop_screenshot",
+            "desktop_wait_for",
+            "desktop_selection",
+        ];
+        for spec in tool_specs().unwrap() {
+            let name = spec.name.as_str();
+            for op in &spec.ops {
+                let tag = op.op.as_str();
+                if input.contains(&name) || (name, tag) == ("desktop_window", "close") {
+                    assert_eq!(op.tier, TierRule::ByArgs, "{name} {tag}");
+                } else if reads.contains(&name) || (name, tag) == ("desktop_volume", "get") {
+                    assert_eq!(op.tier, TierRule::Fixed(Tier::Observe), "{name} {tag}");
+                } else {
+                    assert_eq!(op.tier, TierRule::Fixed(Tier::Reversible), "{name} {tag}");
+                }
+            }
+            if name == "desktop_wait_for" {
+                assert!(spec.timeout_ms > MAX_WAIT_MS, "a full wait returns before the deadline");
+            }
+        }
+    }
+
     // The contracts already snapshot the full schemas. Pin their names and combined digest
     // here so that a change to a field or to the op that returns it also shows up in WP5.
     #[test]
@@ -300,12 +360,14 @@ mod tests {
         for spec in specs {
             writeln!(
                 table,
-                "{} {} {:?} {}ms {}",
+                "{} {} {:?} {}ms{} {}\n  # {}",
                 spec.name,
                 spec.input_schema["title"].as_str().unwrap(),
                 spec.rung,
                 spec.timeout_ms,
-                spec.schema_hash
+                spec.selector.map_or_else(String::new, |field| format!(" selector={field}")),
+                spec.schema_hash,
+                spec.description
             )
             .unwrap();
             for op in spec.ops {
