@@ -25,6 +25,15 @@ pub(crate) struct Announcement {
     pub(crate) text: String,
 }
 
+#[cfg(any(test, feature = "testing"))]
+impl crate::Core {
+    /// Supply a live job's line until the core produces progress announcements itself.
+    /// The normal queue, speech and playback still determine when the user hears it.
+    pub fn queue_test_announcement(&mut self, job: JobId, text: &str) {
+        self.announcements.push(Announcement { job, text: text.to_owned() });
+    }
+}
+
 /// When the next announcement may be spoken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Due {

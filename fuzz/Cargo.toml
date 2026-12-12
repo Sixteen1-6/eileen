@@ -46,6 +46,13 @@ eileen-stub-harness = { path = "../crates/eileen-stub-harness" }
 xtask = { path = "../xtask" }
 
 [[bin]]
+name = "cli_locate"
+path = "fuzz_targets/cli_locate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "command_grammar"
 path = "fuzz_targets/command_grammar.rs"
 test = false
@@ -237,6 +244,13 @@ bench = false
 [[bin]]
 name = "uia_text"
 path = "fuzz_targets/uia_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "windows_path"
+path = "fuzz_targets/windows_path.rs"
 test = false
 doc = false
 bench = false
