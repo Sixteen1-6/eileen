@@ -9,6 +9,7 @@ Reads, without changing anything:
 
 Writes six JSON files, each {"rows": [...], "meta": [...]}, to the output folder:
   wps.json, items.json, s1.json, prs.json, weekly.json, summary.json.
+In the clone it only runs `git fetch origin main`; it writes nothing else there.
 
 Usage: python3 -I build_data.py --repo /home/claude/eileen --out /tmp/eileen-progress
 """
@@ -41,7 +42,8 @@ PACKAGES = [
     ("WP13", "macOS", "After Mesh"),
 ]
 
-# Slice S1's path (BUILD.md sections 6.3 to 6.6): the branches whose merge it needs.
+# Slice S1's path (BUILD.md sections 6.3 to 6.6 and the work package files): the branches whose
+# merge it needs. The audio and speech series add their parts as they open (see main()).
 S1_FIXED = [
     ("Core (WP1)", "wp1/minimal-core", "Minimal core"),
     ("Core (WP1)", "wp1/speech-life", "The core runs the speech process"),
@@ -58,13 +60,17 @@ S1_FIXED = [
     ("Runtime (WP2)", "wp2/dispatcher", "Dispatcher pipe"),
     ("Runtime (WP2)", "wp2/path-classes", "Path classes"),
     ("Runtime (WP2)", "wp2/shell-tray", "Tray and mute hotkey"),
+    ("Runtime (WP2)", "wp2/s1-live", "Slice S1 wired end to end"),
     ("Claude (WP3)", "wp3/worker-ready", "Worker readiness"),
     ("Claude (WP3)", "wp3/worker-brain", "One worker job and one brain turn"),
 ]
 
 
 def sh(args, cwd=None):
-    return subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True).stdout
+    done = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    if done.returncode != 0:
+        sys.exit(f"{' '.join(args[:3])} failed ({done.returncode}): {done.stderr.strip()}")
+    return done.stdout
 
 
 def gh_pulls():
@@ -138,8 +144,11 @@ def label(text):
         if 0 < i < cut:
             cut = i
     t = t[:cut]
-    if len(t) > 110:
-        t = t[:107].rsplit(" ", 1)[0] + "..."
+    if t.count("(") > t.count(")"):
+        t = t[:t.rfind("(")].rstrip(" ,")
+    room = 110 - len(prefix)
+    if len(t) > room:
+        t = t[:room - 3].rsplit(" ", 1)[0].rstrip(" ,") + "..."
     return prefix + t
 
 
@@ -163,6 +172,8 @@ def main():
     labels = status.get("labels", {})
 
     items, titles = acceptance(build_md)
+    if not items:
+        sys.exit("found no acceptance items in docs/BUILD.md section 6; nothing written")
     keys = {f"{i['wp']}.{i['n']}" for i in items}
     unknown = sorted(set(judged) - keys)
     if unknown:
@@ -240,14 +251,15 @@ def main():
         for p in prs:
             ref = p["head"]["ref"]
             if ref.startswith(final + "-") and (p.get("merged_at") or p["state"] == "open"):
-                parts.setdefault(ref, min(parts.get(ref, 10**9), p["number"]))
+                parts[ref] = min(parts.get(ref, 10**9), p["number"])
         for ref in sorted(parts, key=parts.get):
             title = re.sub(r"^\s*WP\d+:\s*", "", by_ref[ref][0]["title"])
             s1.append(step(series, ref, title))
         s1.append(step(series, final, final_name))
+    # The gate is WP2 acceptance 1: the slice passing live on the owner's PC, not a merge.
     gate = next((r for r in item_rows if r["key"] == "WP2.1"), None)
-    s1.append({"group": "The gate", "branch": "wp2/s1-live", "step": "Slice S1 passes live on the owner's PC",
-               "state": "merged" if gate and gate["status"] == "done" else "not opened",
+    s1.append({"group": "The gate", "branch": "WP2 acceptance 1", "step": "Slice S1 passes live on the owner's PC",
+               "state": "passed" if gate and gate["status"] == "done" else "not yet",
                "pr": None, "date": "", "url": ""})
     for n, r in enumerate(s1, 1):
         r["order"] = n
@@ -296,7 +308,7 @@ def main():
             json.dump({"rows": rows, "meta": meta}, f, ensure_ascii=False, indent=1)
     tot = sum(r["items"] for r in wp_rows)
     sc = sum(r["score"] for r in wp_rows)
-    s1m = sum(r["state"] == "merged" for r in s1)
+    s1m = sum(r["state"] in ("merged", "passed") for r in s1)
     print(f"main {head}; {len(merged)} merged, {len(opened)} open; acceptance {sc}/{tot} "
           f"({100 * sc / tot:.1f}%); slice S1 {s1m}/{len(s1)} steps merged")
 
