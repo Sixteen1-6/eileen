@@ -122,15 +122,11 @@ pub struct FileHandler {
 ///
 /// Any other path is [`PlatformError::Refused`]: a relative one (`x\y`), a rooted one with no
 /// drive (`\x`) and a drive-relative one (`C:foo`) all take their meaning from a current
-/// directory, which a probe must never read.
+/// directory, which a probe must never read. Both path checks reject embedded NULs because
+/// Win32 would see a shorter path than the classifier.
 pub fn path_fully_qualified(path: &str) -> Result<(), PlatformError> {
-    let bytes = path.as_bytes();
-    let object_path = path.strip_prefix(OBJECT).is_some_and(|rest| !rest.is_empty());
-    if drive_root(bytes, is_separator) || names_a_share(bytes) || object_path {
-        Ok(())
-    } else {
-        Err(NOT_QUALIFIED)
-    }
+    let qualified = drive_root(path.as_bytes(), is_separator) || names_a_share_or_device(path);
+    if qualified && !path.contains('\0') { Ok(()) } else { Err(NOT_QUALIFIED) }
 }
 
 /// Passes a path on section 2.12's allow-list, the only kind a probe opens: a drive path
@@ -157,7 +153,7 @@ pub fn path_allow_listed(path: &str) -> Result<(), PlatformError> {
     } else {
         drive_root(path.as_bytes(), backslash)
     };
-    if allowed { Ok(()) } else { Err(OFF_ALLOW_LIST) }
+    if allowed && !path.contains('\0') { Ok(()) } else { Err(OFF_ALLOW_LIST) }
 }
 
 /// Whether no component of `path` is `..`, read with either separator as Windows reads a
@@ -176,13 +172,27 @@ fn drive_root(path: &[u8], separator: impl Fn(u8) -> bool) -> bool {
     matches!(path, [letter, b':', root, ..] if letter.is_ascii_alphabetic() && separator(*root))
 }
 
-/// Whether `path` starts with two separators, a host and a share. A path under `\\?\` or
-/// `\\.\` has the same form, which is how those two prefixes pass.
-fn names_a_share(path: &[u8]) -> bool {
-    let [first, second, rest @ ..] = path else { return false };
-    let mut parts = rest.split(|byte| is_separator(*byte));
-    let named = |part: Option<&[u8]>| part.is_some_and(|name| !name.is_empty());
-    is_separator(*first) && is_separator(*second) && named(parts.next()) && named(parts.next())
+/// A UNC name needs both a host and a share, even under a namespace prefix. In
+/// `\\?\UNC\host\share`, counting `?` as the host and `UNC` as the share would miss both.
+fn names_a_share_or_device(path: &str) -> bool {
+    let mut parts = path.split(['\\', '/']);
+    let named = |part: Option<&str>| part.is_some_and(|name| !name.is_empty());
+    match (parts.next(), parts.next()) {
+        (Some(""), Some("")) => {
+            let host = parts.next();
+            if !matches!(host, Some("?" | ".")) {
+                return named(host) && named(parts.next());
+            }
+        }
+        (Some(""), Some("??")) if path.starts_with(OBJECT) => {}
+        _ => return false,
+    }
+    match parts.next() {
+        Some(name) if name.eq_ignore_ascii_case("UNC") => {
+            named(parts.next()) && named(parts.next())
+        }
+        device => named(device),
+    }
 }
 
 /// Whether `rest`, the part after `\\?\`, starts with `Volume{GUID}` and a backslash.
@@ -233,11 +243,25 @@ mod fake {
         calls: Vec<(&'static str, String)>,
     }
 
+    impl State {
+        /// A drive path can name a device once Windows expands it. Check the configured
+        /// full path as well, without recording a call the classifier did not make.
+        fn check_file(&self, path: &str) -> Result<(), PlatformError> {
+            path_allow_listed(path)?;
+            match self.full.get(path) {
+                Some(Ok(full)) => path_allow_listed(full),
+                Some(Err(error)) => Err(error.clone()),
+                None => Ok(()),
+            }
+        }
+    }
+
     /// A probe that holds the answers a test sets and records every call.
     ///
     /// It applies the two rules of form as a real probe does: [`PathProbe::full_path`] refuses
     /// a path that is not fully qualified, and every method that opens a file refuses a path
-    /// off the allow-list, whatever answer is set for it.
+    /// off the allow-list, whatever answer is set for it. This includes a device named by
+    /// the configured full path and a link whose final path is off the allow-list.
     ///
     /// A path with no answer set is an ordinary file that exists: it is its own full and final
     /// path, has one name and no short name, and as a shortcut names no file. A host and share
@@ -317,27 +341,26 @@ mod fake {
             lock(&self.state).calls.clone()
         }
 
-        /// Records the call, then answers in the order a real probe would: `form`'s refusal
-        /// first, because it is decided before anything is opened, then the deadline, then
-        /// the answer set under `key`, or `unset`.
+        /// Record even a refused call. Check the path before the deadline because refusing
+        /// it opens nothing. Only a call that passes both checks needs the stored answer.
         fn answer<T>(
             &self,
             (call, asked): (&'static str, &str),
-            form: Result<(), PlatformError>,
+            check: impl FnOnce(&State, &str) -> Result<(), PlatformError>,
             deadline: Deadline,
             set: impl FnOnce(&State) -> Option<Result<T, PlatformError>>,
             unset: impl FnOnce() -> T,
         ) -> Result<T, PlatformError> {
-            let (set, file_time) = {
+            let answer = {
                 let mut state = lock(&self.state);
                 state.calls.push((call, asked.to_owned()));
-                (set(&state), state.file_time)
+                check(&state, asked)?;
+                if state.file_time > deadline.budget() {
+                    return Err(PlatformError::DeadlineExceeded { call });
+                }
+                set(&state)
             };
-            form?;
-            if file_time > deadline.budget() {
-                return Err(PlatformError::DeadlineExceeded { call });
-            }
-            set.unwrap_or_else(|| Ok(unset()))
+            answer.unwrap_or_else(|| Ok(unset()))
         }
     }
 
@@ -346,26 +369,28 @@ mod fake {
             let set = {
                 let mut state = lock(&self.state);
                 state.calls.push(("full_path", path.to_owned()));
+                path_fully_qualified(path)?;
                 state.full.get(path).cloned()
             };
-            path_fully_qualified(path)?;
             set.unwrap_or_else(|| Ok(path.to_owned()))
         }
 
         fn final_path(&self, path: &str, deadline: Deadline) -> Result<FinalPath, PlatformError> {
-            self.answer(
+            let found = self.answer(
                 ("final_path", path),
-                path_allow_listed(path),
+                State::check_file,
                 deadline,
                 |state| state.finals.get(path).cloned(),
                 || FinalPath { existing: path.to_owned(), missing: Vec::new() },
-            )
+            )?;
+            path_allow_listed(&found.existing)?;
+            Ok(found)
         }
 
         fn link_names(&self, path: &str, deadline: Deadline) -> Result<Vec<String>, PlatformError> {
             self.answer(
                 ("link_names", path),
-                path_allow_listed(path),
+                State::check_file,
                 deadline,
                 |state| state.names.get(path).cloned(),
                 || vec![path.to_owned()],
@@ -379,7 +404,7 @@ mod fake {
         ) -> Result<Option<String>, PlatformError> {
             self.answer(
                 ("short_path", path),
-                path_allow_listed(path),
+                State::check_file,
                 deadline,
                 |state| state.short.get(path).cloned(),
                 || None,
@@ -395,7 +420,7 @@ mod fake {
             let key = share_key(host, share);
             self.answer(
                 ("share", &format!(r"\\{host}\{share}")),
-                Ok(()),
+                |_, _| Ok(()),
                 deadline,
                 |state| state.shares.get(&key).cloned(),
                 || ShareKind::NotThisMachine,
@@ -409,7 +434,7 @@ mod fake {
         ) -> Result<Option<String>, PlatformError> {
             self.answer(
                 ("shortcut_target", path),
-                path_allow_listed(path),
+                State::check_file,
                 deadline,
                 |state| state.shortcuts.get(path).cloned(),
                 || None,
@@ -424,7 +449,7 @@ mod fake {
             let key = extension.to_ascii_lowercase();
             self.answer(
                 ("handler", extension),
-                Ok(()),
+                |_, _| Ok(()),
                 deadline,
                 |state| state.handlers.get(&key).cloned(),
                 || None,
@@ -486,6 +511,12 @@ mod tests {
         let target = probe.shortcut_target(r"C:\job\notes.lnk", SOON).unwrap();
         assert_eq!(target.as_deref(), Some(r"%APPDATA%\n.txt"), "raw target");
 
+        // A shortcut reports its target as text. A junction would have to open it.
+        let remote = r"\\fileserver\team\notes.txt";
+        probe.set_shortcut_target(r"C:\job\notes.lnk", Ok(Some(remote.to_owned())));
+        let target = probe.shortcut_target(r"C:\job\notes.lnk", SOON).unwrap();
+        assert_eq!(target.as_deref(), Some(remote), "a shortcut never follows its target");
+
         let gone = PlatformError::NotFound { what: "path" };
         probe.set_final_path(r"Q:\gone", Err(gone.clone()));
         assert_eq!(probe.final_path(r"Q:\gone", SOON), Err(gone), "a set error");
@@ -526,7 +557,10 @@ mod tests {
         let unc = r"\\fileserver\team\plan.docx";
         let long_unc = r"\\?\UNC\fileserver\team\plan.docx";
         let object_pipe = r"\??\pipe\eileen-dispatch";
-        for path in [pipe, unc, long_unc, object_pipe] {
+        let device = r"C:\x\NUL";
+        probe.set_full_path(device, Ok(r"\\.\NUL".to_owned()));
+        assert_eq!(probe.full_path(device).unwrap(), r"\\.\NUL");
+        for path in [pipe, unc, long_unc, object_pipe, device] {
             let found = FinalPath { existing: path.to_owned(), missing: vec![] };
             probe.set_final_path(path, Ok(found));
             probe.set_link_names(path, Ok(vec![path.to_owned()]));
@@ -537,6 +571,13 @@ mod tests {
             assert_eq!(probe.short_path(path, SOON), Err(OFF_ALLOW_LIST), "short_path {path}");
             let target = probe.shortcut_target(path, SOON);
             assert_eq!(target, Err(OFF_ALLOW_LIST), "shortcut_target {path}");
+        }
+
+        let link = r"C:\job\link";
+        for target in [pipe, unc] {
+            let found = FinalPath { existing: target.to_owned(), missing: vec![] };
+            probe.set_final_path(link, Ok(found));
+            assert_eq!(probe.final_path(link, SOON), Err(OFF_ALLOW_LIST), "link to {target}");
         }
     }
 

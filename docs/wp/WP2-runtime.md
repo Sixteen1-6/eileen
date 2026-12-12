@@ -124,14 +124,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   acceptance 15 to 14, so `wp2/speech-transport` does not wait for `wp0/machine-contracts`; until
   `eileen-guard` lands, `HangDumpThenKill` kills the speech process without a dump, with a
   warning. Section 6.4 lists the W1 order below.
-- `wp2/driver` (feature, the first half of W1 order item 8): the driver loop in
-  `eileen_runtime::driver`. Item 8 below names one pull request, `wp2/driver-loop`, for the
-  loop, the bus and the console view; neither half needs the other's code, so `wp2/driver` is
-  the loop (the input queue with its stamps, routing by family, the core's timers, components
-  and shutdown) and `wp2/driver-loop` follows it with the bus with explicit `Lagged` behind the
-  `Emit` family and `eileen run --console`'s view. Item 9's "after 8" means after both.
-  #193 amends BUILD.md section 6.4 to say so, and the list below keeps BUILD.md's words until
-  it merges. `Driver::new` takes the caller's `CoreConfig` and `CorePorts` with a `Setup`
+- `wp2/driver` (#184, merged, the first half of W1 order item 8) supplies the driver loop in
+  `eileen_runtime::driver`. #193 records the split in BUILD.md section 6.4. Item 9 waits for
+  both halves. `Driver::new` takes the caller's `CoreConfig` and `CorePorts` with a `Setup`
   (data directory, core session, clock, the core's RNG and snapshot, and `Limits`), and
   `Driver::run` owns the core in the task that awaits it. Components send through one bounded
   `eileen_rt` channel and get `Backpressure` when it is full. A component sends `seq` and times
@@ -165,45 +160,36 @@ Every pull request also meets the rules section 6.1 sets for every package.
   and the events `effect.unserved` and `component.ended`. Unit tests on paused tokio time, one
   with the real core (its speech load deadline fires through the driver at 120 s).
   `eileen run` still says it is not built: `wp2/s1-live` wires the composition root.
-- `wp2/path-probe-trait` (feature, the first half of W1 order item 5): the `PathProbe` trait
-  of section 3.4 with `FinalPath`, `ShareKind` and `FileHandler`, and `FakePathProbe`, in
-  `eileen-platform`'s new `paths` module. `WinPathProbe` follows as a second pull request on
-  the same topic, `wp2/path-probe-win`: seven Win32 reads, the link walk, a COM apartment
-  thread for the shortcut and a helper thread for each deadline are well past 500 lines of
-  logic on their own, and nothing in this half waits for them. `wp2/path-classes` (item 11)
-  needs only this half for its table tests and both for acceptance 10's rows over real files.
-  The two rules of form are public functions beside the trait, `path_fully_qualified` (what
-  `full_path` takes) and `path_allow_listed` (what a probe opens), each answering the one
-  `Refused` value, so the fake, `WinPathProbe` and the classifier, which section 2.12 has check
-  the allow-list before any call that opens a file, share one definition. Their table tests
-  (`it::paths`) hold a row for each form section 3.4 lists that needs no classifier: each drive
-  and volume spelling, a pipe under each of the three prefixes, `GLOBALROOT`, `CONIN$`, and
-  every UNC spelling. `FakePathProbe` holds an answer, or an error, per path, host and share,
-  shortcut and extension, refuses by form whatever answer is set, and records every call in
-  order, so a classifier test can show that no method that opens a file was asked about a UNC
-  path and that `share` was asked first. #77 is still open and held, so the fake builds on
-  `main`'s `Deadline`, a budget with no clock: `set_file_time` says how long each call that
-  takes a deadline runs, and a call that would outlast its deadline answers `DeadlineExceeded`.
-  When #77 merges, `set_file_time` takes its `ManualClock` and moves it, as the other fakes do
-  there. The crate doc lists the trait and the two rules.
+- `wp2/path-probe-trait` (#211, first half of W1 item 5) adds section 3.4's `PathProbe`,
+  `FinalPath`, `ShareKind`, `FileHandler` and `FakePathProbe` to `eileen-platform`.
+  `wp2/path-classes` can test the classifier with the fake on any OS. Acceptance 10's tests
+  over real files also need `WinPathProbe` in `eileen-shell-win` (`wp2/path-probe-win`).
+  The classifier and both probes share `path_fully_qualified` for inputs to `full_path`
+  and `path_allow_listed` for file opens. The `it::paths` tables cover drive and volume
+  roots, pipes, devices and UNC spellings. Both checks reject embedded NULs so Windows
+  and the classifier see the same string. Even a prefixed UNC path needs a host and share.
+  The `paths::tests` unit tests cover configured answers and errors, refusal of a device
+  after expansion or a link to a pipe or share, and the raw target of a shortcut. The
+  call record lets a classifier test check that `share` came first and no file method
+  received a UNC path. Until #77 lands, `set_file_time` compares the simulated duration
+  of each call with its `Deadline` budget. Only a longer duration gives `DeadlineExceeded`.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
-  2. `amend/wp2-session-wiring` (this amendment).
+  2. `amend/wp2-session-wiring` (#178, merged).
   3. `wp2/supervisor-pipes`: `PipeServer` and `PipeConn` with the pipe ends' process ids, and
      the incident when a next instance cannot be made.
   4. `wp2/supervisor-callers` (after 3): `Peer`, `PeerFacts` and the `Jobs` registry with the
      changes to `spawn`, `ChildSpec` and `Child` that WP0 reviews, `tcp_client_pid` and
      `write_user_only`.
-  5. `wp2/path-probe-trait`: the trait and `FakePathProbe` in `eileen-platform`, then
-     `WinPathProbe` in `eileen-shell-win`. If #77 is still held, it builds on `main`'s
-     `Deadline` and says so. Two pull requests: `wp2/path-probe-trait` (the trait and the
-     fake, on `main`'s `Deadline`), then `wp2/path-probe-win` (`WinPathProbe`).
+  5. `wp2/path-probe-trait` (the trait and fake in `eileen-platform`), then
+     `wp2/path-probe-win` (`WinPathProbe` in `eileen-shell-win`).
   6. `wp2/shell-local-time`: the zone reader and its wiring into `CoreConfig.local_time`.
   7. `wp2/speech-transport` (after 3 and 4, since its caller check needs `Peer` and the
      registry): acceptance 15, with the interim kill without a dump. `wp1/speech-life` (#141)
      and WP4's `SpeechTransport` (#140) have merged.
-  8. `wp2/driver-loop`: the driver loop, effects routed by family, the bus with explicit
-     `Lagged`, and `eileen run --console`'s view.
+  8. `wp2/driver` (#184, merged) stamps inputs as it hands them to the core, routes effects
+     by family and runs the core's timers. `wp2/driver-loop` follows with the bus, explicit
+     `Lagged` and the console view of `eileen run --console`.
   9. `wp2/hook-endpoint` (after 4 and 8): the session registry with `open` and `close`, and the
      loopback server with the session hooks routed by role (a brain-role session's answered by
      the endpoint), the guard, the tripwire, the client mapping and job check, and `bus.json`.
@@ -248,17 +234,14 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `jobs_dispatch`, so the endpoint answers them by role.
 - #142's test fixtures name the dispatcher pipe `eileen-dispatch-ws_...`. That is fixture data:
   the harness writes whatever pipe the endpoints give, and the plan keeps one pipe per runtime.
-- `FakePathProbe` should keep simulated time as #77 gives the other fakes; #77 was still open
-  and held for the owner when `wp2/path-probe-trait` was built, so the fake builds on `main`'s
-  `Deadline`, and `eileen-platform` on `main` has no `ManualClock` to keep time on.
+- Once #77 adds the other fakes' `ManualClock`, `FakePathProbe` should advance it too.
 - The allow-list is a rule about a path's form, and a DOS device name has a drive path's form:
   `C:\x\NUL` passes `path_allow_listed` until `full_path` turns it into `\\.\NUL`. Section 2.12
   has the rule checked on `full_path`'s answer and again inside each call that opens a file,
   so `WinPathProbe` has to take the full path again inside each such call before it applies
-  the rule; the fake cannot, and a row for `C:\x\NUL` sets `full_path`'s answer. The one
-  form the rule refuses by itself is `..` under `\\.\`, where Windows still applies it and the
-  drive is an ordinary component, so `\\.\C:\..\pipe\x` names a pipe; a full path holds no
-  `..`, so nothing a probe should open is refused.
+  the rule. The fake checks the configured `full_path` answer without recording an extra
+  call. The rule also refuses `..` under `\\.\`, where Windows still applies it and the
+  drive is an ordinary component, so `\\.\C:\..\pipe\x` names a pipe.
 - Two things section 2.12's allow-list does not settle, both for `wp2/path-probe-win` and
   proposed for section 7's open risks: a drive letter mapped to a share (`net use`, `subst`
   onto a UNC path) has a drive path's form, so opening it reaches the server; and
@@ -279,14 +262,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - A path with no answer set is an ordinary file that exists (its own full and final path,
     one name, no short name, no shortcut target); a host and share with none are
     `NotThisMachine`, and an extension with none has no handler. A classifier row then sets
-    only what makes it differ. The fake models no file system: a link is an answer the test
-    sets for `final_path`, a `Refused` one for a target off the allow-list.
+    only what makes it differ. For a link the test sets `FinalPath.existing`. The fake
+    refuses an off-list destination even if the test supplied it as a successful answer.
+    A shortcut returns its stored target without opening it.
   - Paths match as written, since case is what `full_path` and `final_path` report and the
     classifier folds; hosts, shares and extensions match without ASCII case.
   - A refusal by form comes before the deadline, since it is decided before anything is
     opened; `share` and `handler` open no file of the user's but take the deadline, as the
     trait has it.
-  - The allow-list takes backslashes only, and a volume only as `\\?\Volume{GUID}\` with a
+  - The allow-list takes backslashes in the root, and a volume only as `\\?\Volume{GUID}\` with a
     whole GUID, section 2.12's list as written: `C:/x`, `\\.\Volume{...}\` and a drive or
     volume with no root (`\\.\C:` is the raw volume) are refused. `path_fully_qualified`
     takes either separator, since `full_path` is what applies them, and a UNC path only with
