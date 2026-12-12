@@ -23,7 +23,9 @@ builds the medium-integrity helper the hosted desktop lane needs.
 ## Branch, dependencies and files
 
 - Branch: `wp5/<topic>`.
-- Depends on: WP0 phase A, WP1 and WP2, and so on slice S1 having passed. Wave: W3. Desktop: yes.
+- Depends on: WP0 phase A, WP1 and WP2. Wave: W3. Desktop: yes.
+- WP5 starts once live S1 passes on the owner's PC and WP4's final pull request has merged
+  (BUILD.md section 6.1).
 - Owns: `crates/eileen-desktop`, `crates/eileen-desktop-win` (including the `testpad` fixture as
   an example binary), `scenarios/desktop/`, and this file.
 
@@ -62,7 +64,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
 
 ## Progress
 
-Not started.
+- Item 5, draft only. Hold `wp5/dictation-insertion` until the WP5 prerequisites above are met.
+  The neutral planner rechecks focus before each attempt. It tries the next method only if the
+  previous one was unavailable and sent no input. Moving to a different read-only field returns
+  `HoldForPaste`. If the original field becomes read-only, the planner returns `ReadOnly`
+  (`insertion::tests`). The Windows clipboard transaction, read-back and fixture checks remain open.
 
 ## Surprises
 
