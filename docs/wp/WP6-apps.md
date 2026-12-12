@@ -58,7 +58,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
 
 ## Progress
 
-Not started.
+- `wp6/image-sharpness` covers the sharpness check in item 3. In `image::tests`, a sharpen filter
+  raises the variance of the Laplacian on a synthetic edge from 1,280 to 3,272.
 
 ## Surprises
 

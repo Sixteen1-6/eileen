@@ -1,8 +1,8 @@
 //! Eileen's app adapters (BUILD.md section 2.7): the neutral MCP server behind the `apps_*`
 //! tools, with the Resolve bridge and its MCP route, media and the URL builder for video pages,
 //! Office, Explorer, recent work, face picking and sharpness on images, and `routes_lookup`, run
-//! as the `eileen-apps` sidecar. A lib and a binary. A stub until WP6 builds it; the stub binary
-//! says it is not built yet.
+//! as the `eileen-apps` sidecar. The binary is a stub. [`image::sharpness`] measures sharpness
+//! inside a selected box on a decoded still.
 //!
 //! # Owns
 //!
@@ -63,3 +63,4 @@
 pub mod cli;
 #[doc(hidden)]
 pub mod fuzz_entry;
+pub mod image;
