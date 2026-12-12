@@ -259,8 +259,8 @@ fn the_socket_listens_while_connections_are_open() {
         assert!(first_served.since() <= second_served.since(), "the second was accepted later");
         assert!(second_served.since() <= after, "and before the test read the clock again");
         // The boot clock in 100 ns steps, the clock and unit of a process's start in /proc.
-        assert!(uptime_before <= before.as_filetime(), "the boot clock, not the wall clock");
-        assert!(after.as_filetime() <= uptime_after + CENTISECOND, "and in 100 ns steps");
+        assert!(uptime_before <= before.as_filetime(), "not before the boot clock read first");
+        assert!(after.as_filetime() <= uptime_after + CENTISECOND, "nor after the one read last");
         let started = this_process_started();
         assert!(started <= before.as_filetime(), "after this process began");
         assert!(before.as_filetime().abs_diff(started) < 36_000_000_000, "and not long after");
