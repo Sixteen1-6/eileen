@@ -60,6 +60,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
 WP9 pull request in draft until WP0 through WP8 are complete (W6, BUILD.md section 6.11).
 It depends on [the machine contracts](https://github.com/Sixteen1-6/eileen/pull/191).
 
+This pull request pins the [fleet contract](../../crates/eileen-contracts/src/fleet.rs)
+and its [schema](../../crates/eileen-contracts/tests/it/snapshots/contracts-fleet.snap).
+Each `FleetResult` requires the plan's `MachineClass` (section 3.3.17). The contract test
+round-trips all three classes and rejects a missing or unknown class. Item 9 still needs
+runs on two PCs of different classes.
+
 Item 8 is in progress. The unit tests in
 [`eileen-fleet`](../../crates/eileen-fleet/src/safety.rs) use a fake contributor and desktop.
 They check one-time opt-in, separate consent for the nightly task, the attended countdown and

@@ -112,7 +112,7 @@ provisional = false
 
 [modules.fleet]
 file = "src/fleet.rs"
-provisional = true
+provisional = false
 pinned_by = "WP9"
 
 [modules.ports]

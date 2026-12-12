@@ -84,6 +84,10 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "$ref": "#/$defs/MachineHash",
           "description": "The machine."
         },
+        "machine_class": {
+          "$ref": "#/$defs/MachineClass",
+          "description": "The class of the machine plan used for this run (section 2.16)."
+        },
         "mode": {
           "$ref": "#/$defs/FleetMode",
           "description": "Recorded (no model) or live (real Claude, within a turn budget)."
@@ -158,6 +162,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "cpu_class",
         "ram_gb",
         "free_ram_mb",
+        "machine_class",
         "user_became_active"
       ],
       "type": "object"

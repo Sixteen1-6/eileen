@@ -1,8 +1,6 @@
 //! Fleet formats (BUILD.md section 3.3.16): one JSON line per scenario run on a contributor's
 //! PC, in `fleet\results\<date>.jsonl`, and the run that groups them.
 //!
-//! Provisional: WP9 pins this module in its first pull request (BUILD.md section 3.3).
-//!
 //! A result carries the machine hash and anonymous measurements only: no name, path or
 //! account. `devhub.yml` validates every arrival with the `fleet_result` parser.
 
@@ -14,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::connectors::Platform;
 use crate::ids::{MachineHash, ScenarioId, WallTime};
 use crate::learn::Level;
+use crate::machine::MachineClass;
 use crate::schema::Registry;
 
 /// One scenario run.
@@ -53,6 +52,8 @@ pub struct FleetResult {
     pub ram_gb: u8,
     /// Free RAM at the start, MB.
     pub free_ram_mb: u32,
+    /// The class of the machine plan used for this run (section 2.16).
+    pub machine_class: MachineClass,
     /// Whether the user became active during the run.
     pub user_became_active: bool,
     /// Anonymous learning statistics.
@@ -99,4 +100,32 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<FleetMode>();
     r.add::<LearningStats>();
     r.add::<FleetRun>();
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::FleetResult;
+    use crate::ids::MachineHash;
+
+    #[test]
+    fn fleet_results_require_a_known_machine_class() {
+        let mut line = json!({
+            "machine": MachineHash::from_digest([1; 32]),
+            "run": "nightly", "scenario": "testpad", "scenario_commit": "abc123",
+            "mode": "recorded", "passed": true, "expectations": [], "phases_ms": {},
+            "os": "windows", "os_build": "26200.6899", "monitors": 1, "dpi": [96],
+            "app_versions": {}, "locale": "en-US", "cpu_class": "x64",
+            "ram_gb": 16, "free_ram_mb": 2048, "user_became_active": false, "learning": null
+        });
+        assert!(serde_json::from_value::<FleetResult>(line.clone()).is_err(), "missing class");
+        for class in ["tight", "standard", "roomy"] {
+            line["machine_class"] = json!(class);
+            let result: FleetResult = serde_json::from_value(line.clone()).unwrap();
+            assert_eq!(serde_json::to_value(result).unwrap(), line);
+        }
+        line["machine_class"] = json!("unknown");
+        assert!(serde_json::from_value::<FleetResult>(line).is_err(), "unknown class");
+    }
 }
