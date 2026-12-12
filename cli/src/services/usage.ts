@@ -1,0 +1,172 @@
+import { join } from 'node:path'
+import { createAgentUsage } from './agentUsage.js'
+import type { CorePorts } from '../core/api.js'
+/**
+ * This machine's Claude and Codex allowances, as the CLIs report them (`usage_read`): how the desktop reads an account
+ * on a machine it does not run on. Claude's comes from
+ * the report its status line writes (lib/quotaReports.ts), Codex's from its app-server (lib/codexRateLimits.ts):
+ * Harness never opens a Claude or ChatGPT sign-in to ask (#4137).
+ *
+ * The reply keeps the shape the vendors' answers had, which Desktop from the last 30 days parses with the same code as
+ * its own reading (desktop/lib/usage/*_usage_source.dart, remote_usage.dart): `answered` with HTTP 200 and the vendor's
+ * field names, so a window is named in one place. `source: 'cli'` is the only addition.
+ */
+import type { CoreApi, ServiceRequests } from '../core/api.js'
+import { readCodexRateLimits, type CodexRateLimits, type CodexWindow } from '../lib/codexRateLimits.js'
+import { accountKey, readClaudeReport, type ClaudeReport, type UsageProviderId } from '../lib/quotaReports.js'
+import { profileHome } from '../lib/claudeProfiles.js'
+import { launchCodexHome } from '../lib/engineHomes.js'
+import { warmLoginShellEnvironment } from '../lib/loginShellEnv.js'
+import { internalOnThrow } from './requestErrors.js'
+
+/** The request usage answers for the apps, declared in core/api.ts for the core to route. */
+export { USAGE_REQUESTS } from '../core/api.js'
+
+/**
+ * One provider's allowance. `answered` carries a body in the vendor's own field names; `unreachable` says why in
+ * `message` when this side knows. `account` is `accountKey(provider, id)`, or null when the CLI does not name it.
+ */
+export interface UsageReading {
+  provider: UsageProviderId
+  account: string | null
+  outcome: 'answered' | 'signedOut' | 'unreachable'
+  httpStatus?: number
+  body?: unknown
+  message?: string
+  source: 'cli'
+}
+
+export interface UsageDeps {
+  /** Codex's own read for a CODEX_HOME. Injected so a spec starts no real codex. */
+  codex: (options: { codexHome?: string }) => Promise<CodexRateLimits>
+  now: () => number
+  /** The environment a session launches with: its CLAUDE_CONFIG_DIR and CODEX_HOME are the default accounts' folders. */
+  env: () => Promise<NodeJS.ProcessEnv>
+}
+
+// The login shell's variables over the daemon's, as every pane launches (lib/engineHomes.ts launchEnvironment). Read
+// here and not taken from that cache: this service may run in harnessd's edge process, where nothing else warms it.
+const DEPS: UsageDeps = { codex: readCodexRateLimits, now: Date.now, env: async () => ({ ...process.env, ...await warmLoginShellEnvironment() }) }
+/** How long one Codex read stands for its home: Desktop asks every 5 minutes while in sight, the account picker when it
+ *  opens, and the phone's Usage page each minute. */
+const CODEX_FRESH_MS = 3 * 60_000
+/** How long a late answer stands from when it came: past Desktop's next ask, or it would never be shown there. */
+const CODEX_LATE_MS = 6 * 60_000
+const NO_CLAUDE_REPORT = 'Claude Code has not reported its allowance on this machine yet: it does after its first reply in a session Harness started.'
+/** How long a Claude report stands: Claude Code writes one after each reply, and the account's own use elsewhere moves it
+ *  unseen, so an older one is a guess, not a reading (task #4217). */
+const CLAUDE_REPORT_FRESH_MS = 60 * 60_000
+const STALE_CLAUDE_REPORT = 'Claude Code last reported its allowance on this machine more than an hour ago: it reports again after its next reply in a session Harness started.'
+const RESET_SINCE_REPORT = 'Claude Code\'s allowance reset after its last report on this machine: it reports again after its next reply in a session Harness started.'
+const CODEX_UNREACHABLE = {
+  missing: 'Codex is not installed where this machine\'s daemon can start it.',
+  failed: 'Codex did not answer when asked for its allowance on this machine.',
+  late: 'Codex has not answered yet on this machine. Its allowance shows when it does.',
+  busy: 'Codex is still running an earlier read on this machine. Try again in a minute.',
+}
+/** Busy for longer, Codex may never end by itself, so the message says the way out. */
+const BUSY_LONG_MS = 10 * 60_000
+
+type Wanted = { engine?: UsageProviderId; home?: string }
+
+/** One profile the machine knows (by the shared id rule, lib/claudeProfiles.ts profileHome): its engine, and its folder
+ *  unless it is the default account. Null for none. */
+function readerOf(core: CoreApi, engine: unknown, id: unknown): Wanted | null {
+  if (typeof id !== 'string' || (engine !== 'claude' && engine !== 'codex')) return null
+  const home = profileHome(engine, id, core.daemon.machineId())
+  if (home === null) return null
+  return home === 'default' ? { engine } : { engine, home }
+}
+
+export function startUsage(core: CoreApi, deps: UsageDeps = DEPS): ServiceRequests {
+  const codexReads = new Map<string, { value: Promise<CodexRateLimits>; until: number }>()
+  const codex = (home: string): Promise<CodexRateLimits> => {
+    const kept = codexReads.get(home), now = deps.now()
+    // Further ahead than any is kept for, the clock was set back since.
+    if (kept && now < kept.until && kept.until - now <= CODEX_LATE_MS) return kept.value
+    const asked = { value: deps.codex({ codexHome: home }), until: now + CODEX_FRESH_MS }
+    codexReads.set(home, asked)
+    void asked.value.then((read) => {
+      if (read.ok || (read.reason !== 'late' && read.reason !== 'busy')) return
+      asked.until = 0
+      if (read.reason === 'late') void read.settled.then((settled) => {
+        const fresh = settled.ok || settled.reason === 'signedOut' ? CODEX_LATE_MS : CODEX_FRESH_MS
+        codexReads.set(home, { value: read.settled, until: deps.now() + fresh })
+      })
+    }, () => {}) // Said by the ask itself.
+    return asked.value
+  }
+  return {
+    // Codex's read starts its app-server. The reply waits up to 10 s for it (lib/codexRateLimits.ts); a slower read is kept
+    // when it comes. Never in the connection's line: it is asked on connect beside the requests the terminal needs.
+    // With a profile it answers for that one account only, and only to the machine's owner. A guest never asks: its
+    // policy refuses usage_read (core/guestPolicy.ts).
+    usage_read: internalOnThrow('usage_read', (payload, asker) => {
+      const wanted = (payload as { profile?: { engine?: unknown; id?: unknown } } | undefined)?.profile
+      let only: Wanted = {}
+      if (wanted) {
+        if (!asker.owner) return { error: 'OWNER_REQUIRED' }
+        const found = readerOf(core, wanted.engine, wanted.id)
+        if (!found) return { error: 'PROFILE_UNKNOWN' }
+        only = found
+      }
+      const home = (engine: UsageProviderId) => only.engine === engine ? only.home : undefined
+      return deps.env().then((launch) => Promise.all([
+        ...(only.engine !== 'codex' ? [claudeReading(readClaudeReport(core.dataDir, home('claude') ?? launch.CLAUDE_CONFIG_DIR), deps.now())] : []),
+        ...(only.engine !== 'claude' ? [codex(launchCodexHome(home('codex'), launch)).then((read) => codexReading(read, deps.now()))] : []),
+      ])).then(
+        (providers) => ({ providers }),
+        () => ({ error: 'USAGE_READ_FAILED' }),
+      )
+    }),
+  }
+}
+
+/** Claude's report as Anthropic's usage answer was shaped (`utilization`, ISO `resets_at`). Only what it still knows: a report
+ *  over [CLAUDE_REPORT_FRESH_MS] old is unknown, and so is a window whose reset has passed since, which says nothing of its use
+ *  after the reset; never read as unused (task #4217). */
+function claudeReading(report: ClaudeReport | null, now: number): UsageReading {
+  const unknown = (message: string): UsageReading => ({ provider: 'claude', account: null, outcome: 'unreachable', source: 'cli', message })
+  if (!report) return unknown(NO_CLAUDE_REPORT)
+  if (now - report.at > CLAUDE_REPORT_FRESH_MS) return unknown(STALE_CLAUDE_REPORT)
+  const body: Record<string, unknown> = {}
+  for (const name of ['five_hour', 'seven_day'] as const) {
+    const window = report[name]
+    const resetsAt = window?.resets_at == null ? null : window.resets_at * 1000
+    if (window && (resetsAt === null || resetsAt > now)) {
+      body[name] = { utilization: window.used_percentage, resets_at: resetsAt === null ? null : new Date(resetsAt).toISOString() }
+    }
+  }
+  if (!Object.keys(body).length) return unknown(RESET_SINCE_REPORT)
+  return { provider: 'claude', account: null, outcome: 'answered', httpStatus: 200, source: 'cli', body }
+}
+
+/** Codex's read as its usage answer was shaped (`rate_limit.primary_window`, seconds-long windows, unix `reset_at`). */
+function codexReading(read: CodexRateLimits, now: number): UsageReading {
+  if (!read.ok) {
+    if (read.reason === 'signedOut') return { provider: 'codex', account: null, outcome: 'signedOut', source: 'cli' }
+    const message = read.reason === 'busy' && now - read.since > BUSY_LONG_MS ? busyLong(now - read.since) : CODEX_UNREACHABLE[read.reason]
+    return { provider: 'codex', account: null, outcome: 'unreachable', source: 'cli', message }
+  }
+  const windows: Array<[string, CodexWindow | null]> = [['primary_window', read.primary], ['secondary_window', read.secondary]]
+  const rate_limit = Object.fromEntries(windows.filter((entry): entry is [string, CodexWindow] => entry[1] !== null).map(([name, w]) => [name, {
+    used_percent: w.usedPercent,
+    limit_window_seconds: w.windowDurationMins === null ? null : w.windowDurationMins * 60,
+    reset_at: w.resetsAt,
+  }]))
+  return { provider: 'codex', account: read.accountId ? accountKey('codex', read.accountId) : null, outcome: 'answered', httpStatus: 200, source: 'cli', body: { rate_limit } }
+}
+
+/** Whole minutes under an hour, of which there are at least 10, then whole hours. */
+function busyLong(ms: number): string {
+  const minutes = Math.floor(ms / 60_000), hours = Math.floor(minutes / 60)
+  const duration = hours === 0 ? `${minutes} minutes` : hours === 1 ? '1 hour' : `${hours} hours`
+  return `Codex has been busy for ${duration} on this machine. If it does not end, restart this computer.`
+}
+
+/** Explicit inline compatibility uses the same port and validators as the worker. */
+export function startUsageInCore(core: CoreApi, ports: CorePorts): ServiceRequests {
+  const reader = createAgentUsage(join(core.dataDir, 'agent-token-usage'))
+  ports.usage = { read: target => reader.read({ target }), stop: reader.stop }
+  return startUsage(core)
+}

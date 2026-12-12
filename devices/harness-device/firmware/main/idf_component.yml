@@ -1,0 +1,25 @@
+# Managed component dependencies (pulled by the IDF Component Manager on build).
+#
+# Anything that names a panel or a touch controller carries a `rules:` target guard: the drivers are for
+# the dial's ESP32-S3 silicon, and esp_lcd_co5300 claims no other target.
+dependencies:
+  idf:
+    version: ">=5.5.0"
+  # Official CO5300 AMOLED panel driver (the controller on this board).
+  espressif/esp_lcd_co5300:
+    version: "*"
+    rules:
+      - if: "target in [esp32s3]"
+  # Capacitive touch for taps and swipes. BOTH controllers are linked in: the two dials
+  # that ship differ here (CST9217 on one, CST816S on the other) and one image serves both — the
+  # board is detected at boot (board/board.c) and the matching driver is opened. Pulls esp_lcd_touch.
+  waveshare/esp_lcd_touch_cst9217:
+    version: "*"
+    rules:
+      - if: "target in [esp32s3]"
+  espressif/esp_lcd_touch_cst816s:
+    version: "^1.1.2"
+    rules:
+      - if: "target in [esp32s3]"
+  # Audio codec abstraction + ES7210 (ADC/mic) + ES8311 drivers for mic capture (audio_capture.c).
+  espressif/esp_codec_dev: "*"

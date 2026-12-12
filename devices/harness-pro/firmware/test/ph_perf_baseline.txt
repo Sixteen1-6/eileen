@@ -1,0 +1,72 @@
+# Pre-change (v3 Task 4) host us per Pets frame: 720x720 in 24-row strips, -O2, best of 18 runs, default font. test_ph_perf.sh needs <= 85% of these.
+# Re-baselined DOWN after the 2026-10-15 perf round (ring-arc band cut per row, a quicker exact 2x cell path, gradient spans, the small faces baked once):
+# each number below is about 1.25 x what the round measured, so the 85% limit leaves ~7% over it. Measured before -> after: tabs 176 -> 134, tabs:2 205 -> 161,
+# agent:fw 225 -> 171, agent:cli 134 -> 105, recap:desk 229 -> 127, talk:fw 372 -> 138, talk:fw:send 156 -> 86, inbox 373 -> 166 (host us; device ms ~ us x 0.089).
+# 2026-10-15 Notices card + toast: tabs:notices is Home on the Notices card (measured 141: the same dithered card, a count and three one-line rows; no pills, no icon row);
+# agent:fw:toast@2500 and recap:desk:toast@2500 are a room with the notice toast mid-bar (measured 239 and 189 against 169 and 126 without it: the toast adds ~65 us, two
+# AA rounded rects of a 640 x 118 card and a few small runs). Same rule: each baseline is about 1.25 x what was measured. Every Pets screen's full redraw stays under ~270 host us.
+# tabs 170 -> 185 (measured 134 -> 147): the demo model has an asking agent, so tab 0 now has the Notices card peeking on its left (one more dithered gradient, ~13 us).
+# 2026-10-15 Codex drawn smooth at 2x (pod_cell_smooth: corner rule + bilinear instead of doubled pixels): agent:cli, a Codex room, measured 267 (was 105).
+# 2026-10-15 Notices card as a letter (option A): a light card with two sheets behind it, their rounded corners anti-aliased per pixel; tabs:notices measured 221 (was 141). Static: paid only on a full redraw.
+tabs 185
+tabs:2 200
+tabs:notices 276
+agent:fw 215
+agent:cli 334
+recap:desk 160
+talk:fw 175
+talk:fw:send 110
+inbox 210
+agent:fw:toast@2500 300
+recap:desk:toast@2500 237
+# 2026-10-19 Codex scene screens added, base values from 6acbd7a05 (measured 441, 418, 360 host us there; each number is 1.25 x that, as above).
+agent:be 551
+talk:be 523
+talk:be:send 450
+# 2026-10-19 Working card (three pets in their work scene, WK_SIDE 134): drawn through the bake path over the gradient's colour at the pet's centre (one resample per frame, then row copies).
+# Measured 125 and 119 host us (tabs:working has a Claude, a Codex and a Muse, :codex a Codex, a Muse and a Codex), down from 798 with the pets resampled every frame; each number is 1.25 x that, as above.
+# 2026-10-19 baked frames copy only their own pixels (no box on the gradient) and Claude draws at 2x on the card: measured 138 and 140.
+tabs:working 173
+tabs:working:codex 175
+# 2026-11-21 Apps screens: apps is Home on the ChatGPT card (its colours, the 72 px icon, two marks) with the Tabs | Apps pill, tabs:switch tab 0
+# with the pill. Measured 169 and 169 host us (tabs measured 152 in the same run: the pill adds ~17 us); each number is 1.25 x that, as above.
+tabs:switch 211
+# 2026-12-08 #4813 two-level Home: apps is level 1 on ChatGPT's card (the Harness card peeks left, no pill), apps:harness the Harness card.
+# Recorded on a quiet Mac at 6cd31cb41f: measured 136 and 142 host us (tabs:switch 151, its pixels unchanged); each number is 1.25 x that, as above.
+apps 170
+apps:harness 178
+# 2026-12-09 #4962 the Inbox mode's screens at T0, all linked, drawn through the real ph_render dispatch. The empty screen: StandBy (the
+# time, the date, the equaliser and "5 working"), Ripple (three rings, the core and its check, "All clear"; its three 460 px rings are most
+# of it, pod_arc's per-pixel square root in each band) and Orbit (two rings, five dots, the count). The Inbox page: the header (the pet's
+# asking loop at 1x in its rimmed circle, the name, the app's icon and line) over the card's body with the full-size letter; :long has the
+# whole text landed (9 lines and the bottom fade). The Talk list: the title, Recents' six rows on the glass, Harness's own 60 px icon under
+# Apps, the fade. Highest over four runs of this check (best of 7) on the Mac Studio: standby 63, ripple 250, orbit 134, page 198,
+# page:long 258, talk 213 host us; each number is 1.25 x that, so a 63 us screen is not failed by a few us of noise.
+needs:calm:standby 79
+needs:calm:orbit 168
+needs:page 248
+needs:page:long 323
+needs:talk 266
+# 2026-12-09 #4962 the Inbox mode's other two lists at T0: needs:agents:tab (‹, the tab's tile and name, six rows of an 80 px still pet,
+# the name, the status with its dot or equaliser, the mic, over the fade) and needs:tabs (‹, Harness's icon and title, "Tabs", the tabs'
+# rows: a 60 px gradient tile, the name, the count and ›). Highest over four runs of this check (best of 7) on the Mac Studio, with other
+# builders' work on it (load 10-13 of 24 cores): 226 and 149 host us; each number is 1.25 x that, as above.
+needs:agents:tab 283
+needs:tabs 186
+# 2026-12-09 #4962 pod_arc: a whole ring skips its slice test and the band's solid core its square root, pixel for pixel the same
+# (golden.sh, Pro and Max). Ripple measured 163..174 host us (was 247..266, at its 266 us limit under other builders' load: load
+# 7-15 of 24 cores), Orbit 89..96 (was 129..134), page 184..196 (was 189..198). Their baselines stay, as agent:be's and talk:be's
+# did when those got faster: 1.25 x Orbit's 91 would put its limit at 96, which a loaded run reaches.
+# 2026-12-10 #5094 Ripple goes; Orbit is re-centred on y 360 with no "All clear" (measured 89, was 93: its baseline stays). needs:calm:orbit:0 is
+# Orbit with nobody working: the rings, Claude asleep (the 145 x 99 pet at 1x, two eye covers, two lids) and the z's. Measured 99 host us
+# (load 11-15 of 24 cores); its baseline is Orbit's 168, so a full redraw asleep never costs more than Orbit's own limit allows. While
+# asleep only the 188 x 218 box at (286, 204) round the pet and the z's is rasterised, on each 200 ms step (test_ph_views.c,
+# views_test_needs_calm's asleep_redraws_only_its_box).
+needs:calm:orbit:0 168
+# 2026-12-11 #5141 the holiday look (1-25 December): agent:fw:xmas and agent:be:xmas are Claude's and Codex's rooms with the hat (one crisp
+# cell run over the pet, a flat fill per cell) and the 20 flakes of snow; tabs:working:xmas the Working card with three hats below 1x (each
+# glass pixel the cell under its centre). Measured 130, 171 and 133 host us against 116, 150 and 127 without the look (load 7 of 24 cores);
+# each number is 1.25 x that, as above.
+agent:fw:xmas 163
+agent:be:xmas 214
+tabs:working:xmas 166

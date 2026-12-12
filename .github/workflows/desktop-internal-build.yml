@@ -1,0 +1,243 @@
+name: Desktop internal build
+
+# A signed, notarized macOS build of any branch for testers — not a release. Nothing a running app
+# polls is touched, and nothing is tagged. The Flutter project lives under desktop/, so every job
+# that touches the tree runs with working-directory: desktop.
+#
+#   git push origin HEAD:internal/<name>                 # builds that commit, Debug off
+#   Actions -> Desktop internal build -> Run workflow    # any branch, with the flag below
+#
+# The run prints both .dmg links: as notices at the top of the run page, and in its summary. THIS
+# REPOSITORY IS PUBLIC, so that page is too — anyone who opens it can download the build. The path
+# carries 128 random bits and the bucket refuses anonymous listing (checked 2026-09-10), so a build is
+# reached through its run page or a forwarded link and not by guessing: unlisted, not private. The team
+# chose that on 2026-09-10 over a key-derived link only key holders could work out; if it ever stops
+# being acceptable, that is the design to go back to. Take a build back by deleting its prefix (the
+# summary says how); the upload step drops the release's year-long cache headers so a deletion sticks.
+#
+# Built by the release's own code, so it IS what a release would ship, flags aside:
+# scripts/build-macos-variants.py compiles once and pins each renderer (Intel on Skia, Apple Silicon
+# on Impeller). The same release uploader signs, notarizes, staples, checks Gatekeeper and uploads
+# to separate internal paths. Both variants' downloads are verified before links are handed out.
+# test_build=true exercises this complete path, then deletes only the run's disposable objects.
+#
+# Self-update is pinned OFF: DESKTOP_UPDATE_METADATA_URL names a manifest nothing ever writes, so the
+# updater finds nothing, forever. A tester stays on the build they were asked to test instead of being
+# moved onto the next public release; the next internal build is installed by its own link.
+#
+# The version is the one the next release would take (scripts/release-desktop.sh --dry-run): the
+# scripts insist on X.Y.Z, and with the updater pinned nothing compares it. The file name carries the
+# commit as well.
+
+on:
+  push:
+    branches: ['internal/**']
+  workflow_dispatch:
+    inputs:
+      debug_surface:
+        description: 'Show Settings > Debug and Tracking (HARNESS_DEBUG_SURFACE)'
+        type: boolean
+        default: false
+      test_build:
+        description: 'Verify the complete internal build, then delete only this run’s disposable artifacts'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  # Mints the OIDC token the auth step below exchanges for a short-lived GCP credential. It is a
+  # capability, not a secret: what it can reach is decided by the pool's attribute-condition and the
+  # service account's IAM bindings, not by this line.
+  id-token: write
+
+concurrency:
+  # A newer push to the same internal branch supersedes the build still notarizing — nobody is
+  # waiting on the old one. Never the release's group: an internal build must not queue behind a
+  # release, and must never cancel one.
+  group: desktop-internal-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GCS_BUCKET: archive.invalid   # the release scripts read this too
+
+jobs:
+  prepare:
+    # A branch deletion is a push too, and there is nothing left to build.
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      flutter_version: ${{ steps.plan.outputs.flutter_version }}
+      prefix: ${{ steps.plan.outputs.prefix }}
+      short_sha: ${{ steps.plan.outputs.short_sha }}
+      debug_surface: ${{ steps.plan.outputs.debug_surface }}
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # release-desktop.sh reads every tag and checks HEAD is on the branch
+          sparse-checkout: |
+            /desktop/scripts/release-desktop.sh
+            /.github/workflows/release-desktop.yml
+          sparse-checkout-cone-mode: false
+
+      - id: plan
+        # Through env, never `${{ }}` inline in run: — a ref name may carry quotes and $().
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          # A push has no inputs: it gets Debug off.
+          DEBUG_SURFACE: ${{ github.event_name != 'push' && inputs.debug_surface }}
+        run: |
+          set -euo pipefail
+          # The next release's version, by that script's own reasoning (tags AND the live manifest)
+          # rather than a second copy of it. --dry-run tags nothing and pushes nothing.
+          plan="$(BRANCH="$REF_NAME" bash scripts/release-desktop.sh --dry-run)"
+          version="$(printf '%s\n' "$plan" | sed -n 's/^  releasing  *\([0-9][0-9.]*\) .*/\1/p')"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::could not read the next version out of release-desktop.sh --dry-run"
+            printf '%s\n' "$plan"
+            exit 1
+          fi
+          # One toolchain for releases and internal builds: the pin is read out of
+          # release-desktop.yml, not restated here, where it would drift. Path is relative to the
+          # working directory (desktop/), hence the ../.
+          flutter="$(sed -n "s/^  FLUTTER_VERSION: '\([^']*\)'.*/\1/p" ../.github/workflows/release-desktop.yml)"
+          [ -n "$flutter" ] || { echo "::error::FLUTTER_VERSION not found in release-desktop.yml"; exit 1; }
+          # Keeps a build from being found by guessing: only its run page, or a forwarded link, leads to it.
+          token="$(openssl rand -hex 16)"
+          {
+            echo "version=$version"
+            echo "flutter_version=$flutter"
+            echo "prefix=harness/desktop-internal/$token"
+            echo "short_sha=${GITHUB_SHA::7}"
+            echo "debug_surface=$DEBUG_SURFACE"
+          } >> "$GITHUB_OUTPUT"
+
+  build-macos:
+    needs: prepare
+    runs-on: macos-15
+    timeout-minutes: 60   # two notarization submissions per build (zip, then dmg)
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      PREFIX: ${{ needs.prepare.outputs.prefix }}
+      DEBUG_SURFACE: ${{ needs.prepare.outputs.debug_surface }}
+      SHORT_SHA: ${{ needs.prepare.outputs.short_sha }}
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Match the release's complete Desktop source and packaging inputs.
+          sparse-checkout: |
+            /desktop/
+            /.github/actions/
+            /scripts/validate-change.py
+            /scripts/verify-desktop-release.py
+            /mobile/pubspec.lock
+          sparse-checkout-cone-mode: false
+
+      - uses: ./.github/actions/desktop-flutter
+        with:
+          version: ${{ needs.prepare.outputs.flutter_version }}
+
+      - uses: ./.github/actions/macos-signing
+        with:
+          certificate-base64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          certificate-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          keychain-password: ${{ secrets.KEYCHAIN_PASSWORD }}
+          apple-id: ${{ secrets.APPLE_ID }}
+          apple-team-id: ${{ secrets.APPLE_TEAM_ID }}
+          apple-app-password: ${{ secrets.APPLE_APP_PASSWORD }}
+
+      # GCP auth, WITHOUT a long-lived key wherever possible. The credential is used for exactly one
+      # thing in this workflow: writing this build's .zip/.dmg to the release bucket under its
+      # unlisted prefix, and resetting their cache headers afterwards.
+      #
+      # Same pool and provider as release.yml, and the SAME service account — this writes to
+      # archive.invalid, the bucket that one already publishes to, so there was no new GCP
+      # setup to do. Federation is the only path: the GCP_SA_KEY fallback and the key behind it were
+      # retired on 2026-09-17. Do not reintroduce a key.
+      - name: Authenticate to GCP (workload identity federation)
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
+        with:
+          # Avoid copying the SDK into a local cache this hosted job discards.
+          skip_tool_cache: ${{ runner.environment == 'github-hosted' }}
+
+      - name: Build once, publish both renderers and verify all four downloads
+        id: build
+        env:
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+          SIGN_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          export CDN_ASSET_BASE_URL="https://storage.googleapis.com/${GCS_BUCKET}"
+          python3 -I scripts/build-macos-variants.py "$VERSION" \
+            --metadata-prefix "$PREFIX" --artifact-prefix "$PREFIX" \
+            --artifact-suffix="-$VERSION-$SHORT_SHA" --verify-downloads \
+            --dart-define=HARNESS_DEBUG_SURFACE="$DEBUG_SURFACE" \
+            --dart-define=DESKTOP_UPDATE_METADATA_URL="https://storage.googleapis.com/${GCS_BUCKET}/harness/desktop-internal/no-updates.json"
+
+      - name: Make the internal artifacts removable
+        run: |
+          set -euo pipefail
+          # upload-desktop.sh uploads with a year-long immutable cache: right for a release path
+          # nobody ever changes, wrong for a build that may have to be taken back.
+          # `gcloud storage`, not gsutil: gsutil cannot use the external-account credential
+          # federation issues, and parallelises by default so `-m` has no equivalent.
+          gcloud storage objects update \
+            "gs://${GCS_BUCKET}/${PREFIX}/*.zip" "gs://${GCS_BUCKET}/${PREFIX}/*.dmg" \
+            --cache-control="private, max-age=0, no-store"
+
+      - name: Hand out the links
+        if: ${{ !inputs.test_build }}
+        run: |
+          set -euo pipefail
+          for variant in intel apple-silicon; do
+            artifact=Harness-macos
+            [[ "$variant" != apple-silicon ]] || artifact=Harness-macos-arm64
+            artifact="$artifact-$VERSION-$SHORT_SHA"
+            url="https://storage.googleapis.com/${GCS_BUCKET}/${PREFIX}/${artifact}.dmg"
+            sha="$(shasum -a 256 "build/macos-variants/$variant/Harness-macos-${VERSION}.dmg" | awk '{print $1}')"
+            echo "::notice title=macOS ${variant}::${url}"
+            {
+              echo "### macOS — ${variant} (universal)"
+              echo "**[${artifact}.dmg](${url})**"
+              echo "${VERSION} · \`${SHORT_SHA}\` on \`${GITHUB_REF_NAME}\` · Debug ${DEBUG_SURFACE} · self-update off"
+              echo "dmg sha256 \`${sha}\`"
+              echo "Unlisted, not private. Remove both builds with \`gcloud storage rm -r gs://${GCS_BUCKET}/${PREFIX}\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-build-timings
+          path: desktop/build/macos-variants/timing.json
+          if-no-files-found: ignore
+
+      - name: Remove this test build's disposable objects
+        if: ${{ always() && inputs.test_build }}
+        env:
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+        run: |
+          set -euo pipefail
+          [[ "$PREFIX" =~ ^harness/desktop-internal/[0-9a-f]{32}$ ]]
+          if [[ "$BUILD_OUTCOME" = success ]]; then
+            gcloud storage rm --recursive "gs://${GCS_BUCKET}/${PREFIX}/"
+          else
+            # An earlier failure may have produced no objects; this is still
+            # restricted to the new random prefix owned by this run.
+            gcloud storage rm --recursive "gs://${GCS_BUCKET}/${PREFIX}/" || true
+          fi
+
+      - name: Remove the signing keychain
+        if: always()
+        run: security delete-keychain "$KEYCHAIN_PATH" || true
