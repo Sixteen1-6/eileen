@@ -3,7 +3,7 @@
 //! `claude`), `voice` (forwarded to `eileen-speech.exe`), `trace`, `logs`, `incident`, `debug`,
 //! `mcp-probe` and `bench`. Only `incident show` runs so far.
 
-mod incident;
+pub(crate) mod incident;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -32,12 +32,15 @@ pub enum CliError {
     /// There are no incident bundles with both a manifest and a diagnostic lane.
     #[error("No incident has been captured yet.")]
     NoIncident,
-    /// The folder or its diagnostics could not be read. Paths can contain personal data.
+    /// The bundle could not be read. Paths can contain personal data.
     #[error("Could not read the incident ({0}).")]
     IncidentRead(std::io::ErrorKind),
-    /// The diagnostic lane exceeds the reader's memory budget.
-    #[error("The incident's events.jsonl is too large to summarise.")]
-    IncidentTooLarge,
+    /// A parser error could quote the user's note.
+    #[error("The incident manifest is invalid or its ID does not match the directory.")]
+    InvalidManifest,
+    /// One of the bundle's files exceeds the reader's memory budget.
+    #[error("The incident's {0} is too large to summarise.")]
+    IncidentTooLarge(&'static str),
     /// The diagnostic lane is empty or damaged.
     #[error("The incident's events.jsonl contains no readable spans or events.")]
     NoDiagnostics,

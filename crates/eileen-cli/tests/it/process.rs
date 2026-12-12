@@ -56,29 +56,16 @@ async fn a_command_says_it_is_not_built_yet_and_fails() {
     assert!(stderr.contains("`eileen status` is not built yet"), "it said: {stderr}");
 }
 
-#[tokio::test]
-async fn incident_show_last_reads_the_newest_bundle_in_the_selected_data_dir() {
-    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("show-{}", std::process::id()));
-    let incidents = root.join("incidents");
-    let newest = "inc_01K82Q8V7T0J4X3M2N8A5B6C7D";
-    let older = "inc_01K82Q9V7T0J4X3M2N8A5B6C7D";
-    fs::create_dir_all(incidents.join("pending")).unwrap();
-    let partial = incidents.join(format!("2026-10-22T15-31-02Z_{older}"));
-    fs::create_dir_all(&partial).unwrap();
-    fs::write(partial.join("events.jsonl"), "unfinished").unwrap();
-    let (success, stdout, stderr) = run_in(&["incident", "show", "last"], &root).await;
-    assert!(!success && stdout.is_empty(), "no incident yet");
-    assert!(stderr.contains("No incident"), "{stderr}");
+const NEWEST: &str = "inc_01K82Q8V7T0J4X3M2N8A5B6C7D";
+const OLDER: &str = "inc_01K82Q9V7T0J4X3M2N8A5B6C7D";
 
-    // Create the older capture second, followed by one with an impossible date.
-    // A copy or a restore can change directory timestamps.
-    for (day, id) in [(21, newest), (20, older), (32, older)] {
-        let dir = incidents.join(format!("2026-10-{day}T15-31-02Z_{id}"));
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(
-            dir.join("manifest.toml"),
-            format!(
-                r#"id = "{id}"
+fn capture(incidents: &Path, day: u8, id: &str) -> std::path::PathBuf {
+    let dir = incidents.join(format!("2026-10-{day}T15-31-02Z_{id}"));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("manifest.toml"),
+        format!(
+            r#"id = "{id}"
 trigger = "user_report"
 note = "private note"
 at = 1792510262000000
@@ -97,36 +84,108 @@ contains_audio = false
 redactions = 0
 dumps = []
 "#
-            ),
-        )
-        .unwrap();
-        fs::write(
-            dir.join("events.jsonl"),
-            r#"{"t":"event","process":"eileen","level":"ERROR","fields":{"message":"private error"}}"#,
-        )
-        .unwrap();
+        ),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("events.jsonl"),
+        r#"{"t":"event","process":"eileen","level":"ERROR","fields":{"message":"private error"}}"#,
+    )
+    .unwrap();
+    dir
+}
+
+#[tokio::test]
+async fn incident_show_last_reads_the_newest_bundle_in_the_selected_data_dir() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("show-{}", std::process::id()));
+    let incidents = root.join("incidents");
+    fs::create_dir_all(incidents.join("pending")).unwrap();
+    let partial = incidents.join(format!("2026-10-22T15-31-02Z_{OLDER}"));
+    fs::create_dir_all(&partial).unwrap();
+    fs::write(partial.join("events.jsonl"), "unfinished").unwrap();
+    let (success, stdout, stderr) = run_in(&["incident", "show", "last"], &root).await;
+    assert!(!success && stdout.is_empty(), "no incident yet");
+    assert!(stderr.contains("No incident"), "{stderr}");
+
+    // A copy or a restore can change directory timestamps.
+    let newest = capture(&incidents, 21, NEWEST);
+    for day in [20, 32] {
+        capture(&incidents, day, OLDER);
     }
     #[cfg(unix)]
     std::os::unix::fs::symlink(
-        incidents.join(format!("2026-10-20T15-31-02Z_{older}")),
-        incidents.join(format!("2026-10-23T15-31-02Z_{older}")),
+        incidents.join(format!("2026-10-20T15-31-02Z_{OLDER}")),
+        incidents.join(format!("2026-10-23T15-31-02Z_{OLDER}")),
     )
     .unwrap();
     for args in [&["incident", "show", "last"][..], &["incident", "show"][..]] {
         let (success, stdout, stderr) = run_in(args, &root).await;
         assert!(success && stderr.is_empty(), "{args:?} failed with {stderr}");
-        assert!(stdout.contains(newest) && !stdout.contains(older), "{stdout}");
-        let manifest = format!("incidents/2026-10-21T15-31-02Z_{newest}/manifest.toml");
+        assert!(stdout.contains(NEWEST) && !stdout.contains(OLDER), "{stdout}");
+        assert!(stdout.lines().any(|line| line == "Trigger user_report"), "{stdout}");
+        let manifest = format!("incidents/2026-10-21T15-31-02Z_{NEWEST}/manifest.toml");
         assert!(
             stdout.contains(&manifest) && !stdout.contains(root.to_string_lossy().as_ref()),
             "{stdout}"
         );
         assert!(stdout.contains("Errors 1") && !stdout.contains("private"), "{stdout}");
     }
-    let events = incidents.join(format!("2026-10-21T15-31-02Z_{newest}/events.jsonl"));
-    fs::write(events, "damaged").unwrap();
+    fs::write(newest.join("events.jsonl"), "damaged").unwrap();
     let (success, stdout, stderr) = run_in(&["incident", "show", "last"], &root).await;
     assert!(!success && stdout.is_empty(), "a broken capture must not select an older one");
     assert!(stderr.contains("no readable spans or events"), "{stderr}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn incident_show_checks_the_manifest_without_echoing_private_text() {
+    let root =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("manifest-{}", std::process::id()));
+    let incidents = root.join("incidents");
+    capture(&incidents, 20, OLDER);
+    let dir = capture(&incidents, 21, NEWEST);
+    let path = dir.join("manifest.toml");
+    let manifest = fs::read_to_string(&path).unwrap();
+    fs::write(&path, manifest.replace("user_report", "private\\ntrigger")).unwrap();
+    let (success, stdout, stderr) = run_in(&["incident", "show"], &root).await;
+    assert!(success && stderr.is_empty(), "{stderr}");
+    assert!(stdout.contains("Errors 1") && !stdout.contains("private"), "{stdout}");
+
+    for invalid in [
+        manifest.replace(NEWEST, OLDER),
+        String::from("note = 'private"),
+        format!("{manifest}{}", " ".repeat(1024 * 1024)),
+    ] {
+        fs::write(&path, invalid).unwrap();
+        let (success, stdout, stderr) = run_in(&["incident", "show"], &root).await;
+        assert!(!success && stdout.is_empty(), "invalid manifest accepted: {stdout}");
+        assert!(stderr.contains("manifest") && !stderr.contains("private"), "{stderr}");
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn only_an_unreadable_newer_directory_blocks_the_report() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let root =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("access-{}", std::process::id()));
+    let incidents = root.join("incidents");
+    let older = capture(&incidents, 20, OLDER);
+    let newer = capture(&incidents, 21, NEWEST);
+    for locked in [&older, &newer] {
+        let permissions = fs::metadata(locked).unwrap().permissions();
+        fs::set_permissions(locked, fs::Permissions::from_mode(0)).unwrap();
+        // A privileged test runner can still search a mode-zero directory.
+        let denied = locked.join("manifest.toml").try_exists().is_err();
+        let (success, stdout, stderr) = run_in(&["incident", "show"], &root).await;
+        fs::set_permissions(locked, permissions).unwrap();
+        if denied && locked == &newer {
+            assert!(!success && stdout.is_empty() && stderr.contains("Could not read"), "{stderr}");
+        } else {
+            assert!(success && stdout.contains(NEWEST), "{stdout} {stderr}");
+        }
+    }
     fs::remove_dir_all(root).unwrap();
 }

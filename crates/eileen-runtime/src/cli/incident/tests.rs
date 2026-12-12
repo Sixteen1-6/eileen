@@ -62,8 +62,9 @@ fn a_ring_dump_shows_turns_and_faults_without_personal_text() {
         String::from_utf8_lossy(&events).contains("private words"),
         "the canary reached the ring"
     );
-    let report = summary(ID, events.as_slice(), 64 * 1024).unwrap();
-    for field in ["watchdog_trip", "Turns 1", "Errors 1", "Restarts 1", "Stalls 1", "730 ms"] {
+    let report = summary(events.as_slice(), 64 * 1024).unwrap();
+    assert!(!report.contains("watchdog_trip"), "the manifest supplies the trigger");
+    for field in ["Turns 1", "Errors 1", "Restarts 1", "Stalls 1", "730 ms"] {
         assert!(report.contains(field), "{field} missing from {report}");
     }
     let row = report.lines().find(|line| line.contains(&id.to_string())).unwrap();
@@ -89,7 +90,7 @@ fn routes_use_process_local_parents_and_the_report_fits_one_screen() {
 broken
 "#,
     );
-    let report = summary(ID, lines.as_bytes(), 64 * 1024).unwrap();
+    let report = summary(lines.as_bytes(), 64 * 1024).unwrap();
     assert!(report.contains("Turns 30") && report.contains("Errors 1"), "{report}");
     assert!(report.contains("Skipped 1") && report.lines().count() < 24, "{report}");
     let last = TurnId::from_parts(30, 0).to_string();
@@ -103,13 +104,47 @@ broken
 }
 
 #[test]
+fn replay_and_worker_are_safe_routes_and_outcomes() {
+    for (route, shown) in [("replay", "replay"), ("worker", "worker"), ("private\n\u{1b}", "-")] {
+        let turn = TurnId::from_parts(10, 7);
+        let open = json!({"t":"open", "process":"eileen", "id":1, "name":names::TURN,
+                          "fields":{"turn_id":turn}});
+        let router = json!({"t":"open", "process":"eileen", "id":2, "parent":1,
+                            "name":names::ROUTER_DECIDE, "fields":{"route":route}});
+        let record = json!({"t":"record", "process":"eileen", "id":1, "fields":{"outcome":route}});
+        let events = format!("{open}\n{router}\n{record}");
+        let report = summary(events.as_bytes(), 4096).unwrap();
+        let row = report.lines().last().unwrap();
+        assert_eq!(
+            row.split_whitespace().collect::<Vec<_>>(),
+            [turn.to_string().as_str(), shown, shown]
+        );
+    }
+}
+
+#[test]
+fn invalid_utf8_only_loses_the_damaged_lines() {
+    let events = b"{\"t\":\"event\",\"level\":\"ERROR\"}\r\n\
+                   {\"t\":\"event\",\"level\":\"ERROR\",\"text\":\"\xff\"}\n\
+                   broken\n{\"t\":\"event\",\"level\":\"ERROR\"}\n\
+                   {\"t\":\"event\",\"text\":\"\xe2\x82";
+    let report = summary(events.as_slice(), 4096).unwrap();
+    assert!(report.contains("Errors 2"), "{report}");
+    assert!(report.contains("Skipped 3 unreadable lines."), "{report}");
+    assert_eq!(summary(b"\xff".as_slice(), 1), Err(CliError::NoDiagnostics));
+}
+
+#[test]
 fn an_oversized_or_unreadable_dump_never_reports_a_clean_run() {
     let data = br#"{"t":"event","level":"ERROR"}"#;
     let size = u64::try_from(data.len()).unwrap();
-    assert!(summary(ID, data.as_slice(), size).is_ok(), "at the limit");
-    assert_eq!(summary(ID, data.as_slice(), size - 1), Err(CliError::IncidentTooLarge));
+    assert!(summary(data.as_slice(), size).is_ok(), "at the limit");
+    assert_eq!(summary(data.as_slice(), size - 1), Err(CliError::IncidentTooLarge(super::EVENTS)));
     let lines = "\n".repeat(super::MAX_LINES + 1);
-    assert_eq!(summary(ID, lines.as_bytes(), super::MAX_BYTES), Err(CliError::IncidentTooLarge));
-    assert_eq!(summary(ID, [].as_slice(), size), Err(CliError::NoDiagnostics));
-    assert_eq!(summary(ID, "broken".as_bytes(), size), Err(CliError::NoDiagnostics));
+    assert_eq!(
+        summary(lines.as_bytes(), super::MAX_BYTES),
+        Err(CliError::IncidentTooLarge(super::EVENTS))
+    );
+    assert_eq!(summary([].as_slice(), size), Err(CliError::NoDiagnostics));
+    assert_eq!(summary("broken".as_bytes(), size), Err(CliError::NoDiagnostics));
 }

@@ -36,8 +36,8 @@ WAV source, the transcript stub and the stub harness.
   changes to its `spawn`, `ChildSpec` and `Child` (WP0 reviews them), and the `PathProbe` trait
   with its fake in `crates/eileen-platform` (decision D86), `TESTING.md`, `docs/DEBUGGING.md`,
   `scenarios/runtime/`, the fuzz targets `mcp_client_message`, `mcp_tool_arguments`,
-  `dispatch_line`, `worker_hook_payload`, `http_request` and `scenario_file` with their corpora
-  and regressions, and this file.
+  `dispatch_line`, `worker_hook_payload`, `http_request`, `incident_bundle` and `scenario_file`
+  with their corpora and regressions, and this file.
 
 ## Done when
 
@@ -165,11 +165,14 @@ Every pull request also meets the rules section 6.1 sets for every package.
   and the events `effect.unserved` and `component.ended`. Unit tests on paused tokio time, one
   with the real core (its speech load deadline fires through the driver at 120 s).
   `eileen run` still says it is not built: `wp2/s1-live` wires the composition root.
-- `wp2/incident-show` implements the incident summary in acceptance 6. `eileen incident show last`
-  reads the newest capture with a manifest and merged `events.jsonl`. It counts turns, errors, restarts
-  and stalls and shows the last 12 turns with routes and outcomes. Runtime tests use a real
-  ring dump and check that personal text stays out. The CLI test runs the binary against
-  temporary bundles. Incident assembly, `trace last` and the log ID smoke test remain open.
+- `wp2/incident-show` implements the incident summary in acceptance 6. `eileen incident show`
+  and `eileen incident show last` select the newest capture with both files. An access error
+  matters only if it could hide a newer capture. The reader checks the manifest ID and shows
+  a known trigger even when the guard lost the core's ring. It counts turns, errors, restarts
+  and stalls, shows the last 12 turns with routes and outcomes, and counts damaged lines.
+  Tests use a real ring dump and run the binary on temporary captures with private text.
+  The `incident_bundle` fuzz target covers names, manifests and diagnostics. Its corpus replays
+  on every OS. Incident assembly, `trace last` and the log ID smoke test remain open.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (this amendment).

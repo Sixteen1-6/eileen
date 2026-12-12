@@ -1,4 +1,4 @@
-//! Read the latest captured incident without starting the core. The manifest marks a bundle.
+//! Read the latest captured incident without starting the core.
 //! Its note and the diagnostic fields can contain personal text. Print only the validated
 //! bundle name, known labels, typed ids and numbers.
 
@@ -8,6 +8,7 @@ use std::io::{self, Read, Write as _};
 use std::path::{Path, PathBuf};
 
 use eileen_contracts::ids::{Date, IncidentId, TurnId};
+use eileen_contracts::record::IncidentManifest;
 use eileen_trace::{SpanRecord, names, ring};
 
 use super::CliError;
@@ -15,9 +16,13 @@ use super::CliError;
 #[cfg(test)]
 mod tests;
 
+const MANIFEST: &str = "manifest.toml";
+const EVENTS: &str = "events.jsonl";
+const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+
 // Allow for the core's 32 MB and the sidecars' 8 MB each. Bound the record count too,
 // because many tiny lines can cost far more to parse than their size on disk.
-const MAX_BYTES: u64 = 128 * 1024 * 1024;
+pub(crate) const MAX_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_LINES: usize = 1_000_000;
 const SHOWN_TURNS: usize = 12;
 
@@ -25,11 +30,17 @@ pub(super) fn show() -> Result<(), CliError> {
     let dir = data_dir(std::env::var_os)?.join("incidents");
     let (name, id) =
         latest(&dir).map_err(|e| CliError::IncidentRead(e.kind()))?.ok_or(CliError::NoIncident)?;
-    let events = fs::File::open(dir.join(&name).join("events.jsonl"))
-        .map_err(|e| CliError::IncidentRead(e.kind()))?;
-    let report = summary(id, events, MAX_BYTES)?;
-    writeln!(io::stdout().lock(), "{report}\nincidents/{name}/manifest.toml")
-        .map_err(|e| CliError::IncidentOutput(e.kind()))
+    let bundle = dir.join(&name);
+    let open = |file: &str| {
+        fs::File::open(bundle.join(file)).map_err(|e| CliError::IncidentRead(e.kind()))
+    };
+    let trigger = manifest_trigger(id, open(MANIFEST)?)?;
+    let report = summary(open(EVENTS)?, MAX_BYTES)?;
+    writeln!(
+        io::stdout().lock(),
+        "Incident {id}\nTrigger {trigger}\n{report}\nincidents/{name}/{MANIFEST}"
+    )
+    .map_err(|e| CliError::IncidentOutput(e.kind()))
 }
 
 fn data_dir(var: impl Fn(&'static str) -> Option<OsString>) -> Result<PathBuf, CliError> {
@@ -59,20 +70,30 @@ fn latest(dir: &Path) -> io::Result<Option<(String, IncidentId)>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         result => result?,
     };
-    let mut latest = None;
+    // An inaccessible directory competes in the same order as a complete capture.
+    // Only the newest one's error matters, whatever order read_dir returns.
+    let mut latest: Option<(String, io::Result<IncidentId>)> = None;
     for entry in entries {
         let entry = entry?;
         let Ok(name) = entry.file_name().into_string() else { continue };
         let Some(id) = bundle_id(&name) else { continue };
-        if !entry.file_type()?.is_dir() {
+        if latest.as_ref().is_some_and(|(best, _)| name <= *best) {
             continue;
         }
-        let path = entry.path();
-        if regular(&path.join("manifest.toml"))? && regular(&path.join("events.jsonl"))? {
-            latest = latest.max(Some((name, id)));
+        match complete(&entry) {
+            Ok(false) => continue,
+            Ok(true) => latest = Some((name, Ok(id))),
+            Err(error) => latest = Some((name, Err(error))),
         }
     }
-    Ok(latest)
+    latest.map(|(name, id)| id.map(|id| (name, id))).transpose()
+}
+
+fn complete(entry: &fs::DirEntry) -> io::Result<bool> {
+    let path = entry.path();
+    Ok(entry.file_type()?.is_dir()
+        && regular(&path.join(MANIFEST))?
+        && regular(&path.join(EVENTS))?)
 }
 
 fn regular(path: &Path) -> io::Result<bool> {
@@ -83,7 +104,7 @@ fn regular(path: &Path) -> io::Result<bool> {
 }
 
 /// Section 4.3 of the observability report uses `2026-10-20T15-31-02Z_inc_<ulid>`.
-fn bundle_id(name: &str) -> Option<IncidentId> {
+pub(crate) fn bundle_id(name: &str) -> Option<IncidentId> {
     let (stamp, id) = name.split_once("Z_")?;
     let (date, time) = stamp.split_once('T')?;
     date.parse::<Date>().ok()?;
@@ -103,22 +124,51 @@ fn bundle_id(name: &str) -> Option<IncidentId> {
     id.parse().ok()
 }
 
-fn summary(id: IncidentId, events: impl Read, limit: u64) -> Result<String, CliError> {
-    let mut text = String::new();
-    let mut bounded = events.take(limit.saturating_add(1));
-    bounded.read_to_string(&mut text).map_err(|e| CliError::IncidentRead(e.kind()))?;
-    if bounded.limit() == 0 || text.lines().nth(MAX_LINES).is_some() {
-        return Err(CliError::IncidentTooLarge);
+fn read_bounded(file: impl Read, name: &'static str, limit: u64) -> Result<Vec<u8>, CliError> {
+    let mut bytes = Vec::new();
+    let mut bounded = file.take(limit.saturating_add(1));
+    bounded.read_to_end(&mut bytes).map_err(|e| CliError::IncidentRead(e.kind()))?;
+    if bounded.limit() == 0 {
+        return Err(CliError::IncidentTooLarge(name));
+    }
+    Ok(bytes)
+}
+
+/// The guard can assemble the incident without the core's capture span.
+pub(crate) fn manifest_trigger(id: IncidentId, file: impl Read) -> Result<&'static str, CliError> {
+    const TRIGGERS: &[&str] = &[
+        "user_report",
+        "explain",
+        "panic",
+        "crash",
+        "watchdog_trip",
+        "supervisor_kill",
+        "soft_assertion",
+    ];
+    let bytes = read_bounded(file, MANIFEST, MAX_MANIFEST_BYTES)?;
+    let manifest: IncidentManifest =
+        toml::from_slice(&bytes).map_err(|_| CliError::InvalidManifest)?;
+    if manifest.id != id {
+        return Err(CliError::InvalidManifest);
+    }
+    Ok(TRIGGERS.iter().copied().find(|&t| t == manifest.trigger).unwrap_or("-"))
+}
+
+pub(crate) fn summary(events: impl Read, limit: u64) -> Result<String, CliError> {
+    let bytes = read_bounded(events, EVENTS, limit)?;
+    let lines = bytes.split_inclusive(|&byte| byte == b'\n');
+    if lines.clone().nth(MAX_LINES).is_some() {
+        return Err(CliError::IncidentTooLarge(EVENTS));
     }
 
     // The ring reader merges fields recorded after a span opened, including turn outcomes.
-    let parsed = ring::parse_lines(text.lines());
+    let mut invalid_utf8 = 0;
+    let mut parsed = ring::parse_lines(
+        lines.filter_map(|line| str::from_utf8(line).inspect_err(|_| invalid_utf8 += 1).ok()),
+    );
+    parsed.skipped += invalid_utf8;
     if parsed.spans.is_empty() && parsed.events.is_empty() {
         return Err(CliError::NoDiagnostics);
-    }
-    let mut lines = vec![format!("Incident {id}")];
-    if let Some(trigger) = parsed.spans.iter().rev().find_map(|s| capture_trigger(s, id)) {
-        lines.push(format!("Trigger {trigger}"));
     }
 
     let turns = parsed.spans.iter().filter(|s| s.name == names::TURN);
@@ -129,9 +179,9 @@ fn summary(id: IncidentId, events: impl Read, limit: u64) -> Result<String, CliE
     let longest = stalls.clone().filter_map(|s| s.fields.get("late_ms")?.as_u64()).max();
     let stalls = stalls.count();
     let delay = longest.map(|ms| format!(" (longest {ms} ms)")).unwrap_or_default();
-    lines.push(format!(
+    let mut lines = vec![format!(
         "Turns {count}   Errors {errors}   Restarts {restarts}   Stalls {stalls}{delay}"
-    ));
+    )];
     if parsed.skipped > 0 {
         let noun = if parsed.skipped == 1 { "line" } else { "lines" };
         lines.push(format!("Skipped {} unreadable {noun}.", parsed.skipped));
@@ -153,28 +203,8 @@ fn label<'a>(span: &'a SpanRecord, key: &str, known: &[&str]) -> Option<&'a str>
     span.fields.get(key)?.as_str().filter(|value| known.contains(value))
 }
 
-fn capture_trigger(span: &SpanRecord, id: IncidentId) -> Option<&str> {
-    if span.name != names::INCIDENT_CAPTURE
-        || span.fields.get("incident_id")?.as_str()?.parse::<IncidentId>().ok()? != id
-    {
-        return None;
-    }
-    label(
-        span,
-        "trigger",
-        &[
-            "user_report",
-            "explain",
-            "panic",
-            "crash",
-            "watchdog_trip",
-            "supervisor_kill",
-            "soft_assertion",
-        ],
-    )
-}
-
 fn turn_row(turn: &SpanRecord, spans: &[SpanRecord]) -> String {
+    const ROUTES: &[&str] = &["fast_path", "replay", "brain", "worker"];
     let id = turn
         .fields
         .get("turn_id")
@@ -185,12 +215,9 @@ fn turn_row(turn: &SpanRecord, spans: &[SpanRecord]) -> String {
     let decision = spans.iter().rev().find(|s| {
         s.name == names::ROUTER_DECIDE && s.process == turn.process && s.parent == Some(turn.id)
     });
-    let route = decision.and_then(|s| label(s, "route", &["fast_path", "brain"])).unwrap_or("-");
-    let outcome = label(
-        turn,
-        "outcome",
-        &["fast_path", "brain", "answered", "failed", "cancelled", "interrupted"],
-    )
-    .unwrap_or("-");
+    let route = decision.and_then(|s| label(s, "route", ROUTES)).unwrap_or("-");
+    let outcome = label(turn, "outcome", ROUTES)
+        .or_else(|| label(turn, "outcome", &["answered", "failed", "cancelled", "interrupted"]))
+        .unwrap_or("-");
     format!("{id:<31}  {route:<12}  {outcome}")
 }

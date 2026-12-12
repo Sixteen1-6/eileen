@@ -1,7 +1,37 @@
-//! The entry points of the fuzz targets this crate owns (BUILD.md section 4.7):
-//! `worker_hook_payload` (hook bodies) and `http_request` (the loopback HTTP parser, which fails
-//! closed). Stubs until WP2 builds the parsers; each then returns `Err` naming the invariant an
-//! input broke, and its seed corpus replays as a test.
+//! Runtime fuzz targets (BUILD.md section 4.7). A rejected input is ordinary. Only a broken
+//! invariant returns an error, both here and when the corpus replays as a test.
+
+use eileen_contracts::ids::IncidentId;
+
+use crate::cli::incident;
+
+/// Try the bytes as a directory name, a manifest and a diagnostic lane independently.
+/// A malformed name must never let a path separator or terminal control into the report.
+pub fn incident_bundle(data: &[u8]) -> Result<(), &'static str> {
+    if let Ok(name) = str::from_utf8(data)
+        && let Some(id) = incident::bundle_id(name)
+    {
+        let stamp = name.strip_suffix(&format!("Z_{id}")).ok_or("incident ID changed")?;
+        if stamp.len() != "YYYY-MM-DDThh-mm-ss".len()
+            || !stamp.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'-' | b'T'))
+        {
+            return Err("unsafe incident name");
+        }
+    }
+    let id = IncidentId::from_parts(0, 0);
+    if let Ok(trigger) = incident::manifest_trigger(id, data)
+        && !trigger.bytes().all(|b| b.is_ascii_lowercase() || matches!(b, b'_' | b'-'))
+    {
+        return Err("unsafe incident trigger");
+    }
+    if let Ok(report) = incident::summary(data, incident::MAX_BYTES)
+        && (report.lines().count() > 20
+            || !report.bytes().all(|b| b.is_ascii_graphic() || matches!(b, b' ' | b'\n')))
+    {
+        return Err("incident summary exceeds one screen or contains unsafe text");
+    }
+    Ok(())
+}
 
 /// One hook body from a worker. The stub accepts every input.
 #[expect(
