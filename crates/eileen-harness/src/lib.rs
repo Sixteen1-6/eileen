@@ -22,7 +22,7 @@
 //!   installer's layout, with its version and the D77 floor ([`locate::MIN_CLI`]).
 //! - `eileen doctor claude` ([`cli::doctor`]): the CLI found, its version, `claude auth status`
 //!   by exit code, the running sessions' versions and the toolchains a worker sees.
-//! - The `stream_json_line` and `control_message` fuzz targets' entries (`fuzz_entry`).
+//! - The `stream_json_line`, `control_message` and `cli_locate` targets in `fuzz_entry`.
 //!
 //! # Does not own
 //!
@@ -115,7 +115,7 @@
 //!   against a scripted probe runner, its supervised runner against
 //!   this test binary run again as a chatty child
 //!   (`cli::doctor::tests::the_supervised_runner_reads_a_real_child_to_its_exit`: exit code,
-//!   the 4 KB cap on standard output, standard error drained), the two fuzz targets with their
+//!   the 4 KB cap on standard output, standard error drained), the three fuzz targets with their
 //!   corpora replayed in `it::fuzz_corpus`, and `real_claude::` tests on the owner's PC
 //!   (`it::real_claude`: the worker's start against the signed-in CLI). The
 //!   kill when a probe's deadline passes is dropping the supervised child, which

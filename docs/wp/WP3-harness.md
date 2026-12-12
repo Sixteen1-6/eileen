@@ -28,8 +28,8 @@ slice.
 - Branch: `wp3/<topic>`; the slice's pull request is `wp3/worker-brain`.
 - Depends on: WP0 phase A. Wave: W1. Desktop: no.
 - Owns: `crates/eileen-harness`, `crates/eileen-stub-harness`, `tests/harness-scripts/`,
-  `scenarios/claude/`, the fuzz targets `stream_json_line`, `control_message` and
-  `stub_script` with their corpora and regressions, and this file.
+  `scenarios/claude/`, the fuzz targets `stream_json_line`, `control_message`, `stub_script`
+  and `cli_locate` with their corpora and regressions, and this file.
 
 ## Done when
 
@@ -376,6 +376,13 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `float_roundtrip` in every build. Unit tests in `eileen-stub-harness::fuzz_entry::tests`
   cover the float that exposed the rounding error in #157 and reject a change in an event's
   cost from `0.30000000000000004` to `0.3`, which the old tolerance accepted.
+- `wp3/fuzz-cli-locate` adds `cli_locate` for the version output, npm shims and `package.json`
+  that identify the installed CLI. `eileen-harness::it::fuzz_corpus` replays the seeds and
+  regressions and exercises the 64 KiB file limit in memory. The shim reader now takes
+  complete quoted paths in file order, so it skips a truncated path and distinguishes
+  `$basedir` from a longer variable name. A package with invalid UTF-8 gives no version,
+  leaving the doctor to ask the CLI. A follow-up amendment adds the target to BUILD.md
+  section 4.7 and WP3's list in section 6.5.
 
 ## Surprises
 

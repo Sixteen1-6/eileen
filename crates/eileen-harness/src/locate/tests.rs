@@ -90,6 +90,36 @@ fn version(text: &str) -> ClaudeVersion {
 }
 
 #[test]
+fn a_truncated_shim_has_no_quoted_target() {
+    let text = include_str!("../../../../fuzz/regressions/cli_locate/shim-truncated");
+    assert_eq!(super::shim_targets(text, Path::new("npm")).next(), None);
+}
+
+#[test]
+fn a_longer_variable_is_not_basedir() {
+    let text = include_str!("../../../../fuzz/regressions/cli_locate/shim-variable");
+    assert_eq!(super::shim_targets(text, Path::new("npm")).next(), None);
+}
+
+#[test]
+fn shim_targets_follow_the_file_order() {
+    let text = include_str!("../../../../fuzz/regressions/cli_locate/shim-order");
+    let dir = Path::new("npm");
+    let targets = Vec::from_iter(super::shim_targets(text, dir));
+    assert_eq!(targets, [dir.join("a").join("claude.exe"), dir.join("claude.exe")]);
+}
+
+#[test]
+fn invalid_utf8_in_package_json_gives_no_version() {
+    let scratch = Scratch::new();
+    let (_, exe) = npm_layout(&scratch, "2.1.304");
+    let bytes = include_bytes!("../../../../fuzz/regressions/cli_locate/package-invalid-utf8");
+    let package = scratch.path().join("npm/node_modules/@anthropic-ai/claude-code/package.json");
+    fs::write(package, bytes).unwrap();
+    assert_eq!(super::layout_version(&exe), None, "the metadata is not valid JSON");
+}
+
+#[test]
 fn the_npm_shim_resolves_to_the_real_binary() {
     let scratch = Scratch::new();
     let (shim, exe) = npm_layout(&scratch, "2.1.304");
