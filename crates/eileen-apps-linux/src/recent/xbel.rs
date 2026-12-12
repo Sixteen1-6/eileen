@@ -305,6 +305,15 @@ mod tests {
     use crate::FileError;
 
     #[test]
+    fn a_literal_nul_in_an_href_is_invalid_xml() {
+        let bytes = include_bytes!("../../../../fuzz/regressions/recent_xbel/nul-in-href");
+        assert!(
+            matches!(read_bookmarks(bytes.as_slice()), Err(FileError::Invalid { .. })),
+            "a literal NUL must not reach a file path"
+        );
+    }
+
+    #[test]
     fn a_file_that_is_not_utf8_or_ends_early_is_broken() {
         let broken = |bytes: &[u8]| match read_bookmarks(bytes) {
             Err(FileError::Invalid { what: "recently-used.xbel", detail }) => {

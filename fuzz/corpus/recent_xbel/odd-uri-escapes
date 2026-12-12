@@ -1,0 +1,9 @@
+<xbel>
+  <bookmark href="file:///a%2fb" added="19700101T000000Z"/>
+  <bookmark href="file:///a%00b" added="19700101T000000Z"/>
+  <bookmark href="file:///%FF" added="19700101T000000Z"/>
+  <bookmark href="file:///a%2" added="19700101T000000Z"/>
+  <bookmark href="file:///a%zz" added="19700101T000000Z"/>
+  <bookmark href="file://remote/share" added="19700101T000000Z"/>
+  <bookmark href="FILE://LocalHost/%252F%3f%23&amp;%c3%A9?x#part" added="19700101T000000Z"/>
+</xbel>

@@ -1,0 +1,12 @@
+<xbel xmlns:b="http://www.freedesktop.org/standards/desktop-bookmarks">
+  <bookmark href="file:/leap" added="2026-02-29T12:00:00Z"/>
+  <bookmark href="file:/zone" modified="2026-10-21T16:40:11+25:00"/>
+  <bookmark href="file:/fraction" visited="20261021T164011.Z"/>
+  <bookmark href="file:/app" added="19700101T000000Z">
+    <info><metadata owner="http://freedesktop.org"><b:applications>
+      <b:application name="Viewer" modified="2026-10-21T16:40:11"/>
+    </b:applications></metadata></info>
+  </bookmark>
+  <bookmark href="file:/first" added="0001-01-01T00:00:00+24:59"/>
+  <bookmark href="file:/last" visited="99991231T235959,9999999999999999999-2459"/>
+</xbel>
