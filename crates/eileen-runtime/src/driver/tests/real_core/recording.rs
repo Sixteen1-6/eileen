@@ -1,4 +1,6 @@
-//! What the recording writer can recover, including strings it moved into blobs.
+//! What a written recording keeps of speech (section 2.12), read back through the writer and
+//! its blobs: a placeholder for a final the bus did not hear, no partial text, no call words and
+//! nothing off the record.
 
 use std::sync::Arc;
 
@@ -17,7 +19,6 @@ use super::super::{InputLane, on_paused_time};
 use super::{
     CoreConfig, Driver, Limits, Probes, Resolver, Shutdown, envelope, next_seen, nz, ports, setup,
 };
-use crate::driver::InputWindow;
 
 fn partial(turn: TurnId, words: &str) -> Input {
     Input::Voice(VoiceEvent::Partial { turn, text: Personal::new(words.into()), stable: true })
@@ -49,18 +50,6 @@ fn capture(inputs: &[Input]) -> Arc<InputLane> {
         });
     }
     lane
-}
-
-// The raw conversion used by recorded().
-impl InputWindow {
-    fn recording_lines(
-        &self,
-        _: &[Envelope<BusEvent>],
-        _: &PrivacyConfig,
-        _: &Redactor,
-    ) -> impl Iterator<Item = RecordLine> {
-        self.records.iter().map(|r| RecordLine::Input(Box::new((**r).clone())))
-    }
 }
 
 fn saved_inputs(lines: impl Iterator<Item = RecordLine>) -> Vec<Input> {
@@ -109,23 +98,29 @@ fn only_heard_with_the_same_turn_and_words_keeps_a_final() {
     let words = "two\u{2003}more   chairs";
     let window = capture(&[end(turn, words)]).snapshot();
     let heard = |text: &str| BusEvent::Heard { text: Personal::new(text.into()) };
-    let events = [
-        (None, heard(words)),
-        (Some(TurnId::from_parts(1, 3)), heard(words)),
-        (Some(turn), heard("different words")),
-        (Some(turn), BusEvent::TurnRouted { route: TurnRoute::Brain, reason: "brain".into() }),
-    ]
-    .map(|(turn, body)| Envelope {
+    let event = |turn, body| Envelope {
         seq: 1,
         at: WallTime(123),
         mono: MonoTime(1),
         ctx: TraceCtx { turn, ..TraceCtx::default() },
         body,
-    });
+    };
+    let mut events = vec![
+        event(None, heard(words)),
+        event(Some(TurnId::from_parts(1, 3)), heard(words)),
+        event(Some(turn), heard("different words")),
+        event(Some(turn), BusEvent::TurnRouted { route: TurnRoute::Brain, reason: "brain".into() }),
+    ];
+    let saved = |events: &[Envelope<BusEvent>]| {
+        saved_inputs(window.recording_lines(events, &PrivacyConfig::default(), &Redactor::new()))
+    };
     assert_eq!(
-        saved_inputs(window.recording_lines(&events, &PrivacyConfig::default(), &Redactor::new())),
-        [end(turn, "[not addressed, 3 words]")]
+        saved(&events),
+        [end(turn, "[not addressed, 3 words]")],
+        "no Heard of this turn with these words, and any run of white space parts two words"
     );
+    events.push(event(Some(turn), heard(words)));
+    assert_eq!(saved(&events), [end(turn, words)], "heard as said");
 }
 
 #[test]
@@ -144,6 +139,18 @@ fn opting_in_keeps_redacted_finals_but_no_partials_or_call_words() {
     let window = lane.snapshot();
     let redactor = Arc::new(Redactor::new());
     let _guard = redactor.add_literal("canary-phrase").unwrap();
+    assert_eq!(
+        saved_inputs(window.recording_lines(&[], &PrivacyConfig::default(), &redactor)),
+        [
+            partial(turn, ""),
+            end(turn, "[not addressed, 2 words]"),
+            mic(true),
+            partial(call, ""),
+            end(call, ""),
+            mic(false),
+        ],
+        "a call's final has no words to count"
+    );
     let mut privacy = PrivacyConfig { keep_unaddressed: true, ..PrivacyConfig::default() };
     assert_eq!(
         saved_inputs(window.recording_lines(&[], &privacy, &redactor)),

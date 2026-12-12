@@ -1,15 +1,18 @@
 //! Capture at the step boundary, where microphone changes and speech have a single order.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
+use eileen_contracts::bus::BusEvent;
+use eileen_contracts::config::PrivacyConfig;
 use eileen_contracts::core_io::{ActivityEvent, Input};
-use eileen_contracts::ids::{Envelope, Personal};
-use eileen_contracts::record::InputRecord;
+use eileen_contracts::ids::{Envelope, Personal, TurnId};
+use eileen_contracts::record::{InputRecord, RecordLine};
 use eileen_contracts::speech::VoiceEvent;
 use eileen_rt::channel;
+use eileen_trace::Redactor;
 use tokio::sync::broadcast;
 
 use super::Driver;
@@ -20,7 +23,8 @@ impl Driver {
     ///
     /// The lane keeps the newest `capacity` steps independently of the component queue.
     /// Calling this again replaces the lane. Dropping the last handle stops recording.
-    /// Call transcripts have empty text. Apply section 2.12 to other speech before writing it.
+    /// Call transcripts have empty text. Other speech is as the core heard it, so write the
+    /// lane through [`InputWindow::recording_lines`].
     #[must_use]
     pub fn record_inputs(&mut self, capacity: NonZeroUsize) -> Arc<InputLane> {
         let lane = Arc::new(InputLane { capacity, window: Mutex::default() });
@@ -62,6 +66,55 @@ impl fmt::Debug for InputWindow {
             .field("evicted", &self.evicted)
             .field("records", &self.records.len())
             .finish()
+    }
+}
+
+impl InputWindow {
+    /// The lines to write when the lane goes to disk for an incident, a recording or a saved
+    /// scenario (sections 2.12 and 2.13). `events` are the bus events of the same run. A final
+    /// transcript keeps its words only when `events` holds its `Heard`, with the same turn and
+    /// the same words, so a missing event costs the replay those words, never the user privacy.
+    ///
+    /// - Off the record, nothing is written.
+    /// - A partial transcript never leaves the core, so its text is empty.
+    /// - A final the bus did not hear reads "[not addressed, n words]", which no grammar or
+    ///   name rule matches, unless the user opted in with `keep_unaddressed`.
+    /// - The words a final keeps go through `redactor`.
+    /// - Call speech is already empty in the lane and stays empty.
+    ///
+    /// Every stamp and every other field stays as the core saw it, and the lane is unchanged.
+    pub fn recording_lines<'a>(
+        &'a self,
+        events: &'a [Envelope<BusEvent>],
+        privacy: &PrivacyConfig,
+        redactor: &'a Redactor,
+    ) -> impl Iterator<Item = RecordLine> + use<'a> {
+        let heard: BTreeSet<(TurnId, &str)> = events
+            .iter()
+            .filter_map(|event| match (&event.body, event.ctx.turn) {
+                (BusEvent::Heard { text }, Some(turn)) => Some((turn, text.get().as_str())),
+                _ => None,
+            })
+            .collect();
+        let keep_unaddressed = privacy.keep_unaddressed;
+        let steps = if privacy.off_the_record { 0 } else { self.records.len() };
+        self.records.range(..steps).map(move |record| {
+            let InputRecord { seq, at, mono, ctx, ref input } = **record;
+            let mut written = without_words(input);
+            if let (
+                Input::Voice(VoiceEvent::EndOfTurn { turn, text: said, .. }),
+                Input::Voice(VoiceEvent::EndOfTurn { text, .. }),
+            ) = (input, &mut written)
+                && !said.get().is_empty()
+            {
+                let said = said.get();
+                let kept = keep_unaddressed || heard.contains(&(*turn, said.as_str()));
+                let words =
+                    if kept { redactor.redact(said).into_owned() } else { placeholder(said) };
+                *text = Personal::new(words);
+            }
+            RecordLine::Input(Box::new(InputRecord { seq, at, mono, ctx, input: written }))
+        })
     }
 }
 
@@ -112,8 +165,9 @@ impl Recorder {
     }
 }
 
-/// Section 2.12 rules out even an in-memory copy of call speech. Keep the step and its
-/// metadata without copying the transcript or changing the input the core receives.
+/// The step with its transcript's text empty and every other field kept. Section 2.12 rules out
+/// even an in-memory copy of call speech, so this copies no words, and it never changes the
+/// input the core receives.
 fn without_words(input: &Input) -> Input {
     if let Input::Voice(VoiceEvent::Partial { turn, stable, .. }) = *input {
         return Input::Voice(VoiceEvent::Partial { turn, text: Personal::default(), stable });
@@ -141,4 +195,9 @@ fn without_words(input: &Input) -> Input {
         });
     }
     input.clone()
+}
+
+/// What a written final says in place of words not addressed to Eileen (section 2.13).
+fn placeholder(words: &str) -> String {
+    format!("[not addressed, {} words]", words.split_whitespace().count())
 }
