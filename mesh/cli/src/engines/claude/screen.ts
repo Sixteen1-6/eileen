@@ -1,0 +1,117 @@
+import { activity } from './activity.js'
+import type { EngineScreen, PaneTakeover, PaneView } from '../facets/screen.js'
+import { claudeBoxBottom, inspectPane, paneModal as readModal, stripAnsi } from '../kit/pane.js'
+import { locateQuestionPane, parseRow } from '../kit/questionPane.js'
+import { assembleScreen } from '../kit/screen.js'
+import { earlierDialogEnd } from '../../lib/dialogEnd.js'
+import { maskPaneView } from '../../lib/paneQuestionMask.js'
+import { SgrCarry } from '../../lib/sgrCarry.js'
+import { composerState } from './composer.js'
+import { policy } from './submissionPolicy.js'
+
+export function questionPane(capture: string): PaneView {
+  const found = locateQuestionPane(capture)
+  if (!found) return null
+  // Claude Code draws a live dialog in its prompt box's place, nothing ruled under it. A footer over a box is an answered
+  // dialog's, left in the scrollback; one inside the box, between its `❯` row and its bottom rule, is a draft quoting a
+  // dialog, which was announced as a question and held every message (#4872).
+  const rows = capture.split('\n')
+  if (claudeBoxBottom(rows) > found.at || composerState(rows.slice(found.at + 1).join('\n')) !== 'absent') return null
+  // A pane that starts at the dialog's row 1 has cut its question line, as Claude Code's fullscreen renderer cuts a dialog
+  // taller than its pane (#4872): open, and too little to announce. Under the dialog's own rule a blank question is a
+  // repaint, read again at the next look (lib/askQuestion.spec.ts), so only the cut one is partial.
+  const view = found.view?.kind === 'question' && !found.view.question && startsAtRowOne(capture) ? { ...found.view, partial: true } : found.view
+  return maskPaneView(view, capture, questionTab(capture, found.at))
+}
+
+function startsAtRowOne(capture: string): boolean {
+  const first = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n').find((line) => line.trim())
+  return parseRow(first ?? '')?.number === '1'
+}
+
+/** The tab bar over a dialog of several questions, one tab each (`☐` open, `☒` answered), then Submit:
+ *  `←  ☒ Deploy  ☐ Rotate  ✔ Submit  →` (lib/__fixtures__/question-tabs.txt). */
+const TAB_BAR = /^←\s.*\s→$/
+/** How far above the line its dialog is anchored on a tab bar can be: the dialog's rows (40 lines) and its question
+ *  (12), as kit/questionPane.ts reads them. */
+const TAB_BAR_REACH = 52
+
+/**
+ * The place, from 1, of the question on screen among its dialog's questions: null when its tab bar holds fewer than
+ * two, or paints none as the current one. Claude Code paints the current tab on a background, as it paints a lone
+ * question's (`ESC[48;5;153m ☐ Drink ESC[49m`, lib/__fixtures__/question-single.txt); the glyphs cannot tell it, since a
+ * person may go back to an answered tab. A capture's SGR is a diff (lib/sgrCarry.ts), so the rows above the bar are
+ * read for the state it starts in.
+ */
+function questionTab(capture: string, at: number): number | null {
+  const rows = capture.split('\n')
+  const plain = (row: string) => stripAnsi(row).replace(/\u00a0/g, ' ')
+  let bar = -1
+  for (let i = at; i >= 0 && at - i <= TAB_BAR_REACH; i--) {
+    if (TAB_BAR.test(plain(rows[i]).trim())) { bar = i; break }
+  }
+  if (bar < 0 || (plain(rows[bar]).match(/[☐☒]/g)?.length ?? 0) < 2) return null
+  // A bar above an earlier dialog's end is that dialog's, left in the scrollback. Looked for only once a bar is found:
+  // read for every dialog, it doubled the time a question takes to read.
+  if (earlierDialogEnd(rows.slice(0, at + 1).map(plain), at, at - bar) > bar) return null
+  const sgr = new SgrCarry()
+  for (const row of rows.slice(0, bar)) sgr.feed(row)
+  // The bar's runs of text between its SGR, each painted one way: the first tab in a filled run is the current one.
+  let place = 0
+  for (const [, code, text] of rows[bar].matchAll(/(\u001b\[[0-9;:]*m)|([^\u001b]+|\u001b)/g)) {
+    if (code) { sgr.feed(code); continue }
+    const tabs = text.match(/[☐☒]/g)?.length ?? 0
+    if (tabs > 0 && sgr.filled) return place + 1
+    place += tabs
+  }
+  return null
+}
+export const inspectRuntimePane = (capture: string) => inspectPane('claude', capture, takeover)
+export const paneModal = (capture: string) => readModal('claude', capture, takeover)
+export const screen: EngineScreen = {
+  inspect: capture => assembleScreen('claude', capture, inspectRuntimePane(capture), questionPane(capture),
+    paneModal(capture), composerState(capture), activity(capture), false, policy.typesWhileBusy),
+}
+
+function takeover(capture: string): PaneTakeover | null {
+  const lines = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
+  const bottom = lines.filter(line => line.trim()).slice(-3)
+  // Below the prompt box's bottom rule, as kit/pane.ts reads Claude Code's other dialogs: with the box not found, under a
+  // titled rule (`/rename`, task #2428) or on Windows under its `>` box, the trust question quoted in the transcript read
+  // as the trust dialog open, and read from the `❯` row down, a draft quoting it did (#4820). With no box, a dialog is
+  // drawn in its place: looked for anywhere on the screen.
+  const composer = claudeBoxBottom(lines)
+  const shown = (...patterns: RegExp[]) => patterns.every(pattern => lines.findLastIndex(line => pattern.test(line)) > composer)
+  if (claudeRewindMenuOpen(capture)) return 'rewind'
+  if (bottom.some((line) => CLAUDE_TRANSCRIPT_FOOTER.test(line))) return 'transcript'
+  if (bottom.some((line) => CLAUDE_HISTORY_SEARCH.test(line))) return 'search'
+  if (shown(/Quick safety check: Is this a project you created or one you trust\?/, /^\s*(?:❯\s*)?Yes, I trust this folder\s*$/)) return 'trust'
+  // Whether to trust the MCP servers of a `.mcp.json` the folder brings (one, or several to pick from; 2.1.310): its
+  // highlighted `❯ Continue without using this MCP server` was read as a draft in the composer, and `harness wait`
+  // waited on it as on an agent about to work (2026-10-26). It is the person's to answer, as the folder's trust is.
+  if (shown(/New MCP servers? found in this project/i, /^\s*(?:❯\s*)?Continue without using this MCP server\s*$/)
+    || shown(/new MCP servers found in this project/i, /Select any you wish to enable/i)) return 'trust'
+  if (shown(/^\s*Select login method:\s*$/, /^\s*(?:❯\s*)?1\. Claude account with subscription\b/)) return 'sign_in'
+  return null
+}
+/**
+ * Claude Code's transcript view (ctrl+o): the prompt is hidden, and the footer row starts
+ * `Showing detailed transcript · ctrl+o to toggle`, after `dialog waiting · ` when a dialog sits behind
+ * it (2.1.289). It has no Enter, so a message typed there is lost. Esc, q or ctrl+c close it.
+ */
+const CLAUDE_TRANSCRIPT_FOOTER = /^\s*(?:dialog waiting · )?Showing detailed transcript\b/
+
+/** Claude Code's prompt-history search (ctrl+r), under the prompt: `search prompts: <query>`, or
+ *  `no matching prompt: <query>` (2.1.289). */
+const CLAUDE_HISTORY_SEARCH = /^\s*(?:search prompts|no matching prompt): /
+
+const CLAUDE_REWIND_BODY = /^(?:Restore the code\b|Restore and fork\b|Confirm you want to restore\b|Nothing to rewind to\b)/
+
+function claudeRewindMenuOpen(capture: string): boolean {
+  const lines = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n').map((line) => line.trim())
+  // The title, with its body a blank line under it, and no rule after it: the prompt the menu hides
+  // comes back between two rules once it closes.
+  return lines.some((line, index) => line === 'Rewind'
+    && lines.slice(index + 1, index + 4).some((next) => CLAUDE_REWIND_BODY.test(next))
+    && !lines.slice(index + 1).some((next) => /[─━]{8,}/u.test(next)))
+}
