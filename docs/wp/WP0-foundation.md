@@ -69,6 +69,14 @@ child stderr as `pii.` fields, bounds the Redactor's literals, makes `ThreadTick
 removes the overflow panics from the supervisor's backoff and heartbeat, and tightens the
 span-parent table, with a test for each.
 
+`wp0/trim-memory-samples` keeps every sample from the last 24 hours, even when several
+guards record more than 5 MiB in a day. Above that size, the writer checks for expired or
+malformed records under `memory-samples.lock` and skips replacement if every line is current
+and complete. This preserves the baseline when a long build fills the file with readings
+that the percentiles exclude. The regressions in `eileen-buildguard` are
+`samples::tests::trimming_preserves_the_baseline_across_a_long_build` and
+`samples::tests::trimming_skips_rewriting_an_oversized_file_of_recent_lines`.
+
 `wp0/stubs` adds the other 30 crates of section 3.1, every one but the `-linux` crates, which
 WP10 creates itself, and their `[workspace.dependencies]` lines. Each has the crate doc with the
 eight headings of section 4b.4 naming its owner package, `[package.metadata.eileen]`, the
