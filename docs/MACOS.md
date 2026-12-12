@@ -36,7 +36,7 @@ and what will still work if the user declines. Offer to continue without it. A b
 start, a worker request and `eileen doctor` never bring up a permission dialog.
 
 Each process checks its own access. On refusal or revocation, stop only the affected
-operation, discard its pending input and return `PlatformError::Refused`. Name the
+operation, cancel its queued events and return `PlatformError::Refused`. Name the
 feature and the missing permission in the menu and on the HUD or console. Say it aloud
 when speech is allowed. For example, "I can't see the chart because Screen Recording is
 off. I can still read the labels." Offer the matching pane in System Settings under
@@ -47,13 +47,20 @@ explain any required restart and never replay a refused action automatically.
 |---|---|---|
 | Microphone | When the user enables listening, the core checks [AVCaptureDevice audio access][mic]. Request only if undecided. Explain listening in `NSMicrophoneUsageDescription`. | Keep capture closed. Listening, dictation and voice enrolment are off. Typed requests, jobs and the menu still work. |
 | System Audio Recording | Explain echo cancellation in `NSAudioCaptureUsageDescription`. Starting the [Core Audio tap][tap] in an aggregate device can prompt separately. | Use Eileen's own playback as the echo reference (BUILD.md 2.8). Warn that other audio can leak through. Disable voice approval when quiet cannot be established. Never ask for screen pixels to recover audio. |
-| Accessibility | When asked to inspect or operate controls, the desktop process calls [AXIsProcessTrustedWithOptions][trust]. Set `kAXTrustedCheckOptionPrompt` only after the user opts in. Recheck after Settings returns. | No control tree, field insertion or synthetic input. Voice, app launch and permitted app APIs still work. Never use a screenshot to bypass a refusal. |
+| Accessibility | When asked to inspect or operate controls, the desktop process calls [AXIsProcessTrustedWithOptions][trust]. Set `kAXTrustedCheckOptionPrompt` only after the user opts in. Recheck after Settings returns. | No control tree, field insertion or synthetic input. Voice and permitted app APIs still work. Apps can start, but Eileen cannot verify their main windows. Never use a screenshot to bypass a refusal. |
+| Pasteboard | Before a clipboard paste, explain why the desktop helper needs to read and restore the clipboard. On macOS 15.4 or later check [`NSPasteboard.general.accessBehavior`][pasteboard]. | Skip the clipboard transaction. Direct insertion through Accessibility remains available. If the field cannot accept it, leave the text in the HUD for the user. |
 | Screen Recording | When a chart, canvas or requested live view needs pixels that Accessibility cannot supply, name the target. [Check screen access][cg] with `CGPreflightScreenCaptureAccess`, then offer `CGRequestScreenCaptureAccess` before capture. | Stop the stream and clear its preview. Omit screenshots and live thumbnails. Keep reading accessible controls and drawing the rest of the HUD. |
 | Input Monitoring | Explain the dictation key and how moving the mouse stops a job. Before observing global events, [check listen access][cg] with `CGPreflightListenEventAccess` and offer `CGRequestListenEventAccess`. | No global event watch, hold-to-dictate or input sequence that depends on detecting a takeover. Keep menu mute, typed requests and voice. Never infer physical input from a shortcut alone. |
 | Automation | Before sending Apple events, name the target and operation. Call [AEDeterminePermissionToAutomateTarget][ae] with prompting off first. Ask for that target only after the user agrees. Explain why in `NSAppleEventsUsageDescription`. | Stop scripting that app. Other apps' grants and ordinary launches still work. Do not retry the refused operation through simulated clicks. |
 
 The `Automation` trait uses Accessibility. The Automation permission in Settings concerns
 Apple events. A system grant never supplies Eileen's approval for an action.
+
+For the general pasteboard, `.default` and `.ask` can prompt on a programmatic read.
+In either case, attempt the snapshot only after the user explicitly chooses paste
+in the foreground. Apply the same rule to unknown values and to macOS 15.0 through
+15.3, where the check is unavailable. Skip the read on `.alwaysDeny`. A worker may
+request an otherwise permitted snapshot only on `.alwaysAllow`. Never read to test access.
 
 Request notifications only when the user enables alerts. If refused, keep status in the
 menu and HUD. If a file or Keychain item is unavailable, name the affected folder or
@@ -80,12 +87,38 @@ implementation as the apps sidecar. App scripting and media stay in the apps sid
 | `Automation` | `eileen-desktop-mac` | Walk a bounded Accessibility tree. Find by role and attributes, invoke actions or set writable values, then read back the result. Refuse secure fields before reading or writing text. |
 | `Input` | `eileen-desktop-mac` | AppKit and Accessibility for focus, Quartz `CGEvent` for one event at a time under the foreground lease. Use physical activity to measure idle time. Abort within one event on takeover or focus loss. Restore only if the user has not moved on. |
 | `Capture` | `eileen-desktop-mac` | Only when Accessibility lacks the requested information, use [ScreenCaptureKit][screen] with an `SCContentFilter` for the chosen window or display. Crop to the target, exclude Eileen and return the pixel mapping. |
-| `Apps` | `eileen-apps-mac` | Index application bundles with Foundation and [Launch Services][ls]. Resolve handlers and open apps, URLs and files through [NSWorkspace][workspace]. Return the actual PID on launch and match the main window by PID through Accessibility. |
-| `TextInsertion` | `eileen-desktop-mac` | Replace selected text through Accessibility where writable. For permitted paste, use `NSPasteboard`, recheck the field and guard the keystroke. Restore only if the clipboard is still Eileen's. |
+| `Apps` | `eileen-apps-mac` | Index application bundles with Foundation and [Launch Services][ls]. Resolve handlers and open apps, URLs and files through [NSWorkspace][workspace]. Check the main window separately through Accessibility. |
+| `TextInsertion` | `eileen-desktop-mac` | Replace selected text through Accessibility where writable. Use `NSPasteboard` only for a permitted paste under section 3. |
 | `MediaSessions` | `eileen-apps-mac` | Discover supported players with NSWorkspace. Read, control and follow each through its public API or Apple events. Report missing controls per player. Never depend on a private system player registry. |
-| `RecentSources` | `eileen-apps-mac` | Use Eileen's history and Spotlight metadata in allowed folders, [FSEvents][events] for changes and [Quick Look][quicklook] for thumbnails. A changed file alone does not prove the user opened it. |
+| `RecentSources` | `eileen-apps-mac` | Use Eileen's history and Spotlight metadata in allowed folders, [FSEvents][events] for changes and [Quick Look][quicklook] for thumbnails. Watch coverage is incomplete. |
 | `ShellHost` | `eileen-shell-mac` | AppKit [NSStatusItem][status] and `NSMenu`, HIToolbox `RegisterEventHotKey` for mute, a listen-only `CGEventTap` for the input watch, UserNotifications for alerts, Service Management for login and IOKit [power assertions][power] while armed. |
 | `HudSurface` | `eileen-hud-mac` | AppKit [NSPanel][panel] for a click-through overlay and separate controls, Core Graphics and Core Text for drawing. For an explicit live view that needs pixels, use a window-filtered ScreenCaptureKit stream inside the HUD. Close it when the view closes. |
+
+**App launch.** `Apps::launch` returns the actual PID. For `desktop_launch_app`,
+`Apps::main_window` waits within the deadline for that process's main window, ignoring
+any splash. If Accessibility is withheld or revoked, only the window check returns
+`PlatformError::Refused`. Report "launched, main window unverified" with the PID and
+reason, without a window handle. Never retry the launch. Block window actions until
+the user restores access and requests a fresh check that verifies the same process's
+main window. This partial result needs separate owner-reviewed amendments to
+[section 2.6](BUILD.md#26-computer-use-eileens-own-desktop-server) and the WP5 tool contract.
+
+**Clipboard transaction.** Take a [full-format snapshot](BUILD.md#28-voice) before
+clearing or writing anything. If the read is refused, incomplete or ambiguous, leave
+the clipboard untouched and use the fallback in section 3. Abort if the pasteboard's
+`changeCount` or the target changes before the write. Guard the paste keystroke
+and restore the snapshot only if Eileen still owns the clipboard.
+
+**Recent files.** [`RecentSources::watch`](../crates/eileen-platform/src/apps.rs)
+requires a notification for every file opened or saved under the watched roots.
+FSEvents reports changes and has no open event. Launch Services updates Spotlight's
+[`kMDItemLastUsedDate`][last-used] for files it opens. Neither covers an editor
+reading an unchanged file directly. Never infer an open from a modification.
+Propose separate owner-reviewed amendments to section 3.4 and the trait so a
+subscription can report partial coverage to the caller. On macOS, disclose that
+the watch can miss opens outside Eileen and Launch Services. Until the amendments
+land, return `PlatformError::Unavailable` for an incomplete watch and keep A3
+conformance open.
 
 **Memory admission.** Sample every five seconds. Compare [page-in and swap-in counters][counters]
 over 30 seconds with the machine's own baseline. Keep the counters separate until their
@@ -151,10 +184,20 @@ stop the groups even after a core crash.
 ### Calls and deadlines
 
 Keep MCP and HUD traffic on stdio. Use user-only Unix domain sockets for speech and
-the dispatcher, under a private directory with mode `0700`. Authenticate both ends,
-binding the peer to the expected process instance, role and live job. Apply the same
-caller checks to loopback hooks. A token, user ID or process group alone proves too
-little. Refuse a call whose origin cannot be verified.
+the dispatcher under a private directory with mode `0700`. Verify the core before
+sending a token. Check the caller's process instance, executable, role and token
+against the [caller rules](BUILD.md#212-permission-tiers-and-security).
+
+- For `brain`, `worker`, `librarian` and `dev`, accept only the installed shim in
+  the live job registered to that session's token. Require the matching job for
+  supervised loopback hooks too. Accept speech only from the spawned speech process.
+- The owner's external `session` shim must be the installed shim, present its own
+  per-boot token and run **outside every Eileen job**. Require this on its separate
+  dispatcher socket and on `/v1/session/notify`. Its calls are ambient and limited
+  to session tools and non-gating notifications.
+
+Refuse a call if membership or its absence cannot be verified. A token, user ID or
+process group alone proves too little.
 
 Every cross-process wait has a deadline, including startup, permission checks, file
 access on mounted homes, shutdown and reaping. Use bounded queues. Set the
@@ -184,8 +227,18 @@ to the sender. An entitlement does not replace the user's permission.
 
 ## 6. Testing on macOS
 
-**Pull requests.** A separate A0 amendment to WP0's [CI workflow](../.github/workflows/ci.yml)
-adds a job on the [`macos-15` arm64 runner][ci]. Use the existing Rust path selection and
+**Before the A0 lane.** After WP12 acceptance 4, land a separate owner-reviewed
+amendment to WP0's `eileen-buildguard`. Its [memory tests](../crates/eileen-buildguard/src/memory.rs)
+read `/proc/vmstat` and `/proc/meminfo`, and its [process test](../crates/eileen-buildguard/src/procs.rs)
+reads `/proc/<pid>/stat` even when CI runs nextest directly. Replace those reads on
+macOS and run `cargo xtask test -p eileen-buildguard` on arm64. Check that real
+memory samples are plausible and the first reading covers the minimum interval.
+Distinguish live from absent PIDs. Verify that cleanup preserves a live holder's
+record and removes an abandoned one. Keep these tests enabled.
+
+**Pull requests.** Only after those tests pass, add the blocking job on the
+[`macos-15` arm64 runner][ci] by a separate amendment to WP0's
+[CI workflow](../.github/workflows/ci.yml). Use the existing Rust path selection and
 include the job in `all-green`. Check the host architecture, record the runner image,
 use the pinned Rust toolchain and lockfile, and run the following over the neutral crates
 and every `-mac` crate as it lands.
@@ -196,10 +249,25 @@ and every `-mac` crate as it lands.
   Use fake services, recorded inputs and owned fixtures. No system prompts, live
   microphone, signed-in vendor session or signing keys belong in this job.
 
+**Caller conformance.** Test each role with fixed peer facts, then repeat over the
+dispatcher sockets and loopback with test processes. Use the correct token for each
+operation, then repeat with another role's token and require refusal in every case.
+
+| Caller location | Supervised shim and hooks | External `session` socket and `/v1/session/notify` |
+|---|---|---|
+| In the supervised session's own job | Accept | Refuse |
+| In another job or an unkeyed Eileen job | Refuse | Refuse |
+| Verified outside every Eileen job | Refuse | Accept |
+| Identity or membership unknown | Refuse | Refuse |
+
 **On the owner's Mac.** Run the same trait conformance cases against fakes and each real
 backend. Record the OS build, app version and results in [WP13](wp/WP13-macos.md).
-From A2, hold `desktop.lock` through `cargo xtask desktop-lock --hold` for attended
-desktop work. Touch only windows and devices the test created or the owner agreed to.
+Hold `desktop.lock` through `cargo xtask` for every desktop test, including the signed
+permission probes before A2. The [test runner](../xtask/src/cargo_run.rs) takes the
+lock automatically only on Windows. On macOS, run `cargo xtask desktop-lock --hold`
+in a separate terminal and wait for it to confirm the lock before starting. Check
+that a second probe cannot start while the lock is held. Release it only after the
+test ends. Use only windows and devices the test created or the owner agreed to.
 
 1. For [slice S1](BUILD.md#64-wp2-runtime-binaries-shell-and-the-first-slice), run
    `eileen run --console` with real speakers and microphone. Ask the time on the fast
@@ -211,24 +279,40 @@ desktop work. Touch only windows and devices the test created or the owner agree
    the capture stream closes and the system microphone indicator goes off. Muting samples
    while the device stays open fails the test.
 3. For acceptance 4, withhold Microphone, Accessibility and Screen Recording one at a
-   time. Repeat for Input Monitoring, Automation for one target and system audio.
+   time. Repeat for Pasteboard, Input Monitoring, Automation for one target and system audio.
    For each row in section 3, check the explanation, the stopped operation and the
    unaffected features. Repeat after revocation while running, then restore access and
-   retry explicitly. No other feature should need a fresh grant.
+   retry only the refused operation on request. No other feature should need a fresh grant.
+4. Launch a fixture with a splash and a delayed main window. With Accessibility,
+   verify only the main window for the returned PID. In a separate run without
+   Accessibility, assert one launch, the fixture's PID and reason in the unverified
+   result and no window action. Grant access and check the running process on
+   request. The launch count must stay at one.
+5. Seed a test pasteboard with several formats. Deny the snapshot and assert unchanged
+   contents and `changeCount`, no paste keystroke and the fallback in section 3.
+   Test a partial read too. With prompting possible or the access check unavailable,
+   a worker must cause no read or prompt.
+6. In a watched root, have an external editor open an unchanged file read-only,
+   bypassing Eileen and Launch Services. Separately, save a file and open one through Eileen.
+   Require a callback for each under the current contract. A missed open blocks
+   conformance. If the amendments land, test that the caller sees partial coverage
+   and still gets every promised notification.
 
 ## 7. Phases and acceptance
 
 | Phase | Work in [BUILD.md section 6.14](BUILD.md#614-wp13-macos) | Evidence to record |
 |---|---|---|
-| A0 | This plan and the living file. The arm64 CI job follows by amendment to WP0's files. | A green GitHub-hosted macOS run over neutral and available `-mac` crates. The documents alone leave A0 open. |
-| A1 | `eileen-shell-mac` implements `SystemMemory`, `MachineIdentity` and `MachineProbe`. Amend the supervisor and build guard for macOS. | Trait results, memory and slot decisions under load, stable machine hash and process cleanup after a crash. |
+| A0 | This plan and the living file. After WP12 acceptance 4, land the build guard portability amendment before the arm64 CI amendment. | Passing guard tests and a green GitHub-hosted macOS run over neutral and available `-mac` crates. The documents alone leave A0 open. |
+| A1 | `eileen-shell-mac` implements `SystemMemory`, `MachineIdentity` and `MachineProbe`. Amend the supervisor and validate build guard admission against runtime memory samples. | Trait results, memory and slot decisions under load, stable machine hash and process cleanup after a crash. |
 | A2 | Core Audio, the speech sidecar, the menu-bar item and mute hotkey. | Live S1 on the owner's Mac, both mute checks and the timings in section 6. |
 | A3 | Accessibility grounding and automation, ScreenCaptureKit only where needed, `Apps`, `RecentSources`, HUD and distribution. | Each backend passes its suite on the owner's Mac. Record the refusal tests and a signed, notarized build passing the installation checks. |
 
 ## 8. Work package and dependencies
 
-WP13 starts from [WP12 acceptance 4](BUILD.md#613-wp12-mesh-agents-on-every-computer)
-and runs beside the Windows waves. No other package waits for it. WP0 phase A supplies
+The owner requested [these documents](wp/WP13-macos.md#progress) in advance.
+The A0 amendments and all later phases wait for the home network timings from
+[WP12 acceptance 4](BUILD.md#613-wp12-mesh-agents-on-every-computer).
+WP13 then runs beside the Windows waves. No other package waits for it. WP0 phase A supplies
 the base traits and phase B the machine contracts. Wiring waits for WP2 (runtime),
 WP4 (voice), WP5 (desktop), WP6 (apps) and WP8 (HUD) as each consumer lands.
 The [living file](wp/WP13-macos.md) lists the owned files. Changes to neutral crates,
@@ -237,9 +321,10 @@ traits, contracts, guidance and workflows go through their owners by amendment.
 ## 9. Risks to verify on the owner's Mac
 
 - **Which app asks.** The [section 7 risk](BUILD.md#7-owner-decisions-settled-questions-and-risks)
-  affects the bundle layout before A2. Test a signed copy with the core requesting
-  microphone and system audio, the desktop helper requesting Accessibility and screen
-  access, the HUD requesting its own live view and the apps helper sending Apple events.
+  affects the bundle layout before A2. Hold `desktop.lock` for the signed probes
+  in section 6. Test the core requesting microphone and system audio, the desktop
+  helper requesting Accessibility, pasteboard and screen access, the HUD requesting
+  its own live view and the apps helper sending Apple events.
   Check input monitoring in each process that observes devices. Compare manual launch,
   login and helper restart. Which identifier macOS shows, which grants survive, and
   whether a relaunch is needed are **to verify on the owner's Mac**. Never assume a
@@ -256,16 +341,15 @@ traits, contracts, guidance and workflows go through their owners by amendment.
 - **Admission and containment.** The memory estimates, visibility of the largest
   outside process, worker memory limits, caller identity across sockets and loopback,
   and watchdog behaviour after a crash are **to verify on the owner's Mac**.
-  [The build guard](../crates/eileen-buildguard/src/memory.rs) currently reads
-  `/proc/vmstat` and `/proc/meminfo` off Windows. Its [liveness check](../crates/eileen-buildguard/src/procs.rs)
-  also reads `/proc`. A1 must replace those reads on macOS and test a live slot holder
-  as well as an abandoned one.
+  The A0 guard tests establish that macOS can supply readings. A1 checks admission
+  under load against the runtime's estimates in section 4.
 
 [ci]: https://docs.github.com/en/actions/reference/runners/github-hosted-runners
 [tap]: https://developer.apple.com/documentation/CoreAudio/capturing-system-audio-with-core-audio-taps
 [screen]: https://developer.apple.com/documentation/screencapturekit/capturing-screen-content-in-macos
 [mic]: https://developer.apple.com/documentation/bundleresources/requesting-authorization-for-media-capture-on-macos
 [trust]: https://developer.apple.com/documentation/applicationservices/1459186-axisprocesstrustedwithoptions
+[pasteboard]: https://developer.apple.com/documentation/appkit/nspasteboard/accessbehavior-swift.enum
 [cg]: https://developer.apple.com/documentation/coregraphics/core-graphics-functions
 [ae]: https://developer.apple.com/documentation/coreservices/3025784-aedeterminepermissiontoautomatet
 [workgroup]: https://developer.apple.com/documentation/audiotoolbox/understanding-audio-workgroups
@@ -279,6 +363,7 @@ traits, contracts, guidance and workflows go through their owners by amendment.
 [ax]: https://developer.apple.com/documentation/applicationservices/axuielement_h
 [timeout]: https://developer.apple.com/documentation/applicationservices/1459345-axuielementsetmessagingtimeout
 [events]: https://developer.apple.com/documentation/coreservices/file_system_events
+[last-used]: https://developer.apple.com/library/archive/documentation/CoreServices/Reference/MetadataAttributesRef/Reference/CommonAttrs.html
 [quicklook]: https://developer.apple.com/documentation/QuickLookThumbnailing
 [status]: https://developer.apple.com/documentation/appkit/nsstatusitem
 [power]: https://developer.apple.com/documentation/iokit/1557134-iopmassertioncreatewithname
