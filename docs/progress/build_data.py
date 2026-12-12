@@ -1,0 +1,305 @@
+#!/usr/bin/env python3
+"""Build the data files of the Eileen progress dashboard.
+
+Reads, without changing anything:
+  - docs/BUILD.md at origin/main of a local clone of github.com/Sixteen1-6/eileen
+    (the acceptance items of section 6 and the work package titles),
+  - every pull request of the repository, through `gh api`,
+  - status.json beside this script: the judged state of each acceptance item.
+
+Writes six JSON files, each {"rows": [...], "meta": [...]}, to the output folder:
+  wps.json, items.json, s1.json, prs.json, weekly.json, summary.json.
+
+Usage: python3 -I build_data.py --repo /home/claude/eileen --out /tmp/eileen-progress
+"""
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import subprocess
+import sys
+
+REPO = "Sixteen1-6/eileen"
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+# Plan order (BUILD.md section 0 and 6.1, as amended on 2026-12-12), with a short name and stage.
+PACKAGES = [
+    ("WP12", "Mesh: agents on every computer", "First, from Dec 12"),
+    ("WP0", "Foundation", "W0, then W1"),
+    ("WP1", "Core logic and simulation", "W1"),
+    ("WP3", "Claude harness and brain", "W1"),
+    ("WP4", "Voice", "W1 slice, W2"),
+    ("WP2", "Runtime and slice S1", "W1"),
+    ("WP7", "Intent, settings, learning", "W3, W4"),
+    ("WP5", "Desktop control", "W3"),
+    ("WP6", "App adapters", "W4"),
+    ("WP8", "HUD and first run", "W5"),
+    ("WP9", "Test fleet and demo", "W6"),
+    ("WP10", "Linux", "Alongside"),
+    ("WP13", "macOS", "After Mesh"),
+]
+
+# Slice S1's path (BUILD.md sections 6.3 to 6.6): the branches whose merge it needs.
+S1_FIXED = [
+    ("Core (WP1)", "wp1/minimal-core", "Minimal core"),
+    ("Core (WP1)", "wp1/speech-life", "The core runs the speech process"),
+    ("Runtime (WP2)", "amend/wp2-ipc-home", "Plan: pipes, callers and probes"),
+    ("Runtime (WP2)", "amend/wp2-session-wiring", "Plan: session endpoints"),
+    ("Runtime (WP2)", "wp2/supervisor-pipes", "Supervisor pipes"),
+    ("Runtime (WP2)", "wp2/supervisor-callers", "Callers and the jobs registry"),
+    ("Runtime (WP2)", "wp2/path-probe-trait", "PathProbe trait"),
+    ("Runtime (WP2)", "wp2/shell-local-time", "Local time zone"),
+    ("Runtime (WP2)", "wp2/speech-transport", "Speech transport"),
+    ("Runtime (WP2)", "wp2/driver", "Driver loop, part 1"),
+    ("Runtime (WP2)", "wp2/driver-loop", "Driver loop, part 2"),
+    ("Runtime (WP2)", "wp2/hook-endpoint", "Hook endpoint"),
+    ("Runtime (WP2)", "wp2/dispatcher", "Dispatcher pipe"),
+    ("Runtime (WP2)", "wp2/path-classes", "Path classes"),
+    ("Runtime (WP2)", "wp2/shell-tray", "Tray and mute hotkey"),
+    ("Claude (WP3)", "wp3/worker-ready", "Worker readiness"),
+    ("Claude (WP3)", "wp3/worker-brain", "One worker job and one brain turn"),
+]
+
+
+def sh(args, cwd=None):
+    return subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True).stdout
+
+
+def gh_pulls():
+    prs, page = [], 1
+    while True:
+        out = sh(["gh", "api", f"repos/{REPO}/pulls?state=all&per_page=100&page={page}"])
+        batch = json.loads(out)
+        if not batch:
+            break
+        prs.extend(batch)
+        page += 1
+        if page > 30:
+            break
+    return prs
+
+
+def package_of(pr):
+    ref = (pr["head"]["ref"] or "").lower()
+    title = pr["title"] or ""
+    m = re.match(r"\s*WP(\d+):", title)
+    if m:
+        return f"WP{m.group(1)}"
+    m = re.search(r"(?:^|[/-])wp(\d+)(?:[/-]|$)", ref)
+    if m:
+        return f"WP{m.group(1)}"
+    if ref.startswith("ubuntu-compatible"):
+        return "WP10"
+    if ref.startswith("dependabot/") or ref.startswith("deps/"):
+        return "Dependencies"
+    if ref.startswith("amend/"):
+        return "Plan"
+    return "Other"
+
+
+def acceptance(build_md):
+    items, titles, wp, inacc = [], {}, None, False
+    for line in build_md.split("\n"):
+        if line.startswith("## 7."):
+            break
+        m = re.match(r"^### 6\.\d+ (WP\d+): (.*)", line)
+        if m:
+            wp, inacc = m.group(1), False
+            titles[wp] = m.group(2)
+            continue
+        if line.startswith("- **Acceptance.**"):
+            inacc = True
+            continue
+        if inacc and line.startswith("- **"):
+            inacc = False
+        if inacc:
+            m = re.match(r"^  (\d+)\. (.*)", line)
+            if m:
+                items.append({"wp": wp, "n": int(m.group(1)), "text": m.group(2)})
+    return items, titles
+
+
+def plain(text):
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    return text.replace("`", "").replace("**", "")
+
+
+def label(text):
+    t = plain(text)
+    prefix = ""
+    m = re.match(r"^((?:Phase [AB]|[A-Z]\d|M\d)(?:, [^:]{0,40})?): ", t)
+    if m:
+        prefix, t = m.group(1) + ": ", t[m.end():]
+    cut = len(t)
+    for sep in ["; ", ". ", " (", ": "]:
+        i = t.find(sep, 25)
+        if 0 < i < cut:
+            cut = i
+    t = t[:cut]
+    if len(t) > 110:
+        t = t[:107].rsplit(" ", 1)[0] + "..."
+    return prefix + t
+
+
+def iso(ts):
+    return dt.datetime.fromisoformat(ts.replace("Z", "+00:00"))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--repo", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--status", default=os.path.join(HERE, "status.json"))
+    a = ap.parse_args()
+
+    sh(["git", "fetch", "-q", "origin", "main"], cwd=a.repo)
+    head = sh(["git", "rev-parse", "--short", "origin/main"], cwd=a.repo).strip()
+    head_date = sh(["git", "log", "-1", "--format=%cI", "origin/main"], cwd=a.repo).strip()
+    build_md = sh(["git", "show", "origin/main:docs/BUILD.md"], cwd=a.repo)
+    status = json.load(open(a.status))
+    judged = status.get("items", {})
+    labels = status.get("labels", {})
+
+    items, titles = acceptance(build_md)
+    keys = {f"{i['wp']}.{i['n']}" for i in items}
+    unknown = sorted(set(judged) - keys)
+    if unknown:
+        print("status.json names items BUILD.md no longer has:", ", ".join(unknown), file=sys.stderr)
+
+    now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+    prs = gh_pulls()
+    merged = [p for p in prs if p.get("merged_at")]
+    opened = [p for p in prs if p["state"] == "open"]
+
+    # Acceptance items.
+    item_rows = []
+    for i in items:
+        k = f"{i['wp']}.{i['n']}"
+        j = judged.get(k, {})
+        item_rows.append({
+            "key": k, "wp": i["wp"], "n": i["n"],
+            "status": j.get("s", "open"),
+            "label": labels.get(k) or label(i["text"]),
+            "note": j.get("note", ""), "evidence": j.get("ev", ""),
+            "text": plain(i["text"]),
+        })
+
+    # Work packages.
+    wp_rows = []
+    for order, (wp, name, stage) in enumerate(PACKAGES, 1):
+        mine = [r for r in item_rows if r["wp"] == wp]
+        done = sum(r["status"] == "done" for r in mine)
+        part = sum(r["status"] == "partial" for r in mine)
+        total = len(mine)
+        score = done + 0.5 * part
+        pm = [p for p in merged if package_of(p) == wp]
+        po = [p for p in opened if package_of(p) == wp]
+        last = max((p["merged_at"] for p in pm), default="")
+        if total and score == total:
+            state = "Done"
+        elif score > 0 or pm or po:
+            state = "In progress"
+        else:
+            state = "Not started"
+        wp_rows.append({
+            "order": order, "wp": wp, "name": name, "stage": stage,
+            "title": titles.get(wp, name), "items": total, "done": done, "partial": part,
+            "open": total - done - part, "score": score,
+            "pct": round(100 * score / total, 1) if total else 0.0,
+            "merged_prs": len(pm), "open_prs": len(po),
+            "last_merged": last[:10], "state": state,
+        })
+
+    # Slice S1 steps.
+    by_ref = {}
+    for p in prs:
+        by_ref.setdefault(p["head"]["ref"], []).append(p)
+
+    def step(group, branch, name):
+        ps = by_ref.get(branch, [])
+        m = [p for p in ps if p.get("merged_at")]
+        o = [p for p in ps if p["state"] == "open"]
+        if m:
+            p = max(m, key=lambda p: p["merged_at"])
+            st, date = "merged", p["merged_at"]
+        elif o:
+            p = o[0]
+            st, date = ("draft" if p.get("draft") else "open"), p["created_at"]
+        else:
+            p, st, date = None, "not opened", ""
+        return {"group": group, "branch": branch, "step": name, "state": st,
+                "pr": p["number"] if p else None, "date": date[:10],
+                "url": p["html_url"] if p else ""}
+
+    s1 = [step(*s) for s in S1_FIXED]
+    for series, final, final_name in [("Audio (WP4)", "wp4/s1-audio", "Audio series complete"),
+                                      ("Speech (WP4)", "wp4/s1-speech", "Speech series complete")]:
+        parts = {}
+        for p in prs:
+            ref = p["head"]["ref"]
+            if ref.startswith(final + "-") and (p.get("merged_at") or p["state"] == "open"):
+                parts.setdefault(ref, min(parts.get(ref, 10**9), p["number"]))
+        for ref in sorted(parts, key=parts.get):
+            title = re.sub(r"^\s*WP\d+:\s*", "", by_ref[ref][0]["title"])
+            s1.append(step(series, ref, title))
+        s1.append(step(series, final, final_name))
+    gate = next((r for r in item_rows if r["key"] == "WP2.1"), None)
+    s1.append({"group": "The gate", "branch": "wp2/s1-live", "step": "Slice S1 passes live on the owner's PC",
+               "state": "merged" if gate and gate["status"] == "done" else "not opened",
+               "pr": None, "date": "", "url": ""})
+    for n, r in enumerate(s1, 1):
+        r["order"] = n
+
+    # Pull requests: every open one, and those merged in the last 30 days (at most 60).
+    def pr_row(p):
+        st = "merged" if p.get("merged_at") else ("draft" if p.get("draft") else "open")
+        return {"number": p["number"], "title": p["title"], "package": package_of(p),
+                "state": st, "date": (p.get("merged_at") or p["created_at"])[:10],
+                "author": p["user"]["login"], "branch": p["head"]["ref"], "url": p["html_url"]}
+
+    recent = sorted([p for p in merged if iso(p["merged_at"]) >= now - dt.timedelta(days=30)],
+                    key=lambda p: p["merged_at"], reverse=True)[:60]
+    pr_rows = [pr_row(p) for p in sorted(opened, key=lambda p: p["number"], reverse=True)]
+    pr_rows += [pr_row(p) for p in recent]
+
+    # Merged pull requests per week (weeks start Monday, UTC), the last 12 weeks.
+    monday = (now - dt.timedelta(days=now.weekday())).date()
+    weeks = [monday - dt.timedelta(weeks=w) for w in range(11, -1, -1)]
+    weekly = []
+    for w in weeks:
+        end = w + dt.timedelta(days=7)
+        c = sum(w <= iso(p["merged_at"]).date() < end for p in merged)
+        weekly.append({"week": w.isoformat(), "merged": c})
+
+    summary = [{
+        "generated_at": now.isoformat().replace("+00:00", "Z"),
+        "head_sha": head, "head_date": head_date,
+        "assessed_at": status.get("assessed_at", ""), "assessed_sha": status.get("assessed_sha", ""),
+        "merged_total": len(merged), "open_total": len(opened),
+        "merged_7d": sum(iso(p["merged_at"]) >= now - dt.timedelta(days=7) for p in merged),
+        "how": status.get("how", ""),
+    }]
+
+    code = open(os.path.abspath(__file__)).read()
+    meta = [
+        {"label": "build_data.py", "value": code, "type": "code", "lang": "python"},
+        {"label": "Input", "value": f"github.com/{REPO}: docs/BUILD.md at {head} and its pull requests; "
+                                    f"status.json assessed at {status.get('assessed_sha', '?')} "
+                                    f"on {status.get('assessed_at', '?')}"},
+    ]
+    os.makedirs(a.out, exist_ok=True)
+    for name, rows in [("wps", wp_rows), ("items", item_rows), ("s1", s1), ("prs", pr_rows),
+                       ("weekly", weekly), ("summary", summary)]:
+        with open(os.path.join(a.out, f"{name}.json"), "w") as f:
+            json.dump({"rows": rows, "meta": meta}, f, ensure_ascii=False, indent=1)
+    tot = sum(r["items"] for r in wp_rows)
+    sc = sum(r["score"] for r in wp_rows)
+    s1m = sum(r["state"] == "merged" for r in s1)
+    print(f"main {head}; {len(merged)} merged, {len(opened)} open; acceptance {sc}/{tot} "
+          f"({100 * sc / tot:.1f}%); slice S1 {s1m}/{len(s1)} steps merged")
+
+
+if __name__ == "__main__":
+    main()
