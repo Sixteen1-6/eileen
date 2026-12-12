@@ -546,6 +546,35 @@ fn a_bus_connects_while_the_blocking_threads_are_taken() {
     assert!(id.is_ok(), "zbus connects a Unix socket on tokio's reactor, not a blocking thread");
 }
 
+#[test]
+fn a_job_cut_off_in_the_middle_of_a_send_leaves_the_kept_bus_whole() {
+    /// Far more than a Unix socket's send buffer, and under dbus-daemon's 32 MiB for a message.
+    const BIG: usize = 8 << 20;
+    let bus = PrivateBus::start();
+    let bridge = Bridge::on_private_bus(&bus).unwrap();
+    // A job past its deadline is dropped wherever it stands. This one stands in a send: polled
+    // once, the send writes what the socket takes of the message, then the job drops it.
+    let cut = bridge.call("a send cut off", DEFAULT_DEADLINE, |buses| async move {
+        let bus = buses.session().await?;
+        let big = zbus::Message::signal(PATH, INTERFACE, "Big");
+        let big = big.build(&("x".repeat(BIG),)).unwrap();
+        let mut send = Box::pin(bus.send(&big));
+        let polled = std::future::poll_fn(|cx| Poll::Ready(send.as_mut().poll(cx))).await;
+        drop(send);
+        Ok((polled.is_pending(), bus.unwritten_len(), bus.unique_name().unwrap().to_string()))
+    });
+    let (pending, unwritten, first) = cut.unwrap();
+    assert!(pending && unwritten > 0, "cut off with {unwritten} bytes of the message unwritten");
+    // zbus writes the rest of the message ahead of the next one, so the bus never reads a torn
+    // message, and the kept connection serves the next job.
+    let after = bridge.call("the next call", DEFAULT_DEADLINE, |buses| async move {
+        let bus = buses.session().await?;
+        bus_id(&bus).await?;
+        Ok((bus.unique_name().unwrap().to_string(), bus.unwritten_len()))
+    });
+    assert_eq!(after, Ok((first, 0)), "the same connection answered, with nothing left to write");
+}
+
 /// Takes the bridge's two blocking threads (`BLOCKING_THREADS`), as two jobs stuck on a hung
 /// file system would, until the returned senders drop: each job starts a blocking task that
 /// holds its thread until released, and answers once it runs.
