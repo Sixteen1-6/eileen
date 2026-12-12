@@ -1,0 +1,18 @@
+# Between the last Played and the interruption, two callbacks took the prefix
+# from "Rivers ca" (15,600 samples) to "Rivers car" (16,080 samples).
+profile = "default"
+seed = "1"
+found_at_commit = "88a96d380220895a7bbbce4654b65e3c374b5a5f"
+inputs = [
+    '{"seq":1,"mono":0,"at":1767225600000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"set_mute":false}}}',
+    '{"seq":2,"mono":2000000000,"at":1767225602000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech",{"ready":{"manifest":{"id":"pc.speech","version":"0.1.0","runs":{"sidecar":{"binary":"eileen-speech"}},"platforms":["windows","linux"],"tools":[],"events":[],"checks":[],"senses_room":false,"requires_opt_in":false}}}]}}',
+    '{"seq":3,"mono":2400000000,"at":1767225602400000,"ctx":{"turn":"turn_00000001YG0000000000000001","job":null,"call":null},"input":{"voice":{"end_of_turn":{"turn":"turn_00000001YG0000000000000001","text":"Eileen, tell me about rivers","smart_turn_pct":92,"silence_ms":250,"asr_confidence_pct":96,"reason":"smart_turn","source":0,"level_db":-28}}}}',
+    '{"seq":4,"mono":3200000000,"at":1767225603200000,"ctx":{"turn":null,"job":null,"call":null},"input":{"brain":{"text_delta":{"instance":1,"turn":"turn_00000001YG0000000000000001","text":"Rivers carry water from the hills down to the sea. "}}}}',
+    '{"seq":5,"mono":3260000000,"at":1767225603260000,"ctx":{"turn":null,"job":null,"call":null},"input":{"voice":{"clause_ready":{"speak":"speak_01KDVDND406CM05MCDEX4VGKWP","clause":0,"chars":33,"samples":52800}}}}',
+    '{"seq":6,"mono":3910000000,"at":1767225603910000,"ctx":{"turn":null,"job":null,"call":null},"input":{"playback":{"played":{"speak":"speak_01KDVDND406CM05MCDEX4VGKWP","clause":0,"samples_played":15600}}}}',
+    '{"seq":7,"mono":3930000000,"at":1767225603930000,"ctx":{"turn":null,"job":null,"call":null},"input":{"voice":{"barge_in_window":{"speak":"speak_01KDVDND406CM05MCDEX4VGKWP","window":1,"prob_pct":90}}}}',
+    '{"seq":8,"mono":3930000000,"at":1767225603930000,"ctx":{"turn":"turn_00000003TT0000000000000002","job":null,"call":null},"input":{"voice":{"end_of_turn":{"turn":"turn_00000003TT0000000000000002","text":"Eileen, what about lakes","smart_turn_pct":92,"silence_ms":250,"asr_confidence_pct":96,"reason":"smart_turn","source":0,"level_db":-28}}}}',
+    '{"seq":9,"mono":3930000000,"at":1767225603930000,"ctx":{"turn":null,"job":null,"call":null},"input":{"playback":{"stopped":{"speak":"speak_01KDVDND406CM05MCDEX4VGKWP","clause":0,"samples_played":16080}}}}',
+]
+faults = []
+invariant = "heard_prefix_matches_playback"
