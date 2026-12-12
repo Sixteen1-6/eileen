@@ -148,7 +148,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   as the core's announcement and wants capture off within one 10 ms frame. `Turns::set_mute`
   now announces an unmute before its earcon, so no earcon sounds inside a mute. A world keeps
   an audio trace (inputs, effects, and each callback's samples while the device holds an
-  utterance and the first callback after) only when a test asks (`World::record_audio`), and `eileen-sim::it::barge_in`
+  utterance and the first callback after) for tests and replays of invariant 3
+  (`World::record_audio`). `eileen-sim::it::barge_in`
   shows acceptance 4 through the real core: onset to silence within 96 ms plus one callback,
   the heard prefix the brain is told equal to the scripted sentence cut at the samples handed
   to the device, and a backchannel that resumes from the exact paused sample, with invariants
@@ -342,13 +343,20 @@ Every pull request also meets the rules section 6.1 sets for every package.
   interrupting still stops playback and cancels synthesis at once. The device's `Stopped`
   position sets the character count, the prefix for the next brain turn and the rest for
   "go on" or the HUD. A confirmed pause already gives the exact position.
-  `eileen-core::turn::tests` covers a mute and a stop after one window across a clause boundary.
-  `eileen-sim::it::barge_in` checks both against the device's callbacks with invariants 2, 3
-  and 9. Both traces played "Rivers car" where the last `Played` covered only "Rivers ca".
-  At the last sample of a clause there is no cut word to repeat. The text left for "go on"
-  is part of the state the exhaustive search hashes. Dropping that fully heard word changes
-  the depth 6 totals across the five starts from 4,388 states and 31,955 inputs to 4,466
-  states and 32,538 inputs. Both decision deadlines still fire 11 times each.
+  `eileen-core::turn::tests` covers a stop across clauses and a stale drain. The world tests
+  in `it::barge_in` check mute and a one-window interruption against the device's callbacks
+  with invariants 2, 3 and 9. Both played "Rivers car" where the last `Played` covered only
+  "Rivers ca". Replaying `regressions/heard-prefix-151.toml` runs the device's callbacks
+  between recorded inputs. Substituting the last periodic position fails invariant 3.
+  The world also holds back a stop report through the deadline and checks that a reply
+  shown while muted stays on the HUD after unmuting.
+- The exhaustive bench confirms a pause through `Turns::device_paused` just as the core
+  does. Both paused starts settle an interruption before the stop report. A pause before
+  the first clause is ready holds it at sample zero, the case the depth 8 search found.
+  The search hashes the drain boundary and the text left for "go on", which excludes a
+  fully heard last word. Across the five starts the depth 6 totals change from 4,388 states
+  and 31,955 inputs on `main` to 4,435 states and 32,318 inputs. Both decision deadlines
+  still fire 11 times each. Depth 8 covers 16,755 states and 163,086 inputs.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
@@ -441,10 +449,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - One interrupted utterance and one next request can wait for `Stopped`. The request waits
   so the brain gets the prefix once and `SpeakingStopped` precedes the next `Speaking`.
   The stop normally takes one callback. After 100 ms (two reporting intervals) the core uses
-  the latest known position once and ignores a late report. A `Drained` report counts all
-  queued samples even between batches. The fallback can undercount if the device lost the
-  final report. `eileen-core::tests::barge_in` covers the deadline and a spoken follow-up
-  arriving while the stop is in flight.
+  the latest known position once and ignores a late report. A `Drained` can describe an
+  earlier batch of audio. The core keeps its inferred boundary for a dry queue that never
+  answers the stop. An explicit stop or confirmed pause takes precedence. Without either,
+  the count can be short between reports or long after a stale drain.
 - The `heavy-app` and `roomy` profiles wait for `wp1/machine-fit`: section 6.3 runs them on
   WP0's fixture machines (the 32 GB fixture for the heavy app), which come with the machine's
   facts. `low-memory` already carries a heavy app on the owner's shape, so the world's app that
@@ -501,9 +509,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - The HUD's line keeps its start and is cut at 4 KiB with " ..." rather than keeping the
   newest text: a full line takes no more, so a long reply stops resending the HUD state, and
   the start of a reply is what the user reads first.
-- Muting while Eileen speaks a reply puts what the user had not heard on the HUD and the rest of
-  the reply after it, since section 6.3 shows every reply on the HUD while muted; the unheard
-  rest is still kept for "go on".
+- Muting during a reply puts its unheard part on the HUD ahead of any more text from the
+  same reply. A newer answer shown while muted keeps the line even if the user unmutes
+  before playback reports the stop. The unheard part stays available for "go on".
 - While speech is down announcements wait in their bounded queue, as they do while muted,
   rather than going to the HUD; a reply goes to the HUD because the user is waiting for it.
 - Simulator invariant 8 bounds each restart to 1 to 60 s after the child went down (its kill or

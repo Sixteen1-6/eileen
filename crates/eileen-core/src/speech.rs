@@ -86,14 +86,14 @@ impl Core {
         cause: SpeakCause,
         text: &str,
     ) -> Option<SpeakId> {
+        if !self.can_speak() {
+            self.hud.show(owner, text);
+            return None;
+        }
         if self.turns.waiting_for_stop()
             && let Some(turn) = owner.turn
         {
             self.after_stop = Some(AfterStop::Say { turn, cause, text: text.to_owned() });
-            return None;
-        }
-        if !self.can_speak() {
-            self.hud.show(owner, text);
             return None;
         }
         let speak = self.start_speaking(cx, owner, cause, clauses_of(text))?;

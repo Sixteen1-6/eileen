@@ -236,6 +236,40 @@ fn a_stop_at_the_last_sample_leaves_only_the_next_clause_for_go_on() {
 }
 
 #[test]
+fn a_stale_drain_cannot_count_a_clause_the_device_stopped_before() {
+    let mut turns = speaking(&["Rivers run."]);
+    let mut out = Vec::new();
+    turns.played(speak(1), 0, 950);
+    // Clause 0 ran dry, but its report is still in flight when clause 1 is queued.
+    turns.append(speak(1), "", vec!["Lakes fill.".to_owned()], &mut out);
+    turns.clause_ready(speak(1), 1, 1_000);
+    turns.close(speak(1), &mut out);
+    turns.stop(true, &mut out);
+    turns.drained(speak(1), &mut out);
+    assert_eq!(stopped(&out), None, "the drain carries no position");
+    turns.device_stopped(speak(1), 0, 1_000, &mut out);
+    assert_eq!(stopped(&out), Some((11, true, false)));
+    assert_eq!(turns.take_heard().as_deref(), Some("Rivers run."));
+    assert_eq!(turns.take_rest().as_deref(), Some("Lakes fill."));
+}
+
+#[test]
+fn a_pause_report_in_flight_takes_precedence_over_a_drain_at_timeout() {
+    let mut turns = speaking(&["Rivers run.", "Lakes fill."]);
+    let mut out = Vec::new();
+    for window in 1..=3 {
+        turns.barge_in_window(ms(32 * u64::from(window)), speak(1), window, &mut out);
+    }
+    turns.stop(true, &mut out);
+    turns.drained(speak(1), &mut out);
+    turns.device_paused(speak(1), 0, 1_000);
+    turns.complete_stop(&mut out);
+    assert_eq!(stopped(&out), Some((11, true, false)));
+    assert_eq!(turns.take_heard().as_deref(), Some("Rivers run."));
+    assert_eq!(turns.take_rest().as_deref(), Some("Lakes fill."));
+}
+
+#[test]
 fn a_stop_between_batches_counts_the_drained_clause_without_a_stop_report() {
     let mut turns = speaking(&["Rivers run."]);
     let mut out = Vec::new();
