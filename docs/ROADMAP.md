@@ -4,7 +4,7 @@ Eileen ships in small, demonstrable steps. Each v0.1 milestone on this page is a
 
 The milestones are the spine. The October 2026 direction ([OWNER-DIRECTION.md](OWNER-DIRECTION.md)) changed what is inside them: the core is Rust, Claude on the owner's plan is the only v0.1 route, Eileen drives the PC through its own desktop server, and the learning loop, the HUD, dictation, voices (including Chatterbox per voice), the first-run surprise path and settings by voice are part of v0.1. The full specification, contracts and the ten work packages that build these milestones are in [BUILD.md](BUILD.md); the demo scripts referenced below are in its section 1. Research and measurements are in [docs/research/](research/) and [RESEARCH.md](RESEARCH.md).
 
-Numbers in acceptance criteria are targets we set for our own code, to be measured on the owner's PC (Windows 11 Home, Core Ultra 7 155H, 16 GB, no NVIDIA GPU, one 1920x1200 monitor) and then tightened or loosened with evidence.
+Numbers in acceptance criteria are targets we set for our own code, to be measured on the owner's PC (Windows 11 Home, Core Ultra 7 155H, 16 GB, no NVIDIA GPU, one 1920x1200 monitor) and, from 2026-12-12, on the owner's Mac (MacBook Pro, Apple M5 Max, 64 GB, macOS 27), and then tightened or loosened with evidence.
 
 ## v0.1: the whole PC, by voice, learning as it goes
 
@@ -13,6 +13,7 @@ One sentence: talk to it with no wake word, it knows what is on the Windows desk
 | Milestone | Area | Work packages (BUILD.md section 6) | Depends on | Status |
 |---|---|---|---|---|
 | M0: Foundation | workspace, contracts, gates | WP0 | nothing | not started |
+| M0b: Agents on every computer (Mesh) | multi-computer | WP12 | M0 (WP0 phase A) | not started |
 | M1: Desktop grounding | desktop | WP5 (DesktopState, windows, app index) | M0, slice S1 | not started |
 | M2: Action layer and app hooks | actions, apps | WP5 (tools), WP6 (Resolve, media, Office, Explorer, recent work) | M1 | not started |
 | M3: Voice loop and the HUD | voice, HUD | WP1 (turn-taking), WP2 (runtime, mute key and tray, slice S1), WP4 (speech, dictation, voices), WP8 (HUD, first run) | M0 | not started |
@@ -42,6 +43,13 @@ The build order is not the milestone order. The thin slice comes first and is li
 | Gemini | v0.2 | removed | No permitted subscription route; no Gemini key |
 | Linux | non-goal | v0.2 target | "Windows first, not Windows only"; neutral crates are tested on Linux from day one |
 
+### What changed in December, and why
+
+| Item | Was | Now | Why |
+|---|---|---|---|
+| macOS | non-goal for v0.1 and v0.2 | A v0.1 platform beside Windows 11, built as `-mac` crates behind the same platform traits (WP13) | Owner direction 2026-12-12; the owner's main computer is now a Mac (D90) |
+| Agents on other computers | not planned | Mesh, first from 2026-12-12: OpenHarness's code inside Eileen without its company's services, linking the owner's machines through Eileen's own relay, so Claude on one machine drives Claude Code, Codex and DeepSeek on another (WP12) | Owner direction 2026-12-12 (D91, D92) |
+
 ### M0: Foundation
 
 **Goal.** The workspace, the contracts and every quality gate exist before any feature, so every later package inherits them.
@@ -49,6 +57,14 @@ The build order is not the milestone order. The thin slice comes first and is li
 **Scope.** WP0 in BUILD.md section 6.2. Phase A: the Cargo workspace with pinned dependencies and the native libraries declared under Windows target tables, the contracts crate, tracing, the task wrapper, platform traits, the supervisor, the memory-admitting build guard, the simulator skeleton, the basic CI lanes on Windows and Linux with `all-green` replacing the Python checks, the guidance files, and every crate as a documented stub. Phase B, alongside the first features: all 30 repository checks, the generated code map and references, the scenario checks, the nightly, weekly, long-run and release workflows, and `docs/PLAYBOOK.md` with `templates/`, the project-agnostic, fully cited record of how this repository is built, for any other project to adopt.
 
 **Acceptance.** `cargo xtask ci` is green on the owner's PC and `all-green` on GitHub; `main` requires `all-green` and `pr-meta`; every repository check has a test proving it fails on a seeded violation; contract snapshots pin every wire shape.
+
+### M0b: Agents on every computer (Mesh)
+
+**Goal.** Claude on the owner's Mac starts and drives coding agents (Claude Code, Codex, DeepSeek) on the owner's other computers, with no account on, and no traffic to, another company's servers.
+
+**Scope.** WP12 in BUILD.md section 6.13: OpenHarness's code in `mesh/`, kept as a short series of commits on a fork so upstream's later changes stay easy to take; its company's sign-in, usage reports, self-update, voice, routing, online Store and billing removed; Eileen's own relay on the Mac; `eileen-mesh` and its MCP tools, usable from a Claude Code session before the runtime exists.
+
+**Acceptance.** From a Claude Code session on the Mac: pair with another computer by code, start Claude Code and Codex there, give each a task, answer a question from each, read the recaps and stop both, directly and through the relay, with the timings recorded; no connection to the company's hosts; one upstream update rehearsed.
 
 ### M1: Desktop grounding
 
@@ -153,7 +169,6 @@ The owner's direction of 2026-10-20 makes keeping Eileen current a built-in loop
 
 | Not doing | Why |
 |---|---|
-| macOS in v0.1 or v0.2 | Windows first, Linux next; the platform traits keep macOS a new set of crates later |
 | A polished settings GUI | Settings are spoken, shown and clickable on the HUD, and written to commented TOML |
 | A mobile app of our own | The phone connector covers it in v0.2 |
 | Training Eileen's own models | Eileen composes models and adapts no weights of its own in v0.1; a later model trained on the user's own data stays on the PC and is disabled when data it was trained on is forgotten, until it is retrained (decision D79); running the user's own training projects on the user's Colab account is a v0.2 connector (above), which is the user's work, not Eileen training itself |
