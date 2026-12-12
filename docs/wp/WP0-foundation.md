@@ -383,6 +383,11 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   joins once the tree is clean. Until then `cargo xtask pre-push` reports `lint-repo`'s findings
   without blocking the push, and `cargo xtask ci` (acceptance 1) passes only once they are
   fixed; phase B makes the hook block when it adds `lint-repo` to CI.
+- WP12's host check runs with `lint-repo` and separately as
+  `cargo xtask lint-repo --check mesh-hosts` so the Mesh lane can enforce D91 independently.
+  It streams files under `mesh/` and reports the path and line if a line exceeds 1 MiB.
+  The `mesh_hosts` fuzz target and xtask's corpus replay exercise the same parser. The Node
+  lane that runs the check on pull requests is a separate workflow amendment.
 - Check 16 in `wp0/xtask` covers `#[ignore]` and `#[should_panic]` (also under `cfg_attr`) and
   real sleeps in test code. Its other half, that owner's-PC and real-Claude tests live only in
   `owner_pc::` and `real_claude::` modules (section 4.7), needs a way to tell such a test from
