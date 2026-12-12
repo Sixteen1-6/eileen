@@ -80,6 +80,7 @@ parser of untrusted input. WP10's acceptance is BUILD.md section 6.12 (from #31)
 | 31 | #87 | `wp10/desktop-atspi-client` | Merged on 2026-10-26 as 4729302: `eileen-desktop-linux` with a bounded AT-SPI2 client, the first of `eileen-desktop-linux`'s L2 pull requests, which #94 and #112 build on |
 | 32 | #90 | `wp10/audio-rtkit` | Merged on 2026-10-26 as aac5055: `eileen-audio-linux` with `register_audio_thread` through RealtimeKit |
 | 33 | this pull request | `wp10/docs-linux-status` | This file and LINUX.md brought up to date with `main` at a84c198 |
+| 34 | open | `wp10/ci-ubuntu-2404` | Amendment of BUILD.md section 4.6: `logic-linux` names `ubuntu-26.04`, and `logic-linux-2404` runs the Linux tests and doc tests on `ubuntu-24.04` with a cache key of its own, so both images of 6.12's acceptance 1 are checked on every pull request with Rust changes |
 | none | #29 | `Ubuntu-Compatible-L1` | Closed: the first D-Bus work as one pull request, replaced by orders 8 and 9 |
 
 Open on 2026-10-26, with what each waits for:
@@ -696,6 +697,10 @@ Measured so far, each where it is recorded:
 - `main` at a84c198, after #117: every job of CI run 40414356056 passes (2026-10-26),
   `logic-linux` with 1057 of 1057 tests and the 4 `linux_session` tests skipped, on the
   `ubuntu-24.04` image, version 20261012.334.1.
+- `main` at ad0201d: every job of CI run 49039219751 passes (2026-12-12), `logic-linux` on the
+  `ubuntu-26.04` image, version 20261129.15.1, in 423 s (Tests 165 s, Doc tests 5 s). Over five
+  runs that day `logic-linux` took 309 to 643 s and its Tests step 120 to 234 s
+  (`wp10/ci-ubuntu-2404`'s description).
 - #83's `session` job, on the hosted `ubuntu-26.04` runner: its four session tests pass against
   the real services in the headless session, at e24cb4a and at its last head 8aca526 (run
   40404308881 of 2026-10-26, on the `ubuntu-26.04` image, version 20261012.163.1: Ubuntu 26.04.1
@@ -740,11 +745,13 @@ Not yet verified:
 - **Ubuntu 26.04**, the reference desktop. Only the desktop lane's `session` job (#83, on
   `main`) has run there, on a headless session rather than GNOME, and L0's acceptance needs the
   pull request lanes green on `ubuntu-26.04` as well as `ubuntu-24.04`.
-- **The hosted runner's move to 26.04.** GitHub moves `ubuntu-latest` to 26.04 between 2026-10-19
-  and 2026-11-19 (LINUX.md section 3). Pull request #26 ran on 24.04, and so did `main`'s runs of
-  2026-10-25 (40238334151) and 2026-10-26 (40414356056), so no run of the pull request lanes on
-  26.04 has been seen yet. LINUX.md section 6 suggests pinning `ubuntu-24.04`, or running both,
-  until the move settles; `ci.yml` is WP0's.
+- **The hosted runner's move to 26.04.** It happened: `main`'s CI run 49039219751 at ad0201d
+  (2026-12-12) ran `logic-linux` on the `ubuntu-26.04` image, version 20261129.15.1, and passed,
+  so the pull request lane is green on 26.04, and since the move no pull request job has run on
+  24.04. `wp10/ci-ubuntu-2404`, an amendment of `ci.yml` (WP0's), runs both: `logic-linux` on
+  `ubuntu-26.04` and the tests again in `logic-linux-2404` on `ubuntu-24.04`. Acceptance 1's two
+  images hold once its CI run shows both jobs green and it merges; that run is its evidence, and
+  this file records it then.
 - **The L2 pieces on a real desktop.** To verify on Ubuntu 26.04, attended: that GNOME's
   `AppIndicator` extension is on by default and honours `ItemIsMenu`, and that Breeze names the
   muted microphone icon as Adwaita does (#110); the shortcuts holder against GNOME 50's portal
