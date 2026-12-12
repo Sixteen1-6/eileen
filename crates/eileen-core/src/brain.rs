@@ -16,7 +16,7 @@ use eileen_contracts::bus::SpeakCause;
 use eileen_contracts::config::{Humor, Verbosity};
 use eileen_contracts::core_io::{AudioCmd, Earcon, Effect};
 use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot};
-use eileen_contracts::ids::{SpeakId, TurnId};
+use eileen_contracts::ids::{JobId, SpeakId, TurnId};
 use eileen_contracts::jobs::{Depth, TurnAuthority};
 
 use crate::clauses::Cutter;
@@ -53,6 +53,8 @@ pub(crate) struct Live {
     transcript: Transcript,
     /// The depth the user's words set, an L1 override such as "think hard about this".
     depth: Option<Depth>,
+    /// The job just announced when the user spoke, even if the brain answers later.
+    announced: Option<JobId>,
     cutter: Cutter,
     /// The reply's utterance, once it started.
     speak: Option<SpeakId>,
@@ -86,11 +88,18 @@ impl Brain {
     pub(crate) fn live_depth(&self) -> Option<Depth> {
         self.live.as_ref().and_then(|live| live.depth)
     }
+
+    /// A slow `jobs_control` call still belongs to the turn's follow-up window.
+    pub(crate) fn live_announced(&self) -> Option<JobId> {
+        self.live.as_ref().and_then(|live| live.announced)
+    }
 }
 
 impl Core {
-    /// Sends the turn to the primary brain. Only an unanswered turn with a retained
-    /// transcript can be combined with its replacement.
+    /// Sends `turn` to the primary brain, with the depth the user's words set, if any. A turn
+    /// still in flight is interrupted, and when it had not answered yet and kept its transcript
+    /// the new turn holds both utterances, with the weaker authority, either one's depth and
+    /// the job the first utterance referred to.
     pub(crate) fn send_brain_turn(
         &mut self,
         cx: &mut Cx<'_>,
@@ -100,12 +109,17 @@ impl Core {
         let Routed { turn, text, authority, during_call } = routed;
         let unanswered = self.interrupt_brain(cx).filter(|old| old.speak.is_none() && !old.on_hud);
         // `Ambient` orders after `Addressed`, so the larger is the weaker.
-        let (words, authority, depth) = if let Some(old) = unanswered
+        let (words, authority, depth, announced) = if let Some(old) = unanswered
             && let Transcript::Words(first) = old.transcript
         {
-            (format!("{first} {text}"), old.authority.max(authority), depth.or(old.depth))
+            (
+                format!("{first} {text}"),
+                old.authority.max(authority),
+                depth.or(old.depth),
+                old.announced,
+            )
         } else {
-            (text.to_owned(), authority, depth)
+            (text.to_owned(), authority, depth, self.announced(cx.now))
         };
         let heard = self.turns.take_heard();
         let message = self.message(&words, heard.as_deref());
@@ -124,6 +138,7 @@ impl Core {
             authority,
             transcript: if during_call { Transcript::DuringCall } else { Transcript::Words(words) },
             depth,
+            announced,
             cutter: Cutter::default(),
             speak: None,
             silenced: false,
