@@ -174,6 +174,10 @@ fn helper_entry() {
         // A client of the pipe its environment names, for the test of both ends' process ids.
         #[cfg(windows)]
         "pipe-client" => ipc::win::helper_client(),
+        #[cfg(target_os = "linux")]
+        name @ ("pipe-client" | "pipe-env" | "pipe-out-of-fds") => {
+            ipc::linux::helper_entry(name, &dir);
+        }
         other => panic!("unknown helper {other}"),
     }
 }
