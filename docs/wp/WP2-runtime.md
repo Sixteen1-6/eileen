@@ -165,14 +165,16 @@ Every pull request also meets the rules section 6.1 sets for every package.
   and the events `effect.unserved` and `component.ended`. Unit tests on paused tokio time, one
   with the real core (its speech load deadline fires through the driver at 120 s).
   `eileen run` still says it is not built: `wp2/s1-live` wires the composition root.
-- `wp0/fuzz-scenario-file` (part of acceptance 9) runs each input through
+- `wp2/fuzz-scenario-file` (part of acceptance 9) runs each input through
   `eileen_trace::privacy::check_files` separately as `scenario.toml` and `replay/inputs.jsonl`.
-  A scenario can choose another replay path, so checking separate files keeps both parsers
-  in use. The eight seeds include the contract example, a HUD setting from the privacy
-  tests and typed input from the recording corpus. They passed on macOS through
-  `eileen-scenarios::it::fuzz_corpus::scenario_file_corpus_replays`, which also reads
-  `scenario.toml` and `inputs.jsonl` under `scenarios/` as they land. The ten-minute Linux
-  fuzz run and Windows replay remain open.
+  It checks binary detection, size and personal data against the bytes and the line scanner.
+  Each parsed `Scenario` and `RecordLine` must write and read back unchanged. A malformed
+  replay line does not prevent checking the next one. The eight seeds include the contract
+  example, a HUD setting from the privacy tests and typed input from the recording corpus.
+  `eileen-scenarios::it::fuzz_corpus::scenario_file_corpus_replays` passed on macOS with
+  the seeds and a regression for TOML NaNs. It also replays repository scenarios and
+  their inputs, skipping links and matching `sim.inputs` only against files found inside
+  the declaring scenario. The ten-minute Linux fuzz run and Windows replay remain open.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (this amendment).
