@@ -35,9 +35,9 @@ WAV source, the transcript stub and the stub harness.
   `crates/eileen-scenarios`, the `ipc` module of `crates/eileen-supervisor` with decision D86's
   changes to its `spawn`, `ChildSpec` and `Child` (WP0 reviews them), and the `PathProbe` trait
   with its fake in `crates/eileen-platform` (decision D86), `TESTING.md`, `docs/DEBUGGING.md`,
-  `scenarios/runtime/`, the fuzz targets `mcp_handshake`, `mcp_client_message`,
-  `mcp_tool_arguments`, `dispatch_line`, `worker_hook_payload`, `http_request` and `scenario_file`
-  with their corpora and regressions, and this file.
+  `scenarios/runtime/`, the fuzz targets `mcp_client_message`, `mcp_tool_arguments`,
+  `dispatch_line`, `worker_hook_payload`, `http_request` and `scenario_file` with their corpora
+  and regressions, and this file.
 
 ## Done when
 
@@ -61,7 +61,7 @@ evidence when it holds. The lines below are reminders; the full text in BUILD.md
    leave the core, and `Record::PurgeJobs` leaves no trace of the purged jobs.
 8. `eileen scenario save`, `share` and `submit --dry-run` give a body that passes `pr-meta` and a
    redacted folder that passes `scenarios check` and still replays, both with the machine hash.
-9. The shuttle tests pass, and the six fuzz targets in section 6.4 run clean for 10 minutes
+9. The shuttle tests pass, and the fuzz targets in section 6.4 run clean for 10 minutes
    each, with their corpora replaying on Windows.
 10. Path classification: table tests over real files and links in a temporary folder give the
     classes, flags, `GitFact`s and `UrlFact`s of section 2.12.
@@ -165,12 +165,13 @@ Every pull request also meets the rules section 6.1 sets for every package.
   and the events `effect.unserved` and `component.ended`. Unit tests on paused tokio time, one
   with the real core (its speech load deadline fires through the driver at 120 s).
   `eileen run` still says it is not built: `wp2/s1-live` wires the composition root.
-- `wp0/fuzz-coverage` (WP2) adds `mcp_handshake` for the JSON-RPC lines the CLI writes to the
-  shim's stdin. The CLI needs method-not-found on `server/discover` to fall back to `initialize`
-  (section 3.3.9). The entry checks that reply, the other handshake results, request ids and
-  silence on notifications and responses. `eileen-mcp` replays the corpus and tests each seed
-  cut at every byte. `mcp_client_message` covers the other direction when WP2 builds the client
-  that reads from sidecars.
+- `wp2/fuzz-mcp-handshake` adds `mcp_handshake` for JSON-RPC lines on the shim's stdin.
+  The CLI needs method-not-found on `server/discover` to fall back to `initialize` (section
+  3.3.9). The target checks that reply, the other handshake results, request ids and silence
+  on notifications and responses. For a boolean, array or object id, the shim returns
+  `-32600` with a null id. `eileen-mcp` tests every byte prefix of each seed and
+  replays the seeds and regressions. A follow-up amendment to BUILD.md sections 4.7 and 6.4
+  needs to assign `mcp_handshake` to WP2. `mcp_client_message` is for replies from sidecars.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (this amendment).
