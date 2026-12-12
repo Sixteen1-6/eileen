@@ -1,8 +1,8 @@
 //! Eileen's desktop control (BUILD.md section 2.6): the neutral MCP server behind the 18
 //! `desktop_*` tools, with their per-op tiers, safety rules, grounding, element indexing,
 //! self-healing selectors, DPI mapping and the insertion ladder, run as the `eileen-desktop`
-//! sidecar. A lib and a binary. A stub until WP5 builds it; the stub binary says it is not built
-//! yet.
+//! sidecar. The library ports app lookup ([`app_name`]) and set-of-mark layout ([`marks`])
+//! from the computer-use proof. The server binary is still a stub.
 //!
 //! # Owns
 //!
@@ -19,6 +19,8 @@
 //!
 //! # Invariants
 //!
+//! - A close app-name match needs clarification. Display order never decides a tie.
+//! - Marks keep their tree indices when clipping or scaling hides a neighbouring element.
 //! - Physical input during a lease stops synthetic input within one event (simulator invariant
 //!   9; WP5 acceptance 1 on the desktop).
 //! - Eileen's own hotkeys are blocked combos; typed text is redacted before any log (WP5
@@ -40,6 +42,8 @@
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-desktop`.
+//! - The scorer and mark layout take an index and rectangles in memory. Their unit tests
+//!   need no desktop session.
 //! - Layers: neutral unit tests on Linux against the platform fakes, and desktop tests in the
 //!   `desktop` group under `desktop.lock`, on windows the test created.
 //! - A bug here starts as a click that landed somewhere it should not have.
@@ -59,4 +63,6 @@
 
 #![forbid(unsafe_code)]
 
+pub mod app_name;
 pub mod cli;
+pub mod marks;
