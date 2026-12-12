@@ -176,7 +176,7 @@ async fn only_an_unreadable_newer_directory_blocks_the_report() {
     let newer = capture(&incidents, 21, NEWEST);
     for locked in [&older, &newer] {
         let permissions = fs::metadata(locked).unwrap().permissions();
-        fs::set_permissions(locked, fs::Permissions::from_mode(0)).unwrap();
+        fs::set_permissions(locked, fs::Permissions::from_mode(0o000)).unwrap();
         // A privileged test runner can still search a mode-zero directory.
         let denied = locked.join("manifest.toml").try_exists().is_err();
         let (success, stdout, stderr) = run_in(&["incident", "show"], &root).await;

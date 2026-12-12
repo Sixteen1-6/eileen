@@ -7,9 +7,33 @@ use eileen_contracts::ids::{IncidentId, TurnId};
 use eileen_trace::{Console, ProcessKind, TraceConfig, names};
 use serde_json::json;
 
-use super::{CliError, data_dir, summary};
+use super::{CliError, MANIFEST, MAX_MANIFEST_BYTES, data_dir, manifest_trigger, summary};
 
 const ID: IncidentId = IncidentId::from_parts(1, 1);
+
+fn manifest(id: IncidentId, trigger: &str) -> String {
+    format!(
+        r#"id = "{id}"
+trigger = "{trigger}"
+note = "private note"
+at = 0
+session = "sess_00000000000000000000000000"
+turns = []
+jobs = []
+eileen_version = "0.1.0"
+recorded_at_commit = "3108de0"
+build_profile = "debug"
+os = "test"
+cpu_load_pct = 0
+free_ram_mb = 0
+processes = []
+contains_personal = true
+contains_audio = false
+redactions = 0
+dumps = []
+"#
+    )
+}
 
 #[test]
 fn the_data_override_takes_precedence_over_the_default_state_directory() {
@@ -147,4 +171,38 @@ fn an_oversized_or_unreadable_dump_never_reports_a_clean_run() {
     );
     assert_eq!(summary([].as_slice(), size), Err(CliError::NoDiagnostics));
     assert_eq!(summary("broken".as_bytes(), size), Err(CliError::NoDiagnostics));
+}
+
+#[test]
+fn only_trigger_names_the_contract_knows_leave_the_manifest() {
+    for trigger in [
+        "user_report",
+        "explain",
+        "panic",
+        "crash",
+        "watchdog_trip",
+        "supervisor_kill",
+        "soft_assertion",
+    ] {
+        let text = manifest(ID, trigger);
+        assert_eq!(manifest_trigger(ID, text.as_bytes()), Ok(Some(trigger.to_owned())));
+    }
+    // Only `IncidentTrigger`'s names are shown. Other text, the note's included, stays out.
+    for unknown in ["private note", "Panic", "panic\\n\\u001b[2J", ""] {
+        let text = manifest(ID, unknown);
+        assert_eq!(manifest_trigger(ID, text.as_bytes()), Ok(None), "{unknown:?}");
+    }
+}
+
+#[test]
+fn a_manifest_for_another_incident_or_past_the_limit_is_refused() {
+    let other = manifest(IncidentId::from_parts(2, 2), "crash");
+    assert_eq!(manifest_trigger(ID, other.as_bytes()), Err(CliError::InvalidManifest));
+    assert_eq!(manifest_trigger(ID, "note = 'private".as_bytes()), Err(CliError::InvalidManifest));
+    let mut padded = manifest(ID, "crash");
+    let fill = usize::try_from(MAX_MANIFEST_BYTES).unwrap() - padded.len();
+    padded.push_str(&" ".repeat(fill));
+    assert_eq!(manifest_trigger(ID, padded.as_bytes()), Ok(Some("crash".to_owned())));
+    padded.push(' ');
+    assert_eq!(manifest_trigger(ID, padded.as_bytes()), Err(CliError::IncidentTooLarge(MANIFEST)));
 }

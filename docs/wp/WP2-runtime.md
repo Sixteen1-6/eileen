@@ -36,8 +36,8 @@ WAV source, the transcript stub and the stub harness.
   changes to its `spawn`, `ChildSpec` and `Child` (WP0 reviews them), and the `PathProbe` trait
   with its fake in `crates/eileen-platform` (decision D86), `TESTING.md`, `docs/DEBUGGING.md`,
   `scenarios/runtime/`, the fuzz targets `mcp_client_message`, `mcp_tool_arguments`,
-  `dispatch_line`, `worker_hook_payload`, `http_request`, `incident_bundle` and `scenario_file`
-  with their corpora and regressions, and this file.
+  `dispatch_line`, `worker_hook_payload`, `http_request` and `scenario_file` with their corpora
+  and regressions, and this file.
 
 ## Done when
 
@@ -168,11 +168,14 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - `wp2/incident-show` implements the incident summary in acceptance 6. `eileen incident show`
   and `eileen incident show last` select the newest capture with both files. An access error
   matters only if it could hide a newer capture. The reader checks the manifest ID and shows
-  a known trigger even when the guard lost the core's ring. It counts turns, errors, restarts
-  and stalls, shows the last 12 turns with routes and outcomes, and counts damaged lines.
-  Tests use a real ring dump and run the binary on temporary captures with private text.
-  The `incident_bundle` fuzz target covers names, manifests and diagnostics. Its corpus replays
-  on every OS. Incident assembly, `trace last` and the log ID smoke test remain open.
+  its trigger when `IncidentTrigger` names it, so a capture the guard assembled without the
+  core's ring keeps its trigger. It counts turns, errors, restarts and stalls, shows the last
+  12 turns with routes and outcomes (`fast_path`, `replay`, `brain`, `worker`), and counts
+  damaged lines, invalid UTF-8 among them, without losing the readable ones. Tests use a real
+  ring dump and run the binary on temporary captures with private text. The `incident_bundle`
+  fuzz target covers names, manifests and diagnostics, and its corpus replays on every OS. A
+  follow-up amendment to BUILD.md sections 4.7 and 6.4 needs to assign `incident_bundle` to
+  WP2. Incident assembly, `trace last` and the log ID smoke test remain open.
 - `wp2/fuzz-mcp-handshake` adds `mcp_handshake` for JSON-RPC lines on the shim's stdin.
   The CLI needs method-not-found on `server/discover` to fall back to `initialize` (section
   3.3.9). The target checks that reply, the other handshake results, request ids and silence

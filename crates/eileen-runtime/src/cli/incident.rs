@@ -7,6 +7,7 @@ use std::fs;
 use std::io::{self, Read, Write as _};
 use std::path::{Path, PathBuf};
 
+use eileen_contracts::core_io::IncidentTrigger;
 use eileen_contracts::ids::{Date, IncidentId, TurnId};
 use eileen_contracts::record::IncidentManifest;
 use eileen_trace::{SpanRecord, names, ring};
@@ -35,6 +36,7 @@ pub(super) fn show() -> Result<(), CliError> {
         fs::File::open(bundle.join(file)).map_err(|e| CliError::IncidentRead(e.kind()))
     };
     let trigger = manifest_trigger(id, open(MANIFEST)?)?;
+    let trigger = trigger.as_deref().unwrap_or("-");
     let report = summary(open(EVENTS)?, MAX_BYTES)?;
     writeln!(
         io::stdout().lock(),
@@ -81,7 +83,7 @@ fn latest(dir: &Path) -> io::Result<Option<(String, IncidentId)>> {
             continue;
         }
         match complete(&entry) {
-            Ok(false) => continue,
+            Ok(false) => {}
             Ok(true) => latest = Some((name, Ok(id))),
             Err(error) => latest = Some((name, Err(error))),
         }
@@ -134,24 +136,21 @@ fn read_bounded(file: impl Read, name: &'static str, limit: u64) -> Result<Vec<u
     Ok(bytes)
 }
 
-/// The guard can assemble the incident without the core's capture span.
-pub(crate) fn manifest_trigger(id: IncidentId, file: impl Read) -> Result<&'static str, CliError> {
-    const TRIGGERS: &[&str] = &[
-        "user_report",
-        "explain",
-        "panic",
-        "crash",
-        "watchdog_trip",
-        "supervisor_kill",
-        "soft_assertion",
-    ];
+/// The guard can assemble an incident without the core's ring, so its trigger comes from the
+/// manifest. The trigger is returned only when it names an `IncidentTrigger`, so unknown text
+/// never reaches the terminal, and the note is never returned.
+pub(crate) fn manifest_trigger(
+    id: IncidentId,
+    file: impl Read,
+) -> Result<Option<String>, CliError> {
     let bytes = read_bounded(file, MANIFEST, MAX_MANIFEST_BYTES)?;
     let manifest: IncidentManifest =
         toml::from_slice(&bytes).map_err(|_| CliError::InvalidManifest)?;
     if manifest.id != id {
         return Err(CliError::InvalidManifest);
     }
-    Ok(TRIGGERS.iter().copied().find(|&t| t == manifest.trigger).unwrap_or("-"))
+    let known = toml::Value::String(manifest.trigger.clone()).try_into::<IncidentTrigger>();
+    Ok(known.is_ok().then_some(manifest.trigger))
 }
 
 pub(crate) fn summary(events: impl Read, limit: u64) -> Result<String, CliError> {

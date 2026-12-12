@@ -35,7 +35,8 @@ pub enum CliError {
     /// The bundle could not be read. Paths can contain personal data.
     #[error("Could not read the incident ({0}).")]
     IncidentRead(std::io::ErrorKind),
-    /// A parser error could quote the user's note.
+    /// The manifest does not parse or names another incident. The parser's message is dropped
+    /// because it could quote the user's note.
     #[error("The incident manifest is invalid or its ID does not match the directory.")]
     InvalidManifest,
     /// One of the bundle's files exceeds the reader's memory budget.

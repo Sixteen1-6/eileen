@@ -1,0 +1,9 @@
+{"t":"open","process":"eileen","id":1,"name":"turn","at_us":10,"fields":{"turn_id":"turn_01K82Q8V7T0J4X3M2N8A5B6C7D"}}
+{"t":"open","process":"eileen","id":2,"parent":1,"name":"router.decide","at_us":11,"fields":{"route":"replay","reason":"skill"}}
+{"t":"record","process":"eileen","id":1,"fields":{"outcome":"replay"}}
+{"t":"open","process":"eileen","id":3,"name":"turn","at_us":20,"fields":{"turn_id":"turn_01K82Q9V7T0J4X3M2N8A5B6C7D"}}
+{"t":"open","process":"eileen","id":4,"parent":3,"name":"router.decide","at_us":21,"fields":{"route":"worker"}}
+{"t":"record","process":"eileen","id":3,"fields":{"outcome":"worker"}}
+{"t":"open","process":"eileen","id":5,"name":"supervisor.restart","at_us":30,"fields":{"child":"speech"}}
+{"t":"open","process":"eileen","id":6,"name":"runtime.stalled","at_us":40,"fields":{"late_ms":730}}
+{"t":"event","process":"eileen","level":"ERROR","name":"task.panicked","fields":{"pii.message":"private words"}}

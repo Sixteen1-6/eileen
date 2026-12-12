@@ -11,8 +11,8 @@
 //!   explicit `Lagged`, and the sampler.
 //! - The loopback endpoint and the hooks, `PathFact`, `GitFact` and `UrlFact` classification,
 //!   the dispatcher and the `session` and `dev` toolsets.
-//! - The commands of section 3.5 it implements ([`cli`]) and the `worker_hook_payload` and
-//!   `http_request` fuzz targets' entries (`fuzz_entry`).
+//! - The commands of section 3.5 it implements ([`cli`]) and the `fuzz_entry` functions for
+//!   `incident_bundle`, `worker_hook_payload` and `http_request`.
 //!
 //! # Does not own
 //!
@@ -41,8 +41,8 @@
 //!   call after a `UserInput` approval (WP2 acceptance 3).
 //! - Only a runtime reading real memory writes the machine-wide memory files (section 6.1; WP2
 //!   acceptance 12).
-//! - The stub runs nothing: every command here says it is not built yet (`eileen-cli`'s
-//!   `it::commands::every_command_of_section_3_5_says_not_built_yet`).
+//! - Every command here but `incident show`, which only reads local captures, says it is not
+//!   built yet (`eileen-cli`'s `it::commands::every_command_of_section_3_5_says_not_built_yet`).
 //!
 //! # Boundaries
 //!
@@ -60,8 +60,8 @@
 //!
 //! - Fast command: `cargo xtask test -p eileen-runtime`.
 //! - Layers: unit and table tests (the driver on paused tokio time, path classes, the HTTP
-//!   parser), shuttle tests of the bus and the supervisor glue, the redaction canary, and the
-//!   end-to-end smoke with stubs.
+//!   parser), shuttle tests of the bus and the supervisor glue, the redaction canary, the
+//!   end-to-end smoke with stubs, and `it::fuzz_corpus`, which replays `incident_bundle`.
 //! - A bug here starts as an event out of order, a lagging subscriber that lost events silently,
 //!   or a path in the wrong class.
 //!

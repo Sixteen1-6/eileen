@@ -1,5 +1,8 @@
-//! Runtime fuzz targets (BUILD.md section 4.7). A rejected input is ordinary. Only a broken
-//! invariant returns an error, both here and when the corpus replays as a test.
+//! The entry points of the fuzz targets this crate owns (BUILD.md section 4.7): `incident_bundle`
+//! (the incident reader's directory names, manifests and diagnostic lanes), `worker_hook_payload`
+//! (hook bodies) and `http_request` (the loopback HTTP parser, which fails closed). The last two
+//! are stubs until WP2 builds the parsers. A rejected input is ordinary: an entry returns `Err`
+//! only for a broken invariant, naming it, and its seed corpus replays as a test.
 
 use eileen_contracts::ids::IncidentId;
 
@@ -18,9 +21,10 @@ pub fn incident_bundle(data: &[u8]) -> Result<(), &'static str> {
             return Err("unsafe incident name");
         }
     }
+    // The seeds' manifests carry this ID, so the fuzzer reaches the trigger check.
     let id = IncidentId::from_parts(0, 0);
-    if let Ok(trigger) = incident::manifest_trigger(id, data)
-        && !trigger.bytes().all(|b| b.is_ascii_lowercase() || matches!(b, b'_' | b'-'))
+    if let Ok(Some(trigger)) = incident::manifest_trigger(id, data)
+        && !trigger.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
     {
         return Err("unsafe incident trigger");
     }
@@ -51,4 +55,66 @@ pub fn worker_hook_payload(_data: &[u8]) -> Result<(), &'static str> {
 )]
 pub fn http_request(_data: &[u8]) -> Result<(), &'static str> {
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use eileen_contracts::ids::IncidentId;
+
+    use super::incident_bundle;
+    use crate::cli::CliError;
+    use crate::cli::incident::{MAX_BYTES, bundle_id, manifest_trigger, summary};
+
+    fn corpus() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/incident_bundle")
+    }
+
+    fn seed(name: &str) -> Vec<u8> {
+        std::fs::read(corpus().join(name)).unwrap()
+    }
+
+    // A rejected input is an ordinary fuzz case, so check that each seed still reaches the
+    // branch it was written for.
+    #[test]
+    fn each_seed_reaches_the_parser_it_was_written_for() {
+        let name = |file| String::from_utf8(seed(file)).unwrap();
+        assert!(bundle_id(&name("leap-day")).is_some());
+        for malformed in ["bad-date", "bad-time", "control-suffix"] {
+            assert_eq!(bundle_id(&name(malformed)), None, "{malformed}");
+        }
+
+        let id = IncidentId::from_parts(0, 0);
+        let trigger = |file| manifest_trigger(id, seed(file).as_slice());
+        assert_eq!(trigger("manifest.toml"), Ok(Some("crash".to_owned())));
+        assert_eq!(trigger("manifest-unknown-trigger"), Ok(None));
+        assert_eq!(trigger("manifest-other-id"), Err(CliError::InvalidManifest));
+
+        let report = summary(seed("ring-dump").as_slice(), MAX_BYTES).unwrap();
+        for field in ["Turns 2", "Errors 1", "Restarts 1", "Stalls 1 (longest 730 ms)"] {
+            assert!(report.contains(field), "{field} missing from {report}");
+        }
+        for route in ["replay", "worker"] {
+            let row = report.lines().find(|line| line.contains(route)).unwrap();
+            assert_eq!(row.matches(route).count(), 2, "route and outcome in {row}");
+        }
+        assert!(!report.contains("private"), "{report}");
+        let report = summary(seed("truncated-event").as_slice(), MAX_BYTES).unwrap();
+        assert!(report.contains("Errors 1") && report.contains("Skipped 1 unreadable line."));
+    }
+
+    // A capture cut short by a crash or a full disk ends at an arbitrary byte.
+    #[test]
+    fn every_seed_can_end_at_any_byte() {
+        for entry in std::fs::read_dir(corpus()).unwrap() {
+            let path = entry.unwrap().path();
+            let bytes = std::fs::read(&path).unwrap();
+            for end in 0..=bytes.len() {
+                if let Err(broken) = incident_bundle(&bytes[..end]) {
+                    panic!("{} cut at {end}: {broken}", path.display());
+                }
+            }
+        }
+    }
 }
