@@ -62,7 +62,14 @@ Every pull request also meets the rules section 6.1 sets for every package.
 
 ## Progress
 
-Not started.
+- Ported the proof's app lookup and set-of-mark layout to `eileen-desktop`. The scorer ranks
+  display names from the platform index. With two or more matches, the best needs a lead of
+  at least four points. A smaller lead or a tie leaves the choice to the user, as in the
+  proof's two matches for "davinci". The unit tests cover both cases.
+- For item 8, `marks::tests` covers image scaling at 100, 125, 150 and 200 percent and captures
+  left of and above the primary. Clipping preserves tree indices and palette order. Labels move
+  inward or stay hidden so a partial number cannot point to another element. Pixel drawing,
+  the screenshot mapping line and the 144 DPI testpad check remain open.
 
 ## Surprises
 
