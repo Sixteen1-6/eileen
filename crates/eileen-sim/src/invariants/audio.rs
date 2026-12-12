@@ -338,7 +338,7 @@ pub struct HeardWatch {
 
 impl HeardWatch {
     const N: u8 = 3;
-    const NAME: &'static str = "heard_prefix_matches_playback";
+    pub(crate) const NAME: &'static str = "heard_prefix_matches_playback";
 
     fn fail(detail: String) -> Result<(), Violation> {
         Err(Violation::new(Self::N, Self::NAME, detail))

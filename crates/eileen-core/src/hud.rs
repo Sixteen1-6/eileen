@@ -62,18 +62,16 @@ impl Hud {
         }
     }
 
-    /// Puts `text` in front of the line when it belongs to `owner`, and shows it as a new line
-    /// otherwise.
+    /// The unheard part of a stopped reply precedes any more of that reply already
+    /// shown. Leave a newer reply from another turn alone.
     pub(crate) fn lead(&mut self, owner: Owner, text: &str) {
-        match self.line.take() {
-            Some(old) if self.owner == owner => {
-                self.show(owner, text);
-                self.push(&old);
-            }
-            old => {
-                self.line = old;
-                self.show(owner, text);
-            }
+        if self.line.is_some() && self.owner != owner {
+            return;
+        }
+        let rest = self.line.take();
+        self.show(owner, text);
+        if let Some(rest) = rest {
+            self.push(&rest);
         }
     }
 
