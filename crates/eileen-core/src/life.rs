@@ -240,9 +240,9 @@ impl Core {
         self.apply(cx, out);
     }
 
-    /// Whether Eileen can speak aloud: not muted, and the speech process is ready.
+    /// Speech also needs the speech process to be ready.
     pub(crate) const fn can_speak(&self) -> bool {
-        !self.turns.muted() && self.life.up()
+        self.turns.audio_allowed() && self.life.up()
     }
 
     /// The microphone as the HUD shows it.

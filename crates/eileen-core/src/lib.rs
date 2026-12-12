@@ -46,9 +46,9 @@
 //! - No unaddressed speech becomes a bus event, and `Heard` follows `TurnRouted` (invariant 6).
 //! - Barge-in ducks at the first window, pauses at the third consecutive one and resolves within
 //!   600 ms of the pause (invariant 2); the brain is told exactly the heard prefix (invariant 3).
-//! - Nothing is spoken and no earcon plays while muted (invariant 9); a reply that cannot be
-//!   spoken, because the microphone is muted or speech is down, goes to the HUD instead, and
-//!   announcements wait.
+//! - Mute and calls silence speech and earcons (invariant 9). During a call only speech that
+//!   begins with the name is addressed, and its transcript stays off the bus. Replies go to
+//!   the HUD during calls, on mute and when speech is down.
 //! - The speech process is started on the core's first step. A missed heartbeat (none for 5 s
 //!   from its `Ready` or the latest `Heartbeat`) or no `Ready` within 120 s of a `Start` or
 //!   `Restart` gets `HangDumpThenKill`; every `Restart` waits a backoff step of 1 s doubling to
@@ -171,7 +171,7 @@ use std::fmt;
 use eileen_contracts::bus::{BusEvent, CancelSource};
 use eileen_contracts::config::Config;
 use eileen_contracts::connectors::{ConnectorEvent, SidecarEvent, SidecarId};
-use eileen_contracts::core_io::{Effect, Input, PlaybackEvent, TimerId, UserInput};
+use eileen_contracts::core_io::{ActivityEvent, Effect, Input, PlaybackEvent, TimerId, UserInput};
 use eileen_contracts::ids::{
     Envelope, JobId, MonoTime, SpeakId, TraceCtx, TurnId, WallTime, WorkerSessionId,
 };
@@ -451,6 +451,14 @@ impl Core {
                 self.apps_exited(&mut cx);
             }
             Input::Sidecar(which, event) => self.sidecar(&mut cx, which, &event),
+            Input::Activity(ActivityEvent::MicInUseElsewhere(in_use)) => {
+                let mut out = Vec::new();
+                self.turns.set_mic_in_use_elsewhere(in_use, &mut out);
+                if in_use {
+                    self.partial = None;
+                }
+                self.apply(&mut cx, out);
+            }
             Input::ToolResult(..)
             | Input::Learn(_)
             | Input::Activity(_)
@@ -491,7 +499,7 @@ impl Core {
                 if self.handled.contains(turn) => {}
             VoiceEvent::SpeechStarted { turn, .. } => self.turns.speech_started(turn),
             VoiceEvent::Partial { turn, text, .. } => {
-                if !self.turns.muted() {
+                if !self.turns.muted() && !self.turns.heard_during_call(turn) {
                     self.partial = Some((turn, text.into_inner()));
                 }
             }

@@ -124,19 +124,23 @@ pub(crate) const fn is_full_command(resolution: &Resolution) -> bool {
     )
 }
 
-/// `TurnRouted`, then `Heard`: a turn is heard on the bus only once it is routed.
+/// Only routed turns reach the bus. Speech heard during a call stays out of the event log.
 fn emit_routed(cx: &mut Cx<'_>, routed: Routed<'_>, route: TurnRoute, reason: &str) {
     let ctx = turn_ctx(routed.turn);
     cx.emit(ctx, BusEvent::TurnRouted { route, reason: reason.to_owned() });
-    cx.emit(ctx, BusEvent::Heard { text: Personal::new(routed.text.to_owned()) });
+    if !routed.during_call {
+        cx.emit(ctx, BusEvent::Heard { text: Personal::new(routed.text.to_owned()) });
+    }
 }
 
 /// An addressed turn on its way to the router.
 #[derive(Debug, Clone, Copy)]
-struct Routed<'t> {
-    turn: TurnId,
-    text: &'t str,
-    authority: TurnAuthority,
+pub(crate) struct Routed<'t> {
+    pub(crate) turn: TurnId,
+    pub(crate) text: &'t str,
+    pub(crate) authority: TurnAuthority,
+    /// Spoken while another app used the microphone. Never record its words.
+    pub(crate) during_call: bool,
 }
 
 impl Core {
@@ -146,12 +150,11 @@ impl Core {
         if !self.handled.first_time(turn) {
             return;
         }
-        self.turns.end_of_turn();
         self.partial = None;
-        if self.turns.muted() {
-            return;
+        if !self.turns.muted() {
+            self.utterance(cx, turn, text, TurnSource::Voice);
         }
-        self.utterance(cx, turn, text, TurnSource::Voice);
+        self.turns.end_of_turn();
     }
 
     /// Text typed in Eileen's own UI, or sent from the command line, as a turn of its own.
@@ -195,10 +198,14 @@ impl Core {
 
     /// One utterance through the gate; an addressed one goes on to the router.
     fn utterance(&mut self, cx: &mut Cx<'_>, turn: TurnId, text: &str, source: TurnSource) {
-        let named = addressee::strip_name(text, &self.names());
+        let voice = matches!(source, TurnSource::Voice);
+        let during_call = voice && self.turns.heard_during_call(turn);
+        let named = addressee::strip_name(text, &self.names(), during_call);
+        if during_call && !named.named {
+            return;
+        }
         let ctx = self.resolve_ctx(cx.now);
         let resolution = self.ports.resolver.resolve(&named.rest, &ctx);
-        let voice = matches!(source, TurnSource::Voice);
         self.spans.open_turn(turn, &source);
         if voice && self.turns.barge_in() && !named.named && addressee::is_backchannel(&named.rest)
         {
@@ -235,7 +242,7 @@ impl Core {
             TurnAuthority::Addressed
         };
         cx.emit(turn_ctx(turn), BusEvent::TurnStarted { source, authority });
-        self.route(cx, Routed { turn, text, authority }, &resolution);
+        self.route(cx, Routed { turn, text, authority, during_call }, &resolution);
         self.spans.close_turn_if_done(turn);
     }
 
@@ -295,7 +302,7 @@ impl Core {
         emit_routed(cx, routed, TurnRoute::Brain, "brain");
         self.spans.router(routed.turn, "brain", "not a core command");
         self.stop_speaking(cx, true);
-        self.send_brain_turn(cx, routed.turn, routed.text, routed.authority, depth);
+        self.send_brain_turn(cx, routed, depth);
     }
 
     /// "Go on": a paused barge-in resumes from the paused sample; after a stop, the part the
@@ -322,7 +329,7 @@ impl Core {
     /// stops Eileen, except "go on"; a backchannel, unaddressed speech or nothing heard resumes.
     fn verdict_from_partial(&self, now: MonoTime) -> Verdict {
         let Some((_, text)) = &self.partial else { return Verdict::Resume };
-        let named = addressee::strip_name(text, &self.names());
+        let named = addressee::strip_name(text, &self.names(), false);
         if !named.named && addressee::is_backchannel(&named.rest) {
             return Verdict::Resume;
         }

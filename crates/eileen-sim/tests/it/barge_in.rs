@@ -2,9 +2,7 @@
 //! device's 10 ms callbacks: onset to pause within 96 ms of virtual time plus one callback, the
 //! heard prefix equal to the text of the samples played, and a backchannel that resumes from
 //! the paused sample. Each test also runs invariants 2, 3 and 9 over the world's audio trace.
-//! Two known gaps are asserted as they are today: a stop with no pause first can tell a heard
-//! prefix a character short (#151), and Eileen keeps speaking while another app uses the
-//! microphone (#152).
+//! A stop with no pause first can still tell a heard prefix a character short (#151).
 
 use eileen_contracts::bus::BusEvent;
 use eileen_contracts::core_io::{ActivityEvent, AudioCmd, Effect, Input, PlaybackEvent, UserInput};
@@ -374,17 +372,40 @@ fn a_request_after_one_window_tells_the_brain_a_heard_prefix_a_character_short()
 }
 
 #[test]
-fn eileen_keeps_speaking_while_another_app_uses_the_microphone() {
+fn eileen_stays_silent_until_the_other_app_releases_the_microphone() {
     let mut world = world();
     let speak = speaking_a_long_answer(&mut world);
     let before = handed(world.audio(), speak);
+    assert!(before > 0, "the answer has started playing");
     step(&mut world, Input::Activity(ActivityEvent::MicInUseElsewhere(true)));
     settle(&mut world, 200);
-    // FIXME(#152): the core ignores the call; she should fall silent and keep to the HUD.
-    assert!(handed(world.audio(), speak) > before, "she plays on");
-    let error = nothing_sounds_while_muted(world.audio(), world.now_ms()).unwrap_err();
-    assert_eq!(error.number, 9, "{error}");
-    assert!(error.detail.contains("another app used the microphone"), "{error}");
+    assert_eq!(handed(world.audio(), speak), before, "playback stops at once");
+    let line = world.hud().and_then(|state| state.speaking.as_deref()).unwrap();
+    assert!(line.contains("the sea."), "the rest is on the HUD: {line}");
+
+    let turn = speech_started(&mut world, 2);
+    end_of_turn(&mut world, turn, "Eileen, what time is it?");
+    settle(&mut world, 500);
+    let line = world.hud().and_then(|state| state.speaking.as_deref()).unwrap();
+    assert!(line.starts_with("It's "), "the new answer is on the HUD: {line}");
+    invariants_hold(&world);
+
+    step(&mut world, Input::Activity(ActivityEvent::MicInUseElsewhere(false)));
+    let turn = speech_started(&mut world, 3);
+    end_of_turn(&mut world, turn, "what time is it?");
+    settle(&mut world, 1_000);
+    let next = world.effects().iter().find_map(|effect| {
+        if let Effect::Speech(SpeechCmd::Speak { speak, .. }) = &effect.body
+            && effect.ctx.turn == Some(turn)
+        {
+            Some(*speak)
+        } else {
+            None
+        }
+    });
+    assert!(handed(world.audio(), next.expect("a new spoken reply")) > 0);
+    assert_eq!(handed(world.audio(), speak), before, "the old answer never restarts");
+    invariants_hold(&world);
 }
 
 #[test]

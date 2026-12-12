@@ -98,9 +98,8 @@ pub fn heard_prefix_matches_playback(records: &[AudioRecord]) -> Result<(), Viol
 /// sample reaches the device. No earcon plays while the core's announced mute holds or while
 /// another app uses the microphone: the earcon that confirms a mute comes before
 /// `MuteChanged { muted: true }`, and the one that confirms an unmute after
-/// `MuteChanged { muted: false }`. The microphone part is checked here, but the core does not
-/// act on `MicInUseElsewhere` yet (#152). The call, cancel and input-lease parts join once the
-/// core has calls, worker interrupts and leases.
+/// `MuteChanged { muted: false }`. This watch covers audio. The core's call tests check
+/// which utterances it addresses.
 pub fn nothing_sounds_while_muted(records: &[AudioRecord], now_ms: u64) -> Result<(), Violation> {
     let mut watch = MuteWatch::default();
     for record in records {

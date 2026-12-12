@@ -1,6 +1,6 @@
 //! The HUD state the minimal core assembles (BUILD.md sections 3.3.6 and 6.3): the microphone,
-//! and the line Eileen shows when she cannot speak, because speech is down, the microphone is
-//! muted, or the speech process made no clause of what she was saying. The full core fills the
+//! and the line Eileen shows during a call, while speech is down or the microphone is muted,
+//! or when the speech process made no clause of what she was saying. The full core fills the
 //! rest of `HudState`. The state goes out only when it changed.
 
 use eileen_contracts::config::HudConfig;
@@ -100,7 +100,7 @@ impl Hud {
         }
     }
 
-    /// Clears the line: Eileen speaks aloud again.
+    /// Clears the line for a new reply.
     pub(crate) fn clear(&mut self) {
         self.line = None;
         self.full = false;
@@ -133,7 +133,11 @@ impl Core {
             mic: self.mic_state(),
             conversation: None,
             heard: None,
-            speaking: self.hud.line.clone(),
+            // During a call the HUD takes the place of the routing earcon until text arrives.
+            speaking: self.hud.line.clone().or_else(|| {
+                (self.turns.mic_in_use_elsewhere() && self.turns.thinking().is_some())
+                    .then(|| "Thinking...".to_owned())
+            }),
             jobs: Vec::new(),
             approvals: Vec::new(),
             intent: None,

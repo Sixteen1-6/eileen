@@ -1,6 +1,7 @@
 //! The addressee gate in its minimal form (BUILD.md section 2.8, rules 1, 3 and 4): the name,
 //! the conversation window, and a full built-in command. The score of rule 5, the speech
-//! level, suspension while other audio plays and the call rule come with the full core.
+//! level and suspension while other audio plays come with the full core. During a call the
+//! name must come first, even for a built-in command.
 //!
 //! The name matches phonetically: a word matches when its Soundex code equals the name's
 //! (two leading vowels count as one letter, since recognizers swap them) and its normalised
@@ -41,8 +42,8 @@ pub(crate) struct Stripped {
     pub(crate) rest: String,
 }
 
-/// Takes the name, or one of its aliases, off the start or the end of `text`.
-pub(crate) fn strip_name(text: &str, names: &[String]) -> Stripped {
+/// Takes the name, or one of its aliases, off the start or, outside calls, the end of `text`.
+pub(crate) fn strip_name(text: &str, names: &[String], leading_only: bool) -> Stripped {
     let said = words(text);
     for name in names {
         let name_words = words(name);
@@ -53,6 +54,9 @@ pub(crate) fn strip_name(text: &str, names: &[String]) -> Stripped {
         let lead = said.get(..count).is_some_and(|lead| matches_name(lead, &name_words));
         if lead {
             return Stripped { named: true, rest: said.get(count..).unwrap_or_default().join(" ") };
+        }
+        if leading_only {
+            continue;
         }
         let tail_at = said.len() - count;
         let tail = said.get(tail_at..).is_some_and(|tail| matches_name(tail, &name_words));

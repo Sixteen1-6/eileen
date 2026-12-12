@@ -1,5 +1,5 @@
 //! Turn-taking (BUILD.md sections 2.2 and 2.8): who holds the floor, Eileen's utterance and
-//! its playback accounting, barge-in with pause-then-decide, the heard prefix and mute.
+//! its playback accounting, barge-in with pause-then-decide, the heard prefix, mute and calls.
 //!
 //! [`Turns`] is pure, cloneable and hashable: `Core::step` delegates every turn-taking input to
 //! it, and `turn::exhaustive` (`eileen-sim`'s `exhaustive` module) clones a state to share each
@@ -199,12 +199,20 @@ fn join<S: AsRef<str>>(pieces: impl IntoIterator<Item = S>) -> String {
     out
 }
 
+/// A final transcript can arrive after the other app releases the microphone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct Hearing {
+    turn: TurnId,
+    during_call: bool,
+}
+
 /// Turn-taking state: pure, with no IO and no clock of its own. It hashes, so an exhaustive
 /// search can key the states it has explored.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct Turns {
     muted: bool,
-    hearing: Option<TurnId>,
+    mic_in_use_elsewhere: bool,
+    hearing: Option<Hearing>,
     thinking: Option<TurnId>,
     utterance: Option<Utterance>,
     /// What the user heard of the last interrupted utterance, for the next brain turn.
@@ -240,6 +248,24 @@ impl Turns {
         self.muted
     }
 
+    /// Whether another app is using the microphone. Eileen still listens for her name.
+    #[must_use]
+    pub const fn mic_in_use_elsewhere(&self) -> bool {
+        self.mic_in_use_elsewhere
+    }
+
+    /// Whether any of this utterance was heard during a call, even if it has since ended.
+    #[must_use]
+    pub fn heard_during_call(&self, turn: TurnId) -> bool {
+        self.mic_in_use_elsewhere || self.hearing.is_some_and(|h| h.turn == turn && h.during_call)
+    }
+
+    /// Whether speech and earcons may sound (invariant 9).
+    #[must_use]
+    pub const fn audio_allowed(&self) -> bool {
+        !self.muted && !self.mic_in_use_elsewhere
+    }
+
     /// Whether the user and Eileen are both quiet and no brain turn is pending.
     #[must_use]
     pub const fn quiet(&self) -> bool {
@@ -271,15 +297,18 @@ impl Turns {
     }
 
     /// The user began speaking `turn`.
-    pub const fn speech_started(&mut self, turn: TurnId) {
+    pub fn speech_started(&mut self, turn: TurnId) {
         if !self.muted {
-            self.hearing = Some(turn);
+            self.hearing = Some(Hearing { turn, during_call: self.heard_during_call(turn) });
         }
     }
 
     /// The user's turn ended; returns the turn that was being heard.
     pub const fn end_of_turn(&mut self) -> Option<TurnId> {
-        self.hearing.take()
+        match self.hearing.take() {
+            Some(hearing) => Some(hearing.turn),
+            None => None,
+        }
     }
 
     /// What the user did not hear of the last interrupted utterance, left for "go on".
@@ -300,36 +329,46 @@ impl Turns {
         }
     }
 
-    /// Mutes or unmutes; muting stops Eileen mid-sentence. Returns whether anything changed.
+    /// A call stops playback and synthesis without changing capture or the user's mute.
+    pub fn set_mic_in_use_elsewhere(&mut self, in_use: bool, out: &mut Vec<Out>) {
+        self.mic_in_use_elsewhere = in_use;
+        if in_use {
+            if let Some(hearing) = &mut self.hearing {
+                hearing.during_call = true;
+            }
+            self.stop(true, out);
+        }
+    }
+
+    /// Mutes or unmutes, stopping Eileen mid-sentence. Returns whether anything changed.
     /// Each earcon sounds outside the mute it confirms (invariant 9): the mute's before the
     /// change is announced, the unmute's after.
     pub fn set_mute(&mut self, muted: bool, out: &mut Vec<Out>) -> bool {
         if self.muted == muted {
             return false;
         }
-        self.muted = muted;
         if muted {
             self.stop(true, out);
-            out.push(Out::Audio(AudioCmd::Earcon(Earcon::Muted)));
-            out.push(Out::Audio(AudioCmd::SetCapture(false)));
+            self.earcon(Earcon::Muted, out);
             self.hearing = None;
-            out.push(Out::Muted(true));
-        } else {
-            out.push(Out::Audio(AudioCmd::SetCapture(true)));
-            out.push(Out::Muted(false));
-            out.push(Out::Audio(AudioCmd::Earcon(Earcon::Unmuted)));
+        }
+        self.muted = muted;
+        out.push(Out::Audio(AudioCmd::SetCapture(!muted)));
+        out.push(Out::Muted(muted));
+        if !muted {
+            self.earcon(Earcon::Unmuted, out);
         }
         true
     }
 
-    /// Plays an earcon, unless muted: nothing sounds while muted (invariant 9).
+    /// Plays an earcon unless muted or in a call.
     pub fn earcon(&self, earcon: Earcon, out: &mut Vec<Out>) {
-        if !self.muted {
+        if self.audio_allowed() {
             out.push(Out::Audio(AudioCmd::Earcon(earcon)));
         }
     }
 
-    /// Starts an utterance. Refused (false) while muted, with no clauses, or while another
+    /// Starts an utterance. Refused (false) while muted or in a call, with no clauses, or while another
     /// utterance holds the floor: the core stops that one first.
     pub fn speak(
         &mut self,
@@ -340,7 +379,7 @@ impl Turns {
         out: &mut Vec<Out>,
     ) -> bool {
         let clauses: Vec<String> = clauses.into_iter().filter(|c| !c.trim().is_empty()).collect();
-        if self.muted || self.utterance.is_some() || clauses.is_empty() {
+        if !self.audio_allowed() || self.utterance.is_some() || clauses.is_empty() {
             return false;
         }
         let text = join(&clauses);

@@ -152,9 +152,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   shows acceptance 4 through the real core: onset to silence within 96 ms plus one callback,
   the heard prefix the brain is told equal to the scripted sentence cut at the samples handed
   to the device, and a backchannel that resumes from the exact paused sample, with invariants
-  2, 3 and 9 holding over each trace. It also asserts two gaps as they are today, with
-  `FIXME`: a stop with no pause first tells a prefix a character short (#151), and Eileen keeps
-  speaking while another app uses the microphone (#152). The nightly hook: `nightly.yml` is not
+  2, 3 and 9 holding over each trace. It also shows that a stop with no pause first can tell a
+  prefix a character short (`FIXME(#151)`). The nightly hook: `nightly.yml` is not
   on `main` yet, so WP0 phase B's nightly job runs
   `EILEEN_EXHAUSTIVE_DEPTH=8 cargo nextest run -p eileen-sim --profile nightly -E 'test(/turn::exhaustive/)'`;
   the test reads the variable (`eileen_sim::exhaustive::DEPTH_ENV`) and runs depth 6 without
@@ -339,6 +338,18 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `FirstRun` as `Voice`, no variant for `ClaudeSession`, `JobEvent` and `Connector`), says a
   cancel from a CLI turn is recorded as `Voice` today as well as a typed one, and keeps a
   provisional D79 line. The code and its tests are in items 2 and 4 of Next.
+- `wp1/mic-in-use-elsewhere` (#152): section 2.8's call rule. On `MicInUseElsewhere(true)`,
+  `Turns` stops playback and cancels synthesis. Capture and the user's mute setting stay as
+  they were. The HUD shows the unheard words and the rest of that reply, even if it finishes
+  after release. During the call it also shows new replies, routing and mute feedback, and
+  job announcements. Only speech beginning with the name reaches the resolver. Its transcript
+  stays off the bus and out of job overrides, even if it arrives after the call.
+  `MicInUseElsewhere(false)` allows new speech when unmuted and ready. The core tests are in
+  `tests::calls`, `tests::router`, `addressee::tests` and `turn::tests`. In
+  `eileen-sim::it::barge_in` the device gets no more samples of the interrupted answer, and a
+  new request after release plays aloud. The new step in `turn::exhaustive` alternates taking
+  and releasing the microphone. Invariant 9 catches a machine that ignores the call on the
+  next playback tick.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
@@ -361,9 +372,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
      gives `Pick::Ask(vec![second, first])` with no focus and `Pick::One(first)` with the focus
      on `first_one`.
   3. Invariants 2, 3 and 9 in the world's check after every step, with the generator pacing
-     barge-in windows at 32 ms (acceptance 1), once #151 is fixed. Invariant 9's microphone
-     part waits for the core to act on `MicInUseElsewhere` (#152), and the enumeration gains a
-     step for it then.
+     barge-in windows at 32 ms (acceptance 1), once #151 is fixed.
   4. The rest of the full `Core::step` in section 6.3's order: the addressee gate of section
      2.8, intent dispatch, the fact path, `Act` jobs, the brain turn (with narration for the
      focus job), sessions and the warm pool, memory admission (with the worker cap in place of
@@ -455,8 +464,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - A memory reading is due every 5 s of virtual time and goes before a timer or a part's answer
   only when strictly earlier, so the readings never reorder what the slice tests deliver.
 
-- The core strips the assistant's name (at the start or the end of the turn) before it calls
-  the resolver, and passes the lower-cased words that remain.
+- The core strips the assistant's name before it calls the resolver and passes the lower-cased
+  words that remain. A spoken turn during a call needs the name first. Otherwise the name can
+  come first or last.
 - A worker session's `SessionSpec` leaves the hook and shim endpoints empty for the runtime to
   fill at spawn (it mints the tokens), and names its working folder `run/<session>/cwd`
   relative to the data directory.

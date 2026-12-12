@@ -35,6 +35,7 @@ use eileen_contracts::tools::brain::{DispatchedJob, JobsDispatch, JobsDispatchOu
 use crate::announce::{self, Announcement};
 use crate::lifecycle::{self, Naming, Registry, Step};
 use crate::router::{Ask, Routed};
+use crate::speech::Owner;
 use crate::worker::session_spec;
 use crate::{Core, Cx, job_ctx, user_error};
 
@@ -609,7 +610,11 @@ impl Core {
         }
         self.spans.close_job(id);
         if let Some(text) = spoken {
-            self.announcements.push(Announcement { job: id, text });
+            if self.turns.mic_in_use_elsewhere() {
+                self.hud.show(Owner::job(id), &text);
+            } else {
+                self.announcements.push(Announcement { job: id, text });
+            }
         }
         Some(job)
     }

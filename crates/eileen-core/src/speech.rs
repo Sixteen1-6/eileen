@@ -1,7 +1,7 @@
 //! Eileen speaking (BUILD.md sections 2.2 and 2.8): starting an utterance, carrying out what the
 //! turn-taking machine asks for, the conversation window that opens when she stops, mute, and
-//! the announcements that wait for a quiet moment. What she cannot say aloud, while muted or
-//! while speech is down, goes to the HUD's line instead (section 6.3).
+//! the announcements that wait for a quiet moment. What she cannot say aloud during a call,
+//! while muted or while speech is down goes to the HUD's line instead.
 
 use eileen_contracts::bus::{BusEvent, SpeakCause};
 use eileen_contracts::core_io::Effect;
@@ -54,9 +54,8 @@ struct Ended {
 }
 
 impl Core {
-    /// Says `text` whole: it is cut into clauses and closed at once. While Eileen cannot speak
-    /// (muted, or speech is down) it goes to the HUD instead; nothing is said while another
-    /// utterance holds the floor.
+    /// Cuts `text` into clauses and closes it at once. While Eileen cannot speak it goes to
+    /// the HUD instead. Nothing is said while another utterance holds the floor.
     pub(crate) fn say(
         &mut self,
         cx: &mut Cx<'_>,
@@ -64,7 +63,7 @@ impl Core {
         cause: SpeakCause,
         text: &str,
     ) -> Option<SpeakId> {
-        if !self.can_speak() {
+        if !self.can_speak() || owner.turn.is_some_and(|turn| self.turns.heard_during_call(turn)) {
             self.hud.show(owner, text);
             return None;
         }
@@ -163,6 +162,14 @@ impl Core {
         let Ended { speak, text, heard_chars, interrupted, resumed } = ended;
         cx.emit(ctx, BusEvent::SpeakingStopped { speak, heard_chars, interrupted, resumed });
         self.spans.close_speak(speak, heard_chars, interrupted);
+        if interrupted && !self.turns.audio_allowed() {
+            // A mute or a call cut playback short. Any text already on the HUD because
+            // speech went down follows the part the device had yet to play.
+            if let Some(rest) = self.turns.rest() {
+                self.hud.lead(self.owner_of(speak), rest);
+            }
+            self.brain_reply_on_hud(speak);
+        }
         let job = self.current.filter(|current| current.speak == speak).and_then(|c| c.job);
         if self.current.is_some_and(|current| current.speak == speak) {
             self.current = None;
@@ -197,26 +204,15 @@ impl Core {
         self.apply(cx, out);
     }
 
-    /// Mutes or unmutes: capture stops or starts, an earcon plays at the change, and nothing is
-    /// spoken while muted. What the user had not heard of an utterance muting stopped goes to
-    /// the HUD, and when it was the reply in flight, the rest of the reply follows it there.
+    /// Muting stops capture and clears the partial transcript. During a call the HUD alone
+    /// confirms the change.
     pub(crate) fn set_mute(&mut self, cx: &mut Cx<'_>, muted: bool) {
-        let stopped = self.turns.speaking().filter(|_| muted);
-        let owner = stopped.map_or_else(Owner::default, |speak| self.owner_of(speak));
         let mut out = Vec::new();
-        let changed = self.turns.set_mute(muted, &mut out);
+        self.turns.set_mute(muted, &mut out);
         if muted {
             self.partial = None;
         }
         self.apply(cx, out);
-        if changed && let Some(speak) = stopped {
-            // Text of it already on the HUD, lost when speech went down, follows what was not
-            // heard.
-            if let Some(rest) = self.turns.rest() {
-                self.hud.lead(owner, rest);
-            }
-            self.brain_reply_on_hud(speak);
-        }
     }
 
     /// After every step: speaks the next announcement once the conversation has been quiet for

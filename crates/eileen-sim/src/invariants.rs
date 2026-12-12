@@ -22,8 +22,8 @@
 //!   simulated Job Objects.
 //! - 9, [`nothing_sounds_while_muted`]: capture stops within one 10 ms frame of a mute the user
 //!   asks for, and nothing is spoken, played or handed to the device while muted or while
-//!   another app uses the microphone. The core does not act on the microphone part yet (#152).
-//!   The call, cancel and input-lease parts wait for those features.
+//!   another app uses the microphone. The name on a call, cancel and input leases are
+//!   outside this audio watch.
 //! - 10, [`utterances_do_not_overlap`]: two utterances never overlap and the speech queue stays
 //!   bounded.
 //! - 13, [`spans_follow_the_table`]: the span-parent table holds for every span the run

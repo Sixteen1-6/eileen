@@ -299,6 +299,29 @@ fn muting_stops_speech_stops_capture_and_silences_everything() {
 }
 
 #[test]
+fn a_call_cancels_a_pause_and_blocks_new_speech_and_earcons_until_release() {
+    let mut turns = speaking(&["A long reply."]);
+    let mut out = Vec::new();
+    for window in 1..=3 {
+        turns.barge_in_window(ms(32 * u64::from(window)), speak(1), window, &mut out);
+    }
+    assert!(turns.paused(), "paused for a barge-in");
+    out.clear();
+    turns.set_mic_in_use_elsewhere(true, &mut out);
+    assert!(out.contains(&Out::Audio(AudioCmd::Stop { speak: speak(1) })), "stopped");
+    assert!(out.contains(&Out::Speech(SpeechCmd::Cancel { speak: speak(1) })), "cancelled");
+    out.clear();
+    turns.resolve_barge_in(Verdict::Resume, &mut out);
+    assert!(!turns.barge_in_deadline(&mut out), "the timer can no longer resume it");
+    turns.earcon(Earcon::Routed, &mut out);
+    let reply = vec!["New reply.".to_owned()];
+    assert!(!turns.speak(speak(2), SpeakCause::Reply, "", reply.clone(), &mut out), "blocked");
+    turns.set_mic_in_use_elsewhere(false, &mut out);
+    assert!(out.is_empty(), "no resume, speech or earcon: {out:?}");
+    assert!(turns.speak(speak(2), SpeakCause::Reply, "", reply, &mut out), "released");
+}
+
+#[test]
 fn events_for_another_utterance_change_nothing() {
     let mut turns = speaking(&["Mine."]);
     let before = turns.clone();
