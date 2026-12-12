@@ -53,44 +53,23 @@ fn script_holds(text: &str) -> Result<(), &'static str> {
             }
             _ => {}
         }
-        round_trips(step)?;
+        let printed =
+            serde_json::to_string(step).map_err(|_| "a loaded line does not serialise")?;
+        round_trips(step, &printed)?;
     }
     Ok(())
 }
 
-/// A loaded line serialises, and that text loads again as one line equal to it.
-fn round_trips(step: &StubScriptLine) -> Result<(), &'static str> {
-    let text = serde_json::to_string(step).map_err(|_| "a loaded line does not serialise")?;
-    let again = load(&text).map_err(|_| "a serialised line does not load again")?;
+/// Parsing `printed` must recover exactly one line with the same value as `step`.
+fn round_trips(step: &StubScriptLine, printed: &str) -> Result<(), &'static str> {
+    let again = load(printed).map_err(|_| "a serialised line does not load again")?;
     let [(_, again)] = again.lines() else {
         return Err("a serialised line loads as more or fewer than one line");
     };
     let (Ok(before), Ok(after)) = (serde_json::to_value(step), serde_json::to_value(again)) else {
         return Err("a loaded line does not serialise to a value");
     };
-    if same(&before, &after) { Ok(()) } else { Err("a line changed through a round trip") }
-}
-
-/// Equal JSON values, except that two floats may differ in their last bits: `serde_json` without
-/// its `float_roundtrip` feature parses a float to the nearest value only on a best effort, so
-/// printing and parsing one again can move it by a few units in the last place.
-fn same(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Number(x), Value::Number(y)) => {
-            x == y
-                || x.as_f64().zip(y.as_f64()).is_some_and(|(x, y)| {
-                    (x - y).abs()
-                        <= f64::EPSILON * 8.0 * x.abs().max(y.abs()).max(f64::MIN_POSITIVE)
-                })
-        }
-        (Value::Array(x), Value::Array(y)) => {
-            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same(x, y))
-        }
-        (Value::Object(x), Value::Object(y)) => {
-            x.len() == y.len() && x.iter().all(|(key, x)| y.get(key).is_some_and(|y| same(x, y)))
-        }
-        _ => a == b,
-    }
+    if before == after { Ok(()) } else { Err("a line changed through a round trip") }
 }
 
 fn stdin_holds(data: &[u8]) -> Result<(), &'static str> {
@@ -114,4 +93,30 @@ fn stdin_holds(data: &[u8]) -> Result<(), &'static str> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{StubScriptLine, round_trips};
+
+    #[test]
+    fn an_event_float_round_trips_exactly() {
+        // Without `float_roundtrip`, this number read back as an adjacent float (#157).
+        let step = StubScriptLine::Event { json: json!({"x": -6.481_044_486_608_049e-108}) };
+        let text = serde_json::to_string(&step).unwrap();
+        assert_eq!(round_trips(&step, &text), Ok(()), "{text}");
+    }
+
+    #[test]
+    fn the_round_trip_rejects_an_adjacent_float() {
+        let step = StubScriptLine::Event { json: json!({"total_cost_usd": 0.3_f64.next_up()}) };
+        let changed = r#"{"kind":"event","json":{"total_cost_usd":0.3}}"#;
+        assert_eq!(
+            round_trips(&step, changed),
+            Err("a line changed through a round trip"),
+            "the two costs are adjacent floats"
+        );
+    }
 }
