@@ -58,7 +58,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
 
 ## Progress
 
-Not started.
+- The W1 Resolve correction-route spike is still open.
+- Hold `wp6/image-sharpness` in draft until W4, after live S1 passes on the owner's PC and
+  WP6's dependencies land. Merge `wp6/resolve-timecode` first to pin `tools/apps`.
+  For the sharpness check in item 3, a sharpen filter in `image::tests` raises the variance
+  of the Laplacian on a synthetic edge from 1,280 to 3,272.
 
 ## Surprises
 
