@@ -21,7 +21,7 @@ use eileen_contracts::jobs::{Depth, TurnAuthority};
 
 use crate::clauses::Cutter;
 use crate::route::Routed;
-use crate::speech::Owner;
+use crate::speech::{AfterStop, Owner};
 use crate::{Core, Cx, turn_ctx};
 
 /// What Eileen says when a brain turn fails before she said anything.
@@ -35,17 +35,18 @@ pub(crate) struct Brain {
     live: Option<Live>,
 }
 
-/// The core keeps no words from a call, even for a job override or a replacement turn.
+/// The core keeps no words from a call, even for a job override or a replacement turn. A call
+/// turn holds its words only while it waits for a stop report, and drops them once sent.
 #[derive(Debug)]
 enum Transcript {
-    DuringCall,
+    DuringCall { unsent: Option<String> },
     Words(String),
 }
 
-/// The brain turn in flight.
+/// A brain turn. Only a turn already sent is installed in `Brain::live`.
 #[derive(Debug)]
 pub(crate) struct Live {
-    turn: TurnId,
+    pub(crate) turn: TurnId,
     /// The instance the turn was sent to; the first to answer when none was ready.
     instance: Option<u32>,
     /// The authority the core sent the turn with.
@@ -65,11 +66,6 @@ pub(crate) struct Live {
 }
 
 impl Brain {
-    /// Whether the request in flight came from a call, even if the call has ended.
-    pub(crate) fn during_call(&self) -> bool {
-        self.live.as_ref().is_some_and(|live| matches!(live.transcript, Transcript::DuringCall))
-    }
-
     /// The turn in flight and the authority the core sent it with.
     pub(crate) fn live_turn(&self) -> Option<(TurnId, TurnAuthority)> {
         self.live.as_ref().map(|live| (live.turn, live.authority))
@@ -79,7 +75,7 @@ impl Brain {
     pub(crate) fn live_words(&self) -> Option<&str> {
         match &self.live.as_ref()?.transcript {
             Transcript::Words(words) => Some(words),
-            Transcript::DuringCall => None,
+            Transcript::DuringCall { .. } => None,
         }
     }
 
@@ -96,6 +92,20 @@ impl Brain {
 }
 
 impl Core {
+    /// Whether the brain request in flight, or the one waiting for a stop report, came from a
+    /// call, even if the call has ended.
+    pub(crate) fn brain_during_call(&self) -> bool {
+        let waiting = match &self.after_stop {
+            Some(AfterStop::Brain(live)) => Some(live),
+            _ => None,
+        };
+        self.brain
+            .live
+            .as_ref()
+            .or(waiting)
+            .is_some_and(|live| matches!(live.transcript, Transcript::DuringCall { .. }))
+    }
+
     /// Sends `turn` to the primary brain, with the depth the user's words set, if any. A turn
     /// still in flight is interrupted, and when it had not answered yet and kept its transcript
     /// the new turn holds both utterances, with the weaker authority, either one's depth and
@@ -107,7 +117,7 @@ impl Core {
         depth: Option<Depth>,
     ) {
         let Routed { turn, text, authority, during_call } = routed;
-        let unanswered = self.interrupt_brain(cx).filter(|old| old.speak.is_none() && !old.on_hud);
+        let unanswered = self.interrupt_reply(cx).filter(|old| old.speak.is_none() && !old.on_hud);
         // `Ambient` orders after `Addressed`, so the larger is the weaker.
         let (words, authority, depth, announced) = if let Some(old) = unanswered
             && let Transcript::Words(first) = old.transcript
@@ -121,33 +131,63 @@ impl Core {
         } else {
             (text.to_owned(), authority, depth, self.announced(cx.now))
         };
-        let heard = self.turns.take_heard();
-        let message = self.message(&words, heard.as_deref());
         if during_call || self.turns.mic_in_use_elsewhere() {
             self.hud.clear();
         } else if self.turns.audio_allowed() {
             cx.push(turn_ctx(turn), Effect::Audio(AudioCmd::Earcon(Earcon::Routed)));
         }
-        let turn_cmd = BrainCmd::Turn { slot: BrainSlot::Primary, turn, message, authority };
-        cx.push(turn_ctx(turn), Effect::Brain(turn_cmd));
         self.turns.think(turn);
-        self.spans.open_brain(turn);
-        self.brain.live = Some(Live {
+        let next = Live {
             turn,
-            instance: self.brain.instance,
+            instance: None,
             authority,
-            transcript: if during_call { Transcript::DuringCall } else { Transcript::Words(words) },
+            transcript: if during_call {
+                Transcript::DuringCall { unsent: Some(words) }
+            } else {
+                Transcript::Words(words)
+            },
             depth,
             announced,
             cutter: Cutter::default(),
             speak: None,
             silenced: false,
             on_hud: false,
-        });
+        };
+        if self.turns.waiting_for_stop() {
+            self.after_stop = Some(AfterStop::Brain(next));
+        } else {
+            self.start_brain_turn(cx, next);
+        }
     }
 
-    /// Interrupts the brain turn in flight, if any, and returns it.
-    pub(crate) fn interrupt_brain(&mut self, cx: &mut Cx<'_>) -> Option<Live> {
+    /// Only now is the prefix final and the turn allowed to receive text or request a job.
+    pub(crate) fn start_brain_turn(&mut self, cx: &mut Cx<'_>, mut next: Live) {
+        let heard = self.turns.take_heard();
+        let message = match &mut next.transcript {
+            Transcript::Words(words) => self.message(words, heard.as_deref()),
+            // Sent once, then forgotten.
+            Transcript::DuringCall { unsent } => {
+                self.message(&unsent.take().unwrap_or_default(), heard.as_deref())
+            }
+        };
+        let Live { turn, authority, .. } = next;
+        let turn_cmd = BrainCmd::Turn { slot: BrainSlot::Primary, turn, message, authority };
+        cx.push(turn_ctx(turn), Effect::Brain(turn_cmd));
+        self.spans.open_brain(turn);
+        next.instance = self.brain.instance;
+        self.brain.live = Some(next);
+    }
+
+    /// An unsent turn can still be merged, but has no brain process to interrupt.
+    pub(crate) fn interrupt_reply(&mut self, cx: &mut Cx<'_>) -> Option<Live> {
+        if let Some(waiting) = self.after_stop.take() {
+            self.spans.close_turn_if_done(waiting.turn());
+            if let AfterStop::Brain(old) = waiting {
+                self.turns.thought(old.turn);
+                return Some(old);
+            }
+            return None;
+        }
         let old = self.brain.live.take()?;
         let interrupt = BrainCmd::Interrupt { slot: BrainSlot::Primary };
         cx.push(turn_ctx(old.turn), Effect::Brain(interrupt));
@@ -250,7 +290,7 @@ impl Core {
             return;
         }
         // The first complete clause can arrive after the call.
-        if live.on_hud || !can_speak || matches!(live.transcript, Transcript::DuringCall) {
+        if live.on_hud || !can_speak || matches!(live.transcript, Transcript::DuringCall { .. }) {
             let text = clauses.join(" ");
             if text.trim().is_empty() {
                 return;

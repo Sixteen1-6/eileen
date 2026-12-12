@@ -1,0 +1,278 @@
+{
+ "assessed_at": "2026-12-12T21:25:00Z",
+ "assessed_sha": "85b12f6",
+ "how": "Each acceptance item of docs/BUILD.md section 6 is done when its work package file (docs/wp/) records it as passing, partial when the file records part of it as passing, and open otherwise. A done item counts 1 and a partial one 0.5.",
+ "items": {
+  "WP0.1": {
+   "s": "partial",
+   "note": "all-green and pr-meta are main's required checks and pass. cargo xtask ci on the owner's PC passes only once lint-repo's findings on main are fixed.",
+   "ev": "#13, #15"
+  },
+  "WP0.2": {
+   "s": "done",
+   "note": "Snapshots pin the eight modules on slice S1's path; the other sixteen are listed as provisional.",
+   "ev": "#15"
+  },
+  "WP0.3": {
+   "s": "done",
+   "note": "Every stub builds on both OSes and cargo deny passes.",
+   "ev": "#96"
+  },
+  "WP0.4": {
+   "s": "partial",
+   "note": "The fake-memory half passed in CI. The owner's-PC half needs the build guard's baseline, not measured yet.",
+   "ev": "#73"
+  },
+  "WP0.5": {
+   "s": "done",
+   "note": "Passed on windows-latest.",
+   "ev": "#73"
+  },
+  "WP0.6": {
+   "s": "done",
+   "note": "The redaction canary passed, with a home-folder case added.",
+   "ev": "#73, #75"
+  },
+  "WP0.7": {
+   "s": "done",
+   "note": "12 seeds, each run twice with --doublecheck, in 61 s.",
+   "ev": "#98"
+  },
+  "WP0.8": {
+   "s": "open",
+   "note": "Phase B. lint-repo runs 7 of the 30 checks so far.",
+   "ev": ""
+  },
+  "WP0.9": {
+   "s": "open",
+   "note": "Phase B. cargo xtask codegen is not built yet.",
+   "ev": ""
+  },
+  "WP0.10": {
+   "s": "partial",
+   "note": "Cold CI job times are recorded. Warm times, the target size and the sccache hit rate are not all in yet.",
+   "ev": "#13, #15, #96"
+  },
+  "WP0.11": {
+   "s": "done",
+   "note": "pr-meta and its fixture tests shipped with the CI bootstrap.",
+   "ev": "#13"
+  },
+  "WP0.12": {
+   "s": "done",
+   "note": "The machine hash tests passed on both runners.",
+   "ev": "#73"
+  },
+  "WP0.13": {
+   "s": "open",
+   "note": "In wp0/machine-contracts, not merged yet.",
+   "ev": "#191"
+  },
+  "WP1.1": {
+   "s": "partial",
+   "note": "Invariants 2, 3, 4, 5, 6, 8, 9, 10, 12 and 13 are checked in the simulator. Not all 16 yet, and the 30-minute long.yml run waits for that workflow.",
+   "ev": "#149, #160, #163"
+  },
+  "WP1.2": {
+   "s": "done",
+   "note": "Every turn-taking sequence to depth 6. Depth 8 runs once nightly.yml exists.",
+   "ev": "#149"
+  },
+  "WP1.3": {
+   "s": "partial",
+   "note": "The registry half passed. The half that drives Core::step with many jobs is still open.",
+   "ev": "#163"
+  },
+  "WP1.4": {
+   "s": "done",
+   "note": "Barge-in within 96 ms plus one callback, exact heard prefix and resume.",
+   "ev": "#149, #160"
+  },
+  "WP1.5": {
+   "s": "open",
+   "note": "",
+   "ev": ""
+  },
+  "WP1.6": {
+   "s": "open",
+   "note": "",
+   "ev": ""
+  },
+  "WP1.7": {
+   "s": "open",
+   "note": "",
+   "ev": ""
+  },
+  "WP1.8": {
+   "s": "open",
+   "note": "",
+   "ev": ""
+  },
+  "WP1.9": {
+   "s": "open",
+   "note": "Recording formats exist; strict replay is not built yet.",
+   "ev": "#155"
+  },
+  "WP1.10": {
+   "s": "open",
+   "note": "The scenario folders are not written yet.",
+   "ev": ""
+  },
+  "WP1.11": {
+   "s": "done",
+   "note": "eileen-core depends only on the allowed crates today. Check 24, which enforces it, comes with WP0 phase B.",
+   "ev": "#130"
+  },
+  "WP1.12": {
+   "s": "open",
+   "note": "",
+   "ev": ""
+  },
+  "WP1.13": {
+   "s": "open",
+   "note": "",
+   "ev": ""
+  },
+  "WP1.14": {
+   "s": "done",
+   "note": "ml_project jobs are refused with JobKindUnavailable.",
+   "ev": "#163"
+  },
+  "WP1.15": {
+   "s": "open",
+   "note": "Waits for wp0/machine-contracts.",
+   "ev": ""
+  },
+  "WP1.16": {
+   "s": "open",
+   "note": "Waits for wp0/machine-contracts.",
+   "ev": ""
+  },
+  "WP1.17": {
+   "s": "open",
+   "note": "",
+   "ev": ""
+  },
+  "WP2.1": {
+   "s": "open",
+   "note": "This is slice S1 itself. See the slice steps below.",
+   "ev": ""
+  },
+  "WP2.16": {
+   "s": "partial",
+   "note": "Holds for what the core sees. The flight recorder's input tap comes in W2.",
+   "ev": "#184, #193"
+  },
+  "WP3.1": {
+   "s": "partial",
+   "note": "The first pass on the owner's PC settled the approval route. The full record is not in yet.",
+   "ev": "#126, #131"
+  },
+  "WP3.2": {
+   "s": "partial",
+   "note": "Passes against the stub harness except the pooled bind and the approval path.",
+   "ev": "#154, #159"
+  },
+  "WP3.3": {
+   "s": "open",
+   "note": "Needs a run with real Claude on the owner's PC.",
+   "ev": ""
+  },
+  "WP3.4": {
+   "s": "partial",
+   "note": "The environment denylist and pass-through hold. The cargo --version run and the owner's-PC runs are left.",
+   "ev": "#142, #159"
+  },
+  "WP3.5": {
+   "s": "done",
+   "note": "eileen doctor claude reports a signed-out CLI without signing in.",
+   "ev": "#147"
+  },
+  "WP3.6": {
+   "s": "open",
+   "note": "",
+   "ev": ""
+  },
+  "WP3.7": {
+   "s": "partial",
+   "note": "The corpus replays on Windows and Linux. The 10-minute long.yml run waits for that workflow.",
+   "ev": "#135, #138"
+  },
+  "WP3.8": {
+   "s": "partial",
+   "note": "Every session spawns with vendor memory off, and the init checks pass. The owner's-PC records are left.",
+   "ev": "#142, #159"
+  },
+  "WP4.1": {
+   "s": "partial",
+   "note": "Echo cancellation and the energy fallback are tested. The transcript-level check needs the recognizer (W2).",
+   "ev": "#162"
+  },
+  "WP4.10": {
+   "s": "partial",
+   "note": "The neutral audio crates pass on ubuntu-latest. The transcript-injection stub is not built yet.",
+   "ev": "#153, #164"
+  },
+  "WP4.15": {
+   "s": "partial",
+   "note": "The replay, kill, reload, overrun and mute pieces pass over the in-memory transport. The rest waits for the speech series.",
+   "ev": "#145, #164, #173"
+  },
+  "WP10.1": {
+   "s": "partial",
+   "note": "The Linux lanes run on Ubuntu 24.04 and 26.04 and SystemMemory matches its fixtures. Machine facts wait for the machine contracts.",
+   "ev": "#26, #64"
+  },
+  "WP10.2": {
+   "s": "open",
+   "note": "The D-Bus backends are built, but no conformance suite exists yet.",
+   "ev": "#38 to #57"
+  },
+  "WP10.3": {
+   "s": "open",
+   "note": "Slice S1 on Ubuntu waits for the slice itself.",
+   "ev": ""
+  },
+  "WP10.4": {
+   "s": "partial",
+   "note": "The three fuzz targets and corpora exist. No workflow builds or runs them yet.",
+   "ev": "#32, #109"
+  },
+  "WP12.1": {
+   "s": "open",
+   "note": "The Mesh import (M0) has not started.",
+   "ev": ""
+  },
+  "WP12.2": {
+   "s": "open",
+   "note": "The host check is in review.",
+   "ev": "#222"
+  },
+  "WP12.3": {
+   "s": "open",
+   "note": "The Node lane is in review.",
+   "ev": "#223"
+  },
+  "WP13.1": {
+   "s": "open",
+   "note": "The port plan merged. The macOS CI lane waits for WP12 acceptance 4.",
+   "ev": "#224"
+  }
+ },
+ "labels": {
+  "WP0.10": "First CI run times, target size and sccache hit rate recorded",
+  "WP0.12": "Phase A: the machine hash is the same on Windows and Linux",
+  "WP2.13": "Machine identity survives setup and later runs",
+  "WP3.3": "With real Claude on the owner's PC: brain readiness, init and interrupts",
+  "WP4.5": "Speech model timings measured and recorded",
+  "WP5.4": "A real Claude worker writes in Notepad and reads it back",
+  "WP6.1": "Resolve: goto, crop and undo on a test project",
+  "WP7.7": "The librarian distills a real job into a skill draft",
+  "WP8.7": "Claude plugin handoff on the owner's PC",
+  "WP9.3": "A second Windows 11 machine runs the fleet",
+  "WP1.10": "scenarios/feel/, scenarios/jobs/ and scenarios/first-run/ replay green",
+  "WP1.11": "eileen-core depends only on the allowed crates",
+  "WP5.1": "Invoke, SetValue and close on owned fixtures, with password fields and blocked combos refused",
+  "WP7.9": "scenarios/learning/ covers what Eileen learned, notes, corrections, forgetting and rollback"
+ }
+}

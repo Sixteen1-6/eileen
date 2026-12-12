@@ -51,6 +51,14 @@ fn a_call_stops_playback_and_moves_the_unheard_reply_to_the_hud() {
     assert!(!effects.contains(&Effect::Audio(AudioCmd::SetCapture(false))), "capture stays on");
     assert_eq!(h.mic(), Some(&MicState::Listening), "still listening for the name");
     assert_eq!(h.core.turns().speaking(), None, "the floor is free");
+    assert!(timer_set(&effects).is_some(), "the final position is still owed");
+    // The device played one more character after its last periodic report.
+    let effects =
+        h.step(Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 420 }));
+    assert!(events(&effects).iter().any(|e| matches!(
+        e, BusEvent::SpeakingStopped { speak: s, heard_chars: 14, interrupted: true, .. } if *s == speak
+    )), "the stop report sets the count: {effects:?}");
+    assert_silent(&effects);
     assert_eq!(h.hud_line(), Some("water to the sea. They shape valleys."), "only the rest");
     assert!(h.step(microphone(true)).is_empty(), "already silent");
     assert_silent(&h.step(delta(turn, "They feed lakes. ")));
@@ -63,6 +71,79 @@ fn a_call_stops_playback_and_moves_the_unheard_reply_to_the_hud() {
         "the same answer stays on the HUD across release"
     );
     assert_eq!(spoken(&h.say("what time is it")).len(), 1, "the next reply is spoken");
+}
+
+#[test]
+fn a_call_starting_while_a_stop_report_is_owed_answers_the_waiting_request_on_the_hud() {
+    let mut h = Harness::new();
+    let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
+    let (speak, _) = spoken(&h.step(delta(turn, "Rivers carry water to the sea. They "))).remove(0);
+    h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause: 0, chars: 30, samples: 1_000 }));
+    h.step(Input::Playback(PlaybackEvent::Played { speak, clause: 0, samples_played: 400 }));
+    let effects = h.say("what time is it");
+    assert!(effects.contains(&Effect::Audio(AudioCmd::Stop { speak })), "stopped at once");
+    assert!(spoken(&effects).is_empty(), "the answer waits for the stop report");
+
+    let effects = h.step(microphone(true));
+    assert_silent(&effects);
+    assert!(
+        !effects.iter().any(|e| matches!(e, Effect::Audio(AudioCmd::Stop { .. }))),
+        "nothing more to stop: {effects:?}"
+    );
+    let effects =
+        h.step(Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 500 }));
+    assert!(events(&effects).iter().any(|e| matches!(
+        e, BusEvent::SpeakingStopped { speak: s, heard_chars: 15, interrupted: true, .. } if *s == speak
+    )), "the device's final position: {effects:?}");
+    assert_silent(&effects);
+    assert_eq!(h.hud_line(), Some("It's 3:05 pm."), "the waiting answer goes to the HUD");
+    assert_eq!(h.core.turns().rest(), Some("water to the sea."), "the user's stop keeps the rest");
+    assert_silent(&h.step(microphone(false)));
+    assert_eq!(h.hud_line(), Some("It's 3:05 pm."), "release does not say it again");
+}
+
+#[test]
+fn a_go_on_during_a_call_stays_on_the_hud_when_the_stop_report_comes_after_release() {
+    let mut h = Harness::new();
+    let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
+    let (speak, _) = spoken(&h.step(delta(turn, "Rivers carry water to the sea. They "))).remove(0);
+    h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause: 0, chars: 30, samples: 1_000 }));
+    h.step(Input::Playback(PlaybackEvent::Played { speak, clause: 0, samples_played: 400 }));
+    h.step(microphone(true));
+    let effects = h.say("Eileen, go on");
+    assert_silent(&effects);
+    assert!(h.core.turns().waiting_for_stop(), "the cut word is not known yet");
+    assert_silent(&h.step(microphone(false)));
+    let effects =
+        h.step(Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 500 }));
+    assert_silent(&effects);
+    assert_eq!(h.hud_line(), Some("water to the sea."), "asked during the call, so on screen");
+    assert_eq!(h.core.turns().rest(), None, "the rest was taken once");
+}
+
+#[test]
+fn a_call_request_waiting_for_a_stop_report_keeps_its_cue_across_release() {
+    let mut h = Harness::new();
+    let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
+    let (speak, _) = spoken(&h.step(delta(turn, "Rivers carry water to the sea. They "))).remove(0);
+    h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause: 0, chars: 30, samples: 1_000 }));
+    h.step(Input::Playback(PlaybackEvent::Played { speak, clause: 0, samples_played: 400 }));
+    h.step(microphone(true));
+    let effects = h.say("Eileen, tell me about lakes");
+    assert_silent(&effects);
+    assert!(brain_turn(&effects).is_none(), "the request waits for the stop report");
+    assert_silent(&h.step(microphone(false)));
+    assert_eq!(h.hud_line(), Some("Thinking..."), "the cue outlasts the call");
+    let effects =
+        h.step(Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 500 }));
+    assert_silent(&effects);
+    let (sent, message) = brain_turn(&effects).expect("sent once the position is final");
+    assert!(message.contains("[heard] Eileen, tell me about lakes"), "{message}");
+    assert!(message.contains("they heard: \"Rivers carry wa\""), "{message}");
+    assert_eq!(h.core.brain.live_words(), None, "the call's words are not kept once sent");
+    assert_eq!(h.hud_line(), Some("water to the sea."), "the unheard part of the old reply");
+    assert_silent(&h.step(delta(sent, "Lakes hold still water. ")));
+    assert_eq!(h.hud_line(), Some("Lakes hold still water."), "the new reply stays on screen");
 }
 
 #[test]

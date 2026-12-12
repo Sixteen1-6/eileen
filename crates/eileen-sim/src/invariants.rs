@@ -1,15 +1,16 @@
 //! The invariants of BUILD.md section 4.7, each a named function over what the run produced so
 //! far. Their numbers are the section's, which regressions and acceptance lines cite. The world
-//! checks 6, 8, 9, 10 and 13 after every step ([`CHECKED`]); `turn::exhaustive` checks 2, 3, 9 and
-//! 10 after every input it enumerates ([`EXHAUSTIVE`]). WP1 adds the others.
+//! checks 6, 8, 9, 10 and 13 after every step ([`CHECKED`]) and 3 when recording audio,
+//! including replays for invariant 3. `turn::exhaustive` checks 2, 3, 9 and 10 after every input
+//! it enumerates ([`EXHAUSTIVE`]). WP1 adds the others.
 //!
 //! - 2, [`barge_in_pauses_in_time`]: after a speech window while Eileen speaks, playback is
 //!   ducked by the next callback and paused by the callback after the third consecutive
 //!   window, onset to silence stays within [`ONSET_TO_SILENCE_MS`], and a pause is resumed or
 //!   stopped within [`PAUSE_RESOLVES_MS`].
 //! - 3, [`heard_prefix_matches_playback`]: what the brain is told the user heard equals the
-//!   text mapped from the samples handed to the device. After a stop with no pause first the
-//!   core can still be a character short (#151).
+//!   text mapped from the samples handed to the device. The same count must appear in
+//!   `SpeakingStopped` after an interruption.
 //! - 6, [`bus_events_are_attributed`]: every bus event carries a turn or job id where it
 //!   belongs, nothing is emitted for a job after its terminal event, order is kept, a slow
 //!   subscriber gets an explicit `Lagged` and never silent loss, and no unaddressed speech
@@ -61,7 +62,7 @@ pub const CHECKED: &[(u8, &str)] = &[
 /// 4.7, "Exhaustive tests").
 pub const EXHAUSTIVE: &[(u8, &str)] = &[
     (2, "barge_in_pauses_in_time"),
-    (3, "heard_prefix_matches_playback"),
+    (3, HeardWatch::NAME),
     (9, "nothing_sounds_while_muted"),
     (10, "utterances_do_not_overlap"),
 ];

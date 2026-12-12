@@ -179,7 +179,7 @@ pub struct World {
     effects: Vec<Envelope<Effect>>,
     published: Vec<Envelope<BusEvent>>,
     /// The inputs, effects and playback callbacks in time order (invariants 2, 3 and 9), kept
-    /// only once a test asks for them ([`World::record_audio`], which says which callbacks).
+    /// when a test or regression asks for them ([`World::record_audio`]).
     audio: Option<Vec<AudioRecord>>,
     /// Invariant 9 checks routing even in runs that do not record audio.
     calls: CallWatch,
@@ -315,9 +315,8 @@ impl World {
         &self.effects
     }
 
-    /// Keeps the audio trace from now on. Runs do not keep it by default: it holds a record
-    /// for every input and effect and for most 10 ms callbacks, and the per-step check does
-    /// not read it.
+    /// Keeps the audio trace for invariant 3. Tests and regression replays opt in from
+    /// the first step so seeded runs need not keep every playback callback.
     pub fn record_audio(&mut self) {
         self.audio.get_or_insert_with(Vec::new);
     }
@@ -554,9 +553,15 @@ impl World {
         self.due.pop(self.now_ms)
     }
 
-    /// Sets virtual time to `mono` (a replayed input's time), never backwards.
+    /// Moves to a recorded input's time. For invariant 3, run the device's callbacks,
+    /// discarding scheduled answers because the trace supplies the inputs to the core.
     pub fn set_time(&mut self, mono: MonoTime) {
-        self.now_ms = self.now_ms.max(mono.0 / NS_PER_MS);
+        let target = mono.0 / NS_PER_MS;
+        if self.audio.is_some() {
+            while self.advance(target.saturating_sub(self.now_ms)).is_some() {}
+        } else {
+            self.now_ms = self.now_ms.max(target);
+        }
     }
 
     /// One step: `input` into the core at the current virtual time.
@@ -796,7 +801,10 @@ impl World {
     /// Every invariant the world checks, in number order; the first broken one.
     fn check(&self, first_effect: usize) -> Option<Violation> {
         let queue_max = usize::try_from(self.profile.speech_queue_max).unwrap_or(usize::MAX);
-        invariants::bus_events_are_attributed(&self.published, &self.bus.delivered)
+        invariants::heard_prefix_matches_playback(self.audio())
+            .and_then(|()| {
+                invariants::bus_events_are_attributed(&self.published, &self.bus.delivered)
+            })
             .and_then(|()| {
                 invariants::children_restart_with_bounded_backoff(&self.children, self.now_ms)
             })

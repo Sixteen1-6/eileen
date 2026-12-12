@@ -3,20 +3,28 @@
 //! deadline), and "go on" after a stop.
 
 use eileen_contracts::bus::BusEvent;
-use eileen_contracts::core_io::{AudioCmd, Effect, Input, PlaybackEvent};
+use eileen_contracts::core_io::{AudioCmd, Effect, Input, PlaybackEvent, UserInput};
 use eileen_contracts::harness::{BrainCmd, BrainSlot};
-use eileen_contracts::ids::{Personal, TurnId};
+use eileen_contracts::ids::{Personal, SpeakId, TurnId};
+use eileen_contracts::jobs::TurnAuthority;
 use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
 
-use super::{Harness, ask_brain, brain_turn, delta, events, spoken, timer_set};
+use super::{Harness, ask_brain, brain_turn, cli, delta, end_of_turn, events, spoken, timer_set};
+use crate::CoreConfig;
 
-#[test]
-fn stop_while_eileen_speaks_ducks_pauses_and_stops() {
-    let mut h = Harness::new();
+/// A streamed reply with its first 30 characters ready to play.
+fn answering() -> (Harness, SpeakId) {
+    let mut h = Harness::with(CoreConfig::default(), vec!["and streams"]);
     let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
     let speak = spoken(&h.step(delta(turn, "Rivers carry water to the sea. They "))).remove(0).0;
     h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause: 0, chars: 30, samples: 1_000 }));
-    h.step(Input::Playback(PlaybackEvent::Played { speak, clause: 0, samples_played: 500 }));
+    (h, speak)
+}
+
+#[test]
+fn stop_while_eileen_speaks_ducks_pauses_and_stops() {
+    let (mut h, speak) = answering();
+    h.step(Input::Playback(PlaybackEvent::Played { speak, clause: 0, samples_played: 400 }));
     let barge = |window| Input::Voice(VoiceEvent::BargeInWindow { speak, window, prob_pct: 90 });
     let effects = h.step(barge(1));
     assert!(
@@ -28,6 +36,7 @@ fn stop_while_eileen_speaks_ducks_pauses_and_stops() {
     h.wait(32);
     let effects = h.step(barge(3));
     assert!(effects.contains(&Effect::Audio(AudioCmd::Pause { speak })), "paused at the third");
+    h.step(Input::Playback(PlaybackEvent::Paused { speak, clause: 0, samples_played: 500 }));
     h.wait(200);
     let effects = h.say("stop");
     assert!(effects.contains(&Effect::Audio(AudioCmd::Stop { speak })), "playback stops");
@@ -50,14 +59,12 @@ fn stop_while_eileen_speaks_ducks_pauses_and_stops() {
 
 #[test]
 fn an_addressed_barge_in_is_taken_and_the_brain_is_told_what_was_heard() {
-    let mut h = Harness::new();
-    let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
-    let speak = spoken(&h.step(delta(turn, "Rivers carry water to the sea. They "))).remove(0).0;
-    h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause: 0, chars: 30, samples: 1_000 }));
-    h.step(Input::Playback(PlaybackEvent::Played { speak, clause: 0, samples_played: 500 }));
+    let (mut h, speak) = answering();
+    h.step(Input::Playback(PlaybackEvent::Played { speak, clause: 0, samples_played: 400 }));
     for window in 1..=3 {
         h.step(Input::Voice(VoiceEvent::BargeInWindow { speak, window, prob_pct: 90 }));
     }
+    h.step(Input::Playback(PlaybackEvent::Paused { speak, clause: 0, samples_played: 500 }));
     let effects = h.say("Eileen, what about lakes?");
     let (_, message) = brain_turn(&effects).expect("a new brain turn");
     assert!(message.contains("[interrupted] they heard: \"Rivers carry wa\""), "{message}");
@@ -111,16 +118,81 @@ fn a_pause_with_nothing_addressed_resumes_at_the_deadline() {
 
 #[test]
 fn go_on_plays_the_rest_after_a_stop() {
-    let mut h = Harness::new();
-    let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
-    let speak = spoken(&h.step(delta(turn, "Rivers carry water to the sea. They "))).remove(0).0;
-    h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause: 0, chars: 30, samples: 1_000 }));
-    h.step(Input::Playback(PlaybackEvent::Played { speak, clause: 0, samples_played: 500 }));
+    let (mut h, speak) = answering();
+    h.step(Input::Playback(PlaybackEvent::Played { speak, clause: 0, samples_played: 400 }));
     h.say("stop");
-    let effects = h.say("go on");
+    let effects = h.step(Input::User(UserInput::Typed { text: Personal::new("go on".to_owned()) }));
+    assert!(spoken(&effects).is_empty(), "wait for the cut word");
+    let effects =
+        h.step(Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 500 }));
     assert_eq!(
         spoken(&effects).first().map(|s| s.1.clone()),
         Some(vec!["water to the sea.".to_owned()]),
         "from the start of the word that was cut"
     );
+}
+
+#[test]
+fn a_missing_stop_report_releases_the_request_at_the_deadline() {
+    let (mut h, speak) = answering();
+    let effects = h.say("Eileen, what about lakes?");
+    assert!(effects.contains(&Effect::Audio(AudioCmd::Stop { speak })), "stop at once");
+    assert!(brain_turn(&effects).is_none(), "the prefix is still unknown");
+    let (timer, at) = timer_set(&effects).expect("a deadline for the stop report");
+    assert!(at.0 > h.now_ms * 1_000_000 && at.0 <= (h.now_ms + 100) * 1_000_000);
+    h.step(Input::Playback(PlaybackEvent::Played { speak, clause: 0, samples_played: 500 }));
+    h.now_ms = at.0 / 1_000_000;
+    let effects = h.step(Input::Timer(timer));
+    assert!(events(&effects).iter().any(|e| matches!(
+        e, BusEvent::SpeakingStopped { speak: s, interrupted: true, heard_chars: 15, .. } if *s == speak
+    )), "use the latest position: {effects:?}");
+    let (_, message) = brain_turn(&effects).expect("the waiting request");
+    assert!(message.contains("[interrupted] they heard: \"Rivers carry wa\""), "{message}");
+    let late = Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 600 });
+    assert!(h.step(late).is_empty(), "the brain was already told");
+}
+
+#[test]
+fn requests_during_a_stop_merge_once_with_the_weaker_authority() {
+    let (mut h, speak) = answering();
+    let follow_up = TurnId::from_parts(2, 79);
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn: follow_up, source: 0, replayed: false }));
+    let effects = h.step(cli("and lakes"));
+    assert!(effects.contains(&Effect::Brain(BrainCmd::Interrupt { slot: BrainSlot::Primary })));
+    assert!(brain_turn(&effects).is_none(), "the old turn ends before the new one is sent");
+    let effects = h.step(Input::Voice(end_of_turn(follow_up, "and streams")));
+    assert!(!effects.iter().any(|e| matches!(e, Effect::Brain(_))), "no turn in flight");
+    let effects =
+        h.step(Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 500 }));
+    let (_, message) = brain_turn(&effects).expect("the merged turn");
+    assert!(message.contains("[heard] and lakes and streams"), "{message}");
+    assert!(message.contains("[interrupted] they heard: \"Rivers carry wa\""), "{message}");
+    assert!(
+        effects.iter().any(|e| matches!(
+            e,
+            Effect::Brain(BrainCmd::Turn { authority: TurnAuthority::Ambient, .. })
+        )),
+        "the CLI request keeps its authority"
+    );
+}
+
+#[test]
+fn a_fast_reply_waits_for_the_interrupted_utterance_to_end() {
+    let (mut h, speak) = answering();
+    let effects = h.say("what time is it");
+    assert!(spoken(&effects).is_empty(), "the first utterance still owes a stop");
+    let (timer, _) = timer_set(&effects).expect("the stop deadline");
+    let stopped = Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 500 });
+    let effects = h.step(stopped.clone());
+    let next = spoken(&effects).first().expect("the time is spoken").0;
+    assert!(
+        matches!(
+            events(&effects).first(),
+            Some(BusEvent::SpeakingStopped { speak: s, heard_chars: 15, .. }) if *s == speak
+        ),
+        "the first count precedes the second reply: {effects:?}"
+    );
+    assert!(h.step(stopped).is_empty(), "a duplicate report changes nothing");
+    assert!(h.step(Input::Timer(timer)).is_empty(), "the old deadline is stale");
+    assert_eq!(h.core.turns().speaking(), Some(next), "the new reply continues");
 }

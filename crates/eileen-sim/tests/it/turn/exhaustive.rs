@@ -13,9 +13,9 @@ use eileen_sim::invariants::EXHAUSTIVE;
 /// What the search reaches from each start at the pull request depth. A change here is a
 /// change in the search's reach, to be explained in review.
 const REACH_AT_PR_DEPTH: &str = "Idle: 288 states, 2112 inputs, 1691 pruned, 0 deadlines
-Speaking: 1435 states, 9216 inputs, 7228 pruned, 0 deadlines
-Paused: 1919 states, 14904 inputs, 11884 pruned, 0 deadlines
-PausedDecisionDue: 2120 states, 16596 inputs, 13348 pruned, 11 deadlines
+Speaking: 1437 states, 9216 inputs, 7226 pruned, 0 deadlines
+Paused: 1957 states, 15024 inputs, 11956 pruned, 0 deadlines
+PausedDecisionDue: 2222 states, 17436 inputs, 14014 pruned, 11 deadlines
 DuckedDecisionDue: 1855 states, 14412 inputs, 11556 pruned, 11 deadlines
 ";
 

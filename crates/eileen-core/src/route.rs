@@ -21,9 +21,9 @@ use eileen_contracts::jobs::{Depth, TurnAuthority, TurnSource};
 use eileen_contracts::tools::brain::JobRef;
 
 use crate::addressee::{self, Decision, Facts};
-use crate::speech::Owner;
+use crate::speech::{AfterStop, Owner};
 use crate::turn::Verdict;
-use crate::{Core, Cx, clock, turn_ctx};
+use crate::{Core, Cx, LastSpoken, clock, turn_ctx};
 
 /// What Eileen says to a safety or control command the minimal core does not run yet.
 const NOT_BUILT: &str = "I can't do that yet.";
@@ -177,7 +177,12 @@ impl Core {
 
     /// What the resolver is told: the name, and what Eileen's own last turn mentioned.
     pub(crate) fn resolve_ctx(&self, now: MonoTime) -> ResolveCtx {
-        let last_turn = self.last_spoken.as_ref().map(|last| LastTurnRefs {
+        let stopping = self.turns.stopping_text().map(|text| LastSpoken {
+            at: now,
+            words: addressee::content_words(&text),
+            job: self.current.and_then(|current| current.job),
+        });
+        let last_turn = stopping.as_ref().or(self.last_spoken.as_ref()).map(|last| LastTurnRefs {
             age_ms: u32::try_from(now.0.saturating_sub(last.at.0) / 1_000_000).unwrap_or(u32::MAX),
             items: Vec::new(),
             job: last.job.map(JobRef::Id),
@@ -220,7 +225,9 @@ impl Core {
         let decision = if voice {
             let facts = Facts {
                 named: named.named,
-                in_window: self.window.is_open(cx.now) || self.turns.speaking().is_some(),
+                in_window: self.window.is_open(cx.now)
+                    || self.turns.speaking().is_some()
+                    || self.turns.waiting_for_stop(),
                 command: is_full_command(&resolution),
             };
             let resolver = &self.ports.resolver;
@@ -246,7 +253,9 @@ impl Core {
         };
         cx.emit(turn_ctx(turn), BusEvent::TurnStarted { source, authority });
         self.route(cx, Routed { turn, text, authority, during_call }, &resolution);
-        self.spans.close_turn_if_done(turn);
+        if self.after_stop.as_ref().is_none_or(|next| next.turn() != turn) {
+            self.spans.close_turn_if_done(turn);
+        }
     }
 
     /// The fast path for the commands the minimal core answers, a sentence for the safety
@@ -270,7 +279,7 @@ impl Core {
         self.spans.router(routed.turn, "fast_path", name);
         self.spans.fast_path(routed.turn, name);
         if fast != Fast::Unmute {
-            self.interrupt_brain(cx);
+            self.interrupt_reply(cx);
         }
         match fast {
             Fast::Mute => self.set_mute(cx, true, routed.during_call),
@@ -281,7 +290,7 @@ impl Core {
                 self.stop_speaking(cx, true);
                 self.cancel_spoken(cx, routed.turn, job.as_ref());
             }
-            Fast::GoOn => self.go_on(cx, routed.turn),
+            Fast::GoOn => self.go_on(cx, routed.turn, routed.during_call),
             Fast::WhatTime => {
                 self.stop_speaking(cx, true);
                 let line = clock::spoken_time(cx.at, &self.config.local_time);
@@ -295,7 +304,7 @@ impl Core {
     fn not_built(&mut self, cx: &mut Cx<'_>, routed: Routed<'_>) {
         emit_routed(cx, routed, TurnRoute::FastPath, "not_built");
         self.spans.router(routed.turn, "fast_path", "not_built");
-        self.interrupt_brain(cx);
+        self.interrupt_reply(cx);
         self.stop_speaking(cx, true);
         self.say(cx, Owner::turn(routed.turn), SpeakCause::Reply, NOT_BUILT);
     }
@@ -309,12 +318,19 @@ impl Core {
     }
 
     /// "Go on": a paused barge-in resumes from the paused sample; after a stop, the part the
-    /// user did not hear is spoken again.
-    fn go_on(&mut self, cx: &mut Cx<'_>, turn: TurnId) {
+    /// user did not hear is spoken again. Asked during a call, the part goes to the HUD even
+    /// when the stop report arrives after the call has ended.
+    pub(crate) fn go_on(&mut self, cx: &mut Cx<'_>, turn: TurnId, during_call: bool) {
         if self.turns.barge_in() {
             self.resolve_barge_in(cx, Verdict::Resume);
+        } else if self.turns.waiting_for_stop() {
+            self.after_stop = Some(AfterStop::GoOn { turn, during_call });
         } else if let Some(rest) = self.turns.take_rest() {
-            self.say(cx, Owner::turn(turn), SpeakCause::Reply, &rest);
+            if during_call {
+                self.hud.show(Owner::turn(turn), &rest);
+            } else {
+                self.say(cx, Owner::turn(turn), SpeakCause::Reply, &rest);
+            }
         }
     }
 
