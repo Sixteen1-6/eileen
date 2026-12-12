@@ -95,11 +95,11 @@ impl Source {
 pub struct Sample {
     /// When it was taken, Unix milliseconds.
     pub at_ms: u64,
-    /// Available physical memory (free plus standby), MB.
+    /// Available physical memory, MB.
     pub avail_mb: u32,
-    /// Commit headroom (the commit limit minus the commit charge), MB.
+    /// Commit headroom or its platform estimate, MB.
     pub headroom_mb: u32,
-    /// The hard-fault paging rate, KB/s.
+    /// The paging rate (pageouts on macOS), KB/s.
     pub paging_kb_s: u32,
     /// Whether a build slot lock was held when it was taken.
     pub slot_held: bool,
@@ -264,9 +264,9 @@ pub struct PagingLimit {
 ///
 /// On Windows there is no fallback: a process whose environment lacks `LOCALAPPDATA` (one a
 /// harness built from scratch, a trimmed shell) gets [`ErrorKind::NotFound`] rather than a
-/// second set of slot locks that are always free. Off Windows the variable still wins when it
-/// is set (the tests set it on every OS); otherwise the root is `$XDG_STATE_HOME/eileen`, else
-/// `$HOME/.local/state/eileen`, where docs/LINUX.md section 5 keeps the machine-wide files.
+/// second set of slot locks that are always free. The tests set the variable on every OS.
+/// Without it, macOS uses `$HOME/Library/Caches/eileen` and Linux uses `$XDG_STATE_HOME/eileen`
+/// or `$HOME/.local/state/eileen` (docs/LINUX.md section 5).
 pub fn machine_root() -> io::Result<PathBuf> {
     machine_root_from(std::env::var_os)
 }
@@ -278,7 +278,11 @@ fn machine_root_from(var: impl Fn(&'static str) -> Option<OsString>) -> io::Resu
     if let Some(local) = set("LOCALAPPDATA") {
         return Ok(local.join("eileen"));
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    if let Some(home) = set("HOME") {
+        return Ok(home.join("Library/Caches/eileen"));
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         if let Some(state) = set("XDG_STATE_HOME") {
             return Ok(state.join("eileen"));
@@ -289,6 +293,8 @@ fn machine_root_from(var: impl Fn(&'static str) -> Option<OsString>) -> io::Resu
     }
     let missing = if cfg!(windows) {
         "LOCALAPPDATA is not set"
+    } else if cfg!(target_os = "macos") {
+        "neither LOCALAPPDATA nor HOME is set"
     } else {
         "none of LOCALAPPDATA, XDG_STATE_HOME and HOME is set"
     };
@@ -611,6 +617,16 @@ mod tests {
                     "without LOCALAPPDATA there is no root on Windows, whatever {what} says"
                 );
             }
+        } else if cfg!(target_os = "macos") {
+            assert_eq!(state.unwrap(), PathBuf::from("h/Library/Caches/eileen"), "ignore XDG");
+            assert_eq!(home.unwrap(), PathBuf::from("home/Library/Caches/eileen"), "user cache");
+            assert_eq!(
+                root_with(&[("XDG_STATE_HOME", "state"), ("HOME", "")])
+                    .as_ref()
+                    .map_err(io::Error::kind),
+                Err(ErrorKind::NotFound),
+                "without HOME there must be no second set of locks"
+            );
         } else {
             assert_eq!(
                 state.unwrap(),

@@ -366,6 +366,29 @@ mod tests {
     }
 
     #[test]
+    fn macos_slot0_checks_both_free_swap_and_pageout_pressure() {
+        use std::time::Duration;
+
+        use crate::memory::MacPages;
+
+        let decide = |free_swap, pageouts| {
+            let pages = MacPages { free: 16_384, inactive: 98_304, purgeable: 16_384, pageouts };
+            let swap = [4 << 30, free_swap, (4 << 30) - free_swap, 16_384];
+            let s = pages.sample(100, Duration::from_secs(5), 16_384, 64 << 30, Ok(swap)).unwrap();
+            decide_slot0(&view(s.avail_mb, s.headroom_mb, s.paging_kb_s), &Thresholds::DEFAULT)
+        };
+        assert_eq!(decide(2 << 30, 1_662), Decision::Admit { jobs: 2 }, "at the headroom floor");
+        assert!(
+            matches!(decide(2 << 30, 1_663), Decision::Refuse(Reason::Paging { .. })),
+            "one more pageout puts the average over 5,000 KB/s"
+        );
+        assert!(
+            matches!(decide((2 << 30) - 1, 100), Decision::Refuse(Reason::Headroom { .. })),
+            "one byte less would leave less than 2 GB after the build"
+        );
+    }
+
+    #[test]
     fn jobs_are_two_up_to_two_and_a_half_gigabytes() {
         let gb = |tenths: u32| tenths * 1024 / 10;
         assert_eq!(jobs_for(gb(20), false), 2, "2.0 GB");

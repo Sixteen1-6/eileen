@@ -1,12 +1,14 @@
 //! Reading the machine's memory: available memory, commit headroom and the paging rate.
 //!
-//! The figures are the ones section 2.5 reads: available physical memory (free plus standby),
-//! commit headroom (the commit limit minus the commit charge) and the hard-fault paging rate.
-//! On Windows the paging counter is `\Memory\Pages Input/sec`, which counts pages read by hard
-//! faults (memory-mapped file reads included); [`pages_to_kb_s`] converts it with the
-//! system's page size. Off Windows, `/proc/meminfo` and the major-fault count in
-//! `/proc/vmstat` give the same three figures, for CI and contributors. Linux enforces its
-//! commit limit only under strict overcommit, so there commit headroom follows
+//! On Windows the guard reads free plus standby memory, the commit limit minus the commit
+//! charge and `\Memory\Pages Input/sec` (section 2.5). [`pages_to_kb_s`] converts hard faults,
+//! including memory-mapped file reads, with the system's page size.
+//!
+//! On macOS the guard counts free, inactive and purgeable pages up to physical RAM, adds
+//! available swap for headroom and measures paging by the change in Mach's pageout count.
+//!
+//! On Linux the guard reads `/proc/meminfo` and the major-fault count in `/proc/vmstat`.
+//! Linux enforces its commit limit only under strict overcommit, so commit headroom follows
 //! `vm.overcommit_memory` as `eileen-shell-linux` reads it (docs/LINUX.md section 10).
 
 use std::collections::VecDeque;
@@ -68,7 +70,7 @@ pub fn pages_to_kb_s(pages_per_sec: f64, page_size_bytes: u32) -> u32 {
 }
 
 /// Bytes to whole MB, saturating.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos", test))]
 fn mb(bytes: u64) -> u32 {
     u32::try_from(bytes / (1024 * 1024)).unwrap_or(u32::MAX)
 }
@@ -119,8 +121,14 @@ pub struct SystemMemory {
     paging: crate::ffi::PagingCounter,
     #[cfg(windows)]
     page_size: u32,
+    #[cfg(target_os = "macos")]
+    physical_bytes: u64,
+    #[cfg(target_os = "macos")]
+    page_bytes: u64,
+    #[cfg(target_os = "macos")]
+    pageouts: u64,
     /// The major-fault count at the previous collect.
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     majfaults: u64,
     /// When the counter was last collected (primed or read), monotonic ms.
     collected_ms: u64,
@@ -134,22 +142,27 @@ impl SystemMemory {
     /// time since this call on `clock`, at least [`MIN_RATE_INTERVAL`]. Take every reading on
     /// the same clock.
     pub fn new(clock: &dyn Clock) -> io::Result<Self> {
-        #[cfg(windows)]
-        let this = Self {
+        #[cfg(target_os = "macos")]
+        let [physical_bytes] = crate::ffi::sysctl(c"hw.memsize")?;
+        #[cfg(target_os = "macos")]
+        let [page_bytes] = crate::ffi::sysctl(c"hw.pagesize")?;
+        Ok(Self {
+            #[cfg(windows)]
             paging: crate::ffi::PagingCounter::open()?,
+            #[cfg(windows)]
             page_size: crate::ffi::page_size(),
-            collected_ms: clock.mono_ms(),
-            last_interval: Duration::ZERO,
-            _thread_bound: PhantomData,
-        };
-        #[cfg(not(windows))]
-        let this = Self {
+            #[cfg(target_os = "macos")]
+            physical_bytes,
+            #[cfg(target_os = "macos")]
+            page_bytes,
+            #[cfg(target_os = "macos")]
+            pageouts: crate::ffi::vm_pages()?.pageouts,
+            #[cfg(not(any(windows, target_os = "macos")))]
             majfaults: read_majfaults()?,
             collected_ms: clock.mono_ms(),
             last_interval: Duration::ZERO,
             _thread_bound: PhantomData,
-        };
-        Ok(this)
+        })
     }
 
     /// How long the last reading's paging rate covered; zero before the first reading.
@@ -191,8 +204,68 @@ impl MemorySource for SystemMemory {
     }
 }
 
+/// The Mach counters used by admission. Free already includes speculative pages.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug)]
+pub(crate) struct MacPages {
+    pub(crate) free: u32,
+    pub(crate) inactive: u32,
+    pub(crate) purgeable: u32,
+    pub(crate) pageouts: u64,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl MacPages {
+    pub(crate) fn sample(
+        &self,
+        previous_pageouts: u64,
+        interval: Duration,
+        page_bytes: u64,
+        physical_bytes: u64,
+        swap: io::Result<[u64; 4]>,
+    ) -> io::Result<MemorySample> {
+        // sys/sysctl.h's xsw_usage starts with total, available and used bytes. A sandbox
+        // can deny this query. Count only available RAM in that case.
+        let swap_free = match swap {
+            Ok([_, available, _, _]) => available,
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => 0,
+            Err(e) => return Err(e),
+        };
+        let pages = u64::from(self.free) + u64::from(self.inactive) + u64::from(self.purgeable);
+        let available = pages.saturating_mul(page_bytes).min(physical_bytes);
+        let delta = self.pageouts.saturating_sub(previous_pageouts);
+        let kb = delta.saturating_mul(page_bytes / 1024);
+        let rate = kb.saturating_mul(1_000) / millis(interval).max(1);
+        Ok(MemorySample {
+            avail_mb: mb(available),
+            headroom_mb: mb(available.saturating_add(swap_free)),
+            paging_kb_s: u32::try_from(rate).unwrap_or(u32::MAX),
+        })
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl MemorySource for SystemMemory {
+    fn sample(&mut self, clock: &dyn Clock) -> io::Result<MemorySample> {
+        self.settle(clock);
+        let pages = crate::ffi::vm_pages()?;
+        let previous = std::mem::replace(&mut self.pageouts, pages.pageouts);
+        pages.sample(
+            previous,
+            self.last_interval,
+            self.page_bytes,
+            self.physical_bytes,
+            crate::ffi::sysctl(c"vm.swapusage"),
+        )
+    }
+
+    fn is_real(&self) -> bool {
+        true
+    }
+}
+
 /// The major-fault count from `/proc/vmstat`.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn read_majfaults() -> io::Result<u64> {
     let vmstat = std::fs::read_to_string("/proc/vmstat")?;
     vmstat
@@ -201,7 +274,7 @@ fn read_majfaults() -> io::Result<u64> {
         .ok_or_else(|| io::Error::other("pgmajfault missing from /proc/vmstat"))
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 impl MemorySource for SystemMemory {
     fn sample(&mut self, clock: &dyn Clock) -> io::Result<MemorySample> {
         self.settle(clock);
@@ -233,7 +306,7 @@ impl MemorySource for SystemMemory {
 }
 
 /// One `/proc/meminfo` field, KB.
-#[cfg(any(test, not(windows)))]
+#[cfg(any(test, not(any(windows, target_os = "macos"))))]
 fn meminfo_kb(meminfo: &str, name: &str) -> Option<u64> {
     meminfo.lines().find_map(|line| {
         let rest = line.strip_prefix(name)?.strip_prefix(':')?;
@@ -249,7 +322,7 @@ fn meminfo_kb(meminfo: &str, name: &str) -> Option<u64> {
 /// refuse every build. An unreadable or unknown mode counts as the default. This is
 /// `eileen-shell-linux`'s rule, so the guard's samples and the runtime's agree in the files they
 /// share. `None` when a field it needs is missing.
-#[cfg(any(test, not(windows)))]
+#[cfg(any(test, not(any(windows, target_os = "macos"))))]
 fn linux_headroom_kb(meminfo: &str, overcommit: Option<&str>) -> Option<u64> {
     let kb = |name: &str| meminfo_kb(meminfo, name);
     if overcommit.map(str::trim) == Some("2") {
@@ -261,9 +334,12 @@ fn linux_headroom_kb(meminfo: &str, overcommit: Option<&str>) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    use std::io;
+    use std::time::Duration;
+
     use super::{
-        FakeMemory, MIN_RATE_INTERVAL, MemorySample, MemorySource, SystemMemory, linux_headroom_kb,
-        pages_to_kb_s,
+        FakeMemory, MIN_RATE_INTERVAL, MacPages, MemorySample, MemorySource, SystemMemory,
+        linux_headroom_kb, pages_to_kb_s,
     };
     use crate::clock::{Clock as _, ManualClock};
 
@@ -295,6 +371,32 @@ mod tests {
             None,
             "a missing line is not a zero"
         );
+    }
+
+    #[test]
+    fn macos_counts_reclaimable_pages_free_swap_and_pageout_deltas() {
+        let previous = u64::from(u32::MAX) - 1;
+        let pages = MacPages { free: 64, inactive: 128, purgeable: 256, pageouts: previous + 5 };
+        let swap = [16 << 20, 6 << 20, 10 << 20, 4096];
+        let sample =
+            pages.sample(previous, Duration::from_millis(2_500), 16_384, 8 << 30, Ok(swap));
+        assert_eq!(
+            sample.unwrap(),
+            MemorySample { avail_mb: 7, headroom_mb: 13, paging_kb_s: 32 },
+            "the VM page size applies to both memory and paging, even across a 32-bit boundary"
+        );
+    }
+
+    #[test]
+    fn macos_bounds_available_memory_and_discounts_unreadable_swap() {
+        let pages = MacPages { free: 256, inactive: 512, purgeable: 512, pageouts: 3 };
+        let read = |error| pages.sample(50, MIN_RATE_INTERVAL, 4096, 4 << 20, Err(error));
+        assert_eq!(
+            read(io::ErrorKind::PermissionDenied.into()).unwrap(),
+            MemorySample { avail_mb: 4, headroom_mb: 4, paging_kb_s: 0 },
+            "cap at RAM, count no hidden swap and tolerate a reset counter"
+        );
+        assert!(read(io::ErrorKind::InvalidData.into()).is_err(), "a malformed result fails");
     }
 
     #[test]
