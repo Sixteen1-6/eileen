@@ -271,6 +271,8 @@
   "WP8.7": "Claude plugin handoff on the owner's PC",
   "WP9.3": "A second Windows 11 machine runs the fleet",
   "WP1.10": "scenarios/feel/, scenarios/jobs/ and scenarios/first-run/ replay green",
-  "WP1.11": "eileen-core depends only on the allowed crates"
+  "WP1.11": "eileen-core depends only on the allowed crates",
+  "WP5.1": "Invoke, SetValue and close on owned fixtures, with password fields and blocked combos refused",
+  "WP7.9": "scenarios/learning/ covers what Eileen learned, notes, corrections, forgetting and rollback"
  }
 }

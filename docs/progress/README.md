@@ -12,9 +12,11 @@ numbers from the files this folder's script writes.
   `partial` when the file records only part of it. A done item counts 1 and a partial one 0.5.
   Merged code that no acceptance item records yet does not count, so a package can have many
   merged pull requests and a low score.
-- **Slice S1.** The branches BUILD.md sections 6.3 to 6.6 name on slice S1's path, each merged, in
-  review or not opened, read from the pull requests themselves. The audio and speech series pick
-  up their parts (`wp4/s1-audio-*`, `wp4/s1-speech-*`) as they open.
+- **Slice S1.** The branches that BUILD.md sections 6.3 to 6.6 and the work package files name on
+  slice S1's path, each merged, open (or draft) or not opened, read from the pull requests
+  themselves. The audio and speech series pick up their parts (`wp4/s1-audio-*`,
+  `wp4/s1-speech-*`) as they open. The last step is the gate itself, WP2's acceptance 1: it reads
+  `passed` once `status.json` marks that item done, since a passing run is not a merge.
 - **Pull requests.** Counts per package, by branch name (`wp4/...`) or title (`WP4: ...`), the
   open ones, those merged in the last 30 days, and merges per week.
 
@@ -28,7 +30,8 @@ numbers from the files this folder's script writes.
 - `build_data.py`: reads `docs/BUILD.md` at `origin/main` of a local clone, every pull request
   through `gh api`, and `status.json`, and writes six JSON files (`wps`, `items`, `s1`, `prs`,
   `weekly` and `summary`), each `{"rows": [...], "meta": [...]}`. Python 3 standard library only;
-  it needs `git` and a signed-in `gh` and changes nothing in the repository.
+  it needs `git` and a signed-in `gh`. In the clone it runs `git fetch origin main` and writes
+  nothing else.
 
 ## Running it
 
@@ -36,8 +39,9 @@ numbers from the files this folder's script writes.
 python3 -I docs/progress/build_data.py --repo . --out /path/to/output
 ```
 
-It prints one line, for example `main 85b12f6; 170 merged, 33 open; acceptance 20.0/141 (14.2%);
-slice S1 12/28 steps merged`. Pass `--status <file>` to read judgments from somewhere else.
+It prints one line, for example `main b918b73; 183 merged, 46 open; acceptance 20.0/141 (14.2%);
+slice S1 14/31 steps merged`. A failed `git` or `gh` call stops it with that tool's message, before
+it writes anything. Pass `--status <file>` to read judgments from somewhere else.
 
 ## Refreshing the page
 
