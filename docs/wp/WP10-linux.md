@@ -49,11 +49,12 @@ what merged through 2026-10-27, in merge order, with each squash commit, and is 
 is added to it. Since then a pull request adds one line of its own to the list under the table,
 at its end, and edits no other pull request's line. The line gives the branch, the number once
 the pull request has one, its type, and what it brings, written as what `main` holds once it
-merges, so the line stays true when it merges and no later edit is needed; the merge date and
-commit are git's (`git log --first-parent origin/main`). When two pull requests add their lines
-at once, the second to merge keeps both in the conflict. A pull request that narrows or closes a
-bullet under "Still open", or adds to Surprises, Findings for other packages or Decisions to
-record, edits only those lines. A record pull request, such as `wp10/record-wave-6`, brings the
+merges, so the line stays true when it merges and no later edit is needed; the merge date is
+GitHub's merge time in UTC, as are the merge dates elsewhere in this file, and the commit is
+git's (`git log --first-parent origin/main`). When two pull requests add their lines at once,
+the second to merge keeps both in the conflict. A pull request that narrows or closes a bullet
+under "Still open", or adds to Surprises, Findings for other packages or Decisions to record,
+edits only those lines. A record pull request, such as `wp10/record-wave-6`, brings the
 rest of this file up to date with `main`: the open pull requests, the plans, the measurements.
 
 | Order | Pull request | Branch | State |
@@ -145,13 +146,13 @@ each item says what it changes for WP10's files or plans:
     LINUX.md section 5.
   - D89 (#214) adds three build-time advisory ignores; none is against a crate the `-linux`
     crates use.
-- #214 (amendment of sections 4.1 and 4b.3, merged on 2026-11-30 as 245da7a): `rustix` 1.1.6,
+- #214 (amendment of sections 4.1 and 4b.3, merged on 2026-12-01 as 245da7a): `rustix` 1.1.6,
   for RUSTSEC-2026-0486 in `rustix::fs`'s extended-attribute functions, which neither the
   `-linux` crates nor `eileen-supervisor` call; it changed LINUX.md's two `rustix` versions.
 - #219 (amendment of section 4.1, merged on 2026-12-12 as fff61ab): `serde_json` 1.0.157, and
   under D93 `serde` 1.0.228, which `zbus` takes, and `pin-project-lite` 0.2.19. The nightly
   Linux desktop lane passed on that lock (run 49012799674 at fff61ab).
-- #174 (amendment of section 4.6, merged on 2026-11-30 as 5965325): `logic-linux` runs clippy a
+- #174 (amendment of section 4.6, merged on 2026-12-01 as 5965325): `logic-linux` runs clippy a
   second time over libraries and binaries alone, so the `-linux` crates are linted as they
   ship, without the `private-bus` feature their dev-dependencies turn on in
   `eileen-dbus-linux`. #177 (as 22742f8) keeps insta's pending snapshots from a failed run; the
