@@ -120,3 +120,38 @@ fn try_exec_found(line: Option<&Line>, session: &Session) -> bool {
 fn is_executable(path: &Path) -> bool {
     path.metadata().is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::{Meaning, Session, interpret};
+    use crate::keyfile::parse;
+
+    fn menu_name(names: &str) -> String {
+        let text = format!("[Desktop Entry]\nType=Application\n{names}\nExec=editor %U\n");
+        let file = parse(&text).unwrap();
+        let session = Session {
+            locales: vec!["de".to_owned()],
+            ..Session::from_vars(|_| None)
+        };
+        let path = Path::new("editor.desktop");
+        let entry = interpret(&file, "editor.desktop", path, false, &session).unwrap();
+        let Meaning::App(app) = entry else { panic!("the editor should be listed") };
+        app.name
+    }
+
+    #[test]
+    fn the_localized_name_is_one_line_after_unescaping() {
+        let name = menu_name(
+            "Name=Editor\nName[de]=\\sText\u{202e}\u{2060}\\n\\tEd\u{7}itor\u{2029}Pro\\r",
+        );
+        assert_eq!(name, "Text Editor Pro");
+    }
+
+    #[test]
+    fn the_name_limit_counts_characters_after_removing_controls() {
+        let kept = "é".repeat(512);
+        assert_eq!(menu_name(&format!("Name=\u{2066}{kept}x")), kept);
+    }
+}

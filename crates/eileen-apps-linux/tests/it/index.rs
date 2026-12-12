@@ -9,7 +9,11 @@ use std::io::Write as _;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
-use eileen_apps_linux::{AppEntry, AppKind, DesktopEntry, FileError, Session, entry_for, index};
+use eileen_apps_linux::{
+    AppEntry, AppKind, DesktopEntry, FileError, LinuxApps, Session, entry_for, index,
+};
+use eileen_dbus_linux::Bridge;
+use eileen_platform::Apps;
 
 use crate::open::Scratch;
 
@@ -258,6 +262,45 @@ fn beside_a_plain_entry(scratch: &Scratch) -> (Session, PathBuf) {
     let mut session = session("en_US.UTF-8", "GNOME", None);
     session.data_dirs = vec![scratch.path().to_owned()];
     (session, applications)
+}
+
+#[test]
+fn apps_index_sorts_by_display_name_and_keeps_distinct_ids() {
+    let scratch = Scratch::new();
+    let (session, _) = beside_a_plain_entry(&scratch);
+    for (id, name) in [("a", "\u{202e}Text\\nEditor"), ("b", "Text Editor")] {
+        scratch.write(
+            &format!("applications/{id}.desktop"),
+            &format!("[Desktop Entry]\nType=Application\nName={name}\nExec={id}\n"),
+        );
+    }
+    // Indexing needs only the fixture files. Neither bus should be contacted.
+    let address = format!("unix:path={}/bus", scratch.path().display());
+    let bridge = Bridge::on_addresses(&address, &address).unwrap();
+    let apps = LinuxApps::new(bridge, session);
+    let listed = apps.index().unwrap();
+    let rows: Vec<_> = listed.iter().map(|app| (app.name.as_str(), app.id.as_str())).collect();
+    assert_eq!(
+        rows,
+        [("Plain", "plain.desktop"), ("Text Editor", "a.desktop"), ("Text Editor", "b.desktop")]
+    );
+}
+
+#[test]
+fn a_name_that_becomes_blank_still_masks_the_system_copy() {
+    let scratch = Scratch::new();
+    let (mut session, _) = beside_a_plain_entry(&scratch);
+    let user = scratch.path().join("user");
+    fs::create_dir_all(user.join("applications")).unwrap();
+    let copy = scratch.write(
+        "user/applications/plain.desktop",
+        "[Desktop Entry]\nType=Application\nName=User\nName[en]=\\t\u{202e}\\s\nExec=user\n",
+    );
+    session.data_dirs.insert(0, user);
+    assert!(index(&session).is_empty(), "neither the default name nor the system copy");
+
+    fs::write(copy, "[Desktop Entry]\nType=Application\nExec=user\n").unwrap();
+    assert_eq!(names(&index(&session)), ["Plain"], "a missing Name leaves the ID undecided");
 }
 
 #[test]
