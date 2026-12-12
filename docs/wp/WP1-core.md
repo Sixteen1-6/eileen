@@ -363,6 +363,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-core::tests::steering::it_means_the_job_announced_when_the_request_was_heard_however_late_the_brain_calls`
   (announced at t, heard at t + 3 s, called at t + 12 s: `JobCancelled` for the announced job),
   `eileen-core::tests::steering::a_request_merged_into_a_later_turn_keeps_the_job_it_meant`,
+  `eileen-core::tests::steering::a_merged_turn_keeps_the_job_announced_when_its_first_words_were_heard`
+  (a line about another job recorded by hand while the brain thinks),
   `eileen-core::tests::steering::it_means_the_focus_job_when_the_request_was_heard_after_the_follow_up_window`
   and
   `eileen-core::lifecycle::tests::a_kind_word_that_fits_two_fan_outs_asks_or_picks_the_parent_of_the_agent_followed`
@@ -643,7 +645,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   late the brain's `jobs_control` call arrives (`wp1/job-model`). A turn that replaces one the
   brain had not answered holds both utterances, so it keeps the job announced when the earlier
   one was heard, else the one announced now. No line is spoken while the brain thinks (an
-  announcement waits for `Phase::Idle`), so the two cannot differ today. `pick` passes over
+  announcement waits for `Phase::Idle`), so the two cannot differ today; a test records such
+  a line by hand to show the order. `pick` passes over
   finished jobs because its callers cancel, focus, steer and reroute; a request about what a
   job did names finished jobs too (section 2.5), which `show_changes`, `keep` and `undo` need
   when they are built. Names match after the articles and the words "job", "task", "please"

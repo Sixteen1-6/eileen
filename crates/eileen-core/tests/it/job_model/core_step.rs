@@ -134,6 +134,8 @@ struct Sut {
     ids: Vec<JobId>,
     /// Every session ever started, with its job's number.
     sessions: BTreeMap<WorkerSessionId, usize>,
+    /// Each job's latest session, by its number.
+    latest: BTreeMap<usize, WorkerSessionId>,
     /// The last row persisted for each job.
     store: BTreeMap<JobId, Job>,
     /// What the command being applied has caused so far.
@@ -145,10 +147,9 @@ impl Sut {
         self.ids.iter().position(|id| *id == job).expect("an event names a job never accepted")
     }
 
-    /// The session of the job `n`, or one no job has when it never had a worker.
+    /// The latest session of the job `n`, or one no job has when it never had a worker.
     fn session(&self, n: usize) -> WorkerSessionId {
-        let found = self.sessions.iter().find(|(_, job)| **job == n);
-        found.map_or_else(stray, |(session, _)| *session)
+        self.latest.get(&n).copied().unwrap_or_else(stray)
     }
 
     /// One step, with the clocks moved on; returns the brain turn it sent, if any.
@@ -210,6 +211,7 @@ impl Sut {
             assert_eq!(spec.session, session, "the session its spec names");
             let again = self.sessions.insert(session, job);
             assert_eq!(again, None, "the session id {session} was given twice (invariant 12)");
+            self.latest.insert(job, session);
             self.got.sent.push(Sent::Start(job));
             return;
         }
@@ -395,6 +397,7 @@ impl StateMachineTest for Jobs {
             wall_ms: 0,
             ids: Vec::new(),
             sessions: BTreeMap::new(),
+            latest: BTreeMap::new(),
             store: BTreeMap::new(),
             got: Outcome::default(),
         }

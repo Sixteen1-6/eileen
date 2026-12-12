@@ -7,13 +7,14 @@
 use eileen_contracts::bus::{BusEvent, CancelSource, SpeakCause};
 use eileen_contracts::core_io::{Effect, Input, PlaybackEvent, TimerId, ToolCallRequest};
 use eileen_contracts::harness::{SessionSpec, WorkerCmd, WorkerEvent};
-use eileen_contracts::ids::{JobId, ToolName, TurnId, Untrusted, WorkerSessionId};
+use eileen_contracts::ids::{JobId, MonoTime, ToolName, TurnId, Untrusted, WorkerSessionId};
 use eileen_contracts::jobs::{Job, JobStatus, Taint};
 use eileen_contracts::speech::VoiceEvent;
 use serde_json::{Value, json};
 
 use super::jobs::{BRAIN, addressed, dispatch_from, finished, init, tool_reply};
 use super::{Harness, ask_brain, done, events, spoken};
+use crate::LastSpoken;
 use crate::announce::Announcement;
 
 /// A `jobs_control` call from the brain's shim, for `turn`.
@@ -475,6 +476,26 @@ fn a_request_merged_into_a_later_turn_keeps_the_job_it_meant() {
     h.wait(2_000);
     let effects = h.step(control(turn, json!({ "job": { "name": "it" }, "action": "cancel" })));
     assert_eq!(cancelled(&effects), [(report, CancelSource::Voice)], "the report: {effects:?}");
+}
+
+#[test]
+fn a_merged_turn_keeps_the_job_announced_when_its_first_words_were_heard() {
+    let mut h = Harness::new();
+    let (report, price) = the_report_announced_while_the_price_check_has_the_focus(&mut h);
+    h.wait(2_600);
+    ask_brain(&mut h, "Eileen, please cancel it");
+    // A line about the price check ends while the brain thinks. The core speaks none then (an
+    // announcement waits for quiet), so it is recorded by hand: when the user adds to the
+    // request a second later, "it" could mean either job, and the words that hold "it" were
+    // heard while it meant the report.
+    let now = MonoTime(h.now_ms * 1_000_000);
+    h.core.last_spoken = Some(LastSpoken { at: now, words: Vec::new(), job: Some(price) });
+    h.wait(1_000);
+    assert_eq!(h.core.announced(MonoTime(h.now_ms * 1_000_000)), Some(price), "both are fresh");
+    let turn = ask_brain(&mut h, "Eileen, right away");
+    let effects = h.step(control(turn, json!({ "job": { "name": "it" }, "action": "cancel" })));
+    assert_eq!(cancelled(&effects), [(report, CancelSource::Voice)], "the report: {effects:?}");
+    assert_eq!(row(&h, price).status, JobStatus::Queued, "the price check goes on");
 }
 
 #[test]
