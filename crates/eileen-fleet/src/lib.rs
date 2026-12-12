@@ -17,8 +17,9 @@
 //!
 //! - The machine hash comes from `fleet\machine.toml` in the user's own data directory, never a
 //!   run's throwaway one (WP9 acceptance 4 tests it).
-//! - An armed run starts only after 30 idle minutes and locks the workstation when it ends.
-//!   Installing a nightly task needs its own yes. The [`safety`] tests check both rules.
+//! - An armed run starts only after 30 idle minutes and holds power until the scenario stops.
+//!   The runner cancels on physical input before asking the shell to lock the workstation.
+//!   Installing a nightly task needs its own yes. The [`safety`] tests check these rules.
 //! - The command runs nothing yet. `eileen test --fleet` says it is not built yet (`eileen-cli`'s
 //!   `it::commands::every_command_of_section_3_5_says_not_built_yet`).
 //!

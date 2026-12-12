@@ -129,18 +129,18 @@ pub enum Event {
     PhysicalInput,
     /// A policy locked the session.
     SessionLocked,
-    /// The last scenario ended.
+    /// The last scenario ended, either normally or after cancellation.
     Finished,
 }
 
-/// What the runner must do next. Only a denial leaves the run active.
+/// What the runner must do next, or the outcome to record on [`Event::Finished`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     /// Deny the request immediately without opening an approval window.
     Deny,
-    /// Stop and record `user_became_active`.
+    /// Cancel the scenario immediately and record `user_became_active`.
     UserBecameActive,
-    /// Stop and record `skipped: locked`.
+    /// Cancel the scenario immediately and record `skipped: locked`.
     SkippedLocked,
     /// End the run normally.
     Complete,
@@ -159,13 +159,21 @@ pub enum FinishError {
     },
 }
 
-/// One admitted run. Dropping it early also releases power and locks an armed session.
+#[derive(Debug, Clone, Copy)]
+enum Phase {
+    Running,
+    Stopping(Action),
+    Ended(Result<Action, FinishError>),
+}
+
+/// One admitted run. Keep it alive until the scenario stops. Dropping an armed run early
+/// makes a best-effort lock request and releases power.
 #[derive(Debug)]
 #[must_use]
 pub struct Run<'a, D: Desktop> {
     desktop: &'a D,
     power: Option<D::PowerRequest>,
-    ended: Option<Result<Action, FinishError>>,
+    phase: Phase,
 }
 
 impl<'a, D: Desktop> Run<'a, D> {
@@ -186,23 +194,28 @@ impl<'a, D: Desktop> Run<'a, D> {
         // The user may have returned during setup. A refusal here drops the power request
         // without locking the workstation, because the run never started.
         start.check(user, desktop)?;
-        Ok(Self { desktop, power, ended: None })
+        Ok(Self { desktop, power, phase: Phase::Running })
     }
 
-    /// The first stop is final, even if the scenario also reports completion.
+    /// On the first stop action, cancel the scenario immediately. Send [`Event::Finished`]
+    /// only once it has stopped. That event locks an armed session, releases power and
+    /// returns the original stop reason, even if the lock failed.
     pub fn event(&mut self, event: Event) -> Result<Action, FinishError> {
-        if let Some(ended) = self.ended {
-            return ended;
-        }
-        let action = match event {
-            Event::TierTwo => return Ok(Action::Deny),
-            Event::PhysicalInput => Action::UserBecameActive,
-            Event::SessionLocked => Action::SkippedLocked,
-            Event::Finished => Action::Complete,
+        let action = match (self.phase, event) {
+            (Phase::Ended(result), _) => return result,
+            (_, Event::TierTwo) => return Ok(Action::Deny),
+            (Phase::Stopping(reason), _) => reason,
+            (Phase::Running, Event::PhysicalInput) => Action::UserBecameActive,
+            (Phase::Running, Event::SessionLocked) => Action::SkippedLocked,
+            (Phase::Running, Event::Finished) => Action::Complete,
         };
+        if event != Event::Finished {
+            self.phase = Phase::Stopping(action);
+            return Ok(action);
+        }
         let ended =
             self.finish().map(|()| action).map_err(|source| FinishError::Lock { action, source });
-        self.ended = Some(ended);
+        self.phase = Phase::Ended(ended);
         ended
     }
 
@@ -262,6 +275,7 @@ mod tests {
         questions: Vec<Permission>,
         answers: Vec<Permission>,
         saves: usize,
+        save_error: Option<Refusal>,
         tasks: usize,
     }
 
@@ -281,6 +295,9 @@ mod tests {
 
         fn save_opt_in(&mut self) -> Result<(), Refusal> {
             self.saves += 1;
+            if let Some(error) = self.save_error {
+                return Err(error);
+            }
             self.opted_in = true;
             Ok(())
         }
@@ -310,6 +327,27 @@ mod tests {
             user.questions,
             [Permission::Fleet, Permission::Fleet, Permission::Nightly, Permission::Nightly]
         );
+    }
+
+    #[test]
+    fn failed_opt_in_write_blocks_attended_runs_and_nightly_installation() {
+        let error = Refusal::Unavailable("save fleet consent");
+        let mut user = Contributor {
+            answers: vec![Permission::Fleet, Permission::Nightly],
+            save_error: Some(error),
+            ..Contributor::default()
+        };
+        let screen = Screen::default();
+
+        assert_eq!(Run::start(Start::Attended, &mut user, &screen).unwrap_err(), error);
+        assert_eq!(screen.countdowns.get(), 0);
+        assert!(!screen.voice_disabled.get());
+        assert!(!user.opted_in());
+
+        assert_eq!(install_nightly(&mut user), Err(error));
+        assert_eq!(user.questions, [Permission::Fleet, Permission::Fleet]);
+        assert_eq!((user.saves, user.tasks), (2, 0));
+        assert!(!user.opted_in());
     }
 
     #[derive(Debug, Default)]
@@ -488,11 +526,39 @@ mod tests {
     }
 
     #[test]
+    fn armed_abort_holds_power_and_defers_lock_until_the_scenario_stops() {
+        for (event, action) in [
+            (Event::PhysicalInput, Action::UserBecameActive),
+            (Event::SessionLocked, Action::SkippedLocked),
+        ] {
+            let screen = idle_screen();
+            let mut run = Run::start(Start::Armed, &mut armed_user(), &screen).unwrap();
+
+            assert_eq!(run.event(event), Ok(action));
+            assert_eq!(screen.locks.get(), 0, "the runner must get the stop action first");
+            assert!(screen.power.get(), "the scenario is still stopping");
+            assert_eq!(run.event(Event::TierTwo), Ok(Action::Deny));
+            assert_eq!(run.event(Event::SessionLocked), Ok(action));
+            assert_eq!(screen.locks.get(), 0);
+            assert!(screen.power.get());
+
+            assert_eq!(run.event(Event::Finished), Ok(action));
+            assert!(!screen.power.get());
+            assert_eq!(run.event(Event::Finished), Ok(action));
+            drop(run);
+            assert_eq!(screen.locks.get(), 1);
+        }
+    }
+
+    #[test]
     fn a_failed_lock_keeps_the_stop_reason() {
         let error = Refusal::Unavailable("lock the workstation");
         let screen = Screen { lock_error: Some(error), ..idle_screen() };
         let mut run = Run::start(Start::Armed, &mut armed_user(), &screen).unwrap();
-        let stopped = run.event(Event::PhysicalInput);
+        assert_eq!(run.event(Event::PhysicalInput), Ok(Action::UserBecameActive));
+        assert!(screen.power.get());
+        assert_eq!(screen.locks.get(), 0);
+        let stopped = run.event(Event::Finished);
         assert_eq!(
             stopped,
             Err(FinishError::Lock { action: Action::UserBecameActive, source: error })

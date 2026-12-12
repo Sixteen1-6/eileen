@@ -56,16 +56,22 @@ Every pull request also meets the rules section 6.1 sets for every package.
 
 ## Progress
 
-2026-12-12, `wp9/fleet-safety`. Item 8 is in progress. The unit tests in
+2026-12-12, `wp9/fleet-safety`. The owner asked for work on all packages now. Keep this first
+WP9 pull request in draft until WP0 through WP8 are complete (W6, BUILD.md section 6.11).
+It depends on [the machine contracts](https://github.com/Sixteen1-6/eileen/pull/191).
+
+Item 8 is in progress. The unit tests in
 [`eileen-fleet`](../../crates/eileen-fleet/src/safety.rs) use a fake contributor and desktop.
 They check one-time opt-in, separate consent for the nightly task, the attended countdown and
-the 30-minute idle boundary. Both starts check the desktop again after setup. A user who
-returns while the power request is being acquired keeps control of an unlocked desktop.
+the 30-minute idle boundary. A failed opt-in write blocks both the countdown and the nightly
+task. Both starts check the desktop again after setup. A user who returns while the power
+request is being acquired keeps control of an unlocked desktop.
 
 The tests also cover a locked session, calls, another app using the microphone, full-screen
-apps, voice approval off, tier-2 denial and stopping on physical input. An armed run releases
-power and asks the shell to lock on exit. If the lock fails, the caller still gets the reason
-the run stopped.
+apps, voice approval off and tier-2 denial. Physical input or a session lock tells the runner
+to cancel immediately. An armed run keeps power until the runner reports the scenario has
+stopped. It then requests the workstation lock and releases power. A lock failure preserves
+the first stop reason.
 
 Next, connect the policy to the settings flow, shell and scenario runner with a throwaway
 profile and owned fixtures. The command remains a stub. Item 8 still needs the owner's PC run,
