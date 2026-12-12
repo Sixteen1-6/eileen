@@ -22,7 +22,7 @@ commands:
   pre-push   fmt, clippy, the changed crates' tests and lint-repo (.githooks/pre-push)
   sim        the simulator's pull request seeds, or the eileen-sim arguments given
   lint-repo  the fast repository checks (BUILD.md section 4b.3)
-  pr-meta    check a pull request's title, description and changed files (checks 7, 8, 19)
+  pr-meta    check a pull request's title, description and changed files (checks 7, 8, 19, 30)
   setup      the pinned toolchain, the prebuilt tools and the git hooks
   slots      list the build slots' holders; --kill-stale, --baseline [--hours <n>],
              --pressure <GB>

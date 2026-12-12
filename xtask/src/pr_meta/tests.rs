@@ -1,6 +1,5 @@
-//! Fixture tests for `pr-meta`: one per rule of checks 7, 8 and 19 that BUILD.md section 6.2
-//! (WP0 acceptance 11) names, and one per failure branch of the template and type rules, over an
-//! in-memory repository, plus runs against scratch git repositories.
+//! Fixture tests for `pr-meta` cover checks 7, 8, 19 and 30 (BUILD.md section 6.2, WP0
+//! acceptance 8 and 11) over an in-memory repository, plus runs against scratch git repositories.
 
 use super::*;
 use crate::repo::mem::{MemRepo, ScratchGit};
@@ -391,6 +390,72 @@ fn amendment_changing_source_needs_tests() {
     assert_fails_with(&outcome, Check::Description, "lists no test or scenario");
     let docs_only = run_person(&body("amendment", "Corrects section 6.2's order."), &docs_change());
     assert_passes(&docs_only);
+}
+
+#[test]
+fn decision_change_needs_a_playbook_reason() {
+    let repo = workspace().changed("docs/DECISIONS.md", "Status changed.\n");
+    let template = template_with_type("amendment")
+        .replace("## Evidence", "## Evidence\n\nChecked the status link.");
+    let outcome = run_person(&template, &repo);
+    let [finding] = outcome.findings.as_slice() else {
+        panic!("expected just the playbook finding, got {outcome:#?}");
+    };
+    let line = template.lines().position(|line| line == "## Playbook").expect("template heading");
+    assert_eq!(finding.check.number(), 30, "the template comment gives no reason");
+    assert_eq!(finding.place, Place::Body(Some(line + 1)), "point to the Playbook heading");
+    assert!(finding.problem.contains("docs/DECISIONS.md"), "{finding:?}");
+    assert!(
+        finding.fix.contains("docs/PLAYBOOK.md") && finding.fix.contains("## Playbook"),
+        "{finding:?}"
+    );
+}
+
+#[test]
+fn playbook_placeholders_do_not_explain_a_decision() {
+    let repo = workspace().edited("docs/DECISIONS.md", "Status changed.\n", &[1]);
+    let description = body("docs", "Only the status link changed.");
+    for answer in [
+        "",
+        "---",
+        "**Unaffected.**",
+        "None.",
+        "N/A",
+        "No changes.",
+        "The playbook is unaffected.",
+        "```text\nOnly the status link changed.\n```",
+        "<!-- reason -->\n## Other\nOnly the status link changed.",
+    ] {
+        let outcome = run_person(&description.replace("Unaffected.", answer), &repo);
+        assert_fails_with(&outcome, Check::Playbook, "docs/DECISIONS.md");
+    }
+}
+
+#[test]
+fn decision_change_accepts_a_playbook_edit_or_reason() {
+    let repo = workspace()
+        .file("docs/PLAYBOOK.md", "The old practice.\n")
+        .changed("docs/DECISIONS.md", "Status changed.\n");
+    let empty = body("amendment", "Checked the links.").replace("Unaffected.", "");
+    let reason = format!("{empty}Only a status link changed.\nThe practice is the same.");
+    assert_passes(&run_person(&reason.replace('\n', "\r\n"), &repo));
+    let updated = repo.changed("docs/PLAYBOOK.md", "The new practice.\n");
+    assert_passes(&run_person(&empty, &updated));
+}
+
+#[test]
+fn playbook_check_uses_the_exact_paths_and_a_text_edit() {
+    let empty = body("amendment", "Checked the links.").replace("Unaffected.", "");
+    let other = workspace().changed("archive/docs/DECISIONS.md", "Old decisions.\n");
+    assert_passes(&run_person(&empty, &other));
+    let repo = workspace().deleted("docs/DECISIONS.md");
+    for change in [
+        repo.clone().changed("archive/docs/PLAYBOOK.md", "Old practices.\n"),
+        repo.clone().deleted("docs/PLAYBOOK.md"),
+        repo.changed_with_lines("docs/PLAYBOOK.md", &[]),
+    ] {
+        assert_fails_with(&run_person(&empty, &change), Check::Playbook, "docs/DECISIONS.md");
+    }
 }
 
 #[test]

@@ -8,7 +8,7 @@
 //!   the guard's use: one slot per command, the re-check, the waiting report and the guard's
 //!   log (`guard`, over `eileen-buildguard`).
 //! - `lint-repo` (checks 1, 2, 4, 6, 10, 14 and 16 with `xtask/tidy/*.toml`) and `pr-meta`
-//!   (checks 7, 8 and the fix half of 19), with the path classes of section 4.6.
+//!   (checks 7, 8, 30 and the fix half of 19), with the path classes of section 4.6.
 //! - `check`, `test`, `clippy`, `build`, `insta`, `ci`, `pre-push`, `sim`, `setup`, `slots`,
 //!   `desktop-lock`, `fetch-native` (the native table) and `lock`.
 //!

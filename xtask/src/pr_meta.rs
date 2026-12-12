@@ -1,5 +1,5 @@
 //! `cargo xtask pr-meta`: the pull request title, description and changed files, checked as
-//! BUILD.md section 4b.3 describes checks 7 and 8 and the fix half of check 19.
+//! BUILD.md section 4b.3 describes for checks 7, 8, 30 and the fix half of check 19.
 
 mod body;
 mod classes;
@@ -31,9 +31,10 @@ const HEADINGS: [&str; 10] = [
     "Scenario",
     "Suggested guidance changes",
     "Architectural changes",
-    "Playbook",
+    PLAYBOOK_HEADING,
 ];
 const FIX_HEADING: &str = "Seen failing before the fix";
+const PLAYBOOK_HEADING: &str = "Playbook";
 
 /// The checks `pr-meta` runs, named by their number in BUILD.md section 4b.3.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +45,8 @@ pub(crate) enum Check {
     Description,
     /// Check 19, first half: a fix adds or changes a regression.
     Regression,
+    /// Check 30 requires a playbook update or a reason when the decision log changes.
+    Playbook,
 }
 
 impl Check {
@@ -52,6 +55,7 @@ impl Check {
             Self::Title => 7,
             Self::Description => 8,
             Self::Regression => 19,
+            Self::Playbook => 30,
         }
     }
 }
@@ -185,6 +189,7 @@ pub(crate) fn check(input: &Input<'_>, repo: &dyn Repo) -> Result<Outcome, RepoE
     let pr_type = description.section("Type").map(body::read_type);
     let is_fix = matches!(pr_type, Some(Ok(PrType::Fix)));
     check_layout(&description, is_fix, &mut outcome);
+    check_playbook(repo, &description, &changes, &mut outcome)?;
     let evidence = description.section("Evidence").map(Evidence::read).unwrap_or_default();
     if let Some(section) = description.section("Evidence") {
         check_evidence_filled(&evidence, section.line, &mut outcome);
@@ -282,6 +287,63 @@ fn check_layout(description: &Description, is_fix: bool, outcome: &mut Outcome) 
         }
         previous = Some(first);
     }
+}
+
+/// D75 lets an author explain why a decision leaves the playbook accurate. The rule follows
+/// the changed path even if the author chose a type other than `amendment`.
+fn check_playbook(
+    repo: &dyn Repo,
+    description: &Description,
+    changes: &[Change],
+    outcome: &mut Outcome,
+) -> Result<(), RepoError> {
+    const PLAYBOOK: &str = "docs/PLAYBOOK.md";
+    if !changes.iter().any(|change| change.path == "docs/DECISIONS.md") {
+        return Ok(());
+    }
+    let Some(section) = description.section(PLAYBOOK_HEADING) else {
+        // Check 8 already reports a missing heading.
+        return Ok(());
+    };
+    if has_playbook_reason(section) {
+        return Ok(());
+    }
+    // Deleting the file or changing its mode alone cannot update the guidance.
+    if changes.iter().any(|change| change.path == PLAYBOOK && change.kind != ChangeKind::Deleted)
+        && repo.file_diff(PLAYBOOK)?.lines.iter().any(|line| !line.trim().is_empty())
+    {
+        return Ok(());
+    }
+    outcome.fail(
+        Check::Playbook,
+        Place::Body(Some(section.line)),
+        "`docs/DECISIONS.md` changed without a playbook update or an explanation",
+        "update `docs/PLAYBOOK.md` or explain under `## Playbook` why it is unaffected",
+    );
+    Ok(())
+}
+
+/// Skip fenced examples and bare answers. Reviewers judge the reason itself.
+fn has_playbook_reason(section: &body::Section) -> bool {
+    let prose = section
+        .lines
+        .iter()
+        .filter(|line| !line.fenced)
+        .flat_map(|line| line.text.split_whitespace())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let answer = prose.trim_matches(|c: char| !c.is_alphanumeric());
+    !matches!(
+        answer.to_ascii_lowercase().as_str(),
+        "" | "none"
+            | "n/a"
+            | "not applicable"
+            | "no change"
+            | "no changes"
+            | "no impact"
+            | "unaffected"
+            | "the playbook is unaffected"
+    )
 }
 
 fn check_evidence_filled(evidence: &Evidence, heading_line: usize, outcome: &mut Outcome) {
