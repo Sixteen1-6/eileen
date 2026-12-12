@@ -2,7 +2,7 @@
 //! time is pruned, the decision timer fires at its instant, and a broken machine is caught by
 //! the invariant it breaks, with the sequence that broke it.
 
-use eileen_core::turn::Phase;
+use eileen_core::turn::{Out, Phase};
 
 use super::{Bench, Fact, Fault, PR_DEPTH, Start, Step, explore};
 
@@ -29,6 +29,25 @@ fn each_start_is_the_state_it_names() {
     let lapsing = bench_at(Start::DuckedDecisionDue);
     assert!(lapsing.turns().barge_in() && !lapsing.turns().paused(), "ducked, not paused");
     assert_eq!(lapsing.now_ms(), 608, "the duck, due to lapse at 632 ms, does so in the next tick");
+}
+
+#[test]
+fn both_paused_starts_settle_at_the_pause_before_the_stop_report() {
+    for start in [Start::Paused, Start::PausedDecisionDue] {
+        let mut bench = bench_at(start);
+        let speak = bench.turns.speaking().unwrap();
+        let mut out = Vec::new();
+        bench.turns.stop(true, &mut out);
+        // Three callbacks handed over 2,304 of 2,600 samples, or 16 of 19 characters.
+        assert!(
+            matches!(out.last(), Some(Out::Stopped { heard_chars: 16, interrupted: true, .. })),
+            "{start:?}: {out:?}"
+        );
+        assert_eq!(bench.turns.take_heard().as_deref(), Some("One two three fo"));
+        out.clear();
+        bench.turns.device_stopped(speak, 0, 2_304, &mut out);
+        assert!(out.is_empty(), "the later stop cannot settle it again");
+    }
 }
 
 #[test]
