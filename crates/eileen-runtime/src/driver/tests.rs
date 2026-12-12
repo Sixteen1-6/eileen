@@ -21,8 +21,10 @@ use eileen_contracts::core_io::{
     ActivityEvent, AudioCmd, Effect, EffectFamily, IncidentTrigger, Input, TimerId, Toast,
     UserInput,
 };
-use eileen_contracts::ids::{Envelope, MonoTime, SessionId, TraceCtx, WallTime};
+use eileen_contracts::ids::{Envelope, MonoTime, SessionId, TraceCtx, TurnId, WallTime};
 use eileen_contracts::ports::{Component, ComponentCtx, ComponentError, InputSink};
+use eileen_contracts::record::{InputRecord, RecordLine};
+use eileen_record::{blob::MemoryBlobs, reader::Reader, writer::Writer};
 use eileen_rt::channel::{self, Receiver, Sender};
 use eileen_stdx::clock::Clock;
 use eileen_stdx::rng::CoreRng;
@@ -30,7 +32,8 @@ use eileen_stdx::soft_assert::{Mode, failures, with_mode};
 use eileen_trace::names;
 use eileen_trace::test_support::{Captured, capture};
 use fixtures::{hud, sample};
-use tokio::sync::oneshot;
+use tokio::sync::broadcast::error::TryRecvError;
+use tokio::sync::{broadcast, oneshot};
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 
 use super::{Backpressure, DRIVER, Driver, HUD_EVERY, Limits, Machine, RunError, Setup, Shutdown};
@@ -159,6 +162,30 @@ type Steps = Arc<Mutex<Vec<Step>>>;
 
 fn steps_of(steps: &Steps) -> Vec<Step> {
     steps.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+/// Read a finished run back in file order through the recording codec, all in memory.
+fn recorded(mut tap: broadcast::Receiver<Arc<InputRecord>>) -> Vec<Step> {
+    let mut writer = Writer::new(Vec::new(), MemoryBlobs::default());
+    loop {
+        let record = match tap.try_recv() {
+            Ok(record) => Arc::unwrap_or_clone(record),
+            Err(TryRecvError::Closed) => break,
+            Err(error) => panic!("incomplete recording: {error}"),
+        };
+        writer.write(&RecordLine::Input(Box::new(record))).unwrap();
+    }
+    let (bytes, blobs) = writer.finish().unwrap();
+    Reader::new(bytes.as_slice())
+        .read_all(&blobs)
+        .unwrap()
+        .into_iter()
+        .map(|line| {
+            let RecordLine::Input(record) = line else { panic!("expected an input") };
+            let InputRecord { seq, at, mono, ctx, input } = *record;
+            Step { now: mono, input: Envelope { seq, at, mono, ctx, body: input } }
+        })
+        .collect()
 }
 
 /// What the stand-in core answers an input with.
@@ -446,7 +473,8 @@ async fn a_full_input_queue_answers_backpressure() {
     let (probes, _seen) = Probes::new();
     let (feeder, sink) = probes.feeder("feeder", &[]);
     let limits = Limits { inputs: nz(4), ..Limits::default() };
-    let (driver, steps) = scripted(limits, |_| Vec::new());
+    let (mut driver, steps) = scripted(limits, |_| Vec::new());
+    let mut tap = driver.tap_inputs();
     let shutdown = Shutdown::new();
     let run = eileen_rt::task::spawn("test.driver", driver.run(vec![feeder], shutdown.clone()));
     let sink = sink.await.unwrap();
@@ -456,7 +484,7 @@ async fn a_full_input_queue_answers_backpressure() {
         assert_eq!(sink.send(envelope(physical())), Ok(()), "input {n} fits");
     }
     assert_eq!(
-        sink.send(envelope(physical())),
+        sink.send(envelope(toggle())),
         Err(Backpressure { capacity: 4 }),
         "the fifth is refused"
     );
@@ -470,6 +498,8 @@ async fn a_full_input_queue_answers_backpressure() {
 
     shutdown.trigger();
     assert_eq!(run.await.unwrap(), Ok(()), "the run ends well");
+    assert_eq!(tap.try_recv(), Err(TryRecvError::Lagged(1)), "one step lost to the slow reader");
+    assert_eq!(recorded(tap), steps_of(&steps)[1..], "the last four steps, no refused input");
 }
 
 #[tokio::test(start_paused = true)]
@@ -479,13 +509,14 @@ async fn inputs_take_seq_and_time_in_the_order_the_core_sees() {
     let (second, second_sink) = probes.feeder("second", &[]);
     // The first input sets a timer for 1 s, which lands between the two rounds of sends.
     let mut set = false;
-    let (driver, steps) = scripted(Limits::default(), move |input| {
+    let (mut driver, steps) = scripted(Limits::default(), move |input| {
         if set || !matches!(input, Input::User(_)) {
             return Vec::new();
         }
         set = true;
         vec![Effect::SetTimer { id: TimerId(1), at: secs(1) }]
     });
+    let tap = driver.tap_inputs();
     let shutdown = Shutdown::new();
     let start = Instant::now();
     let run =
@@ -493,7 +524,9 @@ async fn inputs_take_seq_and_time_in_the_order_the_core_sees() {
     let (first_sink, second_sink) = (first_sink.await.unwrap(), second_sink.await.unwrap());
 
     // Both components send at once, each with seq and times zero, then again at 1.5 s.
-    first_sink.send(envelope(toggle())).unwrap();
+    let mut first_input = envelope(toggle());
+    first_input.ctx.turn = Some(TurnId::from_parts(1, 2));
+    first_sink.send(first_input).unwrap();
     second_sink.send(envelope(physical())).unwrap();
     first_sink.send(envelope(toggle())).unwrap();
     sleep_until(start + Duration::from_millis(1_500)).await;
@@ -520,6 +553,7 @@ async fn inputs_take_seq_and_time_in_the_order_the_core_sees() {
         ],
         "seq counts up in the order the core sees, the timer's included, and time never goes back"
     );
+    assert_eq!(recorded(tap), steps_of(&steps), "replay keeps every stamp, context and body");
 }
 
 #[tokio::test(start_paused = true)]

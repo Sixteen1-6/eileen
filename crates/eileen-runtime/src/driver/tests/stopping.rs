@@ -177,13 +177,15 @@ async fn a_core_panic_still_stops_every_component() {
     let (probes, _seen) = Probes::new();
     let (feeder, sink) = probes.feeder("feeder", &[]);
     let components = vec![feeder, probes.boxed("stubborn", VOICE, Act::Stubborn)];
-    let driver = Driver::with_machine(Box::new(Breaks), setup(Limits::default()));
+    let mut driver = Driver::with_machine(Box::new(Breaks), setup(Limits::default()));
+    let mut tap = driver.tap_inputs();
     let shutdown = Shutdown::new();
     let run = eileen_rt::task::spawn("test.driver", driver.run(components, shutdown.clone()));
     sink.await.unwrap().send(envelope(toggle())).unwrap();
 
     let joined = timeout(PATIENCE, run).await.expect("the driver's task ends");
     assert!(joined.is_err_and(|error| error.is_panic()), "the core's panic ends it");
+    assert_eq!(tap.try_recv().unwrap().input, toggle(), "the step that panicked was recorded");
     // An aborted task ends the next time the runtime turns to it.
     sleep(Duration::from_millis(1)).await;
     assert!(shutdown.is_triggered(), "the components were told to stop");

@@ -142,9 +142,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   what the simulator does and what strict replay needs; stamping in the sink instead would
   give a queued input a lower `seq` and an earlier time than a timer stepped before it. #193
   also has section 3.3.15 say "as it hands the input to the core" for its "as it takes the
-  input". Acceptance 16 holds for what the core sees; its input-tap half waits for
-  the flight recorder (W2). `Envelope`'s `seq`, `at` and `mono` docs in `eileen-contracts` now
-  say so, with WP0 reviewing; the `core_io` schema snapshot changes only in those
+  input". This covers the core's half of acceptance 16. `wp2/input-tap` below covers replay.
+  `Envelope`'s `seq`, `at` and `mono` docs in `eileen-contracts` now describe the stamps,
+  with WP0 reviewing. The `core_io` schema snapshot changes only in those
   descriptions. Each effect goes to the one component that claims its family, through that
   component's own bounded queue, unchanged but for `Hud`, which section 3.3.3 has the driver
   hold to 10 a second: one snapshot every 100 ms at most, the newest replacing one still
@@ -198,6 +198,16 @@ Every pull request also meets the rules section 6.1 sets for every package.
   WP3's #159 (`ClaudeWorker`, merged) spawns sessions with no job key and refuses a memory
   limit; its key, limit and the core's process id follow `wp2/supervisor-callers` in a WP3 pull
   request.
+- `wp2/input-tap` (feature, W2) completes acceptance 16. `Driver::tap_inputs` gives the flight
+  recorder each stamped `InputRecord` just before the core takes it, including timers and the
+  input of a step that panics. The tap keeps inputs in memory. Its capacity follows the queue's,
+  rounded up to a power of two by tokio. A slow reader gets `Lagged` with the count it missed
+  and can read the remaining inputs in order. The driver never waits for the reader.
+  On paused time, `inputs_take_seq_and_time_in_the_order_the_core_sees` writes two components'
+  inputs and a fired timer through `eileen-record`, reads them back and compares every field
+  with the steps. Replaying the speech startup recording on a fresh core gives the same
+  commands at 0 and 120 s. Checkpoints, job pins and replacing unaddressed speech before
+  writing an incident or recording remain W2 work.
 
 ## Surprises
 
