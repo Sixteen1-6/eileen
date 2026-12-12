@@ -16,10 +16,9 @@
 //! with the full core), so they leave the state as it was and the search folds them at once.
 //! Another app taking the microphone is not a step: the core does not act on it yet (#152).
 //!
-//! The device reports after every tick, so the core always knows the exact position and a
-//! stop with no pause first tells the brain exactly what was heard. The world's device reports
-//! every 50 ms, where the same stop can be a character short (#151, asserted in
-//! `it::barge_in`); the enumeration does not show that case.
+//! This device reports after every tick and confirms a pause or stop in the same step.
+//! The world's device reports every 50 ms. Its tests in `it::barge_in` cover stops between
+//! reports and a final `Stopped` position that arrives after the deadline.
 //!
 //! The search is depth first from each [`Start`], cloning the bench to share each prefix, and
 //! skips a state it already explored with at least as many inputs left. A state is keyed by a
@@ -419,7 +418,7 @@ struct Device {
     paused: bool,
     /// Whether the microphone is captured.
     capture: bool,
-    /// It ran dry and said so; it says so again only after more samples arrive.
+    /// No drain is due until the next samples arrive.
     dry: bool,
 }
 
@@ -445,33 +444,40 @@ impl Device {
         self.dry = false;
     }
 
-    /// A clause's samples arrive.
-    fn clause_ready(&mut self, speak: SpeakId, clause: u16, samples: u32) {
+    /// Like the player, hold an utterance from its first samples or an earlier pause.
+    fn hold(&mut self, speak: SpeakId, clause: u16) {
         if self.speak != Some(speak) {
             self.forget();
             self.speak = Some(speak);
             self.last = (clause, 0);
+            self.dry = true;
         }
+    }
+
+    /// A clause's samples arrive.
+    fn clause_ready(&mut self, speak: SpeakId, clause: u16, samples: u32) {
+        self.hold(speak, clause);
         self.queued.push_back((clause, samples));
         self.dry = false;
     }
 
     /// Carries out an audio command; the report it sends back, if any.
     fn command(&mut self, cmd: &AudioCmd) -> Option<PlaybackEvent> {
-        let (clause, samples_played) = self.last;
         match cmd {
             AudioCmd::SetCapture(on) => self.capture = *on,
-            AudioCmd::Pause { speak } if self.speak == Some(*speak) => {
+            AudioCmd::Pause { speak } => {
+                self.hold(*speak, 0);
                 self.paused = true;
+                let (clause, samples_played) = self.last;
                 return Some(PlaybackEvent::Paused { speak: *speak, clause, samples_played });
             }
             AudioCmd::Resume { speak } if self.speak == Some(*speak) => self.paused = false,
             AudioCmd::Stop { speak } if self.speak == Some(*speak) => {
+                let (clause, samples_played) = self.last;
                 self.forget();
                 return Some(PlaybackEvent::Stopped { speak: *speak, clause, samples_played });
             }
-            AudioCmd::Pause { .. }
-            | AudioCmd::Resume { .. }
+            AudioCmd::Resume { .. }
             | AudioCmd::Stop { .. }
             | AudioCmd::Duck { .. }
             | AudioCmd::Unduck
@@ -1003,8 +1009,10 @@ impl Bench {
             self.input(Input::Playback(report))?;
             let mut out = Vec::new();
             match report {
-                PlaybackEvent::Paused { speak, clause, samples_played }
-                | PlaybackEvent::Played { speak, clause, samples_played } => {
+                PlaybackEvent::Paused { speak, clause, samples_played } => {
+                    self.turns.device_paused(speak, clause, samples_played);
+                }
+                PlaybackEvent::Played { speak, clause, samples_played } => {
                     self.turns.played(speak, clause, samples_played);
                 }
                 PlaybackEvent::Stopped { speak, clause, samples_played } => {

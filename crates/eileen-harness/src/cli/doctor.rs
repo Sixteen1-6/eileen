@@ -45,7 +45,7 @@ pub const VSWHERE_DEADLINE: Duration = Duration::from_secs(15);
 pub const BLOCKING_THREADS: usize = 2;
 
 /// The most bytes of a probe's standard output kept; the rest is read and dropped.
-const MAX_STDOUT: usize = 4 * 1024;
+pub(crate) const MAX_STDOUT: usize = 4 * 1024;
 
 /// The vswhere component that holds the MSVC compiler and linker.
 const MSVC_COMPONENT: &str = "Microsoft.VisualStudio.Component.VC.Tools.x86.x64";

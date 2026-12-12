@@ -11,7 +11,7 @@ use eileen_stdx::rng::CoreRng;
 
 use crate::faults::{FaultError, Faults};
 use crate::inputs::Generator;
-use crate::invariants::Violation;
+use crate::invariants::{HeardWatch, Violation};
 use crate::profile::{Profile, ProfileError};
 use crate::world::World;
 
@@ -222,6 +222,11 @@ pub fn replay_here(regression: &SimRegression) -> Result<RunReport, RunError> {
     let faults = Faults::scripted(&regression.faults)?;
     let mut world = World::new(profile, regression.seed.unwrap_or(0));
     world.set_faults(faults);
+    // Only the heard-prefix invariant needs the device's callbacks. Other recordings
+    // include injected early drains, which deliberately disagree with the device.
+    if matches!(regression.invariant.as_str(), "3" | HeardWatch::NAME) {
+        world.record_audio();
+    }
     let mut failure = None;
     for record in &regression.inputs {
         world.set_time(record.mono);
