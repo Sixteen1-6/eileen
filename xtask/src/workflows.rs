@@ -1,12 +1,17 @@
 //! Config assertions over `.github/workflows/` and `.config/nextest.toml` that no command checks:
 //! how the jobs that save rust-cache, and every job that restores what they save, keep the cache
-//! usable, and how the test jobs keep insta's pending snapshots from a failed run out of the tree
-//! and in the run's artifact, every changed one from a single run. CI runs these tests like any
-//! other, so a later edit that drops or changes one of these steps fails the pull request that
-//! makes it.
+//! usable, how the test jobs keep insta's pending snapshots from a failed run out of the tree and
+//! in the run's artifact, every changed one from a single run, and that clippy lints the
+//! configuration that ships as well as every target. The Mesh fixtures run the shell steps that
+//! choose and enforce the lanes, including the aggregate that blocks a merge on a failure.
+
+#[cfg(all(test, unix))]
+pub(crate) use tests::bash_step;
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    mod mesh;
     mod pending;
 
     const CI: &str = include_str!("../../.github/workflows/ci.yml");
@@ -87,6 +92,20 @@ mod tests {
     fn position(steps: &[String], needles: &[&str]) -> usize {
         try_position(steps, needles)
             .unwrap_or_else(|| panic!("no step holds {needles:?}: {steps:#?}"))
+    }
+
+    /// Run a step with the runner's Bash flags. Fixtures can substitute commands such as
+    /// npm and cargo, and read the step's outputs in a scratch directory.
+    #[cfg(unix)]
+    pub(crate) fn bash_step(name: &str, label: &str, setup: &str) -> std::process::Command {
+        let steps = steps(&job(CI, name));
+        let step = &steps[position(&steps, &[label])];
+        let (_, script) = step.split_once("run: ").expect("a shell step");
+        let script = script.strip_prefix("|\n").unwrap_or(script);
+        let mut command = std::process::Command::new("timeout");
+        command.args(["10", "bash", "-eo", "pipefail", "-c", &format!("{setup}\n{script}")]);
+        command.env("GITHUB_OUTPUT", "outputs");
+        command
     }
 
     fn try_position(steps: &[String], needles: &[&str]) -> Option<usize> {
@@ -303,6 +322,23 @@ mod tests {
         // The aggregate does not wait for maintenance.
         let all_green = job_text("all-green");
         assert!(!all_green.contains("prune-caches"), "{all_green}");
+    }
+
+    #[test]
+    fn clippy_lints_the_shipped_configuration_as_well_as_every_target() {
+        for name in ["logic-linux", "windows-clippy"] {
+            let steps = steps(&job(CI, name));
+            let every_target = position(
+                &steps,
+                &["run: cargo clippy --workspace --all-targets --locked -- -D warnings\n"],
+            );
+            // Without `--all-targets` cargo leaves dev-dependencies out, and with them the
+            // features only tests turn on (`eileen-audio`'s `fake`, `eileen-trace`'s `testing`,
+            // tokio's `test-util`), which otherwise join the one library unit a release links.
+            let shipped =
+                position(&steps, &["run: cargo clippy --workspace --locked -- -D warnings\n"]);
+            assert!(shipped > every_target, "{name}: the shipped configuration, after the rest");
+        }
     }
 
     fn job_text(name: &str) -> String {

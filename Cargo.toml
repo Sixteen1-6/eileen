@@ -68,12 +68,18 @@ tokio = { version = "1.53.3", default-features = false, features = ["rt-multi-th
 tokio-util = { version = "0.7.20", default-features = false }
 
 # Data and contracts
-serde = { version = "1.0.229", features = ["derive"] }
+# serde: 1.0.229 (2026-07-18) is yanked, and 1.0.230 (2026-12-08) is inside the cooling-off period,
+# so the pin moves back to 1.0.228 (2025-09-27), the newest release past it (decision D93). serde
+# 1.0.228 pins serde_core to the same version; its serde_derive takes syn 2, already in the lock.
+serde = { version = "1.0.228", features = ["derive"] }
 # float_roundtrip parses a float exactly, so a recorded line reads back to the number that was
 # written (eileen-record's exact inverse); the default parser can be a unit in the last place
 # off. Features unify across a build, so it is turned on here, for every crate, at about twice
 # the cost of parsing a float.
-serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
+# serde_json: RUSTSEC-2026-0649, -0650 and -0659 affect 1.0.154, and 1.0.157 (2026-12-07) is the
+# oldest release patched against all three, taken inside the cooling-off period under section
+# 4.1's security-patch rule.
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 schemars = "1.2.3"
 ulid = { version = "3.0.0", default-features = false, features = ["std", "serde"] }
 toml = "1.1.8"
@@ -142,9 +148,11 @@ windows-native-keyring-store = "1.1.0"
 crash-handler = "0.8.1"
 minidumper = "0.11.0"
 
-# Linux (docs/LINUX.md): for the -linux crates. rustix 1.1.5 (2026-09-16) is already in the lock
-# through tempfile; `statvfs` needs its fs feature.
-rustix = { version = "1.1.5", default-features = false, features = ["std", "fs"] }
+# Linux (docs/LINUX.md): for the -linux crates. rustix is already in the lock through tempfile;
+# `statvfs` needs its fs feature. RUSTSEC-2026-0486 (the xattr functions mark unwritten bytes as
+# initialized for a zero-length buffer) affects 1.1.5, and 1.1.6 (2026-10-27) is its patched
+# release, past the cooling-off period.
+rustix = { version = "1.1.6", default-features = false, features = ["std", "fs"] }
 # zbus 6.1.0 (2026-10-23, MIT) speaks D-Bus on Eileen's tokio runtime, not on its own (zruntime,
 # its default-rt feature). 6.2.0 (2026-10-29) and 6.2.1 (2026-11-01) are inside the cooling-off
 # period, and `=` keeps a fresh resolve from taking them: zbus has had four releases in 16 days.
