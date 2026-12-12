@@ -74,3 +74,11 @@ fn wp0_pinned_exactly_the_slice_modules() {
     expected.sort();
     assert_eq!(by_wp0, expected, "the modules on slice S1's path");
 }
+
+#[test]
+fn wp6_pinned_the_apps_toolset() {
+    let manifest = modules_toml();
+    let apps = &manifest.modules["tools/apps"];
+    assert_eq!(apps.pinned_by.as_deref(), Some("WP6"));
+    assert!(!apps.provisional, "WP6 pins tools/apps in its first pull request");
+}

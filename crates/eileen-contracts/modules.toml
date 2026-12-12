@@ -63,7 +63,7 @@ pinned_by = "WP5"
 
 [modules."tools/apps"]
 file = "src/tools/apps.rs"
-provisional = true
+provisional = false
 pinned_by = "WP6"
 
 [modules."tools/learn"]
