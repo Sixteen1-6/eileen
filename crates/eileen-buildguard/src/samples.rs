@@ -99,7 +99,7 @@ pub struct Sample {
     pub avail_mb: u32,
     /// Commit headroom or its platform estimate, MB.
     pub headroom_mb: u32,
-    /// The paging rate (pageouts on macOS), KB/s.
+    /// The paging input rate, KB/s.
     pub paging_kb_s: u32,
     /// Whether a build slot lock was held when it was taken.
     pub slot_held: bool,

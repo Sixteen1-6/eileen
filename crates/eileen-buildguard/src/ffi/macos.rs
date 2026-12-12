@@ -48,8 +48,8 @@ pub(crate) fn sysctl<const N: usize>(name: &CStr) -> io::Result<[u64; N]> {
     Ok(words)
 }
 
-/// The original `vm_statistics64` through `speculative_count` (`mach/vm_statistics.h`).
-/// Requesting revision 0 keeps the buffer independent of counters added by later SDKs.
+/// Revision 1 of `vm_statistics64` in `mach/vm_statistics.h`. `HOST_VM_INFO64_REV1_COUNT`
+/// ends just before revision 2's `swapped_count`, the current swap occupancy.
 #[repr(C)]
 #[derive(Default)]
 struct VmStatistics64 {
@@ -68,6 +68,28 @@ struct VmStatistics64 {
     purges: u64,
     purgeable: u32,
     speculative: u32,
+    decompressions: u64,
+    compressions: u64,
+    swapins: u64,
+    swapouts: u64,
+    compressor_page_count: u32,
+    throttled_count: u32,
+    external_page_count: u32,
+    internal_page_count: u32,
+    total_uncompressed_pages_in_compressor: u64,
+}
+
+impl VmStatistics64 {
+    const fn pages(&self) -> MacPages {
+        MacPages {
+            free: self.free,
+            purgeable: self.purgeable,
+            speculative: self.speculative,
+            external: self.external_page_count,
+            pageins: self.pageins,
+            swapins: self.swapins,
+        }
+    }
 }
 
 pub(crate) fn vm_pages() -> io::Result<MacPages> {
@@ -94,12 +116,7 @@ pub(crate) fn vm_pages() -> io::Result<MacPages> {
     if released != 0 {
         return Err(io::Error::other(format!("mach_port_deallocate returned {released}")));
     }
-    Ok(MacPages {
-        free: vm.free,
-        inactive: vm.inactive,
-        purgeable: vm.purgeable,
-        pageouts: vm.pageouts,
-    })
+    Ok(vm.pages())
 }
 
 /// The process id and state from `sys/proc_info.h`'s `proc_bsdshortinfo`.
@@ -129,4 +146,39 @@ pub(crate) fn process_alive(pid: u32) -> bool {
     // size bytes to the C-layout proc_bsdshortinfo owned by this frame.
     let read = unsafe { proc_pidinfo(id, PROC_PIDT_SHORTBSDINFO, 0, (&raw mut info).cast(), size) };
     read == size && info.pid == pid && info.status != SZOMB
+}
+
+#[cfg(test)]
+mod tests {
+    use std::mem::offset_of;
+    use std::time::Duration;
+
+    use super::VmStatistics64;
+
+    #[test]
+    fn macos_reads_revision_one_input_counters_and_excludes_inactive_anonymous_pages() {
+        assert_eq!(size_of::<VmStatistics64>(), 38 * size_of::<i32>(), "revision 1 words");
+        assert_eq!(offset_of!(VmStatistics64, pageins), 32, "pageins byte offset");
+        assert_eq!(offset_of!(VmStatistics64, swapins), 112, "swapins byte offset");
+        assert_eq!(offset_of!(VmStatistics64, external_page_count), 136, "file-backed offset");
+
+        let mut vm = VmStatistics64 {
+            free: 64,
+            inactive: 1_024,
+            purgeable: 64,
+            external_page_count: 128,
+            pageins: 50,
+            pageouts: 100,
+            swapins: 300,
+            ..VmStatistics64::default()
+        };
+        let previous = vm.pages();
+        vm.swapins += 2_000;
+        let s = vm
+            .pages()
+            .sample(&previous, Duration::from_secs(5), 16_384, 8 << 30, Ok([0; 4]))
+            .unwrap();
+        assert_eq!(s.paging_kb_s, 6_400, "only swapins changed");
+        assert_eq!(s.avail_mb, 4, "only purgeable and file-backed pages add to free");
+    }
 }
