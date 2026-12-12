@@ -28,8 +28,10 @@ slice.
 - Branch: `wp3/<topic>`; the slice's pull request is `wp3/worker-brain`.
 - Depends on: WP0 phase A. Wave: W1. Desktop: no.
 - Owns: `crates/eileen-harness`, `crates/eileen-stub-harness`, `tests/harness-scripts/`,
-  `scenarios/claude/`, the fuzz targets `stream_json_line`, `control_message`, `stub_script`
-  and `cli_locate` with their corpora and regressions, and this file.
+  `scenarios/claude/`, the fuzz targets `stream_json_line`, `control_message` and
+  `stub_script` with their corpora and regressions, and this file.
+- WP3 implements `cli_locate` in the harness. An owner-reviewed amendment is still needed
+  to list it in the fuzz table and WP3's files in BUILD.md sections 4.7 and 6.5.
 
 ## Done when
 
@@ -194,8 +196,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   installer's `~/.local/bin`. It accepts only the two layouts section 2.5 names: npm's package
   binary, reached through a shim (`claude.cmd`, `claude.ps1`, or npm's link on Unix) read for
   the package's `bin\claude.exe`, and the native installer's `~/.local/bin` executable or one
-  of its releases. Anything else is passed over and named: a shim that runs `cli.js` through
-  node, the Claude desktop app's bundled copy (its `Claude-Data`, `AnthropicClaude` and MSIX
+  of its releases. The locator skips a package with only a Node script and no binary,
+  the Claude desktop app's bundled copy (its `Claude-Data`, `AnthropicClaude` and MSIX
   folders, or any `claude-code\<version>` folder), a folder under `.claude`, and any other
   `claude` on `PATH` ("not an npm or native-installer copy"). Links and junctions are followed
   by reading each one, with every target refused by name (desktop app, `.claude`) before
@@ -378,11 +380,13 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   cost from `0.30000000000000004` to `0.3`, which the old tolerance accepted.
 - `wp3/fuzz-cli-locate` adds `cli_locate` for the version output, npm shims and `package.json`
   that identify the installed CLI. `eileen-harness::it::fuzz_corpus` replays the seeds and
-  regressions and exercises the 64 KiB file limit in memory. The shim reader now takes
-  complete quoted paths in file order, so it skips a truncated path and distinguishes
-  `$basedir` from a longer variable name. A package with invalid UTF-8 gives no version,
-  leaving the doctor to ask the CLI. A follow-up amendment adds the target to BUILD.md
-  section 4.7 and WP3's list in section 6.5.
+  regressions and exercises the 64 KiB file limit in memory. The fuzz check compares every
+  quoted executable in file order, including PowerShell's `$basedir` paths. Only a legacy
+  shim naming the package's `cli.js` can fall back to `bin\claude.exe`. With that binary
+  present, the doctor still makes no probe for the truncated shim. Invalid UTF-8 in
+  `package.json` leaves the version unknown, so the doctor asks the CLI. As in #109 and
+  #154, WP0's `fuzz/Cargo.toml` registers the binary alongside its target. The plan
+  amendment follows the example of #156 for `stub_script`.
 
 ## Surprises
 

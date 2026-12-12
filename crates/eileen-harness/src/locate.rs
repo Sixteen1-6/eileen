@@ -367,9 +367,8 @@ fn lexical(path: &Path) -> PathBuf {
     out
 }
 
-/// Reads an npm shim for the binary it starts: the first quoted path, relative to the shim's
-/// folder, whose file name is `claude.exe`. A shim that names none (it runs `cli.js` through
-/// node) falls back to the package's binary beside it, if that exists.
+/// Use the first quoted executable relative to the shim. Only a legacy Node shim can
+/// fall back to the package's own binary.
 fn through_shim(shim: &Path) -> Result<ClaudeInstall, Refusal> {
     let refuse = |reason| Refusal { path: shim.to_path_buf(), reason };
     let resolved = resolve(shim).map_err(refuse)?;
@@ -378,15 +377,35 @@ fn through_shim(shim: &Path) -> Result<ClaudeInstall, Refusal> {
     let text = String::from_utf8_lossy(&bytes);
     let exe = shim_targets(&text, &dir)
         .next()
-        .unwrap_or_else(|| npm_package_dir(&dir).join("bin").join("claude.exe"));
+        .or_else(|| legacy_node_binary(&text, &dir))
+        .ok_or_else(|| refuse(RefusalReason::ShimWithoutBinary))?;
     let exe = resolve(&exe).map_err(refuse)?;
     checked(shim, exe, Reached::ThroughShim)
 }
 
-/// Quoted paths to `claude.exe` relative to the shim, in file order. Pair quotes within
-/// each line so a missing quote cannot consume the next line and repeated markers inside
-/// one path cannot each copy the rest of it.
+/// A script-only shim must name this package's `cli.js`. A broken reference to the
+/// executable or an unfinished quote rules out the fallback even if the script is present.
+fn legacy_node_binary(text: &str, dir: &Path) -> Option<PathBuf> {
+    let package = npm_package_dir(dir);
+    let script = package.join("cli.js");
+    if !shim_paths(text, dir).any(|path| path == script)
+        || text.to_ascii_lowercase().contains("claude.exe")
+        || text.split(['\r', '\n']).any(|line| !line.matches('"').count().is_multiple_of(2))
+    {
+        return None;
+    }
+    Some(package.join("bin").join("claude.exe"))
+}
+
+/// Quoted paths to `claude.exe` relative to the shim, in file order.
 pub(crate) fn shim_targets(text: &str, dir: &Path) -> impl Iterator<Item = PathBuf> {
+    shim_paths(text, dir)
+        .filter(|path| path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("claude.exe")))
+}
+
+/// Pair quotes within each line so a missing quote cannot consume the next line and
+/// repeated markers inside one path cannot each copy the rest of it.
+fn shim_paths(text: &str, dir: &Path) -> impl Iterator<Item = PathBuf> {
     text.split(['\r', '\n'])
         .flat_map(|line| line.split_inclusive('"').skip(1).step_by(2))
         .filter_map(move |field| {
@@ -400,8 +419,7 @@ pub(crate) fn shim_targets(text: &str, dir: &Path) -> impl Iterator<Item = PathB
             if relative.is_empty() || relative.contains([':', '\0']) {
                 return None;
             }
-            let target = dir.join(relative.replace(['\\', '/'], MAIN_SEPARATOR_STR));
-            target.file_name()?.eq_ignore_ascii_case("claude.exe").then_some(target)
+            Some(dir.join(relative.replace(['\\', '/'], MAIN_SEPARATOR_STR)))
         })
 }
 

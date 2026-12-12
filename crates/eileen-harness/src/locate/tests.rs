@@ -62,6 +62,11 @@ const NODE_SCRIPT_SHIM: &str = "@ECHO off\r\nSETLOCAL\r\nCALL :find_dp0\r\n\
 IF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n)\r\n\
 endLocal & \"%_prog%\"  \"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\cli.js\" %*\r\n";
 
+/// A missing closing quote leaves the shim without a target even with a binary installed.
+pub(crate) const TRUNCATED_SHIM: &str =
+    include_str!("../../../../fuzz/regressions/cli_locate/shim-truncated");
+const LONGER_VARIABLE: &str = include_str!("../../../../fuzz/regressions/cli_locate/shim-variable");
+
 /// A fake npm global folder at `npm/` holding the shims and the package at `version`.
 pub(crate) fn npm_layout(scratch: &Scratch, version: &str) -> (PathBuf, PathBuf) {
     let shim = scratch.file("npm/claude.cmd", CMD_SHIM);
@@ -91,14 +96,60 @@ fn version(text: &str) -> ClaudeVersion {
 
 #[test]
 fn a_truncated_shim_has_no_quoted_target() {
-    let text = include_str!("../../../../fuzz/regressions/cli_locate/shim-truncated");
-    assert_eq!(super::shim_targets(text, Path::new("npm")).next(), None);
+    assert_eq!(super::shim_targets(TRUNCATED_SHIM, Path::new("npm")).next(), None);
 }
 
 #[test]
 fn a_longer_variable_is_not_basedir() {
-    let text = include_str!("../../../../fuzz/regressions/cli_locate/shim-variable");
-    assert_eq!(super::shim_targets(text, Path::new("npm")).next(), None);
+    assert_eq!(super::shim_targets(LONGER_VARIABLE, Path::new("npm")).next(), None);
+}
+
+#[test]
+fn malformed_shims_cannot_select_the_package_binary() {
+    let scratch = Scratch::new();
+    let (shim, _) = npm_layout(&scratch, "2.1.304");
+    let env = windows_env(&[&scratch.path().join("npm")]);
+    let partial = include_str!("../../../../fuzz/corpus/cli_locate/shim-truncated");
+    for text in [
+        TRUNCATED_SHIM,
+        LONGER_VARIABLE,
+        partial,
+        r#""%dp0%\other\cli.js""#,
+        &format!("{NODE_SCRIPT_SHIM}{LONGER_VARIABLE}"),
+        &format!("{NODE_SCRIPT_SHIM}{partial}"),
+    ] {
+        fs::write(&shim, text).unwrap();
+        assert_eq!(
+            locate_claude(&env),
+            Err(LocateError::NoUsableCli {
+                refused: vec![Refusal {
+                    path: shim.clone(),
+                    reason: RefusalReason::ShimWithoutBinary,
+                }],
+            }),
+            "the package binary is present but the shim is invalid: {text:?}"
+        );
+    }
+}
+
+#[test]
+fn a_legacy_node_shim_can_use_the_package_binary() {
+    let scratch = Scratch::new();
+    let (shim, exe) = npm_layout(&scratch, "2.1.304");
+    fs::write(&shim, NODE_SCRIPT_SHIM).unwrap();
+
+    let install = locate_claude(&windows_env(&[&scratch.path().join("npm")])).unwrap();
+
+    assert_eq!(install.kind, InstallKind::NpmShim { shim });
+    assert_eq!(install.exe, exe);
+}
+
+#[test]
+fn powershell_preserves_a_nondefault_shim_target() {
+    let dir = Path::new("npm");
+    let text = r#"& "$basedir/custom/bin/claude.exe" $args"#;
+    let targets = Vec::from_iter(super::shim_targets(text, dir));
+    assert_eq!(targets, [dir.join("custom").join("bin").join("claude.exe")]);
 }
 
 #[test]

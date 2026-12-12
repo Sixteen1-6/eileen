@@ -6,7 +6,7 @@
 
 use std::borrow::Cow;
 use std::io::Cursor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eileen_contracts::harness::{BrainEvent, BrainSlot, WorkerEvent};
@@ -57,7 +57,8 @@ pub fn cli_locate(data: &[u8]) -> Result<(), &'static str> {
     if bytes != data {
         return Err("the locator changed or dropped bytes within the file limit");
     }
-    shim_targets_hold(&String::from_utf8_lossy(&bytes))?;
+    let shim = String::from_utf8_lossy(&bytes);
+    shim_targets_hold(&shim, locate::shim_targets(&shim, Path::new("npm")))?;
 
     let package =
         str::from_utf8(&bytes).ok().and_then(|text| serde_json::from_str::<Value>(text).ok());
@@ -92,23 +93,41 @@ fn version_holds(field: Option<&str>, version: Option<ClaudeVersion>) -> Result<
     Ok(())
 }
 
-/// Each target must have its own closing quote, in order. Consuming the matching fields
-/// also bounds the total path text by the shim's length, apart from the fixed directory.
-fn shim_targets_hold(text: &str) -> Result<(), &'static str> {
+/// Pair quotes independently of the locator. An unfinished field ends at the line break.
+fn quoted_fields(mut line: &str) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        let (_, rest) = line.split_once('"')?;
+        let (field, after) = rest.split_once('"')?;
+        line = after;
+        Some(field)
+    })
+}
+
+/// Each complete, relative executable field must produce exactly one target, in file order.
+fn shim_targets_hold(
+    text: &str,
+    targets: impl IntoIterator<Item = PathBuf>,
+) -> Result<(), &'static str> {
     let normalized = text.replace('\\', "/");
-    let mut fields = normalized.split_inclusive('"').filter_map(|field| {
-        let path = field.strip_suffix('"')?;
-        ["%dp0%", "%~dp0", "$basedir/"].into_iter().find_map(|marker| path.strip_prefix(marker))
+    let mut expected = normalized.split(['\r', '\n']).flat_map(quoted_fields).filter_map(|field| {
+        let relative = ["%dp0%", "%~dp0", "$basedir/"]
+            .into_iter()
+            .find_map(|marker| field.strip_prefix(marker))?
+            .trim_start_matches('/');
+        if relative.contains([':', '\0']) {
+            return None;
+        }
+        Path::new(relative).file_name()?.eq_ignore_ascii_case("claude.exe").then_some(relative)
     });
-    for target in locate::shim_targets(text, Path::new("npm")) {
+    for target in targets {
         let path = target.to_str().ok_or("a shim path lost its encoding")?.replace('\\', "/");
         let relative = path.strip_prefix("npm/").ok_or("a shim target replaced its directory")?;
-        if !target.file_name().is_some_and(|name| name.eq_ignore_ascii_case("claude.exe")) {
-            return Err("a shim target names another executable");
+        if expected.next() != Some(relative) {
+            return Err("a shim target differs from the next quoted executable");
         }
-        if !fields.any(|field| field.trim_start_matches('/') == relative) {
-            return Err("a shim target has no matching quoted path in file order");
-        }
+    }
+    if expected.next().is_some() {
+        return Err("the shim reader dropped a quoted executable");
     }
     Ok(())
 }
@@ -396,4 +415,21 @@ fn skill_holds(name: &str, args: &str, redactor: &Redactor) -> Result<(), &'stat
     }
     keeps_no_token(name, redactor)?;
     keeps_no_token(args, redactor)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::shim_targets_hold;
+
+    #[test]
+    fn the_shim_check_rejects_missing_targets() {
+        let powershell = include_str!("../../../fuzz/corpus/cli_locate/shim-powershell");
+        assert!(shim_targets_hold(powershell, []).is_err());
+
+        let pair = include_str!("../../../fuzz/regressions/cli_locate/shim-order");
+        let second = Path::new("npm").join("claude.exe");
+        assert!(shim_targets_hold(pair, [second]).is_err());
+    }
 }
