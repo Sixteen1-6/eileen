@@ -1134,6 +1134,7 @@ dependencies = [
  "clap",
  "eileen-contracts",
  "eileen-core",
+ "eileen-record",
  "eileen-rt",
  "eileen-stdx",
  "eileen-trace",
@@ -1222,6 +1223,7 @@ name = "eileen-speech"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "eileen-contracts",
  "ort",
  "sherpa-onnx",
  "thiserror 2.0.21",

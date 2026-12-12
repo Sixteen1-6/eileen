@@ -14,12 +14,16 @@ use crate::ids::{Personal, Untrusted};
 use crate::schema::Registry;
 use crate::tools::tool_schema;
 
+mod result_windows;
+
 /// What `desktop_state` returns.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StateOutput {
     /// The cached snapshot, or `None` when only changes were requested.
+    #[serde(serialize_with = "result_windows::snapshot")]
     pub state: Option<DesktopState>,
     /// The sequence to use for the next call and the changes since `since_seq`, if requested.
+    #[serde(serialize_with = "result_windows::delta")]
     pub delta: DesktopDelta,
 }
 
@@ -45,6 +49,7 @@ pub struct LookOutput {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WindowsOutput {
     /// Matching top-level windows, front to back.
+    #[serde(serialize_with = "result_windows::list")]
     pub windows: Vec<WindowInfo>,
 }
 
@@ -145,11 +150,25 @@ pub struct WindowFocusOutput {
     pub previous_foreground: Option<WindowRef>,
 }
 
+/// The state before a window action. The restored frame alone cannot identify that state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowState {
+    /// The window was in its normal frame.
+    Normal,
+    /// The window was minimized.
+    Minimized,
+    /// The window was maximized.
+    Maximized,
+}
+
 /// What `desktop_window` `minimize` returns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WindowMinimizeOutput {
     /// The minimized window.
     pub window: WindowRef,
+    /// Its state before the call, so undo leaves an already minimized window alone.
+    pub previous_state: WindowState,
     /// Whether restoring it should maximize it again.
     pub was_maximized: bool,
 }
@@ -161,6 +180,8 @@ pub struct WindowMaximizeOutput {
     pub window: WindowRef,
     /// The frame after maximizing.
     pub rect: Rect,
+    /// The state to restore after putting back the previous frame.
+    pub previous_state: WindowState,
     /// The frame to restore on undo.
     pub previous_rect: Rect,
 }
@@ -172,6 +193,8 @@ pub struct WindowRestoreOutput {
     pub window: WindowRef,
     /// The restored frame.
     pub rect: Rect,
+    /// Whether undo should minimize, maximize or leave the window as it is.
+    pub previous_state: WindowState,
 }
 
 /// What `desktop_window` `move` returns.
@@ -181,6 +204,8 @@ pub struct WindowMoveOutput {
     pub window: WindowRef,
     /// The frame the window actually took.
     pub rect: Rect,
+    /// The state to restore after putting back the previous frame.
+    pub previous_state: WindowState,
     /// The frame to restore on undo.
     pub previous_rect: Rect,
 }
@@ -192,6 +217,8 @@ pub struct WindowSnapOutput {
     pub window: WindowRef,
     /// The frame the window actually took.
     pub rect: Rect,
+    /// The state to restore after putting back the previous frame.
+    pub previous_state: WindowState,
     /// The frame to restore on undo.
     pub previous_rect: Rect,
 }
@@ -230,6 +257,10 @@ pub struct LaunchCandidate {
 pub struct LaunchAppOutput {
     /// The main window once ready, or `None` for a dry run or an ambiguous match.
     pub window: Option<WindowRef>,
+    /// True only if this call opened the window. Undo must never close a reused window.
+    pub newly_opened: bool,
+    /// The foreground to restore after activation, if any.
+    pub previous_foreground: Option<WindowRef>,
     /// Ranked choices when resolving a name without launching.
     pub candidates: Vec<LaunchCandidate>,
 }
@@ -239,7 +270,7 @@ pub struct LaunchAppOutput {
 #[serde(rename_all = "snake_case")]
 pub enum WaitMatch {
     /// A window opened or took the foreground.
-    Window(WindowInfo),
+    Window(#[serde(serialize_with = "result_windows::window")] WindowInfo),
     /// A selector matched an element.
     Element(IndexedElement),
     /// The requested window closed, so there is no live window to return.
@@ -283,10 +314,35 @@ pub struct InsertTextOutput {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct VolumeGetOutput {
     /// Master volume, 0 to 100.
-    #[schemars(range(max = 100))]
+    #[serde(with = "volume_percent")]
+    #[schemars(with = "u8", range(max = volume_percent::MAX))]
     pub percent: u8,
     /// Whether the output is muted.
     pub muted: bool,
+}
+
+/// Use the same limit for the schema, the device reading and the journal's undo input.
+mod volume_percent {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub(super) const MAX: u8 = 100;
+    const OUT_OF_RANGE: &str = "volume percent must be between 0 and 100";
+
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde passes the field by reference")]
+    pub(super) fn serialize<S: Serializer>(value: &u8, serializer: S) -> Result<S::Ok, S::Error> {
+        if *value > MAX {
+            return Err(serde::ser::Error::custom(OUT_OF_RANGE));
+        }
+        serializer.serialize_u8(*value)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
+        let value = u8::deserialize(deserializer)?;
+        if value > MAX {
+            return Err(serde::de::Error::custom(OUT_OF_RANGE));
+        }
+        Ok(value)
+    }
 }
 
 /// What `desktop_volume` `set` returns.
@@ -381,6 +437,7 @@ pub(super) fn register(r: &mut Registry) {
     r.add::<ClickOutput>();
     r.add::<ScrollOutput>();
     r.add::<DragOutput>();
+    r.add::<WindowState>();
     r.add::<WindowFocusOutput>();
     r.add::<WindowMinimizeOutput>();
     r.add::<WindowMaximizeOutput>();

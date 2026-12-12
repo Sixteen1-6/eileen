@@ -318,6 +318,7 @@ fn desktop_volume_changes_keep_both_levels_for_undo() {
     let desktop = &catalogue.modules["tools/desktop"];
     let level = &desktop["VolumeGetOutput"]["properties"];
     assert_eq!(level["percent"]["type"], "integer", "master volume");
+    assert_eq!(level["percent"]["maximum"], 100, "same upper bound as the wire type");
     assert_eq!(level["muted"]["type"], "boolean", "mute is independent of volume");
     for op in ["VolumeSetOutput", "VolumeStepOutput", "VolumeMuteOutput"] {
         let schema = &desktop[op];
@@ -335,10 +336,34 @@ fn desktop_volume_changes_keep_both_levels_for_undo() {
 fn desktop_window_changes_keep_the_inverse_target() {
     let catalogue = catalogue();
     let desktop = &catalogue.modules["tools/desktop"];
-    for op in ["WindowMoveOutput", "WindowSnapOutput"] {
-        let fields = &desktop[op]["properties"];
+    for op in [
+        "WindowMinimizeOutput",
+        "WindowMaximizeOutput",
+        "WindowRestoreOutput",
+        "WindowMoveOutput",
+        "WindowSnapOutput",
+    ] {
+        let schema = &desktop[op];
+        let fields = &schema["properties"];
         assert_eq!(fields["window"]["$ref"], "#/$defs/WindowRef", "{op} target");
-        assert_eq!(fields["previous_rect"]["$ref"], "#/$defs/Rect", "{op} undo");
+        assert_eq!(fields["previous_state"]["$ref"], "#/$defs/WindowState", "{op} undo");
+        assert!(
+            schema["required"].as_array().unwrap().contains(&json!("previous_state")),
+            "{op} must say which state to restore"
+        );
+        if matches!(op, "WindowMaximizeOutput" | "WindowMoveOutput" | "WindowSnapOutput") {
+            assert_eq!(fields["previous_rect"]["$ref"], "#/$defs/Rect", "{op} undo");
+        }
+    }
+    for previous in ["normal", "minimized", "maximized"] {
+        let restored = json!({
+            "window": { "hwnd": 12, "pid": 34 },
+            "rect": { "x": 0, "y": 0, "w": 640, "h": 480 },
+            "previous_state": previous
+        });
+        let output: desktop::WindowRestoreOutput =
+            serde_json::from_value(restored.clone()).unwrap();
+        assert_eq!(serde_json::to_value(output).unwrap(), restored, "restore from {previous}");
     }
     let show = &desktop["WindowShowOutput"]["properties"];
     assert_eq!(

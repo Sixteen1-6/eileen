@@ -69,6 +69,14 @@ child stderr as `pii.` fields, bounds the Redactor's literals, makes `ThreadTick
 removes the overflow panics from the supervisor's backoff and heartbeat, and tightens the
 span-parent table, with a test for each.
 
+`wp0/trim-memory-samples` keeps every sample from the last 24 hours, even when several
+guards record more than 5 MiB in a day. Above that size, the writer checks for expired or
+malformed records under `memory-samples.lock` and skips replacement if every line is current
+and complete. This preserves the baseline when a long build fills the file with readings
+that the percentiles exclude. The regressions in `eileen-buildguard` are
+`samples::tests::trimming_preserves_the_baseline_across_a_long_build` and
+`samples::tests::trimming_skips_rewriting_an_oversized_file_of_recent_lines`.
+
 `wp0/stubs` adds the other 30 crates of section 3.1, every one but the `-linux` crates, which
 WP10 creates itself, and their `[workspace.dependencies]` lines. Each has the crate doc with the
 eight headings of section 4b.4 naming its owner package, `[package.metadata.eileen]`, the
@@ -212,6 +220,15 @@ run 42395695216 ran `cargo test -p eileen-contracts --test it` on `main` with #1
 which failed on its second case (`-6.481044486608049e-108` read back one unit in the last place
 off), passed with `-p eileen-record` added to the same command, and passed alone with #157's root
 entry. Since #194, the test's pass in CI depends on the root entry alone.
+
+`wp0/desktop-result-contracts` gives WP5 a result type for each of the 28 operations on the
+18 desktop tools. In `eileen-contracts`, `tools::desktop::output_schemas()` indexes the schemas
+by tool name and operation tag for recipe references and schema hashes. The desktop snapshot
+pins the result definitions and each operation's self-contained schema. The text walk starts
+at each result because `ToolResult.output` wraps an opaque JSON value. Integration tests check
+the operation tags against the inputs, keep private browser hosts out of results, distinguish
+window states and new or reused app windows for undo, and enforce the volume range in both
+directions on the wire.
 
 ## Acceptance records
 
@@ -375,6 +392,11 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   joins once the tree is clean. Until then `cargo xtask pre-push` reports `lint-repo`'s findings
   without blocking the push, and `cargo xtask ci` (acceptance 1) passes only once they are
   fixed; phase B makes the hook block when it adds `lint-repo` to CI.
+- WP12's host check runs with `lint-repo` and separately as
+  `cargo xtask lint-repo --check mesh-hosts` so the Mesh lane can enforce D91 independently.
+  It streams files under `mesh/` and reports the path and line if a line exceeds 1 MiB.
+  The `mesh_hosts` fuzz target and xtask's corpus replay exercise the same parser. The Node
+  lane that runs the check on pull requests is a separate workflow amendment.
 - Check 16 in `wp0/xtask` covers `#[ignore]` and `#[should_panic]` (also under `cfg_attr`) and
   real sleeps in test code. Its other half, that owner's-PC and real-Claude tests live only in
   `owner_pc::` and `real_claude::` modules (section 4.7), needs a way to tell such a test from

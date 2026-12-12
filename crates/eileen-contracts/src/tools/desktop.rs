@@ -6,6 +6,7 @@
 //! Verification hints travel separately. UI Automation text enters through
 //! [`sanitize`](crate::desktop::sanitize). Capture results describe the image mapping here.
 //! The model receives just text and image content (BUILD.md section 2.6).
+//! Result serialization clears private windows' hosts, which the cache keeps for the URL rule.
 //!
 //! Provisional: WP5 pins this module in its first pull request (BUILD.md section 3.3).
 
@@ -26,8 +27,8 @@ pub use outputs::{
     SelectionOutput, SetValueOutput, StateOutput, TreeOutput, TypeTextOutput, VolumeGetOutput,
     VolumeMuteOutput, VolumeSetOutput, VolumeStepOutput, WaitForOutput, WaitMatch,
     WindowCloseOutput, WindowFocusOutput, WindowMaximizeOutput, WindowMinimizeOutput,
-    WindowMoveOutput, WindowRestoreOutput, WindowShowOutput, WindowSnapOutput, WindowsOutput,
-    output_schemas,
+    WindowMoveOutput, WindowRestoreOutput, WindowShowOutput, WindowSnapOutput, WindowState,
+    WindowsOutput, output_schemas,
 };
 
 const MODULE: &str = "tools/desktop";

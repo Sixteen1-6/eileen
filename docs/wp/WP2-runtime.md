@@ -61,8 +61,8 @@ evidence when it holds. The lines below are reminders; the full text in BUILD.md
    leave the core, and `Record::PurgeJobs` leaves no trace of the purged jobs.
 8. `eileen scenario save`, `share` and `submit --dry-run` give a body that passes `pr-meta` and a
    redacted folder that passes `scenarios check` and still replays, both with the machine hash.
-9. The shuttle tests pass, and the six fuzz targets run clean for 10 minutes each, with their
-   corpora replaying on Windows.
+9. The shuttle tests pass, and the fuzz targets in section 6.4 run clean for 10 minutes
+   each, with their corpora replaying on Windows.
 10. Path classification: table tests over real files and links in a temporary folder give the
     classes, flags, `GitFact`s and `UrlFact`s of section 2.12.
 11. `eileen scenario bless` and `stale` behave as specified, and `eileen scenario check` agrees
@@ -142,9 +142,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   what the simulator does and what strict replay needs; stamping in the sink instead would
   give a queued input a lower `seq` and an earlier time than a timer stepped before it. #193
   also has section 3.3.15 say "as it hands the input to the core" for its "as it takes the
-  input". Acceptance 16 holds for what the core sees; its input-tap half waits for
-  the flight recorder (W2). `Envelope`'s `seq`, `at` and `mono` docs in `eileen-contracts` now
-  say so, with WP0 reviewing; the `core_io` schema snapshot changes only in those
+  input". This covers the core's half of acceptance 16. `wp2/input-tap` below covers replay.
+  `Envelope`'s `seq`, `at` and `mono` docs in `eileen-contracts` now describe the stamps,
+  with WP0 reviewing. The `core_io` schema snapshot changes only in those
   descriptions. Each effect goes to the one component that claims its family, through that
   component's own bounded queue, unchanged but for `Hud`, which section 3.3.3 has the driver
   hold to 10 a second: one snapshot every 100 ms at most, the newest replacing one still
@@ -165,6 +165,13 @@ Every pull request also meets the rules section 6.1 sets for every package.
   and the events `effect.unserved` and `component.ended`. Unit tests on paused tokio time, one
   with the real core (its speech load deadline fires through the driver at 120 s).
   `eileen run` still says it is not built: `wp2/s1-live` wires the composition root.
+- `wp2/fuzz-mcp-handshake` adds `mcp_handshake` for JSON-RPC lines on the shim's stdin.
+  The CLI needs method-not-found on `server/discover` to fall back to `initialize` (section
+  3.3.9). The target checks that reply, the other handshake results, request ids and silence
+  on notifications and responses. For a boolean, array or object id, the shim returns
+  `-32600` with a null id. `eileen-mcp` tests every byte prefix of each seed and
+  replays the seeds and regressions. A follow-up amendment to BUILD.md sections 4.7 and 6.4
+  needs to assign `mcp_handshake` to WP2. `mcp_client_message` is for replies from sidecars.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (this amendment).
@@ -198,6 +205,20 @@ Every pull request also meets the rules section 6.1 sets for every package.
   WP3's #159 (`ClaudeWorker`, merged) spawns sessions with no job key and refuses a memory
   limit; its key, limit and the core's process id follow `wp2/supervisor-callers` in a WP3 pull
   request.
+- `wp2/input-tap` (feature, W2) completes acceptance 16. `Driver::record_inputs` attaches the
+  flight recorder's in-memory lane. The driver puts each stamped `InputRecord` there just before
+  stepping the core, including timers and the input of a step that panics. The caller chooses
+  how many steps to keep. `InputLane::snapshot` returns them in order with the count evicted
+  from the front. Replay from startup requires that count to be zero.
+  `Driver::tap_inputs` gives live observers the same records over a bounded broadcast. With one
+  input slot, `a_timer_due_before_an_input_is_stepped_first` shows a waiting observer getting
+  `Lagged(1)` while the lane keeps both the overdue timer and the queued input.
+  Between `MicInUseElsewhere(true)` and `MicInUseElsewhere(false)`, the lane and observers get
+  empty partial and final text with the stamps and speech metadata intact (section 2.12).
+  The core still receives the words. On paused time, two components' inputs and a fired timer
+  round-trip through `eileen-record` with every field matching the steps. Replaying speech
+  startup on a fresh core gives the same commands at 0 and 120 s. Checkpoints with RNG state,
+  job pins and replacing unaddressed speech before writing to disk remain W2 work.
 
 ## Surprises
 

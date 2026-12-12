@@ -1,5 +1,5 @@
-//! The `speech_frame` fuzz target of BUILD.md section 4.7. Its input: speech pipe frames.
-//! It fails when `eileen_speech::fuzz_entry::speech_frame` reports a broken invariant.
+//! Raw speech pipe bytes for all three readers (BUILD.md sections 3.3.7 and 4.7).
+//! Only a broken reader or round-trip invariant fails the target.
 
 #![no_main]
 

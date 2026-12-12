@@ -651,6 +651,21 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           },
           "type": "array"
         },
+        "newly_opened": {
+          "description": "True only if this call opened the window. Undo must never close a reused window.",
+          "type": "boolean"
+        },
+        "previous_foreground": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WindowRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The foreground to restore after activation, if any."
+        },
         "window": {
           "anyOf": [
             {
@@ -664,6 +679,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         }
       },
       "required": [
+        "newly_opened",
         "candidates"
       ],
       "type": "object"
@@ -1528,6 +1544,10 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "$ref": "#/$defs/Rect",
           "description": "The frame to restore on undo."
         },
+        "previous_state": {
+          "$ref": "#/$defs/WindowState",
+          "description": "The state to restore after putting back the previous frame."
+        },
         "rect": {
           "$ref": "#/$defs/Rect",
           "description": "The frame after maximizing."
@@ -1540,6 +1560,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "required": [
         "window",
         "rect",
+        "previous_state",
         "previous_rect"
       ],
       "type": "object"
@@ -1547,6 +1568,10 @@ source: crates/eileen-contracts/tests/it/schemas.rs
     "WindowMinimizeOutput": {
       "description": "What `desktop_window` `minimize` returns.",
       "properties": {
+        "previous_state": {
+          "$ref": "#/$defs/WindowState",
+          "description": "Its state before the call, so undo leaves an already minimized window alone."
+        },
         "was_maximized": {
           "description": "Whether restoring it should maximize it again.",
           "type": "boolean"
@@ -1558,6 +1583,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       },
       "required": [
         "window",
+        "previous_state",
         "was_maximized"
       ],
       "type": "object"
@@ -1568,6 +1594,10 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "previous_rect": {
           "$ref": "#/$defs/Rect",
           "description": "The frame to restore on undo."
+        },
+        "previous_state": {
+          "$ref": "#/$defs/WindowState",
+          "description": "The state to restore after putting back the previous frame."
         },
         "rect": {
           "$ref": "#/$defs/Rect",
@@ -1581,6 +1611,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "required": [
         "window",
         "rect",
+        "previous_state",
         "previous_rect"
       ],
       "type": "object"
@@ -1588,6 +1619,10 @@ source: crates/eileen-contracts/tests/it/schemas.rs
     "WindowRestoreOutput": {
       "description": "What `desktop_window` `restore` returns.",
       "properties": {
+        "previous_state": {
+          "$ref": "#/$defs/WindowState",
+          "description": "Whether undo should minimize, maximize or leave the window as it is."
+        },
         "rect": {
           "$ref": "#/$defs/Rect",
           "description": "The restored frame."
@@ -1599,7 +1634,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       },
       "required": [
         "window",
-        "rect"
+        "rect",
+        "previous_state"
       ],
       "type": "object"
     },
@@ -1634,6 +1670,10 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "$ref": "#/$defs/Rect",
           "description": "The frame to restore on undo."
         },
+        "previous_state": {
+          "$ref": "#/$defs/WindowState",
+          "description": "The state to restore after putting back the previous frame."
+        },
         "rect": {
           "$ref": "#/$defs/Rect",
           "description": "The frame the window actually took."
@@ -1646,9 +1686,30 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "required": [
         "window",
         "rect",
+        "previous_state",
         "previous_rect"
       ],
       "type": "object"
+    },
+    "WindowState": {
+      "description": "The state before a window action. The restored frame alone cannot identify that state.",
+      "oneOf": [
+        {
+          "const": "normal",
+          "description": "The window was in its normal frame.",
+          "type": "string"
+        },
+        {
+          "const": "minimized",
+          "description": "The window was minimized.",
+          "type": "string"
+        },
+        {
+          "const": "maximized",
+          "description": "The window was maximized.",
+          "type": "string"
+        }
+      ]
     },
     "WindowsOutput": {
       "description": "What `desktop_windows` returns.",
@@ -3245,6 +3306,21 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             },
             "type": "array"
           },
+          "newly_opened": {
+            "description": "True only if this call opened the window. Undo must never close a reused window.",
+            "type": "boolean"
+          },
+          "previous_foreground": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/WindowRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The foreground to restore after activation, if any."
+          },
           "window": {
             "anyOf": [
               {
@@ -3258,6 +3334,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           }
         },
         "required": [
+          "newly_opened",
           "candidates"
         ],
         "title": "LaunchAppOutput",
@@ -5174,6 +5251,26 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               "pid"
             ],
             "type": "object"
+          },
+          "WindowState": {
+            "description": "The state before a window action. The restored frame alone cannot identify that state.",
+            "oneOf": [
+              {
+                "const": "normal",
+                "description": "The window was in its normal frame.",
+                "type": "string"
+              },
+              {
+                "const": "minimized",
+                "description": "The window was minimized.",
+                "type": "string"
+              },
+              {
+                "const": "maximized",
+                "description": "The window was maximized.",
+                "type": "string"
+              }
+            ]
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -5182,6 +5279,10 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "previous_rect": {
             "$ref": "#/$defs/Rect",
             "description": "The frame to restore on undo."
+          },
+          "previous_state": {
+            "$ref": "#/$defs/WindowState",
+            "description": "The state to restore after putting back the previous frame."
           },
           "rect": {
             "$ref": "#/$defs/Rect",
@@ -5195,6 +5296,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "required": [
           "window",
           "rect",
+          "previous_state",
           "previous_rect"
         ],
         "title": "WindowMaximizeOutput",
@@ -5222,11 +5324,35 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               "pid"
             ],
             "type": "object"
+          },
+          "WindowState": {
+            "description": "The state before a window action. The restored frame alone cannot identify that state.",
+            "oneOf": [
+              {
+                "const": "normal",
+                "description": "The window was in its normal frame.",
+                "type": "string"
+              },
+              {
+                "const": "minimized",
+                "description": "The window was minimized.",
+                "type": "string"
+              },
+              {
+                "const": "maximized",
+                "description": "The window was maximized.",
+                "type": "string"
+              }
+            ]
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "description": "What `desktop_window` `minimize` returns.",
         "properties": {
+          "previous_state": {
+            "$ref": "#/$defs/WindowState",
+            "description": "Its state before the call, so undo leaves an already minimized window alone."
+          },
           "was_maximized": {
             "description": "Whether restoring it should maximize it again.",
             "type": "boolean"
@@ -5238,6 +5364,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         "required": [
           "window",
+          "previous_state",
           "was_maximized"
         ],
         "title": "WindowMinimizeOutput",
@@ -5299,6 +5426,26 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               "pid"
             ],
             "type": "object"
+          },
+          "WindowState": {
+            "description": "The state before a window action. The restored frame alone cannot identify that state.",
+            "oneOf": [
+              {
+                "const": "normal",
+                "description": "The window was in its normal frame.",
+                "type": "string"
+              },
+              {
+                "const": "minimized",
+                "description": "The window was minimized.",
+                "type": "string"
+              },
+              {
+                "const": "maximized",
+                "description": "The window was maximized.",
+                "type": "string"
+              }
+            ]
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -5307,6 +5454,10 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "previous_rect": {
             "$ref": "#/$defs/Rect",
             "description": "The frame to restore on undo."
+          },
+          "previous_state": {
+            "$ref": "#/$defs/WindowState",
+            "description": "The state to restore after putting back the previous frame."
           },
           "rect": {
             "$ref": "#/$defs/Rect",
@@ -5320,6 +5471,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "required": [
           "window",
           "rect",
+          "previous_state",
           "previous_rect"
         ],
         "title": "WindowMoveOutput",
@@ -5381,11 +5533,35 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               "pid"
             ],
             "type": "object"
+          },
+          "WindowState": {
+            "description": "The state before a window action. The restored frame alone cannot identify that state.",
+            "oneOf": [
+              {
+                "const": "normal",
+                "description": "The window was in its normal frame.",
+                "type": "string"
+              },
+              {
+                "const": "minimized",
+                "description": "The window was minimized.",
+                "type": "string"
+              },
+              {
+                "const": "maximized",
+                "description": "The window was maximized.",
+                "type": "string"
+              }
+            ]
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "description": "What `desktop_window` `restore` returns.",
         "properties": {
+          "previous_state": {
+            "$ref": "#/$defs/WindowState",
+            "description": "Whether undo should minimize, maximize or leave the window as it is."
+          },
           "rect": {
             "$ref": "#/$defs/Rect",
             "description": "The restored frame."
@@ -5397,7 +5573,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         "required": [
           "window",
-          "rect"
+          "rect",
+          "previous_state"
         ],
         "title": "WindowRestoreOutput",
         "type": "object"
@@ -5507,6 +5684,26 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               "pid"
             ],
             "type": "object"
+          },
+          "WindowState": {
+            "description": "The state before a window action. The restored frame alone cannot identify that state.",
+            "oneOf": [
+              {
+                "const": "normal",
+                "description": "The window was in its normal frame.",
+                "type": "string"
+              },
+              {
+                "const": "minimized",
+                "description": "The window was minimized.",
+                "type": "string"
+              },
+              {
+                "const": "maximized",
+                "description": "The window was maximized.",
+                "type": "string"
+              }
+            ]
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -5515,6 +5712,10 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "previous_rect": {
             "$ref": "#/$defs/Rect",
             "description": "The frame to restore on undo."
+          },
+          "previous_state": {
+            "$ref": "#/$defs/WindowState",
+            "description": "The state to restore after putting back the previous frame."
           },
           "rect": {
             "$ref": "#/$defs/Rect",
@@ -5528,6 +5729,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "required": [
           "window",
           "rect",
+          "previous_state",
           "previous_rect"
         ],
         "title": "WindowSnapOutput",
