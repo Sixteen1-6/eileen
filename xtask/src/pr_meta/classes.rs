@@ -5,7 +5,7 @@
 //! `dorny/paths-filter`; the test `ci_filters_match_the_classifier` reads that job's filters,
 //! evaluates them and holds the two together.
 
-/// A change to one of these selects every class, and so every lane: any `Cargo.toml`,
+/// A change to one of these selects every PR type class: any `Cargo.toml`,
 /// `Cargo.lock` or `rust-toolchain.toml`, and anything under `.cargo/`, `.config/` or `.github/`.
 pub(crate) fn selects_every_class(path: &str) -> bool {
     is_dependency_manifest(path)
@@ -181,7 +181,11 @@ mod tests {
         let steps = paths_filter_steps(&ci);
         let names: Vec<&str> =
             steps.iter().flat_map(|s| s.filters.iter().map(|(name, _)| name.as_str())).collect();
-        assert_eq!(names, vec!["every_class", "not_docs", "not_scenarios"], "{steps:#?}");
+        assert_eq!(
+            names,
+            vec!["every_class", "mesh", "not_docs", "not_scenarios", "not_mesh"],
+            "{steps:#?}"
+        );
         assert!(
             steps.iter().all(|s| s.filters.iter().all(|(_, patterns)| !patterns.is_empty())),
             "every filter has patterns: {steps:#?}"
@@ -218,8 +222,21 @@ mod tests {
             "scenarios/README.md",
             "scenario.toml",
             "xscenarios/a.toml",
+            "mesh/cli/package.json",
+            "mesh/tui/Cargo.toml",
+            "mesh/README.md",
+            "crates/eileen-mesh/src/lib.rs",
+            ".github/workflows/ci.yml",
+            ".github/workflows/pr-meta.yml",
         ];
         for path in singles {
+            let in_mesh = path.starts_with("mesh/");
+            assert_eq!(filter_hits(&steps, "not_mesh", &[path]), !in_mesh, "{path}");
+            assert_eq!(
+                filter_hits(&steps, "mesh", &[path]),
+                in_mesh || path == ".github/workflows/ci.yml",
+                "{path}"
+            );
             assert_eq!(
                 selects_every_class(path),
                 filter_hits(&steps, "every_class", &[path]),
