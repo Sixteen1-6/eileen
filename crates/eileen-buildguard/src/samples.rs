@@ -15,14 +15,16 @@
 //! - `buildguard.toml`: the baseline's thresholds, written by `cargo xtask slots --baseline`.
 //!
 //! Both line files are appended under a short [`std::fs::File::try_lock`] on
-//! `machine/memory-samples.lock`, so lines never interleave.
+//! `machine/memory-samples.lock`, so lines never interleave. Size triggers an expiry check.
+//! A busy day can exceed 5 MiB, and the baseline still needs the readings from before a
+//! build took a slot. Writers leave a file of complete, unexpired records in place.
 //!
 //! The runtime needs nothing else from the guard: [`slot_held_now`] (and [`Store::slot_held`])
 //! probes the two build slot locks for the `slot_held` flag every sample and window carries.
 
 use std::ffi::OsString;
 use std::fmt::Write as _;
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{self, OpenOptions, TryLockError};
 use std::io::{self, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -95,11 +97,11 @@ impl Source {
 pub struct Sample {
     /// When it was taken, Unix milliseconds.
     pub at_ms: u64,
-    /// Available physical memory (free plus standby), MB.
+    /// Available physical memory, MB.
     pub avail_mb: u32,
-    /// Commit headroom (the commit limit minus the commit charge), MB.
+    /// Commit headroom or its platform estimate, MB.
     pub headroom_mb: u32,
-    /// The hard-fault paging rate, KB/s.
+    /// The paging input rate, KB/s.
     pub paging_kb_s: u32,
     /// Whether a build slot lock was held when it was taken.
     pub slot_held: bool,
@@ -264,9 +266,10 @@ pub struct PagingLimit {
 ///
 /// On Windows there is no fallback: a process whose environment lacks `LOCALAPPDATA` (one a
 /// harness built from scratch, a trimmed shell) gets [`ErrorKind::NotFound`] rather than a
-/// second set of slot locks that are always free. Off Windows the variable still wins when it
-/// is set (the tests set it on every OS); otherwise the root is `$XDG_STATE_HOME/eileen`, else
-/// `$HOME/.local/state/eileen`, where docs/LINUX.md section 5 keeps the machine-wide files.
+/// second set of slot locks that are always free. The tests set the variable on every OS.
+/// Without it, macOS uses `$HOME/Library/Application Support/eileen` so cache eviction cannot
+/// remove a held lock or the measured baseline. Linux uses `$XDG_STATE_HOME/eileen` or
+/// `$HOME/.local/state/eileen` (docs/LINUX.md section 5).
 pub fn machine_root() -> io::Result<PathBuf> {
     machine_root_from(std::env::var_os)
 }
@@ -278,7 +281,11 @@ fn machine_root_from(var: impl Fn(&'static str) -> Option<OsString>) -> io::Resu
     if let Some(local) = set("LOCALAPPDATA") {
         return Ok(local.join("eileen"));
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    if let Some(home) = set("HOME") {
+        return Ok(home.join("Library/Application Support/eileen"));
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         if let Some(state) = set("XDG_STATE_HOME") {
             return Ok(state.join("eileen"));
@@ -289,6 +296,8 @@ fn machine_root_from(var: impl Fn(&'static str) -> Option<OsString>) -> io::Resu
     }
     let missing = if cfg!(windows) {
         "LOCALAPPDATA is not set"
+    } else if cfg!(target_os = "macos") {
+        "neither LOCALAPPDATA nor HOME is set"
     } else {
         "none of LOCALAPPDATA, XDG_STATE_HOME and HOME is set"
     };
@@ -465,7 +474,7 @@ fn read_lines<T>(path: &Path, parse: impl Fn(&str) -> Option<T>) -> io::Result<V
     }
 }
 
-/// Rewrites `path` keeping only the lines `keep` accepts, when it has passed `limit` bytes.
+/// Once `path` exceeds `limit` bytes, drop only the lines `keep` rejects.
 fn trim(path: &Path, limit: u64, keep: impl Fn(&str) -> bool) -> io::Result<()> {
     let size = match fs::metadata(path) {
         Ok(meta) => meta.len(),
@@ -476,17 +485,21 @@ fn trim(path: &Path, limit: u64, keep: impl Fn(&str) -> bool) -> io::Result<()> 
         return Ok(());
     }
     let text = fs::read_to_string(path)?;
+    let mut lines = text.lines();
+    let Some(prefix_len) = lines.position(|line| !keep(line)) else {
+        // All records are current. Only a missing separator needs repair before the append.
+        return if text.ends_with('\n') { Ok(()) } else { append_line(path, "") };
+    };
+    // `position` consumed the first rejected line. Copy the prefix without parsing it twice.
     let mut kept = String::with_capacity(text.len() / 2);
-    for line in text.lines().filter(|l| keep(l)) {
+    for line in text.lines().take(prefix_len).chain(lines.filter(|line| keep(line))) {
         kept.push_str(line);
         kept.push('\n');
     }
     let mut temp = path.as_os_str().to_owned();
     temp.push(".tmp");
     let temp = PathBuf::from(temp);
-    let mut file = File::create(&temp)?;
-    file.write_all(kept.as_bytes())?;
-    drop(file);
+    fs::write(&temp, kept)?;
     fs::rename(temp, path)
 }
 
@@ -573,13 +586,17 @@ pub fn auto_paging_limit(windows: &[PagingWindow], baseline: Option<&Baseline>) 
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
+    use std::fmt::Write as _;
     use std::io::{self, ErrorKind};
     use std::path::PathBuf;
 
     use super::{
-        Baseline, LimitSource, PagingWindow, Sample, Source, Store, auto_paging_limit,
-        machine_root_from, p75_plus_25, percentile, plus_25,
+        Baseline, LimitSource, PagingWindow, SAMPLES_FILE, SAMPLES_KEEP, SAMPLES_TRIM_BYTES,
+        Sample, Source, Store, append_line, auto_paging_limit, machine_root_from, p75_plus_25,
+        percentile, plus_25, trim,
     };
+    use crate::baseline::{compute_baseline, hours_covered};
+    use crate::clock::{ManualClock, millis};
     use crate::slots::{Holder, Slot, try_take_slot};
 
     /// The machine root a process with exactly these variables would use.
@@ -611,6 +628,24 @@ mod tests {
                     "without LOCALAPPDATA there is no root on Windows, whatever {what} says"
                 );
             }
+        } else if cfg!(target_os = "macos") {
+            assert_eq!(
+                state.unwrap(),
+                PathBuf::from("h/Library/Application Support/eileen"),
+                "ignore XDG"
+            );
+            assert_eq!(
+                home.unwrap(),
+                PathBuf::from("home/Library/Application Support/eileen"),
+                "locks and the baseline must survive cache eviction"
+            );
+            assert_eq!(
+                root_with(&[("XDG_STATE_HOME", "state"), ("HOME", "")])
+                    .as_ref()
+                    .map_err(io::Error::kind),
+                Err(ErrorKind::NotFound),
+                "without HOME there must be no second set of locks"
+            );
         } else {
             assert_eq!(
                 state.unwrap(),
@@ -650,6 +685,69 @@ mod tests {
         let window =
             PagingWindow { at_ms: 30_000, paging_kb_s: 9, slot_held: false, src: Source::Runtime };
         assert_eq!(PagingWindow::from_line(&window.to_line()), Some(window), "window round trip");
+    }
+
+    #[test]
+    fn trimming_skips_rewriting_an_oversized_file_of_recent_lines() {
+        let path = std::env::temp_dir()
+            .join(format!("eileen-buildguard-samples-{}-trim", std::process::id()));
+        std::fs::write(&path, "expired\n1\n22\n333\n4444\n").unwrap();
+        let keep = |line: &str| line != "expired";
+        trim(&path, 16, keep).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "1\n22\n333\n4444\n", "drop expired");
+
+        // A complete record missing its newline still needs repair before the next append.
+        std::fs::write(&path, "1\n22\n333\n4444\n555").unwrap();
+        trim(&path, 16, keep).unwrap();
+        // An open handle sees the next append only if trim leaves the same file in place.
+        let original = std::fs::File::open(&path).unwrap();
+        trim(&path, 16, keep).unwrap();
+        append_line(&path, "6").unwrap();
+        let text = io::read_to_string(original).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(text, "1\n22\n333\n4444\n555\n6\n", "append without replacing the file");
+    }
+
+    #[test]
+    fn trimming_preserves_the_baseline_across_a_long_build() {
+        let dir = std::env::temp_dir()
+            .join(format!("eileen-buildguard-samples-{}-baseline", std::process::id()));
+        let store = Store::at(&dir);
+        let path = store.path(SAMPLES_FILE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let now = millis(SAMPLES_KEEP) + 1;
+        let free = Sample {
+            at_ms: 0,
+            avail_mb: 1_300,
+            headroom_mb: 1_500,
+            paging_kb_s: 1_000,
+            slot_held: false,
+            src: Source::Guard,
+        };
+        // Four hours at five-second intervals, starting exactly at the retention cutoff.
+        let mut text = String::new();
+        for i in 0..2_880 {
+            let reading = Sample { at_ms: 1 + i * 5_000, ..free };
+            writeln!(text, "{}", reading.to_line()).unwrap();
+        }
+        writeln!(text, "{}", free.to_line()).unwrap(); // One expired reading, out of order.
+        let held = Sample { at_ms: now - 5_000, slot_held: true, ..free };
+        let tail = format!("{}\n", held.to_line()).repeat(50_000);
+        assert!(u64::try_from(tail.len()).unwrap() > SAMPLES_TRIM_BYTES, "trigger trimming");
+        text.push_str(&tail);
+        std::fs::write(&path, text).unwrap();
+
+        let next = Sample { at_ms: now, headroom_mb: 4_000, paging_kb_s: 9_000, ..free };
+        store.append(&next, &ManualClock::new(now)).unwrap();
+        let samples = store.samples().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        let baseline = compute_baseline(&samples).unwrap();
+        assert_eq!(baseline.samples, 2_881, "the working day and the new reading");
+        assert_eq!(hours_covered(&samples), 5, "four earlier hours and the new hour");
+        assert_eq!(baseline.slot_held_excluded, 50_000, "held samples stay on record");
+        assert_eq!(baseline.slot0_paging_kb_s, 1_250, "the day's paging rate");
+        assert_eq!(baseline.recheck_paging_kb_s, 2_500, "twice the slot-0 limit");
+        assert_eq!(baseline.headroom_floor_mb, 1_500, "the day's headroom");
     }
 
     #[test]
