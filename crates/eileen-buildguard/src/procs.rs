@@ -5,14 +5,14 @@ use std::io;
 #[cfg(windows)]
 use std::time::Duration;
 
-/// True while the process `pid` runs. Off Windows, from `/proc` (a zombie counts as gone).
+/// True while the process `pid` runs. On Unix a zombie counts as gone.
 #[must_use]
 pub fn process_alive(pid: u32) -> bool {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         crate::ffi::process_alive(pid)
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
             // The state follows the parenthesised command name, which may itself hold spaces.
