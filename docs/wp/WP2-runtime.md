@@ -165,6 +165,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
   and the events `effect.unserved` and `component.ended`. Unit tests on paused tokio time, one
   with the real core (its speech load deadline fires through the driver at 120 s).
   `eileen run` still says it is not built: `wp2/s1-live` wires the composition root.
+- `wp2/incident-show` implements the incident summary in acceptance 6. `eileen incident show last`
+  reads the newest capture with a manifest and merged `events.jsonl`. It counts turns, errors, restarts
+  and stalls and shows the last 12 turns with routes and outcomes. Runtime tests use a real
+  ring dump and check that personal text stays out. The CLI test runs the binary against
+  temporary bundles. Incident assembly, `trace last` and the log ID smoke test remain open.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (this amendment).

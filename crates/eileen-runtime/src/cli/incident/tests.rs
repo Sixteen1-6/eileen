@@ -1,0 +1,115 @@
+//! Exercise the same ring dump an incident captures, including fields recorded after open.
+
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+use eileen_contracts::ids::{IncidentId, TurnId};
+use eileen_trace::{Console, ProcessKind, TraceConfig, names};
+use serde_json::json;
+
+use super::{CliError, data_dir, summary};
+
+const ID: IncidentId = IncidentId::from_parts(1, 1);
+
+#[test]
+fn the_data_override_takes_precedence_over_the_default_state_directory() {
+    let vars = |key| match key {
+        "LOCALAPPDATA" => Some("local".into()),
+        "XDG_STATE_HOME" => Some("state".into()),
+        "HOME" => Some("home".into()),
+        _ => None,
+    };
+    assert_eq!(data_dir(vars).unwrap(), PathBuf::from("local/eileen"));
+    assert_eq!(
+        data_dir(|key| if key == "EILEEN_DATA_DIR" { Some("test".into()) } else { vars(key) })
+            .unwrap(),
+        PathBuf::from("test")
+    );
+    assert!(data_dir(|_| None).is_err());
+    #[cfg(not(windows))]
+    {
+        assert_eq!(
+            data_dir(|key| (key != "LOCALAPPDATA").then(|| vars(key)).flatten()).unwrap(),
+            PathBuf::from("state/eileen")
+        );
+        assert_eq!(
+            data_dir(|key| (key == "HOME").then(|| "home".into())).unwrap(),
+            PathBuf::from("home/.local/state/eileen")
+        );
+    }
+}
+
+#[test]
+fn a_ring_dump_shows_turns_and_faults_without_personal_text() {
+    let mut config = TraceConfig::new(None);
+    config.console = Console::Never;
+    let (subscriber, guard) = eileen_trace::build(ProcessKind::Core, &config).unwrap();
+    let id = TurnId::from_parts(10, 7);
+    tracing::subscriber::with_default(subscriber, || {
+        let turn = tracing::info_span!(names::TURN, turn_id = %id, outcome = tracing::field::Empty);
+        let _entered = turn.enter();
+        tracing::info_span!(names::ROUTER_DECIDE, route = "brain").in_scope(|| {});
+        turn.record("outcome", "answered");
+        tracing::error!(name: names::TASK_PANICKED, task = "test", "pii.message" = "private words");
+        tracing::warn!("pii.transcript" = "more private words");
+        tracing::info_span!(names::SUPERVISOR_RESTART, child = "speech").in_scope(|| {});
+        tracing::info_span!(names::RUNTIME_STALLED, late_ms = 730).in_scope(|| {});
+        tracing::info_span!(names::INCIDENT_CAPTURE, incident_id = %ID, trigger = "watchdog_trip")
+            .in_scope(|| {});
+    });
+    let events = guard.ring().dump(guard.redactor());
+    assert!(
+        String::from_utf8_lossy(&events).contains("private words"),
+        "the canary reached the ring"
+    );
+    let report = summary(ID, events.as_slice(), 64 * 1024).unwrap();
+    for field in ["watchdog_trip", "Turns 1", "Errors 1", "Restarts 1", "Stalls 1", "730 ms"] {
+        assert!(report.contains(field), "{field} missing from {report}");
+    }
+    let row = report.lines().find(|line| line.contains(&id.to_string())).unwrap();
+    assert!(row.contains("brain") && row.contains("answered"), "{row}");
+    assert!(!report.contains("private"), "{report}");
+}
+
+#[test]
+fn routes_use_process_local_parents_and_the_report_fits_one_screen() {
+    let mut lines = String::new();
+    for n in 1..=30 {
+        let turn = TurnId::from_parts(n, 0);
+        let open = json!({"t":"open", "process":"eileen", "id":n, "name":names::TURN,
+                          "at_us":n, "fields":{"turn_id":turn}});
+        writeln!(lines, "{open}").unwrap();
+    }
+    lines.push_str(
+        r#"{"t":"open","id":31,"process":"eileen","parent":30,"name":"router.decide","fields":{"route":"fast_path"}}
+{"t":"open","id":31,"process":"other","parent":30,"name":"router.decide","fields":{"route":"brain"}}
+{"t":"record","id":30,"process":"eileen","fields":{"outcome":"private\n\u001b[2J"}}
+{"t":"event","process":"other","level":"ERROR","fields":{"message":"private error"}}
+{"t":"open","id":32,"name":"incident.capture","fields":{"incident_id":"inc_00000000000000000000000000","trigger":"panic"}}
+broken
+"#,
+    );
+    let report = summary(ID, lines.as_bytes(), 64 * 1024).unwrap();
+    assert!(report.contains("Turns 30") && report.contains("Errors 1"), "{report}");
+    assert!(report.contains("Skipped 1") && report.lines().count() < 24, "{report}");
+    let last = TurnId::from_parts(30, 0).to_string();
+    assert!(
+        report.lines().any(|line| line.contains(&last) && line.contains("fast_path")),
+        "{report}"
+    );
+    assert!(!report.contains(&TurnId::from_parts(1, 0).to_string()), "{report}");
+    assert!(!report.contains("brain") && !report.contains("panic"), "{report}");
+    assert!(!report.contains("private") && !report.contains('\u{1b}'), "{report}");
+}
+
+#[test]
+fn an_oversized_or_unreadable_dump_never_reports_a_clean_run() {
+    let data = br#"{"t":"event","level":"ERROR"}"#;
+    let size = u64::try_from(data.len()).unwrap();
+    assert!(summary(ID, data.as_slice(), size).is_ok(), "at the limit");
+    assert_eq!(summary(ID, data.as_slice(), size - 1), Err(CliError::IncidentTooLarge));
+    let lines = "\n".repeat(super::MAX_LINES + 1);
+    assert_eq!(summary(ID, lines.as_bytes(), super::MAX_BYTES), Err(CliError::IncidentTooLarge));
+    assert_eq!(summary(ID, [].as_slice(), size), Err(CliError::NoDiagnostics));
+    assert_eq!(summary(ID, "broken".as_bytes(), size), Err(CliError::NoDiagnostics));
+}
