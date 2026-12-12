@@ -65,6 +65,9 @@
 
 #![forbid(unsafe_code)]
 
+#[expect(dead_code, reason = "the speech pipeline takes turn decisions and model reports later")]
+mod turn;
+
 pub mod cli;
 #[doc(hidden)]
 pub mod fuzz_entry;

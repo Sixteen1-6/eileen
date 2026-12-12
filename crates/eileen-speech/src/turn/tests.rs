@@ -1,0 +1,204 @@
+//! Synthetic recognizer partials and votes. A cut in the middle of a sentence can score
+//! just as high as the whole sentence (voice-stack report, section 5).
+
+use super::{End, Turn, TurnDetector, Vote};
+use eileen_contracts::speech::{AUDIO_FRAME_SAMPLES, LanguageSupport, TurnEndReason};
+use std::time::Duration;
+
+const VOICE: [i16; AUDIO_FRAME_SAMPLES] = [1_000; AUDIO_FRAME_SAMPLES];
+const QUIET: [i16; AUDIO_FRAME_SAMPLES] = [0; AUDIO_FRAME_SAMPLES];
+const COMPLETE: Vote = Vote { complete: true, smart_turn_pct: 98 };
+const UNFINISHED: Vote = Vote { complete: false, smart_turn_pct: 17 };
+
+struct Detector {
+    answer: Vote,
+    calls: usize,
+    audio: Vec<i16>,
+    partial: String,
+}
+
+impl Detector {
+    fn new(answer: Vote) -> Self {
+        Self { answer, calls: 0, audio: Vec::new(), partial: String::new() }
+    }
+}
+
+impl TurnDetector for Detector {
+    fn vote(&mut self, audio: &[i16], partial: &str) -> Vote {
+        self.calls += 1;
+        self.audio = audio.to_vec();
+        partial.clone_into(&mut self.partial);
+        self.answer
+    }
+
+    fn languages(&self) -> LanguageSupport {
+        LanguageSupport::Any
+    }
+
+    fn measured_cost(&self) -> Option<Duration> {
+        None
+    }
+}
+
+fn speak(turn: &mut Turn, detector: &mut Detector, partial: &str) {
+    assert_eq!(turn.frame(&VOICE, true, partial, detector), None, "still speaking");
+}
+
+fn wait(turn: &mut Turn, detector: &mut Detector, partial: &str, frames: u32) {
+    for frame in 1..=frames {
+        assert_eq!(
+            turn.frame(&QUIET, false, partial, detector),
+            None,
+            "ended during frame {frame} of a {frames}-frame pause after {partial:?}"
+        );
+    }
+}
+
+#[test]
+fn a_high_vote_cannot_cut_off_a_half_finished_sentence() {
+    for (cut, whole) in [
+        ("open the editor and", "open the editor and start a project"),
+        ("show me the", "show me the last render"),
+        ("jump to", "jump to fifteen thirty"),
+        ("write a", "write a note"),
+        ("start an", "start an export"),
+        ("use this one OR...", "use this one or the other one"),
+        ("go back, but", "go back, but keep my changes"),
+        ("move this from", "move this from here to the other screen"),
+        ("send it WITH…  ", "send it with the attachment"),
+    ] {
+        let mut turn = Turn::default();
+        let mut detector = Detector::new(COMPLETE);
+        speak(&mut turn, &mut detector, cut);
+        wait(&mut turn, &mut detector, cut, 78); // 2,496 ms, well past the ordinary cap.
+        assert_eq!(detector.calls, 1, "one vote for the pause after {cut:?}");
+
+        speak(&mut turn, &mut detector, whole);
+        wait(&mut turn, &mut detector, whole, 6);
+        assert_eq!(detector.calls, 1, "192 ms is still short of the next vote");
+        assert_eq!(
+            turn.frame(&QUIET, false, whole, &mut detector),
+            Some(End { reason: TurnEndReason::SmartTurn, silence_ms: 224, smart_turn_pct: 98 }),
+            "the complete sentence can finish"
+        );
+        assert_eq!(detector.calls, 2, "a fresh vote after the rest of the sentence");
+        assert_eq!(detector.partial, whole, "the detector hears the latest words");
+    }
+}
+
+#[test]
+fn silence_caps_end_the_turn_once_with_the_original_score() {
+    for (partial, vote, frames, silence_ms) in [
+        ("open the editor", UNFINISHED, 38, 1_216),
+        ("", COMPLETE, 38, 1_216),
+        ("open the", UNFINISHED, 79, 2_528),
+        ("open the", COMPLETE, 79, 2_528),
+    ] {
+        let mut turn = Turn::default();
+        let mut detector = Detector::new(vote);
+        wait(&mut turn, &mut detector, "", 100);
+        assert_eq!(detector.calls, 0, "idle silence has no turn to end");
+        speak(&mut turn, &mut detector, partial);
+        wait(&mut turn, &mut detector, partial, frames - 1);
+        assert_eq!(
+            turn.frame(&QUIET, false, partial, &mut detector),
+            Some(End {
+                reason: TurnEndReason::Silence,
+                silence_ms,
+                smart_turn_pct: vote.smart_turn_pct
+            }),
+            "first frame at the cap after {partial:?}"
+        );
+        wait(&mut turn, &mut detector, partial, 100);
+        assert_eq!(detector.calls, 1, "no further votes during the same silence");
+    }
+}
+
+#[test]
+fn only_a_final_whole_word_can_hold_a_complete_turn() {
+    let mut turn = Turn::default();
+    let mut detector = Detector::new(COMPLETE);
+    for partial in ["play the band", "open Auto.", "let me breathe", "go on", "what time is it?"] {
+        speak(&mut turn, &mut detector, partial);
+        let calls = detector.calls;
+        wait(&mut turn, &mut detector, partial, 6);
+        assert_eq!(detector.calls, calls, "no vote before 200 ms");
+        assert_eq!(
+            turn.frame(&QUIET, false, partial, &mut detector),
+            Some(End { reason: TurnEndReason::SmartTurn, silence_ms: 224, smart_turn_pct: 98 }),
+            "a finished request: {partial:?}"
+        );
+        assert_eq!(detector.calls, calls + 1, "a new turn has its own vote");
+        assert_eq!(detector.audio.len(), 8 * AUDIO_FRAME_SAMPLES, "no previous turn's audio");
+    }
+}
+
+#[test]
+fn a_revised_partial_can_finish_the_pause_without_a_second_vote() {
+    let mut turn = Turn::default();
+    let mut detector = Detector::new(COMPLETE);
+    speak(&mut turn, &mut detector, "");
+    wait(&mut turn, &mut detector, "  ... ", 7);
+    assert_eq!(detector.calls, 1, "the detector has already voted");
+    wait(&mut turn, &mut detector, "jump to", 3);
+    assert_eq!(
+        turn.frame(&QUIET, false, "jump to ten seconds", &mut detector),
+        Some(End { reason: TurnEndReason::SmartTurn, silence_ms: 352, smart_turn_pct: 98 }),
+        "the recognizer caught up while the user was quiet"
+    );
+    assert_eq!(detector.calls, 1, "only the words changed");
+}
+
+#[test]
+fn resumed_speech_clears_a_negative_vote_and_restarts_silence() {
+    let mut turn = Turn::default();
+    let mut detector = Detector::new(UNFINISHED);
+    speak(&mut turn, &mut detector, "make that");
+    wait(&mut turn, &mut detector, "make that", 37);
+    detector.answer = COMPLETE;
+    speak(&mut turn, &mut detector, "make that bigger");
+    wait(&mut turn, &mut detector, "make that bigger", 6);
+    assert_eq!(
+        turn.frame(&QUIET, false, "make that bigger", &mut detector),
+        Some(End { reason: TurnEndReason::SmartTurn, silence_ms: 224, smart_turn_pct: 98 }),
+        "only the second pause counts"
+    );
+    assert_eq!(detector.calls, 2, "fresh vote");
+    assert_eq!(detector.audio.len(), 46 * AUDIO_FRAME_SAMPLES, "both parts of the turn");
+}
+
+#[test]
+fn a_break_discards_the_pause_and_the_audio() {
+    let mut turn = Turn::default();
+    let mut detector = Detector::new(UNFINISHED);
+    speak(&mut turn, &mut detector, "move it to");
+    wait(&mut turn, &mut detector, "move it to", 40);
+    turn.reset();
+    wait(&mut turn, &mut detector, "", 80);
+    detector.answer = COMPLETE;
+    speak(&mut turn, &mut detector, "stop");
+    wait(&mut turn, &mut detector, "stop", 6);
+    let end = turn.frame(&QUIET, false, "stop", &mut detector).expect("new turn ends");
+    assert_eq!(end.reason, TurnEndReason::SmartTurn, "no stale vote");
+    assert_eq!(detector.calls, 2, "each side of the break gets one vote");
+    assert_eq!(detector.audio.len(), 8 * AUDIO_FRAME_SAMPLES, "nothing from before the break");
+}
+
+#[test]
+fn the_vote_hears_only_the_last_eight_seconds_in_order() {
+    let mut turn = Turn::default();
+    let mut detector = Detector::new(COMPLETE);
+    for value in 1..=300 {
+        let frame = [value; AUDIO_FRAME_SAMPLES];
+        assert_eq!(turn.frame(&frame, true, "still talking", &mut detector), None, "voice");
+    }
+    wait(&mut turn, &mut detector, "finished", 6);
+    assert_eq!(detector.calls, 0, "no vote during speech or a short pause");
+    let end = turn.frame(&QUIET, false, "finished", &mut detector).expect("turn ends");
+    assert_eq!(end.silence_ms, 224, "the last seven windows were quiet");
+    assert_eq!(detector.audio.len(), 8 * 16_000, "bounded context");
+    let expected = (58..=300).chain([0; 7]);
+    for (frame, value) in detector.audio.chunks_exact(AUDIO_FRAME_SAMPLES).zip(expected) {
+        assert_eq!(frame, [value; AUDIO_FRAME_SAMPLES], "the frame at {value}");
+    }
+}
