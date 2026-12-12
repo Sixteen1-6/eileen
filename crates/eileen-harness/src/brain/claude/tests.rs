@@ -5,6 +5,7 @@ use std::task::{Context, Poll, Waker};
 
 use eileen_contracts::harness::{BrainEvent, BrainSlot, SessionSpec};
 use eileen_contracts::ids::TurnId;
+use eileen_contracts::jobs::Cost;
 use eileen_trace::Redactor;
 
 use super::{BrainStart, ClaudeBrain, MAX_UNREAD_EXITS, MAX_WAITING_TURNS, Turns};
@@ -66,6 +67,23 @@ fn a_turn_cut_short_without_a_result_does_not_name_the_next_turns_text() {
     assert_eq!(turns.current(), None, "an init with no turn waiting starts none");
 }
 
+/// What happens today if the CLI answers a steer inside the turn it interrupts, writing no init
+/// for it: the steer's id stays waiting, and the next turn's text carries it. The core drops
+/// text whose turn is not the live one, so that turn is never heard.
+// FIXME(#5): acceptance 3's owner-run interrupt check records what the CLI writes for a steer;
+// if it folds the steer into the running turn, tie each turn to its own init or result.
+#[test]
+fn a_steer_answered_without_an_init_of_its_own_shifts_the_later_turns_ids() {
+    let mut turns = Turns::default();
+    turns.sent(turn(1));
+    turns.began();
+    turns.sent(turn(2));
+    assert_eq!(turns.ended(), Some(turn(1)), "the steer answered inside the first turn");
+    turns.sent(turn(3));
+    turns.began();
+    assert_eq!(turns.current(), Some(turn(2)), "the third turn's text carries the steer's id");
+}
+
 #[test]
 fn only_so_many_turns_wait_for_their_init() {
     let mut turns = Turns::default();
@@ -86,6 +104,23 @@ fn a_spec_without_the_brain_toolset_is_refused_and_its_instance_exits() {
     assert_eq!(at_once(brain.next_event()), None, "and gives nothing else");
     let message = "What time is it?".to_owned();
     assert_eq!(at_once(brain.turn(turn(1), message)), Err(DriverError::NoSession), "no turn");
+}
+
+#[test]
+fn a_spec_refused_before_a_spawn_leaves_the_earlier_instances_events_unread() {
+    let mut brain = ClaudeBrain::new(HarnessConfig::default());
+    let done = BrainEvent::TurnDone {
+        instance: 1,
+        turn: turn(1),
+        cost: Cost::default(),
+        context_tokens: 0,
+        is_error: false,
+    };
+    brain.pending.extend([done.clone(), exited(1)]);
+    assert_eq!(start(&mut brain, coding_worker(), 2), Err(DriverError::NotABrain), "refused");
+    assert_eq!(at_once(brain.next_event()), Some(done), "the earlier turn's end is still given");
+    assert_eq!(at_once(brain.next_event()), Some(exited(1)), "then the earlier exit");
+    assert_eq!(at_once(brain.next_event()), Some(exited(2)), "then the refused instance's");
 }
 
 #[test]

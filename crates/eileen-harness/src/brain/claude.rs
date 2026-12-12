@@ -5,8 +5,8 @@
 //! - `start` spawns one brain instance the way a worker's session is spawned (`worker::claude`'s
 //!   `launch`: the same files, readiness check and deadline) and queues `BrainEvent::Ready` with
 //!   the model the spec named. The CLI writes `system/init` only after a turn's user line, so
-//!   `Ready` cannot come from it. A start that fails queues `Exited` for its instance, which the
-//!   core handles as a crash (section 2.3), and returns the reason for the caller's log.
+//!   `Ready` cannot come from it. A start that fails, or is dropped before it returns, queues
+//!   `Exited` for its instance, which the core handles as a crash (section 2.3).
 //! - `turn` writes one user line. The CLI writes `system/init` at the start of every user turn,
 //!   so each init makes the oldest turn still waiting the one in progress, and the turn's
 //!   `result` ends it: a turn that was interrupted and wrote no `result` cannot pass its id on to
@@ -72,6 +72,9 @@ pub struct ClaudeBrain {
     /// An instance being ended, kept here while its exit is awaited, so a dropped call loses
     /// neither the process nor its `Exited`: the next call finishes it.
     ending: Option<(Ending, Stamp)>,
+    /// The instance a `start` is waiting on. A start dropped before it returns leaves it here,
+    /// and its process went with the dropped future, so the next call gives its `Exited`.
+    starting: Option<Stamp>,
     /// Events not yet given out: one stdout line's, a `Ready`, and at most
     /// [`MAX_UNREAD_EXITS`] exits.
     pending: VecDeque<BrainEvent>,
@@ -151,7 +154,7 @@ impl ClaudeBrain {
     /// fills from `locate`.
     #[must_use]
     pub const fn new(cfg: HarnessConfig) -> Self {
-        Self { cfg, session: None, ending: None, pending: VecDeque::new() }
+        Self { cfg, session: None, ending: None, starting: None, pending: VecDeque::new() }
     }
 
     /// Starts one brain instance and waits until it is ready: `initialize` answered and
@@ -160,10 +163,11 @@ impl ClaudeBrain {
     /// instance's tokens are registered until its last stderr line is logged.
     ///
     /// A start that fails leaves no process, queues `Exited` for the instance and returns the
-    /// reason. Two refusals queue nothing, because no instance was started: `AlreadyStarted`
-    /// while an instance runs, and `ExitsUnread` when the exits of [`MAX_UNREAD_EXITS`] earlier
-    /// instances were never read. The unread events of an earlier instance other than its exit
-    /// are dropped.
+    /// reason; so does a start dropped before it returns, whose `Exited` the next call gives.
+    /// Two refusals queue nothing, because no instance was started: `AlreadyStarted` while an
+    /// instance runs, and `ExitsUnread` when the exits of [`MAX_UNREAD_EXITS`] earlier instances
+    /// were never read. A spec refused before a spawn leaves the earlier instance's unread
+    /// events as they are; a start that gets as far as a spawn drops all of them but the exits.
     pub async fn start(
         &mut self,
         start: BrainStart,
@@ -172,14 +176,23 @@ impl ClaudeBrain {
         if self.session.is_some() {
             return Err(DriverError::AlreadyStarted);
         }
-        let BrainStart { spec, which, instance } = start;
-        let stamp = Stamp { which, instance };
-        self.finish_ending().await;
-        self.pending.retain(|event| matches!(event, BrainEvent::Exited { .. }));
-        if self.pending.len() >= MAX_UNREAD_EXITS {
+        self.give_dropped_start();
+        let exits = self.pending.iter().filter(|event| matches!(event, BrainEvent::Exited { .. }));
+        if exits.count() + usize::from(self.ending.is_some()) >= MAX_UNREAD_EXITS {
             return Err(DriverError::ExitsUnread);
         }
-        match self.launch(&spec, redactor).await {
+        let BrainStart { spec, which, instance } = start;
+        let stamp = Stamp { which, instance };
+        if let Err(error) = self.check(&spec) {
+            self.pending.push_back(stamp.exited(None));
+            return Err(error);
+        }
+        self.starting = Some(stamp);
+        self.finish_ending().await;
+        self.pending.retain(|event| matches!(event, BrainEvent::Exited { .. }));
+        let launched = launch(&self.cfg, redactor, &spec, CHILD_NAME).await;
+        self.starting = None;
+        match launched {
             Ok((process, secrets)) => {
                 self.pending.push_back(BrainEvent::Ready {
                     which,
@@ -213,16 +226,22 @@ impl ClaudeBrain {
         self.end(true).await;
     }
 
-    async fn launch(
-        &self,
-        spec: &SessionSpec,
-        redactor: &Arc<Redactor>,
-    ) -> Result<(Process, Vec<LiteralGuard>), DriverError> {
+    /// Refuses a spec before anything of an earlier instance is touched: one that is not a
+    /// brain's, asks for what the driver does not carry out yet, or finds no located CLI.
+    fn check(&self, spec: &SessionSpec) -> Result<(), DriverError> {
         if !is_brain(spec) {
             return Err(DriverError::NotABrain);
         }
-        preflight(&self.cfg, spec)?;
-        launch(&self.cfg, redactor, spec, CHILD_NAME).await
+        preflight(&self.cfg, spec)
+    }
+
+    /// Queues the `Exited` of a start that was dropped before it returned. Its process, if one
+    /// was spawned, was killed when the future holding it was dropped; its exit code was not
+    /// seen.
+    fn give_dropped_start(&mut self) {
+        if let Some(stamp) = self.starting.take() {
+            self.pending.push_back(stamp.exited(None));
+        }
     }
 
     fn session_mut(&mut self) -> Result<&mut Session, DriverError> {
@@ -351,6 +370,7 @@ impl BrainBackend for ClaudeBrain {
     }
 
     async fn next_event(&mut self) -> Option<BrainEvent> {
+        self.give_dropped_start();
         loop {
             if let Some(event) = self.pending.pop_front() {
                 return Some(event);

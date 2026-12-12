@@ -387,7 +387,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   gives `Exited` and nothing else from that turn. `interrupt` is the worker's, `stop` kills the
   Job Object, `recycle` answers `Unsupported` until the component gives an instance fresh
   endpoints and a new number, and `brain_benchmark` still measures nothing. A failed `start`
-  queues `Exited` for its instance and returns the reason. The stub plays
+  queues `Exited` for its instance and returns the reason, and one dropped before it returns
+  gives its `Exited` at the next call. The stub plays
   `stub-script.ndjson` from its working folder when neither an argument nor the environment
   names a script, and records its environment to `stub-env.ndjson` beside it, because the
   brain's allowlist drops `EILEEN_STUB_SCRIPT` and `EILEEN_STUB_ENV_FILE`. Tests:
@@ -395,7 +396,7 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   under their own ids with no second `Ready`, an interrupt refused before the first init and
   written after it, `eileen` failed at `mcp_status`, a memory folder in a turn's init, a crash
   mid-turn with its exit code, a new instance after a stop with the old one's exit still
-  given, and the recorded environment holding only the allowlist and the session's own
+  given, a start dropped before it returns, and the recorded environment holding only the allowlist and the session's own
   variables), and unit tests in `brain::claude::tests` for the turn bookkeeping and the
   refusals before a spawn. This is acceptance 2's brain line and the stub half of acceptance
   4's "the brain's holds only the allowlist".
@@ -610,8 +611,16 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   CLI writes an init at every user turn (recorded), while what it writes for a turn cut short
   by an interrupt is not recorded yet (acceptance 3's owner-run check). Counting results would
   give a turn that ended without one's id to the next turn's text. If the CLI turns out to
-  answer two queued user lines in one turn, with one init, the second turn's id would never
-  be used; the owner-run check settles it.
+  answer a steer inside the turn it interrupts, with no init of its own, the steer's id stays
+  waiting and the next turn's text carries it, which the core drops as another turn's; after
+  four such steers `turn` answers `TurnsWaiting`.
+  `brain::claude::tests::a_steer_answered_without_an_init_of_its_own_shifts_the_later_turns_ids`
+  holds that behaviour under `FIXME(#5)`, and the owner-run check settles it.
+- A `ClaudeBrain::start` dropped before it returns (the component's shutdown, say) gives
+  `Exited` for its instance at the next call, with no code, since its process died with the
+  dropped future and its exit was not seen. A spec refused before a spawn (not a brain's, a
+  limit the driver cannot set, no located CLI) leaves the earlier instance's unread events as
+  they are.
 - A failed `ClaudeBrain::start` gives `Exited` through `next_event` as well as its error, for
   every failure once an instance number is taken (a spec that is not a brain's, a CLI not
   located, a failed spawn, readiness), since section 3.3.8 has a brain that fails its start

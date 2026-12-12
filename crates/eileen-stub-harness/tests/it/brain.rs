@@ -12,8 +12,11 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::future::{Future as _, poll_fn};
 use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::sync::Arc;
+use std::task::Poll;
 
 use eileen_contracts::harness::{
     BrainEvent, BrainSlot, EnvPolicy, HookEndpoint, SessionSpec, SessionToken, ShimEndpoint,
@@ -315,6 +318,28 @@ async fn a_new_instance_starts_after_a_stop_and_the_old_ones_exit_is_still_given
     );
     timeout(HANG, brain.stop()).await.unwrap();
     assert_eq!(recorded_envs(&dir).len(), 2, "two processes");
+}
+
+#[tokio::test]
+async fn a_start_dropped_before_it_returns_still_gives_its_instances_exit() {
+    let dir = Scratch::new();
+    let mut brain = brain(&dir, "brain-two-turns.ndjson");
+    {
+        let start = BrainStart { spec: spec(), which: BrainSlot::Primary, instance: 4 };
+        let redactor = Arc::new(Redactor::new());
+        let mut starting = pin!(brain.start(start, &redactor));
+        let polled = poll_fn(|cx| Poll::Ready(starting.as_mut().poll(cx))).await;
+        assert!(polled.is_pending(), "the start waits for the instance to be ready");
+    }
+    assert_eq!(
+        rest(&mut brain).await,
+        ["exited Primary #4 None"],
+        "the core is told the instance it asked for will never be ready"
+    );
+    start(&mut brain, 5).await.unwrap();
+    let ready = next(&mut brain).await.map(|event| summary(&event));
+    assert_eq!(ready, Some(format!("ready Primary #5 Claude {MODEL}")), "the next one starts");
+    timeout(HANG, brain.stop()).await.unwrap();
 }
 
 #[tokio::test]

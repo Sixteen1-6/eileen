@@ -121,8 +121,9 @@ pub const SCRIPT_ARG: &str = "--stub-script";
 pub const SCRIPT_ENV: &str = "EILEEN_STUB_SCRIPT";
 
 /// The environment variable that names a file the stub appends its environment to, one JSON
-/// object of names and values per run, before it plays anything. Tests only: it holds the
-/// session's tokens, and nothing but a test sets it.
+/// object of names and values per run, before it plays anything. Tests only: the record holds
+/// the session's tokens, so it is written only where a test asks for it, here or through
+/// [`ENV_FILE`].
 pub const ENV_FILE_ENV: &str = "EILEEN_STUB_ENV_FILE";
 
 /// The script a stub plays from its working folder when neither an argument nor the
@@ -131,7 +132,9 @@ pub const ENV_FILE_ENV: &str = "EILEEN_STUB_ENV_FILE";
 pub const SCRIPT_FILE: &str = "stub-script.ndjson";
 
 /// The file a stub playing [`SCRIPT_FILE`] appends its environment to, in the same folder,
-/// since the allowlist drops [`ENV_FILE_ENV`] too.
+/// since the allowlist drops [`ENV_FILE_ENV`] too. Putting a script in a working folder is the
+/// test's request for the record, which holds the session's tokens: only a test's scratch
+/// folder should ever hold [`SCRIPT_FILE`].
 pub const ENV_FILE: &str = "stub-env.ndjson";
 
 /// The largest script read. The first scripts are a few kilobytes; a recording of a long
