@@ -311,18 +311,22 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-core::tests::steering` and `eileen-core::lifecycle::tests`.
 - `wp1/deep-answer` covers acceptance 7 (section 2.3). A deep answer replaces the dispatching
   turn's fast reply if its first clause has yet to arrive. The core speaks up to two sentences
-  once, in quiet, and leaves the details on the HUD. A user already talking keeps the floor.
-  For 20 s after an unrelated request, only a short notice about the panel waits for a second
-  of quiet. Focusing or steering the job keeps it relevant. Closing or replacing the panel
-  cancels its notice, as does losing speech or muting. The panel has 32 KiB after JSON escaping
-  and the completion event keeps the whole result. A blank result leaves the panel intact and
+  once, in quiet, and leaves the details on the HUD; sentence ends count through closing
+  quotes, brackets and Markdown marks. A user already talking keeps the floor and the answer
+  goes to the HUD only. For 20 s after an unrelated request, only a short notice about the
+  panel waits for a second of quiet. Focusing or steering the job keeps it relevant. Closing
+  or replacing the panel cancels its notice, as does losing speech or muting, and a closed
+  panel stays closed through later HUD changes. The panel has 32 KiB after JSON escaping and
+  the completion event keeps the whole result. A blank result leaves the panel intact and
   adds a hint that the lookup found no answer.
-- A deep answer uses one worker until the core can combine several workers' results. With
-  anticipation enabled, the latest requested answer permits one extra lookup when known
-  five-hour usage is below the configured limit (50 percent by default). Its hint uses a HUD
-  suggestion so a reply streaming on the fallback line stays whole. The simulator exercises
-  these cases in `eileen-sim::it::jobs::deep_answer`, with `World::with_config` for opt-in.
-  The answers cache and refinements from it belong to acceptance 12.
+- A deep answer uses one worker until the core can combine several workers' results, so a
+  deep fan-out is refused before any worker starts. With anticipation enabled, the latest
+  requested answer permits one extra lookup when the five-hour usage from the latest rate
+  limit event is known and below the configured limit (50 percent by default); the core keeps
+  that usage in the snapshot. Its hint uses a HUD suggestion so a reply streaming on the
+  fallback line stays whole. The simulator exercises these cases in
+  `eileen-sim::it::jobs::deep_answer`, with `World::with_config` for opt-in. The answers cache
+  and refinements from it belong to acceptance 12.
 - `amend/wp1-speech-reload` again (#188), from review of #146's merged text.
   Section 6.4 has `wp2/speech-transport` answer `HangDumpThenKill` with the kill alone, and
   spawn the process again only on the core's `Restart`, as section 6.3 and D81 have it; #178's

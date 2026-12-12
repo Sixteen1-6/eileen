@@ -269,7 +269,7 @@ fn dismissal_survives_the_next_hud_change() {
 
 #[test]
 fn a_notice_waits_for_the_new_reply_and_expires_with_the_panel() {
-    for dismissed in [false, true] {
+    for withdrawn in [None, Some("the panel closed"), Some("a mute")] {
         let (mut world, session) = waiting(world());
         world.script_brain(BrainReply::text(&["It's sunny. "]));
         say(&mut world, 2, "Eileen, how is the weather?");
@@ -277,13 +277,18 @@ fn a_notice_waits_for_the_new_reply_and_expires_with_the_panel() {
         step(&mut world, answer(session));
         assert_eq!(panel_since(&world, from), Some(ANSWER));
         assert!(spoken_since(&world, from).is_empty(), "the newer turn owns the floor");
-        if dismissed {
-            dismiss(&mut world);
+        match withdrawn {
+            Some("the panel closed") => dismiss(&mut world),
+            Some(_) => {
+                step(&mut world, Input::User(UserInput::SetMute(true)));
+                step(&mut world, Input::User(UserInput::SetMute(false)));
+            }
+            None => {}
         }
         settle(&mut world, 10_000);
         let spoken = spoken_since(&world, from);
-        if dismissed {
-            assert_eq!(spoken, ["It's sunny."], "no notice about a closed panel");
+        if let Some(why) = withdrawn {
+            assert_eq!(spoken, ["It's sunny."], "no notice after {why}");
         } else {
             assert_eq!(spoken, ["It's sunny.", NOTICE], "no delayed reading of the answer");
         }

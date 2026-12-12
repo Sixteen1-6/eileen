@@ -49,6 +49,12 @@
 //! - Nothing is spoken and no earcon plays while muted (invariant 9); a reply that cannot be
 //!   spoken, because the microphone is muted or speech is down, goes to the HUD instead, and
 //!   announcements wait.
+//! - A deep answer goes to the HUD's panel and replaces its turn's fast reply when no clause of
+//!   that reply has arrived. It is spoken at most once, as up to two sentences at arrival, and
+//!   only when the conversation is quiet, speech is available and the topic has not moved;
+//!   after a change of topic only a short notice waits for a pause (simulator invariant 11).
+//!   An anticipated lookup starts only when enabled, once per answered deep question and below
+//!   the plan threshold, and its result is never spoken (section 2.3).
 //! - The speech process is started on the core's first step. A missed heartbeat (none for 5 s
 //!   from its `Ready` or the latest `Heartbeat`) or no `Ready` within 120 s of a `Start` or
 //!   `Restart` gets `HangDumpThenKill`; every `Restart` waits a backoff step of 1 s doubling to
@@ -123,13 +129,16 @@
 //!   once the killed process's `Exited` came and the backoff step passed, or 10 s after the
 //!   kill if the exit is never reported; only an `Exited` that comes later still is taken for
 //!   the new process.
-//! - The speech process's life and the HUD's line are not in the snapshot: a resumed core
+//! - The speech process's life and the HUD's state (its line, hint, answer panel and the topic
+//!   that decides whether a deep answer is spoken) are not in the snapshot: a resumed core
 //!   starts the process again on its first step, with the backoff from its first step. A core
 //!   restored from a checkpoint taken while speech was up therefore emits `Start` and treats
 //!   speech as loading, so strict replay can start only from a checkpoint taken at the core's
-//!   start until the snapshot carries them (section 3.3.16).
-//! - The HUD's line holds at most 4 KiB: model text has no bound, and the whole HUD state must
-//!   fit one line of the HUD pipe. A line cut at the limit ends with " ..." and takes no more.
+//!   start until the snapshot carries them (section 3.3.16). The latest plan usage is in the
+//!   snapshot; the anticipated lookup a deep answer allows is not.
+//! - The HUD's line holds at most 4 KiB and the answer panel 32 KiB after JSON escaping: model
+//!   text has no bound, and the whole HUD state must fit one line of the HUD pipe. A line or
+//!   panel cut at its limit ends with " ..."; a cut line takes no more.
 //!
 //! # Logs and tracing
 //!
