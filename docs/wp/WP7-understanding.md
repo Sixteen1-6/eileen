@@ -7,10 +7,10 @@ settings, skills and learning. The agent doing the work keeps it current.
 
 Phase A, in wave W3:
 
-- `eileen-intent`, the resolver of section 2.4. It brings the fact phrases, `follow_up`, learned
-  templates and routing by level. A separate amendment to WP2's files wires
-  `eileen_intent::Resolver` into the composition root and removes `SliceResolver`, with slice
-  S1's stub variant still green.
+- `eileen-intent`, the resolver of section 2.4. Its first pull request wires
+  `eileen_intent::Resolver` into the composition root in place of WP2's `SliceResolver` and
+  deletes it (an amendment to WP2's files), with slice S1's stub variant still green. It brings
+  the fact phrases, `follow_up`, learned templates and routing by level.
 - `eileen-config`: the `SettingSpec` registry with risk classes, comment-preserving apply, the
   `SettingsValidator`, secrets through `SecretStore`, and the machine profile's keys.
 - `eileen-skills`: the template grammar, the linter, computed provenance and the deny-scan.
@@ -72,17 +72,23 @@ Every pull request also meets the rules section 6.1 sets for every package.
 
 ## Progress
 
-- 2026-12-12, `wp7/fast-path-controls`, acceptance 3 in part. The
-  [resolver golden file](../../crates/eileen-intent/src/tests/golden.rs) covers the 16 fixed
-  safety and control phrases and "what time is it". Each has ten nearby phrases that must
-  reach the brain. The unit tests check both resolution paths, including "stop" beside
-  "stop recording" and requests with another clause. All five `eileen-intent` tests passed
-  on macOS, including `it::fuzz_corpus::command_grammar_corpus_replays` with 11 seeds.
-  The ten-minute Linux fuzz run is still due.
+- Live S1 must pass on the owner's PC before WP7 phase A starts (BUILD.md section 0).
+  Hold `wp7/fast-path-controls` as a draft until then and until the first pull request
+  replaces `SliceResolver` as specified above.
+- 2026-12-12, `wp7/fast-path-controls`, partial coverage of acceptance 3. The draft pins
+  the `intent` contract with its first producer. The
+  [resolver golden file](../../crates/eileen-intent/src/tests/golden.rs) pairs 16 fixed
+  safety and control phrases and "what time is it" with ten paraphrases each. Both resolver
+  methods leave the 170 unconfirmed paraphrases to the brain. The 114 separate controls
+  include negations, other targets and compound requests.
+- On macOS, 483 tests passed across `eileen-intent`, `eileen-contracts`, `eileen-core`
+  and `eileen-sim`, including the unchanged intent snapshot and 11 `command_grammar`
+  seeds. The WP1 amendment's simulator regression uses the real resolver. A plus sign
+  after "stop" or a zero-width space token in "stop recording" prevents a command.
+  Unnamed speech stays off the bus and named speech reaches the brain in both cases.
 - Next for acceptance 3 are cancellation by job name and ordinal, the remaining built-ins
-  and ambiguous slots, facts, follow-ups and learned-template checks. Pin the provisional
-  `intent` module once `wp0/machine-contracts` has landed its change to `modules.toml`.
-  After `wp2/s1-live`, make the composition root amendment and rerun the S1 stub scenario.
+  and ambiguous slots, facts, follow-ups, learned-template checks and the ten-minute
+  Linux `command_grammar` fuzz run.
 
 ## Surprises
 
