@@ -1133,6 +1133,7 @@ dependencies = [
  "clap",
  "eileen-contracts",
  "eileen-core",
+ "eileen-record",
  "eileen-rt",
  "eileen-stdx",
  "eileen-trace",
