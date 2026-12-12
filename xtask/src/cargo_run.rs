@@ -228,7 +228,7 @@ pub(crate) fn ci(guard_options: GuardOptions, out: &mut dyn Write) -> io::Result
     if ran == Ran::NoSlot {
         return finish(&ran, out);
     }
-    let lint = crate::lint_repo::main(&crate::repo_root(), out)?;
+    let lint = crate::lint_repo::main(&crate::repo_root(), None, out)?;
     let lint_passed = lint == ExitCode::SUCCESS;
     let code = finish(&ran, out)?;
     writeln!(out, "xtask: {}: lint-repo", if lint_passed { "passed" } else { "FAILED" })?;
@@ -314,7 +314,7 @@ pub(crate) fn pre_push(options: &PrePushOptions, out: &mut dyn Write) -> io::Res
     // Phase A: CI does not run `lint-repo` yet and `main` still has findings in WP10's crates
     // (docs/wp/WP0-foundation.md), so the hook reports them without blocking the push. It blocks
     // once phase B adds `lint-repo` to CI.
-    if crate::lint_repo::main(&crate::repo_root(), out)? != ExitCode::SUCCESS {
+    if crate::lint_repo::main(&crate::repo_root(), None, out)? != ExitCode::SUCCESS {
         writeln!(
             out,
             "xtask: lint-repo found problems (above); the push goes on, since CI does not run \
