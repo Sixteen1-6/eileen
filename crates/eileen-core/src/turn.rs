@@ -260,6 +260,18 @@ impl Turns {
         self.mic_in_use_elsewhere || self.hearing.is_some_and(|h| h.turn == turn && h.during_call)
     }
 
+    /// The only turn whose partials and final can still be accepted.
+    pub(crate) fn hearing(&self) -> Option<TurnId> {
+        self.hearing.map(|hearing| hearing.turn)
+    }
+
+    /// A call can overlap an open turn or the audio replayed under a new ID.
+    pub(crate) const fn mark_call_overlap(&mut self) {
+        if let Some(hearing) = &mut self.hearing {
+            hearing.during_call = true;
+        }
+    }
+
     /// Whether speech and earcons may sound (invariant 9).
     #[must_use]
     pub const fn audio_allowed(&self) -> bool {
@@ -333,9 +345,7 @@ impl Turns {
     pub fn set_mic_in_use_elsewhere(&mut self, in_use: bool, out: &mut Vec<Out>) {
         self.mic_in_use_elsewhere = in_use;
         if in_use {
-            if let Some(hearing) = &mut self.hearing {
-                hearing.during_call = true;
-            }
+            self.mark_call_overlap();
             self.stop(true, out);
         }
     }
@@ -344,18 +354,30 @@ impl Turns {
     /// Each earcon sounds outside the mute it confirms (invariant 9): the mute's before the
     /// change is announced, the unmute's after.
     pub fn set_mute(&mut self, muted: bool, out: &mut Vec<Out>) -> bool {
+        self.change_mute(muted, false, out)
+    }
+
+    /// A spoken mute can reach the core after the call that made it silent.
+    pub(crate) fn change_mute(
+        &mut self,
+        muted: bool,
+        during_call: bool,
+        out: &mut Vec<Out>,
+    ) -> bool {
         if self.muted == muted {
             return false;
         }
         if muted {
             self.stop(true, out);
-            self.earcon(Earcon::Muted, out);
+            if !during_call {
+                self.earcon(Earcon::Muted, out);
+            }
             self.hearing = None;
         }
         self.muted = muted;
         out.push(Out::Audio(AudioCmd::SetCapture(!muted)));
         out.push(Out::Muted(muted));
-        if !muted {
+        if !muted && !during_call {
             self.earcon(Earcon::Unmuted, out);
         }
         true

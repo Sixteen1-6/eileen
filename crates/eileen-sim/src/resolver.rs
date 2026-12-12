@@ -50,7 +50,7 @@ impl SimResolver {
 }
 
 /// Lower case, with punctuation off the ends of the words, as the core passes utterances.
-fn normalise(text: &str) -> String {
+pub(crate) fn normalise(text: &str) -> String {
     let words: Vec<String> = text
         .split_whitespace()
         .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase())

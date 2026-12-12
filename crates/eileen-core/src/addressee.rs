@@ -74,9 +74,10 @@ fn matches_name(said: &[String], name: &[String]) -> bool {
     said.len() == name.len() && said.iter().zip(name).all(|(word, part)| sounds_like(word, part))
 }
 
-/// Whether `word` sounds like `name`: equal, or the same Soundex code and a normalised
-/// Levenshtein distance under one third.
-pub(crate) fn sounds_like(word: &str, name: &str) -> bool {
+/// Whether one lower-case word sounds like one part of the assistant's name. The simulator
+/// shares this pronunciation test but checks the position of the name independently.
+#[must_use]
+pub fn sounds_like(word: &str, name: &str) -> bool {
     if word == name {
         return true;
     }

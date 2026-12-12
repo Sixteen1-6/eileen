@@ -1,6 +1,7 @@
 //! Announcements in their minimal form (BUILD.md section 2.5, "Announcements"): a job's
 //! completion, or its failure, waits in a bounded queue and is spoken, attributed to the route
-//! that did the work, once the user and Eileen have been quiet for a second.
+//! that did the work, once the user and Eileen have been quiet for a second. Outcomes during
+//! a call wait as counts for one summary. The workers' words stay out of that summary.
 
 use std::collections::VecDeque;
 
@@ -25,6 +26,22 @@ pub(crate) struct Announcement {
     pub(crate) text: String,
 }
 
+/// A job the user would ordinarily hear about. Losing an app's bridge tells us
+/// nothing about whether its render succeeded.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Outcome {
+    Completed,
+    Failed,
+    Lost,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct CallOutcomes {
+    completed: u32,
+    failed: u32,
+    lost: u32,
+}
+
 /// When the next announcement may be spoken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Due {
@@ -40,6 +57,7 @@ pub(crate) enum Due {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Queue {
     items: VecDeque<Announcement>,
+    call: CallOutcomes,
     quiet_since: Option<MonoTime>,
 }
 
@@ -50,6 +68,33 @@ impl Queue {
             self.items.pop_front();
         }
         self.items.push_back(announcement);
+    }
+
+    /// Constant space even if more jobs end during the call than the queue holds.
+    pub(crate) const fn hold(&mut self, outcome: Outcome) {
+        let count = match outcome {
+            Outcome::Completed => &mut self.call.completed,
+            Outcome::Failed => &mut self.call.failed,
+            Outcome::Lost => &mut self.call.lost,
+        };
+        *count = count.saturating_add(1);
+    }
+
+    /// The first quiet moment after release consumes all the counts together.
+    pub(crate) fn take_summary(&mut self) -> Option<String> {
+        let CallOutcomes { completed, failed, lost } = std::mem::take(&mut self.call);
+        let jobs = |n| if n == 1 { "1 job".to_owned() } else { format!("{n} jobs") };
+        let mut parts = Vec::new();
+        if completed > 0 {
+            parts.push(format!("{} completed", jobs(completed)));
+        }
+        if failed > 0 {
+            parts.push(format!("{} failed", jobs(failed)));
+        }
+        if lost > 0 {
+            parts.push(format!("I lost track of {}", jobs(lost)));
+        }
+        (!parts.is_empty()).then(|| format!("During the call, {}.", parts.join(" and ")))
     }
 
     /// Records whether the conversation is quiet at `now`.
@@ -65,7 +110,8 @@ impl Queue {
 
     /// When the next announcement may be spoken.
     pub(crate) fn due(&self, now: MonoTime) -> Due {
-        let Some(since) = self.quiet_since.filter(|_| !self.items.is_empty()) else {
+        let pending = !self.items.is_empty() || self.call != CallOutcomes::default();
+        let Some(since) = self.quiet_since.filter(|_| pending) else {
             return Due::Never;
         };
         let at = MonoTime(since.0.saturating_add(QUIET_NS));
@@ -143,7 +189,9 @@ fn first_sentence(text: &str) -> String {
 mod tests {
     use eileen_contracts::ids::{JobId, MonoTime};
 
-    use super::{Announcement, CAPACITY, Due, QUIET_NS, Queue, completed, failed, gathered, lost};
+    use super::{
+        Announcement, CAPACITY, Due, Outcome, QUIET_NS, Queue, completed, failed, gathered, lost,
+    };
 
     fn line(n: u64) -> Announcement {
         Announcement { job: JobId::from_parts(n, u128::from(n)), text: format!("line {n}") }
@@ -158,6 +206,23 @@ mod tests {
         let kept: Vec<Announcement> = std::iter::from_fn(|| queue.pop()).collect();
         assert_eq!(kept.len(), CAPACITY, "bounded");
         assert_eq!(kept.first(), Some(&line(6)), "the newest four are kept, oldest first");
+    }
+
+    #[test]
+    fn call_counts_outlast_the_queue_without_displacing_other_announcements() {
+        let mut queue = Queue::default();
+        queue.push(line(1));
+        for _ in 0..10 {
+            queue.hold(Outcome::Completed);
+        }
+        queue.hold(Outcome::Lost);
+        assert_eq!(
+            queue.take_summary().as_deref(),
+            Some("During the call, 10 jobs completed and I lost track of 1 job.")
+        );
+        assert_eq!(queue.take_summary(), None);
+        assert_eq!(queue.pop(), Some(line(1)));
+        assert_eq!(queue.pop(), None);
     }
 
     #[test]

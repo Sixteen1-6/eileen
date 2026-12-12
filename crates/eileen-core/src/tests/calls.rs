@@ -1,14 +1,20 @@
 //! Another app using the microphone through `Core::step` (BUILD.md section 2.8).
 
-use eileen_contracts::bus::BusEvent;
+use eileen_contracts::bus::{BusEvent, SpeakCause};
+use eileen_contracts::connectors::SidecarEvent;
 use eileen_contracts::core_io::{ActivityEvent, AudioCmd, Effect, Input, PlaybackEvent, UserInput};
+use eileen_contracts::harness::WorkerEvent;
 use eileen_contracts::hud::MicState;
-use eileen_contracts::ids::TurnId;
+use eileen_contracts::ids::{MonoTime, Personal, TurnId};
 use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
+use serde_json::json;
 
-use super::jobs::{finished, init};
-use super::steering::{announcements, start};
-use super::{Harness, ask_brain, brain_turn, delta, done, end_of_turn, events, spoken};
+use super::jobs::{BRAIN, addressed, dispatch_from, finished, init};
+use super::steering::{accepted_all, job_args, row, start};
+use super::{
+    Harness, ask_brain, brain_turn, delta, done, end_of_turn, events, ready, speech, spoken,
+    timer_set,
+};
 use crate::CoreConfig;
 
 const fn microphone(taken: bool) -> Input {
@@ -96,6 +102,131 @@ fn a_call_ending_before_the_final_transcript_does_not_authorize_an_unnamed_comma
 }
 
 #[test]
+fn muting_retires_the_open_call_turn_even_after_unmute() {
+    let mut h = Harness::new();
+    let turn = TurnId::from_parts(1, 1);
+    h.step(microphone(true));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    h.step(Input::User(UserInput::SetMute(true)));
+    assert!(h.core.handled.contains(turn), "retired before any late event");
+    h.step(microphone(false));
+    h.step(Input::User(UserInput::SetMute(false)));
+    let late = h.step(Input::Voice(end_of_turn(turn, "mute")));
+    assert!(late.is_empty(), "no command or transcript from the retired turn: {late:?}");
+    assert!(!h.core.turns().muted());
+}
+
+#[test]
+fn a_start_received_while_muted_cannot_reopen_after_release() {
+    let mut h = Harness::new();
+    let turn = TurnId::from_parts(1, 1);
+    h.step(Input::User(UserInput::SetMute(true)));
+    h.step(microphone(true));
+    let start = Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false });
+    h.step(start.clone());
+    h.step(microphone(false));
+    h.step(Input::User(UserInput::SetMute(false)));
+    h.step(start);
+    let effects = h.step(Input::Voice(end_of_turn(turn, "Eileen, mute")));
+    assert!(effects.is_empty(), "speech while muted is retired even if named: {effects:?}");
+    assert!(!h.core.turns().muted());
+}
+
+#[test]
+fn a_call_partial_without_a_start_cannot_leak_a_late_command() {
+    let mut h = Harness::new();
+    let turn = TurnId::from_parts(1, 1);
+    h.step(microphone(true));
+    h.step(Input::Voice(VoiceEvent::Partial {
+        turn,
+        text: Personal::new("mute".to_owned()),
+        stable: true,
+    }));
+    assert!(h.core.partial.is_none(), "no partial words retained");
+    h.step(microphone(false));
+    assert!(h.core.turns().heard_during_call(turn), "the partial identified the turn");
+    let late = h.step(Input::Voice(end_of_turn(turn, "mute")));
+    assert!(late.is_empty(), "the partial was heard during a call: {late:?}");
+    assert!(!h.core.turns().muted());
+    assert_eq!(spoken(&h.say("what time is it")).len(), 1, "ordinary speech resumes");
+}
+
+#[test]
+fn an_unmatched_final_cannot_close_a_private_turn_or_change_capture() {
+    let mut h = Harness::new();
+    let turn = TurnId::from_parts(1, 1);
+    h.step(microphone(true));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    h.step(microphone(false));
+    let stray = h.step(Input::Voice(end_of_turn(TurnId::from_parts(2, 2), "mute")));
+    assert!(stray.is_empty(), "unmatched final: {stray:?}");
+    let effects = h.step(Input::Voice(end_of_turn(turn, "Eileen, what time is it?")));
+    assert_silent(&effects);
+    assert!(!events(&effects).iter().any(|e| matches!(e, BusEvent::Heard { .. })));
+    assert_eq!(h.hud_line(), Some("It's 3:05 pm."));
+}
+
+#[test]
+fn a_replay_after_a_call_keeps_the_new_turn_private() {
+    let mut h = Harness::new();
+    h.step(microphone(true));
+    let old = TurnId::from_parts(1, 1);
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn: old, source: 0, replayed: false }));
+    let down = h.step(speech(SidecarEvent::Exited { code: Some(1) }));
+    let (restart, _) = timer_set(&down).expect("restart scheduled");
+    h.step(microphone(false));
+    h.wait(1_000);
+    h.step(Input::Timer(restart));
+    h.step(speech(ready()));
+
+    let turn = TurnId::from_parts(2, 2);
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: true }));
+    h.step(Input::Voice(VoiceEvent::Partial {
+        turn,
+        text: Personal::new("Eileen, use".to_owned()),
+        stable: false,
+    }));
+    assert!(h.core.partial.is_none(), "replayed words stay private");
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    let effects = h.step(Input::Voice(end_of_turn(turn, "Eileen, use the fast model")));
+    assert_eq!(brain_turn(&effects).unwrap().0, turn, "the named turn still works");
+    assert!(!events(&effects).iter().any(|e| matches!(e, BusEvent::Heard { .. })));
+    assert_silent(&effects);
+    let mut args = job_args("research", "the price check");
+    args["model"] = json!("fast");
+    let dispatch = h.step(dispatch_from(BRAIN, addressed(turn), args));
+    let job = row(&h, accepted_all(&dispatch)[0].0);
+    assert_eq!(job.model, "fast");
+    assert_eq!(job.override_words, None, "no transcript in the job");
+    assert_silent(&h.step(delta(turn, "Checking now. ")));
+    h.step(done(turn));
+    assert_eq!(h.hud_line(), Some("Checking now."));
+
+    let next = TurnId::from_parts(3, 3);
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn: next, source: 0, replayed: true }));
+    let replay = h.step(Input::Voice(end_of_turn(next, "mute")));
+    assert!(replay.is_empty(), "the next replay still needs a leading name: {replay:?}");
+    assert_eq!(spoken(&h.say("what time is it")).len(), 1, "live speech resumes");
+    let later = TurnId::from_parts(4, 4);
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn: later, source: 0, replayed: true }));
+    let fresh = h.step(Input::Voice(end_of_turn(later, "Eileen, what time is it?")));
+    assert_eq!(spoken(&fresh).len(), 1, "later replays no longer include the call");
+}
+
+#[test]
+fn a_delayed_call_mute_stops_capture_without_an_earcon() {
+    let mut h = Harness::new();
+    let turn = TurnId::from_parts(1, 1);
+    h.step(microphone(true));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    h.step(microphone(false));
+    let effects = h.step(Input::Voice(end_of_turn(turn, "Eileen, mute")));
+    assert!(effects.contains(&Effect::Audio(AudioCmd::SetCapture(false))));
+    assert_eq!(h.mic(), Some(&MicState::Muted));
+    assert_silent(&effects);
+}
+
+#[test]
 fn a_new_brain_reply_during_a_call_is_silent_from_routing_to_its_last_clause() {
     let mut h = Harness::new();
     h.step(microphone(true));
@@ -117,9 +248,23 @@ fn a_reply_to_a_call_request_stays_on_screen_when_its_first_clause_arrives_after
     let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
     h.step(delta(turn, "Rivers carry "));
     h.step(microphone(false));
+    assert_eq!(h.hud_line(), Some("Thinking..."), "still waiting for the first clause");
     assert_silent(&h.step(delta(turn, "water. ")));
     assert_silent(&h.step(done(turn)));
     assert_eq!(h.hud_line(), Some("Rivers carry water."), "one private reply");
+}
+
+#[test]
+fn a_call_request_routed_after_release_has_a_visual_cue() {
+    let mut h = Harness::new();
+    let turn = TurnId::from_parts(1, 1);
+    h.step(microphone(true));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    h.step(microphone(false));
+    assert_silent(&h.step(Input::Voice(end_of_turn(turn, "Eileen, tell me about rivers"))));
+    assert_eq!(h.hud_line(), Some("Thinking..."));
+    assert_silent(&h.step(delta(turn, "Rivers carry water. ")));
+    assert_eq!(h.hud_line(), Some("Rivers carry water."));
 }
 
 #[test]
@@ -140,13 +285,59 @@ fn mute_and_unmute_during_a_call_change_capture_silently() {
 }
 
 #[test]
-fn a_completion_during_a_call_is_shown_instead_of_queued_for_speech() {
+fn call_outcomes_are_summarised_once_after_a_second_of_quiet() {
     let mut h = Harness::new();
     let (_, session) = start(&mut h, "general", "the report");
+    let (_, other) = start(&mut h, "research", "the price check");
     h.step(Input::Worker(session, init()));
+    h.step(Input::Worker(other, init()));
     h.step(microphone(true));
     assert_silent(&h.step(Input::Worker(session, finished())));
     assert_eq!(h.hud_line(), Some("The report is done. Claude says: Done."), "on screen");
-    assert!(announcements(&mut h).is_empty(), "no replay of the line after the call");
+    assert_silent(&h.step(Input::Worker(other, WorkerEvent::Exited { code: Some(1) })));
+    assert!(h.hud_line().unwrap().contains("failed"), "the failure is visible too");
+    h.wait(2_000);
+    let released = h.step(microphone(false));
+    assert_silent(&released);
+    let (timer, at) = timer_set(&released).expect("summary waits for quiet after release");
+    assert_eq!(at, MonoTime((h.now_ms + 1_000) * 1_000_000));
+    h.wait(1_000);
+    let effects = h.step(Input::Timer(timer));
+    assert!(
+        events(&effects).iter().any(|e| matches!(
+            e, BusEvent::Speaking { cause: SpeakCause::Announcement, text, .. }
+            if text == "During the call, 1 job completed and 1 job failed."
+        )),
+        "one summary without the workers' words: {effects:?}"
+    );
+    let (speak, clauses) = spoken(&effects).remove(0);
+    for clause in 0..u16::try_from(clauses.len()).unwrap() {
+        h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause, chars: 10, samples: 100 }));
+    }
+    h.step(Input::Playback(PlaybackEvent::Drained { speak }));
+    assert!(h.core.turns().quiet());
+    h.wait(2_000);
+    assert_silent(&h.step(Input::Timer(timer)));
+}
+
+#[test]
+fn a_job_notice_between_call_reply_clauses_keeps_the_whole_reply() {
+    let mut h = Harness::new();
+    let (job, session) = start(&mut h, "general", "the report");
+    h.step(Input::Worker(session, init()));
+    h.step(microphone(true));
+    let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
+    h.step(delta(turn, "Rivers carry water. They shape "));
+    assert_silent(&h.step(Input::Worker(session, finished())));
+    assert_eq!(h.hud_line(), Some("Rivers carry water."));
+    assert!(h.hud.as_ref().unwrap().jobs.iter().any(|notice| notice.id == job));
     assert_silent(&h.step(microphone(false)));
+    h.wait(1_500);
+    assert_silent(&h.step(delta(turn, "valleys.")));
+    let ended = h.step(done(turn));
+    assert_eq!(h.hud_line(), Some("Rivers carry water. They shape valleys."));
+    let (timer, _) = timer_set(&ended).expect("the summary waits for the reply");
+    h.wait(1_000);
+    let summary = spoken(&h.step(Input::Timer(timer)));
+    assert_eq!(summary[0].1.join(" "), "During the call, 1 job completed.");
 }

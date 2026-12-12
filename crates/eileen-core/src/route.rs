@@ -32,7 +32,7 @@ const NOT_BUILT: &str = "I can't do that yet.";
 /// again.
 const HANDLED_KEPT: usize = 8;
 
-/// The speech turns already routed, or dropped when speech went down, newest last, at most
+/// The speech turns already routed or retired, newest last, at most
 /// `HANDLED_KEPT`.
 #[derive(Debug, Default)]
 pub(crate) struct Handled(VecDeque<TurnId>);
@@ -144,16 +144,19 @@ pub(crate) struct Routed<'t> {
 }
 
 impl Core {
-    /// The speech process's final transcript of `turn`. A turn already handled is not routed
-    /// again.
+    /// An unmatched final has no reliable call or replay history. It must not close a
+    /// different turn that is still being heard.
     pub(crate) fn end_of_turn(&mut self, cx: &mut Cx<'_>, turn: TurnId, text: &str) {
-        if !self.handled.first_time(turn) {
+        if !self.handled.first_time(turn) || self.turns.hearing() != Some(turn) {
             return;
         }
         self.partial = None;
-        if !self.turns.muted() {
-            self.utterance(cx, turn, text, TurnSource::Voice);
+        if !self.turns.heard_during_call(turn) {
+            // The ring replays in capture order. A confirmed live turn after release
+            // puts all the call audio behind the replay cursor.
+            self.replay_may_include_call = false;
         }
+        self.utterance(cx, turn, text, TurnSource::Voice);
         self.turns.end_of_turn();
     }
 
@@ -270,9 +273,9 @@ impl Core {
             self.interrupt_brain(cx);
         }
         match fast {
-            Fast::Mute => self.set_mute(cx, true),
+            Fast::Mute => self.set_mute(cx, true, routed.during_call),
             Fast::Unmute if refused => {}
-            Fast::Unmute => self.set_mute(cx, false),
+            Fast::Unmute => self.set_mute(cx, false, routed.during_call),
             Fast::Stop => self.stop_speaking(cx, true),
             Fast::Cancel(job) => {
                 self.stop_speaking(cx, true);

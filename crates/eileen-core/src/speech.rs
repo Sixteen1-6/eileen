@@ -204,14 +204,21 @@ impl Core {
         self.apply(cx, out);
     }
 
-    /// Muting stops capture and clears the partial transcript. During a call the HUD alone
-    /// confirms the change.
-    pub(crate) fn set_mute(&mut self, cx: &mut Cx<'_>, muted: bool) {
-        let mut out = Vec::new();
-        self.turns.set_mute(muted, &mut out);
-        if muted {
-            self.partial = None;
+    /// Ignore late events for a turn cut off by mute, speech loss or a newer turn.
+    pub(crate) fn retire_hearing(&mut self) {
+        if let Some(open) = self.turns.end_of_turn() {
+            self.handled.first_time(open);
         }
+        self.partial = None;
+    }
+
+    /// Muting stops capture. A call command is confirmed only on the HUD.
+    pub(crate) fn set_mute(&mut self, cx: &mut Cx<'_>, muted: bool, during_call: bool) {
+        if muted {
+            self.retire_hearing();
+        }
+        let mut out = Vec::new();
+        self.turns.change_mute(muted, during_call, &mut out);
         self.apply(cx, out);
     }
 
@@ -225,7 +232,9 @@ impl Core {
             Due::Never => {}
             Due::At(at) => self.timers.set(cx, TimerKind::Announce, at),
             Due::Now => {
-                if let Some(next) = self.announcements.pop() {
+                if let Some(summary) = self.announcements.take_summary() {
+                    self.say(cx, Owner::default(), SpeakCause::Announcement, &summary);
+                } else if let Some(next) = self.announcements.pop() {
                     self.say(cx, Owner::job(next.job), SpeakCause::Announcement, &next.text);
                 }
             }

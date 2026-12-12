@@ -5,8 +5,9 @@
 
 use eileen_contracts::config::HudConfig;
 use eileen_contracts::core_io::Effect;
-use eileen_contracts::hud::{HudLayout, HudState, Indicators};
-use eileen_contracts::ids::TraceCtx;
+use eileen_contracts::hud::{HudJob, HudLayout, HudState, Indicators};
+use eileen_contracts::ids::{TraceCtx, Untrusted};
+use eileen_contracts::jobs::Job;
 
 use crate::speech::Owner;
 use crate::{Core, Cx};
@@ -31,11 +32,29 @@ pub(crate) struct Hud {
     owner: Owner,
     /// The line was cut at its limit and takes no more.
     full: bool,
+    /// The latest job notice during a call, separate from the streamed reply.
+    notice: Option<HudJob>,
     /// The state last sent, so an unchanged one is not sent again.
     sent: Option<HudState>,
 }
 
 impl Hud {
+    /// Keep the reply's owner and all its clauses when a job ends mid-answer.
+    pub(crate) fn job_notice(&mut self, job: &Job, mut text: String) {
+        text.truncate(text.floor_char_boundary(LINE_MAX_BYTES));
+        self.notice = Some(HudJob {
+            id: job.id,
+            name: crate::job::cut(&job.name, 160),
+            ordinal: job.ordinal,
+            route: job.route.display_name().to_owned(),
+            status: job.status,
+            line: Some(Untrusted::new(text)),
+            pct: job.progress_pct,
+            focus: false,
+            paused: false,
+        });
+    }
+
     /// Shows `text` as a new line belonging to `owner`; empty text changes nothing.
     pub(crate) fn show(&mut self, owner: Owner, text: &str) {
         let text = text.trim();
@@ -127,18 +146,31 @@ const fn layout(config: HudConfig) -> HudLayout {
 impl Core {
     /// After every step: sends the HUD state when it changed.
     pub(crate) fn refresh_hud(&mut self, cx: &mut Cx<'_>) {
+        let in_call = self.turns.mic_in_use_elsewhere();
+        if !in_call {
+            self.hud.notice = None;
+        }
+        // The visual routing cue lasts until the first clause, even across release.
+        let mut speaking = self.hud.line.clone().or_else(|| {
+            (self.turns.thinking().is_some() && (in_call || self.brain.during_call()))
+                .then(|| "Thinking...".to_owned())
+        });
+        let mut jobs = Vec::new();
+        if let Some(notice) = &self.hud.notice {
+            if speaking.is_some() {
+                jobs.push(notice.clone());
+            } else {
+                speaking = notice.line.as_ref().map(|line| line.get().clone());
+            }
+        }
         let state = HudState {
             v: STATE_VERSION,
             layout: layout(self.config.config.hud),
             mic: self.mic_state(),
             conversation: None,
             heard: None,
-            // During a call the HUD takes the place of the routing earcon until text arrives.
-            speaking: self.hud.line.clone().or_else(|| {
-                (self.turns.mic_in_use_elsewhere() && self.turns.thinking().is_some())
-                    .then(|| "Thinking...".to_owned())
-            }),
-            jobs: Vec::new(),
+            speaking,
+            jobs,
             approvals: Vec::new(),
             intent: None,
             input_lock: None,

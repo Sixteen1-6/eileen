@@ -340,16 +340,22 @@ Every pull request also meets the rules section 6.1 sets for every package.
   provisional D79 line. The code and its tests are in items 2 and 4 of Next.
 - `wp1/mic-in-use-elsewhere` (#152): section 2.8's call rule. On `MicInUseElsewhere(true)`,
   `Turns` stops playback and cancels synthesis. Capture and the user's mute setting stay as
-  they were. The HUD shows the unheard words and the rest of that reply, even if it finishes
-  after release. During the call it also shows new replies, routing and mute feedback, and
-  job announcements. Only speech beginning with the name reaches the resolver. Its transcript
-  stays off the bus and out of job overrides, even if it arrives after the call.
-  `MicInUseElsewhere(false)` allows new speech when unmuted and ready. The core tests are in
-  `tests::calls`, `tests::router`, `addressee::tests` and `turn::tests`. In
-  `eileen-sim::it::barge_in` the device gets no more samples of the interrupted answer, and a
-  new request after release plays aloud. The new step in `turn::exhaustive` alternates taking
-  and releasing the microphone. Invariant 9 catches a machine that ignores the call on the
-  next playback tick.
+  they were. Only speech beginning with the name or a calibrated alias reaches the resolver.
+  Its transcript stays off the bus and out of job overrides, even across microphone release.
+  The HUD shows the unheard words and the rest of the reply. The routing cue stays until the
+  first clause arrives. A delayed mute stops capture with only the HUD as confirmation.
+  The latest job notice uses the job row when the reply line is busy. Three counters keep
+  completions, failures and jobs Eileen lost track of for one summary after release and a
+  second of quiet. `MicInUseElsewhere(false)` allows new speech when unmuted and ready.
+  The core tests are in `tests::calls`, `tests::router`, `announce::tests`, `addressee::tests`
+  and `turn::tests`. In `eileen-sim::it::barge_in` playback stops, unnamed and trailing-name
+  commands do nothing, an alias works on replay after a crash and a fresh request plays aloud.
+  The world checks invariant 9 by turn ID at every step, even without an audio trace.
+  `world::tests::invariant_9_catches_a_silent_route_without_a_leading_name` injects a bad
+  fast-path route. The regressions `muted-call-partial.toml` and `muted-call-speech-end.toml`
+  cover a second start after unmute for an ID first seen while muted. The new step in
+  `turn::exhaustive` alternates taking and releasing the microphone. Invariant 9 catches
+  continued playback on the next tick.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
@@ -467,6 +473,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - The core strips the assistant's name before it calls the resolver and passes the lower-cased
   words that remain. A spoken turn during a call needs the name first. Otherwise the name can
   come first or last.
+- A dropped speech start can leave a partial or speech end as the first sign of a call turn.
+  The core remembers its ID alone. Mute, speech loss and a newer turn retire the open ID.
+  A final with no matching open turn is discarded because its origin is unknown. The speech
+  ring replays unconfirmed audio in order under new IDs. After a call, replayed starts keep
+  the call rules until a fresh live turn finishes and confirms the audio through that turn.
 - A worker session's `SessionSpec` leaves the hook and shim endpoints empty for the runtime to
   fill at spawn (it mints the tokens), and names its working folder `run/<session>/cwd`
   relative to the data directory.

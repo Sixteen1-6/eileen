@@ -63,6 +63,11 @@ pub(crate) struct Live {
 }
 
 impl Brain {
+    /// Whether the request in flight came from a call, even if the call has ended.
+    pub(crate) fn during_call(&self) -> bool {
+        self.live.as_ref().is_some_and(|live| matches!(live.transcript, Transcript::DuringCall))
+    }
+
     /// The turn in flight and the authority the core sent it with.
     pub(crate) fn live_turn(&self) -> Option<(TurnId, TurnAuthority)> {
         self.live.as_ref().map(|live| (live.turn, live.authority))
