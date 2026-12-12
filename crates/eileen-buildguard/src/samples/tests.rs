@@ -8,11 +8,13 @@ use std::io::{self, ErrorKind};
 use std::path::PathBuf;
 
 use super::{
-    Baseline, HOURS_FILE, HOURS_TRIM_BYTES, HourSummary, LimitSource, PagingWindow, Sample, Source,
-    Store, USUAL_DAYS, USUAL_MIN_HOURS, USUAL_MIN_SAMPLES, Usual, auto_paging_limit,
-    machine_root_from, p75_plus_25, percentile, plus_25, usual_of,
+    Baseline, HOURS_FILE, HOURS_TRIM_BYTES, HourSummary, LimitSource, PagingWindow, SAMPLES_FILE,
+    SAMPLES_KEEP, SAMPLES_TRIM_BYTES, Sample, Source, Store, USUAL_DAYS, USUAL_MIN_HOURS,
+    USUAL_MIN_SAMPLES, Usual, append_line, auto_paging_limit, machine_root_from, p75_plus_25,
+    percentile, plus_25, trim, usual_of,
 };
-use crate::clock::ManualClock;
+use crate::baseline::{compute_baseline, hours_covered};
+use crate::clock::{ManualClock, millis};
 use crate::slots::{Holder, Slot, try_take_slot};
 
 /// The machine root a process with exactly these variables would use.
@@ -42,6 +44,24 @@ fn the_machine_root_follows_each_platforms_rule() {
                 "without LOCALAPPDATA there is no root on Windows, whatever {what} says"
             );
         }
+    } else if cfg!(target_os = "macos") {
+        assert_eq!(
+            state.unwrap(),
+            PathBuf::from("h/Library/Application Support/eileen"),
+            "ignore XDG"
+        );
+        assert_eq!(
+            home.unwrap(),
+            PathBuf::from("home/Library/Application Support/eileen"),
+            "locks and the baseline must survive cache eviction"
+        );
+        assert_eq!(
+            root_with(&[("XDG_STATE_HOME", "state"), ("HOME", "")])
+                .as_ref()
+                .map_err(io::Error::kind),
+            Err(ErrorKind::NotFound),
+            "without HOME there must be no second set of locks"
+        );
     } else {
         assert_eq!(
             state.unwrap(),
@@ -81,6 +101,69 @@ fn lines_round_trip_in_the_documented_format() {
     let window =
         PagingWindow { at_ms: 30_000, paging_kb_s: 9, slot_held: false, src: Source::Runtime };
     assert_eq!(PagingWindow::from_line(&window.to_line()), Some(window), "window round trip");
+}
+
+#[test]
+fn trimming_skips_rewriting_an_oversized_file_of_recent_lines() {
+    let path =
+        std::env::temp_dir().join(format!("eileen-buildguard-samples-{}-trim", std::process::id()));
+    std::fs::write(&path, "expired\n1\n22\n333\n4444\n").unwrap();
+    let keep = |line: &str| line != "expired";
+    trim(&path, 16, keep).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "1\n22\n333\n4444\n", "drop expired");
+
+    // A complete record missing its newline still needs repair before the next append.
+    std::fs::write(&path, "1\n22\n333\n4444\n555").unwrap();
+    trim(&path, 16, keep).unwrap();
+    // An open handle sees the next append only if trim leaves the same file in place.
+    let original = std::fs::File::open(&path).unwrap();
+    trim(&path, 16, keep).unwrap();
+    append_line(&path, "6").unwrap();
+    let text = io::read_to_string(original).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(text, "1\n22\n333\n4444\n555\n6\n", "append without replacing the file");
+}
+
+#[test]
+fn trimming_preserves_the_baseline_across_a_long_build() {
+    let dir = std::env::temp_dir()
+        .join(format!("eileen-buildguard-samples-{}-baseline", std::process::id()));
+    let store = Store::at(&dir);
+    let path = store.path(SAMPLES_FILE);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let now = millis(SAMPLES_KEEP) + 1;
+    let free = Sample {
+        at_ms: 0,
+        avail_mb: 1_300,
+        headroom_mb: 1_500,
+        paging_kb_s: 1_000,
+        slot_held: false,
+        src: Source::Guard,
+    };
+    // Four hours at five-second intervals, starting exactly at the retention cutoff.
+    let mut text = String::new();
+    for i in 0..2_880 {
+        let reading = Sample { at_ms: 1 + i * 5_000, ..free };
+        writeln!(text, "{}", reading.to_line()).unwrap();
+    }
+    writeln!(text, "{}", free.to_line()).unwrap(); // One expired reading, out of order.
+    let held = Sample { at_ms: now - 5_000, slot_held: true, ..free };
+    let tail = format!("{}\n", held.to_line()).repeat(50_000);
+    assert!(u64::try_from(tail.len()).unwrap() > SAMPLES_TRIM_BYTES, "trigger trimming");
+    text.push_str(&tail);
+    std::fs::write(&path, text).unwrap();
+
+    let next = Sample { at_ms: now, headroom_mb: 4_000, paging_kb_s: 9_000, ..free };
+    store.append(&next, &ManualClock::new(now)).unwrap();
+    let samples = store.samples().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    let baseline = compute_baseline(&samples).unwrap();
+    assert_eq!(baseline.samples, 2_881, "the working day and the new reading");
+    assert_eq!(hours_covered(&samples), 5, "four earlier hours and the new hour");
+    assert_eq!(baseline.slot_held_excluded, 50_000, "held samples stay on record");
+    assert_eq!(baseline.slot0_paging_kb_s, 1_250, "the day's paging rate");
+    assert_eq!(baseline.recheck_paging_kb_s, 2_500, "twice the slot-0 limit");
+    assert_eq!(baseline.headroom_floor_mb, 1_500, "the day's headroom");
 }
 
 #[test]

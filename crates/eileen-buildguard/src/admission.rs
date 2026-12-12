@@ -370,11 +370,14 @@ pub fn past_peak(samples: &[Sample], started_ms: u64, now_ms: u64) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use proptest::prelude::*;
 
     use super::{
         Decision, Reason, Thresholds, View, decide_second_build, decide_slot0, jobs_for, past_peak,
     };
+    use crate::memory::MacPages;
     use crate::samples::{Sample, Source};
 
     fn sample(at_ms: u64, avail_mb: u32, headroom_mb: u32, paging_kb_s: u32) -> Sample {
@@ -386,6 +389,57 @@ mod tests {
             .map(|i| sample(100_000 + i * 5_000, avail_mb, headroom_mb, paging_kb_s))
             .collect();
         View::of(&samples, 130_001).unwrap()
+    }
+
+    fn macos_slot0(pages: &MacPages, seconds: u64, free_swap: u64) -> Decision {
+        let swap = [4 << 30, free_swap, (4 << 30) - free_swap, 16_384];
+        let s = pages
+            .sample(&MacPages::default(), Duration::from_secs(seconds), 16_384, 64 << 30, Ok(swap))
+            .unwrap();
+        decide_slot0(&view(s.avail_mb, s.headroom_mb, s.paging_kb_s), &Thresholds::DEFAULT, None)
+    }
+
+    #[test]
+    fn macos_slot0_refuses_swapins_with_no_pageouts() {
+        let pages = MacPages { free: 524_288, swapins: 654_235, ..MacPages::default() };
+        assert_eq!(
+            macos_slot0(&pages, 30, 0),
+            Decision::Refuse(Reason::Paging { avg_kb_s: 348_925, limit_kb_s: 5_000 }),
+            "swap reads alone can exceed the paging limit"
+        );
+    }
+
+    #[test]
+    fn macos_slot0_counts_purgeable_pages_once_at_the_headroom_floor() {
+        // Of 1,536 MiB inactive, 1,280 MiB are file-backed and 256 MiB are purgeable.
+        let pages =
+            MacPages { free: 16_384, external: 81_920, purgeable: 16_384, ..MacPages::default() };
+        assert_eq!(
+            macos_slot0(&pages, 5, 2 << 30),
+            Decision::Refuse(Reason::Headroom {
+                headroom_mb: 3_840,
+                estimate_mb: 2_048,
+                floor_mb: 2_048,
+            }),
+            "counting the purgeable 256 MiB twice would admit two jobs"
+        );
+    }
+
+    #[test]
+    fn macos_slot0_checks_both_free_swap_and_pageins() {
+        let decide = |free_swap, pageins| {
+            let pages = MacPages { free: 131_072, pageins, ..MacPages::default() };
+            macos_slot0(&pages, 5, free_swap)
+        };
+        assert_eq!(decide(2 << 30, 1_562), Decision::Admit { jobs: 2 }, "at the headroom floor");
+        assert!(
+            matches!(decide(2 << 30, 1_563), Decision::Refuse(Reason::Paging { .. })),
+            "one more pagein puts the average over 5,000 KB/s"
+        );
+        assert!(
+            matches!(decide((2 << 30) - 1, 0), Decision::Refuse(Reason::Headroom { .. })),
+            "one byte less would leave less than 2 GB after the build"
+        );
     }
 
     #[test]

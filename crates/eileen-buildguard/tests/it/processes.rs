@@ -139,6 +139,7 @@ fn kill_stale_frees_a_dead_holders_slot() {
         "its holder is recorded"
     );
     assert!(slots::is_slot_held(&machine, Slot::Zero).unwrap(), "held");
+    assert_eq!(slots::list(&machine).unwrap()[0].holder_alive, Some(true), "live holder");
     holder.kill().unwrap();
     holder.wait().unwrap();
     wait_until_free(&machine, "build-slot-0.lock");
