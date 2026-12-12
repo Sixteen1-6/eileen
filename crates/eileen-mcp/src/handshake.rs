@@ -27,14 +27,18 @@ pub fn answer(line: &str) -> Option<String> {
     let Ok(message) = serde_json::from_str::<Value>(line) else {
         return Some(failure(&Value::Null, PARSE_ERROR, "parse error"));
     };
-    let Some(method) = message.get("method").and_then(Value::as_str) else {
-        if message.get("result").is_some() || message.get("error").is_some() {
-            return None;
-        }
-        let id = message.get("id").unwrap_or(&Value::Null);
-        return Some(failure(id, INVALID_REQUEST, "invalid request"));
+    let method = message.get("method").and_then(Value::as_str);
+    if method.is_none() && (message.get("result").is_some() || message.get("error").is_some()) {
+        return None;
+    }
+    let id = message.get("id");
+    if matches!(id, Some(Value::Bool(_) | Value::Array(_) | Value::Object(_))) {
+        return Some(failure(&Value::Null, INVALID_REQUEST, "invalid request"));
+    }
+    let Some(method) = method else {
+        return Some(failure(id.unwrap_or(&Value::Null), INVALID_REQUEST, "invalid request"));
     };
-    let id = message.get("id")?;
+    let id = id?;
     Some(match method {
         "initialize" => success(
             id,
@@ -91,6 +95,28 @@ mod tests {
         let reply = reply(r#"{"jsonrpc":"2.0","id":0,"method":"server/discover"}"#);
         assert_eq!(reply["error"]["code"], -32_601, "method not found");
         assert!(reply.get("result").is_none(), "no result");
+    }
+
+    #[test]
+    fn malformed_ids_get_invalid_request_with_a_null_id() {
+        for line in [
+            r#"{"jsonrpc":"2.0","id":true,"method":"ping"}"#,
+            r#"{"jsonrpc":"2.0","id":[],"method":"initialize"}"#,
+            r#"{"jsonrpc":"2.0","id":{},"method":"server/discover"}"#,
+            r#"{"id":[]}"#,
+        ] {
+            let reply = reply(line);
+            assert_eq!(reply["error"]["code"], -32_600, "{line}");
+            assert_eq!(reply.get("id"), Some(&Value::Null), "{line}");
+            assert!(reply.get("result").is_none(), "{line}");
+        }
+    }
+
+    #[test]
+    fn an_explicit_null_id_still_gets_a_reply() {
+        let reply = reply(r#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#);
+        assert_eq!(reply.get("id"), Some(&Value::Null), "an explicit null id");
+        assert_eq!(reply["result"], serde_json::json!({}), "ping succeeds");
     }
 
     #[test]
