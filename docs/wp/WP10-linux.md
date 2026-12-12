@@ -174,9 +174,9 @@ each item says what it changes for WP10's files or plans:
   open. The Acceptance records below are what it reads.
 
 Open on 2026-12-12, with what each waits for. None has a review yet. Main requires a pull
-request to be up to date with it before it merges, and every WP10 pull request below was last
-brought up to date in November or October, so each needs `main` merged in first; D91 gives the
-owner's review time to WP12 first.
+request to be up to date with it before it merges, and every WP10 pull request below but this
+one, which merges in `main` at b86f96b, was last brought up to date in November or October, so
+each needs `main` merged in first; D91 gives the owner's review time to WP12 first.
 
 - WP10's own, opened on 2026-11-10 against `main` at 18f71fd:
   - #196 (`wp10/record-wave-6`, ready, into `main`): this pull request.
