@@ -24,6 +24,8 @@
 //!   `handshake::tests::the_discover_probe_gets_method_not_found`,
 //!   `handshake::tests::initialize_names_the_server_and_the_protocol_version` and
 //!   `handshake::tests::the_tool_list_is_empty`).
+//! - For a boolean, array or object id, the stub returns `-32600` with a null id
+//!   (`handshake::tests::malformed_ids_get_invalid_request_with_a_null_id`).
 //!
 //! # Boundaries
 //!
