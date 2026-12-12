@@ -1,14 +1,16 @@
 //! Eileen's speech process (BUILD.md sections 2.8, 3.3.7 and 4.2): voice activity, streaming
 //! recognition, end of turn, synthesis with the phrase cache, voices and cloning, the speaker
 //! check, the embedding model, and the speech pipe to the core. A lib and the `eileen-speech`
-//! binary. The [voice registry and command adapter](engine) work without native libraries.
-//! The binary remains a stub until WP4 wires the speech pipeline.
+//! binary. The [voice engine registry and command adapter](engine) work without native
+//! libraries; the binary is a stub, saying it is not built yet, until WP4 wires the pipeline.
 //!
 //! # Owns
 //!
 //! - The speech pipe of section 3.3.7 (length checked before any allocation), the plug-in
-//!   traits `VoiceActivity`, `Recognizer`, `TurnDetector` and [`engine::Synth`], and their engines.
-//!   External voice engines run through the supervisor and use the speech frames on stdio.
+//!   traits `VoiceActivity`, `Recognizer`, `TurnDetector` and [`engine::Synth`], and every
+//!   engine behind them, through `sherpa-onnx` and `ort` under the Windows target table; the
+//!   voice engine [`engine::Registry`] (decision D94) with its manifests, its selection by
+//!   `voice.engines.<voice>` and the one adapter that runs an external engine's command.
 //! - `models.toml`, `eileen-speech setup`, `bench`, `voice ...` and the transcript-injection
 //!   stub mode ([`cli`]).
 //! - The `speech_frame` fuzz target's entry (`fuzz_entry`).
@@ -28,6 +30,10 @@
 //! - No watermark stage runs with default settings (WP4 acceptance 11).
 //! - No GPL component in a release build (owner answer 12; check 13's license list for crates,
 //!   WP4 acceptance 11 for the native libraries).
+//! - A voice engine's command comes only from a manifest registered on this machine; a voice
+//!   setting selects a registered name (`engine::tests::a_voice_selects_only_a_registered_name`).
+//! - Every wait on an engine's command has a deadline, and audio that arrives after one never
+//!   reaches playback (`engine::command::tests::audio_ready_after_the_deadline_never_plays`).
 //!
 //! # Boundaries
 //!
@@ -39,15 +45,17 @@
 //!   over the pipe, or on rmcp, nor know vendor CLI flags (section 3.1); nor on any other `-win`
 //!   or `-linux` crate, or on `sherpa-onnx`, `ort` or `eileen-audio-win` outside the Windows
 //!   target table (check 15).
-//! - Wire types: the speech pipe's frames and JSON bodies (`eileen-contracts::speech`).
-//!   Only `Speak`, `Cancel`, PCM and `SpeakDone` cross a voice engine's pipes.
+//! - Wire types: the speech pipe's frames and JSON bodies (`eileen-contracts::speech`). A
+//!   voice engine's command reads `Speak` and `Cancel` and writes PCM, `ClauseReady` and
+//!   `SpeakDone` in the same frames over stdio. The manifest is TOML read here.
 //!
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-speech`.
-//! - Layers: neutral unit tests with a Rust engine on paused time, a supervised exit test,
-//!   `speech_frame` corpus replay (frames and manifests) and model tests under the exclusive
-//!   build slot.
+//! - Layers: neutral unit tests on Linux (pipe protocol, turn fusion, log-mel, clause splitter,
+//!   phrase cache, the engine registry, and the command adapter against a fake engine written
+//!   in Rust on paused time), a supervised process test of an engine that exits, the
+//!   `speech_frame` fuzz target, and model tests under the exclusive build slot.
 //! - A bug here starts as a turn that ended early, a misheard name, or a frame over its maximum.
 //!
 //! # Traps
@@ -55,11 +63,15 @@
 //! - `System32` holds an older `onnxruntime.dll` the loader searches first; `ort`'s
 //!   `copy-dylibs` puts the right one beside every test binary.
 //! - Model tests and benchmarks take the exclusive build slot (section 6.1 rule 2).
+//! - A command engine starts on its first utterance, inside the tokio runtime that drives it,
+//!   which needs I/O and timers. Paused-time tests cannot run a real process, because the
+//!   runtime jumps to the next deadline while it waits on the pipe.
 //!
 //! # Logs and tracing
 //!
-//! - None yet. WP4's spans are `speech.segment`, `turn.detect` and `tts.synth` from
-//!   `eileen_trace::names`, each taking its remote parent from the pipe's `TraceCtx`.
+//! - None of its own yet. WP4's spans are `speech.segment`, `turn.detect` and `tts.synth` from
+//!   `eileen_trace::names`, each taking its remote parent from the pipe's `TraceCtx`. The
+//!   supervisor logs a command engine's start and its stderr as the child `voice.engine`.
 //!
 //! # Do not change without a decision record
 //!

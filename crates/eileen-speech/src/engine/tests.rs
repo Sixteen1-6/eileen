@@ -1,61 +1,141 @@
-use eileen_contracts::ids::TraceCtx;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
 use eileen_contracts::speech::LanguageSupport;
 
-use super::{EngineError, EngineManifest, Registry, Synth, SynthFuture, Synthesis};
+use super::{
+    EngineError, EngineManifest, Needs, Pace, Registry, Sink, Synth, SynthFuture, Synthesis,
+    Utterance,
+};
 
-const MANIFEST: &str = r#"
-name = "drama-3"
-runtime = "mlx"
-model = "/models/drama 3"
-platforms = ["macos"]
+const HERE: &str = std::env::consts::OS;
+
+/// A command engine whose executable (this test binary) and model folder (this crate) exist.
+/// Literal TOML strings keep Windows paths as they are.
+fn manifest_for(os: &str, program: &str, model: &str) -> String {
+    format!(
+        "name = 'drama-3'
+runtime = 'mlx'
+model = '{model}'
+platforms = ['{os}']
 cloning = true
 streaming = true
-licence = "test only"
-command = ["/opt/voice bridge", "--stdio"]
-"#;
+licence = 'test only'
+command = ['{program}', '--stdio']
+"
+    )
+}
+
+fn program() -> String {
+    std::env::current_exe().unwrap().display().to_string()
+}
+
+fn model() -> String {
+    env!("CARGO_MANIFEST_DIR").to_owned()
+}
+
+fn manifest(os: &str) -> String {
+    manifest_for(os, &program(), &model())
+}
+
+fn other_os() -> &'static str {
+    if cfg!(windows) { "linux" } else { "windows" }
+}
 
 #[test]
 fn registers_a_validated_manifest_once() {
     let mut registry = Registry::default();
-    let manifest = EngineManifest::parse(MANIFEST).unwrap();
-    registry.register(manifest).unwrap();
-    let replacement = EngineManifest::parse(&MANIFEST.replace("mlx", "other")).unwrap();
-    assert!(matches!(registry.register(replacement), Err(EngineError::Duplicate)));
+    registry.register(EngineManifest::parse(&manifest(HERE)).unwrap()).unwrap();
+    let replacement = EngineManifest::parse(&manifest(HERE).replace("mlx", "other")).unwrap();
+    assert_eq!(registry.register(replacement), Err(EngineError::Duplicate), "names are unique");
     let original = registry.manifest("drama-3").unwrap();
-    assert_eq!(original.runtime, "mlx");
+    assert_eq!(original.runtime, "mlx", "the first registration stays");
     assert!(original.cloning && original.streaming, "both capabilities survived parsing");
-    assert_eq!(original.licence, "test only");
-    assert!(matches!(registry.build("unknown"), Err(EngineError::Unknown)));
+    assert_eq!(original.licence, "test only", "terms");
+    assert_eq!(original.languages, LanguageSupport::Listed(Vec::new()), "no language claimed");
+    assert!(registry.manifest("unknown").is_none(), "only registered names");
 }
 
 #[test]
 fn rejects_incomplete_or_ambiguous_manifests() {
+    let good = manifest(HERE);
+    let program = format!("'{}'", program());
     for bad in [
-        format!("{MANIFEST}{}", " ".repeat(16 * 1024)),
-        MANIFEST.replace("drama-3", "  "),
-        MANIFEST.replace("mlx", ""),
-        MANIFEST.replace("/models/drama 3", ""),
-        MANIFEST.replace("test only", " "),
-        MANIFEST.replace("\"macos\"", ""),
-        MANIFEST.replace("macos", "unknown"),
-        MANIFEST.replace("/opt/voice bridge", ""),
-        MANIFEST.replace("[\"/opt/voice bridge\", \"--stdio\"]", "[]"),
-        MANIFEST.replace("true", "1"),
-        MANIFEST.replace("cloning = true", ""),
-        MANIFEST.replace("--stdio", "\\u0000"),
-        MANIFEST.replace("streaming", "steaming"),
-        format!("{MANIFEST}name = 'again'"),
+        format!("{good}{}", " ".repeat(16 * 1024)),
+        good.replace("'drama-3'", "'  '"),
+        good.replace("drama-3", "Drama-3"),
+        good.replace("drama-3", "drama 3"),
+        good.replace("drama-3", "-drama"),
+        good.replace("drama-3", &"d".repeat(65)),
+        good.replace("'mlx'", "''"),
+        good.replace("'test only'", "' '"),
+        good.replace(&format!("'{HERE}'"), ""),
+        good.replace(&format!("'{HERE}'"), "'plan9'"),
+        good.replace(&format!("[{program}, '--stdio']"), "[]"),
+        good.replace(&program, "'bridge'"),
+        good.replace(&format!("'{}'", model()), "'models/drama'"),
+        good.replace("'--stdio'", r#""\u0000""#),
+        good.replace("cloning = true", "cloning = 1"),
+        good.replace("cloning = true", ""),
+        good.replace("streaming", "steaming"),
+        format!("{good}languages = []"),
+        format!("{good}languages = ['']"),
+        format!("{good}languages = 'some'"),
+        format!("{good}name = 'again'"),
     ] {
         assert!(EngineManifest::parse(&bad).is_err(), "accepted {bad}");
     }
 }
 
 #[test]
-fn checks_platform_before_starting_an_engine() {
-    let other = if cfg!(windows) { "linux" } else { "windows" };
+fn reads_language_claims() {
+    let any = EngineManifest::parse(&format!("{}languages = 'any'", manifest(HERE))).unwrap();
+    assert_eq!(any.languages, LanguageSupport::Any, "any language");
+    let listed = EngineManifest::parse(&format!("{}languages = ['en', 'zh']", manifest(HERE)));
+    let expected = LanguageSupport::Listed(vec!["en".to_owned(), "zh".to_owned()]);
+    assert_eq!(listed.unwrap().languages, expected, "the publisher's tags");
+}
+
+#[test]
+fn check_says_why_an_engine_cannot_serve_a_voice() {
     let mut registry = Registry::default();
-    registry.register(EngineManifest::parse(&MANIFEST.replace("macos", other)).unwrap()).unwrap();
-    assert!(matches!(registry.build("drama-3"), Err(EngineError::Platform)));
+    let entries = [
+        ("elsewhere", manifest(other_os())),
+        ("plain", manifest(HERE).replace("cloning = true", "cloning = false")),
+        ("no-command", manifest_for(HERE, &format!("{}.missing", program()), &model())),
+        ("no-model", manifest_for(HERE, &program(), &format!("{}.missing", model()))),
+        ("ready", manifest(HERE)),
+    ];
+    for (name, text) in entries {
+        let text = text.replace("drama-3", name);
+        registry.register(EngineManifest::parse(&text).unwrap()).unwrap();
+    }
+    let clone = Needs { cloning: true };
+    assert_eq!(registry.check("absent", Needs::default()).err(), Some(EngineError::Unknown));
+    assert_eq!(registry.check("elsewhere", Needs::default()).err(), Some(EngineError::Platform));
+    assert_eq!(registry.check("plain", clone).err(), Some(EngineError::Capability));
+    assert!(registry.check("plain", Needs::default()).is_ok(), "a stock voice needs no cloning");
+    assert_eq!(registry.check("no-command", clone).err(), Some(EngineError::CommandMissing));
+    assert_eq!(registry.check("no-model", clone).err(), Some(EngineError::ModelMissing));
+    assert_eq!(registry.check("ready", clone).map(|m| m.name.as_str()), Ok("ready"));
+    assert_eq!(registry.build("no-model", clone).err(), Some(EngineError::ModelMissing));
+}
+
+#[test]
+fn a_voice_selects_only_a_registered_name() {
+    let mut registry = Registry::default();
+    let text = format!("{}languages = ['en']", manifest(HERE));
+    registry.register(EngineManifest::parse(&text).unwrap()).unwrap();
+    let engines = BTreeMap::from([
+        ("sam".to_owned(), "drama-3".to_owned()),
+        ("ana".to_owned(), "ming-3".to_owned()),
+    ]);
+    let clone = Needs { cloning: true };
+    assert_eq!(registry.for_voice(&engines, "max", clone).err(), Some(EngineError::Unknown));
+    assert_eq!(registry.for_voice(&engines, "ana", clone).err(), Some(EngineError::Unknown));
+    // Building starts nothing, so no runtime is needed until the first utterance.
+    let synth = registry.for_voice(&engines, "sam", clone).unwrap();
+    assert_eq!(synth.languages(), &LanguageSupport::Listed(vec!["en".to_owned()]), "manifest");
 }
 
 struct Local(LanguageSupport);
@@ -65,12 +145,10 @@ impl Synth for Local {
         &self.0
     }
 
-    fn synthesize<'a>(
+    fn speak<'a>(
         &'a mut self,
-        _ctx: TraceCtx,
-        _voice: &'a str,
-        _clause: &'a str,
-        _emit: &'a mut (dyn FnMut(&[i16]) -> bool + Send),
+        _utterance: Utterance<'a>,
+        _sink: &'a mut Sink<'a>,
     ) -> SynthFuture<'a> {
         Box::pin(async { Ok(Synthesis::Cancelled) })
     }
@@ -78,15 +156,42 @@ impl Synth for Local {
 
 #[test]
 fn builds_an_in_process_adapter_from_its_manifest() {
-    let (metadata, _) = MANIFEST.split_once("command").unwrap();
-    let entry =
-        format!("{metadata}languages = ['en', 'fr']").replace("macos", std::env::consts::OS);
+    let text = manifest(HERE);
+    let (metadata, _) = text.split_once("\ncommand = ").unwrap();
+    let entry = format!("{metadata}languages = ['en', 'fr']").replace(&model(), "kokoro-v1");
     let mut registry = Registry::default();
-    registry
-        .register_with(EngineManifest::parse(&entry).unwrap(), |manifest| {
-            Ok(Box::new(Local(manifest.languages.clone())))
-        })
-        .unwrap();
-    let synth = registry.build("drama-3").unwrap();
-    assert_eq!(synth.languages(), &LanguageSupport::Listed(vec!["en".into(), "fr".into()]));
+    let local: super::Factory = |manifest| Ok(Box::new(Local(manifest.languages.clone())));
+    let command = EngineManifest::parse(&manifest(HERE)).unwrap();
+    assert_eq!(registry.register_with(command, local), Err(EngineError::Invalid("command")));
+    let built_in = EngineManifest::parse(&entry).unwrap();
+    assert_eq!(built_in.model.get(), "kokoro-v1", "a models.toml entry, not a path");
+    registry.register_with(built_in, local).unwrap();
+    let synth = registry.build("drama-3", Needs { cloning: true }).unwrap();
+    let tags = LanguageSupport::Listed(vec!["en".into(), "fr".into()]);
+    assert_eq!(synth.languages(), &tags, "the adapter came from its manifest");
+    let without_command = EngineManifest::parse(&entry.replace("drama-3", "other")).unwrap();
+    assert_eq!(registry.register(without_command), Err(EngineError::Invalid("command")));
+}
+
+#[test]
+fn the_pace_follows_the_real_time_thresholds() {
+    for (rtf, pace) in [
+        (0, Pace::Live),
+        (800, Pace::Live),
+        (801, Pace::Announcements),
+        (900, Pace::Announcements),
+        (901, Pace::WholeLine),
+        (u16::MAX, Pace::WholeLine),
+    ] {
+        assert_eq!(Pace::at(rtf), pace, "{rtf} per mille");
+    }
+}
+
+#[test]
+fn a_manifest_hides_its_paths_from_debug() {
+    let manifest = EngineManifest::parse(&manifest(HERE)).unwrap();
+    let shown = format!("{manifest:?}");
+    let model = PathBuf::from(model());
+    assert!(!shown.contains(&model.display().to_string()), "{shown}");
+    assert!(!shown.contains("--stdio"), "{shown}");
 }

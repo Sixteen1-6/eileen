@@ -271,10 +271,23 @@ encode and decode to the same value, since JSON spacing can change. In `eileen-s
 `it::fuzz_corpus` replays the seeds and any regressions and checks a byte-for-byte round trip
 for one seed of every kind. The ten-minute Linux fuzz run for acceptance 8 is still due.
 
-`wp4/voice-engine-registry` (depends on `amend/voice-engines-plug-and-play`) adds `Synth`,
-manifest validation, per-voice lookup and a supervised command adapter. Tests cover streamed
-PCM, cancellation, exit, bad frames, timeout and measured speed. The `speech_frame` target
-now exercises all three frame readers and the manifest parser.
+`wp4/voice-engine-registry` builds decision D94 (#249) in `eileen-speech::engine`. `Synth`
+takes an utterance's clauses and hands PCM and an end per clause to a sink that can cancel, with
+the real-time factor per clause and per utterance, and `Pace` applies section 2.8's 0.8 and 0.9
+thresholds. The `Registry` registers each engine under its manifest's name, and `check` gives
+the reason an engine cannot serve a voice: unknown, wrong platform, no cloning, command missing
+or model missing. One adapter runs a registered command through the supervisor on the first
+utterance and reuses it. It speaks the speech pipe's own frames over stdio: `Speak` with the
+core's `SpeakId`, PCM per clause number, `ClauseReady`, `SpeakDone` and `Cancel`. It bounds every
+wait, gives a fresh start 120 s more to load its model and marks that utterance's speed as cold,
+drops late PCM, replaces a command that cannot stop within 500 ms of a cancel without counting
+a failure, and restarts a failed command at most three times in ten minutes. Evidence:
+`engine::command::tests` plays a fake engine written in Rust over an in-memory pipe (a clause
+round trip, cancel mid-clause, an engine that exits, one that keeps exiting and one that died
+while idle, malformed frames, an engine slower than real time, a stall), and `it::engines` runs
+a real supervised process that exits. Still to do: the manifest type moves to `eileen-contracts` in
+an amendment (section 2.8 places it there, and the crate is WP0's), and the speech series
+wires the registry to `voice.engines`, `VoiceRealtime` and the watchdog.
 
 The speech series has not opened yet. When it does, `tts.synth` cannot take its remote `speak`
 parent from the command frame, since the audio component sends `span` 0 until the plan settles
@@ -664,6 +677,13 @@ which would fail the span-parent check in every simulation run.
   the workspace that compiles test targets, clippy over `--all-targets` included, so #174
   amends section 4.6 with a clippy run over libraries and binaries alone, the one check of the
   configuration that ships.
+- An external voice engine's command speaks the speech pipe's own frames over stdio, so the
+  types that cross its pipes are already in `eileen-contracts` and the pinned `speech` module
+  is unchanged. A `Speak` carries the core's `SpeakId` and the whole utterance, and a clause's
+  number is its place in `clauses`; PCM frames carry both, and `ClauseReady` and `SpeakDone` keep
+  their speech pipe meanings, as the end of a clause and of the utterance. `Synth` therefore takes
+  an utterance, not one clause. Section 2.8 asks for the clause number on the wire, which a
+  one-clause `Speak` cannot carry without a new contract type.
 
 ## Outcome
 
