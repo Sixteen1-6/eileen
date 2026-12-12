@@ -1,6 +1,6 @@
 //! The HUD state the minimal core assembles (BUILD.md sections 2.3, 3.3.6 and 6.3): the
-//! microphone, the line Eileen shows when she cannot speak and the deep answer panel. The
-//! panel stays visible when speech clears the line. The state goes out only when it changed.
+//! microphone, the line Eileen shows when she cannot speak, a lookup hint and the deep answer
+//! panel. Speech clears only the line. The state goes out only when it changed.
 
 use eileen_contracts::bus::BusEvent;
 use eileen_contracts::config::HudConfig;
@@ -24,7 +24,7 @@ pub(crate) const LINE_MAX_BYTES: usize = 4 * 1024;
 /// reply line after JSON escaping.
 const ANSWER_MAX_BYTES: usize = MAX_LINE_BYTES / 2;
 
-/// A new topic keeps the deep answer on the screen only for 20 seconds (section 2.3).
+/// For 20 seconds after a change of topic, only a short notice may be spoken (section 2.3).
 const TOPIC_NS: u64 = 20_000_000_000;
 
 /// What ends a line or panel cut at its limit.
@@ -51,6 +51,8 @@ pub(crate) struct Hud {
     request: Option<Request>,
     /// The panel is independent of the fallback line for speech.
     answer: Option<Untrusted<String>>,
+    /// One lookup hint beside the panel, independent of a reply still streaming in.
+    hint: Option<String>,
     /// The state last sent without the panel. A panel change invalidates it.
     sent: Option<HudState>,
 }
@@ -72,8 +74,26 @@ impl Hud {
         })
     }
 
+    /// A title is at most four words, but any one word can be arbitrarily long.
+    pub(crate) fn lookup_hint(&mut self, name: &str, found: bool) {
+        let name = crate::job::cut(name, 80);
+        self.hint = Some(if found {
+            format!("Also looked up {name}.")
+        } else {
+            format!("I couldn't find an answer for {name}.")
+        });
+    }
+
+    /// The panel is left out of the cached state, so closing it must force a refresh.
+    pub(crate) fn dismiss_panel(&mut self) {
+        if self.answer.take().is_some() {
+            self.sent = None;
+        }
+    }
+
     /// Keep the original Markdown, counting the bytes each character can take on the wire.
     pub(crate) fn show_answer(&mut self, text: &str) {
+        self.hint = None;
         let mut room = ANSWER_MAX_BYTES.saturating_sub(CUT.len());
         let mut answer = String::new();
         for c in text.chars() {
@@ -214,7 +234,7 @@ impl Core {
             lease: None,
             watch: None,
             panel: None,
-            suggestions: Vec::new(),
+            suggestions: self.hud.hint.iter().cloned().collect(),
             first_run: None,
             indicators: Indicators::default(),
         };

@@ -61,6 +61,13 @@ impl Brain {
         self.live.as_ref().map(|live| (live.turn, live.authority))
     }
 
+    /// Only the dispatching turn's fast reply can be replaced, before its first clause.
+    pub(crate) fn pending_reply(&self, turn: TurnId) -> bool {
+        self.live.as_ref().is_some_and(|live| {
+            live.turn == turn && live.speak.is_none() && !live.on_hud && !live.silenced
+        })
+    }
+
     /// The user's words the turn in flight holds, for an override it passes on.
     pub(crate) fn live_words(&self) -> Option<&str> {
         self.live.as_ref().map(|live| live.transcript.as_str())
@@ -179,7 +186,7 @@ impl Core {
                     self.brain_done(cx, turn, true);
                 }
             }
-            BrainEvent::RateLimit(_) => {}
+            BrainEvent::RateLimit(usage) => self.plan_usage = usage,
         }
     }
 

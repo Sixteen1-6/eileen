@@ -26,7 +26,7 @@ use eileen_contracts::core_io::{
 };
 use eileen_contracts::harness::WorkerCmd;
 use eileen_contracts::ids::{
-    CallId, JobId, MonoTime, Personal, TraceCtx, TurnId, Untrusted, WallTime, WorkerSessionId,
+    CallId, JobId, Personal, TraceCtx, TurnId, Untrusted, WallTime, WorkerSessionId,
 };
 use eileen_contracts::jobs::{
     CallOrigin, Cost, FanoutMode, Job, JobKind, JobSpec, JobStatus, Taint, TurnAuthority,
@@ -77,6 +77,8 @@ pub(crate) struct Jobs {
     pub(crate) renders: VecDeque<(String, JobId)>,
     /// How the children of each unfinished fan-out have ended so far.
     fanouts: BTreeMap<JobId, Tally>,
+    /// The latest requested deep answer allows at most one anticipated follow-up.
+    follow_up_available: bool,
 }
 
 impl Jobs {
@@ -345,6 +347,15 @@ impl Core {
         Ok(turn)
     }
 
+    /// Only an opted-in follow-up with known room in the current plan window may run.
+    fn can_anticipate(&self, at: WallTime) -> bool {
+        let policy = self.config.config.anticipation;
+        policy.enabled
+            && self.jobs.follow_up_available
+            && self.plan_usage.five_hour_pct.is_some_and(|pct| pct < policy.max_plan_pct)
+            && self.plan_usage.resets_at.is_none_or(|reset| reset > at)
+    }
+
     /// `jobs_dispatch`: one job or a fan-out, or an error result saying why not. A kind v0.1
     /// does not run is refused before routing and admission: its `UserError` goes on the bus
     /// for the HUD, and its sentence is the error result's text. The result carries no
@@ -373,6 +384,12 @@ impl Core {
         let fanout = args.fanout.unwrap_or(1);
         if fanout == 0 || fanout > FANOUT_MAX {
             return Err(refusal("A fan-out takes one to eight agents."));
+        }
+        if args.kind == JobKind::DeepAnswer && fanout > 1 {
+            return Err(refusal("Use one worker for a deep answer. I can't combine answers yet."));
+        }
+        if args.anticipated && (args.kind != JobKind::DeepAnswer || !self.can_anticipate(cx.at)) {
+            return Err(refusal("I can't start an anticipated lookup now."));
         }
         let mode = args.mode.unwrap_or(FanoutMode::Compete);
         if fanout > 1 && mode == FanoutMode::Split && args.subtasks.len() != usize::from(fanout) {
@@ -426,7 +443,11 @@ impl Core {
                 })
                 .map(|job| vec![job])
         };
-        jobs.as_deref().and_then(started).ok_or_else(|| refusal(FULL))
+        let result = jobs.as_deref().and_then(started).ok_or_else(|| refusal(FULL))?;
+        if args.anticipated {
+            self.jobs.follow_up_available = false;
+        }
+        Ok(result)
     }
 
     /// A fan-out: its parent, which takes the focus, then one child per worker, each with its
@@ -557,9 +578,9 @@ impl Core {
         self.refocus(cx);
     }
 
-    /// A fan-out speaks through its parent. For a deep answer, decide at arrival so a later
-    /// pause or unmute cannot turn a screen-only result into an announcement.
-    fn completion(&mut self, job: &Job, summary: &str, now: MonoTime) -> Delivery {
+    /// A fan-out speaks through its parent. A deep answer belongs to the conversation at
+    /// arrival. Only a brief notice about its panel may wait for a pause.
+    fn completion(&mut self, cx: &mut Cx<'_>, job: &Job, summary: &str) -> Delivery {
         if job.spec.parent.is_some() {
             return Delivery::Silent;
         }
@@ -570,14 +591,24 @@ impl Core {
                 summary,
             ));
         }
-        if job.spec.anticipated {
-            self.hud.show(Owner::job(job.id), &format!("Also looked up {}.", job.name));
+        let found = !summary.trim().is_empty();
+        if job.spec.anticipated || !found {
+            self.hud.lookup_hint(&job.name, found);
             return Delivery::Silent;
         }
+        self.jobs.follow_up_available = true;
         self.hud.show_answer(summary);
-        if self.turns.quiet()
+        // Retire the stale promise to check before testing quiet. A user who started
+        // talking while the brain was thinking still holds the floor.
+        if self.brain.pending_reply(job.spec.authorized_by) {
+            self.interrupt_brain(cx);
+        }
+        let relevant = self.hud.relevant(job, cx.now);
+        let notice = !relevant && self.can_speak();
+        self.announcements.panel_notice(notice.then_some(job.id));
+        if relevant
+            && self.turns.quiet()
             && self.can_speak()
-            && self.hud.relevant(job, now)
             && let Some(line) = announce::better_answer(summary)
         {
             return Delivery::Reply(line);
@@ -617,7 +648,7 @@ impl Core {
         self.jobs.fanouts.remove(&id);
         let (event, delivery) = match end {
             End::Completed { summary } => {
-                let delivery = self.completion(&job, summary.get(), cx.now);
+                let delivery = self.completion(cx, &job, summary.get());
                 (BusEvent::JobCompleted { job: id, summary, artifacts: Vec::new() }, delivery)
             }
             End::Gathered { finished, total } => {
@@ -629,8 +660,13 @@ impl Core {
                 )
             }
             End::Failed { why } => {
-                let spoken = announce::failed(&job.name, &why);
-                (BusEvent::JobFailed { job: id, error: why }, Delivery::Announce(spoken))
+                let delivery = if job.spec.anticipated {
+                    self.hud.lookup_hint(&job.name, false);
+                    Delivery::Silent
+                } else {
+                    Delivery::Announce(announce::failed(&job.name, &why))
+                };
+                (BusEvent::JobFailed { job: id, error: why }, delivery)
             }
             End::Lost { why } => {
                 let spoken = announce::lost(&job.name, &why);

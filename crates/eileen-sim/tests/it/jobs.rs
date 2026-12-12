@@ -22,7 +22,10 @@ const WORK_MS: u64 = 30_000;
 
 /// A world whose core took its first step and whose speech process is ready.
 fn world() -> World {
-    let mut world = World::new(Profile::default_profile().unwrap(), 1);
+    ready(World::new(Profile::default_profile().unwrap(), 1))
+}
+
+fn ready(mut world: World) -> World {
     step(&mut world, Input::User(UserInput::SetMute(false)));
     settle(&mut world, LOAD_MS);
     assert_eq!(world.speech().process(), Process::Up, "speech is ready");

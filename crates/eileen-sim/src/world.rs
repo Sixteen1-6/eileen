@@ -212,13 +212,23 @@ impl World {
     /// A world whose core resolves intents with `resolver`.
     #[must_use]
     pub fn with_resolver(profile: Profile, seed: u64, resolver: SimResolver) -> Self {
+        Self::build(profile, seed, resolver, CoreConfig::default())
+    }
+
+    /// A fresh world with the given core settings and the default resolver.
+    #[must_use]
+    pub fn with_config(profile: Profile, seed: u64, config: CoreConfig) -> Self {
+        Self::build(profile, seed, SimResolver::default(), config)
+    }
+
+    fn build(profile: Profile, seed: u64, resolver: SimResolver, config: CoreConfig) -> Self {
         let ports = CorePorts {
             resolver: Box::new(resolver),
             cleaner: Box::new(eileen_dictation::Cleaner),
             settings: Box::new(SimSettings),
             skills: Box::new(eileen_skills::Engine),
         };
-        let core = Core::new(CoreConfig::default(), ports, None);
+        let core = Core::new(config, ports, None);
         let collector = Collector::default();
         let subscriber = tracing_subscriber::registry().with(collector.layer());
         let trace = tracing::subscriber::set_default(subscriber);

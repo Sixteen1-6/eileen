@@ -13,8 +13,8 @@
 //!   and cancelled by name or pronoun, and app tasks that track an app's render with its
 //!   progress), mute, the completion announcement, the speech process's life (`life`: started
 //!   on the first step, hang-dumped, killed and restarted with a bounded backoff when it stops
-//!   answering) and the HUD's microphone state and reply line (`hud`). Later: the rest of
-//!   section 6.3's list, turns heard late first (`wp1/speech-late`).
+//!   answering), deep answers and the HUD's microphone state, reply line, hint and panel
+//!   (`hud`). Later: the rest of section 6.3's list, turns heard late first (`wp1/speech-late`).
 //! - [`turn`]: the pure, cloneable turn-taking machine `Core::step` delegates to.
 //! - [`lifecycle`]: the job registry `Core::step` keeps, pure and cloneable: the job states and
 //!   the one legal graph of steps between them, names, slugs and fan-out ordinals given at
@@ -172,10 +172,11 @@ use eileen_contracts::bus::{BusEvent, CancelSource};
 use eileen_contracts::config::Config;
 use eileen_contracts::connectors::{ConnectorEvent, SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{Effect, Input, PlaybackEvent, TimerId, UserInput};
+use eileen_contracts::hud::HudInput;
 use eileen_contracts::ids::{
     Envelope, JobId, MonoTime, SpeakId, TraceCtx, TurnId, WallTime, WorkerSessionId,
 };
-use eileen_contracts::jobs::{Job, JobKind, TurnSource};
+use eileen_contracts::jobs::{Job, JobKind, PlanUsage, TurnSource};
 use eileen_contracts::ports::{DictationCleaner, IntentResolver, SettingsValidator, SkillEngine};
 use eileen_contracts::record::CoreSnapshotV1;
 use eileen_contracts::speech::{VoiceCalibration, VoiceEvent};
@@ -355,6 +356,7 @@ pub struct Core {
     last_spoken: Option<LastSpoken>,
     brain: Brain,
     jobs: Jobs,
+    plan_usage: PlanUsage,
     announcements: Queue,
     timers: Timers,
     spans: Spans,
@@ -362,7 +364,7 @@ pub struct Core {
     handled: Handled,
     /// The speech process's life.
     life: SpeechLife,
-    /// The HUD's line and the state last sent.
+    /// The HUD's reply, lookup hint, answer panel and the state last sent.
     hud: Hud,
     seq: u64,
     /// The timestamp of the last ID minted, in milliseconds.
@@ -402,6 +404,7 @@ impl Core {
             last_spoken: None,
             brain: Brain::default(),
             jobs: Jobs::resumed(resumed.jobs.clone()),
+            plan_usage: resumed.plan_usage,
             announcements: Queue::default(),
             timers,
             spans: Spans::default(),
@@ -470,6 +473,7 @@ impl Core {
         let mut snapshot = self.resumed.clone();
         snapshot.v = 1;
         snapshot.jobs = self.jobs.all().to_vec();
+        snapshot.plan_usage = self.plan_usage;
         snapshot.muted = self.turns.muted();
         snapshot.conversation_until = self.window.closes_at();
         snapshot.counters.insert(COUNTER_SEQ.to_owned(), self.seq);
@@ -545,6 +549,10 @@ impl Core {
             UserInput::Typed { text } => self.typed(cx, text.get(), TurnSource::Typed),
             UserInput::Cli { text } => self.typed(cx, text.get(), TurnSource::Cli),
             UserInput::CancelJob(id) => self.cancel(cx, id, CancelSource::Hud),
+            UserInput::Hud { input: HudInput::DismissPanel, .. } => {
+                self.hud.dismiss_panel();
+                self.announcements.panel_notice(None);
+            }
             UserInput::Approve(_)
             | UserInput::Deny(_)
             | UserInput::PauseDesktopJobs

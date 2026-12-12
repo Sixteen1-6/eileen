@@ -309,15 +309,20 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-core::tests::router::*`, `eileen-core::tests::fan_out::*`,
   `eileen-core::tests::apps::*`, `eileen-core::tests::refusals::*`, and the new cases in
   `eileen-core::tests::steering` and `eileen-core::lifecycle::tests`.
-- `wp1/deep-answer` covers acceptance 7 (section 2.3). A completed `DeepAnswer` goes to the
-  HUD's Markdown panel. The core speaks up to two sentences once, at arrival, only when the
-  conversation is quiet and speech is available. For 20 s after another addressed request the
-  answer stays on screen unless that request focused or steered the same job. No completion
-  announcement waits for a pause or an unmute. An anticipated lookup leaves only a hint.
-  The panel has 32 KiB after JSON escaping and the completion event keeps the whole result.
-  `eileen-sim::it::jobs::deep_answer` exercises both arrival times after the fast reply, a
-  duplicate result, mute, a change of topic, a focus request and an anticipated lookup. The
-  cache and its follow-ups belong to acceptance 12.
+- `wp1/deep-answer` covers acceptance 7 (section 2.3). A deep answer replaces the dispatching
+  turn's fast reply if its first clause has yet to arrive. The core speaks up to two sentences
+  once, in quiet, and leaves the details on the HUD. A user already talking keeps the floor.
+  For 20 s after an unrelated request, only a short notice about the panel waits for a second
+  of quiet. Focusing or steering the job keeps it relevant. Closing or replacing the panel
+  cancels its notice, as does losing speech or muting. The panel has 32 KiB after JSON escaping
+  and the completion event keeps the whole result. A blank result leaves the panel intact and
+  adds a hint that the lookup found no answer.
+- A deep answer uses one worker until the core can combine several workers' results. With
+  anticipation enabled, the latest requested answer permits one extra lookup when known
+  five-hour usage is below the configured limit (50 percent by default). Its hint uses a HUD
+  suggestion so a reply streaming on the fallback line stays whole. The simulator exercises
+  these cases in `eileen-sim::it::jobs::deep_answer`, with `World::with_config` for opt-in.
+  The answers cache and refinements from it belong to acceptance 12.
 - `amend/wp1-speech-reload` again (#188), from review of #146's merged text.
   Section 6.4 has `wp2/speech-transport` answer `HangDumpThenKill` with the kill alone, and
   spawn the process again only on the core's `Restart`, as section 6.3 and D81 have it; #178's
