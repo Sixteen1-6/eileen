@@ -224,9 +224,10 @@ as one pull request, so the lanes that read and write the profile build against 
   the pinned `bus` gains `BusEvent::MachinePlanChanged`, the provisional `hud` gains
   `HudPanel::Machine(MachineView)` and `Indicators.machine`, which replaces `low_memory`, and the
   provisional `config` gains `MachineConfig`, `CheckKind::MachineFit` and the `auto` forms of the
-  fitted keys. `AutoOr` in `config/auto_or.rs` checks for `auto` first, then parses the value,
-  so settings can also take a named precision such as `int8`. The snapshots came from the two
-  CI runs listed under acceptance 13.
+  fitted keys. `AutoOr` in `config/auto_or.rs` recognises only the string `"auto"` as a reset,
+  then tries the setting's type so a named precision such as `int8` still works. Resetting
+  `speech.asr` or `speech.embed` gives the same `None` as omitting it. The snapshots came from
+  the two CI runs listed under acceptance 13.
 - `eileen-platform` holds `MachineProbe` and `FakeMachineProbe`, whose three fixture machines
   (`FixtureMachine::owners_shape`, `one_class_laptop`, `desktop`) each carry a fact set, a week of
   hourly summaries in `memory-hours.jsonl` form (161 hours of 720 samples and, after each night's
@@ -240,13 +241,15 @@ as one pull request, so the lanes that read and write the profile build against 
   unit tests moved to `samples/tests.rs` to keep `samples.rs` under check 16's 800 lines. `Usual`
   keeps `available_mb` (the 25th percentile of hourly medians of available memory) separate
   from `plan_items_mb` (the median of the hourly values for the plan's own items). `free_mb()`
-  adds them once. For `headroom_p10_mb` the guard takes the 25th percentile of the hourly
-  10th percentiles of commit headroom.
+  adds them once. An hour's timestamp marks its end, so an hour ending exactly seven days ago
+  falls outside the week and cannot supply the 24th qualifying hour. For `headroom_p10_mb` the
+  guard takes the 25th percentile of the hourly 10th percentiles of commit headroom.
   The guard's `Env` carries `logical_cores`, which xtask reads from
-  `std::thread::available_parallelism`, and `jobs_for` caps the memory-scaled count at it.
-- WP1's `Core::step`, `trim::setup_kind` and the simulator's world got one no-op arm each for the
-  new variants. `setup_kind` counts `Input::Machine` as no setup input; WP1 decides whether a
-  trimmed recording keeps `MachineEvent::Facts` and `Usual`, which set state the plan reads.
+  `std::thread::available_parallelism`. This limits both the job count chosen by memory and the
+  count inherited by a nested command that reuses the holder's slot.
+- WP1's `Core::step`, `trim::setup_kind` and the simulator's world handle the new variants
+  without making planning decisions. WP1 decides whether a trimmed recording keeps
+  `MachineEvent::Facts` and `Usual` when the core starts using them.
 - WP2's driver (#184) merged while this pull request was open, with an exhaustive match over
   `Input` that names each input's kind on the `core.step` span. Section 6.4 has the driver step
   every input unchanged and route each effect by family, and gives it no handling of its own for
@@ -256,6 +259,9 @@ as one pull request, so the lanes that read and write the profile build against 
   (`driver::tests::a_machine_input_reaches_the_core_unchanged_under_its_own_kind`), and
   `EffectFamily::Machine` joins their list of every family, so
   `each_family_reaches_the_component_that_accepts_it` routes a `MachineCmd` too.
+
+The WP1 and WP2 matches must stay exhaustive when the variants land. The changes to those
+packages need a separate owner-reviewed amendment before #191 can merge (section 6.1).
 
 ## Acceptance records
 
@@ -799,10 +805,10 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   test binary again as stand-ins for xtask, cargo and rustc, which block on a lock the test holds
   instead of sleeping. The stand-in cargo starts its stand-in rustc with
   `CargoInvocation::in_caller_job`, a plain child with no job of its own, as real cargo starts
-  rustc, so killing xtask proves that xtask's job takes cargo's ordinary children. Nothing in the
-  process tests sleeps or polls (check 16): a helper says `ready ...` on a piped stdout that the
-  test reads, exits are waited on through process handles (`procs::Watched`, Windows), and a dead
-  holder's lock release is waited on with a blocking lock.
+  rustc, so killing xtask proves that xtask's job takes cargo's ordinary children. A helper says
+  `ready ...` on a piped stdout that the test reads. On Windows, `procs::Watched` waits for exits
+  through process handles. The hourly writers share a monotonic deadline. The test checks both
+  with `try_wait` and stops and reaps any that outlast the deadline.
 - Base crates, trace: the JSON file layer is Eileen's own rather than `fmt`'s JSON, because
   `fmt` formats an event's fields itself and the `pii.` policy could not apply to them; the line
   keeps `fmt`'s field names (`timestamp`, `level`, `target`, `filename`, `line_number`,

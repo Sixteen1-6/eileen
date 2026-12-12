@@ -26,30 +26,44 @@ impl<T: Serialize> Serialize for AutoOr<T> {
     }
 }
 
+// A unit enum would also accept the JSON object {"auto":null}.
+fn auto_word<'de, D: Deserializer<'de>>(deserializer: D) -> Result<(), D::Error> {
+    if String::deserialize(deserializer)? == "auto" {
+        Ok(())
+    } else {
+        Err(serde::de::Error::custom("expected \"auto\""))
+    }
+}
+
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for AutoOr<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        /// Only the word `auto`.
-        #[derive(Deserialize)]
-        #[serde(rename_all = "snake_case")]
-        enum AutoWord {
-            Auto,
-        }
         // `auto` first, then the value, so a value written as a word (a precision such as
         // `int8`) reads as itself; any other word is refused by name.
         #[derive(Deserialize)]
         #[serde(untagged)]
         enum Repr<T> {
-            Auto(AutoWord),
+            #[serde(deserialize_with = "auto_word")]
+            Auto,
             Value(T),
             Word(String),
         }
         match Repr::<T>::deserialize(deserializer)? {
-            Repr::Auto(AutoWord::Auto) => Ok(Self::Auto),
+            Repr::Auto => Ok(Self::Auto),
             Repr::Value(value) => Ok(Self::Value(value)),
             Repr::Word(word) => {
                 Err(serde::de::Error::custom(format!("expected \"auto\" or a value, not {word:?}")))
             }
         }
+    }
+}
+
+/// Fitted engine names use `None` for both a missing value and an explicit reset.
+pub(super) fn fitted_engine<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    match AutoOr::<Option<String>>::deserialize(deserializer)? {
+        AutoOr::Auto => Ok(None),
+        AutoOr::Value(name) => Ok(name),
     }
 }
 
@@ -83,6 +97,14 @@ mod tests {
             let text = serde_json::to_string(&value).unwrap();
             assert_eq!(serde_json::from_str::<AutoOr<Precision>>(&text).unwrap(), value, "{text}");
         }
+    }
+
+    #[test]
+    fn an_object_cannot_stand_for_auto() {
+        assert!(
+            serde_json::from_str::<AutoOr<u8>>(r#"{"auto":null}"#).is_err(),
+            "the schema allows only the string or an integer"
+        );
     }
 
     #[test]

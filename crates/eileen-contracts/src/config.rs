@@ -355,7 +355,7 @@ pub(crate) fn register(r: &mut Registry) {
 
 #[cfg(test)]
 mod tests {
-    use super::{AutoOr, BenchMode, Config};
+    use super::{AutoOr, BenchMode, Config, SpeechConfig};
     use crate::machine::Precision;
 
     #[test]
@@ -400,6 +400,21 @@ mod tests {
         assert_eq!(set.speech.tts_precision, AutoOr::Value(Precision::Int8), "a precision");
         assert_eq!(set.speech.threads, AutoOr::Auto, "auto written out");
         assert_eq!(set.machine.bench, BenchMode::Off, "no automatic benchmarks");
+    }
+
+    #[test]
+    fn auto_resets_the_fitted_speech_engines() {
+        let omitted: SpeechConfig = toml::from_str("").unwrap();
+        assert_eq!(omitted, SpeechConfig::default(), "the plan chooses both engines");
+        let reset: SpeechConfig = toml::from_str("asr = 'auto'\nembed = 'auto'").unwrap();
+        assert_eq!(reset, omitted, "a reset in the file");
+        let hud: SpeechConfig = serde_json::from_str(r#"{"asr":"auto","embed":"auto"}"#).unwrap();
+        assert_eq!(hud, omitted, "a reset from the HUD");
+        let unset: SpeechConfig = serde_json::from_str(r#"{"asr":null,"embed":null}"#).unwrap();
+        assert_eq!(unset, omitted, "the serialized default");
+        let named: SpeechConfig = toml::from_str("asr = 'parakeet'\nembed = 'minilm'").unwrap();
+        assert_eq!(named.asr.as_deref(), Some("parakeet"), "recognition override");
+        assert_eq!(named.embed.as_deref(), Some("minilm"), "embedding override");
     }
 
     #[test]

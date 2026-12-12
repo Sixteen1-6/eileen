@@ -608,10 +608,12 @@ pub struct SpeechConfig {
     /// Voice activity detection.
     pub vad: Option<String>,
     /// Recognition (section 2.16, row 1).
+    #[serde(deserialize_with = "super::auto_or::fitted_engine")]
     pub asr: Option<String>,
     /// End of turn.
     pub turn: Option<String>,
     /// The L2 embedding model (section 2.16, row 9).
+    #[serde(deserialize_with = "super::auto_or::fitted_engine")]
     pub embed: Option<String>,
     /// Speech threads; `auto` is the count the measurements found fastest, never above the
     /// performance cores and never under 2 (section 2.16, row 6).
