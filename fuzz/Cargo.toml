@@ -43,6 +43,7 @@ eileen-sim = { path = "../crates/eileen-sim" }
 eileen-skills = { path = "../crates/eileen-skills" }
 eileen-speech = { path = "../crates/eileen-speech" }
 eileen-stub-harness = { path = "../crates/eileen-stub-harness" }
+xtask = { path = "../xtask" }
 
 [[bin]]
 name = "command_grammar"
@@ -143,8 +144,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "mcp_handshake"
+path = "fuzz_targets/mcp_handshake.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "mcp_tool_arguments"
 path = "fuzz_targets/mcp_tool_arguments.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mesh_hosts"
+path = "fuzz_targets/mesh_hosts.rs"
 test = false
 doc = false
 bench = false
@@ -222,6 +237,13 @@ bench = false
 [[bin]]
 name = "uia_text"
 path = "fuzz_targets/uia_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "windows_path"
+path = "fuzz_targets/windows_path.rs"
 test = false
 doc = false
 bench = false

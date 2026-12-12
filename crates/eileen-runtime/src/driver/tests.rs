@@ -18,11 +18,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use eileen_contracts::core_io::{
-    ActivityEvent, AudioCmd, Effect, EffectFamily, IncidentTrigger, Input, TimerId, Toast,
-    UserInput,
+    ActivityEvent, AudioCmd, Effect, EffectFamily, IncidentTrigger, Input, MachineEvent, TimerId,
+    Toast, UserInput,
 };
-use eileen_contracts::ids::{Envelope, MonoTime, SessionId, TraceCtx, WallTime};
+use eileen_contracts::ids::{Envelope, MonoTime, Personal, SessionId, TraceCtx, TurnId, WallTime};
+use eileen_contracts::machine::PowerState;
 use eileen_contracts::ports::{Component, ComponentCtx, ComponentError, InputSink};
+use eileen_contracts::record::{InputRecord, RecordLine};
+use eileen_contracts::speech::{TurnEndReason, VoiceEvent};
+use eileen_record::{blob::MemoryBlobs, reader::Reader, writer::Writer};
 use eileen_rt::channel::{self, Receiver, Sender};
 use eileen_stdx::clock::Clock;
 use eileen_stdx::rng::CoreRng;
@@ -30,10 +34,13 @@ use eileen_stdx::soft_assert::{Mode, failures, with_mode};
 use eileen_trace::names;
 use eileen_trace::test_support::{Captured, capture};
 use fixtures::{hud, sample};
-use tokio::sync::oneshot;
+use tokio::sync::broadcast::error::TryRecvError;
+use tokio::sync::{broadcast, oneshot};
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 
-use super::{Backpressure, DRIVER, Driver, HUD_EVERY, Limits, Machine, RunError, Setup, Shutdown};
+use super::{
+    Backpressure, DRIVER, Driver, HUD_EVERY, InputLane, Limits, Machine, RunError, Setup, Shutdown,
+};
 
 /// 2026-01-01T00:00:00Z in microseconds, the paused clock's wall time at its start.
 const EPOCH_US: i64 = 1_767_225_600_000_000;
@@ -43,7 +50,7 @@ const EPOCH_US: i64 = 1_767_225_600_000_000;
 const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Every family, in `EffectFamily`'s order.
-const ALL: [EffectFamily; 16] = [
+const ALL: [EffectFamily; 17] = [
     EffectFamily::Speech,
     EffectFamily::Audio,
     EffectFamily::Brain,
@@ -60,6 +67,7 @@ const ALL: [EffectFamily; 16] = [
     EffectFamily::Timer,
     EffectFamily::Incident,
     EffectFamily::Notify,
+    EffectFamily::Machine,
 ];
 
 /// Three components that, with the driver's `Timer`, claim every family between them.
@@ -80,6 +88,7 @@ const REST: &[EffectFamily] = &[
     EffectFamily::Emit,
     EffectFamily::Incident,
     EffectFamily::Notify,
+    EffectFamily::Machine,
 ];
 
 const fn nz(n: usize) -> NonZeroUsize {
@@ -159,6 +168,38 @@ type Steps = Arc<Mutex<Vec<Step>>>;
 
 fn steps_of(steps: &Steps) -> Vec<Step> {
     steps.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+/// Compare a live observer's retained steps with the corresponding part of the lane.
+fn assert_observed(
+    mut tap: broadcast::Receiver<Arc<InputRecord>>,
+    expected: impl IntoIterator<Item = Arc<InputRecord>>,
+) {
+    for record in expected {
+        assert_eq!(tap.try_recv().unwrap(), record, "the observer gets the same record");
+    }
+    assert_eq!(tap.try_recv(), Err(TryRecvError::Closed), "no other steps");
+}
+
+/// Read the run from startup through the recording codec, all in memory.
+fn recorded(lane: &InputLane) -> Vec<Step> {
+    let window = lane.snapshot();
+    assert_eq!(window.evicted, 0, "replay from startup needs every step");
+    let mut writer = Writer::new(Vec::new(), MemoryBlobs::default());
+    for record in window.records {
+        writer.write(&RecordLine::Input(Box::new(Arc::unwrap_or_clone(record)))).unwrap();
+    }
+    let (bytes, blobs) = writer.finish().unwrap();
+    Reader::new(bytes.as_slice())
+        .read_all(&blobs)
+        .unwrap()
+        .into_iter()
+        .map(|line| {
+            let RecordLine::Input(record) = line else { panic!("expected an input") };
+            let InputRecord { seq, at, mono, ctx, input } = *record;
+            Step { now: mono, input: Envelope { seq, at, mono, ctx, body: input } }
+        })
+        .collect()
 }
 
 /// What the stand-in core answers an input with.
@@ -446,7 +487,9 @@ async fn a_full_input_queue_answers_backpressure() {
     let (probes, _seen) = Probes::new();
     let (feeder, sink) = probes.feeder("feeder", &[]);
     let limits = Limits { inputs: nz(4), ..Limits::default() };
-    let (driver, steps) = scripted(limits, |_| Vec::new());
+    let (mut driver, steps) = scripted(limits, |_| Vec::new());
+    let lane = driver.record_inputs(nz(5));
+    let mut tap = driver.tap_inputs();
     let shutdown = Shutdown::new();
     let run = eileen_rt::task::spawn("test.driver", driver.run(vec![feeder], shutdown.clone()));
     let sink = sink.await.unwrap();
@@ -456,7 +499,7 @@ async fn a_full_input_queue_answers_backpressure() {
         assert_eq!(sink.send(envelope(physical())), Ok(()), "input {n} fits");
     }
     assert_eq!(
-        sink.send(envelope(physical())),
+        sink.send(envelope(toggle())),
         Err(Backpressure { capacity: 4 }),
         "the fifth is refused"
     );
@@ -470,6 +513,89 @@ async fn a_full_input_queue_answers_backpressure() {
 
     shutdown.trigger();
     assert_eq!(run.await.unwrap(), Ok(()), "the run ends well");
+    assert_eq!(recorded(&lane), steps_of(&steps), "all five steps, no refused input");
+    assert_eq!(tap.try_recv(), Err(TryRecvError::Lagged(1)), "only the observer lost a step");
+    assert_observed(tap, lane.snapshot().records.into_iter().skip(1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_lane_counts_evictions_after_the_last_observer_leaves() {
+    let (probes, _seen) = Probes::new();
+    let (feeder, sink) = probes.feeder("feeder", &[]);
+    let (mut driver, steps) = scripted(Limits::default(), |_| Vec::new());
+    let lane = driver.record_inputs(nz(3));
+    drop(driver.tap_inputs());
+    let shutdown = Shutdown::new();
+    let run = eileen_rt::task::spawn("test.driver", driver.run(vec![feeder], shutdown.clone()));
+    let sink = sink.await.unwrap();
+    for _ in 0..5 {
+        sink.send(envelope(physical())).unwrap();
+    }
+    sleep(Duration::from_millis(1)).await;
+    shutdown.trigger();
+    assert_eq!(run.await.unwrap(), Ok(()), "the run ends well");
+
+    let window = lane.snapshot();
+    assert_eq!(steps_of(&steps).len(), 5, "a full lane never stops the core");
+    assert_eq!(window.evicted, 2, "the missing prefix is explicit");
+    let seqs: Vec<_> = window.records.iter().map(|record| record.seq).collect();
+    assert_eq!(seqs, [3, 4, 5], "the newest three steps in order");
+}
+
+#[tokio::test(start_paused = true)]
+async fn call_speech_reaches_the_core_but_its_words_stay_out_of_the_recording() {
+    let (probes, _seen) = Probes::new();
+    let (feeder, sink) = probes.feeder("feeder", &[]);
+    let (mut driver, steps) = scripted(Limits::default(), |_| Vec::new());
+    let lane = driver.record_inputs(nz(9));
+    let tap = driver.tap_inputs();
+    let shutdown = Shutdown::new();
+    let run = eileen_rt::task::spawn("test.driver", driver.run(vec![feeder], shutdown.clone()));
+    let sink = sink.await.unwrap();
+
+    let partial = |id, words: &str| {
+        Input::Voice(VoiceEvent::Partial {
+            turn: TurnId::from_parts(1, id),
+            text: Personal::new(words.to_owned()),
+            stable: true,
+        })
+    };
+    let end = |id, words: &str| {
+        Input::Voice(VoiceEvent::EndOfTurn {
+            turn: TurnId::from_parts(1, id),
+            text: Personal::new(words.to_owned()),
+            smart_turn_pct: 92,
+            silence_ms: 450,
+            asr_confidence_pct: 87,
+            reason: TurnEndReason::SmartTurn,
+            source: 3,
+            level_db: -28,
+        })
+    };
+    let live = [
+        partial(1, "before"),
+        end(1, "before the call"),
+        Input::Activity(ActivityEvent::MicInUseElsewhere(true)),
+        partial(2, "private"),
+        physical(),
+        end(2, "private conversation"),
+        Input::Activity(ActivityEvent::MicInUseElsewhere(false)),
+        partial(3, "after"),
+        end(3, "after the call"),
+    ];
+    for body in &live {
+        sink.send(envelope(body.clone())).unwrap();
+    }
+    sleep(Duration::from_millis(1)).await;
+    shutdown.trigger();
+    assert_eq!(run.await.unwrap(), Ok(()), "the run ends well");
+
+    let mut expected = steps_of(&steps);
+    assert!(expected.iter().map(|s| &s.input.body).eq(&live), "the core gets every word");
+    expected[3].input.body = partial(2, "");
+    expected[5].input.body = end(2, "");
+    assert_eq!(recorded(&lane), expected, "only the two in-call text fields are empty");
+    assert_observed(tap, lane.snapshot().records);
 }
 
 #[tokio::test(start_paused = true)]
@@ -479,13 +605,14 @@ async fn inputs_take_seq_and_time_in_the_order_the_core_sees() {
     let (second, second_sink) = probes.feeder("second", &[]);
     // The first input sets a timer for 1 s, which lands between the two rounds of sends.
     let mut set = false;
-    let (driver, steps) = scripted(Limits::default(), move |input| {
+    let (mut driver, steps) = scripted(Limits::default(), move |input| {
         if set || !matches!(input, Input::User(_)) {
             return Vec::new();
         }
         set = true;
         vec![Effect::SetTimer { id: TimerId(1), at: secs(1) }]
     });
+    let lane = driver.record_inputs(nz(6));
     let shutdown = Shutdown::new();
     let start = Instant::now();
     let run =
@@ -493,7 +620,9 @@ async fn inputs_take_seq_and_time_in_the_order_the_core_sees() {
     let (first_sink, second_sink) = (first_sink.await.unwrap(), second_sink.await.unwrap());
 
     // Both components send at once, each with seq and times zero, then again at 1.5 s.
-    first_sink.send(envelope(toggle())).unwrap();
+    let mut first_input = envelope(toggle());
+    first_input.ctx.turn = Some(TurnId::from_parts(1, 2));
+    first_sink.send(first_input).unwrap();
     second_sink.send(envelope(physical())).unwrap();
     first_sink.send(envelope(toggle())).unwrap();
     sleep_until(start + Duration::from_millis(1_500)).await;
@@ -520,6 +649,7 @@ async fn inputs_take_seq_and_time_in_the_order_the_core_sees() {
         ],
         "seq counts up in the order the core sees, the timer's included, and time never goes back"
     );
+    assert_eq!(recorded(&lane), steps_of(&steps), "replay keeps every stamp, context and body");
 }
 
 #[tokio::test(start_paused = true)]
@@ -621,5 +751,36 @@ fn an_unserved_family_is_logged_once_and_dropped() {
         "one line per unserved family, however often it comes"
     );
     assert_eq!(captured.spans_named(names::CORE_STEP).len(), 3, "one span per step");
+    captured.assert_schema_ok();
+}
+
+#[test]
+fn a_machine_input_reaches_the_core_unchanged_under_its_own_kind() {
+    let load = Input::Machine(MachineEvent::Load {
+        cpu_busy_pct: 40,
+        power: PowerState { has_battery: true, on_battery: true, battery_saver: false },
+        build_slot_held: true,
+    });
+    let sent = load.clone();
+    let ((outcome, steps), captured) = on_paused_time(async move {
+        let (probes, _seen) = Probes::new();
+        let (feeder, sink) = probes.feeder("machine", &[EffectFamily::Machine]);
+        let (driver, steps) = scripted(Limits::default(), |_| Vec::new());
+        let shutdown = Shutdown::new();
+        let run = eileen_rt::task::spawn("test.driver", driver.run(vec![feeder], shutdown.clone()));
+        sink.await.unwrap().send(envelope(sent)).unwrap();
+        sleep(Duration::from_millis(1)).await;
+        shutdown.trigger();
+        (run.await.unwrap(), steps_of(&steps))
+    });
+    assert_eq!(outcome, Ok(()), "the run ends well");
+    let bodies: Vec<Input> = steps.into_iter().map(|step| step.input.body).collect();
+    assert_eq!(bodies, [load], "the core is stepped once, with the input as sent");
+    let kinds: Vec<&str> = captured
+        .spans_named(names::CORE_STEP)
+        .into_iter()
+        .map(|span| span.fields["input"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["machine"], "the step's span names the input's kind");
     captured.assert_schema_ok();
 }
