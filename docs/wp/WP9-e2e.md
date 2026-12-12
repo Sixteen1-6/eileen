@@ -56,7 +56,20 @@ Every pull request also meets the rules section 6.1 sets for every package.
 
 ## Progress
 
-Not started.
+2026-12-12, `wp9/fleet-safety`. Item 8 is in progress. The unit tests in
+[`eileen-fleet`](../../crates/eileen-fleet/src/safety.rs) use a fake contributor and desktop.
+They check one-time opt-in, separate consent for the nightly task, the attended countdown and
+the 30-minute idle boundary. Both starts check the desktop again after setup. A user who
+returns while the power request is being acquired keeps control of an unlocked desktop.
+
+The tests also cover a locked session, calls, another app using the microphone, full-screen
+apps, voice approval off, tier-2 denial and stopping on physical input. An armed run releases
+power and asks the shell to lock on exit. If the lock fails, the caller still gets the reason
+the run stopped.
+
+Next, connect the policy to the settings flow, shell and scenario runner with a throwaway
+profile and owned fixtures. The command remains a stub. Item 8 still needs the owner's PC run,
+including the recorded skip and abort in the results.
 
 ## Surprises
 
