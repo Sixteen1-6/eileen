@@ -969,7 +969,11 @@ dependencies = [
 name = "eileen-desktop"
 version = "0.0.0"
 dependencies = [
+ "blake3",
  "clap",
+ "eileen-contracts",
+ "insta",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 

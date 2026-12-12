@@ -62,11 +62,18 @@ Every pull request also meets the rules section 6.1 sets for every package.
 
 ## Progress
 
-Not started.
+- `wp5/tool-specs` defines the 18 desktop tools and their 28 operations in
+  `eileen_desktop::specs`. The neutral tests compare the names with section 2.6 and the input
+  and result schemas with `eileen-contracts`. The snapshot pins the tiers, observed sources,
+  foreground and retry rules, inverses and schema hashes. Run
+  `cargo xtask test -p eileen-desktop`. Handlers and the per-call safety checks in item 10
+  remain open.
 
 ## Surprises
 
-None yet.
+The 18 names and full contract inputs take 20,833 bytes as a compact JSON array of `name`
+and `inputSchema` pairs, before tool descriptions. Check the worker-facing `tools/list`
+representation against section 2.6's roughly 15 KB target when the shim serves these tools.
 
 ## Decisions
 
