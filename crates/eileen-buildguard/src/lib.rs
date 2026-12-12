@@ -49,8 +49,8 @@
 //!
 //! - Windows file locks are mandatory: a holder's record lives beside its lock, never in it.
 //! - Point a test at a temporary root with [`samples::Store::at`]; the machine root comes from
-//!   `LOCALAPPDATA`, never from `EILEEN_DATA_DIR`. When unset, macOS uses `~/Library/Caches`,
-//!   Linux uses the XDG state folder and Windows returns an error.
+//!   `LOCALAPPDATA`, never from `EILEEN_DATA_DIR`. When unset, macOS uses
+//!   `~/Library/Application Support`, Linux uses the XDG state folder and Windows returns an error.
 //! - Every wait runs on the caller's [`clock::Clock`] (admission, the re-check, a reading's
 //!   minimum interval, the samples lock), so a test on a `ManualClock` never waits for real.
 //! - The paging rate is judged as a 30 s average against limits measured on this PC; a

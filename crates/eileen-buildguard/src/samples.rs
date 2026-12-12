@@ -265,8 +265,9 @@ pub struct PagingLimit {
 /// On Windows there is no fallback: a process whose environment lacks `LOCALAPPDATA` (one a
 /// harness built from scratch, a trimmed shell) gets [`ErrorKind::NotFound`] rather than a
 /// second set of slot locks that are always free. The tests set the variable on every OS.
-/// Without it, macOS uses `$HOME/Library/Caches/eileen` and Linux uses `$XDG_STATE_HOME/eileen`
-/// or `$HOME/.local/state/eileen` (docs/LINUX.md section 5).
+/// Without it, macOS uses `$HOME/Library/Application Support/eileen` so cache eviction cannot
+/// remove a held lock or the measured baseline. Linux uses `$XDG_STATE_HOME/eileen` or
+/// `$HOME/.local/state/eileen` (docs/LINUX.md section 5).
 pub fn machine_root() -> io::Result<PathBuf> {
     machine_root_from(std::env::var_os)
 }
@@ -280,7 +281,7 @@ fn machine_root_from(var: impl Fn(&'static str) -> Option<OsString>) -> io::Resu
     }
     #[cfg(target_os = "macos")]
     if let Some(home) = set("HOME") {
-        return Ok(home.join("Library/Caches/eileen"));
+        return Ok(home.join("Library/Application Support/eileen"));
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
@@ -618,8 +619,16 @@ mod tests {
                 );
             }
         } else if cfg!(target_os = "macos") {
-            assert_eq!(state.unwrap(), PathBuf::from("h/Library/Caches/eileen"), "ignore XDG");
-            assert_eq!(home.unwrap(), PathBuf::from("home/Library/Caches/eileen"), "user cache");
+            assert_eq!(
+                state.unwrap(),
+                PathBuf::from("h/Library/Application Support/eileen"),
+                "ignore XDG"
+            );
+            assert_eq!(
+                home.unwrap(),
+                PathBuf::from("home/Library/Application Support/eileen"),
+                "locks and the baseline must survive cache eviction"
+            );
             assert_eq!(
                 root_with(&[("XDG_STATE_HOME", "state"), ("HOME", "")])
                     .as_ref()
