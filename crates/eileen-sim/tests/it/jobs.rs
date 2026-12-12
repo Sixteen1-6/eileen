@@ -2,14 +2,17 @@
 //! parallel jobs and reroute: three jobs dispatched in three turns run side by side, a steer
 //! reaches the bound session of one, a spoken "cancel" names another, a fan-out of three
 //! agents ends once after one of them moved to a stronger model, and each job ends in exactly
-//! one terminal state, with every invariant the world checks holding at each step.
+//! one terminal state, with every invariant the world checks holding at each step. A worker
+//! slower than the simulator's job deadline shows invariant 4 catching a job left open.
 
 use eileen_contracts::bus::{BusEvent, CancelSource, SpeakCause};
 use eileen_contracts::core_io::{Effect, Input, UserInput};
 use eileen_contracts::harness::WorkerCmd;
 use eileen_contracts::ids::{JobId, Personal, TurnId, WorkerSessionId};
 use eileen_contracts::speech::{TurnEndReason, VoiceEvent};
+use eileen_sim::invariants::{JOB_DEADLINE_MS, KILL_BOUND_MS};
 use eileen_sim::parts::{LOAD_MS, Process};
+use eileen_sim::pc::MEMORY_SAMPLE_MS;
 use eileen_sim::{BrainReply, Profile, World};
 use serde_json::json;
 
@@ -102,24 +105,41 @@ fn accepted_jobs(all: &[BusEvent]) -> Vec<(JobId, String)> {
 }
 
 #[test]
-fn a_live_worker_that_never_finishes_in_time_breaks_invariant_four() {
+fn a_worker_that_outlasts_the_job_deadline_breaks_invariant_4() {
     let mut world = world();
-    world.set_worker_ms(120_000);
+    // The fake worker never finishes within the simulator's deadline, and the core keeps no
+    // deadline of its own, so the job stays open with its session live.
+    world.set_worker_ms(2 * JOB_DEADLINE_MS);
     world.script_brain(
         BrainReply::text(&["Starting it now. "]).dispatching("the report", "write the report"),
     );
     say(&mut world, 1, "Eileen, start the report");
     settle(&mut world, 3_000);
-    let job = accepted_jobs(&events(&world))[0].0;
+    let (job, accepted_ms) = world
+        .published()
+        .iter()
+        .find_map(|event| {
+            if let BusEvent::JobAccepted { job, .. } = event.body {
+                Some((job, event.mono.0 / 1_000_000))
+            } else {
+                None
+            }
+        })
+        .expect("the report was accepted");
+    let end_by = accepted_ms + JOB_DEADLINE_MS + KILL_BOUND_MS;
+    // Every step up to the deadline and the kill bound keeps the invariant.
+    let until_end = end_by - world.now_ms();
+    settle(&mut world, until_end);
     let broken = world
-        .settle(90_000)
+        .settle(2 * MEMORY_SAMPLE_MS)
         .into_iter()
         .find_map(|step| step.violation)
-        .expect("a live worker cannot keep its job open past the deadline and kill bound");
+        .expect("the first step past the deadline and the kill bound breaks invariant 4");
     assert_eq!(broken.number, 4, "{broken}");
     assert!(broken.detail.contains(&job.to_string()), "{broken}");
-    assert_eq!(world.eileen_use().workers, 1);
-    assert_eq!(ends(&events(&world), job), 0);
+    assert!(broken.detail.contains(&format!("did not end by {end_by} ms")), "{broken}");
+    assert_eq!(world.eileen_use().workers, 1, "its session is still live");
+    assert_eq!(ends(&events(&world), job), 0, "and the job never ended");
 }
 
 /// Three jobs dispatched in three turns, each running when the next starts; returns them,

@@ -59,12 +59,12 @@
 //!
 //! - Fast command: `cargo xtask sim` (the pull request seed set, [`run::PR_SEEDS`], with
 //!   every profile; `--profile <name>` for one).
-//! - Layers: unit tests per module, one test per pull request seed and profile
-//!   (`it::pr_seeds`), every stored regression (`it::regressions`), the world's PC, fault
-//!   points and stalling brain through the real core (`it::world`), slice S1's flows
-//!   through the minimal core, the speech process's life among them (`it::slice`), barge-in's
-//!   timing and heard prefix (`it::barge_in`), and `it::turn::exhaustive` to depth 6, or to
-//!   the depth in `EILEEN_EXHAUSTIVE_DEPTH` (8 nightly).
+//! - Layers: unit tests per module, one test per pull request seed and profile (`it::pr_seeds`),
+//!   every stored regression (`it::regressions`), the world's PC, fault points and stalling brain
+//!   through the real core (`it::world`), slice S1's flows through the minimal core, the speech
+//!   process's life among them (`it::slice`), many jobs and invariant 4's deadline (`it::jobs`),
+//!   barge-in's timing and heard prefix (`it::barge_in`), and `it::turn::exhaustive` to depth 6, or
+//!   to the depth in `EILEEN_EXHAUSTIVE_DEPTH` (8 nightly).
 //! - A bug here starts as a seed that fails only on one OS.
 //!
 //! # Traps

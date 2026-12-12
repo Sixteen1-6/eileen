@@ -9,24 +9,35 @@ use eileen_contracts::jobs::{Job, JobKind, JobStatus};
 
 use super::{HUNG_KILL_MS, Violation};
 
-/// A simulated job gets a minute from acceptance, enough for the 30 s workers and a steer
-/// in the parallel jobs scenario. The job contract only gives a deadline for approvals.
-const JOB_DEADLINE_MS: u64 = 60_000;
-/// Allow the supervisor the same 10 s for an exit as the core allows after a kill (section 6.3).
-const KILL_BOUND_MS: u64 = 10_000;
+/// How long a simulated job may run from its acceptance, ms. The job contract gives a deadline
+/// only to approvals, so the simulator sets its own: a minute is enough for the 30 s workers
+/// and a steer of the parallel jobs tests, and fifty times a default worker's 1.2 s turn. No
+/// simulated job waits on an approval yet; once one does, its wait must count from the
+/// approval's own deadline instead.
+pub const JOB_DEADLINE_MS: u64 = 60_000;
+/// How long the supervisor may take to bring a job's worker down after the deadline, ms. The
+/// core never kills a worker today, so the bound is borrowed from the sidecars: the 10 s the
+/// core waits for an `Exited` after `HangDumpThenKill` (section 6.3).
+pub const KILL_BOUND_MS: u64 = 10_000;
 
-#[derive(Clone, Default)]
+/// What invariant 4 keeps between steps: the jobs still open and how each one ended.
+#[derive(Debug, Clone, Default)]
 pub(crate) struct JobWatch {
     open: BTreeMap<JobId, OpenJob>,
     // A focus change can save a finished row again. Only its terminal state matters here.
     ended: BTreeMap<JobId, JobStatus>,
 }
 
-#[derive(Clone, Default)]
+/// An accepted job that has not ended.
+#[derive(Debug, Clone, Default)]
 struct OpenJob {
+    /// When it must have ended by: its deadline plus the kill bound.
     end_by_ms: u64,
+    /// Whether its latest row says a worker runs it now.
     needs_worker: bool,
+    /// The session its latest row names.
     session: Option<WorkerSessionId>,
+    /// Since when it has needed a worker and its session was not live.
     missing_since_ms: Option<u64>,
 }
 
@@ -34,20 +45,51 @@ fn fail(detail: String) -> Violation {
     Violation::new(4, "jobs_end_on_time", detail)
 }
 
-/// The event that ends a job and the state the core must save with it.
+/// The event that ends a job and the state the core must save with it. Every other event is
+/// named, so a new terminal event cannot slip past this invariant and invariant 6.
 pub(super) const fn terminal(event: &BusEvent) -> Option<(JobId, JobStatus)> {
     match *event {
         BusEvent::JobCompleted { job, .. } => Some((job, JobStatus::Completed)),
         BusEvent::JobFailed { job, .. } => Some((job, JobStatus::Failed)),
         BusEvent::JobCancelled { job, .. } => Some((job, JobStatus::Cancelled)),
         BusEvent::JobInterrupted { job } => Some((job, JobStatus::Interrupted)),
-        _ => None,
+        BusEvent::TurnStarted { .. }
+        | BusEvent::Heard { .. }
+        | BusEvent::TurnRouted { .. }
+        | BusEvent::Speaking { .. }
+        | BusEvent::SpeakingStopped { .. }
+        | BusEvent::MuteChanged { .. }
+        | BusEvent::ConversationWindow { .. }
+        | BusEvent::BrainReady { .. }
+        | BusEvent::JobAccepted { .. }
+        | BusEvent::JobQueued { .. }
+        | BusEvent::JobStarted { .. }
+        | BusEvent::JobNarration { .. }
+        | BusEvent::JobProgressed { .. }
+        | BusEvent::JobBlocked { .. }
+        | BusEvent::ApprovalRequested { .. }
+        | BusEvent::ApprovalResolved { .. }
+        | BusEvent::ApprovalExpired { .. }
+        | BusEvent::DesktopIntent { .. }
+        | BusEvent::InputLock { .. }
+        | BusEvent::ForegroundLease { .. }
+        | BusEvent::UserTookOver { .. }
+        | BusEvent::DesktopJobsPaused { .. }
+        | BusEvent::PlanUsage(_)
+        | BusEvent::Learn(_)
+        | BusEvent::UserError(_)
+        | BusEvent::SettingChanged { .. }
+        | BusEvent::FirstRun(_)
+        | BusEvent::RecordingChanged { .. }
+        | BusEvent::IncidentCaptured { .. }
+        | BusEvent::SidecarRestarted { .. }
+        | BusEvent::Lagged { .. } => None,
     }
 }
 
 impl JobWatch {
-    /// Check elapsed time before taking any effects. A late completion or recovery on the
-    /// first step after a time jump must still fail.
+    /// Checks the time that passed since the last step before this step's effects count, so
+    /// an end or a recovery on the first step after a long quiet spell is still late.
     fn elapsed(&self, now_ms: u64) -> Result<(), Violation> {
         for (id, job) in &self.open {
             if now_ms > job.end_by_ms {
@@ -64,12 +106,16 @@ impl JobWatch {
         Ok(())
     }
 
+    /// Takes a saved row: a terminal one closes its job and must match the step's terminal
+    /// event for it, and a row saved again after the end must keep the terminal state.
     fn save(&mut self, row: &Job, ends: &mut BTreeMap<JobId, JobStatus>) -> Result<(), Violation> {
         let id = row.id;
         let status = row.status;
         if let Some(ended) = self.ended.get(&id) {
             if status != *ended {
-                return Err(fail(format!("job {id} saved as {status:?} after ending as {ended:?}")));
+                return Err(fail(format!(
+                    "job {id} saved as {status:?} after ending as {ended:?}"
+                )));
             }
             return Ok(());
         }
@@ -79,7 +125,9 @@ impl JobWatch {
         if status.is_terminal() {
             let event = ends.remove(&id);
             if event != Some(status) {
-                return Err(fail(format!("job {id} saved as {status:?} with terminal event {event:?}")));
+                return Err(fail(format!(
+                    "job {id} saved as {status:?} with terminal event {event:?}"
+                )));
             }
             self.open.remove(&id);
             self.ended.insert(id, status);
@@ -95,7 +143,8 @@ impl JobWatch {
     }
 }
 
-/// Check just this step's effects against the jobs still open and the sessions still live.
+/// Invariant 4 over one step's `effects` at `now_ms`, with the worker sessions `live` after
+/// it. `watch` carries the jobs accepted in earlier steps.
 pub(crate) fn jobs_end_on_time(
     watch: &mut JobWatch,
     now_ms: u64,

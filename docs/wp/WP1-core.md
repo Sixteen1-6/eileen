@@ -309,10 +309,6 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-core::tests::router::*`, `eileen-core::tests::fan_out::*`,
   `eileen-core::tests::apps::*`, `eileen-core::tests::refusals::*`, and the new cases in
   `eileen-core::tests::steering` and `eileen-core::lifecycle::tests`.
-- `wp1/job-deadlines` covers invariant 4 in item 2 of Next. After each step the simulator
-  checks for one terminal event matching the saved state within 60 s of acceptance plus 10 s
-  for a kill, and allows a running worker job at most 5 s without its session. The 60 s
-  deadline belongs to the simulator. Checks 5 and 12 remain open.
 - `amend/wp1-speech-reload` again (#188), from review of #146's merged text.
   Section 6.4 has `wp2/speech-transport` answer `HangDumpThenKill` with the kill alone, and
   spawn the process again only on the core's `Restart`, as section 6.3 and D81 have it; #178's
@@ -343,6 +339,24 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `FirstRun` as `Voice`, no variant for `ClaudeSession`, `JobEvent` and `Connector`), says a
   cancel from a CLI turn is recorded as `Voice` today as well as a typed one, and keeps a
   provisional D79 line. The code and its tests are in items 2 and 4 of Next.
+- `wp1/job-deadlines`: invariant 4 in the world's check after every step, from item 2 of Next
+  (`eileen-sim::invariants::jobs`). Every job the core accepts ends once: one terminal event
+  and a saved row in the same terminal state, and a row saved again after the end keeps that
+  state. It ends within a minute of its acceptance (`JOB_DEADLINE_MS`) plus 10 s for the
+  supervisor's kill (`KILL_BOUND_MS`). The job contract gives a deadline only to approvals, so the minute is the simulator's, and
+  the core keeps no job deadline of its own: a worker slower than a minute breaks the
+  invariant. A running job that a worker runs (not a fan-out's parent, an app task, an `Act`
+  or a `Replay` job) is never without its live session for more than one 5 s heartbeat
+  timeout (`HUNG_KILL_MS`). Tests: `eileen-sim::invariants::tests::jobs::*` (hand-built
+  traces: an end past the deadline even while queued, a terminal event without its row or
+  with another state, two terminal events, a row changed after the end, a job saved before
+  it was accepted or accepted twice, a running job whose session is gone for over 5 s, and
+  which jobs need a session) and
+  `eileen-sim::it::jobs::a_worker_that_outlasts_the_job_deadline_breaks_invariant_4`. Workers
+  send no heartbeat, so the timeout is the sidecars', and the 10 s kill bound is borrowed from
+  the core's wait after `HangDumpThenKill`, since the core never kills a worker. Still open
+  from item 2: the simulator's checks of invariants 5 and 12, and, once a simulated job waits
+  on an approval, a deadline that counts from the approval's own.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test

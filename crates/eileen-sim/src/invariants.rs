@@ -1,10 +1,8 @@
-//! The invariants of BUILD.md section 4.7. After each step the world checks that jobs keep a
-//! live worker when required and end once, on time (4, `jobs_end_on_time`).
-//!
-//! Each invariant is a named function over the events and effects the run has produced so
-//! far. Their numbers are the section's, which regressions and acceptance lines cite. The world
-//! checks 6, 8, 10 and 13 after every step ([`CHECKED`]); `turn::exhaustive` checks 2, 3, 9 and
-//! 10 after every input it enumerates ([`EXHAUSTIVE`]). WP1 adds the others.
+//! The invariants of BUILD.md section 4.7, each a named function over the events and effects
+//! the run has produced so far. Their numbers are the section's, which regressions and
+//! acceptance lines cite. The world checks 4, 6, 8, 10 and 13 after every step ([`CHECKED`]);
+//! `turn::exhaustive` checks 2, 3, 9 and 10 after every input it enumerates ([`EXHAUSTIVE`]).
+//! WP1 adds the others.
 //!
 //! - 2, [`barge_in_pauses_in_time`]: after a speech window while Eileen speaks, playback is
 //!   ducked by the next callback and paused by the callback after the third consecutive
@@ -13,6 +11,13 @@
 //! - 3, [`heard_prefix_matches_playback`]: what the brain is told the user heard equals the
 //!   text mapped from the samples handed to the device. After a stop with no pause first the
 //!   core can still be a character short (#151).
+//! - 4, `jobs_end_on_time`: every job the core accepts ends once, with one terminal event and
+//!   a saved row in the same terminal state, within [`JOB_DEADLINE_MS`] of its acceptance plus
+//!   [`KILL_BOUND_MS`], and a running job that a worker runs is never without its live session
+//!   for more than [`HUNG_KILL_MS`]. The job contract gives a deadline only to approvals, so
+//!   the job deadline is the simulator's, and workers send no heartbeat, so the timeout is the
+//!   sidecars'. A session is live from its `Start` to its `Exited`. The world keeps the
+//!   check's state between steps, so it reads only each step's effects.
 //! - 6, [`bus_events_are_attributed`]: every bus event carries a turn or job id where it
 //!   belongs, nothing is emitted for a job after its terminal event, order is kept, a slow
 //!   subscriber gets an explicit `Lagged` and never silent loss, and no unaddressed speech
@@ -50,6 +55,7 @@ pub use audio::{
     MuteWatch, ONSET_TO_SILENCE_MS, OverlapWatch, PAUSE_BY_WINDOW, PAUSE_RESOLVES_MS, WINDOW_MS,
     barge_in_pauses_in_time, heard_prefix_matches_playback, nothing_sounds_while_muted,
 };
+pub use jobs::{JOB_DEADLINE_MS, KILL_BOUND_MS};
 pub(crate) use jobs::{JobWatch, jobs_end_on_time};
 
 /// The invariants the world checks after every step, by number and name.

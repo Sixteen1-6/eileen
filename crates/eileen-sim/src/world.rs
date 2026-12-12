@@ -790,12 +790,13 @@ impl World {
         }
     }
 
-    /// Every invariant the world checks, in number order; the first broken one.
+    /// Every invariant the world checks, in number order; the first broken one. This step's
+    /// effects start at `first_effect`.
     fn check(&mut self, first_effect: usize) -> Option<Violation> {
         if let Err(violation) = invariants::jobs_end_on_time(
             &mut self.jobs,
             self.now_ms,
-            &self.effects[first_effect..],
+            self.effects.get(first_effect..).unwrap_or_default(),
             &self.sessions,
         ) {
             return Some(violation);
