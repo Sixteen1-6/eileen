@@ -87,9 +87,10 @@ impl WorkerDriver for ClaudeWorker {
     }
 
     async fn start(&mut self, spec: SessionSpec) -> Result<WorkerSession, DriverError> {
-        // A replacement must see none of the old session's blocks even if its start fails.
-        // A duplicate start against a running session leaves that session untouched.
+        // Clear both stores together before validation. A duplicate start against a running
+        // session leaves that session untouched.
         if !self.cli.running() {
+            self.cli.discard_exit().await;
             self.pending.clear();
         }
         let pid = self.cli.start(&spec, &self.cfg, &self.redactor).await?;

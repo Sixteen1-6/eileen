@@ -99,6 +99,12 @@ impl ClaudeSession {
         self.session.is_some()
     }
 
+    /// Finish a stopped worker before discarding its exit with the worker's unread blocks.
+    pub(super) async fn discard_exit(&mut self) {
+        self.finish_ending().await;
+        self.exit = None;
+    }
+
     fn session_mut(&mut self) -> Result<&mut Session, DriverError> {
         self.session.as_mut().ok_or(DriverError::NoSession)
     }
@@ -217,9 +223,6 @@ impl ClaudeSession {
         if !cfg.claude_exe.is_absolute() {
             return Err(DriverError::NoExecutable);
         }
-        // An earlier session's exit and its unread events belong to it, not to this one.
-        self.finish_ending().await;
-        self.exit = None;
         let files = session_files(spec, cfg, &cfg.host)?;
         let secrets = register_tokens(redactor, spec)?;
         write_files(&files).await?;

@@ -275,6 +275,22 @@ fn a_failed_restart_cannot_deliver_the_previous_workers_events() {
     let start = at_once(worker.start(coding_spec()));
     assert_eq!(start, Err(DriverError::Session(crate::session::SessionError::RelativeDataDir)));
     assert_eq!(at_once(worker.next_event()), None);
+
+    runtime().block_on(async {
+        let mut worker = worker_with(session_of(quiet_process(), Vec::new()), Arc::default());
+        let block = WorkerEvent::Text { delta: Untrusted::new("old".to_owned()) };
+        worker.pending.push_back(block.clone());
+        assert_eq!(at_once(worker.start(coding_spec())), Err(DriverError::AlreadyStarted));
+        assert_eq!(worker.pending.front(), Some(&block), "a duplicate start loses nothing");
+        timeout(HANG, worker.send(WorkerCmd::Cancel)).await.unwrap().unwrap();
+        let mut replacement = coding_spec();
+        replacement.memory_limit_mb = Some(2048);
+        assert_eq!(
+            at_once(worker.start(replacement)),
+            Err(DriverError::Unsupported { command: "a job memory limit" })
+        );
+        assert_eq!(at_once(worker.next_event()), None, "neither the block nor the old exit");
+    });
 }
 
 #[test]
