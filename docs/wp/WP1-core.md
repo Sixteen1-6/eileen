@@ -242,11 +242,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   seven days and after a job is dropped, ordinals after a child is dropped),
   `eileen-core::lifecycle::tests::*`, and `eileen-core::tests::jobs::*` (acceptance 14, the
   restart, speech going down and up with a job running, slugs, the folder a coding job works
-  in, cancel by name and ordinal). Still open: acceptance 3's other half, a reference model
-  driving `Core::step` itself (dispatch, the worker's `Init`, `TurnDone` and `Exited`, cancel,
-  a restart from `snapshot()`) and checking its `JobUpsert` rows and `Job*` events, which comes
-  with fan-out, when the core runs more than one job; and the simulator's checks of invariants
-  4, 5 and 12 (a simulated core restart in the world, every persisted row against the graph).
+  in, cancel by name and ordinal). The `Core::step` half of acceptance 3 follows below in
+  `wp1/job-model`.
 - `wp1/job-steering` (#165, merged): section 6.3's jobs, second half. The core runs many jobs
   at once (at most 16 live worker sessions, `job::MAX_LIVE`). `jobs_dispatch` takes `fanout` 1
   to 8: a fan-out is a parent job with no session, which takes the focus, and one child per
@@ -285,8 +282,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-sim::it::jobs::*`: three parallel jobs side by side with a steer and a cancel, and a
   fan-out of three whose agent two moves to a stronger model and which ends once, the bases
   of `scenarios/jobs/`'s three parallel jobs and reroute. Still open from section 6.3's jobs:
-  acceptance 3's other half (a reference model driving `Core::step` with many jobs), the
-  simulator's checks of invariants 4, 5 and 12, narration for the focus job, the one spoken
+  the simulator's checks of invariants 4, 5 and 12, narration for the focus job, the one spoken
   sentence on how a compete run's results differ (it needs the brain's completion turn; the
   parent says Eileen's own count until then), worktrees for a coding fan-out's children
   (`FIXME(#5)`), and the scenarios themselves once `eileen-replay`'s scenario mode runs them.
@@ -338,28 +334,24 @@ Every pull request also meets the rules section 6.1 sets for every package.
   3.3.4 maps a turn's source to `CancelSource` in an exhaustive match (`Scenario` and
   `FirstRun` as `Voice`, no variant for `ClaudeSession`, `JobEvent` and `Connector`), says a
   cancel from a CLI turn is recorded as `Voice` today as well as a typed one, and keeps a
-  provisional D79 line. The code and its tests are in items 2 and 4 of Next.
+  provisional D79 line. Item 4 of Next covers the source of a cancel.
+- `wp1/job-model` takes the two cases from review of #190. In `tests::steering`,
+  "cancel it" heard 3 s after a report announcement cancels the report even when the
+  search has the focus and the call arrives 12 s after the announcement. In
+  `lifecycle::tests`, "the coding job" asks which of two fan-outs, then picks the parent
+  when one of its agents has the focus.
+  `eileen-core::it::job_model::the_core_agrees_with_the_reference_model` drives
+  `Core::step` through dispatch, fan-out, `Init`, `TurnDone`, `Exited`, steer, reroute,
+  cancel and a restart from `snapshot()`. It checks the job events, persisted rows and
+  worker commands in order and the jobs in each snapshot. The registry and core tests
+  share the model's graph, naming, retention and restart rules (acceptance 3).
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
      of a named command spoken while the speech process restarts and acted on once from the
      replay; WP4's first part added `SpeechStarted.replayed` (#136).
-  2. `wp1/job-model`: acceptance 3's other half, `tests/it/job_model.rs` driving `Core::step`
-     with many jobs (dispatch and fan-out, `Init` or `Ready`, `TurnDone` and `Exited`, steer,
-     reroute, cancel, a restart from `snapshot()`) against the reference model's rows and
-     events, and the simulator's checks of invariants 4, 5 and 12 with a core restart in the
-     world. This pull request, or whichever WP1 pull request touches `control.rs` or
-     `lifecycle` first, also takes two fixes from review of #190. The core takes the announced
-     job once, when it routes the turn: `send_brain_turn` keeps `self.announced(cx.now)` on the
-     brain's `Live`, and `control` passes that to `Registry::pick` instead of reading
-     `announced` when the call arrives (section 2.5), tested in `tests::steering` with job A
-     announced ending at t, the focus on B, "cancel it" heard at t + 3 s and sent to the brain,
-     and `jobs_control { job: "it", action: cancel }` arriving at t + 12 s, giving
-     `JobCancelled` for A, not B. And a test in `lifecycle::tests` of `choose`'s parent arm: in
-     the two coding fan-outs of
-     `an_ordinal_or_an_agents_name_picks_the_agent_of_the_fan_out_in_focus`, "the coding job"
-     gives `Pick::Ask(vec![second, first])` with no focus and `Pick::One(first)` with the focus
-     on `first_one`.
+  2. The simulator's checks of invariants 4, 5 and 12 with a core restart in the world
+     and every persisted row checked against the job graph.
   3. Invariants 2, 3 and 9 in the world's check after every step, with the generator pacing
      barge-in windows at 32 ms (acceptance 1), once #151 is fixed. Invariant 9's microphone
      part waits for the core to act on `MicInUseElsewhere` (#152), and the enumeration gains a
@@ -611,11 +603,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - Section 2.5 listed "it right after an announcement" last among the pronoun rules; the core
   tries it first for a pronoun, since the focus job would otherwise always win, and only for
   an unfinished job announced within `conversation.follow_up_s` with no reply since. Section
-  2.5 gives that order since #190. `control` reads that window when the brain's `jobs_control`
-  call arrives, so a slow brain can carry a request heard inside it past its end; section 2.5
-  runs it to when the request was heard since the follow-up to #190, and item 2 of Next keeps
-  the announced job on the brain turn. `pick` passes over finished jobs because its callers
-  cancel, focus, steer and reroute; a request about what a job did names finished jobs too
+  2.5 gives that order since #190. `send_brain_turn` records the announced job on the
+  brain's `Live` when it routes the turn. `control` passes that job to `Registry::pick` so
+  a slow `jobs_control` call cannot change what "it" meant when the user spoke.
+  `pick` passes over finished jobs because its callers cancel, focus, steer and reroute.
+  A request about what a job did names finished jobs too
   (section 2.5), which `show_changes`, `keep` and `undo` need when they are built. Names
   match after the articles and the words "job", "task", "please" and "now" are dropped. Kind
   and route words name only jobs outside a fan-out, whose children are named by ordinal or

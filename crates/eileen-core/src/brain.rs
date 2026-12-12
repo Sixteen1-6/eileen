@@ -16,7 +16,7 @@ use eileen_contracts::bus::SpeakCause;
 use eileen_contracts::config::{Humor, Verbosity};
 use eileen_contracts::core_io::{AudioCmd, Earcon, Effect};
 use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot};
-use eileen_contracts::ids::{SpeakId, TurnId};
+use eileen_contracts::ids::{JobId, SpeakId, TurnId};
 use eileen_contracts::jobs::{Depth, TurnAuthority};
 
 use crate::clauses::Cutter;
@@ -46,6 +46,8 @@ pub(crate) struct Live {
     transcript: String,
     /// The depth the user's words set, an L1 override such as "think hard about this".
     depth: Option<Depth>,
+    /// The job just announced when the user spoke, even if the brain answers later.
+    announced: Option<JobId>,
     cutter: Cutter,
     /// The reply's utterance, once it started.
     speak: Option<SpeakId>,
@@ -70,6 +72,11 @@ impl Brain {
     /// dispatch at that depth passes on as the user's.
     pub(crate) fn live_depth(&self) -> Option<Depth> {
         self.live.as_ref().and_then(|live| live.depth)
+    }
+
+    /// A slow `jobs_control` call still belongs to the turn's follow-up window.
+    pub(crate) fn live_announced(&self) -> Option<JobId> {
+        self.live.as_ref().and_then(|live| live.announced)
     }
 }
 
@@ -110,6 +117,7 @@ impl Core {
             authority,
             transcript: words,
             depth,
+            announced: self.announced(cx.now),
             cutter: Cutter::default(),
             speak: None,
             silenced: false,

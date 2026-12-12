@@ -5,14 +5,16 @@
 //! the helpers here serve them all.
 
 use eileen_contracts::bus::{BusEvent, CancelSource, SpeakCause};
-use eileen_contracts::core_io::{Effect, Input, ToolCallRequest};
+use eileen_contracts::core_io::{Effect, Input, PlaybackEvent, ToolCallRequest};
 use eileen_contracts::harness::{SessionSpec, WorkerCmd, WorkerEvent};
 use eileen_contracts::ids::{JobId, ToolName, TurnId, Untrusted, WorkerSessionId};
 use eileen_contracts::jobs::{Job, JobStatus, Taint};
+use eileen_contracts::speech::VoiceEvent;
 use serde_json::{Value, json};
 
 use super::jobs::{BRAIN, addressed, dispatch_from, finished, init, tool_reply};
-use super::{Harness, ask_brain, done, events};
+use super::{Harness, ask_brain, done, events, spoken};
+use crate::announce::Announcement;
 
 /// A `jobs_control` call from the brain's shim, for `turn`.
 pub(super) fn control(turn: TurnId, args: Value) -> Input {
@@ -135,6 +137,36 @@ fn the_focus_moves_to_a_new_job_to_a_job_named_and_off_a_finished_one() {
     assert!(row(&h, second).focus, "to the newest unfinished job");
     let focused: Vec<bool> = h.core.snapshot().jobs.iter().map(|job| job.focus).collect();
     assert_eq!(focused.iter().filter(|f| **f).count(), 1, "one focus job: {focused:?}");
+}
+
+#[test]
+fn cancel_it_keeps_the_job_announced_when_the_user_spoke() {
+    let mut h = Harness::with(crate::CoreConfig::default(), vec!["cancel it"]);
+    let (report, session) = start(&mut h, "general", "the report");
+    let (search, _) = start(&mut h, "research", "the hotel search");
+    // The minimal core queues only terminal announcements. Give it a line about a live job.
+    let text = "The report is running.".to_owned();
+    h.core.announcements.push(Announcement { job: report, text });
+    h.wait(1_000);
+    let effects = h.step(Input::Worker(session, init()));
+    let speak = spoken(&effects)[0].0;
+    h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause: 0, chars: 22, samples: 100 }));
+    h.step(Input::Playback(PlaybackEvent::Drained { speak }));
+    let end = h.now_ms;
+    assert!(row(&h, search).focus, "the search holds the focus during the announcement");
+
+    h.wait(2_600); // say takes 400 ms, so the turn reaches the brain at end + 3 s.
+    let turn = ask_brain(&mut h, "cancel it");
+    assert_eq!(h.now_ms, end + 3_000, "heard inside the follow-up window");
+    h.wait(9_000);
+    assert_eq!(h.now_ms, end + 12_000, "the tool call arrives after the window closes");
+    let effects = h.step(control(turn, json!({ "job": { "name": "it" }, "action": "cancel" })));
+    assert_eq!(
+        events(&effects),
+        [&BusEvent::JobCancelled { job: report, by: CancelSource::Voice }],
+        "only the job announced when the user spoke"
+    );
+    assert!(row(&h, search).focus, "the search keeps running");
 }
 
 #[test]
