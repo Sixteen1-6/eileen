@@ -1,9 +1,11 @@
 //! Synthetic recognizer partials and votes. A cut in the middle of a sentence can score
 //! just as high as the whole sentence (voice-stack report, section 5).
 
-use super::{End, Turn, TurnDetector, Vote};
-use eileen_contracts::speech::{AUDIO_FRAME_SAMPLES, LanguageSupport, TurnEndReason};
 use std::time::Duration;
+
+use eileen_contracts::speech::{AUDIO_FRAME_SAMPLES, LanguageSupport, TurnEndReason};
+
+use super::{End, Turn, TurnDetector, Vote};
 
 const VOICE: [i16; AUDIO_FRAME_SAMPLES] = [1_000; AUDIO_FRAME_SAMPLES];
 const QUIET: [i16; AUDIO_FRAME_SAMPLES] = [0; AUDIO_FRAME_SAMPLES];
@@ -126,7 +128,7 @@ fn only_a_final_whole_word_can_hold_a_complete_turn() {
         assert_eq!(
             turn.frame(&QUIET, false, partial, &mut detector),
             Some(End { reason: TurnEndReason::SmartTurn, silence_ms: 224, smart_turn_pct: 98 }),
-            "a finished request: {partial:?}"
+            "the request {partial:?} is complete"
         );
         assert_eq!(detector.calls, calls + 1, "a new turn has its own vote");
         assert_eq!(detector.audio.len(), 8 * AUDIO_FRAME_SAMPLES, "no previous turn's audio");
@@ -147,6 +149,21 @@ fn a_revised_partial_can_finish_the_pause_without_a_second_vote() {
         "the recognizer caught up while the user was quiet"
     );
     assert_eq!(detector.calls, 1, "only the words changed");
+}
+
+#[test]
+fn the_latest_partial_selects_the_cap_without_restarting_the_pause() {
+    let mut turn = Turn::default();
+    let mut detector = Detector::new(UNFINISHED);
+    speak(&mut turn, &mut detector, "put it");
+    wait(&mut turn, &mut detector, "put it", 37);
+    wait(&mut turn, &mut detector, "put it on", 3);
+    assert_eq!(
+        turn.frame(&QUIET, false, "put it on repeat", &mut detector),
+        Some(End { reason: TurnEndReason::Silence, silence_ms: 1_312, smart_turn_pct: 17 }),
+        "the ordinary cap has already passed"
+    );
+    assert_eq!(detector.calls, 1, "one vote across both revisions");
 }
 
 #[test]
@@ -197,8 +214,10 @@ fn the_vote_hears_only_the_last_eight_seconds_in_order() {
     let end = turn.frame(&QUIET, false, "finished", &mut detector).expect("turn ends");
     assert_eq!(end.silence_ms, 224, "the last seven windows were quiet");
     assert_eq!(detector.audio.len(), 8 * 16_000, "bounded context");
-    let expected = (58..=300).chain([0; 7]);
-    for (frame, value) in detector.audio.chunks_exact(AUDIO_FRAME_SAMPLES).zip(expected) {
-        assert_eq!(frame, [value; AUDIO_FRAME_SAMPLES], "the frame at {value}");
+    let (frames, remainder) = detector.audio.as_chunks::<AUDIO_FRAME_SAMPLES>();
+    assert!(remainder.is_empty(), "only whole frames");
+    // Seven quiet frames leave the last 243 of the 300 voiced frames.
+    for (frame, value) in frames.iter().zip((58..=300).chain([0; 7])) {
+        assert_eq!(*frame, [value; AUDIO_FRAME_SAMPLES], "the frame at {value}");
     }
 }

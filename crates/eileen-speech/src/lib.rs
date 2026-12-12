@@ -3,6 +3,8 @@
 //! check, the embedding model, and the speech pipe to the core. A lib and the `eileen-speech`
 //! binary. A stub until WP4 builds it; the stub binary says it is not built yet.
 //!
+//! The library's `turn` module combines detector votes with transcript cues and silence.
+//!
 //! # Owns
 //!
 //! - The speech pipe of section 3.3.7 (length checked before any allocation), the plug-in
@@ -27,6 +29,9 @@
 //! - No watermark stage runs with default settings (WP4 acceptance 11).
 //! - No GPL component in a release build (owner answer 12; check 13's license list for crates,
 //!   WP4 acceptance 11 for the native libraries).
+//! - `turn::Turn` counts silence in the source's audio. One detector vote per pause can end
+//!   a turn early only when the partial has words and ends without a continuation cue.
+//!   A break in capture must reset the turn, including its audio and its vote.
 //!
 //! # Boundaries
 //!
@@ -65,7 +70,7 @@
 
 #![forbid(unsafe_code)]
 
-#[expect(dead_code, reason = "the speech pipeline takes turn decisions and model reports later")]
+#[expect(dead_code, reason = "later speech stages consume the turn decisions and model reports")]
 mod turn;
 
 pub mod cli;

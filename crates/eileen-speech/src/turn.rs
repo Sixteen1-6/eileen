@@ -1,5 +1,8 @@
 //! End of turn for one audio source (BUILD.md sections 2.2 and 2.8). Silence is measured
 //! in captured audio, so even frames replayed at load time keep their original timing.
+//! Smart Turn scored seven of nine synthetic cuts as complete (voice-stack report, section 5).
+//! A continuation word therefore holds the turn open even with a high score. The recognizer
+//! may revise the partial while it flushes, so only the model vote is cached for the pause.
 
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -9,6 +12,8 @@ use eileen_contracts::speech::{AUDIO_FRAME_SAMPLES, LanguageSupport, TurnEndReas
 /// A speech pipe frame holds 512 samples at 16 kHz.
 const FRAME_MS: u32 = 32;
 const VOTE_AFTER_MS: u32 = 200;
+const SILENCE_CAP_MS: u32 = 1_200;
+const CONTINUATION_CAP_MS: u32 = 2_500;
 const HISTORY_SAMPLES: usize = 8 * 16_000;
 
 /// The model owns its threshold. The rounded score is for reporting the decision.
@@ -67,7 +72,7 @@ impl Turn {
         if !speech && self.audio.is_empty() {
             return None;
         }
-        if self.audio.len() == HISTORY_SAMPLES {
+        if self.audio.len() + samples.len() > HISTORY_SAMPLES {
             self.audio.drain(..AUDIO_FRAME_SAMPLES);
         }
         self.audio.extend(samples);
@@ -83,17 +88,46 @@ impl Turn {
         }
         let vote =
             *self.vote.get_or_insert_with(|| detector.vote(self.audio.make_contiguous(), partial));
-        if !vote.complete {
-            return None;
-        }
         let end = End {
-            reason: TurnEndReason::SmartTurn,
+            reason: end_reason(self.silence_ms, vote, partial)?,
             silence_ms: self.silence_ms,
             smart_turn_pct: vote.smart_turn_pct,
         };
         self.reset();
         Some(end)
     }
+}
+
+/// A recognizer that has yet to return a word gets the ordinary cap to catch up.
+/// A word arriving late can change the cap, but never the time already spent in silence.
+fn end_reason(silence_ms: u32, vote: Vote, partial: &str) -> Option<TurnEndReason> {
+    let mut words =
+        partial.rsplit(|c: char| !c.is_alphanumeric() && c != '_').filter(|word| !word.is_empty());
+    let last = words.next();
+    let unfinished = last.is_some_and(|word| continues(word, words.next()));
+    let cap = if unfinished { CONTINUATION_CAP_MS } else { SILENCE_CAP_MS };
+    if silence_ms >= cap {
+        Some(TurnEndReason::Silence)
+    } else if vote.complete && last.is_some() && !unfinished {
+        Some(TurnEndReason::SmartTurn)
+    } else {
+        None
+    }
+}
+
+/// English continuation cues for the conversational recognizer. In the spoken command
+/// "go on" (section 2.8), "on" is a particle and needs no object.
+fn continues(last: &str, previous: Option<&str>) -> bool {
+    const CUES: &[&str] = &[
+        "a", "an", "the", "and", "or", "nor", "but", "because", "if", "unless", "while",
+        "although", "whether", "about", "after", "at", "before", "between", "by", "for", "from",
+        "in", "into", "of", "on", "onto", "over", "through", "to", "under", "until", "with",
+        "without",
+    ];
+    if last.eq_ignore_ascii_case("on") && previous.is_some_and(|w| w.eq_ignore_ascii_case("go")) {
+        return false;
+    }
+    CUES.iter().any(|cue| last.eq_ignore_ascii_case(cue))
 }
 
 #[cfg(test)]

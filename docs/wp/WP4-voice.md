@@ -276,6 +276,24 @@ parent from the command frame, since the audio component sends `span` 0 until th
 how the core's span id reaches it; so the series builds no span against that parent before then,
 which would fail the span-parent check in every simulation run.
 
+Since that planning note, work has begun on two parts of the speech series.
+
+- `wp4/s1-speech-pipe` carries the speech end of the pipe and the `speech_frame` fuzz
+  entry and corpus. They have not merged.
+- `wp4/s1-speech-turn` covers the neutral part of acceptance 4 (sections 2.2 and 2.8).
+  In `eileen-speech`, one `turn::Turn` per source keeps up to eight seconds of audio. It
+  asks a `TurnDetector` once per pause after 200 ms of silence. The vote can end a turn
+  only when the latest partial contains words and ends without a continuation cue.
+  A missing partial gets up to 1.2 s to arrive. The silence cap is 1.2 s, or 2.5 s
+  after a continuation. A revision can change the cap without restarting the pause.
+  With 32 ms frames the first eligible windows end at 224, 1,216 and 2,528 ms.
+  In `turn::tests`, nine synthetic partials stay open through 2,496 ms with a scripted
+  98 percent vote and finish after the rest is spoken. The tests also cover late words,
+  both caps, resumed speech, a capture break and the eight-second limit. The detector
+  and recognizer still need wiring to the models and the pipe. The synthetic audio
+  check with real models and the owner's consented recordings remain open. Recordings
+  stay on the owner's PC.
+
 ## Surprises
 
 - `assert_no_alloc`, the observability report's reference design, is BSD-1-Clause, which
