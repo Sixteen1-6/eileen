@@ -11,7 +11,7 @@ use eileen_contracts::ids::{JobId, ToolName, TurnId, Untrusted, WorkerSessionId}
 use eileen_contracts::jobs::{Job, JobStatus, Taint};
 use serde_json::{Value, json};
 
-use super::jobs::{BRAIN, addressed, dispatch_from, finished, init, tool_reply};
+use super::jobs::{BRAIN, addressed, dispatch_from, finished, tool_reply, worker_ready};
 use super::{Harness, ask_brain, done, events};
 
 /// A `jobs_control` call from the brain's shim, for `turn`.
@@ -129,7 +129,7 @@ fn the_focus_moves_to_a_new_job_to_a_job_named_and_off_a_finished_one() {
         h.step(control(turn, json!({ "job": { "name": "the report" }, "action": "focus" })));
     assert_eq!(tool_reply(&effects).map(|(e, _)| e), Some(false), "{effects:?}");
     assert!(row(&h, first).focus && !row(&h, second).focus, "focus on the job named");
-    h.step(Input::Worker(first_session, init()));
+    h.step(Input::Worker(first_session, worker_ready()));
     h.step(Input::Worker(first_session, finished()));
     assert!(!row(&h, first).focus, "a finished job gives the focus up");
     assert!(row(&h, second).focus, "to the newest unfinished job");
@@ -148,7 +148,7 @@ fn a_steer_interrupts_the_bound_session_and_gives_it_the_words_as_a_new_turn() {
     });
     let effects = h.step(control(turn, early));
     assert!(commands(&effects).is_empty(), "not bound yet: nothing to interrupt");
-    let effects = h.step(Input::Worker(session, init()));
+    let effects = h.step(Input::Worker(session, worker_ready()));
     assert_eq!(
         bound_task(&effects).as_deref(),
         Some("do the test agent\n\nThe user added: only look at the parser"),
@@ -200,7 +200,7 @@ fn a_steer_waiting_for_the_bind_cuts_a_long_task_and_never_the_words() {
         "action": { "steer": { "text": "skip the first row" } }
     });
     h.step(control(turn, steer));
-    let task = bound_task(&h.step(Input::Worker(session, init()))).expect("bound");
+    let task = bound_task(&h.step(Input::Worker(session, worker_ready()))).expect("bound");
     assert!(task.ends_with("\n\nThe user added: skip the first row"), "the words whole: {task}");
     assert!(task.starts_with("xxx"), "after as much of the task as fits");
     assert_eq!(task.chars().count(), 8_000, "the whole within the task limit");
@@ -210,7 +210,7 @@ fn a_steer_waiting_for_the_bind_cuts_a_long_task_and_never_the_words() {
 fn a_steer_to_a_worker_eight_turns_behind_is_refused_with_a_sentence() {
     let mut h = Harness::new();
     let (_, session) = start(&mut h, "coding", "the test agent");
-    h.step(Input::Worker(session, init()));
+    h.step(Input::Worker(session, worker_ready()));
     let args = json!({
         "job": { "name": "the test agent" },
         "action": { "steer": { "text": "skip the slow tests" } }
@@ -243,7 +243,7 @@ fn a_reroute_starts_the_same_task_on_a_stronger_model_in_the_same_folder_and_can
     let (old, _, _) = accepted_all(&effects)[0].clone();
     let (old_session, old_spec) = starts(&effects)[0].clone();
     assert_eq!(row(&h, old).model, "mid", "considered depth by default");
-    h.step(Input::Worker(old_session, init()));
+    h.step(Input::Worker(old_session, worker_ready()));
     let words = "Eileen, send this one to a stronger model instead";
     let turn = ask_brain(&mut h, words);
     let args =
@@ -306,7 +306,7 @@ fn a_reroute_gives_the_new_worker_what_the_user_told_the_old_one() {
     let effects = reroute_to_deep(&mut h, "the test agent");
     let (new_session, _) = starts(&effects).first().cloned().expect("a new session");
     assert_ne!(new_session, session, "a session of its own");
-    let task = bound_task(&h.step(Input::Worker(new_session, init()))).expect("bound");
+    let task = bound_task(&h.step(Input::Worker(new_session, worker_ready()))).expect("bound");
     assert_eq!(
         task, "do the test agent\n\nThe user added: only look at the parser",
         "a word given before the old session was ready goes with the task"
@@ -315,7 +315,7 @@ fn a_reroute_gives_the_new_worker_what_the_user_told_the_old_one() {
     assert_eq!(commands(&sent).len(), 2, "this one reaches the bound session: {sent:?}");
     let effects = reroute_to_deep(&mut h, "the test agent");
     let (third, _) = starts(&effects).first().cloned().expect("a third session");
-    let task = bound_task(&h.step(Input::Worker(third, init()))).expect("bound");
+    let task = bound_task(&h.step(Input::Worker(third, worker_ready()))).expect("bound");
     assert_eq!(
         task, "do the test agent\n\nThe user added: only look at the parser\nskip the slow tests",
         "words already sent to a bound worker are given again, oldest first"
@@ -326,7 +326,7 @@ fn a_reroute_gives_the_new_worker_what_the_user_told_the_old_one() {
 fn a_reroute_carries_the_old_jobs_taint_into_its_folder() {
     let mut h = Harness::new();
     let (old, session) = start(&mut h, "research", "the price check");
-    h.step(Input::Worker(session, init()));
+    h.step(Input::Worker(session, worker_ready()));
     let taint = Taint { private_read: true, ..Taint::default() };
     h.core.jobs.registry.get_mut(old).expect("kept").taint = taint.clone();
     let effects = reroute_to_deep(&mut h, "the price check");

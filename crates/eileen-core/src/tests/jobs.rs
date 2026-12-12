@@ -10,6 +10,7 @@ use eileen_contracts::core_io::{
 };
 use eileen_contracts::harness::{
     HookDecision, HookReply, HookRequest, PermissionDecision, SessionSpec, WorkerCmd, WorkerEvent,
+    WorkerRefusal,
 };
 use eileen_contracts::ids::{JobId, Personal, ToolName, TurnId, Untrusted, WorkerSessionId};
 use eileen_contracts::jobs::{CallOrigin, Cost, Job, JobKind, JobStatus, Route, TurnAuthority};
@@ -104,13 +105,16 @@ fn hook_decision(effects: &[Effect]) -> Option<HookDecision> {
     })
 }
 
-pub(super) fn init() -> WorkerEvent {
+pub(super) fn worker_ready() -> WorkerEvent {
+    WorkerEvent::Ready { pid: 42 }
+}
+
+fn init() -> WorkerEvent {
     WorkerEvent::Init {
         session_id: "s1".to_owned(),
-        pid: 42,
         model: "mid-model".to_owned(),
         tools: Vec::new(),
-        mcp_servers: Vec::new(),
+        mcp_servers: vec!["eileen:connected".to_owned()],
         plugins: Vec::new(),
         capabilities: Vec::new(),
     }
@@ -142,7 +146,8 @@ fn a_job_runs_and_a_second_dispatch_runs_beside_it() {
     let (other, _) = accepted(&second).expect("accepted");
     assert_ne!(other, job, "a job of its own");
     assert_ne!(started_session(&second), Some(session), "with a session of its own");
-    let effects = h.step(Input::Worker(session, init()));
+    assert!(h.step(Input::Worker(session, init())).is_empty(), "an early init cannot bind");
+    let effects = h.step(Input::Worker(session, worker_ready()));
     assert!(
         effects.iter().any(
             |e| matches!(e, Effect::Worker(s, WorkerCmd::Bind(b)) if *s == session && b.job == job)
@@ -153,6 +158,132 @@ fn a_job_runs_and_a_second_dispatch_runs_beside_it() {
         events(&effects).iter().any(|e| matches!(e, BusEvent::JobStarted { warm: false, .. })),
         "started"
     );
+    assert!(h.step(Input::Worker(session, worker_ready())).is_empty(), "bound only once");
+    assert!(h.step(Input::Worker(session, init())).is_empty(), "init never binds");
+}
+
+#[test]
+fn a_file_hook_waits_for_its_own_sessions_init() {
+    let mut h = Harness::new();
+    let turn = ask_brain(&mut h, "Eileen, create two files");
+    let session = started_session(&h.step(dispatch(turn))).unwrap();
+    let other = started_session(&h.step(dispatch(turn))).unwrap();
+    let write = pre_tool_use(1, "Write", vec![path(PathClass::JobFolder)]);
+    let held = h.step(Input::Hook(session, write));
+    assert_eq!(hook_decision(&held), None, "the session has not passed its checks");
+    assert_eq!(hook_decision(&h.step(Input::Worker(session, worker_ready()))), None);
+    h.step(Input::Worker(other, worker_ready()));
+    assert_eq!(hook_decision(&h.step(Input::Worker(other, init()))), None);
+    let shell = pre_tool_use(2, "Bash", vec![path(PathClass::JobFolder)]);
+    assert_eq!(hook_decision(&h.step(Input::Hook(session, shell))), None);
+    let released = h.step(Input::Worker(session, init()));
+    let answers: Vec<_> = released
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Hook(s, HookReply::PreToolUse { request, decision }) if *s == session => {
+                Some((*request, decision))
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(
+        matches!(answers.as_slice(), [(1, HookDecision::None), (2, HookDecision::Deny { .. })]),
+        "the normal file rules in order: {answers:?}"
+    );
+    assert!(released.contains(&Effect::CancelTimer(timer_set(&held).unwrap().0)));
+    assert_eq!(hook_decision(&h.step(Input::Worker(session, init()))), None, "answered once");
+}
+
+fn hold_write(h: &mut Harness, session: WorkerSessionId, request: u64) -> Vec<Effect> {
+    let write = pre_tool_use(request, "Write", vec![path(PathClass::JobFolder)]);
+    let held = h.step(Input::Hook(session, write));
+    assert_eq!(hook_decision(&held), None, "waiting for init");
+    held
+}
+
+#[test]
+fn a_refusal_fails_the_job_once_with_its_own_reason() {
+    for (reason, sentence) in [
+        (WorkerRefusal::EileenNotConnected, "the worker could not reach Eileen's tools"),
+        (
+            WorkerRefusal::MemoryPathReported,
+            "the worker reported a notes folder Eileen did not give it",
+        ),
+    ] {
+        let mut h = Harness::new();
+        let turn = ask_brain(&mut h, "Eileen, create a file");
+        let start = h.step(dispatch(turn));
+        let (job, _) = accepted(&start).unwrap();
+        let session = started_session(&start).unwrap();
+        if reason == WorkerRefusal::MemoryPathReported {
+            h.step(Input::Worker(session, worker_ready()));
+        }
+        hold_write(&mut h, session, 1);
+        let refused = h.step(Input::Worker(session, WorkerEvent::Refused { reason }));
+        assert!(matches!(hook_decision(&refused), Some(HookDecision::Deny { .. })));
+        assert_eq!(events(&refused), [&BusEvent::JobFailed { job, error: sentence.to_owned() }]);
+        assert_eq!(started_session(&refused), None, "memory was already off");
+        for late in [WorkerEvent::Exited { code: None }, worker_ready(), init()] {
+            assert!(h.step(Input::Worker(session, late)).is_empty(), "the session is gone");
+        }
+    }
+}
+
+#[test]
+fn exit_or_cancel_denies_the_held_hook() {
+    for cancel in [false, true] {
+        let mut h = Harness::new();
+        let turn = ask_brain(&mut h, "Eileen, create a file");
+        let session = started_session(&h.step(dispatch(turn))).unwrap();
+        h.step(Input::Worker(session, worker_ready()));
+        h.step(done(turn));
+        hold_write(&mut h, session, 7);
+        let ended = if cancel {
+            h.say("cancel")
+        } else {
+            h.step(Input::Worker(session, WorkerEvent::Exited { code: Some(1) }))
+        };
+        assert!(matches!(hook_decision(&ended), Some(HookDecision::Deny { .. })), "{ended:?}");
+        assert_eq!(hook_decision(&h.step(Input::Worker(session, init()))), None);
+    }
+}
+
+#[test]
+fn each_held_hook_has_ten_seconds_even_if_init_beats_the_timer() {
+    let mut h = Harness::new();
+    let turn = ask_brain(&mut h, "Eileen, create a file");
+    let session = started_session(&h.step(dispatch(turn))).unwrap();
+    h.step(Input::Worker(session, worker_ready()));
+    let (timer, at) = timer_set(&hold_write(&mut h, session, 1)).unwrap();
+    assert_eq!(at.0, (h.now_ms + 10_000) * 1_000_000);
+    h.wait(500);
+    assert_eq!(timer_set(&hold_write(&mut h, session, 2)), None);
+    h.wait(9_500);
+    let first = h.step(Input::Timer(timer));
+    assert!(matches!(hook_decision(&first), Some(HookDecision::Deny { .. })));
+    let (next, later) = timer_set(&first).unwrap();
+    assert_eq!(later.0, at.0 + 500_000_000);
+    h.wait(500);
+    let second = h.step(Input::Worker(session, init()));
+    assert!(matches!(hook_decision(&second), Some(HookDecision::Deny { .. })));
+    assert_eq!(hook_decision(&h.step(Input::Timer(next))), None);
+}
+
+#[test]
+fn a_full_hook_queue_denies_the_excess_call() {
+    let mut h = Harness::new();
+    let turn = ask_brain(&mut h, "Eileen, create a file");
+    let session = started_session(&h.step(dispatch(turn))).unwrap();
+    h.step(Input::Worker(session, worker_ready()));
+    let limit = crate::worker::MAX_HELD_HOOKS;
+    for request in 1..=u64::try_from(limit).unwrap() {
+        hold_write(&mut h, session, request);
+    }
+    let write = pre_tool_use(0, "Write", vec![path(PathClass::JobFolder)]);
+    let excess = h.step(Input::Hook(session, write));
+    assert!(matches!(hook_decision(&excess), Some(HookDecision::Deny { .. })));
+    let released = h.step(Input::Worker(session, init()));
+    assert_eq!(released.iter().filter(|e| matches!(e, Effect::Hook(..))).count(), limit);
 }
 
 #[test]
@@ -160,6 +291,8 @@ fn hooks_pass_only_file_tools_in_the_job_folder_and_never_allow() {
     let mut h = Harness::new();
     let turn = ask_brain(&mut h, "Eileen, create a file called hello dot txt");
     let session = started_session(&h.step(dispatch(turn))).unwrap();
+    h.step(Input::Worker(session, worker_ready()));
+    h.step(Input::Worker(session, init()));
     let mut decide = |request, tool, paths| {
         hook_decision(&h.step(Input::Hook(session, pre_tool_use(request, tool, paths)))).unwrap()
     };
@@ -214,7 +347,7 @@ fn a_completed_job_is_announced_once_after_a_second_of_quiet() {
     let mut h = Harness::new();
     let turn = ask_brain(&mut h, "Eileen, create a file called hello dot txt");
     let session = started_session(&h.step(dispatch(turn))).unwrap();
-    h.step(Input::Worker(session, init()));
+    h.step(Input::Worker(session, worker_ready()));
     h.step(done(turn));
     let effects = h.step(Input::Worker(
         session,
@@ -281,7 +414,7 @@ fn cancel_ends_the_job_with_no_announcement() {
 fn a_session_with_no_live_job_takes_no_events() {
     let mut h = Harness::new();
     let stray = WorkerSessionId::from_parts(3, 3);
-    assert!(h.step(Input::Worker(stray, init())).is_empty(), "no live job");
+    assert!(h.step(Input::Worker(stray, worker_ready())).is_empty(), "no live job");
     let exited = WorkerEvent::Exited { code: Some(1) };
     assert!(h.step(Input::Worker(stray, exited)).is_empty(), "nothing");
 }
@@ -452,7 +585,7 @@ fn a_restart_marks_the_running_job_interrupted_and_repeats_no_id() {
     let effects = h.step(dispatch(turn));
     let (job, _) = accepted(&effects).expect("accepted");
     let session = started_session(&effects).expect("a session");
-    h.step(Input::Worker(session, init()));
+    h.step(Input::Worker(session, worker_ready()));
     let (mut h, first) = Harness::resumed(h.core.snapshot());
     assert!(
         events(&first)
@@ -477,7 +610,7 @@ fn a_second_job_of_the_same_name_gets_a_slug_of_its_own() {
     let mut h = Harness::new();
     let turn = ask_brain(&mut h, "Eileen, create a file called hello dot txt");
     let session = started_session(&h.step(dispatch(turn))).expect("a session");
-    h.step(Input::Worker(session, init()));
+    h.step(Input::Worker(session, worker_ready()));
     h.step(done(turn));
     h.step(Input::Worker(session, finished()));
     let turn = ask_brain(&mut h, "Eileen, make the hello file again");
@@ -520,7 +653,7 @@ fn speech_going_down_and_up_again_interrupts_no_job() {
     let mut h = Harness::new();
     let turn = ask_brain(&mut h, "Eileen, create a file called hello dot txt");
     let session = started_session(&h.step(dispatch(turn))).expect("a session");
-    h.step(Input::Worker(session, init()));
+    h.step(Input::Worker(session, worker_ready()));
     let down = h.now_ms;
     let mut seen = h.step(speech(SidecarEvent::Exited { code: Some(1) }));
     let restart = seen.iter().find_map(|e| {
@@ -554,7 +687,7 @@ fn cancel_takes_a_name_and_an_ordinal_names_only_a_fan_out_child() {
     let mut h = Harness::new();
     let turn = ask_brain(&mut h, "Eileen, create a file called hello dot txt");
     let session = started_session(&h.step(dispatch(turn))).expect("a session");
-    h.step(Input::Worker(session, init()));
+    h.step(Input::Worker(session, worker_ready()));
     h.step(done(turn));
     for words in ["cancel agent one", "cancel the other file"] {
         let effects = h.say(words);

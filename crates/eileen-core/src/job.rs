@@ -105,6 +105,8 @@ pub(crate) struct Live {
     /// rerouted from, so a reroute keeps the working folder (section 2.5).
     pub(crate) folder: WorkerSessionId,
     pub(crate) bound: bool,
+    /// The first turn's init passed the harness checks, so the guard can answer hooks.
+    pub(crate) initialized: bool,
     /// The worker turns still to end: the bound task's and one per steer since. The job ends
     /// with the last; the turn a steer interrupted ends first.
     pub(crate) owed: u8,
@@ -472,7 +474,16 @@ impl Core {
         cx.push(job_ctx(id), Effect::Worker(session, WorkerCmd::Start(Box::new(spec))));
         let kind = job.spec.kind;
         let said = told.clone().unwrap_or_default();
-        let live = Live { kind, session, folder, bound: false, owed: 0, steer: told, told: said };
+        let live = Live {
+            kind,
+            session,
+            folder,
+            bound: false,
+            initialized: false,
+            owed: 0,
+            steer: told,
+            told: said,
+        };
         self.jobs.live.insert(id, live);
         Some(job)
     }

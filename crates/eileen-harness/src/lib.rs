@@ -149,9 +149,8 @@
 //!   arrives, so both drivers get readiness from the `initialize` and `mcp_status` control
 //!   requests, which it answers before any user line, and the D77 memory check runs at the
 //!   first turn's init (the amendment of 2026-11-01, #161). The core binds on
-//!   `WorkerEvent::Init` until the follow-up `wp3/worker-ready` adds `WorkerEvent::Ready` and
-//!   `WorkerEvent::Refused` and moves the core's bind to `Ready`, so a live job does not bind
-//!   until then (`FIXME(#5)` in `worker` and `worker::claude`).
+//!   `WorkerEvent::Ready` and holds hooks until `WorkerEvent::Init`. A failed policy check
+//!   gives `WorkerEvent::Refused` before `Exited`, with no line from the refused turn.
 //! - The CLI's `initialize` reply carries the signed-in account, so the shared driver checks
 //!   only that it succeeded and drops it unread: it is never logged, traced, kept or written to
 //!   a script, and the stub answers `initialize` with an empty response.

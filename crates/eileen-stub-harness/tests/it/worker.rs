@@ -23,10 +23,10 @@ use std::time::Duration;
 
 use eileen_contracts::harness::{
     EnvPolicy, HookEndpoint, JobBinding, SessionSpec, SessionToken, ShimEndpoint, WorkerCmd,
-    WorkerEvent,
+    WorkerEvent, WorkerRefusal,
 };
 use eileen_contracts::ids::{JobId, TraceCtx, WorkerSessionId};
-use eileen_contracts::jobs::{JobKind, Route, Toolset};
+use eileen_contracts::jobs::{JobKind, PoolClass, Route, Toolset};
 use eileen_harness::session::{HostEnv, MCP_FILE, SETTINGS_FILE, is_denylisted};
 use eileen_harness::{ClaudeWorker, DriverError, HarnessConfig, WorkerDriver as _};
 use eileen_stub_harness::{ENV_FILE_ENV, SCRIPT_ENV};
@@ -204,13 +204,15 @@ fn binding() -> JobBinding {
     }
 }
 
-/// Starts a session of `worker` and binds the job to it. The stub writes nothing before the
-/// first user line, so `start` answers on `initialize` and `mcp_status` alone.
+/// The stub holds its first init until the bind. The core needs readiness before it can bind.
 async fn start_and_bind(worker: &mut ClaudeWorker) {
-    let session = timeout(HANG, worker.start(spec())).await.unwrap().unwrap();
-    assert_eq!(session.session, session_id(), "Eileen's id for the session");
-    assert_ne!(session.pid, 0, "the CLI's process id");
-    timeout(HANG, worker.bind(binding())).await.unwrap().unwrap();
+    let start = WorkerCmd::Start(Box::new(spec()));
+    timeout(HANG, worker.send(start)).await.unwrap().unwrap();
+    let Some(WorkerEvent::Ready { pid }) = next(worker).await else {
+        panic!("expected readiness before the first user line");
+    };
+    assert_ne!(pid, 0, "the CLI's process id");
+    timeout(HANG, worker.send(WorkerCmd::Bind(binding()))).await.unwrap().unwrap();
 }
 
 /// A worker on `name` with its job bound.
@@ -264,7 +266,9 @@ fn summary(event: &WorkerEvent) -> String {
             format!("turn_done error={is_error} {}", summary.get())
         }
         WorkerEvent::Exited { code } => format!("exited {code:?}"),
-        other @ (WorkerEvent::MemoryLimit { .. }
+        other @ (WorkerEvent::Ready { .. }
+        | WorkerEvent::Refused { .. }
+        | WorkerEvent::MemoryLimit { .. }
         | WorkerEvent::RateLimit(_)
         | WorkerEvent::AuthFailed { .. }
         | WorkerEvent::Malformed { .. }) => format!("{other:?}"),
@@ -371,10 +375,26 @@ async fn narration_lines_become_narration_and_other_text_stays_text() {
 }
 
 #[tokio::test]
-async fn a_skill_call_becomes_skill_invoked() {
+async fn a_pooled_worker_takes_its_job_on_ready_and_invokes_a_skill() {
     let dir = Scratch::new();
-    let mut worker = started(&dir, "worker-skill.ndjson").await;
+    let mut worker = worker(&dir, "worker-skill.ndjson");
+    let kind = JobKind::ComputerUse;
+    let session = SessionSpec {
+        kind,
+        pool: Some(PoolClass::ComputerUse),
+        builtin_tools: vec!["Skill".to_owned()],
+        allowed_tools: vec!["Skill".to_owned(), "mcp__eileen__*".to_owned()],
+        ..spec()
+    };
+    let start = WorkerCmd::Start(Box::new(session));
+    timeout(HANG, worker.send(start.clone())).await.unwrap().unwrap();
+    assert!(matches!(next(&mut worker).await, Some(WorkerEvent::Ready { pid }) if pid != 0));
+    assert_eq!(worker.send(start).await, Err(DriverError::AlreadyStarted));
+    let job = JobBinding { kind, task: "Move the playhead to 15:30".to_owned(), ..binding() };
+    worker.send(WorkerCmd::Bind(job)).await.unwrap();
     let events = events_until(&mut worker, |e| matches!(e, WorkerEvent::TurnDone { .. })).await;
+    assert!(matches!(events.first(), Some(WorkerEvent::Init { .. })));
+    assert!(matches!(events.last(), Some(WorkerEvent::TurnDone { is_error: false, .. })));
     let skills: Vec<String> = events
         .iter()
         .filter(|e| matches!(e, WorkerEvent::SkillInvoked { .. }))
@@ -405,11 +425,14 @@ async fn a_crash_ends_the_job_with_its_exit_code_and_no_turn_done() {
 #[tokio::test]
 async fn cancel_kills_the_session_and_its_process_is_gone() {
     let dir = Scratch::new();
-    let mut worker = started(&dir, "driver-hold.ndjson").await;
+    let mut worker = worker(&dir, "driver-hold.ndjson");
+    let session = timeout(HANG, worker.start(spec())).await.unwrap().unwrap();
+    assert_eq!(session.session, session_id());
+    let pid = session.pid;
+    assert_ne!(pid, 0);
+    worker.bind(binding()).await.unwrap();
     let events = events_until(&mut worker, |e| matches!(e, WorkerEvent::Narration { .. })).await;
-    let Some(WorkerEvent::Init { pid, .. }) = events.first() else {
-        panic!("the first turn's init comes first: {events:?}");
-    };
+    assert!(matches!(events.first(), Some(WorkerEvent::Init { .. })), "{events:?}");
     assert_eq!(summary(&events[1]), "narration Waiting for the build to finish", "held mid-job");
     // The stub now holds at `await_user`: only the kill ends it. The code is the kill's, not
     // the `None` the driver gives when the exit is not seen within its deadline: on Windows the
@@ -465,6 +488,25 @@ async fn a_later_turn_and_an_interrupt_reach_the_session() {
     cancel(&mut worker).await;
 }
 
+#[tokio::test]
+async fn start_reports_a_failed_connection_but_a_deadline_only_exits() {
+    let dir = Scratch::new();
+    for (name, deadline, refused) in
+        [("driver-no-eileen.ndjson", HANG, true), ("driver-pending.ndjson", SHORT_DEADLINE, false)]
+    {
+        let mut worker = worker_within(&dir, name, deadline);
+        let start = WorkerCmd::Start(Box::new(spec()));
+        timeout(HANG, worker.send(start)).await.unwrap().unwrap();
+        let mut expected = Vec::new();
+        if refused {
+            expected.push(WorkerEvent::Refused { reason: WorkerRefusal::EileenNotConnected });
+        }
+        expected.push(WorkerEvent::Exited { code: None });
+        assert_eq!(rest(&mut worker).await, expected, "{name}");
+        assert_eq!(worker.bind(binding()).await, Err(DriverError::NoSession), "{name}");
+    }
+}
+
 #[test]
 fn a_session_without_eileen_connected_is_never_bound() {
     let dir = Scratch::new();
@@ -510,8 +552,7 @@ fn a_session_whose_first_init_reports_a_memory_path_is_killed_at_that_line() {
         assert_eq!(worker.send(prompt).await, Err(DriverError::NoSession), "no further turn");
         events
     });
-    assert_eq!(events.len(), 1, "no init, no narration, only the exit: {events:?}");
-    assert!(matches!(events[0], WorkerEvent::Exited { .. }), "{events:?}");
+    assert_refused(&events, WorkerRefusal::MemoryPathReported);
     assert_eq!(
         refusals(&logs),
         [DriverError::MemoryPathReported.to_string()],
@@ -540,14 +581,33 @@ fn a_later_init_that_reports_a_memory_path_kills_the_session() {
         assert_eq!(worker.send(prompt).await, Err(DriverError::NoSession), "no further turn");
         events
     });
-    assert_eq!(events.len(), 1, "nothing after the second init but the exit: {events:?}");
-    assert!(matches!(events[0], WorkerEvent::Exited { .. }), "{events:?}");
+    assert_refused(&events, WorkerRefusal::MemoryPathReported);
     assert_eq!(
         refusals(&logs),
         [DriverError::MemoryPathReported.to_string()],
         "the kill is logged with its reason"
     );
     assert!(!quotes_the_memory_folder(&logs), "no log quotes the folder the CLI reported");
+}
+
+fn assert_refused(events: &[WorkerEvent], expected: WorkerRefusal) {
+    let [WorkerEvent::Refused { reason }, WorkerEvent::Exited { .. }] = events else {
+        panic!("only the refusal and exit may reach the core: {events:?}");
+    };
+    assert_eq!(*reason, expected);
+}
+
+#[tokio::test]
+async fn a_lost_connection_at_the_second_init_refuses_before_narration() {
+    let dir = Scratch::new();
+    let turns = fs::read_to_string(script("driver-hold.ndjson")).unwrap();
+    let (first, second) = turns.rsplit_once(r#""status":"connected""#).unwrap();
+    let path = dir.join("disconnected.ndjson");
+    fs::write(&path, format!(r#"{first}"status":"failed"{second}"#)).unwrap();
+    let mut worker = started(&dir, path.to_str().unwrap()).await;
+    events_until(&mut worker, |e| matches!(e, WorkerEvent::Narration { .. })).await;
+    worker.send(WorkerCmd::Prompt { text: "Carry on".to_owned() }).await.unwrap();
+    assert_refused(&rest(&mut worker).await, WorkerRefusal::EileenNotConnected);
 }
 
 #[tokio::test]

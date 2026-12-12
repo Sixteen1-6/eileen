@@ -53,6 +53,8 @@
 //!   from its `Ready` or the latest `Heartbeat`) or no `Ready` within 120 s of a `Start` or
 //!   `Restart` gets `HangDumpThenKill`; every `Restart` waits a backoff step of 1 s doubling to
 //!   60 s, never more (simulator invariant 8).
+//! - A worker binds once on `Ready`. Its first checked `Init` releases its held `PreToolUse`
+//!   requests. They are denied after 10 s or if the session ends first.
 //! - A worker's `PreToolUse` is never allowed: no decision only for its kind's file tools when
 //!   every path is in the job's folders and outside any git component, a deny with a
 //!   do-not-retry reason for everything else, until W2's permission gate replaces this.
@@ -165,7 +167,7 @@ pub mod turn;
 mod user_error;
 mod worker;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
 use eileen_contracts::bus::{BusEvent, CancelSource};
@@ -236,6 +238,8 @@ enum TimerKind {
     Window,
     /// An announcement's second of quiet.
     Announce,
+    /// The earliest deadline of a hook waiting for its session's first init.
+    WorkerHooks,
     /// The speech process: its load deadline, its heartbeat check, or its restart.
     Speech,
 }
@@ -250,12 +254,10 @@ struct Timers {
 impl Timers {
     /// Sets the timer of `kind` for `at`, replacing a live one; nothing when it is set already.
     fn set(&mut self, cx: &mut Cx<'_>, kind: TimerKind, at: MonoTime) {
-        if let Some((id, when)) = self.live.get(&kind).copied() {
-            if when == at {
-                return;
-            }
-            cx.push(TraceCtx::default(), Effect::CancelTimer(id));
+        if self.live.get(&kind).is_some_and(|(_, when)| *when == at) {
+            return;
         }
+        self.cancel(cx, kind);
         self.next = self.next.saturating_add(1);
         let id = TimerId(self.next);
         self.live.insert(kind, (id, at));
@@ -267,6 +269,13 @@ impl Timers {
         let kind = self.live.iter().find(|(_, (live, _))| *live == id).map(|(kind, _)| *kind)?;
         self.live.remove(&kind);
         Some(kind)
+    }
+
+    /// Cancels the live timer of this kind, if any. A late firing then does nothing.
+    fn cancel(&mut self, cx: &mut Cx<'_>, kind: TimerKind) {
+        if let Some((id, _)) = self.live.remove(&kind) {
+            cx.push(TraceCtx::default(), Effect::CancelTimer(id));
+        }
     }
 }
 
@@ -355,6 +364,7 @@ pub struct Core {
     last_spoken: Option<LastSpoken>,
     brain: Brain,
     jobs: Jobs,
+    held_hooks: VecDeque<worker::HeldHook>,
     announcements: Queue,
     timers: Timers,
     spans: Spans,
@@ -402,6 +412,7 @@ impl Core {
             last_spoken: None,
             brain: Brain::default(),
             jobs: Jobs::resumed(resumed.jobs.clone()),
+            held_hooks: VecDeque::new(),
             announcements: Queue::default(),
             timers,
             spans: Spans::default(),
@@ -458,6 +469,7 @@ impl Core {
             | Input::Settings(_)
             | Input::Store(_) => {}
         }
+        self.answer_held_hooks(&mut cx);
         self.announce(&mut cx);
         self.refresh_hud(&mut cx);
         self.seq = cx.seq;
@@ -561,7 +573,7 @@ impl Core {
             Some(TimerKind::BargeIn) => self.barge_in_deadline(cx),
             Some(TimerKind::Window) => self.window_deadline(cx),
             Some(TimerKind::Speech) => self.speech_timer(cx),
-            Some(TimerKind::Announce) | None => {}
+            Some(TimerKind::Announce | TimerKind::WorkerHooks) | None => {}
         }
     }
 }

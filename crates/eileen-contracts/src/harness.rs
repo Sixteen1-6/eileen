@@ -134,12 +134,10 @@ pub enum BrainCmd {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkerEvent {
-    /// The session started; from its `system/init` event.
+    /// The first turn's checked `system/init`, after the job was bound.
     Init {
         /// The vendor's session id.
         session_id: String,
-        /// The process id.
-        pid: u32,
         /// The resolved model id.
         model: String,
         /// The tools the session has.
@@ -219,6 +217,26 @@ pub enum WorkerEvent {
         /// Its exit code.
         code: Option<i32>,
     },
+    /// The session passed the readiness check and can take its first user turn.
+    Ready {
+        /// The process id.
+        pid: u32,
+    },
+    /// A policy check failed. The session's exit follows.
+    Refused {
+        /// Why the driver killed the session.
+        reason: WorkerRefusal,
+    },
+}
+
+/// Why the harness refused a worker, without any vendor text or paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkerRefusal {
+    /// Eileen's MCP server failed at startup or was disconnected at a turn's init.
+    EileenNotConnected,
+    /// The CLI reported a notes folder outside the session's memory policy.
+    MemoryPathReported,
 }
 
 /// To a worker session.
@@ -567,6 +585,7 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<BrainEvent>();
     r.add::<BrainCmd>();
     r.add::<WorkerEvent>();
+    r.add::<WorkerRefusal>();
     r.add::<WorkerCmd>();
     r.add::<HookRequest>();
     r.add::<HookReply>();

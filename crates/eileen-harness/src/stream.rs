@@ -403,7 +403,7 @@ pub fn parse(line: &[u8], redactor: &Redactor) -> Line {
 /// [`Line::denials`]), and a rate-limit line goes through [`PlanWindows`] first.
 /// `ToolResult.observed` waits for WP1's table of observed reads.
 #[must_use]
-pub fn worker_events(line: Line, pid: u32) -> Vec<WorkerEvent> {
+pub fn worker_events(line: Line) -> Vec<WorkerEvent> {
     match line {
         Line::Init(init) => {
             let Init { session_id, model, tools, mcp_servers, plugins, capabilities, .. } = *init;
@@ -411,15 +411,7 @@ pub fn worker_events(line: Line, pid: u32) -> Vec<WorkerEvent> {
                 .into_iter()
                 .map(|server| format!("{}:{}", server.name, server.status))
                 .collect();
-            vec![WorkerEvent::Init {
-                session_id,
-                pid,
-                model,
-                tools,
-                mcp_servers,
-                plugins,
-                capabilities,
-            }]
+            vec![WorkerEvent::Init { session_id, model, tools, mcp_servers, plugins, capabilities }]
         }
         Line::Assistant(blocks) => blocks.into_iter().map(worker_event).collect(),
         Line::ToolResults(results) => results

@@ -5,7 +5,9 @@
 //! line (3.3.16).
 
 use eileen_contracts::core_io::{Content, Input, ShimRole, UserInput};
-use eileen_contracts::harness::{HookDecision, HookReply, HookRequest, SessionToken};
+use eileen_contracts::harness::{
+    HookDecision, HookReply, HookRequest, SessionToken, WorkerEvent, WorkerRefusal,
+};
 use eileen_contracts::hud::{HudInput, HudInputLine, MAX_LINE_BYTES, PROTOCOL_VERSION};
 use eileen_contracts::ids::{Envelope, MonoTime, Personal, TraceCtx, TurnId, Untrusted, WallTime};
 use eileen_contracts::record::{HookAnswerRecord, RecordLine};
@@ -25,6 +27,31 @@ where
 {
     assert_eq!(&serde_json::to_value(value).unwrap(), expected, "serialized form");
     assert_eq!(&serde_json::from_value::<T>(expected.clone()).unwrap(), value, "parsed back");
+}
+
+#[test]
+fn worker_readiness_carries_the_pid_and_refusals_carry_only_a_reason() {
+    round_trip(&WorkerEvent::Ready { pid: 42 }, &json!({ "ready": { "pid": 42 } }));
+    round_trip(
+        &WorkerEvent::Init {
+            session_id: "s1".to_owned(),
+            model: "mid".to_owned(),
+            tools: Vec::new(),
+            mcp_servers: vec!["eileen:connected".to_owned()],
+            plugins: Vec::new(),
+            capabilities: Vec::new(),
+        },
+        &json!({ "init": {
+            "session_id": "s1", "model": "mid", "tools": [],
+            "mcp_servers": ["eileen:connected"], "plugins": [], "capabilities": []
+        } }),
+    );
+    for (reason, name) in [
+        (WorkerRefusal::EileenNotConnected, "eileen_not_connected"),
+        (WorkerRefusal::MemoryPathReported, "memory_path_reported"),
+    ] {
+        round_trip(&WorkerEvent::Refused { reason }, &json!({ "refused": { "reason": name } }));
+    }
 }
 
 #[test]

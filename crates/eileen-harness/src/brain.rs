@@ -139,7 +139,9 @@ impl BrainBackend for ClaudeBrain {
                     self.active = None;
                     return Some(BrainEvent::Exited { which, instance, code });
                 }
-                Output::Line { line, .. } => {
+                // Only workers carry the refusal to the core. A brain reports its exit.
+                Output::Refused(_) => continue,
+                Output::Line(line) => {
                     // A previous turn's init still tells us about interrupts, but cannot
                     // vouch for this turn's MCP connection or memory settings.
                     if matches!(line, Line::Init(_)) {

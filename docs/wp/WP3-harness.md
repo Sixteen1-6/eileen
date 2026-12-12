@@ -388,6 +388,27 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   connection each give `Exited` before any text from the affected turn. The caller still
   supplies the session spec and its endpoints. The worker's bind on `Ready`, the pool,
   approval routing and the component's `SessionEndpoints` lifecycle remain open for item 2.
+- `wp3/worker-ready` covers the worker readiness and refusal parts of acceptance 2 and the
+  guard hold and memory-off cases of acceptance 8 (sections 3.3.3 and 3.3.8). The worker
+  command `Start` gives one `Ready { pid }` before the first user line. A failed connection
+  gives `Refused { reason: EileenNotConnected }` then `Exited`. A deadline gives only
+  `Exited`. The direct `start` call still returns its result without queuing a second copy.
+  Only the first checked init reaches the core. A failed init on any turn gives the
+  refusal and exit alone, even if the caller drops a read while the process is ending.
+  `eileen-contracts::it::wire` checks the wire forms. `eileen-stub-harness::it::worker`
+  binds a session marked for the computer-use pool on readiness and runs the recorded
+  skill call to completion. It also checks both startup failures, a lost connection on
+  the second turn and a reported notes folder on either turn.
+  The core binds once on `Ready` and gives a refused job its reason once, ignoring the
+  exit that follows. Up to 64 `PreToolUse` requests across workers can wait for their
+  own session's first init. The core keeps only the request and job and session ids, the
+  file check's result and the deadline. It denies a call on overflow, after 10 s or when
+  the session ends. `eileen-core::tests::jobs` checks these cases with a manual clock.
+  `eileen-sim::it::world` checks the bind before init and the refusal before a bind.
+  The warm pool's lifecycle and backoff, approval routing and the harness component's
+  endpoint wiring remain open. Every session still has memory off. The one retry with
+  writes off for a native session and the notes version on `Ready` need WP7's amendment
+  for `SessionSpec.memory`, `NoteWrites` and `NotesVersion` (section 3.3.13, D77).
 
 ## Surprises
 

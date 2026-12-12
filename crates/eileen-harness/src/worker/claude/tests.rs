@@ -9,7 +9,7 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use eileen_contracts::harness::{
-    BuildSlotTicket, JobBinding, SessionSpec, WorkerCmd, WorkerEvent, WorktreeSpec,
+    BuildSlotTicket, JobBinding, SessionSpec, WorkerCmd, WorkerEvent, WorkerRefusal, WorktreeSpec,
 };
 use eileen_contracts::ids::{JobId, Personal, SkillId, TraceCtx, Untrusted, WorkerSessionId};
 use eileen_contracts::jobs::JobKind;
@@ -164,13 +164,13 @@ fn only_an_init_with_eileen_connected_and_no_memory_folder_may_be_bound() {
     for status in ["failed", "pending", "needs-auth"] {
         assert_eq!(
             check_init(&init(status, None)),
-            Err(DriverError::EileenNotConnected),
+            Err(WorkerRefusal::EileenNotConnected),
             "eileen {status}"
         );
     }
     assert_eq!(
         check_init(&init("connected", Some("/data/eileen/memory/claude"))),
-        Err(DriverError::MemoryPathReported),
+        Err(WorkerRefusal::MemoryPathReported),
         "any memory folder at all, while every session runs with memory off"
     );
 }
@@ -180,6 +180,10 @@ fn a_worker_without_a_located_cli_refuses_to_start() {
     let mut worker = ClaudeWorker::new(HarnessConfig::default(), Arc::new(Redactor::new()));
     let spec = coding_spec();
     assert_eq!(at_once(worker.start(spec)).err(), Some(DriverError::NoExecutable), "no CLI");
+    let start = WorkerCmd::Start(Box::new(coding_spec()));
+    assert_eq!(at_once(worker.send(start)), Ok(()), "the command reports through events");
+    assert_eq!(at_once(worker.next_event()), Some(WorkerEvent::Exited { code: None }));
+    assert_eq!(at_once(worker.next_event()), None);
 }
 
 #[test]
@@ -540,6 +544,31 @@ fn a_wait_for_its_exit_dropped_again_and_again_still_kills_it_at_its_deadline() 
         assert!(matches!(exited, Some(WorkerEvent::Exited { .. })), "its exit: {exited:?}");
         assert!(took >= EXIT_DEADLINE, "its whole wait for its own exit: {took:?}");
         assert!(took < EXIT_DEADLINE + EXIT_DEADLINE / 2, "then the kill, at once: {took:?}");
+    });
+}
+
+#[test]
+fn a_refusal_survives_a_dropped_wait_for_the_process_to_end() {
+    runtime().block_on(async {
+        let mut process = quiet_process();
+        let (logged, still_logging) = oneshot::channel::<()>();
+        process.stderr = Some(eileen_rt::task::spawn("claude.test.stderr", async move {
+            let _released: Result<(), oneshot::error::RecvError> = still_logging.await;
+        }));
+        let mut worker = worker_with(session_of(process, Vec::new()), Arc::default());
+        let bad = Line::Init(Box::new(init("failed", None)));
+        {
+            let mut checking = pin!(worker.cli.on_line(bad));
+            assert!(checking.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
+        }
+        logged.send(()).unwrap();
+        assert_eq!(
+            timeout(HANG, worker.next_event()).await.unwrap(),
+            Some(WorkerEvent::Refused { reason: WorkerRefusal::EileenNotConnected })
+        );
+        let exit = timeout(HANG, worker.next_event()).await.unwrap();
+        assert!(matches!(exit, Some(WorkerEvent::Exited { .. })));
+        assert_eq!(timeout(HANG, worker.next_event()).await.unwrap(), None);
     });
 }
 
