@@ -198,18 +198,20 @@ Every pull request also meets the rules section 6.1 sets for every package.
   WP3's #159 (`ClaudeWorker`, merged) spawns sessions with no job key and refuses a memory
   limit; its key, limit and the core's process id follow `wp2/supervisor-callers` in a WP3 pull
   request.
-- `wp2/input-tap` (feature, W2) completes acceptance 16. `Driver::tap_inputs` gives the flight
-  recorder each stamped `InputRecord` just before the core takes it, including timers and the
-  input of a step that panics. Between `MicInUseElsewhere(true)` and `MicInUseElsewhere(false)`,
-  the recorder keeps the stamps and speech metadata with empty partial and final text. The
-  core still receives the words. The tap keeps inputs in memory. Its capacity follows the queue's,
-  rounded up to a power of two by tokio. A slow reader gets `Lagged` with the count it missed
-  and can read the remaining inputs in order. The driver never waits for the reader.
-  On paused time, `inputs_take_seq_and_time_in_the_order_the_core_sees` writes two components'
-  inputs and a fired timer through `eileen-record`, reads them back and compares every field
-  with the steps. Replaying the speech startup recording on a fresh core gives the same
-  commands at 0 and 120 s. Checkpoints, job pins and replacing unaddressed speech before
-  writing an incident or recording remain W2 work.
+- `wp2/input-tap` (feature, W2) completes acceptance 16. `Driver::record_inputs` attaches the
+  flight recorder's in-memory lane. The driver puts each stamped `InputRecord` there just before
+  stepping the core, including timers and the input of a step that panics. The caller chooses
+  how many steps to keep. `InputLane::snapshot` returns them in order with the count evicted
+  from the front. Replay from startup requires that count to be zero.
+  `Driver::tap_inputs` gives live observers the same records over a bounded broadcast. With one
+  input slot, `a_timer_due_before_an_input_is_stepped_first` shows a waiting observer getting
+  `Lagged(1)` while the lane keeps both the overdue timer and the queued input.
+  Between `MicInUseElsewhere(true)` and `MicInUseElsewhere(false)`, the lane and observers get
+  empty partial and final text with the stamps and speech metadata intact (section 2.12).
+  The core still receives the words. On paused time, two components' inputs and a fired timer
+  round-trip through `eileen-record` with every field matching the steps. Replaying speech
+  startup on a fresh core gives the same commands at 0 and 120 s. Checkpoints with RNG state,
+  job pins and replacing unaddressed speech before writing to disk remain W2 work.
 
 ## Surprises
 

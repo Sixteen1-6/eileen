@@ -21,7 +21,7 @@ use eileen_contracts::tools::ToolSpec;
 use eileen_core::{Core, CoreConfig, CorePorts};
 use tokio::time::timeout;
 
-use super::{Driver, Limits, Probes, Shutdown, envelope, next_seen, recorded, secs, setup};
+use super::{Driver, Limits, Probes, Shutdown, envelope, next_seen, nz, recorded, secs, setup};
 
 /// The ports the core does not call while it starts the speech process and waits for it.
 struct Uncalled;
@@ -106,7 +106,7 @@ fn ports() -> CorePorts {
 #[tokio::test(start_paused = true)]
 async fn the_core_it_owns_kills_a_speech_process_that_never_gets_ready() {
     let mut driver = Driver::new(CoreConfig::default(), ports(), setup(Limits::default()));
-    let tap = driver.tap_inputs();
+    let lane = driver.record_inputs(nz(2));
     let (probes, mut seen) = Probes::new();
     let (sidecars, sink) = probes.feeder("sidecars", &[EffectFamily::Sidecar]);
     let shutdown = Shutdown::new();
@@ -132,7 +132,7 @@ async fn the_core_it_owns_kills_a_speech_process_that_never_gets_ready() {
     let mut core = Core::new(CoreConfig::default(), ports(), None);
     let mut rng = setup(Limits::default()).rng;
     let mut effects = Vec::new();
-    for step in recorded(tap) {
+    for step in recorded(&lane) {
         core.step(step.now, &mut rng, step.input, &mut effects);
     }
     effects.retain(|effect| effect.body.family() == EffectFamily::Sidecar);

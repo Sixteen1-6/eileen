@@ -9,8 +9,8 @@
 //!   the [`Clock`] as it hands the input to the core, overwriting what was sent, and steps the
 //!   core with that same monotonic time (section 3.3.15). A fired timer takes its stamp the same
 //!   way. In the order the core sees, `seq` counts up by one and time never runs backwards.
-//!   [`Driver::tap_inputs`] gives the recorder that order and each input's time for replay
-//!   (section 3.3.16).
+//!   [`Driver::record_inputs`] captures that order and each input's time for replay directly
+//!   in the flight recorder's [`InputLane`] (section 3.3.16).
 //! - **Effects.** Each effect goes, in order, to the component whose [`Component::accepts`]
 //!   names its [`EffectFamily`], through that component's own bounded queue, unchanged but for
 //!   `Hud`: section 3.3.3 has the driver hold HUD snapshots to 10 a second, so one goes at most
@@ -53,13 +53,13 @@ use eileen_contracts::ids::{Envelope, MonoTime, Personal, SessionId, TraceCtx};
 use eileen_contracts::ports::{
     Backpressure, Component, ComponentCtx, ComponentError, EffectSource, InputSink, ShutdownSignal,
 };
-use eileen_contracts::record::{CoreSnapshotV1, InputRecord};
+use eileen_contracts::record::CoreSnapshotV1;
 use eileen_core::{Core, CoreConfig, CorePorts};
 use eileen_rt::channel::{self, Receiver, Sender};
 use eileen_stdx::clock::Clock;
 use eileen_stdx::rng::CoreRng;
 use eileen_trace::names;
-use tokio::sync::{broadcast, watch};
+use tokio::sync::watch;
 use tokio::task::{JoinError, JoinHandle};
 use tokio::time::Instant;
 use tracing::field::Empty;
@@ -68,6 +68,7 @@ mod recorder;
 mod timing;
 
 use recorder::Recorder;
+pub use recorder::{InputLane, InputWindow};
 use timing::{HudPace, Timers};
 
 /// The name the driver claims `Timer` under, which a component claiming it is told.
@@ -255,15 +256,6 @@ impl Driver {
         let core = Core::new(config, ports, snapshot);
         let machine = Box::new(OwnedCore { core, rng });
         Self { machine, recorder: Recorder::default(), data_dir, session, clock, limits }
-    }
-
-    /// Subscribes the in-memory flight recorder to stamped inputs just before each core step.
-    /// The tap keeps the newest [`Limits::inputs`] records (rounded up to a power of two).
-    /// A slow reader gets `Lagged` with the count it missed. The driver never waits for it.
-    /// Call transcripts have empty text. Apply section 2.12 to other speech before writing it.
-    #[must_use]
-    pub fn tap_inputs(&mut self) -> broadcast::Receiver<Arc<InputRecord>> {
-        self.recorder.subscribe(self.limits.inputs)
     }
 
     /// Runs the core with `components` until `shutdown` is triggered or a component fails.

@@ -11,7 +11,7 @@ use tokio::time::{Instant, sleep, timeout};
 
 use super::{
     Act, Driver, Limits, MODELS, Machine, PATIENCE, Probes, REST, RunError, Shutdown, VOICE,
-    envelope, lines, nz, on_paused_time, scripted, setup, steps_of, toggle,
+    envelope, lines, nz, on_paused_time, recorded, scripted, setup, steps_of, toggle,
 };
 
 /// The error a failing probe ends the run with.
@@ -178,14 +178,16 @@ async fn a_core_panic_still_stops_every_component() {
     let (feeder, sink) = probes.feeder("feeder", &[]);
     let components = vec![feeder, probes.boxed("stubborn", VOICE, Act::Stubborn)];
     let mut driver = Driver::with_machine(Box::new(Breaks), setup(Limits::default()));
-    let mut tap = driver.tap_inputs();
+    let lane = driver.record_inputs(nz(1));
     let shutdown = Shutdown::new();
     let run = eileen_rt::task::spawn("test.driver", driver.run(components, shutdown.clone()));
     sink.await.unwrap().send(envelope(toggle())).unwrap();
 
     let joined = timeout(PATIENCE, run).await.expect("the driver's task ends");
     assert!(joined.is_err_and(|error| error.is_panic()), "the core's panic ends it");
-    assert_eq!(tap.try_recv().unwrap().input, toggle(), "the step that panicked was recorded");
+    let inputs = recorded(&lane);
+    assert_eq!(inputs.len(), 1, "the step that panicked was recorded");
+    assert_eq!(inputs[0].input.body, toggle(), "the input that caused the panic");
     // An aborted task ends the next time the runtime turns to it.
     sleep(Duration::from_millis(1)).await;
     assert!(shutdown.is_triggered(), "the components were told to stop");

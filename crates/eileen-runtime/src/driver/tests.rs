@@ -37,7 +37,9 @@ use tokio::sync::broadcast::error::TryRecvError;
 use tokio::sync::{broadcast, oneshot};
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 
-use super::{Backpressure, DRIVER, Driver, HUD_EVERY, Limits, Machine, RunError, Setup, Shutdown};
+use super::{
+    Backpressure, DRIVER, Driver, HUD_EVERY, InputLane, Limits, Machine, RunError, Setup, Shutdown,
+};
 
 /// 2026-01-01T00:00:00Z in microseconds, the paused clock's wall time at its start.
 const EPOCH_US: i64 = 1_767_225_600_000_000;
@@ -165,16 +167,24 @@ fn steps_of(steps: &Steps) -> Vec<Step> {
     steps.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
-/// Read a finished run back in file order through the recording codec, all in memory.
-fn recorded(mut tap: broadcast::Receiver<Arc<InputRecord>>) -> Vec<Step> {
+/// Compare a live observer's retained steps with the corresponding part of the lane.
+fn assert_observed(
+    mut tap: broadcast::Receiver<Arc<InputRecord>>,
+    expected: impl IntoIterator<Item = Arc<InputRecord>>,
+) {
+    for record in expected {
+        assert_eq!(tap.try_recv().unwrap(), record, "the observer gets the same record");
+    }
+    assert_eq!(tap.try_recv(), Err(TryRecvError::Closed), "no other steps");
+}
+
+/// Read the run from startup through the recording codec, all in memory.
+fn recorded(lane: &InputLane) -> Vec<Step> {
+    let window = lane.snapshot();
+    assert_eq!(window.evicted, 0, "replay from startup needs every step");
     let mut writer = Writer::new(Vec::new(), MemoryBlobs::default());
-    loop {
-        let record = match tap.try_recv() {
-            Ok(record) => Arc::unwrap_or_clone(record),
-            Err(TryRecvError::Closed) => break,
-            Err(error) => panic!("incomplete recording: {error}"),
-        };
-        writer.write(&RecordLine::Input(Box::new(record))).unwrap();
+    for record in window.records {
+        writer.write(&RecordLine::Input(Box::new(Arc::unwrap_or_clone(record)))).unwrap();
     }
     let (bytes, blobs) = writer.finish().unwrap();
     Reader::new(bytes.as_slice())
@@ -475,6 +485,7 @@ async fn a_full_input_queue_answers_backpressure() {
     let (feeder, sink) = probes.feeder("feeder", &[]);
     let limits = Limits { inputs: nz(4), ..Limits::default() };
     let (mut driver, steps) = scripted(limits, |_| Vec::new());
+    let lane = driver.record_inputs(nz(5));
     let mut tap = driver.tap_inputs();
     let shutdown = Shutdown::new();
     let run = eileen_rt::task::spawn("test.driver", driver.run(vec![feeder], shutdown.clone()));
@@ -499,8 +510,33 @@ async fn a_full_input_queue_answers_backpressure() {
 
     shutdown.trigger();
     assert_eq!(run.await.unwrap(), Ok(()), "the run ends well");
-    assert_eq!(tap.try_recv(), Err(TryRecvError::Lagged(1)), "one step lost to the slow reader");
-    assert_eq!(recorded(tap), steps_of(&steps)[1..], "the last four steps, no refused input");
+    assert_eq!(recorded(&lane), steps_of(&steps), "all five steps, no refused input");
+    assert_eq!(tap.try_recv(), Err(TryRecvError::Lagged(1)), "only the observer lost a step");
+    assert_observed(tap, lane.snapshot().records.into_iter().skip(1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_lane_counts_evictions_after_the_last_observer_leaves() {
+    let (probes, _seen) = Probes::new();
+    let (feeder, sink) = probes.feeder("feeder", &[]);
+    let (mut driver, steps) = scripted(Limits::default(), |_| Vec::new());
+    let lane = driver.record_inputs(nz(3));
+    drop(driver.tap_inputs());
+    let shutdown = Shutdown::new();
+    let run = eileen_rt::task::spawn("test.driver", driver.run(vec![feeder], shutdown.clone()));
+    let sink = sink.await.unwrap();
+    for _ in 0..5 {
+        sink.send(envelope(physical())).unwrap();
+    }
+    sleep(Duration::from_millis(1)).await;
+    shutdown.trigger();
+    assert_eq!(run.await.unwrap(), Ok(()), "the run ends well");
+
+    let window = lane.snapshot();
+    assert_eq!(steps_of(&steps).len(), 5, "a full lane never stops the core");
+    assert_eq!(window.evicted, 2, "the missing prefix is explicit");
+    let seqs: Vec<_> = window.records.iter().map(|record| record.seq).collect();
+    assert_eq!(seqs, [3, 4, 5], "the newest three steps in order");
 }
 
 #[tokio::test(start_paused = true)]
@@ -508,6 +544,7 @@ async fn call_speech_reaches_the_core_but_its_words_stay_out_of_the_recording() 
     let (probes, _seen) = Probes::new();
     let (feeder, sink) = probes.feeder("feeder", &[]);
     let (mut driver, steps) = scripted(Limits::default(), |_| Vec::new());
+    let lane = driver.record_inputs(nz(9));
     let tap = driver.tap_inputs();
     let shutdown = Shutdown::new();
     let run = eileen_rt::task::spawn("test.driver", driver.run(vec![feeder], shutdown.clone()));
@@ -554,7 +591,8 @@ async fn call_speech_reaches_the_core_but_its_words_stay_out_of_the_recording() 
     assert!(expected.iter().map(|s| &s.input.body).eq(&live), "the core gets every word");
     expected[3].input.body = partial(2, "");
     expected[5].input.body = end(2, "");
-    assert_eq!(recorded(tap), expected, "only the two in-call text fields are empty");
+    assert_eq!(recorded(&lane), expected, "only the two in-call text fields are empty");
+    assert_observed(tap, lane.snapshot().records);
 }
 
 #[tokio::test(start_paused = true)]
@@ -571,7 +609,7 @@ async fn inputs_take_seq_and_time_in_the_order_the_core_sees() {
         set = true;
         vec![Effect::SetTimer { id: TimerId(1), at: secs(1) }]
     });
-    let tap = driver.tap_inputs();
+    let lane = driver.record_inputs(nz(6));
     let shutdown = Shutdown::new();
     let start = Instant::now();
     let run =
@@ -608,7 +646,7 @@ async fn inputs_take_seq_and_time_in_the_order_the_core_sees() {
         ],
         "seq counts up in the order the core sees, the timer's included, and time never goes back"
     );
-    assert_eq!(recorded(tap), steps_of(&steps), "replay keeps every stamp, context and body");
+    assert_eq!(recorded(&lane), steps_of(&steps), "replay keeps every stamp, context and body");
 }
 
 #[tokio::test(start_paused = true)]
