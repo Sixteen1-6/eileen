@@ -603,10 +603,9 @@ impl World {
         MonoTime(self.now_ms.saturating_mul(NS_PER_MS))
     }
 
-    /// What an input does to the parts before the core sees it: a clause's samples reach the
-    /// device, a drained utterance (or one done with no clause) leaves the speech process and
-    /// the device, a child's exit is noted, and the speech process hears of its own `Ready` and
-    /// heartbeats.
+    /// Before the core sees an input, deliver clause samples to the device, retire drained
+    /// utterances and those with no clause, record child exits and pass `Ready` and heartbeats
+    /// to the speech process. Machine events go straight to the core.
     fn apply_input(&mut self, input: &Input) {
         match input {
             Input::Playback(PlaybackEvent::Drained { speak }) => {
@@ -653,7 +652,8 @@ impl World {
             | Input::Memory(_)
             | Input::Settings(_)
             | Input::Store(_)
-            | Input::Timer(_) => {}
+            | Input::Timer(_)
+            | Input::Machine(_) => {}
         }
     }
 
@@ -711,8 +711,7 @@ impl World {
             Effect::CancelTimer(id) => {
                 self.timers.remove(&id.0);
             }
-            // The parts that answer the rest (the other sidecars, the store, the learning store)
-            // arrive with the full core; their effects are recorded and hashed only.
+            // The world records and hashes these effects until it models their components.
             Effect::Hook(..)
             | Effect::ToolForward { .. }
             | Effect::ToolReply { .. }
@@ -720,7 +719,8 @@ impl World {
             | Effect::Settings(_)
             | Effect::Persist(_)
             | Effect::Incident(_)
-            | Effect::Notify(_) => {}
+            | Effect::Notify(_)
+            | Effect::Machine(_) => {}
         }
         self.effects.push(effect);
     }
@@ -870,6 +870,9 @@ pub fn format_line(step: u32, now_ms: u64, input: &str, effects: usize, status: 
         write!(line, "{step:>6} {now_ms:>10} {column} {effects:>4} {status}");
     line
 }
+
+#[cfg(test)]
+mod pronouns;
 
 #[cfg(test)]
 mod tests {
