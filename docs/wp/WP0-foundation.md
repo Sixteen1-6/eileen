@@ -231,6 +231,11 @@ the operation tags against the inputs, keep private browser hosts out of results
 window states and new or reused app windows for undo, and enforce the volume range in both
 directions on the wire.
 
+`wp12/node-lane` amends WP0's workflow and xtask for [Mesh](../BUILD.md#613-wp12-mesh-agents-on-every-computer).
+The lane skips its checks until the subtree arrives. The import needs the retained package
+tests, `mesh/eileen/license-check.mjs` and the `mesh-hosts` selector in `lint-repo` to pass.
+The workflow fixtures exercise both events and the aggregate before the import.
+
 `wp0/machine-contracts` (pull request #191) lays the machine profile's foundations of section 2.16
 as one pull request, so the lanes that read and write the profile build against fixed shapes:
 
