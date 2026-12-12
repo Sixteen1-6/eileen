@@ -1,8 +1,8 @@
 //! Eileen's intent resolver (BUILD.md sections 2.4 and 3.3.10): L1 (the command grammar, then
 //! learned templates), L2 (lexical and semantic matching for hints and confirmed phrasings) and
 //! L3 (the brain), the follow-up feature against Eileen's last turn, and [`introspect`]. Pure and
-//! deterministic; the core calls it through the `IntentResolver` port. A stub until WP7 builds
-//! it.
+//! deterministic. The first slice recognises the fixed safety and control phrases and the time
+//! question. The interface to the core is the `IntentResolver` port.
 //!
 //! # Owns
 //!
@@ -20,15 +20,13 @@
 //!
 //! - Precedence: safety and control, then the built-in grammar, then learned templates (WP7
 //!   acceptance 3: a template that shadows "stop" or "undo that" is rejected).
-//! - A slot resolver returns `Ambiguous` for bare numbers and times without units, and replay
-//!   never runs on an ambiguous slot (the golden file's ambiguity cases, WP7 acceptance 3).
+//! - Every content word must match. The core counts a command as addressed, so even a single
+//!   extra word can matter (`tests::nearby_phrases_and_extra_clauses_reach_the_brain`).
 //! - Pure: no IO, no clock, no native library (check 24).
-//! - The stub sends every utterance to the brain (unit test
-//!   `tests::the_stub_sends_every_utterance_to_the_brain`).
 //!
 //! # Boundaries
 //!
-//! - Called by `eileen-core` through the port, and by `eileen-sim`.
+//! - For `eileen-core` through the port, and for `eileen-sim`. WP2 wires the port separately.
 //! - May depend on `eileen-skills`, `eileen-contracts` and `eileen-stdx`.
 //! - Must not depend on `eileen-core` (it calls the port), `eileen-speech` (embeddings arrive as
 //!   vectors), `eileen-trace` (the crate logs nothing) or rmcp, nor know vendor CLI flags
@@ -39,13 +37,15 @@
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-intent`.
-//! - Layers: the resolver golden file, latency tests with loose bounds in CI, and the
-//!   `command_grammar` fuzz target.
+//! - Layers: the golden file in `src/tests/golden.rs` and the `command_grammar` fuzz target,
+//!   whose seeds replay in `it::fuzz_corpus`. Latency tests follow with the skill matcher.
 //! - A bug here starts as a phrase that reached the brain when the grammar has it, or the
 //!   reverse.
 //!
 //! # Traps
 //!
+//! - Slot resolvers must return `Ambiguous` for bare numbers and times without units. Replay
+//!   must never run on an ambiguous slot (WP7 acceptance 3).
 //! - A confirmed L2 phrasing runs directly only when its target has no slots and every entity
 //!   name matches; otherwise it is a hint.
 //!
@@ -63,18 +63,74 @@
 pub mod fuzz_entry;
 
 use eileen_contracts::connectors::AppCapability;
-use eileen_contracts::intent::{Capabilities, FollowUp, Resolution, ResolveCtx};
-use eileen_contracts::learn::{PhrasingFact, RouteStat, SkillMeta};
+use eileen_contracts::intent::{
+    Capabilities, CoreCommand, FollowUp, Resolution, ResolveCtx, SlotValues,
+};
+use eileen_contracts::learn::{ForgetTarget, PhrasingFact, RouteStat, SkillMeta};
 use eileen_contracts::ports::IntentResolver;
 use eileen_contracts::tools::ToolSpec;
 
-/// The command grammar of section 2.4: its phrases, their precedence and what each resolves
-/// to. WP7 writes it with its golden file.
+/// The command grammar of section 2.4, in precedence order.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Grammar;
 
-/// The resolver: the grammar table, skill templates, the BM25 index and confirmed phrasing
-/// pairs. The stub holds none of them and sends every utterance to the brain.
+impl Grammar {
+    const FIXED: &[(&str, CoreCommand)] = &[
+        // Safety and control always come first.
+        ("mute", CoreCommand::Mute),
+        ("unmute", CoreCommand::Unmute),
+        ("stop", CoreCommand::Stop),
+        ("cancel", CoreCommand::Cancel { job: None }),
+        ("cancel that", CoreCommand::Cancel { job: None }),
+        ("go on", CoreCommand::GoOn),
+        ("continue", CoreCommand::GoOn),
+        ("that was for you", CoreCommand::ThatWasForYou),
+        ("undo that", CoreCommand::Undo),
+        ("that wasn't a fact", CoreCommand::UndoFact),
+        ("forget that", CoreCommand::Forget(ForgetTarget::LastUsed)),
+        ("something went wrong", CoreCommand::SomethingWentWrong),
+        ("save that as a test", CoreCommand::SaveScenario),
+        ("stop recording", CoreCommand::StopRecording),
+        ("off the record", CoreCommand::OffTheRecord(true)),
+        ("pause the agents", CoreCommand::PauseAgents),
+        // Built-in commands.
+        ("what time is it", CoreCommand::WhatTime),
+    ];
+
+    /// Match both ends of the utterance. In particular, "stop" must leave "stop recording"
+    /// for its own entry, and neither may claim the first half of a longer request.
+    fn fixed(utterance: &str) -> Option<CoreCommand> {
+        let mut words = utterance
+            .split_whitespace()
+            .map(|word| word.trim_matches(['.', ',', '!', '?']))
+            .filter(|word| {
+                !word.is_empty()
+                    && !["uh", "um", "please"]
+                        .iter()
+                        .any(|filler| word.eq_ignore_ascii_case(filler))
+            })
+            .peekable();
+        // Skip leading fillers once, even for a long transcript of hesitations.
+        words.peek()?;
+        for (phrase, command) in Self::FIXED {
+            let mut input = words.clone();
+            let matched = phrase
+                .split_ascii_whitespace()
+                .all(|literal| input.next().is_some_and(|word| matches_literal(word, literal)));
+            if matched && input.next().is_none() {
+                return Some(command.clone());
+            }
+        }
+        None
+    }
+}
+
+/// Keep punctuation inside a word significant, including the apostrophe in "wasn't".
+fn matches_literal(word: &str, literal: &str) -> bool {
+    word.chars().map(|c| if c == '’' { '\'' } else { c.to_ascii_lowercase() }).eq(literal.chars())
+}
+
+/// Resolves known phrases locally and leaves unmatched requests to the brain.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Resolver;
 
@@ -85,29 +141,31 @@ impl Resolver {
         Self
     }
 
-    /// Rebuilds the indexes from the current skills and phrasings. The stub keeps none.
-    #[expect(clippy::unused_self, reason = "section 3.3.10's signature; the stub keeps no index")]
+    /// Rebuilds the indexes from the current skills and phrasings. Fixed phrases need no index.
+    #[expect(clippy::unused_self, reason = "section 3.3.10's signature until the skill matcher")]
     pub const fn rebuild(&mut self, _skills: &[SkillMeta], _phrasings: &[PhrasingFact]) {}
 
-    /// L1 and the lexical part of L2. The stub sends every utterance to the brain.
+    /// L1 fixed phrases. The core handles the assistant's name and decides whether to act.
     #[must_use]
     #[expect(
         clippy::unused_self,
         clippy::trivially_copy_pass_by_ref,
-        reason = "section 3.3.10's signature; the stub matches nothing"
+        reason = "section 3.3.10 takes &self even while the grammar is static"
     )]
-    pub const fn resolve(&self, _utterance: &str, _ctx: &ResolveCtx) -> Resolution {
+    pub fn resolve(&self, utterance: &str, _ctx: &ResolveCtx) -> Resolution {
+        if let Some(command) = Grammar::fixed(utterance) {
+            return Resolution::Command { command, slots: SlotValues::new() };
+        }
         Resolution::Brain { depth: None, addressee_unsure: false }
     }
 
-    /// L2 with an embedding the core requested from the speech process. The stub ignores the
-    /// embedding.
+    /// L2 defers to L1 until the semantic matcher is available.
     #[must_use]
     #[expect(
         clippy::trivially_copy_pass_by_ref,
-        reason = "section 3.3.10's signature; the stub resolver holds nothing"
+        reason = "section 3.3.10 takes &self even while the grammar is static"
     )]
-    pub const fn resolve_semantic(
+    pub fn resolve_semantic(
         &self,
         utterance: &str,
         _embedding: &[f32],
@@ -172,7 +230,9 @@ pub fn introspect(
 
 #[cfg(test)]
 mod tests {
-    use eileen_contracts::intent::{FollowUp, Resolution, ResolveCtx};
+    mod golden;
+
+    use eileen_contracts::intent::{CoreCommand, FollowUp, Resolution, ResolveCtx, SlotValues};
     use eileen_contracts::ports::IntentResolver;
 
     use super::{Grammar, Resolver};
@@ -190,14 +250,67 @@ mod tests {
         }
     }
 
+    fn check(utterance: &str, expected: &Resolution) {
+        let resolver: &dyn IntentResolver = &Resolver::new(Grammar);
+        let ctx = ctx();
+        assert_eq!(&resolver.resolve(utterance, &ctx), expected, "{utterance:?}");
+        assert_eq!(&resolver.resolve_semantic(utterance, &[0.5], &ctx), expected, "{utterance:?}");
+        assert_eq!(resolver.follow_up(utterance, &ctx), FollowUp::None, "{utterance:?}");
+    }
+
     #[test]
-    fn the_stub_sends_every_utterance_to_the_brain() {
-        let resolver = Resolver::new(Grammar);
+    fn fixed_controls_and_time_resolve_without_slots() {
+        for (phrase, _) in Grammar::FIXED {
+            assert!(
+                golden::FIXED.iter().any(|(known, ..)| known == phrase),
+                "{phrase:?} needs a golden case and ten paraphrases"
+            );
+        }
+        for (phrase, command, _) in golden::FIXED {
+            let expected =
+                Resolution::Command { command: command.clone(), slots: SlotValues::new() };
+            check(phrase, &expected);
+            check(&format!("  Uh, {}!  ", phrase.to_uppercase()), &expected);
+        }
+    }
+
+    #[test]
+    fn nearby_phrases_and_extra_clauses_reach_the_brain() {
         let brain = Resolution::Brain { depth: None, addressee_unsure: false };
-        for utterance in ["mute", "what time is it", "open the file I was working on"] {
-            assert_eq!(resolver.resolve(utterance, &ctx()), brain, "{utterance}");
-            assert_eq!(resolver.resolve_semantic(utterance, &[0.5], &ctx()), brain, "{utterance}");
-            assert_eq!(resolver.follow_up(utterance, &ctx()), FollowUp::None, "{utterance}");
+        for (phrase, _, nearby) in golden::FIXED {
+            for utterance in nearby {
+                check(utterance, &brain);
+            }
+            check(&format!("don't {phrase}"), &brain);
+            check(&format!("{phrase} and open the file"), &brain);
+        }
+    }
+
+    #[test]
+    fn fillers_and_punctuation_leave_content_words_intact() {
+        for (utterance, command) in [
+            ("What\tTIME, um, is it?", CoreCommand::WhatTime),
+            ("Stop, please!", CoreCommand::Stop),
+            ("That wasn’t a fact.", CoreCommand::UndoFact),
+        ] {
+            check(utterance, &Resolution::Command { command, slots: SlotValues::new() });
+        }
+        let brain = Resolution::Brain { depth: None, addressee_unsure: false };
+        for utterance in [
+            "",
+            "   ",
+            "uh, um...",
+            "don't stop",
+            "stop recording and send it",
+            "stopwatch",
+            "stop \u{200b} recording",
+            "stop +",
+            "go-on",
+            "what date is it?",
+            "open the file I was working on",
+            "go to 15:30 and make the face less blurry",
+        ] {
+            check(utterance, &brain);
         }
     }
 

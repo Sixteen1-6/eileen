@@ -7,10 +7,10 @@ settings, skills and learning. The agent doing the work keeps it current.
 
 Phase A, in wave W3:
 
-- `eileen-intent`, the resolver of section 2.4. Its first pull request wires
-  `eileen_intent::Resolver` into the composition root in place of WP2's `SliceResolver` and
-  deletes it (an amendment to WP2's files), with slice S1's stub variant still green. It brings
-  the fact phrases, `follow_up`, learned templates and routing by level.
+- `eileen-intent`, the resolver of section 2.4. It brings the fact phrases, `follow_up`, learned
+  templates and routing by level. A separate amendment to WP2's files wires
+  `eileen_intent::Resolver` into the composition root and removes `SliceResolver`, with slice
+  S1's stub variant still green.
 - `eileen-config`: the `SettingSpec` registry with risk classes, comment-preserving apply, the
   `SettingsValidator`, secrets through `SecretStore`, and the machine profile's keys.
 - `eileen-skills`: the template grammar, the linter, computed provenance and the deny-scan.
@@ -72,7 +72,17 @@ Every pull request also meets the rules section 6.1 sets for every package.
 
 ## Progress
 
-Not started.
+- 2026-12-12, `wp7/fast-path-controls`, acceptance 3 in part. The
+  [resolver golden file](../../crates/eileen-intent/src/tests/golden.rs) covers the 16 fixed
+  safety and control phrases and "what time is it". Each has ten nearby phrases that must
+  reach the brain. The unit tests check both resolution paths, including "stop" beside
+  "stop recording" and requests with another clause. All five `eileen-intent` tests passed
+  on macOS, including `it::fuzz_corpus::command_grammar_corpus_replays` with 11 seeds.
+  The ten-minute Linux fuzz run is still due.
+- Next for acceptance 3 are cancellation by job name and ordinal, the remaining built-ins
+  and ambiguous slots, facts, follow-ups and learned-template checks. Pin the provisional
+  `intent` module once `wp0/machine-contracts` has landed its change to `modules.toml`.
+  After `wp2/s1-live`, make the composition root amendment and rerun the S1 stub scenario.
 
 ## Surprises
 
