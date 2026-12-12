@@ -25,6 +25,7 @@ doc = false
 
 [dependencies]
 clap.workspace = true
+# The frame codec both ends of the speech pipe use.
 eileen-contracts.workspace = true
 thiserror.workspace = true
 
