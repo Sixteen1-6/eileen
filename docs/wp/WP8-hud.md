@@ -68,7 +68,20 @@ Every pull request also meets the rules section 6.1 sets for every package.
 
 ## Progress
 
-Not started.
+- The owner asked for work on every package in parallel. Keep `wp8/hud-text-layout` in draft
+  until the dependencies above, including WP7, and the renderer probe land. On the owner's
+  Windows PC, compare DirectWrite on Direct2D and DirectComposition with colour-keyed GDI,
+  check `WDA_EXCLUDEFROMCAPTURE` on the HUD windows, run `cargo xtask measure-idle` and record
+  the choice here. No renderer has been chosen.
+- The draft pins the existing `hud` contract for WP8 (BUILD.md section 3.3). Before merge,
+  check the snapshot against the machine panel and chip from `wp0/machine-contracts`
+  (section 3.3.17).
+- For item 1, `eileen_hud::text::fit_line` fits heard and spoken previews at the font's safe
+  cut points. With contextual shaping, the longest prefix that fits can be narrower than
+  a shorter one. The fake font in `text::tests` fits `بيا…` in 24 pixels where `بي…` needs 25.
+  When the font guarantees nondecreasing widths, a 4 KiB test line takes at most 14 width
+  measurements at each of three row widths. The mic, conversation ring, speech rows and
+  draw-list snapshots remain open.
 
 ## Surprises
 

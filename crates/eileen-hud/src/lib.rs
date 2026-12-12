@@ -1,8 +1,8 @@
 //! Eileen's on-screen layer (BUILD.md sections 2.9 and 3.3.6): the platform-neutral layout from
 //! `HudState` to a draw list (the mic, the conversation ring, the heard line, jobs, approvals,
 //! panels, suggestions, the first run, the machine panel), the HUD protocol, and the
-//! `eileen-hud` process that drives `eileen-hud-win`. A lib and a binary. A stub until WP8 builds
-//! it; the stub binary says it is not built yet.
+//! `eileen-hud` process that drives `eileen-hud-win`. The library fits single-line previews
+//! with [`text::fit_line`]. The draw list, protocol and binary remain to be built.
 //!
 //! # Owns
 //!
@@ -38,8 +38,10 @@
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-hud`.
-//! - Layers: draw-list snapshots on Linux, the accessibility test, the `hud_line` fuzz target,
-//!   and desktop tests of the overlay on the owner's PC.
+//! - Fake fonts implement [`text::TextMeasure`] to test cluster boundaries, contextual shaping
+//!   and the measurement limit for fonts with nondecreasing widths.
+//!   Planned layers include draw-list snapshots, the accessibility test, the `hud_line` fuzz
+//!   target and desktop tests of the overlay on the owner's PC.
 //! - A bug here starts as a draw-list snapshot diff nobody meant.
 //!
 //! # Traps
@@ -59,3 +61,4 @@
 pub mod cli;
 #[doc(hidden)]
 pub mod fuzz_entry;
+pub mod text;
