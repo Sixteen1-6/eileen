@@ -37,6 +37,18 @@ section 4b, `ci.yml` (`plan`, `hygiene`, `logic-linux`, `windows-clippy`, `windo
 the pull request template, Dependabot and `CODEOWNERS`. The tag `python-scaffold-final` marks
 `main`'s last commit with the Python scaffold, `7694c44`, and is on GitHub.
 
+`wp0/playbook-check` implements the `pr-meta` part of phase B's check 30
+([D75](../DECISIONS.md#d75-the-playbook-check-accepts-a-stated-reason)). A pull request that
+changes `docs/DECISIONS.md` must edit the text of `docs/PLAYBOOK.md` or explain under
+`## Playbook` why the guidance still holds. Reviewers judge the reason. The fixtures in
+`xtask::pr_meta::tests` cover both ways to pass. The check ignores template comments,
+generated footers and lines that only reference issues. It rejects bare answers such as
+"Unaffected" even with inline emphasis. Neither deleting the playbook nor changing its file
+mode alone counts as a text edit. A diff in a partial clone can stall fetching a blob, so
+`pr-meta` gives each Git command 30 seconds. The fixtures in `xtask::repo::tests` cover a
+stalled child and a patch larger than a pipe. Check 9 will cover the generated copies in
+`templates/` with `cargo xtask codegen --check`.
+
 `wp0/contracts` adds `crates/eileen-contracts` (and `crates/*` to the members): every type of
 section 3.3 with serde and schemars, one module per producing area, the schema catalogue, one
 insta snapshot per module and per toolset (24 in `crates/eileen-contracts/tests/it/snapshots/`,
