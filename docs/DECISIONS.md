@@ -284,7 +284,7 @@ Architecture decision log for Eileen. One entry per decision, in the order they 
 ## D24. A local voice pipeline in Rust, CPU only
 
 - Date: 2026-10-20
-- Status: accepted (owner answer 1 of 2026-10-20); amended by D42, D53 and D58
+- Status: accepted (owner answer 1 of 2026-10-20); amended by D42, D53, D58 and D94
 - Decision: cpal on WASAPI with sonora echo cancellation and a mute that stops capture, in the core; Silero VAD v6.2, Nemotron streaming 0.6B (int8, 560 ms), Smart Turn v3.2 fused with transcript cues and a silence cap, and Kokoro v1.0 fp32 with clause chunking and a phrase cache, in `eileen-speech` through sherpa-onnx 1.13.8 (shared) and `ort` 2.0.0-rc.13 on one shipped `onnxruntime.dll`. Barge-in ducks at the first VAD window and stops by the third. Every Eileen process opts out of EcoQoS at start.
 - Why: Measured on the owner's PC: idle listening 5.8 percent of one core, Nemotron WER 2.35 percent with the final 0.4 s after speech, barge-in about 70 to 110 ms from measured parts, and a 10-fold slowdown without the EcoQoS opt-out. The iGPU, NPU and DirectML gave no usable path for Kokoro.
 - Consequences: Static sherpa-onnx is not used (it fails to link on MSVC 14.42); the native DLLs ship beside the binaries, never from `PATH`.
@@ -422,7 +422,7 @@ Architecture decision log for Eileen. One entry per decision, in the order they 
 ## D39. Voices: the engine is chosen per voice, and Chatterbox is in v0.1
 
 - Date: 2026-10-20
-- Status: accepted (owner direction of 2026-10-20); amended by D58
+- Status: accepted (owner direction of 2026-10-20); amended by D58 and D94
 - Amends: D25 (its consequence that Chatterbox waits for v0.2)
 - Decision: Kokoro stays the default voice and Kyutai Pocket TTS the default cloner. Chatterbox (Turbo from Resemble's official ONNX graphs, Nano from a community ONNX export once its license checks out) sits behind the same `Synth` trait in v0.1, run through `ort` with no PyTorch and no Python. Each voice profile stores its engine. A head-to-head on the owner's PC (Pocket TTS against Chatterbox-Nano and Chatterbox-Turbo, cloning his own voice: time to first audio, real-time factor, memory, a listening test) is part of WP4's acceptance. An engine speaks live when its measured real-time factor allows it; otherwise it keeps announcements, summaries and read-alouds, rendering a whole line before playing it when it is slower than real time. No watermark by default on any engine; Perth stays off.
 - Why: The owner's entry of 2026-10-20 makes Chatterbox selectable per voice and live when fast enough, and asks for the head-to-head; D25 was written from the earlier entry.
@@ -988,3 +988,13 @@ Architecture decision log for Eileen. One entry per decision, in the order they 
 - Why: `deny.toml` denies yanked crates, so a yank fails `cargo deny --locked check` on every pull request until the lock moves. The cooling-off rule keeps out releases too new to be proven, and moving back to a proven release honours it. When the maintainers have yanked every proven release for a soundness bug, though, the rule would hold the lock on a broken release with no way out. Taking the oldest unyanked release keeps the step as small as the security-patch rule's.
 - Consequences: `cargo deny --locked check` passes again, together with the security-patch move of `serde_json` to 1.0.157 for RUSTSEC-2026-0649, -0650 and -0659, which needs no record. `cargo xtask deps-age` (check 13, from WP0 phase B) accepts the second case of this rule as it accepts the security-patch rule. Dependabot's grouped updates keep their 14-day cooldown, and `serde` 1.0.230 reaches the lock through them after 2026-12-22.
 - Source: the crates.io entries and dependency lists of `serde`, `serde_core`, `serde_derive`, `serde_json` and `pin-project-lite`, with each version's yank state, and the `serde` and `serde_core` requirements of every crate in `Cargo.lock` (read 2026-12-12); `pin-project-lite`'s CHANGELOG.md (read 2026-12-12); RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659 in the RustSec database (read 2026-12-12); the `hygiene` job of CI runs 48982486768 and 48990223692; the `tokio` entry of 2026-10-22 in BUILD.md section 8.
+
+## D94. Voice engines register by name behind `Synth`
+
+- Date: 2026-12-12
+- Status: accepted (owner direction of 2026-12-12, from `amend/voice-engines-plug-and-play`)
+- Amends: D24 (the CPU restriction covers the built-in pipeline) and D39 (the per-voice setting can name any compatible registered engine)
+- Decision: `eileen-speech` registers each `Synth` adapter by the name in its engine manifest. `voice.engines.<voice>` selects that name. One shared adapter runs a user-configured local command for engines that need another runtime. It sends clauses and cancellations over framed stdio and receives PCM chunks.
+- Why: A Rust trait alone still requires a new build for each runtime. The owner wants to add a downloaded model without changing the rest of the voice path. Fish Audio Drama 3 and Ming 3.0 TTS on the owner's Mac can share the same adapter.
+- Consequences: The MLX models and their Python runtime stay outside the shipped build (D38). Kokoro remains the default voice, Pocket TTS the default cloner and Chatterbox selectable. The same consent, watermark, live timing and interruption rules apply to every engine. The speech pipe to the core stays unchanged.
+- Source: [Owner direction of 2026-12-12](OWNER-DIRECTION.md#2026-12-12), [BUILD.md section 2.8](BUILD.md#28-voice), [the voice comparison](research/2026-10-dictation-and-voices.md#10-voices-the-field-on-2026-10-20) and the [Drama 3](https://huggingface.co/mlx-community/fish-audio-drama-3-4bit) and [Ming 3.0 TTS](https://huggingface.co/mlx-community/Ming-3.0-tts-0.5B-bf16) model cards (read 2026-12-12).
