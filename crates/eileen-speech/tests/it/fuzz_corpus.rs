@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use eileen_contracts::speech::{Frame, FrameHeader, FrameKind};
+use eileen_contracts::speech::{Frame, FrameError, FrameHeader, FrameKind};
 use eileen_speech::fuzz_entry;
 
 const MAX_SEED_BYTES: u64 = 4096;
@@ -52,28 +52,37 @@ fn every_kind_has_a_valid_seed() {
     }
 }
 
+fn array_hello(token_len: usize) -> (Frame, Vec<u8>) {
+    let body = format!(r#"["{}"]"#, "x".repeat(token_len));
+    let header = FrameHeader {
+        kind: FrameKind::Hello.code(),
+        flags: 0,
+        source: 0,
+        len: u32::try_from(body.len()).unwrap(),
+        seq: 0,
+        turn: [0; 16],
+    };
+    let frame = Frame::decode(&header, body.as_bytes()).unwrap();
+    (frame, [header.encode().as_slice(), body.as_bytes()].concat())
+}
+
 #[test]
 fn the_entry_reports_a_hello_that_outgrows_its_limit() {
-    // Serde also reads a struct from an array. Both arrays fit, but the writer adds the
-    // field name, so only the 244-byte token fits in a 256-byte object. Use the whole-frame
-    // codec as the reference so a future refusal at decode time is also a valid outcome.
-    for length in [244, 245] {
-        let body = format!(r#"["{}"]"#, "x".repeat(length));
-        let header = FrameHeader {
-            kind: FrameKind::Hello.code(),
-            flags: 0,
-            source: 0,
-            len: u32::try_from(body.len()).unwrap(),
-            seq: 0,
-            turn: [0; 16],
-        };
-        let cannot_write =
-            Frame::decode(&header, body.as_bytes()).is_ok_and(|frame| frame.encode().is_err());
-        let bytes = [header.encode().as_slice(), body.as_bytes()].concat();
-        assert_eq!(
-            fuzz_entry::speech_frame(&bytes).is_err(),
-            cannot_write,
-            "Hello with a {length}-byte token"
-        );
-    }
+    // Serde reads both arrays. The writer adds the field name when it writes an object.
+    let (fits, bytes) = array_hello(244);
+    assert_eq!(fits.encode().unwrap().len(), FrameHeader::SIZE + 256, "at the limit");
+    assert_eq!(fuzz_entry::speech_frame(&bytes), Ok(()), "244-byte token");
+
+    // FIXME(#227): Update these expectations when every decoded Hello can be written.
+    let (longer, bytes) = array_hello(245);
+    assert_eq!(
+        longer.encode(),
+        Err(FrameError::BadLength { kind: FrameKind::Hello, len: 257 }),
+        "the 249-byte array grows by eight bytes"
+    );
+    assert_eq!(
+        fuzz_entry::speech_frame(&bytes),
+        Err("a decoded speech frame did not encode"),
+        "245-byte token"
+    );
 }

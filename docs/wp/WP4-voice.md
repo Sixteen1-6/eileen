@@ -263,12 +263,13 @@ The amendment after the connection part:
   (`fuzz/AGENTS.md` and `fuzz/README.md`, #136). Evidence: the sources each change cites, read
   on `main`, listed in its pull request.
 
-`wp4/fuzz-speech-frame` feeds each input to all three `FrameReader` modes in pieces. It checks
-that a reader makes progress within the bytes supplied, needs at most a PCM body and keeps
-its first error. Each complete frame must encode and decode to the same value, since JSON
-spacing can change. In `eileen-speech`, `it::fuzz_corpus` replays the seeds and any regressions
-and checks a byte-for-byte round trip for one seed of every kind. The ten-minute Linux fuzz
-run for acceptance 8 is still due.
+`wp4/fuzz-speech-frame` feeds each input to all three `FrameReader` modes in pieces. At each
+accepted header it checks the declared length against the kind's limit before feeding any
+body bytes. Audio must be exactly 1024 bytes and heartbeats must be empty. The reader must
+make progress within the bytes supplied and keep its first error. Each complete frame must
+encode and decode to the same value, since JSON spacing can change. In `eileen-speech`,
+`it::fuzz_corpus` replays the seeds and any regressions and checks a byte-for-byte round trip
+for one seed of every kind. The ten-minute Linux fuzz run for acceptance 8 is still due.
 
 The speech series has not opened yet. When it does, `tts.synth` cannot take its remote `speak`
 parent from the command frame, since the audio component sends `span` 0 until the plan settles
@@ -277,11 +278,12 @@ which would fail the span-parent check in every simulation run.
 
 ## Surprises
 
-- The `speech_frame` target found a `Hello` that reads but cannot be written. Serde accepts
+- The `speech_frame` target found a `Hello` that reads but cannot be written (#227). Serde accepts
   a one-element JSON array as the body. With 245 ASCII bytes in the token the array takes
   249 bytes, but the object the encoder writes takes 257, one over `HELLO_BODY_MAX`.
-  `it::fuzz_corpus::the_entry_reports_a_hello_that_outgrows_its_limit` checks that the
-  target reports this and accepts the 244-byte case. The codec is unchanged.
+  `it::fuzz_corpus::the_entry_reports_a_hello_that_outgrows_its_limit` pins both decodes,
+  the 256-byte object for a 244-byte token and the encoder's `BadLength` for 245 bytes.
+  The target reports the latter as a failed round trip. The codec is unchanged.
 
 - `assert_no_alloc`, the observability report's reference design, is BSD-1-Clause, which
   `deny.toml`'s allow list lacks, and the allocator the report proposed writing instead needs the
