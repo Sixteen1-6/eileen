@@ -191,6 +191,7 @@ use crate::job::Jobs;
 use crate::life::SpeechLife;
 use crate::route::Handled;
 use crate::spans::Spans;
+use crate::speech::AfterStop;
 use crate::turn::Turns;
 
 /// The ports the core calls inside [`Core::step`] (section 3.3.15).
@@ -232,6 +233,8 @@ pub struct CoreConfig {
 enum TimerKind {
     /// The barge-in decision.
     BargeIn,
+    /// The final playback position after an interruption.
+    Stop,
     /// The conversation window closing.
     Window,
     /// An announcement's second of quiet.
@@ -250,16 +253,20 @@ struct Timers {
 impl Timers {
     /// Sets the timer of `kind` for `at`, replacing a live one; nothing when it is set already.
     fn set(&mut self, cx: &mut Cx<'_>, kind: TimerKind, at: MonoTime) {
-        if let Some((id, when)) = self.live.get(&kind).copied() {
-            if when == at {
-                return;
-            }
-            cx.push(TraceCtx::default(), Effect::CancelTimer(id));
+        if self.live.get(&kind).is_some_and(|(_, when)| *when == at) {
+            return;
         }
+        self.cancel(cx, kind);
         self.next = self.next.saturating_add(1);
         let id = TimerId(self.next);
         self.live.insert(kind, (id, at));
         cx.push(TraceCtx::default(), Effect::SetTimer { id, at });
+    }
+
+    fn cancel(&mut self, cx: &mut Cx<'_>, kind: TimerKind) {
+        if let Some((id, _)) = self.live.remove(&kind) {
+            cx.push(TraceCtx::default(), Effect::CancelTimer(id));
+        }
     }
 
     /// The kind of the timer `id`, which has fired.
@@ -327,12 +334,14 @@ const fn job_ctx(job: JobId) -> TraceCtx {
     TraceCtx { turn: None, job: Some(job), call: None }
 }
 
-/// The utterance holding the floor and what it belongs to.
+/// The utterance and its owner, kept through the final playback report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Current {
     speak: SpeakId,
     turn: Option<TurnId>,
     job: Option<JobId>,
+    /// Muting stopped this reply, so its unheard part belongs on the HUD.
+    show_rest: bool,
 }
 
 /// What Eileen last said, for the follow-up feature.
@@ -352,6 +361,7 @@ pub struct Core {
     /// The latest partial transcript of the turn being heard.
     partial: Option<(TurnId, String)>,
     current: Option<Current>,
+    after_stop: Option<AfterStop>,
     last_spoken: Option<LastSpoken>,
     brain: Brain,
     jobs: Jobs,
@@ -399,6 +409,7 @@ impl Core {
             window: Window::resumed(resumed.conversation_until),
             partial: None,
             current: None,
+            after_stop: None,
             last_spoken: None,
             brain: Brain::default(),
             jobs: Jobs::resumed(resumed.jobs.clone()),
@@ -521,9 +532,11 @@ impl Core {
     fn playback(&mut self, cx: &mut Cx<'_>, event: PlaybackEvent) {
         let mut out = Vec::new();
         match event {
-            PlaybackEvent::Played { speak, clause, samples_played }
-            | PlaybackEvent::Paused { speak, clause, samples_played } => {
+            PlaybackEvent::Played { speak, clause, samples_played } => {
                 self.turns.played(speak, clause, samples_played);
+            }
+            PlaybackEvent::Paused { speak, clause, samples_played } => {
+                self.turns.device_paused(speak, clause, samples_played);
             }
             PlaybackEvent::Stopped { speak, clause, samples_played } => {
                 self.turns.device_stopped(speak, clause, samples_played, &mut out);
@@ -559,6 +572,11 @@ impl Core {
     fn timer(&mut self, cx: &mut Cx<'_>, id: TimerId) {
         match self.timers.fired(id) {
             Some(TimerKind::BargeIn) => self.barge_in_deadline(cx),
+            Some(TimerKind::Stop) => {
+                let mut out = Vec::new();
+                self.turns.complete_stop(&mut out);
+                self.apply(cx, out);
+            }
             Some(TimerKind::Window) => self.window_deadline(cx),
             Some(TimerKind::Speech) => self.speech_timer(cx),
             Some(TimerKind::Announce) | None => {}

@@ -8,8 +8,8 @@
 //!   window, onset to silence stays within [`ONSET_TO_SILENCE_MS`], and a pause is resumed or
 //!   stopped within [`PAUSE_RESOLVES_MS`].
 //! - 3, [`heard_prefix_matches_playback`]: what the brain is told the user heard equals the
-//!   text mapped from the samples handed to the device. After a stop with no pause first the
-//!   core can still be a character short (#151).
+//!   text mapped from the samples handed to the device. The same count must appear in
+//!   `SpeakingStopped` after an interruption.
 //! - 6, [`bus_events_are_attributed`]: every bus event carries a turn or job id where it
 //!   belongs, nothing is emitted for a job after its terminal event, order is kept, a slow
 //!   subscriber gets an explicit `Lagged` and never silent loss, and no unaddressed speech

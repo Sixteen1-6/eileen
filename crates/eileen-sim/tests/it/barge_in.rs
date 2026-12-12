@@ -2,9 +2,8 @@
 //! device's 10 ms callbacks: onset to pause within 96 ms of virtual time plus one callback, the
 //! heard prefix equal to the text of the samples played, and a backchannel that resumes from
 //! the paused sample. Each test also runs invariants 2, 3 and 9 over the world's audio trace.
-//! Two known gaps are asserted as they are today: a stop with no pause first can tell a heard
-//! prefix a character short (#151), and Eileen keeps speaking while another app uses the
-//! microphone (#152).
+//! One test still records the known gap where Eileen keeps speaking while another app uses
+//! the microphone (#152).
 
 use eileen_contracts::bus::BusEvent;
 use eileen_contracts::core_io::{ActivityEvent, AudioCmd, Effect, Input, PlaybackEvent, UserInput};
@@ -340,37 +339,32 @@ fn the_heard_prefix_equals_the_text_of_the_samples_played() {
 }
 
 #[test]
-fn a_mute_mid_sentence_counts_the_heard_prefix_a_character_short() {
+fn a_mute_mid_sentence_counts_the_samples_played_since_the_last_report() {
     let mut world = world();
     let speak = speaking_a_long_answer(&mut world);
     let (reported, played) = until_the_report_lags_a_character(&mut world, speak);
-    step(&mut world, Input::User(UserInput::SetMute(true)));
-    let heard_chars = heard_chars_of(&world, speak).expect("muting stopped the answer");
-    // FIXME(#151): the stop counts the last report's prefix, not the samples played.
-    assert_eq!(usize::try_from(heard_chars).unwrap(), reported.chars().count(), "{reported:?}");
     assert!(played.starts_with(&reported) && played.len() > reported.len(), "{played:?}");
-    let error = heard_prefix_matches_playback(world.audio()).unwrap_err();
-    assert_eq!(error.number, 3, "invariant 3 sees the shortfall: {error}");
-    let audio = world.audio();
-    assert_eq!(barge_in_pauses_in_time(audio, world.now_ms()), Ok(()), "invariant 2");
-    assert_eq!(nothing_sounds_while_muted(audio, world.now_ms()), Ok(()), "invariant 9");
+    step(&mut world, Input::User(UserInput::SetMute(true)));
+    settle(&mut world, CALLBACK_MS);
+    let heard_chars = heard_chars_of(&world, speak).expect("muting stopped the answer");
+    assert_eq!(usize::try_from(heard_chars).unwrap(), played.chars().count(), "{played:?}");
+    invariants_hold(&world);
 }
 
 #[test]
-fn a_request_after_one_window_tells_the_brain_a_heard_prefix_a_character_short() {
+fn a_request_after_one_window_tells_the_brain_the_exact_heard_prefix() {
     let mut world = world();
     let speak = speaking_a_long_answer(&mut world);
     let (reported, played) = until_the_report_lags_a_character(&mut world, speak);
+    assert!(played.starts_with(&reported) && played.len() > reported.len(), "{played:?}");
     let turn = speech_started(&mut world, 2);
     step(&mut world, Input::Voice(VoiceEvent::BargeInWindow { speak, window: 1, prob_pct: 90 }));
     assert!(emitted_at(world.audio(), &AudioCmd::Pause { speak }).is_none(), "ducked only");
     end_of_turn(&mut world, turn, "Eileen, what about lakes");
+    settle(&mut world, CALLBACK_MS);
     let message = last_brain_message(&world).expect("the request went to the brain");
-    // FIXME(#151): the brain is told the last report's prefix, not the samples played.
-    assert_eq!(told_in(&message), Some(reported.as_str()), "{message}");
-    assert!(played.starts_with(&reported) && played.len() > reported.len(), "{played:?}");
-    let error = heard_prefix_matches_playback(world.audio()).unwrap_err();
-    assert_eq!(error.number, 3, "invariant 3 sees the shortfall: {error}");
+    assert_eq!(told_in(&message), Some(played.as_str()), "{message}");
+    invariants_hold(&world);
 }
 
 #[test]

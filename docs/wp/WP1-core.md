@@ -152,8 +152,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   shows acceptance 4 through the real core: onset to silence within 96 ms plus one callback,
   the heard prefix the brain is told equal to the scripted sentence cut at the samples handed
   to the device, and a backchannel that resumes from the exact paused sample, with invariants
-  2, 3 and 9 holding over each trace. It also asserts two gaps as they are today, with
-  `FIXME`: a stop with no pause first tells a prefix a character short (#151), and Eileen keeps
+  2, 3 and 9 holding over each trace. It still asserts one gap with a `FIXME`. Eileen keeps
   speaking while another app uses the microphone (#152). The nightly hook: `nightly.yml` is not
   on `main` yet, so WP0 phase B's nightly job runs
   `EILEEN_EXHAUSTIVE_DEPTH=8 cargo nextest run -p eileen-sim --profile nightly -E 'test(/turn::exhaustive/)'`;
@@ -339,6 +338,17 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `FirstRun` as `Voice`, no variant for `ClaudeSession`, `JobEvent` and `Connector`), says a
   cancel from a CLI turn is recorded as `Voice` today as well as a typed one, and keeps a
   provisional D79 line. The code and its tests are in items 2 and 4 of Next.
+- `wp1/heard-prefix-stopped` (#151) covers a stop between playback reports. Muting or
+  interrupting still stops playback and cancels synthesis at once. The device's `Stopped`
+  position sets the character count, the prefix for the next brain turn and the rest for
+  "go on" or the HUD. A confirmed pause already gives the exact position.
+  `eileen-core::turn::tests` covers a mute and a stop after one window across a clause boundary.
+  `eileen-sim::it::barge_in` checks both against the device's callbacks with invariants 2, 3
+  and 9. Both traces played "Rivers car" where the last `Played` covered only "Rivers ca".
+  At the last sample of a clause there is no cut word to repeat. The text left for "go on"
+  is part of the state the exhaustive search hashes. Dropping that fully heard word changes
+  the depth 6 totals across the five starts from 4,388 states and 31,955 inputs to 4,466
+  states and 32,538 inputs. Both decision deadlines still fire 11 times each.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
@@ -361,7 +371,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
      gives `Pick::Ask(vec![second, first])` with no focus and `Pick::One(first)` with the focus
      on `first_one`.
   3. Invariants 2, 3 and 9 in the world's check after every step, with the generator pacing
-     barge-in windows at 32 ms (acceptance 1), once #151 is fixed. Invariant 9's microphone
+     barge-in windows at 32 ms (acceptance 1). Invariant 9's microphone
      part waits for the core to act on `MicInUseElsewhere` (#152), and the enumeration gains a
      step for it then.
   4. The rest of the full `Core::step` in section 6.3's order: the addressee gate of section
@@ -422,18 +432,19 @@ Every pull request also meets the rules section 6.1 sets for every package.
   seeds. The simulator now collects span records as they happen and checks invariant 13 only
   after a step that produced one.
 
-- The core ends an utterance it stops at once, so after a stop with no pause first (muting, a
-  request after one or two windows) the heard prefix is the position of the last `Played`
-  report, up to 50 ms of audio behind the device, under one character at speaking pace (#151).
-  A barge-in pauses first, and the `Paused` report is exact, so the brain is told exactly what
-  was heard there. The exhaustive bench reports after every tick, so invariant 3 holds in it
-  and the enumeration cannot show the gap; in the world, whose device reports every 50 ms,
-  `it::barge_in` asserts the shortfall for a mute and for a request after one window, with
-  `FIXME(#151)`, which is why invariant 3 is not yet in the world's per-step check. Taking the
-  `Stopped` report's position for a heard prefix not yet handed to the brain would close it.
+- The exhaustive bench reports every tick. The world's 50 ms between `Played` reports can
+  leave four 10 ms callbacks (960 samples) unreported when playback stops. A request can
+  stop playback and need the prefix in the same step, before the device can answer (#151).
 
 ## Decisions
 
+- One interrupted utterance and one next request can wait for `Stopped`. The request waits
+  so the brain gets the prefix once and `SpeakingStopped` precedes the next `Speaking`.
+  The stop normally takes one callback. After 100 ms (two reporting intervals) the core uses
+  the latest known position once and ignores a late report. A `Drained` report counts all
+  queued samples even between batches. The fallback can undercount if the device lost the
+  final report. `eileen-core::tests::barge_in` covers the deadline and a spoken follow-up
+  arriving while the stop is in flight.
 - The `heavy-app` and `roomy` profiles wait for `wp1/machine-fit`: section 6.3 runs them on
   WP0's fixture machines (the 32 GB fixture for the heavy app), which come with the machine's
   facts. `low-memory` already carries a heavy app on the owner's shape, so the world's app that

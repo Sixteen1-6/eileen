@@ -368,9 +368,13 @@ fn muting_mid_reply_shows_the_unheard_rest_and_the_rest_of_the_reply_on_the_hud(
     for clause in 0..2 {
         h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause, chars: 20, samples: 900 }));
     }
-    // The first clause has played; the second is about to.
-    h.step(Input::Playback(PlaybackEvent::Played { speak, clause: 1, samples_played: 0 }));
-    let effects = h.step(Input::User(UserInput::SetMute(true)));
+    h.step(Input::Playback(PlaybackEvent::Played { speak, clause: 0, samples_played: 850 }));
+    h.step(Input::User(UserInput::SetMute(true)));
+    let effects = h.step(delta(turn, "And they feed lakes. And they end."));
+    assert!(spoken(&effects).is_empty(), "nothing spoken while muted: {effects:?}");
+    // The device reached the second clause between the periodic report and the mute.
+    let effects =
+        h.step(Input::Playback(PlaybackEvent::Stopped { speak, clause: 1, samples_played: 0 }));
     assert!(
         events(&effects).iter().any(|e| matches!(
             e,
@@ -378,13 +382,11 @@ fn muting_mid_reply_shows_the_unheard_rest_and_the_rest_of_the_reply_on_the_hud(
         )),
         "muting stops it: {effects:?}"
     );
-    assert_eq!(h.hud_line(), Some("They shape valleys."), "what was not heard is on the HUD");
-    let effects = h.step(delta(turn, "And they feed lakes."));
-    assert!(spoken(&effects).is_empty(), "nothing spoken while muted: {effects:?}");
+    assert_eq!(h.hud_line(), Some("They shape valleys. And they feed lakes."), "in order");
     h.step(done(turn));
     assert_eq!(
         h.hud_line(),
-        Some("They shape valleys. And they feed lakes."),
+        Some("They shape valleys. And they feed lakes. And they end."),
         "the rest of the reply follows it"
     );
 }
@@ -439,6 +441,7 @@ fn muting_after_speech_went_down_keeps_what_was_lost_on_the_hud() {
     h.step(exited());
     assert_eq!(h.hud_line(), Some("They feed lakes."), "the clause never synthesized");
     h.step(Input::User(UserInput::SetMute(true)));
+    h.step(Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 0 }));
     assert_eq!(
         h.hud_line(),
         Some("Rivers carry water to the sea. They shape valleys. They feed lakes."),

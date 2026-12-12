@@ -16,10 +16,10 @@
 //! with the full core), so they leave the state as it was and the search folds them at once.
 //! Another app taking the microphone is not a step: the core does not act on it yet (#152).
 //!
-//! The device reports after every tick, so the core always knows the exact position and a
-//! stop with no pause first tells the brain exactly what was heard. The world's device reports
-//! every 50 ms, where the same stop can be a character short (#151, asserted in
-//! `it::barge_in`); the enumeration does not show that case.
+//! This device reports after every tick and answers a stop in the same step. The world's
+//! device reports every 50 ms. Its tests in `it::barge_in` cover a stop between reports,
+//! when only the final `Stopped` position includes every sample the user heard. The core's
+//! tests also cover a device that never answers the stop.
 //!
 //! The search is depth first from each [`Start`], cloning the bench to share each prefix, and
 //! skips a state it already explored with at least as many inputs left. A state is keyed by a
