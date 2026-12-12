@@ -4,6 +4,8 @@
 //! binary. The [voice engine registry and command adapter](engine) work without native
 //! libraries; the binary is a stub, saying it is not built yet, until WP4 wires the pipeline.
 //!
+//! The library's `turn` module combines detector votes with transcript cues and silence.
+//!
 //! # Owns
 //!
 //! - The speech pipe of section 3.3.7 (length checked before any allocation), the plug-in
@@ -30,10 +32,12 @@
 //! - No watermark stage runs with default settings (WP4 acceptance 11).
 //! - No GPL component in a release build (owner answer 12; check 13's license list for crates,
 //!   WP4 acceptance 11 for the native libraries).
-//! - A voice engine's command comes only from a manifest registered on this machine; a voice
-//!   setting selects a registered name (`engine::tests::a_voice_selects_only_a_registered_name`).
-//! - Every wait on an engine's command has a deadline, and audio that arrives after one never
-//!   reaches playback (`engine::command::tests::audio_ready_after_the_deadline_never_plays`).
+//! - A voice setting selects only a registered manifest's engine and command
+//!   (`engine::tests::a_voice_selects_only_a_registered_name`); audio after a deadline on the
+//!   command never plays (`engine::command::tests::audio_ready_after_the_deadline_never_plays`).
+//! - `turn::Turn` counts silence in the source's audio. One detector vote per pause can end
+//!   a turn early only when the partial has words and ends without a continuation cue.
+//!   A break in capture must reset the turn, including its audio and its vote.
 //!
 //! # Boundaries
 //!
@@ -45,9 +49,8 @@
 //!   over the pipe, or on rmcp, nor know vendor CLI flags (section 3.1); nor on any other `-win`
 //!   or `-linux` crate, or on `sherpa-onnx`, `ort` or `eileen-audio-win` outside the Windows
 //!   target table (check 15).
-//! - Wire types: the speech pipe's frames and JSON bodies (`eileen-contracts::speech`). A
-//!   voice engine's command reads `Speak` and `Cancel` and writes PCM, `ClauseReady` and
-//!   `SpeakDone` in the same frames over stdio. The manifest is TOML read here.
+//! - Wire types: the speech pipe's frames and JSON bodies (`eileen-contracts::speech`), also on
+//!   an engine command's stdio. The manifest is TOML read here.
 //!
 //! # Testing
 //!
@@ -63,9 +66,8 @@
 //! - `System32` holds an older `onnxruntime.dll` the loader searches first; `ort`'s
 //!   `copy-dylibs` puts the right one beside every test binary.
 //! - Model tests and benchmarks take the exclusive build slot (section 6.1 rule 2).
-//! - A command engine starts on its first utterance, inside the tokio runtime that drives it,
-//!   which needs I/O and timers. Paused-time tests cannot run a real process, because the
-//!   runtime jumps to the next deadline while it waits on the pipe.
+//! - A command engine starts on its first utterance, in the tokio runtime that drives it. A
+//!   paused-time test cannot run a real process: time jumps to the deadline while it waits.
 //!
 //! # Logs and tracing
 //!
@@ -78,6 +80,9 @@
 //! - The pipe's frame header, the model pins in `models.toml`, and the espeak-free build.
 
 #![forbid(unsafe_code)]
+
+#[expect(dead_code, reason = "later speech stages consume the turn decisions and model reports")]
+mod turn;
 
 pub mod cli;
 pub mod engine;

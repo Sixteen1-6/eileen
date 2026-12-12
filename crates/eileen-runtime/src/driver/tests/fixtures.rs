@@ -4,13 +4,15 @@ use eileen_contracts::bus::BusEvent;
 use eileen_contracts::config::SettingsCmd;
 use eileen_contracts::connectors::{SidecarCmd, SidecarId};
 use eileen_contracts::core_io::{
-    AudioCmd, Caller, Effect, EffectFamily, IncidentTrigger, Record, TimerId, Toast, ToolResult,
+    AudioCmd, Caller, Effect, EffectFamily, IncidentTrigger, MachineCmd, Record, TimerId, Toast,
+    ToolResult,
 };
 use eileen_contracts::harness::{BrainCmd, BrainSlot, HookDecision, HookReply, WorkerCmd};
 use eileen_contracts::hud::{Corner, HudLayout, HudState, Indicators, MicState};
 use eileen_contracts::ids::{CallId, ConnectorId, SpeakId, ToolName, WorkerSessionId};
 use eileen_contracts::jobs::PlanUsage;
 use eileen_contracts::learn::LearnCmd;
+use eileen_contracts::machine::BenchKind;
 use eileen_contracts::speech::SpeechCmd;
 use serde_json::Value;
 
@@ -92,5 +94,6 @@ pub(super) fn sample(family: EffectFamily) -> Effect {
             body: "The render finished.".to_owned(),
             job: None,
         }),
+        EffectFamily::Machine => Effect::Machine(MachineCmd::Bench { kinds: vec![BenchKind::Vad] }),
     }
 }

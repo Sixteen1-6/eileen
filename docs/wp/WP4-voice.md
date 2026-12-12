@@ -285,14 +285,36 @@ a failure, and restarts a failed command at most three times in ten minutes. Evi
 `engine::command::tests` plays a fake engine written in Rust over an in-memory pipe (a clause
 round trip, cancel mid-clause, an engine that exits, one that keeps exiting and one that died
 while idle, malformed frames, an engine slower than real time, a stall), and `it::engines` runs
-a real supervised process that exits. Still to do: the manifest type moves to `eileen-contracts` in
-an amendment (section 2.8 places it there, and the crate is WP0's), and the speech series
-wires the registry to `voice.engines`, `VoiceRealtime` and the watchdog.
+a real supervised process that exits. Still to do: the manifest type moves to
+`eileen-contracts` in an amendment (section 2.8 places it there, and the crate is WP0's), and
+the speech series wires the registry to `voice.engines`, `VoiceRealtime` and the watchdog.
 
 The speech series has not opened yet. When it does, `tts.synth` cannot take its remote `speak`
 parent from the command frame, since the audio component sends `span` 0 until the plan settles
 how the core's span id reaches it; so the series builds no span against that parent before then,
 which would fail the span-parent check in every simulation run.
+
+Since that planning note, work has begun on two parts of the speech series.
+
+- `wp4/s1-speech-pipe` carries the speech end of the pipe and the `speech_frame` fuzz
+  entry and corpus. They have not merged.
+- `wp4/s1-speech-turn` covers the neutral part of acceptance 4 (sections 2.2 and 2.8).
+  In `eileen-speech`, one `turn::Turn` per source keeps up to eight seconds of audio. It
+  asks a `TurnDetector` once per pause after 200 ms of silence. The vote can end a turn
+  only when the latest partial contains words and ends without a continuation cue.
+  A missing partial gets up to 1.2 s to arrive. The silence cap is 1.2 s, or 2.5 s
+  after a continuation. A revision can change the cap without restarting the pause.
+  With 32 ms frames the first eligible windows end at 224, 1,216 and 2,528 ms.
+  In `turn::tests`, 14 synthetic partials, including "Save that as" and "What's the best
+  place to eat near", stay open through 2,496 ms with a scripted 98 percent vote and
+  finish 224 ms after speech stops again. With the same vote, "What am I looking at?"
+  and "open the file I was working on" finish at 224 ms. "I was working on" still waits
+  for an object. A word needs a letter or number, so `___` gets the ordinary cap,
+  `jump to _` keeps the longer cap and `save_as` stays one word. The tests also cover
+  late words, resumed speech, a capture break and the eight-second limit. The detector
+  and recognizer still need wiring to the models and the pipe. The synthetic audio
+  check with real models and the owner's consented recordings remain open. Recordings
+  stay on the owner's PC.
 
 ## Surprises
 

@@ -11,8 +11,8 @@
 //!   explicit `Lagged`, and the sampler.
 //! - The loopback endpoint and the hooks, `PathFact`, `GitFact` and `UrlFact` classification,
 //!   the dispatcher and the `session` and `dev` toolsets.
-//! - The commands of section 3.5 it implements ([`cli`]) and the `worker_hook_payload` and
-//!   `http_request` fuzz targets' entries (`fuzz_entry`).
+//! - The commands of section 3.5 it implements ([`cli`]) and the fuzz entries for Windows
+//!   paths, worker hook bodies and HTTP requests (`fuzz_entry`).
 //!
 //! # Does not own
 //!
@@ -59,8 +59,8 @@
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-runtime`.
-//! - Layers: unit and table tests (the driver on paused tokio time, path classes, the HTTP
-//!   parser), shuttle tests of the bus and the supervisor glue, the redaction canary, and the
+//! - Layers: unit and table tests (driver on paused tokio time, path classes, HTTP parser),
+//!   path corpus replay, shuttle tests of the bus and supervisor glue, the redaction canary and
 //!   end-to-end smoke with stubs.
 //! - A bug here starts as an event out of order, a lagging subscriber that lost events silently,
 //!   or a path in the wrong class.
