@@ -12,7 +12,7 @@
 //! - The loopback endpoint and the hooks, `PathFact`, `GitFact` and `UrlFact` classification,
 //!   the dispatcher and the `session` and `dev` toolsets.
 //! - The commands of section 3.5 it implements ([`cli`]) and the `fuzz_entry` functions for
-//!   `incident_bundle`, `worker_hook_payload` and `http_request`.
+//!   `incident_bundle`, `windows_path`, `worker_hook_payload` and `http_request`.
 //!
 //! # Does not own
 //!
@@ -61,7 +61,8 @@
 //! - Fast command: `cargo xtask test -p eileen-runtime`.
 //! - Layers: unit and table tests (the driver on paused tokio time, path classes, the HTTP
 //!   parser), shuttle tests of the bus and the supervisor glue, the redaction canary, the
-//!   end-to-end smoke with stubs, and `it::fuzz_corpus`, which replays `incident_bundle`.
+//!   end-to-end smoke with stubs, and `it::fuzz_corpus`, which replays `incident_bundle` and the
+//!   Windows path corpus.
 //! - A bug here starts as an event out of order, a lagging subscriber that lost events silently,
 //!   or a path in the wrong class.
 //!

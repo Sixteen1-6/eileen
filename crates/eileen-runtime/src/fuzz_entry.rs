@@ -1,10 +1,12 @@
 //! The entry points of the fuzz targets this crate owns (BUILD.md section 4.7): `incident_bundle`
-//! (the incident reader's directory names, manifests and diagnostic lanes), `worker_hook_payload`
-//! (hook bodies) and `http_request` (the loopback HTTP parser, which fails closed). The last two
-//! are stubs until WP2 builds the parsers. A rejected input is ordinary: an entry returns `Err`
-//! only for a broken invariant, naming it, and its seed corpus replays as a test.
+//! (the incident reader's directory names, manifests and diagnostic lanes), `windows_path` (the
+//! two path rules every probe applies), `worker_hook_payload` (hook bodies) and `http_request`
+//! (the loopback HTTP parser, which fails closed). The last two are stubs until WP2 builds the
+//! parsers. A rejected input is ordinary: an entry returns `Err` only for a broken invariant,
+//! naming it, and its seed corpus replays as a test in `it::fuzz_corpus`.
 
 use eileen_contracts::ids::IncidentId;
+use eileen_platform::{path_allow_listed, path_fully_qualified};
 
 use crate::cli::incident;
 
@@ -35,6 +37,53 @@ pub fn incident_bundle(data: &[u8]) -> Result<(), &'static str> {
         return Err("incident summary exceeds one screen or contains unsafe text");
     }
     Ok(())
+}
+
+/// Both checks see the same worker path, including any embedded NUL. A refusal is normal.
+/// Only the test and the fuzz target turn a broken invariant into a failure.
+pub fn windows_path(data: &[u8]) -> Result<(), &'static str> {
+    let path = String::from_utf8_lossy(data);
+    let qualified = path_fully_qualified(&path).is_ok();
+    let allowed = path_allow_listed(&path).is_ok();
+    if (qualified || allowed) && path.contains('\0') {
+        return Err("a path check accepted an embedded NUL");
+    }
+    if allowed && !qualified {
+        return Err("an allowed path was not fully qualified");
+    }
+    // Under either exact prefix a slash is just another character. Substituting a letter
+    // for it must never create or remove a separator between a UNC host and share.
+    if (path.starts_with(r"\\?\") || path.starts_with(r"\??\"))
+        && path.contains('/')
+        && path_fully_qualified(&path.replace('/', "x")).is_ok() != qualified
+    {
+        return Err("a slash changed the components of a verbatim path");
+    }
+    if allowed && !drive_or_volume(&path) {
+        return Err("the allow-list passed a path without a drive or volume root");
+    }
+    if allowed && path.starts_with(r"\\.\") && path.split(['\\', '/']).any(|part| part == "..") {
+        return Err("a device path could climb past its drive");
+    }
+    Ok(())
+}
+
+/// Check the whole root component independently of the probe's byte offsets.
+fn drive_or_volume(path: &str) -> bool {
+    let rest = [r"\\?\", r"\??\", r"\\.\"]
+        .into_iter()
+        .find_map(|prefix| path.strip_prefix(prefix))
+        .unwrap_or(path);
+    let Some((root, _)) = rest.split_once('\\') else { return false };
+    if matches!(root.as_bytes(), [letter, b':'] if letter.is_ascii_alphabetic()) {
+        return true;
+    }
+    let Some((name, guid)) = root.split_once('{') else { return false };
+    let Some(guid) = guid.strip_suffix('}') else { return false };
+    path.starts_with(r"\\?\")
+        && name.eq_ignore_ascii_case("volume")
+        && guid.split('-').map(str::len).eq([8, 4, 4, 4, 12])
+        && guid.bytes().all(|byte| byte == b'-' || byte.is_ascii_hexdigit())
 }
 
 /// One hook body from a worker. The stub accepts every input.
