@@ -83,7 +83,7 @@ pinned_by = "WP2"
 
 [modules.intent]
 file = "src/intent.rs"
-provisional = true
+provisional = false
 pinned_by = "WP7"
 
 [modules.config]

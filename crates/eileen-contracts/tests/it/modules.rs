@@ -32,6 +32,14 @@ fn modules_toml() -> ModulesToml {
 }
 
 #[test]
+fn intent_is_pinned_by_wp7() {
+    let modules = modules_toml().modules;
+    let intent = &modules["intent"];
+    assert!(!intent.provisional, "the fixed commands produce intent resolutions");
+    assert_eq!(intent.pinned_by.as_deref(), Some("WP7"));
+}
+
+#[test]
 fn modules_toml_matches_the_crate() {
     let listed = modules_toml().modules;
     let mut names: Vec<_> = module_names().into_iter().map(str::to_owned).collect();
