@@ -30,7 +30,10 @@ pub enum Focus<Id> {
     /// The desktop is secure.
     SecureDesktop,
     /// A read-only field.
-    ReadOnly,
+    ReadOnly {
+        /// The same stable identity used for [`Focus::Editable`], even if writability changes.
+        id: Id,
+    },
     /// A private window or one belonging to Eileen or Claude.
     ExcludedWindow,
     /// No focused field, or its identity or eligibility could not be established.
@@ -95,12 +98,13 @@ pub enum InsertError {
 }
 
 impl<Id> Focus<Id> {
-    const fn target(&self) -> Result<(&Id, Control), InsertError> {
+    // A read-only field still has an identity, but no insertion methods.
+    const fn target(&self) -> Result<(&Id, Option<Control>), InsertError> {
         match self {
-            Self::Editable { id, control } => Ok((id, *control)),
+            Self::Editable { id, control } => Ok((id, Some(*control))),
+            Self::ReadOnly { id } => Ok((id, None)),
             Self::Password => Err(InsertError::Password),
             Self::SecureDesktop => Err(InsertError::SecureDesktop),
-            Self::ReadOnly => Err(InsertError::ReadOnly),
             Self::ExcludedWindow => Err(InsertError::Refused),
             Self::Unknown => Err(InsertError::HoldForPaste),
         }
@@ -108,6 +112,8 @@ impl<Id> Focus<Id> {
 }
 
 /// Insert at the original field after the caller has obtained permission and the input lock.
+/// Moving to another read-only field returns [`InsertError::HoldForPaste`]. If the original
+/// field becomes read-only, insertion stops with [`InsertError::ReadOnly`].
 /// `focus` probes the foreground field. Each `attempt` must guard individual synthetic events
 /// against physical input and focus loss, and verify the insertion where the field is readable.
 /// Both callbacks must observe the caller's deadline.
@@ -119,9 +125,12 @@ pub fn insert<Id: Eq>(
     mut attempt: impl FnMut(&Id, Method) -> Result<(), InsertError>,
 ) -> Result<Method, InsertError> {
     let (id, control) = start.target()?;
+    let control = control.ok_or(InsertError::ReadOnly)?;
     for &method in control.methods() {
-        if focus().target()? != (id, control) {
-            return Err(InsertError::HoldForPaste);
+        match focus().target()? {
+            (current, Some(kind)) if current == id && kind == control => {}
+            (current, None) if current == id => return Err(InsertError::ReadOnly),
+            _ => return Err(InsertError::HoldForPaste),
         }
         match attempt(id, method) {
             Ok(()) => return Ok(method),
@@ -206,14 +215,15 @@ mod tests {
         for (blocked, reason) in [
             (Focus::Password, InsertError::Password),
             (Focus::SecureDesktop, InsertError::SecureDesktop),
-            (Focus::ReadOnly, InsertError::ReadOnly),
+            (Focus::ReadOnly { id: (1, 2) }, InsertError::ReadOnly),
             (Focus::ExcludedWindow, InsertError::Refused),
             (Focus::Unknown, InsertError::HoldForPaste),
         ] {
             let (result, _) = simulate(blocked, [EDIT], []);
             assert_eq!(result, Err(reason), "started on {blocked:?}");
-            let (result, _) = simulate(EDIT, [blocked], []);
+            let (result, attempts) = simulate(EDIT, [blocked], []);
             assert_eq!(result, Err(reason), "before insertion on {blocked:?}");
+            assert!(attempts.is_empty(), "no insertion on {blocked:?}");
             let (result, attempts) =
                 simulate(DOCUMENT, [DOCUMENT, blocked], [Err(InsertError::Unavailable)]);
             assert_eq!(result, Err(reason), "before typing on {blocked:?}");
@@ -225,11 +235,14 @@ mod tests {
     fn holds_text_on_focus_change() {
         for moved in [
             Focus::Editable { id: (1, 3), control: Control::Other },
+            Focus::ReadOnly { id: (1, 3) },
             Focus::Editable { id: (4, 2), control: Control::Other },
+            Focus::ReadOnly { id: (4, 2) },
             TERMINAL,
         ] {
-            let (result, _) = simulate(DOCUMENT, [moved], []);
+            let (result, attempts) = simulate(DOCUMENT, [moved], []);
             assert_eq!(result, Err(InsertError::HoldForPaste), "{moved:?}");
+            assert!(attempts.is_empty(), "no insertion on {moved:?}");
 
             let (result, attempts) =
                 simulate(DOCUMENT, [DOCUMENT, moved], [Err(InsertError::Unavailable)]);
