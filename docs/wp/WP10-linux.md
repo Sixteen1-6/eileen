@@ -417,9 +417,9 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
 - Acceptance 1 (L0), partial.
   - Passes: the pull request lane's Linux checks over the neutral and the `-linux` crates, on
     each image at a different head: on `ubuntu-26.04` in run 49039219751, and on `ubuntu-24.04`
-    in run 40564307456 at 7f493bf (2026-10-27, 1078 of 1078; `main`'s last run there was
-    41375489424, on 2026-11-02). A `SystemMemory` sample equals the one a fixture tree gives,
-    field for field
+    in run 41401194602 at 7209390 (2026-11-02, version 20261025.353.1, 1679 of 1679, the same
+    520 `-linux` tests among them), `main`'s last run on that image. A `SystemMemory` sample
+    equals the one a fixture tree gives, field for field
     (`eileen-shell-linux::it::memory::a_sample_reads_available_memory_headroom_paging_and_the_largest_other_process`,
     over the `intel-hybrid-laptop` tree; #26 and #64), and a live sample on the runner stays
     within 512 MB of the kernel's `MemAvailable` and below `MemTotal`
@@ -979,10 +979,10 @@ Measured so far, each where it is recorded:
   `logic-linux` with 1078 of 1078 tests and the 9 `linux_session` tests skipped, on the
   `ubuntu-24.04` image, version 20261012.334.1.
 - `main` at 18f71fd, after WP0 to WP4's 57 commits: CI run 42405160476 (2026-11-07) ran
-  `logic-linux` on the `ubuntu-26.04` image, version 20261101.186.1, where `main`'s run of
-  2026-11-02 (41375489424) still ran on `ubuntu-24.04`: 1807 of 1807 tests passed, and the ci
-  profile skipped 10, the 9 `linux_session` tests among them. Its `windows-test` failed one test,
-  WP1's `eileen-core::it::job_model::the_registry_agrees_with_the_reference_model`.
+  `logic-linux` on the `ubuntu-26.04` image, version 20261101.186.1: 1807 of 1807 tests passed,
+  and the ci profile skipped 10, the 9 `linux_session` tests among them. `main`'s last run of
+  2026-11-02 (41401194602 at 7209390) still ran on `ubuntu-24.04`. Its `windows-test` failed one
+  test, WP1's `eileen-core::it::job_model::the_registry_agrees_with_the_reference_model`.
 - `main` at ad0201d, 22 merges after 18f71fd, #191 and #211 among them: CI run 49039219751
   (2026-12-12) ran `logic-linux` on the `ubuntu-26.04` image, version 20261129.15.1: 1912 of
   1912 tests passed, 520 of them the `-linux` crates' (241 in `eileen-shell-linux`, 156 in
@@ -1055,8 +1055,9 @@ Not yet verified:
   `logic-linux` (below).
 - The hosted runner's move to 26.04. GitHub moves `ubuntu-latest` to 26.04 between 2026-10-19
   and 2026-11-19 (LINUX.md section 3). Pull request #26 ran on 24.04, and so did `main`'s runs
-  through 2026-11-02 (41375489424); run 42405160476 at 18f71fd (2026-11-07) ran `logic-linux` on
-  26.04 and passed. L0's acceptance needs the pull request lanes green on both images: each has
+  through 2026-11-02 (the last 41401194602 at 7209390); from run 42382710213 at ec2950e
+  (2026-11-07) they run on 26.04, and run 42405160476 at 18f71fd ran `logic-linux` there and
+  passed. L0's acceptance needs the pull request lanes green on both images: each has
   passed on `main`, at different heads, and `ci.yml`, WP0's, has no job pinned to
   `ubuntu-24.04`, so 24.04 is no longer checked on each pull request. Run 49039219751 at ad0201d
   (2026-12-12) ran on 26.04 too.
