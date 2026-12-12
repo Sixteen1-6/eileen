@@ -52,6 +52,7 @@ fn every_kind_has_a_valid_seed() {
     }
 }
 
+/// A `Hello` whose body is a one-element JSON array instead of the `{"token": ...}` object.
 fn array_hello(token_len: usize) -> Vec<u8> {
     let body = format!(r#"["{}"]"#, "x".repeat(token_len));
     let header = FrameHeader {
@@ -66,15 +67,18 @@ fn array_hello(token_len: usize) -> Vec<u8> {
 }
 
 #[test]
-fn the_entry_treats_array_hellos_as_refused_frames() {
-    // Only the shorter token fits when written as an object. Both arrays are invalid.
-    for len in [245, 244] {
+fn the_entry_refuses_an_array_hello_the_writer_could_not_write_back() {
+    // With a 245-byte token the array takes 249 bytes and the object the writer writes 257, one
+    // over the limit. The reader refuses every array, so no Hello it accepts outgrows the limit.
+    let regression = fuzz_dir().join("regressions/speech_frame/hello-array-245");
+    assert_eq!(std::fs::read(&regression).unwrap(), array_hello(245), "the minimised input");
+    for len in [244, 245] {
         let bytes = array_hello(len);
-        assert_eq!(fuzz_entry::speech_frame(&bytes), Ok(()), "{len}-byte token");
         assert_eq!(
             FrameReader::for_core().feed(&bytes),
             Err(FrameError::BadJson { kind: FrameKind::Hello }),
             "{len}-byte token"
         );
+        assert_eq!(fuzz_entry::speech_frame(&bytes), Ok(()), "{len}-byte token");
     }
 }

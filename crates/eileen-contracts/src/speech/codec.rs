@@ -79,9 +79,24 @@ impl FrameBody {
             }
             FrameKind::Ping => Self::Ping,
             FrameKind::Pong => Self::Pong,
-            FrameKind::Hello => Self::Hello(serde_json::from_slice(body).map_err(bad_json)?),
+            FrameKind::Hello => Self::Hello(read_hello(body)?),
         })
     }
+}
+
+/// Reads a `Hello` body, which must be the JSON object BUILD.md section 3.3.7 gives. Serde would
+/// also read the struct from a one-element array, eight bytes shorter than the object the writer
+/// writes, so an array that fits the 256-byte limit could hold a token too long to write back.
+/// The object never grows when it is written again: spacing, escapes and unknown fields only
+/// make the input longer than the writer's compact form.
+fn read_hello(body: &[u8]) -> Result<SpeechHelloFrame, FrameError> {
+    let bad_json = FrameError::BadJson { kind: FrameKind::Hello };
+    // The bytes serde_json skips as whitespace before a value.
+    let first = body.iter().find(|byte| !matches!(byte, b' ' | b'\t' | b'\n' | b'\r'));
+    if first != Some(&b'{') {
+        return Err(bad_json);
+    }
+    serde_json::from_slice(body).map_err(|_| bad_json)
 }
 
 fn write_json<T: Serialize>(
@@ -743,24 +758,38 @@ mod tests {
     }
 
     #[test]
-    fn a_hello_requires_a_token_object() {
+    fn a_hello_is_read_only_from_a_token_object() {
         let kind = FrameKind::Hello;
         let read = |body: &str| {
             let header = FrameHeader { len: u32::try_from(body.len()).unwrap(), ..bare(kind) };
             Frame::decode(&header, body.as_bytes())
         };
+        let refused = Err(FrameError::BadJson { kind });
 
-        // The array fits in 249 bytes, but writing the token field would take 257.
+        // The array takes 249 bytes, but the object the writer writes for it would take 257.
         let array = format!(r#"["{}"]"#, "x".repeat(245));
-        assert_eq!(read(&array), Err(FrameError::BadJson { kind }));
-        assert_eq!(read(r#"  ["x"]"#), Err(FrameError::BadJson { kind }));
-        assert_eq!(read(r#"  { "token" : "\u0078" } "#), Ok(hello("x")));
+        assert_eq!(read(&array), refused, "the array that could not be written back");
+        assert_eq!(read(&format!(r#"["{}"]"#, "x".repeat(244))), refused, "any array");
+        assert_eq!(read(" \t\r\n[\"x\"]"), refused, "an array after spacing");
+        // A form feed is not JSON spacing, so serde_json refuses it before an object too.
+        for other in ["", "  ", "\"x\"", "null", "7", "\x0c{\"token\":\"x\"}"] {
+            assert_eq!(read(other), refused, "{other:?}");
+        }
+
+        // Spacing, escapes and unknown fields are read, and the object is written back shorter.
+        let backslash = '\\';
+        let spaced = format!(" \t\r\n{{ \"token\" : \"{backslash}u0078\" }} ");
+        let unknown = r#"{"extra":[1,{"token":"y"}],"token":"x"}"#;
+        for body in [spaced.as_str(), unknown] {
+            let frame = read(body).unwrap();
+            assert_eq!(frame, hello("x"), "{body}");
+            assert!(frame.encode().unwrap().len() < FrameHeader::SIZE + body.len(), "{body}");
+        }
 
         let token = "x".repeat(244);
-        let at_limit = format!(r#"{{"token":"{token}"}}"#);
-        let frame = read(&at_limit).unwrap();
-        assert_eq!(frame, hello(&token));
-        assert_eq!(frame.encode().unwrap().len(), FrameHeader::SIZE + 256);
+        let frame = read(&format!(r#"{{"token":"{token}"}}"#)).unwrap();
+        assert_eq!(frame, hello(&token), "the longest token");
+        assert_eq!(frame.encode().unwrap().len(), FrameHeader::SIZE + 256, "written at the limit");
     }
 
     #[test]
