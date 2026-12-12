@@ -111,8 +111,7 @@ The parts of the audio series, in merge order, as each opens:
    in `eileen-speech`, as BUILD.md section 4.7's table gives the target to WP4, though the parser
    is in `eileen-contracts`; `fuzz/AGENTS.md` said "the neutral crate that owns the parser", and
    `amend/wp4-audio-settled` writes there the rule #136 proposed. The audio series' parts changed
-   only `eileen-audio`, so the entry is still WP0's stub; the speech series' first part, which
-   changes `eileen-speech`, points it at `FrameReader` with the seed corpus.
+   only `eileen-audio`, so the entry stayed a stub until `wp4/voice-engine-registry`.
 2. `wp4/s1-audio-transport` (#140, merged 2026-11-01): defines what WP2's
    `wp2/speech-transport` builds against, so it merges early. In `eileen-audio`: the `SpeechTransport` trait (`accept` a verified connection
    within a deadline, `close` one the component is done with), with std types only, as section
@@ -270,6 +269,11 @@ The amendment after the connection part:
   fuzz target's entry stays in a crate of the package section 4.7's table names
   (`fuzz/AGENTS.md` and `fuzz/README.md`, #136). Evidence: the sources each change cites, read
   on `main`, listed in its pull request.
+
+`wp4/voice-engine-registry` (depends on `amend/voice-engines-plug-and-play`) adds `Synth`,
+manifest validation, per-voice lookup and a supervised command adapter. Tests cover streamed
+PCM, cancellation, exit, bad frames, timeout and measured speed. The `speech_frame` target
+now exercises all three frame readers and the manifest parser.
 
 The speech series has not opened yet. When it does, `tts.synth` cannot take its remote `speak`
 parent from the command frame, since the audio component sends `span` 0 until the plan settles

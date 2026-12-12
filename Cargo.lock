@@ -1219,9 +1219,13 @@ name = "eileen-speech"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "eileen-contracts",
+ "eileen-supervisor",
  "ort",
  "sherpa-onnx",
  "thiserror 2.0.21",
+ "tokio",
+ "toml",
 ]
 
 [[package]]

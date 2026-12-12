@@ -25,11 +25,18 @@ doc = false
 
 [dependencies]
 clap.workspace = true
+eileen-contracts.workspace = true
+eileen-supervisor.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
+toml.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 ort.workspace = true
 sherpa-onnx.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

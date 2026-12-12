@@ -1,0 +1,9 @@
+name = "example"
+runtime = "mlx"
+model = "/models/example"
+platforms = ["macos"]
+cloning = false
+streaming = true
+licence = "test only"
+command = ["/opt/voice bridge", "--stdio"]
+languages = ["en"]

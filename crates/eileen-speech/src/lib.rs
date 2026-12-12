@@ -1,13 +1,14 @@
 //! Eileen's speech process (BUILD.md sections 2.8, 3.3.7 and 4.2): voice activity, streaming
 //! recognition, end of turn, synthesis with the phrase cache, voices and cloning, the speaker
 //! check, the embedding model, and the speech pipe to the core. A lib and the `eileen-speech`
-//! binary. A stub until WP4 builds it; the stub binary says it is not built yet.
+//! binary. The [voice registry and command adapter](engine) work without native libraries.
+//! The binary remains a stub until WP4 wires the speech pipeline.
 //!
 //! # Owns
 //!
 //! - The speech pipe of section 3.3.7 (length checked before any allocation), the plug-in
-//!   traits `VoiceActivity`, `Recognizer`, `TurnDetector` and `Synth`, and every engine behind
-//!   them, through `sherpa-onnx` and `ort` under the Windows target table.
+//!   traits `VoiceActivity`, `Recognizer`, `TurnDetector` and [`engine::Synth`], and their engines.
+//!   External voice engines run through the supervisor and use the speech frames on stdio.
 //! - `models.toml`, `eileen-speech setup`, `bench`, `voice ...` and the transcript-injection
 //!   stub mode ([`cli`]).
 //! - The `speech_frame` fuzz target's entry (`fuzz_entry`).
@@ -39,13 +40,14 @@
 //!   or `-linux` crate, or on `sherpa-onnx`, `ort` or `eileen-audio-win` outside the Windows
 //!   target table (check 15).
 //! - Wire types: the speech pipe's frames and JSON bodies (`eileen-contracts::speech`).
+//!   Only `Speak`, `Cancel`, PCM and `SpeakDone` cross a voice engine's pipes.
 //!
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-speech`.
-//! - Layers: neutral unit tests on Linux (pipe protocol, turn fusion, log-mel, clause splitter,
-//!   phrase cache), the `speech_frame` fuzz target, and model tests under the exclusive build
-//!   slot.
+//! - Layers: neutral unit tests with a Rust engine on paused time, a supervised exit test,
+//!   `speech_frame` corpus replay (frames and manifests) and model tests under the exclusive
+//!   build slot.
 //! - A bug here starts as a turn that ended early, a misheard name, or a frame over its maximum.
 //!
 //! # Traps
@@ -66,5 +68,6 @@
 #![forbid(unsafe_code)]
 
 pub mod cli;
+pub mod engine;
 #[doc(hidden)]
 pub mod fuzz_entry;
