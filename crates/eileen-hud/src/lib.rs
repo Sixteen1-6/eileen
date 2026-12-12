@@ -38,7 +38,8 @@
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-hud`.
-//! - Unit tests use a fake [`text::TextMeasure`] for widths and safe places to cut a line.
+//! - Fake fonts implement [`text::TextMeasure`] to test cluster boundaries, contextual shaping
+//!   and the measurement limit for fonts with nondecreasing widths.
 //!   Planned layers include draw-list snapshots, the accessibility test, the `hud_line` fuzz
 //!   target and desktop tests of the overlay on the owner's PC.
 //! - A bug here starts as a draw-list snapshot diff nobody meant.

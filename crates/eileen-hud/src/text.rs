@@ -16,6 +16,13 @@ pub trait TextMeasure {
     /// UTF-8 byte offsets after each cluster that can be cut safely, in increasing order.
     /// The renderer knows which characters form one unit in the selected font.
     fn cluster_ends(&self, text: &str, font_px: u16) -> Result<Vec<usize>, Self::Error>;
+
+    /// Return true only if adding clusters before the ellipsis can never reduce
+    /// the measured width at this size, starting with the ellipsis alone.
+    /// Contextual shaping can change earlier glyphs as the prefix grows.
+    fn ellipsized_widths_are_monotonic(&self, _text: &str, _font_px: u16) -> bool {
+        false
+    }
 }
 
 /// A single display line. Keep the original transcript in the HUD state.
@@ -40,8 +47,8 @@ impl fmt::Debug for FittedLine<'_> {
 }
 
 /// Fits a heard or spoken preview into one row. Line breaks and control characters
-/// become spaces. An ellipsis marks omitted text unless even that would overflow.
-/// An empty row has no width.
+/// become spaces. If the full line overflows, keep the longest safe prefix that
+/// fits with an ellipsis. Return an empty row of width zero if none fits.
 pub fn fit_line<'a, M: TextMeasure + ?Sized>(
     font: &M,
     text: &'a str,
@@ -59,21 +66,36 @@ pub fn fit_line<'a, M: TextMeasure + ?Sized>(
         return Ok(FittedLine { text, width_px, truncated: false });
     }
 
-    let mut width_px = font.width_px(ELLIPSIS, font_px)?;
-    if width_px > max_width_px {
-        return Ok(empty);
-    }
-
     // Only a shorter prefix can take an ellipsis. Skip breaks after whitespace since
     // trimming it later might cut inside a cluster.
     let mut ends = font.cluster_ends(&text, font_px)?;
     ends.retain(|&end| {
-        end < text.len() && text.get(..end).is_some_and(|s| !s.ends_with(char::is_whitespace))
+        end > 0
+            && end < text.len()
+            && text.get(..end).is_some_and(|s| !s.ends_with(char::is_whitespace))
     });
 
-    // A growing transcript can arrive ten times a second. Bisect the renderer's cut points
-    // so a long line takes logarithmically many measurements. Shape the ellipsis with each
-    // prefix since spacing can change at the join.
+    if !font.ellipsized_widths_are_monotonic(&text, font_px) {
+        // A shorter candidate can be wider, even the ellipsis alone. Work backwards
+        // so the first fit wins and each cut reuses the same buffer.
+        let mut candidate = text.into_owned();
+        for end in ends.into_iter().rev().chain([0]) {
+            candidate.truncate(end);
+            candidate.push_str(ELLIPSIS);
+            let width_px = font.width_px(&candidate, font_px)?;
+            if width_px <= max_width_px {
+                return Ok(FittedLine { text: Cow::Owned(candidate), width_px, truncated: true });
+            }
+        }
+        return Ok(empty);
+    }
+
+    // A transcript can arrive ten times a second. With nondecreasing widths we can
+    // rule out every longer prefix after a miss and use logarithmically many probes.
+    let mut width_px = font.width_px(ELLIPSIS, font_px)?;
+    if width_px > max_width_px {
+        return Ok(empty);
+    }
     let mut lo = 0;
     let mut hi = ends.len();
     let mut kept = "";
@@ -183,6 +205,53 @@ mod tests {
         assert_eq!(line.width_px, 6);
     }
 
+    struct ShapedFont {
+        ellipsis_px: u32,
+    }
+
+    impl TextMeasure for ShapedFont {
+        type Error = Infallible;
+
+        fn width_px(&self, text: &str, font_px: u16) -> Result<u32, Self::Error> {
+            // Core Text with Al Bayan at 16 px. Joining the third letter saves a pixel.
+            assert_eq!(font_px, 16);
+            Ok(match text {
+                "بياناتك" => 33,
+                "بيانات…" => 42,
+                "بيانا…" | "بيان…" => 31,
+                "بيا…" => 24,
+                "بي…" | "ب…" => 25,
+                "…" => self.ellipsis_px,
+                _ => panic!("unexpected cut at {text:?}"),
+            })
+        }
+
+        fn cluster_ends(&self, text: &str, font_px: u16) -> Result<Vec<usize>, Self::Error> {
+            Font.cluster_ends(text, font_px)
+        }
+    }
+
+    #[test]
+    fn keeps_the_longest_fitting_shaped_prefix() {
+        let font = ShapedFont { ellipsis_px: 16 };
+        for (limit, expected, width) in
+            [(24, "بيا…", 24), (25, "بيا…", 24), (31, "بيانا…", 31), (23, "…", 16)]
+        {
+            let line = fit_line(&font, "بياناتك", 16, limit).unwrap();
+            assert_eq!(line.text, expected, "row width {limit}");
+            assert_eq!(line.width_px, width);
+            assert!(line.truncated, "the full line needs 33 pixels");
+        }
+    }
+
+    #[test]
+    fn a_shaped_prefix_can_be_narrower_than_the_ellipsis_alone() {
+        let font = ShapedFont { ellipsis_px: 26 };
+        let line = fit_line(&font, "بياناتك", 16, 24).unwrap();
+        assert_eq!(line.text, "بيا…");
+        assert_eq!(line.width_px, 24);
+    }
+
     #[test]
     fn keeps_whole_clusters_and_drops_space_before_the_ellipsis() {
         let line = fit_line(&Font, "e\u{301} 中海", 10, 13).unwrap();
@@ -236,6 +305,11 @@ mod tests {
 
         fn cluster_ends(&self, text: &str, font_px: u16) -> Result<Vec<usize>, Self::Error> {
             Ok(Font.cluster_ends(text, font_px).unwrap())
+        }
+
+        fn ellipsized_widths_are_monotonic(&self, _text: &str, _font_px: u16) -> bool {
+            // Even the narrowest cluster covers the one-unit adjustment for `x…`.
+            true
         }
     }
 
