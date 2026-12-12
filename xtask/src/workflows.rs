@@ -1,13 +1,16 @@
-//! Config assertions over `.github/workflows/` and `.config/nextest.toml` that no command checks:
-//! how the jobs that save rust-cache, and every job that restores what they save, keep the cache
-//! usable, how the test jobs keep insta's pending snapshots from a failed run out of the tree and
-//! in the run's artifact, every changed one from a single run, and that clippy lints the
-//! configuration that ships as well as every target. CI runs these tests like any other, so a
-//! later edit that drops or changes one of these steps fails the pull request that makes it.
+//! Config assertions over `.github/workflows/`, `.config/nextest.toml` and the manifests' lints
+//! that no command checks: how the jobs that save rust-cache, and every job that restores what they
+//! save, keep the cache usable, how the test jobs keep insta's pending snapshots from a failed run
+//! out of the tree and in the run's artifact, every changed one from a single run, that clippy
+//! lints the configuration that ships as well as every target, and check 11's configuration: the
+//! root manifest's `missing_docs` lint, which every member inherits, and the doc step that denies
+//! warnings. CI runs these tests like any other, so a later edit that drops or changes one of these
+//! steps fails the pull request that makes it.
 
 #[cfg(test)]
 mod tests {
     mod pending;
+    mod public_docs;
 
     const CI: &str = include_str!("../../.github/workflows/ci.yml");
     const TOOLCHAIN: &str = include_str!("../../rust-toolchain.toml");

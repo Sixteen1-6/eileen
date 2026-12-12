@@ -38,6 +38,8 @@
 //!   binaries alone, which lints the configuration that ships, without the features only
 //!   dev-dependencies turn on (test
 //!   `workflows::tests::clippy_lints_the_shipped_configuration_as_well_as_every_target`).
+//! - Check 11 stays on: every member inherits `missing_docs`, and CI's doc step denies warnings
+//!   (tests in `workflows::tests::public_docs`, each rule also shown failing on a fixture).
 //! - Every failure names its check or step, where it is, the fix and the command to rerun.
 //!
 //! # Boundaries
@@ -54,6 +56,7 @@
 //! - Layers: unit tests over in-memory trees and repositories for every check, the guard with
 //!   fake memory and a manual clock, and scratch git repositories (they need `git` on `PATH`).
 //! - `it::fuzz_corpus` replays the Mesh host parser's seeds through `fuzz_entry::mesh_hosts`.
+//! - `it::public_docs` runs rustdoc over a scratch crate with the workspace's lints (check 11).
 //! - A bug here starts as a fixture test: a tree, description or memory reading misjudged.
 //!
 //! # Traps

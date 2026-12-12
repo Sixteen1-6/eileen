@@ -1,98 +1,136 @@
-//! Check 11 of BUILD.md section 4b.3 delegates public documentation to Rust.
+//! Check 11's end-to-end fixture (BUILD.md section 4b.3, public items are documented): `cargo doc`,
+//! with the `RUSTDOCFLAGS` that ci.yml's doc step gives it, over a scratch crate that has the
+//! workspace's own lint table, fails on one undocumented public function and on nothing else. The
+//! same crate passes with only a warning without those flags, and passes cleanly once the function
+//! is documented, so the failure comes from the lint and the flags together, not from the scratch
+//! build. The config assertion that every member has those lints and that the step denies warnings
+//! is `workflows::tests::public_docs`. The fixture takes about a second, so it runs on every pull
+//! request rather than waiting for the nightly lane.
 
-use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
-fn root() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
+const CI: &str = include_str!("../../../.github/workflows/ci.yml");
+const MANIFEST: &str = include_str!("../../../Cargo.toml");
+
+/// The seeded violation: the crate is documented, its one public function is not (line 3).
+const UNDOCUMENTED: &str = "//! Check 11's fixture.\n\npub fn undocumented() {}\n";
+/// The control: the same crate with the function documented.
+const DOCUMENTED: &str = "//! Check 11's control.\n\n/// Documented.\npub fn documented() {}\n";
+
+/// One diagnostic that points into the crate: its level, its lint and the line of its primary
+/// span in `src/lib.rs`.
+type Diagnostic = (String, String, u64);
+
+/// What one `cargo doc` run gave: whether it passed, the diagnostics that point into the crate,
+/// and everything it printed, for a failure's message.
+struct Documented {
+    passed: bool,
+    diagnostics: Vec<Diagnostic>,
+    output: String,
 }
 
-#[test]
-fn every_member_inherits_the_public_docs_lint() {
-    let manifest: toml::Table = toml::from_str(include_str!("../../../Cargo.toml")).unwrap();
-    let workspace = &manifest["workspace"];
-    assert_eq!(workspace["lints"]["rust"]["missing_docs"].as_str(), Some("warn"));
-
-    // Section 3.1 has one glob for the product crates and literal paths for the tools.
-    let mut members = Vec::new();
-    for member in workspace["members"].as_array().unwrap() {
-        match member.as_str().unwrap() {
-            "crates/*" => {
-                for entry in fs::read_dir(root().join("crates")).unwrap() {
-                    let path = entry.unwrap().path();
-                    if path.is_dir() {
-                        members.push(path);
-                    }
-                }
-            }
-            path => members.push(root().join(path)),
-        }
-    }
-    members.sort();
-    for member in members {
-        let path = member.join("Cargo.toml");
-        let package: toml::Table = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(
-            package.get("lints").and_then(|t| t.get("workspace")).and_then(toml::Value::as_bool),
-            Some(true),
-            "{} must inherit the workspace lints",
-            path.display()
-        );
-    }
+/// The flags ci.yml's doc step gives rustdoc.
+fn ci_rustdocflags() -> &'static str {
+    let flags: Vec<&str> =
+        CI.lines().filter_map(|line| line.trim().strip_prefix("RUSTDOCFLAGS:")).collect();
+    assert_eq!(flags.len(), 1, "ci.yml sets RUSTDOCFLAGS once: {flags:?}");
+    flags[0].trim()
 }
 
-#[test]
-fn ci_denies_warnings_when_documenting_the_workspace() {
-    let ci = include_str!("../../../.github/workflows/ci.yml");
-    let lines: Vec<_> = ci.lines().map(str::trim).collect();
-    assert!(
-        lines.windows(2).any(|pair| {
-            pair == ["RUSTDOCFLAGS: -D warnings", "run: cargo doc --workspace --no-deps --locked"]
-        }),
-        "ci.yml must deny warnings on the cargo doc step"
+/// A crate under the target folder's scratch space with the workspace's `[workspace.lints]`,
+/// inherited as every member inherits them, and `lib` as its library. It is its own workspace,
+/// so cargo never takes it for a member of the repository's. The folder is made afresh, so an
+/// earlier run's output is never reused and every run documents the crate again.
+fn scratch_crate(case: &str, lib: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("public-docs").join(case);
+    if dir.try_exists().unwrap() {
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let root: toml::Table = MANIFEST.parse().unwrap();
+    let edition = root["workspace"]["package"]["edition"].as_str().unwrap();
+    let mut lints = toml::Table::new();
+    lints.insert("lints".to_owned(), root["workspace"]["lints"].clone());
+    let mut workspace = toml::Table::new();
+    workspace.insert("workspace".to_owned(), toml::Value::Table(lints));
+    let manifest = format!(
+        "[package]\nname = \"public-docs-{case}\"\nversion = \"0.0.0\"\nedition = \"{edition}\"\n\
+         publish = false\n\n[lints]\nworkspace = true\n\n{workspace}"
     );
+    std::fs::write(dir.join("Cargo.toml"), manifest).unwrap();
+    std::fs::write(dir.join("src/lib.rs"), lib).unwrap();
+    dir
+}
+
+/// Runs `cargo doc` over the scratch crate, offline, with `rustdocflags` as its only
+/// `RUSTDOCFLAGS`, or none. It runs from inside the repository, so the pinned toolchain and the
+/// repository's cargo configuration apply as they do to the workspace.
+fn document(dir: &Path, rustdocflags: Option<&str>) -> Documented {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let mut command = Command::new(cargo);
+    command
+        .current_dir(dir)
+        .args(["doc", "--no-deps", "--offline", "--message-format", "json", "--target-dir"])
+        .arg(dir.join("target"));
+    // The encoded and configured forms take precedence over RUSTDOCFLAGS, so none may leak in.
+    for name in ["RUSTDOCFLAGS", "CARGO_ENCODED_RUSTDOCFLAGS", "CARGO_BUILD_RUSTDOCFLAGS"] {
+        command.env_remove(name);
+    }
+    if let Some(flags) = rustdocflags {
+        command.env("RUSTDOCFLAGS", flags);
+    }
+    let output = command.output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut diagnostics = Vec::new();
+    for line in stdout.lines() {
+        let Ok(message) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        if message["reason"] != "compiler-message" {
+            continue;
+        }
+        let diagnostic = &message["message"];
+        let Some(span) = diagnostic["spans"]
+            .as_array()
+            .and_then(|spans| spans.iter().find(|span| span["is_primary"] == true))
+        else {
+            continue;
+        };
+        assert_eq!(span["file_name"], "src/lib.rs", "a diagnostic outside the crate: {line}");
+        diagnostics.push((
+            diagnostic["level"].as_str().unwrap_or_default().to_owned(),
+            diagnostic["code"]["code"].as_str().unwrap_or_default().to_owned(),
+            span["line_start"].as_u64().unwrap_or_default(),
+        ));
+    }
+    Documented {
+        passed: output.status.success(),
+        diagnostics,
+        output: format!("{stdout}{}", String::from_utf8_lossy(&output.stderr)),
+    }
+}
+
+/// The seeded function's `missing_docs` diagnostic at `level`.
+fn missing_docs(level: &str) -> Diagnostic {
+    (level.to_owned(), "missing_docs".to_owned(), 3)
 }
 
 #[test]
-fn nightly_checks_an_undocumented_public_item() {
-    let workflow = root().join(".github/workflows/nightly.yml");
-    let nightly = fs::read_to_string(workflow).unwrap_or_default();
-    for line in ["schedule:", "run: bash xtask/tests/it/public-docs.sh"] {
-        assert!(nightly.lines().any(|s| s.trim() == line), "nightly.yml needs `{line}`");
-    }
-    assert!(root().join("xtask/tests/it/public-docs.sh").is_file(), "missing check 11 fixture");
+fn ci_rustdoc_fails_on_an_undocumented_public_function() {
+    let run = document(&scratch_crate("undocumented", UNDOCUMENTED), Some(ci_rustdocflags()));
+    assert!(!run.passed, "an undocumented public function passed: {}", run.output);
+    assert_eq!(run.diagnostics, [missing_docs("error")], "only the seeded error: {}", run.output);
 }
 
-// The Linux job must distinguish the seeded error from a broken build or a disabled lint.
-#[cfg(unix)]
 #[test]
-fn only_the_seeded_error_counts_as_evidence() {
-    for (case, passes) in [
-        ("missing_docs", true),
-        ("unused_imports", false),
-        ("success", false),
-        ("broken_control", false),
-    ] {
-        let result = std::process::Command::new("timeout")
-            .current_dir(root())
-            .args(["10", "bash", "-c"])
-            .arg(r#"
-                cargo() {
-                    if grep -q '^///' "$scratch/src/lib.rs"; then
-                        [[ $CASE != broken_control ]]
-                        return
-                    fi
-                    if [[ $CASE == success ]]; then return 0; fi
-                    printf '{"reason":"compiler-message","message":{"level":"error","code":{"code":"%s"},"spans":[{"file_name":"src/lib.rs","line_start":2,"is_primary":true}]}}\n' "$CASE"
-                    echo '{"reason":"build-finished","success":false}'
-                    return 101
-                }
-                source xtask/tests/it/public-docs.sh
-            "#)
-            .env("GITHUB_ACTIONS", "true")
-            .env("CASE", case)
-            .output()
-            .unwrap();
-        assert_eq!(result.status.success(), passes, "{case}: {result:?}");
-    }
+fn without_the_ci_flags_an_undocumented_public_function_only_warns() {
+    let run = document(&scratch_crate("undocumented-warn", UNDOCUMENTED), None);
+    assert!(run.passed, "the lint alone failed the run: {}", run.output);
+    assert_eq!(run.diagnostics, [missing_docs("warning")], "the lint is on: {}", run.output);
+}
+
+#[test]
+fn ci_rustdoc_passes_the_crate_once_the_function_is_documented() {
+    let run = document(&scratch_crate("documented", DOCUMENTED), Some(ci_rustdocflags()));
+    assert!(run.passed, "the documented crate failed: {}", run.output);
+    assert_eq!(run.diagnostics, Vec::<Diagnostic>::new(), "nothing to report: {}", run.output);
 }
