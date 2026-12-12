@@ -286,9 +286,9 @@ part takes the next piece of that list that stands alone:
    and PCM stamped with the audio frame they follow; and `pipe::serve`, which runs one
    connection over any byte stream, reading and writing on one task so neither waits for the
    other, with a `Ping` every second, at most 2 MiB waiting for the core before the stages take
-   no more frames and reading stops, and a typed end (`PipeError`) when the codec refuses a
-   frame, when the core takes no byte for 2 s while some wait, or when it sends nothing for 5 s
-   while the speech end reads. `fuzz_entry::speech_frame` gives its
+   no more frames, reading stops and `Replies` refuses more, and a typed end (`PipeError`) when
+   the codec refuses a frame, when the core takes no byte for 2 s while some wait, when it sends
+   nothing for 5 s while the speech end reads, or when it closes partway through a frame. `fuzz_entry::speech_frame` gives its
    input to all three readers, whole and in pieces whose size the last byte picks, and reports
    `Err` when a reader takes more than it was given or nothing, needs more than a PCM body,
    returns a different error or reads on after its first, or reads a stream differently in
@@ -725,8 +725,17 @@ simulation run. The first part builds no span at all.
   each end blocked in a write both would wait out their 2 s deadlines and the connection would
   break in the middle of a reply. What waits for the core is bounded instead: over 2 MiB (two
   of the largest frames) the stages take no more frames, even the rest of a read already in,
-  and reading stops; the core then takes a byte within 2 s or the connection ends. So what
-  waits is at most 2 MiB and the replies to one frame. The write deadline counts from each byte
+  and reading stops; the core then takes a byte within 2 s or the connection ends. `Replies`
+  refuses a reply once over 2 MiB waits (`ReplyError::Full`, the stage's to handle, as a reply
+  the codec refuses is), so what waits is at most 2 MiB, one reply and the `Ping`s of the 2 s.
+  Holding reads back couples the two ends: the core's audio component does not read while one
+  of its writes waits (`eileen-audio`'s `write_pieces`), so if the core also stopped reading
+  PCM for long enough that over 2 MiB waited here, its audio would fill the pipe, both ends
+  would wait in a write, and the write deadlines would end the connection. On `main` the core
+  reads every frame as it comes, so this cannot happen; the part of the audio series that
+  plays PCM has to keep reading it as it comes rather than at playback's pace, or this bound
+  has to change with it. Reading on while over the bound was weighed and not taken: what it
+  read would have to wait somewhere, and that store would need its own bound. The write deadline counts from each byte
   the core takes, which holds for the in-memory duplex the tests use; whether tokio's named
   pipe client reports a large write as taken before the core has read it is for the part that
   opens the real pipe to check, since then the deadline would count from the hand-off.
@@ -743,6 +752,8 @@ simulation run. The first part builds no span at all.
   reload, where a longer deadline would ride it out. Proposed for the plan in the pull request.
   The silence counts only while the speech end reads: while it holds back over 2 MiB, what the
   core sent waits unread in the pipe, so the count starts again when reading does.
+- A core that closes the connection partway through a frame ends it with `PipeError::Cut`, not
+  as the ordinary close, so a broken stream does not read as a clean shutdown in the logs.
 - A frame the codec refuses ends the connection with `PipeError::Refused`, and nothing after it
   is taken: the reader is out of step. A reply the codec refuses to write (an event over
   256 KiB, PCM over 1 MiB) is the stage's error to handle and is not sent in part; only a
@@ -766,6 +777,8 @@ Open questions the speech series has raised, each proposed in its pull request:
   `ClauseReady` and PCM for a `Speak`). Its parser reads a file a scenario supplies, so it
   wants a fuzz target, and section 4.7's table has none for it.
 - The 5 s of silence above.
+- Whether the core may pace its reads of PCM to playback. The speech end's 2 MiB bound above
+  assumes it does not; the audio series' PCM part (#183, open) settles it on the core's side.
 
 ## Outcome
 

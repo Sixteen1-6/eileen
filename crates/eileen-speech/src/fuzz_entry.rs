@@ -31,7 +31,9 @@ type Outcome = (Vec<Frame>, Option<FrameError>);
 /// Gives `reader` the stream in pieces of `piece` bytes and checks each call.
 fn read(mut reader: impl Reads, stream: &[u8], piece: usize) -> Result<Outcome, &'static str> {
     // The largest frame part a reader may wait for is a PCM body. A reader that asks for more
-    // let a length past its kind's maximum, which is the allocation the header check prevents.
+    // let a length past every kind's maximum, the allocation the header check prevents. A length
+    // over a smaller kind's maximum but under this one is not seen here, since the reader does
+    // not say which kind it holds; the codec's own tests and the `bad-` seeds cover those.
     let most = usize::try_from(PCM_BODY_MAX).unwrap_or(usize::MAX).max(FrameHeader::SIZE);
     let mut frames = Vec::new();
     for chunk in stream.chunks(piece.max(1)) {

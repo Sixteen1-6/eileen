@@ -8,10 +8,11 @@
 //!
 //! The core's bytes are untrusted: a frame the codec refuses ends the connection, since the
 //! stream is out of step after it. The connection also ends when the core closes it (the
-//! ordinary end, after which the process exits and the core decides what follows), when the core
-//! takes no byte for [`WRITE_WITHIN`] while some wait, and when it sends nothing for
-//! [`SILENT_AFTER`] while this end reads. Nothing here opens the pipe or checks its server; that is the transport's
-//! half (section 3.3.7), which hands `serve` a connection it has checked.
+//! ordinary end, after which the process exits and the core decides what follows, unless it
+//! closed partway through a frame), when the core takes no byte for [`WRITE_WITHIN`] while some
+//! wait, and when it sends nothing for [`SILENT_AFTER`] while this end reads. Nothing here opens
+//! the pipe or checks its server; that is the transport's half (section 3.3.7), which hands
+//! `serve` a connection it has checked.
 
 use std::io;
 use std::time::Duration;
@@ -31,17 +32,18 @@ pub(crate) const PING_EVERY: Duration = Duration::from_secs(1);
 /// How long the core may take no byte while some wait for it: the core's own write deadline.
 pub(crate) const WRITE_WITHIN: Duration = Duration::from_secs(2);
 
-/// How long the core may send nothing while this end reads. It sends a `Ping` every second and answers each of ours,
-/// so five silent seconds, the time after which the core counts a heartbeat missed (decision
-/// D83), mean the core is no longer serving the connection.
+/// How long the core may send nothing while this end reads. It sends a `Ping` every second and
+/// answers each of ours, so five silent seconds, the time after which the core counts a heartbeat
+/// missed (decision D83), mean the core is no longer serving the connection.
 pub(crate) const SILENT_AFTER: Duration = Duration::from_secs(5);
 
 /// The bytes one read takes at most: about half a second of audio frames.
 const READ_BYTES: usize = 16 * 1024;
 
-/// The stages take no more frames, and reading stops, while more than this waits for the core:
-/// two of the largest frames. The core then takes some within [`WRITE_WITHIN`] or the connection
-/// ends, so what waits stays bounded by this and the replies to one frame.
+/// The stages take no more frames, reading stops and [`Replies`] refuses more, while more than
+/// this waits for the core: two of the largest frames. The core then takes some within
+/// [`WRITE_WITHIN`] or the connection ends, so what waits stays under this, one reply and the
+/// `Ping`s of that time.
 const WAITING_MAX: usize = 2 * 1024 * 1024;
 
 /// Why a connection ended, other than the core closing it.
@@ -65,6 +67,20 @@ pub(crate) enum PipeError {
     /// The core sent nothing for [`SILENT_AFTER`].
     #[error("the core sent nothing on the speech pipe for {} s", SILENT_AFTER.as_secs())]
     Silent,
+    /// The core closed the connection partway through a frame.
+    #[error("the core closed the speech pipe partway through a frame")]
+    Cut,
+}
+
+/// Why a reply was not sent. Nothing of it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum ReplyError {
+    /// The codec refused it, as for an event over its kind's maximum.
+    #[error("a reply did not encode: {0}")]
+    Refused(#[source] FrameError),
+    /// More than [`WAITING_MAX`] already waits for the core.
+    #[error("over {WAITING_MAX} bytes already wait for the core")]
+    Full,
 }
 
 /// One audio frame from the core: a 32 ms window at 16 kHz.
@@ -98,6 +114,8 @@ pub(crate) struct PipeEnd {
     heard: u64,
     /// A `Ping` came and no `Pong` has answered it.
     owes_pong: bool,
+    /// The reader holds part of a frame.
+    mid_frame: bool,
 }
 
 impl PipeEnd {
@@ -106,7 +124,7 @@ impl PipeEnd {
     pub(crate) fn open(token: &SessionToken, out: &mut Vec<u8>) -> Result<Self, FrameError> {
         let hello = SpeechHelloFrame { token: token.clone() };
         Frame::new(FrameBody::Hello(hello)).encode_into(out)?;
-        Ok(Self { reader: FrameReader::for_speech(), heard: 0, owes_pong: false })
+        Ok(Self { reader: FrameReader::for_speech(), heard: 0, owes_pong: false, mid_frame: false })
     }
 
     /// The number every frame this end sends carries: the newest audio frame it has read.
@@ -114,11 +132,19 @@ impl PipeEnd {
         self.heard
     }
 
+    /// Whether the bytes taken so far end partway through a frame.
+    pub(crate) const fn mid_frame(&self) -> bool {
+        self.mid_frame
+    }
+
     /// Takes bytes from the front of `input`, never past the end of the current frame, and
     /// returns how many it took and what the frame they completed asks of the stages, if
     /// anything. A `Ping` is remembered for [`PipeEnd::pong`]; the core's `Pong` asks nothing.
     pub(crate) fn feed(&mut self, input: &[u8]) -> Result<(usize, Option<FromCore>), FrameError> {
         let (taken, frame) = self.reader.feed(input)?;
+        if taken > 0 {
+            self.mid_frame = frame.is_none();
+        }
         let Some(Frame { flags, source, seq, turn: _, body }) = frame else {
             return Ok((taken, None));
         };
@@ -172,15 +198,25 @@ pub(crate) struct Replies<'a> {
 }
 
 impl Replies<'_> {
-    /// Sends an event. A refused one (a body over the kind's maximum) is not sent at all.
-    pub(crate) fn event(&mut self, event: SpeechEventFrame) -> Result<(), FrameError> {
-        Frame { seq: self.seq, ..Frame::new(FrameBody::Event(event)) }.encode_into(self.out)
+    /// Sends an event. A refused one is not sent at all.
+    pub(crate) fn event(&mut self, event: SpeechEventFrame) -> Result<(), ReplyError> {
+        self.send(FrameBody::Event(event))
     }
 
     /// Sends synthesized samples for playback. A refused frame is not sent at all.
-    pub(crate) fn pcm(&mut self, header: PcmHeader, samples: Vec<i16>) -> Result<(), FrameError> {
-        let body = FrameBody::Pcm { header, samples };
-        Frame { seq: self.seq, ..Frame::new(body) }.encode_into(self.out)
+    pub(crate) fn pcm(&mut self, header: PcmHeader, samples: Vec<i16>) -> Result<(), ReplyError> {
+        self.send(FrameBody::Pcm { header, samples })
+    }
+
+    /// Queues a frame unless over [`WAITING_MAX`] already waits, so what waits for the core
+    /// stays bounded however many replies a stage sends for one frame.
+    fn send(&mut self, body: FrameBody) -> Result<(), ReplyError> {
+        if self.out.len() > WAITING_MAX {
+            return Err(ReplyError::Full);
+        }
+        Frame { seq: self.seq, ..Frame::new(body) }
+            .encode_into(self.out)
+            .map_err(ReplyError::Refused)
     }
 }
 
@@ -253,7 +289,7 @@ where
             read = from_core.read(&mut buf), if reading => {
                 let read = read.map_err(|error| PipeError::Read(error.kind()))?;
                 if read == 0 {
-                    return Ok(());
+                    return if end.mid_frame() { Err(PipeError::Cut) } else { Ok(()) };
                 }
                 heard_at = Instant::now();
                 unread = 0..read;

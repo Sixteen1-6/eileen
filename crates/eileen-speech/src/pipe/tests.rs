@@ -14,7 +14,8 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
 use tokio::time::Instant;
 
 use super::{
-    AudioIn, PING_EVERY, PipeError, Replies, SILENT_AFTER, Stages, WAITING_MAX, WRITE_WITHIN, serve,
+    AudioIn, PING_EVERY, PipeError, Replies, ReplyError, SILENT_AFTER, Stages, WAITING_MAX,
+    WRITE_WITHIN, serve,
 };
 
 const TOKEN: &str = "a-test-token-not-a-secret";
@@ -54,7 +55,8 @@ fn pong(seq: u64, turn: Option<TurnId>) -> Frame {
 }
 
 /// Records what the pipe hands it. A turn opens at one audio frame, and every command is
-/// answered with a `SpeakDone`, PCM when asked for, or an event too large to send.
+/// answered with a `SpeakDone`, PCM when asked for (one frame, or `pcm_frames`), or an event too
+/// large to send.
 #[derive(Default)]
 struct Recorder {
     audio: Vec<(u64, AudioFlags, i16)>,
@@ -62,8 +64,9 @@ struct Recorder {
     opens_at: Option<u64>,
     open: Option<TurnId>,
     pcm_samples: usize,
+    pcm_frames: usize,
     oversize: bool,
-    refused: Vec<FrameError>,
+    refused: Vec<ReplyError>,
 }
 
 impl Stages for Recorder {
@@ -84,8 +87,12 @@ impl Stages for Recorder {
         let sent = replies.event(SpeechEventFrame { ctx: TraceCtx::default(), span: 0, event });
         self.refused.extend(sent.err());
         if self.pcm_samples > 0 {
-            let header = PcmHeader { speak: speak(), clause: 0, sample_rate: 24_000 };
-            replies.pcm(header, vec![3; self.pcm_samples]).unwrap();
+            for clause in 0..self.pcm_frames.max(1) {
+                let clause = u16::try_from(clause).unwrap();
+                let header = PcmHeader { speak: speak(), clause, sample_rate: 24_000 };
+                let sent = replies.pcm(header, vec![3; self.pcm_samples]);
+                self.refused.extend(sent.err());
+            }
         }
     }
 
@@ -393,7 +400,8 @@ async fn the_frames_of_one_read_are_taken_only_while_what_waits_stays_under_the_
 async fn the_silence_deadline_waits_while_this_end_holds_back_its_reads() {
     // Three megabytes wait for a core that takes 64 KiB a second and sends nothing: reading
     // stays off for the whole run, so the core's silence is this end's own doing and never ends
-    // the connection. It ends when the core closes its end.
+    // the connection. Once the core closes its end, the next write fails: with reading off, this
+    // end never reads the close itself.
     let mut stages = Recorder { pcm_samples: 500_000, ..Recorder::default() };
     let (ended, lasted) = run(64 * 1024, &mut stages, |mut core| async move {
         core.send(&[command(1), command(2), command(3)]).await;
@@ -419,7 +427,46 @@ async fn an_event_over_its_maximum_is_refused_to_the_stage_and_nothing_of_it_is_
     })
     .await;
     assert_eq!(ended, Ok(()));
-    let [FrameError::BadLength { kind: FrameKind::Event, .. }] = stages.refused[..] else {
+    let [ReplyError::Refused(FrameError::BadLength { kind: FrameKind::Event, .. })] =
+        stages.refused[..]
+    else {
         panic!("{:?}", stages.refused);
     };
+}
+
+#[tokio::test(start_paused = true)]
+async fn replies_to_one_frame_are_refused_once_over_the_maximum_waits() {
+    // One command answered with four megabytes of PCM: three fit under the maximum before the
+    // fourth is asked for, so the fourth is refused to the stage and the connection goes on.
+    let mut stages = Recorder { pcm_samples: 500_000, pcm_frames: 4, ..Recorder::default() };
+    let (ended, _) = run(64 * 1024, &mut stages, |mut core| async move {
+        core.hello().await;
+        core.send(&[command(1)]).await;
+        assert_eq!(core.next_reply().await, speak_done(0));
+        for clause in 0..3 {
+            let FrameBody::Pcm { header, .. } = core.next_reply().await.body else {
+                panic!("not PCM");
+            };
+            assert_eq!(header.clause, clause);
+        }
+        core.send(&[ping()]).await;
+        assert_eq!(core.next_reply().await, pong(0, None), "no fourth frame came before it");
+    })
+    .await;
+    assert_eq!(ended, Ok(()));
+    assert_eq!(stages.refused, [ReplyError::Full]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_core_that_closes_partway_through_a_frame_ends_it_as_cut() {
+    let mut stages = Recorder::default();
+    let (ended, _) = run(4096, &mut stages, |mut core| async move {
+        core.hello().await;
+        core.send(&[audio(1, AudioFlags::NONE)]).await;
+        let bytes = audio(2, AudioFlags::NONE).encode().unwrap();
+        core.pipe.write_all(&bytes[..20]).await.unwrap();
+    })
+    .await;
+    assert_eq!(ended, Err(PipeError::Cut));
+    assert_eq!(stages.audio.len(), 1);
 }
