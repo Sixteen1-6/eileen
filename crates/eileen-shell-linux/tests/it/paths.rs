@@ -1,0 +1,348 @@
+//! `LinuxPathProbe` over real trees in a folder of each test's own: links absolute and relative,
+//! a loop, the 40-link limit, `..` through links, the missing tail, the `/proc` answers, and the
+//! mount rules over recorded copies of this machine's `mountinfo` in which the tree's own mount
+//! is rewritten as a mount of another kind.
+
+use std::fs;
+use std::os::unix::fs::{MetadataExt, symlink};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use eileen_platform::{Deadline, FinalPath, PathProbe, PlatformError, ShareKind};
+use eileen_shell_linux::{LinuxPathProbe, SysRoot};
+use rustix::fs::{AtFlags, CWD, FileType, Mode, StatxFlags};
+
+/// A deadline no walk here comes near.
+const SOON: Deadline = Deadline::after(Duration::from_secs(10));
+
+/// A folder of one test's own, by its final path, removed when the guard drops.
+struct Tree(PathBuf);
+
+impl Tree {
+    fn new(test: &str) -> Self {
+        let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("paths");
+        fs::create_dir_all(&base).unwrap();
+        let dir = fs::canonicalize(base).unwrap().join(test);
+        let _ignored = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    /// `rel` under the tree, as a string.
+    fn at(&self, rel: &str) -> String {
+        let path = self.0.join(rel);
+        path.to_str().unwrap().to_owned()
+    }
+
+    /// The tree itself, as a string.
+    fn root(&self) -> String {
+        self.0.to_str().unwrap().to_owned()
+    }
+
+    fn folder(&self, rel: &str) -> &Self {
+        fs::create_dir_all(self.0.join(rel)).unwrap();
+        self
+    }
+
+    fn file(&self, rel: &str) -> &Self {
+        fs::write(self.0.join(rel), b"x").unwrap();
+        self
+    }
+
+    fn link(&self, rel: &str, target: &str) -> &Self {
+        symlink(target, self.0.join(rel)).unwrap();
+        self
+    }
+}
+
+impl Drop for Tree {
+    fn drop(&mut self) {
+        let _ignored = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn found(existing: &str, missing: &[&str]) -> FinalPath {
+    FinalPath {
+        existing: existing.to_owned(),
+        missing: missing.iter().map(|part| (*part).to_owned()).collect(),
+    }
+}
+
+fn refused(reason: &'static str) -> Result<FinalPath, PlatformError> {
+    Err(PlatformError::Refused { what: "path", reason })
+}
+
+fn final_path(path: &str) -> Result<FinalPath, PlatformError> {
+    LinuxPathProbe::system().final_path(path, SOON)
+}
+
+#[test]
+fn a_path_that_exists_is_its_own_final_path() {
+    let tree = Tree::new("exists");
+    tree.folder("a/b").file("a/b/f.txt");
+    let path = tree.at("a/b/f.txt");
+    assert_eq!(final_path(&path), Ok(found(&path, &[])), "a file");
+    let written = format!("{}//a/./b/", tree.0.display());
+    assert_eq!(final_path(&written), Ok(found(&tree.at("a/b"), &[])), "dots and slashes");
+    assert_eq!(final_path("/"), Ok(found("/", &[])), "the root");
+    assert_eq!(final_path("/.."), Ok(found("/", &[])), "the root is its own parent");
+    assert_eq!(final_path("rel/x"), refused("not an absolute path"), "relative");
+}
+
+#[test]
+fn absolute_and_relative_links_are_followed_after_their_targets_are_walked() {
+    let tree = Tree::new("links");
+    tree.folder("a/b").file("a/b/f.txt");
+    tree.link("abs", &tree.at("a/b")).link("rel", "a/b").link("a/up", "../a/b/f.txt");
+    let file = tree.at("a/b/f.txt");
+    assert_eq!(final_path(&tree.at("abs/f.txt")), Ok(found(&file, &[])), "absolute");
+    assert_eq!(final_path(&tree.at("rel/f.txt")), Ok(found(&file, &[])), "relative");
+    assert_eq!(final_path(&tree.at("a/up")), Ok(found(&file, &[])), "`..` in a target");
+    let through_both = tree.at("rel/../b/f.txt");
+    assert_eq!(final_path(&through_both), refused("a `..` removes a symbolic link by name"));
+}
+
+#[test]
+fn a_loop_and_a_41st_link_are_refused_and_40_links_are_followed() {
+    let tree = Tree::new("loops");
+    tree.link("x", "y").link("y", "x").file("end");
+    assert_eq!(final_path(&tree.at("x")), refused("more than 40 symbolic links"), "a loop");
+    for at in 0..41 {
+        let target = if at == 40 { "end".to_owned() } else { format!("l{}", at + 1) };
+        tree.link(&format!("l{at}"), &target);
+    }
+    assert_eq!(final_path(&tree.at("l1")), Ok(found(&tree.at("end"), &[])), "40 links");
+    let too_many = final_path(&tree.at("l0"));
+    assert_eq!(too_many, refused("more than 40 symbolic links"), "41 links");
+}
+
+#[test]
+fn dot_dot_is_read_in_the_folder_reached_and_refused_where_node_reads_it_otherwise() {
+    let tree = Tree::new("dotdot");
+    tree.folder("home/u/job/a/b/c/sub").folder("home/u/.ssh").folder("home/u/job/a/.ssh");
+    tree.link("home/u/job/l", &tree.at("home/u/job/a/b/c"));
+    // The plan's example: the kernel reads it as job/a/.ssh, Node as ~/.ssh.
+    let split = tree.at("home/u/job/l/../../.ssh/id_ed25519");
+    assert_eq!(final_path(&split), refused("a `..` removes a symbolic link by name"));
+    let same_both_ways = tree.at("home/u/job/l/sub/..");
+    let target = tree.at("home/u/job/a/b/c");
+    assert_eq!(final_path(&same_both_ways), Ok(found(&target, &[])), "a folder, not a link");
+    tree.link("home/u/job/deep", "a/b/c/../../.ssh");
+    let inside = final_path(&tree.at("home/u/job/deep/id_ed25519"));
+    assert_eq!(inside, Ok(found(&tree.at("home/u/job/a/.ssh"), &["id_ed25519"])), "the kernel's");
+}
+
+#[test]
+fn the_missing_tail_is_read_as_a_tool_that_creates_folders_reads_it() {
+    let tree = Tree::new("missing");
+    tree.folder("home/u/job").folder("home/u/.ssh").folder("target").file("f.txt");
+    tree.link("home/u/job/out", &tree.at("target")).link("dangling", &tree.at("none/f"));
+    let climb = final_path(&tree.at("home/u/job/newdir/../../.ssh/authorized_keys"));
+    assert_eq!(climb, Ok(found(&tree.at("home/u/.ssh"), &["authorized_keys"])), "the plan's");
+    let dots = final_path(&tree.at("new/./deeper"));
+    assert_eq!(dots, Ok(found(&tree.root(), &["new", "deeper"])), "`.` dropped");
+    let undone = final_path(&tree.at("new/../other/x"));
+    assert_eq!(undone, Ok(found(&tree.root(), &["other", "x"])), "a missing part");
+    let resumed = final_path(&tree.at("home/u/job/new/../out/x"));
+    assert_eq!(resumed, Ok(found(&tree.at("target"), &["x"])), "resumed through a link");
+    let dangling = final_path(&tree.at("dangling"));
+    assert_eq!(dangling, Ok(found(&tree.root(), &["none", "f"])), "a dangling link");
+    let under_a_file = final_path(&tree.at("f.txt/x"));
+    assert_eq!(under_a_file, Ok(found(&tree.at("f.txt"), &["x"])), "under a file");
+}
+
+#[test]
+fn a_process_folder_of_proc_is_answered_unopened_and_any_other_kernel_path_refused() {
+    let tree = Tree::new("proc");
+    let depth = tree.0.components().count();
+    tree.link("env", "/proc/self/environ").link("null", "/dev/null");
+    tree.link("up", &format!("{}proc/thread-self/root", "../".repeat(depth)));
+    let process = |parts: &[&str]| Ok(found("/", parts));
+    assert_eq!(final_path("/proc/self/environ"), process(&["proc", "self", "environ"]));
+    assert_eq!(final_path("/proc/1/root/etc"), process(&["proc", "1", "root", "etc"]));
+    assert_eq!(final_path("/home/../proc/self/fd/"), process(&["proc", "self", "fd"]), "`..`");
+    assert_eq!(final_path(&tree.at("env")), process(&["proc", "self", "environ"]), "a link");
+    let relative = final_path(&tree.at("up/x"));
+    assert_eq!(relative, process(&["proc", "thread-self", "root", "x"]), "a relative link");
+    let up = "a `..` after a process's folder in /proc";
+    assert_eq!(final_path("/proc/self/cwd/.."), refused(up), "a working folder's parent");
+    for path in ["/proc", "/proc/mounts", "/proc/0123/x", "/sys/class", "/dev/null", "/dev"] {
+        assert_eq!(final_path(path), refused("in /proc, /sys or /dev"), "{path}");
+    }
+    assert_eq!(final_path(&tree.at("null")), refused("in /proc, /sys or /dev"), "a link to one");
+}
+
+/// The id of the mount that holds `path`.
+fn mount_id(path: &Path) -> u64 {
+    rustix::fs::statx(CWD, path, AtFlags::empty(), StatxFlags::MNT_ID).unwrap().stx_mnt_id
+}
+
+/// A root whose `proc/self/mountinfo` is this machine's with the line of `tree`'s mount
+/// replaced by what `rewrite` makes of its fields (none to leave it out), `extra` lines added,
+/// and `proc/sys/kernel/hostname` holding `myhost`.
+fn recorded(tree: &Tree, rewrite: impl Fn(&[&str]) -> Option<Vec<u8>>, extra: &str) -> SysRoot {
+    let id = mount_id(&tree.0).to_string();
+    let mut table = Vec::new();
+    for line in fs::read_to_string("/proc/self/mountinfo").unwrap().lines() {
+        let fields: Vec<&str> = line.split(' ').collect();
+        let line = if fields[0] == id { rewrite(&fields) } else { Some(line.into()) };
+        if let Some(line) = line {
+            table.extend(line);
+            table.push(b'\n');
+        }
+    }
+    table.extend(extra.as_bytes());
+    let root = tree.0.join("root");
+    fs::create_dir_all(root.join("proc/self")).unwrap();
+    fs::create_dir_all(root.join("proc/sys/kernel")).unwrap();
+    fs::write(root.join("proc/self/mountinfo"), table).unwrap();
+    fs::write(root.join("proc/sys/kernel/hostname"), "myhost\n").unwrap();
+    SysRoot::at(root)
+}
+
+/// The tree's mount line rewritten with `fstype`, `source` and `options`, at its own point.
+fn as_mount(fstype: &str, source: &str, options: &str) -> impl Fn(&[&str]) -> Option<Vec<u8>> {
+    let tail = format!("- {fstype} {source} {options}");
+    move |fields| {
+        Some(
+            format!("{} {} 0:999 {} {} rw {tail}", fields[0], fields[1], fields[3], fields[4])
+                .into(),
+        )
+    }
+}
+
+#[test]
+fn a_path_on_a_users_fuse_mount_or_an_automounter_or_a_kernel_file_system_is_refused() {
+    let tree = Tree::new("fuse");
+    tree.folder("a").file("a/f").link("l", "a/f");
+    let file = tree.at("a/f");
+    let probe = |rewrite| LinuxPathProbe::new(recorded(&tree, rewrite, "")).final_path(&file, SOON);
+    let fuse = probe(as_mount("fuse.bindfs", "/home/u/.ssh", "rw,user_id=1000,group_id=1000"));
+    assert_eq!(fuse, refused("on a FUSE mount a user made"), "bindfs");
+    let portal = probe(as_mount("fuse.portal", "portal", "rw,group_id=1000"));
+    assert_eq!(portal, refused("on a FUSE mount a user made"), "no user_id");
+    let system = probe(as_mount("fuseblk", "/dev/sdc1", "rw,user_id=0,group_id=0"));
+    assert_eq!(system, Ok(found(&file, &[])), "a FUSE mount the system made");
+    let automount = probe(as_mount("autofs", "systemd-1", "rw,fd=54,direct"));
+    assert_eq!(automount, refused("an automount point"), "an automounter");
+    let proc = probe(as_mount("proc", "proc", "rw"));
+    assert_eq!(proc, refused("on a kernel file system"), "proc mounted elsewhere");
+    let through_a_link = LinuxPathProbe::new(recorded(
+        &tree,
+        as_mount("fuse.sshfs", "u@nas:/", "rw,user_id=1000"),
+        "",
+    ))
+    .final_path(&tree.at("l"), SOON);
+    assert_eq!(through_a_link, refused("on a FUSE mount a user made"), "through a link");
+}
+
+#[test]
+fn a_network_mount_is_walked_unless_its_source_names_this_machine() {
+    let tree = Tree::new("network");
+    tree.file("f");
+    let file = tree.at("f");
+    let probe = |rewrite| LinuxPathProbe::new(recorded(&tree, rewrite, "")).final_path(&file, SOON);
+    let nas = probe(as_mount("nfs4", "nas.lan:/export", "rw,vers=4.2,addr=192.168.1.10"));
+    assert_eq!(nas, Ok(found(&file, &[])), "another host");
+    let named = probe(as_mount("nfs4", "MyHost:/home", "rw,vers=4.2,addr=192.168.1.5"));
+    assert_eq!(named, refused("a network mount of this machine"), "by its name");
+    let resolved = probe(as_mount("cifs", "//files/share", "rw,addr=127.0.0.1"));
+    assert_eq!(resolved, refused("a network mount of this machine"), "by its address");
+    let root = recorded(&tree, as_mount("nfs4", "nas:/x", "rw,addr=192.168.1.10"), "");
+    fs::remove_file(root.path("proc/sys/kernel/hostname")).unwrap();
+    let unnamed = LinuxPathProbe::new(root).final_path(&file, SOON);
+    assert_eq!(unnamed, refused("this machine's name is unreadable"), "fails closed");
+}
+
+#[test]
+fn a_mount_missing_from_mountinfo_or_written_in_other_than_utf8_is_refused() {
+    let tree = Tree::new("unlisted");
+    tree.file("f");
+    let file = tree.at("f");
+    let left_out = LinuxPathProbe::new(recorded(&tree, |_| None, "")).final_path(&file, SOON);
+    assert_eq!(left_out, refused("its mount is not in mountinfo"), "left out");
+    let latin1 = |fields: &[&str]| {
+        let mut line = format!("{} {} 0:999 / /mnt/caf", fields[0], fields[1]).into_bytes();
+        line.extend(b"\xe9 rw - ext4 /dev/sdb1 rw");
+        Some(line)
+    };
+    let unnamed = LinuxPathProbe::new(recorded(&tree, latin1, "")).final_path(&file, SOON);
+    assert_eq!(unnamed, refused("not UTF-8"), "a mount point that is not UTF-8");
+}
+
+/// The fields of the line of `tree`'s mount in this machine's `mountinfo`.
+fn mount_line(tree: &Tree) -> Vec<String> {
+    let id = mount_id(&tree.0).to_string();
+    let table = fs::read_to_string("/proc/self/mountinfo").unwrap();
+    let line = table.lines().find(|line| line.split(' ').next() == Some(id.as_str())).unwrap();
+    line.split(' ').map(str::to_owned).collect()
+}
+
+#[test]
+fn link_names_gives_every_mount_of_the_device_that_holds_the_file() {
+    let tree = Tree::new("names");
+    tree.folder("d").file("d/f").file("hard");
+    fs::hard_link(tree.0.join("hard"), tree.0.join("hard2")).unwrap();
+    let fields = mount_line(&tree);
+    let (root, point) = (&fields[3], fields[4].trim_end_matches('/'));
+    let second = format!("99999 1 0:999 {root} /mnt/second rw - btrfs /dev/x rw\n");
+    let probe = LinuxPathProbe::new(recorded(&tree, as_mount("btrfs", "/dev/x", "rw"), &second));
+    for rel in ["d/f", "d"] {
+        let path = tree.at(rel);
+        let mut expected = vec![format!("/mnt/second{}", path.strip_prefix(point).unwrap()), path];
+        expected.sort();
+        let names = probe.link_names(&tree.at(rel), SOON);
+        assert_eq!(names, Ok(expected), "{rel}: its own name and the second mount's");
+    }
+    let hard = probe.link_names(&tree.at("hard"), SOON);
+    let reason = "a file with hard links, whose other names no call lists";
+    assert_eq!(hard, Err(PlatformError::Refused { what: "path", reason }), "a hard link");
+    let missing = probe.link_names(&tree.at("d/none"), SOON);
+    assert_eq!(missing, Err(PlatformError::NotFound { what: "path" }), "a missing file");
+    let process = probe.link_names("/proc/self/environ", SOON);
+    let reason = "a process's folder in /proc";
+    assert_eq!(process, Err(PlatformError::Refused { what: "path", reason }), "never opened");
+}
+
+#[test]
+fn every_name_link_names_gives_on_this_machine_reaches_the_same_file() {
+    let tree = Tree::new("live-names");
+    tree.folder("d").file("d/f");
+    let probe = LinuxPathProbe::system();
+    for rel in ["d/f", "d"] {
+        let path = tree.at(rel);
+        let names = probe.link_names(&path, SOON).unwrap();
+        assert!(names.contains(&path), "{rel}: its own name among {names:?}");
+        let file = fs::metadata(&path).unwrap();
+        for name in &names {
+            let other = fs::metadata(name).unwrap();
+            let same = (other.dev(), other.ino()) == (file.dev(), file.ino());
+            assert!(same, "{name} is another file than {path}");
+        }
+    }
+}
+
+#[test]
+fn share_compares_the_host_with_this_machines_names() {
+    let tree = Tree::new("share");
+    let probe = LinuxPathProbe::new(recorded(&tree, |fields| Some(fields.join(" ").into()), ""));
+    assert_eq!(probe.share("MYHOST", "c$", SOON), Ok(ShareKind::OtherShare), "its name");
+    assert_eq!(probe.share("127.0.0.1", "x", SOON), Ok(ShareKind::OtherShare), "loopback");
+    assert_eq!(probe.share("nas", "team", SOON), Ok(ShareKind::NotThisMachine), "another host");
+}
+
+#[test]
+fn a_mount_table_read_that_never_returns_passes_the_deadline() {
+    let tree = Tree::new("hung");
+    tree.file("f");
+    let root = tree.0.join("root");
+    fs::create_dir_all(root.join("proc/self")).unwrap();
+    let fifo = root.join("proc/self/mountinfo");
+    rustix::fs::mknodat(CWD, &fifo, FileType::Fifo, Mode::RUSR | Mode::WUSR, 0).unwrap();
+    let probe = LinuxPathProbe::new(SysRoot::at(&root));
+    let short = Deadline::after(Duration::from_millis(100));
+    let held = probe.final_path(&tree.at("f"), short);
+    assert_eq!(held, Err(PlatformError::DeadlineExceeded { call: "final_path" }), "left to it");
+    // A writer that closes at once lets the read on the walk's thread end at the file's end.
+    drop(fs::OpenOptions::new().write(true).open(&fifo).unwrap());
+}

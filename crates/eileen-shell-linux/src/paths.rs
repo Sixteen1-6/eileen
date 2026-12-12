@@ -1,0 +1,264 @@
+//! [`LinuxPathProbe`]: `eileen-platform`'s `PathProbe` on Linux (decision D86; docs/LINUX.md
+//! section 5), every OS read of the runtime's path classification.
+//!
+//! The trait's paths are strings as Linux writes them, not as Windows does: absolute paths that
+//! start with `/`, any other refused, with no drive, UNC or `\\?\` form. Each method that reads
+//! the disk runs on a named thread (`eileen_dbus_linux::bounded`) within the caller's
+//! `Deadline`, and past it answers `DeadlineExceeded` and leaves the read to that thread, since a
+//! path on an NFS or FUSE mount can hang.
+//!
+//! - `full_path` drops `.` and repeated slashes and keeps `..`, which POSIX applies after the
+//!   link before it: `final_path` applies it. It reads no disk.
+//! - `final_path` is the walk (`walk`), and `link_names` every name its final path has across
+//!   the mounts of its file system (`mounts`): `Refused` for a file that is not a folder and has
+//!   more than one hard link, which no call can list.
+//! - `short_path` is `None`: Linux file systems keep no 8.3 names. `share` compares the host
+//!   with this machine's names, as text: no Linux path has a host and a share.
+//! - `shortcut_target` and `handler` are `Unavailable` until the pull requests their docs name.
+//!
+//! # Traps
+//!
+//! - A thread a hung walk holds is left to it, and nothing caps how many: each call starts one.
+
+mod mounts;
+mod walk;
+
+use eileen_dbus_linux::bounded;
+use eileen_platform::{Deadline, FileHandler, FinalPath, PathProbe, PlatformError, ShareKind};
+use rustix::fs::{AtFlags, FileType, StatxFlags};
+
+use crate::SysRoot;
+use walk::{Tables, Walked, absolute, components, refused, rooted};
+
+/// What `final_path` names when it passes its deadline.
+const FINAL_PATH: &str = "final_path";
+/// What `link_names` names when it passes its deadline.
+const LINK_NAMES: &str = "link_names";
+/// What `share` names when it passes its deadline.
+const SHARE: &str = "share";
+/// A file that is not a folder and has more than one name.
+const HARD_LINKS: &str = "a file with hard links, whose other names no call lists";
+/// A path in a process's folder of `/proc`, which is never opened.
+const PROCESS_FOLDER: &str = "a process's folder in /proc";
+
+/// `eileen-platform`'s `PathProbe` on Linux, reading the mount table and this machine's name
+/// under a [`SysRoot`]; every path it walks is a real one, from `/`.
+#[derive(Debug, Clone)]
+pub struct LinuxPathProbe {
+    root: SysRoot,
+}
+
+impl LinuxPathProbe {
+    /// A probe that reads `proc/self/mountinfo` and `proc/sys/kernel/hostname` under `root`.
+    #[must_use]
+    pub const fn new(root: SysRoot) -> Self {
+        Self { root }
+    }
+
+    /// The probe of this machine.
+    #[must_use]
+    pub fn system() -> Self {
+        Self::new(SysRoot::system())
+    }
+
+    /// Runs `read` on a named thread within `deadline`, answering `call`'s deadline error past it.
+    fn on_disk<T: Send + 'static>(
+        &self,
+        call: &'static str,
+        deadline: Deadline,
+        read: impl FnOnce(&SysRoot) -> Result<T, PlatformError> + Send + 'static,
+    ) -> Result<T, PlatformError> {
+        let root = self.root.clone();
+        bounded::within(call, deadline, None, move || read(&root))?
+    }
+}
+
+impl PathProbe for LinuxPathProbe {
+    /// `path` with `.` and repeated slashes removed and `..` kept, as `/` and nothing else when
+    /// nothing is left. Only an absolute path with no NUL is taken.
+    fn full_path(&self, path: &str) -> Result<String, PlatformError> {
+        absolute(path)?;
+        Ok(rooted(components(path)))
+    }
+
+    fn final_path(&self, path: &str, deadline: Deadline) -> Result<FinalPath, PlatformError> {
+        absolute(path)?;
+        let path = path.to_owned();
+        self.on_disk(FINAL_PATH, deadline, move |root| {
+            Ok(match walk::walk(&path, &Tables::read(root)?)? {
+                Walked::Opened { name, missing, .. } => FinalPath { existing: name, missing },
+                Walked::Process(missing) => FinalPath { existing: "/".to_owned(), missing },
+            })
+        })
+    }
+
+    /// The names of the final path of `path`, which must exist: `NotFound` when part of it does
+    /// not, and `Refused` for a file with hard links or a path in a process's folder of `/proc`.
+    fn link_names(&self, path: &str, deadline: Deadline) -> Result<Vec<String>, PlatformError> {
+        absolute(path)?;
+        let path = path.to_owned();
+        self.on_disk(LINK_NAMES, deadline, move |root| {
+            let tables = Tables::read(root)?;
+            let (fd, name, mount) = match walk::walk(&path, &tables)? {
+                Walked::Opened { fd, name, mount, missing } if missing.is_empty() => {
+                    (fd, name, mount)
+                }
+                Walked::Opened { .. } => return Err(PlatformError::NotFound { what: "path" }),
+                Walked::Process(_) => return Err(refused(PROCESS_FOLDER)),
+            };
+            let flags = AtFlags::EMPTY_PATH | AtFlags::SYMLINK_NOFOLLOW | AtFlags::NO_AUTOMOUNT;
+            let stat = rustix::fs::statx(&fd, "", flags, StatxFlags::TYPE | StatxFlags::NLINK)
+                .map_err(|errno| PlatformError::Os {
+                    call: "statx",
+                    code: i64::from(errno.raw_os_error()),
+                })?;
+            let folder = FileType::from_raw_mode(stat.stx_mode.into()) == FileType::Directory;
+            if !folder && stat.stx_nlink > 1 {
+                return Err(refused(HARD_LINKS));
+            }
+            tables.names(mount, &name)
+        })
+    }
+
+    /// `None` for any absolute path: Linux file systems keep no short names. It reads no disk.
+    fn short_path(&self, path: &str, _deadline: Deadline) -> Result<Option<String>, PlatformError> {
+        absolute(path)?;
+        Ok(None)
+    }
+
+    /// [`ShareKind::OtherShare`] when `host` names this machine (a loopback address, `localhost`
+    /// or this machine's name in `proc/sys/kernel/hostname`, compared as text), else
+    /// [`ShareKind::NotThisMachine`]. Linux has no administrative drive shares.
+    fn share(
+        &self,
+        host: &str,
+        _share: &str,
+        deadline: Deadline,
+    ) -> Result<ShareKind, PlatformError> {
+        let host = host.to_owned();
+        self.on_disk(SHARE, deadline, move |root| {
+            let own = root.read_trimmed(walk::HOSTNAME).ok_or(refused(mounts::NO_OWN_NAME))?;
+            Ok(if mounts::names_this_machine(&host, &own) {
+                ShareKind::OtherShare
+            } else {
+                ShareKind::NotThisMachine
+            })
+        })
+    }
+
+    /// `Unavailable` until `wp10/path-probe-shortcuts` reads a desktop entry's target, which
+    /// needs `eileen-apps-linux`'s parser where this crate may use it (docs/LINUX.md section 5).
+    fn shortcut_target(
+        &self,
+        _path: &str,
+        _deadline: Deadline,
+    ) -> Result<Option<String>, PlatformError> {
+        Err(PlatformError::Unavailable { what: "a desktop entry's target" })
+    }
+
+    /// `Unavailable` until `wp10/path-probe-handler` reads shared-mime-info's `globs2` and the
+    /// `mimeapps.list` files, each with a fuzz target (docs/LINUX.md section 5).
+    fn handler(
+        &self,
+        _extension: &str,
+        _deadline: Deadline,
+    ) -> Result<Option<FileHandler>, PlatformError> {
+        Err(PlatformError::Unavailable { what: "a file type's handler" })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use eileen_platform::{Deadline, PathProbe, PlatformError};
+    use proptest::prelude::*;
+
+    use super::LinuxPathProbe;
+
+    /// A probe whose root no test reads.
+    fn probe() -> LinuxPathProbe {
+        LinuxPathProbe::system()
+    }
+
+    #[test]
+    fn full_path_drops_dots_and_repeated_slashes_and_keeps_dot_dot() {
+        let probe = probe();
+        let full = |path| probe.full_path(path).unwrap();
+        assert_eq!(full("/home//u/./job/"), "/home/u/job", "dots and slashes");
+        assert_eq!(full("/home/u/job/l/../../x"), "/home/u/job/l/../../x", "`..` kept");
+        assert_eq!(full("/"), "/", "the root");
+        assert_eq!(full("//./"), "/", "nothing left but the root");
+        let refused = |reason| Err(PlatformError::Refused { what: "path", reason });
+        assert_eq!(probe.full_path("job/x"), refused("not an absolute path"), "relative");
+        assert_eq!(probe.full_path(""), refused("not an absolute path"), "empty");
+        assert_eq!(probe.full_path(r"C:\x"), refused("not an absolute path"), "a drive path");
+        assert_eq!(probe.full_path("/a\0b"), refused("holds a NUL"), "a NUL");
+    }
+
+    #[test]
+    fn a_read_held_past_the_deadline_answers_deadline_exceeded_and_is_left_to_its_thread() {
+        let (release, released) = mpsc::sync_channel::<()>(0);
+        let (ended, end) = mpsc::sync_channel(1);
+        let held = probe().on_disk("final_path", Deadline::after(Duration::from_millis(20)), {
+            move |_| {
+                let _released = released.recv();
+                let _ignored = ended.send(());
+                Ok(())
+            }
+        });
+        assert_eq!(held, Err(PlatformError::DeadlineExceeded { call: "final_path" }));
+        drop(release);
+        assert_eq!(end.recv(), Ok(()), "the read went on, and ended once released");
+    }
+
+    #[test]
+    fn short_path_is_none_and_shortcuts_and_handlers_are_unavailable() {
+        let probe = probe();
+        let soon = Deadline::after(Duration::from_secs(5));
+        assert_eq!(probe.short_path("/home/u/.git", soon), Ok(None), "no 8.3 names");
+        assert!(probe.short_path("x", soon).is_err(), "a relative path is refused");
+        let shortcut = probe.shortcut_target("/home/u/x.desktop", soon);
+        assert!(matches!(shortcut, Err(PlatformError::Unavailable { .. })), "{shortcut:?}");
+        let handler = probe.handler(".txt", soon);
+        assert!(matches!(handler, Err(PlatformError::Unavailable { .. })), "{handler:?}");
+    }
+
+    /// An absolute path of names, `.`, `..` and empty components.
+    fn written_path() -> impl Strategy<Value = String> {
+        let part = prop_oneof![
+            Just(String::new()),
+            Just(".".to_owned()),
+            Just("..".to_owned()),
+            "[a-z.]{1,6}",
+            "[^/\0]{1,4}",
+        ];
+        prop::collection::vec(part, 0..12).prop_map(|parts| format!("/{}", parts.join("/")))
+    }
+
+    proptest! {
+        #[test]
+        fn full_path_keeps_every_name_and_dot_dot_in_order(path in written_path()) {
+            let full = probe().full_path(&path).unwrap();
+            let kept: Vec<&str> = path.split('/').filter(|name| !name.is_empty() && *name != ".").collect();
+            let answered: Vec<&str> = full.split('/').filter(|name| !name.is_empty()).collect();
+            prop_assert_eq!(&answered, &kept, "only `.` and empty components go");
+            prop_assert!(full.starts_with('/'), "absolute");
+            prop_assert!(full == "/" || !full.ends_with('/'), "no trailing slash");
+            prop_assert!(!full.contains("//"), "no repeated slash");
+        }
+
+        #[test]
+        fn full_path_is_its_own_full_path(path in written_path()) {
+            let probe = probe();
+            let full = probe.full_path(&path).unwrap();
+            prop_assert_eq!(probe.full_path(&full).unwrap(), full);
+        }
+
+        #[test]
+        fn full_path_refuses_every_relative_path(path in "[^/][^\0]{0,20}") {
+            prop_assert!(probe().full_path(&path).is_err());
+        }
+    }
+}

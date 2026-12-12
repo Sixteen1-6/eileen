@@ -80,6 +80,7 @@ parser of untrusted input. WP10's acceptance is BUILD.md section 6.12 (from #31)
 | 31 | #87 | `wp10/desktop-atspi-client` | Merged on 2026-10-26 as 4729302: `eileen-desktop-linux` with a bounded AT-SPI2 client, the first of `eileen-desktop-linux`'s L2 pull requests, which #94 and #112 build on |
 | 32 | #90 | `wp10/audio-rtkit` | Merged on 2026-10-26 as aac5055: `eileen-audio-linux` with `register_audio_thread` through RealtimeKit |
 | 33 | this pull request | `wp10/docs-linux-status` | This file and LINUX.md brought up to date with `main` at a84c198 |
+| 34 | this pull request | `wp10/path-probe-linux` | `PathProbe` on Linux (decision D86) as `LinuxPathProbe` in `eileen-shell-linux`: `full_path`, `final_path` (the `openat2` walk, the `/proc` answers, the mount rules from `mountinfo`), `link_names`, `short_path` and `share`; `bounded` moved into `eileen-dbus-linux` for both crates. It advances BUILD.md 6.12 acceptance 3 (slice S1's Claude job needs paths classified on Linux, where every path that needs a probe is `Unknown` until the probe is wired) and 4 (the `linux_mountinfo` invariants cover the parser's new fields, with a new seed replaying in `it::fuzz_corpus`), and closes neither |
 | none | #29 | `Ubuntu-Compatible-L1` | Closed: the first D-Bus work as one pull request, replaced by orders 8 and 9 |
 
 Open on 2026-10-26, with what each waits for:
@@ -213,6 +214,16 @@ The follow-ups after the chains merged as #55 to #57, and the trait implementati
   method timeout, so a slow one can still let the bridge's deadline end the call with the portal's
   request left open; and which process ID a Flatpak app's `Activate` reply carries is yet to be
   measured on Ubuntu 26.04.
+- `PathProbe` (row 34): `shortcut_target` and `handler` answer `Unavailable` until
+  `wp10/path-probe-shortcuts` (a desktop entry's target, with `eileen-apps-linux`'s parser moved
+  where this crate may use it, or BUILD.md 3.1's row amended) and `wp10/path-probe-handler`
+  (shared-mime-info's `globs2` and the `mimeapps.list` files, each parser with a fuzz target);
+  each call starts a thread that a hung walk keeps, with no cap, where `LinuxApps` takes a pool;
+  the probe is not wired, since `eileen-cli` on Linux hands the runtime one that answers
+  `Unavailable` (BUILD.md 3.4) until WP2's classifier and composition take it; a real FUSE
+  mount, an automount point and a network mount are tested only as recorded `mountinfo` lines;
+  and two points stay inferred: that `fusermount3` sets `user_id` to its caller's id, and that
+  the claude CLI's file tools read `..` by name.
 
 Not started yet:
 
@@ -297,6 +308,15 @@ The guard's fix, #108, leaves three limits, documented in the guard: a process t
 (cargo nextest runs each test so) leaves cargo's group and runs to its end; the build is not in
 the terminal's foreground group; and a program `nice` cannot start exits 127 instead of failing
 the spawn.
+
+For WP2, from `LinuxPathProbe` (row 34): `FakePathProbe` applies Windows' rules of form
+(`path_fully_qualified`, `path_allow_listed`) to every path, so it refuses `/home/u/job/x`, and
+the classifier's table tests cannot hold a Linux row; a fake that takes the OS's form (or one
+per OS) would let them. The trait's docs and BUILD.md 3.4 say paths are strings as Windows
+writes them, and on Linux they are strings as Linux writes them: absolute from `/`, `..` kept
+by `full_path` and applied by `final_path`. And `final_path`'s answer for a process's folder of
+`/proc` is the root with its components missing, which may exist, so the classifier classes
+that answer by the path alone.
 
 ## Surprises
 

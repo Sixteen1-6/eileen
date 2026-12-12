@@ -1,6 +1,6 @@
 //! Entry points for the fuzz targets this crate owns (BUILD.md section 4.7): `linux_mountinfo`
-//! (`/proc/self/mountinfo`, whose mount points and FUSE sources users choose: a USB stick's
-//! label names its folder) and `linux_proc_status` (`/proc/<pid>/status`, whose process names
+//! (`/proc/self/mountinfo`, whose mount points, roots, FUSE sources and options users choose: a
+//! USB stick's label names its folder, and the path probe reads a FUSE mount's `user_id`) and `linux_proc_status` (`/proc/<pid>/status`, whose process names
 //! users choose). The seed corpora under `fuzz/corpus/<target>/` replay through these
 //! functions as ordinary tests (`it::fuzz_corpus`). Each returns `Ok` for every input that
 //! keeps the invariants it guards and `Err` naming the broken one; it never panics. The test and
@@ -24,9 +24,9 @@ const MANGLE_ESCAPES: &[(char, &str)] =
 /// `/proc/self/mountinfo` text. Its mounts are bounded by the input: no more of them than it
 /// has lines, and no more text than it holds. Resolving a field's escapes never makes it longer,
 /// and only a backslash and three octal digits make an escape. And the kernel's escaping
-/// round-trips: each mount read, and the input itself as a mount point, a type and a source,
-/// written back as the kernel writes them, reads back unchanged, so no escape is left
-/// unresolved or resolved twice.
+/// round-trips: each mount read, and the input itself as a root, a mount point, a type, a source
+/// and super options, written back as the kernel writes them, reads back unchanged, so no escape
+/// is left unresolved or resolved twice.
 pub fn linux_mountinfo(data: &[u8]) -> Result<(), &'static str> {
     let text = String::from_utf8_lossy(data).into_owned();
     let mounts = parse_mountinfo(&text);
@@ -35,7 +35,12 @@ pub fn linux_mountinfo(data: &[u8]) -> Result<(), &'static str> {
     }
     let kept: usize = mounts
         .iter()
-        .map(|mount| mount.point.len() + mount.fstype.len() + mount.source.len())
+        .map(|mount| {
+            [&mount.device, &mount.root, &mount.point, &mount.fstype, &mount.source, &mount.options]
+                .iter()
+                .map(|field| field.len())
+                .sum::<usize>()
+        })
         .sum();
     if kept > text.len() {
         return Err("mountinfo's mounts hold more text than the input");
@@ -53,9 +58,13 @@ pub fn linux_mountinfo(data: &[u8]) -> Result<(), &'static str> {
         reads_back(mount)?;
     }
     reads_back(&Mount {
+        id: 36,
+        device: "0:50".to_owned(),
+        root: text.clone(),
         point: text.clone(),
         fstype: escape(&text, MANGLE_ESCAPES),
         source: text.clone(),
+        options: escape(&text, MANGLE_ESCAPES),
     })
 }
 
@@ -91,10 +100,14 @@ pub fn linux_proc_status(data: &[u8]) -> Result<(), &'static str> {
 /// must come back as the one mount it was.
 fn reads_back(mount: &Mount) -> Result<(), &'static str> {
     let line = format!(
-        "36 25 0:50 / {} rw,nosuid shared:7 master:2 - {} {} rw,size=1024k\n",
+        "{} 25 {} {} {} rw,nosuid shared:7 master:2 - {} {} {}\n",
+        mount.id,
+        mount.device,
+        escape(&mount.root, POINT_ESCAPES),
         escape(&mount.point, POINT_ESCAPES),
         mount.fstype,
         escape(&mount.source, MANGLE_ESCAPES),
+        mount.options,
     );
     match parse_mountinfo(&line).as_slice() {
         [again] if again == mount => Ok(()),
