@@ -1,0 +1,402 @@
+//! Desktop operation results and the schemas recipes use to check references.
+
+use std::collections::BTreeMap;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::desktop::{
+    DesktopDelta, DesktopState, ElementInfo, FieldCategory, Point, Rect, Selection, WindowInfo,
+    WindowRef,
+};
+use crate::ids::{Personal, Untrusted};
+use crate::schema::Registry;
+use crate::tools::tool_schema;
+
+/// What `desktop_state` returns.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct StateOutput {
+    /// The cached snapshot, or `None` when only changes were requested.
+    pub state: Option<DesktopState>,
+    /// The sequence to use for the next call and the changes since `since_seq`, if requested.
+    pub delta: DesktopDelta,
+}
+
+/// How to map a pixel in a capture to the virtual screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ImageMapping {
+    /// The physical rectangle covered by the image, including its origin.
+    pub screen_rect: Rect,
+    /// Width of the returned image in pixels.
+    pub width: u32,
+    /// Height of the returned image in pixels.
+    pub height: u32,
+}
+
+/// What `desktop_look` records for its one image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LookOutput {
+    /// The mapping stated in the text beside the image.
+    pub mapping: ImageMapping,
+}
+
+/// What `desktop_windows` returns.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WindowsOutput {
+    /// Matching top-level windows, front to back.
+    pub windows: Vec<WindowInfo>,
+}
+
+/// An element a later action can address by window and index.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct IndexedElement {
+    /// The index accepted by `desktop_click_element` and the text tools.
+    pub index: u32,
+    /// The parent index, when included in the tree.
+    pub parent: Option<u32>,
+    /// The element and the window it belongs to.
+    pub info: ElementInfo,
+    /// The value read back when available. Password fields never supply a value.
+    pub value: Option<Untrusted<String>>,
+}
+
+/// What `desktop_tree` returns.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TreeOutput {
+    /// Matching elements, parents before children.
+    pub elements: Vec<IndexedElement>,
+    /// Whether a limit cut the tree short.
+    pub truncated: bool,
+}
+
+/// What `desktop_screenshot` records for its image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ScreenshotOutput {
+    /// The mapping stated in the text beside the image.
+    pub mapping: ImageMapping,
+    /// Number of element marks drawn on the image.
+    pub marks: u32,
+}
+
+/// What `desktop_click_element` returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ClickElementOutput {
+    /// The element actually invoked, which can change after a selector match.
+    pub element: u32,
+    /// Whether the invocation changed the foreground window.
+    pub foreground_changed: bool,
+}
+
+/// What `desktop_set_value` returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SetValueOutput {
+    /// The element whose value was replaced.
+    pub element: u32,
+    /// Whether the read-back matched the requested value.
+    pub verified: bool,
+}
+
+/// What `desktop_type_text` returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TypeTextOutput {
+    /// Characters typed.
+    pub chars: u32,
+    /// Whether the read-back matched the text.
+    pub verified: bool,
+}
+
+/// What `desktop_press_keys` returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PressKeysOutput {
+    /// Key events sent before completion or interruption.
+    pub events_sent: u32,
+}
+
+/// What `desktop_click` returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ClickOutput {
+    /// Complete button presses and releases delivered to the target.
+    pub clicks: u8,
+}
+
+/// What `desktop_scroll` returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ScrollOutput {
+    /// Horizontal wheel delta sent.
+    pub dx: i32,
+    /// Vertical wheel delta sent.
+    pub dy: i32,
+}
+
+/// What `desktop_drag` returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DragOutput {
+    /// The last point reached before completion or interruption.
+    pub end: Point,
+}
+
+/// What `desktop_window` `focus` returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WindowFocusOutput {
+    /// The window that took the foreground.
+    pub window: WindowRef,
+    /// The previous foreground window, if any.
+    pub previous_foreground: Option<WindowRef>,
+}
+
+/// What `desktop_window` `minimize` returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WindowMinimizeOutput {
+    /// The minimized window.
+    pub window: WindowRef,
+    /// Whether restoring it should maximize it again.
+    pub was_maximized: bool,
+}
+
+/// What `desktop_window` `maximize` returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WindowMaximizeOutput {
+    /// The maximized window.
+    pub window: WindowRef,
+    /// The frame after maximizing.
+    pub rect: Rect,
+    /// The frame to restore on undo.
+    pub previous_rect: Rect,
+}
+
+/// What `desktop_window` `restore` returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WindowRestoreOutput {
+    /// The restored window.
+    pub window: WindowRef,
+    /// The restored frame.
+    pub rect: Rect,
+}
+
+/// What `desktop_window` `move` returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WindowMoveOutput {
+    /// The moved window.
+    pub window: WindowRef,
+    /// The frame the window actually took.
+    pub rect: Rect,
+    /// The frame to restore on undo.
+    pub previous_rect: Rect,
+}
+
+/// What `desktop_window` `snap` returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WindowSnapOutput {
+    /// The snapped window.
+    pub window: WindowRef,
+    /// The frame the window actually took.
+    pub rect: Rect,
+    /// The frame to restore on undo.
+    pub previous_rect: Rect,
+}
+
+/// What `desktop_window` `close` returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WindowCloseOutput {
+    /// The window asked to close.
+    pub window: WindowRef,
+    /// Whether it closed. An unsaved document may still have a prompt open.
+    pub closed: bool,
+}
+
+/// What `desktop_window` `show` returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WindowShowOutput {
+    /// The window brought forward.
+    pub window: WindowRef,
+    /// The foreground window that Back restores, if any.
+    pub previous_foreground: Option<WindowRef>,
+}
+
+/// One match in the app index.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LaunchCandidate {
+    /// The app id, which can be a path inside the user's profile.
+    pub id: Personal<String>,
+    /// The name the app supplied to the launcher.
+    pub name: Untrusted<String>,
+    /// How well the app matched, higher first.
+    pub score: u16,
+}
+
+/// What `desktop_launch_app` returns.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LaunchAppOutput {
+    /// The main window once ready, or `None` for a dry run or an ambiguous match.
+    pub window: Option<WindowRef>,
+    /// Ranked choices when resolving a name without launching.
+    pub candidates: Vec<LaunchCandidate>,
+}
+
+/// The observation that satisfied a wait.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitMatch {
+    /// A window opened or took the foreground.
+    Window(WindowInfo),
+    /// A selector matched an element.
+    Element(IndexedElement),
+    /// The requested window closed, so there is no live window to return.
+    WindowClosed {
+        /// The handle that disappeared.
+        hwnd: i64,
+    },
+}
+
+/// What `desktop_wait_for` returns.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WaitForOutput {
+    /// The match, or `None` if the deadline passed.
+    pub matched: Option<WaitMatch>,
+}
+
+/// What `desktop_selection` returns.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SelectionOutput {
+    /// The text and its source, if anything was selected.
+    pub selection: Option<Selection>,
+}
+
+/// What `desktop_insert_text` returns. Dictation records the length and category only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct InsertTextOutput {
+    /// The window that received the insertion, even for a focused target.
+    pub window: WindowRef,
+    /// The element index when known.
+    pub element: Option<u32>,
+    /// Characters inserted.
+    pub chars: u32,
+    /// The kind of field, when known.
+    pub category: Option<FieldCategory>,
+    /// Whether a read-back confirmed the insertion.
+    pub verified: bool,
+}
+
+/// What `desktop_volume` `get` returns. The two fields of `eileen_platform::VolumeState`
+/// travel together so undo can restore a muted output without losing its volume.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct VolumeGetOutput {
+    /// Master volume, 0 to 100.
+    #[schemars(range(max = 100))]
+    pub percent: u8,
+    /// Whether the output is muted.
+    pub muted: bool,
+}
+
+/// What `desktop_volume` `set` returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct VolumeSetOutput {
+    /// The state read back after setting the volume.
+    pub current: VolumeGetOutput,
+    /// The state to restore on undo.
+    pub previous: VolumeGetOutput,
+}
+
+/// What `desktop_volume` `step` returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct VolumeStepOutput {
+    /// The state read back after the step.
+    pub current: VolumeGetOutput,
+    /// The state to restore even if the step reached 0 or 100.
+    pub previous: VolumeGetOutput,
+}
+
+/// What `desktop_volume` `mute` returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct VolumeMuteOutput {
+    /// The state read back after muting or unmuting.
+    pub current: VolumeGetOutput,
+    /// The state to restore on undo.
+    pub previous: VolumeGetOutput,
+}
+
+/// Self-contained output schemas by tool name and op tag, as used by `OpSpec`.
+/// The empty tag names the sole operation of a tool without an action selector.
+#[must_use]
+pub fn output_schemas() -> BTreeMap<&'static str, BTreeMap<&'static str, Value>> {
+    fn single<T: JsonSchema>() -> BTreeMap<&'static str, Value> {
+        BTreeMap::from([("", tool_schema::<T>())])
+    }
+
+    BTreeMap::from([
+        ("desktop_state", single::<StateOutput>()),
+        ("desktop_look", single::<LookOutput>()),
+        ("desktop_windows", single::<WindowsOutput>()),
+        ("desktop_tree", single::<TreeOutput>()),
+        ("desktop_screenshot", single::<ScreenshotOutput>()),
+        ("desktop_click_element", single::<ClickElementOutput>()),
+        ("desktop_set_value", single::<SetValueOutput>()),
+        ("desktop_type_text", single::<TypeTextOutput>()),
+        ("desktop_press_keys", single::<PressKeysOutput>()),
+        ("desktop_click", single::<ClickOutput>()),
+        ("desktop_scroll", single::<ScrollOutput>()),
+        ("desktop_drag", single::<DragOutput>()),
+        (
+            "desktop_window",
+            BTreeMap::from([
+                ("focus", tool_schema::<WindowFocusOutput>()),
+                ("minimize", tool_schema::<WindowMinimizeOutput>()),
+                ("maximize", tool_schema::<WindowMaximizeOutput>()),
+                ("restore", tool_schema::<WindowRestoreOutput>()),
+                ("move", tool_schema::<WindowMoveOutput>()),
+                ("snap", tool_schema::<WindowSnapOutput>()),
+                ("close", tool_schema::<WindowCloseOutput>()),
+                ("show", tool_schema::<WindowShowOutput>()),
+            ]),
+        ),
+        ("desktop_launch_app", single::<LaunchAppOutput>()),
+        ("desktop_wait_for", single::<WaitForOutput>()),
+        ("desktop_selection", single::<SelectionOutput>()),
+        ("desktop_insert_text", single::<InsertTextOutput>()),
+        (
+            "desktop_volume",
+            BTreeMap::from([
+                ("set", tool_schema::<VolumeSetOutput>()),
+                ("step", tool_schema::<VolumeStepOutput>()),
+                ("mute", tool_schema::<VolumeMuteOutput>()),
+                ("get", tool_schema::<VolumeGetOutput>()),
+            ]),
+        ),
+    ])
+}
+
+pub(super) fn register(r: &mut Registry) {
+    r.add::<StateOutput>();
+    r.add::<LookOutput>();
+    r.add::<ImageMapping>();
+    r.add::<WindowsOutput>();
+    r.add::<TreeOutput>();
+    r.add::<IndexedElement>();
+    r.add::<ScreenshotOutput>();
+    r.add::<ClickElementOutput>();
+    r.add::<SetValueOutput>();
+    r.add::<TypeTextOutput>();
+    r.add::<PressKeysOutput>();
+    r.add::<ClickOutput>();
+    r.add::<ScrollOutput>();
+    r.add::<DragOutput>();
+    r.add::<WindowFocusOutput>();
+    r.add::<WindowMinimizeOutput>();
+    r.add::<WindowMaximizeOutput>();
+    r.add::<WindowRestoreOutput>();
+    r.add::<WindowMoveOutput>();
+    r.add::<WindowSnapOutput>();
+    r.add::<WindowCloseOutput>();
+    r.add::<WindowShowOutput>();
+    r.add::<LaunchAppOutput>();
+    r.add::<LaunchCandidate>();
+    r.add::<WaitForOutput>();
+    r.add::<WaitMatch>();
+    r.add::<SelectionOutput>();
+    r.add::<InsertTextOutput>();
+    r.add::<VolumeGetOutput>();
+    r.add::<VolumeSetOutput>();
+    r.add::<VolumeStepOutput>();
+    r.add::<VolumeMuteOutput>();
+}
