@@ -153,20 +153,21 @@ minidumper = "0.11.0"
 # initialized for a zero-length buffer) affects 1.1.5, and 1.1.6 (2026-10-27) is its patched
 # release, past the cooling-off period.
 rustix = { version = "1.1.6", default-features = false, features = ["std", "fs"] }
-# zbus 6.1.0 (2026-10-23, MIT) speaks D-Bus on Eileen's tokio runtime, not on its own (zruntime,
-# its default-rt feature). 6.2.0 (2026-10-29) and 6.2.1 (2026-11-01) are inside the cooling-off
-# period, and `=` keeps a fresh resolve from taking them: zbus has had four releases in 16 days.
-# 6.0 merged zvariant, zvariant_derive and zbus_names into zbus and put its client and server APIs
-# behind its proxy and service features, which the -linux crates that use them turn on, as
-# eileen-dbus-linux turns on tracing, which 5.x always had. The lock holds the crates 6.1.0 adds at
-# releases past the cooling-off period, zbus_macros 6.1.0, zbus_utils 6.0.0 and zruntime 0.2.1,
-# where a fresh resolve would take 6.2.1, 6.1.0 and 0.2.2.
-zbus = { version = "=6.1.0", default-features = false, features = ["tokio"] }
+# zbus 6.5.0 (2026-11-20, MIT) speaks D-Bus on Eileen's tokio runtime, not on its own (zruntime,
+# its default-rt feature). 6.6.0 (2026-11-30) is inside the cooling-off period until 2026-12-14,
+# and `=` keeps a fresh resolve from taking it: zbus had eight releases from 2026-10-16 to
+# 2026-11-30. 6.0 merged zvariant, zvariant_derive and zbus_names into zbus and put its client and
+# server APIs behind its proxy and service features, which the -linux crates that use them turn
+# on, as eileen-dbus-linux turns on tracing, which 5.x always had. The lock holds what 6.5.0 asks
+# for at releases past the cooling-off period, zbus_macros 6.5.0, zbus_utils 6.1.0, zcheapstr 1.4.0
+# and zruntime 0.2.1, where a fresh resolve would take zbus_macros 6.6.0, zbus_utils 6.2.0 and
+# zruntime 0.2.5.
+zbus = { version = "=6.5.0", default-features = false, features = ["tokio"] }
 # quick-xml 0.42.0 (2026-08-22, MIT) reads GTK's recently-used.xbel; it has no default features.
 quick-xml = "0.42.0"
 # Not pinned: zbus-secret-service-keyring-store 1.0.1, the Secret Service store for SecretStore.
 # It asks for zbus 5 with its default features, which would put a second zbus, with its own
-# async-io executor, beside 6.1.0, so SecretStore on Linux waits for a store that leaves it off.
+# async-io executor, beside 6.5.0, so SecretStore on Linux waits for a store that leaves it off.
 
 # Audio and speech
 cpal = "0.18.2"
