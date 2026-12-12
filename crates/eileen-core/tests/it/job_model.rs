@@ -210,7 +210,7 @@ struct Model {
     jobs: Vec<ModelJob>,
     /// Every child each parent has had, counted up and never down.
     children: BTreeMap<JobId, u8>,
-    /// Slugs given since the last restart, including those of jobs dropped since then.
+    /// Slugs from the snapshot and later accepts, even after the rows leave the registry.
     given: Vec<(i64, String)>,
     expect: Expect,
 }
@@ -263,14 +263,12 @@ impl Model {
     /// holds.
     fn free_slug(&self, base: String) -> String {
         let since = self.now - SLUG_WINDOW_US;
-        let taken = |slug: &str| {
-            self.jobs.iter().any(|j| j.created >= since && j.slug == slug)
-                || self.given.iter().any(|(at, theirs)| *at >= since && theirs == slug)
-        };
+        let taken =
+            |slug: &str| self.given.iter().any(|(at, theirs)| *at >= since && theirs == slug);
         if !taken(&base) {
             return base;
         }
-        let last = self.jobs.len() + self.given.len() + 2;
+        let last = self.given.len() + 2;
         let free = (2..=last).map(|n| format!("{base}-{n}")).find(|slug| !taken(slug));
         free.expect("one of more suffixes than there are slugs is free")
     }
@@ -373,7 +371,9 @@ impl Model {
             job.deadline = None;
             interrupted.push(job.id);
         }
-        self.given.clear();
+        let jobs = &self.jobs;
+        self.given
+            .retain(|(at, slug)| jobs.iter().any(|job| job.created == *at && job.slug == *slug));
         Expect::Ids(interrupted)
     }
 
@@ -742,20 +742,21 @@ fn finish(registry: &mut Registry, id: JobId) {
     registry.step(id, Step::Complete, at).expect("completed");
 }
 
-/// A slug is checked against seven days of jobs: one a week old is free again.
+/// The week starts at accept, even if the job ended later and the core restarted.
 #[test]
 fn a_slug_is_free_again_after_seven_days() {
     let mut registry = Registry::default();
-    let naming =
-        registry.naming(Some("the hello file"), JobKind::General, None, WallTime(START_US));
-    let naming = naming.expect("named");
-    assert_eq!(naming.slug, "hello-file", "the first");
-    registry.accept(job(id_of(1), naming, 0, 0, None, START_US)).expect("kept");
-    let soon = registry.naming(Some("the hello file"), JobKind::General, None, WallTime(START_US));
-    assert_eq!(soon.expect("named").slug, "hello-file-2", "taken within the week");
-    let later = WallTime(START_US + SLUG_WINDOW_US + 1);
-    let free = registry.naming(Some("the hello file"), JobKind::General, None, later);
-    assert_eq!(free.expect("named").slug, "hello-file", "free again after it");
+    let first = keep(&mut registry, 1, 0, None);
+    assert_eq!(registry.get(first).unwrap().slug, "hello-file", "the first");
+    registry.step(first, Step::Cancel, WallTime(START_US + MINUTE_US)).unwrap();
+    let resumed = Registry::resumed(registry.jobs().to_vec());
+    for jobs in [&registry, &resumed] {
+        let slug = |at| {
+            jobs.naming(Some("the hello file"), JobKind::General, None, WallTime(at)).unwrap().slug
+        };
+        assert_eq!(slug(START_US + SLUG_WINDOW_US), "hello-file-2", "held for seven days");
+        assert_eq!(slug(START_US + SLUG_WINDOW_US + 1), "hello-file", "free again after it");
+    }
 }
 
 /// A job dropped to make room keeps its slug for the week: its branch and its worktree folder

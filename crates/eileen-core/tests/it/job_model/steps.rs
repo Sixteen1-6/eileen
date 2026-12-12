@@ -548,3 +548,24 @@ impl StateMachineTest for Steps {
         }
     }
 }
+
+#[test]
+fn a_restored_job_keeps_its_slug_after_eviction() {
+    use Command::{Cancel, Dispatch, Restart};
+
+    let mut commands = vec![Dispatch(1), Restart];
+    // Each fan-out takes nine rows. The fourth displaces the interrupted parser job.
+    for group in 0..4 {
+        commands.extend([Dispatch(8), Cancel(id_of(2 + group * 9))]);
+    }
+    commands.push(Dispatch(1));
+    let mut state = State::default();
+    let mut driver = Steps::init_test(&state);
+    for cmd in commands {
+        state = <Steps as ReferenceStateMachine>::apply(state, &cmd);
+        driver = <Steps as StateMachineTest>::apply(driver, &state, cmd);
+        Steps::check_invariants(&driver, &state);
+    }
+    assert!(!state.model.jobs.iter().any(|job| job.id == id_of(1)), "first row evicted");
+    assert_eq!(state.row(id_of(state.model.minted)).slug, "parser-fix-6", "five slugs taken");
+}
