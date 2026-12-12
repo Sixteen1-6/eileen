@@ -864,6 +864,9 @@ pub fn format_line(step: u32, now_ms: u64, input: &str, effects: usize, status: 
 }
 
 #[cfg(test)]
+mod pronouns;
+
+#[cfg(test)]
 mod tests {
     use eileen_contracts::core_io::{Input, TimerId, UserInput};
     use eileen_contracts::ids::Personal;

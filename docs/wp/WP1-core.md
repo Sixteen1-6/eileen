@@ -335,16 +335,21 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `FirstRun` as `Voice`, no variant for `ClaudeSession`, `JobEvent` and `Connector`), says a
   cancel from a CLI turn is recorded as `Voice` today as well as a typed one, and keeps a
   provisional D79 line. Item 4 of Next covers the source of a cancel.
-- `wp1/job-model` takes the two cases from review of #190. In `tests::steering`,
-  "cancel it" heard 3 s after a report announcement cancels the report even when the
-  search has the focus and the call arrives 12 s after the announcement. In
-  `lifecycle::tests`, "the coding job" asks which of two fan-outs, then picks the parent
-  when one of its agents has the focus.
+- `wp1/job-model` covers the pronoun rules of #190. In `tests::steering`, "cancel it"
+  heard 3 s after a report announcement cancels the report at 12 s, even if the user adds
+  "Eileen, please" at 9 s. In `eileen-sim::world::pronouns`, a stalled brain handles
+  "Eileen, could you cancel it?" and the continuation while the hotel search keeps focus.
+  Until the core announces progress, the simulator's tests enable `eileen-core`'s
+  `testing` feature to queue the report's line for playback. In `lifecycle::tests`,
+  "the coding job" asks which of two fan-outs, then picks the parent when one of its
+  agents has the focus.
   `eileen-core::it::job_model::the_core_agrees_with_the_reference_model` drives
   `Core::step` through dispatch, fan-out, `Init`, `TurnDone`, `Exited`, steer, reroute,
   cancel and a restart from `snapshot()`. It checks the job events, persisted rows and
   worker commands in order and the jobs in each snapshot. The registry and core tests
   share the model's graph, naming, retention and restart rules (acceptance 3).
+  `a_restored_job_keeps_its_slug_after_eviction` checks that four eight-agent fan-outs
+  displace the restored parser job without freeing `parser-fix`.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
@@ -574,12 +579,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - The core cannot see the user's uncommitted files, so the overlap rule of section 2.5
   (a worktree when they overlap the files the task names) waits for the runtime to report
   them; `Registry::checkout` takes the fact as an argument and the core passes false.
-- Slugs are checked against the jobs the core keeps (at most 32) and against the slugs it
-  has given in the last seven days (at most 1024, `lifecycle::SLUGS_KEPT`), so a job dropped
-  to make room still holds its slug, branch and worktree folder. The snapshot keeps only its
-  jobs, so after a core restart only the kept jobs' slugs count until the snapshot or the
-  store hands the core the week's slugs (a contracts change); a worktree path that already
-  exists is then the harness's to refuse.
+- Slugs are checked against the jobs the core keeps (at most 32) and the last seven days
+  of reservations (at most 1024, `lifecycle::SLUGS_KEPT`). `Registry::resumed` restores
+  each snapshot job's reservation from its creation time, so a later eviction leaves the
+  rest of the week intact. Jobs dropped before the snapshot cannot supply a reservation
+  until the snapshot or the store carries the week's slugs (a contracts change). The
+  harness must refuse a worktree path that already exists.
 - A repository's key ignores case and the kind of separator only in a Windows path (a drive
   letter or a backslash); a Linux path keeps its case.
 - A cancel whose target names no unfinished job cancels nothing; with pronoun resolution
@@ -604,7 +609,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   tries it first for a pronoun, since the focus job would otherwise always win, and only for
   an unfinished job announced within `conversation.follow_up_s` with no reply since. Section
   2.5 gives that order since #190. `send_brain_turn` records the announced job on the
-  brain's `Live` when it routes the turn. `control` passes that job to `Registry::pick` so
+  brain's `Live` when it routes the turn. A continuation keeps the unanswered turn's
+  announcement with its words. `control` passes that job to `Registry::pick` so
   a slow `jobs_control` call cannot change what "it" meant when the user spoke.
   `pick` passes over finished jobs because its callers cancel, focus, steer and reroute.
   A request about what a job did names finished jobs too

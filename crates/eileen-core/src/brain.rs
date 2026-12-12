@@ -83,7 +83,8 @@ impl Brain {
 impl Core {
     /// Sends `turn` to the primary brain, with the depth the user's words set, if any. A turn
     /// still in flight is interrupted, and when it had not answered yet the new turn holds
-    /// both utterances, with the weaker authority and either one's depth.
+    /// both utterances, with the weaker authority, either one's depth and the job the
+    /// first utterance referred to.
     pub(crate) fn send_brain_turn(
         &mut self,
         cx: &mut Cx<'_>,
@@ -94,13 +95,14 @@ impl Core {
     ) {
         let unanswered = self.interrupt_brain(cx).filter(|old| old.speak.is_none());
         // `Ambient` orders after `Addressed`, so the larger is the weaker.
-        let (words, authority, depth) = match unanswered {
+        let (words, authority, depth, announced) = match unanswered {
             Some(old) => (
                 format!("{} {transcript}", old.transcript),
                 old.authority.max(authority),
                 depth.or(old.depth),
+                old.announced,
             ),
-            None => (transcript.to_owned(), authority, depth),
+            None => (transcript.to_owned(), authority, depth, self.announced(cx.now)),
         };
         let heard = self.turns.take_heard();
         let message = self.message(&words, heard.as_deref());
@@ -117,7 +119,7 @@ impl Core {
             authority,
             transcript: words,
             depth,
-            announced: self.announced(cx.now),
+            announced,
             cutter: Cutter::default(),
             speak: None,
             silenced: false,

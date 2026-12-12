@@ -13,8 +13,7 @@ use eileen_contracts::speech::VoiceEvent;
 use serde_json::{Value, json};
 
 use super::jobs::{BRAIN, addressed, dispatch_from, finished, init, tool_reply};
-use super::{Harness, ask_brain, done, events, spoken};
-use crate::announce::Announcement;
+use super::{Harness, ask_brain, brain_turn, done, events, spoken};
 
 /// A `jobs_control` call from the brain's shim, for `turn`.
 pub(super) fn control(turn: TurnId, args: Value) -> Input {
@@ -141,12 +140,19 @@ fn the_focus_moves_to_a_new_job_to_a_job_named_and_off_a_finished_one() {
 
 #[test]
 fn cancel_it_keeps_the_job_announced_when_the_user_spoke() {
+    check_delayed_cancel(None);
+}
+
+#[test]
+fn a_continuation_after_the_window_keeps_the_announced_job() {
+    check_delayed_cancel(Some("Eileen, please"));
+}
+
+fn check_delayed_cancel(continuation: Option<&str>) {
     let mut h = Harness::with(crate::CoreConfig::default(), vec!["cancel it"]);
     let (report, session) = start(&mut h, "general", "the report");
     let (search, _) = start(&mut h, "research", "the hotel search");
-    // The minimal core queues only terminal announcements. Give it a line about a live job.
-    let text = "The report is running.".to_owned();
-    h.core.announcements.push(Announcement { job: report, text });
+    h.core.queue_test_announcement(report, "The report is running.");
     h.wait(1_000);
     let effects = h.step(Input::Worker(session, init()));
     let speak = spoken(&effects)[0].0;
@@ -156,9 +162,16 @@ fn cancel_it_keeps_the_job_announced_when_the_user_spoke() {
     assert!(row(&h, search).focus, "the search holds the focus during the announcement");
 
     h.wait(2_600); // say takes 400 ms, so the turn reaches the brain at end + 3 s.
-    let turn = ask_brain(&mut h, "cancel it");
+    let mut turn = ask_brain(&mut h, "cancel it");
     assert_eq!(h.now_ms, end + 3_000, "heard inside the follow-up window");
-    h.wait(9_000);
+    if let Some(words) = continuation {
+        h.wait(5_600);
+        let (next, message) = brain_turn(&h.say(words)).expect("replacement turn");
+        assert_eq!(h.now_ms, end + 9_000, "continued after the window closed");
+        assert!(message.contains(&format!("[heard] cancel it {words}")), "{message}");
+        turn = next;
+    }
+    h.wait(end + 12_000 - h.now_ms);
     assert_eq!(h.now_ms, end + 12_000, "the tool call arrives after the window closes");
     let effects = h.step(control(turn, json!({ "job": { "name": "it" }, "action": "cancel" })));
     assert_eq!(
