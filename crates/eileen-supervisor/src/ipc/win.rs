@@ -9,9 +9,7 @@ use std::task::{Context, Poll};
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer};
-use windows::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_BUSY,
-};
+use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY};
 
 use super::{Connection, IpcError, Moment, pipe_path};
 use crate::ffi::pipe;
@@ -19,6 +17,12 @@ use crate::ffi::pipe;
 /// The Win32 code of an OS error, when it has one.
 fn os_code(error: &io::Error) -> Option<u32> {
     error.raw_os_error().and_then(|code| u32::try_from(code).ok())
+}
+
+/// [`IpcError::NoRuntime`] outside a tokio runtime, where tokio would panic as it joins a pipe
+/// to the runtime.
+fn runtime_here() -> Result<(), IpcError> {
+    tokio::runtime::Handle::try_current().map(drop).map_err(|_none| IpcError::NoRuntime)
 }
 
 impl Moment {
@@ -45,6 +49,7 @@ pub(super) struct Server {
 impl Server {
     pub(super) fn bind(name: &str, max_instances: Option<usize>) -> Result<Self, IpcError> {
         let path = pipe_path(name)?;
+        // MUTATION runtime_here()?;
         let front = pipe::create_instance(&path, true, max_instances).map_err(|fault| {
             // With the first-instance flag an existing pipe answers access denied, whatever
             // its DACL says; a full one may answer busy. Either way the name is not ours.
@@ -61,28 +66,23 @@ impl Server {
     }
 
     pub(super) async fn accept(&mut self) -> Result<Conn, IpcError> {
-        let since = if let Some(at) = self.connected_at {
-            at
+        let since = if let Some(_at) = self.connected_at {
+            Moment::now()
         } else {
             // The only await: a caller that drops this future leaves `front` listening, or
-            // connected with the client still on it for the next call to find.
-            loop {
-                let Err(source) = self.front.connect().await else { break };
+            // connected with the client still on it for the next call to find. A client that
+            // closed before the connect completed shows as connected (mio, under tokio, takes
+            // ERROR_NO_DATA for success), so no process can make this fail at will.
+            if let Err(source) = self.front.connect().await {
                 // A failed connect can leave the instance half open. Disconnecting clears
-                // it, so the next connect starts it listening again; an instance with no
+                // it, so the next call starts it listening again; an instance with no
                 // client only reports that.
                 let _no_client = self.front.disconnect();
-                // A client that closed before the connect completed is no fault of the
-                // server's, and any process of the user can cause one at will, so it is not
-                // the caller's to report: listen again.
-                let gone = [ERROR_NO_DATA.0, ERROR_BROKEN_PIPE.0];
-                if os_code(&source).is_none_or(|c| !gone.contains(&c)) {
-                    return Err(IpcError::Os { call: "ConnectNamedPipe", source });
-                }
+                return Err(IpcError::Os { call: "ConnectNamedPipe", source });
             }
             let at = Moment::now();
             self.connected_at = Some(at);
-            at
+            Moment::now()
         };
         let next =
             pipe::create_instance(&self.path, false, self.max_instances).map_err(|fault| {
@@ -120,6 +120,7 @@ pub(super) struct Conn {
 impl Conn {
     pub(super) fn connect(name: &str) -> Result<Self, IpcError> {
         let path = pipe_path(name)?;
+        // MUTATION runtime_here()?;
         // tokio's defaults: read and write access, and identification-level impersonation, so
         // a server that is not the core learns who called and can do nothing as the caller.
         match ClientOptions::new().open(&path) {

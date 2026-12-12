@@ -9,17 +9,19 @@
 //! the same names.
 //!
 //! A pipe is made as its first instance, with remote clients rejected and a DACL that grants
-//! only the current user. That keeps another process from holding the name before the core
-//! starts, and nothing more: the user cannot be denied the right to add instances, so any
-//! process of the user can add one later and catch a client. Every client therefore reads
-//! [`PipeConn::server_pid`] and checks that process before it sends anything.
+//! only the current user. The DACL belongs to the pipe, so every later instance has it. That
+//! keeps another process from holding the name before the core starts, and nothing more: the
+//! user cannot be denied the right to add instances, so any process of the user can add one
+//! later and catch a client. Every client therefore reads [`PipeConn::server_pid`] and checks
+//! that process before it sends anything.
 //!
 //! # Invariants
 //!
-//! - A pipe is made only as its first instance, with remote clients rejected and a protected
-//!   DACL whose one ACE allows the current user
-//!   (`tests::ipc::win::bind_refuses_a_name_that_exists`,
-//!   `tests::ipc::win::every_instance_grants_only_the_current_user`).
+//! - A pipe is made only as its first instance, with a protected DACL whose one ACE allows the
+//!   current user (`tests::ipc::win::bind_refuses_a_name_that_exists`,
+//!   `tests::ipc::win::the_pipe_grants_only_the_current_user`), and with remote clients
+//!   rejected, which no test shows: only a client that reaches the pipe through the SMB
+//!   server would.
 //! - [`PipeServer::accept`] hands a connection over only once the instance that listens in its
 //!   place exists; when that instance cannot be made it says so and keeps the connection for
 //!   the next call (`tests::ipc::win::an_instance_listens_while_connections_are_open`,
@@ -36,7 +38,10 @@
 //!   instance. [`PipeConn::connect`] never waits: the caller retries under its own deadline.
 //! - A client that connects before `accept` is called is stamped when `accept` sees it, so a
 //!   server keeps a task in `accept` for as long as it lives.
-//! - [`PipeServer::bind`] and [`PipeConn::connect`] need a tokio runtime with I/O.
+//! - [`PipeServer::bind`] and [`PipeConn::connect`] need a tokio runtime with I/O. Outside a
+//!   runtime they answer [`IpcError::NoRuntime`]; in a runtime without I/O tokio panics.
+//! - A client that leaves before `accept` runs is handed over as a connection that reads
+//!   nothing: tokio takes such a client for a connected one.
 //! - The module logs nothing. Its errors go to the caller, which logs them and raises the
 //!   incident for a pipe that cannot make its next instance.
 
@@ -66,6 +71,9 @@ pub enum IpcError {
     /// This OS has no pipes or caller checks yet, so nothing is served and nothing accepted.
     #[error("pipes and caller checks are not built for this OS")]
     Unsupported,
+    /// The call was made outside a tokio runtime, which a pipe joins to be read and written.
+    #[error("a pipe needs a tokio runtime with I/O, and none is entered")]
+    NoRuntime,
     /// The name is empty, longer than [`MAX_PIPE_NAME`], or holds a character other than an
     /// ASCII letter, a digit, `-` or `_`, so it could name something other than one pipe. A
     /// dot is refused too: Windows drops trailing dots and resolves `.` and `..` before the
@@ -156,7 +164,8 @@ pub struct PipeServer {
 impl PipeServer {
     /// Makes `\\.\pipe\<name>` as the pipe's first instance, with remote clients rejected and
     /// a DACL that grants only the current user. Fails with [`IpcError::NameTaken`] when a
-    /// pipe of that name exists. Call it inside a tokio runtime with I/O, which the pipe joins.
+    /// pipe of that name exists. Call it inside a tokio runtime with I/O, which the pipe joins:
+    /// outside one it answers [`IpcError::NoRuntime`].
     pub fn bind(name: &str) -> Result<Self, IpcError> {
         sys::Server::bind(name, None).map(|inner| Self { inner })
     }
@@ -176,8 +185,9 @@ impl PipeServer {
     /// which tries the instance again before it does anything else. So a server whose caller
     /// keeps calling never stops listening without saying so.
     ///
-    /// A client that leaves before it is accepted is no error: the server listens again, or
-    /// hands over a connection that reads nothing.
+    /// A client that leaves before it is accepted is no error: it is handed over as a
+    /// connection that reads nothing and whose writes fail, so no bytes reach whichever
+    /// process now has its id.
     ///
     /// The wait for a client has no deadline of its own, because a server listens for as long
     /// as it lives. The future is cancel safe: dropping it loses no connection.
@@ -202,7 +212,8 @@ pub struct PipeConn {
 impl PipeConn {
     /// Connects to `\\.\pipe\<name>` without waiting: [`IpcError::NoServer`] when no such pipe
     /// exists, [`IpcError::Busy`] when every instance holds a connection. The caller owns the
-    /// retry and its deadline. Call it inside a tokio runtime with I/O.
+    /// retry and its deadline. Call it inside a tokio runtime with I/O: outside one it answers
+    /// [`IpcError::NoRuntime`] before it opens anything.
     ///
     /// The other end is whichever process owns the instance that answered, which need not be
     /// the one that made the pipe: check [`PipeConn::server_pid`] before sending anything.

@@ -175,7 +175,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   client, and the next `accept` tries the instance again first, so the runtime can raise its
   incident, wait and call again without losing a client. `PipeConn` reads and writes, and
   gives `client_pid`, `server_pid` and `since`. Off Windows `bind` and `connect` answer
-  `Unsupported`, and neither type can hold a value. The tests make real pipes: a helper
+  `Unsupported`, and neither type can hold a value; on Windows, outside a tokio runtime, they
+  answer `NoRuntime` where tokio would panic. The tests make real pipes: a helper
   child is the client whose process id the server reads, and a second instance made the
   plain way fills a pipe held to two instances to bring about the failed next instance. The
   incident itself is the runtime's, with the pipes' first users (`wp2/speech-transport`,
@@ -256,10 +257,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
   sees the connection, not when the client connected, so a server that stops calling
   `accept` for a while stamps late. The process id is the one the OS recorded at the
   connect either way.
-- A client that closes before `accept` runs is reported on the owner's Windows 11 as a
-  connection that reads nothing, not as `ERROR_NO_DATA`. `accept` still listens again on
-  `ERROR_NO_DATA` or `ERROR_BROKEN_PIPE` rather than return them, since any process of the user
-  could otherwise make the runtime raise an incident at will; no test reaches that branch.
+- A client that closes before `accept` runs is handed over as a connection that reads
+  nothing, on every Windows version: mio 1.2, under tokio's `connect`, takes `ERROR_NO_DATA`
+  from `ConnectNamedPipe` for success. So no process of the user can make `accept` fail at
+  will, and `accept` returns whatever error its connect does report. The connection's
+  `client_pid` may name a process that has exited, and its `since()` is read after the
+  client left, but it carries no bytes either way.
+- Every instance is made with remote clients rejected, and no test shows it: only a client
+  that reaches the pipe through the SMB server (`\\localhost\pipe\...`) would, so such a test
+  would depend on that service running wherever the tests run.
 
 ## Decisions
 
@@ -272,7 +278,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
     100 ns steps since 1601, the unit of a process's creation time. Section 3.1 names the
     clock (`GetSystemTimePreciseAsFileTime`) but no type; `Peer::open(pid, since)` takes it in
     `wp2/supervisor-callers`, which also makes `Moment::now` public for the loopback server.
-  - `bind` and `connect` are plain functions that must run inside a tokio runtime, and
+  - `bind` and `connect` are plain functions that must run inside a tokio runtime (outside
+    one they answer `NoRuntime`; in one without I/O tokio panics, as with `spawn`), and
     `accept` takes `&mut self` and is cancel safe. `connect` never waits: `NoServer` and
     `Busy` are errors, and the client owns the retry and its deadline (the shim and the speech
     process already connect again after a refused server).

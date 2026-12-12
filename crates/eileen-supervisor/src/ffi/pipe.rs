@@ -190,6 +190,34 @@ pub(crate) fn now_filetime() -> u64 {
     (u64::from(now.dwHighDateTime) << 32) | u64::from(now.dwLowDateTime)
 }
 
+/// When this process was created, as a file time. The tests compare [`now_filetime`] with it,
+/// which shows the two share a unit and an epoch.
+#[cfg(test)]
+pub(crate) fn this_process_created() -> io::Result<u64> {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::GetProcessTimes;
+
+    let mut created = FILETIME::default();
+    let mut exited = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    // SAFETY: GetCurrentProcess returns a pseudo-handle for this process; it takes nothing and
+    // cannot fail.
+    let process = unsafe { GetCurrentProcess() };
+    // SAFETY: the pseudo-handle is valid for this process, and the four outputs are writable.
+    unsafe {
+        GetProcessTimes(
+            process,
+            &raw mut created,
+            &raw mut exited,
+            &raw mut kernel,
+            &raw mut user,
+        )
+    }
+    .map_err(os_error)?;
+    Ok((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+}
+
 /// Whether the DACL of the kernel object behind `object` is protected and holds exactly one
 /// ACE, which allows the current user exactly [`USER_RIGHTS`] and is inherited by nothing.
 /// The tests read a pipe's DACL back with it.

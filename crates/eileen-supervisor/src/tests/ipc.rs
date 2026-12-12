@@ -61,7 +61,7 @@ pub(super) mod win {
     use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
     use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
     use tokio::time::timeout;
-    use windows::Win32::Foundation::ERROR_ACCESS_DENIED;
+    use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY};
 
     use super::super::{EXITS_WITHIN, TempDir, current_thread, helper};
     use crate::ipc::{IpcError, Moment, PipeConn, PipeServer, pipe_path};
@@ -121,6 +121,22 @@ pub(super) mod win {
                 "another process's pipe holds the name"
             );
 
+            // A pipe held to one instance is full from its first, and the OS answers busy
+            // before it looks at the first-instance flag.
+            let full = unique("squatted-full");
+            let _full_squatter = plain_instance(&full, 1).unwrap();
+            let refused = crate::ffi::pipe::create_instance(&pipe_path(&full).unwrap(), true, None)
+                .unwrap_err();
+            assert_eq!(
+                refused.source.raw_os_error(),
+                Some(i32::try_from(ERROR_PIPE_BUSY.0).unwrap()),
+                "a full pipe answers busy: {refused:?}"
+            );
+            assert!(
+                matches!(PipeServer::bind(&full), Err(IpcError::NameTaken { .. })),
+                "and a full pipe holds the name too"
+            );
+
             let ours = unique("bound-twice");
             let _first = PipeServer::bind(&ours).unwrap();
             assert!(
@@ -128,6 +144,21 @@ pub(super) mod win {
                 "and so does our own first instance"
             );
         });
+    }
+
+    #[test]
+    fn bind_and_connect_outside_a_runtime_are_errors() {
+        let name = unique("no-runtime");
+        let runtime = current_thread();
+        let _server = runtime.block_on(async { PipeServer::bind(&name).unwrap() });
+        assert!(
+            matches!(PipeServer::bind(&unique("no-runtime-2")), Err(IpcError::NoRuntime)),
+            "a server outside a runtime is an error, not a panic"
+        );
+        assert!(
+            matches!(PipeConn::connect(&name), Err(IpcError::NoRuntime)),
+            "and so is a client of a pipe that exists"
+        );
     }
 
     #[test]
@@ -177,7 +208,11 @@ pub(super) mod win {
             assert!(first_client.since() <= first_served.since(), "accepted after it connected");
             assert!(first_served.since() <= second_served.since(), "the second was accepted later");
             assert!(second_served.since() <= after, "and before the test read the clock again");
-            assert!(before.as_filetime() > 0, "a file time, not zero");
+            // The unit and epoch of a process's creation time, so the two can be compared: this
+            // process began before the test and less than an hour (in 100 ns steps) earlier.
+            let created = crate::ffi::pipe::this_process_created().unwrap();
+            assert!(created <= before.as_filetime(), "a file time, after this process began");
+            assert!(before.as_filetime().abs_diff(created) < 36_000_000_000, "and not long after");
         });
     }
 
@@ -190,12 +225,14 @@ pub(super) mod win {
             // Another process of the user takes the pipe's last instance, as a worker could.
             let squatter = plain_instance(&name, 2).unwrap();
 
+            let mut refused_at = None;
             for attempt in 1..=2 {
                 let refused = soon("a refused accept", server.accept()).await;
                 assert!(
                     matches!(&refused, Err(IpcError::NextInstance { name: n, .. }) if *n == name),
                     "attempt {attempt} says the next instance could not be made: {refused:?}"
                 );
+                refused_at.get_or_insert_with(Moment::now);
             }
 
             drop(squatter);
@@ -205,7 +242,11 @@ pub(super) mod win {
                 std::process::id(),
                 "the client that waited is handed over"
             );
-            assert!(client.since() <= accepted.since(), "stamped when it connected");
+            assert!(client.since() <= accepted.since(), "stamped after the client connected");
+            assert!(
+                refused_at.is_some_and(|refused| accepted.since() <= refused),
+                "and before the first refused accept returned, not when a retry handed it over"
+            );
             carries(&mut client, &mut accepted, "kept").await;
 
             // And the instance made in its place serves the next client. The pipe is full
@@ -247,15 +288,20 @@ pub(super) mod win {
     }
 
     #[test]
-    fn every_instance_grants_only_the_current_user() {
+    fn the_pipe_grants_only_the_current_user() {
         current_thread().block_on(async {
             let name = unique("dacl");
-            let mut server = PipeServer::bind(&name).unwrap();
+            let server = PipeServer::bind(&name).unwrap();
             assert!(server.grants_only_user().unwrap(), "the first instance");
 
-            let _client = PipeConn::connect(&name).unwrap();
-            let _conn = soon("accept", server.accept()).await.unwrap();
-            assert!(server.grants_only_user().unwrap(), "the instance made after it");
+            // The DACL belongs to the pipe, which its first instance made: an instance another
+            // process of the user adds with the default DACL has the pipe's, so no later
+            // instance, the server's or another's, widens who may open the pipe.
+            let added = ServerOptions::new().create(pipe_path(&name).unwrap()).unwrap();
+            assert!(
+                crate::ffi::pipe::grants_only_user(added.as_handle()).unwrap(),
+                "an instance added the plain way"
+            );
 
             // The read-back tells the difference: a pipe made the plain way takes the
             // default DACL, which also grants the system, administrators and everyone.
@@ -293,34 +339,20 @@ pub(super) mod win {
             let mut plain = std::fs::OpenOptions::new();
             plain.read(true).write(true);
             drop(plain.open(pipe_path(&name).unwrap()).unwrap());
-            // The next client finds the instance busy until the server has cleared the one
-            // that left, so it connects again until it gets in, while `accept` runs.
-            let connector = async {
-                loop {
-                    match PipeConn::connect(&name) {
-                        Err(IpcError::Busy { .. }) => tokio::task::yield_now().await,
-                        other => return other,
-                    }
-                }
-            };
-            let both = async { tokio::join!(server.accept(), connector) };
-            let (accepted, client) = soon("the accept and the connect", both).await;
-            let mut accepted = accepted.expect("a client that left is no error for the caller");
-            let mut client = client.unwrap();
-            client.write_all(b"still serving").await.unwrap();
-            // The OS may report the client that left as a connection, which carries nothing;
-            // the live client is then the next one `accept` hands over.
-            let mut got = [0_u8; 13];
-            let mut have = soon("the first read", accepted.read(&mut got)).await.unwrap_or(0);
-            if have == 0 {
-                accepted = soon("the accept after it", server.accept()).await.unwrap();
-            }
-            while have < got.len() {
-                let n = soon("the read", accepted.read(&mut got[have..])).await.unwrap();
-                assert!(n > 0, "the live client's bytes arrive");
-                have += n;
-            }
-            assert_eq!(&got, b"still serving", "the live client is accepted");
+
+            // tokio takes the client that left for a connected one, so `accept` hands it over,
+            // and it carries nothing.
+            let mut left = soon("the accept of the client that left", server.accept())
+                .await
+                .expect("a client that left is no error for the caller");
+            let mut got = [0_u8; 1];
+            let read = soon("the read of the client that left", left.read(&mut got)).await;
+            assert_eq!(read.unwrap(), 0, "the client that left sends nothing");
+
+            // The instance made in its place serves the next client.
+            let mut client = PipeConn::connect(&name).unwrap();
+            let mut accepted = soon("the accept after it", server.accept()).await.unwrap();
+            carries(&mut client, &mut accepted, "still serving").await;
         });
     }
 }
