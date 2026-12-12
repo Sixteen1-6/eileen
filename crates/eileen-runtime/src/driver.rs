@@ -64,8 +64,10 @@ use tokio::task::{JoinError, JoinHandle};
 use tokio::time::Instant;
 use tracing::field::Empty;
 
+mod recorder;
 mod timing;
 
+use recorder::Recorder;
 use timing::{HudPace, Timers};
 
 /// The name the driver claims `Timer` under, which a component claiming it is told.
@@ -228,7 +230,7 @@ impl Machine for OwnedCore {
 /// The driver: the core, ready to run with the components the caller wires.
 pub struct Driver {
     machine: Box<dyn Machine>,
-    tap: Option<broadcast::Sender<Arc<InputRecord>>>,
+    recorder: Recorder,
     data_dir: PathBuf,
     session: SessionId,
     clock: Arc<dyn Clock>,
@@ -252,16 +254,16 @@ impl Driver {
         let Setup { data_dir, session, clock, rng, snapshot, limits } = setup;
         let core = Core::new(config, ports, snapshot);
         let machine = Box::new(OwnedCore { core, rng });
-        Self { machine, tap: None, data_dir, session, clock, limits }
+        Self { machine, recorder: Recorder::default(), data_dir, session, clock, limits }
     }
 
     /// Subscribes the in-memory flight recorder to stamped inputs just before each core step.
     /// The tap keeps the newest [`Limits::inputs`] records (rounded up to a power of two).
     /// A slow reader gets `Lagged` with the count it missed. The driver never waits for it.
-    /// Inputs can contain private speech. Apply section 2.12 before writing any recording.
+    /// Call transcripts have empty text. Apply section 2.12 to other speech before writing it.
     #[must_use]
     pub fn tap_inputs(&mut self) -> broadcast::Receiver<Arc<InputRecord>> {
-        self.tap.get_or_insert_with(|| channel::broadcast(self.limits.inputs).0).subscribe()
+        self.recorder.subscribe(self.limits.inputs)
     }
 
     /// Runs the core with `components` until `shutdown` is triggered or a component fails.
@@ -272,7 +274,7 @@ impl Driver {
         components: Vec<Box<dyn Component>>,
         shutdown: Shutdown,
     ) -> Result<(), RunError> {
-        let Self { machine, tap, data_dir, session, clock, limits } = self;
+        let Self { machine, recorder, data_dir, session, clock, limits } = self;
         let routes = Routes::claim(&components)?;
         let (sink, inputs) = channel::bounded(INPUT_QUEUE, limits.inputs);
         let mut outlets = Vec::with_capacity(components.len());
@@ -295,7 +297,7 @@ impl Driver {
         let origin = (Instant::now(), clock.mono());
         let mut run = Run {
             machine,
-            tap,
+            recorder,
             clock,
             inputs: Some(inputs),
             outlets,
@@ -322,7 +324,7 @@ impl Driver {
     #[cfg(test)]
     fn with_machine(machine: Box<dyn Machine>, setup: Setup) -> Self {
         let Setup { data_dir, session, clock, limits, .. } = setup;
-        Self { machine, tap: None, data_dir, session, clock, limits }
+        Self { machine, recorder: Recorder::default(), data_dir, session, clock, limits }
     }
 }
 
@@ -421,7 +423,7 @@ enum Flow {
 /// The state of one run.
 struct Run {
     machine: Box<dyn Machine>,
-    tap: Option<broadcast::Sender<Arc<InputRecord>>>,
+    recorder: Recorder,
     clock: Arc<dyn Clock>,
     /// `None` once every sender is gone, or once the run is finishing.
     inputs: Option<Receiver<Envelope<Input>>>,
@@ -542,12 +544,7 @@ impl Run {
         );
         let mut effects = std::mem::take(&mut self.effects);
         let input = Envelope { seq, at, mono, ctx, body };
-        if let Some(tap) = &self.tap {
-            let record = InputRecord { seq, at, mono, ctx, input: input.body.clone() };
-            if tap.send(Arc::new(record)).is_err() {
-                self.tap = None; // The last reader left. Stop copying inputs.
-            }
-        }
+        self.recorder.capture(&input);
         span.in_scope(|| self.machine.step(mono, input, &mut effects));
         span.record("effects", effects.len());
         drop(span);

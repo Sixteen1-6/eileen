@@ -200,7 +200,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   request.
 - `wp2/input-tap` (feature, W2) completes acceptance 16. `Driver::tap_inputs` gives the flight
   recorder each stamped `InputRecord` just before the core takes it, including timers and the
-  input of a step that panics. The tap keeps inputs in memory. Its capacity follows the queue's,
+  input of a step that panics. Between `MicInUseElsewhere(true)` and `MicInUseElsewhere(false)`,
+  the recorder keeps the stamps and speech metadata with empty partial and final text. The
+  core still receives the words. The tap keeps inputs in memory. Its capacity follows the queue's,
   rounded up to a power of two by tokio. A slow reader gets `Lagged` with the count it missed
   and can read the remaining inputs in order. The driver never waits for the reader.
   On paused time, `inputs_take_seq_and_time_in_the_order_the_core_sees` writes two components'

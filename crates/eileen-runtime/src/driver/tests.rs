@@ -21,9 +21,10 @@ use eileen_contracts::core_io::{
     ActivityEvent, AudioCmd, Effect, EffectFamily, IncidentTrigger, Input, TimerId, Toast,
     UserInput,
 };
-use eileen_contracts::ids::{Envelope, MonoTime, SessionId, TraceCtx, TurnId, WallTime};
+use eileen_contracts::ids::{Envelope, MonoTime, Personal, SessionId, TraceCtx, TurnId, WallTime};
 use eileen_contracts::ports::{Component, ComponentCtx, ComponentError, InputSink};
 use eileen_contracts::record::{InputRecord, RecordLine};
+use eileen_contracts::speech::{TurnEndReason, VoiceEvent};
 use eileen_record::{blob::MemoryBlobs, reader::Reader, writer::Writer};
 use eileen_rt::channel::{self, Receiver, Sender};
 use eileen_stdx::clock::Clock;
@@ -500,6 +501,60 @@ async fn a_full_input_queue_answers_backpressure() {
     assert_eq!(run.await.unwrap(), Ok(()), "the run ends well");
     assert_eq!(tap.try_recv(), Err(TryRecvError::Lagged(1)), "one step lost to the slow reader");
     assert_eq!(recorded(tap), steps_of(&steps)[1..], "the last four steps, no refused input");
+}
+
+#[tokio::test(start_paused = true)]
+async fn call_speech_reaches_the_core_but_its_words_stay_out_of_the_recording() {
+    let (probes, _seen) = Probes::new();
+    let (feeder, sink) = probes.feeder("feeder", &[]);
+    let (mut driver, steps) = scripted(Limits::default(), |_| Vec::new());
+    let tap = driver.tap_inputs();
+    let shutdown = Shutdown::new();
+    let run = eileen_rt::task::spawn("test.driver", driver.run(vec![feeder], shutdown.clone()));
+    let sink = sink.await.unwrap();
+
+    let partial = |id, words: &str| {
+        Input::Voice(VoiceEvent::Partial {
+            turn: TurnId::from_parts(1, id),
+            text: Personal::new(words.to_owned()),
+            stable: true,
+        })
+    };
+    let end = |id, words: &str| {
+        Input::Voice(VoiceEvent::EndOfTurn {
+            turn: TurnId::from_parts(1, id),
+            text: Personal::new(words.to_owned()),
+            smart_turn_pct: 92,
+            silence_ms: 450,
+            asr_confidence_pct: 87,
+            reason: TurnEndReason::SmartTurn,
+            source: 3,
+            level_db: -28,
+        })
+    };
+    let live = [
+        partial(1, "before"),
+        end(1, "before the call"),
+        Input::Activity(ActivityEvent::MicInUseElsewhere(true)),
+        partial(2, "private"),
+        physical(),
+        end(2, "private conversation"),
+        Input::Activity(ActivityEvent::MicInUseElsewhere(false)),
+        partial(3, "after"),
+        end(3, "after the call"),
+    ];
+    for body in &live {
+        sink.send(envelope(body.clone())).unwrap();
+    }
+    sleep(Duration::from_millis(1)).await;
+    shutdown.trigger();
+    assert_eq!(run.await.unwrap(), Ok(()), "the run ends well");
+
+    let mut expected = steps_of(&steps);
+    assert!(expected.iter().map(|s| &s.input.body).eq(&live), "the core gets every word");
+    expected[3].input.body = partial(2, "");
+    expected[5].input.body = end(2, "");
+    assert_eq!(recorded(tap), expected, "only the two in-call text fields are empty");
 }
 
 #[tokio::test(start_paused = true)]
