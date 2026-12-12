@@ -152,13 +152,13 @@ The follow-ups after the chains merged as #55 to #57, and the trait implementati
 - The callers' deadlines for the file reads and writes, under the file-deadline record below.
   WP0 chose both a deadline parameter and a named helper thread: BUILD.md section 3.4 says so
   since #76, and the owner's #77 (open) changes the signatures. On `main`, `LinuxApps::index` and
-  `LinuxRecent::recent` read on a named thread within `DEFAULT_DEADLINE` (`bounded`, #66), and
+  `LinuxRecent::recent` read on a named thread within `DEFAULT_DEADLINE` (`bounded`, #66, in
+  `eileen-dbus-linux` since `wp10/path-probe-linux`, which `PathProbe` shares), and
   `set_run_at_sign_in` writes on the caller's thread with no bound. #116 (into #77) moves the
   adapters to the caller's deadline; once both merge, which is the owner's call,
   `set_run_at_sign_in` takes the deadline and still writes on the caller's thread, and moves to
   a named helper thread, abandoned past the deadline. `open_url` and `open_uri` take no deadline
-  in the trait and keep `DEFAULT_DEADLINE`. `bounded::within` could move to `eileen-dbus-linux`
-  and serve both crates.
+  in the trait and keep `DEFAULT_DEADLINE`.
 - `SecretStore`, which waits for the owner's answer on #111 (the SecretStore record below).
 - `lint-repo` check 14 for tests that start a process: the private bus's `dbus-daemon` in
   `crates/eileen-dbus-linux/src/testing.rs` (the 2 problems `main` reports) and #94's copy of its
