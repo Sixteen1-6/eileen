@@ -25,6 +25,7 @@
 //!   never for the brain, and never with a `$` in its command or arguments: the CLI expands
 //!   `${VAR}` there from its own environment, which holds both tokens.
 
+pub mod endpoints;
 mod env;
 
 use std::collections::BTreeMap;
