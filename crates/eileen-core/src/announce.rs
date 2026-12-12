@@ -1,6 +1,7 @@
 //! Announcements in their minimal form (BUILD.md section 2.5, "Announcements"): a job's
 //! completion, or its failure, waits in a bounded queue and is spoken, attributed to the route
-//! that did the work, once the user and Eileen have been quiet for a second.
+//! that did the work, once the user and Eileen have been quiet for a second. A deep answer
+//! (section 2.3) is a brief reply at arrival and never enters this queue.
 
 use std::collections::VecDeque;
 
@@ -81,12 +82,21 @@ impl Queue {
 /// What Eileen says when a job completes: its name, then the worker's summary attributed to
 /// the route ("Claude says: ..."), cut to its first sentence.
 pub(crate) fn completed(name: &str, route: &str, summary: &str) -> String {
-    let summary = first_sentence(summary);
+    let summary = first_sentences(summary, 1);
     if summary.is_empty() {
         format!("{} is done.", capitalised(name))
     } else {
         format!("{} is done. {route} says: {summary}", capitalised(name))
     }
+}
+
+/// The spoken part of a deep answer. A screen-only result needs no spoken introduction.
+pub(crate) fn better_answer(text: &str) -> Option<String> {
+    if text.trim_start().starts_with("---") {
+        return None;
+    }
+    let brief = first_sentences(text, 2);
+    (!brief.is_empty()).then(|| format!("Better answer: {brief}"))
 }
 
 /// What Eileen says when every worker of a fan-out has ended and at least one completed.
@@ -110,12 +120,11 @@ fn capitalised(text: &str) -> String {
     chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
 }
 
-/// The first sentence of `text`, at most `SUMMARY_CHARS` characters, cut at a word, ending
-/// with a full stop.
-fn first_sentence(text: &str) -> String {
+/// Up to `count` sentences from the first line, cut at a word, with a final punctuation mark.
+fn first_sentences(text: &str, mut count: usize) -> String {
     let text = text.trim();
     let mut sentence = String::new();
-    let mut chars = text.chars().peekable();
+    let mut chars = text.chars().take(SUMMARY_CHARS + 1).peekable();
     while let Some(c) = chars.next() {
         if c == '\n' {
             break;
@@ -123,7 +132,10 @@ fn first_sentence(text: &str) -> String {
         sentence.push(c);
         let ends = chars.peek().is_none_or(|next| next.is_whitespace());
         if matches!(c, '.' | '!' | '?') && ends {
-            break;
+            count = count.saturating_sub(1);
+            if count == 0 {
+                break;
+            }
         }
     }
     let sentence = sentence.trim();
@@ -143,10 +155,35 @@ fn first_sentence(text: &str) -> String {
 mod tests {
     use eileen_contracts::ids::{JobId, MonoTime};
 
-    use super::{Announcement, CAPACITY, Due, QUIET_NS, Queue, completed, failed, gathered, lost};
+    use super::{
+        Announcement, CAPACITY, Due, QUIET_NS, Queue, SUMMARY_CHARS, better_answer, completed,
+        failed, gathered, lost,
+    };
 
     fn line(n: u64) -> Announcement {
         Announcement { job: JobId::from_parts(n, u128::from(n)), text: format!("line {n}") }
+    }
+
+    #[test]
+    fn a_better_answer_is_short_and_skips_screen_text() {
+        assert_eq!(better_answer("  "), None, "no empty update");
+        assert_eq!(better_answer("---hud---\n[Menu](url)"), None, "only a panel");
+        assert_eq!(
+            better_answer("Open now! Lunch is $9.95.\n[Menu](url)").as_deref(),
+            Some("Better answer: Open now! Lunch is $9.95."),
+            "two sentences"
+        );
+        assert_eq!(
+            better_answer("Nearby\n[Map](url)").as_deref(),
+            Some("Better answer: Nearby."),
+            "stop at the first line"
+        );
+        let long = format!("Nearby. Try {}", "é".repeat(SUMMARY_CHARS));
+        assert_eq!(
+            better_answer(&long).as_deref(),
+            Some("Better answer: Nearby. Try."),
+            "a word boundary"
+        );
     }
 
     #[test]

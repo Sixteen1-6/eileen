@@ -1,12 +1,13 @@
-//! The HUD state the minimal core assembles (BUILD.md sections 3.3.6 and 6.3): the microphone,
-//! and the line Eileen shows when she cannot speak, because speech is down, the microphone is
-//! muted, or the speech process made no clause of what she was saying. The full core fills the
-//! rest of `HudState`. The state goes out only when it changed.
+//! The HUD state the minimal core assembles (BUILD.md sections 2.3, 3.3.6 and 6.3): the
+//! microphone, the line Eileen shows when she cannot speak and the deep answer panel. The
+//! panel stays visible when speech clears the line. The state goes out only when it changed.
 
+use eileen_contracts::bus::BusEvent;
 use eileen_contracts::config::HudConfig;
 use eileen_contracts::core_io::Effect;
-use eileen_contracts::hud::{HudLayout, HudState, Indicators};
-use eileen_contracts::ids::TraceCtx;
+use eileen_contracts::hud::{HudLayout, HudPanel, HudState, Indicators, MAX_LINE_BYTES};
+use eileen_contracts::ids::{JobId, MonoTime, TraceCtx, TurnId, Untrusted};
+use eileen_contracts::jobs::{Job, TurnAuthority};
 
 use crate::speech::Owner;
 use crate::{Core, Cx};
@@ -19,8 +20,23 @@ const STATE_VERSION: u16 = 1;
 /// sent again whenever the line grows, so the line stays far below that.
 pub(crate) const LINE_MAX_BYTES: usize = 4 * 1024;
 
-/// What ends a line cut at `LINE_MAX_BYTES`.
+/// Reserve half the pipe line for the rest of the state, including up to 24 KiB for the
+/// reply line after JSON escaping.
+const ANSWER_MAX_BYTES: usize = MAX_LINE_BYTES / 2;
+
+/// A new topic keeps the deep answer on the screen only for 20 seconds (section 2.3).
+const TOPIC_NS: u64 = 20_000_000_000;
+
+/// What ends a line or panel cut at its limit.
 const CUT: &str = " ...";
+
+/// The latest addressed turn and the job it explicitly focused or steered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Request {
+    turn: TurnId,
+    at: MonoTime,
+    job: Option<JobId>,
+}
 
 /// What the core keeps for the HUD.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -31,11 +47,55 @@ pub(crate) struct Hud {
     owner: Owner,
     /// The line was cut at its limit and takes no more.
     full: bool,
-    /// The state last sent, so an unchanged one is not sent again.
+    /// The current topic determines whether an answer stays on the screen alone.
+    request: Option<Request>,
+    /// The panel is independent of the fallback line for speech.
+    answer: Option<Untrusted<String>>,
+    /// The state last sent without the panel. A panel change invalidates it.
     sent: Option<HudState>,
 }
 
 impl Hud {
+    /// Only an explicit request about the job counts. Automatic refocusing does not.
+    pub(crate) const fn follow(&mut self, job: JobId) {
+        if let Some(request) = &mut self.request {
+            request.job = Some(job);
+        }
+    }
+
+    /// Whether the user is still on this job or no other request came in the last 20 seconds.
+    pub(crate) fn relevant(&self, job: &Job, now: MonoTime) -> bool {
+        self.request.is_none_or(|request| {
+            request.turn == job.spec.authorized_by
+                || request.job == Some(job.id)
+                || now.0.saturating_sub(request.at.0) >= TOPIC_NS
+        })
+    }
+
+    /// Keep the original Markdown, counting the bytes each character can take on the wire.
+    pub(crate) fn show_answer(&mut self, text: &str) {
+        let mut room = ANSWER_MAX_BYTES.saturating_sub(CUT.len());
+        let mut answer = String::new();
+        for c in text.chars() {
+            let bytes = match c {
+                '\0'..='\x1f' => 6,
+                '\\' | '"' => 2,
+                _ => c.len_utf8(),
+            };
+            let Some(left) = room.checked_sub(bytes) else {
+                answer.push_str(CUT);
+                break;
+            };
+            room = left;
+            answer.push(c);
+        }
+        let panel = Some(Untrusted::new(answer));
+        if self.answer != panel {
+            self.answer = panel;
+            self.sent = None;
+        }
+    }
+
     /// Shows `text` as a new line belonging to `owner`; empty text changes nothing.
     pub(crate) fn show(&mut self, owner: Owner, text: &str) {
         let text = text.trim();
@@ -127,7 +187,20 @@ const fn layout(config: HudConfig) -> HudLayout {
 impl Core {
     /// After every step: sends the HUD state when it changed.
     pub(crate) fn refresh_hud(&mut self, cx: &mut Cx<'_>) {
-        let state = HudState {
+        // Follow addressed requests from both routes, including fast commands. The caller
+        // may reuse the output vector, so look only at events emitted by this step.
+        let added = usize::try_from(cx.seq.saturating_sub(self.seq)).unwrap_or_default();
+        for effect in cx.effects.iter().rev().take(added) {
+            if let Effect::Emit(BusEvent::TurnStarted {
+                authority: TurnAuthority::Addressed, ..
+            }) = &effect.body
+                && let Some(turn) = effect.ctx.turn
+            {
+                self.hud.request = Some(Request { turn, at: cx.now, job: None });
+                break;
+            }
+        }
+        let mut state = HudState {
             v: STATE_VERSION,
             layout: layout(self.config.config.hud),
             mic: self.mic_state(),
@@ -148,8 +221,10 @@ impl Core {
         if self.hud.sent.as_ref() == Some(&state) {
             return;
         }
-        cx.push(TraceCtx::default(), Effect::Hud(Box::new(state.clone())));
-        self.hud.sent = Some(state);
+        // Clone the larger panel only when there is a state to send.
+        self.hud.sent = Some(state.clone());
+        state.panel = self.hud.answer.clone().map(HudPanel::Markdown);
+        cx.push(TraceCtx::default(), Effect::Hud(Box::new(state)));
     }
 }
 

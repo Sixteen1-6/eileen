@@ -309,6 +309,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-core::tests::router::*`, `eileen-core::tests::fan_out::*`,
   `eileen-core::tests::apps::*`, `eileen-core::tests::refusals::*`, and the new cases in
   `eileen-core::tests::steering` and `eileen-core::lifecycle::tests`.
+- `wp1/deep-answer` covers acceptance 7 (section 2.3). A completed `DeepAnswer` goes to the
+  HUD's Markdown panel. The core speaks up to two sentences once, at arrival, only when the
+  conversation is quiet and speech is available. For 20 s after another addressed request the
+  answer stays on screen unless that request focused or steered the same job. No completion
+  announcement waits for a pause or an unmute. An anticipated lookup leaves only a hint.
+  The panel has 32 KiB after JSON escaping and the completion event keeps the whole result.
+  `eileen-sim::it::jobs::deep_answer` exercises both arrival times after the fast reply, a
+  duplicate result, mute, a change of topic, a focus request and an anticipated lookup. The
+  cache and its follow-ups belong to acceptance 12.
 - `amend/wp1-speech-reload` again (#188), from review of #146's merged text.
   Section 6.4 has `wp2/speech-transport` answer `HangDumpThenKill` with the kill alone, and
   spawn the process again only on the core's `Restart`, as section 6.3 and D81 have it; #178's

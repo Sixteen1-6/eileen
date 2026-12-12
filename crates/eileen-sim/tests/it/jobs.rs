@@ -2,7 +2,11 @@
 //! parallel jobs and reroute: three jobs dispatched in three turns run side by side, a steer
 //! reaches the bound session of one, a spoken "cancel" names another, a fan-out of three
 //! agents ends once after one of them moved to a stronger model, and each job ends in exactly
-//! one terminal state, with every invariant the world checks holding at each step.
+//! one terminal state, with every invariant the world checks holding at each step. The
+//! two-speed answer has its own cases in `deep_answer`.
+
+#[cfg(test)]
+mod deep_answer;
 
 use eileen_contracts::bus::{BusEvent, CancelSource, SpeakCause};
 use eileen_contracts::core_io::{Effect, Input, UserInput};
@@ -42,6 +46,10 @@ fn say(world: &mut World, n: u64, text: &str) {
     let turn = TurnId::from_parts(world.now_ms(), u128::from(n));
     step(world, Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
     settle(world, 400);
+    finish_saying(world, turn, text);
+}
+
+fn finish_saying(world: &mut World, turn: TurnId, text: &str) {
     step(
         world,
         Input::Voice(VoiceEvent::EndOfTurn {
