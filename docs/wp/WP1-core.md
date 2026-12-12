@@ -309,6 +309,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-core::tests::router::*`, `eileen-core::tests::fan_out::*`,
   `eileen-core::tests::apps::*`, `eileen-core::tests::refusals::*`, and the new cases in
   `eileen-core::tests::steering` and `eileen-core::lifecycle::tests`.
+- `wp1/job-deadlines` covers invariant 4 in item 2 of Next. After each step the simulator
+  checks for one terminal event matching the saved state within 60 s of acceptance plus 10 s
+  for a kill, and allows a running worker job at most 5 s without its session. The 60 s
+  deadline belongs to the simulator. Checks 5 and 12 remain open.
 - `amend/wp1-speech-reload` again (#188), from review of #146's merged text.
   Section 6.4 has `wp2/speech-transport` answer `HangDumpThenKill` with the kill alone, and
   spawn the process again only on the core's `Restart`, as section 6.3 and D81 have it; #178's

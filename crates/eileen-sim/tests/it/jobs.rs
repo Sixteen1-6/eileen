@@ -101,6 +101,27 @@ fn accepted_jobs(all: &[BusEvent]) -> Vec<(JobId, String)> {
         .collect()
 }
 
+#[test]
+fn a_live_worker_that_never_finishes_in_time_breaks_invariant_four() {
+    let mut world = world();
+    world.set_worker_ms(120_000);
+    world.script_brain(
+        BrainReply::text(&["Starting it now. "]).dispatching("the report", "write the report"),
+    );
+    say(&mut world, 1, "Eileen, start the report");
+    settle(&mut world, 3_000);
+    let job = accepted_jobs(&events(&world))[0].0;
+    let broken = world
+        .settle(90_000)
+        .into_iter()
+        .find_map(|step| step.violation)
+        .expect("a live worker cannot keep its job open past the deadline and kill bound");
+    assert_eq!(broken.number, 4, "{broken}");
+    assert!(broken.detail.contains(&job.to_string()), "{broken}");
+    assert_eq!(world.eileen_use().workers, 1);
+    assert_eq!(ends(&events(&world), job), 0);
+}
+
 /// Three jobs dispatched in three turns, each running when the next starts; returns them,
 /// with their names, in accept order.
 fn start_three(world: &mut World) -> Vec<(JobId, String)> {

@@ -166,6 +166,8 @@ pub struct World {
     next_reading_ms: u64,
     /// Worker sessions started and not yet exited, which hold memory.
     sessions: BTreeSet<WorkerSessionId>,
+    /// Job deadlines, terminal states and time without a live worker (invariant 4).
+    jobs: invariants::JobWatch,
     /// The fault points and every fault that fired.
     faults: Faults,
     /// The random numbers the parts draw their pace from (the brain's delays and dispatches).
@@ -257,6 +259,7 @@ impl World {
             pc,
             next_reading_ms: MEMORY_SAMPLE_MS,
             sessions: BTreeSet::new(),
+            jobs: invariants::JobWatch::default(),
             faults: Faults::off(),
             parts_rng,
             speech_queue: Vec::new(),
@@ -576,6 +579,7 @@ impl World {
         let mut effects = Vec::new();
         self.core.step(mono, &mut self.core_rng, envelope, &mut effects);
         let count = effects.len();
+        let first_effect = self.effects.len();
         for effect in effects {
             self.hash.record(&serde_json::to_vec(&effect).unwrap_or_default());
             self.apply_effect(effect);
@@ -584,7 +588,7 @@ impl World {
             self.bus.take();
         }
         self.faults.sync(self.seq);
-        let violation = self.check();
+        let violation = self.check(first_effect);
         let status =
             violation.as_ref().map_or_else(|| "ok".to_owned(), |v| format!("FAIL {}", v.number));
         let line = format_line(self.steps, self.now_ms, &label, count, &status);
@@ -787,7 +791,15 @@ impl World {
     }
 
     /// Every invariant the world checks, in number order; the first broken one.
-    fn check(&self) -> Option<Violation> {
+    fn check(&mut self, first_effect: usize) -> Option<Violation> {
+        if let Err(violation) = invariants::jobs_end_on_time(
+            &mut self.jobs,
+            self.now_ms,
+            &self.effects[first_effect..],
+            &self.sessions,
+        ) {
+            return Some(violation);
+        }
         let queue_max = usize::try_from(self.profile.speech_queue_max).unwrap_or(usize::MAX);
         invariants::bus_events_are_attributed(&self.published, &self.bus.delivered)
             .and_then(|()| {

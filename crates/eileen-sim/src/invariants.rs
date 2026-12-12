@@ -1,4 +1,7 @@
-//! The invariants of BUILD.md section 4.7, each a named function over what the run produced so
+//! The invariants of BUILD.md section 4.7. After each step the world checks that jobs keep a
+//! live worker when required and end once, on time (4, `jobs_end_on_time`).
+//!
+//! Each invariant is a named function over the events and effects the run has produced so
 //! far. Their numbers are the section's, which regressions and acceptance lines cite. The world
 //! checks 6, 8, 10 and 13 after every step ([`CHECKED`]); `turn::exhaustive` checks 2, 3, 9 and
 //! 10 after every input it enumerates ([`EXHAUSTIVE`]). WP1 adds the others.
@@ -40,15 +43,18 @@ use eileen_trace::{EventRecord, SpanRecord};
 use serde_json::Value;
 
 mod audio;
+mod jobs;
 
 pub use audio::{
     AudioEvent, AudioRecord, BargeInWatch, CAPTURE_STOPS_MS, HEARD_MARKER, Handed, HeardWatch,
     MuteWatch, ONSET_TO_SILENCE_MS, OverlapWatch, PAUSE_BY_WINDOW, PAUSE_RESOLVES_MS, WINDOW_MS,
     barge_in_pauses_in_time, heard_prefix_matches_playback, nothing_sounds_while_muted,
 };
+pub(crate) use jobs::{JobWatch, jobs_end_on_time};
 
 /// The invariants the world checks after every step, by number and name.
 pub const CHECKED: &[(u8, &str)] = &[
+    (4, "jobs_end_on_time"),
     (6, "bus_events_are_attributed"),
     (8, "children_restart_with_bounded_backoff"),
     (10, "utterances_do_not_overlap"),
@@ -133,7 +139,7 @@ pub fn bus_events_are_attributed(
                     event.seq
                 ));
             }
-            if is_terminal(&event.body) {
+            if jobs::terminal(&event.body).is_some() {
                 ended_jobs.insert(job);
             }
         }
@@ -437,17 +443,6 @@ const fn is_turn_event(event: &BusEvent) -> bool {
     matches!(
         event,
         BusEvent::TurnStarted { .. } | BusEvent::Heard { .. } | BusEvent::TurnRouted { .. }
-    )
-}
-
-/// A job's terminal events.
-const fn is_terminal(event: &BusEvent) -> bool {
-    matches!(
-        event,
-        BusEvent::JobCompleted { .. }
-            | BusEvent::JobFailed { .. }
-            | BusEvent::JobCancelled { .. }
-            | BusEvent::JobInterrupted { .. }
     )
 }
 
