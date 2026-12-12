@@ -371,11 +371,11 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `eileen-record::it::round_trip::stubs_resolve_to_exactly_the_value_written_through_the_disk_store`
   and `eileen-contracts::it::wire::a_written_float_reads_back_exactly` pass in CI with the
   feature reaching every crate through the root entry alone.
-- Next for WP3, issue #186, now that #185 is closed: in `eileen-stub-harness`, `round_trips` in
-  `fuzz_entry` compares a `stub_script` line's value before and after a print-and-parse round
-  trip with `before == after`, and `same`, which lets two floats differ by up to
-  `8 * f64::EPSILON` relative, goes with its doc comment. If the owner declines #157 and its
-  root entry is reverted, the tolerance's reason holds again and #186 closes unchanged.
+- `wp3/stub-roundtrip-exact` (#186) makes the `stub_script` fuzz target compare each line's
+  JSON value exactly after printing and parsing it. Since #157, the workspace enables
+  `float_roundtrip` in every build. Unit tests in `eileen-stub-harness::fuzz_entry::tests`
+  cover the float that exposed the rounding error in #157 and reject a change in an event's
+  cost from `0.30000000000000004` to `0.3`, which the old tolerance accepted.
 
 ## Surprises
 
