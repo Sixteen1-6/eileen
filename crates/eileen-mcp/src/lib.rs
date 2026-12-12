@@ -7,8 +7,8 @@
 //! - Everything that knows rmcp: the sidecar servers, the core's clients with deadlines,
 //!   heartbeats and restart with backoff, and the shim's side of section 3.3.9.
 //! - [`handshake`]: the stub shim's answers to `server/discover`, `initialize` and `tools/list`.
-//! - The `mcp_client_message`, `mcp_tool_arguments` and `dispatch_line` fuzz targets' entries
-//!   (`fuzz_entry`).
+//! - The `fuzz_entry` functions for `mcp_handshake`, `mcp_client_message`, `mcp_tool_arguments`
+//!   and `dispatch_line`.
 //!
 //! # Does not own
 //!
@@ -24,6 +24,8 @@
 //!   `handshake::tests::the_discover_probe_gets_method_not_found`,
 //!   `handshake::tests::initialize_names_the_server_and_the_protocol_version` and
 //!   `handshake::tests::the_tool_list_is_empty`).
+//! - For a boolean, array or object id, the stub returns `-32600` with a null id
+//!   (`handshake::tests::malformed_ids_get_invalid_request_with_a_null_id`).
 //!
 //! # Boundaries
 //!
@@ -38,8 +40,10 @@
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-mcp`.
-//! - Layers: unit tests for the handshake; WP2 adds the client against stand-in sidecars, the
-//!   shuttle test of a dropped shim pipe, and the three fuzz targets.
+//! - Layers: unit tests for the handshake and every byte prefix of each `mcp_handshake` seed.
+//!   `it::fuzz_corpus` replays the corpus and regressions through the fuzz entry on every OS.
+//!   WP2 adds the client against stand-in sidecars, the shuttle test of a dropped shim pipe
+//!   and the other three fuzz targets.
 //! - A bug here starts as a session whose `system/init` lists no `eileen` server.
 //!
 //! # Traps
