@@ -604,16 +604,18 @@ impl Core {
             self.interrupt_brain(cx);
         }
         let relevant = self.hud.relevant(job, cx.now);
-        let notice = !relevant && self.can_speak();
+        let brief = if relevant && self.turns.quiet() && self.can_speak() {
+            announce::better_answer(summary)
+        } else {
+            None
+        };
+        // An answer shown but not spoken gets a short line at the next pause. A user already
+        // talking while the request is current keeps the floor, and the answer stays on the HUD
+        // alone (acceptance 7).
+        let talking = relevant && self.turns.hearing().is_some();
+        let notice = brief.is_none() && !talking && self.can_speak();
         self.announcements.panel_notice(notice.then_some(job.id));
-        if relevant
-            && self.turns.quiet()
-            && self.can_speak()
-            && let Some(line) = announce::better_answer(summary)
-        {
-            return Delivery::Reply(line);
-        }
-        Delivery::Silent
+        brief.map_or(Delivery::Silent, Delivery::Reply)
     }
 
     /// The job reaches its terminal state once, with its event, row, session's end, message

@@ -270,6 +270,12 @@ impl Turns {
         self.thinking
     }
 
+    /// The turn the user is speaking, if any, even while Eileen speaks or the brain thinks.
+    #[must_use]
+    pub const fn hearing(&self) -> Option<TurnId> {
+        self.hearing
+    }
+
     /// The user began speaking `turn`.
     pub const fn speech_started(&mut self, turn: TurnId) {
         if !self.muted {

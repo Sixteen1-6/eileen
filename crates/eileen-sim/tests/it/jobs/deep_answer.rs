@@ -128,6 +128,45 @@ fn talking_keeps_the_answer_on_the_hud() {
 }
 
 #[test]
+fn an_answer_during_the_fast_reply_leaves_a_notice() {
+    let mut world = world();
+    world.set_worker_ms(WORK_MS);
+    let reply = ["I'm checking the hours. ", "It can take a minute. ", "I'll tell you. "];
+    world.script_brain(BrainReply::text(&reply).dispatching_args(lookup()));
+    say(&mut world, 1, "Eileen, where can I eat?");
+    let bound = |world: &World| {
+        world.effects().iter().any(|e| matches!(e.body, Effect::Worker(_, WorkerCmd::Bind(_))))
+    };
+    for _ in 0..40 {
+        if bound(&world) {
+            break;
+        }
+        settle(&mut world, 50);
+    }
+    let all = events(&world);
+    assert!(bound(&world), "the worker has its task");
+    assert!(all.iter().any(|e| matches!(e, BusEvent::Speaking { .. })), "the fast reply started");
+    assert!(!all.iter().any(|e| matches!(e, BusEvent::SpeakingStopped { .. })), "still speaking");
+    let session = session_of(&world, accepted_jobs(&all)[0].0).expect("a deep worker");
+    let from = world.effects().len();
+    step(&mut world, answer(session));
+    assert_eq!(panel_since(&world, from), Some(ANSWER), "the details at arrival");
+    settle(&mut world, 10_000);
+    let spoken = spoken_since(&world, from);
+    assert_eq!(spoken.last(), Some(&NOTICE), "a short line once the fast reply ends");
+    assert!(!spoken.contains(&SPOKEN), "never both answers in full");
+}
+
+#[test]
+fn a_screen_only_answer_leaves_a_notice() {
+    let (mut world, session) = waiting(world());
+    let from = world.effects().len();
+    step(&mut world, result(session, "---hud---\n[Menu](https://example.org/menu)"));
+    settle(&mut world, 5_000);
+    assert_eq!(spoken_since(&world, from), [NOTICE], "the user hears that it arrived");
+}
+
+#[test]
 fn silence_allows_two_sentences_once() {
     let (mut world, session) = waiting(world());
     let from = world.effects().len();

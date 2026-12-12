@@ -52,9 +52,9 @@
 //! - A deep answer goes to the HUD's panel and replaces its turn's fast reply when no clause of
 //!   that reply has arrived. It is spoken at most once, as up to two sentences at arrival, and
 //!   only when the conversation is quiet, speech is available and the topic has not moved;
-//!   after a change of topic only a short notice waits for a pause (simulator invariant 11).
-//!   An anticipated lookup starts only when enabled, once per answered deep question and below
-//!   the plan threshold, and its result is never spoken (section 2.3).
+//!   otherwise a short notice waits for a pause, unless the user is talking while the request
+//!   is current. An anticipated lookup starts only when enabled, once per answered deep
+//!   question and below the plan threshold, and its result is never spoken (section 2.3).
 //! - The speech process is started on the core's first step. A missed heartbeat (none for 5 s
 //!   from its `Ready` or the latest `Heartbeat`) or no `Ready` within 120 s of a `Start` or
 //!   `Restart` gets `HangDumpThenKill`; every `Restart` waits a backoff step of 1 s doubling to

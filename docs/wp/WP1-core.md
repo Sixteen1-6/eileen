@@ -312,9 +312,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - `wp1/deep-answer` covers acceptance 7 (section 2.3). A deep answer replaces the dispatching
   turn's fast reply if its first clause has yet to arrive. The core speaks up to two sentences
   once, in quiet, and leaves the details on the HUD; sentence ends count through closing
-  quotes, brackets and Markdown marks. A user already talking keeps the floor and the answer
-  goes to the HUD only. For 20 s after an unrelated request, only a short notice about the
-  panel waits for a second of quiet. Focusing or steering the job keeps it relevant. Closing
+  quotes, brackets and Markdown marks. A user already talking while the request is current
+  keeps the floor, and the answer goes to the HUD only. An answer that arrives while Eileen speaks, that has no spoken part,
+  or that comes within 20 s of an unrelated request leaves a short notice about the panel for
+  the next second of quiet instead. Focusing or steering the job keeps it relevant. Closing
   or replacing the panel cancels its notice, as does losing speech or muting, and a closed
   panel stays closed through later HUD changes. The panel has 32 KiB after JSON escaping and
   the completion event keeps the whole result. A blank result leaves the panel intact and
