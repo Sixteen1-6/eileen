@@ -103,16 +103,8 @@ The parts of the audio series, in merge order, as each opens:
    an audio frame from a borrowed window, so the ring needs no copy. The `Hello`'s token is a
    `SessionToken`, like the dispatcher pipe's. Evidence: the unit and property tests in
    `eileen_contracts::speech::codec`.
-   The `speech_frame` fuzz entry stays a stub in this part, since the target is `eileen-speech`'s
-   and this part changes only the contracts. Whichever WP4 part lands first after it, from either
-   series, points `eileen_speech::fuzz_entry::speech_frame` at `FrameReader` (all three readers,
-   reporting `Err` when one takes more than it was given, needs more than a PCM body, or returns
-   a different error after its first), with a seed corpus. The entry stays
-   in `eileen-speech`, as BUILD.md section 4.7's table gives the target to WP4, though the parser
-   is in `eileen-contracts`; `fuzz/AGENTS.md` said "the neutral crate that owns the parser", and
-   `amend/wp4-audio-settled` writes there the rule #136 proposed. The audio series' parts changed
-   only `eileen-audio`, so the entry is still WP0's stub; the speech series' first part, which
-   changes `eileen-speech`, points it at `FrameReader` with the seed corpus.
+   The codec stays in `eileen-contracts`. WP4 owns its fuzz target in `eileen-speech`
+   (BUILD.md section 4.7).
 2. `wp4/s1-audio-transport` (#140, merged 2026-11-01): defines what WP2's
    `wp2/speech-transport` builds against, so it merges early. In `eileen-audio`: the `SpeechTransport` trait (`accept` a verified connection
    within a deadline, `close` one the component is done with), with std types only, as section
@@ -271,12 +263,25 @@ The amendment after the connection part:
   (`fuzz/AGENTS.md` and `fuzz/README.md`, #136). Evidence: the sources each change cites, read
   on `main`, listed in its pull request.
 
+`wp4/fuzz-speech-frame` feeds each input to all three `FrameReader` modes in pieces. It checks
+that a reader makes progress within the bytes supplied, needs at most a PCM body and keeps
+its first error. Each complete frame must encode and decode to the same value, since JSON
+spacing can change. In `eileen-speech`, `it::fuzz_corpus` replays the seeds and any regressions
+and checks a byte-for-byte round trip for one seed of every kind. The ten-minute Linux fuzz
+run for acceptance 8 is still due.
+
 The speech series has not opened yet. When it does, `tts.synth` cannot take its remote `speak`
 parent from the command frame, since the audio component sends `span` 0 until the plan settles
 how the core's span id reaches it; so the series builds no span against that parent before then,
 which would fail the span-parent check in every simulation run.
 
 ## Surprises
+
+- The `speech_frame` target found a `Hello` that reads but cannot be written. Serde accepts
+  a one-element JSON array as the body. With 245 ASCII bytes in the token the array takes
+  249 bytes, but the object the encoder writes takes 257, one over `HELLO_BODY_MAX`.
+  `it::fuzz_corpus::the_entry_reports_a_hello_that_outgrows_its_limit` checks that the
+  target reports this and accepts the 244-byte case. The codec is unchanged.
 
 - `assert_no_alloc`, the observability report's reference design, is BSD-1-Clause, which
   `deny.toml`'s allow list lacks, and the allocator the report proposed writing instead needs the
