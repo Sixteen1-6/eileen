@@ -21,7 +21,7 @@
 //!   installer's layout, with its version and the D77 floor ([`locate::MIN_CLI`]).
 //! - `eileen doctor claude` ([`cli::doctor`]): the CLI found, its version, `claude auth status`
 //!   by exit code, the running sessions' versions and the toolchains a worker sees.
-//! - The `stream_json_line` and `control_message` fuzz targets' entries (`fuzz_entry`).
+//! - The `stream_json_line`, `control_message` and `cli_locate` targets in `fuzz_entry`.
 //!
 //! # Does not own
 //!
@@ -113,7 +113,7 @@
 //!   against a scripted probe runner, its supervised runner against
 //!   this test binary run again as a chatty child
 //!   (`cli::doctor::tests::the_supervised_runner_reads_a_real_child_to_its_exit`: exit code,
-//!   the 4 KB cap on standard output, standard error drained), the two fuzz targets with their
+//!   the 4 KB cap on standard output, standard error drained), the three fuzz targets with their
 //!   corpora replayed in `it::fuzz_corpus`, and `real_claude::` tests on the owner's PC
 //!   (`it::real_claude`: the worker's start against the signed-in CLI). The
 //!   kill when a probe's deadline passes is dropping the supervised child, which
@@ -126,9 +126,9 @@
 //!
 //! - The real executable is resolved through the npm shim or the native layout, never the
 //!   desktop app's copy. npm writes `claude.cmd`, `claude.ps1` and a shell script side by side;
-//!   the `.cmd` and `.ps1` name the package's `bin\claude.exe` relative to their own folder
-//!   (`%dp0%`, `$basedir`), and an older package's shim runs `cli.js` through node instead,
-//!   which is no executable Eileen can supervise.
+//!   the `.cmd` and `.ps1` quote paths relative to their folder (`%dp0%`, `%~dp0`, `$basedir`).
+//!   Only a legacy shim naming the package's `cli.js` can fall back to `bin\claude.exe`.
+//!   A broken executable reference rules out that fallback.
 //! - `claude auth status` prints the account's email and organisation, so the doctor reads its
 //!   exit code only: standard output is null, and standard error is drained and dropped
 //!   (`ChildSpec::raw_stderr`), since the supervisor would otherwise forward each line into

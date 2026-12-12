@@ -179,7 +179,7 @@ pub struct World {
     effects: Vec<Envelope<Effect>>,
     published: Vec<Envelope<BusEvent>>,
     /// The inputs, effects and playback callbacks in time order (invariants 2, 3 and 9), kept
-    /// only once a test asks for them ([`World::record_audio`], which says which callbacks).
+    /// when a test or regression asks for them ([`World::record_audio`]).
     audio: Option<Vec<AudioRecord>>,
     bus: Bus,
     inputs: Vec<InputRecord>,
@@ -310,9 +310,8 @@ impl World {
         &self.effects
     }
 
-    /// Keeps the audio trace from now on. Runs do not keep it by default: it holds a record
-    /// for every input and effect and for most 10 ms callbacks, and the per-step check does
-    /// not read it.
+    /// Keeps the audio trace for invariant 3. Tests and regression replays opt in from
+    /// the first step so seeded runs need not keep every playback callback.
     pub fn record_audio(&mut self) {
         self.audio.get_or_insert_with(Vec::new);
     }
@@ -549,9 +548,15 @@ impl World {
         self.due.pop(self.now_ms)
     }
 
-    /// Sets virtual time to `mono` (a replayed input's time), never backwards.
+    /// Moves to a recorded input's time. For invariant 3, run the device's callbacks,
+    /// discarding scheduled answers because the trace supplies the inputs to the core.
     pub fn set_time(&mut self, mono: MonoTime) {
-        self.now_ms = self.now_ms.max(mono.0 / NS_PER_MS);
+        let target = mono.0 / NS_PER_MS;
+        if self.audio.is_some() {
+            while self.advance(target.saturating_sub(self.now_ms)).is_some() {}
+        } else {
+            self.now_ms = self.now_ms.max(target);
+        }
     }
 
     /// One step: `input` into the core at the current virtual time.
@@ -598,10 +603,9 @@ impl World {
         MonoTime(self.now_ms.saturating_mul(NS_PER_MS))
     }
 
-    /// What an input does to the parts before the core sees it: a clause's samples reach the
-    /// device, a drained utterance (or one done with no clause) leaves the speech process and
-    /// the device, a child's exit is noted, and the speech process hears of its own `Ready` and
-    /// heartbeats.
+    /// Before the core sees an input, deliver clause samples to the device, retire drained
+    /// utterances and those with no clause, record child exits and pass `Ready` and heartbeats
+    /// to the speech process. Machine events go straight to the core.
     fn apply_input(&mut self, input: &Input) {
         match input {
             Input::Playback(PlaybackEvent::Drained { speak }) => {
@@ -648,7 +652,8 @@ impl World {
             | Input::Memory(_)
             | Input::Settings(_)
             | Input::Store(_)
-            | Input::Timer(_) => {}
+            | Input::Timer(_)
+            | Input::Machine(_) => {}
         }
     }
 
@@ -706,8 +711,7 @@ impl World {
             Effect::CancelTimer(id) => {
                 self.timers.remove(&id.0);
             }
-            // The parts that answer the rest (the other sidecars, the store, the learning store)
-            // arrive with the full core; their effects are recorded and hashed only.
+            // The world records and hashes these effects until it models their components.
             Effect::Hook(..)
             | Effect::ToolForward { .. }
             | Effect::ToolReply { .. }
@@ -715,7 +719,8 @@ impl World {
             | Effect::Settings(_)
             | Effect::Persist(_)
             | Effect::Incident(_)
-            | Effect::Notify(_) => {}
+            | Effect::Notify(_)
+            | Effect::Machine(_) => {}
         }
         self.effects.push(effect);
     }
@@ -789,7 +794,10 @@ impl World {
     /// Every invariant the world checks, in number order; the first broken one.
     fn check(&self) -> Option<Violation> {
         let queue_max = usize::try_from(self.profile.speech_queue_max).unwrap_or(usize::MAX);
-        invariants::bus_events_are_attributed(&self.published, &self.bus.delivered)
+        invariants::heard_prefix_matches_playback(self.audio())
+            .and_then(|()| {
+                invariants::bus_events_are_attributed(&self.published, &self.bus.delivered)
+            })
             .and_then(|()| {
                 invariants::children_restart_with_bounded_backoff(&self.children, self.now_ms)
             })
@@ -862,6 +870,9 @@ pub fn format_line(step: u32, now_ms: u64, input: &str, effects: usize, status: 
         write!(line, "{step:>6} {now_ms:>10} {column} {effects:>4} {status}");
     line
 }
+
+#[cfg(test)]
+mod pronouns;
 
 #[cfg(test)]
 mod tests {
