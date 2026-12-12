@@ -68,7 +68,14 @@ Every pull request also meets the rules section 6.1 sets for every package.
 
 ## Progress
 
-Not started.
+- `wp8/hud-text-layout` starts item 1 with the heard and spoken previews. In `eileen-hud`,
+  `text::fit_line` fits one row using the font widths and safe cut points supplied through
+  `TextMeasure`. It measures the ellipsis with the prefix because spacing can change at the
+  join. The six unit tests in `text::tests` use a fake font, including a 4 KiB line at three
+  widths with a limit of 14 width measurements each.
+- Next for item 1 is the layout of the mic, conversation ring and speech lines from `HudState`,
+  with draw-list snapshots. The renderer probe and idle measurements still need the owner's
+  Windows PC. No renderer has been chosen.
 
 ## Surprises
 
