@@ -74,3 +74,11 @@ fn wp0_pinned_exactly_the_slice_modules() {
     expected.sort();
     assert_eq!(by_wp0, expected, "the modules on slice S1's path");
 }
+
+#[test]
+fn wp8_pins_the_hud_contract() {
+    let listed = modules_toml().modules;
+    let hud = &listed["hud"];
+    assert_eq!(hud.pinned_by.as_deref(), Some("WP8"));
+    assert!(!hud.provisional, "changes to the HUD schema require an amendment");
+}

@@ -30,7 +30,7 @@ pinned_by = "WP5"
 
 [modules.hud]
 file = "src/hud.rs"
-provisional = true
+provisional = false
 pinned_by = "WP8"
 
 [modules.speech]

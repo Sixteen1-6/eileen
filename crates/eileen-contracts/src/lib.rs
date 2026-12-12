@@ -1,9 +1,9 @@
 //! The types every Eileen process, pipe, file and socket shares, with their JSON Schemas.
 //!
-//! One module per producing area (BUILD.md section 3.3). The modules on slice S1's path are
-//! pinned: their snapshots are the contract, and a change is an amendment. The rest are marked
-//! provisional in `modules.toml` and in their own module doc, and the package that owns their
-//! producer pins them in its first pull request.
+//! One module per producing area (BUILD.md section 3.3). WP0 pinned the modules on slice S1's
+//! path. Other modules stay provisional in `modules.toml` and their docs until the producing
+//! package pins them in its first pull request, as WP8 does for [`hud`]. Changing a pinned
+//! snapshot requires an amendment.
 //!
 //! # Owns
 //!
