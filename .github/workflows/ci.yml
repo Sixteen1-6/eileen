@@ -37,7 +37,7 @@ jobs:
       docs_only: ${{ steps.classes.outputs.docs_only }}
       scenarios_only: ${{ steps.classes.outputs.scenarios_only }}
       rust: ${{ steps.classes.outputs.rust }}
-      mesh: ${{ steps.every.outputs.mesh }}
+      mesh: ${{ steps.classes.outputs.mesh }}
       mesh_only: ${{ steps.classes.outputs.mesh_only }}
     steps:
       # Pull requests use the API. On main, paths-filter compares with the pre-push commit.
@@ -65,7 +65,8 @@ jobs:
               - '.github/**'
             mesh:
               - 'mesh/**'
-              - '.github/workflows/ci.yml'
+              - 'deny.toml'
+              - 'xtask/**'
       - name: Files outside the docs, scenarios and Mesh classes
         id: outside
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
@@ -86,12 +87,19 @@ jobs:
         id: classes
         env:
           EVENT_NAME: ${{ github.event_name }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
           EVERY_CLASS: ${{ steps.every.outputs.every_class }}
           MESH: ${{ steps.every.outputs.mesh }}
           NOT_MESH: ${{ steps.outside.outputs.not_mesh }}
           NOT_DOCS: ${{ steps.outside.outputs.not_docs }}
           NOT_SCENARIOS: ${{ steps.outside.outputs.not_scenarios }}
         run: |
+          # The PR files API stops at 3,000. An unseen path could select either lane.
+          if [ "$EVENT_NAME" = pull_request ] && [ "$CHANGED_FILES" -ge 3000 ]; then
+            EVERY_CLASS=true
+            NOT_MESH=true
+          fi
+          if [ "$EVERY_CLASS" = true ]; then MESH=true; fi
           docs_only=false
           scenarios_only=false
           if [ "$EVENT_NAME" = pull_request ] && [ "$EVERY_CLASS" = false ]; then
@@ -106,6 +114,7 @@ jobs:
           {
             echo "docs_only=$docs_only"
             echo "scenarios_only=$scenarios_only"
+            echo "mesh=$MESH"
             echo "mesh_only=$mesh_only"
             echo "rust=$rust"
           } >> "$GITHUB_OUTPUT"
@@ -135,7 +144,8 @@ jobs:
         run: cargo deny --locked check
       - name: Unused dependencies (cargo-machete)
         if: needs.plan.outputs.mesh_only != 'true'
-        run: cargo machete
+        # Machete walks directories recursively, including crates outside the workspace.
+        run: cargo machete crates xtask fuzz
       - name: No pending snapshot committed
         # The test jobs write insta's pending files under target/, so one in the tree came from
         # a hand copy, and no test would notice it (xtask test `ci_keeps_pending_snapshots`).
@@ -171,40 +181,40 @@ jobs:
       - name: Test the retained Node packages
         if: steps.import.outputs.present == 'true'
         run: |
-          packages=(mesh/cli)
+          # Companions import CLI helpers, which resolve dependencies from mesh/cli.
+          packages=(mesh/cli mesh/companions mesh/provider/reference-provider mesh/provider/example-provider)
+          # Include other retained suites without picking up CLI test fixtures or firmware.
+          for manifest in mesh/provider/e2e/package.json mesh/daemons/*/tools/package.json \
+              mesh/desktop/tool/*/package.json mesh/store/{agents,tools,viewers}/*/package.json \
+              mesh/store/agents/*/toolchain/package.json; do
+            [ -f "$manifest" ] || continue
+            has_test=$(jq '.scripts.test != null' "$manifest")
+            if [ "$has_test" = true ]; then packages+=("${manifest%/*}"); fi
+          done
           for package in "${packages[@]}"; do
             echo "Testing $package"
             (
               cd "$package"
-              npm ci
+              # Some Store packages use only Node's standard library and have no lockfile.
+              if [[ "$package" != mesh/store/* || -f package-lock.json ]]; then
+                npm ci --no-audit --no-fund
+              fi
+              if [ "$package" = mesh/companions ]; then
+                npm run build
+                npm run test:bundle
+              fi
               npm test
             )
           done
       - name: Check npm dependency licenses
         if: steps.import.outputs.present == 'true'
-        run: |
-          if [ -f mesh/eileen/license-check.mjs ]; then
-            node mesh/eileen/license-check.mjs
-          else
-            echo "Skipping the license check because mesh/eileen/license-check.mjs is absent."
-          fi
+        run: node mesh/eileen/license-check.mjs
       - name: Install the toolchain rust-toolchain.toml pins
         if: steps.import.outputs.present == 'true'
         run: rustup toolchain install --no-self-update && rustup show active-toolchain
       - name: Check Mesh hosts
         if: steps.import.outputs.present == 'true'
-        run: |
-          # Until the host check lands, only an unsupported selector or name may skip.
-          log="$RUNNER_TEMP/mesh-hosts.log"
-          status=0
-          cargo xtask lint-repo --check mesh-hosts 2>&1 | tee "$log" || status=$?
-          if [ "$status" = 2 ] && grep -Fxq \
-            -e 'xtask: lint-repo does not take `--check`' \
-            -e 'xtask: unknown check `mesh-hosts`' "$log"; then
-            echo "Skipping the Mesh host check because lint-repo does not yet support it."
-          else
-            exit "$status"
-          fi
+        run: cargo xtask lint-repo --check mesh-hosts
 
   logic-linux:
     name: logic-linux

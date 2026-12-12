@@ -201,6 +201,7 @@ mod tests {
         };
         let singles = [
             "Cargo.toml",
+            "Cargo.lock",
             "crates/eileen-core/Cargo.toml",
             "fuzz/Cargo.lock",
             "rust-toolchain.toml",
@@ -217,6 +218,10 @@ mod tests {
             "src/a.MD",
             "a.md/b.txt",
             "xtask/src/lib.rs",
+            "xtask/src/lint_repo/mesh_hosts.rs",
+            "xtask/tidy/hosts.toml",
+            "deny.toml",
+            "other/deny.toml",
             "Cargo.toml.orig",
             "scenarios/core/a/scenario.toml",
             "scenarios/README.md",
@@ -234,7 +239,7 @@ mod tests {
             assert_eq!(filter_hits(&steps, "not_mesh", &[path]), !in_mesh, "{path}");
             assert_eq!(
                 filter_hits(&steps, "mesh", &[path]),
-                in_mesh || path == ".github/workflows/ci.yml",
+                in_mesh || path == "deny.toml" || path.starts_with("xtask/"),
                 "{path}"
             );
             assert_eq!(
@@ -252,6 +257,72 @@ mod tests {
         ];
         for paths in sets {
             assert_eq!(classify(paths.iter().copied()), ci_classes(paths), "{paths:?}");
+        }
+    }
+
+    /// Feed the real filters into the workflow's Bash step. The event count can be larger
+    /// than the list of paths the API returned, even when every visible path is in Mesh.
+    #[cfg(unix)]
+    #[test]
+    fn ci_routes_mesh_and_rust_on_both_events() {
+        let ci = include_str!("../../../.github/workflows/ci.yml");
+        let steps = paths_filter_steps(ci);
+        let scratch = crate::repo::mem::ScratchGit::new("mesh-plan");
+        let check = |event: &str, paths: &[&str], count: usize, expected: [&str; 3]| {
+            scratch.write("outputs", "");
+            let mut plan = crate::workflows::bash_step("plan", "id: classes", "");
+            plan.current_dir(scratch.path());
+            plan.env("EVENT_NAME", event).env("CHANGED_FILES", count.to_string());
+            for filter in ["every_class", "mesh", "not_mesh", "not_docs", "not_scenarios"] {
+                plan.env(
+                    filter.to_ascii_uppercase(),
+                    filter_hits(&steps, filter, paths).to_string(),
+                );
+            }
+            let output = plan.output().expect("run the plan step");
+            assert!(output.status.success(), "plan failed: {output:?}");
+            let lines = std::fs::read_to_string(scratch.path().join("outputs")).unwrap();
+            for expected in expected {
+                assert!(
+                    lines.lines().any(|line| line == expected),
+                    "{event} ({count}) {paths:?} expected {expected}, got {lines}"
+                );
+            }
+        };
+        let mesh_only = ["mesh=true", "mesh_only=true", "rust=false"];
+        let both = ["mesh=true", "mesh_only=false", "rust=true"];
+        let rust_only = ["mesh=false", "mesh_only=false", "rust=true"];
+        let neither = ["mesh=false", "mesh_only=false", "rust=false"];
+        for event in ["pull_request", "push"] {
+            for path in ["mesh/cli/index.ts", "mesh/README.md", "mesh/tui/Cargo.toml"] {
+                check(event, &[path], 1, mesh_only);
+                check(event, &[path, "xtask/src/lib.rs"], 2, both);
+                check(event, &[path, "crates/eileen-core/src/lib.rs"], 2, both);
+            }
+            for path in [
+                "deny.toml",
+                "xtask/src/lint_repo.rs",
+                "Cargo.toml",
+                "Cargo.lock",
+                "rust-toolchain.toml",
+                ".cargo/config.toml",
+                ".config/nextest.toml",
+                ".github/workflows/ci.yml",
+                ".github/x.md",
+            ] {
+                check(event, &[path], 1, both);
+            }
+            check(event, &["crates/eileen-core/src/lib.rs"], 1, rust_only);
+            for path in ["docs/guide.md", "scenarios/example/a.toml"] {
+                check(event, &[path], 1, if event == "push" { rust_only } else { neither });
+            }
+        }
+        check("pull_request", &["mesh/a"], 2999, mesh_only);
+        check("push", &["mesh/a"], 3000, mesh_only);
+        for path in ["mesh/a", "mesh/README.md", "docs/x.md", "scenarios/x"] {
+            for count in [3000, 3001] {
+                check("pull_request", &[path], count, both);
+            }
         }
     }
 

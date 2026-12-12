@@ -213,6 +213,11 @@ which failed on its second case (`-6.481044486608049e-108` read back one unit in
 off), passed with `-p eileen-record` added to the same command, and passed alone with #157's root
 entry. Since #194, the test's pass in CI depends on the root entry alone.
 
+`wp12/node-lane` amends WP0's workflow and xtask for [Mesh](../BUILD.md#613-wp12-mesh-agents-on-every-computer).
+The lane skips its checks until the subtree arrives. The import needs the retained package
+tests, `mesh/eileen/license-check.mjs` and the `mesh-hosts` selector in `lint-repo` to pass.
+The workflow fixtures exercise both events and the aggregate before the import.
+
 ## Acceptance records
 
 Acceptance 4 (its fake-memory half), 5, 6 and 12 passed in pull request #73's CI run on its

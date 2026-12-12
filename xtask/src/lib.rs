@@ -29,10 +29,13 @@
 //!   `cargo_run::tests::the_desktop_filter_is_nextests`).
 //! - `ci.yml`'s cache-saving jobs keep only the pinned toolchain and date their artifacts before
 //!   `main` saves, and only `main` prunes superseded caches (tests in `workflows::tests`).
-//! - Every `ci.yml` job that runs tests sets `INSTA_UPDATE=new` and `INSTA_PENDING_DIR` for all
+//! - Every `ci.yml` job that runs Rust tests sets `INSTA_UPDATE=new` and `INSTA_PENDING_DIR` for all
 //!   its steps and, after its tests, keeps the pending snapshots a failure leaves under `target/`;
 //!   nextest's `ci` profile runs on after a failure; `hygiene` rejects a pending file committed
 //!   to the tree (tests in `workflows::tests::pending`, each rule also shown failing on a fixture).
+//! - Mesh runs its package, license and host checks once imported. At the PR file limit,
+//!   CI runs both Mesh and Rust (tests in `workflows::tests::mesh` and
+//!   `pr_meta::classes::tests::ci_routes_mesh_and_rust_on_both_events`).
 //! - `logic-linux` and `windows-clippy` run clippy over every target and then over libraries and
 //!   binaries alone, which lints the configuration that ships, without the features only
 //!   dev-dependencies turn on (test
@@ -52,6 +55,7 @@
 //!   itself compiles before the guard can run).
 //! - Layers: unit tests over in-memory trees and repositories for every check, the guard with
 //!   fake memory and a manual clock, and scratch git repositories (they need `git` on `PATH`).
+//!   On Unix, the Mesh workflow fixtures run the shell steps with `timeout`, Bash and `jq`.
 //! - A bug here starts as a fixture test: a tree, description or memory reading misjudged.
 //!
 //! # Traps
