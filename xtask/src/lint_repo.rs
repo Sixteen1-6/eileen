@@ -121,8 +121,8 @@ pub(crate) trait Tree {
     fn files(&self) -> &[String];
     /// A file's text, or `None` when it does not exist or is not UTF-8 (a binary file).
     fn read(&self, path: &str) -> Result<Option<String>, TreeError>;
-    /// Like `read`, skipping files over `limit` bytes instead of reading a prefix.
-    fn read_bounded(&self, path: &str, limit: u64) -> Result<Option<String>, TreeError>;
+    /// A byte stream for checks that need to bound their input before decoding it.
+    fn reader(&self, path: &str) -> Result<Box<dyn Read + '_>, TreeError>;
 }
 
 /// The working tree on disk, walked once when opened.
@@ -158,8 +158,13 @@ fn walk(root: &Path, prefix: &str, scope: Scope, files: &mut Vec<String>) -> Res
             .map_err(|error| TreeError(format!("cannot stat {prefix}{name}: {error}")))?;
         let path = format!("{prefix}{name}");
         if kind.is_dir() {
-            // A folder named target in the imported sources can contain upstream text.
-            let build_output = name == "target" && !prefix.starts_with("mesh/");
+            // Only the host inventory needs imported directories named target. Cargo puts its
+            // output beside the manifest or marks a custom output directory with a cache tag.
+            let build_output = name == "target"
+                && (scope == Scope::All
+                    || dir.join("Cargo.toml").is_file()
+                    || entry.path().join("CACHEDIR.TAG").is_file()
+                    || entry.path().join(".rustc_info.json").is_file());
             if !build_output && !matches!(name.as_str(), "node_modules" | ".git") {
                 walk(root, &format!("{path}/"), scope, files)?;
             }
@@ -183,24 +188,13 @@ impl Tree for FsTree {
         }
     }
 
-    fn read_bounded(&self, path: &str, limit: u64) -> Result<Option<String>, TreeError> {
+    fn reader(&self, path: &str) -> Result<Box<dyn Read + '_>, TreeError> {
         let file = self.root.join(path);
         let failed = |error| TreeError(format!("cannot read {path}: {error}"));
-        let meta = file.symlink_metadata().map_err(failed)?;
-        if !meta.is_file() || meta.len() > limit {
-            return Ok(None);
+        if !file.symlink_metadata().map_err(failed)?.is_file() {
+            return Err(TreeError(format!("cannot scan {path}: expected a regular file")));
         }
-        // The file can grow after the size check. Read one extra byte to detect that case.
-        let mut bytes = Vec::new();
-        fs::File::open(file)
-            .map_err(failed)?
-            .take(limit.saturating_add(1))
-            .read_to_end(&mut bytes)
-            .map_err(failed)?;
-        if bytes.len() as u64 > limit || bytes.contains(&0) {
-            return Ok(None);
-        }
-        Ok(String::from_utf8(bytes).ok())
+        Ok(Box::new(fs::File::open(file).map_err(failed)?))
     }
 }
 
@@ -220,34 +214,39 @@ enum LintError<'a> {
 
 /// Findings from the entire suite for the individual checks' fixture tests.
 #[cfg(test)]
-fn run(tree: &dyn Tree) -> Result<Vec<Finding>, TreeError> {
-    Ok(inspect(tree, Scope::All)?.findings)
+fn run(tree: &impl Tree) -> Result<Vec<Finding>, TreeError> {
+    Ok(inspect(tree, Some(tree))?.findings)
 }
 
-/// Runs the selected checks over `tree`, sorting findings by check, file and line.
-fn inspect(tree: &dyn Tree, scope: Scope) -> Result<Report, TreeError> {
+/// The numbered checks keep their own view of the tree, excluding every target directory.
+fn inspect<T: Tree>(mesh: &T, numbered: Option<&T>) -> Result<Report, TreeError> {
     let mut findings = Vec::new();
-    if scope == Scope::All {
+    let hosts = mesh_hosts::check(mesh, &mut findings)?;
+    let mut files = mesh.files().iter().filter(|path| path.starts_with("mesh/")).count();
+    let scope = if let Some(tree) = numbered {
+        files += tree.files().iter().filter(|path| !path.starts_with("mesh/")).count();
         let tidy = tidy::Tidy::load(tree)?;
         crate_docs::check(tree, &mut findings)?;
         guidance::check_nested(tree, &tidy, &mut findings)?;
         guidance::check_commands(tree, &tidy, &mut findings)?;
         style::check(tree, &tidy, &mut findings)?;
         code::check(tree, &tidy, &mut findings)?;
-    }
-    let hosts = mesh_hosts::check(tree, &mut findings)?;
+        Scope::All
+    } else {
+        Scope::MeshHosts
+    };
     findings.sort_by(|a, b| (a.check, &a.path, a.line).cmp(&(b.check, &b.path, b.line)));
-    Ok(Report { scope, files: tree.files().len(), findings, hosts })
+    Ok(Report { scope, files, findings, hosts })
 }
 
 fn check_tree<'a>(root: &Path, only: Option<&'a str>) -> Result<Report, LintError<'a>> {
-    let scope = match only {
-        None => Scope::All,
-        Some(name) if name == Check::MeshHosts.id() => Scope::MeshHosts,
+    let numbered = match only {
+        None => Some(FsTree::open(root, Scope::All).map_err(LintError::Tree)?),
+        Some(name) if name == Check::MeshHosts.id() => None,
         Some(name) => return Err(LintError::UnknownCheck(name)),
     };
-    let tree = FsTree::open(root, scope).map_err(LintError::Tree)?;
-    inspect(&tree, scope).map_err(LintError::Tree)
+    let mesh = FsTree::open(root, Scope::MeshHosts).map_err(LintError::Tree)?;
+    inspect(&mesh, numbered.as_ref()).map_err(LintError::Tree)
 }
 
 /// Runs `cargo xtask lint-repo` over the tree at `root` and writes its report.
@@ -350,7 +349,7 @@ mod tests {
     fn a_report_names_the_check_the_place_the_fix_and_the_command() {
         let mut tree = MemTree::clean();
         tree.set("docs/a.md", "one\ntwo \u{2014} three\n");
-        let result = inspect(&tree, Scope::All).unwrap();
+        let result = inspect(&tree, Some(&tree)).unwrap();
         assert_eq!(result.findings.first().map(|f| f.check), Some(Check::Style), "check 6");
         let mut out = Vec::new();
         render(&result, true, &mut out).unwrap();
@@ -377,6 +376,36 @@ mod tests {
         assert_eq!(tree.files(), ["blob.bin".to_owned(), "docs/a.md".to_owned()], "no target/");
         assert_eq!(tree.read("docs/a.md").unwrap().as_deref(), Some("text"), "text is read");
         assert_eq!(tree.read("blob.bin").unwrap(), None, "a binary file reads as none");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn only_mesh_scans_imported_target_sources_and_neither_scans_cargo_output() {
+        let root = std::env::temp_dir().join(format!("xtask-mesh-walk-{}", std::process::id()));
+        let fixture = MemTree::clean();
+        for path in fixture.files() {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, fixture.read(path).unwrap().unwrap()).unwrap();
+        }
+        for path in ["mesh/tui/target/debug/build", "mesh/cli/src/target"] {
+            std::fs::create_dir_all(root.join(path)).unwrap();
+        }
+        std::fs::write(root.join("mesh/tui/Cargo.toml"), "[package]\nname = 'tui'").unwrap();
+        std::fs::write(
+            root.join("mesh/tui/target/debug/build/out.rs"),
+            "unsafe {} // https://generated.autonomous.ai",
+        )
+        .unwrap();
+        let source = "mesh/cli/src/target/config.rs";
+        std::fs::write(root.join(source), "unsafe {} // https://source.autonomous.ai").unwrap();
+        for only in [None, Some("mesh-hosts")] {
+            let report = super::check_tree(&root, only).unwrap();
+            assert_eq!(report.hosts.len(), 1, "{report:?}");
+            assert_eq!(report.findings.len(), 1, "{report:?}");
+            assert_eq!(report.findings[0].check, Check::MeshHosts);
+            assert_eq!(report.findings[0].path, source);
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 

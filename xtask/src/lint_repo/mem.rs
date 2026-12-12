@@ -129,7 +129,8 @@ impl Tree for MemTree {
         Ok(self.files.get(path).cloned())
     }
 
-    fn read_bounded(&self, path: &str, limit: u64) -> Result<Option<String>, TreeError> {
-        Ok(self.files.get(path).filter(|s| s.len() as u64 <= limit && !s.contains('\0')).cloned())
+    fn reader(&self, path: &str) -> Result<Box<dyn std::io::Read + '_>, TreeError> {
+        let text = self.files.get(path).ok_or_else(|| TreeError(format!("missing {path}")))?;
+        Ok(Box::new(text.as_bytes()))
     }
 }

@@ -2,72 +2,143 @@
 //! Only company domains fail the check. Third-party hosts belong on the strip list.
 
 use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Read};
 
-use super::{Check, Finding, Tree, TreeError};
+use super::{Check, Finding, Tree, TreeError, has_extension};
 
-const MAX_BYTES: u64 = 1024 * 1024;
+const MAX_LINE_BYTES: u64 = 1024 * 1024;
 const DENIED: &str = include_str!("../../data/mesh-denied-hosts.txt");
+const FILE_SUFFIXES: &[&str] = &[
+    "ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs", "json", "toml", "css", "html", "svg",
+    "png", "txt", "yaml", "yml", "lock",
+];
+
+fn denied(host: &str) -> bool {
+    DENIED.lines().map(str::trim).filter(|s| !s.is_empty() && !s.starts_with('#')).any(|domain| {
+        host.strip_suffix(domain).is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+    })
+}
 
 /// Count every occurrence, with one finding at the first occurrence of each denied host.
 pub(super) fn check(
     tree: &dyn Tree,
     findings: &mut Vec<Finding>,
 ) -> Result<BTreeMap<String, usize>, TreeError> {
-    let denied: Vec<_> = DENIED
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .collect();
     let mut counts = BTreeMap::new();
     for path in tree.files().iter().filter(|path| path.starts_with("mesh/")) {
-        let Some(text) = tree.read_bounded(path, MAX_BYTES)? else { continue };
-        for (index, line) in text.lines().enumerate() {
-            scan(line, |host| {
-                let host = host.to_ascii_lowercase();
-                if denied.iter().any(|domain| matches_domain(&host, domain))
-                    && !counts.contains_key(&host)
-                {
-                    findings.push(Finding::new(
-                        Check::MeshHosts,
-                        path,
-                        Some(index + 1),
-                        format!("Mesh names the company host `{host}`"),
-                        "remove the reference from mesh/ (decision D91)",
-                    ));
-                }
-                *counts.entry(host).or_default() += 1;
-            });
+        for (host, hits) in scan_file(path, tree.reader(path)?)? {
+            if !counts.contains_key(&host) && denied(&host) {
+                findings.push(Finding::new(
+                    Check::MeshHosts,
+                    path,
+                    Some(hits.first_line),
+                    format!("Mesh names the company host `{host}`"),
+                    "remove the reference from mesh/ (decision D91)",
+                ));
+            }
+            *counts.entry(host).or_default() += hits.count;
         }
     }
     Ok(counts)
 }
 
-fn matches_domain(host: &str, domain: &str) -> bool {
-    host.strip_suffix(domain).is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+struct Hits {
+    first_line: usize,
+    count: usize,
 }
 
-/// Isolate URLs before looking for bare names so that neither user information nor a
-/// filename in the path counts as a second host.
-fn scan(line: &str, mut record: impl FnMut(&str)) {
-    for word in line.split(|c: char| c.is_whitespace() || "\"'`<>(){},;|".contains(c)) {
-        let url = word.split_once("://").map(|(_, rest)| rest).or_else(|| word.strip_prefix("//"));
-        if let Some(rest) = url {
-            if let Some(host) = url_host(rest) {
-                record(host);
-            }
-            continue;
+/// Keep counts local until EOF. A NUL or invalid UTF-8 anywhere makes the whole file binary.
+fn scan_file(path: &str, reader: impl Read) -> Result<BTreeMap<String, Hits>, TreeError> {
+    let source = ["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs", "rs", "dart"]
+        .iter()
+        .any(|ext| has_extension(path, ext));
+    let mut hosts = BTreeMap::new();
+    let mut reader = BufReader::new(reader);
+    let mut bytes = Vec::new();
+    for line in 1.. {
+        bytes.clear();
+        let size = reader
+            .by_ref()
+            .take(MAX_LINE_BYTES + 1)
+            .read_until(b'\n', &mut bytes)
+            .map_err(|error| TreeError(format!("cannot read {path}:{line}: {error}")))?;
+        if size == 0 {
+            break;
         }
-        for token in word.split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '.' | '-')) {
-            let name = token.trim_matches('.');
-            if let Some((_, suffix)) = name.rsplit_once('.')
-                && suffix.len() >= 2
-                && (suffix.bytes().all(|b| b.is_ascii_alphabetic()) || suffix.starts_with("xn--"))
-                && valid_name(name)
-            {
-                record(name);
+        if bytes.contains(&0) {
+            return Ok(BTreeMap::new());
+        }
+        // A split character at the byte limit is not evidence that a file is binary.
+        let overlong = size as u64 > MAX_LINE_BYTES && !bytes.ends_with(b"\n");
+        let text = match str::from_utf8(&bytes) {
+            Ok(text) if !overlong => text,
+            Err(error) if !overlong || error.error_len().is_some() => return Ok(BTreeMap::new()),
+            _ => {
+                return Err(TreeError(format!(
+                    "mesh-hosts cannot scan {path}:{line}: line exceeds 1 MiB. \
+                     Split the line and rerun cargo xtask lint-repo --check mesh-hosts"
+                )));
+            }
+        };
+        scan(text, source, |host| {
+            hosts
+                .entry(host.to_ascii_lowercase())
+                .or_insert(Hits { first_line: line, count: 0 })
+                .count += 1;
+        });
+    }
+    Ok(hosts)
+}
+
+/// Treat a template expression as a boundary before splitting at braces. Look for every
+/// explicit URL, including callbacks, without interpreting user information or paths as hosts.
+fn scan(line: &str, source: bool, mut record: impl FnMut(&str)) {
+    // Internationalized names can also use these three label separators.
+    let dots = ['。', '．', '｡'];
+    let normalized = line.contains(dots).then(|| line.replace(dots, "."));
+    let line = normalized.as_deref().unwrap_or(line);
+    let delimiter = |c: char| c.is_whitespace() || "\"'`<>(){},;|".contains(c);
+    for fragment in line.split("${") {
+        let mut after_quote = false;
+        for token in fragment.split_inclusive(delimiter) {
+            let in_code = source && !after_quote;
+            after_quote = token.ends_with(['"', '\'', '`']);
+            let word = token.trim_end_matches(delimiter);
+            if word.is_empty() {
+                continue;
+            }
+            let urls =
+                word.strip_prefix("//").or_else(|| word.split_once("://").map(|(_, url)| url));
+            if let Some(urls) = urls {
+                for host in urls.split("://").filter_map(url_host) {
+                    record(host);
+                }
+            } else if let Some(host) = bare_host(word, in_code) {
+                record(host);
             }
         }
     }
+}
+
+/// Keep whole values such as host=example.org:443. Splitting on punctuation inside a path
+/// would turn an import like ./helper.ts into a destination.
+fn bare_host(word: &str, in_code: bool) -> Option<&str> {
+    let head = word.split(['/', '?', '#']).next()?;
+    let value = head.rsplit('=').next()?.trim_matches(['[', ']', '*', '!', '.']);
+    let mut parts = value.split(':');
+    let name = parts.next()?.trim_matches('.');
+    let (_, suffix) = name.rsplit_once('.')?;
+    if suffix.len() < 2
+        || !(suffix.chars().all(char::is_alphabetic) || suffix.starts_with("xn--"))
+        || !valid_name(name)
+        || FILE_SUFFIXES.iter().any(|ext| suffix.eq_ignore_ascii_case(ext))
+    {
+        return None;
+    }
+    // Unquoted dotted expressions in source are usually member accesses. Keep host:port
+    // pairs and never rely on the source heuristic to exclude a company domain.
+    let port = parts.next().is_some_and(|s| s.parse::<u16>().is_ok());
+    (!in_code || port || denied(&name.to_ascii_lowercase())).then_some(name)
 }
 
 /// URLs can also name a single machine, a loopback address or a bracketed IPv6 address.
@@ -82,13 +153,16 @@ fn url_host(rest: &str) -> Option<&str> {
     valid_name(host).then_some(host)
 }
 
+/// Keep Unicode labels as written. The company suffix is ASCII and can be checked directly.
 fn valid_name(name: &str) -> bool {
-    name.len() <= 253
+    name.chars().count() <= 253
         && name.split('.').all(|label| {
-            (1..=63).contains(&label.len())
+            (1..=63).contains(&label.chars().count())
                 && !label.starts_with('-')
                 && !label.ends_with('-')
-                && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                && label.chars().all(|c| {
+                    c.is_ascii_alphanumeric() || c == '-' || (!c.is_ascii() && !c.is_control())
+                })
         })
 }
 
@@ -108,6 +182,77 @@ mod tests {
         let result = lint_repo::main(&root, Some("mesh-hosts"), &mut out);
         fs::remove_dir_all(root).unwrap();
         (result.unwrap(), String::from_utf8(out).unwrap())
+    }
+
+    fn source(name: &str, text: &str) -> (ExitCode, String) {
+        fixture(name, |root| {
+            fs::create_dir_all(root.join("mesh")).unwrap();
+            fs::write(root.join("mesh/config.ts"), text).unwrap();
+        })
+    }
+
+    #[test]
+    fn template_path_keeps_the_literal_host() {
+        let (code, report) =
+            source("template", "const url = `wss://harness-api.autonomous.ai${path}`");
+        assert_eq!(code, ExitCode::from(crate::EXIT_FINDINGS), "{report}");
+        assert!(report.contains("harness-api.autonomous.ai 1\n"), "{report}");
+    }
+
+    #[test]
+    fn redirect_counts_each_authority_but_not_path_segments() {
+        let (code, report) = source(
+            "redirect",
+            "https://example.org/login?redirect_uri=https://harness.autonomous.ai/callback\n\
+             //example.org/autonomous.ai?next=http://a.test/?url=https://b.test/file.ts",
+        );
+        assert_eq!(code, ExitCode::from(crate::EXIT_FINDINGS), "{report}");
+        let hosts = "a.test 1\nb.test 1\nexample.org 2\nharness.autonomous.ai 1\n";
+        assert!(report.contains(hosts), "{report}");
+        assert!(!report.contains("file.ts"), "{report}");
+    }
+
+    #[test]
+    fn international_subdomains_fail() {
+        let (code, report) = source(
+            "unicode",
+            "https://café.autonomous.ai/\nhttps://例子.AutonomousDev.xyz/\n\
+             https://例子。autonomousdev.xyz/",
+        );
+        assert_eq!(code, ExitCode::from(crate::EXIT_FINDINGS), "{report}");
+        assert!(report.contains("café.autonomous.ai 1\n"), "{report}");
+        assert!(report.contains("例子.autonomousdev.xyz 2\n"), "{report}");
+    }
+
+    #[test]
+    fn source_inventory_excludes_member_access_and_files() {
+        let (code, report) = source(
+            "source",
+            "console.log(process.env.TOKEN)\n\
+             import './helper.ts'\n\
+             const token = options.server.token;\n\
+             const file = 'package.json';\n\
+             const path = `/v1/${options.id}`; console.log(path.length);\n\
+             const token2 = flag ? config.token: process.env.TOKEN;\n\
+             const host = 'relay.example.org:443';\n\
+             connect('api.example.net');",
+        );
+        assert_eq!(code, ExitCode::SUCCESS, "{report}");
+        assert_eq!(
+            report,
+            "lint-repo: check mesh-hosts over 1 file\napi.example.net 1\nrelay.example.org 1\nlint-repo: passed\n"
+        );
+    }
+
+    #[test]
+    fn bare_hosts_stop_before_the_query_and_path() {
+        let (code, report) = source(
+            "bare-path",
+            "const name = 'autonomous.ai/login?path=file.ts';\n\
+             const other = 'example.org/path/autonomous.ai';",
+        );
+        assert_eq!(code, ExitCode::from(crate::EXIT_FINDINGS), "{report}");
+        assert!(report.contains("autonomous.ai 1\nexample.org 1\n"), "{report}");
     }
 
     #[test]
@@ -138,16 +283,14 @@ mod tests {
     }
 
     #[test]
-    fn binary_and_oversized_files_are_skipped() {
+    fn binary_files_and_installed_packages_are_skipped() {
         let (code, report) = fixture("skipped", |root| {
             let dir = root.join("mesh/cli");
             fs::create_dir_all(dir.join("node_modules/pkg")).unwrap();
             fs::write(dir.join("node_modules/pkg/index.js"), "autonomous.ai").unwrap();
-            fs::write(dir.join("nul"), b"autonomous.ai\0").unwrap();
-            fs::write(dir.join("invalid"), b"autonomous.ai\xff").unwrap();
-            let mut bytes = b"autonomous.ai ".to_vec();
-            bytes.resize(1024 * 1024 + 1, b' ');
-            fs::write(dir.join("large"), bytes).unwrap();
+            fs::write(dir.join("nul"), b"autonomous.ai\n\0").unwrap();
+            fs::write(dir.join("invalid"), b"autonomous.ai\n\xff").unwrap();
+            fs::write(dir.join("binary"), vec![0xff; 1024 * 1024 + 1]).unwrap();
             let mut at_limit = b"example.org ".to_vec();
             at_limit.resize(1024 * 1024, b' ');
             fs::write(dir.join("limit"), at_limit).unwrap();
@@ -155,6 +298,29 @@ mod tests {
         assert_eq!(code, ExitCode::SUCCESS, "{report}");
         assert!(!report.contains("autonomous.ai"), "{report}");
         assert!(report.contains("example.org 1"), "{report}");
+    }
+
+    #[test]
+    fn large_lockfile_checks_hosts_past_one_mib() {
+        let mut text = " ".repeat(1024 * 1024 - 1);
+        text.push_str("\nhttps://autonomous.ai/file\nhttps://example.org\n");
+        let (code, report) = fixture("large", |root| {
+            fs::create_dir_all(root.join("mesh")).unwrap();
+            fs::write(root.join("mesh/yarn.lock"), text).unwrap();
+        });
+        assert_eq!(code, ExitCode::from(crate::EXIT_FINDINGS), "{report}");
+        assert!(report.contains("mesh/yarn.lock:2"), "{report}");
+        assert!(report.contains("example.org 1"), "{report}");
+    }
+
+    #[test]
+    fn an_overlong_line_names_the_unchecked_file() {
+        let mut text = " ".repeat(1024 * 1024 - 1);
+        text.push_str("界 https://autonomous.ai");
+        let (code, report) = source("long-line", &text);
+        assert_eq!(code, ExitCode::from(crate::EXIT_ERROR), "{report}");
+        assert!(report.contains("mesh/config.ts:1"), "{report}");
+        assert!(report.contains("1 MiB"), "{report}");
     }
 
     #[test]
