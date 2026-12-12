@@ -99,18 +99,50 @@ mod tests {
 
     use super::{CliError, E2eCli, run_to};
 
-    #[test]
-    fn bench_lists_without_running() {
+    fn bench_listing() -> String {
         let cli = E2eCli::try_parse_from(["eileen-e2e", "bench", "--list"])
             .expect("the benchmark catalogue is available without a desktop");
         let mut output = Vec::new();
         run_to(cli, &mut output).expect("list benchmarks");
-        let text = String::from_utf8(output).expect("text catalogue");
+        String::from_utf8(output).expect("text catalogue")
+    }
+
+    fn learning_plans(listing: &str) -> [&str; 2] {
+        ["B8", "B8-curve"].map(|id| {
+            listing
+                .split("\n\n")
+                .find(|entry| entry.split_whitespace().next() == Some(id))
+                .expect("learning benchmark listed")
+        })
+    }
+
+    #[test]
+    fn learning_plans_wait_for_the_benchmark_job() {
+        for plan in learning_plans(&bench_listing()) {
+            assert!(
+                plan.contains("learn.verdict then eileen skills distill --job <id> --wait"),
+                "{plan}"
+            );
+            assert!(!plan.contains("distill --wait"), "{plan}");
+        }
+    }
+
+    #[test]
+    fn learning_plans_record_notes_separately() {
+        for plan in learning_plans(&bench_listing()) {
+            assert!(plan.contains("Empty notes hub with vendor memory off"), "{plan}");
+            assert!(plan.contains("Repeat with notes on"), "{plan}");
+            assert!(plan.contains("notes written per run in the receipts"), "{plan}");
+        }
+    }
+
+    #[test]
+    fn bench_lists_without_running() {
+        let text = bench_listing();
         assert_eq!(text.lines().filter(|line| line.starts_with('B')).count(), 11, "{text}");
         assert!(text.contains("B8-curve") && text.contains("12 runs"), "{text}");
         assert!(text.contains("B10") && text.contains("20 scripted turns"), "{text}");
         assert!(text.contains("150 ms"), "B5 is strict on the owner's PC");
-        assert_eq!(text.matches("learn.verdict").count(), 2, "both learning plans wait");
         assert!(text.contains("shadow") && text.contains("runs 3 to 5"), "B8-curve stages");
 
         let cli = E2eCli::try_parse_from(["eileen-e2e", "bench"]).expect("bench");

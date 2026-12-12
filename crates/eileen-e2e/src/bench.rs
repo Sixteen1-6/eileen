@@ -283,7 +283,13 @@ impl Plan {
             }
         }
         writeln!(out, "    Setup     Empty notes hub with vendor memory off")?;
-        writeln!(out, "    Wait      After each learned run, learn.verdict then distill --wait")?;
+        writeln!(out, "    Variant   Repeat with notes on")?;
+        writeln!(out, "    Record    notes written per run in the receipts for that variant")?;
+        writeln!(
+            out,
+            "    Wait      After each learned run, learn.verdict then \
+                           eileen skills distill --job <id> --wait"
+        )?;
         writeln!(out, "    Stop      Deferral or a 10-minute timeout invalidates the run")?;
         writeln!(out, "    Check     The first learned run must draft a skill")?;
         writeln!(out, "    Check     Later runs allow StatsOnly, TooShort or a new draft")
