@@ -144,6 +144,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "mcp_handshake"
+path = "fuzz_targets/mcp_handshake.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "mcp_tool_arguments"
 path = "fuzz_targets/mcp_tool_arguments.rs"
 test = false
@@ -230,6 +237,13 @@ bench = false
 [[bin]]
 name = "uia_text"
 path = "fuzz_targets/uia_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "windows_path"
+path = "fuzz_targets/windows_path.rs"
 test = false
 doc = false
 bench = false
