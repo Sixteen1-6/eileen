@@ -56,7 +56,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
 
 ## Progress
 
-Not started.
+- `wp9/benchmark-catalogue` adds `eileen-e2e bench --list` for B1 to B10 and B8-curve. Add `--ci` to list only the five cases for stubs.
 
 ## Surprises
 
