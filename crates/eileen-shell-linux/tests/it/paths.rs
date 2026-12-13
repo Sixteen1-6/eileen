@@ -1,7 +1,7 @@
 //! `LinuxPathProbe` over real trees in a folder of each test's own: links absolute and relative,
 //! a loop, the 40-link limit, `..` through links, the missing tail, the `/proc` answers, and the
-//! mount rules over recorded copies of this machine's `mountinfo` in which the tree's own mount
-//! is rewritten as a mount of another kind.
+//! mount rules over recorded copies of this machine's `mountinfo` in which the tree's own mount,
+//! or another mount below the root, is rewritten as a mount of another kind.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -185,7 +185,17 @@ fn mount_id(path: &Path) -> u64 {
 /// replaced by what `rewrite` makes of its fields (none to leave it out), `extra` lines added,
 /// and `proc/sys/kernel/hostname` holding `myhost`.
 fn recorded(tree: &Tree, rewrite: impl Fn(&[&str]) -> Option<Vec<u8>>, extra: &[u8]) -> SysRoot {
-    let id = mount_id(&tree.0).to_string();
+    recorded_with(tree, mount_id(&tree.0), rewrite, extra)
+}
+
+/// As [`recorded`], with the line of the mount `id` rewritten in place of the tree's.
+fn recorded_with(
+    tree: &Tree,
+    id: u64,
+    rewrite: impl Fn(&[&str]) -> Option<Vec<u8>>,
+    extra: &[u8],
+) -> SysRoot {
+    let id = id.to_string();
     let mut table = Vec::new();
     for line in fs::read_to_string("/proc/self/mountinfo").unwrap().lines() {
         let fields: Vec<&str> = line.split(' ').collect();
@@ -238,7 +248,67 @@ fn a_path_on_a_users_fuse_mount_or_an_automounter_or_a_kernel_file_system_is_ref
         b"",
     ))
     .final_path(&tree.at("l"), SOON);
+    // Refused where the walk enters the tree's mount, `/` itself on most machines, before the
+    // link is reached: the next test reaches a refused mount through a link.
     assert_eq!(through_a_link, refused("on a FUSE mount a user made"), "through a link");
+}
+
+/// A mount of this machine other than the root's, outside `/proc`, `/sys` and `/dev`, whose
+/// point is a folder the system probe walks to as it is, with its id and point; `None` when
+/// this machine has no such mount.
+fn mount_below_the_root() -> Option<(u64, String)> {
+    let flags = AtFlags::SYMLINK_NOFOLLOW | AtFlags::NO_AUTOMOUNT;
+    let id_at = |path: &str| {
+        rustix::fs::statx(CWD, path, flags, StatxFlags::MNT_ID | StatxFlags::TYPE).ok()
+    };
+    let root = id_at("/")?.stx_mnt_id;
+    let table = fs::read_to_string("/proc/self/mountinfo").unwrap();
+    table.lines().find_map(|line| {
+        let fields: Vec<&str> = line.split(' ').collect();
+        let (id, point) = (fields[0].parse::<u64>().ok()?, *fields.get(4)?);
+        let kernel = ["/proc", "/sys", "/dev"]
+            .iter()
+            .any(|folder| point == *folder || point.starts_with(&format!("{folder}/")));
+        if id == root || point == "/" || kernel || point.contains('\\') {
+            return None;
+        }
+        let stat = id_at(point)?;
+        let folder = FileType::from_raw_mode(stat.stx_mode.into()) == FileType::Directory;
+        let walked = final_path(point) == Ok(found(point, &[]));
+        (stat.stx_mnt_id == id && folder && walked).then(|| (id, point.to_owned()))
+    })
+}
+
+#[test]
+fn a_component_on_a_refused_mount_below_the_root_is_refused_as_the_walk_reaches_it() {
+    let Some((id, point)) = mount_below_the_root() else {
+        eprintln!("skipped: no mount below the root outside /proc, /sys and /dev");
+        return;
+    };
+    let tree = Tree::new("below-root");
+    tree.link("there", &point).link("under", &format!("{point}/none/x"));
+    let probe = |rewrite, path: &str| {
+        LinuxPathProbe::new(recorded_with(&tree, id, rewrite, b"")).final_path(path, SOON)
+    };
+    let under = format!("{point}/none/x");
+    for (fstype, source, options, reason) in [
+        (
+            "fuse.bindfs",
+            "/home/u/.ssh",
+            "rw,user_id=1000,group_id=1000",
+            "on a FUSE mount a user made",
+        ),
+        ("autofs", "systemd-1", "rw,fd=54,direct", "an automount point"),
+        ("proc", "proc", "rw", "on a kernel file system"),
+        ("nfs4", "myhost:/home", "rw,vers=4.2,addr=192.168.1.5", "a network mount of this machine"),
+    ] {
+        for path in [point.clone(), under.clone(), tree.at("there"), tree.at("under")] {
+            let answer = probe(as_mount(fstype, source, options), &path);
+            assert_eq!(answer, refused(reason), "{fstype} at {point}: {path}");
+        }
+    }
+    let walked = probe(as_mount("ext4", "/dev/sdx1", "rw"), &tree.at("under"));
+    assert_eq!(walked, Ok(found(&point, &["none", "x"])), "a local mount there is walked");
 }
 
 #[test]
@@ -343,6 +413,10 @@ fn share_compares_the_host_with_this_machines_names() {
     assert_eq!(probe.share("MYHOST", "c$", SOON), Ok(ShareKind::OtherShare), "its name");
     assert_eq!(probe.share("127.0.0.1", "x", SOON), Ok(ShareKind::OtherShare), "loopback");
     assert_eq!(probe.share("nas", "team", SOON), Ok(ShareKind::NotThisMachine), "another host");
+    fs::remove_file(tree.0.join("root/proc/sys/kernel/hostname")).unwrap();
+    let reason = "this machine's name is unreadable";
+    let unnamed = probe.share("nas", "x", SOON);
+    assert_eq!(unnamed, Err(PlatformError::Refused { what: "path", reason }), "fails closed");
 }
 
 #[test]
