@@ -1,17 +1,15 @@
 //! Eileen's driver for Mesh (BUILD.md section 6.13, decisions D91 and D92): the daemon of
 //! `OpenHarness` in `mesh/`, run on each of the owner's computers, which starts and follows
 //! Claude Code, Codex and the other agents there. This crate is the only one that knows the
-//! daemon's local socket protocol. Its frames ([`wire`]) and the typed requests and answers of
-//! the Mesh tools ([`ops`]) are built; the supervised daemon, the connection, the mapping to
-//! `eileen-contracts` types, the MCP tools and `eileen mesh` are still to come (M3).
+//! daemon's local socket protocol. Its frames ([`wire`]), the Mesh tools' typed requests and
+//! answers ([`ops`]) and a line's state without IO ([`session`]) are built; the socket, the
+//! supervised daemon, contract types, the MCP tools and `eileen mesh` are still to come (M3).
 //!
 //! # Owns
 //!
-//! - The daemon's local socket protocol, version 1 ([`wire`]): reading every frame the daemon
-//!   sends, encoding `machine_select` and Eileen's requests, and each request the Mesh tools
-//!   make with its typed answer ([`ops`]).
-//! - Later in M3: the daemon as a supervised child, its events as contract types, the Mesh MCP
-//!   tools of D91 and `eileen mesh` with `eileen mesh mcp`.
+//! - The daemon's local socket protocol, version 1: every frame ([`wire`]), each request the
+//!   Mesh tools make with its typed answer ([`ops`]), and a line's handshake, open requests,
+//!   deadlines and end ([`session`]).
 //! - The `mesh_daemon_line` target in `fuzz_entry`.
 //!
 //! # Does not own
@@ -40,6 +38,9 @@
 //!   built (`ops::tests`, the fuzz target).
 //! - A start names no permission mode, and an answer never keys a permission prompt
 //!   (`allowPermissions` is false): permissions stay the person's, on that machine.
+//! - A line sends no request before `connected`, keeps at most [`session::MAX_OPEN_REQUESTS`] open,
+//!   settles a request only by a reply of its id and type, expires each at its deadline, and
+//!   fails every open request when it ends; it never reads the clock (`session::tests`).
 //!
 //! # Boundaries
 //!
@@ -61,10 +62,8 @@
 //!
 //! # Traps
 //!
-//! - The daemon answers a request with `<type>_result`, but a question's `requestId` is the
-//!   daemon's own: a reply is matched by its type's suffix, never by the id alone.
-//! - An answer to a question goes out under the question's own `requestId` and its reply comes
-//!   back under it, so it never takes a counter id.
+//! - A reply is matched by its `<type>_result` suffix and its id, never the id alone: an answer
+//!   to a question goes out, and comes back, under the question's own `requestId`.
 //! - A watch tells only names and states. What an agent wrote, its question's words included,
 //!   is read with a request, never from a pushed frame.
 //! - Upstream adds frame types often. An unknown type is [`wire::Frame::Other`] and an unknown
@@ -83,4 +82,5 @@
 
 pub mod fuzz_entry;
 pub mod ops;
+pub mod session;
 pub mod wire;
