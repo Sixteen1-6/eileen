@@ -1,6 +1,6 @@
 # H. Context management: NVIDIA's work, trending repos, vendor-native features, and what Eileen should do
 
-Research date 2026-12-13. Eileen read at `main` f0495a1. Tags: **[primary]** = read in the source, paper or vendor documentation; **[secondary]** = a third party's account; **[inferred]** = my reasoning. Nothing was built or run. Measured effects are the authors' own unless marked independent. Clones are under `/tmp/claude-0/-home-claude/0c593664-f9bb-51f0-a92b-6661a453765f/scratchpad/repos-H/`.
+Research date 2026-12-13. Eileen read at `main` f0495a1. Tags: **[primary]** = read in the source, paper or vendor documentation; **[secondary]** = a third party's account; **[inferred]** = my reasoning. Nothing was built or run. Measured effects are the authors' own unless marked independent.
 
 ## 0. Findings that change Eileen's plan
 
