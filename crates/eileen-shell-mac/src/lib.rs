@@ -5,7 +5,8 @@
 //! # Owns
 //!
 //! - `MacSystemMemory`: available memory, commit headroom and the paging rate from Mach's VM
-//!   counters and `vm.swapusage`, by the build guard's macOS formula.
+//!   counters and `vm.swapusage`, by the build guard's macOS formula, and the largest process
+//!   outside Eileen's tree from libproc.
 //! - `MacMachineIdentity` (the platform UUID, through `gethostuuid`) and `MacMachineProbe`
 //!   (processor, memory, OS build and data volume from `sysctlbyname` and `statfs`, load from
 //!   Mach's CPU ticks; GPU, power and displays not yet).
@@ -51,8 +52,8 @@
 //!
 //! - The raw platform UUID never reaches a file or a log: only its hash with the install id does.
 //! - A `gethostuuid` wait of zero means "for ever" to the kernel; `ffi` raises it to 1 ms.
-//! - The VM counters are revision 1 of `vm_statistics64`, and `statfs` fills the 64-bit inode
-//!   layout, the only one on arm64; tests pin both layouts.
+//! - The VM counters are revision 1 of `vm_statistics64`, `statfs` fills the 64-bit inode
+//!   layout, the only one on arm64, and libproc's task info is 232 bytes; tests pin each.
 //!
 //! # Logs and tracing
 //!
@@ -64,11 +65,12 @@
 
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
-#[expect(unsafe_code, reason = "the Darwin calls for memory, the processor, volumes and the UUID")]
+#[expect(unsafe_code, reason = "the Darwin calls for memory, processes, volumes and the UUID")]
 mod ffi;
 mod identity;
 mod memory;
 mod probe;
+mod processes;
 
 pub use identity::MacMachineIdentity;
 pub use memory::{MIN_RATE_INTERVAL_MS, MacSystemMemory};
