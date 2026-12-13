@@ -112,6 +112,11 @@ hound = "3.5.1"
 # Protocols
 rmcp = { version = "=3.6.0", default-features = false }
 agent-client-protocol = { version = "=3.4.0", default-features = false }   # declared for the ACP slot; no v0.1 crate uses it
+# sha1 0.10.7 (2026-07-10, MIT OR Apache-2.0) checks the Mesh daemon's WebSocket handshake
+# (RFC 6455's Sec-WebSocket-Accept) in eileen-mesh's own sans-IO client, which needs no HTTP
+# stack. It is past the cooling-off period and already locked, with the digest 0.10 crates it
+# takes, as a build dependency of sherpa-onnx-sys through zip, so the lock does not change.
+sha1 = { version = "0.10.7", default-features = false }
 
 # Processes
 process-wrap = { version = "10.0.1", default-features = false, features = ["tokio1", "job-object", "kill-on-drop", "creation-flags"] }
