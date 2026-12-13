@@ -10,6 +10,7 @@ pub(crate) use tests::bash_step;
 
 #[cfg(test)]
 mod tests {
+    mod mergify;
     #[cfg(unix)]
     mod mesh;
     mod pending;

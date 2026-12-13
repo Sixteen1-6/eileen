@@ -166,6 +166,8 @@ pub struct World {
     next_reading_ms: u64,
     /// Worker sessions started and not yet exited, which hold memory.
     sessions: BTreeSet<WorkerSessionId>,
+    /// Job deadlines, terminal states and time without a live worker (invariant 4).
+    jobs: invariants::JobWatch,
     /// The fault points and every fault that fired.
     faults: Faults,
     /// The random numbers the parts draw their pace from (the brain's delays and dispatches).
@@ -270,6 +272,7 @@ impl World {
             pc,
             next_reading_ms: MEMORY_SAMPLE_MS,
             sessions: BTreeSet::new(),
+            jobs: invariants::JobWatch::default(),
             faults: Faults::off(),
             parts_rng,
             speech_queue: Vec::new(),
@@ -807,10 +810,19 @@ impl World {
         }
     }
 
-    /// Every invariant the world checks, in number order; the first broken one.
-    fn check(&self, first_effect: usize) -> Option<Violation> {
+    /// Every invariant the world checks, in number order; the first broken one. This step's
+    /// effects start at `first_effect`.
+    fn check(&mut self, first_effect: usize) -> Option<Violation> {
+        // Invariant 4 runs every step, whatever comes before it, as its watch follows the jobs.
+        let jobs = invariants::jobs_end_on_time(
+            &mut self.jobs,
+            self.now_ms,
+            self.effects.get(first_effect..).unwrap_or_default(),
+            &self.sessions,
+        );
         let queue_max = usize::try_from(self.profile.speech_queue_max).unwrap_or(usize::MAX);
         invariants::heard_prefix_matches_playback(self.audio())
+            .and(jobs)
             .and_then(|()| {
                 invariants::bus_events_are_attributed(&self.published, &self.bus.delivered)
             })

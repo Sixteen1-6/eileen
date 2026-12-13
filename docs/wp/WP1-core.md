@@ -445,13 +445,30 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-sim::it::jobs::deep_answer::an_answer_while_a_stop_report_is_owed_waits_for_the_report`,
   `eileen-sim::it::jobs::deep_answer::a_call_cutting_the_fast_reply_keeps_its_rest_beside_the_answer`
   and `eileen-core::tests::calls::a_full_line_and_a_call_notice_leave_the_answer_panel_room_in_one_hud_line`.
+- `wp1/job-deadlines`: invariant 4 in the world's check after every step, from item 2 of Next
+  (`eileen-sim::invariants::jobs`). Every job the core accepts ends once: one terminal event and a
+  saved row in the same terminal state, and a row saved again after the end keeps that state. It
+  ends within a minute of its acceptance (`JOB_DEADLINE_MS`) plus 10 s for the supervisor's kill
+  (`KILL_BOUND_MS`). The job contract gives a deadline only to approvals, so the minute is the
+  simulator's, and the core keeps no job deadline of its own: a worker slower than a minute breaks
+  the invariant. A running job that a worker runs (not a fan-out's parent, an app task, an `Act` or
+  a `Replay` job) is never without its live session for more than one 5 s heartbeat timeout
+  (`HUNG_KILL_MS`). Tests: `eileen-sim::invariants::tests::jobs::*` (hand-built traces: an end past
+  the deadline even while queued, a terminal event without its row or with another state, two
+  terminal events, a row changed after the end, a job saved before it was accepted or accepted
+  twice, a running job whose session is gone for over 5 s, and which jobs need a session) and
+  `eileen-sim::it::jobs::a_worker_that_outlasts_the_job_deadline_breaks_invariant_4`. Workers send
+  no heartbeat, so the timeout is the sidecars', and the 10 s kill bound is borrowed from the core's
+  wait after `HangDumpThenKill`, since the core never kills a worker. Still open from item 2: the
+  simulator's checks of invariants 5 and 12, and, once a simulated job waits on an approval, a
+  deadline that counts from the approval's own.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
      of a named command spoken while the speech process restarts and acted on once from the
      replay; WP4's first part added `SpeechStarted.replayed` (#136).
-  2. The simulator's checks of invariants 4, 5 and 12 with a core restart in the world
-     and every persisted row checked against the job graph.
+  2. The simulator's checks of invariants 5 and 12 with a core restart in the world and every
+     persisted row checked against the job graph (`wp1/job-deadlines` checks invariant 4).
   3. Invariants 2, 3 and 9 in the world's check after every step, with the generator pacing
      barge-in windows at 32 ms (acceptance 1). The world already checks invariant 9's call
      rule by turn ID, and the enumeration has its microphone step; nothing waits on #151 or
