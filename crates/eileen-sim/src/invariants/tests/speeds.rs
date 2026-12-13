@@ -1,14 +1,16 @@
 //! Invariant 11 on hand-built steps: a deep answer missing from the panel, a fast reply that
-//! starts after the deep answer replaced it, an answer said in full or twice, and one said
-//! although it landed while the user talked; and the steps that keep it.
+//! starts after the deep answer replaced it, an answer said in full or in two utterances, and
+//! one said although it landed while the user talked; and the steps that keep it.
 
 use eileen_contracts::bus::{BusEvent, SpeakCause};
 use eileen_contracts::connectors::{SidecarCmd, SidecarEvent, SidecarId};
-use eileen_contracts::core_io::{Effect, Input};
+use eileen_contracts::core_io::{ActivityEvent, Effect, Input};
 use eileen_contracts::hud::{Corner, HudLayout, HudPanel, HudState, Indicators, MicState};
-use eileen_contracts::ids::{Envelope, JobId, MonoTime, TraceCtx, TurnId, Untrusted, WallTime};
+use eileen_contracts::ids::{
+    Envelope, JobId, MonoTime, Personal, TraceCtx, TurnId, Untrusted, WallTime,
+};
 use eileen_contracts::jobs::{Job, JobKind, JobStatus};
-use eileen_contracts::speech::VoiceEvent;
+use eileen_contracts::speech::{SpeechCmd, TurnEndReason, VoiceEvent};
 
 use super::jobs::{report, saved};
 use super::{in_job, in_turn, job, speak, turn};
@@ -107,8 +109,14 @@ fn a_deep_answer_that_lands_reaches_the_panel_in_that_step() {
     let shown = run(&mut watch, vec![vec![accepted(&row)], arrives(row.id, ANSWER)]);
     assert_eq!(shown, Ok(()), "the panel shows the answer");
     let mut watch = SpeedsWatch::default();
+    let cut = vec![landed(row.id, ANSWER), panel(Some("The noodle bar is open. It ..."))];
+    assert_eq!(run(&mut watch, vec![vec![accepted(&row)], cut]), Ok(()), "the head, cut to fit");
+    let mut watch = SpeedsWatch::default();
     let unseen = vec![landed(row.id, ANSWER), panel(Some("an older answer"))];
     broken(run(&mut watch, vec![vec![accepted(&row)], unseen]), "not its text");
+    let mut watch = SpeedsWatch::default();
+    let wrong_cut = vec![landed(row.id, ANSWER), panel(Some("The cafe is ..."))];
+    broken(run(&mut watch, vec![vec![accepted(&row)], wrong_cut]), "not its text");
     let mut watch = SpeedsWatch::default();
     broken(run(&mut watch, vec![vec![accepted(&row)], vec![landed(row.id, ANSWER)]]), "None");
 }
@@ -142,24 +150,47 @@ fn the_user_never_hears_the_whole_answer() {
     let mut watch = SpeedsWatch::default();
     let whole = says(in_job(row.id), SpeakCause::Reply, &format!("Better answer: {ANSWER}"));
     let steps = vec![vec![accepted(&row)], arrives(row.id, ANSWER), vec![whole]];
-    broken(run(&mut watch, steps), "3 sentences");
+    broken(run(&mut watch, steps), "said 3 pieces");
     let mut watch = SpeedsWatch::default();
     let read = says(in_job(row.id), SpeakCause::Announcement, ANSWER);
     let steps = vec![vec![accepted(&row)], arrives(row.id, ANSWER), vec![read]];
     broken(run(&mut watch, steps), "more than its two-sentence brief");
     let mut watch = SpeedsWatch::default();
+    let opening = says(in_job(row.id), SpeakCause::Reply, "Better answer:");
+    let rest = ["The noodle bar is open.", "It is five minutes away.", "The cafe is closed."];
+    let more = Effect::Speech(SpeechCmd::Speak {
+        speak: speak(1),
+        voice: String::new(),
+        clauses: rest.iter().map(|clause| (*clause).to_owned()).collect(),
+        whole_line: String::new(),
+    });
+    let steps = vec![
+        vec![accepted(&row)],
+        arrives(row.id, ANSWER),
+        vec![opening, at(in_job(row.id), more)],
+    ];
+    broken(run(&mut watch, steps), "said 3 pieces");
+    let mut watch = SpeedsWatch::default();
     let short = "It is open. It closes at nine.";
-    let steps = vec![vec![accepted(&row)], arrives(row.id, short), vec![brief(row.id)]];
+    let own = says(in_job(row.id), SpeakCause::Reply, &format!("Better answer: {short}"));
+    let steps = vec![vec![accepted(&row)], arrives(row.id, short), vec![own]];
     assert_eq!(run(&mut watch, steps), Ok(()), "two sentences are their own brief");
 }
 
 #[test]
-fn the_answer_is_said_at_most_once() {
+fn the_answer_is_said_in_one_utterance_at_most() {
     let row = lookup();
     let mut watch = SpeedsWatch::default();
     let once = vec![vec![accepted(&row)], arrives(row.id, ANSWER), vec![brief(row.id)]];
     assert_eq!(run(&mut watch, once), Ok(()), "the brief once");
-    broken(watch.step(&[brief(row.id)]), "said 2 times");
+    let notice = says(in_job(row.id), SpeakCause::Announcement, "The answer is on the HUD.");
+    assert_eq!(watch.step(&[notice]), Ok(()), "a line that only points to the panel");
+    broken(watch.step(&[brief(row.id)]), "said in 2 utterances");
+    let mut watch = SpeedsWatch::default();
+    let once = vec![vec![accepted(&row)], arrives(row.id, ANSWER), vec![brief(row.id)]];
+    assert_eq!(run(&mut watch, once), Ok(()));
+    let repeated = says(in_job(row.id), SpeakCause::Announcement, BRIEF);
+    broken(watch.step(&[repeated]), "said in 2 utterances");
 }
 
 #[test]
@@ -169,32 +200,49 @@ fn an_answer_that_lands_while_the_user_talks_is_never_said() {
     user_starts(&mut watch);
     let steps = vec![vec![accepted(&row)], arrives(row.id, ANSWER)];
     assert_eq!(run(&mut watch, steps), Ok(()), "it waits on the panel");
-    watch.input(&Input::Voice(VoiceEvent::SpeechEnded { turn: turn(2) }));
+    watch.input(&ended(2));
+    let notice = says(in_job(row.id), SpeakCause::Announcement, "The answer is on the HUD.");
+    assert_eq!(watch.step(&[notice]), Ok(()), "a line that only points to the panel");
     broken(watch.step(&[brief(row.id)]), "while the user was talking");
+}
+
+fn ended(n: u64) -> Input {
+    Input::Voice(VoiceEvent::EndOfTurn {
+        turn: turn(n),
+        text: Personal::new("yes".to_owned()),
+        smart_turn_pct: 90,
+        silence_ms: 250,
+        asr_confidence_pct: 95,
+        reason: TurnEndReason::SmartTurn,
+        source: 0,
+        level_db: -30,
+    })
+}
+
+fn mute(muted: bool) -> Envelope<Effect> {
+    at(TraceCtx::default(), Effect::Emit(BusEvent::MuteChanged { muted }))
+}
+
+/// Whether the brief may be said for an answer that lands after `watch` has followed what
+/// came before.
+fn said_after(mut watch: SpeedsWatch, effects: Vec<Envelope<Effect>>) -> Result<(), Violation> {
+    let row = lookup();
+    run(
+        &mut watch,
+        vec![effects, vec![accepted(&row)], arrives(row.id, ANSWER), vec![brief(row.id)]],
+    )
 }
 
 /// How the user stops talking: its name, the input, and the effects of the step after.
 type Stop = (&'static str, Option<Input>, Vec<Envelope<Effect>>);
 
 #[test]
-fn the_user_stops_talking_at_the_end_of_speech_a_mute_or_the_speech_process_going_down() {
-    let row = lookup();
-    let mute = |muted| at(TraceCtx::default(), Effect::Emit(BusEvent::MuteChanged { muted }));
+fn the_user_talks_until_the_turn_ends_a_mute_or_the_speech_process_going_down() {
     let kill =
         at(TraceCtx::default(), Effect::Sidecar(SidecarId::Speech, SidecarCmd::HangDumpThenKill));
     let exited = Input::Sidecar(SidecarId::Speech, SidecarEvent::Exited { code: Some(1) });
-    let ended = Input::Voice(VoiceEvent::EndOfTurn {
-        turn: turn(2),
-        text: eileen_contracts::ids::Personal::new("yes".to_owned()),
-        smart_turn_pct: 90,
-        silence_ms: 250,
-        asr_confidence_pct: 95,
-        reason: eileen_contracts::speech::TurnEndReason::SmartTurn,
-        source: 0,
-        level_db: -30,
-    });
     let stops: [Stop; 4] = [
-        ("the end of the turn", Some(ended), vec![]),
+        ("the end of the turn", Some(ended(2)), vec![]),
         ("a mute", None, vec![mute(true), mute(false)]),
         ("a hang", None, vec![kill]),
         ("an exit", Some(exited), vec![]),
@@ -205,49 +253,73 @@ fn the_user_stops_talking_at_the_end_of_speech_a_mute_or_the_speech_process_goin
         if let Some(input) = &input {
             watch.input(input);
         }
-        let after =
-            vec![effects, vec![accepted(&row)], arrives(row.id, ANSWER), vec![brief(row.id)]];
-        assert_eq!(run(&mut watch, after), Ok(()), "after {why}");
+        assert_eq!(said_after(watch, effects), Ok(()), "after {why}");
+    }
+    let pauses = [
+        ("a pause inside the turn", Input::Voice(VoiceEvent::SpeechEnded { turn: turn(2) })),
+        ("another turn's final", ended(3)),
+    ];
+    for (why, input) in pauses {
+        let mut watch = SpeedsWatch::default();
+        user_starts(&mut watch);
+        watch.input(&input);
+        let result = said_after(watch, vec![]);
+        assert!(result.is_err(), "{why} still counts as talking");
+        broken(result, "while the user was talking");
     }
     let mut watch = SpeedsWatch::default();
     assert_eq!(watch.step(&[mute(true)]), Ok(()));
     user_starts(&mut watch);
-    let unmuted =
-        vec![vec![mute(false), accepted(&row)], arrives(row.id, ANSWER), vec![brief(row.id)]];
-    assert_eq!(
-        run(&mut watch, unmuted),
-        Ok(()),
-        "speech heard while muted is not the user talking"
-    );
+    assert_eq!(said_after(watch, vec![mute(false)]), Ok(()), "speech heard while muted");
 }
 
 #[test]
 fn a_late_start_for_a_closed_turn_is_not_the_user_talking() {
-    let row = lookup();
-    let mute = |muted| at(TraceCtx::default(), Effect::Emit(BusEvent::MuteChanged { muted }));
-    let ended = Input::Voice(VoiceEvent::SpeechEnded { turn: turn(2) });
     let mut watch = SpeedsWatch::default();
     assert_eq!(watch.step(&[mute(true)]), Ok(()));
     user_starts(&mut watch);
     assert_eq!(watch.step(&[mute(false)]), Ok(()));
-    watch.input(&ended);
+    watch.input(&Input::Voice(VoiceEvent::SpeechEnded { turn: turn(2) }));
     user_starts(&mut watch);
-    let steps = vec![vec![accepted(&row)], arrives(row.id, ANSWER), vec![brief(row.id)]];
-    assert_eq!(run(&mut watch, steps), Ok(()), "its events came while capture was off");
+    assert_eq!(said_after(watch, vec![]), Ok(()), "its events came while capture was off");
     let mut watch = SpeedsWatch::default();
     user_starts(&mut watch);
     let newer = VoiceEvent::SpeechStarted { turn: turn(3), source: 0, replayed: false };
     watch.input(&Input::Voice(newer));
-    watch.input(&Input::Voice(VoiceEvent::SpeechEnded { turn: turn(3) }));
+    watch.input(&ended(3));
     user_starts(&mut watch);
-    let steps = vec![vec![accepted(&row)], arrives(row.id, ANSWER), vec![brief(row.id)]];
-    assert_eq!(run(&mut watch, steps), Ok(()), "a newer turn cut it off");
+    assert_eq!(said_after(watch, vec![]), Ok(()), "a newer turn cut it off");
     let mut watch = SpeedsWatch::default();
     user_starts(&mut watch);
-    watch.input(&ended);
+    watch.input(&ended(2));
     user_starts(&mut watch);
-    let steps = vec![vec![accepted(&row)], arrives(row.id, ANSWER), vec![brief(row.id)]];
-    broken(run(&mut watch, steps), "while the user was talking");
+    assert_eq!(said_after(watch, vec![]), Ok(()), "it ended");
+}
+
+#[test]
+fn during_a_call_any_sign_of_speech_opens_its_turn() {
+    let call = |taken| Input::Activity(ActivityEvent::MicInUseElsewhere(taken));
+    let partial = Input::Voice(VoiceEvent::Partial {
+        turn: turn(3),
+        text: Personal::new("Eileen".to_owned()),
+        stable: false,
+    });
+    let mut watch = SpeedsWatch::default();
+    watch.input(&partial);
+    assert_eq!(said_after(watch, vec![]), Ok(()), "a partial alone opens nothing");
+    let mut watch = SpeedsWatch::default();
+    user_starts(&mut watch);
+    watch.input(&call(true));
+    watch.input(&partial);
+    watch.input(&call(false));
+    broken(said_after(watch, vec![]), "while the user was talking");
+    let mut watch = SpeedsWatch::default();
+    user_starts(&mut watch);
+    watch.input(&call(true));
+    watch.input(&partial);
+    watch.input(&ended(3));
+    user_starts(&mut watch);
+    assert_eq!(said_after(watch, vec![]), Ok(()), "the call's turn closed the one before it");
 }
 
 #[test]
@@ -269,7 +341,7 @@ fn only_an_answer_the_user_asked_for_is_followed() {
 }
 
 #[test]
-fn a_core_restart_forgets_the_old_cores_answers() {
+fn a_core_restart_forgets_the_answers_and_turns_and_keeps_the_mute() {
     let row = lookup();
     let mut watch = SpeedsWatch::default();
     user_starts(&mut watch);
@@ -277,4 +349,14 @@ fn a_core_restart_forgets_the_old_cores_answers() {
     assert_eq!(run(&mut watch, steps), Ok(()));
     watch.core_restarted(false);
     assert_eq!(watch.step(&[fast_reply(turn(1)), brief(row.id)]), Ok(()), "a new core's own");
+    let mut watch = SpeedsWatch::default();
+    user_starts(&mut watch);
+    watch.input(&ended(2));
+    watch.core_restarted(false);
+    user_starts(&mut watch);
+    broken(said_after(watch, vec![]), "landed while the user was talking");
+    let mut watch = SpeedsWatch::default();
+    watch.core_restarted(true);
+    user_starts(&mut watch);
+    assert_eq!(said_after(watch, vec![mute(false)]), Ok(()), "the snapshot's mute holds");
 }

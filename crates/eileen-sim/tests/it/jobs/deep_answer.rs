@@ -2,7 +2,7 @@
 //! before the fast reply starts, during another turn or in a quiet moment, during a call
 //! (section 2.8) or while an interrupted reply still owes its stop report. The world checks
 //! invariant 11 after every step of each case, and a brain nobody scripted dispatches its own
-//! deep answer when the profile draws a dispatch for a question.
+//! deep answer when the profile draws a dispatch for "tell me about".
 
 use eileen_contracts::bus::BusEvent;
 use eileen_contracts::core_io::{ActivityEvent, Effect, Input, PlaybackEvent, UserInput};
@@ -158,6 +158,25 @@ fn talking_keeps_the_answer_on_the_hud() {
     settle(&mut world, 10_000);
     assert!(spoken_since(&world, from).is_empty(), "no delayed announcement");
     assert_eq!(shown.as_deref(), Some(ANSWER), "all the detail was visible at arrival");
+}
+
+#[test]
+fn a_late_start_for_a_turn_heard_while_muted_leaves_the_user_quiet() {
+    // A start for a turn the core set aside while muted is not the user talking, so the
+    // brief is said. `regressions/deep-answer-muted-turn.toml` is the shortest trace of it.
+    let (mut world, session) = waiting(world());
+    let turn = TurnId::from_parts(world.now_ms(), 2);
+    let started = Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false });
+    step(&mut world, Input::User(UserInput::SetMute(true)));
+    step(&mut world, started.clone());
+    step(&mut world, Input::User(UserInput::SetMute(false)));
+    step(&mut world, Input::Voice(VoiceEvent::SpeechEnded { turn }));
+    step(&mut world, started);
+    let from = world.effects().len();
+    step(&mut world, answer(session));
+    settle(&mut world, 10_000);
+    assert_eq!(spoken_since(&world, from), [SPOKEN], "the core takes the user as quiet");
+    assert_eq!(panel_since(&world, from), Some(ANSWER));
 }
 
 const FAST_REPLY: [&str; 3] =

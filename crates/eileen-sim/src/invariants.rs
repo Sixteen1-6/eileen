@@ -49,8 +49,8 @@
 //!   that spoke it.
 //! - 11, `deep_answers_replace_or_go_to_the_hud`: a deep answer the user asked for goes to the
 //!   HUD's panel when it lands; a fast reply of its turn that had not started by then never
-//!   starts; nothing said for it holds more than two of its sentences, and it is said at most
-//!   once; and one that lands while the user talks is never said (`speeds`).
+//!   starts; no utterance holds more than two of its sentences, and its text is said in at most
+//!   one utterance; and if it lands while the user talks, its text is never said (`speeds`).
 //! - 13, [`spans_follow_the_table`]: the span-parent table holds for every span the run
 //!   produced, and every log line inside a turn carries its turn id.
 
