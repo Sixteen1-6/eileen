@@ -3,8 +3,9 @@
 
 use eileen_contracts::bus::BusEvent;
 use eileen_contracts::config::PrivacyConfig;
-use eileen_contracts::core_io::{Effect, EffectFamily};
+use eileen_contracts::core_io::{Effect, EffectFamily, Input};
 use eileen_contracts::ids::{Envelope, TurnId};
+use eileen_contracts::speech::VoiceEvent;
 use eileen_record::blob::{MemoryBlobs, blob_ref};
 use eileen_record::reader::Reader;
 use eileen_record::writer::Writer;
@@ -15,6 +16,12 @@ use super::{
     CoreConfig, Driver, Limits, Probes, Resolver, Shutdown, envelope, next_seen, nz, ports, setup,
 };
 use crate::driver::recorder::tests::{end, partial, saved_inputs};
+
+/// The speech process's start of a turn: the core routes a final only for the turn it is
+/// hearing.
+const fn started(turn: TurnId) -> Input {
+    Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false })
+}
 
 #[test]
 fn only_the_addressed_final_reaches_the_bus_and_its_card_is_redacted_on_write() {
@@ -32,8 +39,10 @@ fn only_the_addressed_final_reaches_the_bus_and_its_card_is_redacted_on_write() 
         let run = eileen_rt::task::spawn("test.driver", driver.run(vec![probe], shutdown.clone()));
         let sink = sink.await.unwrap();
         for input in [
+            started(room),
             partial(room, "whisper"),
             end(room, "want breakfast"),
+            started(named),
             partial(named, "draft"),
             end(named, words),
         ] {
@@ -63,7 +72,7 @@ fn only_the_addressed_final_reaches_the_bus_and_its_card_is_redacted_on_write() 
         (lane.snapshot(), events)
     });
 
-    assert_eq!(trace.spans_named(names::CORE_STEP).len(), 4);
+    assert_eq!(trace.spans_named(names::CORE_STEP).len(), 6);
     let log = format!("{trace:?}");
     for private in ["whisper", "breakfast", "draft", "4111 1111"] {
         assert!(!log.contains(private), "private speech in the trace");
@@ -82,8 +91,10 @@ fn only_the_addressed_final_reaches_the_bus_and_its_card_is_redacted_on_write() 
     assert_eq!(
         saved_inputs(lines.into_iter()),
         [
+            started(room),
             partial(room, ""),
             end(room, "[not addressed, 2 words]"),
+            started(named),
             partial(named, ""),
             end(named, "Eileen, check [redacted:card]"),
         ]
