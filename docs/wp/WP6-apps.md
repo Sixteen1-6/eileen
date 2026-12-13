@@ -109,6 +109,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `Timeline::position_at` gives a session's position now from its last report, and `url_at` opens
   a known YouTube link at another start. SMTC itself, keeping the history between runs and the
   owner's-PC checks are still open.
+- 2026-12-13: the registry query and its cache (acceptance 8, in part).
+  `eileen_apps::routes::query` builds curl's fixed arguments for an app key (`--disable` first,
+  so no `.curlrc` applies; HTTPS only, no redirect, 10 s, the 256 KB cap), names Windows' own
+  `curl.exe` by its full path, maps curl's exit codes (and a kill at the deadline, whatever its
+  code) to a failure the worker can read, and keeps each app's lookup for a day, at most 64 apps.
+  Starting curl through the supervisor is still open.
 
 ## Surprises
 
@@ -131,6 +137,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   the path's facts decides. Some URI schemes (`http`, `file`, `ms-msdt`, `search-ms` and others)
   can never be approved through `permissions.uri_schemes`, and `mailto:` links with an attachment
   are refused.
+- The registry query never caches a failure, so the next lookup tries again, and starts curl by
+  its full path under `%SystemRoot%`, since a `curl.exe` earlier in `PATH` would otherwise run.
 - PyPI installs take wheels only (`--only-binary :all:`), since building a source distribution
   runs the package's own code; this is the PyPI form of npm's `--ignore-scripts`. Both installs
   name the public registry the MCP registry checks packages against.

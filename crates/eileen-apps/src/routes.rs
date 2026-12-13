@@ -14,12 +14,17 @@
 //! matches any server name containing the term, so a lookup for `resolve` also lists servers
 //! that have nothing to do with the app: the worker judges them, and Eileen vouches for none.
 //!
-//! Running the query (`curl.exe` through the supervisor) and the day's cache come later.
+//! The query runs as `curl.exe` through the supervisor with fixed arguments (no `.curlrc`, HTTPS
+//! only, no redirect followed, a 10 s deadline and the 256 KB cap), and each app's lookup is kept
+//! for a day, so a repeat lookup does not query the registry again. Starting the child belongs to
+//! the tool handler, and matching a route proposal to its job's lookup to the dispatcher.
 
 pub mod namespace;
+pub mod query;
 pub mod registry;
 pub mod vendors;
 
 pub use namespace::{Namespace, split_name};
+pub use query::{LookupCache, QueryFailure, curl_args, curl_exe};
 pub use registry::{Lookup, RegistryReplyError, parse_reply, query_url};
 pub use vendors::{AppVendors, Vendor, VendorsError};
