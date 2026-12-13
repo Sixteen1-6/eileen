@@ -110,12 +110,16 @@ fn the_decline_countdown_rounds_up() {
     assert_eq!(declines(WallTime(i64::MAX), WallTime(i64::MIN)), "Declines in 153722867281 min");
 }
 
-fn texts(items: &[Item]) -> Vec<&str> {
+pub(super) fn texts(items: &[Item]) -> Vec<&str> {
     items
         .iter()
         .filter_map(|item| match item {
             Item::Text(text) => Some(text.content.as_str()),
-            Item::Fill { .. } | Item::Stroke { .. } | Item::Icon { .. } | Item::Hit { .. } => None,
+            Item::Fill { .. }
+            | Item::Stroke { .. }
+            | Item::Icon { .. }
+            | Item::Thumbnail { .. }
+            | Item::Hit { .. } => None,
         })
         .collect()
 }

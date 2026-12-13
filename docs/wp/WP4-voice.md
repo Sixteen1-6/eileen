@@ -280,7 +280,7 @@ parent from the command frame, since the audio component sends `span` 0 until th
 how the core's span id reaches it; so the series builds no span against that parent before then,
 which would fail the span-parent check in every simulation run.
 
-Since that planning note, work has begun on four parts of the speech series.
+Since that planning note, work has begun on five parts of the speech series.
 
 - The speech pipe part (#289, merged 2026-12-13; begun on `wp4/s1-speech-pipe`, whose fuzz entry and
   corpus merged on their own as #229): the protocol half of the speech process's end of the
@@ -345,10 +345,10 @@ Since that planning note, work has begun on four parts of the speech series.
   include a unit-level stand-in for acceptance 12's measurement: constant windows 12 dB apart
   report -18 and -30 dBFS; the acceptance itself needs the committed clip and the calibration
   on the owner's PC. Barge-in windows, the stricter threshold while Eileen speaks, `SetMode`,
-  the calibration's input gain and VAD offset, the stages that route each source to its
-  listener, and the engines themselves come later.
-- Smart Turn's log-mel (#330, open): the features the end-of-turn model reads, crate-private
-  in `eileen-speech` (`mel`) until Smart Turn's engine lands. `mel::LogMel::features` takes a
+  the calibration's input gain and VAD offset, and the engines themselves come later; the
+  stages that route each source to its listener are the listening stages below.
+- Smart Turn's log-mel (#330, merged 2026-12-13): the features the end-of-turn model reads,
+  crate-private in `eileen-speech` (`mel`) until Smart Turn's engine lands. `mel::LogMel::features` takes a
   turn's samples and returns 80 rows of 800 Whisper log-mel values, prepared as Smart Turn's
   own `inference.py` prepares them: the newest 8 s with zeros before a shorter turn, scaled to
   zero mean and unit variance, then `WhisperFeatureExtractor` with `chunk_length` 8 (25 ms
@@ -362,6 +362,20 @@ Since that planning note, work has begun on four parts of the speech series.
   means and values are within 1e-6, and the tests hold them to 1e-5, under the 1.1e-5 section
   2.8 records. Silence gives the floor,
   -1.5, everywhere.
+- The listening stages (#343, open): the stages behind the pipe for listening,
+  crate-private in `eileen-speech` (`stages`) until the binary serves the pipe.
+  `stages::Listening` implements `pipe::Stages` with one `listen::Listener` per audio source,
+  each on its own voice activity and recognizer streams from an `Engines` (section 3.3.7: "VAD,
+  ASR and barge-in state are keyed by `source`"), one shared `TurnDetector` and one `MintTurn`.
+  Each event goes out stamped with the audio frame that caused it, with an empty trace context
+  and span 0 until the speech spans land. `open_turn`, which each `Pong` reports, gives a turn
+  while any source has one open or opening. At most 8 sources are heard; a further source's
+  frames are dropped unheard, and a `Listening` serves one connection. Commands are taken and
+  answered with nothing until the parts that serve them land. The pipe now lets an event go up
+  to 1 MiB past the 2 MiB that stops PCM, so the two events one frame can cause (a `Partial`
+  and the `EndOfTurn` after it) are never split by that cap and a turn's end is not lost.
+  Evidence: `eileen_speech::stages::tests`, with fake engines and the replies read back
+  through the core's codec, and `eileen_speech::pipe::tests` for the event room.
 
 ## Surprises
 
@@ -876,6 +890,10 @@ Open questions the speech series has raised, each proposed in its pull request:
 - A turn dropped by a capture break. The contract has no event for it, so the core stays in
   its hearing phase until the next speech brings a new ID (above). An `EndOfTurn` reason for a
   lost turn, or a rule that the core leaves hearing on a ring overflow, would close it.
+- A turn's audio when the core sends more than one source. The core's ring confirms through
+  the frame an `EndOfTurn` carries, whichever source's turn ended, so a second source with a
+  turn open would lose the audio before that frame on a restart. Only the PC microphone is
+  sent today; per-source confirmation is the core's change once a second source arrives.
 - Whether the core may pace its reads of PCM to playback. The speech end's 2 MiB bound above
   assumes it does not; the audio series' PCM part (#183, open) settles it on the core's side.
 

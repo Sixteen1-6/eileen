@@ -1,14 +1,15 @@
-//! The overlay's boxes, which take no clicks: the indicators row and the live jobs.
+//! The overlay's boxes, which take no clicks: the indicators row, who holds the input lock, what
+//! Eileen is saying, the live jobs and the suggestions.
 
 use eileen_contracts::hud::{HudJob, Indicators};
 use eileen_contracts::jobs::JobStatus;
 
 use super::{
-    Ctx, GAP, LINE, PAD, SMALL, SMALL_LINE, Stack, TEXT, bold, offset, panel, portion, right,
-    signed, span, text,
+    Ctx, GAP, INNER, LINE, PAD, SMALL, SMALL_LINE, Stack, TEXT, bold, lines_for, offset, panel,
+    portion, right, signed, span, text,
 };
 use crate::draw::{Align, Icon, Item, Rect, Text, Weight};
-use crate::protocol::MAX_JOBS;
+use crate::protocol::{MAX_JOBS, MAX_SUGGESTIONS};
 
 // Sizes in device-independent pixels at 100 percent.
 /// An indicator icon.
@@ -21,6 +22,8 @@ const JOB_PAD: u32 = 6;
 const JOB: u32 = 2 * JOB_PAD + LINE + SMALL_LINE;
 /// A job's progress bar.
 const PROGRESS: u32 = 2;
+/// The most lines of what Eileen is saying.
+const SPEAKING_LINES: u8 = 3;
 
 /// The height the indicators row takes on the overlay with the gap before it, or zero when no
 /// indicator is on. The strip leaves this much of the column free, so approvals and queued
@@ -94,6 +97,61 @@ pub(super) fn indicators(
         items.push(Item::Icon { rect: Rect { x, y, w: icon, h: icon }, icon: Icon::Gauge, colour });
         let figure = Rect { x: offset(x, icon + gap / 2), y, w: usage_width, h: icon };
         items.push(text(figure, format!("{pct}%"), ctx.px(SMALL), theme.text, 1));
+    }
+}
+
+/// What Eileen is saying, in up to three lines.
+pub(super) fn speaking(items: &mut Vec<Item>, stack: &mut Stack, words: &str, ctx: Ctx<'_>) {
+    let lines = lines_for(words, INNER, TEXT, SPEAKING_LINES);
+    let Some(rect) = stack.take(ctx.px(2 * PAD + LINE * u32::from(lines))) else { return };
+    panel(items, rect, ctx);
+    let inner = inset(rect, ctx.px(PAD));
+    items.push(text(inner, words.to_owned(), ctx.px(TEXT), ctx.theme.text, lines));
+}
+
+/// The job holding the mouse and keyboard.
+pub(super) fn input_lock(items: &mut Vec<Item>, stack: &mut Stack, holder: &str, ctx: Ctx<'_>) {
+    let Some(rect) = stack.take(ctx.px(2 * PAD + SMALL_LINE)) else { return };
+    panel(items, rect, ctx);
+    let line = format!("{holder} is using the mouse and keyboard");
+    items.push(text(inset(rect, ctx.px(PAD)), line, ctx.px(SMALL), ctx.theme.warn, 1));
+}
+
+/// Up to three things the user could say here, under "Try saying".
+pub(super) fn suggestions(
+    items: &mut Vec<Item>,
+    stack: &mut Stack,
+    suggestions: &[String],
+    ctx: Ctx<'_>,
+) {
+    let shown = suggestions.iter().take(MAX_SUGGESTIONS);
+    let Ok(count) = u32::try_from(shown.len()) else { return };
+    if count == 0 {
+        return;
+    }
+    let Some(rect) = stack.take(ctx.px(2 * PAD + SMALL_LINE * (count + 1))) else { return };
+    panel(items, rect, ctx);
+    let inner = inset(rect, ctx.px(PAD));
+    let line = ctx.px(SMALL_LINE);
+    let bottom = offset(inner.y, inner.h);
+    let mut y = inner.y;
+    let lines = std::iter::once(("Try saying".to_owned(), ctx.theme.dim))
+        .chain(shown.map(|said| (format!("\"{said}\""), ctx.theme.text)));
+    for (content, colour) in lines {
+        // The last line ends at the box's padding, so separately rounded lines never pass it.
+        let h = line.min(span(y, bottom));
+        items.push(text(Rect { y, h, ..inner }, content, ctx.px(SMALL), colour, 1));
+        y = offset(y, h);
+    }
+}
+
+/// `rect` less `pad` on every side.
+fn inset(rect: Rect, pad: u32) -> Rect {
+    Rect {
+        x: offset(rect.x, pad),
+        y: offset(rect.y, pad),
+        w: rect.w.saturating_sub(pad.saturating_mul(2)),
+        h: rect.h.saturating_sub(pad.saturating_mul(2)),
     }
 }
 

@@ -66,6 +66,13 @@ Every pull request also meets the rules section 6.1 sets for every package.
   The `registry_reply` fuzz entry checks those invariants, and its seed corpus replays in
   `it::fuzz_corpus`. Running the query through the supervisor, the day's cache and the 10-minute
   fuzz run are still open.
+- 2026-12-13: the open rules (acceptance 5, in part). `eileen_apps::open` gives
+  `apps_open_path` its per-call tier: tier 3 for Eileen's data, credentials and browser
+  profiles; tier 2, HUD only, for anything that runs code by the runtime's fact or by extension,
+  for a shell, interpreter or script as `with_app`, and for a path without a usable fact; tier 1
+  otherwise. `apps_open_uri` opens `ms-settings:`, `mailto:` without attachments and approved app
+  protocols, and refuses the web, files, `ms-msdt:` and the other never-allowed schemes even when
+  approved. Opening a fixture file on the owner's PC is still open.
 
 ## Surprises
 
@@ -82,6 +89,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - A registry id is `<server name>@<version>`, with the version limited to ASCII letters, digits,
   `.`, `+` and `-` (at most 64 characters). An entry whose name or version breaks that is dropped.
 - The query asks for `version=latest`, so the parser never needs `isLatest`.
+- `apps_open_path` repeats the runtime's `runs_code` with its own extension list (section 2.7's,
+  plus the Windows package and launcher types), and treats a script named as `with_app` like an
+  interpreter. Some URI schemes (`http`, `file`, `ms-msdt`, `search-ms` and others) can never be
+  approved through `permissions.uri_schemes`, and `mailto:` links with an attachment are refused.
 - A domain namespace under a listed one (`com.adobe.photoshop` under `com.adobe`) counts as the
   maker's, because the registry verifies a domain namespace through that domain. A GitHub
   namespace never counts, and `io.github.` names with more than one label after it are dropped.

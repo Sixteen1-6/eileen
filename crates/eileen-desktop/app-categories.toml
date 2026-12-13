@@ -1,0 +1,199 @@
+# Which apps and web sites the desktop server treats as mail, chat, social, terminals, system
+# tools, recorders and browsers (BUILD.md section 2.6). Data, maintained by WP5, compiled into
+# `eileen-desktop` and read by `eileen_desktop::categories`, whose doc gives the matching rules.
+#
+# An `[[app]]` names an app by any of its process names (the `.exe` is optional), its package
+# family names (an AUMID's part before `!`) or its window classes. `titles`, when given, narrows
+# the entry to windows whose whole title is one of them, for a shell window such as the Run
+# dialog, whose process every other Explorer window shares. The first entry that matches wins,
+# so narrowed entries come first.
+#
+# A `[[site]]` names a web site by its hosts (each also covers its subdomains) and by the names
+# its pages put in their titles, which count only when a browser's address bar cannot be read.
+
+# System tools: any input to them is tier 2.
+
+[[app]]
+name = "Run dialog"
+category = "system"
+processes = ["explorer.exe"]
+titles = ["Run", "Ausführen", "Exécuter", "Ejecutar", "Esegui", "Executar", "Uitvoeren", "Uruchamianie", "Выполнить", "ファイル名を指定して実行", "运行", "執行", "실행"]
+
+[[app]]
+name = "Registry Editor"
+category = "system"
+processes = ["regedit.exe"]
+
+[[app]]
+name = "Task Manager"
+category = "system"
+processes = ["taskmgr.exe"]
+
+[[app]]
+name = "Windows Security"
+category = "system"
+processes = ["sechealthui.exe"]
+packages = ["Microsoft.SecHealthUI_8wekyb3d8bbwe"]
+
+# Terminals: any input is tier 2, or tiered like a shell command (section 2.12).
+
+[[app]]
+name = "Windows Terminal"
+category = "terminal"
+processes = ["windowsterminal.exe", "wt.exe", "openconsole.exe"]
+packages = ["Microsoft.WindowsTerminal_8wekyb3d8bbwe", "Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe"]
+classes = ["CASCADIA_HOSTING_WINDOW_CLASS"]
+
+[[app]]
+name = "Console"
+category = "terminal"
+processes = ["conhost.exe", "cmd.exe", "powershell.exe", "pwsh.exe"]
+classes = ["ConsoleWindowClass"]
+
+[[app]]
+name = "Other terminals"
+category = "terminal"
+processes = ["wezterm-gui.exe", "alacritty.exe", "mintty.exe", "putty.exe", "kitty.exe", "conemu64.exe", "conemu.exe", "tabby.exe", "hyper.exe", "warp.exe", "mobaxterm.exe"]
+classes = ["mintty", "PuTTY", "VirtualConsoleClass", "org.wezfurlong.wezterm"]
+
+# Mail, chat and social apps: Enter, Ctrl+Enter or a send-like click is tier 2.
+
+[[app]]
+name = "Outlook"
+category = "mail"
+processes = ["outlook.exe", "olk.exe"]
+packages = ["Microsoft.OutlookForWindows_8wekyb3d8bbwe"]
+
+[[app]]
+name = "Mail and Calendar"
+category = "mail"
+processes = ["hxoutlook.exe"]
+packages = ["microsoft.windowscommunicationsapps_8wekyb3d8bbwe"]
+
+[[app]]
+name = "Other mail apps"
+category = "mail"
+processes = ["thunderbird.exe", "betterbird.exe", "mailbird.exe", "mailclient.exe", "postbox.exe", "spark.exe"]
+
+[[app]]
+name = "Microsoft Teams"
+category = "chat"
+processes = ["ms-teams.exe", "msteams.exe", "teams.exe"]
+packages = ["MSTeams_8wekyb3d8bbwe", "MicrosoftTeams_8wekyb3d8bbwe"]
+
+[[app]]
+name = "WhatsApp"
+category = "chat"
+processes = ["whatsapp.exe", "whatsapp.root.exe"]
+packages = ["5319275A.WhatsAppDesktop_cv1g1gvanyjgm"]
+
+[[app]]
+name = "Telegram"
+category = "chat"
+processes = ["telegram.exe"]
+packages = ["TelegramMessengerLLP.TelegramDesktop_t4vj0pshhgkwm"]
+
+[[app]]
+name = "Other chat apps"
+category = "chat"
+processes = ["slack.exe", "discord.exe", "discordptb.exe", "discordcanary.exe", "signal.exe", "element.exe", "zoom.exe", "skype.exe", "viber.exe", "messenger.exe", "weixin.exe", "wechat.exe", "line.exe", "mattermost.exe", "rocket.chat.exe", "beeper.exe", "zulip.exe"]
+
+# Recorders: while one runs, the presentation state is `Recording`.
+
+[[app]]
+name = "Screen recorders"
+category = "recorder"
+processes = ["obs64.exe", "obs32.exe", "obs.exe", "streamlabs obs.exe", "sharex.exe", "loom.exe", "camrecorder.exe", "bdcam.exe", "xsplit.core.exe", "screenrec.exe"]
+
+# Browsers: a page's category comes from the sites below.
+
+[[app]]
+name = "Browsers"
+category = "browser"
+processes = ["chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "arc.exe", "chromium.exe", "thorium.exe", "librewolf.exe", "waterfox.exe", "floorp.exe", "zen.exe", "palemoon.exe", "duckduckgo.exe", "iexplore.exe"]
+
+[[site]]
+name = "Gmail"
+category = "mail"
+hosts = ["mail.google.com"]
+titles = ["Gmail"]
+
+[[site]]
+name = "Outlook on the web"
+category = "mail"
+hosts = ["outlook.live.com", "outlook.office.com", "outlook.office365.com", "outlook.cloud.microsoft"]
+titles = ["Outlook"]
+
+[[site]]
+name = "Other web mail"
+category = "mail"
+hosts = ["mail.yahoo.com", "mail.proton.me", "app.fastmail.com", "mail.aol.com", "mail.zoho.com", "app.tuta.com"]
+titles = ["Yahoo Mail", "Proton Mail", "Fastmail", "AOL Mail", "Zoho Mail", "Tuta Mail"]
+
+[[site]]
+name = "Slack"
+category = "chat"
+hosts = ["slack.com"]
+titles = ["Slack"]
+
+[[site]]
+name = "WhatsApp Web"
+category = "chat"
+hosts = ["web.whatsapp.com"]
+titles = ["WhatsApp"]
+
+[[site]]
+name = "Messenger"
+category = "chat"
+hosts = ["messenger.com"]
+titles = ["Messenger"]
+
+[[site]]
+name = "Discord"
+category = "chat"
+hosts = ["discord.com", "discordapp.com"]
+titles = ["Discord"]
+
+[[site]]
+name = "Microsoft Teams"
+category = "chat"
+hosts = ["teams.microsoft.com", "teams.live.com", "teams.cloud.microsoft"]
+titles = ["Microsoft Teams"]
+
+[[site]]
+name = "Other web chat"
+category = "chat"
+hosts = ["web.telegram.org", "chat.google.com", "messages.google.com", "app.element.io", "web.skype.com", "zulipchat.com"]
+titles = ["Telegram", "Telegram Web", "Google Chat", "Google Messages", "Messages for web", "Element", "Skype", "Zulip"]
+
+[[site]]
+name = "X"
+category = "social"
+hosts = ["x.com", "twitter.com"]
+titles = ["X", "Twitter"]
+
+[[site]]
+name = "LinkedIn"
+category = "social"
+hosts = ["linkedin.com"]
+titles = ["LinkedIn"]
+
+[[site]]
+name = "Other social sites"
+category = "social"
+hosts = ["facebook.com", "instagram.com", "reddit.com", "bsky.app", "threads.net", "threads.com", "mastodon.social", "tiktok.com"]
+titles = ["Facebook", "Instagram", "Reddit", "Bluesky", "Threads", "Mastodon", "TikTok"]
+
+# Settings: input on these pages, and on every page below them, is tier 2. The window's title
+# is always "Settings", so the server matches the headings of the page's breadcrumb, read over
+# UI Automation. Its top-level window belongs to ApplicationFrameHost, so the package names it.
+
+[settings]
+processes = ["systemsettings.exe"]
+packages = ["windows.immersivecontrolpanel_cw5n1h2txyewy"]
+security_pages = [
+    "Privacy & security", "Datenschutz und Sicherheit", "Confidentialité et sécurité", "Privacidad y seguridad", "Privacy e sicurezza", "Privacidade e segurança", "Privacy en beveiliging", "Prywatność i zabezpieczenia", "Конфиденциальность и защита", "プライバシーとセキュリティ", "隐私和安全性", "隱私權與安全性", "개인 정보 및 보안",
+    "Windows Security", "Windows-Sicherheit", "Sécurité Windows", "Seguridad de Windows", "Sicurezza di Windows", "Segurança do Windows", "Windows-beveiliging", "Zabezpieczenia Windows", "Безопасность Windows", "Windows セキュリティ", "Windows 安全中心", "Windows 安全性", "Windows 보안",
+    "Sign-in options", "Anmeldeoptionen", "Options de connexion", "Opciones de inicio de sesión", "Opzioni di accesso", "Opções de entrada", "Aanmeldingsopties", "Opcje logowania", "Варианты входа", "サインイン オプション", "登录选项", "登入選項", "로그인 옵션",
+    "Update & Security", "Device encryption", "Find my device", "For developers",
+]

@@ -2,15 +2,20 @@
 //! 3.3.6). Pure and deterministic, so its insta snapshots pin what the HUD draws on every OS.
 //!
 //! The HUD is one column in the corner the user chose. The strip, the window that takes clicks,
-//! sits against the corner's edge and holds every control: the mic row nearest the corner, then
-//! the open approvals with Allow and Deny, then a "start it anyway" row per queued job. The rest
-//! stacks away from the strip on the overlay, nearest first, until the work area runs out: the
-//! indicators, then the jobs. Sizes are written in device-independent pixels at 100 percent and
-//! scaled by the monitor's DPI and the user's `hud.scale` together.
+//! sits against the corner's edge and holds every control and the live thumbnail: the mic row
+//! nearest the corner (with a ring while the conversation window is open), the open approvals
+//! with Allow and Deny, the foreground lease, a "start it anyway" row per queued job, what was
+//! heard, then the window a job works in. The rest stacks away from the strip on the overlay,
+//! nearest first, until the work area runs out: the indicators, who holds the input lock, what
+//! Eileen is saying, the jobs, then the suggestions. Sizes are written in device-independent
+//! pixels at 100 percent and scaled by the monitor's DPI and the user's `hud.scale` together.
 //!
-//! Not drawn yet, and built in later pull requests: the machine chip, heard and spoken lines,
-//! the conversation window, the intent outline, the input lock and lease, the live thumbnail,
-//! panels, suggestions and the first run.
+//! The layout has no fonts, so the height of a text that may wrap comes from an estimate of the
+//! characters per line (`CHAR_EM`); the renderer fits each text to its box and cuts what the
+//! estimate let through.
+//!
+//! Not drawn yet, and built in later pull requests: the machine chip, the intent outline, the
+//! Back button, panels and the first run.
 
 mod overlay;
 mod strip;
@@ -60,6 +65,12 @@ const SMALL: u32 = 12;
 const LINE: u32 = 18;
 /// One line of small text.
 const SMALL_LINE: u32 = 16;
+/// The width a text box's inner area has, the column less its padding.
+const INNER: u32 = WIDTH - 2 * PAD;
+
+/// A character's average width as a fraction of the font size, numerator and denominator: a
+/// generous 0.6 em, so a text estimated to fit seldom needs the renderer to cut it.
+const CHAR_EM: (u32, u32) = (3, 5);
 
 /// Lays out one frame. `now` is the HUD's own wall clock, for the countdown to each approval's
 /// deadline between the core's updates.
@@ -89,7 +100,14 @@ pub fn layout(state: &HudState, screen: &Screen, now: WallTime) -> Frame {
     let mut stack = Stack::new(strip_rect.x, strip_rect.w, start, place.up, place.far, gap);
     let mut overlay_items = Vec::new();
     overlay::indicators(&mut overlay_items, &mut stack, &state.indicators, ctx);
+    if let Some(holder) = &state.input_lock {
+        overlay::input_lock(&mut overlay_items, &mut stack, holder, ctx);
+    }
+    if let Some(speaking) = &state.speaking {
+        overlay::speaking(&mut overlay_items, &mut stack, speaking, ctx);
+    }
     overlay::jobs(&mut overlay_items, &mut stack, &state.jobs, ctx);
+    overlay::suggestions(&mut overlay_items, &mut stack, &state.suggestions, ctx);
 
     let overlay = Layer { bounds: stack.bounds(), opacity_pct, items: overlay_items };
     Frame { overlay, strip }
@@ -335,6 +353,34 @@ fn centred(outer: Rect, size: u32) -> Rect {
         w: size,
         h: size,
     }
+}
+
+/// How many characters of `size` fit on one line `width` wide, by [`CHAR_EM`], at least one.
+/// Both are in device-independent pixels; the estimate does not change with the scale.
+fn per_line(width: u32, size: u32) -> usize {
+    let char_w = u64::from(size) * u64::from(CHAR_EM.0);
+    let chars = u64::from(width) * u64::from(CHAR_EM.1) / char_w.max(1);
+    usize::try_from(chars).unwrap_or(usize::MAX).max(1)
+}
+
+/// How many lines `content` takes at `size` on lines `width` wide, by [`CHAR_EM`], from 1 to
+/// `max`.
+fn lines_for(content: &str, width: u32, size: u32, max: u8) -> u8 {
+    let lines = content.chars().count().div_ceil(per_line(width, size));
+    u8::try_from(lines).unwrap_or(u8::MAX).clamp(1, max.max(1))
+}
+
+/// The end of `content` that fits in `max` lines by [`CHAR_EM`], after an ellipsis when the
+/// start was cut: for live words, whose newest part matters most.
+fn tail(content: &str, width: u32, size: u32, max: u8) -> String {
+    let room = per_line(width, size).saturating_mul(usize::from(max.max(1)));
+    let count = content.chars().count();
+    if count <= room {
+        return content.to_owned();
+    }
+    let mut cut = String::from("\u{2026}");
+    cut.extend(content.chars().skip(count - room + 1));
+    cut
 }
 
 /// The part of `whole` that is `pct` percent of it, at most all of it.
