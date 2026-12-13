@@ -85,6 +85,12 @@ is still open. The platform-neutral parts that need no window are built ahead of
   snapshots and checked to stay on its window and the work area at each corner, in both themes,
   at scales from 50 to 300 percent and DPI from 100 to 250 percent, on work areas down to 200
   pixels wide, where the whole column scales down to fit.
+- Approvals and jobs: the strip holds every control, so it grows from the mic row with up to
+  three approvals (tier stripe, summary, Allow and Deny, the voice hint and the countdown to the
+  default decline from the HUD's own clock, which `layout` now takes) and a count of the rest,
+  then "Start anyway" for each queued job. The overlay stacks the jobs (ordinal, name, route,
+  status or paused, last line, progress, focus) after the indicators. Snapshots and the sweep
+  cover them; no two hit areas overlap.
   Toward acceptance 1; the other parts of `HudState` follow.
 
 ## Surprises
