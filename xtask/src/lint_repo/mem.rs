@@ -175,6 +175,39 @@ libfuzzer-sys = \"0.4\"
 demo = { path = \"../crates/demo\" }
 ";
 
+/// A workflow with pinned actions and a read-only token, whose scripts print what would fail.
+pub(crate) const GOOD_WORKFLOW: &str = "\
+# The fixture workflow.
+name: ci
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          echo \"uses: org/unpinned@main\"
+
+          echo \"permissions: write-all\"
+      - run: >-
+          echo uses: org/folded@main
+      - name: after the script
+        run: echo done
+  prune:
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write # deletes caches
+    steps:
+      - uses: ./.github/actions/local
+      - uses: docker://a@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  call:
+    uses: ./.github/workflows/reusable.yml
+";
+
 impl MemTree {
     /// A small repository that passes every check: a workspace of one crate, the root
     /// guidance pair and the tidy files.
@@ -204,6 +237,7 @@ impl MemTree {
         tree.set("docs/DECISIONS.md", GOOD_DECISIONS);
         tree.set("docs/PLAYBOOK.md", GOOD_PLAYBOOK);
         tree.set("fuzz/Cargo.toml", GOOD_FUZZ_CARGO);
+        tree.set(".github/workflows/ci.yml", GOOD_WORKFLOW);
         tree.set(
             "fuzz/fuzz_targets/demo_real.rs",
             "//! The demo's real target.\n\nfn main() {\n    \
