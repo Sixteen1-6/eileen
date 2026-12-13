@@ -1,5 +1,5 @@
-//! The Claude worker (sections 2.5, 3.3.8 and 6.5): one `claude -p` session in stream-json that
-//! runs one job, without the warm pool, which comes later.
+//! One Claude stream-json session (sections 2.5, 3.3.8 and 6.5). The worker and brain share
+//! startup, control messages, init checks and shutdown. Each maps checked lines to its events.
 //!
 //! - `start` refuses a spec whose snapshot, worktree, build slot or memory limit it does not
 //!   carry out yet, registers the session's hook and shim tokens with the redactor for the
@@ -14,33 +14,23 @@
 //!   `HarnessConfig::init_deadline`. A session whose `eileen` is `failed` (or any status but
 //!   `pending`) is killed and never bound (section 2.5), with a `worker.refused` log; any other
 //!   start that fails (the deadline, an exit, an error reply) logs `worker.fault`.
-//! - `bind` writes the first user line: the task, then `Follow skill eileen-learned:<id>`, or
-//!   the skill's text instead when the session's snapshot lacks it (section 2.10), then the
-//!   facts block.
-//! - `send` writes later user turns, the interrupt as a `control_request` once the first turn's
-//!   init offers it, and cancels by killing the Job Object and waiting for the job to empty. A
-//!   write that fails or passes its deadline may have left part of a line on the CLI's stdin,
-//!   so it ends the session.
-//! - `next_event` gives the first turn's `Init`, then each line's worker events, and `Exited`
-//!   with the exit code once stdout closes, or after a cancel. Every init, the first included,
-//!   is checked: one that does not list `eileen` as connected, or reports an auto-memory folder
-//!   (D77: every session runs with memory off), kills the session at that line, which the CLI
-//!   writes before the model's first message. That alone does not stop a tool when the reader
-//!   falls behind; the core's hold on a worker's `PreToolUse` until its `Init` does (section
-//!   3.3.8). Later inits are not passed on. A crash, or any exit before the turn's `TurnDone`,
-//!   is how the core learns the job failed.
+//! - `prompt` writes one user line. An interrupt needs a capability from a checked init.
+//!   A failed or timed out write ends the session because it can leave a partial line on stdin.
+//! - `next` checks every init before handing it to either driver. A missing connection or a
+//!   reported auto-memory folder (D77) kills the session at that line. Only the worker sends
+//!   the first init on to the core. Section 3.3.8 also requires the core to hold the worker's
+//!   `PreToolUse` until then, since the stdout reader can fall behind the CLI.
 //! - Control requests still open when the next turn's init arrives are abandoned, so a CLI that
 //!   drops a reply never fills `stream::control::MAX_OPEN_REQUESTS`, while a reply written
 //!   after its turn's `result` still settles its request.
-//! - Its stdout is read without a deadline: a turn's tool call can run for minutes with
-//!   nothing to say, so a session that stalls is ended by the core's cancel, not here.
-//! - `next_event` is cancel-safe: a partly read line stays buffered, and a session being ended
+//! - An active brain turn supplies its silence deadline for stdout. An idle session can
+//!   wait for its next prompt, and the core controls cancellation of long worker jobs.
+//! - Dropping `next` is safe. A partly read line stays buffered, and a session being ended
 //!   stays in `ending`, with the deadline of the wait it is in, until its exit and its last
 //!   stderr lines are seen. A cancel kills it there too.
 //! - A session's tokens stay registered until its stderr forwarding has ended, so its last
 //!   stderr lines are logged redacted.
 
-use std::collections::VecDeque;
 use std::future::Future;
 use std::io;
 use std::path::{Component, Path};
@@ -48,10 +38,8 @@ use std::process::ExitStatus;
 use std::sync::Arc;
 use std::time::Duration;
 
-use eileen_contracts::harness::{JobBinding, SessionSpec, SessionToken, WorkerCmd, WorkerEvent};
+use eileen_contracts::harness::{SessionSpec, SessionToken};
 use eileen_contracts::ids::WorkerSessionId;
-use eileen_contracts::jobs::Route;
-use eileen_contracts::speech::LanguageSupport;
 use eileen_supervisor::watch::with_deadline;
 use eileen_supervisor::{Child, ChildClass, ChildSpec, spawn};
 use eileen_trace::Redactor;
@@ -63,8 +51,7 @@ use tokio::process::{ChildStdin, ChildStdout};
 use tokio::task::{JoinError, JoinHandle};
 use tokio::time::Instant;
 
-use super::{WorkerDriver, WorkerSession};
-use crate::session::{EILEEN_SERVER, SessionFiles, session_files};
+use crate::session::{EILEEN_SERVER, SessionFiles, is_brain, session_files};
 use crate::stream::control::{Message, Reply, Requests, SendError};
 use crate::stream::{self, Init, Line, MAX_LINE_BYTES};
 use crate::{DriverError, HarnessConfig};
@@ -84,32 +71,38 @@ const KEPT_LINE_CAPACITY: usize = 64 * 1024;
 /// How long `start` waits between two `mcp_status` requests while `eileen` is still pending.
 const STATUS_POLL: Duration = Duration::from_millis(250);
 
-/// The name the supervisor logs the session under.
-const CHILD_NAME: &str = "claude.worker";
-
-/// The Claude worker driver: `claude -p` in stream-json, one session at a time.
-#[derive(Debug)]
-pub struct ClaudeWorker {
-    cfg: HarnessConfig,
-    redactor: Arc<Redactor>,
-    session: Option<Session>,
-    /// A session being ended, kept here while its exit is awaited, so a dropped `next_event` or
-    /// `send` loses neither the process nor its `Exited`: the next call finishes it.
-    ending: Option<Ending>,
-    /// Events read and not yet given out: those of one stdout line, or the init, or the exit.
-    /// A line's events are given out before the next line is read, so this holds at most one
-    /// line's blocks and an exit.
-    pending: VecDeque<WorkerEvent>,
+/// The shared driver passes on checked lines and exactly one exit per started session.
+pub(crate) enum Output {
+    Line(Line),
+    Exited { code: Option<i32> },
 }
 
-impl ClaudeWorker {
-    /// A driver with no session yet. Its `claude` is `cfg.claude_exe`, which the runtime fills
-    /// from `locate`, and `redactor`, the process's shared one, redacts every line it parses;
-    /// each session's tokens are registered with it from the session's start until its last
-    /// stderr line is logged.
-    #[must_use]
-    pub const fn new(cfg: HarnessConfig, redactor: Arc<Redactor>) -> Self {
-        Self { cfg, redactor, session: None, ending: None, pending: VecDeque::new() }
+#[derive(Debug)]
+struct Exit {
+    code: Option<i32>,
+}
+
+#[derive(Debug)]
+pub(crate) struct ClaudeSession {
+    session: Option<Session>,
+    /// A dropped call must lose neither the process nor the deadline for its exit.
+    ending: Option<Ending>,
+    exit: Option<Exit>,
+}
+
+impl ClaudeSession {
+    pub(crate) const fn new() -> Self {
+        Self { session: None, ending: None, exit: None }
+    }
+
+    pub(crate) const fn running(&self) -> bool {
+        self.session.is_some()
+    }
+
+    /// Finish a stopped worker before discarding its exit with the worker's unread blocks.
+    pub(super) async fn discard_exit(&mut self) {
+        self.finish_ending().await;
+        self.exit = None;
     }
 
     fn session_mut(&mut self) -> Result<&mut Session, DriverError> {
@@ -117,7 +110,7 @@ impl ClaudeWorker {
     }
 
     /// Kills the session, if there is one, and queues its `Exited`.
-    async fn kill(&mut self) {
+    pub(crate) async fn kill(&mut self) {
         self.end(true).await;
     }
 
@@ -141,7 +134,7 @@ impl ClaudeWorker {
         let Some(ending) = self.ending.as_mut() else { return };
         let code = ending.finish().await;
         self.ending = None;
-        self.pending.push_back(WorkerEvent::Exited { code });
+        self.exit = Some(Exit { code });
     }
 
     /// Writes one line to the session. A write that fails or passes its deadline may have left
@@ -164,7 +157,7 @@ impl ClaudeWorker {
     }
 
     /// Kills the session for a policy reason (section 2.5, D77) and logs why.
-    async fn refuse(&mut self, reason: DriverError) {
+    pub(crate) async fn refuse(&mut self, reason: DriverError) {
         if let Some(session) = &self.session {
             tracing::warn!(name: names::WORKER_REFUSED, ws_id = %session.id, reason = %reason);
         }
@@ -174,22 +167,18 @@ impl ClaudeWorker {
         self.kill().await;
     }
 
-    /// Acts on one parsed stdout line of the session.
-    async fn on_line(&mut self, line: Line) {
-        let Some(session) = self.session.as_mut() else { return };
+    /// Handles control replies and validates every init before the driver sees the line.
+    async fn on_line(&mut self, line: Line) -> Option<Output> {
+        let session = self.session.as_mut()?;
         match line {
-            // The CLI writes init at each user turn: every one is checked, the first given out.
             Line::Init(init) => {
                 abandon_open(session);
                 if let Err(reason) = check_init(&init) {
                     self.refuse(reason).await;
-                    return;
+                    return None;
                 }
-                if session.init.is_none() {
-                    let event = Line::Init(init.clone());
-                    self.pending.extend(stream::worker_events(event, session.process.pid));
-                }
-                session.init = Some(*init);
+                session.init = Some((*init).clone());
+                Some(Output::Line(Line::Init(init)))
             }
             Line::Control(Message::Response { request_id, error }) => {
                 let fault = match session.requests.settle(&request_id, error) {
@@ -202,15 +191,11 @@ impl ClaudeWorker {
                 if let Some(fault) = fault {
                     tracing::warn!(name: names::WORKER_FAULT, ws_id = %session.id, fault);
                 }
+                None
             }
             // v0.1 answers no request the CLI makes.
-            Line::Control(
-                Message::Interrupt { .. }
-                | Message::CanUseTool(_)
-                | Message::Request { .. }
-                | Message::Cancel { .. },
-            ) => {}
-            other @ (Line::Assistant(_)
+            Line::Control(_) => None,
+            line @ (Line::Assistant(_)
             | Line::ToolResults(_)
             | Line::TextDelta(_)
             | Line::Partial
@@ -220,38 +205,29 @@ impl ClaudeWorker {
             | Line::PermissionDenied(_)
             | Line::Result(_)
             | Line::Unknown { .. }
-            | Line::Malformed { .. }) => {
-                self.pending.extend(stream::worker_events(other, session.process.pid));
-            }
+            | Line::Malformed { .. }) => Some(Output::Line(line)),
         }
     }
-}
 
-impl WorkerDriver for ClaudeWorker {
-    fn route(&self) -> Route {
-        Route::Claude
-    }
-
-    fn languages(&self) -> LanguageSupport {
-        LanguageSupport::Any
-    }
-
-    async fn start(&mut self, spec: SessionSpec) -> Result<WorkerSession, DriverError> {
+    pub(crate) async fn start(
+        &mut self,
+        spec: &SessionSpec,
+        cfg: &HarnessConfig,
+        redactor: &Arc<Redactor>,
+    ) -> Result<u32, DriverError> {
         if self.session.is_some() {
             return Err(DriverError::AlreadyStarted);
         }
-        unsupported(&spec)?;
-        if !self.cfg.claude_exe.is_absolute() {
+        unsupported(spec)?;
+        if !cfg.claude_exe.is_absolute() {
             return Err(DriverError::NoExecutable);
         }
-        // An earlier session's exit and its unread events belong to it, not to this one.
-        self.finish_ending().await;
-        self.pending.clear();
-        let files = session_files(&spec, &self.cfg, &self.cfg.host)?;
-        let secrets = register_tokens(&self.redactor, &spec)?;
+        let files = session_files(spec, cfg, &cfg.host)?;
+        let secrets = register_tokens(redactor, spec)?;
         write_files(&files).await?;
-        let mut process = Process::spawn(&files, &self.cfg.claude_exe)?;
-        if let Err(asked) = process.wait_ready(self.cfg.init_deadline).await {
+        let name = if is_brain(spec) { "claude.brain" } else { "claude.worker" };
+        let mut process = Process::spawn(name, &files, &cfg.claude_exe)?;
+        if let Err(asked) = process.wait_ready(cfg.init_deadline).await {
             let id = spec.session;
             // Ended like any session, so its tokens stay registered to its last stderr line.
             let mut ending = Ending::new(id, process, secrets);
@@ -277,75 +253,57 @@ impl WorkerDriver for ClaudeWorker {
             process,
             init: None,
             requests: Requests::default(),
-            bound: false,
             _secrets: secrets,
         });
-        // FIXME(#5): `wp3/worker-ready` queues `WorkerEvent::Ready { pid }` here (section
-        // 3.3.8). The core binds on it; until then it binds on `Init`, which the CLI writes
-        // only after the first user line, so a live job does not bind.
-        Ok(WorkerSession { session: spec.session, pid })
+        Ok(pid)
     }
 
-    async fn bind(&mut self, binding: JobBinding) -> Result<(), DriverError> {
-        if self.session_mut()?.bound {
-            return Err(DriverError::AlreadyBound);
-        }
-        self.write(&user_line(&first_turn(&binding)?)).await?;
-        self.session_mut()?.bound = true;
-        Ok(())
+    pub(crate) async fn prompt(&mut self, text: &str) -> Result<(), DriverError> {
+        self.write(&user_line(text)).await
     }
 
-    async fn send(&mut self, cmd: WorkerCmd) -> Result<(), DriverError> {
-        match cmd {
-            WorkerCmd::Start(spec) => self.start(*spec).await.map(drop),
-            WorkerCmd::Bind(binding) => self.bind(binding).await,
-            WorkerCmd::Prompt { text } => {
-                if !self.session_mut()?.bound {
-                    return Err(DriverError::NotBound);
-                }
-                self.write(&user_line(&text)).await
-            }
-            WorkerCmd::Interrupt => {
-                let session = self.session_mut()?;
-                // Before the first turn's init nothing says the CLI takes an interrupt.
-                let Some(init) = &session.init else {
-                    return Err(SendError::NotOffered.into());
-                };
-                let line = session.requests.interrupt(init)?;
-                self.write(&line).await
-            }
-            WorkerCmd::Cancel => {
-                self.kill().await;
-                Ok(())
-            }
-            WorkerCmd::Recycle => Err(DriverError::Unsupported { command: "recycle" }),
-            WorkerCmd::RemoveWorktree => {
-                Err(DriverError::Unsupported { command: "remove_worktree" })
-            }
-            WorkerCmd::RestoreSnapshot { .. } => {
-                Err(DriverError::Unsupported { command: "restore_snapshot" })
-            }
-        }
+    pub(crate) async fn interrupt(&mut self) -> Result<(), DriverError> {
+        let session = self.session_mut()?;
+        // Before the first turn's init nothing says the CLI takes an interrupt.
+        let init = session.init.as_ref().ok_or(SendError::NotOffered)?;
+        let line = session.requests.interrupt(init)?;
+        self.write(&line).await
     }
 
-    async fn next_event(&mut self) -> Option<WorkerEvent> {
+    pub(crate) async fn next(
+        &mut self,
+        redactor: &Redactor,
+        until: Option<Instant>,
+    ) -> Option<Output> {
         loop {
-            if let Some(event) = self.pending.pop_front() {
-                return Some(event);
-            }
-            if self.ending.is_some() {
-                self.finish_ending().await;
-                continue;
+            self.finish_ending().await;
+            if let Some(Exit { code }) = self.exit.take() {
+                return Some(Output::Exited { code });
             }
             let session = self.session.as_mut()?;
-            let redactor = &self.redactor;
-            let parsed =
-                session.process.io.stdout.next().await.map(|body| stream::parse(body, redactor));
-            let Some(line) = parsed else {
+            let stdout = &mut session.process.io.stdout;
+            let body = if let Some(until) = until {
+                // Give the deadline priority even if unrelated control lines keep arriving.
+                tokio::select! {
+                    biased;
+                    () = tokio::time::sleep_until(until) => {
+                        let fault = "the brain turn passed its silence deadline";
+                        tracing::warn!(name: names::WORKER_FAULT, ws_id = %session.id, fault);
+                        self.kill().await;
+                        continue;
+                    }
+                    body = stdout.next() => body,
+                }
+            } else {
+                stdout.next().await
+            };
+            let Some(line) = body.map(|body| stream::parse(body, redactor)) else {
                 self.end(false).await;
                 continue;
             };
-            self.on_line(line).await;
+            if let Some(output) = self.on_line(line).await {
+                return Some(output);
+            }
         }
     }
 }
@@ -360,8 +318,6 @@ struct Session {
     /// an interrupt may be sent.
     init: Option<Init>,
     requests: Requests,
-    /// Whether the job's first user line was written.
-    bound: bool,
     /// The session's tokens, registered with the redactor while it lives, and in `Ending`
     /// until its last stderr line is logged.
     _secrets: Vec<LiteralGuard>,
@@ -484,11 +440,11 @@ struct Process {
 }
 
 impl Process {
-    fn spawn(files: &SessionFiles, exe: &Path) -> Result<Self, DriverError> {
+    fn spawn(name: &'static str, files: &SessionFiles, exe: &Path) -> Result<Self, DriverError> {
         let spec = ChildSpec {
             env_clear: true,
             cwd: Some(files.cwd.clone()),
-            ..ChildSpec::new(CHILD_NAME, exe)
+            ..ChildSpec::new(name, exe)
                 .args(&files.argv)
                 .envs(files.env.vars())
                 .class(ChildClass::ClaudeSession)
@@ -812,38 +768,6 @@ async fn write_files(files: &SessionFiles) -> Result<(), DriverError> {
         tokio::fs::write(path, text).await.map_err(failed(what))?;
     }
     Ok(())
-}
-
-/// The job's first user turn (sections 2.10 and 3.3.8): the task, then `Follow skill
-/// eileen-learned:<id>` when a skill is set, then the facts block. When the session's snapshot
-/// lacks the skill, its text is carried instead of that line, under a heading that names the
-/// skill only to say where the steps came from: a `Skill` call for a skill outside the
-/// snapshot's manifest would mark the trajectory `snapshot_tampered` (section 2.10). A skill's
-/// text without its skill is refused, since nothing would say where it came from.
-fn first_turn(binding: &JobBinding) -> Result<String, DriverError> {
-    let mut text = binding.task.clone();
-    match (&binding.skill, &binding.inline_skill) {
-        (Some(skill), None) => {
-            text.push_str("\n\nFollow skill eileen-learned:");
-            text.push_str(skill.id.as_str());
-        }
-        (Some(skill), Some(inline)) => {
-            text.push_str("\n\nFollow these steps (Eileen skill ");
-            text.push_str(skill.id.as_str());
-            text.push_str("):\n\n");
-            text.push_str(inline);
-        }
-        (None, Some(_)) => return Err(DriverError::UnnamedInlineSkill),
-        (None, None) => {}
-    }
-    if !binding.facts.is_empty() {
-        text.push_str("\n\nFacts:");
-        for fact in &binding.facts {
-            text.push_str("\n- ");
-            text.push_str(fact);
-        }
-    }
-    Ok(text)
 }
 
 /// One stream-json user line, without its line ending, in the shape WP3's approval contract

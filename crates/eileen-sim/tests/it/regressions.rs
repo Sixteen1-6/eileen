@@ -4,6 +4,7 @@
 
 use std::path::Path;
 
+use eileen_contracts::core_io::{Input, PlaybackEvent};
 use eileen_contracts::record::SimRegression;
 use eileen_sim::Profile;
 use eileen_sim::run::{replay, run_seed};
@@ -30,6 +31,25 @@ fn every_regression_replays_clean() {
             report.failure
         );
     }
+}
+
+#[test]
+fn replay_catches_the_short_count_between_playback_reports() {
+    let mut trace: SimRegression =
+        toml::from_str(include_str!("../../regressions/heard-prefix-151.toml")).unwrap();
+    // Give the core the last periodic position, as in #151, without changing the time
+    // the device had to play the two callbacks after it.
+    let last = trace.inputs.last_mut().unwrap();
+    let Input::Playback(PlaybackEvent::Stopped { samples_played, .. }) = &mut last.input else {
+        panic!("the trace ends with the device's final position");
+    };
+    *samples_played = 15_600;
+    let report = replay(&trace).unwrap();
+    let (_, error) = report.failure.expect("the replay must check the samples actually played");
+    assert_eq!(error.number, 3, "{error}");
+    assert_eq!(error.name, trace.invariant);
+    assert!(error.detail.contains("9 characters heard"), "{error}");
+    assert!(error.detail.contains("carry 10"), "{error}");
 }
 
 #[test]

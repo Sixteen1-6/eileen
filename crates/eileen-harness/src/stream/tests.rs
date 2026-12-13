@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use eileen_contracts::harness::{BrainEvent, BrainSlot, WorkerEvent};
 use eileen_contracts::ids::{TurnId, Untrusted, WallTime};
-use eileen_contracts::jobs::{Cost, PlanUsage, Route};
+use eileen_contracts::jobs::{Cost, PlanUsage};
 use eileen_trace::Redactor;
 use serde_json::{Value, json};
 
@@ -22,9 +22,6 @@ const PT_ALLOW: &str = include_str!("../../tests/fixtures/wp3-approval/stream-pt
 const STEER: &str = include_str!("../../tests/fixtures/wp3-approval/stream-steer.json");
 const STDIO_ALLOW: &str = include_str!("../../tests/fixtures/wp3-approval/stream-stdio-allow.json");
 const STDIO_CONTROL: &str = include_str!("../../tests/fixtures/wp3-approval/stdio-control.json");
-
-/// The pid the worker mapping is given.
-const PID: u32 = 4242;
 
 /// For [`Line::denials`]: the guard asked about every call, as it did in the recorded runs.
 fn every_call_asked(_tool_use_id: &str) -> bool {
@@ -141,13 +138,12 @@ fn the_pt_allow_run_parses_to_its_event_sequence() {
 fn the_pt_allow_run_maps_to_worker_events() {
     let events = run(PT_ALLOW);
     let mapped: Vec<WorkerEvent> =
-        events.iter().flat_map(|event| worker_events(parse_value(event), PID)).collect();
+        events.iter().flat_map(|event| worker_events(parse_value(event))).collect();
     let id = "toolu_01RoL4SGHmKKGragXFts7H5p";
     let answer = "1. `touch tier2-asked.txt` - ran (completed with no output).";
     let expected = vec![
         WorkerEvent::Init {
             session_id: "a3b57c79-73b3-485d-8511-c5ae9b1cdac5".to_owned(),
-            pid: PID,
             model: "claude-haiku-5-5".to_owned(),
             tools: vec!["Bash".to_owned()],
             mcp_servers: vec!["eileen:connected".to_owned()],
@@ -297,7 +293,7 @@ fn the_steer_run_s_second_turn_starts_with_init_again() {
 fn an_unknown_type_is_unknown() {
     let line = parse(br#"{"type":"surprise","detail":1}"#, &Redactor::new());
     assert_eq!(line, Line::Unknown { kind: "surprise".to_owned() }, "an unknown type");
-    assert!(worker_events(line, PID).is_empty(), "it gives no worker event");
+    assert!(worker_events(line).is_empty(), "it gives no worker event");
     let long = format!(r#"{{"type":"{}"}}"#, "x".repeat(500));
     let Line::Unknown { kind } = parse(long.as_bytes(), &Redactor::new()) else {
         panic!("a long unknown type is still unknown")
@@ -316,7 +312,7 @@ fn an_over_long_line_is_malformed_before_parsing() {
     let line = parse(over.as_bytes(), &Redactor::new());
     let line_len = u32::try_from(over.len()).unwrap();
     assert!(matches!(line, Line::Malformed { line_len: len, .. } if len == line_len), "{line:?}");
-    assert_eq!(worker_events(line, PID), [WorkerEvent::Malformed { line_len }], "one event");
+    assert_eq!(worker_events(line), [WorkerEvent::Malformed { line_len }], "one event");
 }
 
 #[test]
@@ -342,14 +338,14 @@ fn invalid_lines_are_malformed_with_their_length() {
 #[test]
 fn a_skill_call_becomes_skill_invoked() {
     let line = br#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"Skill","input":{"skill":"eileen-learned:resolve-goto-offset","args":"15:30"}}]}}"#;
-    let events = worker_events(parse(line, &Redactor::new()), PID);
+    let events = worker_events(parse(line, &Redactor::new()));
     let expected = WorkerEvent::SkillInvoked {
         name: "eileen-learned:resolve-goto-offset".to_owned(),
         args: untrusted("15:30"),
     };
     assert_eq!(events, [expected], "the Skill call, and no tool use beside it");
     let unnamed = br#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_2","name":"Skill","input":{}}]}}"#;
-    let events = worker_events(parse(unnamed, &Redactor::new()), PID);
+    let events = worker_events(parse(unnamed, &Redactor::new()));
     assert!(matches!(&events[..], [WorkerEvent::ToolUse { .. }]), "no skill named: {events:?}");
     let long = json!({ "type": "assistant", "message": { "content": [
         { "type": "tool_use", "id": "toolu_3", "name": "Skill",
@@ -377,7 +373,7 @@ fn narration_lines_are_split_from_text() {
         blocks, expected,
         "text and narration, in order; an empty narration line is dropped"
     );
-    let events = worker_events(Line::Assistant(blocks), PID);
+    let events = worker_events(Line::Assistant(blocks));
     assert!(
         matches!(events[1], WorkerEvent::Narration { .. }),
         "narration reaches the worker events"
@@ -522,7 +518,7 @@ fn an_auth_failure_in_the_result_becomes_auth_failed() {
         ("Not logged in \u{b7} Please run /login", None),
         ("API Error: something went wrong", Some(401)),
     ] {
-        let events = worker_events(parse_value(&failed(text, status)), PID);
+        let events = worker_events(parse_value(&failed(text, status)));
         let [WorkerEvent::AuthFailed { message }, WorkerEvent::TurnDone { is_error: true, .. }] =
             &events[..]
         else {
@@ -532,7 +528,7 @@ fn an_auth_failure_in_the_result_becomes_auth_failed() {
     }
     let answer = json!({ "type": "result", "subtype": "success", "is_error": false, "num_turns": 1,
                          "result": "Failed to authenticate with the registry, so I stopped." });
-    let events = worker_events(parse_value(&answer), PID);
+    let events = worker_events(parse_value(&answer));
     assert!(
         matches!(&events[..], [WorkerEvent::TurnDone { .. }]),
         "an answer is no failure: {events:?}"
@@ -570,7 +566,7 @@ fn rate_limit_events_become_one_window_each() {
     let long = event(json!({ "status": "allowed", "rateLimitType": "w".repeat(500) }));
     let Line::Unknown { kind } = parse_value(&long) else { panic!("an unknown window") };
     assert_eq!(kind.len(), "rate_limit_event/".len() + MAX_KIND_BYTES, "its name is cut");
-    assert!(worker_events(Line::RateLimit(five), PID).is_empty(), "the worker mapping waits");
+    assert!(worker_events(Line::RateLimit(five)).is_empty(), "the worker mapping waits");
     let at = BrainAt { which: BrainSlot::Primary, instance: 3, turn: None };
     assert!(brain_events(Line::RateLimit(five), at).is_empty(), "and so does the brain's");
 }
@@ -609,7 +605,7 @@ fn partial_text_reaches_the_brain_and_not_the_worker() {
         "event": { "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "Sure" } } });
     let line = parse_value(&delta);
     assert_eq!(line, Line::TextDelta(untrusted("Sure")), "a text delta");
-    assert!(worker_events(line.clone(), PID).is_empty(), "the worker waits for the whole message");
+    assert!(worker_events(line.clone()).is_empty(), "the worker waits for the whole message");
     let turn = TurnId::from_parts(1, 2);
     let at = BrainAt { which: BrainSlot::Spare, instance: 9, turn: Some(turn) };
     let spoken = BrainEvent::TextDelta { instance: 9, turn, text: untrusted("Sure") };
@@ -618,10 +614,9 @@ fn partial_text_reaches_the_brain_and_not_the_worker() {
     let start = json!({ "type": "stream_event", "event": { "type": "message_start" } });
     assert_eq!(parse_value(&start), Line::Partial, "other partial messages");
     let events = run(PT_ALLOW);
-    let model = "claude-haiku-5-5".to_owned();
-    let ready =
-        BrainEvent::Ready { which: BrainSlot::Spare, instance: 9, route: Route::Claude, model };
-    assert_eq!(brain_events(parse_value(&events[0]), at), [ready], "init makes the brain ready");
+    let init = parse_value(&events[0]);
+    assert!(matches!(init, Line::Init(_)), "the recorded turn starts with init");
+    assert!(brain_events(init, at).is_empty(), "readiness precedes the first user line");
     let done = brain_events(parse_value(&events[10]), at);
     let [BrainEvent::TurnDone { context_tokens, is_error: false, .. }] = &done[..] else {
         panic!("a result ends the brain's turn: {done:?}")

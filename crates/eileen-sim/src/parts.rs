@@ -303,6 +303,15 @@ impl Speech {
         due.schedule(now_ms, Input::Sidecar(SidecarId::Speech, exited));
     }
 
+    /// The core that started the process is gone, and the process with it: nothing it had
+    /// not sent comes now, and the next core starts it afresh. A test's stuck loads and slow
+    /// exits stay.
+    pub fn core_gone(&mut self, due: &mut Due) {
+        due.drop_where(from_the_process);
+        self.utterances.clear();
+        self.process = Process::Off;
+    }
+
     /// The process is gone, with everything it had not sent.
     fn end(&mut self, due: &mut Due) {
         due.drop_where(from_the_process);
@@ -663,6 +672,15 @@ impl Brain {
         self.script.push_back(reply);
     }
 
+    /// The core is gone, and every brain process with it. The runtime starts a fresh primary
+    /// for the next core before its first step, as it did for the first, with the next
+    /// instance number. The script stays.
+    pub fn core_gone(&mut self) {
+        self.last = self.last.saturating_add(1);
+        let primary = Instance { number: self.last, ready_at: 0, live: None, busy_until: 0 };
+        self.slots = BTreeMap::from([(BrainSlot::Primary, primary)]);
+    }
+
     /// How many brain processes run, each of which holds memory.
     #[must_use]
     pub fn running(&self) -> u32 {
@@ -932,7 +950,6 @@ impl Workers {
             WorkerCmd::Start(_) => {
                 let init = WorkerEvent::Init {
                     session_id: format!("sim-{session}"),
-                    pid: 4_000,
                     model: "sim-model".to_owned(),
                     tools: vec!["Write".to_owned()],
                     mcp_servers: vec!["eileen".to_owned()],
