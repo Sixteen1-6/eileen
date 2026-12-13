@@ -275,3 +275,13 @@ Each OpenHarness capability (report C, sections 1.2 to 1.8, and upstream's READM
 7. **Robustness:** the link's fuzz targets are clean for 10 minutes, and the simulator's pairing, reconnect, replay and silent-node scenarios pass on the pull request seeds.
 
 If a bar fails, the owner chooses between extending, switching those machines to the OpenHarness backend, or returning to D91.
+
+### 12.5 Pairing without typing
+
+The owner asked on 2026-12-13 whether pairing could be easier, "like passkey or something". Passkeys (WebAuthn) prove a person to a relying party, a server, and Mesh deliberately has none, so they do not fit device-to-device key exchange. The easy path keeps the same 100-bit one-use secret and moves it by camera:
+
+1. **Phone.** The device being paired shows the secret and its key fingerprint as a QR code; Eileen's phone client scans it and runs the same `Noise_XXpsk3` handshake.
+2. **Another computer.** The new computer shows its QR code; the owner scans it with the already-paired phone, which sends the secret to the owner's core over the existing link, and the core and the new computer pair. The pairing counts only when started by the owner on the new machine and scanned by the owner, so report C's rule that no paired machine pairs another on its own still holds.
+3. **Fallback.** Typing the 20-character code, for a machine with no phone at hand.
+
+Not chosen: comparing a short number on two screens (Bluetooth's numeric comparison). With six digits it is safe only with a commitment step before the keys are revealed, which Noise's XX pattern does not give; getting that right is extra cryptography for little gain over a scan.
