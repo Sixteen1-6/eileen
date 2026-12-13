@@ -517,6 +517,23 @@ Every pull request also meets the rules section 6.1 sets for every package.
   restarted muted, and a seeded run's windows 32 ms apart), `eileen-sim::inputs::tests::*`,
   `eileen-sim::world::tests::a_timer_between_callbacks_fires_at_its_own_millisecond` and
   `eileen-core::tests::a_core_restarted_muted_turns_capture_off_on_its_first_step`.
+- Cancels recorded by the turn's source, from item 4 of Next (section 3.3.4), on the `Typed`
+  cancel source #338 added to the pinned `bus` module. A "cancel" on the fast path, a
+  `jobs_control` cancel and the cancel that ends a rerouted job took `Voice` whatever the turn.
+  The turn's `TurnSource` now maps to its cancel source in `control::cancel_by`, an exhaustive
+  match with no catch-all arm, carried on the routed turn (`route::Routed.by`) and on the
+  brain's turn in flight (`brain::Live.by`). A turn whose source is not the user
+  (`ClaudeSession`, `JobEvent`, `Connector`) cannot cancel or reroute: on the fast path its
+  "cancel" is routed as `cancel_by_user_only` and changes nothing, not even the reply in flight,
+  and `jobs_control` refuses it before the words name a job, so such a turn learns nothing about
+  the user's jobs. A brain turn merged from an unanswered one cancels only if both parts could,
+  as the weaker authority wins, and is recorded by the newer part's source, the one its
+  `TurnStarted` carries. No input makes a turn from those sources, a scenario or the first run
+  yet, so the tests take one through `Core::typed`. Section 3.3.4's sentence that a typed or CLI
+  turn's cancel is recorded as `Voice` until this lands now describes the past. Tests:
+  `eileen-core::tests::cancels::*` (`eileen say` "cancel the render" gives `Cli`, typed text
+  `Typed`, a scenario's turn `Voice`, a `jobs_control` cancel or reroute from a typed turn
+  `Typed`, the refusals and the merge) and the job model, whose reroutes come from typed turns.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
@@ -532,13 +549,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
      focus job), sessions and the warm pool, memory admission (with the worker cap in place of
      `job::MAX_LIVE`), the permission gate, approvals, announcements as data, the input lock,
      the journal, the settings flow, the regret window, forget, route proposals and the
-     first-run state machine; `CancelSource::Typed` in the pinned `bus` module, with a cancel
-     asked for in a turn, on the fast path or through `jobs_control`, recorded by the turn's
-     source (section 3.3.4): the turn's `TurnSource` threaded to both cancel sites (on `Routed`
-     for `cancel_spoken`, on the brain's `Live` for `control` and `reroute`) and mapped in an
-     exhaustive match with no catch-all arm, tested so that `UserInput::Cli` "cancel the
-     render" gives `JobCancelled { by: Cli }`, `UserInput::Typed` gives `Typed`, a scenario's
-     turn gives `Voice`, and a `jobs_control` cancel or reroute from a typed turn gives `Typed`;
+     first-run state machine (the source of a cancel is done, above);
      `jobs_control`'s `show_changes`, `keep` and `undo` once `FIXME(#5)`'s worktree and
      snapshot wiring lands, naming jobs that include finished ones (section 2.5), with a test
      that "undo that" right after a coding job's completion is announced, while another job
@@ -828,12 +839,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   what the old job read) and no grants, and is given what the user told the old worker
   (`Live.told`, sent or still waiting) with the task. The old transcript is not attached
   (`FIXME(#3)`): sessions run with no session persistence and the harness keeps no
-  transcript. A cancel through `jobs_control` is recorded as `Voice`:
-  `CancelSource` has no source for a typed brain turn, and a "cancel" from a typed or CLI turn
-  on the fast path is recorded as `Voice` too, though `Cli` exists, since neither cancel site
-  sees the turn's `TurnSource` (`Routed` and the brain's `Live` carry only its authority).
-  Section 3.3.4 plans `Typed` since #190 and maps every source since its follow-up (item 4 of
-  Next). The new session's `cwd` is the old
+  transcript. The old job's cancel is recorded by the source of the turn that asked for the
+  reroute, as every cancel asked for in a turn is (section 3.3.4, Progress). The new session's
+  `cwd` is the old
   session's `run/<session>/cwd`, as section 2.5 asks ("the same working directory"); section
   2.12's path classes name a session's own `run\<session>\cwd` its `JobFolder` and "another
   session's folder" `EileenData`, so the runtime's classifier must take the job folder from

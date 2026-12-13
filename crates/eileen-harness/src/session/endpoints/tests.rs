@@ -6,7 +6,7 @@ use std::task::{Context, Waker};
 use eileen_contracts::core_io::ShimRole;
 use eileen_contracts::harness::{
     EnvPolicy, HookEndpoint, JobBinding, SessionSpec, SessionToken, ShimEndpoint, WorkerCmd,
-    WorkerEvent,
+    WorkerEvent, WorkerRefusal,
 };
 use eileen_contracts::ids::WorkerSessionId;
 use eileen_contracts::jobs::{JobKind, Route, Toolset};
@@ -250,6 +250,24 @@ async fn a_failed_worker_start_closes_the_registration() {
     assert_eq!(endpoints.history(), [Action::Open(id, ShimRole::Worker(id)), Action::Close(id)]);
 }
 
+#[test]
+fn a_failed_connection_is_refused_before_its_exit_and_every_other_start_error_only_exits() {
+    let refused = WorkerEvent::Refused { reason: WorkerRefusal::EileenNotConnected };
+    let exited = WorkerEvent::Exited { code: None };
+    assert_eq!(
+        StartError::Driver(DriverError::EileenNotConnected).events(),
+        [refused, exited.clone()]
+    );
+    for other in [
+        StartError::SpecKind,
+        StartError::Endpoints(EndpointError::Random),
+        StartError::Driver(DriverError::NoExecutable),
+        StartError::Driver(DriverError::MemoryPathReported),
+    ] {
+        assert_eq!(other.events(), std::slice::from_ref(&exited), "{other:?}");
+    }
+}
+
 #[tokio::test]
 async fn an_exit_before_readiness_keeps_its_code_and_closes_the_registration() {
     let endpoints = Registry {
@@ -266,6 +284,7 @@ async fn an_exit_before_readiness_keeps_its_code_and_closes_the_registration() {
     )
     .await;
     assert_eq!(exit.unwrap_err().exit_code(), Some(29));
+    assert_eq!(exit.unwrap_err().events(), [WorkerEvent::Exited { code: Some(29) }]);
     assert_eq!(
         endpoints.history(),
         [Action::Open(id, ShimRole::Worker(id)), Action::Spawn, Action::Drop, Action::Close(id)]
