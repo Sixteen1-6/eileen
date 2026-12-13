@@ -362,7 +362,7 @@ Since that planning note, work has begun on five parts of the speech series.
   means and values are within 1e-6, and the tests hold them to 1e-5, under the 1.1e-5 section
   2.8 records. Silence gives the floor,
   -1.5, everywhere.
-- The listening stages (PR_NUMBER, open): the stages behind the pipe for listening,
+- The listening stages (#343, open): the stages behind the pipe for listening,
   crate-private in `eileen-speech` (`stages`) until the binary serves the pipe.
   `stages::Listening` implements `pipe::Stages` with one `listen::Listener` per audio source,
   each on its own voice activity and recognizer streams from an `Engines` (section 3.3.7: "VAD,
