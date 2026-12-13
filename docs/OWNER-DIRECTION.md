@@ -175,6 +175,11 @@ What the owner has asked Eileen to be, in dated entries. Design documents (BUILD
 - **Voice engines should be plug and play.** About a voice model they had just downloaded, the owner said (spelling tidied), "the model should just be plug and play; nothing big about the whole job should be changed." They then added, "the build overall should be amenable to any engine, maybe with Ming too, but overall make it as plug and play as possible."
   - The user chooses an engine by name for each voice. An engine that needs its own runtime can run as a separate local process without rebuilding Eileen or changing how a reply is spoken or interrupted (decision D94).
 
+## 2026-12-13
+
+- **Mesh: whichever core is better.** Asked whether Mesh should stay the OpenHarness import or become a Rust core, the owner said, spelling tidied, "for OpenHarness or Rust core, whichever one is better." The assistant's recommendation is a Rust core of Eileen's own (decision D96, proposed).
+- **Phone access through Eileen's own connector.** "I want it on my phone too, but not using its apps; we will have our own connector of everything." Eileen's own phone client pairs over Mesh's link (decision D96).
+
 ## Proposed 2026-10-20 (by the assistant, not yet confirmed by the owner)
 
 Ideas to make Eileen genuinely easier to use and more trusted. The architect adopts for v0.1 the ones that are cheap and high value and schedules the rest; the owner can strike any of them.

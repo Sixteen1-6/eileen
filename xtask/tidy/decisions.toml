@@ -9,3 +9,7 @@ reason = "pull request #169, the evaluation framework amendment, holds D87 (Eval
 [[held]]
 number = 88
 reason = "pull request #169 holds D88 (The live evaluation lane may hold the owner's Claude token, scoped to the run)"
+
+[[held]]
+number = 95
+reason = "pull request #432, the OSINT framework amendment, holds D95 (OSINT is open for organisations, infrastructure, media, places, events and the user's own footprint)"
