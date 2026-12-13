@@ -80,7 +80,8 @@
 //!   5). The core's first step, and only that one, interrupts every job the snapshot held
 //!   unfinished, however often the speech process stops and starts later; no ID the core mints
 //!   repeats across a restart: each ID's timestamp is after the last one's, which the snapshot
-//!   keeps (invariant 12).
+//!   keeps (invariant 12). A core restarted muted turns capture off on that step too, since the
+//!   new process's audio component captures until told otherwise (invariant 9).
 //! - The brain's text never picks a job's folder: a repository it names is untrusted, and only
 //!   an absolute path with no `.` or `..` part can become a checkout.
 //! - Unmuting is for the user's hands: an `eileen say` turn never unmutes.
@@ -445,8 +446,8 @@ impl Core {
     }
 
     /// Takes one input at `now` and appends the effects it causes. The first step, whatever its
-    /// input, also interrupts the jobs the snapshot held unfinished, and the first step with the
-    /// speech process off starts it.
+    /// input, also interrupts the jobs the snapshot held unfinished and turns capture off when
+    /// the snapshot held a mute, and the first step with the speech process off starts it.
     pub fn step(
         &mut self,
         now: MonoTime,
@@ -459,6 +460,7 @@ impl Core {
         if !self.stepped {
             self.stepped = true;
             self.interrupt_unfinished(&mut cx);
+            self.resume_mute(&mut cx);
         }
         if !self.life.started() {
             self.boot(&mut cx);
