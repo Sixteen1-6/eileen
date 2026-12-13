@@ -1,4 +1,5 @@
-//! Replay WP2's Windows path seeds and any minimised crashes on every OS (BUILD.md section 4.7).
+//! Replay WP2's fuzz seeds (`incident_bundle`, `windows_path`) and any minimised failures on
+//! every OS (BUILD.md section 4.7).
 
 use std::path::{Path, PathBuf};
 
@@ -13,20 +14,34 @@ fn files(folder: &Path) -> Vec<PathBuf> {
     files
 }
 
-#[test]
-fn windows_path_corpus_replays() {
+/// The target's seeds, each under the size cap, then its regressions if there are any.
+fn inputs(target: &str) -> Vec<PathBuf> {
     let fuzz = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz");
-    let mut inputs = files(&fuzz.join("corpus/windows_path"));
-    assert!(!inputs.is_empty(), "fuzz/corpus/windows_path/ has no seeds");
+    let mut inputs = files(&fuzz.join("corpus").join(target));
+    assert!(!inputs.is_empty(), "fuzz/corpus/{target}/ has no seeds");
     for seed in &inputs {
         let size = std::fs::metadata(seed).unwrap().len();
         assert!(size <= MAX_SEED_BYTES, "{} is {size} bytes, over the cap", seed.display());
     }
-    let regressions = fuzz.join("regressions/windows_path");
+    let regressions = fuzz.join("regressions").join(target);
     if regressions.try_exists().unwrap() {
         inputs.extend(files(&regressions));
     }
-    for input in inputs {
+    inputs
+}
+
+#[test]
+fn incident_bundle_corpus_replays() {
+    for input in inputs("incident_bundle") {
+        if let Err(broken) = fuzz_entry::incident_bundle(&std::fs::read(&input).unwrap()) {
+            panic!("{}: {broken}", input.display());
+        }
+    }
+}
+
+#[test]
+fn windows_path_corpus_replays() {
+    for input in inputs("windows_path") {
         if let Err(broken) = fuzz_entry::windows_path(&std::fs::read(&input).unwrap()) {
             panic!("{}: {broken}", input.display());
         }
