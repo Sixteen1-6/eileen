@@ -1,13 +1,13 @@
-//! Eileen's runtime around the core (BUILD.md sections 2.1, 2.2, 2.5, 2.12, 2.13 and 6.4): the
-//! driver loop that owns `Core`, the SQLite store, the bus, the memory sampler, the loopback
-//! HTTP endpoint, path classification, the dispatcher pipe server, the sidecar clients and the
-//! flight recorder wiring. Built so far: [`driver`] and [`sampler`]; the rest waits for WP2.
+//! Eileen's runtime around the core (BUILD.md sections 2.1, 2.2, 2.5, 2.12, 2.13, 2.16 and 6.4):
+//! the driver loop that owns `Core`, the store, the bus, the memory sampler, the machine profile,
+//! the loopback endpoint, path classification, the dispatcher pipe, the sidecar clients and the
+//! flight recorder wiring. Built so far: [`driver`], [`sampler`] and [`machine`].
 //!
 //! # Owns
 //!
 //! - The driver loop ([`driver`]: one task owns the core, inputs through a bounded channel,
 //!   effects routed to components by family, the core's timers), the store, the bus with
-//!   explicit `Lagged`, and the sampler.
+//!   explicit `Lagged`, the sampler and the machine profile.
 //! - The loopback endpoint and the hooks, `PathFact`, `GitFact` and `UrlFact` classification,
 //!   the dispatcher and the `session` and `dev` toolsets.
 //! - The commands of section 3.5 it implements ([`cli`]) and the `fuzz_entry` functions for
@@ -15,9 +15,8 @@
 //!
 //! # Does not own
 //!
-//! - Decisions (`eileen-core`), the components it starts (each crate's `component`), the
-//!   composition root (`eileen-cli`), MCP itself (`eileen-mcp`) or child processes
-//!   (`eileen-supervisor`).
+//! - Decisions (`eileen-core`), other crates' components, the composition root (`eileen-cli`),
+//!   MCP itself (`eileen-mcp`) or child processes (`eileen-supervisor`).
 //!
 //! # Invariants
 //!
@@ -38,9 +37,10 @@
 //!   (`driver::tests::stopping::a_core_panic_still_stops_every_component`).
 //! - The `PreToolUse` endpoint never answers `allow`; `allow` comes only from a held `approve`
 //!   call after a `UserInput` approval (WP2 acceptance 3).
-//! - Only a sampler built with `Reading::Real`, around the shell's `SystemMemory`, writes the
-//!   machine-wide memory files, hourly summaries included (sections 2.16 and 6.1; acceptances
-//!   12 and 14, `sampler::tests::a_fake_source_reads_the_limit_and_writes_nothing`).
+//! - Only a sampler or machine profile built `Real` (around the shell's `SystemMemory` or
+//!   `MachineProbe`) writes under the machine root (sections 2.16 and 6.1; acceptances 12, 14):
+//!   `sampler::tests::a_fake_source_reads_the_limit_and_writes_nothing` and
+//!   `machine::tests::a_plan_is_written_whole_for_a_real_probe_only`.
 //! - Every command here but `incident show`, which only reads local captures, says it is not
 //!   built yet (`eileen-cli`'s `it::commands::every_command_of_section_3_5_says_not_built_yet`).
 //!
@@ -84,7 +84,7 @@
 //!
 //! - Span `core.step` (DEBUG, one per input: `seq`, `input`, `effects`); events
 //!   `effect.unserved` (once per family per run) and `component.ended` (its error in
-//!   `pii.message`); the sampler warns once per kind of failure; the lag probe is W2 work.
+//!   `pii.message`); components warn once per kind of failure; the lag probe is W2 work.
 //!
 //! # Do not change without a decision record
 //!
@@ -100,4 +100,6 @@ pub mod cli;
 pub mod driver;
 #[doc(hidden)]
 pub mod fuzz_entry;
+pub mod machine;
 pub mod sampler;
+mod trouble;

@@ -46,6 +46,7 @@ use tokio::task::{JoinError, JoinHandle};
 use tokio::time::MissedTickBehavior;
 
 use self::hours::{Closed, Hours, Kept, UsualDue};
+use crate::trouble::Trouble;
 
 mod hours;
 
@@ -219,11 +220,11 @@ impl Sampling {
             hours: Hours::default(),
             file_usual: None,
             usual_unread: false,
-            readings: Trouble::new("memory sample"),
-            limits: Trouble::new("auto paging limit"),
-            usuals: Trouble::new("usual memory"),
-            files: Trouble::new("machine-wide memory files"),
-            hours_file: Trouble::new("hourly memory summaries"),
+            readings: Trouble::new("memory sample", "at the next sample"),
+            limits: Trouble::new("auto paging limit", "at the next sample"),
+            usuals: Trouble::new("usual memory", "at the next sample"),
+            files: Trouble::new("machine-wide memory files", "with the next sample"),
+            hours_file: Trouble::new("hourly memory summaries", "with the next hour"),
         }
     }
 
@@ -401,41 +402,6 @@ impl Window {
         };
         *self = Self { origin: self.origin, next: reached.saturating_add(1), ..Self::default() };
         Some(closed)
-    }
-}
-
-/// Logs the first failure of a kind as a warning, repeats at debug, and says when it clears,
-/// so a full disk or a broken counter does not write a warning every 5 s.
-#[derive(Debug)]
-struct Trouble {
-    what: &'static str,
-    failing: bool,
-}
-
-impl Trouble {
-    const fn new(what: &'static str) -> Self {
-        Self { what, failing: false }
-    }
-
-    fn check<T, E: fmt::Display>(&mut self, result: Result<T, E>) -> Option<T> {
-        match result {
-            Ok(value) => {
-                if self.failing {
-                    tracing::info!(what = self.what, "working again");
-                }
-                self.failing = false;
-                Some(value)
-            }
-            Err(error) if self.failing => {
-                tracing::debug!(what = self.what, %error, "still failing");
-                None
-            }
-            Err(error) => {
-                tracing::warn!(what = self.what, %error, "failed; retrying every 5 s");
-                self.failing = true;
-                None
-            }
-        }
     }
 }
 
