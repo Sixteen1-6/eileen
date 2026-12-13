@@ -28,7 +28,7 @@ const POSITIVES: &[(&str, &str, u16)] = &[
     ("(3, no, 4)", "(4)", 1),
     ("NO 3, NO, 4", "NO 4", 1),
     ("at 4 o'clock, no, 5 o'clock", "at 5 o'clock", 1),
-    ("at 4 o\u{2019}clock, sorry, 5", "at 5", 1),
+    ("at 4, sorry, 5 o\u{2019}clock", "at 5 o\u{2019}clock", 1),
     ("at midnight, no, 1 a.m.", "at 1 a.m.", 1),
     ("In March, sorry, April", "In April", 1),
     ("at 9, wait, 10", "at 10", 1),
@@ -37,18 +37,21 @@ const POSITIVES: &[(&str, &str, u16)] = &[
     ("5, sorry, one", "One", 1),
     ("at 3, no, one pm", "at one pm", 1),
     ("Monday, no, Tuesday, at noon", "Tuesday, at noon", 1),
+    ("4 7 1 9, no, 4 7 1 8", "4 7 1 8", 1),
     // Nothing of the first value stays, its leading sign included.
     ("$5, no, 6", "6", 1),
     ("The low is -3, no, 4.", "The low is 4.", 1),
-    ("at 3 pm, no, 4.", "at 4.", 1),
-    // A run of numbers ends at "a.m.", so the time before stays.
+    // A run of numbers ends at "a.m." and at a line break, so what comes before stays.
     ("It opens at 9 a.m. Two, no, three.", "It opens at 9 a.m. Three.", 1),
+    ("Total: 5\n3, no, 4.", "Total: 5\n4.", 1),
     // A dropped value that began a sentence, a line or a quote passes its capital on, unless it
     // was written small.
     ("3, no, four.", "Four.", 1),
     ("Done. 3, no, four.", "Done. Four.", 1),
     ("Hi Sam,\n\nThree, no, four.", "Hi Sam,\n\nFour.", 1),
     ("He said \"Three, no, four.\"", "He said \"Four.\"", 1),
+    ("He said \"Hi.\" 3, no, four.", "He said \"Hi.\" Four.", 1),
+    ("Use e.g. 3, no, four.", "Use e.g. four.", 1),
     ("three, no, four", "four", 1),
     ("AT THREE, NO, four", "AT four", 1),
 ];
@@ -96,10 +99,26 @@ const NEGATIVES: &[&str] = &[
     "It costs a hundred, no, two hundred dollars.",
     "The train leaves at 9 a.m. Two, no, three of us are going.",
     "We land at 6 p.m. 3, sorry, 4 bags arrived.",
-    // "yes" around the values, or an article before the first.
+    "Can you make it? Monday, no, Tuesday, no.",
+    // The same value twice, or a first value of more words than the second.
+    "When I say 10, I mean 10.",
+    "When I say Monday, I mean Monday.",
+    "I owe you 20, sorry, 20!",
+    "The code is 4 7 1 9, no, 8.",
+    "The code is four seven one nine, no, eight.",
+    "My number is 555 1234, no, 1235.",
+    "On May 5 2024, no, 2025.",
+    "at 3 pm, no, 4.",
+    // "yes" in the sentence, a negation before the first value, or an article just before it.
     "For the quiz: 1, yes, 2, no, 3, yes.",
     "Quiz: 1, yes, 2, no, 3.",
     "Quiz: 2, no, 3, yes.",
+    "Quiz: 1, no, 2, no, 3, yes.",
+    "Monday, no, Tuesday, no, Wednesday, yes.",
+    "It's not 3, no, 4.",
+    "Not Monday, no, Tuesday.",
+    "I never said 3, no, 4.",
+    "I didn\u{2019}t say 3, no, 4.",
     "I got an 8, no, 9.",
     "",
     "   ",
@@ -129,5 +148,5 @@ fn a_cleaned_text_has_nothing_left_to_correct() {
 #[test]
 fn spacing_and_other_scripts_around_a_correction_are_kept() {
     assert_eq!(corrections("café  à 3,  no,   4.").0, "café  à 4.");
-    assert_eq!(corrections("\tat 3, no, 4\npm").0, "\tat 4\npm");
+    assert_eq!(corrections("\tat 3, no, 4.\npm").0, "\tat 4.\npm");
 }

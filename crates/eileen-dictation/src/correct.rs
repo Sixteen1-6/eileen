@@ -9,21 +9,25 @@
 //! one edit and a wrong one changes what they meant:
 //!
 //! - The first value ends with a comma, and a cue of one word has a comma after it too ("2 no, 3
-//!   yes", "no two days", "9, wait 2 seconds", "25, actually one of them" stay).
+//!   yes", "Out of 30, no one." stay).
 //! - The second value ends its clause: punctuation or the end of the text follows it ("Can't
-//!   make Friday, sorry, Saturday works." stays).
-//! - Neither "yes" before the first value nor after the second ("1, yes, 2, no, 3, yes."), and no
-//!   "a" or "an" before the first, which might not fit the second ("an 8, no, 9" stays).
-//! - A number run never goes on past "am", "pm" or "o'clock", so "at 9 a.m. Two, no, three."
-//!   keeps the time.
+//!   make Friday, sorry, Saturday works." stays), and not "no." or "yes." ("Monday, no, Tuesday,
+//!   no.").
+//! - The two values differ ("When I say 10, I mean 10." stays), and the first has no more words
+//!   than the second, so "My number is 555 1234, no, 1235." and "at 3 pm, no, 4." stay.
+//! - No "yes" anywhere in the sentence ("1, yes, 2, no, 3."), no "not", "never" or "n't" before
+//!   the first value in its clause, where the "no" agrees ("It's not 3, no, 4."), and no "a" or
+//!   "an" just before it, which might not fit the second ("an 8, no, 9").
+//! - A number run never goes on past "am", "pm" or "o'clock" ("at 9 a.m. Two, no, three." keeps
+//!   the time) nor across a line break.
 //!
 //! The second value wins as said: the first value with its leading punctuation, and the cue, are
-//! dropped, and nothing of the first is carried over ("at 3 pm, no, 4." becomes "at 4."), except
-//! an opening bracket or quote. When the dropped value began a sentence, a line or a quote, and
-//! not with a small letter, the second value's first letter is raised ("3, no, four." becomes
-//! "Four."). Anything else is left as it was, a noun phrase above all ("the red room, no, the blue
-//! room"), which only the scribe may judge. Corrections apply until none is left, so "3, no, 4,
-//! no, 5." becomes "5."
+//! dropped, except an opening bracket or quote. When the dropped value began a sentence, a line
+//! or a quote, and not with a small letter, the second value's first letter is raised ("3, no,
+//! four." becomes "Four."); a dot after a common abbreviation ("e.g.", "Mr.") does not end a
+//! sentence. Anything else is left as it was, a noun phrase above all ("the red room, no, the
+//! blue room"), which only the scribe may judge. Corrections apply until none is left, so "3, no,
+//! 4, no, 5." becomes "5."
 
 /// What a word can be inside a value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,11 +48,12 @@ enum Slot {
     Month,
 }
 
-/// One word of the text: the byte it starts at, its punctuation before, its core, and its
-/// punctuation after.
+/// One word of the text: the byte it starts at, whether a line break comes before it, its
+/// punctuation before, its core, and its punctuation after.
 #[derive(Debug, Clone, Copy)]
 struct Word<'a> {
     start: usize,
+    after_break: bool,
     lead: &'a str,
     core: &'a str,
     trail: &'a str,
@@ -75,6 +80,13 @@ const OPENERS: [char; 7] = ['(', '[', '{', '"', '\u{201c}', '\u{2018}', '\u{ab}'
 
 /// Quotes that open a sentence of their own.
 const QUOTES: [char; 3] = ['"', '\u{201c}', '\u{2018}'];
+
+/// Closing quotes and brackets, which may follow the punctuation that ends a sentence.
+const CLOSERS: [char; 5] = ['"', '\u{201d}', '\u{2019}', ')', ']'];
+
+/// Abbreviations whose dot does not end a sentence.
+const ABBREVIATIONS: [&str; 10] =
+    ["e.g.", "i.e.", "mr.", "mrs.", "ms.", "dr.", "prof.", "st.", "vs.", "cf."];
 
 /// Currency signs, kept with the digits they come before ("$5", "€20").
 const CURRENCY: [char; 5] = ['$', '\u{20ac}', '\u{a3}', '\u{a5}', '\u{20b9}'];
@@ -161,13 +173,23 @@ fn first_correction(text: &str) -> Option<String> {
         // The cue and the second value first: they are cheap to check, and the value before
         // them is a walk back.
         let second = cue_after(&words, last)?;
-        let slot = value_at(&words, second)?;
+        let (slot, second_last) = value_at(&words, second)?;
         let first = value_before(&words, last).filter(|&(_, kind)| kind == slot)?.0;
-        let word = words.get(first)?;
+        let (said, meant) = (words.get(first..=last)?, words.get(second..=second_last)?);
+        let same = said.len() == meant.len()
+            && said.iter().zip(meant).all(|(a, b)| a.core.to_lowercase() == b.core.to_lowercase());
         let before = first.checked_sub(1).and_then(|j| words.get(j));
-        if before.is_some_and(|w| w.core.eq_ignore_ascii_case("yes") || is_article(w)) {
+        if same
+            || said.len() > meant.len()
+            || before.is_some_and(is_article)
+            || negated(&words, first)
+            || sentence(&words, first, second_last)
+                .iter()
+                .any(|w| w.core.eq_ignore_ascii_case("yes"))
+        {
             return None;
         }
+        let word = words.get(first)?;
         let openers = word.lead.len() - word.lead.trim_start_matches(OPENERS).len();
         let removed_from = word.start + openers;
         let kept_from = words.get(second)?.start;
@@ -186,6 +208,31 @@ fn first_correction(text: &str) -> Option<String> {
     })
 }
 
+/// The words of the sentence that holds words `first` to `last`.
+fn sentence<'w, 'a>(words: &'w [Word<'a>], first: usize, last: usize) -> &'w [Word<'a>] {
+    let ends = |word: &Word<'_>| word.trail.contains(['.', '?', '!']);
+    let start =
+        words.get(..first).and_then(|head| head.iter().rposition(ends)).map_or(0, |i| i + 1);
+    let end = words
+        .get(last..)
+        .and_then(|tail| tail.iter().position(ends))
+        .map_or(words.len(), |i| last + i + 1);
+    words.get(start..end).unwrap_or_default()
+}
+
+/// Whether "not", "never" or a word ending in "n't" comes before word `first` in its clause.
+fn negated(words: &[Word<'_>], first: usize) -> bool {
+    let head = words.get(..first).unwrap_or_default();
+    let clause = head.iter().rposition(|word| word.trail.contains(CLAUSE_END)).map_or(0, |i| i + 1);
+    head.get(clause..).unwrap_or_default().iter().any(|word| {
+        let lower = word.core.to_lowercase();
+        lower == "not"
+            || lower == "never"
+            || lower.ends_with("n't")
+            || lower.ends_with("n\u{2019}t")
+    })
+}
+
 /// Whether `word` is "a" or "an" with nothing after it.
 fn is_article(word: &Word<'_>) -> bool {
     word.trail.is_empty() && ["a", "an"].iter().any(|a| word.core.eq_ignore_ascii_case(a))
@@ -197,10 +244,10 @@ fn begins_sentence(text: &str, word: &Word<'_>) -> bool {
     let before = text.get(..word.start).unwrap_or_default();
     let said = before.trim_end();
     let gap = before.get(said.len()..).unwrap_or_default();
-    let starts = said.is_empty()
-        || said.ends_with(['.', '?', '!'])
-        || gap.contains('\n')
-        || word.lead.contains(QUOTES);
+    let last_word = said.rsplit(char::is_whitespace).next().unwrap_or_default().to_lowercase();
+    let ended = said.trim_end_matches(CLOSERS).ends_with(['.', '?', '!'])
+        && !ABBREVIATIONS.contains(&last_word.as_str());
+    let starts = said.is_empty() || ended || gap.contains('\n') || word.lead.contains(QUOTES);
     starts && !word.core.starts_with(char::is_lowercase)
 }
 
@@ -213,7 +260,8 @@ fn words(text: &str) -> Vec<Word<'_>> {
         let after = rest.get(skip..).unwrap_or_default();
         let len = after.find(char::is_whitespace).unwrap_or(after.len());
         let token = after.get(..len).unwrap_or_default();
-        out.push(split(offset + skip, token));
+        let after_break = rest.get(..skip).is_some_and(|gap| gap.contains('\n'));
+        out.push(split(offset + skip, after_break, token));
         offset += skip + len;
         rest = after.get(len..).unwrap_or_default();
     }
@@ -222,7 +270,7 @@ fn words(text: &str) -> Vec<Word<'_>> {
 
 /// A token's punctuation before, core and punctuation after. The core runs from the first to
 /// the last letter, digit, currency sign or `%`, and keeps the closing dot of "a.m." and "p.m.".
-fn split(start: usize, token: &str) -> Word<'_> {
+fn split(start: usize, after_break: bool, token: &str) -> Word<'_> {
     let inner = |c: char| c.is_alphanumeric() || CURRENCY.contains(&c) || c == '%';
     let core_from = token.find(inner).unwrap_or(token.len());
     let core_to = token.rfind(inner).map_or(core_from, |i| {
@@ -237,6 +285,7 @@ fn split(start: usize, token: &str) -> Word<'_> {
     }
     Word {
         start,
+        after_break,
         lead: token.get(..core_from).unwrap_or_default(),
         core: token.get(core_from..core_to).unwrap_or_default(),
         trail: token.get(core_to..).unwrap_or_default(),
@@ -305,12 +354,13 @@ fn value_before(words: &[Word<'_>], last: usize) -> Option<(usize, Slot)> {
 }
 
 /// Whether word `i` goes on the number run of the word before it: nothing but spaces between
-/// them, and a number then a number or a suffix, or a suffix then a suffix. A number never
-/// follows a suffix, so "9 a.m. Two" is two values.
+/// them, no line break, and a number then a number or a suffix, or a suffix then a suffix. A
+/// number never follows a suffix, so "9 a.m. Two" is two values.
 fn end_of_run(words: &[Word<'_>], i: usize) -> bool {
     let Some(before) = i.checked_sub(1).and_then(|j| words.get(j)) else { return false };
     let Some(word) = words.get(i) else { return false };
-    word.lead.is_empty()
+    !word.after_break
+        && word.lead.is_empty()
         && before.trail.is_empty()
         && matches!(
             (piece(before.core), piece(word.core)),
@@ -342,9 +392,10 @@ fn cue_after(words: &[Word<'_>], last: usize) -> Option<usize> {
     })
 }
 
-/// The kind of the value that starts at word `i`, with nothing before it, if it ends its
-/// clause: the text ends after it, or punctuation, and then no "yes".
-fn value_at(words: &[Word<'_>], i: usize) -> Option<Slot> {
+/// The kind and the last word of the value that starts at word `i`, with nothing before it, if
+/// it ends its clause: the text ends after it, or punctuation does, and then no "no" or "yes"
+/// that ends a sentence of its own.
+fn value_at(words: &[Word<'_>], i: usize) -> Option<(Slot, usize)> {
     let word = words.get(i).filter(|word| word.lead.is_empty())?;
     let slot = match piece(word.core)? {
         Piece::Number => Slot::Number,
@@ -362,8 +413,11 @@ fn value_at(words: &[Word<'_>], i: usize) -> Option<Slot> {
     } else {
         end.trail.starts_with(CLAUSE_END)
     };
-    let yes = words.get(last + 1).is_some_and(|next| next.core.eq_ignore_ascii_case("yes"));
-    (ends && !yes).then_some(slot)
+    let answer = words.get(last + 1).is_some_and(|next| {
+        ["no", "yes"].iter().any(|a| next.core.eq_ignore_ascii_case(a))
+            && next.trail.contains(['.', '?', '!'])
+    });
+    (ends && !answer).then_some((slot, last))
 }
 
 #[cfg(test)]

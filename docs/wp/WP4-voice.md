@@ -379,27 +379,30 @@ Since that planning note, work has begun on five parts of the speech series.
 
 The dictation cleanup of section 2.8 has begun with one of its tier-0 steps:
 
-- Typed-slot self-corrections (#366, open): step 5 of the dictation research's section
-  6.1, in `eileen-dictation` (`correct`). `Cleaner` applies them in every field but code and
-  terminal ones, which get the text as said, and counts them in `Cleaned::corrections`. A
-  correction is a value, a cue and a second value of the same kind in one sentence: a number or
-  a time (digits with an optional currency sign, number words, "noon" and "midnight", with "am",
-  "pm" or "o'clock" after them), a weekday or a month. The cues are "no", "no wait", "wait",
-  "sorry", "actually", "I mean", "or rather", "make that" and "correction". A missed correction
-  costs the user one edit and a wrong one changes what they meant, so the rules keep ordinary
-  sentences out: the first value ends with a comma and a cue of one word has one after it ("In
-  2020, no two days were the same.", "Dial 9, wait 2 seconds"); the second value ends its clause
-  ("Can't make Friday, sorry, Saturday works."); no "yes" before the first value or after the
-  second ("1, yes, 2, no, 3, yes."), and no "a" or "an" before the first ("I got an 8, no,
-  9."); and a number run stops at "am", "pm" or "o'clock", so "at 9 a.m. Two, no, three." keeps
-  the time. The first value, with any leading sign but not an opening bracket or quote, and the
-  cue are deleted; the second value stays as said, raised to a capital when the dropped value
-  began a sentence, a line or a quote and not with a small letter ("3, no, four." becomes
-  "Four."). Corrections repeat until none is left, so "3, no, 4, no, 5." becomes "5.". A noun
-  phrase ("the red room, no, the blue room") is left for the scribe. Fillers, stutters,
-  scratch-that, spoken punctuation, vocabulary and formatting still leave the text as it was.
-  Evidence: `eileen_dictation::correct::tests` (41 corrections and 41 texts left alone, each rule
-  pinned by a case that fails without it), `eileen_dictation::tests` through the port, and the
+- Typed-slot self-corrections (#366, open): step 5 of the dictation research's section 6.1,
+  in `eileen-dictation` (`correct`). `Cleaner` applies them in every field but code and terminal
+  ones, which get the text as said, and counts them in `Cleaned::corrections`. A correction is
+  a value, a cue and a second value of the same kind in one sentence: a number or a time (digits
+  with an optional currency sign, number words, "noon" and "midnight", with "am", "pm" or
+  "o'clock" after them), a weekday or a month. The cues are "no", "no wait", "wait", "sorry",
+  "actually", "I mean", "or rather", "make that" and "correction". A missed correction costs the
+  user one edit and a wrong one changes what they meant, so the rules keep ordinary sentences
+  out: the first value ends with a comma and a cue of one word has one after it ("Out of 30, no
+  one."); the second value ends its clause and is not followed by "no." or "yes." ("Can't make
+  Friday, sorry, Saturday works."); the values differ ("When I say 10, I mean 10.") and the
+  first has no more words than the second ("My number is 555 1234, no, 1235."); the sentence
+  has no "yes" ("1, yes, 2, no, 3."); no "not", "never" or "n't" comes before the first value
+  in its clause ("It's not 3, no, 4.") and no "a" or "an" just before it ("I got an 8, no,
+  9."); and a number run stops at "am", "pm" or "o'clock" and at a line break, so "at 9 a.m.
+  Two, no, three." keeps the time. The first value, with any leading sign but not an opening
+  bracket or quote, and the cue are deleted; the second value stays as said, raised to a
+  capital when the dropped value began a sentence, a line or a quote and not with a small
+  letter ("3, no, four." becomes "Four."), where a dot after "e.g." or "Mr." ends no sentence.
+  Corrections repeat until none is left, so "3, no, 4, no, 5." becomes "5.". A noun phrase
+  ("the red room, no, the blue room") is left for the scribe. Fillers, stutters, scratch-that,
+  spoken punctuation, vocabulary and formatting still leave the text as it was. Evidence:
+  `eileen_dictation::correct::tests` (44 corrections and 56 texts left alone, each rule pinned
+  by a case that fails without it), `eileen_dictation::tests` through the port, and the
   `dictation_cleanup` fuzz entry, which now checks that the cleaned text is the transcript with
   parts left out (ignoring ASCII case), that a counted correction removed something, that a
   transcript with no cue word comes back as said, that cleaning twice changes nothing more, and
