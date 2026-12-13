@@ -2,7 +2,7 @@
 
 Date: 2026-12-13. Scope: WP12 (BUILD.md section 6.13), decisions D91 and D92.
 
-Numbering note: the draft record of section 10 was entered in DECISIONS.md as D96, because D95 went to the OSINT framework the same day. Since this study, the owner said they want phone access through Eileen's own client rather than OpenHarness's apps, so D96 adds a phone stage. "Report C" and the other letters refer to companion reports of the same research pull of 2026-12-13, which are not in the repository.
+Numbering note: the draft record of section 10 was the starting point for D96 in DECISIONS.md (D95 went to the OSINT framework the same day); D96 as entered differs from it after the owner's conditions (section 12) and an independent review (section 13), and those sections govern where they differ from sections 1 to 11. Since this study, the owner said they want phone access through Eileen's own client rather than OpenHarness's apps, so D96 adds a phone stage. "Report C" and the other letters refer to companion reports of the same research pull of 2026-12-13, which are not in the repository.
 
 ## 1. Recommendation
 
@@ -145,7 +145,7 @@ S3 is the largest unknown, and it is work the plan already owes: Codex is a desi
 
 1. **Pull request #261 (the import, `wp12/mesh-import`).** Do not merge. Close it with a link to D96. Keep the branch for 60 days as the fallback of step 7, then delete it. Nothing from `mesh/` has reached `main`, so no history cleanup is needed.
 2. **The fork `Sixteen1-6/openharness`.** Archive it read-only. Its `eileen` branch records the 16-commit strip and `EILEEN.md`, which stay useful as a map of what OpenHarness sends where.
-3. **Amendment pull request (owner review):** D96; D91 and D92 marked superseded in part; BUILD.md 6.13 rewritten to stages S1 to S4 with new acceptance text; section 7's WP12 risks replaced; OWNER-DIRECTION.md, ROADMAP.md M0b and PLAYBOOK.md updated.
+3. **Amendment pull request (owner review):** D96; D91 and D92 marked amended by D96; BUILD.md 6.13 rewritten to stages S1 to S4 with new acceptance text; section 7's WP12 risks replaced; OWNER-DIRECTION.md, ROADMAP.md M0b and PLAYBOOK.md updated.
 4. **Merged `eileen-mesh` (#308, #340, #364, #419).** Keep the crate, its name and its ownership. `ops.rs` and `session.rs` carry over: the operations become contracts types on the node protocol, and the state machine keeps its limits and deadlines over a new frame type. `wire.rs`, `ws.rs`, the `mesh_daemon_line` and `mesh_websocket` fuzz targets and their corpora are kept as the OpenHarness backend (section 12.1, superseding the deletion first proposed here). The crate doc's "do not change without a decision record" line is satisfied by D96.
 5. **Merged CI pieces.** Remove the Node 24 lane for `mesh/` (#223) and the `mesh-hosts` check and its fuzz target (#222), each by amendment; `sha1` (#387) stays for the OpenHarness backend to its owner's files. Add `snow` to section 4.1 at a version past the cooling-off period.
 6. **NOTICE.** The OpenHarness lines exist only on the import branch. No code is copied from any of the four projects, so no notice is owed; `docs/research/` credits them.
@@ -198,11 +198,6 @@ S3 is the largest unknown, and it is work the plan already owes: Codex is a desi
 
 1. Is the phone or desktop app part of what you wanted from OpenHarness, or only "my Claude runs agents on my other computers"? The recommendation assumes the second.
 2. Is typing a 20 character code once per pair of machines acceptable, or is the six-character code worth an unaudited PAKE crate?
-
-## Sources
-
-- The repositories and reports named in section 2.
-- [snow on crates.io](https://crates.io/crates/snow) and its [README](https://github.com/mcginty/snow) (Trail of Bits review); [spake2 README](https://github.com/RustCrypto/PAKEs/tree/master/spake2); [RUSTSEC-2024-0011](https://rustsec.org/advisories/RUSTSEC-2024-0011.html), the earlier `snow` advisory; [portable-pty on crates.io](https://crates.io/crates/portable-pty).
 
 ## 12. The owner's conditions of 2026-12-13, and how the design meets them
 
@@ -262,16 +257,16 @@ Each OpenHarness capability (report C, sections 1.2 to 1.8, and upstream's READM
 - An item the owner wants becomes a row in the matrix and a WP12 pull request, or the owner switches that machine to the OpenHarness backend until it lands.
 - The adapter's conformance suite runs against a pinned OpenHarness release in the owner-run lane, so a daemon update that breaks the adapter is seen before the owner relies on it.
 
-### 12.4 Quality bars for the two-week gate
+### 12.4 Quality bars for the gate
 
-"It must be really good" becomes numbers. The gate passes only if all of these hold on the owner's Mac and one other computer, recorded in `docs/wp/WP12-mesh.md`:
+"It must be really good" becomes numbers. At the gate (four weeks after D96 is accepted, section 13) bars 1 to 5 and 7 must hold for the Rust core; bar 6 is measured at WP12's acceptance. Each holds on the owner's Mac and one other computer, recorded in `docs/wp/WP12-mesh.md`:
 
 1. **Pairing** takes under 60 seconds from starting it to the first command, including typing the code.
 2. **A remote Claude session's first output** arrives within 5 seconds of the same session started locally, on the home network.
 3. **A permission request round trip** (raised on the remote machine, shown on the Mac's HUD, answered, resumed) adds under 2 seconds on the home network, excluding the owner's own time to decide.
 4. **Recovery:** a dropped network for up to 60 seconds loses no job. The link reconnects within 10 seconds of the network returning, and the core sees every event in order.
 5. **No vendor configuration changes:** a test hashes the vendor settings, rules and trust files on both machines before and after a full session and finds them unchanged.
-6. **Side by side:** the same three tasks run through the OpenHarness backend and the Rust core on the same two machines. The Rust core matches or beats OpenHarness on pairing time and time to first output, and completes every task OpenHarness completes.
+6. **Side by side:** the same three tasks run through the OpenHarness backend and the Rust core, the OpenHarness runs on separate machines or separate user accounts so its vendor-file writes never touch the machines bar 5 checks. The Rust core matches or beats OpenHarness on pairing time and time to first output, and completes every task OpenHarness completes.
 7. **Robustness:** the link's fuzz targets are clean for 10 minutes, and the simulator's pairing, reconnect, replay and silent-node scenarios pass on the pull request seeds.
 
 If a bar fails, the owner chooses between extending, switching those machines to the OpenHarness backend, or returning to D91.
@@ -285,3 +280,23 @@ The owner asked on 2026-12-13 whether pairing could be easier, "like passkey or 
 3. **Fallback.** Typing the 20-character code, for a machine with no phone at hand.
 
 Not chosen: comparing a short number on two screens (Bluetooth's numeric comparison). With six digits it is safe only with a commitment step before the keys are revealed, which Noise's XX pattern does not give; getting that right is extra cryptography for little gain over a scan.
+
+
+## 13. Corrections after independent review (2026-12-13)
+
+An independent review of D96 and this study found gaps. Where this section differs from an earlier one, this section governs.
+
+- **The OpenHarness backend is an owner-granted exception.** An upstream OpenHarness daemon writes hooks, allow rules and trust state into vendor files (section 5.1) and carries its company's services. So the backend runs only on machines the owner switches to it, with the company's sign-in, usage reports, self-update and relay turned off by the daemon's own settings (D91's removal list is the checklist), and on those machines D96's vendor-configuration rule is suspended by the owner's choice, shown on the setting. With `allowPermissions: false` its permission prompts stay on the remote machine and are never routed to the core, so the conformance suite's permission cases and WP12 acceptance 1's permission step apply to the Rust core only. Its side-by-side runs use separate machines or separate user accounts.
+- **Pinning needs key confirmation.** In `Noise_XXpsk3` the pre-shared key enters only with the third message, so a side must not pin the other's static key until it has received an authenticated transport message from it. The new device always initiates and the core responds; each pins only after that confirmation, and the key fingerprint carried in the QR code must match.
+- **Pairing a computer needs physical confirmation on both ends.** When the phone relays a scanned secret, the core shows the new machine's key fingerprint on its HUD and pairs only after the owner's physical confirmation there; the new machine shows the core's fingerprint and asks for local confirmation. This also defeats someone who photographs the QR code and races to pair first. The phone pairs only with the core, and a node accepts work only from the core's key.
+- **The phone shows permission requests; it does not answer them in v0.1.** Section 2.5 accepts only the owner's physical input at the PC, and D79 leaves device-signed approvals from a paired device for later. The phone lists jobs and requests, reads recaps, answers an agent's questions and sends voice or text to the core; approving from the phone waits for an amendment to section 2.5, `ApprovalSource` and D79.
+- **Timeline.** Section 6 puts a first remote Claude session at 3 to 4 weeks, so the gate is four weeks after acceptance, not two, and checks the bars of section 12.4 other than the side-by-side run. With S5 (phone), the backend trait and its two-backend conformance suite, the weekly watch and the ACP routes, the estimate to WP12's acceptance is 9 to 12 engineer-weeks, not 6 to 8; the import's 7 to 10 did not include a phone client either.
+- **Where the node is composed.** `eileen-mesh` must not depend on `eileen-harness`. It defines the `MeshBackend` trait and a `SessionStarter` trait; `eileen-cli`'s `eileen mesh serve` composes `RustNode` with an `eileen-harness` driver behind `SessionStarter`. The Codex app-server driver is `eileen-harness`'s, built by WP3 or by WP12 through an amendment to WP3's files.
+- **Link rules.** No command is carried in a Noise handshake payload, since a KK first message is replayable and not forward-secret. The relay accepts only connections that complete a Noise handshake with the relay's own key from keys the core registered with it, so an exposed relay is no open forwarder.
+- **Fuzz targets kept.** Both `mesh_daemon_line` and `mesh_websocket` stay with the OpenHarness backend.
+- **Stale text above.** Sections 1 and 7 still say the phone app is lost; the owner's phone is served by Eileen's own client (S5). Section 11's questions are answered: the phone matters through Eileen's own connector, and the 20-character code, shown as a QR code, is accepted. Section 8 step 7's gate is replaced by the four-week gate.
+
+## Sources
+
+- The repositories and reports named in section 2.
+- [snow on crates.io](https://crates.io/crates/snow) and its [README](https://github.com/mcginty/snow) (Trail of Bits review); [spake2 README](https://github.com/RustCrypto/PAKEs/tree/master/spake2); [RUSTSEC-2024-0011](https://rustsec.org/advisories/RUSTSEC-2024-0011.html), the earlier `snow` advisory; [portable-pty on crates.io](https://crates.io/crates/portable-pty).

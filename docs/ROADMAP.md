@@ -48,7 +48,7 @@ The build order is not the milestone order. The thin slice comes first and is li
 | Item | Was | Now | Why |
 |---|---|---|---|
 | macOS | non-goal for v0.1 and v0.2 | A v0.1 platform beside Windows 11, built as `-mac` crates behind the same platform traits (WP13) | Owner direction 2026-12-12; the owner's main computer is now a Mac (D90) |
-| Agents on other computers | not planned | Mesh, first from 2026-12-12: OpenHarness's code inside Eileen without its company's services, linking the owner's machines through Eileen's own relay, so Claude on one machine drives Claude Code, Codex and DeepSeek on another (WP12) | Owner direction 2026-12-12 (D91, D92) |
+| Agents on other computers | not planned | Mesh, first from 2026-12-12: from 2026-12-13 (D96, proposed) Eileen's own Rust node and Noise link, with OpenHarness as a pluggable backend, linking the owner's machines through Eileen's own relay, so Claude on one machine drives Claude Code, Codex and DeepSeek on another (WP12) | Owner direction 2026-12-12 (D91, D92) |
 
 ### M0: Foundation
 
@@ -62,9 +62,9 @@ The build order is not the milestone order. The thin slice comes first and is li
 
 **Goal.** Claude on the owner's Mac starts and drives coding agents (Claude Code, Codex, DeepSeek) on the owner's other computers, with no account on, and no traffic to, another company's servers.
 
-**Scope.** WP12 in BUILD.md section 6.13: OpenHarness's code in `mesh/`, kept as a short series of commits on a fork so upstream's later changes stay easy to take; its company's sign-in, usage reports, self-update, voice, routing, online Store and billing removed; Eileen's own relay on the Mac; `eileen-mesh` and its MCP tools, usable from a Claude Code session before the runtime exists.
+**Scope.** WP12 in BUILD.md section 6.13 (decision D96, proposed): Eileen's own Rust node on each computer behind a backend trait an OpenHarness daemon can also serve; a Noise link with QR pairing; Eileen's own relay on the Mac; a phone client; `eileen-mesh` and its MCP tools, usable from a Claude Code session before the runtime exists.
 
-**Acceptance.** From a Claude Code session on the Mac: pair with another computer by code, start Claude Code and Codex there, give each a task, answer a question from each, read the recaps and stop both, directly and through the relay, with the timings recorded; no connection to the company's hosts; one upstream update rehearsed.
+**Acceptance.** From a Claude Code session on the Mac: pair with another computer by QR code, start Claude and Codex there, give each a task, answer a permission request from each on the Mac, read the recaps and stop both, directly and through the relay, with the timings recorded; no vendor file changed; the phone client lists jobs and reads a recap; the gate's quality bars met.
 
 ### M1: Desktop grounding
 
@@ -170,7 +170,7 @@ The owner's direction of 2026-10-20 makes keeping Eileen current a built-in loop
 | Not doing | Why |
 |---|---|
 | A polished settings GUI | Settings are spoken, shown and clickable on the HUD, and written to commented TOML |
-| A mobile app of our own | The phone connector covers it in v0.2 |
+| A general mobile app of our own | The phone connector covers it in v0.2; the one phone client is Mesh's (D96, proposed) |
 | Training Eileen's own models | Eileen composes models and adapts no weights of its own in v0.1; a later model trained on the user's own data stays on the PC and is disabled when data it was trained on is forgotten, until it is retrained (decision D79); running the user's own training projects on the user's Colab account is a v0.2 connector (above), which is the user's work, not Eileen training itself |
 | API keys other than DeepSeek's | Subscriptions through each vendor's own signed-in tool; Gemini stays out until a permitted route exists |
 
