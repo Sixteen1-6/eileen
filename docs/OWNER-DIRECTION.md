@@ -182,6 +182,7 @@ What the owner has asked Eileen to be, in dated entries. Design documents (BUILD
 - **Anyone can audit themselves.** "Say we want anyone to be able to use it for themselves easily, to find out all info about them." Then: "Eileen should not be logon by default; it is basically able to be cloned and used easily by anyone." The self-audit needs no account: the person says "this is me", which is recorded, makes one quick proof, and gets a full report on their own footprint, the owner adding: "and they certify if that's them, and we see it", and "make it good" (decision D95).
 - **An honour-system lookup.** "Honour system makes sense with OSINT, because they suffer the consequences of their actions; we state the terms explicitly." A standalone username lookup with terms the person accepts ships with Eileen, outside every agent path (decision D95).
 - **More intelligence later, with Doppler.** The owner wants OSINT beyond usernames ("cameras etc and other stuff we can pull and intel techniques"), and then: "we will add the more intelligence stuff later, as part of the other Doppler thing." Cameras, imagery and technique playbooks are parked for the Aircraft Doppler Geolocation work, which the framework is to work with rather than duplicate.
+- **The reviewed proposals merge.** After the independent reviews and their fixes, the owner said, spelling tidied: "okay, sounds good; if the PRs are good, we can push." D95 is accepted with it.
 
 ## Proposed 2026-10-20 (by the assistant, not yet confirmed by the owner)
 
