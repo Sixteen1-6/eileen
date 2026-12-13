@@ -2,7 +2,8 @@
 //! the per-session settings file, the generated MCP config and the environment, built from a
 //! [`SessionSpec`] and the [`HarnessConfig`]. Pure: [`session_files`] reads no file, no clock and
 //! no environment of its own; the runtime passes the user's environment in as a [`HostEnv`],
-//! and the driver writes the two files and spawns through `eileen_supervisor`.
+//! and the driver writes the two files and spawns through `eileen_supervisor`. Where each
+//! session's hook and shim endpoints come from, and when they close, is [`endpoints`].
 //!
 //! - Every session gets `--setting-sources ""` with its own settings file and
 //!   `--strict-mcp-config` with its own MCP config, both under `<data_dir>/run/<session>/`, so

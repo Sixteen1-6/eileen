@@ -1,19 +1,18 @@
 use std::future::{Future, pending, ready};
-use std::pin::pin;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::task::{Context, Waker};
 
 use eileen_contracts::core_io::ShimRole;
 use eileen_contracts::harness::{
-    BrainEvent, BrainSlot, EnvPolicy, HookEndpoint, JobBinding, SessionSpec, SessionToken,
-    ShimEndpoint, WorkerCmd, WorkerEvent,
+    EnvPolicy, HookEndpoint, JobBinding, SessionSpec, SessionToken, ShimEndpoint, WorkerCmd,
+    WorkerEvent,
 };
 use eileen_contracts::ids::WorkerSessionId;
 use eileen_contracts::jobs::{JobKind, Route, Toolset};
 use eileen_contracts::speech::LanguageSupport;
 
-use super::{EndpointError, SessionEndpoints, WorkerEnd, run_brain, run_worker};
+use super::{EndpointError, SessionEndpoints, StartError, WorkerEnd, run_brain, run_worker};
 use crate::session::tests::coding_worker;
 use crate::{ClaudeWorker, DriverError, HarnessConfig, WorkerDriver, WorkerSession};
 
@@ -29,7 +28,10 @@ enum Action {
 #[derive(Default)]
 struct Registry {
     actions: Mutex<Vec<Action>>,
+    /// How `open` refuses, once `refuse_after` opens have succeeded.
     refuse: Option<EndpointError>,
+    refuse_after: u32,
+    /// How many opens have succeeded; the tokens of the last one end in it.
     generation: AtomicU32,
     start_error: Option<DriverError>,
 }
@@ -51,7 +53,9 @@ impl SessionEndpoints for Registry {
         role: ShimRole,
     ) -> Result<(HookEndpoint, ShimEndpoint), EndpointError> {
         self.record(Action::Open(session, role));
-        if let Some(reason) = self.refuse {
+        if let Some(reason) = self.refuse
+            && self.generation.load(Ordering::Relaxed) >= self.refuse_after
+        {
             return Err(reason);
         }
         let n = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
@@ -73,6 +77,8 @@ impl SessionEndpoints for Registry {
     }
 }
 
+/// A coding worker's spec as the core sends it: no endpoints, and no build slot, which the
+/// Claude driver does not carry out yet.
 fn spec() -> SessionSpec {
     let mut spec = coding_worker();
     spec.build_slot = None;
@@ -84,6 +90,20 @@ fn spec() -> SessionSpec {
     spec
 }
 
+/// Checks that a future can move to another task, as the harness component's tasks need.
+fn needs_send(_: &impl Send) {}
+
+/// The spec of a brain instance, as the harness builds it.
+fn brain_spec() -> SessionSpec {
+    let mut spec = spec();
+    spec.kind = JobKind::Act;
+    spec.env = EnvPolicy::ConstructedAllowlist;
+    spec.toolsets = vec![Toolset::Brain, Toolset::Act];
+    spec
+}
+
+/// A driver that records its start, its cancel and its drop. It also stands in for a brain's
+/// process, which the brain backend kills when it is dropped.
 struct Worker<'a>(&'a Registry);
 
 impl Drop for Worker<'_> {
@@ -151,7 +171,7 @@ async fn recycle_closes_before_reopening_the_same_worker_with_fresh_tokens() {
         },
     )
     .await;
-    assert_eq!(exit, WorkerEvent::Exited { code: Some(9) });
+    assert_eq!(exit, Ok(Some(9)));
     assert_eq!(
         endpoints.history(),
         [
@@ -166,8 +186,28 @@ async fn recycle_closes_before_reopening_the_same_worker_with_fresh_tokens() {
             Action::Close(id),
         ]
     );
-    assert!(spec.hook_endpoint.token.expose().is_empty(), "no hook token on the core spec");
-    assert!(spec.shim.token.expose().is_empty(), "no shim token on the core spec");
+}
+
+#[tokio::test]
+async fn a_refused_reopen_after_a_recycle_closes_only_the_old_process() {
+    let endpoints =
+        Registry { refuse: Some(EndpointError::Random), refuse_after: 1, ..Registry::default() };
+    let spec = spec();
+    let id = spec.session;
+    let exit =
+        run_worker(&endpoints, &spec, || Worker(&endpoints), async |_, _| WorkerEnd::Recycle).await;
+    assert_eq!(exit, Err(StartError::Endpoints(EndpointError::Random)));
+    assert_eq!(
+        endpoints.history(),
+        [
+            Action::Open(id, ShimRole::Worker(id)),
+            Action::Spawn,
+            Action::Cancel,
+            Action::Drop,
+            Action::Close(id),
+            Action::Open(id, ShimRole::Worker(id)),
+        ]
+    );
 }
 
 #[test]
@@ -175,20 +215,18 @@ fn dropping_the_worker_future_ends_the_driver_before_close() {
     let endpoints = Registry::default();
     let spec = spec();
     let id = spec.session;
-    {
-        let mut task = pin!(run_worker(
-            &endpoints,
-            &spec,
-            || Worker(&endpoints),
-            async |_, _| pending().await,
-        ));
-        fn needs_send(_: &impl Send) {}
-        needs_send(&task);
-        assert!(
-            task.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(),
-            "live worker"
-        );
-    }
+    let mut task = Box::pin(run_worker(
+        &endpoints,
+        &spec,
+        || Worker(&endpoints),
+        async |_, _| pending().await,
+    ));
+    needs_send(&task);
+    assert!(
+        task.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(),
+        "live worker"
+    );
+    drop(task);
     assert_eq!(
         endpoints.history(),
         [Action::Open(id, ShimRole::Worker(id)), Action::Spawn, Action::Drop, Action::Close(id)]
@@ -207,12 +245,13 @@ async fn a_failed_worker_start_closes_the_registration() {
         async |_, _| panic!("there is no executable"),
     )
     .await;
-    assert_eq!(exit, WorkerEvent::Exited { code: None });
+    assert_eq!(exit, Err(StartError::Driver(DriverError::NoExecutable)));
+    assert_eq!(exit.unwrap_err().exit_code(), None);
     assert_eq!(endpoints.history(), [Action::Open(id, ShimRole::Worker(id)), Action::Close(id)]);
 }
 
 #[tokio::test]
-async fn an_exit_before_readiness_keeps_its_code_and_revokes_both_tokens() {
+async fn an_exit_before_readiness_keeps_its_code_and_closes_the_registration() {
     let endpoints = Registry {
         start_error: Some(DriverError::EndedBeforeReady { code: Some(29) }),
         ..Registry::default()
@@ -226,7 +265,7 @@ async fn an_exit_before_readiness_keeps_its_code_and_revokes_both_tokens() {
         async |_, _| panic!("the worker never became ready"),
     )
     .await;
-    assert_eq!(exit, WorkerEvent::Exited { code: Some(29) });
+    assert_eq!(exit.unwrap_err().exit_code(), Some(29));
     assert_eq!(
         endpoints.history(),
         [Action::Open(id, ShimRole::Worker(id)), Action::Spawn, Action::Drop, Action::Close(id)]
@@ -246,87 +285,93 @@ async fn a_duplicate_open_neither_spawns_nor_closes_the_live_session() {
         async |_, _| panic!("a refused open cannot start a worker"),
     )
     .await;
-    assert_eq!(exit, WorkerEvent::Exited { code: None });
+    assert_eq!(exit, Err(StartError::Endpoints(EndpointError::AlreadyOpen)));
     assert_eq!(endpoints.history(), [Action::Open(spec.session, ShimRole::Librarian)]);
 }
 
 #[tokio::test]
 async fn a_worker_and_a_brain_cannot_open_each_others_role() {
     let endpoints = Registry::default();
-    let mut spec = spec();
-    let which = BrainSlot::Primary;
-    let exit = run_brain(&endpoints, &spec, which, 1, async |_| {
-        panic!("a worker spec cannot start the brain")
-    })
-    .await;
-    assert_eq!(exit, BrainEvent::Exited { which, instance: 1, code: None });
+    let exit =
+        run_brain(&endpoints, &spec(), async |_| panic!("a worker spec cannot start the brain"))
+            .await;
+    assert_eq!(exit, Err(StartError::SpecKind));
 
-    spec.toolsets = vec![Toolset::Brain];
-    spec.env = EnvPolicy::ConstructedAllowlist;
     let exit = run_worker(
         &endpoints,
-        &spec,
+        &brain_spec(),
         || -> ClaudeWorker { panic!("a brain spec cannot start a worker") },
         async |_, _| panic!("a brain spec cannot be bound to a job"),
     )
     .await;
-    assert_eq!(exit, WorkerEvent::Exited { code: None });
+    assert_eq!(exit, Err(StartError::SpecKind));
     assert!(endpoints.history().is_empty(), "the registry never sees a mismatched role");
 }
 
 #[tokio::test]
 async fn each_brain_instance_gets_its_own_endpoints_before_spawn() {
     let endpoints = Registry::default();
-    let mut spec = spec();
-    spec.kind = JobKind::Act;
-    spec.env = EnvPolicy::ConstructedAllowlist;
-    spec.toolsets = vec![Toolset::Brain, Toolset::Act];
-    for (instance, which) in
-        [(1_u32, BrainSlot::Primary), (2, BrainSlot::Spare), (3, BrainSlot::Fallback)]
-    {
-        let id = WorkerSessionId::from_parts(1_790_000_000_000, u128::from(instance));
+    let mut spec = brain_spec();
+    for instance in 1..=3 {
+        let id = WorkerSessionId::from_parts(1_790_000_000_000, instance);
         spec.session = id;
-        let exit = run_brain(&endpoints, &spec, which, instance, async |launch| {
+        let exit = run_brain(&endpoints, &spec, async |launch| {
             endpoints.record(Action::Spawn);
             assert_eq!(launch.hook_endpoint.path, format!("v1/hooks/claude/{id}"));
             assert_eq!(launch.shim.pipe, "dispatcher");
             Ok(Some(7))
         })
         .await;
-        assert_eq!(exit, BrainEvent::Exited { which, instance, code: Some(7) });
+        assert_eq!(exit, Ok(Some(7)));
         assert_eq!(
             endpoints.history(),
             [Action::Open(id, ShimRole::Brain), Action::Spawn, Action::Close(id)]
         );
-        assert_eq!(spec.hook_endpoint.port, 0, "the core's copy keeps no endpoints");
     }
 }
 
 #[tokio::test]
-async fn a_failed_brain_start_closes_only_its_own_registration() {
-    let mut spec = spec();
-    spec.toolsets = vec![Toolset::Brain];
-    spec.env = EnvPolicy::ConstructedAllowlist;
-    let id = spec.session;
-    let which = BrainSlot::Spare;
-    let instance = 5;
+async fn a_refused_brain_open_spawns_nothing_and_closes_nothing() {
     let endpoints = Registry { refuse: Some(EndpointError::Random), ..Registry::default() };
-    let exit = run_brain(&endpoints, &spec, which, instance, async |_| {
-        panic!("no spawn after a failed open")
-    })
-    .await;
-    assert_eq!(exit, BrainEvent::Exited { which, instance, code: None });
-    assert_eq!(endpoints.history(), [Action::Open(id, ShimRole::Brain)]);
+    let spec = brain_spec();
+    let exit =
+        run_brain(&endpoints, &spec, async |_| panic!("no spawn after a refused open")).await;
+    assert_eq!(exit, Err(StartError::Endpoints(EndpointError::Random)));
+    assert_eq!(endpoints.history(), [Action::Open(spec.session, ShimRole::Brain)]);
+}
 
+#[tokio::test]
+async fn a_failed_brain_spawn_closes_its_registration() {
     let endpoints = Registry::default();
-    let exit = run_brain(&endpoints, &spec, which, instance, async |_| {
+    let spec = brain_spec();
+    let id = spec.session;
+    let exit = run_brain(&endpoints, &spec, async |_| {
         endpoints.record(Action::Spawn);
         Err(DriverError::EileenNotConnected)
     })
     .await;
-    assert_eq!(exit, BrainEvent::Exited { which, instance, code: None });
+    assert_eq!(exit, Err(StartError::Driver(DriverError::EileenNotConnected)));
     assert_eq!(
         endpoints.history(),
         [Action::Open(id, ShimRole::Brain), Action::Spawn, Action::Close(id)]
+    );
+}
+
+#[test]
+fn dropping_the_brain_future_ends_its_process_before_close() {
+    let endpoints = Registry::default();
+    let spec = brain_spec();
+    let id = spec.session;
+    let mut task = Box::pin(run_brain(&endpoints, &spec, async |_| {
+        let _process = Worker(&endpoints);
+        endpoints.record(Action::Spawn);
+        pending().await
+    }));
+    needs_send(&task);
+    assert!(task.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "live brain");
+    drop(task);
+    assert_eq!(
+        endpoints.history(),
+        [Action::Open(id, ShimRole::Brain), Action::Spawn, Action::Drop, Action::Close(id)]
     );
 }
