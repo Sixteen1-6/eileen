@@ -20,6 +20,7 @@ mod tests {
     mod mesh;
     mod pending;
     mod public_docs;
+    mod zizmor;
 
     const CI: &str = include_str!("../../.github/workflows/ci.yml");
     const TOOLCHAIN: &str = include_str!("../../rust-toolchain.toml");
