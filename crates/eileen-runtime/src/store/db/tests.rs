@@ -1,6 +1,7 @@
 //! `eileen.db` in a temporary folder: the pragmas and tables, each record's row, the upserts,
 //! what loads at start, a newer Eileen's file left alone, secrets kept out of every row while
-//! Eileen's own times stay, and a purge, also one whose checkpoint a reader holds back.
+//! Eileen's own times stay, a purge, also one whose checkpoint a reader holds back, and
+//! retention's prune of old events and approvals, also one a reader holds back.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -20,7 +21,7 @@ use eileen_contracts::jobs::{
 use eileen_trace::Redactor;
 use rusqlite::Connection;
 
-use super::{Database, Loaded, MIGRATIONS, StoreError};
+use super::{Database, Loaded, MIGRATIONS, Pruned, StoreError};
 
 const SESSION: SessionId = SessionId::from_parts(1, 1);
 const CARD: &str = "4111 1111 1111 1111";
@@ -97,7 +98,7 @@ pub(crate) fn heard(seq: u64, text: &str, turn: Option<TurnId>) -> Envelope<BusE
     }
 }
 
-fn approval(allowed: Option<bool>) -> ApprovalRow {
+pub(crate) fn approval(allowed: Option<bool>) -> ApprovalRow {
     ApprovalRow {
         approval: ApprovalId::from_parts(5, 5),
         job: Some(JobId::from_parts(1, 1)),
@@ -433,4 +434,67 @@ fn a_purge_whose_checkpoint_a_reader_holds_back_is_reported_once_it_lets_go() {
     assert_eq!(purged, [StoreEvent::Purged { jobs: vec![forgotten], rows: 1 }], "reported");
     assert!(!db.owes() && db.settle().unwrap().is_empty(), "and only once");
     assert!(!raw(&path).contains(canary), "no copy left in the file or its WAL");
+}
+
+/// An event heard at `at` microseconds, saying `text`.
+fn heard_at(seq: u64, at: i64, text: &str) -> Record {
+    let mut event = heard(seq, text, None);
+    event.at = WallTime(at);
+    Record::EventAppend(event)
+}
+
+/// An approval numbered `n`, asked at `asked` microseconds, summarised as `summary`.
+fn asked_at(n: u64, asked: i64, summary: &str) -> Record {
+    let mut row = approval(Some(true));
+    row.approval = ApprovalId::from_parts(n, u128::from(n));
+    row.asked = WallTime(asked);
+    row.resolved = Some(WallTime(asked));
+    row.summary = summary.to_owned();
+    Record::ApprovalRow(row)
+}
+
+#[test]
+fn a_prune_removes_old_events_and_approvals_a_limit_at_a_time_from_the_file_and_its_wal() {
+    let path = file("prune");
+    let mut db = open(&path);
+    let (first, last) = ("first aged canary 3f9b", "last aged canary 8a21");
+    for record in [
+        Record::JobUpsert(Box::new(job(1, JobStatus::Completed))),
+        heard_at(1, 1_000, first),
+        heard_at(2, 2_000, first),
+        heard_at(3, 3_000, last),
+        heard_at(4, 5_000, "at the cutoff"),
+        heard_at(5, 9_000, "recent"),
+        asked_at(1, 10, first),
+        asked_at(2, 9_000, "recent"),
+    ] {
+        db.apply(&record).unwrap();
+    }
+    let cutoff = WallTime(5_000);
+    assert_eq!(db.prune(cutoff, 2).unwrap(), Pruned { removed: 3, more: true }, "the oldest");
+    assert!(raw(&path).contains(first), "the WAL keeps their copies until none is left");
+    assert_eq!(db.prune(cutoff, 2).unwrap(), Pruned { removed: 1, more: false });
+    assert_eq!(db.prune(cutoff, 2).unwrap(), Pruned { removed: 0, more: false });
+    let counts = ["jobs", "events", "approvals"].map(|table| count(&path, table));
+    assert_eq!(counts, [1, 2, 1], "jobs stay, and so does what is not older than the cutoff");
+    let text = raw(&path);
+    assert!(!text.contains(first) && !text.contains(last), "no copy left in the file or its WAL");
+}
+
+#[test]
+fn old_rows_a_reader_holds_in_the_wal_leave_it_at_the_next_prune_once_it_lets_go() {
+    let path = file("prune-held");
+    let mut db = open(&path);
+    let canary = "held aged canary 51c0";
+    db.apply(&heard_at(1, 1_000, canary)).unwrap();
+    db.apply(&asked_at(1, 1_000, canary)).unwrap();
+    let reader = Connection::open(&path).unwrap();
+    reader.execute_batch("BEGIN; SELECT count(*) FROM events;").unwrap();
+    assert_eq!(db.prune(WallTime(2_000), 10).unwrap(), Pruned { removed: 2, more: false });
+    assert_eq!(count(&path, "events"), 0, "the rows are gone");
+    assert!(raw(&path).contains(canary), "while the reader holds the old copies in place");
+    reader.execute_batch("COMMIT").unwrap();
+    drop(reader);
+    assert_eq!(db.prune(WallTime(2_000), 10).unwrap(), Pruned { removed: 0, more: false });
+    assert!(!raw(&path).contains(canary), "the next prune empties the WAL");
 }
