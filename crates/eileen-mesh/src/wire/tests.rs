@@ -1,9 +1,9 @@
 use serde_json::{Map, Value, json};
 
 use super::{
-    Activity, AgentId, Code, EncodeError, Frame, Kind, MAX_FRAME_BYTES, MAX_ID_BYTES,
-    MAX_MESSAGE_BYTES, MAX_OPEN_QUESTIONS, MachineId, Outcome, ParseError, RequestId, RequestIds,
-    UNREADABLE_ERROR, machine_select, parse, request,
+    Activity, AgentId, Code, EncodeError, Frame, Kind, MAX_DAEMON_FRAME_BYTES, MAX_FRAME_BYTES,
+    MAX_ID_BYTES, MAX_MESSAGE_BYTES, MAX_OPEN_QUESTIONS, MachineId, Outcome, ParseError, RequestId,
+    RequestIds, UNREADABLE_ERROR, machine_select, parse, request,
 };
 
 fn frame(value: &Value) -> Result<Frame, ParseError> {
@@ -271,13 +271,20 @@ fn malformed_text_is_refused_by_name() {
 }
 
 #[test]
-fn a_frame_past_the_daemons_limit_is_refused() {
-    let mut bytes = br#"{"type":"dial_status","payload":{"pad":""#.to_vec();
-    bytes.resize(MAX_FRAME_BYTES - 3, b'p');
-    bytes.extend_from_slice(b"\"}}");
+fn a_frame_past_the_read_limit_is_refused_and_one_past_the_send_limit_is_read() {
+    let padded = |size: usize| {
+        let mut bytes = br#"{"type":"dial_status","payload":{"pad":""#.to_vec();
+        bytes.resize(size - 3, b'p');
+        bytes.extend_from_slice(b"\"}}");
+        bytes
+    };
+    let sent_too_large = padded(MAX_FRAME_BYTES + 1);
+    assert!(matches!(parse(&sent_too_large), Ok(Frame::Other { .. })), "the daemon sends more");
+    let mut bytes = padded(MAX_DAEMON_FRAME_BYTES);
     assert!(matches!(parse(&bytes), Ok(Frame::Other { .. })), "exactly at the limit");
     bytes.insert(50, b'p');
-    assert_eq!(parse(&bytes), Err(ParseError::TooLarge { bytes: MAX_FRAME_BYTES + 1 }), "one past");
+    let bytes_past = MAX_DAEMON_FRAME_BYTES + 1;
+    assert_eq!(parse(&bytes), Err(ParseError::TooLarge { bytes: bytes_past }), "one past");
 }
 
 #[test]
