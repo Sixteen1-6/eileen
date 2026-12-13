@@ -4,20 +4,23 @@
 //! The HUD is one column in the corner the user chose. The strip, the window that takes clicks,
 //! sits against the corner's edge and holds every control and the live thumbnail: the mic row
 //! nearest the corner (with a ring while the conversation window is open), the open approvals
-//! with Allow and Deny, the foreground lease, a "start it anyway" row per queued job, what was
-//! heard, then the window a job works in. The rest stacks away from the strip on the overlay,
-//! nearest first, until the work area runs out: the indicators, who holds the input lock, what
-//! Eileen is saying, the jobs, then the suggestions. Sizes are written in device-independent
-//! pixels at 100 percent and scaled by the monitor's DPI and the user's `hud.scale` together.
+//! with Allow and Deny, the foreground lease, a "start it anyway" row per queued job, the open
+//! panel, what was heard, then the window a job works in. The rest stacks away from the strip on
+//! the overlay, nearest first, until the work area runs out: the indicators and the machine
+//! chip, who holds the input lock, what Eileen is saying, the jobs, then the suggestions. Sizes
+//! are written in device-independent pixels at 100 percent and scaled by the monitor's DPI and
+//! the user's `hud.scale` together.
 //!
 //! The layout has no fonts, so the height of a text that may wrap comes from an estimate of the
 //! characters per line (`CHAR_EM`); the renderer fits each text to its box and cuts what the
 //! estimate let through.
 //!
-//! Not drawn yet, and built in later pull requests: the machine chip, the intent outline, the
-//! Back button, panels and the first run.
+//! The open panel sits on the strip too, after the controls, because every panel has one. Not
+//! drawn yet, and built in later pull requests: the intent outline, the Back button, the panels
+//! other than the machine panel, and the first run.
 
 mod overlay;
+mod panel;
 mod strip;
 
 use eileen_contracts::hud::{Corner, HudState};
@@ -100,6 +103,9 @@ pub fn layout(state: &HudState, screen: &Screen, now: WallTime) -> Frame {
     let mut stack = Stack::new(strip_rect.x, strip_rect.w, start, place.up, place.far, gap);
     let mut overlay_items = Vec::new();
     overlay::indicators(&mut overlay_items, &mut stack, &state.indicators, ctx);
+    if let Some(chip) = &state.indicators.machine {
+        overlay::machine_chip(&mut overlay_items, &mut stack, chip, ctx);
+    }
     if let Some(holder) = &state.input_lock {
         overlay::input_lock(&mut overlay_items, &mut stack, holder, ctx);
     }
@@ -125,6 +131,11 @@ impl Ctx<'_> {
     /// Device-independent pixels to physical pixels.
     fn px(self, dips: u32) -> u32 {
         self.scale.px(dips)
+    }
+
+    /// Physical pixels to the most device-independent pixels that fit in them.
+    fn dips(self, px: u32) -> u32 {
+        self.scale.dips(px)
     }
 
     /// A line width of 2 device-independent pixels, never under 1 pixel.
@@ -154,6 +165,12 @@ impl Scale {
     fn px(self, dips: u32) -> u32 {
         let px = (u64::from(dips) * self.0 + 5_000) / 10_000;
         u32::try_from(px).unwrap_or(u32::MAX)
+    }
+
+    /// The most device-independent pixels whose [`Scale::px`] stays within `px`.
+    fn dips(self, px: u32) -> u32 {
+        let dips = (u64::from(px) * 10_000 + 4_999) / self.0.max(1);
+        u32::try_from(dips).unwrap_or(u32::MAX)
     }
 }
 
