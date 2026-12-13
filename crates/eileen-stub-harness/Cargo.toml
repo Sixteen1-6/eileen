@@ -33,7 +33,8 @@ eileen-harness.workspace = true
 eileen-supervisor.workspace = true
 # The Redactor: every script passes through it unchanged.
 eileen-trace = { workspace = true, features = ["testing"] }
-tokio.workspace = true
+# Pause the brain's silence clock after the stub has written its last delta.
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true
