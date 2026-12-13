@@ -145,7 +145,7 @@ fn a_folder_that_vanishes_or_is_replaced_is_watched_again_and_reports_only_what_
     // Moved away, which a watch on it would follow, and replaced by a folder renamed into place.
     fs::rename(&share, home.0.path().join(".local/share.old")).unwrap();
     let new = home.0.path().join(".local/share.new");
-    fs::create_dir(&new).unwrap();
+    fs::create_dir_all(&new).unwrap();
     replace(&new, &[old, ("/home/sam/Documents/n1.txt", "2026-12-02T10:00:00Z")]);
     fs::rename(&new, &share).unwrap();
     assert_eq!(next(&reports), "/home/sam/Documents/n1.txt", "the replacement's list is read");
@@ -153,7 +153,7 @@ fn a_folder_that_vanishes_or_is_replaced_is_watched_again_and_reports_only_what_
     assert_eq!(next(&reports), "/home/sam/Documents/n2.txt", "and its folder is watched");
     // Removed, then made again.
     fs::remove_dir_all(&share).unwrap();
-    fs::create_dir(&share).unwrap();
+    fs::create_dir_all(&share).unwrap();
     replace(&share, &[old, ("/home/sam/Documents/v.txt", "2026-12-04T10:00:00Z")]);
     assert_eq!(
         next(&reports),
@@ -191,8 +191,8 @@ fn a_folder_above_that_is_moved_away_is_followed_no_further() {
 fn a_list_whose_folders_are_not_made_yet_is_watched_from_the_nearest_folder_above() {
     let home = Home::bare();
     let (_watch, reports) = home.watch();
-    fs::create_dir(home.0.path().join(".local")).unwrap();
-    fs::create_dir(home.share()).unwrap();
+    fs::create_dir_all(home.0.path().join(".local")).unwrap();
+    fs::create_dir_all(home.share()).unwrap();
     replace(&home.share(), &[("/home/sam/Documents/first.txt", "2026-12-01T10:00:00Z")]);
     assert_eq!(next(&reports), "/home/sam/Documents/first.txt", "the first list GTK writes");
 }
