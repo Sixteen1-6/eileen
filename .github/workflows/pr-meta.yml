@@ -28,15 +28,28 @@ jobs:
     name: pr-meta
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # A draft pull request that Mergify's merge queue opens from a queue branch of this
+      # repository, to test queued pull requests on top of main (.mergify.yml). Mergify writes its
+      # description, and every pull request in it passed this check to enter the queue; the queue
+      # still reads this check on the draft, as branch protection requires it, so it passes there
+      # at once. A pull request from a fork or from any other branch or author runs the check.
+      QUEUE_DRAFT: ${{ github.event.pull_request.user.login == 'mergify[bot]' && startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
+      - name: Pass a merge queue draft, whose pull requests each passed this check
+        if: env.QUEUE_DRAFT == 'true'
+        run: echo "A merge queue draft from $GITHUB_HEAD_REF; each pull request in it passed pr-meta."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.QUEUE_DRAFT != 'true'
         with:
           persist-credentials: false
           fetch-depth: 0 # the base commit and the merge base, for the changed files
           ref: ${{ github.event.pull_request.head.sha }}
       - name: Install the toolchain rust-toolchain.toml pins
+        if: env.QUEUE_DRAFT != 'true'
         run: rustup toolchain install --no-self-update && rustup show active-toolchain
       - name: Check the title, description and changed files
+        if: env.QUEUE_DRAFT != 'true'
         # Everything from the event payload reaches the script through the environment, never
         # as a template expression inside it.
         env:

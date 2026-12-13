@@ -15,8 +15,12 @@ unsafe = "forbid"
 
 [dependencies]
 clap.workspace = true
+eileen-contracts.workspace = true
 eileen-replay.workspace = true
+eileen-trace.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true
