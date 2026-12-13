@@ -33,10 +33,13 @@ recorded here with its evidence when it holds:
   and against the real service on Ubuntu 26.04. Partly met since `wp10/conformance-suites`, which
   adds the first suites (LINUX.md section 6): `LinuxMedia` passes the `MediaSessions` suite, and
   `LinuxShell` the `ShellHost` suite's toast, keep-awake and lock cases, against fake services
-  in CI's `logic-linux`. Their cases against the desktop lane's real services on Ubuntu 26.04 are
-  written and wait for that pull request's `Linux desktop` run; this line names the run once it
-  passes, and until then the real-service half is pending. `Apps`, `RecentSources`,
-  `SystemMemory`, `MachineProbe` and `SecretStore` have none yet.
+  in CI's `logic-linux`. `wp10/conformance-apps-recent` adds the `Apps` and `RecentSources`
+  suites, which `LinuxApps` and `LinuxRecent` pass there as far as they serve the traits, their
+  methods that answer `Unavailable` until L2 unchecked (Acceptance records, below). Their cases
+  against the desktop lane's real services on Ubuntu 26.04 are written and wait for those pull
+  requests' `Linux desktop` runs; this line names the runs once they pass, and until then the
+  real-service half is pending. The power facts (`MachineProbe`, #307) and `SecretStore` (#111)
+  have none yet.
 - **L2.** S1-L on Ubuntu 26.04: the real microphone and speakers, mute and tray, one fast-path
   command, one barge-in, one brain answer and one Claude job, with latencies recorded.
 - **L3.** LINUX.md section 7 names its builds (`.deb`, then Flatpak; the Linux fleet; the Linux
@@ -125,6 +128,11 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `ShellHost`'s toasts, keep-awake and lock state, on each trait's fake and on the Linux backends
   over the private bus, with cases for the desktop lane's real services awaiting their first run;
   a control of a media player that is not on the bus answers `NotFound`.
+- `wp10/conformance-apps-recent` (feature, stacked on `wp10/conformance-suites`): the conformance
+  suites of `Apps` and `RecentSources`, on each trait's fake, on `LinuxApps` and `LinuxRecent`
+  over folders of their own and the opener's fakes on the private bus, and against the desktop
+  lane's session bus, its `OpenURI` portal and a bookmark file of the test's own, awaiting their
+  first run; `LinuxApps` answers `NotFound` for an app uninstalled since its last index.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -418,6 +426,17 @@ the user's later changes, on 2026-12-13. Still open:
   since nothing in its session owns `org.freedesktop.ScreenSaver`; and the unsubscribe case
   judges what a dropped subscription's sink took by the time a second subscriber had the change,
   so a break shows unless the dropped watch lags the kept one.
+- The `Apps` and `RecentSources` suites (`wp10/conformance-apps-recent`): `Apps::main_window`
+  and `RecentSources::watch` and `thumbnail` answer `Unavailable` on Linux until L2, so their
+  cases are unchecked there, each test asserting that, and their stages report what a window or
+  a watch shows only once those methods are served. In the desktop lane the URI case rests on
+  xdg-desktop-portal launching the only app registered for a scheme without its chooser, as its
+  `open-uri.c` does in 1.20.3, and on GIO sending a D-Bus-activatable app `Open` over the bus,
+  both waiting for that pull request's `Linux desktop` run; it is the one case per run that may
+  reach the portal's app lookup, as a second would depend on GIO's monitor having seen the first
+  one's handler go and its own come. The lane has no default browser or file type of the test's
+  own, so `open_url` and `open_path` without an app are unchecked there, and the session's apps
+  are the test's own connections, which the bus does not start from a service file.
 - From #66: the index's app names are a desktop entry's text, unsanitized; the threads that hung
   reads and checks keep are capped only where the caller gives a pool, which `LinuxRecent` and the
   opener `LinuxApps` makes per call do not take; the opener's calls before its wait each keep the
@@ -438,9 +457,9 @@ Not started yet:
   LINUX.md sections 5 and 7);
 - `RecentSources::watch` and `thumbnail`, and `Apps::main_window`, which answer `Unavailable`
   until L2;
-- the conformance suites of `Apps`, `RecentSources`, `SystemMemory`, `MachineProbe` (with the
-  power facts) and `SecretStore`, beside those of `MediaSessions` and `ShellHost` (LINUX.md
-  section 6);
+- the conformance suites of `SystemMemory`, `MachineProbe` (with the power facts, #307) and
+  `SecretStore` (#111), beside those of `MediaSessions`, `ShellHost`, `Apps` and `RecentSources`
+  (LINUX.md section 6);
 - the default audio endpoints, which wait for L2's audio-server client (the owner's choice of
   crate), and `SystemVolume` in `eileen-desktop-linux`;
 - wiring `eileen-desktop-linux` and `eileen-audio-linux` into their processes, which waits for
@@ -483,7 +502,8 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     pull request lane, whose own run 49044473515 at dbe552d passed them on both images; and #201
     (draft), `MachineProbe` on #191's contracts with `facts` bounded by the caller's deadline.
     The 200 ms measurement on a real Ubuntu 26.04 desktop follows it.
-- Acceptance 2 (L1), open.
+- Acceptance 2 (L1), open on `main`, and partly met once #299 and `wp10/conformance-apps-recent`
+  merge.
   - Passes: no conformance suite exists on `main`, so no backend passes one. What stands in its
     place: every L1 client and trait adapter is tested against fake services on
     `eileen-dbus-linux`'s private bus in `logic-linux` (run 49039219751), and the nightly lane
@@ -491,10 +511,31 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     state and `Lock()`, the keep-awake inhibitor through logind and the Inhibit portal's GTK
     backend, toasts and notifications with their `Closed` event, and the power facts with their
     stream (#83, #91).
-  - Missing: the suites themselves, one per trait (LINUX.md section 6, proposed); `SecretStore`,
-    which nothing serves on Linux; and `MediaSessions`, `Apps` and `RecentSources` against the
-    real services, which no `linux_session` test checks.
-  - Advanced by: #111 (draft) for `SecretStore`, which waits for the owner's answer.
+  - Missing: the suites on `main`; their real-service half, until the desktop lane's first
+    passing run of each; the power facts' suite, which waits for `LinuxMachineProbe`'s `load` and
+    `watch` (#307); `SecretStore`, which nothing serves on Linux; the cases of the methods that
+    answer `Unavailable` until L2 (`Apps::main_window`, `RecentSources::watch` and `thumbnail`),
+    unchecked on Linux until they are served; and `ShellHost`'s `register_hotkey`, `watch_input`,
+    `set_tray` and `set_run_at_sign_in`, which have no cases yet.
+  - Advanced by: #299, the suites of `MediaSessions` and of `ShellHost`'s toasts, keep-awake and
+    lock state, and `wp10/conformance-apps-recent`, stacked on it, those of `Apps` and
+    `RecentSources` (LINUX.md section 6). With both, each suite runs on three stages:
+    - the trait's fake, WP0's reference: `FakeMediaSessions` keeps 6 of its 7 cases and breaks
+      one (CS1), `FakeShellHost` keeps all 6, `FakeApps` keeps 6 of 10, breaking 2 and leaving 2
+      unchecked (CS5), and `FakeRecentSources` keeps 4 of 7, breaking 2 and leaving 1 unchecked
+      (CS6);
+    - fake services on the private bus, in CI's `logic-linux`: `LinuxMedia` keeps all 7 cases,
+      `LinuxShell` all 6, `LinuxApps` 9 of 10, with `main_window` unchecked, and `LinuxRecent` 3
+      of 7, with `watch`'s three and `thumbnail` unchecked; each passes locally at its pull
+      request's head, and CI's runs follow;
+    - the desktop lane's real services on Ubuntu 26.04, written and waiting for each pull
+      request's `Linux desktop` run: `LinuxMedia` against mpv (5 of 7 expected kept),
+      `LinuxShell` against notification-daemon, logind and the Inhibit portal (5 of 6),
+      `LinuxApps` against the session bus and xdg-desktop-portal's `OpenURI` with its GTK
+      backend (7 of 10, with `main_window`, `open_url` and `open_path` without an app
+      unchecked), and `LinuxRecent` over a bookmark file of the test's own (3 of 7, as in CI).
+    Also #111 (draft) for `SecretStore`, which waits for the owner's answer, and #307 for
+    `MachineProbe`, whose `watch` carries the power facts.
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
   - Passes: nothing of the slice. On `main` are pieces of L2 it needs: `register_audio_thread`
     through RealtimeKit (#90, #123, #198), the tray and the mute hotkey's holder (#107, #110,
@@ -593,6 +634,15 @@ to `NotFound`. The rest are WP0's:
 | CS2 | `FakeShellHost`'s session locks only through `lock_workstation` and never unlocks, and one count stands for both of its holds, so a test can neither show `session_locked` following the session nor tell a display hold from a system one | A `set_locked` on the fake, and the two holds counted apart |
 | CS3 | `MediaSessions::subscribe`'s doc, "calls `sink` with every change", says neither whether the sink first takes each session's state nor how a session that leaves reaches it. `LinuxMedia` sends both, the last state with `playing` false; `FakeMediaSessions` sends neither | The doc says which; the suite checks neither until it does |
 | CS4 | The suites' home is `eileen-platform`, beside the traits and their fakes, where every OS's implementation can run them | An amendment of BUILD.md section 3.4 and of `eileen-platform`: a `conformance` module behind a feature, holding `tests/conformance/` of `eileen-apps-linux` and `eileen-shell-linux` as they are, `verdict.rs` once, their `use eileen_platform::` lines becoming `use crate::` |
+
+The `Apps` and `RecentSources` suites (`wp10/conformance-apps-recent`) found one more WP10 bug,
+fixed there: `LinuxApps` answered `Unavailable` for a launch of an app uninstalled since its last
+index, and for a path opened with one, where the app is gone (`NotFound`). Two more are WP0's:
+
+| Finding | What the suites found | Suggested |
+|---|---|---|
+| CS5 | `FakeApps` starts no process and answers 1000 and up, so no test can tie `launch`'s answer to the app; it launches an entry its index no longer lists and opens a path that names nothing, answering `Ok` to both, where `PlatformError::NotFound` is "the window, element, app or file is gone or never existed"; and it records a path opened with an app without the app. `Apps::launch`'s and `open_path`'s docs say nothing of an app or a file that is gone | The fake gives each launched app a process id a test can read, answers `NotFound` for an entry its index does not list and for a path a test has not made, and records the app a path is opened with; `launch`'s and `open_path`'s docs name `NotFound`. Their cases assert the breaks and the unchecked steps until then, with `FIXME(CS5)` |
+| CS6 | `FakeRecentSources` keeps an item per opening, so a file opened twice is listed twice, once at an opening that is not its last (`RecentItem::opened_at`: "When it was last opened"); its `watch` hands the sink every file, whatever its `roots`; and its `thumbnail` answers `None` for every item, with no way for a test to give it one | The fake keeps one item per path, at its last opening, hands a watch only the files under its roots, and takes a thumbnail per item from the test; `recent`'s doc says a file is listed once. Their cases assert the breaks and the unchecked step until then, with `FIXME(CS6)` |
 
 The guard's fix, #108, leaves three limits, documented in the guard: a process that makes its own group or session
 (cargo nextest runs each test so) leaves cargo's group and runs to its end; the build is not in
@@ -1047,7 +1097,9 @@ since #232.
   `PlatformError`'s, BUILD.md), named after the rule and citing its source. A backend runs it by
   implementing the suite's stage, which hands over the implementation, drives the world around it
   and reports what the services saw; each case answers kept, unchecked from a step the stage lacks
-  (naming it), or broken. Each suite runs on the trait's fake, on the Linux backend over fake
+  (naming it), or broken. A method the implementation does not serve yet leaves a case unchecked
+  at its call when it answers `Unavailable` and the stage names why, so the case checks the
+  method once it is served. Each suite runs on the trait's fake, on the Linux backend over fake
   services on the private bus in CI, and against the real services in the desktop lane. Its home
   is `eileen-platform` (CS4 above); until that amendment merges, it is a file under the `-linux`
   crate's `tests/conformance/`, included by each test binary with `#[path]`.
@@ -1062,7 +1114,8 @@ since #232.
   the two `verdict.rs` copies stay equal by a test. A trait rule the docs leave open (CS3) has no
   case until WP0 writes it down; a rule another doc of `eileen-platform` sets and the trait's doc
   does not repeat (`PlatformError::NotFound`, CS1) has its case, which cites that doc.
-- Source: `wp10/conformance-suites`; BUILD.md sections 3.4, 6.12 and 6.14; LINUX.md section 6.
+- Source: `wp10/conformance-suites` and `wp10/conformance-apps-recent`; BUILD.md sections 3.4,
+  6.12 and 6.14; LINUX.md section 6.
 
 ## Owner direction to record
 
