@@ -147,7 +147,8 @@ impl Core {
     }
 
     /// Steers the job `id`, or each running worker of a fan-out: an interrupt and the words as
-    /// a new user turn for a bound session, the words kept for the bind otherwise, and the
+    /// a new user turn for a bound session (the interrupt waits for the session's first init,
+    /// before which the driver cannot send one), the words kept for the bind otherwise, and the
     /// words recorded on each worker told. A worker that already owes `STEERS_OWED` turns is
     /// told nothing: the brain hears why when no worker was told, and which workers are still
     /// catching up when only some were. The job takes the focus.
@@ -166,7 +167,7 @@ impl Core {
         if workers.is_empty() {
             return Err(text_result(format!("{name} has no worker I can tell."), true, None));
         }
-        let mut sent: Vec<(JobId, WorkerSessionId)> = Vec::new();
+        let mut sent: Vec<(JobId, WorkerSessionId, bool)> = Vec::new();
         let mut told_any = false;
         let mut behind: Vec<JobId> = Vec::new();
         for worker in workers {
@@ -177,7 +178,7 @@ impl Core {
             }
             if live.bound {
                 live.owed = live.owed.saturating_add(1);
-                sent.push((worker, live.session));
+                sent.push((worker, live.session, live.initialized));
             } else {
                 live.steer = Some(added(live.steer.as_deref().unwrap_or_default(), &text));
             }
@@ -188,8 +189,10 @@ impl Core {
             let sentence = format!("{name} is still catching up; tell it again in a moment.");
             return Err(text_result(sentence, true, None));
         }
-        for (worker, session) in sent {
-            cx.push(job_ctx(worker), Effect::Worker(session, WorkerCmd::Interrupt));
+        for (worker, session, initialized) in sent {
+            if initialized {
+                cx.push(job_ctx(worker), Effect::Worker(session, WorkerCmd::Interrupt));
+            }
             let prompt = WorkerCmd::Prompt { text: text.clone() };
             cx.push(job_ctx(worker), Effect::Worker(session, prompt));
         }

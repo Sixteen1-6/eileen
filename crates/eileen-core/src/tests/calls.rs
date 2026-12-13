@@ -10,7 +10,7 @@ use eileen_contracts::jobs::Cost;
 use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
 use serde_json::json;
 
-use super::jobs::{BRAIN, addressed, dispatch_from, finished, init};
+use super::jobs::{BRAIN, addressed, dispatch_from, finished, worker_ready};
 use super::steering::{accepted_all, job_args, row, start};
 use super::{
     Harness, ask_brain, brain_turn, delta, done, end_of_turn, events, ready, speech, spoken,
@@ -372,8 +372,8 @@ fn call_outcomes_are_summarised_once_after_a_second_of_quiet() {
     let mut h = Harness::new();
     let (_, session) = start(&mut h, "general", "the report");
     let (_, other) = start(&mut h, "research", "the price check");
-    h.step(Input::Worker(session, init()));
-    h.step(Input::Worker(other, init()));
+    h.step(Input::Worker(session, worker_ready()));
+    h.step(Input::Worker(other, worker_ready()));
     h.step(microphone(true));
     assert_silent(&h.step(Input::Worker(session, finished())));
     assert_eq!(h.hud_line(), Some("The report is done. Claude says: Done."), "on screen");
@@ -407,7 +407,7 @@ fn call_outcomes_are_summarised_once_after_a_second_of_quiet() {
 fn a_job_notice_between_call_reply_clauses_keeps_the_whole_reply() {
     let mut h = Harness::new();
     let (job, session) = start(&mut h, "general", "the report");
-    h.step(Input::Worker(session, init()));
+    h.step(Input::Worker(session, worker_ready()));
     h.step(microphone(true));
     let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
     h.step(delta(turn, "Rivers carry water. They shape "));
@@ -432,8 +432,8 @@ fn a_full_line_and_a_call_notice_leave_the_answer_panel_room_in_one_hud_line() {
     let mut h = Harness::new();
     let (_, deep) = start(&mut h, "deep_answer", "lunch options");
     let (job, other) = start(&mut h, "general", &controls(2 * LINE_MAX_BYTES));
-    h.step(Input::Worker(deep, init()));
-    h.step(Input::Worker(other, init()));
+    h.step(Input::Worker(deep, worker_ready()));
+    h.step(Input::Worker(other, worker_ready()));
     h.step(microphone(true));
     let summary = Untrusted::new(controls(MAX_LINE_BYTES));
     h.step(Input::Worker(

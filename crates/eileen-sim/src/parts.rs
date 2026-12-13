@@ -24,10 +24,11 @@
 //!   nothing for the stall, then its whole answer; its process hears no interrupt until then,
 //!   and a later turn to the same slot waits for it, as a stuck process would, while the other
 //!   slots answer at once. A failed turn ends in an error with no text.
-//! - A worker session answers `Start` with `Init`, `Bind` with one `PreToolUse` for a write in
-//!   its job folder and then `TurnDone` (later when slow, or `Exited` part way when it
-//!   crashes), `Prompt` with a `TurnDone` after the same work, `Interrupt` with an errored
-//!   `TurnDone` in place of the turn in progress, if one is, and `Cancel` with `Exited`. A
+//! - A worker session answers `Start` with `Ready`, `Bind` with the first turn's `Init`, one
+//!   `PreToolUse` for a write in its job folder and then `TurnDone` (later when slow, or
+//!   `Exited` when it crashes), `Prompt` with a `TurnDone` after the same work, `Interrupt`
+//!   with an errored `TurnDone` in place of the turn in progress, if one is, and `Cancel` with
+//!   `Exited`. A
 //!   test can make every turn's work take longer ([`Workers::set_work_ms`]), so jobs overlap.
 
 use std::collections::{BTreeMap, VecDeque};
@@ -81,8 +82,9 @@ const BRAIN_INTERRUPT_MS: u64 = 50;
 pub const BRAIN_START_MS: u64 = 2_000;
 /// The model every simulated brain process reports.
 const BRAIN_MODEL: &str = "sim-brain";
-/// How long a worker session takes to start, to ask its first hook and to finish, ms.
+/// Time to readiness, then time from the bind to init, the first hook and completion, ms.
 const WORKER_START_MS: u64 = 500;
+const WORKER_INIT_MS: u64 = 100;
 const WORKER_HOOK_MS: u64 = 300;
 const WORKER_DONE_MS: u64 = 1_200;
 /// How long after an `Interrupt` the interrupted turn's `TurnDone` comes, ms.
@@ -948,21 +950,23 @@ impl Workers {
     ) {
         match cmd {
             WorkerCmd::Start(_) => {
+                let ready = WorkerEvent::Ready { pid: 4_000 };
+                due.schedule(now_ms.saturating_add(WORKER_START_MS), Input::Worker(session, ready));
+            }
+            WorkerCmd::Bind(_) => {
                 let init = WorkerEvent::Init {
                     session_id: format!("sim-{session}"),
                     model: "sim-model".to_owned(),
                     tools: vec!["Write".to_owned()],
-                    mcp_servers: vec!["eileen".to_owned()],
+                    mcp_servers: vec!["eileen:connected".to_owned()],
                     plugins: Vec::new(),
                     capabilities: Vec::new(),
                 };
-                due.schedule(now_ms.saturating_add(WORKER_START_MS), Input::Worker(session, init));
-            }
-            WorkerCmd::Bind(_) => {
                 self.hooks = self.hooks.saturating_add(1);
                 let hook = write_hook(self.hooks);
                 let late = if fault == WorkerFault::Slow { SLOW_WORKER_MS } else { 0 };
                 let at = |ms: u64| now_ms.saturating_add(ms).saturating_add(late);
+                due.schedule(at(WORKER_INIT_MS.min(self.work())), Input::Worker(session, init));
                 due.schedule(at(WORKER_HOOK_MS), Input::Hook(session, hook));
                 if fault == WorkerFault::Crash {
                     let exited = WorkerEvent::Exited { code: Some(WORKER_CRASH_CODE) };
