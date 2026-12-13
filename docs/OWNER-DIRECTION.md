@@ -179,6 +179,7 @@ What the owner has asked Eileen to be, in dated entries. Design documents (BUILD
 
 - **Mesh: whichever core is better.** Asked whether Mesh should stay the OpenHarness import or become a Rust core, the owner said, spelling tidied, "for OpenHarness or Rust core, whichever one is better." The assistant's recommendation is a Rust core of Eileen's own (decision D96, proposed).
 - **Phone access through Eileen's own connector.** "I want it on my phone too, but not using its apps; we will have our own connector of everything." Eileen's own phone client pairs over Mesh's link (decision D96).
+- **A Rust core only if it is really good, and OpenHarness pluggable.** "I like the OpenHarness thing because people are always updating it, but if Eileen can take all the ideas and reproduce them in a better way, then it would be acceptable, but it must be really good." And: "make it a plug and play thing so OpenHarness can go in if it needs to." Mesh gets a backend boundary that an OpenHarness daemon can serve, a parity matrix against OpenHarness, a weekly watch of its changes, and measured bars for the gate (decision D96).
 
 ## Proposed 2026-10-20 (by the assistant, not yet confirmed by the owner)
 

@@ -146,8 +146,8 @@ S3 is the largest unknown, and it is work the plan already owes: Codex is a desi
 1. **Pull request #261 (the import, `wp12/mesh-import`).** Do not merge. Close it with a link to D96. Keep the branch for 60 days as the fallback of step 7, then delete it. Nothing from `mesh/` has reached `main`, so no history cleanup is needed.
 2. **The fork `Sixteen1-6/openharness`.** Archive it read-only. Its `eileen` branch records the 16-commit strip and `EILEEN.md`, which stay useful as a map of what OpenHarness sends where.
 3. **Amendment pull request (owner review):** D96; D91 and D92 marked superseded in part; BUILD.md 6.13 rewritten to stages S1 to S4 with new acceptance text; section 7's WP12 risks replaced; OWNER-DIRECTION.md, ROADMAP.md M0b and PLAYBOOK.md updated.
-4. **Merged `eileen-mesh` (#308, #340, #364, #419).** Keep the crate, its name and its ownership. `ops.rs` and `session.rs` carry over: the operations become contracts types on the node protocol, and the state machine keeps its limits and deadlines over a new frame type. `wire.rs`, `ws.rs`, the `mesh_daemon_line` and `mesh_websocket` fuzz targets and their corpora are deleted in the pull request that lands the new link, not before, so `main` stays green. The crate doc's "do not change without a decision record" line is satisfied by D96.
-5. **Merged CI pieces.** Remove the Node 24 lane for `mesh/` (#223), the `mesh-hosts` check and its fuzz target (#222), and `sha1` from section 4.1 (#387), each by amendment to its owner's files. Add `snow` to section 4.1 at a version past the cooling-off period.
+4. **Merged `eileen-mesh` (#308, #340, #364, #419).** Keep the crate, its name and its ownership. `ops.rs` and `session.rs` carry over: the operations become contracts types on the node protocol, and the state machine keeps its limits and deadlines over a new frame type. `wire.rs`, `ws.rs`, the `mesh_daemon_line` and `mesh_websocket` fuzz targets and their corpora are kept as the OpenHarness backend (section 12.1, superseding the deletion first proposed here). The crate doc's "do not change without a decision record" line is satisfied by D96.
+5. **Merged CI pieces.** Remove the Node 24 lane for `mesh/` (#223) and the `mesh-hosts` check and its fuzz target (#222), each by amendment; `sha1` (#387) stays for the OpenHarness backend to its owner's files. Add `snow` to section 4.1 at a version past the cooling-off period.
 6. **NOTICE.** The OpenHarness lines exist only on the import branch. No code is copied from any of the four projects, so no notice is owed; `docs/research/` credits them.
 7. **Gate.** Two weeks after D96 is accepted, S1 and the Claude half of S2 must show a Claude worker session started from the Mac on a second machine over the Noise link. If not, the owner chooses between extending and returning to (a) from the kept branch.
 8. **Then** S2's tools, S3, S4, and acceptance on the owner's Mac and one other computer, with times recorded in `docs/wp/WP12-mesh.md`.
@@ -160,7 +160,7 @@ S3 is the largest unknown, and it is work the plan already owes: Codex is a desi
 - **A remote machine with nobody at it.** A permission request waits on the owner's HUD up to 30 minutes, then the job ends: correct under Eileen's rules, slower than OpenHarness's pre-allowed verbs. A per-machine start mode set by the owner's physical input (report C, R7) is the planned answer.
 - **The owner wanted the apps.** If the phone or desktop app was the point, (c) does not deliver it soon. Ask directly before approving.
 - **The macOS supervisor is not built.** This blocks acceptance on the Mac for (a) and (c) alike.
-- **Sunk work.** `wire.rs`, `ws.rs` (about 1,070 lines with tests) and three CI amendments are discarded.
+- **Sunk work.** Two CI amendments are discarded; `wire.rs` and `ws.rs` (about 1,070 lines with tests) are reused by the OpenHarness backend (section 12.1).
 
 ## 10. Draft decision record
 
@@ -203,3 +203,75 @@ S3 is the largest unknown, and it is work the plan already owes: Codex is a desi
 
 - The repositories and reports named in section 2.
 - [snow on crates.io](https://crates.io/crates/snow) and its [README](https://github.com/mcginty/snow) (Trail of Bits review); [spake2 README](https://github.com/RustCrypto/PAKEs/tree/master/spake2); [RUSTSEC-2024-0011](https://rustsec.org/advisories/RUSTSEC-2024-0011.html), the earlier `snow` advisory; [portable-pty on crates.io](https://crates.io/crates/portable-pty).
+
+## 12. The owner's conditions of 2026-12-13, and how the design meets them
+
+The owner accepted the Rust core on conditions, spelling tidied: "I like the OpenHarness thing because people are always updating it, but if Eileen can take all the ideas and reproduce them in a better way, then it would be acceptable, but it must be really good", and "make it a plug and play thing so OpenHarness can go in if it needs to". Three additions answer them: a backend boundary that OpenHarness can plug into, a parity matrix with an upstream watch, and measured quality bars for the gate.
+
+### 12.1 A plug-and-play backend
+
+`eileen-mesh` defines one trait, `MeshBackend`, and everything above it (the MCP tools, the core's jobs, the HUD, the phone client) talks only to that trait:
+
+- **Operations:** `machines`, `agents`, `start`, `tell`, `wait`, `question`, `answer`, `recap`, `read`, `interrupt` and `stop`, each with a deadline. There is also an event stream of typed `MeshEvent`s: turn started, tool call, question, permission waiting, turn ended, agent gone.
+- **Invariants every backend keeps:** an answer never keys a permission prompt, and every field from a machine is untrusted and bounded. The tests are one conformance suite in `eileen-mesh` that runs against each backend, in the way the platform traits of BUILD.md section 3.4 have conformance suites.
+- **`RustNode`, the default:** Eileen's own node and Noise link as D96 describes.
+- **`OpenHarnessDaemon`, an alternative:** it drives an OpenHarness daemon that the owner installs from upstream, through its local socket.
+  - The client written in WP12's first pull requests is kept for this adapter, not deleted: `wire.rs`, `ws.rs` and the `mesh_daemon_line` fuzz target.
+  - No OpenHarness code enters Eileen's repository.
+  - The adapter always sends `allowPermissions: false`, restricts engines to Eileen's routes, and is selected by `mesh.backend = "openharness"` in the owner's configuration.
+  - Its known conflicts are stated on the setting's help text: the daemon writes hooks and allow rules into vendor settings (section 5).
+- **Mixing:** one machine can run one backend and another the other. The core sees machines and agents, not backends.
+
+So if the Rust core falls short, or OpenHarness ships something Eileen wants before Eileen has it, OpenHarness goes in as a setting, with nothing above the trait changing.
+
+### 12.2 Parity matrix
+
+Each OpenHarness capability (report C, sections 1.2 to 1.8, and upstream's README at e03f8ba3) maps to the Rust core's equivalent, its stage, and why it is equal or better, or it is listed as deferred. The matrix lives on in `docs/wp/WP12-mesh.md` and is updated with each stage.
+
+| OpenHarness capability | Rust core equivalent | Stage | Equal or better, and why |
+|---|---|---|---|
+| A daemon on each machine | `eileen mesh serve` under `eileen_supervisor` | S2 | One binary, no Node runtime, the supervisor's restart and memory rules |
+| Agents in tmux or a pty host, driven by keystrokes | Headless drivers: stream-json for Claude, app-server for Codex, ACP for the rest | S2, S3 | Typed protocol frames instead of screen patterns pinned to CLI versions |
+| Sixteen engines | Claude, Codex, then any ACP agent: Grok, OpenCode, Goose, Pi and others that speak ACP | S3 | One generic ACP driver covers most of the list without per-engine screen code |
+| Question detection by hooks plus screen reading | Questions arrive as typed events (`AskUserQuestion` tool use, app-server and ACP requests) | S2 | No regex over drawn text, so no silent break when a CLI redraws a dialog |
+| Answering a question | `mesh_answer`, matched to the question id | S2 | Same exact-match rule; a stale id is refused |
+| Permission prompts answerable by default | Permission requests go to the owner's core and HUD, answered by the owner only | S2 | Safer: nothing answers a permission for the owner |
+| Writes hooks and allow rules into vendor settings | Nothing written to vendor settings; per-session flags only | S2 | No conflict with Eileen's rules, and nothing to undo on uninstall |
+| Transcript tailing and per-engine normalisers | Events from the protocol stream, mapped to `MeshEvent` | S2 | One mapping per protocol, not per engine version |
+| Recaps by background `claude --print` workers | A recap built from the event stream in OpenCode's template (report B, B10), with an optional model summary only on request | S2 | No hidden model calls on the remote machine's plan |
+| `harness_wait`, `harness_read`, `harness_search`, `harness_whoami` | `mesh_wait`, `mesh_read`, `mesh_agents` with a filter, and `mesh_machines` | S2 | Same set; `wait` carries a deadline |
+| Interrupt (Esc) and close | `mesh_interrupt` and `mesh_stop` | S2 | Same |
+| Agents starting agents (switch, default off) | Only the owner's core starts work; one hop | S2 | Deliberately stricter |
+| New project folder created and trusted | The node creates the folder; Eileen's worktree code (#394) for coding jobs | S2 | No write to vendor trust state |
+| Pairing: 6-character code, CPace-style PAKE, pinned Ed25519 | Noise XXpsk3 with a 20-character one-use code, then Noise KK with pinned keys | S1 | An audited library (`snow`) instead of an unaudited PAKE composition |
+| Persistent remote password | Not offered; pinned keys replace it | S1 | Removes a long-lived human secret |
+| Company relay with accounts, WebRTC paths | Eileen's relay, no accounts; direct TCP on the home network or a VPN | S4 | No third party; WebRTC hole punching is deferred |
+| Discovery on the home network | mDNS discovery of paired nodes | S4 | Same |
+| Phone app (Flutter) | Eileen's own phone client on the same link | S5 | The owner's choice: Eileen's own connector |
+| Desktop app | Eileen's HUD and voice | n/a | Eileen's interface already covers this |
+| Live terminal view and typing into a remote agent | Deferred: a PTY lane with OSC 7501 state, view first | after S5 | Deferred; the vendor's own resume command works meanwhile |
+| Adopting sessions started by hand | Deferred: list them read-only (`claude agents --json`) | after S5 | Deferred |
+| Store and companions | Eileen's skills and plugins | n/a | Not reproduced; Eileen's learning loop is its equivalent |
+| Engine install-if-missing | `eileen doctor` names what is missing; the owner installs | S3 | Deliberately stricter: no `curl | bash` from a daemon |
+| Fast upstream updates | The upstream watch below, plus the OpenHarness backend for anything wanted sooner | ongoing | Ideas are taken on purpose instead of code replayed blind |
+
+### 12.3 Keeping up with OpenHarness
+
+- A weekly job in the repository reads OpenHarness's release notes and merged pull requests since the last commit it saw (through `git ls-remote` and the public release feed; it clones nothing into Eileen).
+- It writes a short report to the `devhub` branch: what is new, and which parity row each change touches or whether it is a new row.
+- An item the owner wants becomes a row in the matrix and a WP12 pull request, or the owner switches that machine to the OpenHarness backend until it lands.
+- The adapter's conformance suite runs against a pinned OpenHarness release in the owner-run lane, so a daemon update that breaks the adapter is seen before the owner relies on it.
+
+### 12.4 Quality bars for the two-week gate
+
+"It must be really good" becomes numbers. The gate passes only if all of these hold on the owner's Mac and one other computer, recorded in `docs/wp/WP12-mesh.md`:
+
+1. **Pairing** takes under 60 seconds from starting it to the first command, including typing the code.
+2. **A remote Claude session's first output** arrives within 5 seconds of the same session started locally, on the home network.
+3. **A permission request round trip** (raised on the remote machine, shown on the Mac's HUD, answered, resumed) adds under 2 seconds on the home network, excluding the owner's own time to decide.
+4. **Recovery:** a dropped network for up to 60 seconds loses no job. The link reconnects within 10 seconds of the network returning, and the core sees every event in order.
+5. **No vendor configuration changes:** a test hashes the vendor settings, rules and trust files on both machines before and after a full session and finds them unchanged.
+6. **Side by side:** the same three tasks run through the OpenHarness backend and the Rust core on the same two machines. The Rust core matches or beats OpenHarness on pairing time and time to first output, and completes every task OpenHarness completes.
+7. **Robustness:** the link's fuzz targets are clean for 10 minutes, and the simulator's pairing, reconnect, replay and silent-node scenarios pass on the pull request seeds.
+
+If a bar fails, the owner chooses between extending, switching those machines to the OpenHarness backend, or returning to D91.
