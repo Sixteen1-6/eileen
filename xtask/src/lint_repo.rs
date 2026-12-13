@@ -24,10 +24,12 @@ mod decisions;
 mod guidance;
 mod lexer;
 #[cfg(test)]
-mod mem;
+pub(crate) mod mem;
 pub(crate) mod mesh_hosts;
 mod style;
 mod tidy;
+
+pub(crate) use style::{MAX_PHRASE, entry_hash, word_count};
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -219,7 +221,7 @@ enum LintError<'a> {
 
 /// Findings from the entire suite for the individual checks' fixture tests.
 #[cfg(test)]
-fn run(tree: &impl Tree) -> Result<Vec<Finding>, TreeError> {
+pub(crate) fn run(tree: &impl Tree) -> Result<Vec<Finding>, TreeError> {
     Ok(inspect(tree, Some(tree))?.findings)
 }
 
