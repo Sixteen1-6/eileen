@@ -1,9 +1,10 @@
 //! The commands of BUILD.md section 3.5 that `eileen-runtime` implements, which `eileen-cli`
 //! dispatches here: `run`, `say`, `status`, `jobs`, `about`, `setup`, `doctor` (every check but
 //! `claude`), `voice` (forwarded to `eileen-speech.exe`), `trace`, `logs`, `incident`, `debug`,
-//! `mcp-probe` and `bench`. Only `incident show` runs so far.
+//! `mcp-probe` and `bench`. Only `incident show` and `doctor machine` run so far.
 
 pub(crate) mod incident;
+mod machine;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -48,6 +49,12 @@ pub enum CliError {
     /// The summary could not be written to standard output.
     #[error("Could not print the incident summary ({0}).")]
     IncidentOutput(std::io::ErrorKind),
+    /// No folder for the machine-wide files can be located: which variables are missing.
+    #[error("Cannot find the folder of Eileen's machine-wide files: {0}.")]
+    NoMachineRoot(String),
+    /// A doctor's report could not be written to standard output.
+    #[error("Could not print the report ({0}).")]
+    DoctorOutput(std::io::ErrorKind),
 }
 
 /// `eileen run`: start everything.
@@ -115,7 +122,7 @@ pub enum JobsCommand {
 }
 
 /// The checks of `eileen doctor` the runtime runs; `eileen doctor claude` is the harness's.
-#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Subcommand)]
 pub enum DoctorCheck {
     /// The microphone, the speakers and echo cancellation.
     Audio,
@@ -212,8 +219,11 @@ pub const fn setup() -> Result<(), CliError> {
 }
 
 /// Runs `eileen doctor`, every check or one.
-pub const fn doctor(_check: Option<DoctorCheck>) -> Result<(), CliError> {
-    not_built("eileen doctor")
+pub fn doctor(check: Option<DoctorCheck>) -> Result<(), CliError> {
+    match check {
+        Some(DoctorCheck::Machine { bench }) => machine::show(bench),
+        _ => not_built("eileen doctor"),
+    }
 }
 
 /// Runs `eileen voice ...`, which passes its arguments to `eileen-speech.exe voice`.
