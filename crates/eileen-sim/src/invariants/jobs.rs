@@ -83,6 +83,7 @@ pub(super) const fn terminal(event: &BusEvent) -> Option<(JobId, JobStatus)> {
         | BusEvent::RecordingChanged { .. }
         | BusEvent::IncidentCaptured { .. }
         | BusEvent::SidecarRestarted { .. }
+        | BusEvent::MachinePlanChanged { .. }
         | BusEvent::Lagged { .. } => None,
     }
 }
