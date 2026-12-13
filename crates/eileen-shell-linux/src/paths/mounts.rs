@@ -290,13 +290,11 @@ mod tests {
         let mounts = parse_mountinfo(text);
         let home = mounts.iter().find(|mount| mount.id == 2).unwrap();
         let found = names(&mounts, home, "/home/u/.ssh/id_ed25519");
-        assert_eq!(
-            found,
-            Some(vec![
-                "/home/u/.ssh/id_ed25519".to_owned(),
-                "/srv/home/u/.ssh/id_ed25519".to_owned()
-            ]),
-            "/srv/home2 shares a prefix of text with /srv/home, not a folder"
-        );
+        let expected = ["/home/u/.ssh/id_ed25519", "/srv/home/u/.ssh/id_ed25519"];
+        assert_eq!(found, Some(expected.map(str::to_owned).to_vec()), "under /home's root");
+        let home2 = mounts.iter().find(|mount| mount.id == 3).unwrap();
+        let found = names(&mounts, home2, "/home2/u/x");
+        let expected = ["/home2/u/x", "/srv/home2/u/x"];
+        assert_eq!(found, Some(expected.map(str::to_owned).to_vec()), "not under /srv/home");
     }
 }

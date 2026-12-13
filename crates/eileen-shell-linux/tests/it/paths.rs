@@ -3,7 +3,9 @@
 //! mount rules over recorded copies of this machine's `mountinfo` in which the tree's own mount
 //! is rewritten as a mount of another kind.
 
+use std::ffi::OsStr;
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -100,6 +102,8 @@ fn absolute_and_relative_links_are_followed_after_their_targets_are_walked() {
     assert_eq!(final_path(&tree.at("a/up")), Ok(found(&file, &[])), "`..` in a target");
     let through_both = tree.at("rel/../b/f.txt");
     assert_eq!(final_path(&through_both), refused("a `..` removes a symbolic link by name"));
+    symlink(OsStr::from_bytes(b"caf\xe9"), tree.0.join("latin1")).unwrap();
+    assert_eq!(final_path(&tree.at("latin1")), refused("not UTF-8"), "a target not UTF-8");
 }
 
 #[test]
@@ -180,7 +184,7 @@ fn mount_id(path: &Path) -> u64 {
 /// A root whose `proc/self/mountinfo` is this machine's with the line of `tree`'s mount
 /// replaced by what `rewrite` makes of its fields (none to leave it out), `extra` lines added,
 /// and `proc/sys/kernel/hostname` holding `myhost`.
-fn recorded(tree: &Tree, rewrite: impl Fn(&[&str]) -> Option<Vec<u8>>, extra: &str) -> SysRoot {
+fn recorded(tree: &Tree, rewrite: impl Fn(&[&str]) -> Option<Vec<u8>>, extra: &[u8]) -> SysRoot {
     let id = mount_id(&tree.0).to_string();
     let mut table = Vec::new();
     for line in fs::read_to_string("/proc/self/mountinfo").unwrap().lines() {
@@ -191,7 +195,7 @@ fn recorded(tree: &Tree, rewrite: impl Fn(&[&str]) -> Option<Vec<u8>>, extra: &s
             table.push(b'\n');
         }
     }
-    table.extend(extra.as_bytes());
+    table.extend(extra);
     let root = tree.0.join("root");
     fs::create_dir_all(root.join("proc/self")).unwrap();
     fs::create_dir_all(root.join("proc/sys/kernel")).unwrap();
@@ -216,7 +220,8 @@ fn a_path_on_a_users_fuse_mount_or_an_automounter_or_a_kernel_file_system_is_ref
     let tree = Tree::new("fuse");
     tree.folder("a").file("a/f").link("l", "a/f");
     let file = tree.at("a/f");
-    let probe = |rewrite| LinuxPathProbe::new(recorded(&tree, rewrite, "")).final_path(&file, SOON);
+    let probe =
+        |rewrite| LinuxPathProbe::new(recorded(&tree, rewrite, b"")).final_path(&file, SOON);
     let fuse = probe(as_mount("fuse.bindfs", "/home/u/.ssh", "rw,user_id=1000,group_id=1000"));
     assert_eq!(fuse, refused("on a FUSE mount a user made"), "bindfs");
     let portal = probe(as_mount("fuse.portal", "portal", "rw,group_id=1000"));
@@ -230,7 +235,7 @@ fn a_path_on_a_users_fuse_mount_or_an_automounter_or_a_kernel_file_system_is_ref
     let through_a_link = LinuxPathProbe::new(recorded(
         &tree,
         as_mount("fuse.sshfs", "u@nas:/", "rw,user_id=1000"),
-        "",
+        b"",
     ))
     .final_path(&tree.at("l"), SOON);
     assert_eq!(through_a_link, refused("on a FUSE mount a user made"), "through a link");
@@ -241,14 +246,15 @@ fn a_network_mount_is_walked_unless_its_source_names_this_machine() {
     let tree = Tree::new("network");
     tree.file("f");
     let file = tree.at("f");
-    let probe = |rewrite| LinuxPathProbe::new(recorded(&tree, rewrite, "")).final_path(&file, SOON);
+    let probe =
+        |rewrite| LinuxPathProbe::new(recorded(&tree, rewrite, b"")).final_path(&file, SOON);
     let nas = probe(as_mount("nfs4", "nas.lan:/export", "rw,vers=4.2,addr=192.168.1.10"));
     assert_eq!(nas, Ok(found(&file, &[])), "another host");
     let named = probe(as_mount("nfs4", "MyHost:/home", "rw,vers=4.2,addr=192.168.1.5"));
     assert_eq!(named, refused("a network mount of this machine"), "by its name");
     let resolved = probe(as_mount("cifs", "//files/share", "rw,addr=127.0.0.1"));
     assert_eq!(resolved, refused("a network mount of this machine"), "by its address");
-    let root = recorded(&tree, as_mount("nfs4", "nas:/x", "rw,addr=192.168.1.10"), "");
+    let root = recorded(&tree, as_mount("nfs4", "nas:/x", "rw,addr=192.168.1.10"), b"");
     fs::remove_file(root.path("proc/sys/kernel/hostname")).unwrap();
     let unnamed = LinuxPathProbe::new(root).final_path(&file, SOON);
     assert_eq!(unnamed, refused("this machine's name is unreadable"), "fails closed");
@@ -259,14 +265,14 @@ fn a_mount_missing_from_mountinfo_or_written_in_other_than_utf8_is_refused() {
     let tree = Tree::new("unlisted");
     tree.file("f");
     let file = tree.at("f");
-    let left_out = LinuxPathProbe::new(recorded(&tree, |_| None, "")).final_path(&file, SOON);
+    let left_out = LinuxPathProbe::new(recorded(&tree, |_| None, b"")).final_path(&file, SOON);
     assert_eq!(left_out, refused("its mount is not in mountinfo"), "left out");
     let latin1 = |fields: &[&str]| {
         let mut line = format!("{} {} 0:999 / /mnt/caf", fields[0], fields[1]).into_bytes();
         line.extend(b"\xe9 rw - ext4 /dev/sdb1 rw");
         Some(line)
     };
-    let unnamed = LinuxPathProbe::new(recorded(&tree, latin1, "")).final_path(&file, SOON);
+    let unnamed = LinuxPathProbe::new(recorded(&tree, latin1, b"")).final_path(&file, SOON);
     assert_eq!(unnamed, refused("not UTF-8"), "a mount point that is not UTF-8");
 }
 
@@ -286,7 +292,8 @@ fn link_names_gives_every_mount_of_the_device_that_holds_the_file() {
     let fields = mount_line(&tree);
     let (root, point) = (&fields[3], fields[4].trim_end_matches('/'));
     let second = format!("99999 1 0:999 {root} /mnt/second rw - btrfs /dev/x rw\n");
-    let probe = LinuxPathProbe::new(recorded(&tree, as_mount("btrfs", "/dev/x", "rw"), &second));
+    let probe =
+        LinuxPathProbe::new(recorded(&tree, as_mount("btrfs", "/dev/x", "rw"), second.as_bytes()));
     for rel in ["d/f", "d"] {
         let path = tree.at(rel);
         let mut expected = vec![format!("/mnt/second{}", path.strip_prefix(point).unwrap()), path];
@@ -302,6 +309,13 @@ fn link_names_gives_every_mount_of_the_device_that_holds_the_file() {
     let process = probe.link_names("/proc/self/environ", SOON);
     let reason = "a process's folder in /proc";
     assert_eq!(process, Err(PlatformError::Refused { what: "path", reason }), "never opened");
+    let mut unnamed = second.into_bytes();
+    unnamed.extend(format!("99998 1 0:999 {root} /mnt/caf").as_bytes());
+    unnamed.extend(b"\xe9 rw - btrfs /dev/x rw\n");
+    let probe = LinuxPathProbe::new(recorded(&tree, as_mount("btrfs", "/dev/x", "rw"), &unnamed));
+    let lost = probe.link_names(&tree.at("d/f"), SOON);
+    let reason = "not UTF-8";
+    assert_eq!(lost, Err(PlatformError::Refused { what: "path", reason }), "a name not told");
 }
 
 #[test]
@@ -325,7 +339,7 @@ fn every_name_link_names_gives_on_this_machine_reaches_the_same_file() {
 #[test]
 fn share_compares_the_host_with_this_machines_names() {
     let tree = Tree::new("share");
-    let probe = LinuxPathProbe::new(recorded(&tree, |fields| Some(fields.join(" ").into()), ""));
+    let probe = LinuxPathProbe::new(recorded(&tree, |fields| Some(fields.join(" ").into()), b""));
     assert_eq!(probe.share("MYHOST", "c$", SOON), Ok(ShareKind::OtherShare), "its name");
     assert_eq!(probe.share("127.0.0.1", "x", SOON), Ok(ShareKind::OtherShare), "loopback");
     assert_eq!(probe.share("nas", "team", SOON), Ok(ShareKind::NotThisMachine), "another host");
