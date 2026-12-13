@@ -1,6 +1,12 @@
-//! The desktop toolset's arguments (`desktop_state` and `desktop_look` are the brain
-//! toolset's). `hwnd` is an `i64` because `HWND` is not `Send`; coordinates are physical
-//! virtual-screen pixels.
+//! The desktop toolset's arguments and operation results. The brain toolset owns the
+//! arguments of `desktop_state` and `desktop_look`. Coordinates are physical virtual-screen
+//! pixels. Window handles travel as `i64` because `HWND` is not `Send`.
+//!
+//! Recipes read these results from [`ToolResult::output`](crate::core_io::ToolResult::output).
+//! Verification hints travel separately. UI Automation text enters through
+//! [`sanitize`](crate::desktop::sanitize). Capture results describe the image mapping here.
+//! The model receives just text and image content (BUILD.md section 2.6).
+//! Result serialization clears private windows' hosts, which the cache keeps for the URL rule.
 //!
 //! Provisional: WP5 pins this module in its first pull request (BUILD.md section 3.3).
 
@@ -12,6 +18,18 @@ use serde::{Deserialize, Serialize};
 use super::{ToolInput, input};
 use crate::desktop::{FieldCategory, Point, Rect, Selector};
 use crate::schema::Registry;
+
+mod outputs;
+
+pub use outputs::{
+    ClickElementOutput, ClickOutput, DragOutput, ImageMapping, IndexedElement, InsertTextOutput,
+    LaunchAppOutput, LaunchCandidate, LookOutput, PressKeysOutput, ScreenshotOutput, ScrollOutput,
+    SelectionOutput, SetValueOutput, StateOutput, TreeOutput, TypeTextOutput, VolumeGetOutput,
+    VolumeMuteOutput, VolumeSetOutput, VolumeStepOutput, WaitForOutput, WaitMatch,
+    WindowCloseOutput, WindowFocusOutput, WindowMaximizeOutput, WindowMinimizeOutput,
+    WindowMoveOutput, WindowRestoreOutput, WindowShowOutput, WindowSnapOutput, WindowState,
+    WindowsOutput, output_schemas,
+};
 
 const MODULE: &str = "tools/desktop";
 
@@ -415,4 +433,5 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<InsertTarget>();
     r.add::<DesktopVolume>();
     r.add::<VolumeAction>();
+    outputs::register(r);
 }
