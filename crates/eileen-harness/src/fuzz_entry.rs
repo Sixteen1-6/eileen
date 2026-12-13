@@ -199,8 +199,20 @@ fn shapes_hold(data: &[u8]) -> Result<(), &'static str> {
     if data.len() > MAX_LINE_BYTES && !live.capped() {
         return Err("a line over the length cap did not mark its side");
     }
-    if event && !live.capped() && !contract::compare(&live, &live).is_empty() {
-        return Err("a side differs from itself");
+    let mut twice = live.clone();
+    twice.merge(&live);
+    twice.bounds_hold()?;
+    let field_drift = |drift: &contract::Drift| {
+        matches!(
+            drift,
+            contract::Drift::Gone { .. }
+                | contract::Drift::Retyped { .. }
+                | contract::Drift::Unseen { .. }
+                | contract::Drift::Added { .. }
+        )
+    };
+    if contract::compare(&live, &twice).iter().any(field_drift) {
+        return Err("the same line seen twice drifted from itself");
     }
     Ok(())
 }

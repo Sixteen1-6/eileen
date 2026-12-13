@@ -513,3 +513,121 @@ fn each_drift_reads_as_one_line_naming_the_kind_the_path_and_the_types() {
     );
     assert_eq!(Path::default().to_string(), "(the line)");
 }
+
+#[test]
+fn a_union_whose_type_is_dropped_renamed_or_retyped_is_breaking() {
+    let recorded = shapes(&[text_line("done")]);
+    let mut renamed = text_line("done");
+    renamed["message"]["content"][0] = json!({"kind": "text", "text": "done"});
+    let drifts = compare(&recorded, &shapes(&[renamed]));
+    assert_eq!(
+        drifts.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        [
+            "gone: assistant message<message>.content[].type (string)",
+            "added: assistant message<message>.content[].kind (string)",
+            "added: assistant message<message>.content[].text (string)",
+        ]
+    );
+    assert!(drifts[0].breaking());
+
+    let mut retyped = text_line("done");
+    retyped["message"]["content"][0]["type"] = json!(3);
+    assert_eq!(
+        compare(&recorded, &shapes(&[retyped])).iter().map(ToString::to_string).collect::<Vec<_>>(),
+        [
+            "retyped: assistant message<message>.content[].type is now also integer (recorded string)",
+            "added: assistant message<message>.content[].text (string)",
+        ]
+    );
+
+    let delta = |delta: Value| json!({"type": "stream_event", "event": {"type": "content_block_delta", "delta": delta}});
+    let drifts = compare(
+        &shapes(&[delta(json!({"type": "text_delta", "text": "Hi"}))]),
+        &shapes(&[delta(json!({"text": "Hi"}))]),
+    );
+    assert_eq!(
+        drifts.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        [
+            "gone: stream_event/content_block_delta event<content_block_delta>.delta.type (string)",
+            "added: stream_event/content_block_delta event<content_block_delta>.delta.text (string)",
+        ]
+    );
+}
+
+#[test]
+fn an_object_that_gains_a_type_is_reported_by_that_type_alone() {
+    let recorded = shapes(&[result_line()]);
+    let mut typed = result_line();
+    typed["usage"]["type"] = json!("usage");
+    assert_eq!(
+        compare(&recorded, &shapes(&[typed])),
+        [
+            Drift::Added { kind: "result/success".into(), path: path("usage.type"), live: STRING },
+            Drift::Added {
+                kind: "result/success".into(),
+                path: path("usage<usage>"),
+                live: OBJECT
+            },
+        ]
+    );
+}
+
+#[test]
+fn presence_is_counted_per_object_so_a_field_some_objects_lack_is_optional() {
+    let results =
+        |blocks: Value| json!({"type": "user", "message": {"role": "user", "content": blocks}});
+    let recorded = shapes(&[results(json!([
+        {"type": "tool_result", "tool_use_id": "a", "content": "ok"},
+        {"type": "tool_result", "tool_use_id": "b", "content": "no", "is_error": true},
+    ]))]);
+    let live =
+        shapes(&[results(json!([{"type": "tool_result", "tool_use_id": "c", "content": "ok"}]))]);
+    assert_eq!(compare(&recorded, &live), Vec::new());
+
+    let mut empty = result_line();
+    empty["usage"] = json!(null);
+    let recorded = shapes(&[result_line(), empty]);
+    let mut dropped = result_line();
+    dropped["usage"].as_object_mut().unwrap().remove("output_tokens");
+    assert_eq!(
+        compare(&recorded, &shapes(&[dropped])),
+        [Drift::Gone {
+            kind: "result/success".into(),
+            path: path("usage.output_tokens"),
+            recorded: INTEGER
+        }]
+    );
+}
+
+#[test]
+fn a_whole_number_in_a_float_field_is_not_drift_and_nothing_is_added_under_a_retyped_value() {
+    let mut whole = result_line();
+    whole["total_cost_usd"] = json!(0);
+    whole["modelUsage"]["claude-haiku-5-5"]["costUSD"] = json!(-1);
+    assert_eq!(compare(&shapes(&[result_line()]), &shapes(&[whole])), Vec::new());
+
+    let recorded = shapes(&[json!({"type": "system", "subtype": "init", "tools": "Bash"})]);
+    let live = shapes(&[json!({"type": "system", "subtype": "init", "tools": ["Bash"]})]);
+    assert_eq!(
+        compare(&recorded, &live).iter().map(ToString::to_string).collect::<Vec<_>>(),
+        ["retyped: system/init tools is now also array (recorded string)"]
+    );
+}
+
+#[test]
+fn merged_scripts_count_as_one_side_that_saw_every_line() {
+    let lines = [tool_use_line("toolu_1", &json!({})), text_line("done"), result_line()];
+    let mut merged = shapes(&lines[..1]);
+    merged.merge(&shapes(&lines[1..]));
+    assert_eq!(merged, shapes(&lines));
+    assert!(merged.bounds_hold().is_ok());
+    assert_eq!(compare(&merged, &shapes(&[text_line("again"), result_line()])), Vec::new());
+}
+
+#[test]
+fn a_kind_or_variant_name_that_had_to_change_marks_its_side() {
+    assert!(shapes(&[json!({"type": "sys\u{1b}tem"})]).capped());
+    assert!(shapes(&[json!({"type": "x".repeat(200)})]).capped());
+    assert!(shapes(&[json!({"type": "user", "block": {"type": "t\u{7}"}})]).capped());
+    assert!(!shapes(&[json!({"type": "user", "block": {"type": "text"}})]).capped());
+}
