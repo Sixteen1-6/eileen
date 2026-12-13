@@ -1,8 +1,9 @@
-//! The invariants of BUILD.md section 4.7, each a named function over what the run produced so
-//! far. Their numbers are the section's, which regressions and acceptance lines cite. The world
-//! checks 6, 8, 10 and 13 after every step ([`CHECKED`]) and 3 when recording audio, including
-//! replays for invariant 3. `turn::exhaustive` checks 2, 3, 9 and 10 after every input it enumerates
-//! ([`EXHAUSTIVE`]). WP1 adds the others.
+//! The invariants of BUILD.md section 4.7, each a named function over the events and effects
+//! the run has produced so far. Their numbers are the section's, which regressions and
+//! acceptance lines cite. The world checks 4, 6, 8, 9, 10 and 13 after every step
+//! ([`CHECKED`]) and 3 when recording audio, including replays for invariant 3.
+//! `turn::exhaustive` checks 2, 3, 9 and 10 after every input it enumerates ([`EXHAUSTIVE`]).
+//! WP1 adds the others.
 //!
 //! - 2, [`barge_in_pauses_in_time`]: after a speech window while Eileen speaks, playback is
 //!   ducked by the next callback and paused by the callback after the third consecutive
@@ -11,6 +12,13 @@
 //! - 3, [`heard_prefix_matches_playback`]: what the brain is told the user heard equals the
 //!   text mapped from the samples handed to the device. The same count must appear in
 //!   `SpeakingStopped` after an interruption.
+//! - 4, `jobs_end_on_time`: every job the core accepts ends once, with one terminal event and
+//!   a saved row in the same terminal state, within [`JOB_DEADLINE_MS`] of its acceptance plus
+//!   [`KILL_BOUND_MS`], and a running job that a worker runs is never without its live session
+//!   for more than [`HUNG_KILL_MS`]. The job contract gives a deadline only to approvals, so
+//!   the job deadline is the simulator's, and workers send no heartbeat, so the timeout is the
+//!   sidecars'. A session is live from its `Start` to its `Exited`. The world keeps the
+//!   check's state between steps, so it reads only each step's effects.
 //! - 6, [`bus_events_are_attributed`]: every bus event carries a turn or job id where it
 //!   belongs, nothing is emitted for a job after its terminal event, order is kept, a slow
 //!   subscriber gets an explicit `Lagged` and never silent loss, and no unaddressed speech
@@ -23,8 +31,8 @@
 //!   simulated Job Objects.
 //! - 9, [`nothing_sounds_while_muted`]: capture stops within one 10 ms frame of a mute the user
 //!   asks for, and nothing is spoken, played or handed to the device while muted or while
-//!   another app uses the microphone. The core does not act on the microphone part yet (#152).
-//!   The call, cancel and input-lease parts wait for those features.
+//!   another app uses the microphone. The world also checks each call turn against its routing
+//!   effects. A voice request must start with the name and its transcript must stay off the bus.
 //! - 10, [`utterances_do_not_overlap`]: two utterances never overlap and the speech queue stays
 //!   bounded.
 //! - 13, [`spans_follow_the_table`]: the span-parent table holds for every span the run
@@ -41,17 +49,23 @@ use eileen_trace::{EventRecord, SpanRecord};
 use serde_json::Value;
 
 mod audio;
+mod jobs;
 
+pub(crate) use audio::CallWatch;
 pub use audio::{
     AudioEvent, AudioRecord, BargeInWatch, CAPTURE_STOPS_MS, HEARD_MARKER, Handed, HeardWatch,
     MuteWatch, ONSET_TO_SILENCE_MS, OverlapWatch, PAUSE_BY_WINDOW, PAUSE_RESOLVES_MS, WINDOW_MS,
     barge_in_pauses_in_time, heard_prefix_matches_playback, nothing_sounds_while_muted,
 };
+pub use jobs::{JOB_DEADLINE_MS, KILL_BOUND_MS};
+pub(crate) use jobs::{JobWatch, jobs_end_on_time};
 
 /// The invariants the world checks after every step, by number and name.
 pub const CHECKED: &[(u8, &str)] = &[
+    (4, "jobs_end_on_time"),
     (6, "bus_events_are_attributed"),
     (8, "children_restart_with_bounded_backoff"),
+    (9, "call_turns_require_a_leading_name"),
     (10, "utterances_do_not_overlap"),
     (13, "spans_follow_the_table"),
 ];
@@ -134,7 +148,7 @@ pub fn bus_events_are_attributed(
                     event.seq
                 ));
             }
-            if is_terminal(&event.body) {
+            if jobs::terminal(&event.body).is_some() {
                 ended_jobs.insert(job);
             }
         }
@@ -438,17 +452,6 @@ const fn is_turn_event(event: &BusEvent) -> bool {
     matches!(
         event,
         BusEvent::TurnStarted { .. } | BusEvent::Heard { .. } | BusEvent::TurnRouted { .. }
-    )
-}
-
-/// A job's terminal events.
-const fn is_terminal(event: &BusEvent) -> bool {
-    matches!(
-        event,
-        BusEvent::JobCompleted { .. }
-            | BusEvent::JobFailed { .. }
-            | BusEvent::JobCancelled { .. }
-            | BusEvent::JobInterrupted { .. }
     )
 }
 

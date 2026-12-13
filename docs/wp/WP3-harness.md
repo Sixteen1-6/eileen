@@ -30,6 +30,8 @@ slice.
 - Owns: `crates/eileen-harness`, `crates/eileen-stub-harness`, `tests/harness-scripts/`,
   `scenarios/claude/`, the fuzz targets `stream_json_line`, `control_message` and
   `stub_script` with their corpora and regressions, and this file.
+- WP3 implements `cli_locate` in the harness. An owner-reviewed amendment is still needed
+  to list it in the fuzz table and WP3's files in BUILD.md sections 4.7 and 6.5.
 
 ## Done when
 
@@ -194,8 +196,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   installer's `~/.local/bin`. It accepts only the two layouts section 2.5 names: npm's package
   binary, reached through a shim (`claude.cmd`, `claude.ps1`, or npm's link on Unix) read for
   the package's `bin\claude.exe`, and the native installer's `~/.local/bin` executable or one
-  of its releases. Anything else is passed over and named: a shim that runs `cli.js` through
-  node, the Claude desktop app's bundled copy (its `Claude-Data`, `AnthropicClaude` and MSIX
+  of its releases. The locator skips a package with only a Node script and no binary,
+  the Claude desktop app's bundled copy (its `Claude-Data`, `AnthropicClaude` and MSIX
   folders, or any `claude-code\<version>` folder), a folder under `.claude`, and any other
   `claude` on `PATH` ("not an npm or native-installer copy"). Links and junctions are followed
   by reading each one, with every target refused by name (desktop app, `.claude`) before
@@ -325,7 +327,7 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `wp3/worker-ready`, the contract pull request of section 6.5 (`WorkerEvent::Ready`,
   `WorkerEvent::Refused` and `WorkerRefusal`, `pid` out of `Init`, the core's bind on `Ready`
   and its `PreToolUse` hold; until it merges a live job does not bind, and `FIXME(#5)` marks
-  both places in `worker::claude`); the pool, recycle, worktrees, the snapshot check and
+  both places in `worker` and `worker::claude`); the pool, recycle, worktrees, the snapshot check and
   restore, build slots, `JOB_OBJECT_LIMIT_JOB_MEMORY`, rate-limit events, a stub grandchild
   to show the kill takes the whole Job Object, and `session_files` reading the host from
   `HarnessConfig::host` instead of a third argument.
@@ -376,6 +378,33 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `float_roundtrip` in every build. Unit tests in `eileen-stub-harness::fuzz_entry::tests`
   cover the float that exposed the rounding error in #157 and reject a change in an event's
   cost from `0.30000000000000004` to `0.3`, which the old tolerance accepted.
+- `wp3/brain-ready` covers the brain readiness part of acceptance 2 (section 3.3.8).
+  `ClaudeBrain` shares the worker's supervised session and control exchange. It gives one
+  `Ready` with the slot, instance and model passed to `--model` after `initialize` succeeds
+  and `mcp_status` reports `eileen` connected. Every brain turn needs its own init listing
+  only `eileen` connected and no memory path. It supplies interrupt capabilities and gives
+  no event. A successful interrupt lets one new prompt go out at once. Deltas through the
+  old result keep the old turn id. The replacement then needs a fresh init.
+  `eileen-stub-harness::it::brain` runs `brain-two-turns.ndjson` from the session's scratch
+  folder so the brain keeps its environment allowlist. The script waits for a user line
+  while the test waits for `Ready`. Both answers then stream on the same instance with
+  their own turn ids. A failed start, a missing init, an extra server, a reported memory
+  path and a lost connection each give `Exited` before any text from the affected turn.
+  Paused-time tests cover the 30 s of silence that end a turn's process, even across dropped
+  reads. The driver tracks calls to Eileen's brain and act tools from `tool_use` to a matching
+  result or denial. Each call pauses the timer for at most `MCP_TOOL_TIMEOUT`. A worker
+  restart clears unread blocks and the old exit together even if the new spec is refused.
+  The caller still supplies the session spec and endpoints. The worker's bind on `Ready`, the pool,
+  approval routing and the component's `SessionEndpoints` lifecycle remain open for item 2.
+- `wp3/fuzz-cli-locate` adds `cli_locate` for the version output, npm shims and `package.json`
+  that identify the installed CLI. `eileen-harness::it::fuzz_corpus` replays the seeds and
+  regressions and exercises the 64 KiB file limit in memory. The fuzz check compares every
+  quoted executable in file order, including PowerShell's `$basedir` paths. Only a legacy
+  shim naming the package's `cli.js` can fall back to `bin\claude.exe`. With that binary
+  present, the doctor still makes no probe for the truncated shim. Invalid UTF-8 in
+  `package.json` leaves the version unknown, so the doctor asks the CLI. As in #109 and
+  #154, WP0's `fuzz/Cargo.toml` registers the binary alongside its target. The plan
+  amendment follows the example of #156 for `stub_script`.
 
 ## Surprises
 

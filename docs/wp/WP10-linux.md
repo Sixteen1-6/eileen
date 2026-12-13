@@ -101,14 +101,18 @@ rest of this file up to date with `main`: the open pull requests, the plans, the
 
 Since 2026-10-28, one line per pull request, each added by the pull request itself:
 
+- `wp10/shortcuts-portal-restart`, #199 (fix, merged on 2026-12-13 as 6b05933): the
+  GlobalShortcuts holder follows the owner of `org.freedesktop.portal.Desktop` and binds its set
+  again in a session on the name's new owner, and reports the user's later changes
+  (`ShortcutsChanged`, this session's only) as `ShortcutsBound`.
 - `wp10/record-wave-6`, #196 (docs): this file and LINUX.md brought up to date with `main` at
-  b86f96b: #91, #118 and #121 to #124 recorded, what decision D86 asks of WP10 planned, what
-  `main` gained around WP10 through 2026-12-12 recorded as other packages' work, the acceptance
+  37c42dc: #91, #118 and #121 to #124 recorded, what decision D86 asks of WP10 planned, what
+  `main` gained around WP10 through 2026-12-13 recorded as other packages' work, the acceptance
   records of BUILD.md section 6.12, the open pull requests' status, and this list in place of
   new table rows.
 
-What `main` gained from 2026-11-11 to 2026-12-12 that concerns WP10. None of it is WP10's work;
-each item says what it changes for WP10's files or plans:
+What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own #199
+(above). None of it is WP10's work; each item says what it changes for WP10's files or plans:
 
 - #191 (`wp0/machine-contracts`, merged on 2026-12-12 as f85d33e): the `machine` contracts in
   `eileen-contracts`, and in `eileen-platform` the `MachineProbe` trait (`facts` with the
@@ -173,18 +177,26 @@ each item says what it changes for WP10's files or plans:
   done when that file records it as passing with the pull request or CI run that shows it. Its
   baseline (`status.json`, judged at 85b12f6) has WP10's acceptance 1 and 4 partial and 2 and 3
   open. The Acceptance records below are what it reads.
+- #258 (as f7a54c4, on 2026-12-13): pull requests merge into `main` through Mergify's merge
+  queue (`.mergify.yml`). One that is not a draft enters it once `all-green` and `pr-meta` pass
+  and it has the `automerge` label; the queue tests it on top of `main` and the pull requests
+  ahead of it, and squash-merges it with its own title and description. As `.mergify.yml` says,
+  branch protection does not ask a pull request to be up to date with `main`, so nobody brings
+  one up to date by hand; one that conflicts with `main` still needs `main` merged in.
 
-Open on 2026-12-12, with what each waits for. None has a review yet. Main requires a pull
-request to be up to date with it before it merges, and every WP10 pull request below but this
-one, which merges in `main` at b86f96b, was last brought up to date in November or October, so
-each needs `main` merged in first; D91 gives the owner's review time to WP12 first.
+Open on 2026-12-13, with what each waits for. None has a review yet. Since #258 a pull request
+into `main` merges through Mergify's queue, which tests it on top of `main`, so it need not be
+up to date with `main`, only free of conflicts with it: those below that conflict with `main`
+need `main` merged in first. D91 gives the owner's review time to WP12 first.
 
+- WP10's own, opened on 2026-12-13 against `main` at af87232:
+  - #264 (`wp10/ci-ubuntu-2404`, ready, into `main`): an amendment of section 4.6 (with 4.7
+    and 4b.3) in which `ci.yml`'s `logic-linux` names `ubuntu-26.04` and a new job,
+    `logic-linux-2404`, runs the same tests and doc tests on `ubuntu-24.04`, for acceptance 1's
+    both images. `ci.yml` is WP0's, so the amendment is the owner's to review (AGENTS.md rule
+    8). Its checks passed at dbe552d (run 49044473515), `logic-linux-2404` among them.
 - WP10's own, opened on 2026-11-10 against `main` at 18f71fd:
   - #196 (`wp10/record-wave-6`, ready, into `main`): this pull request.
-  - #199 (`wp10/shortcuts-portal-restart`, ready, into `main`): the GlobalShortcuts holder
-    follows the portal's name and binds again in a portal that restarts, and reports a
-    `ShortcutsChanged` as `ShortcutsBound`, two of the holder's Still open points below. Its
-    checks passed at 3cbed50.
   - #198 (`wp10/rtkit-realtime-threads`, ready, into `main`, which it conflicts with): an audio
     thread that is already real-time when it registers is left as it is, read from its
     `/proc/self/task/<tid>/stat`, the RealtimeKit point below. Its checks passed at c00c983.
@@ -287,7 +299,9 @@ branch that needs an unmerged pull request sits on its head. Through 2026-10-25,
 request below it merged, the branch moved with `git rebase --onto origin/main <old parent>`. Now
 a branch is kept current by merging `main` in, as AGENTS.md asks, never by rebasing a branch that
 is already pushed, and a branch built on a pull request that merged merges `main` in and then
-builds on `main`.
+builds on `main`. Since #258 (2026-12-13) pull requests merge through Mergify's queue, which
+tests each on top of `main`, so a branch no longer has to be up to date with `main` to merge,
+only free of conflicts with it.
 
 The D-Bus work was first built as one branch per backend on `Ubuntu-Compatible-L1` (5559c92 and
 92191c8, offered as #29). A critic of the six backends found the same helpers written several
@@ -305,8 +319,9 @@ against the tested one, and pushed with `--force-with-lease`.
 
 The follow-ups after the chains merged as #55 to #57, and the trait implementations' own (#64 to
 #66, #68 and #84) since, and the L2 pull requests' (#87, #90, #107, #110); #118 finished SU5,
-and #122, #123 and #124 fixed what this list named for the tray, RealtimeKit and MPRIS on
-2026-10-26. Still open:
+#122, #123 and #124 fixed what this list named for the tray, RealtimeKit and MPRIS on
+2026-10-27, and #199 what it named for the GlobalShortcuts holder, a portal that restarts and
+the user's later changes, on 2026-12-13. Still open:
 
 - The callers' deadlines for the file reads and writes, under the file-deadline record below.
   WP0 chose both a deadline parameter and a named helper thread: BUILD.md section 3.4 says so
@@ -322,11 +337,11 @@ and #122, #123 and #124 fixed what this list named for the tray, RealtimeKit and
 - `lint-repo` check 14 for tests that start a process: the private bus's `dbus-daemon` in
   `crates/eileen-dbus-linux/src/testing.rs` (the 2 problems `main` reports) and #94's copy of its
   test binary wait for the owner's answer on #113.
-- The GlobalShortcuts holder (#107): section 3's fallback on Ubuntu 24.04 (GNOME custom shortcuts
-  that run `eileen ctl`); following a portal that restarts, which loses the session without a
-  word, so the shortcuts stay dead until a changed set is bound and `watch_input` hears nothing
-  more; a change the user makes later in the desktop's settings, which does not reach the sink;
-  and `PhysicalActivity`, which `watch_input` never sends, since no source of it is chosen yet.
+- The GlobalShortcuts holder (#107, #199): section 3's fallback on Ubuntu 24.04 (GNOME custom
+  shortcuts that run `eileen ctl`); a restart of the desktop's portal backend alone
+  (`xdg-desktop-portal-gnome`), which the holder does not see, since it follows only
+  `org.freedesktop.portal.Desktop` (#199 follows that name and `ShortcutsChanged`); and
+  `PhysicalActivity`, which `watch_input` never sends, since no source of it is chosen yet.
 - The tray (#110, #122): a watcher that never answers keeps the holder's registration under way
   for its connection's method timeout, and each `set_tray` meanwhile spends half its deadline
   before it answers `Unavailable`; and a watcher that never answered, or refused the first
@@ -434,12 +449,15 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     (`eileen-shell-linux::it::memory::this_machine_samples_within_the_kernels_own_figures`);
     both pass in run 49039219751.
   - Missing: both images at one head, since `ci.yml` (WP0's) has no job pinned to
-    `ubuntu-24.04`; the fixture above is synthetic, in the kernel's formats, and the one
-    recorded tree, `wsl-ryzen-5600x`, is read only for the machine facts; and the machine facts
-    in under 200 ms on a real Ubuntu desktop. `LinuxMachineProbe` serves no trait on `main`,
-    and its only timing is about 5 ms under WSL2, which is no desktop (Measured, below).
-  - Advanced by: #201 (draft), `MachineProbe` on #191's contracts with `facts` bounded by the
-    caller's deadline. The 200 ms measurement on a real Ubuntu 26.04 desktop follows it.
+    `ubuntu-24.04` (#264, open, adds one); the fixture above is synthetic, in the kernel's
+    formats, and the one recorded tree, `wsl-ryzen-5600x`, is read only for the machine
+    facts; and the machine facts in under 200 ms on a real Ubuntu desktop. `LinuxMachineProbe`
+    serves no trait on `main`, and its only timing is about 5 ms under WSL2, which is no
+    desktop (Measured, below).
+  - Advanced by: #264, the amendment that runs the Linux tests on `ubuntu-24.04` too in the
+    pull request lane, whose own run 49044473515 at dbe552d passed them on both images; and #201
+    (draft), `MachineProbe` on #191's contracts with `facts` bounded by the caller's deadline.
+    The 200 ms measurement on a real Ubuntu 26.04 desktop follows it.
 - Acceptance 2 (L1), open.
   - Passes: no conformance suite exists on `main`, so no backend passes one. What stands in its
     place: every L1 client and trait adapter is tested against fake services on
@@ -454,14 +472,13 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
   - Advanced by: #111 (draft) for `SecretStore`, which waits for the owner's answer.
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
   - Passes: nothing of the slice. On `main` are pieces of L2 it needs: `register_audio_thread`
-    through RealtimeKit (#90, #123), the tray and the mute hotkey's holder (#107, #110, #122)
-    and the AT-SPI2 client (#87), each tested against fakes on the private bus.
+    through RealtimeKit (#90, #123), the tray and the mute hotkey's holder (#107, #110, #122,
+    #199) and the AT-SPI2 client (#87), each tested against fakes on the private bus.
   - Missing: the default audio endpoints on PipeWire, `SystemVolume`, wiring the `-linux` crates
     into their processes, a check of the tray and the shortcuts against GNOME 50, and slice S1
     itself, which has not passed on any OS (WP2's acceptance 1).
-  - Advanced by: #199 (the shortcuts after a portal restart) and #198 (a thread already
-    real-time), and the drafts #94 and #112 (`Grounding` and `Automation` on AT-SPI2), none of
-    which makes the slice pass.
+  - Advanced by: #198 (a thread already real-time), and the drafts #94 and #112 (`Grounding`
+    and `Automation` on AT-SPI2), none of which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: the three targets' corpora replay on Linux in `logic-linux`
     (`eileen-shell-linux::it::fuzz_corpus::linux_mountinfo_corpus_replays`,
@@ -829,8 +846,10 @@ since #232.
   client of Eileen's own keeps the deadlines, the sender checks and the error rules of the other
   clients, on the zbus build the workspace has, tokio only.
 - Consequences: The clients are Eileen's to keep current with the specifications. For
-  GlobalShortcuts, following a portal that restarts (the host registry asks an app to register
-  again on `NameOwnerChanged`) and the user's later changes (`ShortcutsChanged`) are follow-ups.
+  GlobalShortcuts, #199 follows a portal that restarts (the owner of
+  `org.freedesktop.portal.Desktop`, whose new owner gets a new session, the app registered
+  again and the set bound again) and the user's later changes (`ShortcutsChanged`, reported as
+  `ShortcutsBound`).
   The client passes GNOME's signals on as they come, repeats and missing releases included, and
   its caller decides what they count as: #107's holder counts a press only when the shortcut was
   up. The holder's session lives on a connection of its own, whose registry call is its first; a
@@ -839,7 +858,10 @@ since #232.
 - Source: #93's description; the GlobalShortcuts and host Registry documentation;
   xdg-desktop-portal's `global-shortcuts.c` and `registry.c` and its NEWS for 1.19.4 and 1.21.0,
   xdg-desktop-portal-gnome's `globalshortcuts.c`, GNOME Settings' global shortcuts provider and
-  mutter's `src/core/keybindings.c`, read on 2026-10-25; BUILD.md section 4.1; LINUX.md section 4.
+  mutter's `src/core/keybindings.c`, read on 2026-10-25; GNOME Settings'
+  `global-shortcuts-provider/cc-global-shortcut-dialog.c` (no dialog when every ID asked for is
+  stored, and a stored trigger kept over the one offered), read on 2026-11-10; BUILD.md section
+  4.1; LINUX.md section 4.
 
 ### A job may bound a bus connect
 

@@ -234,6 +234,15 @@ which failed on its second case (`-6.481044486608049e-108` read back one unit in
 off), passed with `-p eileen-record` added to the same command, and passed alone with #157's root
 entry. Since #194, the test's pass in CI depends on the root entry alone.
 
+`wp0/desktop-result-contracts` gives WP5 a result type for each of the 28 operations on the
+18 desktop tools. In `eileen-contracts`, `tools::desktop::output_schemas()` indexes the schemas
+by tool name and operation tag for recipe references and schema hashes. The desktop snapshot
+pins the result definitions and each operation's self-contained schema. The text walk starts
+at each result because `ToolResult.output` wraps an opaque JSON value. Integration tests check
+the operation tags against the inputs, keep private browser hosts out of results, distinguish
+window states and new or reused app windows for undo, and enforce the volume range in both
+directions on the wire.
+
 `wp12/node-lane` amends WP0's workflow and xtask for [Mesh](../BUILD.md#613-wp12-mesh-agents-on-every-computer).
 The lane skips its checks until the subtree arrives. The import needs the retained package
 tests, `mesh/eileen/license-check.mjs` and the `mesh-hosts` selector in `lint-repo` to pass.
@@ -641,6 +650,10 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   otherwise `sherpa-onnx-sys`'s build script downloads it unchecked and without retries.
   `deny.toml` also bans `zip` everywhere but under `sherpa-onnx-sys`, so D78's three advisory
   ignores cannot cover a `zip` that arrives some other way.
+- serde's derived `Deserialize` reads a struct from a JSON array as well as from an object, and
+  the array leaves out the field names, so a body read within its kind's limit can outgrow it
+  when written back (#227). The speech codec reads a `Hello` only as the object section 3.3.7
+  gives (`eileen-contracts::speech::codec::tests::a_hello_is_read_only_from_a_token_object`).
 
 ## Decisions
 

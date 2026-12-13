@@ -1,0 +1,15 @@
+schema = 1
+id = "open-notepad"
+title = "Open Notepad"
+area = "core"
+origin = "synthetic-from-user"
+outcome = "pass"
+
+[environment]
+lanes = ["sim"]
+
+[intent]
+utterances = ["open notepad"]
+
+[[steps]]
+hud = { input = { set_setting = { key = "voice.name", value = "Jordan Vale" } } }

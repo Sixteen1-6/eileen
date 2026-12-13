@@ -42,7 +42,7 @@ use crate::collect::Collector;
 use crate::faults::Faults;
 use crate::hash::TraceHash;
 use crate::invariants::{
-    self, AudioEvent, AudioRecord, ChildEvent, ChildRecord, Delivery, Violation,
+    self, AudioEvent, AudioRecord, CallWatch, ChildEvent, ChildRecord, Delivery, Violation,
 };
 use crate::parts::Brain as BrainPart;
 use crate::parts::{
@@ -166,6 +166,8 @@ pub struct World {
     next_reading_ms: u64,
     /// Worker sessions started and not yet exited, which hold memory.
     sessions: BTreeSet<WorkerSessionId>,
+    /// Job deadlines, terminal states and time without a live worker (invariant 4).
+    jobs: invariants::JobWatch,
     /// The fault points and every fault that fired.
     faults: Faults,
     /// The random numbers the parts draw their pace from (the brain's delays and dispatches).
@@ -181,6 +183,8 @@ pub struct World {
     /// The inputs, effects and playback callbacks in time order (invariants 2, 3 and 9), kept
     /// when a test or regression asks for them ([`World::record_audio`]).
     audio: Option<Vec<AudioRecord>>,
+    /// Invariant 9 checks routing even in runs that do not record audio.
+    calls: CallWatch,
     bus: Bus,
     inputs: Vec<InputRecord>,
     log: String,
@@ -218,7 +222,9 @@ impl World {
             settings: Box::new(SimSettings),
             skills: Box::new(eileen_skills::Engine),
         };
-        let core = Core::new(CoreConfig::default(), ports, None);
+        let config = CoreConfig::default();
+        let calls = CallWatch::new(&config);
+        let core = Core::new(config, ports, None);
         let collector = Collector::default();
         let subscriber = tracing_subscriber::registry().with(collector.layer());
         let trace = tracing::subscriber::set_default(subscriber);
@@ -257,6 +263,7 @@ impl World {
             pc,
             next_reading_ms: MEMORY_SAMPLE_MS,
             sessions: BTreeSet::new(),
+            jobs: invariants::JobWatch::default(),
             faults: Faults::off(),
             parts_rng,
             speech_queue: Vec::new(),
@@ -265,6 +272,7 @@ impl World {
             effects: Vec::new(),
             published: Vec::new(),
             audio: None,
+            calls,
             bus,
             inputs: Vec::new(),
             log: String::new(),
@@ -573,6 +581,7 @@ impl World {
         let record = InputRecord { seq: self.seq, mono, at, ctx, input: input.clone() };
         self.hash.record(&serde_json::to_vec(&record).unwrap_or_default());
         self.apply_input(&input);
+        self.calls.input(&input);
         if self.audio.is_some() {
             self.note(AudioEvent::Input(input.clone()));
         }
@@ -581,6 +590,7 @@ impl World {
         let mut effects = Vec::new();
         self.core.step(mono, &mut self.core_rng, envelope, &mut effects);
         let count = effects.len();
+        let first_effect = self.effects.len();
         for effect in effects {
             self.hash.record(&serde_json::to_vec(&effect).unwrap_or_default());
             self.apply_effect(effect);
@@ -589,7 +599,7 @@ impl World {
             self.bus.take();
         }
         self.faults.sync(self.seq);
-        let violation = self.check();
+        let violation = self.check(first_effect);
         let status =
             violation.as_ref().map_or_else(|| "ok".to_owned(), |v| format!("FAIL {}", v.number));
         let line = format_line(self.steps, self.now_ms, &label, count, &status);
@@ -791,15 +801,28 @@ impl World {
         }
     }
 
-    /// Every invariant the world checks, in number order; the first broken one.
-    fn check(&self) -> Option<Violation> {
+    /// Every invariant the world checks, in number order; the first broken one. This step's
+    /// effects start at `first_effect`.
+    fn check(&mut self, first_effect: usize) -> Option<Violation> {
+        // Invariant 4 runs every step, whatever comes before it, as its watch follows the jobs.
+        let jobs = invariants::jobs_end_on_time(
+            &mut self.jobs,
+            self.now_ms,
+            self.effects.get(first_effect..).unwrap_or_default(),
+            &self.sessions,
+        );
         let queue_max = usize::try_from(self.profile.speech_queue_max).unwrap_or(usize::MAX);
         invariants::heard_prefix_matches_playback(self.audio())
+            .and(jobs)
             .and_then(|()| {
                 invariants::bus_events_are_attributed(&self.published, &self.bus.delivered)
             })
             .and_then(|()| {
                 invariants::children_restart_with_bounded_backoff(&self.children, self.now_ms)
+            })
+            .and_then(|()| {
+                let step = self.effects.get(first_effect..).unwrap_or_default();
+                self.calls.call_turns_require_a_leading_name(step)
             })
             .and_then(|()| {
                 invariants::utterances_do_not_overlap(
@@ -876,8 +899,10 @@ mod pronouns;
 
 #[cfg(test)]
 mod tests {
-    use eileen_contracts::core_io::{Input, TimerId, UserInput};
-    use eileen_contracts::ids::Personal;
+    use eileen_contracts::bus::{BusEvent, TurnRoute};
+    use eileen_contracts::core_io::{ActivityEvent, Effect, Input, TimerId, UserInput};
+    use eileen_contracts::ids::{Envelope, Personal, TraceCtx, TurnId, WallTime};
+    use eileen_contracts::speech::{TurnEndReason, VoiceEvent};
 
     use super::{Bus, World, format_line, label_of};
     use crate::invariants::Delivery;
@@ -960,5 +985,44 @@ mod tests {
         assert_eq!(outcome.violation, None, "{outcome:?}");
         assert!(outcome.line.ends_with(" ok"), "{}", outcome.line);
         assert_eq!(world.inputs().len(), 1, "the input is recorded");
+    }
+
+    #[test]
+    fn invariant_9_catches_a_silent_route_without_a_leading_name() {
+        for text in ["mute", "mute, Eileen"] {
+            let mut world = World::new(Profile::default_profile().unwrap(), 1);
+            let turn = TurnId::from_parts(1, 1);
+            world.step(Input::Activity(ActivityEvent::MicInUseElsewhere(true)));
+            world.step(Input::Voice(VoiceEvent::SpeechStarted {
+                turn,
+                source: 0,
+                replayed: false,
+            }));
+            world.step(Input::Activity(ActivityEvent::MicInUseElsewhere(false)));
+            world.step(Input::Voice(VoiceEvent::EndOfTurn {
+                turn,
+                text: Personal::new(text.to_owned()),
+                smart_turn_pct: 90,
+                silence_ms: 250,
+                asr_confidence_pct: 95,
+                reason: TurnEndReason::SmartTurn,
+                source: 0,
+                level_db: -30,
+            }));
+            assert_eq!(world.check(0), None, "ignored by the real core");
+            // A broken core routes the command without playing a sound.
+            world.apply_effect(Envelope {
+                seq: 100,
+                at: WallTime(0),
+                mono: world.mono(),
+                ctx: TraceCtx { turn: Some(turn), ..TraceCtx::default() },
+                body: Effect::Emit(BusEvent::TurnRouted {
+                    route: TurnRoute::FastPath,
+                    reason: "mute".to_owned(),
+                }),
+            });
+            let violation = world.check(0).expect("a silent route still needs the name");
+            assert_eq!(violation.number, 9, "{violation}");
+        }
     }
 }
