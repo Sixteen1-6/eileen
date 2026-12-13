@@ -28,11 +28,13 @@
 //! fresh canceller and overlap by its learning time, that it never fires, and that it fires on a
 //! near-end command alone, over Eileen and over each bed.
 //!
-//! A detector's floor is the room's while it is fed, so the component makes a fresh assembler
-//! each time the speech process disconnects: a floor kept from before would be stale. Nothing
-//! here allocates.
+//! [`EnergyFallback`] keeps the utterance's position even while the speech process is
+//! connected. On each disconnect it starts a fresh assembler, since an old noise floor would
+//! be stale. It returns every speech window for the component to forward. The core needs
+//! the first to duck and the third consecutive one to pause. Nothing here allocates.
 
-use eileen_contracts::speech::AUDIO_FRAME_SAMPLES;
+use eileen_contracts::ids::SpeakId;
+use eileen_contracts::speech::{AUDIO_FRAME_SAMPLES, VoiceEvent};
 
 use crate::aec::{CHUNK, ChunkReport, Reference};
 
@@ -208,9 +210,7 @@ impl WindowAssembler {
         }
         let judged =
             self.detector.window(&self.cancelled, &self.heard, self.other_audio, self.canceller);
-        self.filled = 0;
-        self.other_audio = false;
-        self.canceller = Canceller::Bypassed;
+        self.clear_window();
         if first < CHUNK {
             // The rest of the chunk opens the next window, which carries its flags too.
             self.other_audio = other_audio;
@@ -218,6 +218,12 @@ impl WindowAssembler {
             self.copy(out, mic, first..CHUNK);
         }
         Some(judged)
+    }
+
+    const fn clear_window(&mut self) {
+        self.filled = 0;
+        self.other_audio = false;
+        self.canceller = Canceller::Bypassed;
     }
 
     /// Appends `range` of the chunk to the window.
@@ -234,6 +240,63 @@ impl WindowAssembler {
             heard.copy_from_slice(mic);
         }
         self.filled += len;
+    }
+}
+
+/// One per capture stream. Dropping it on mute also drops any incomplete window.
+#[derive(Debug)]
+pub(crate) struct EnergyFallback {
+    last_speak: Option<SpeakId>,
+    was_playing: bool,
+    /// Capture samples since this utterance began, including any pause.
+    samples: usize,
+    assembler: Option<WindowAssembler>,
+}
+
+impl EnergyFallback {
+    pub(crate) const fn new() -> Self {
+        Self { last_speak: None, was_playing: false, samples: 0, assembler: None }
+    }
+
+    /// Takes each 10 ms chunk once at capture, never on replay. `playing` identifies the
+    /// utterance at the renderer, including its quiet syllable gaps, and is absent
+    /// during a pause. The playback flag alone only says whether its PCM sounded.
+    pub(crate) fn push(
+        &mut self,
+        out: &[f32; CHUNK],
+        mic: &[f32; CHUNK],
+        report: ChunkReport,
+        playing: Option<SpeakId>,
+        connected: bool,
+    ) -> Option<VoiceEvent> {
+        let started = playing.is_some() && playing != self.last_speak;
+        if started {
+            self.last_speak = playing;
+            self.samples = 0;
+        }
+        if started || self.was_playing != playing.is_some() {
+            self.was_playing = playing.is_some();
+            // Keep the room's floor, but never carry speech across a playback boundary.
+            if let Some(assembler) = &mut self.assembler {
+                assembler.clear_window();
+                assembler.detector.run = 0;
+            }
+        }
+        self.samples = self.samples.wrapping_add(CHUNK);
+        if connected {
+            self.assembler = None;
+            return None;
+        }
+
+        let assembler = self.assembler.get_or_insert_with(WindowAssembler::new);
+        let judged = assembler.push(out, mic, report)?;
+        let speak = playing.filter(|_| judged.speech)?;
+        // A chunk can also start the next window. Count only through the end of this
+        // one, even when a disconnect started the assembler partway through playback.
+        // The low byte of that one-based count wraps just as the core counts a run.
+        let completed = self.samples.wrapping_sub(assembler.filled) / WINDOW;
+        let [window, ..] = completed.to_le_bytes();
+        Some(VoiceEvent::BargeInWindow { speak, window, prob_pct: 100 })
     }
 }
 
