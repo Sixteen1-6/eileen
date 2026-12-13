@@ -1,7 +1,7 @@
 //! The shell crate on the session's real services: `ShellHost` through `LinuxShell`, and the
-//! clients behind it where the trait does not show what they did. On the system bus: logind,
-//! `UPower` and power-profiles-daemon; on the session bus: the notification server and the
-//! Inhibit portal. What the tests share: the shell they test, a runtime of the test's own with a
+//! clients behind it where the trait does not show what they did, and `MachineProbe` through
+//! `LinuxMachineProbe`. On the system bus: logind, `UPower` and power-profiles-daemon; on the
+//! session bus: the notification server and the Inhibit portal. What the tests share: the shell they test, a runtime of the test's own with a
 //! connection to the system bus, to see what logind did, and a guard that sets the power profile
 //! back.
 //!
@@ -29,6 +29,7 @@ use zbus::zvariant::{OwnedValue, Value};
 
 mod keep_awake;
 mod lock;
+mod machine;
 mod notifications;
 mod power;
 mod toast;
