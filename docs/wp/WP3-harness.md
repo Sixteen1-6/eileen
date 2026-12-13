@@ -456,6 +456,33 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   fast alias with the probe before its worker starts. Left for acceptance 6: the harness component
   calling `resolve` at start and `full_id` for each spec, the resolved id beside every recorded
   timing, `eileen bench brain`, and the job memory limit.
+- `wp3/contract-shapes`: the comparison half of `cargo xtask contract-claude`.
+  `eileen_harness::contract` gathers the shapes of stream-json lines, from a harness script's
+  `event` lines or from a live run's stdout: each kind of line (its `type` with its subtype, a
+  `stream_event`'s `event.type` or a control line's subtype), and every field's path with the JSON
+  types it was seen with (integers, negative integers and floats apart), how many values it held and
+  how many were objects. An object with a string `type` puts its other fields under that variant
+  (`message<message>.content[]<tool_use>.id`), so a text answer and a tool call do not mix, and its
+  `type` stays at its own path, so a union whose `type` is dropped, renamed or retyped drifts there.
+  `compare` lists the drift between a script and its replay. Breaking, to check against `stream`: a
+  field every recorded object that could hold it had and the replay left out, a field sent with a
+  type the recordings never had, a recorded kind the replay never sent, a line that is not an event,
+  and a cap. For review: a field recorded only as `null` that now has a value, new fields, variants
+  and kinds. Presence is counted per object, so the `is_error` of one tool result among several is
+  optional; a whole number in a float field is not drift; tool inputs and `tool_use_result` are
+  recorded by type only, and `wire_tool_inputs` and `modelUsage` are keyed by data. Nothing is
+  reported under an empty array, a variant one side never sent, a retyped value or an object that
+  gained a `type`. A live run's output is untrusted: lines over `stream::MAX_LINE_BYTES` are not
+  read, keys and variants are cut at 64 bytes, nesting at 16 levels, and a side keeps 256 kinds,
+  1024 paths per kind and 8192 in all; a line, name or value that met a cap or had to change marks
+  its side, which the comparison reports. The `stream_json_line` fuzz entry checks those bounds and
+  that a side merged with itself shows no field drift. `contract::tests`: every script reads and the
+  scripts agree on each shared field's type; they hold ten kinds of line, so `rate_limit_event`, the
+  control lines, the hook and denial `system` lines and error results are not yet recorded; each
+  kind of drift, unions, optional fields, merging, the opaque and data-keyed values, the caps and
+  each drift's one-line text. Left: the runner that replays the scripts' prompts through the real
+  CLI on the owner's PC, re-runs the approval cases and the skill-listing probe, and the harness
+  binary that WP0's `contract-claude` dispatcher will call.
 
 ## Surprises
 
