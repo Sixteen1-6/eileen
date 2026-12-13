@@ -13,6 +13,7 @@ pub(crate) use tests::bash_step;
 
 #[cfg(test)]
 mod tests {
+    mod deps_age;
     #[cfg(unix)]
     mod macos;
     mod mergify;
