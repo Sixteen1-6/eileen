@@ -65,6 +65,8 @@ struct Recorder {
     open: Option<TurnId>,
     pcm_samples: usize,
     pcm_frames: usize,
+    /// Another `SpeakDone` after the PCM.
+    done_after_pcm: bool,
     oversize: bool,
     refused: Vec<ReplyError>,
 }
@@ -93,6 +95,11 @@ impl Stages for Recorder {
                 let sent = replies.pcm(header, vec![3; self.pcm_samples]);
                 self.refused.extend(sent.err());
             }
+        }
+        if self.done_after_pcm {
+            let event = VoiceEvent::SpeakDone { speak: speak() };
+            let sent = replies.event(SpeechEventFrame { ctx: TraceCtx::default(), span: 0, event });
+            self.refused.extend(sent.err());
         }
     }
 
@@ -499,6 +506,30 @@ async fn replies_to_one_frame_are_refused_once_over_the_maximum_waits() {
     .await;
     assert_eq!(ended, Ok(()));
     assert_eq!(stages.refused, [ReplyError::Full]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_event_still_goes_after_pcm_has_filled_what_may_wait() {
+    // Three megabytes of PCM pass the maximum, and the event after them still goes, as an end
+    // of turn after a partial must.
+    let mut stages = Recorder {
+        pcm_samples: 500_000,
+        pcm_frames: 3,
+        done_after_pcm: true,
+        ..Recorder::default()
+    };
+    let (ended, _) = run(64 * 1024, &mut stages, |mut core| async move {
+        core.hello().await;
+        core.send(&[command(1)]).await;
+        assert_eq!(core.next_reply().await, speak_done(0));
+        for _ in 0..3 {
+            assert_eq!(core.next_reply().await.body.kind(), FrameKind::Pcm);
+        }
+        assert_eq!(core.next_reply().await, speak_done(0));
+    })
+    .await;
+    assert_eq!(ended, Ok(()));
+    assert_eq!(stages.refused, []);
 }
 
 #[tokio::test(start_paused = true)]
