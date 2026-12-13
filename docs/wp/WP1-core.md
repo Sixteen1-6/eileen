@@ -462,13 +462,39 @@ Every pull request also meets the rules section 6.1 sets for every package.
   wait after `HangDumpThenKill`, since the core never kills a worker. Still open from item 2: the
   simulator's checks of invariants 5 and 12, and, once a simulated job waits on an approval, a
   deadline that counts from the approval's own.
+- Invariants 5 and 12 in the world's check after every step, from item 2 of Next, with a core
+  restart in the world (`eileen-sim::invariants::rows`). `World::restart_core` builds a new core
+  from the running core's snapshot, and `World::restart_core_from` from one a test took earlier;
+  every child of the old core goes with it, as its kill-on-close Job Objects have them (the
+  speech process, the brain's processes and every worker session, with everything they had not
+  sent, the device's utterances and the core's timers). The new core's random numbers start
+  again from the seed, so only the snapshot keeps its IDs apart from the old core's, and the
+  runtime starts a fresh primary brain for it and tells it about other audio and a call still
+  going on. The fault point `sim.core.restart`, reached at each 5 s memory reading, restarts the
+  core in seeded runs: 17 of the 72 pull request seed runs restart it at least once, 45 times in
+  flaky-sidecars' twelve. Invariant 5 checks every saved job row against the job graph
+  (`lifecycle::legal`): a job is first saved `queued`, and each later row keeps its state or
+  takes one edge from its last row's, across restarts too. Invariant 12 wants the new core's
+  first step to interrupt every job whose last row was unfinished, with its `JobInterrupted` and
+  an `interrupted` row, no other step to interrupt a job, and no ID a core mints (a job, a worker
+  session, an utterance or a timer) to repeat one an earlier core minted. Invariant 10 reads the
+  running core's events only, since an utterance ends with the core that spoke it. Tests:
+  `eileen-sim::invariants::tests::rows::*` (hand-built rows off the graph, a restart that leaves
+  a job unfinished, gives an event without its row or interrupts an ended job, an interruption
+  with no restart, and IDs minted again) and `eileen-sim::it::jobs::restart::*`: three running
+  jobs interrupted on the new core's first step and a job after it on new IDs, a snapshot older
+  than the last job and one without its counters each breaking invariant 12 through the real
+  core, a restart during a call, and a seeded run that restarts and replays. The core's registry
+  refuses every illegal step, so no fake part can make it save one, and invariant 5 is shown on
+  hand-built rows. A turn the core mints for typed text and a call ID it fills in are not told
+  apart from IDs that reach it, so invariant 12 does not count them yet.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
      of a named command spoken while the speech process restarts and acted on once from the
      replay; WP4's first part added `SpeechStarted.replayed` (#136).
-  2. The simulator's checks of invariants 5 and 12 with a core restart in the world and every
-     persisted row checked against the job graph (`wp1/job-deadlines` checks invariant 4).
+  2. Done for invariants 4, 5 and 12 (above). What remains is a deadline that counts from an
+     approval's own, once a simulated job waits on an approval.
   3. Invariants 2, 3 and 9 in the world's check after every step, with the generator pacing
      barge-in windows at 32 ms (acceptance 1). The world already checks invariant 9's call
      rule by turn ID, and the enumeration has its microphone step; nothing waits on #151 or

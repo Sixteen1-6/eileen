@@ -15,7 +15,8 @@
 //!
 //! A world a test builds is fault-free; a seeded run switches the fault points of
 //! [`crate::faults`] on ([`World::set_faults`]), and every fault that fires is recorded with its
-//! step. The brain's pace comes from the profile, drawn from the world's own random stream,
+//! step. One of them restarts the core from its snapshot ([`World::restart_core`]), and every
+//! child of the old core goes with it, as the supervisor's kill-on-close Job Objects have them. The brain's pace comes from the profile, drawn from the world's own random stream,
 //! apart from the core's and the generator's.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -51,6 +52,7 @@ use crate::parts::{
 use crate::pc::{EileenUse, Load, MEMORY_SAMPLE_MS, Pc};
 use crate::profile::Profile;
 use crate::resolver::SimResolver;
+use restart::Facts;
 
 /// The wall clock the world starts at: 2026-01-01T00:00:00Z, in microseconds. Wall time only
 /// stamps envelopes; nothing in a run depends on today's date.
@@ -168,6 +170,19 @@ pub struct World {
     sessions: BTreeSet<WorkerSessionId>,
     /// Job deadlines, terminal states and time without a live worker (invariant 4).
     jobs: invariants::JobWatch,
+    /// Each job's latest saved state, the IDs each core minted, and the jobs a restarted
+    /// core must interrupt (invariants 5 and 12).
+    rows: invariants::RowWatch,
+    /// The seed, the core's settings and its resolver, to build the core again at a restart.
+    seed: u64,
+    config: CoreConfig,
+    resolver: SimResolver,
+    /// What the PC is doing that the runtime tells a new core: other audio playing, and
+    /// another app using the microphone.
+    facts: Facts,
+    /// Where the running core's bus events start in `published`: an utterance the old core
+    /// was speaking ended with it (invariant 10).
+    core_events_from: usize,
     /// The fault points and every fault that fired.
     faults: Faults,
     /// The random numbers the parts draw their pace from (the brain's delays and dispatches).
@@ -226,14 +241,8 @@ impl World {
     }
 
     fn build(profile: Profile, seed: u64, resolver: SimResolver, config: CoreConfig) -> Self {
-        let ports = CorePorts {
-            resolver: Box::new(resolver),
-            cleaner: Box::new(eileen_dictation::Cleaner),
-            settings: Box::new(SimSettings),
-            skills: Box::new(eileen_skills::Engine),
-        };
         let calls = CallWatch::new(&config);
-        let core = Core::new(config, ports, None);
+        let core = Core::new(config.clone(), ports(resolver.clone()), None);
         let collector = Collector::default();
         let subscriber = tracing_subscriber::registry().with(collector.layer());
         let trace = tracing::subscriber::set_default(subscriber);
@@ -273,6 +282,12 @@ impl World {
             next_reading_ms: MEMORY_SAMPLE_MS,
             sessions: BTreeSet::new(),
             jobs: invariants::JobWatch::default(),
+            rows: invariants::RowWatch::default(),
+            seed,
+            config,
+            resolver,
+            facts: Facts::default(),
+            core_events_from: 0,
             faults: Faults::off(),
             parts_rng,
             speech_queue: Vec::new(),
@@ -657,6 +672,17 @@ impl World {
             Input::Worker(session, WorkerEvent::Exited { .. }) => {
                 self.sessions.remove(session);
             }
+            Input::Memory(_) => {
+                if fault!(self, "sim.core.restart") {
+                    self.restart_core();
+                }
+            }
+            Input::Activity(ActivityEvent::OtherAudio { playing }) => {
+                self.facts.other_audio = *playing;
+            }
+            Input::Activity(ActivityEvent::MicInUseElsewhere(taken)) => {
+                self.facts.mic_elsewhere = *taken;
+            }
             Input::Playback(_)
             | Input::Voice(_)
             | Input::Sidecar(..)
@@ -668,7 +694,6 @@ impl World {
             | Input::Learn(_)
             | Input::User(_)
             | Input::Activity(_)
-            | Input::Memory(_)
             | Input::Settings(_)
             | Input::Store(_)
             | Input::Timer(_)
@@ -813,35 +838,44 @@ impl World {
     /// Every invariant the world checks, in number order; the first broken one. This step's
     /// effects start at `first_effect`.
     fn check(&mut self, first_effect: usize) -> Option<Violation> {
-        // Invariant 4 runs every step, whatever comes before it, as its watch follows the jobs.
-        let jobs = invariants::jobs_end_on_time(
-            &mut self.jobs,
-            self.now_ms,
-            self.effects.get(first_effect..).unwrap_or_default(),
-            &self.sessions,
-        );
+        // Invariants 4, 5 and 12 run every step, whatever comes before them, as their watches
+        // follow the jobs and the IDs.
+        let step = self.effects.get(first_effect..).unwrap_or_default();
+        let jobs = invariants::jobs_end_on_time(&mut self.jobs, self.now_ms, step, &self.sessions);
+        let restarts = invariants::restarts_interrupt_jobs_and_repeat_no_id(&mut self.rows, step);
+        let graph = invariants::job_states_follow_the_graph(&mut self.rows, step);
         let queue_max = usize::try_from(self.profile.speech_queue_max).unwrap_or(usize::MAX);
         invariants::heard_prefix_matches_playback(self.audio())
             .and(jobs)
+            .and(graph)
             .and_then(|()| {
                 invariants::bus_events_are_attributed(&self.published, &self.bus.delivered)
             })
             .and_then(|()| {
                 invariants::children_restart_with_bounded_backoff(&self.children, self.now_ms)
             })
-            .and_then(|()| {
-                let step = self.effects.get(first_effect..).unwrap_or_default();
-                self.calls.call_turns_require_a_leading_name(step)
-            })
+            .and_then(|()| self.calls.call_turns_require_a_leading_name(step))
             .and_then(|()| {
                 invariants::utterances_do_not_overlap(
-                    &self.published,
+                    self.published.get(self.core_events_from..).unwrap_or_default(),
                     self.speech_queue.len(),
                     queue_max,
                 )
             })
+            .and(restarts)
             .and_then(|()| self.collector.check().map_or(Ok(()), Err))
             .err()
+    }
+}
+
+/// The core's ports: the resolver given, and the world's own cleaner, settings validator and
+/// skill engine.
+fn ports(resolver: SimResolver) -> CorePorts {
+    CorePorts {
+        resolver: Box::new(resolver),
+        cleaner: Box::new(eileen_dictation::Cleaner),
+        settings: Box::new(SimSettings),
+        skills: Box::new(eileen_skills::Engine),
     }
 }
 
@@ -905,6 +939,7 @@ pub fn format_line(step: u32, now_ms: u64, input: &str, effects: usize, status: 
 
 #[cfg(test)]
 mod pronouns;
+mod restart;
 
 #[cfg(test)]
 mod tests {
