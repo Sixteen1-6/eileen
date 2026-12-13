@@ -706,16 +706,50 @@ fn every_documented_retry_cause_is_named_and_others_are_kept_short() {
         assert_eq!(retry.cause, cause, "{name}");
         assert_eq!(retry.error_status, None, "{name}: no HTTP response");
     }
-    let long = "x".repeat(MAX_KIND_BYTES * 2);
-    let line = json!({"type": "system", "subtype": "api_retry", "attempt": 1, "max_retries": 3,
-        "retry_delay_ms": 0, "error": long});
-    let Line::ApiRetry(retry) = parse(line.to_string().as_bytes(), &Redactor::new()) else {
-        panic!("an api_retry line with a new cause")
+}
+
+#[test]
+fn a_new_retry_cause_is_kept_short_and_a_missing_one_is_unknown() {
+    let retry = |cause: Value| {
+        let line = json!({"type": "system", "subtype": "api_retry", "attempt": 1,
+            "max_retries": 3, "retry_delay_ms": 0, "error": cause});
+        match parse(line.to_string().as_bytes(), &Redactor::new()) {
+            Line::ApiRetry(retry) => retry.cause,
+            other => panic!("an api_retry line, not {other:?}"),
+        }
     };
-    assert_eq!(retry.cause, RetryCause::Other("x".repeat(MAX_KIND_BYTES)), "cut");
-    let line = br#"{"type":"system","subtype":"api_retry","attempt":"two"}"#;
-    assert!(
-        matches!(parse(line, &Redactor::new()), Line::Malformed { .. }),
-        "a retry without its counts"
-    );
+    let long = "x".repeat(MAX_KIND_BYTES * 2);
+    assert_eq!(retry(json!(long)), RetryCause::Other("x".repeat(MAX_KIND_BYTES)), "cut");
+    let wide = "\u{e9}".repeat(MAX_KIND_BYTES);
+    let RetryCause::Other(cut) = retry(json!(wide)) else { panic!("a new cause") };
+    assert!(cut.len() <= MAX_KIND_BYTES && wide.starts_with(&cut), "cut on a character");
+    assert_eq!(retry(Value::Null), RetryCause::Unknown, "no category");
+    assert_eq!(retry(json!(7)), RetryCause::Unknown, "a category that is not text");
+}
+
+#[test]
+fn a_retry_without_each_count_is_malformed_and_large_numbers_saturate() {
+    let base = json!({"type": "system", "subtype": "api_retry", "attempt": 1,
+        "max_retries": 3, "retry_delay_ms": 0, "error": "overloaded"});
+    for (key, bad) in [
+        ("attempt", Value::Null),
+        ("max_retries", Value::Null),
+        ("retry_delay_ms", Value::Null),
+        ("attempt", json!(-1)),
+        ("attempt", json!(1.5)),
+        ("attempt", json!("two")),
+    ] {
+        let mut line = base.clone();
+        line[key] = bad.clone();
+        let parsed = parse(line.to_string().as_bytes(), &Redactor::new());
+        assert!(matches!(parsed, Line::Malformed { .. }), "{key} = {bad}");
+    }
+    let mut line = base;
+    line["attempt"] = json!(u64::MAX);
+    line["error_status"] = json!(70_000);
+    let Line::ApiRetry(retry) = parse(line.to_string().as_bytes(), &Redactor::new()) else {
+        panic!("an api_retry line with large numbers")
+    };
+    assert_eq!(retry.attempt, u32::MAX, "the attempt saturates");
+    assert_eq!(retry.error_status, None, "a status outside u16 is none");
 }

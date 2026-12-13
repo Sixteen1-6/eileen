@@ -603,8 +603,15 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   category kept and cut to `MAX_KIND_BYTES`; a line without its counts is malformed. The shape
   is the headless documentation's until a recorded run confirms it. It gives no worker or brain
   event yet, since BUILD.md section 3.3.8 leaves that event for WP3 to propose with a recorded
-  line, but the brain counts it as the CLI being at work, so a retry restarts the turn's
-  30-second silence interval. Two seeds join the `stream_json_line` corpus.
+  line, but the brain counts it as the CLI being at work: a retry whose attempt rises within the
+  CLI's own limit restarts the turn's 30-second silence interval, so the CLI's retry limit, not
+  a repeated or replayed line, bounds how long retries keep a turn alive. The interval restarts
+  when the line arrives, before the CLI waits `retry_delay_ms`, so a delay over about 25 seconds
+  lets the stall fire before the next attempt, which is the fallback the plan wants for a slow
+  brain. The other half of that rule, falling back to `routing.fallback_brain` rather than a
+  spare on the same account after a `rate_limit` or `overloaded` retry, waits for the event or
+  a stall reason that carries the cause to the core. Two seeds join the `stream_json_line`
+  corpus, and the fuzz entry checks that a new cause is cut.
 
 ## Surprises
 
