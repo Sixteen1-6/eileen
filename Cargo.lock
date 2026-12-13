@@ -813,8 +813,12 @@ name = "eileen-apps"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "eileen-contracts",
  "ort",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]
