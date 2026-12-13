@@ -1,0 +1,18 @@
+schema = 1
+id = "open-notepad"
+title = "Open Notepad"
+area = "core"
+origin = "synthetic-from-user"
+outcome = "pass"
+
+[environment]
+lanes = ["sim"]
+
+[intent]
+utterances = ["open notepad"]
+
+[[expect]]
+kind = "setting_equals"
+key = "voice.name"
+[expect.value.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a]
+x = 1
