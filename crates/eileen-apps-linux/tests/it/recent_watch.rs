@@ -162,12 +162,29 @@ fn a_folder_that_vanishes_or_is_replaced_is_watched_again_and_reports_only_what_
     );
     replace(&share, &[old, ("/home/sam/Documents/w.txt", "2026-12-05T10:00:00Z")]);
     assert_eq!(next(&reports), "/home/sam/Documents/w.txt", "the new folder is watched");
+    until_the_watch_waits_for_events();
     drop(watch);
     assert_eq!(
         reports.recv_timeout(WAIT),
         Err(RecvTimeoutError::Disconnected),
         "the thread ended, dropping the sink, though its watches changed"
     );
+}
+
+#[test]
+fn a_folder_above_that_is_moved_away_is_followed_no_further() {
+    let home = Home::new();
+    let share = home.share();
+    let old = ("/home/sam/Documents/old.txt", "2026-12-01T10:00:00Z");
+    replace(&share, &[old]);
+    let (_watch, reports) = home.watch();
+    // The watches on `.local` and on `share` move with them.
+    fs::rename(home.0.path().join(".local"), home.0.path().join(".local.old")).unwrap();
+    fs::create_dir_all(&share).unwrap();
+    replace(&share, &[old, ("/home/sam/Documents/x.txt", "2026-12-02T10:00:00Z")]);
+    assert_eq!(next(&reports), "/home/sam/Documents/x.txt", "the new folders are found");
+    replace(&share, &[old, ("/home/sam/Documents/y.txt", "2026-12-03T10:00:00Z")]);
+    assert_eq!(next(&reports), "/home/sam/Documents/y.txt", "and the new list's folder watched");
 }
 
 #[test]
@@ -180,10 +197,31 @@ fn a_list_whose_folders_are_not_made_yet_is_watched_from_the_nearest_folder_abov
     assert_eq!(next(&reports), "/home/sam/Documents/first.txt", "the first list GTK writes");
 }
 
+/// Waits, without a clock, until the watch's thread sleeps, which outside its sink it does only
+/// in its read of the inotify descriptor. Each test runs in a process of its own, so the thread
+/// is the only one of its name.
+fn until_the_watch_waits_for_events() {
+    loop {
+        for task in fs::read_dir("/proc/self/task").unwrap() {
+            let task = task.unwrap().path();
+            let named = fs::read_to_string(task.join("comm"))
+                .is_ok_and(|name| name.trim_end() == "eileen-recent");
+            let stat = fs::read_to_string(task.join("stat")).unwrap_or_default();
+            // The state follows the name, which is in parentheses.
+            let state = stat.rsplit_once(") ").map(|(_, rest)| rest.chars().next());
+            if named && state == Some(Some('S')) {
+                return;
+            }
+        }
+        std::thread::yield_now();
+    }
+}
+
 #[test]
 fn dropping_the_subscription_ends_the_thread_that_waits_for_events() {
     let home = Home::new();
     let (watch, reports) = home.watch();
+    until_the_watch_waits_for_events();
     drop(watch);
     assert_eq!(
         reports.recv_timeout(WAIT),
