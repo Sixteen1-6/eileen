@@ -30,12 +30,25 @@ records when they exist.
 | 7 | `wp0/ci-pending-snapshots` | Pull request #133, merged on 2026-11-07 as f56604e, after a rebase that day onto `main` with #139 that moved its tests into `xtask::workflows::tests`; alone on that `main`, they failed in run 42386485533 and passed with the workflow change in run 42386891065. Throwaway probes, both reverted: runs 41268772719 and 41269051828 showed both test jobs keeping a new `.snap.new` and an inline `.pending-snap`; run 41270636534 showed both writing them under `target/insta-pending` and uploading them, the unreferenced-snapshot check passing, and `hygiene` failing on two pending files committed to the tree. It merged before `wp0/machine-contracts`, which takes its pinned snapshots from CI by this route. Its review's fixes follow in pull request #176, from the same branch, and its amendment of sections 4.6, 4.7, 4b.3 and 6.1 in pull request #177 |
 | 8 | `wp0/ci-cache-fresh` | Pull request #139, merged on 2026-11-01 as 833ab4c, from the CI measurements of that day: cached dependency artifacts kept fresh across key misses, and superseded caches pruned. Throwaway probes, reverted, ran the steps that only run on `main` in runs 41310530260 and 41314107974. Its amendment, pull request #143, merged on 2026-11-07 as 499c945, and its follow-up amendment, pull request #170, merged on 2026-11-07 as c05fa14 |
 | 9 | `wp0/machine-contracts` | Pull request #191 supplies the machine profile contracts and fixtures for WP1, WP2, WP4, WP7, WP8, WP10 and WP13 (section 2.16, decision D76). Acceptance 13 passed on 3573cea. The 2026-12-12 merge of `main` at 105f6a3 needs a fresh CI run. |
+| 10 | `wp0/public-docs-fixture` | Check 11's fixture for acceptance 8, from 2026-12-12: the config assertion `workflows::tests::public_docs` (the lint on, every member inheriting it, the doc step denying warnings and blocking `all-green`, each rule failing alone on a fixture) and the end-to-end `it::public_docs`, `cargo doc` with ci.yml's flags over a scratch crate with the workspace's lints, failing on one undocumented public function and passing it documented. It takes about a second, so it runs on every pull request instead of waiting for `nightly.yml` |
 
 `wp0/ci-bootstrap` holds the workspace root with the pins of section 4.1, the configuration of
 section 4b, `ci.yml` (`plan`, `hygiene`, `logic-linux`, `windows-clippy`, `windows-test`,
 `all-green`), the first cut of `cargo xtask` with `pr-meta` and its fixture tests, `pr-meta.yml`,
 the pull request template, Dependabot and `CODEOWNERS`. The tag `python-scaffold-final` marks
 `main`'s last commit with the Python scaffold, `7694c44`, and is on GitHub.
+
+`wp0/playbook-check` implements the `pr-meta` part of phase B's check 30
+([D75](../DECISIONS.md#d75-the-playbook-check-accepts-a-stated-reason)). A pull request that
+changes `docs/DECISIONS.md` must edit the text of `docs/PLAYBOOK.md` or explain under
+`## Playbook` why the guidance still holds. Reviewers judge the reason. The fixtures in
+`xtask::pr_meta::tests` cover both ways to pass. The check ignores template comments,
+generated footers and lines that only reference issues. It rejects bare answers such as
+"Unaffected" even with inline emphasis. Neither deleting the playbook nor changing its file
+mode alone counts as a text edit. A diff in a partial clone can stall fetching a blob, so
+`pr-meta` gives each Git command 30 seconds. The fixtures in `xtask::repo::tests` cover a
+stalled child and a patch larger than a pipe. Check 9 will cover the generated copies in
+`templates/` with `cargo xtask codegen --check`.
 
 `wp0/contracts` adds `crates/eileen-contracts` (and `crates/*` to the members): every type of
 section 3.3 with serde and schemars, one module per producing area, the schema catalogue, one
@@ -221,6 +234,15 @@ run 42395695216 ran `cargo test -p eileen-contracts --test it` on `main` with #1
 which failed on its second case (`-6.481044486608049e-108` read back one unit in the last place
 off), passed with `-p eileen-record` added to the same command, and passed alone with #157's root
 entry. Since #194, the test's pass in CI depends on the root entry alone.
+
+`wp0/desktop-result-contracts` gives WP5 a result type for each of the 28 operations on the
+18 desktop tools. In `eileen-contracts`, `tools::desktop::output_schemas()` indexes the schemas
+by tool name and operation tag for recipe references and schema hashes. The desktop snapshot
+pins the result definitions and each operation's self-contained schema. The text walk starts
+at each result because `ToolResult.output` wraps an opaque JSON value. Integration tests check
+the operation tags against the inputs, keep private browser hosts out of results, distinguish
+window states and new or reused app windows for undo, and enforce the volume range in both
+directions on the wire.
 
 `wp12/node-lane` amends WP0's workflow and xtask for [Mesh](../BUILD.md#613-wp12-mesh-agents-on-every-computer).
 The lane skips its checks until the subtree arrives. The import needs the retained package
@@ -629,6 +651,10 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   otherwise `sherpa-onnx-sys`'s build script downloads it unchecked and without retries.
   `deny.toml` also bans `zip` everywhere but under `sherpa-onnx-sys`, so D78's three advisory
   ignores cannot cover a `zip` that arrives some other way.
+- serde's derived `Deserialize` reads a struct from a JSON array as well as from an object, and
+  the array leaves out the field names, so a body read within its kind's limit can outgrow it
+  when written back (#227). The speech codec reads a `Hello` only as the object section 3.3.7
+  gives (`eileen-contracts::speech::codec::tests::a_hello_is_read_only_from_a_token_object`).
 
 ## Decisions
 

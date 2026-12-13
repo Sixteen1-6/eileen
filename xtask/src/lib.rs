@@ -8,7 +8,7 @@
 //!   the guard's use: one slot per command, the re-check, the waiting report and the guard's
 //!   log (`guard`, over `eileen-buildguard`).
 //! - `lint-repo` (checks 1, 2, 4, 6, 10, 14 and 16 with `xtask/tidy/*.toml`, and `mesh-hosts`
-//!   with `xtask/data/mesh-denied-hosts.txt`) and `pr-meta` (checks 7, 8 and the fix half of
+//!   with `xtask/data/mesh-denied-hosts.txt`) and `pr-meta` (checks 7, 8, 30 and the fix half of
 //!   19), with the path classes of section 4.6.
 //! - `check`, `test`, `clippy`, `build`, `insta`, `ci`, `pre-push`, `sim`, `setup`, `slots`,
 //!   `desktop-lock`, `fetch-native` (the native table) and `lock`.
@@ -41,6 +41,8 @@
 //!   binaries alone, which lints the configuration that ships, without the features only
 //!   dev-dependencies turn on (test
 //!   `workflows::tests::clippy_lints_the_shipped_configuration_as_well_as_every_target`).
+//! - Check 11 stays on: every member inherits `missing_docs`, and CI's doc step denies warnings
+//!   (tests in `workflows::tests::public_docs`, each rule also shown failing on a fixture).
 //! - Every failure names its check or step, where it is, the fix and the command to rerun.
 //!
 //! # Boundaries
@@ -58,6 +60,7 @@
 //!   fake memory and a manual clock, and scratch git repositories (they need `git` on `PATH`).
 //!   On Unix, the Mesh workflow fixtures run the shell steps with `timeout`, Bash and `jq`.
 //! - `it::fuzz_corpus` replays the Mesh host parser's seeds through `fuzz_entry::mesh_hosts`.
+//! - `it::public_docs` runs rustdoc over a scratch crate with the workspace's lints (check 11).
 //! - A bug here starts as a fixture test: a tree, description or memory reading misjudged.
 //!
 //! # Traps

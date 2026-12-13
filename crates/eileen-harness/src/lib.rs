@@ -1,9 +1,9 @@
 //! Eileen's drivers for vendor CLIs (BUILD.md sections 2.3, 2.5 and 3.3.8): Claude workers and
 //! the Claude brain, the warm pool's session lifecycle, the brain benchmark, and the Codex, ACP,
 //! `DeepSeek` and local routes as designed slots. The stream-json parser, each session's spawn
-//! files, the CLI's location, `eileen doctor claude` and the Claude worker without the pool
-//! ([`ClaudeWorker`]) are built; the brain driver, the pool and the component are stubs until
-//! WP3 builds them.
+//! files, the CLI's location, `eileen doctor claude`, the single-session [`ClaudeWorker`] and
+//! [`ClaudeBrain`], and the session endpoints' lifecycle ([`session::endpoints`]) are built. The
+//! component, the pool and the benchmark are still to come.
 //!
 //! # Owns
 //!
@@ -16,13 +16,14 @@
 //!   ([`stream::control`]).
 //! - [`SUBAGENT_TOOLS`], the subagent tools every session disallows in v0.1.
 //! - What each Claude session spawns with ([`session`]): its command line, settings file, MCP
-//!   config and environment, and the flag constants the nightly CLI drift job reads
-//!   ([`session::CLAUDE_FLAGS`], [`session::CLAUDE_UNLISTED_FLAGS`]).
+//!   config and environment, the flag constants the nightly CLI drift job reads
+//!   ([`session::CLAUDE_FLAGS`], [`session::CLAUDE_UNLISTED_FLAGS`]), and its endpoints'
+//!   lifecycle over [`SessionEndpoints`] ([`session::endpoints`]).
 //! - Finding the real `claude` executable ([`locate`]): through npm's shim or the native
 //!   installer's layout, with its version and the D77 floor ([`locate::MIN_CLI`]).
 //! - `eileen doctor claude` ([`cli::doctor`]): the CLI found, its version, `claude auth status`
 //!   by exit code, the running sessions' versions and the toolchains a worker sees.
-//! - The `stream_json_line` and `control_message` fuzz targets' entries (`fuzz_entry`).
+//! - The `stream_json_line`, `control_message` and `cli_locate` targets in `fuzz_entry`.
 //!
 //! # Does not own
 //!
@@ -34,14 +35,13 @@
 //!
 //! - Every vendor process starts through `eileen_supervisor`, in a Job Object
 //!   (`disallowed-methods` bans `Command::new`; check 14).
-//! - Only the Claude route has drivers, and every other route is `RouteUnavailable`; the Claude
-//!   brain answers `NotBuilt` until WP3 builds it (unit tests
-//!   `tests::only_the_claude_route_has_a_worker_driver` and
-//!   `tests::the_stub_claude_brain_answers_not_built_and_measures_nothing`).
-//! - A Claude worker session is bound to a job only after `mcp_status` lists `eileen` as
-//!   connected, since the CLI writes `system/init` only after the first user line; every init
-//!   it then writes is checked, and one that does not list `eileen` as connected or reports an
-//!   auto-memory folder (D77) kills the session at that line, before the model's first
+//! - Only Claude has drivers. Other routes are `RouteUnavailable` (`tests`).
+//!   The brain gives one `Ready` after `initialize` and `mcp_status`, before any user line.
+//!   Each turn needs an init listing only `eileen`. After an interrupt one replacement may
+//!   wait behind the old result. The 30 s silence deadline survives dropped reads and pauses
+//!   for outstanding Eileen tools (`eileen-stub-harness::it::brain`).
+//! - A worker binds only after `mcp_status` lists `eileen` as connected. Any init that lacks
+//!   that connection or reports an auto-memory folder (D77) ends the session before its first
 //!   message, with a `worker.refused` log. It spawns through `eileen_supervisor` in the Claude
 //!   class with exactly the session's environment, and its hook and shim tokens are registered
 //!   with the process's redactor until its last stderr line is logged; only its scratch
@@ -53,6 +53,9 @@
 //!   own exit; `next_event` is cancel-safe; a spec asking for what the driver does not carry out
 //!   yet (snapshots, worktrees, build slots, a job memory limit) is refused
 //!   (`eileen-stub-harness::it::worker`, `worker::claude::tests`).
+//! - A session's endpoints are opened before each spawn with the role `shim_role` gives, into
+//!   a copy of its spec; a refused `open` spawns and closes nothing, and `close` follows every
+//!   end of a process whose `open` succeeded (`session::endpoints` and its tests).
 //! - A stream-json line longer than `stream::MAX_LINE_BYTES` is malformed before it is parsed,
 //!   an unknown `type` is `Unknown`, and a tool's input is redacted by the `Redactor` string by
 //!   string before it is serialized and leaves the parser, at most 2 KB (`stream::tests`, and the
@@ -96,7 +99,7 @@
 //!
 //! - Called by `eileen-cli` (the component) and `eileen-stub-harness`.
 //! - May depend on `eileen-supervisor`, `eileen-buildguard`, `eileen-rt`, `eileen-contracts`,
-//!   `eileen-stdx` and `eileen-trace`, and on `tokio` for the doctor's deadlines.
+//!   `eileen-stdx` and `eileen-trace`, and on `tokio` for IO and deadlines.
 //! - Must not depend on `eileen-core` or `eileen-runtime` (the core decides), `eileen-mcp` or
 //!   rmcp (section 3.1), or on a `-win` or `-linux` crate (check 15).
 //! - Wire types: the vendors' CLI flags and protocols (stream-json for Claude), which only this
@@ -111,11 +114,12 @@
 //!   wrote in WP3's approval contract test, copied under `tests/fixtures/wp3-approval/`), runs
 //!   against `eileen-stub-harness`, the CLI's location against fake npm and native layouts in a
 //!   temporary folder, `ClaudeWorker` against the stub in `eileen-stub-harness::it::worker`
-//!   (there because Cargo names the stub's binary only to its own package's tests), the doctor
+//!   (there because Cargo names the stub's binary only to its own package's tests), the
+//!   endpoints' lifecycle against a fake registry (`session::endpoints::tests`), the doctor
 //!   against a scripted probe runner, its supervised runner against
 //!   this test binary run again as a chatty child
 //!   (`cli::doctor::tests::the_supervised_runner_reads_a_real_child_to_its_exit`: exit code,
-//!   the 4 KB cap on standard output, standard error drained), the two fuzz targets with their
+//!   the 4 KB cap on standard output, standard error drained), the three fuzz targets with their
 //!   corpora replayed in `it::fuzz_corpus`, and `real_claude::` tests on the owner's PC
 //!   (`it::real_claude`: the worker's start against the signed-in CLI). The
 //!   kill when a probe's deadline passes is dropping the supervised child, which
@@ -128,9 +132,9 @@
 //!
 //! - The real executable is resolved through the npm shim or the native layout, never the
 //!   desktop app's copy. npm writes `claude.cmd`, `claude.ps1` and a shell script side by side;
-//!   the `.cmd` and `.ps1` name the package's `bin\claude.exe` relative to their own folder
-//!   (`%dp0%`, `$basedir`), and an older package's shim runs `cli.js` through node instead,
-//!   which is no executable Eileen can supervise.
+//!   the `.cmd` and `.ps1` quote paths relative to their folder (`%dp0%`, `%~dp0`, `$basedir`).
+//!   Only a legacy shim naming the package's `cli.js` can fall back to `bin\claude.exe`.
+//!   A broken executable reference rules out that fallback.
 //! - `claude auth status` prints the account's email and organisation, so the doctor reads its
 //!   exit code only: standard output is null, and standard error is drained and dropped
 //!   (`ChildSpec::raw_stderr`), since the supervisor would otherwise forward each line into
@@ -148,13 +152,13 @@
 //! - The CLI writes `system/init` again at the start of every user turn, and `system/init`
 //!   lists the subagent tool as `Task` while the model calls it `Agent`.
 //! - CLI 2.1.316 writes nothing on stdout, `system/init` included, until the first user line
-//!   arrives, so a worker's readiness comes from the `initialize` and `mcp_status` control
+//!   arrives, so both drivers get readiness from the `initialize` and `mcp_status` control
 //!   requests, which it answers before any user line, and the D77 memory check runs at the
 //!   first turn's init (the amendment of 2026-11-01, #161). The core binds on
 //!   `WorkerEvent::Init` until the follow-up `wp3/worker-ready` adds `WorkerEvent::Ready` and
 //!   `WorkerEvent::Refused` and moves the core's bind to `Ready`, so a live job does not bind
-//!   until then (`FIXME(#5)` in `worker::claude` marks both places).
-//! - The CLI's `initialize` reply carries the signed-in account, so the worker driver checks
+//!   until then (`FIXME(#5)` in `worker` and `worker::claude`).
+//! - The CLI's `initialize` reply carries the signed-in account, so the shared driver checks
 //!   only that it succeeded and drops it unread: it is never logged, traced, kept or written to
 //!   a script, and the stub answers `initialize` with an empty response.
 //! - Not every denial looks like one: an `approve` call that fails reaches the model as a tool
@@ -180,14 +184,15 @@
 //!
 //! # Logs and tracing
 //!
-//! - `worker.refused` (warn) when a worker session is refused or killed for a policy reason,
-//!   with Eileen's session id and the driver's reason; `worker.fault` (warn) for a start that
-//!   failed otherwise (the init deadline, an exit, an error reply), a failed write, a control
-//!   reply that matched nothing or carried an error, requests left unanswered until the next
-//!   turn, and a kill whose exit was not seen. Neither carries CLI text or a path
+//! - `worker.refused` (warn) when a Claude session is refused or killed for a policy reason,
+//!   with Eileen's session id and the driver's reason. `worker.fault` (warn) covers other
+//!   start failures, failed writes, a silent brain turn, a control reply that matched nothing
+//!   or carried an error, requests left unanswered until the next turn, a kill whose exit was
+//!   not seen, a recycle's failed cancel, and a start that ended before any spawn (a worker's
+//!   or a brain instance's, under its `ws_` id). Neither carries CLI text or a path
 //!   (`worker::claude::tests::the_initialize_reply_is_dropped_unread_and_never_logged`, and the
-//!   refusal tests in `eileen-stub-harness::it::worker`). The
-//!   rest of WP3's spans come with the pool and the brain. Tool inputs are redacted in the
+//!   refusal tests in `eileen-stub-harness::it::worker` and `it::brain`). The rest of WP3's
+//!   spans come with the pool and the brain. Tool inputs are redacted in the
 //!   parser, so no later log sees them whole.
 //!
 //! # Do not change without a decision record
@@ -217,6 +222,7 @@ use eileen_contracts::config::{ApprovalsConfig, McpConfig};
 use eileen_contracts::core_io::EffectFamily;
 use eileen_contracts::jobs::Route;
 use eileen_contracts::ports::{Component, IdleComponent};
+pub use session::endpoints::{EndpointError, SessionEndpoints};
 pub use worker::{
     AcpWorker, AnyWorker, ClaudeWorker, CodexWorker, WorkerDriver, WorkerSession, worker_for,
 };
@@ -282,12 +288,12 @@ pub enum DriverError {
         /// The route asked for.
         route: Route,
     },
-    /// The route is built in this version, and WP3 has not built its driver yet.
-    #[error("the {} route is not built yet (WP3 builds it)", .route.display_name())]
-    NotBuilt {
-        /// The route asked for.
-        route: Route,
-    },
+    /// The spec does not describe a fresh Claude brain with only Eileen's tools.
+    #[error("the session is not a Claude brain")]
+    NotBrain,
+    /// Another prompt would take over the current turn's deltas.
+    #[error("the brain is still answering the previous turn")]
+    TurnInProgress,
     /// The driver does not carry out this command yet: the pool, worktrees and snapshots come
     /// later in WP3.
     #[error("the driver does not carry out {command} yet")]
@@ -339,6 +345,12 @@ pub enum DriverError {
     /// never bound, or is killed at that init (section 2.5).
     #[error("the session does not list eileen as connected")]
     EileenNotConnected,
+    /// The brain must start each answer with its own checked `system/init`.
+    #[error("the brain received output before this turn's init")]
+    MissingInit,
+    /// A brain's `system/init` listed another server alongside Eileen.
+    #[error("the brain reported an unexpected MCP server")]
+    UnexpectedMcpServer,
     /// A `system/init` reported an auto-memory folder, though every session starts with vendor
     /// memory off (D77), so the session is killed at that line.
     #[error("the session reported an auto-memory folder with vendor memory off")]

@@ -46,6 +46,13 @@ eileen-stub-harness = { path = "../crates/eileen-stub-harness" }
 xtask = { path = "../xtask" }
 
 [[bin]]
+name = "cli_locate"
+path = "fuzz_targets/cli_locate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "command_grammar"
 path = "fuzz_targets/command_grammar.rs"
 test = false
@@ -118,6 +125,13 @@ bench = false
 [[bin]]
 name = "hud_line"
 path = "fuzz_targets/hud_line.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "incident_bundle"
+path = "fuzz_targets/incident_bundle.rs"
 test = false
 doc = false
 bench = false

@@ -1,15 +1,15 @@
 //! One snapshot per contract module: its own definitions (references to other modules' types
 //! stay `$ref`s, so a field added in one module changes only that module's file) and, for a
-//! toolset, the full input schema of each tool whose argument struct it holds, as the
-//! dispatcher serves it. Keys are sorted, so a feature-unified `preserve_order` cannot change a
-//! snapshot.
+//! toolset, the full input schema of each tool whose argument struct it holds. The desktop
+//! toolset also pins the output schema of every op, including the two tools shared with the
+//! brain. Keys are sorted, so a feature-unified `preserve_order` cannot change a snapshot.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use eileen_contracts::jobs::Toolset;
 use eileen_contracts::schema::{catalogue, module_names};
-use eileen_contracts::tools::{input_schemas, toolset_members};
+use eileen_contracts::tools::{desktop, input_schemas, toolset_members};
 use serde_json::{Value, json};
 
 /// The snapshot file name of a module.
@@ -29,6 +29,9 @@ fn module_document(module: &str) -> Value {
         .collect();
     if !tools.is_empty() {
         document["tool_inputs"] = json!(tools);
+    }
+    if module == "tools/desktop" {
+        document["tool_outputs"] = json!(desktop::output_schemas());
     }
     if module == "tools" {
         let toolsets: BTreeMap<_, _> = [
@@ -272,6 +275,107 @@ fn every_tool_of_every_toolset_has_an_input_schema() {
     for tool in inputs.keys() {
         assert!(listed.contains(tool), "{tool} has a schema but no toolset lists it");
     }
+}
+
+/// The wire tag is a string for a unit action and the required key for one with a payload.
+fn desktop_ops(input: &Value) -> BTreeSet<&str> {
+    let Some(action) = input["properties"].get("action") else {
+        return BTreeSet::from([""]);
+    };
+    let pointer = action["$ref"].as_str().unwrap().strip_prefix('#').unwrap();
+    let variants = input.pointer(pointer).unwrap()["oneOf"].as_array().unwrap();
+    variants
+        .iter()
+        .map(|variant| {
+            variant["const"].as_str().or_else(|| variant["required"][0].as_str()).unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn every_desktop_operation_has_an_output_schema() {
+    let inputs = input_schemas();
+    let outputs = desktop::output_schemas();
+    let catalogue = catalogue();
+    let definitions = &catalogue.modules["tools/desktop"];
+    let mut seen = BTreeSet::new();
+    let tools = toolset_members(Toolset::Desktop);
+    assert_eq!(outputs.len(), tools.len(), "one output table per desktop tool");
+    for &tool in tools {
+        let ops = &outputs[tool];
+        let actual: BTreeSet<_> = ops.keys().copied().collect();
+        assert_eq!(actual, desktop_ops(&inputs[tool].schema), "{tool} action tags");
+        for (op, schema) in ops {
+            let name = schema["title"].as_str().unwrap();
+            assert!(seen.insert(name), "{tool} {op} reuses {name}");
+            assert!(definitions.contains_key(name), "{name} is missing from the catalogue");
+            assert_eq!(schema["type"], "object", "{tool} {op} output");
+            assert!(
+                schema["properties"].as_object().is_some_and(|p| !p.is_empty()),
+                "{tool} {op} must expose fields to recipes"
+            );
+        }
+    }
+}
+
+#[test]
+fn desktop_volume_changes_keep_both_levels_for_undo() {
+    let catalogue = catalogue();
+    let desktop = &catalogue.modules["tools/desktop"];
+    let level = &desktop["VolumeGetOutput"]["properties"];
+    assert_eq!(level["percent"]["type"], "integer", "master volume");
+    assert_eq!(level["percent"]["maximum"], 100, "same upper bound as the wire type");
+    assert_eq!(level["muted"]["type"], "boolean", "mute is independent of volume");
+    for op in ["VolumeSetOutput", "VolumeStepOutput", "VolumeMuteOutput"] {
+        let schema = &desktop[op];
+        for field in ["current", "previous"] {
+            assert_eq!(
+                schema["properties"][field]["$ref"], "#/$defs/VolumeGetOutput",
+                "{op}.{field} must carry both percent and mute"
+            );
+            assert!(schema["required"].as_array().unwrap().contains(&json!(field)), "{op}.{field}");
+        }
+    }
+}
+
+#[test]
+fn desktop_window_changes_keep_the_inverse_target() {
+    let catalogue = catalogue();
+    let desktop = &catalogue.modules["tools/desktop"];
+    for op in [
+        "WindowMinimizeOutput",
+        "WindowMaximizeOutput",
+        "WindowRestoreOutput",
+        "WindowMoveOutput",
+        "WindowSnapOutput",
+    ] {
+        let schema = &desktop[op];
+        let fields = &schema["properties"];
+        assert_eq!(fields["window"]["$ref"], "#/$defs/WindowRef", "{op} target");
+        assert_eq!(fields["previous_state"]["$ref"], "#/$defs/WindowState", "{op} undo");
+        assert!(
+            schema["required"].as_array().unwrap().contains(&json!("previous_state")),
+            "{op} must say which state to restore"
+        );
+        if matches!(op, "WindowMaximizeOutput" | "WindowMoveOutput" | "WindowSnapOutput") {
+            assert_eq!(fields["previous_rect"]["$ref"], "#/$defs/Rect", "{op} undo");
+        }
+    }
+    for previous in ["normal", "minimized", "maximized"] {
+        let restored = json!({
+            "window": { "hwnd": 12, "pid": 34 },
+            "rect": { "x": 0, "y": 0, "w": 640, "h": 480 },
+            "previous_state": previous
+        });
+        let output: desktop::WindowRestoreOutput =
+            serde_json::from_value(restored.clone()).unwrap();
+        assert_eq!(serde_json::to_value(output).unwrap(), restored, "restore from {previous}");
+    }
+    let show = &desktop["WindowShowOutput"]["properties"];
+    assert_eq!(
+        show["previous_foreground"]["anyOf"][0]["$ref"], "#/$defs/WindowRef",
+        "Back restores the window that had the foreground before Show"
+    );
 }
 
 #[test]
