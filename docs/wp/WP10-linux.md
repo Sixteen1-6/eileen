@@ -80,7 +80,7 @@ parser of untrusted input. WP10's acceptance is BUILD.md section 6.12 (from #31)
 | 31 | #87 | `wp10/desktop-atspi-client` | Merged on 2026-10-26 as 4729302: `eileen-desktop-linux` with a bounded AT-SPI2 client, the first of `eileen-desktop-linux`'s L2 pull requests, which #94 and #112 build on |
 | 32 | #90 | `wp10/audio-rtkit` | Merged on 2026-10-26 as aac5055: `eileen-audio-linux` with `register_audio_thread` through RealtimeKit |
 | 33 | this pull request | `wp10/docs-linux-status` | This file and LINUX.md brought up to date with `main` at a84c198 |
-| 34 | this pull request, a draft on the owner's #213 | `wp10/ipc-linux` | The Linux forms of the `ipc` module #213 adds to `eileen-supervisor` (decision D86): a stream Unix socket in a checked 0700 `$XDG_RUNTIME_DIR/eileen/`, a stale socket replaced, a missing server told from a busy one, and both ends' process ids from `SO_PEERCRED`, with 14 tests on real sockets and helper children (LINUX.md section 5). It advances BUILD.md 6.12 acceptance 3, slice S1 on Linux, by one of its preconditions, the speech and dispatcher pipes' transport; the caller checks remain. It retargets to `main` once #213 merges |
+| 34 | this pull request, a draft on the owner's #213 | `wp10/ipc-linux` | The Linux forms of the `ipc` module #213 adds to `eileen-supervisor` (decision D86): a stream Unix socket in a checked 0700 `$XDG_RUNTIME_DIR/eileen/`, the name held by a `flock` for the server's life, a stale socket replaced, a missing server told from a busy one, and both ends' process ids from `SO_PEERCRED`, with 15 tests, 13 of them on real sockets with helper children (LINUX.md section 5). It advances BUILD.md 6.12 acceptance 3, slice S1 on Linux, by one of its preconditions, the speech and dispatcher pipes' transport; the caller checks remain. It retargets to `main` once #213 merges |
 | none | #29 | `Ubuntu-Compatible-L1` | Closed: the first D-Bus work as one pull request, replaced by orders 8 and 9 |
 
 Open on 2026-10-26, with what each waits for:
@@ -362,6 +362,10 @@ for its interface, which can stay neutral and take them:
 - A connect to a file that is not a socket is refused with `ECONNREFUSED`, as one to a socket
   nothing listens on is, so a stale-socket check that trusted the refusal alone would delete
   any file at the name; the `ipc` module's `bind` reads the file's type first (`wp10/ipc-linux`).
+- A socket between its `bind` and its `listen` refuses a connect as a stale one does, so two
+  servers that start at once could both pass the stale check and both bind, one at a name with
+  no file; the `ipc` module's server now holds its name with a `flock` on `<name>.lock` for its
+  whole life (`wp10/ipc-linux`).
 - The build guard's slot lock lives on `cargo xtask`'s close-on-exec descriptor, so a killed
   `cargo xtask` freed the slot at once while cargo kept building (#108).
 - RealtimeKit refuses every client that speaks only D-Bus on a default Ubuntu desktop: Linux's
