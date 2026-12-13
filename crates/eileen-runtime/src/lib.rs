@@ -41,8 +41,8 @@
 //!   `MachineProbe`) writes under the machine root (sections 2.16 and 6.1; acceptances 12, 14):
 //!   `sampler::tests::a_fake_source_reads_the_limit_and_writes_nothing` and
 //!   `machine::tests::a_plan_is_written_whole_for_a_real_probe_only`.
-//! - Every command here but `incident show`, which only reads local captures, says it is not
-//!   built yet (`eileen-cli`'s `it::commands::every_command_of_section_3_5_says_not_built_yet`).
+//! - Every command here but `incident show` and `doctor machine`, which read local files, says
+//!   it is not built yet (`eileen-cli`'s `every_command_of_section_3_5_says_not_built_yet`).
 //!
 //! # Boundaries
 //!
