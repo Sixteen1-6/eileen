@@ -136,24 +136,49 @@ async fn a_reply_that_is_not_a_property_map_is_left_out() {
     );
 }
 
+/// The `Player` properties of a paused player that can play.
+fn can_play() -> HashMap<&'static str, Value<'static>> {
+    HashMap::from([
+        ("PlaybackStatus", Value::from("Paused")),
+        ("CanControl", Value::from(true)),
+        ("CanPlay", Value::from(true)),
+    ])
+}
+
+/// Serves `player`, a connection that owns a player's name, as `answer` says for each call it
+/// receives: `Some` replies with properties, `None` quits with the call unanswered, so the bus
+/// answers `NoReply` for it. Runs until the player quits, then never returns.
+async fn serve_until_quit(
+    player: &zbus::Connection,
+    mut answer: impl FnMut(&str) -> Option<HashMap<&'static str, Value<'static>>>,
+) {
+    let mut calls = MessageStream::from(player);
+    while let Some(call) = next(&mut calls).await {
+        if call.message_type() != Type::MethodCall {
+            continue;
+        }
+        let header = call.header();
+        let member = header.member().map_or("", |member| member.as_str()).to_owned();
+        if let Some(properties) = answer(&member) {
+            player.reply(&header, &(properties,)).await.unwrap();
+        } else {
+            player.clone().close().await.unwrap();
+            break;
+        }
+    }
+    std::future::pending::<()>().await;
+}
+
 #[tokio::test]
 async fn a_player_that_leaves_before_it_answers_is_not_found() {
     let bus = PrivateBus::start();
     let leaving = named(&bus, "org.mpris.MediaPlayer2.leaving").await;
-    let mut calls = MessageStream::from(&leaving);
-    // The bus's answer to a call whose unique name has lost its owner on the way.
-    let answer = async {
-        while let Some(call) = next(&mut calls).await {
-            if call.message_type() == Type::MethodCall {
-                let unknown = "org.freedesktop.DBus.Error.ServiceUnknown";
-                leaving.reply_error(&call.header(), unknown, &("gone",)).await.unwrap();
-            }
-        }
-    };
+    // It quits with the read of its properties unanswered.
+    let answer = serve_until_quit(&leaving, |_| None);
     let mpris = MprisSessions::new(&bus.connect().await);
     let control = mpris.control("org.mpris.MediaPlayer2.leaving", &MediaAction::Play);
     let control = tokio::select! {
-        () = answer => panic!("the leaving player stopped answering"),
+        () = answer => unreachable!("the player never returns"),
         control = control => control,
     };
     assert_eq!(
@@ -167,32 +192,13 @@ async fn a_player_that_leaves_before_it_answers_is_not_found() {
 async fn a_player_that_leaves_between_its_properties_and_the_action_is_not_found() {
     let bus = PrivateBus::start();
     let leaving = named(&bus, "org.mpris.MediaPlayer2.leaving").await;
-    let mut calls = MessageStream::from(&leaving);
-    // It answers the read of its properties as a player that can play, then quits, so the bus
-    // answers the action for it.
-    let answer = async {
-        while let Some(call) = next(&mut calls).await {
-            if call.message_type() != Type::MethodCall {
-                continue;
-            }
-            let header = call.header();
-            if header.member().is_some_and(|member| member.as_str() == "GetAll") {
-                let player: HashMap<&str, Value<'_>> = HashMap::from([
-                    ("PlaybackStatus", Value::from("Paused")),
-                    ("CanControl", Value::from(true)),
-                    ("CanPlay", Value::from(true)),
-                ]);
-                leaving.reply(&header, &(player,)).await.unwrap();
-            } else {
-                let unknown = "org.freedesktop.DBus.Error.ServiceUnknown";
-                leaving.reply_error(&header, unknown, &("gone",)).await.unwrap();
-            }
-        }
-    };
+    // It answers the read of its properties as a player that can play, then quits with the
+    // action unanswered.
+    let answer = serve_until_quit(&leaving, |member| (member == "GetAll").then(can_play));
     let mpris = MprisSessions::new(&bus.connect().await);
     let control = mpris.control("org.mpris.MediaPlayer2.leaving", &MediaAction::Play);
     let control = tokio::select! {
-        () = answer => panic!("the leaving player stopped answering"),
+        () = answer => unreachable!("the player never returns"),
         control = control => control,
     };
     assert_eq!(
@@ -200,6 +206,50 @@ async fn a_player_that_leaves_between_its_properties_and_the_action_is_not_found
         Err(DbusError::NotFound { what: "media player" }),
         "the Play call found it gone, after its properties allowed the action"
     );
+}
+
+#[tokio::test]
+async fn a_player_that_stays_keeps_the_meaning_of_its_own_errors() {
+    let bus = PrivateBus::start();
+    let staying = named(&bus, "org.mpris.MediaPlayer2.staying").await;
+    let mut calls = MessageStream::from(&staying);
+    // It stays on the bus and answers with errors whose names the bus also uses when a player
+    // has left: the first read of its properties with the bus's `ServiceUnknown`, then the
+    // action with a `Disconnected` of its own (its output device went away).
+    let answer = async {
+        let mut reads = 0;
+        while let Some(call) = next(&mut calls).await {
+            if call.message_type() != Type::MethodCall {
+                continue;
+            }
+            let header = call.header();
+            if header.member().is_some_and(|member| member.as_str() == "GetAll") {
+                reads += 1;
+                if reads == 1 {
+                    let unknown = "org.freedesktop.DBus.Error.ServiceUnknown";
+                    staying.reply_error(&header, unknown, &("not here",)).await.unwrap();
+                } else {
+                    staying.reply(&header, &(can_play(),)).await.unwrap();
+                }
+            } else {
+                let disconnected = "org.mpris.MediaPlayer2.Player.Error.Disconnected";
+                staying.reply_error(&header, disconnected, &("no output",)).await.unwrap();
+            }
+        }
+    };
+    let mpris = MprisSessions::new(&bus.connect().await);
+    let client = async {
+        let read = mpris.control("org.mpris.MediaPlayer2.staying", &MediaAction::Play).await;
+        let play = mpris.control("org.mpris.MediaPlayer2.staying", &MediaAction::Play).await;
+        (read, play)
+    };
+    let (read, play) = tokio::select! {
+        () = answer => panic!("the staying player stopped answering"),
+        results = client => results,
+    };
+    let unavailable = Err(DbusError::Unavailable { what: "media player" });
+    assert_eq!(read, unavailable, "its own ServiceUnknown does not make it gone");
+    assert_eq!(play, unavailable, "nor does its own Disconnected");
 }
 
 #[tokio::test]
