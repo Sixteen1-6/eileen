@@ -323,7 +323,7 @@ Since that planning note, work has begun on three parts of the speech series.
   and recognizer still need wiring to the models and the pipe. The synthetic audio
   check with real models and the owner's consented recordings remain open. Recordings
   stay on the owner's PC.
-- The listening part (PR_NUMBER, open): one source's listening, crate-private in
+- The listening part (#318, open): one source's listening, crate-private in
   `eileen-speech` (`listen`) until the stages behind the pipe use it. `listen::Listener` scores
   every window with a `VoiceActivity` (speech from a probability of 0.5, quiet again under
   0.35) and opens a turn once 8 speech windows come in a row (256 ms). The turn's ID is minted
