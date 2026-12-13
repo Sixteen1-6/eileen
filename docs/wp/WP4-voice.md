@@ -280,7 +280,7 @@ parent from the command frame, since the audio component sends `span` 0 until th
 how the core's span id reaches it; so the series builds no span against that parent before then,
 which would fail the span-parent check in every simulation run.
 
-Since that planning note, work has begun on three parts of the speech series.
+Since that planning note, work has begun on four parts of the speech series.
 
 - The speech pipe part (#289, merged 2026-12-13; begun on `wp4/s1-speech-pipe`, whose fuzz entry and
   corpus merged on their own as #229): the protocol half of the speech process's end of the
@@ -323,7 +323,7 @@ Since that planning note, work has begun on three parts of the speech series.
   and recognizer still need wiring to the models and the pipe. The synthetic audio
   check with real models and the owner's consented recordings remain open. Recordings
   stay on the owner's PC.
-- The listening part (#318, open): one source's listening, crate-private in
+- The listening part (#318, merged 2026-12-13): one source's listening, crate-private in
   `eileen-speech` (`listen`) until the stages behind the pipe use it. `listen::Listener` scores
   every window with a `VoiceActivity` (speech from a probability of 0.5, quiet again under
   0.35) and opens a turn once 8 speech windows come in a row (256 ms). The turn's ID is minted
@@ -347,6 +347,21 @@ Since that planning note, work has begun on three parts of the speech series.
   on the owner's PC. Barge-in windows, the stricter threshold while Eileen speaks, `SetMode`,
   the calibration's input gain and VAD offset, the stages that route each source to its
   listener, and the engines themselves come later.
+- Smart Turn's log-mel (PR_NUMBER, open): the features the end-of-turn model reads, crate-private
+  in `eileen-speech` (`mel`) until Smart Turn's engine lands. `mel::LogMel::features` takes a
+  turn's samples and returns 80 rows of 800 Whisper log-mel values, prepared as Smart Turn's
+  own `inference.py` prepares them: the newest 8 s with zeros before a shorter turn, scaled to
+  zero mean and unit variance, then `WhisperFeatureExtractor` with `chunk_length` 8 (25 ms
+  periodic Hann frames every 10 ms with reflected edges, 80 Slaney mel filters to 8 kHz,
+  each mel value floored at 1e-10 before its log10, raised to 8 below the clip's largest,
+  (x + 4) / 4, the last frame dropped). The FFT is `realfft`, the pin section 4.1 lists, now a dependency of this crate.
+  Evidence: `eileen_speech::mel::tests` compares two synthetic clips (3.2 s, and 9.4 s so the
+  oldest audio is cut) with `transformers` 4.57.3's extractor, which
+  `crates/eileen-speech/tools/mel_reference.py` runs on the extractor's numpy path (the script
+  refuses to run with torch installed, whose float32 path lands about 1e-5 away). The compared
+  means and values are within 1e-6, and the tests hold them to 1e-5, under the 1.1e-5 section
+  2.8 records. Silence gives the floor,
+  -1.5, everywhere.
 
 ## Surprises
 
@@ -832,6 +847,12 @@ Since that planning note, work has begun on three parts of the speech series.
 - A `Pong` sent before an onset lets the core's ring drop the frames up to it, the next turn's
   pre-roll included. After a restart, a turn whose speech began just after that `Pong` loses
   that part of its pre-roll in the replay. The window is at most 320 ms, and only at a restart.
+
+- Smart Turn's preparation puts the zeros before a short turn first and normalises after, so
+  the variance scaling covers the zeros too; the log-mel does the same, since that is what the
+  model was trained on. The reference file keeps each clip's 80 row means, 800 frame means and
+  every 97th value (35 KB), not all 64,000 values, and its clips are integer signals the test
+  rebuilds, so no audio is committed.
 
 Open questions the speech series has raised, each proposed in its pull request:
 
