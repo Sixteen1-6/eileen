@@ -41,8 +41,21 @@ fn connected_at_another_protocol_version_is_refused() {
         "type": "connected", "payload": { "machineId": "m", "localProtocolVersion": 2 }
     }));
     assert_eq!(parsed, Err(ParseError::Version), "version 2");
-    let missing = frame(&json!({ "type": "connected", "payload": { "machineId": "m" } }));
-    assert_eq!(missing, Err(ParseError::Version), "no version");
+    let text = frame(&json!({
+        "type": "connected", "payload": { "machineId": "m", "localProtocolVersion": "1" }
+    }));
+    assert_eq!(text, Err(ParseError::Version), "a version that is not a number");
+}
+
+#[test]
+fn a_relays_connected_carries_no_version_and_is_taken() {
+    // Upstream's relay pool answers a select for another machine itself (lib/remoteRelay.ts).
+    let relayed = frame(&json!({
+        "type": "connected", "payload": { "machineId": "m-home", "e2ee": false }
+    }));
+    let expected =
+        Frame::Connected { machine: MachineId::parse("m-home").unwrap(), features: vec![] };
+    assert_eq!(relayed, Ok(expected), "no localProtocolVersion");
 }
 
 #[test]
