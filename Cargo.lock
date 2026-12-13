@@ -1174,6 +1174,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "eileen-shell-mac"
+version = "0.0.0"
+dependencies = [
+ "eileen-contracts",
+ "eileen-platform",
+ "eileen-stdx",
+]
+
+[[package]]
 name = "eileen-shell-win"
 version = "0.0.0"
 dependencies = [
