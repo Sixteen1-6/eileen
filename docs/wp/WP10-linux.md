@@ -30,8 +30,12 @@ recorded here with its evidence when it holds:
   fixtures exactly and a live reading within the kernel's own figures; machine facts read in
   under 200 ms, BUILD.md section 2.16's budget, on a real Ubuntu desktop.
 - **L1.** Each D-Bus backend passes its trait's conformance suite against a fake service in CI
-  and against the real service on Ubuntu 26.04. No conformance suite exists yet; LINUX.md section
-  6 proposes one per trait.
+  and against the real service on Ubuntu 26.04. Partly met since `wp10/conformance-suites`, which
+  adds the first suites (LINUX.md section 6): `LinuxMedia` passes the `MediaSessions` suite, and
+  `LinuxShell` the `ShellHost` suite's toast, keep-awake and lock cases, against fake services
+  in CI's `logic-linux` and, as far as the session has what each case needs, against the desktop
+  lane's real services on Ubuntu 26.04 (that pull request's `logic-linux` and `Linux desktop`
+  runs). `Apps`, `RecentSources`, `SystemMemory`, `MachineProbe` and `SecretStore` have none yet.
 - **L2.** S1-L on Ubuntu 26.04: the real microphone and speakers, mute and tray, one fast-path
   command, one barge-in, one brain answer and one Claude job, with latencies recorded.
 - **L3.** LINUX.md section 7 names its builds (`.deb`, then Flatpak; the Linux fleet; the Linux
@@ -80,6 +84,7 @@ parser of untrusted input. WP10's acceptance is BUILD.md section 6.12 (from #31)
 | 31 | #87 | `wp10/desktop-atspi-client` | Merged on 2026-10-26 as 4729302: `eileen-desktop-linux` with a bounded AT-SPI2 client, the first of `eileen-desktop-linux`'s L2 pull requests, which #94 and #112 build on |
 | 32 | #90 | `wp10/audio-rtkit` | Merged on 2026-10-26 as aac5055: `eileen-audio-linux` with `register_audio_thread` through RealtimeKit |
 | 33 | this pull request | `wp10/docs-linux-status` | This file and LINUX.md brought up to date with `main` at a84c198 |
+| 34 | open | `wp10/conformance-suites` | The conformance suites of `MediaSessions` and of `ShellHost`'s toasts, keep-awake and lock state, on each trait's fake, on the Linux backends over the private bus and against the desktop lane's real services; a control of a media player that is not on the bus answers `NotFound` |
 | none | #29 | `Ubuntu-Compatible-L1` | Closed: the first D-Bus work as one pull request, replaced by orders 8 and 9 |
 
 Open on 2026-10-26, with what each waits for:
@@ -207,6 +212,13 @@ The follow-ups after the chains merged as #55 to #57, and the trait implementati
   state of those behind them by one method timeout each (#68); and a listing reads one player's
   `Player` properties and then its root interface, so a player that answers the first late and
   never the second holds `LinuxMedia::sessions` for up to two method timeouts (#65).
+- The conformance suites (`wp10/conformance-suites`): they live in the `-linux` crates' tests
+  until WP0 takes them into `eileen-platform` (CS4 below); `ShellHost`'s `register_hotkey`,
+  `watch_input`, `set_tray` and `set_run_at_sign_in` have no cases yet, the first three needing
+  a consent dialog or a tray watcher the lane's session lacks; the lane checks no display hold,
+  since nothing in its session owns `org.freedesktop.ScreenSaver`; and the unsubscribe case
+  judges what a dropped subscription's sink took by the time a second subscriber had the change,
+  so a break shows unless the dropped watch lags the kept one.
 - From #66: the index's app names are a desktop entry's text, unsanitized; the threads that hung
   reads and checks keep are capped only where the caller gives a pool, which `LinuxRecent` and the
   opener `LinuxApps` makes per call do not take; the opener's calls before its wait each keep the
@@ -223,7 +235,9 @@ Not started yet:
   LINUX.md sections 5 and 7);
 - `RecentSources::watch` and `thumbnail`, and `Apps::main_window`, which answer `Unavailable`
   until L2;
-- the conformance suites of LINUX.md section 6;
+- the conformance suites of `Apps`, `RecentSources`, `SystemMemory`, `MachineProbe` (with the
+  power facts) and `SecretStore`, beside those of `MediaSessions` and `ShellHost` (LINUX.md
+  section 6);
 - the default audio endpoints, which wait for L2's audio-server client (the owner's choice of
   crate), and `SystemVolume` in `eileen-desktop-linux`;
 - wiring `eileen-desktop-linux` and `eileen-audio-linux` into their processes, which waits for
@@ -293,6 +307,19 @@ fixed, by an amendment from WP10 with a regression test:
 | PL7 | Thread names longer than the 15 bytes Linux keeps were cut: `<name>-worker` in `eileen_rt::runtime::build`, `eileen-log-writer` in `eileen-trace`, and `spawn_named` checks none | #105 for `eileen-rt`, #86 (as TR16) for `eileen-trace`; `eileen-stdx`'s half is still open (Planned, above) |
 | BU5 | Off Windows cargo ran as a plain child at nice 0, a kill took cargo alone, and a killed `cargo xtask` left cargo building while its slot was already free | #108 |
 
+The first conformance suites (`wp10/conformance-suites`, LINUX.md section 6) ran on
+`eileen-platform`'s fakes, which shows the cases ask only what the traits document, and found
+where the fakes, the Linux backends and the trait docs disagree. `LinuxMedia` answered
+`Unavailable` for a control of a player that is not on the bus, which that pull request fixes
+to `NotFound`. The rest are WP0's:
+
+| Finding | What the suites found | Suggested |
+|---|---|---|
+| CS1 | `FakeMediaSessions::control` records a control of a session it does not list and answers `Ok`, where the action reached nothing. `PlatformError::NotFound` is "the window, element, app or file is gone or never existed", the suite's rule | The fake answers `NotFound` for a session it does not list, and `MediaSessions::control`'s doc says so. Its case asserts the break until then, with `FIXME(CS1)` |
+| CS2 | `FakeShellHost`'s session locks only through `lock_workstation` and never unlocks, and one count stands for both of its holds, so a test can neither show `session_locked` following the session nor tell a display hold from a system one | A `set_locked` on the fake, and the two holds counted apart |
+| CS3 | `MediaSessions::subscribe`'s doc, "calls `sink` with every change", says neither whether the sink first takes each session's state nor how a session that leaves reaches it. `LinuxMedia` sends both, the last state with `playing` false; `FakeMediaSessions` sends neither | The doc says which; the suite checks neither until it does |
+| CS4 | The suites' home is `eileen-platform`, beside the traits and their fakes, where every OS's implementation can run them | An amendment of BUILD.md section 3.4 and of `eileen-platform`: a `conformance` module behind a feature, holding `tests/conformance/` of `eileen-apps-linux` and `eileen-shell-linux` as they are, `verdict.rs` once, their `use eileen_platform::` lines becoming `use crate::` |
+
 The guard's fix, #108, leaves three limits, documented in the guard: a process that makes its own group or session
 (cargo nextest runs each test so) leaves cargo's group and runs to its end; the build is not in
 the terminal's foreground group; and a program `nice` cannot start exits 127 instead of failing
@@ -351,7 +378,7 @@ the spawn.
 
 ## Decisions to record
 
-Thirteen proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
+Fourteen proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
 whose last record is D80, from WP10's #114 and accepted on `main` under the owner's standing rule,
 so the next free number is D81. They have no numbers, because the owner assigns them when they join that log.
 The pull request that adds them changes `docs/DECISIONS.md`, so it also updates
@@ -666,6 +693,32 @@ The pull request that adds them changes `docs/DECISIONS.md`, so it also updates
   through RealtimeKit, under "Do not change without a decision record".
 - Source: LINUX.md sections 4 and 5; rtkit 0.13's and 0.14's `rtkit-daemon.c`; PipeWire 1.0.5's
   `pipewire.conf`; #80, on `main` as d4945f2; #90, on `main` as aac5055.
+
+### Conformance suites in eileen-platform, and in the backends' tests until then
+
+- Date: 2026-12-13
+- Status: proposed (by the assistant, for the owner to accept, change or strike)
+- Amends: LINUX.md section 6's "one conformance suite per trait", marked proposed, which said
+  neither where a suite lives nor how a backend runs it
+- Decision: A trait's conformance suite is one module, generic over the trait, naming no type of
+  any OS, with plain data in and out and one function per rule of the trait's docs, named after
+  the rule. A backend runs it by implementing the suite's stage, which hands over the
+  implementation, drives the world around it and reports what the services saw; each case answers
+  kept, unchecked from a step the stage lacks (naming it), or broken. Each suite runs on the
+  trait's fake, on the Linux backend over fake services on the private bus in CI, and against the
+  real services in the desktop lane. Its home is `eileen-platform` (CS4 above); until that
+  amendment merges, it is a file under the `-linux` crate's `tests/conformance/`, included by each
+  test binary with `#[path]`.
+- Why: BUILD.md section 6.12's acceptance 2 and section 6.14's acceptance 2 ask the same suites
+  of Linux and macOS, and the Windows implementations must keep to them too, so a suite belongs
+  where all of them, and the fakes, already depend. A crate of its own, or a home in
+  `eileen-dbus-linux`, adds a crate or a dependency and is Linux only; each backend's own tests
+  would be copied per OS and drift. The fake's run keeps the suite to what the trait documents,
+  so a case the fake breaks is a finding against the fake or the trait, not a case to bend.
+- Consequences: Until the move, the Windows and macOS implementations cannot run the suites, and
+  the two `verdict.rs` copies stay equal by a test. A trait rule the docs leave open (CS3) has no
+  case until WP0 writes it down.
+- Source: `wp10/conformance-suites`; BUILD.md sections 3.4, 6.12 and 6.14; LINUX.md section 6.
 
 ## Owner direction to record
 

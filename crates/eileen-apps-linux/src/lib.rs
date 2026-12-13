@@ -51,10 +51,10 @@
 //! # Testing
 //!
 //! - Fast command: `cargo nextest run -p eileen-apps-linux`.
-//! - Layers: unit tests for the formats and the MPRIS values and calls; property tests for the
-//!   desktop entry lists and locale keys; the fuzz target `desktop_entry`, whose seed corpus runs
-//!   as a test; integration tests over `tests/fixtures/` (see its README), the live session, and
-//!   fakes on `eileen-dbus-linux`'s private bus, the adapters' through `Bridge::on_private_bus`.
+//! - Layers: unit tests for the formats and the MPRIS calls; property tests for the entry lists
+//!   and locale keys; the `desktop_entry` seed corpus as a test; integration tests over
+//!   `tests/fixtures/`, the live session and fakes on the private bus; and the `MediaSessions`
+//!   suite of `tests/conformance/` on the fake, fake players and the lane's mpv (`tests/session/`).
 //!
 //! # Traps
 //!
