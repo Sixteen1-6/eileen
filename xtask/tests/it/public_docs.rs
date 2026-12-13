@@ -30,12 +30,16 @@ struct Documented {
     output: String,
 }
 
-/// The flags ci.yml's doc step gives rustdoc.
+/// The flags ci.yml's doc steps give rustdoc: `logic-linux` and `logic-macos` each run one, and
+/// both must give the same flags, so the fixture's result holds for each.
 fn ci_rustdocflags() -> &'static str {
-    let flags: Vec<&str> =
-        CI.lines().filter_map(|line| line.trim().strip_prefix("RUSTDOCFLAGS:")).collect();
-    assert_eq!(flags.len(), 1, "ci.yml sets RUSTDOCFLAGS once: {flags:?}");
-    flags[0].trim()
+    let flags: Vec<&str> = CI
+        .lines()
+        .filter_map(|line| Some(line.trim().strip_prefix("RUSTDOCFLAGS:")?.trim()))
+        .collect();
+    assert!(!flags.is_empty(), "ci.yml sets RUSTDOCFLAGS");
+    assert!(flags.iter().all(|f| *f == flags[0]), "every doc step sets the same flags: {flags:?}");
+    flags[0]
 }
 
 /// A crate under the target folder's scratch space with the workspace's `[workspace.lints]`,
