@@ -71,6 +71,13 @@ impl Brain {
         self.live.as_ref().map(|live| (live.turn, live.authority))
     }
 
+    /// Only the dispatching turn's fast reply can be replaced, before its first clause.
+    pub(crate) fn pending_reply(&self, turn: TurnId) -> bool {
+        self.live.as_ref().is_some_and(|live| {
+            live.turn == turn && live.speak.is_none() && !live.on_hud && !live.silenced
+        })
+    }
+
     /// The user's words the turn in flight holds, for an override it passes on.
     pub(crate) fn live_words(&self) -> Option<&str> {
         match &self.live.as_ref()?.transcript {
@@ -188,6 +195,12 @@ impl Core {
             }
             return None;
         }
+        self.interrupt_brain(cx)
+    }
+
+    /// Interrupts the turn already sent to the brain. A request waiting for a stop report
+    /// is a newer one and keeps its place.
+    pub(crate) fn interrupt_brain(&mut self, cx: &mut Cx<'_>) -> Option<Live> {
         let old = self.brain.live.take()?;
         let interrupt = BrainCmd::Interrupt { slot: BrainSlot::Primary };
         cx.push(turn_ctx(old.turn), Effect::Brain(interrupt));
@@ -248,7 +261,7 @@ impl Core {
                     self.brain_done(cx, turn, true);
                 }
             }
-            BrainEvent::RateLimit(_) => {}
+            BrainEvent::RateLimit(usage) => self.plan_usage = usage,
         }
     }
 
