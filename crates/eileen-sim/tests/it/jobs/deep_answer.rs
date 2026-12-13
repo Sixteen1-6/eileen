@@ -1,14 +1,16 @@
 //! Two speeds (BUILD.md sections 2.3 and 6.3, acceptance 7). A worker can finish
-//! before the fast reply starts, during another turn or in a quiet moment.
+//! before the fast reply starts, during another turn or in a quiet moment, during a call
+//! (section 2.8) or while an interrupted reply still owes its stop report.
 
 use eileen_contracts::bus::BusEvent;
-use eileen_contracts::core_io::{Effect, Input, UserInput};
+use eileen_contracts::core_io::{ActivityEvent, Effect, Input, PlaybackEvent, UserInput};
 use eileen_contracts::harness::{BrainEvent, WorkerCmd, WorkerEvent};
 use eileen_contracts::hud::{HudInput, HudPanel};
 use eileen_contracts::ids::{Personal, TurnId, Untrusted, WallTime, WorkerSessionId};
 use eileen_contracts::jobs::{Cost, PlanUsage};
 use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
 use eileen_core::CoreConfig;
+use eileen_sim::invariants::{heard_prefix_matches_playback, nothing_sounds_while_muted};
 use eileen_sim::{BrainReply, Profile, World};
 use serde_json::{Value, json};
 
@@ -127,12 +129,13 @@ fn talking_keeps_the_answer_on_the_hud() {
     assert_eq!(shown.as_deref(), Some(ANSWER), "all the detail was visible at arrival");
 }
 
-#[test]
-fn an_answer_during_the_fast_reply_leaves_a_notice() {
-    let mut world = world();
+const FAST_REPLY: [&str; 3] =
+    ["I'm checking the hours. ", "It can take a minute. ", "I'll tell you. "];
+
+/// The worker has its task while the fast reply is still playing.
+fn during_fast_reply(mut world: World) -> (World, WorkerSessionId) {
     world.set_worker_ms(WORK_MS);
-    let reply = ["I'm checking the hours. ", "It can take a minute. ", "I'll tell you. "];
-    world.script_brain(BrainReply::text(&reply).dispatching_args(lookup()));
+    world.script_brain(BrainReply::text(&FAST_REPLY).dispatching_args(lookup()));
     say(&mut world, 1, "Eileen, where can I eat?");
     let bound = |world: &World| {
         world.effects().iter().any(|e| matches!(e.body, Effect::Worker(_, WorkerCmd::Bind(_))))
@@ -148,6 +151,12 @@ fn an_answer_during_the_fast_reply_leaves_a_notice() {
     assert!(all.iter().any(|e| matches!(e, BusEvent::Speaking { .. })), "the fast reply started");
     assert!(!all.iter().any(|e| matches!(e, BusEvent::SpeakingStopped { .. })), "still speaking");
     let session = session_of(&world, accepted_jobs(&all)[0].0).expect("a deep worker");
+    (world, session)
+}
+
+#[test]
+fn an_answer_during_the_fast_reply_leaves_a_notice() {
+    let (mut world, session) = during_fast_reply(world());
     let from = world.effects().len();
     step(&mut world, answer(session));
     assert_eq!(panel_since(&world, from), Some(ANSWER), "the details at arrival");
@@ -473,4 +482,106 @@ fn an_empty_result_keeps_the_previous_answer() {
         );
         assert!(spoken_since(&world, from).is_empty(), "no empty answer");
     }
+}
+
+const SUMMARY: &str = "During the call, 1 job completed.";
+
+const fn call(taken: bool) -> Input {
+    Input::Activity(ActivityEvent::MicInUseElsewhere(taken))
+}
+
+/// A ready world that keeps its audio trace from the first step, for invariants 3 and 9.
+fn recording() -> World {
+    let mut world = World::new(Profile::default_profile().unwrap(), 1);
+    world.record_audio();
+    ready(world)
+}
+
+fn audio_invariants_hold(world: &World) {
+    assert_eq!(heard_prefix_matches_playback(world.audio()), Ok(()), "invariant 3");
+    assert_eq!(nothing_sounds_while_muted(world.audio(), world.now_ms()), Ok(()), "invariant 9");
+}
+
+/// Keeps the device's answer to a stop back for the test to deliver, stepping anything
+/// else that falls due with it.
+fn hold_stop_report(world: &mut World) -> Input {
+    loop {
+        let input = world.advance(0).expect("the device answers the stop at once");
+        if matches!(input, Input::Playback(PlaybackEvent::Stopped { .. })) {
+            return input;
+        }
+        step(world, input);
+    }
+}
+
+/// Whether an interrupted utterance ended since effect `from`.
+fn stop_reported(world: &World, from: usize) -> bool {
+    world.effects()[from..].iter().any(|effect| {
+        matches!(effect.body, Effect::Emit(BusEvent::SpeakingStopped { interrupted: true, .. }))
+    })
+}
+
+#[test]
+fn an_answer_during_a_call_waits_on_the_panel_for_the_summary() {
+    let (mut world, session) = waiting(recording());
+    step(&mut world, call(true));
+    let from = world.effects().len();
+    step(&mut world, answer(session));
+    assert_eq!(panel_since(&world, from), Some(ANSWER), "the details at arrival");
+    settle(&mut world, 10_000);
+    assert!(spoken_since(&world, from).is_empty(), "nothing is said during the call");
+    let state = world.hud().expect("a HUD");
+    assert_eq!(state.speaking, None, "no line repeats the panel");
+    assert!(state.jobs.is_empty(), "and no job notice");
+    step(&mut world, call(false));
+    settle(&mut world, 5_000);
+    assert_eq!(
+        spoken_since(&world, from),
+        [SUMMARY],
+        "one summary after release, with no better answer and no notice of its own"
+    );
+    assert_eq!(panel_since(&world, 0), Some(ANSWER), "the panel stays");
+    audio_invariants_hold(&world);
+}
+
+#[test]
+fn an_answer_while_a_stop_report_is_owed_waits_for_the_report() {
+    let (mut world, session) = during_fast_reply(recording());
+    let stop = Personal::new("stop".to_owned());
+    step(&mut world, Input::User(UserInput::Typed { text: stop }));
+    let stopped = hold_stop_report(&mut world);
+    let from = world.effects().len();
+    step(&mut world, answer(session));
+    assert_eq!(panel_since(&world, from), Some(ANSWER), "the details at arrival");
+    assert!(spoken_since(&world, from).is_empty(), "nothing starts before the final position");
+    assert!(!stop_reported(&world, from), "the stopped reply still waits for the device");
+    step(&mut world, stopped);
+    assert!(stop_reported(&world, from), "the device's report ends it");
+    settle(&mut world, 5_000);
+    assert_eq!(spoken_since(&world, from), [NOTICE], "a short line once it is quiet");
+    audio_invariants_hold(&world);
+}
+
+#[test]
+fn a_call_cutting_the_fast_reply_keeps_its_rest_beside_the_answer() {
+    let (mut world, session) = during_fast_reply(recording());
+    step(&mut world, call(true));
+    let stopped = hold_stop_report(&mut world);
+    let from = world.effects().len();
+    step(&mut world, answer(session));
+    assert_eq!(panel_since(&world, from), Some(ANSWER), "the details at arrival");
+    step(&mut world, stopped);
+    assert!(stop_reported(&world, from), "the device's report ends the fast reply");
+    settle(&mut world, 10_000);
+    let reply = FAST_REPLY.concat();
+    let state = world.hud().expect("a HUD");
+    let rest = state.speaking.as_deref().expect("the unheard part is on the HUD line");
+    assert!(reply.trim_end().ends_with(rest) && rest.len() < reply.trim_end().len(), "{rest:?}");
+    assert!(state.jobs.is_empty(), "the panel alone shows the answer");
+    assert!(spoken_since(&world, from).is_empty(), "nothing is said during the call");
+    step(&mut world, call(false));
+    settle(&mut world, 5_000);
+    assert_eq!(spoken_since(&world, from), [SUMMARY], "one summary after release");
+    assert_eq!(panel_since(&world, 0), Some(ANSWER));
+    audio_invariants_hold(&world);
 }

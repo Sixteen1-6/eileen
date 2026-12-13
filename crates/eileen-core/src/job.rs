@@ -697,7 +697,7 @@ impl Core {
         match delivery {
             Delivery::Announce(outcome, text) => {
                 if self.turns.mic_in_use_elsewhere() {
-                    self.hud.job_notice(&job, text);
+                    self.hud.job_notice(&job, &text);
                     self.announcements.hold(outcome);
                 } else {
                     self.announcements.push(Announcement { job: id, text });

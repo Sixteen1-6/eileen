@@ -137,9 +137,10 @@
 //!   speech as loading, so strict replay can start only from a checkpoint taken at the core's
 //!   start until the snapshot carries them (section 3.3.16). The latest plan usage is in the
 //!   snapshot; the anticipated lookup a deep answer allows is not.
-//! - The HUD's line holds at most 4 KiB and the answer panel 32 KiB after JSON escaping: model
-//!   text has no bound, and the whole HUD state must fit one line of the HUD pipe. A line or
-//!   panel cut at its limit ends with " ..."; a cut line takes no more.
+//! - The HUD's line holds at most 4 KiB, a call's job notice 2 KiB after JSON escaping and the
+//!   answer panel 32 KiB after JSON escaping: model text has no bound, and the whole HUD state
+//!   must fit one line of the HUD pipe. A line, notice or panel cut at its limit ends with
+//!   " ..."; a cut line takes no more.
 //!
 //! # Logs and tracing
 //!

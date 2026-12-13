@@ -429,6 +429,22 @@ Every pull request also meets the rules section 6.1 sets for every package.
   share the model's graph, naming, retention and restart rules (acceptance 3).
   `a_restored_job_keeps_its_slug_after_eviction` checks that four eight-agent fan-outs
   displace the restored parser job without freeing `parser-fix`.
+- Merging `main` into `wp1/deep-answer` after #244 and #236 joins the two-speed answer to the
+  call rule and the stop report. A deep answer that completes during a call goes to the panel
+  alone: nothing is spoken, no notice waits and no job notice repeats it, and it counts as a
+  completed job in the one summary after release, as section 2.5's table holds a
+  `JobCompleted` during a call. A blank or anticipated result still leaves only its hint, and a
+  failed deep answer counts as a failure. A notice no longer restarts the second of quiet when
+  a call summary is already waiting for it. An answer that completes while a stop report is
+  owed is shown at once and leaves its notice for the quiet after the report, which still
+  fixes the heard prefix. Replacing an unstarted fast reply interrupts only the brain turn
+  already sent (`interrupt_brain`), never a request waiting for the report. A call's job
+  notice is cut at 2 KiB after JSON escaping, so a full reply line, the notice and a full panel
+  still fit one HUD pipe line. `Turns::hearing` is `main`'s crate-private method. Tests:
+  `eileen-sim::it::jobs::deep_answer::an_answer_during_a_call_waits_on_the_panel_for_the_summary`,
+  `eileen-sim::it::jobs::deep_answer::an_answer_while_a_stop_report_is_owed_waits_for_the_report`,
+  `eileen-sim::it::jobs::deep_answer::a_call_cutting_the_fast_reply_keeps_its_rest_beside_the_answer`
+  and `eileen-core::tests::calls::a_full_line_and_a_call_notice_leave_the_answer_panel_room_in_one_hud_line`.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test

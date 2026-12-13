@@ -23,8 +23,13 @@ const STATE_VERSION: u16 = 1;
 pub(crate) const LINE_MAX_BYTES: usize = 4 * 1024;
 
 /// Reserve half the pipe line for the rest of the state, including up to 24 KiB for the
-/// reply line after JSON escaping.
+/// reply line and 2 KiB for a call's job notice after JSON escaping.
 const ANSWER_MAX_BYTES: usize = MAX_LINE_BYTES / 2;
+
+/// A call's job notice is one sentence about one job, but its name and a failure's reason
+/// have no bound. Its cut keeps the rest of the state inside its half of the pipe line, beside
+/// a full reply line, even when JSON escapes every character at six bytes.
+const NOTICE_MAX_BYTES: usize = 2 * 1024;
 
 /// For 20 seconds after a change of topic, only a short notice may be spoken (section 2.3).
 const TOPIC_NS: u64 = 20_000_000_000;
@@ -98,22 +103,7 @@ impl Hud {
     /// Keep the original Markdown, counting the bytes each character can take on the wire.
     pub(crate) fn show_answer(&mut self, text: &str) {
         self.hint = None;
-        let mut room = ANSWER_MAX_BYTES.saturating_sub(CUT.len());
-        let mut answer = String::new();
-        for c in text.chars() {
-            let bytes = match c {
-                '\0'..='\x1f' => 6,
-                '\\' | '"' => 2,
-                _ => c.len_utf8(),
-            };
-            let Some(left) = room.checked_sub(bytes) else {
-                answer.push_str(CUT);
-                break;
-            };
-            room = left;
-            answer.push(c);
-        }
-        let panel = Some(Untrusted::new(answer));
+        let panel = Some(Untrusted::new(escaped_within(text, ANSWER_MAX_BYTES)));
         if self.answer != panel {
             self.answer = panel;
             self.sent = None;
@@ -121,8 +111,8 @@ impl Hud {
     }
 
     /// Keep the reply's owner and all its clauses when a job ends mid-answer.
-    pub(crate) fn job_notice(&mut self, job: &Job, mut text: String) {
-        text.truncate(text.floor_char_boundary(LINE_MAX_BYTES));
+    pub(crate) fn job_notice(&mut self, job: &Job, text: &str) {
+        let text = escaped_within(text, NOTICE_MAX_BYTES);
         self.notice = Some(HudJob {
             id: job.id,
             name: crate::job::cut(&job.name, 160),
@@ -209,6 +199,27 @@ impl Hud {
     pub(crate) fn line(&self) -> Option<&str> {
         self.line.as_deref()
     }
+}
+
+/// The longest prefix of `text` that takes at most `max` bytes once JSON escapes it, ending
+/// with [`CUT`] when cut.
+fn escaped_within(text: &str, max: usize) -> String {
+    let mut room = max.saturating_sub(CUT.len());
+    let mut kept = String::new();
+    for c in text.chars() {
+        let bytes = match c {
+            '\0'..='\x1f' => 6,
+            '\\' | '"' => 2,
+            _ => c.len_utf8(),
+        };
+        let Some(left) = room.checked_sub(bytes) else {
+            kept.push_str(CUT);
+            break;
+        };
+        room = left;
+        kept.push(c);
+    }
+    kept
 }
 
 /// Where and how the HUD is drawn, from settings.
