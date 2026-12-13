@@ -1,6 +1,9 @@
 //! `LinuxRecent`, the `RecentSources` trait over `recently-used.xbel`: the fixture files of
 //! `tests/fixtures/recent/` through the trait, and the app's name as it leaves `Untrusted`. What
-//! the list holds is pinned by the `recent` tests: these pin the conversions.
+//! the list holds is pinned by the `recent` tests: these pin the conversions. `conformance` runs
+//! the trait's conformance suite on it.
+
+mod conformance;
 
 use std::fmt::Write as _;
 use std::fs;
