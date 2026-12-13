@@ -160,6 +160,17 @@ Every pull request also meets the rules section 6.1 sets for every package.
   and the events `effect.unserved` and `component.ended`. Unit tests on paused tokio time, one
   with the real core (its speech load deadline fires through the driver at 120 s).
   `eileen run` still says it is not built: `wp2/s1-live` wires the composition root.
+- `wp2/incident-show` implements the incident summary in acceptance 6. `eileen incident show`
+  and `eileen incident show last` select the newest capture with both files. An access error
+  matters only if it could hide a newer capture. The reader checks the manifest ID and shows
+  its trigger when `IncidentTrigger` names it, so a capture the guard assembled without the
+  core's ring keeps its trigger. It counts turns, errors, restarts and stalls, shows the last
+  12 turns with routes and outcomes (`fast_path`, `replay`, `brain`, `worker`), and counts
+  damaged lines, invalid UTF-8 among them, without losing the readable ones. Tests use a real
+  ring dump and run the binary on temporary captures with private text. The `incident_bundle`
+  fuzz target covers names, manifests and diagnostics, and its corpus replays on every OS. A
+  follow-up amendment to BUILD.md sections 4.7 and 6.4 needs to assign `incident_bundle` to
+  WP2. Incident assembly, `trace last` and the log ID smoke test remain open.
 - `wp2/fuzz-scenario-file` (part of acceptance 9) runs each input through
   `eileen_trace::privacy::check_files` separately as `scenario.toml` and `replay/inputs.jsonl`.
   It checks binary detection, size and personal data against the bytes and the line scanner.
