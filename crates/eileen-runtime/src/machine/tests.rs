@@ -13,22 +13,24 @@ use std::time::Duration;
 use eileen_buildguard::samples::Store;
 use eileen_contracts::core_io::{Effect, Input, MachineCmd, MachineEvent};
 use eileen_contracts::ids::{Envelope, MonoTime, SessionId, TraceCtx, WallTime};
+use eileen_contracts::jobs::MemoryPressure;
 use eileen_contracts::machine::{
-    AudioFacts, MachineClass, MachineFacts, MachinePlan, PLAN_VERSION, PowerState, UsualMemory,
+    AudioFacts, BenchConditions, BenchKind, BenchResult, MachineBench, MachineClass, MachineFacts,
+    MachinePlan, PLAN_VERSION, PowerState, UsualMemory,
 };
 use eileen_contracts::ports::{
     Backpressure, Component, ComponentCtx, ComponentError, EffectSource, InputSink, ShutdownSignal,
 };
 use eileen_platform::{
-    Deadline, FakeMachineProbe, FixtureMachine, MachineChange, MachineProbe, PlatformError,
-    Subscription,
+    Deadline, FakeMachineProbe, FakeSystemMemory, FixtureMachine, MachineChange, MachineProbe,
+    PlatformError, Subscription,
 };
-use eileen_stdx::clock::ManualClock;
+use eileen_stdx::clock::{Clock, ManualClock};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until, timeout};
 
-use super::{FACTS_FILE, LOAD_EVERY, MachineProfile, PLAN_FILE, Probing};
+use super::{BENCH_FILE, FACTS_FILE, LOAD_EVERY, MachineProfile, PLAN_FILE, Probing};
 
 /// 2026-01-01T00:00:00Z in microseconds, the manual clock's wall time at its start.
 const EPOCH_US: i64 = 1_767_225_600_000_000;
@@ -68,6 +70,9 @@ fn kind(input: &Input) -> String {
     let Input::Machine(event) = input else { panic!("not a machine input: {input:?}") };
     if let MachineEvent::Facts(facts) = event {
         return format!("F battery={}", facts.power.on_battery);
+    }
+    if let MachineEvent::Bench(bench) = event {
+        return format!("B {:?}", bench.kind);
     }
     let MachineEvent::Load { cpu_busy_pct, build_slot_held, .. } = event else {
         panic!("not facts or a load: {event:?}")
@@ -132,6 +137,8 @@ fn launch(
         probe: Arc::<FakeMachineProbe>::clone(probe),
         probing,
         machine: Store::at(root),
+        memory: memory(),
+        disk_read_file: None,
         clock: Arc::<ManualClock>::clone(clock),
     };
     start(profile, root)
@@ -178,6 +185,19 @@ fn files(root: &Path) -> Vec<String> {
     }
     found.sort();
     found
+}
+
+/// A memory source that always reads 2,500 MB available.
+fn memory() -> Arc<FakeSystemMemory> {
+    let memory = FakeSystemMemory::default();
+    memory.push(MemoryPressure {
+        available_mb: 2_500,
+        commit_headroom_mb: 6_000,
+        paging_kb_s: 0,
+        paging_limit_kb_s: 0,
+        largest_process: None,
+    });
+    Arc::new(memory)
 }
 
 fn manual_clock() -> Arc<ManualClock> {
@@ -488,6 +508,8 @@ fn a_change_during_a_read_gives_one_more_read() {
             probe: Arc::<ChangingProbe>::clone(&probe),
             probing: Probing::Fake,
             machine: Store::at(&root),
+            memory: memory(),
+            disk_read_file: None,
             clock: manual_clock(),
         };
         let running = start(profile, &root);
@@ -502,4 +524,122 @@ fn a_change_during_a_read_gives_one_more_read() {
         );
     });
     drop(std::fs::remove_dir_all(&root));
+}
+
+/// A manual clock that moves 1 ms each time its monotonic time is read, so a benchmark takes
+/// time to run.
+struct Ticking(ManualClock);
+
+impl Clock for Ticking {
+    fn mono(&self) -> MonoTime {
+        let now = self.0.mono();
+        self.0.advance(Duration::from_millis(1));
+        now
+    }
+
+    fn wall(&self) -> WallTime {
+        self.0.wall()
+    }
+}
+
+/// What each profile sent when asked for an `Asr` benchmark and `DiskRead` twice, one second
+/// after its start: each run is a probing, a machine root, a memory source and a model file.
+fn bench_runs(
+    probe: &Arc<FakeMachineProbe>,
+    runs_on: Vec<(Probing, &Path, Arc<FakeSystemMemory>, Option<PathBuf>)>,
+) -> Vec<Vec<Input>> {
+    let mut sent = Vec::new();
+    on_paused_time(async {
+        let t0 = Instant::now();
+        let mut runs = Vec::new();
+        for (probing, root, memory, disk_read_file) in runs_on {
+            let profile = MachineProfile {
+                probe: Arc::<FakeMachineProbe>::clone(probe),
+                probing,
+                machine: Store::at(root),
+                memory,
+                disk_read_file,
+                clock: Arc::new(Ticking(ManualClock::new(WallTime(EPOCH_US)))),
+            };
+            runs.push(start(profile, root));
+        }
+        sleep_until(at(t0, 1.0)).await;
+        let asr = BenchKind::Asr { engine: "nemotron".to_owned(), threads: 2 };
+        for running in &runs {
+            let kinds = vec![asr.clone(), BenchKind::DiskRead, BenchKind::DiskRead];
+            running.send(Effect::Machine(MachineCmd::Bench { kinds })).await;
+        }
+        sleep_until(at(t0, 1.5)).await;
+        for running in runs {
+            sent.push(running.stop().await.all());
+        }
+    });
+    sent
+}
+
+#[test]
+fn disk_read_runs_on_request_and_only_a_real_probe_keeps_what_it_could_measure() {
+    let real = folder("bench-real");
+    let fake = folder("bench-fake");
+    let unknown = folder("bench-unknown");
+    let failing = folder("bench-failing");
+    let model = real.join("model.onnx");
+    std::fs::write(&model, vec![7_u8; 3 * 1024 * 1024]).unwrap();
+    let probe = Arc::new(FakeMachineProbe::new(FixtureMachine::owners_shape()));
+    let power = PowerState { has_battery: true, on_battery: true, battery_saver: false };
+    probe.set_load(40, power);
+    let sent = bench_runs(
+        &probe,
+        vec![
+            (Probing::Real, &real, memory(), Some(model.clone())),
+            (Probing::Fake, &fake, memory(), Some(model.clone())),
+            (Probing::Real, &unknown, Arc::default(), Some(model)),
+            (Probing::Real, &failing, memory(), None),
+        ],
+    );
+    let kinds: Vec<String> = sent[0].iter().map(kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            "F battery=false",
+            "L 40% slot=false",
+            "B Asr { engine: \"nemotron\", threads: 2 }",
+            "B DiskRead",
+        ],
+        "a result for every kind asked for, each once",
+    );
+    let bench = |input: &Input| {
+        let Input::Machine(MachineEvent::Bench(bench)) = input else { panic!("not a bench") };
+        bench.clone()
+    };
+    let asr_failed = BenchResult::Failed {
+        reason: "the speech process's benchmarks are not connected yet".to_owned(),
+    };
+    assert_eq!(bench(&sent[0][2]).result, asr_failed, "the core never waits for a speech kind");
+    let disk = bench(&sent[0][3]);
+    let conditions = BenchConditions {
+        available_mb: 2_500,
+        cpu_busy_pct: 40,
+        on_battery: true,
+        eileen_version: env!("CARGO_PKG_VERSION").to_owned(),
+    };
+    assert_eq!(disk.conditions, conditions, "the last load and a fresh memory reading");
+    assert_eq!((disk.took_ms, disk.result), (5, BenchResult::Read { mb_s: 600 }), "3 MB in 5 ms");
+    let without_memory = bench(&sent[2][3]).conditions;
+    assert_eq!(without_memory.available_mb, 0, "sent with what it has");
+    let no_model = BenchResult::Failed { reason: "no model file is installed yet".to_owned() };
+    assert_eq!(bench(&sent[3][3]).result, no_model, "a failure goes to the core");
+
+    let lines = std::fs::read_to_string(real.join(BENCH_FILE)).unwrap();
+    for line in lines.lines() {
+        let written: MachineBench = serde_json::from_str(line).unwrap();
+        assert_eq!(written.kind, BenchKind::DiskRead, "only what the runtime measured");
+    }
+    assert_eq!(lines.lines().count(), 1, "one line for the DiskRead");
+    assert_eq!(files(&fake), Vec::<String>::new(), "a fake probe writes nothing");
+    assert!(!unknown.join(BENCH_FILE).exists(), "no file for a result without its memory reading");
+    assert!(!failing.join(BENCH_FILE).exists(), "a failure never stands in for a good result");
+    for root in [real, fake, unknown, failing] {
+        drop(std::fs::remove_dir_all(root));
+    }
 }
