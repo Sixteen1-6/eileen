@@ -50,7 +50,7 @@
 //!   or `-linux` crate, or on `sherpa-onnx`, `ort` or `eileen-audio-win` outside the Windows
 //!   target table (check 15).
 //! - Wire types: the speech pipe's frames and JSON bodies (`eileen-contracts::speech`), also on
-//!   an engine command's stdio. The manifest is TOML read here.
+//!   an engine command's stdio, and the TOML engine manifest (`speech::EngineManifest`).
 //!
 //! # Testing
 //!
@@ -71,9 +71,9 @@
 //!
 //! # Logs and tracing
 //!
-//! - None of its own yet. WP4's spans are `speech.segment`, `turn.detect` and `tts.synth` from
-//!   `eileen_trace::names`, each taking its remote parent from the pipe's `TraceCtx`. The
-//!   supervisor logs a command engine's start and its stderr as the child `voice.engine`.
+//! - WP4's spans `speech.segment`, `turn.detect` and `tts.synth` take their remote parent from
+//!   the pipe's `TraceCtx`; none is built yet. A command engine logs as the supervisor's child
+//!   `voice.engine`, with `deadline.passed` and one warn per lost connection ([`engine`]).
 //!
 //! # Do not change without a decision record
 //!

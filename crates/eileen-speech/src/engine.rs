@@ -2,27 +2,15 @@
 //! under the name in its manifest, a voice selects that name through `voice.engines.<voice>`,
 //! and an engine is built only when a voice needs it.
 //!
-//! A manifest is a small TOML file the user installs on this machine, and parsing one starts no
-//! process. An engine that needs another runtime names a local command, which one shared adapter
-//! runs. This example describes a local bridge to an MLX model:
-//!
-//! ```toml
-//! name = "ming-3"
-//! runtime = "mlx"
-//! model = "/Users/me/models/ming-3"
-//! platforms = ["macos"]
-//! languages = ["en", "zh"]
-//! cloning = false
-//! streaming = true
-//! licence = "MIT"
-//! command = ["/Users/me/voice/ming-bridge", "--stdio"]
-//! ```
-//!
-//! A name is 1 to 64 bytes of lowercase ASCII letters, digits, `-`, `.` and `_`, starting with a
-//! letter or digit. `languages` holds the publisher's tags, or is `"any"`, and an omitted list
-//! claims no language. A command engine's `model` and executable are absolute paths, and its
-//! arguments pass as written, with no shell. A built-in engine registers in code with no
-//! `command`, and its `model` names its entry in `models.toml`.
+//! A manifest is an [`EngineManifest`] from `eileen-contracts`, whose doc shows its TOML form.
+//! The user installs one on this machine for each engine that needs another runtime, and
+//! [`parse_manifest`] reads and validates it without starting anything. A name is 1 to 64 bytes
+//! of lowercase ASCII letters, digits, `-`, `.` and `_`, starting with a letter or digit. A
+//! command engine's `model` and executable are absolute paths, and its arguments pass as written,
+//! with no shell. A command engine cannot claim `cloning` yet: its `Speak` names the voice but
+//! cannot carry the consented reference clip, so the consent checks could not cover it. A
+//! built-in engine registers in code with no `command`, and its `model` names its entry in
+//! `models.toml`.
 //!
 //! # The command protocol
 //!
@@ -41,23 +29,39 @@
 //!    values) and sample count.
 //! 3. After the last clause, it sends `SpeakDone`.
 //!
-//! When the core cancels the utterance, the adapter sends `Cancel` for its `SpeakId`. The command
-//! stops and sends `SpeakDone`, and the adapter drops anything that arrives before it. The
-//! command ignores a `Cancel` for an utterance it has finished. Each clause has 60 s, the first
-//! clause after a start 120 s more to load the model, and `SpeakDone` 500 ms after the last
-//! clause or a `Cancel`. A command that misses the cancel's deadline is stopped and started
-//! again for the next utterance. A frame out of order, any other missed deadline or a closed
-//! pipe is a failure, which stops the command. The next utterance starts it again, at once if it
-//! died while idle, at most three times in ten minutes; after that the engine reports
-//! [`EngineError::GaveUp`] until it is built again.
+//! When the core cancels the utterance, through the [`Cancel`] signal or the sink, the adapter
+//! sends `Cancel` for its `SpeakId` at once, whether or not any audio has come, and drops
+//! anything that arrives before the command answers with `SpeakDone`. The command ignores a
+//! `Cancel` for an utterance it has finished. Each clause has 60 s, and the first clause after a
+//! start 120 s more to load the model. `SpeakDone` has 500 ms after the last clause or a
+//! `Cancel`, so the command reads its input while it renders a clause. A command that has sent
+//! no audio since it started may read the `Cancel` only once its model has loaded: it keeps the
+//! load's deadline, so a cancel does not throw the load away. A command that misses the cancel's
+//! deadline, or whose utterance the caller drops, is stopped and started again for the next
+//! utterance without counting as a failure. An utterance cancelled before it starts sends
+//! nothing. A frame out of order, any other missed deadline or a closed pipe is a failure, which
+//! stops the command. The next utterance starts it again, at once if it died while idle, at most
+//! three times in ten minutes; after that the engine reports [`EngineError::GaveUp`] until it is
+//! built again.
+//!
+//! # Logs
+//!
+//! The supervisor logs a command's start and its standard error as the child `voice.engine`.
+//! Each wait on the command that passes its deadline logs `deadline.passed` with `call`
+//! (`voice.engine.write`, `.clause`, `.done` or `.cancel`) and the wait's whole limit in
+//! `deadline_ms`. Each lost connection logs "voice engine connection lost" at warn with the
+//! `error` (`Start`, `Exited`, `Malformed` or `Timeout`), the number of restarts the engine has
+//! been granted since it was built (`restarts`) and `gave_up`. A command stopped because it did
+//! not acknowledge a cancel logs one warn line.
 
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::pin::Pin;
 
-use eileen_contracts::ids::{Personal, SpeakId, TraceCtx};
-use eileen_contracts::speech::LanguageSupport;
+use eileen_contracts::connectors::Platform;
+use eileen_contracts::ids::{SpeakId, TraceCtx};
+use eileen_contracts::speech::{EngineManifest, LanguageSupport};
 
 mod command;
 
@@ -96,6 +100,11 @@ impl fmt::Debug for Utterance<'_> {
     }
 }
 
+/// The core's cancel for one utterance: it turns `true` when the core cancels the utterance, and
+/// the engine stops without waiting for its next chunk. A sender dropped before that cancels
+/// nothing.
+pub type Cancel = tokio::sync::watch::Receiver<bool>;
+
 /// What an engine hands to playback, in order. Returning `false` from the sink cancels the
 /// utterance, and no chunk follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +124,9 @@ pub enum Chunk<'a> {
         samples: u32,
         /// Its synthesis time divided by its audio duration, per mille.
         rtf_per_mille: u16,
+        /// The first clause since the engine started, before any audio had come from it, so its
+        /// time includes loading the model and says little about the engine's speed.
+        cold: bool,
     },
 }
 
@@ -126,11 +138,11 @@ pub enum Synthesis {
         /// The utterance's synthesis time divided by its audio duration, per mille, as in
         /// `VoiceEvent::Health`.
         rtf_per_mille: u16,
-        /// The engine started for this utterance, so the time includes loading its model and
-        /// says little about its speed.
+        /// No audio had come from the engine since it started, so the time includes loading
+        /// its model and says little about its speed.
         cold: bool,
     },
-    /// The sink cancelled it, and the engine acknowledged.
+    /// The core cancelled it: the engine acknowledged, was stopped, or never started.
     Cancelled,
 }
 
@@ -165,15 +177,20 @@ pub type SynthFuture<'a> =
 /// The sink an engine hands its chunks to.
 pub type Sink<'a> = dyn FnMut(Chunk<'_>) -> bool + Send + 'a;
 
-/// A reusable voice engine: clauses in, PCM chunks out, cancellation through the sink, and a
-/// measured real-time factor. It may run in this process or over a supervised pipe.
+/// A reusable voice engine: clauses in, PCM chunks out, cancellation through a signal or the
+/// sink, and a measured real-time factor. It may run in this process or over a supervised pipe.
 pub trait Synth: Send {
     /// Language support as reported by the model's publisher.
     fn languages(&self) -> &LanguageSupport;
 
-    /// Synthesizes the utterance clause by clause into `sink`.
-    fn speak<'a>(&'a mut self, utterance: Utterance<'a>, sink: &'a mut Sink<'a>)
-    -> SynthFuture<'a>;
+    /// Synthesizes the utterance clause by clause into `sink`, until it ends or `cancel` turns
+    /// `true`.
+    fn speak<'a>(
+        &'a mut self,
+        utterance: Utterance<'a>,
+        cancel: Cancel,
+        sink: &'a mut Sink<'a>,
+    ) -> SynthFuture<'a>;
 }
 
 /// Registration, selection, startup and synthesis failures. They name no command argument or
@@ -221,105 +238,70 @@ pub enum EngineError {
     GaveUp,
 }
 
-/// A local command: an absolute executable and literal arguments.
-#[derive(Debug)]
-struct Command {
-    program: PathBuf,
-    args: Vec<String>,
+/// Parses and validates a manifest of up to 16 KiB of TOML.
+pub fn parse_manifest(text: &str) -> Result<EngineManifest, EngineError> {
+    if text.len() > MANIFEST_MAX {
+        return Err(EngineError::Invalid("size"));
+    }
+    let manifest =
+        toml::from_str::<EngineManifest>(text).map_err(|_| EngineError::Invalid("TOML"))?;
+    validate(&manifest)?;
+    Ok(manifest)
 }
 
-/// Validated engine metadata.
-#[derive(Debug)]
-pub struct EngineManifest {
-    /// The value `voice.engines.<voice>` selects.
-    pub name: String,
-    /// The runtime that loads the model, for example `mlx` or `ort`.
-    pub runtime: String,
-    /// An absolute path for a command engine, or the entry in `models.toml` for a built-in one.
-    pub model: Personal<String>,
-    /// Supported operating systems, named as in `std::env::consts::OS`.
-    pub platforms: Vec<String>,
-    /// The publisher's language tags.
-    pub languages: LanguageSupport,
-    /// Whether the engine can speak in a consented, cloned voice.
-    pub cloning: bool,
-    /// Whether the engine can emit PCM before it finishes a clause.
-    pub streaming: bool,
-    /// The model's terms.
-    pub licence: String,
-    command: Option<Personal<Command>>,
+/// Checks what the manifest's types cannot: names, blank text, paths and capabilities.
+fn validate(manifest: &EngineManifest) -> Result<(), EngineError> {
+    if !is_name(&manifest.name) {
+        return Err(EngineError::Invalid("name"));
+    }
+    for (key, text) in [
+        ("runtime", &manifest.runtime),
+        ("model", manifest.model.get()),
+        ("licence", &manifest.licence),
+    ] {
+        if !valid(text) {
+            return Err(EngineError::Invalid(key));
+        }
+    }
+    if manifest.platforms.is_empty() {
+        return Err(EngineError::Invalid("platforms"));
+    }
+    if let LanguageSupport::Listed(tags) = &manifest.languages
+        && !tags.iter().all(|tag| valid(tag))
+    {
+        return Err(EngineError::Invalid("languages"));
+    }
+    if let Some(command) = &manifest.command {
+        let Some((program, args)) = command.get().split_first() else {
+            return Err(EngineError::Invalid("command"));
+        };
+        if !valid(program)
+            || !Path::new(program).is_absolute()
+            || args.iter().any(|arg| arg.contains('\0'))
+        {
+            return Err(EngineError::Invalid("command"));
+        }
+        if !Path::new(manifest.model.get()).is_absolute() {
+            return Err(EngineError::Invalid("model"));
+        }
+        // `Speak` cannot carry the consented reference clip to a command.
+        if manifest.cloning {
+            return Err(EngineError::Invalid("cloning"));
+        }
+    }
+    Ok(())
 }
 
-impl EngineManifest {
-    /// Parses and validates up to 16 KiB of TOML.
-    pub fn parse(text: &str) -> Result<Self, EngineError> {
-        if text.len() > MANIFEST_MAX {
-            return Err(EngineError::Invalid("size"));
-        }
-        let mut table =
-            toml::from_str::<toml::Table>(text).map_err(|_| EngineError::Invalid("TOML"))?;
-        let command = table.remove("command").map(command_line).transpose()?.map(Personal::new);
-        let languages = match table.remove("languages") {
-            Some(toml::Value::String(any)) if any == "any" => LanguageSupport::Any,
-            Some(list) => LanguageSupport::Listed(strings(list, "languages")?),
-            None => LanguageSupport::Listed(Vec::new()),
-        };
-        let mut take = |key| table.remove(key).ok_or(EngineError::Invalid(key));
-        let manifest = Self {
-            name: string(take("name")?, "name")?,
-            runtime: string(take("runtime")?, "runtime")?,
-            model: Personal::new(string(take("model")?, "model")?),
-            platforms: strings(take("platforms")?, "platforms")?,
-            languages,
-            cloning: take("cloning")?.as_bool().ok_or(EngineError::Invalid("cloning"))?,
-            streaming: take("streaming")?.as_bool().ok_or(EngineError::Invalid("streaming"))?,
-            licence: string(take("licence")?, "licence")?,
-            command,
-        };
-        if !table.is_empty() {
-            return Err(EngineError::Invalid("unknown field"));
-        }
-        manifest.validate()?;
-        Ok(manifest)
-    }
-
-    fn validate(&self) -> Result<(), EngineError> {
-        if !is_name(&self.name) {
-            return Err(EngineError::Invalid("name"));
-        }
-        for (key, text) in
-            [("runtime", &self.runtime), ("model", self.model.get()), ("licence", &self.licence)]
-        {
-            if !valid(text) {
-                return Err(EngineError::Invalid(key));
-            }
-        }
-        if self.platforms.is_empty()
-            || self.platforms.iter().any(|os| !matches!(os.as_str(), "windows" | "linux" | "macos"))
-        {
-            return Err(EngineError::Invalid("platforms"));
-        }
-        if let LanguageSupport::Listed(tags) = &self.languages
-            && !tags.iter().all(|tag| valid(tag))
-        {
-            return Err(EngineError::Invalid("languages"));
-        }
-        if let Some(command) = &self.command {
-            let command = command.get();
-            if !command.program.is_absolute() || !command.args.iter().all(|arg| !arg.contains('\0'))
-            {
-                return Err(EngineError::Invalid("command"));
-            }
-            if !Path::new(self.model.get()).is_absolute() {
-                return Err(EngineError::Invalid("model"));
-            }
-        }
-        Ok(())
-    }
-
-    /// Whether this engine runs on the current operating system.
-    fn runs_here(&self) -> bool {
-        self.platforms.iter().any(|os| os == std::env::consts::OS)
+/// The operating system this build runs on.
+const fn this_platform() -> Option<Platform> {
+    if cfg!(windows) {
+        Some(Platform::Windows)
+    } else if cfg!(target_os = "linux") {
+        Some(Platform::Linux)
+    } else if cfg!(target_os = "macos") {
+        Some(Platform::MacOs)
+    } else {
+        None
     }
 }
 
@@ -334,28 +316,6 @@ fn is_name(text: &str) -> bool {
 /// Nonblank text with no NUL.
 fn valid(text: &str) -> bool {
     !text.trim().is_empty() && !text.contains('\0')
-}
-
-fn string(value: toml::Value, key: &'static str) -> Result<String, EngineError> {
-    value.try_into().map_err(|_| EngineError::Invalid(key))
-}
-
-/// An executable and its arguments, which may be blank.
-fn command_line(value: toml::Value) -> Result<Command, EngineError> {
-    let list: Vec<String> = value.try_into().map_err(|_| EngineError::Invalid("command"))?;
-    let (program, args) = list.split_first().ok_or(EngineError::Invalid("command"))?;
-    if !valid(program) {
-        return Err(EngineError::Invalid("command"));
-    }
-    Ok(Command { program: program.into(), args: args.to_vec() })
-}
-
-fn strings(value: toml::Value, key: &'static str) -> Result<Vec<String>, EngineError> {
-    let list: Vec<String> = value.try_into().map_err(|_| EngineError::Invalid(key))?;
-    if list.is_empty() || !list.iter().all(|s| valid(s)) {
-        return Err(EngineError::Invalid(key));
-    }
-    Ok(list)
 }
 
 /// What a voice needs from its engine.
@@ -396,7 +356,7 @@ impl Registry {
     }
 
     fn insert(&mut self, manifest: EngineManifest, build: Factory) -> Result<(), EngineError> {
-        manifest.validate()?;
+        validate(&manifest)?;
         let Entry::Vacant(slot) = self.entries.entry(manifest.name.clone()) else {
             return Err(EngineError::Duplicate);
         };
@@ -415,14 +375,14 @@ impl Registry {
     /// The settings flow keeps the old engine and shows the error when this fails.
     pub fn check(&self, name: &str, needs: Needs) -> Result<&EngineManifest, EngineError> {
         let manifest = self.manifest(name).ok_or(EngineError::Unknown)?;
-        if !manifest.runs_here() {
+        if !this_platform().is_some_and(|here| manifest.platforms.contains(&here)) {
             return Err(EngineError::Platform);
         }
         if needs.cloning && !manifest.cloning {
             return Err(EngineError::Capability);
         }
         if let Some(command) = &manifest.command {
-            if !command.get().program.is_file() {
+            if !command.get().first().is_some_and(|program| Path::new(program).is_file()) {
                 return Err(EngineError::CommandMissing);
             }
             if !Path::new(manifest.model.get()).exists() {

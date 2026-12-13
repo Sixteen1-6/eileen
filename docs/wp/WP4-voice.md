@@ -276,22 +276,31 @@ encode and decode to the same value, since JSON spacing can change. In `eileen-s
 for one seed of every kind. The ten-minute Linux fuzz run for acceptance 8 is still due.
 
 `wp4/voice-engine-registry` builds decision D94 (#249) in `eileen-speech::engine`. `Synth`
-takes an utterance's clauses and hands PCM and an end per clause to a sink that can cancel, with
-the real-time factor per clause and per utterance, and `Pace` applies section 2.8's 0.8 and 0.9
-thresholds. The `Registry` registers each engine under its manifest's name, and `check` gives
-the reason an engine cannot serve a voice: unknown, wrong platform, no cloning, command missing
-or model missing. One adapter runs a registered command through the supervisor on the first
+takes an utterance's clauses and a cancel signal and hands PCM and an end per clause to a sink
+that can also cancel, with the real-time factor per clause and per utterance, the first clause
+after a start marked cold because its time includes loading the model; `Pace` applies section
+2.8's 0.8 and 0.9 thresholds. `parse_manifest` reads a manifest into
+`eileen_contracts::speech::EngineManifest`, which the amendment `amend/voice-engine-manifest`
+adds. The `Registry` registers each engine under its name, and `check` gives the reason an
+engine cannot serve a voice: unknown, wrong platform, no cloning, command missing or model
+missing. A command engine cannot claim cloning yet, since its `Speak` cannot carry the consented
+reference clip. One adapter runs a registered command through the supervisor on the first
 utterance and reuses it. It speaks the speech pipe's own frames over stdio: `Speak` with the
-core's `SpeakId`, PCM per clause number, `ClauseReady`, `SpeakDone` and `Cancel`. It bounds every
-wait, gives a fresh start 120 s more to load its model and marks that utterance's speed as cold,
-drops late PCM, replaces a command that cannot stop within 500 ms of a cancel without counting
-a failure, and restarts a failed command at most three times in ten minutes. Evidence:
-`engine::command::tests` plays a fake engine written in Rust over an in-memory pipe (a clause
-round trip, cancel mid-clause, an engine that exits, one that keeps exiting and one that died
-while idle, malformed frames, an engine slower than real time, a stall), and `it::engines` runs
-a real supervised process that exits. Still to do: the manifest type moves to
-`eileen-contracts` in an amendment (section 2.8 places it there, and the crate is WP0's), and
-the speech series wires the registry to `voice.engines`, `VoiceRealtime` and the watchdog.
+core's `SpeakId`, PCM per clause number, `ClauseReady`, `SpeakDone` and `Cancel`, which goes out
+as soon as the core cancels, whether or not audio has come. It bounds every wait and logs each
+missed deadline as `deadline.passed`, gives a fresh start 120 s more to load its model, drops
+late PCM, replaces a command that cannot stop within 500 ms of a cancel, or whose utterance the
+caller drops, without counting a failure, and restarts a failed command at most three times in
+ten minutes, logging each lost connection with its error and restart count. A command that has
+sent no audio since it started keeps the load's deadline to answer a cancel, so a barge-in does
+not throw its load away. Evidence: `engine::command::tests` plays a fake engine written in Rust
+over an in-memory pipe (a clause round trip, a cancel during the load, mid-clause and halfway
+through a frame, an utterance cancelled before it starts, a dropped utterance, an engine that
+exits, one that keeps exiting and one that died while idle, malformed frames, an engine slower
+than real time, a stall, the logs and the command's environment), and `it::engines` runs a real
+supervised process that exits. Still to do: a protocol amendment that carries the consented
+reference to a command engine, so that command engines can clone, and the speech series wires
+the registry to `voice.engines`, `VoiceRealtime` and the watchdog.
 
 The speech series has not opened yet. When it does, `tts.synth` cannot take its remote `speak`
 parent from the command frame, since the audio component sends `span` 0 until the plan settles
@@ -704,12 +713,24 @@ Since that planning note, work has begun on two parts of the speech series.
   amends section 4.6 with a clippy run over libraries and binaries alone, the one check of the
   configuration that ships.
 - An external voice engine's command speaks the speech pipe's own frames over stdio, so the
-  types that cross its pipes are already in `eileen-contracts` and the pinned `speech` module
-  is unchanged. A `Speak` carries the core's `SpeakId` and the whole utterance, and a clause's
-  number is its place in `clauses`; PCM frames carry both, and `ClauseReady` and `SpeakDone` keep
-  their speech pipe meanings, as the end of a clause and of the utterance. `Synth` therefore takes
-  an utterance, not one clause. Section 2.8 asks for the clause number on the wire, which a
-  one-clause `Speak` cannot carry without a new contract type.
+  frame types that cross its pipes are already in `eileen-contracts`. The manifest file's type,
+  `speech::EngineManifest`, joins them through the amendment `amend/voice-engine-manifest`, the
+  only change to the pinned `speech` module; `eileen-speech` keeps the checks its fields' types
+  cannot express (names, blank text, absolute paths). A `Speak` carries the core's `SpeakId`
+  and the whole utterance, and a clause's number is its place in `clauses`; PCM frames carry
+  both, and `ClauseReady` and `SpeakDone` keep their speech pipe meanings, as the end of a clause
+  and of the utterance. `Synth` therefore takes an utterance, not one clause. Section 2.8 asks
+  for the clause number on the wire, which a one-clause `Speak` cannot carry without a new
+  contract type.
+- `Synth::speak` takes a cancel signal next to the sink, so a barge-in reaches an engine at once,
+  even while it loads its model or renders a clause that streams nothing, and an external engine
+  does not change how a reply is interrupted (D94). A command must therefore read its input
+  while it renders, and the protocol doc says so. One still loading its model may answer only
+  when the load ends, so until its first audio it keeps the load's deadline rather than 500 ms.
+- A command engine's manifest may not claim cloning: `Speak` names the voice but cannot carry
+  the consented reference in `voices\<name>\`, and a command that read that folder itself would
+  sit outside section 2.8's consent checks. A later amendment that carries the reference lifts
+  the refusal.
 
 ## Outcome
 

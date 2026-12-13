@@ -2,19 +2,22 @@
 //! parent module's doc. The command starts through the supervisor on the first utterance, and
 //! any failure drops it, which kills its process tree.
 
+use std::ffi::OsString;
+use std::ops::ControlFlow;
 use std::time::Duration;
 
 use eileen_contracts::ids::{SpeakId, TraceCtx};
 use eileen_contracts::speech::{
-    Frame, FrameBody, FrameReader, LanguageSupport, PcmHeader, SpeechCmd, SpeechCommandFrame,
-    SpeechEventFrame, VoiceEvent,
+    EngineManifest, Frame, FrameBody, FrameReader, LanguageSupport, PcmHeader, SpeechCmd,
+    SpeechCommandFrame, SpeechEventFrame, VoiceEvent,
 };
 use eileen_supervisor::watch::{RestartDecision, RestartPolicy, Restarts};
 use eileen_supervisor::{Child, ChildSpec};
+use eileen_trace::names;
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWrite, AsyncWriteExt as _, BufReader};
 use tokio::time::{Instant, timeout_at};
 
-use super::{Chunk, EngineError, EngineManifest, Sink, Synth, SynthFuture, Synthesis, Utterance};
+use super::{Cancel, Chunk, EngineError, Sink, Synth, SynthFuture, Synthesis, Utterance};
 
 #[cfg(test)]
 mod tests;
@@ -47,15 +50,26 @@ const RESTARTS: RestartPolicy = RestartPolicy {
 
 /// The [`super::Factory`] of every command engine. Nothing starts until the first utterance.
 pub(super) fn build(manifest: &EngineManifest) -> Result<Box<dyn Synth>, EngineError> {
-    let command = manifest.command.as_ref().ok_or(EngineError::Invalid("command"))?.get();
-    let passed_on =
-        PASSED_ON.iter().filter_map(|name| std::env::var_os(name).map(|value| (*name, value)));
-    let mut spec = ChildSpec::new("voice.engine", &command.program)
-        .args(&command.args)
-        .envs(passed_on)
-        .envs([("EILEEN_VOICE_MODEL", manifest.model.get())]);
-    spec.env_clear = true;
+    let command = manifest.command.as_ref().ok_or(EngineError::Invalid("command"))?;
+    let spec = spec(command.get(), manifest.model.get(), |name| std::env::var_os(name))?;
     Ok(Box::new(CommandSynth::new(manifest.languages.clone(), Supervised(spec))))
+}
+
+/// How the command starts: its executable and arguments as the manifest gives them, in an empty
+/// environment given only the model's path and those of `PASSED_ON` that `inherited` holds.
+fn spec(
+    command: &[String],
+    model: &str,
+    inherited: impl Fn(&str) -> Option<OsString>,
+) -> Result<ChildSpec, EngineError> {
+    let (program, args) = command.split_first().ok_or(EngineError::Invalid("command"))?;
+    let passed_on = PASSED_ON.iter().filter_map(|name| inherited(name).map(|value| (*name, value)));
+    let mut spec = ChildSpec::new("voice.engine", program)
+        .args(args)
+        .envs(passed_on)
+        .envs([("EILEEN_VOICE_MODEL", model)]);
+    spec.env_clear = true;
+    Ok(spec)
 }
 
 /// Opens a fresh connection to the engine.
@@ -81,19 +95,35 @@ struct CommandSynth<L> {
     launcher: L,
     pipe: Option<Pipe>,
     restarts: Restarts,
+    /// Restarts granted since the engine was built.
+    restarted: u32,
     gave_up: bool,
 }
 
 impl<L: Launch> CommandSynth<L> {
     fn new(languages: LanguageSupport, launcher: L) -> Self {
-        Self { languages, launcher, pipe: None, restarts: Restarts::new(RESTARTS), gave_up: false }
+        Self {
+            languages,
+            launcher,
+            pipe: None,
+            restarts: Restarts::new(RESTARTS),
+            restarted: 0,
+            gave_up: false,
+        }
     }
 
-    /// Counts a connection, opened at `started`, that failed.
-    fn lost(&mut self, started: Instant) {
-        if let RestartDecision::GiveUp { .. } = self.restarts.on_exit(started, Instant::now()) {
-            self.gave_up = true;
+    /// Counts a connection, opened at `started`, that failed with `error`, and logs it.
+    fn lost(&mut self, started: Instant, error: EngineError) {
+        match self.restarts.on_exit(started, Instant::now()) {
+            RestartDecision::After(_) => self.restarted = self.restarted.saturating_add(1),
+            RestartDecision::GiveUp { .. } => self.gave_up = true,
         }
+        tracing::warn!(
+            ?error,
+            restarts = self.restarted,
+            gave_up = self.gave_up,
+            "voice engine connection lost"
+        );
     }
 }
 
@@ -105,6 +135,7 @@ impl<L: Launch> Synth for CommandSynth<L> {
     fn speak<'a>(
         &'a mut self,
         utterance: Utterance<'a>,
+        mut cancel: Cancel,
         sink: &'a mut Sink<'a>,
     ) -> SynthFuture<'a> {
         Box::pin(async move {
@@ -115,24 +146,35 @@ impl<L: Launch> Synth for CommandSynth<L> {
                 if self.gave_up {
                     return Err(EngineError::GaveUp);
                 }
+                // An utterance the core has already cancelled starts nothing.
+                let cancelled = *cancel.borrow();
+                if cancelled {
+                    return Ok(Synthesis::Cancelled);
+                }
                 let (mut pipe, kept) = match self.pipe.take() {
                     Some(pipe) => (pipe, true),
-                    None => {
-                        (self.launcher.launch().inspect_err(|_| self.lost(Instant::now()))?, false)
-                    }
+                    None => (
+                        self.launcher
+                            .launch()
+                            .inspect_err(|&error| self.lost(Instant::now(), error))?,
+                        false,
+                    ),
                 };
                 // The pipe stays out of `self` across the await, so a dropped future, a partial
                 // write or a bad reply kills the command and never leaves stale PCM behind.
-                match pipe.exchange(&utterance, &request, sink).await {
+                match pipe.exchange(&utterance, &request, &mut cancel, sink).await {
                     Ok(Ended::Reply(done)) => {
                         self.pipe = Some(pipe);
                         return Ok(done);
                     }
-                    // The sink already stopped the audio. A command that cannot stop in time is
-                    // replaced on the next utterance, but it has not failed.
-                    Ok(Ended::Unacknowledged) => return Ok(Synthesis::Cancelled),
+                    // The audio already stopped. A command that cannot stop in time is replaced
+                    // on the next utterance, but it has not failed.
+                    Ok(Ended::Unacknowledged) => {
+                        tracing::warn!("voice engine did not acknowledge a cancel and was stopped");
+                        return Ok(Synthesis::Cancelled);
+                    }
                     Err(error) => {
-                        self.lost(pipe.started);
+                        self.lost(pipe.started, error);
                         let died_idle = kept && error == EngineError::Exited && !pipe.heard;
                         if !(retry && died_idle) {
                             return Err(error);
@@ -173,6 +215,45 @@ fn encode(ctx: TraceCtx, cmd: SpeechCmd) -> Result<Vec<u8>, EngineError> {
         .map_err(|_| EngineError::Utterance)
 }
 
+/// One deadline on the engine: when its limit began, and when it ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Wait {
+    from: Instant,
+    until: Instant,
+}
+
+impl Wait {
+    fn new(from: Instant, limit: Duration) -> Self {
+        Self { from, until: from + limit }
+    }
+}
+
+/// A wait on the engine that passed its deadline.
+struct Missed;
+
+/// Waits for `future` until the deadline. Past it, logs `deadline.passed` with the whole limit,
+/// as `eileen_supervisor::watch::with_deadline` does. Tokio polls the future before the timer, so
+/// a future that is ready only at the deadline misses it too.
+async fn until<F: Future>(call: &'static str, wait: Wait, future: F) -> Result<F::Output, Missed> {
+    match timeout_at(wait.until, future).await {
+        Ok(output) if Instant::now() < wait.until => Ok(output),
+        _ => {
+            let limit = wait.until.saturating_duration_since(wait.from);
+            let deadline_ms = u64::try_from(limit.as_millis()).unwrap_or(u64::MAX);
+            tracing::warn!(name: names::DEADLINE_PASSED, call, deadline_ms);
+            Err(Missed)
+        }
+    }
+}
+
+/// Resolves once the core cancels the utterance, and never once nobody can.
+async fn cancelled(cancel: &mut Cancel) {
+    let unreachable = cancel.wait_for(|&cancelled| cancelled).await.is_err();
+    if unreachable {
+        std::future::pending::<()>().await;
+    }
+}
+
 /// Synthesis time over audio duration, per mille, saturating.
 fn factor(elapsed: Duration, samples: u64) -> u16 {
     let per_mille = elapsed.as_nanos() * u128::from(RATE) / u128::from(samples.max(1)) / 1_000_000;
@@ -184,6 +265,8 @@ struct Reply<'u> {
     speak: SpeakId,
     clauses: &'u [String],
     start: Instant,
+    /// No audio had come on the connection, so its first clause includes loading the model.
+    cold: bool,
     clause: usize,
     clause_start: Instant,
     clause_samples: u32,
@@ -191,11 +274,12 @@ struct Reply<'u> {
 }
 
 impl<'u> Reply<'u> {
-    const fn new(utterance: &Utterance<'u>, start: Instant) -> Self {
+    const fn new(utterance: &Utterance<'u>, start: Instant, cold: bool) -> Self {
         Self {
             speak: utterance.speak,
             clauses: utterance.clauses,
             start,
+            cold,
             clause: 0,
             clause_start: start,
             clause_samples: 0,
@@ -240,10 +324,11 @@ impl<'u> Reply<'u> {
         }
         let rtf_per_mille =
             factor(now.saturating_duration_since(self.clause_start), u64::from(samples));
+        let cold = self.cold && self.clause == 0;
         self.clause += 1;
         self.clause_start = now;
         self.clause_samples = 0;
-        Ok(Chunk::ClauseEnd { clause, samples, rtf_per_mille })
+        Ok(Chunk::ClauseEnd { clause, samples, rtf_per_mille, cold })
     }
 
     const fn finished(&self) -> bool {
@@ -251,13 +336,7 @@ impl<'u> Reply<'u> {
     }
 
     /// Ends the utterance. Only a cancelled one may end before its last clause.
-    fn done(
-        &self,
-        speak: SpeakId,
-        cancelled: bool,
-        cold: bool,
-        now: Instant,
-    ) -> Result<Ended, EngineError> {
+    fn done(&self, speak: SpeakId, cancelled: bool, now: Instant) -> Result<Ended, EngineError> {
         if speak != self.speak || !(cancelled || self.finished()) {
             return Err(EngineError::Malformed);
         }
@@ -265,7 +344,7 @@ impl<'u> Reply<'u> {
             return Ok(Ended::Reply(Synthesis::Cancelled));
         }
         let rtf_per_mille = factor(now.saturating_duration_since(self.start), self.total);
-        Ok(Ended::Reply(Synthesis::Complete { rtf_per_mille, cold }))
+        Ok(Ended::Reply(Synthesis::Complete { rtf_per_mille, cold: self.cold }))
     }
 }
 
@@ -281,8 +360,13 @@ enum Ended {
 struct Pipe {
     read: BufReader<Box<dyn AsyncRead + Send + Unpin>>,
     write: Box<dyn AsyncWrite + Send + Unpin>,
+    /// Kept across reads, so a read given up for a cancel loses no part of a frame.
+    reader: FrameReader,
+    /// The reader holds part of a frame.
+    partial: bool,
     started: Instant,
-    /// No utterance has finished on this connection yet, so its model may still be loading.
+    /// No audio has come on this connection yet, so its model may still be loading. A
+    /// `SpeakDone` that acknowledges a cancel does not count: an engine can send one mid-load.
     cold: bool,
     /// The current exchange has read a frame.
     heard: bool,
@@ -299,6 +383,8 @@ impl Pipe {
         Self {
             read: BufReader::new(Box::new(read)),
             write: Box::new(write),
+            reader: FrameReader::for_core_after_hello(),
+            partial: false,
             started: Instant::now(),
             cold: true,
             heard: false,
@@ -306,17 +392,21 @@ impl Pipe {
         }
     }
 
-    /// Reads one frame. The codec checks each length before it reserves a body.
+    /// Reads one frame. The codec checks each length before it reserves a body. Only the read
+    /// itself awaits, so dropping this future loses nothing.
     async fn receive(&mut self) -> Result<FrameBody, EngineError> {
-        let mut reader = FrameReader::for_core_after_hello();
-        let mut partial = false;
         loop {
             let bytes = self.read.fill_buf().await.map_err(|_| EngineError::Exited)?;
             if bytes.is_empty() {
-                return Err(if partial { EngineError::Malformed } else { EngineError::Exited });
+                return Err(if self.partial {
+                    EngineError::Malformed
+                } else {
+                    EngineError::Exited
+                });
             }
-            let (used, frame) = reader.feed(bytes).map_err(|_| EngineError::Malformed)?;
+            let (used, frame) = self.reader.feed(bytes).map_err(|_| EngineError::Malformed)?;
             self.read.consume(used);
+            self.partial = frame.is_none();
             if let Some(frame) = frame {
                 self.heard = true;
                 if frame.seq != 0 || frame.turn != [0; 16] || frame.source != 0 {
@@ -324,93 +414,128 @@ impl Pipe {
                 }
                 return Ok(frame.body);
             }
-            partial = true;
         }
     }
 
-    async fn send(&mut self, deadline: Instant, bytes: &[u8]) -> Result<(), EngineError> {
-        timeout_at(deadline, async {
+    async fn send(&mut self, wait: Wait, bytes: &[u8]) -> Result<(), EngineError> {
+        until("voice.engine.write", wait, async {
             self.write.write_all(bytes).await?;
             self.write.flush().await
         })
         .await
-        .map_err(|_| EngineError::Timeout)?
+        .map_err(|Missed| EngineError::Timeout)?
         .map_err(|_| EngineError::Exited)
     }
 
-    /// Sends the utterance and hands its PCM to `sink` clause by clause until `SpeakDone`.
+    /// Sends `Cancel` for the utterance; `false` when the engine is gone or cannot take it in
+    /// time.
+    async fn cancel(&mut self, utterance: &Utterance<'_>, wait: Wait) -> Result<bool, EngineError> {
+        let cancel = encode(utterance.ctx, SpeechCmd::Cancel { speak: utterance.speak })?;
+        match self.send(wait, &cancel).await {
+            Ok(()) => Ok(true),
+            Err(EngineError::Exited | EngineError::Timeout) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Takes one frame of the reply and hands its audio or clause end to `sink` unless the
+    /// utterance is cancelling: `Continue` with whether it still plays, or `Break` at its end.
+    fn on_frame(
+        &mut self,
+        reply: &mut Reply<'_>,
+        body: FrameBody,
+        cancelling: bool,
+        wait: &mut Wait,
+        sink: &mut Sink<'_>,
+    ) -> Result<ControlFlow<Ended, bool>, EngineError> {
+        let now = Instant::now();
+        let keep = match body {
+            FrameBody::Pcm { header, samples } => {
+                reply.pcm(&header, &samples)?;
+                self.cold = false;
+                cancelling || sink(Chunk::Pcm { clause: header.clause, samples: &samples })
+            }
+            FrameBody::Event(SpeechEventFrame {
+                event: VoiceEvent::ClauseReady { speak, clause, chars, samples },
+                ..
+            }) => {
+                let end = reply.clause_ready(speak, clause, chars, samples, now)?;
+                if !cancelling {
+                    *wait = Wait::new(now, if reply.finished() { ACK_LIMIT } else { CLAUSE_LIMIT });
+                }
+                cancelling || sink(end)
+            }
+            FrameBody::Event(SpeechEventFrame {
+                event: VoiceEvent::SpeakDone { speak }, ..
+            }) => {
+                return reply.done(speak, cancelling, now).map(ControlFlow::Break);
+            }
+            FrameBody::Audio(_)
+            | FrameBody::Command(_)
+            | FrameBody::Event(_)
+            | FrameBody::Ping
+            | FrameBody::Pong
+            | FrameBody::Hello(_) => return Err(EngineError::Malformed),
+        };
+        Ok(ControlFlow::Continue(keep))
+    }
+
+    /// Sends the utterance and hands its PCM to `sink` clause by clause until `SpeakDone`. A
+    /// cancel, from `cancel` or the sink, sends `Cancel` at once and drops what follows.
     async fn exchange(
         &mut self,
         utterance: &Utterance<'_>,
         request: &[u8],
+        cancel: &mut Cancel,
         sink: &mut Sink<'_>,
     ) -> Result<Ended, EngineError> {
         let start = Instant::now();
         let cold = self.cold;
-        let mut deadline = start + if cold { CLAUSE_LIMIT + LOAD_LIMIT } else { CLAUSE_LIMIT };
+        let mut wait =
+            Wait::new(start, if cold { CLAUSE_LIMIT + LOAD_LIMIT } else { CLAUSE_LIMIT });
         self.heard = false;
-        self.send(deadline, request).await?;
-        let mut reply = Reply::new(utterance, start);
-        let mut cancelled = false;
+        self.send(wait, request).await?;
+        let mut reply = Reply::new(utterance, start, cold);
+        let mut cancelling = false;
         loop {
-            let body = match timeout_at(deadline, self.receive()).await {
-                Ok(Ok(body)) => body,
-                Ok(Err(EngineError::Exited)) | Err(_) if cancelled => {
+            let call = match (cancelling, reply.finished()) {
+                (true, _) => "voice.engine.cancel",
+                (false, true) => "voice.engine.done",
+                (false, false) => "voice.engine.clause",
+            };
+            // A cancel goes out before a frame that is ready with it can reach playback, but it
+            // cannot excuse an engine that has already missed its deadline.
+            let live = !cancelling && Instant::now() < wait.until;
+            let received = tokio::select! {
+                biased;
+                () = cancelled(cancel), if live => None,
+                received = until(call, wait, self.receive()) => Some(received),
+            };
+            let keep = match received {
+                None => false,
+                Some(Ok(Ok(body))) => {
+                    match self.on_frame(&mut reply, body, cancelling, &mut wait, sink)? {
+                        ControlFlow::Continue(keep) => keep,
+                        ControlFlow::Break(ended) => return Ok(ended),
+                    }
+                }
+                Some(Ok(Err(EngineError::Exited)) | Err(Missed)) if cancelling => {
                     return Ok(Ended::Unacknowledged);
                 }
-                Ok(Err(error)) => return Err(error),
-                Err(_) => return Err(EngineError::Timeout),
+                Some(Ok(Err(error))) => return Err(error),
+                Some(Err(Missed)) => return Err(EngineError::Timeout),
             };
-            // Tokio polls the read first. When a frame and the timer are both ready, the
-            // deadline still wins before any audio reaches playback.
-            let now = Instant::now();
-            if now >= deadline {
-                return if cancelled {
-                    Ok(Ended::Unacknowledged)
-                } else {
-                    Err(EngineError::Timeout)
-                };
-            }
-            let keep = match body {
-                FrameBody::Pcm { header, samples } => {
-                    reply.pcm(&header, &samples)?;
-                    cancelled || sink(Chunk::Pcm { clause: header.clause, samples: &samples })
+            if !keep && !cancelling {
+                cancelling = true;
+                // A command that has sent no audio yet may read the cancel only once its model
+                // has loaded. Stopping it then would throw the load away, so it keeps the load's
+                // deadline; once it has spoken, it has 500 ms.
+                let now = Instant::now();
+                if !self.cold && now + ACK_LIMIT < wait.until {
+                    wait = Wait::new(now, ACK_LIMIT);
                 }
-                FrameBody::Event(SpeechEventFrame {
-                    event: VoiceEvent::ClauseReady { speak, clause, chars, samples },
-                    ..
-                }) => {
-                    let end = reply.clause_ready(speak, clause, chars, samples, now)?;
-                    if !cancelled {
-                        deadline = now + if reply.finished() { ACK_LIMIT } else { CLAUSE_LIMIT };
-                    }
-                    cancelled || sink(end)
-                }
-                FrameBody::Event(SpeechEventFrame {
-                    event: VoiceEvent::SpeakDone { speak },
-                    ..
-                }) => {
-                    let ended = reply.done(speak, cancelled, cold, now)?;
-                    self.cold = false;
-                    return Ok(ended);
-                }
-                FrameBody::Audio(_)
-                | FrameBody::Command(_)
-                | FrameBody::Event(_)
-                | FrameBody::Ping
-                | FrameBody::Pong
-                | FrameBody::Hello(_) => return Err(EngineError::Malformed),
-            };
-            if !keep {
-                cancelled = true;
-                deadline = deadline.min(now + ACK_LIMIT);
-                let cancel = encode(utterance.ctx, SpeechCmd::Cancel { speak: utterance.speak })?;
-                match self.send(deadline, &cancel).await {
-                    Ok(()) => {}
-                    Err(EngineError::Exited | EngineError::Timeout) => {
-                        return Ok(Ended::Unacknowledged);
-                    }
-                    Err(error) => return Err(error),
+                if !self.cancel(utterance, wait).await? {
+                    return Ok(Ended::Unacknowledged);
                 }
             }
         }

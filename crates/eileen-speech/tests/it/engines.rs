@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use eileen_contracts::ids::{SpeakId, TraceCtx};
-use eileen_speech::engine::{EngineError, EngineManifest, Needs, Registry, Utterance};
+use eileen_speech::engine::{EngineError, Needs, Registry, Utterance, parse_manifest};
 
 #[tokio::test]
 async fn a_command_that_exits_is_restarted_on_demand_then_given_up() {
@@ -12,7 +12,7 @@ async fn a_command_that_exits_is_restarted_on_demand_then_given_up() {
         "name = 'ming-3'
 runtime = 'mlx'
 model = '{model}'
-platforms = ['linux', 'macos', 'windows']
+platforms = ['linux', 'mac_os', 'windows']
 cloning = false
 streaming = true
 licence = 'test only'
@@ -22,7 +22,7 @@ command = ['{program}', '--invalid-engine-option']
         program = env!("CARGO_BIN_EXE_eileen-speech"),
     );
     let mut registry = Registry::default();
-    registry.register(EngineManifest::parse(&entry).unwrap()).unwrap();
+    registry.register(parse_manifest(&entry).unwrap()).unwrap();
     let engines = BTreeMap::from([("sam".to_owned(), "ming-3".to_owned())]);
     let mut synth = registry.for_voice(&engines, "sam", Needs::default()).unwrap();
     let clauses = ["Reading.".to_owned()];
@@ -33,10 +33,12 @@ command = ['{program}', '--invalid-engine-option']
         clauses: &clauses,
         whole_line: "Reading.",
     };
+    // The sender stays alive and silent: no cancel comes.
+    let (_core, cancel) = tokio::sync::watch::channel(false);
     for start in 1..=4 {
-        let result = synth.speak(utterance, &mut |_| true).await;
+        let result = synth.speak(utterance, cancel.clone(), &mut |_| true).await;
         assert_eq!(result, Err(EngineError::Exited), "start {start}");
     }
-    let result = synth.speak(utterance, &mut |_| true).await;
+    let result = synth.speak(utterance, cancel, &mut |_| true).await;
     assert_eq!(result, Err(EngineError::GaveUp), "three restarts in the window at most");
 }
