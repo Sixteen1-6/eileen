@@ -5,14 +5,14 @@
 //! [`ClaudeBrain`], the session endpoints' lifecycle ([`session::endpoints`]), the model
 //! aliases resolved per CLI version ([`models`]), the event shape comparison ([`contract`]),
 //! coding jobs' worktrees and snapshots ([`git`]) and the component's worker sessions
-//! ([`component`]) are built. The component's brain slots, the pool and the benchmark are
+//! ([`component()`]) are built. The component's brain slots, the pool and the benchmark are
 //! still to come.
 //!
 //! # Owns
 //!
 //! - [`WorkerDriver`] and [`BrainBackend`] with their enum dispatch ([`AnyWorker`], [`AnyBrain`]),
 //!   [`worker_for`], [`brain_for`] and [`brain_benchmark`].
-//! - The harness [`component`] (the brain's Primary, Spare and Fallback slots, the workers) and
+//! - The harness [`component()`] (the brain's Primary, Spare and Fallback slots, the workers) and
 //!   `eileen bench brain`, `eileen claude` and `eileen doctor claude` ([`cli`]).
 //! - The typed stream-json parser and its mappings to `WorkerEvent` and `BrainEvent`
 //!   ([`stream`]), the stdio control protocol's lines with the interrupt Eileen writes
@@ -427,7 +427,7 @@ pub fn component(
     Box::new(component::HarnessComponent::new(cfg.clone(), endpoints, redactor))
 }
 
-/// The harness for a runtime that has no session registry to give [`component`] yet: it
+/// The harness for a runtime that has no session registry to give [`component()`] yet: it
 /// accepts the brain and worker families and does nothing. `eileen-cli` wires it until
 /// `wp2/s1-live` passes the registry and the process's redactor.
 #[must_use]
