@@ -16,6 +16,10 @@
 //! `StoreEvent::Purged` owed: [`Database::settle`] tries the checkpoint again and hands the
 //! reports over once the WAL is empty, so a forget never reports done while an old copy of a
 //! purged row is still in it.
+//!
+//! Retention ([`Database::prune`]) removes events and approvals older than a cutoff the caller
+//! gives, a limited number per transaction so writes never wait long behind it, and once none
+//! is left empties the WAL the same way, so the old rows leave the file too.
 
 use std::borrow::Cow;
 use std::path::Path;
@@ -25,7 +29,7 @@ use std::time::Duration;
 use eileen_contracts::bus::BusEvent;
 use eileen_contracts::config::SettingsVersion;
 use eileen_contracts::core_io::{ApprovalRow, JournalRow, Record, StoreEvent};
-use eileen_contracts::ids::{Envelope, JobId, SessionId, TurnId};
+use eileen_contracts::ids::{Envelope, JobId, SessionId, TurnId, WallTime};
 use eileen_contracts::jobs::{Job, PlanUsage};
 use eileen_trace::Redactor;
 use rusqlite::{Connection, TransactionBehavior, params};
@@ -140,6 +144,15 @@ pub(crate) struct Loaded {
     pub unreadable: usize,
 }
 
+/// What one [`Database::prune`] removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Pruned {
+    /// The events and approvals removed.
+    pub removed: u64,
+    /// The call reached its limit, so rows older than the cutoff may be left.
+    pub more: bool,
+}
+
 /// An open `eileen.db`.
 pub(crate) struct Database {
     conn: Connection,
@@ -147,6 +160,9 @@ pub(crate) struct Database {
     session: SessionId,
     /// Purges done whose checkpoint has not yet emptied the WAL, oldest first.
     owed: Vec<StoreEvent>,
+    /// Rows a prune removed may still have old copies in the WAL. True at open, since a WAL
+    /// an earlier run could not empty may hold some.
+    aged: bool,
 }
 
 impl std::fmt::Debug for Database {
@@ -174,7 +190,7 @@ impl Database {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "secure_delete", "ON")?;
         migrate(&mut conn)?;
-        Ok(Self { conn, redactor, session, owed: Vec::new() })
+        Ok(Self { conn, redactor, session, owed: Vec::new(), aged: true })
     }
 
     /// Writes one record and settles, for the tests: a purge's `StoreEvent::Purged` comes back
@@ -240,12 +256,66 @@ impl Database {
         if self.owed.is_empty() {
             return Ok(Vec::new());
         }
-        let busy: i64 =
-            self.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
-        if busy != 0 {
+        if !self.truncate()? {
             return Err(StoreError::CheckpointBusy);
         }
         Ok(std::mem::take(&mut self.owed))
+    }
+
+    /// Removes at most `most` events and `most` approvals older than `cutoff`, oldest first, in
+    /// one transaction that takes the write lock first; an error means none was removed. Once a
+    /// call removes all that is left, it empties the WAL with `TRUNCATE` when no other
+    /// connection holds that back, and a later call tries again when one did, so the old rows'
+    /// copies leave the file too.
+    pub(crate) fn prune(&mut self, cutoff: WallTime, most: usize) -> Result<Pruned, StoreError> {
+        let most = most.max(1);
+        let limit = i64::try_from(most).unwrap_or(i64::MAX);
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let removed = self.older(cutoff, limit).and_then(|counts| {
+            self.conn.execute_batch("COMMIT")?;
+            Ok(counts)
+        });
+        let (events, approvals) = match removed {
+            Ok(counts) => counts,
+            Err(error) => {
+                drop(self.conn.execute_batch("ROLLBACK"));
+                return Err(error);
+            }
+        };
+        let more = events >= most || approvals >= most;
+        let removed = u64::try_from(events.saturating_add(approvals)).unwrap_or(u64::MAX);
+        self.aged |= removed > 0;
+        if self.aged && !more {
+            match self.truncate() {
+                Ok(true) => {}
+                Ok(false) => tracing::debug!("a reader holds the WAL; old rows leave it later"),
+                Err(error) => tracing::warn!(%error, "the WAL was not emptied after a prune"),
+            }
+        }
+        Ok(Pruned { removed, more })
+    }
+
+    fn older(&self, cutoff: WallTime, limit: i64) -> Result<(usize, usize), StoreError> {
+        let events = self.conn.execute(
+            "DELETE FROM events WHERE id IN
+             (SELECT id FROM events WHERE at < ?1 ORDER BY at LIMIT ?2)",
+            params![cutoff.0, limit],
+        )?;
+        let approvals = self.conn.execute(
+            "DELETE FROM approvals WHERE id IN
+             (SELECT id FROM approvals WHERE asked < ?1 ORDER BY asked LIMIT ?2)",
+            params![cutoff.0, limit],
+        )?;
+        Ok((events, approvals))
+    }
+
+    /// Checkpoints the WAL with `TRUNCATE`; false when another connection held it back.
+    fn truncate(&mut self) -> Result<bool, StoreError> {
+        let busy: i64 =
+            self.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+        let emptied = busy == 0;
+        self.aged &= !emptied;
+        Ok(emptied)
     }
 
     /// Removes the jobs' rows from `jobs`, `events`, `approvals` and `journal`, and every
