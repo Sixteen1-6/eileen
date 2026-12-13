@@ -2,9 +2,9 @@
 //! the Claude brain, the warm pool's session lifecycle, the brain benchmark, and the Codex, ACP,
 //! `DeepSeek` and local routes as designed slots. The stream-json parser, each session's spawn
 //! files, the CLI's location, `eileen doctor claude`, the single-session [`ClaudeWorker`] and
-//! [`ClaudeBrain`], the session endpoints' lifecycle ([`session::endpoints`]) and the model
-//! aliases resolved per CLI version ([`models`]) are built. The component, the pool and the
-//! benchmark are still to come.
+//! [`ClaudeBrain`], the session endpoints' lifecycle ([`session::endpoints`]), the model
+//! aliases resolved per CLI version ([`models`]) and the event shape comparison ([`contract`])
+//! are built. The component, the pool and the benchmark are still to come.
 //!
 //! # Owns
 //!
@@ -13,8 +13,9 @@
 //! - The harness [`component`] (the brain's Primary, Spare and Fallback slots, the workers) and
 //!   `eileen bench brain`, `eileen claude` and `eileen doctor claude` ([`cli`]).
 //! - The typed stream-json parser and its mappings to `WorkerEvent` and `BrainEvent`
-//!   ([`stream`]), and the stdio control protocol's lines with the interrupt Eileen writes
-//!   ([`stream::control`]).
+//!   ([`stream`]), the stdio control protocol's lines with the interrupt Eileen writes
+//!   ([`stream::control`]), and the lines' shapes `cargo xtask contract-claude` compares
+//!   ([`contract`]).
 //! - [`SUBAGENT_TOOLS`], the subagent tools every session disallows in v0.1.
 //! - What each Claude session spawns with ([`session`]): its command line, settings file, MCP
 //!   config and environment, the flag constants the nightly CLI drift job reads
@@ -64,7 +65,8 @@
 //!   end of a process whose `open` succeeded (`session::endpoints` and its tests).
 //! - A stream-json line longer than `stream::MAX_LINE_BYTES` is malformed before it is parsed,
 //!   an unknown `type` is `Unknown`, and a tool's input is redacted by the `Redactor` string by
-//!   string before it is serialized and leaves the parser, at most 2 KB (`stream::tests`, and the
+//!   string before it is serialized and leaves the parser, at most 2 KB; the same line's shapes
+//!   stay within `contract`'s caps (`stream::tests`, `contract::tests`, and the
 //!   `stream_json_line` fuzz target).
 //! - An interrupt is written only when `system/init` offers it, at most
 //!   `stream::control::MAX_OPEN_REQUESTS` are open at once, and a `control_response` settles
@@ -121,7 +123,8 @@
 //!   against `eileen-stub-harness`, the CLI's location against fake npm and native layouts in a
 //!   temporary folder, `ClaudeWorker` against the stub in `eileen-stub-harness::it::worker`
 //!   (there because Cargo names the stub's binary only to its own package's tests), the
-//!   endpoints' lifecycle against a fake registry (`session::endpoints::tests`), the doctor
+//!   endpoints' lifecycle against a fake registry (`session::endpoints::tests`), the event
+//!   shapes against every harness script (`contract::tests`), the doctor
 //!   against a scripted probe runner, its supervised runner against
 //!   this test binary run again as a chatty child
 //!   (`cli::doctor::tests::the_supervised_runner_reads_a_real_child_to_its_exit`: exit code,
@@ -210,6 +213,7 @@
 
 mod brain;
 pub mod cli;
+pub mod contract;
 #[doc(hidden)]
 pub mod fuzz_entry;
 pub mod locate;
