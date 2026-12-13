@@ -7,15 +7,17 @@
 //! once the installed CLI's version differs, and passes only full ids on command lines:
 //! [`crate::session::session_files`] refuses a model that is not one.
 //!
-//! - A full id starts with [`FULL_ID_PREFIX`]; any other model text is an alias. Both are checked
+//! - A full id starts with [`FULL_ID_PREFIX`]; any other model text is an alias. So a config
+//!   value that starts with `claude-` is passed as written and never probed. Both are checked
 //!   before they reach a command line or the file: ASCII letters, digits, `-`, `.`, `_` and
 //!   brackets only, at most [`MAX_MODEL_BYTES`], and never a leading `-`, which the CLI would read
 //!   as a flag rather than the value of `--model`.
 //! - The probe starts the CLI through `eileen_supervisor` in the Claude class with no tools, no
 //!   MCP server, no settings source and no session persistence, in the brain's environment
 //!   allowlist with vendor memory, file checkpointing and connectors off. It writes one user line,
-//!   reads stdout to that turn's `system/init` and kills the process there, before the model's
-//!   answer. Every wait has a deadline.
+//!   reads stdout to that turn's `system/init` within the init deadline, and kills the process
+//!   there, before the model's answer, with its stdin still open, then waits up to 10 s for it to
+//!   go. Probes run one at a time and share one run folder, so one `resolve` runs at a time.
 //! - The file is read with a size cap. A file that is missing, too large, malformed or written
 //!   under another CLI version counts as no cache, and an entry that fails the checks above is
 //!   probed again. Nothing under a `.claude` folder is read, written or given to the probe.
@@ -108,7 +110,7 @@ pub enum ModelError {
         /// The deadline, seconds.
         secs: u64,
     },
-    /// The probe's stdout closed before its `system/init`.
+    /// The probe's stdout closed or failed before its `system/init`.
     #[error("the model probe ended before its system/init")]
     Ended,
     /// A stdout line passed the probe's size cap.
@@ -228,20 +230,25 @@ pub async fn store(data_dir: &Path, resolved: &ResolvedModels) -> Result<(), Mod
     tokio::fs::rename(&partial, &path).await.map_err(files)
 }
 
+/// What [`resolve`] found: every alias it could resolve, and what stopped it, if anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolution {
+    /// The aliases resolved, from the file or a probe, usable whatever `error` says.
+    pub models: ResolvedModels,
+    /// The first probe that failed, after which no other alias was probed, or else the write of
+    /// [`MODELS_FILE`] that failed.
+    pub error: Option<ModelError>,
+}
+
 /// Resolves every alias `routing` names under `cli`: those [`MODELS_FILE`] holds for that
 /// version as they are, the rest by [`probe`], one at a time, writing the file again when
-/// anything changed. Aliases the config no longer names are dropped from it.
-///
-/// # Errors
-///
-/// The first probe's or the write's [`ModelError`]; the aliases resolved before a failed probe
-/// are written first, so the next start does not probe them again.
+/// anything changed, a failed probe included, so the next start does not probe again what this
+/// one resolved. Aliases the config no longer names are dropped from it.
 pub async fn resolve(
     cfg: &HarnessConfig,
     routing: &BTreeMap<String, String>,
     cli: ClaudeVersion,
-) -> Result<ResolvedModels, ModelError> {
-    check_data_dir(&cfg.data_dir)?;
+) -> Resolution {
     let mut resolved = load(&cfg.data_dir, cli).await;
     let named: BTreeSet<&str> = routing.values().map(String::as_str).collect();
     let cached = resolved.models.len();
@@ -260,14 +267,14 @@ pub async fn resolve(
             }
         }
     }
-    if changed {
-        store(&cfg.data_dir, &resolved).await?;
+    if changed && let Err(error) = store(&cfg.data_dir, &resolved).await {
+        failed = failed.or(Some(error));
     }
-    failed.map_or(Ok(resolved), Err)
+    Resolution { models: resolved, error: failed }
 }
 
-/// The full id the installed CLI gives `alias`: one probe session, killed at its first
-/// `system/init` and waited for, within `HarnessConfig::init_deadline`.
+/// The full id the installed CLI gives `alias`: one probe session whose first `system/init`
+/// must come within `HarnessConfig::init_deadline`, killed there and waited for up to 10 s.
 ///
 /// # Errors
 ///
@@ -297,13 +304,16 @@ pub async fn probe(cfg: &HarnessConfig, alias: &str) -> Result<String, ModelErro
         ModelError::Spawn { kind: source.kind() }
     })?;
     let _stderr = child.forward_stderr();
-    let (Some(stdin), Some(stdout)) = (child.take_stdin(), child.take_stdout()) else {
+    let (Some(mut stdin), Some(stdout)) = (child.take_stdin(), child.take_stdout()) else {
         end(&mut child).await;
         return Err(ModelError::Spawn { kind: io::ErrorKind::BrokenPipe });
     };
     let deadline = cfg.init_deadline;
-    let found = with_deadline("claude.model_probe", deadline, read_init(stdin, stdout)).await;
+    let read = read_init(&mut stdin, stdout);
+    let found = with_deadline("claude.model_probe", deadline, read).await;
+    // Stdin stays open through the kill: the kill, not the end of its input, ends the CLI.
     end(&mut child).await;
+    drop(stdin);
     let model = found.map_err(|_| ModelError::Deadline { secs: deadline.as_secs() })??;
     if is_full_id(&model) { Ok(model) } else { Err(ModelError::NotFullId) }
 }
@@ -337,8 +347,8 @@ pub(crate) fn probe_argv(alias: &str) -> Vec<String> {
 }
 
 /// Writes the probe's user line, then reads stdout to the first `system/init` and gives its
-/// model. Stdin stays open until then, since a CLI whose stdin closes may end before its init.
-async fn read_init(mut stdin: ChildStdin, stdout: ChildStdout) -> Result<String, ModelError> {
+/// model. A read that fails counts as the end of stdout.
+async fn read_init(stdin: &mut ChildStdin, stdout: ChildStdout) -> Result<String, ModelError> {
     let line = json!({ "type": "user", "message": { "role": "user", "content": PROBE_PROMPT } });
     let written = async {
         stdin.write_all(line.to_string().as_bytes()).await?;

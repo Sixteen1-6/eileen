@@ -4,9 +4,9 @@
 //! user line and is killed at that turn's `system/init`, before the model answers. The worker
 //! then writes no user line, so no model turn runs for it: it shows that the CLI answers the
 //! readiness requests (`initialize`, then `mcp_status`) before any user line, which the
-//! amendment of 2026-11-01 (#161) builds readiness on. The session's `eileen-shim` path names no file, so the CLI
-//! reports the `eileen` server as failed and `start` refuses the session at once, instead of
-//! waiting for a `system/init` that never comes.
+//! amendment of 2026-11-01 (#161) builds readiness on. The session's `eileen-shim` path names
+//! no file, so the CLI reports the `eileen` server as failed and `start` refuses the session at
+//! once, instead of waiting for a `system/init` that never comes.
 //!
 //! The init deadline stays at its default (`eileen_harness::INIT_DEADLINE`), since a cold start
 //! on a loaded PC took 30 to 111 s (section 0) and a shorter one could fail a CLI that answers

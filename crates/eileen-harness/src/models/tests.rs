@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use super::{
-    MAX_FILE_BYTES, MAX_MODEL_BYTES, ModelError, PROBE_FOLDER, ResolvedModels, full_id, is_alias,
-    is_full_id, load, models_path, probe, probe_argv, resolve, store, to_probe,
+    MAX_FILE_BYTES, MAX_MODEL_BYTES, ModelError, PROBE_FOLDER, Resolution, ResolvedModels, full_id,
+    is_alias, is_full_id, load, models_path, probe, probe_argv, resolve, store, to_probe,
 };
 use crate::HarnessConfig;
 use crate::locate::ClaudeVersion;
@@ -96,7 +96,7 @@ fn only_the_aliases_not_yet_resolved_are_probed_once_each() {
 }
 
 #[test]
-fn a_session_whose_model_is_not_a_full_id_is_refused_before_any_file() {
+fn a_session_whose_model_is_not_a_full_id_is_refused() {
     let mut spec = crate::session::tests::coding_worker();
     let data = PathBuf::from(if cfg!(windows) { r"C:\data\eileen" } else { "/data/eileen" });
     let cfg = HarnessConfig { shim_exe: data.join("eileen-shim"), ..cfg(data) };
@@ -215,12 +215,35 @@ async fn a_cached_version_needs_no_probe_and_drops_aliases_the_config_no_longer_
     store(&data, &cached).await.unwrap();
     // No executable: a probe would fail with `NoExecutable`.
     let cfg = cfg(data.clone());
-    let got = resolve(&cfg, &routing(), CLI).await.unwrap();
+    let got = resolve(&cfg, &routing(), CLI).await;
     let mut expected = cached.clone();
     expected.models.remove("retired");
-    assert_eq!(got, expected, "every alias from the file, without the retired one");
+    assert_eq!(
+        got,
+        Resolution { models: expected.clone(), error: None },
+        "every alias from the file, without the retired one"
+    );
     assert_eq!(load(&data, CLI).await, expected, "the file follows the config");
-    assert_eq!(resolve(&cfg, &routing(), NEXT_CLI).await, Err(ModelError::NoExecutable), "probe");
+    assert_eq!(
+        resolve(&cfg, &routing(), NEXT_CLI).await,
+        Resolution { models: resolved(NEXT_CLI, &[]), error: Some(ModelError::NoExecutable) },
+        "a new CLI version needs a probe"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_write_keeps_every_alias_resolved() {
+    let scratch = Scratch::new();
+    let data = scratch.path().join("data");
+    store(&data, &resolved(CLI, &[("haiku", "claude-haiku-5-5"), ("old", "claude-old-1")]))
+        .await
+        .unwrap();
+    // A folder where the file's partial copy goes makes the write fail on every OS.
+    std::fs::create_dir_all(models_path(&data).with_extension("json.partial")).unwrap();
+    let routing = BTreeMap::from([("fast".to_owned(), "haiku".to_owned())]);
+    let got = resolve(&cfg(data.clone()), &routing, CLI).await;
+    assert_eq!(got.models, resolved(CLI, &[("haiku", "claude-haiku-5-5")]), "still usable");
+    assert!(matches!(got.error, Some(ModelError::Files { .. })), "the write: {:?}", got.error);
 }
 
 #[tokio::test]

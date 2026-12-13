@@ -13,7 +13,7 @@ use std::time::Duration;
 use eileen_harness::HarnessConfig;
 use eileen_harness::locate::ClaudeVersion;
 use eileen_harness::models::{
-    ModelError, PROBE_FOLDER, ResolvedModels, load, models_path, probe, resolve,
+    ModelError, PROBE_FOLDER, Resolution, ResolvedModels, load, models_path, probe, resolve,
 };
 use eileen_harness::session::HostEnv;
 use eileen_stub_harness::SCRIPT_ENV;
@@ -33,14 +33,21 @@ const SHORT_DEADLINE: Duration = Duration::from_secs(1);
 const CLI: ClaudeVersion = ClaudeVersion { major: 2, minor: 1, patch: 316 };
 const NEXT_CLI: ClaudeVersion = ClaudeVersion { major: 2, minor: 1, patch: 317 };
 
-/// A script that answers the probe's user line with an init naming `model`, then text the
-/// probe never reads.
-fn answers(model: &str) -> String {
-    let init = json!({
+/// Far less than the 10 s the probe gives its process to exit after the kill, so a probe that
+/// returns within it did not wait for a stub that would have lived on.
+const KILLED_WITHIN: Duration = Duration::from_secs(5);
+
+fn init(model: &str) -> serde_json::Value {
+    json!({
         "type": "system", "subtype": "init", "session_id": "probe-session", "tools": [],
         "mcp_servers": [], "model": model, "permissionMode": "dontAsk",
         "claude_code_version": "2.1.316",
-    });
+    })
+}
+
+/// A script that answers the probe's user line with an init naming `model`, then text the
+/// probe never reads.
+fn answers(model: &str) -> String {
     let text = json!({
         "type": "assistant",
         "message": { "role": "assistant", "content": [{ "type": "text", "text": "ready" }] },
@@ -48,7 +55,7 @@ fn answers(model: &str) -> String {
     format!(
         "{}\n{}\n{}\n",
         json!({ "kind": "await_user" }),
-        json!({ "kind": "event", "json": init }),
+        json!({ "kind": "event", "json": init(model) }),
         json!({ "kind": "event", "json": text }),
     )
 }
@@ -78,10 +85,19 @@ async fn probed(cfg: &HarnessConfig, alias: &str) -> Result<String, ModelError> 
 }
 
 #[tokio::test]
-async fn the_probe_reads_the_full_id_from_its_first_init() {
+async fn the_probe_takes_the_first_init_and_kills_a_cli_that_would_go_on() {
     let dir = Scratch::new();
-    let cfg = probe_cfg(&dir, &answers("claude-haiku-5-5"));
-    assert_eq!(probed(&cfg, "haiku").await, Ok("claude-haiku-5-5".to_owned()));
+    // After its inits the stub waits ten minutes with its stdin open: only the kill ends it.
+    let lines = [
+        json!({ "kind": "await_user" }),
+        json!({ "kind": "event", "json": init("claude-haiku-5-5") }),
+        json!({ "kind": "event", "json": init("claude-second-1") }),
+        json!({ "kind": "delay", "ms": 600_000 }),
+    ];
+    let script = lines.map(|line| line.to_string()).join("\n") + "\n";
+    let cfg = probe_cfg(&dir, &script);
+    let found = timeout(KILLED_WITHIN, probe(&cfg, "haiku")).await;
+    assert_eq!(found, Ok(Ok("claude-haiku-5-5".to_owned())), "the first init, then the kill");
 }
 
 #[tokio::test]
@@ -94,21 +110,24 @@ async fn resolve_probes_an_alias_once_per_cli_version_and_keeps_the_answer() {
         models: BTreeMap::from([("haiku".to_owned(), "claude-haiku-5-5".to_owned())]),
     };
     let first = timeout(HANG + HANG, resolve(&cfg, &routing, CLI)).await.unwrap();
-    assert_eq!(first, Ok(expected.clone()), "probed");
+    assert_eq!(first, Resolution { models: expected.clone(), error: None }, "probed");
     assert_eq!(load(&cfg.data_dir, CLI).await, expected, "kept in run/models.json");
     assert!(models_path(&cfg.data_dir).is_file(), "the file the plan names");
 
     // Under the same version nothing is started: a probe would fail on the missing executable.
     let stub = std::mem::replace(&mut cfg.claude_exe, dir.join("no-such-claude"));
-    assert_eq!(resolve(&cfg, &routing, CLI).await, Ok(expected), "from the file");
+    let cached = resolve(&cfg, &routing, CLI).await;
+    assert_eq!(cached, Resolution { models: expected, error: None }, "from the file");
+    let again = resolve(&cfg, &routing, NEXT_CLI).await;
     assert_eq!(
-        resolve(&cfg, &routing, NEXT_CLI).await,
-        Err(ModelError::Spawn { kind: std::io::ErrorKind::NotFound }),
+        again.error,
+        Some(ModelError::Spawn { kind: std::io::ErrorKind::NotFound }),
         "a new CLI version probes again"
     );
     cfg.claude_exe = stub;
-    let next = timeout(HANG + HANG, resolve(&cfg, &routing, NEXT_CLI)).await.unwrap().unwrap();
-    assert_eq!(next.cli_version, "2.1.317", "kept under the new version");
+    let next = timeout(HANG + HANG, resolve(&cfg, &routing, NEXT_CLI)).await.unwrap();
+    assert_eq!(next.error, None, "probed under the new version");
+    assert_eq!(load(&cfg.data_dir, NEXT_CLI).await, next.models, "kept under the new version");
 }
 
 #[tokio::test]
