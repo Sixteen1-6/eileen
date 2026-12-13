@@ -80,6 +80,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
   similar size within one box side, and a face missing from more than two stills in a row ends
   it with `lost_at`. The frames between stills are interpolated in integer arithmetic. YuNet on
   the committed synthetic image, the crop file and the sharpness check are still open.
+- 2026-12-13: recent-work ranking. `eileen_apps::recent` ranks candidates from the index and
+  the media history by name match against the request's content words, then by use (recency
+  halving every three days and the ledger's focus time). A telling name that matches no word is
+  dropped; a name that says nothing (`IMG_4412.psd`) stays a candidate on its use alone and is
+  never confident, nor is a best match within 0.15 of the next, so the HUD shows a contact sheet.
+  Thumbnails and the index's sources are still open.
 
 ## Surprises
 
