@@ -34,6 +34,7 @@ records when they exist.
 | 11 | `claude/project-thread-o80c2e` | Check 12 for acceptance 8, from 2026-12-13: `lint-repo` parses `docs/DECISIONS.md` against the grammar of its records, with a failing fixture for each rule in `lint_repo::decisions::tests`. Amendment #284 first moved D77's open parts inside its Status note, the one record of 92 outside the grammar |
 | 12 | `claude/project-thread-o80c2e` | `cargo xtask tidy denylist-add`, from 2026-12-13: names on standard input become salted hashes in `xtask/tidy/denylist.toml`, which check 6 then denies, with fixtures in `xtask::tidy::tests`. The list stays empty until the owner seeds it |
 | 13 | `claude/project-thread-o80c2e` | Check 29's `lint-repo` half for acceptance 8, from 2026-12-13: every numbered section of `docs/PLAYBOOK.md` without numbered subsections cites a research report, a decision record or a dated primary source, and every relative link resolves, with fixtures in `lint_repo::playbook::tests`. Amendment #325 first cited sources in the four sections that had none |
+| 14 | `claude/project-thread-o80c2e` | Check 17 for acceptance 8, from 2026-12-13: every fuzz target has its `[[bin]]`, calls its own entry in the crate that defines it, and, unless the entry is still a stub, has a capped seed corpus and a replay test; each simulator regression has the shape of a `SimRegression`. Fixtures in `lint_repo::fuzz::tests`. On `main` it finds `sim` with no corpus and no replay test |
 
 `wp0/ci-bootstrap` holds the workspace root with the pins of section 4.1, the configuration of
 section 4b, `ci.yml` (`plan`, `hygiene`, `logic-linux`, `windows-clippy`, `windows-test`,
@@ -284,6 +285,20 @@ is context, not a citation. Every relative link, citation or not, resolves to a 
 and, for a Markdown file, to a heading's anchor as GitHub forms it. A fence that never closes is
 reported, since nothing after it is read. External links wait for check 5's nightly link
 checker.
+
+Check 17 (`xtask/src/lint_repo/fuzz.rs`) matches `fuzz/fuzz_targets/` against the `[[bin]]`
+entries of `fuzz/Cargo.toml`, one to one, and follows each target's call of
+`<crate>::fuzz_entry::<target>`, in code and not comments, through the manifest's path
+dependencies to the function in that crate's `fuzz_entry` module. An entry whose input
+parameter starts with `_` reads nothing yet, the stubs WP0 declared for other packages to fill
+in; clippy's `used_underscore_binding` stops a real entry keeping that name. Any other entry
+needs seeds in `fuzz/corpus/<target>/` and a call of `fuzz_entry::<target>` in its crate's
+`tests/it/fuzz_corpus.rs`, declared in `tests/it/main.rs`. Every corpus stays under 16 KiB a
+seed and 128 KiB in all (the largest, `stream_json_line`'s, is about 28 KB); a local
+`cargo fuzz run` writes its new inputs there, so remove them before pushing. A corpus or
+regressions folder with no target is reported. The simulator's regressions are read in the
+form `eileen-sim` writes, stricter than what it decodes, since xtask does not link the
+contracts; `eileen-sim`'s own test decodes and replays them.
 
 `wp12/node-lane` amends WP0's workflow and xtask for [Mesh](../BUILD.md#613-wp12-mesh-agents-on-every-computer).
 The lane skips its checks until the subtree arrives. The import needs the retained package
