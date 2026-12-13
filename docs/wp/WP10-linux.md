@@ -110,9 +110,16 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `main` gained around WP10 through 2026-12-13 recorded as other packages' work, the acceptance
   records of BUILD.md section 6.12, the open pull requests' status, and this list in place of
   new table rows.
+- `wp10/rtkit-realtime-threads`, #198 (fix): `register_audio_thread` reads the thread's policy
+  from procfs and leaves a thread already real-time as it is, with no bus call at all.
+- `wp10/linux-local-time`, #202 (feature): `zone::local_offsets` in `eileen-shell-linux`, the
+  local time zone's offsets from `/etc/localtime` (TZif versions 1 to 4, RFC 9636, the footer's
+  rule included) for `CoreConfig.local_time` (BUILD.md section 3.3.3, decision D86), which
+  `eileen-cli` does not call yet, and the `linux_tzif` fuzz target with its corpus.
 
-What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own #199
-(above). None of it is WP10's work; each item says what it changes for WP10's files or plans:
+What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
+requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
+plans:
 
 - #191 (`wp0/machine-contracts`, merged on 2026-12-12 as f85d33e): the `machine` contracts in
   `eileen-contracts`, and in `eileen-platform` the `MachineProbe` trait (`facts` with the
@@ -196,13 +203,12 @@ need `main` merged in first. D91 gives the owner's review time to WP12 first.
     both images. `ci.yml` is WP0's, so the amendment is the owner's to review (AGENTS.md rule
     8). Its checks passed at dbe552d (run 49044473515), `logic-linux-2404` among them.
 - WP10's own, opened on 2026-11-10 against `main` at 18f71fd:
-  - #196 (`wp10/record-wave-6`, ready, into `main`): this pull request.
-  - #198 (`wp10/rtkit-realtime-threads`, ready, into `main`, which it conflicts with): an audio
-    thread that is already real-time when it registers is left as it is, read from its
-    `/proc/self/task/<tid>/stat`, the RealtimeKit point below. Its checks passed at c00c983.
-  - #202 (`wp10/linux-local-time`, ready, into `main`): `eileen_shell_linux::zone`, the zone
-    reader of D86, which reads `/etc/localtime` (TZif, RFC 9636) for the offsets of a year,
-    with the fuzz target `linux_tzif` and its corpus. Its checks passed at d5a9c5b. #205
+  - #196 (`wp10/record-wave-6`, into `main`): merged since, with its line above.
+  - #198 (`wp10/rtkit-realtime-threads`, into `main`): merged since, with its line above.
+  - #202 (`wp10/linux-local-time`, ready, into `main`): this pull request.
+    `eileen_shell_linux::zone`, the zone reader of D86, which reads `/etc/localtime` (TZif,
+    RFC 9636) for the offsets of a year, with the fuzz target `linux_tzif` and its corpus. Its
+    checks passed at d5a9c5b (run 42903855344), before `main` was merged in. #205
     (`wp10/tzif-fuzz-row`, draft, into #202's branch) is its amendment of section 4.7, which
     adds `linux_tzif` to the table and to section 6.12's Owns list and acceptance 4; the
     amendment is the owner's to review (AGENTS.md rule 8).
@@ -217,11 +223,10 @@ need `main` merged in first. D91 gives the owner's review time to WP12 first.
     child on Linux runs in the idle I/O class (`ioprio_set` before exec in
     `eileen-supervisor`), part of the supervisor's Still open point below. Its checks passed at
     1a92bec.
-  - #200 (`wp10/ipc-linux-plan`, draft, into this pull request's branch): the plan for the
-    Linux forms of the `ipc` module and `PathProbe`, docs only. It retargets to `main` once
-    #196 merges. It was written before #211, and its Findings points 9 and 11 asked for
-    `PathProbe::handler` to take a path or carry a MIME type and for a shortcut kind per OS;
-    #211's trait has neither.
+  - #200 (`wp10/ipc-linux-plan`, draft, into #196's branch): the plan for the Linux forms of
+    the `ipc` module and `PathProbe`, docs only. #196 has merged, so it retargets to `main`. It
+    was written before #211, and its Findings points 9 and 11 asked for `PathProbe::handler` to
+    take a path or carry a MIME type and for a shortcut kind per OS; #211's trait has neither.
   - #201 (`wp10/machine-probe-linux`, draft, into `main`, which it conflicts with):
     `LinuxMachineProbe` implements `MachineProbe` on #191's types, with `facts` bounded by the
     caller's deadline on a named thread and `watch` over the power daemons. It was written on
@@ -278,7 +283,7 @@ Planned, not yet opened:
     put on `main` (item 5), as #200 plans it; how it applies the trait's two rules of form,
     which pass no Linux path, is for that pull request to propose (Findings for other
     packages). Until it lands a path that needs a probe is `Unknown` on Linux (D86);
-  - `LocalTime` from `/etc/localtime`: #202 (open, above) is the reader, and wiring it into
+  - `LocalTime` from `/etc/localtime`: #202 (above) is the reader, and wiring it into
     `CoreConfig.local_time` follows `wp2/shell-local-time` (item 6, not opened yet), which
     wires Windows' reader. Until then Linux logs a warning at start and uses UTC (BUILD.md
     section 3.3.3).
@@ -362,16 +367,18 @@ the user's later changes, on 2026-12-13. Still open:
   record below); and whether its rule for an error name an app chose (`APPS_OWN_ERROR`) moves into
   `DbusError::from_error_name` for every service, MPRIS players being apps too, is
   `eileen-dbus-linux`'s next pull request's decision.
-- RealtimeKit (#90, #123): a thread that is already real-time when it registers (registered a
-  second time, or made so by another library through rtkit) is taken off real-time. The
-  fallback compares nice levels only, so when rtkit refuses, it moves such a thread to
-  `SCHED_OTHER`, and so does the revert of a grant, since rtkit has no call that puts a
-  real-time policy back (`eileen-audio-linux`'s crate doc, Invariants and Traps).
+- RealtimeKit (#90, #123, #198): a thread made real-time after it registered still leaves it
+  when its ticket reverts, since its policy is read once, before the request.
 - The supervisor (#106, #115, #118): the cgroup scope (Planned above), and idle I/O priority for
   Claude sessions and builds, which needs an `ioprio_set` call (LINUX.md section 5).
-- The three Linux fuzz targets (#109) have never been built: no workflow runs `cargo fuzz build`
-  yet. Until WP0 phase B's fuzz job, the owner or CI builds them from `fuzz/` on Linux after
-  copying the root `Cargo.lock` there.
+- The Linux fuzz targets (#109, and #202's `linux_tzif`) have never been built: no workflow runs
+  `cargo fuzz build` yet. Until WP0 phase B's fuzz job, the owner or CI builds them from `fuzz/`
+  on Linux after copying the root `Cargo.lock` there. BUILD.md section 4.7's table lists
+  `linux_tzif` once its amendment, #205, merges.
+- The local time zone (#202): `eileen-cli` does not call `zone::local_offsets` yet, so Linux
+  keeps UTC with the start-up warning. WP2's `wp2/shell-local-time` wires the Windows reader into
+  `CoreConfig.local_time` and settles its signature, which the Linux reader then follows; on
+  Linux the same wiring calls it.
 - The desktop lane (#83): tests that need input or a clipboard need a compositor with a seat; and
   the owner profile's `all()` filter takes the `linux_session` tests, so it must not run on a
   Linux desktop (it is harmless on the owner's Windows PC, where that binary is empty). Since
@@ -472,24 +479,27 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
   - Advanced by: #111 (draft) for `SecretStore`, which waits for the owner's answer.
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
   - Passes: nothing of the slice. On `main` are pieces of L2 it needs: `register_audio_thread`
-    through RealtimeKit (#90, #123), the tray and the mute hotkey's holder (#107, #110, #122,
-    #199) and the AT-SPI2 client (#87), each tested against fakes on the private bus.
+    through RealtimeKit (#90, #123, #198), the tray and the mute hotkey's holder (#107, #110,
+    #122, #199) and the AT-SPI2 client (#87), each tested against fakes on the private bus.
   - Missing: the default audio endpoints on PipeWire, `SystemVolume`, wiring the `-linux` crates
     into their processes, a check of the tray and the shortcuts against GNOME 50, and slice S1
     itself, which has not passed on any OS (WP2's acceptance 1).
-  - Advanced by: #198 (a thread already real-time), and the drafts #94 and #112 (`Grounding`
-    and `Automation` on AT-SPI2), none of which makes the slice pass.
+  - Advanced by: the drafts #94 and #112 (`Grounding` and `Automation` on AT-SPI2), neither of
+    which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: the three targets' corpora replay on Linux in `logic-linux`
     (`eileen-shell-linux::it::fuzz_corpus::linux_mountinfo_corpus_replays`,
     `eileen-shell-linux::it::fuzz_corpus::linux_proc_status_corpus_replays` and
     `eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`, all in run
-    49039219751), and the targets are declared in `fuzz/` (#32, #109).
+    49039219751), and the targets are declared in `fuzz/` (#32, #109). #202 declares a fourth,
+    `linux_tzif`, whose corpus replays in
+    `eileen-shell-linux::it::fuzz_corpus::linux_tzif_corpus_replays` (#202's run 42903855344 at
+    d5a9c5b).
   - Missing: 10 minutes clean for each in `long.yml`, which does not exist on `main` (its
     workflows are `ci.yml`, `linux-desktop.yml` and `pr-meta.yml`), and no workflow runs
     `cargo fuzz build`, so the targets have never been built in CI.
-  - Advanced by: nothing open builds or runs them. #202 adds a fourth target, `linux_tzif`,
-    with its corpus replay, and its amendment #205 adds it to this item.
+  - Advanced by: nothing open builds or runs them. #205 (draft), #202's amendment of section
+    4.7, adds `linux_tzif` to this item.
 
 ## Findings for other packages
 
@@ -604,6 +614,12 @@ to decide.
   record of each thread's priority, which `MakeThreadHighPriority` leaves, and makes recorded
   threads real-time again after a suspend; rtkit 0.13 answers `Get` but not `GetAll`, so zbus's
   property cache cannot be used (#80, #90).
+- Neither std nor rustix 1.1.6 has `sched_getscheduler` or `sched_getparam`, so a crate with no
+  unsafe code reads a thread's policy from procfs: fields 40 (`rt_priority`) and 41 (`policy`) of
+  `/proc/self/task/<tid>/stat`, counted after the last `)`, since a thread's name may hold spaces
+  and parentheses. A join returns once the kernel clears the thread's id, a little before procfs
+  unlists the thread, so the test that an ended thread reads as an error tries again within a bound
+  (`wp10/rtkit-realtime-threads`).
 - notification-daemon crashes on Wayland, so the desktop lane runs it on an Xvfb display of its
   own; WirePlumber exits if it starts before PipeWire's sockets; logind refuses a VT number on a
   seat without VTs and one another session holds; and xdg-desktop-portal exports `Inhibit`
@@ -643,6 +659,12 @@ to decide.
 - On Windows tokio reads a child's pipe as a blocking file, each pending read holding a thread
   of the blocking pool, so forwarding every child's stderr that way would fill the pool's 16
   threads; #118 reads it on a named thread of its own (`supervisor.err`).
+- Ubuntu's tzdata (2026c on 24.04) ships fat zone files, each transition written out to 2037
+  (New York's is 3552 bytes, the slim one 1744, and the last of its 64-bit block is in November
+  2037), so its footer rules matter only after 2037. glibc 2.39 reads RFC 9636 section 3.3.1's
+  all-year daylight saving rule (`XXX3EDT4,0/0,J365/23`) as standard time for the first hours of
+  each year; no zone of 2026c has such a rule, and `zone` keeps daylight saving time all year, as
+  tzcode does (#202).
 
 ## Decisions to record
 
@@ -955,12 +977,14 @@ since #232.
   rtkit's `RTTimeUSecMax` (200 ms by default) and keeps its soft limit within it, never raising
   either. It asks for priority 10, capped at rtkit's maximum, and falls back to nice -11, floored
   at rtkit's minimum, when rtkit refuses, unless the thread's nice level is already that level or
-  lower, which it then leaves alone with nothing to revert (nice levels only: a thread already
-  real-time still falls back). The ticket reverts the thread to the nice level it had, floored
-  at rtkit's minimum, and then makes one more call, so that rtkit 0.14 forgets the thread's
-  priority. A request whose answer never came, which rtkit may still grant, is reverted the same
-  way at once: over the same connection after a method timeout, and over a new connection to the
-  system bus after a failed one.
+  lower, which it then leaves alone with nothing to revert. The ticket reverts the thread to the
+  nice level it had, floored at rtkit's minimum, and then makes one more call, so that rtkit 0.14
+  forgets the thread's priority. A request whose answer never came, which rtkit may still grant, is
+  reverted the same way at once: over the same connection after a method timeout, and over a new
+  connection to the system bus after a failed one. A thread already under a real-time policy
+  (`SCHED_FIFO`, `SCHED_RR` or `SCHED_DEADLINE`, read from procfs) is left as it is, whatever its
+  priority, since rtkit has no call that puts a real-time policy back; one whose policy cannot be
+  read is asked for as before.
 - Why: rtkit grants real-time only to a process whose hard `RLIMIT_RTTIME` is at most its maximum,
   and Linux's default is unlimited; it needs no privilege and no group, and polkit lets the active
   local session use it. Priority 10 leaves PipeWire's threads, which get rtkit's maximum, 20,
@@ -1095,7 +1119,8 @@ Not yet verified:
   `AppIndicator` extension is on by default and honours `ItemIsMenu`, and that Breeze names the
   muted microphone icon as Adwaita does (#110); the shortcuts holder against GNOME 50's portal
   (#107); the AT-SPI2 client against real apps on a real accessibility bus (#87); and a thread
-  registered with RealtimeKit, with `chrt -p` (#90).
+  registered with RealtimeKit, with `chrt -p` (#90), and one made `SCHED_FIFO` before it
+  registers, which keeps its policy and priority (`wp10/rtkit-realtime-threads`).
 
 ## Outcome
 
