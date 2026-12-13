@@ -77,7 +77,18 @@ impl OneRead {
         deadline: Deadline,
         reading: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, PlatformError> {
-        let clock = eileen_stdx::clock::system();
+        self.within_on(eileen_stdx::clock::system(), call, deadline, reading)
+    }
+
+    /// [`Self::within`], timing the wait for another call's read on `clock`: that wait comes out
+    /// of the wait for this call's own answer, so the call answers within `deadline` in all.
+    fn within_on<T: Send + 'static>(
+        &self,
+        clock: &dyn Clock,
+        call: &'static str,
+        deadline: Deadline,
+        reading: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, PlatformError> {
         let start = clock.mono();
         let ends = self.start(call, deadline)?;
         let spent = Duration::from_nanos(clock.mono().0.saturating_sub(start.0));
@@ -124,7 +135,9 @@ mod tests {
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::Duration;
 
+    use eileen_contracts::ids::{MonoTime, WallTime};
     use eileen_platform::{Deadline, PlatformError};
+    use eileen_stdx::clock::Clock;
 
     use super::{ENDED, OneRead};
 
@@ -158,18 +171,24 @@ mod tests {
     fn while_a_read_is_held_later_calls_wait_for_it_and_start_none() {
         let reads = OneRead::new("eileen-facts");
         let started = Arc::new(AtomicU32::new(0));
+        // Room for every read that could start, so none waits to report it.
+        let (to_test, from_read) = mpsc::sync_channel(3);
         let (release, released) = mpsc::channel::<()>();
         let released = Arc::new(Mutex::new(released));
         let read = || {
-            let (started, released) = (Arc::clone(&started), Arc::clone(&released));
+            let (started, released, to_test) =
+                (Arc::clone(&started), Arc::clone(&released), to_test.clone());
             move || {
                 let count = started.fetch_add(1, Ordering::SeqCst) + 1;
+                let _ignored = to_test.send(());
                 let _released = released.lock().map(|released| released.recv());
                 count
             }
         };
         let held = Err(PlatformError::DeadlineExceeded { call: "a held read" });
         assert_eq!(reads.within("a held read", SHORT, read()), held, "the first call");
+        // However late its thread runs, the first read has started before the second call.
+        from_read.recv().unwrap();
         assert_eq!(reads.within("a held read", SHORT, read()), held, "the second call");
         assert_eq!(started.load(Ordering::SeqCst), 1, "one read, which the second call waited on");
 
@@ -208,6 +227,42 @@ mod tests {
         assert_eq!(started.load(Ordering::SeqCst), 1, "no read beside the one in flight");
         drop(release);
         assert_eq!(first.join().unwrap(), Ok(()), "the first call has its read's answer");
+    }
+
+    /// A clock that moves on by its step at every reading, the first at 0.
+    struct Stepping {
+        step: Duration,
+        readings: AtomicU32,
+    }
+
+    impl Clock for Stepping {
+        fn mono(&self) -> MonoTime {
+            let readings = self.readings.fetch_add(1, Ordering::SeqCst);
+            MonoTime(u64::try_from((self.step * readings).as_nanos()).unwrap())
+        }
+
+        fn wall(&self) -> WallTime {
+            WallTime(0)
+        }
+    }
+
+    #[test]
+    fn the_wait_for_another_calls_read_comes_out_of_the_wait_for_the_answer() {
+        let reads = OneRead::new("eileen-facts");
+        // As if this call had waited 9.9 s of its 10 s for another call's read to end: its own
+        // read then has 100 ms left, not 10 s.
+        let deadline = Deadline::after(Duration::from_secs(10));
+        let waited = Stepping { step: Duration::from_millis(9_900), readings: AtomicU32::new(0) };
+        let (release, released) = mpsc::sync_channel::<()>(0);
+        let real = eileen_stdx::clock::system();
+        let before = real.mono();
+        let held = reads.within_on(&waited, "a held read", deadline, move || {
+            let _released = released.recv();
+        });
+        let took = Duration::from_nanos(real.mono().0.saturating_sub(before.0));
+        assert_eq!(held, Err(PlatformError::DeadlineExceeded { call: "a held read" }), "held");
+        assert!(took < deadline.budget() / 2, "answered within the deadline in all, took {took:?}");
+        drop(release);
     }
 
     #[test]
