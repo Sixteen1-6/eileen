@@ -657,5 +657,5 @@ fn the_stdio_run_carries_a_can_use_tool_request() {
 fn the_subagent_constant_names_both_spellings() {
     // system/init lists the tool as Task, and the model calls it Agent (section 2.5 of the
     // approval contract report), so both are disallowed by name.
-    assert_eq!(crate::SUBAGENT_TOOLS, ["Task", "Agent"], "both spellings");
+    assert_eq!(crate::SUBAGENT_TOOLS[..2], ["Task", "Agent"], "both spellings");
 }

@@ -35,10 +35,11 @@ const HOOK_TOKEN: &str = "hook-token-c0ffee-0123456789";
 const SHIM_TOKEN: &str = "shim-token-decaf-9876543210";
 
 /// The variables Eileen sets in every session, whatever the user's environment held.
-const SESSION_VARS: [&str; 8] = [
+const SESSION_VARS: [&str; 9] = [
     "ENABLE_CLAUDEAI_MCP_SERVERS",
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
     "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING",
+    "CLAUDE_CODE_DISABLE_WORKFLOWS",
     "EILEEN_SESSION_ID",
     "EILEEN_HOOK_TOKEN",
     "EILEEN_SHIM_TOKEN",
@@ -569,16 +570,16 @@ fn every_session_turns_vendor_memory_and_file_checkpointing_off() {
 }
 
 #[test]
-fn disallowed_tools_names_task_and_agent_and_tools_never_lists_them() {
-    assert_eq!(SUBAGENT_TOOLS, ["Task", "Agent"], "both names of the subagent tool");
+fn no_session_gets_a_subagent_tool_or_a_workflow() {
+    assert_eq!(SUBAGENT_TOOLS, ["Task", "Agent", "Workflow"], "the subagent tools");
     for (kind, mut spec) in all_three() {
-        spec.builtin_tools.extend(["Task".to_owned(), "Agent".to_owned()]);
-        spec.allowed_tools.push("Agent".to_owned());
+        spec.builtin_tools.extend(["Task".to_owned(), "Agent".to_owned(), "Workflow".to_owned()]);
+        spec.allowed_tools.extend(["Agent".to_owned(), "Workflow".to_owned()]);
         spec.disallowed_tools = vec!["Task".to_owned(), "WebSearch".to_owned()];
         let files = files(&spec);
         assert_eq!(
             flag_value(&files, "--disallowedTools"),
-            Some("Task,Agent,WebSearch"),
+            Some("Task,Agent,Workflow,WebSearch"),
             "{kind}: the subagent tools first, each once"
         );
         for flag in ["--tools", "--allowedTools"] {
@@ -588,6 +589,7 @@ fn disallowed_tools_names_task_and_agent_and_tools_never_lists_them() {
                 "{kind}: {flag} lists a subagent tool"
             );
         }
+        assert_eq!(files.env.get("CLAUDE_CODE_DISABLE_WORKFLOWS"), Some("1"), "{kind}: off");
     }
 }
 

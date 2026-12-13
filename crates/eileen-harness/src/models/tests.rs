@@ -128,7 +128,7 @@ fn the_probe_starts_with_no_tools_no_servers_no_settings_and_memory_off() {
     assert_eq!(value("--model"), "haiku", "the alias under probe");
     assert_eq!(value("--tools"), "", "no built-in tool exists");
     assert_eq!(value("--setting-sources"), "", "none of the user's settings load");
-    assert_eq!(value("--disallowedTools"), "Task,Agent", "the subagent tools");
+    assert_eq!(value("--disallowedTools"), "Task,Agent,Workflow", "the subagent tools");
     assert_eq!(value("--permission-mode"), "dontAsk", "nothing asks");
     for flag in ["--strict-mcp-config", "--no-session-persistence", "--no-chrome"] {
         assert!(argv.iter().any(|arg| arg == flag), "{flag}");
@@ -154,6 +154,7 @@ fn the_probe_starts_with_no_tools_no_servers_no_settings_and_memory_off() {
         ("ENABLE_CLAUDEAI_MCP_SERVERS", "false"),
         ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
         ("CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING", "1"),
+        ("CLAUDE_CODE_DISABLE_WORKFLOWS", "1"),
         ("EILEEN_SESSION_ID", PROBE_FOLDER),
     ];
     for (name, value) in set {

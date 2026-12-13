@@ -69,10 +69,11 @@ const DENIED: [(&str, &str); 6] = [
 
 /// The variables Eileen sets in every session after the policy has run, whatever the user's
 /// environment held (`eileen_harness::session`).
-const SESSION_VARS: [&str; 8] = [
+const SESSION_VARS: [&str; 9] = [
     "ENABLE_CLAUDEAI_MCP_SERVERS",
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
     "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING",
+    "CLAUDE_CODE_DISABLE_WORKFLOWS",
     "EILEEN_SESSION_ID",
     "EILEEN_HOOK_TOKEN",
     "EILEEN_SHIM_TOKEN",
@@ -136,6 +137,7 @@ pub(super) fn config(dir: &Path, name: &str, init_deadline: Duration) -> Harness
         ("HTTPS_PROXY".to_owned(), "http://127.0.0.1:3128".to_owned()),
         ("PATH".to_owned(), USER_PATH.to_owned()),
         ("CLAUDE_CODE_DISABLE_AUTO_MEMORY".to_owned(), "0".to_owned()),
+        ("claude_code_disable_workflows".to_owned(), "0".to_owned()),
         (SCRIPT_ENV.to_owned(), script(name).display().to_string()),
         (ENV_FILE_ENV.to_owned(), dir.join("env.ndjson").display().to_string()),
     ]);
@@ -665,6 +667,7 @@ async fn the_session_starts_in_its_folder_with_the_denylist_applied_and_memory_o
     let get = |name: &str| env.get(name).map(String::as_str);
     assert_eq!(get("CLAUDE_CODE_DISABLE_AUTO_MEMORY"), Some("1"), "vendor memory off (D77)");
     assert_eq!(get("CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING"), Some("1"), "checkpointing off");
+    assert_eq!(get("CLAUDE_CODE_DISABLE_WORKFLOWS"), Some("1"), "workflows off over the user's 0");
     assert_eq!(get("ENABLE_CLAUDEAI_MCP_SERVERS"), Some("false"), "connectors off");
     assert_eq!(get("HTTPS_PROXY"), Some("http://127.0.0.1:3128"), "the pass-through list");
     assert_eq!(get("PATH"), Some(USER_PATH), "the user's PATH, as it is");
