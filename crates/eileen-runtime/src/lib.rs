@@ -1,8 +1,7 @@
 //! Eileen's runtime around the core (BUILD.md sections 2.1, 2.2, 2.5, 2.12, 2.13 and 6.4): the
 //! driver loop that owns `Core`, the SQLite store, the bus, the memory sampler, the loopback
 //! HTTP endpoint, path classification, the dispatcher pipe server, the sidecar clients and the
-//! flight recorder wiring. The driver loop is built ([`driver`]); the rest is a stub until WP2
-//! builds it.
+//! flight recorder wiring. Built so far: [`driver`] and [`sampler`]; the rest waits for WP2.
 //!
 //! # Owns
 //!
@@ -39,8 +38,9 @@
 //!   (`driver::tests::stopping::a_core_panic_still_stops_every_component`).
 //! - The `PreToolUse` endpoint never answers `allow`; `allow` comes only from a held `approve`
 //!   call after a `UserInput` approval (WP2 acceptance 3).
-//! - Only a runtime reading real memory writes the machine-wide memory files (section 6.1; WP2
-//!   acceptance 12).
+//! - Only a sampler built with `Reading::Real`, which the composition root builds only around
+//!   the shell's `SystemMemory`, writes the machine-wide memory files (section 6.1; WP2
+//!   acceptance 12, `sampler::tests::a_fake_source_reads_the_limit_and_writes_nothing`).
 //! - Every command here but `incident show`, which only reads local captures, says it is not
 //!   built yet (`eileen-cli`'s `it::commands::every_command_of_section_3_5_says_not_built_yet`).
 //!
@@ -48,7 +48,7 @@
 //!
 //! - Called by `eileen-cli`.
 //! - May depend on `eileen-core`, `eileen-record`, `eileen-replay`, `eileen-config`,
-//!   `eileen-mcp`, `eileen-supervisor`, `eileen-buildguard` (its `samples` module only),
+//!   `eileen-mcp`, `eileen-supervisor`, `eileen-buildguard` (`samples` and `clock::RealClock`),
 //!   `eileen-platform`, `eileen-rt`, `eileen-contracts`, `eileen-stdx` and `eileen-trace`.
 //! - Must not depend on a component's crate (`eileen-harness`, `eileen-audio`, `eileen-learn`
 //!   and the like, which `eileen-cli` wires) or on rmcp except through `eileen-mcp`, nor know
@@ -84,7 +84,7 @@
 //!
 //! - Span `core.step` (DEBUG, one per input: `seq`, `input`, `effects`); events
 //!   `effect.unserved` (once per family per run) and `component.ended` (its error in
-//!   `pii.message`). The flight recorder's input tap and the lag probe come with WP2's W2 work.
+//!   `pii.message`); the sampler warns once per kind of failure; the lag probe is W2 work.
 //!
 //! # Do not change without a decision record
 //!
@@ -100,3 +100,4 @@ pub mod cli;
 pub mod driver;
 #[doc(hidden)]
 pub mod fuzz_entry;
+pub mod sampler;
