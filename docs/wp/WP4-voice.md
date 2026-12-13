@@ -379,7 +379,7 @@ Since that planning note, work has begun on five parts of the speech series.
 
 The dictation cleanup of section 2.8 has begun with one of its tier-0 steps:
 
-- Typed-slot self-corrections (#PR_NUMBER, open): step 5 of the dictation research's section
+- Typed-slot self-corrections (#366, open): step 5 of the dictation research's section
   6.1, in `eileen-dictation` (`correct`). `Cleaner` applies them in every field but code and
   terminal ones, which get the text as said, and counts them in `Cleaned::corrections`. A
   correction is a value, a cue and a second value of the same kind in one sentence: a number or
