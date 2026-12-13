@@ -67,8 +67,13 @@ reaped child's id on macOS (process-wrap reaps the group leader behind tokio's b
 tokio would later signal the freed id). The fourth, a false barge-in onset over the music
 bed on arm64, is #316; its test asserts the onset on aarch64 until a fix lands.
 
-A0 remains open until the lane passes. Record results against the
+The lane passed on its fourth run, in the merge queue too, and #304 merged on
+2026-12-13: A0's acceptance 1 holds. A cold run takes about 12 minutes, most of it the
+build. Record results against the
 [phase table](../MACOS.md#7-phases-and-acceptance) as each phase lands.
+
+Issue #254 found that Mach's `pageins` also counts file reads, so the guard refused every
+build slot on the owner's Mac while other work ran. The guard now counts swap-ins alone.
 
 ## Surprises
 
@@ -77,7 +82,10 @@ On macOS 27.2.1 arm64, `cargo xtask pre-push` stopped before formatting with
 The [guard](../../xtask/src/guard.rs) opened its [memory counter](../../crates/eileen-buildguard/src/memory.rs)
 by reading `/proc/vmstat` on every non-Windows host, and that file is absent on a Mac.
 #226 fixed it with Mach VM statistics. It also found that pageouts can stay flat while
-macOS swaps heavily, so the guard counts page-ins and swap-ins instead.
+macOS swaps heavily, so the guard counted page-ins and swap-ins instead. Then Mach's
+`pageins` turned out to count every file read through the unified buffer cache: a build's
+own reads ran it at 6 to 90 MB/s with memory to spare (#254). Swap-ins alone measure
+paging; low memory short of swap still refuses through the headroom check.
 
 On macOS, `/var` is a link to `/private/var`, so a temporary folder's canonical path
 differs from `std::env::temp_dir()`. The runners have no GNU `timeout` either.

@@ -5,7 +5,9 @@
 //! including memory-mapped file reads, with the system's page size.
 //!
 //! On macOS the guard counts free, file-backed and purgeable pages once, adds available swap
-//! for headroom and measures paging input from Mach's `pageins` and `swapins`.
+//! for headroom and measures paging input from Mach's `swapins` alone. Mach's `pageins` also
+//! counts every file read through the unified buffer cache, which a build does in bulk with
+//! memory to spare, so it would read source files and caches as paging (#254).
 //!
 //! On Linux the guard reads `/proc/meminfo` and the major-fault count in `/proc/vmstat`.
 //! Linux enforces its commit limit only under strict overcommit, so commit headroom follows
@@ -217,7 +219,6 @@ pub(crate) struct MacPages {
     pub(crate) purgeable: u32,
     pub(crate) speculative: u32,
     pub(crate) external: u32,
-    pub(crate) pageins: u64,
     pub(crate) swapins: u64,
 }
 
@@ -243,11 +244,7 @@ impl MacPages {
         let file_cache = self.external.saturating_sub(self.speculative);
         let pages = u64::from(self.free) + u64::from(file_cache) + u64::from(self.purgeable);
         let available = pages.saturating_mul(page_bytes).min(physical_bytes);
-        // A reset of one counter must not hide reads on the other.
-        let delta = self
-            .pageins
-            .saturating_sub(previous.pageins)
-            .saturating_add(self.swapins.saturating_sub(previous.swapins));
+        let delta = self.swapins.saturating_sub(previous.swapins);
         let kb = delta.saturating_mul(page_bytes / 1024);
         let rate = kb.saturating_mul(1_000) / millis(interval).max(1);
         Ok(MemorySample {
@@ -432,7 +429,7 @@ mod tests {
             last_interval: Duration::ZERO,
             _thread_bound: std::marker::PhantomData,
         };
-        let pages = |n| Ok(MacPages { pageins: n, ..MacPages::default() });
+        let pages = |n| Ok(MacPages { swapins: n, ..MacPages::default() });
         let swap = || Ok([0; 4]);
         memory.sample_macos(&clock, || pages(100), swap).unwrap();
         clock.advance(Duration::from_secs(5));
@@ -460,14 +457,12 @@ mod tests {
 
     #[test]
     fn macos_counts_reclaimable_pages_free_swap_and_paging_input() {
-        let previous =
-            MacPages { pageins: u64::from(u32::MAX) - 1, swapins: 90, ..MacPages::default() };
+        let previous = MacPages { swapins: u64::from(u32::MAX) - 1, ..MacPages::default() };
         let pages = MacPages {
             free: 64,
             external: 128,
             purgeable: 256,
-            pageins: previous.pageins + 2,
-            swapins: previous.swapins + 3,
+            swapins: previous.swapins + 5,
             ..MacPages::default()
         };
         let swap = [16 << 20, 6 << 20, 10 << 20, 4096];
@@ -482,12 +477,11 @@ mod tests {
 
     #[test]
     fn macos_bounds_available_memory_and_discounts_unreadable_swap() {
-        let previous = MacPages { pageins: 50, swapins: 20, ..MacPages::default() };
+        let previous = MacPages { swapins: 20, ..MacPages::default() };
         let pages = MacPages {
             free: 256,
             external: 512,
             purgeable: 512,
-            pageins: 3,
             swapins: 25,
             ..MacPages::default()
         };
@@ -495,7 +489,7 @@ mod tests {
         assert_eq!(
             read(io::ErrorKind::PermissionDenied.into()).unwrap(),
             MemorySample { avail_mb: 4, headroom_mb: 4, paging_kb_s: 20 },
-            "cap at RAM, count no hidden swap and keep swapins when pageins reset"
+            "cap at RAM and count no hidden swap"
         );
         assert!(read(io::ErrorKind::InvalidData.into()).is_err(), "a malformed result fails");
     }
