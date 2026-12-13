@@ -534,6 +534,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-core::tests::cancels::*` (`eileen say` "cancel the render" gives `Cli`, typed text
   `Typed`, a scenario's turn `Voice`, a `jobs_control` cancel or reroute from a typed turn
   `Typed`, the refusals and the merge) and the job model, whose reroutes come from typed turns.
+- The `sim` fuzz target's seed corpus (section 4.7, check 17), which it lacked. Three 512-byte
+  seeds in `fuzz/corpus/sim/`, each the input buffer of a seeded 256-step run (`CoreRng` from the
+  seed, two jumps on, as `run_seed_here` fills it), chosen from the first 300 seeds so that
+  together they draw all 33 kinds of input the generator makes; 512 bytes is the most the entry
+  reads, at two bytes a step. `eileen-sim::it::fuzz_corpus::sim_corpus_replays` replays them,
+  with `fuzz/regressions/sim/` once it exists, on every OS.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
