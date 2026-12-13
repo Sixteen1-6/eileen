@@ -11,16 +11,20 @@
 //! - The paging rate counts swap-ins, each the host's page size, over the time since the
 //!   previous sample. Pageouts can stay flat while macOS swaps heavily, and Mach's `pageins`
 //!   also counts every file read through the unified buffer cache (#254), so neither is used.
-//! - The largest process outside Eileen's tree is not read yet: `largest_process` is `None`.
+//! - The largest process is the one with the most resident memory outside Eileen's own tree,
+//!   this process and everything it started, among the processes this user may read (the
+//!   `processes` module). A failed scan leaves it `None` rather than failing the sample.
 
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use eileen_contracts::ids::Personal;
 use eileen_contracts::jobs::MemoryPressure;
 use eileen_platform::{PlatformError, SystemMemory};
 use eileen_stdx::clock::{self, Clock};
 
 use crate::ffi;
+use crate::processes::largest_outside;
 
 /// The shortest time a paging rate covers, ms. A sample sooner than this after the previous
 /// one repeats the previous rate, so no rate covers a few milliseconds and spikes.
@@ -77,6 +81,8 @@ pub struct MacSystemMemory {
     clock: Arc<dyn Clock>,
     page_bytes: u64,
     physical_bytes: u64,
+    /// The root of Eileen's own process tree, which the largest process is never taken from.
+    own_pid: u32,
     counter: Mutex<Counter>,
 }
 
@@ -97,12 +103,13 @@ impl MacSystemMemory {
     /// A sampler primed with `pages` at the clock's time.
     fn with(clock: Arc<dyn Clock>, page_bytes: u64, physical_bytes: u64, pages: Pages) -> Self {
         let counter = Counter { at_ms: mono_ms(&*clock), pages, rate_kb_s: 0 };
-        Self { clock, page_bytes, physical_bytes, counter: Mutex::new(counter) }
+        let own_pid = std::process::id();
+        Self { clock, page_bytes, physical_bytes, own_pid, counter: Mutex::new(counter) }
     }
 
     /// One sample from `pages` and the available swap at monotonic time `now_ms`.
     /// `paging_limit_kb_s` is left 0: the effective limit is the runtime's to fill (BUILD.md 2.5
-    /// rule 3).
+    /// rule 3), and `largest_process` is `None` for `sample` to fill.
     fn sample_from(&self, now_ms: u64, pages: Pages, swap_free: Option<u64>) -> MemoryPressure {
         let available = pages.available_bytes(self.page_bytes, self.physical_bytes);
         let headroom = available.saturating_add(swap_free.unwrap_or(0));
@@ -131,12 +138,18 @@ impl MacSystemMemory {
 }
 
 impl SystemMemory for MacSystemMemory {
-    /// Reads the counters and the swap, then [`MacSystemMemory`]'s formula at the clock's time.
-    /// A failed read is the call's `PlatformError` and leaves the counters as they were.
+    /// Reads the counters and the swap, then [`MacSystemMemory`]'s formula at the clock's time,
+    /// then scans the processes for the largest one outside Eileen's tree. A failed counter or
+    /// swap read is the call's `PlatformError` and leaves the counters as they were.
     fn sample(&self) -> Result<MemoryPressure, PlatformError> {
         let pages = ffi::vm_pages()?;
         let swap_free = ffi::swap_free_bytes()?;
-        Ok(self.sample_from(mono_ms(&*self.clock), pages, swap_free))
+        let mut sample = self.sample_from(mono_ms(&*self.clock), pages, swap_free);
+        sample.largest_process = ffi::processes()
+            .ok()
+            .and_then(|processes| largest_outside(&processes, self.own_pid))
+            .map(|(name, bytes)| (Personal::new(name), mb(bytes)));
+        Ok(sample)
     }
 }
 
@@ -145,6 +158,7 @@ impl fmt::Debug for MacSystemMemory {
         f.debug_struct("MacSystemMemory")
             .field("page_bytes", &self.page_bytes)
             .field("physical_bytes", &self.physical_bytes)
+            .field("own_pid", &self.own_pid)
             .field("counter", &self.counter)
             .finish_non_exhaustive()
     }
@@ -238,7 +252,7 @@ mod tests {
         let swap = memory.sample_from(0, pages, Some(2 << 30));
         assert_eq!((swap.available_mb, swap.commit_headroom_mb), (1_024, 3_072), "with swap");
         assert_eq!(swap.paging_limit_kb_s, 0, "the runtime sets the limit");
-        assert_eq!(swap.largest_process, None, "not read yet");
+        assert_eq!(swap.largest_process, None, "the formula leaves it to the scan");
     }
 
     #[test]
@@ -253,5 +267,7 @@ mod tests {
         assert!(sample.commit_headroom_mb >= sample.available_mb, "{sample:?}");
         // A test machine is not paging in gigabytes a second.
         assert!(sample.paging_kb_s < 4_000_000, "{sample:?}");
+        // The test runner that started this test is outside its tree and runs as its user.
+        assert!(sample.largest_process.is_some(), "{sample:?}");
     }
 }
