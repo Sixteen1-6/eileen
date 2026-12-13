@@ -15,9 +15,13 @@
 use serde_json::{Map, Value};
 use thiserror::Error;
 
-/// The largest frame either side sends: the daemon's `LOCAL_JSON_MAX_BYTES` (512 KiB). A
-/// larger request makes the daemon answer `frame_too_large` and close the line.
+/// The largest frame Eileen sends: the daemon's `LOCAL_JSON_MAX_BYTES` (512 KiB). A larger
+/// request makes the daemon answer `frame_too_large` and close the line.
 pub const MAX_FRAME_BYTES: usize = 512 * 1024;
+/// The largest frame Eileen reads. The daemon bounds only what it reads, not what it sends: an
+/// `agents_list` with the stopped agents of a machine that kept 391 comes close to
+/// [`MAX_FRAME_BYTES`] on its own.
+pub const MAX_DAEMON_FRAME_BYTES: usize = 8 * 1024 * 1024;
 /// The longest frame type the daemon reads (`localWsServer.ts` `jsonFrame`).
 pub const MAX_TYPE_BYTES: usize = 100;
 /// The longest id kept: the daemon's own bound on an agent id (`toolWatches.ts`).
@@ -42,8 +46,8 @@ pub const UNREADABLE_ERROR: &str = "UNREADABLE_ERROR";
 /// Why a frame from the daemon was refused.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ParseError {
-    /// Past [`MAX_FRAME_BYTES`]; nothing of it was read.
-    #[error("a frame of {bytes} bytes is past the {MAX_FRAME_BYTES}-byte limit")]
+    /// Past [`MAX_DAEMON_FRAME_BYTES`]; nothing of it was read.
+    #[error("a frame of {bytes} bytes is past the {MAX_DAEMON_FRAME_BYTES}-byte limit")]
     TooLarge {
         /// The frame's size.
         bytes: usize,
@@ -134,6 +138,15 @@ bounded_id!(
     Code,
     MAX_ID_BYTES
 );
+
+impl Code {
+    /// [`UNREADABLE_ERROR`]: the code of a refusal whose own code is missing or unusable.
+    #[must_use]
+    pub fn unreadable() -> Self {
+        Self(UNREADABLE_ERROR.to_owned())
+    }
+}
+
 bounded_id!(
     /// A frame or request type, such as `agents_list`, or a tool feature's name.
     Kind,
@@ -152,7 +165,9 @@ pub enum Activity {
 }
 
 impl Activity {
-    fn from_word(word: &str) -> Self {
+    /// The activity a state word names; a word this version does not know is [`Self::Unknown`].
+    #[must_use]
+    pub fn from_word(word: &str) -> Self {
         match word {
             "working" => Self::Working,
             "idle" => Self::Idle,
@@ -264,7 +279,7 @@ pub enum Frame {
 
 /// Reads one frame the daemon sent.
 pub fn parse(bytes: &[u8]) -> Result<Frame, ParseError> {
-    if bytes.len() > MAX_FRAME_BYTES {
+    if bytes.len() > MAX_DAEMON_FRAME_BYTES {
         return Err(ParseError::TooLarge { bytes: bytes.len() });
     }
     let value: Value = serde_json::from_slice(bytes).map_err(|_| ParseError::NotJson)?;
@@ -405,7 +420,7 @@ fn reply(request: &str, payload: &Map<String, Value>) -> Result<Frame, ParseErro
     let id = request_id(payload)?;
     let outcome = if let Some(error) = present(payload, "error") {
         let code = error.as_str().and_then(Code::parse);
-        let code = code.unwrap_or_else(|| Code(UNREADABLE_ERROR.to_owned()));
+        let code = code.unwrap_or_else(Code::unreadable);
         let message = ["message", "detail"]
             .iter()
             .find_map(|key| present(payload, key)?.as_str())
