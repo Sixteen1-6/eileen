@@ -524,6 +524,43 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   endpoint wiring remain open. Every session still has memory off. The one retry with
   writes off for a native session and the notes version on `Ready` need WP7's amendment
   for `SessionSpec.memory`, `NoteWrites` and `NotesVersion` (section 3.3.13, D77).
+- `wp3/git-snapshots`: section 6.5's git worktrees through the supervisor and in-place snapshot
+  refs with restore, in `eileen_harness::git`. `Git` runs the user's `git` through
+  `eileen_supervisor` with a deadline (30 s, or 300 s for a call over the whole index or
+  working tree), from the environment the caller gives less its `GIT_` variables, with hooks
+  pointed at an empty folder under the data directory, the file system monitor and submodule
+  recursion off, and Eileen's name on its commits; the user's own clean and smudge filters
+  still run. A snapshot is the one ref the core names (`refs/eileen/<job>`), created once: a
+  commit whose first parent is `HEAD`, whose second, when there were uncommitted changes, is
+  `git stash create`'s commit, and whose tree holds a manifest of the branch and the untracked
+  files' names; the ref is written last, so it is whole or absent, and its parents keep both
+  commits. Both calls refuse what `git stash create` would not record or a restore could not
+  put back: a folder below the top of its working tree, a merge, rebase, cherry-pick or revert
+  under way, a file marked assume-unchanged or a present one marked skip-worktree, and a
+  folder or untracked file where the index tracks a file; `snapshot` also refuses a file
+  staged for deletion but kept. `restore` refuses on another branch or when a file whose
+  content no commit holds sits where it would write one (a staged new file the job left
+  untracked, or an untracked change where `HEAD` has a file), keeps what it replaces as
+  `<name>-replaced-<n>`, takes out of the index the files only the job's commits and index
+  track so the reset deletes none of them, resets and applies the stash with its index, and
+  names the untracked files that appeared since. `add_worktree` adds `WorktreeSpec`'s branch
+  from its base; `remove_worktree` refuses a worktree with changes or untracked files and
+  deletes its ignored files. Refs, branches and bases are checked before they reach a command
+  line, paths must be absolute, standard output is capped at 4 MiB and standard error dropped.
+  `git::tests` run the real `git` in temporary repositories: a clean snapshot and a second one
+  of the same name, a restore of files, index and commit with the undo of that undo and a
+  second restore, a moved branch, a detached checkout, a linked worktree, the refused
+  subfolder, assume-unchanged and skip-worktree files, merge, file and folder swaps and kept
+  staged deletion, a committed ignored file that stays, a staged new file, a deleted file,
+  work inside a submodule with `submodule.recurse` set, `GIT_DIR` in the caller's environment,
+  the refused names and paths, a worktree whose `post-checkout` hook does not run (and does for
+  the user's own git), the hooks folder check and a `git` that never answers. Left: the
+  harness component running these for a worker's `SessionSpec.worktree` and `snapshot_ref` and
+  for `RemoveWorktree` and `RestoreSnapshot` (the shared driver still refuses a spec with
+  either), the environment it gives `git`, and an absolute worktree path from the core, which
+  builds a relative one today. A restore that fails between taking files out of the index and
+  the reset (a lock held by another git, say) leaves the checkout half done, with
+  `<name>-replaced-<n>` holding what was there.
 
 ## Surprises
 

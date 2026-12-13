@@ -3,8 +3,9 @@
 //! `DeepSeek` and local routes as designed slots. The stream-json parser, each session's spawn
 //! files, the CLI's location, `eileen doctor claude`, the single-session [`ClaudeWorker`] and
 //! [`ClaudeBrain`], the session endpoints' lifecycle ([`session::endpoints`]), the model
-//! aliases resolved per CLI version ([`models`]) and the event shape comparison ([`contract`])
-//! are built. The component, the pool and the benchmark are still to come.
+//! aliases resolved per CLI version ([`models`]), the event shape comparison ([`contract`]) and
+//! coding jobs' worktrees and snapshots ([`git`]) are built. The component, the pool and the
+//! benchmark are still to come.
 //!
 //! # Owns
 //!
@@ -26,6 +27,8 @@
 //!   id each model alias names under that version, kept in `run/models.json` ([`models`]).
 //! - `eileen doctor claude` ([`cli::doctor`]): the CLI found, its version, `claude auth status`
 //!   by exit code, the running sessions' versions and the toolchains a worker sees.
+//! - Coding jobs' git ([`git`]): a fan-out child's worktree, and the snapshot ref under
+//!   `refs/eileen/` a job editing in place records and restores.
 //! - The `stream_json_line`, `control_message` and `cli_locate` targets in `fuzz_entry`.
 //!
 //! # Does not own
@@ -36,7 +39,7 @@
 //!
 //! # Invariants
 //!
-//! - Every vendor process starts through `eileen_supervisor`, in a Job Object
+//! - Every vendor process and `git` call starts through `eileen_supervisor`, in a Job Object
 //!   (`disallowed-methods` bans `Command::new`; check 14).
 //! - Only Claude has drivers. Other routes are `RouteUnavailable` (`tests`).
 //!   The brain gives one `Ready` after `initialize` and `mcp_status`, before any user line.
@@ -124,7 +127,8 @@
 //!   temporary folder, `ClaudeWorker` against the stub in `eileen-stub-harness::it::worker`
 //!   (there because Cargo names the stub's binary only to its own package's tests), the
 //!   endpoints' lifecycle against a fake registry (`session::endpoints::tests`), the event
-//!   shapes against every harness script (`contract::tests`), the doctor
+//!   shapes against every harness script (`contract::tests`), worktrees and snapshots against
+//!   the real `git` in temporary repositories (`git::tests`), the doctor
 //!   against a scripted probe runner, its supervised runner against
 //!   this test binary run again as a chatty child
 //!   (`cli::doctor::tests::the_supervised_runner_reads_a_real_child_to_its_exit`: exit code,
@@ -215,6 +219,7 @@ pub mod cli;
 pub mod contract;
 #[doc(hidden)]
 pub mod fuzz_entry;
+pub mod git;
 pub mod locate;
 pub mod models;
 pub mod session;
