@@ -1263,6 +1263,7 @@ version = "0.0.0"
 dependencies = [
  "eileen-contracts",
  "eileen-harness",
+ "eileen-rt",
  "eileen-stdx",
  "eileen-supervisor",
  "eileen-trace",
