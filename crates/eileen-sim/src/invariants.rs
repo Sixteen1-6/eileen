@@ -1,8 +1,8 @@
 //! The invariants of BUILD.md section 4.7, each a named function over the events and effects
 //! the run has produced so far. Their numbers are the section's, which regressions and
-//! acceptance lines cite. The world checks 2, 3, 4, 5, 6, 8, 9, 10, 12 and 13 after every step
-//! ([`CHECKED`]); 2, 3 and 9's watches follow each input, effect and playback callback as it
-//! comes, so no trace is kept, and a replay runs the callbacks between its inputs as the run
+//! acceptance lines cite. The world checks 2, 3, 4, 5, 6, 8, 9, 10, 11, 12 and 13 after every
+//! step ([`CHECKED`]); 2, 3 and 9's watches follow each input, effect and playback callback as
+//! it comes, so no trace is kept, and a replay runs the callbacks between its inputs as the run
 //! did. `turn::exhaustive` checks 2, 3, 9 and 10 after every input it enumerates
 //! ([`EXHAUSTIVE`]). WP1 adds the others.
 //!
@@ -47,6 +47,10 @@
 //! - 10, [`utterances_do_not_overlap`]: two utterances never overlap and the speech queue stays
 //!   bounded. The world checks the running core's events, since an utterance ends with the core
 //!   that spoke it.
+//! - 11, `deep_answers_replace_or_go_to_the_hud`: a deep answer the user asked for goes to the
+//!   HUD's panel when it lands; a fast reply of its turn that had not started by then never
+//!   starts; nothing said for it holds more than two of its sentences, and it is said at most
+//!   once; and one that lands while the user talks is never said (`speeds`).
 //! - 13, [`spans_follow_the_table`]: the span-parent table holds for every span the run
 //!   produced, and every log line inside a turn carries its turn id.
 
@@ -64,6 +68,7 @@ mod audio;
 mod audio_watch;
 mod jobs;
 mod rows;
+mod speeds;
 
 pub(crate) use audio::CallWatch;
 pub use audio::{
@@ -77,6 +82,7 @@ pub(crate) use jobs::{JobWatch, jobs_end_on_time};
 pub(crate) use rows::{
     RowWatch, job_states_follow_the_graph, restarts_interrupt_jobs_and_repeat_no_id,
 };
+pub(crate) use speeds::SpeedsWatch;
 
 /// The invariants the world checks after every step, by number and name.
 pub const CHECKED: &[(u8, &str)] = &[
@@ -89,6 +95,7 @@ pub const CHECKED: &[(u8, &str)] = &[
     (9, "nothing_sounds_while_muted"),
     (9, "call_turns_require_a_leading_name"),
     (10, "utterances_do_not_overlap"),
+    (11, SpeedsWatch::NAME),
     (12, "restarts_interrupt_jobs_and_repeat_no_id"),
     (13, "spans_follow_the_table"),
 ];

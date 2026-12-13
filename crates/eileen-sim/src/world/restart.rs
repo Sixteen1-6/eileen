@@ -45,8 +45,8 @@ impl World {
     /// runtime starts a fresh primary brain for it and tells it what the PC is doing now, and
     /// the next input the core takes is its first. Invariant 9's call watch keeps whether the
     /// microphone is taken and forgets the turns the old core heard; its mute watch takes the
-    /// snapshot's mute and the new device's capture, and the watches of 2 and 3 forget the old
-    /// core's utterance.
+    /// snapshot's mute and the new device's capture, the watches of 2 and 3 forget the old
+    /// core's utterance, and invariant 11's forgets the old core's answers and turns.
     pub fn restart_core_from(&mut self, snapshot: CoreSnapshotV1) {
         let muted = snapshot.muted;
         self.core = Core::new(self.config.clone(), ports(self.resolver.clone()), Some(snapshot));
@@ -69,6 +69,7 @@ impl World {
         self.core_events_from = self.published.len();
         self.sound.core_restarted(self.now_ms, muted);
         self.calls.core_restarted();
+        self.speeds.core_restarted(muted);
         if self.facts.other_audio {
             let playing = Input::Activity(ActivityEvent::OtherAudio { playing: true });
             self.due.schedule(self.now_ms, playing);
