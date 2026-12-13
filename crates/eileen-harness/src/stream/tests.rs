@@ -12,9 +12,9 @@ use serde_json::{Value, json};
 
 use super::control::{self, CanUseTool, Message};
 use super::{
-    Block, BrainAt, Denial, DenialKind, HookOutcome, Line, MAX_KIND_BYTES, MAX_LINE_BYTES,
-    MAX_SKILL_NAME_BYTES, MAX_TOOL_INPUT_BYTES, PlanWindow, PlanWindows, RateLimit, ToolResult,
-    brain_events, parse, worker_events,
+    ApiRetry, Block, BrainAt, Denial, DenialKind, HookOutcome, Line, MAX_KIND_BYTES,
+    MAX_LINE_BYTES, MAX_SKILL_NAME_BYTES, MAX_TOOL_INPUT_BYTES, PlanWindow, PlanWindows, RateLimit,
+    RetryCause, ToolResult, brain_events, parse, worker_events,
 };
 
 const EVENTS: &str = include_str!("../../tests/fixtures/wp3-approval/stream-events.json");
@@ -88,6 +88,7 @@ fn kind(line: &Line) -> &'static str {
             }
         }
         Line::PermissionDenied(_) => "permission denied",
+        Line::ApiRetry(_) => "api retry",
         Line::Result(_) => "result",
         Line::Control(_) => "control",
         Line::Unknown { .. } => "unknown",
@@ -658,4 +659,63 @@ fn the_subagent_constant_names_both_spellings() {
     // system/init lists the tool as Task, and the model calls it Agent (section 2.5 of the
     // approval contract report), so both are disallowed by name.
     assert_eq!(crate::SUBAGENT_TOOLS[..2], ["Task", "Agent"], "both spellings");
+}
+
+/// The documented shape (headless documentation, "Handle API retries", read 2026-12-13), until
+/// a recorded run replaces it.
+#[test]
+fn an_api_retry_line_is_typed_and_gives_no_event_of_its_own() {
+    let line = br#"{"type":"system","subtype":"api_retry","attempt":2,"max_retries":10,"retry_delay_ms":4000,"error_status":529,"error":"overloaded","uuid":"u","session_id":"s"}"#;
+    let parsed = parse(line, &Redactor::new());
+    let expected = ApiRetry {
+        attempt: 2,
+        max_retries: 10,
+        retry_delay_ms: 4000,
+        error_status: Some(529),
+        cause: RetryCause::Overloaded,
+    };
+    assert_eq!(parsed, Line::ApiRetry(expected), "every field read");
+    assert!(worker_events(parsed.clone()).is_empty(), "no worker event until WP3 proposes one");
+    let at =
+        BrainAt { which: BrainSlot::Primary, instance: 1, turn: Some(TurnId::from_parts(1, 1)) };
+    assert!(brain_events(parsed, at).is_empty(), "nor a brain event");
+}
+
+#[test]
+fn every_documented_retry_cause_is_named_and_others_are_kept_short() {
+    let causes = [
+        ("authentication_failed", RetryCause::AuthenticationFailed),
+        ("oauth_org_not_allowed", RetryCause::OauthOrgNotAllowed),
+        ("account_on_hold", RetryCause::AccountOnHold),
+        ("billing_error", RetryCause::BillingError),
+        ("rate_limit", RetryCause::RateLimit),
+        ("overloaded", RetryCause::Overloaded),
+        ("invalid_request", RetryCause::InvalidRequest),
+        ("model_not_found", RetryCause::ModelNotFound),
+        ("server_error", RetryCause::ServerError),
+        ("max_output_tokens", RetryCause::MaxOutputTokens),
+        ("cloud_credential_error", RetryCause::CloudCredentialError),
+        ("unknown", RetryCause::Unknown),
+    ];
+    for (name, cause) in causes {
+        let line = json!({"type": "system", "subtype": "api_retry", "attempt": 1,
+            "max_retries": 3, "retry_delay_ms": 0, "error_status": null, "error": name});
+        let Line::ApiRetry(retry) = parse(line.to_string().as_bytes(), &Redactor::new()) else {
+            panic!("{name}: an api_retry line")
+        };
+        assert_eq!(retry.cause, cause, "{name}");
+        assert_eq!(retry.error_status, None, "{name}: no HTTP response");
+    }
+    let long = "x".repeat(MAX_KIND_BYTES * 2);
+    let line = json!({"type": "system", "subtype": "api_retry", "attempt": 1, "max_retries": 3,
+        "retry_delay_ms": 0, "error": long});
+    let Line::ApiRetry(retry) = parse(line.to_string().as_bytes(), &Redactor::new()) else {
+        panic!("an api_retry line with a new cause")
+    };
+    assert_eq!(retry.cause, RetryCause::Other("x".repeat(MAX_KIND_BYTES)), "cut");
+    let line = br#"{"type":"system","subtype":"api_retry","attempt":"two"}"#;
+    assert!(
+        matches!(parse(line, &Redactor::new()), Line::Malformed { .. }),
+        "a retry without its counts"
+    );
 }

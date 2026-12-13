@@ -598,6 +598,13 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   reads at start. `session::tests::no_session_gets_a_subagent_tool_or_a_workflow` checks all
   three for every session kind, and the stub's real spawn checks that a user's own `0`, in any
   spelling, is replaced.
+- `wp3/parse-api-retry`: `system/api_retry` is now `Line::ApiRetry` (`stream::retry`), with the
+  attempt, the retry limit, the delay, the HTTP status and the documented category, any other
+  category kept and cut to `MAX_KIND_BYTES`; a line without its counts is malformed. The shape
+  is the headless documentation's until a recorded run confirms it. It gives no worker or brain
+  event yet, since BUILD.md section 3.3.8 leaves that event for WP3 to propose with a recorded
+  line, but the brain counts it as the CLI being at work, so a retry restarts the turn's
+  30-second silence interval. Two seeds join the `stream_json_line` corpus.
 
 ## Surprises
 

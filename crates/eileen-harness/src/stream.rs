@@ -21,6 +21,7 @@
 //!   `system/permission_denied`, and counts an `approve` call that errored, timed out or lost its
 //!   server as a denial, though the CLI reports it as a tool error, for a call the guard asked
 //!   about.
+//! - `system/api_retry` is [`Line::ApiRetry`] ([`retry`]), with no event of its own yet.
 //! - A `rate_limit_event` reports one window of the plan; [`PlanWindows`] keeps both and gives
 //!   the contract's [`PlanUsage`], so the mappings give no event for it.
 //! - A failed sign-in is read from the `result` event, never from the exit code.
@@ -31,6 +32,7 @@
 //!   [`control`].
 
 pub mod control;
+mod retry;
 
 use std::borrow::Cow;
 
@@ -39,6 +41,8 @@ use eileen_contracts::ids::{Personal, TurnId, Untrusted, WallTime};
 use eileen_contracts::jobs::{Cost, PlanUsage};
 use eileen_trace::Redactor;
 use serde_json::Value;
+
+pub use retry::{ApiRetry, RetryCause};
 
 /// The longest line parsed. A longer one is [`Line::Malformed`] unread. It is large because a
 /// tool result can carry a screenshot as a base64 image block.
@@ -96,6 +100,8 @@ pub enum Line {
     HookResponse(Hook, HookOutcome),
     /// `system/permission_denied`: an ask that found no route, or the mode's refusal.
     PermissionDenied(Denial),
+    /// `system/api_retry`: the CLI is retrying a failed model call.
+    ApiRetry(ApiRetry),
     /// The `result` that ends a turn.
     Result(Box<TurnResult>),
     /// A line of the stdio control protocol.
@@ -362,6 +368,7 @@ impl Line {
             | Self::RateLimit(_)
             | Self::HookStarted(_)
             | Self::HookResponse(..)
+            | Self::ApiRetry(_)
             | Self::Control(_)
             | Self::Unknown { .. }
             | Self::Malformed { .. } => Vec::new(),
@@ -438,6 +445,7 @@ pub fn worker_events(line: Line) -> Vec<WorkerEvent> {
         | Line::HookStarted(_)
         | Line::HookResponse(..)
         | Line::PermissionDenied(_)
+        | Line::ApiRetry(_)
         | Line::Control(_)
         | Line::Unknown { .. } => Vec::new(),
     }
@@ -494,6 +502,7 @@ pub fn brain_events(line: Line, at: BrainAt) -> Vec<BrainEvent> {
         | Line::HookStarted(_)
         | Line::HookResponse(..)
         | Line::PermissionDenied(_)
+        | Line::ApiRetry(_)
         | Line::Control(_)
         | Line::Unknown { .. }
         | Line::Malformed { .. } => Vec::new(),
@@ -516,6 +525,7 @@ fn system(value: &Value) -> Result<Line, &'static str> {
             };
             Ok(Line::PermissionDenied(denial(value, kind)))
         }
+        "api_retry" => retry::api_retry(value),
         other => Ok(Line::Unknown { kind: format!("system/{}", cut(other, MAX_KIND_BYTES)) }),
     }
 }

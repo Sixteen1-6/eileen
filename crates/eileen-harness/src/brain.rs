@@ -130,6 +130,7 @@ impl Turn {
             | Line::RateLimit(_)
             | Line::HookStarted(_)
             | Line::HookResponse(..)
+            | Line::ApiRetry(_)
             | Line::Result(_) => {}
         }
         self.until = self.calls.values().copied().max().unwrap_or(now) + SILENCE;
@@ -536,5 +537,21 @@ mod tests {
         advance(Duration::from_secs(20)).await;
         turn.progress(&Line::Unknown { kind: "keep_alive".to_owned() }, tool_timeout);
         assert_eq!(turn.until, until, "unrelated output cannot keep the turn alive");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_retry_line_restarts_the_silence_interval() {
+        let mut turn = Turn::new(TurnId::from_parts(1, 1));
+        let line = parse(
+            br#"{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":2000,"error_status":429,"error":"rate_limit"}"#,
+            &Redactor::new(),
+        );
+        advance(Duration::from_secs(20)).await;
+        turn.progress(&line, Duration::from_secs(150));
+        assert_eq!(
+            turn.until,
+            Instant::now() + Duration::from_secs(30),
+            "the CLI is still at work"
+        );
     }
 }
