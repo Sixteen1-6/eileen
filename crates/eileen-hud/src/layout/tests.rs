@@ -15,6 +15,7 @@ use crate::draw::{Frame, Item, Rect, Text, Weight};
 mod machine;
 mod panels;
 mod parts;
+mod picks;
 mod speech;
 
 /// The HUD's clock in every test.
@@ -287,6 +288,7 @@ fn with_nothing_to_answer_only_the_mic_button_takes_a_click() {
             | Item::Text(_)
             | Item::Icon { .. }
             | Item::Thumbnail { .. }
+            | Item::Image { .. }
             | Item::Hit { .. } => None,
         });
         assert_eq!(Some(*rect), button, "the hit covers the round button");
