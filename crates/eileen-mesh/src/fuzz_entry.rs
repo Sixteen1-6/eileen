@@ -1,14 +1,18 @@
-//! The `mesh_daemon_line` fuzz target: one frame from the Mesh daemon's local socket through
-//! [`wire::parse`], and the same bytes as text inside a request through [`wire::request`]. The
-//! seed corpus under `fuzz/corpus/mesh_daemon_line/` replays through [`mesh_daemon_line`] in
-//! `it::fuzz_corpus`. It returns `Err` naming a broken invariant and never panics, because
-//! `eileen-mesh` runs in the core.
+//! The crate's fuzz targets. Each returns `Err` naming a broken invariant and never panics,
+//! because `eileen-mesh` runs in the core; its seeds replay in `it::fuzz_corpus`.
+//!
+//! The `mesh_daemon_line` target: one frame from the Mesh daemon's local socket through
+//! [`wire::parse`], and the same bytes as text inside a request through [`wire::request`], with
+//! the seed corpus under `fuzz/corpus/mesh_daemon_line/`. The `mesh_websocket` target reads the
+//! WebSocket under those frames ([`mesh_websocket`]); its oracle has a module of its own.
 //!
 //! The oracle reads the JSON itself, with its own rules for ids, states and cut messages, and
 //! asks of every frame the parser kept that it has the type, the fields and the values the JSON
 //! holds.
 
 use serde_json::{Map, Value};
+
+mod websocket;
 
 use crate::ops;
 use crate::wire::{
@@ -30,6 +34,12 @@ const READ_TYPES: [&str; 10] = [
     "agent_synced",
     "agent_deleted",
 ];
+
+/// Read `data` as the daemon's answer to the upgrade and the frames after it, and check both
+/// against the oracle's own reading; then read frames built from `data`.
+pub fn mesh_websocket(data: &[u8]) -> Result<(), &'static str> {
+    websocket::holds(data)
+}
 
 /// Parse `data` as a daemon frame and check what was kept against the JSON itself; then send
 /// `data` as text in a request and read the request back.
@@ -392,7 +402,7 @@ fn machine_select_holds(data: &[u8]) -> Result<(), &'static str> {
 mod tests {
     use std::path::Path;
 
-    use super::mesh_daemon_line;
+    use super::{mesh_daemon_line, mesh_websocket};
 
     #[test]
     fn every_seed_holds_at_every_byte_prefix() {
@@ -406,6 +416,21 @@ mod tests {
             let bytes = std::fs::read(&path).unwrap();
             for end in 0..=bytes.len() {
                 assert_eq!(mesh_daemon_line(&bytes[..end]), Ok(()), "{} at {end}", path.display());
+            }
+        }
+    }
+
+    #[test]
+    fn every_websocket_seed_holds_at_every_byte_prefix() {
+        let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/mesh_websocket");
+        let mut seeds: Vec<_> =
+            std::fs::read_dir(&corpus).unwrap().map(|entry| entry.unwrap().path()).collect();
+        seeds.sort();
+        assert!(!seeds.is_empty(), "fuzz/corpus/mesh_websocket/ has no seeds");
+        for path in seeds {
+            let bytes = std::fs::read(&path).unwrap();
+            for end in 0..=bytes.len() {
+                assert_eq!(mesh_websocket(&bytes[..end]), Ok(()), "{} at {end}", path.display());
             }
         }
     }
