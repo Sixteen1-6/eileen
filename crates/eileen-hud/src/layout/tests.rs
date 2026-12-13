@@ -1,10 +1,79 @@
 use std::fmt::Write as _;
 
-use eileen_contracts::hud::{Corner, HudInput, HudLayout, HudState, Indicators, MicState};
+use eileen_contracts::bus::{HudOnlyReason, VoiceApproval};
+use eileen_contracts::hud::{
+    Corner, HudApproval, HudInput, HudJob, HudLayout, HudState, Indicators, MicState,
+};
+use eileen_contracts::ids::{Untrusted, WallTime};
+use eileen_contracts::jobs::{JobStatus, Tier};
 
 use super::{OPACITY_RANGE, SCALE_RANGE, Screen, layout};
 use crate::draw::snapshot::render;
 use crate::draw::{Frame, Item, Rect, Text, Weight};
+
+mod parts;
+
+/// The HUD's clock in every test.
+const NOW: WallTime = WallTime(1_765_000_000_000_000);
+
+/// Lays out a frame at [`NOW`].
+fn lay(state: &HudState, screen: &Screen) -> Frame {
+    layout(state, screen, NOW)
+}
+
+/// An approval answered by its action word, 12 s left to say it, declining 40 s from [`NOW`].
+fn approval(n: u8, summary: &str) -> HudApproval {
+    HudApproval {
+        id: format!("appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E{n:02}").parse().unwrap(),
+        summary: summary.to_owned(),
+        tier: Tier::Consequential,
+        seconds_left_voice: Some(12),
+        deadline: WallTime(NOW.0 + 40_000_000),
+        voice: VoiceApproval::ActionWord { word: "send".to_owned(), speaker_match_required: true },
+    }
+}
+
+/// An approval only a click can answer.
+fn click_only(n: u8, summary: &str) -> HudApproval {
+    HudApproval {
+        tier: Tier::Reversible,
+        seconds_left_voice: None,
+        voice: VoiceApproval::HudOnly { reason: HudOnlyReason::RunsCode },
+        ..approval(n, summary)
+    }
+}
+
+/// A job with an ordinal, running, no progress, not in focus.
+fn job(n: u8, name: &str, status: JobStatus) -> HudJob {
+    HudJob {
+        id: format!("job_01K8ZQ3V2X4Y5Z6A7B8C9D0E{n:02}").parse().unwrap(),
+        name: name.to_owned(),
+        ordinal: Some(n),
+        route: "Claude".to_owned(),
+        status,
+        line: None,
+        pct: None,
+        focus: false,
+        paused: false,
+    }
+}
+
+/// Eight jobs, two of them queued, and four approvals: more than the strip shows.
+fn crowded(corner: Corner) -> HudState {
+    let mut state = state(corner);
+    state.approvals = (1..=4).map(|n| approval(n, "Send the email to Sam")).collect();
+    state.jobs = (1..=8)
+        .map(|n| {
+            let status = if n % 4 == 0 { JobStatus::Queued } else { JobStatus::Running };
+            HudJob {
+                pct: Some(n * 10),
+                line: Some(Untrusted::new("a line".to_owned())),
+                ..job(n, "a job", status)
+            }
+        })
+        .collect();
+    state
+}
 
 /// A 1080p monitor at 100 percent with the taskbar at the bottom.
 const DESKTOP: Screen = Screen { work_area: Rect { x: 0, y: 0, w: 1920, h: 1040 }, dpi_pct: 100 };
@@ -79,14 +148,14 @@ fn frames<'a>(cases: impl IntoIterator<Item = (String, &'a Frame)>) -> String {
 fn the_strip_sits_in_each_corner_and_scales_with_dpi() {
     let mut cases = Vec::new();
     for corner in CORNERS {
-        cases.push((format!("{corner:?} on the desktop"), layout(&state(corner), &DESKTOP)));
+        cases.push((format!("{corner:?} on the desktop"), lay(&state(corner), &DESKTOP)));
     }
     let mut big = state(Corner::BottomRight);
     big.layout.scale_pct = 150;
-    cases.push(("BottomRight at 150% on the laptop at 150% DPI".to_owned(), layout(&big, &LAPTOP)));
+    cases.push(("BottomRight at 150% on the laptop at 150% DPI".to_owned(), lay(&big, &LAPTOP)));
     big.layout.corner = Corner::TopLeft;
     big.layout.scale_pct = 75;
-    cases.push(("TopLeft at 75% on the laptop".to_owned(), layout(&big, &LAPTOP)));
+    cases.push(("TopLeft at 75% on the laptop".to_owned(), lay(&big, &LAPTOP)));
     insta::assert_snapshot!(frames(cases.iter().map(|(h, f)| (h.clone(), f))));
 }
 
@@ -97,7 +166,7 @@ fn every_mic_state_has_its_icon_label_and_colour() {
         .map(|mic| {
             let mut state = state(Corner::BottomRight);
             state.mic = mic.clone();
-            (format!("{mic:?}"), layout(&state, &DESKTOP))
+            (format!("{mic:?}"), lay(&state, &DESKTOP))
         })
         .collect();
     insta::assert_snapshot!(frames(cases.iter().map(|(h, f)| (h.clone(), f))));
@@ -109,9 +178,9 @@ fn indicators_stack_away_from_the_strip() {
     for corner in [Corner::TopLeft, Corner::BottomRight] {
         let mut state = state(corner);
         state.indicators = all_on();
-        cases.push((format!("{corner:?} with every indicator"), layout(&state, &DESKTOP)));
+        cases.push((format!("{corner:?} with every indicator"), lay(&state, &DESKTOP)));
         state.indicators = Indicators { plan_usage_pct: Some(31), ..Indicators::default() };
-        cases.push((format!("{corner:?} with plan usage only"), layout(&state, &DESKTOP)));
+        cases.push((format!("{corner:?} with plan usage only"), lay(&state, &DESKTOP)));
     }
     insta::assert_snapshot!(frames(cases.iter().map(|(h, f)| (h.clone(), f))));
 }
@@ -122,7 +191,7 @@ fn high_contrast_draws_borders_and_pure_colours() {
     state.layout.high_contrast = true;
     state.mic = MicState::Hearing { level_pct: 100 };
     state.indicators = all_on();
-    insta::assert_snapshot!(render(&layout(&state, &DESKTOP)));
+    insta::assert_snapshot!(render(&lay(&state, &DESKTOP)));
 }
 
 #[test]
@@ -138,13 +207,15 @@ fn everything_stays_on_its_window_and_the_screen() {
     for screen in screens {
         for (corner, high_contrast) in CORNERS.into_iter().flat_map(|c| [(c, false), (c, true)]) {
             for scale_pct in [SCALE_RANGE.0, 100, 175, SCALE_RANGE.1] {
-                for mic in mic_states() {
-                    let mut state = state(corner);
+                for (mic, busy) in
+                    mic_states().into_iter().flat_map(|m| [(m.clone(), false), (m, true)])
+                {
+                    let mut state = if busy { crowded(corner) } else { state(corner) };
                     state.layout.scale_pct = scale_pct;
                     state.layout.high_contrast = high_contrast;
                     state.mic = mic;
                     state.indicators = all_on();
-                    let frame = layout(&state, &screen);
+                    let frame = lay(&state, &screen);
                     let case = format!("{corner:?} {scale_pct}% {high_contrast} on {screen:?}");
                     for layer in [&frame.overlay, &frame.strip] {
                         assert!(within(&layer.bounds, &screen.work_area), "{case}: {layer:?}");
@@ -153,6 +224,13 @@ fn everything_stays_on_its_window_and_the_screen() {
                         }
                     }
                     assert!(!overlaps(&frame.overlay.bounds, &frame.strip.bounds), "{case}");
+                    assert_eq!(frame.overlay.hits().count(), 0, "{case}: click-through");
+                    let hits: Vec<_> = frame.strip.hits().map(|(rect, _)| rect).collect();
+                    for (i, a) in hits.iter().enumerate() {
+                        for b in &hits[i + 1..] {
+                            assert!(!overlaps(a, b), "{case}: one click, two inputs");
+                        }
+                    }
                 }
             }
         }
@@ -160,12 +238,12 @@ fn everything_stays_on_its_window_and_the_screen() {
 }
 
 #[test]
-fn only_the_mic_button_takes_a_click_and_only_on_the_strip() {
+fn with_nothing_to_answer_only_the_mic_button_takes_a_click() {
     for mic in mic_states() {
         let mut state = state(Corner::TopRight);
         state.mic = mic;
         state.indicators = all_on();
-        let frame = layout(&state, &DESKTOP);
+        let frame = lay(&state, &DESKTOP);
         assert_eq!(frame.overlay.hits().count(), 0, "the overlay is click-through");
         let hits: Vec<_> = frame.strip.hits().collect();
         assert_eq!(hits.len(), 1);
@@ -191,8 +269,8 @@ fn scale_and_opacity_outside_their_ranges_are_held_to_them() {
     let mut floor = low.clone();
     floor.layout.scale_pct = SCALE_RANGE.0;
     floor.layout.opacity_pct = OPACITY_RANGE.0;
-    assert_eq!(layout(&low, &DESKTOP), layout(&floor, &DESKTOP));
-    assert_eq!(layout(&low, &DESKTOP).strip.opacity_pct, OPACITY_RANGE.0);
+    assert_eq!(lay(&low, &DESKTOP), lay(&floor, &DESKTOP));
+    assert_eq!(lay(&low, &DESKTOP).strip.opacity_pct, OPACITY_RANGE.0);
 
     let mut high = state(Corner::BottomRight);
     high.layout.scale_pct = u16::MAX;
@@ -200,12 +278,12 @@ fn scale_and_opacity_outside_their_ranges_are_held_to_them() {
     let mut ceiling = high.clone();
     ceiling.layout.scale_pct = SCALE_RANGE.1;
     ceiling.layout.opacity_pct = OPACITY_RANGE.1;
-    assert_eq!(layout(&high, &DESKTOP), layout(&ceiling, &DESKTOP));
+    assert_eq!(lay(&high, &DESKTOP), lay(&ceiling, &DESKTOP));
 }
 
 #[test]
 fn nothing_stacks_when_no_indicator_is_on() {
-    let frame = layout(&state(Corner::BottomRight), &DESKTOP);
+    let frame = lay(&state(Corner::BottomRight), &DESKTOP);
     assert_eq!(frame.overlay.items, []);
     assert_eq!(frame.overlay.bounds.h, 0);
 }
@@ -248,7 +326,7 @@ fn a_narrow_work_area_gets_a_smaller_hud_with_everything_on_it() {
     let narrow = Screen { work_area: Rect { x: 0, y: 0, w: 200, h: 600 }, dpi_pct: 100 };
     let mut state = state(Corner::TopRight);
     state.indicators = all_on();
-    let frame = layout(&state, &narrow);
+    let frame = lay(&state, &narrow);
     let strip = frame.strip.bounds;
     assert!(strip.w < 320, "scaled down: {strip:?}");
     assert_eq!(strip.x, 200 - i32::try_from(strip.w).unwrap() - strip.y, "equal margins");
