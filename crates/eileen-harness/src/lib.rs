@@ -2,8 +2,9 @@
 //! the Claude brain, the warm pool's session lifecycle, the brain benchmark, and the Codex, ACP,
 //! `DeepSeek` and local routes as designed slots. The stream-json parser, each session's spawn
 //! files, the CLI's location, `eileen doctor claude`, the single-session [`ClaudeWorker`] and
-//! [`ClaudeBrain`], and the session endpoints' lifecycle ([`session::endpoints`]) are built. The
-//! component, the pool and the benchmark are still to come.
+//! [`ClaudeBrain`], the session endpoints' lifecycle ([`session::endpoints`]) and the model
+//! aliases resolved per CLI version ([`models`]) are built. The component, the pool and the
+//! benchmark are still to come.
 //!
 //! # Owns
 //!
@@ -20,7 +21,8 @@
 //!   ([`session::CLAUDE_FLAGS`], [`session::CLAUDE_UNLISTED_FLAGS`]), and its endpoints'
 //!   lifecycle over [`SessionEndpoints`] ([`session::endpoints`]).
 //! - Finding the real `claude` executable ([`locate`]): through npm's shim or the native
-//!   installer's layout, with its version and the D77 floor ([`locate::MIN_CLI`]).
+//!   installer's layout, with its version and the D77 floor ([`locate::MIN_CLI`]); and the full
+//!   id each model alias names under that version, kept in `run/models.json` ([`models`]).
 //! - `eileen doctor claude` ([`cli::doctor`]): the CLI found, its version, `claude auth status`
 //!   by exit code, the running sessions' versions and the toolchains a worker sees.
 //! - The `stream_json_line`, `control_message` and `cli_locate` targets in `fuzz_entry`.
@@ -53,6 +55,10 @@
 //!   own exit; `next_event` is cancel-safe; a spec asking for what the driver does not carry out
 //!   yet (snapshots, worktrees, build slots, a job memory limit) is refused
 //!   (`eileen-stub-harness::it::worker`, `worker::claude::tests`).
+//! - `--model` carries only a full id: `session_files` refuses any other model text, the probe
+//!   takes the id from its first `system/init` and kills the process there, and
+//!   `run/models.json` counts only for the CLI version it was written under
+//!   (`models::tests`, `eileen-stub-harness::it::models`).
 //! - A session's endpoints are opened before each spawn with the role `shim_role` gives, into
 //!   a copy of its spec; a refused `open` spawns and closes nothing, and `close` follows every
 //!   end of a process whose `open` succeeded (`session::endpoints` and its tests).
@@ -207,6 +213,7 @@ pub mod cli;
 #[doc(hidden)]
 pub mod fuzz_entry;
 pub mod locate;
+pub mod models;
 pub mod session;
 pub mod stream;
 mod worker;
