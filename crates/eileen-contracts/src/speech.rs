@@ -30,6 +30,9 @@
 //! connection refuses any frame before the first. Both ends of the pipe use this codec, so neither crate depends on the other. The
 //! transport (WP2) checks the `Hello`'s token before it hands a connection on; the codec only
 //! reads it.
+//!
+//! [`EngineManifest`] describes one voice engine (section 2.8, decision D94). An engine that runs
+//! as a local command speaks these frames over its standard input and output.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -43,8 +46,10 @@ use crate::ids::{Personal, SpeakId, TraceCtx, TurnId};
 use crate::schema::Registry;
 
 mod codec;
+mod engine;
 
 pub use codec::{Frame, FrameBody, FrameReader};
+pub use engine::EngineManifest;
 
 /// The fixed header of every speech-pipe frame: 32 bytes, little-endian on the wire.
 #[repr(C)]
@@ -745,6 +750,7 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<SpeechCmd>();
     r.add::<ListenMode>();
     r.add::<EnrollKind>();
+    r.add::<EngineManifest>();
 }
 
 #[cfg(test)]
