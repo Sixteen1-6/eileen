@@ -109,7 +109,7 @@ pub(super) fn worker_ready() -> WorkerEvent {
     WorkerEvent::Ready { pid: 42 }
 }
 
-fn init() -> WorkerEvent {
+pub(super) fn init() -> WorkerEvent {
     WorkerEvent::Init {
         session_id: "s1".to_owned(),
         model: "mid-model".to_owned(),

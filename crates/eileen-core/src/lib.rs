@@ -60,8 +60,10 @@
 //!   from its `Ready` or the latest `Heartbeat`) or no `Ready` within 120 s of a `Start` or
 //!   `Restart` gets `HangDumpThenKill`; every `Restart` waits a backoff step of 1 s doubling to
 //!   60 s, never more (simulator invariant 8).
-//! - A worker binds once on `Ready`. Its first checked `Init` releases its held `PreToolUse`
-//!   requests. They are denied after 10 s or if the session ends first.
+//! - A worker binds once on `Ready`; a `Refused` fails its job with the refusal's sentence,
+//!   and the `Exited` after it is ignored. Until the session's first checked `Init`, at most 64
+//!   `PreToolUse` requests across all workers wait for it, each denied on overflow, after 10 s
+//!   or once its session ends, and a steer sends its words alone, interrupting at that `Init`.
 //! - A worker's `PreToolUse` is never allowed: no decision only for its kind's file tools when
 //!   every path is in the job's folders and outside any git component, a deny with a
 //!   do-not-retry reason for everything else, until W2's permission gate replaces this.

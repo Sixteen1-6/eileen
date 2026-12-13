@@ -14,6 +14,7 @@ use eileen_contracts::speech::LanguageSupport;
 use eileen_trace::Redactor;
 
 use self::claude::{ClaudeSession, Output};
+use crate::session::endpoints::StartError;
 use crate::stream::{self, Line};
 use crate::{DriverError, HarnessConfig};
 
@@ -120,16 +121,7 @@ impl WorkerDriver for ClaudeWorker {
                 match self.start(*spec).await {
                     Ok(session) => self.pending.push_back(WorkerEvent::Ready { pid: session.pid }),
                     Err(DriverError::AlreadyStarted) => return Err(DriverError::AlreadyStarted),
-                    Err(DriverError::EileenNotConnected) => {
-                        self.pending.push_back(WorkerEvent::Refused {
-                            reason: WorkerRefusal::EileenNotConnected,
-                        });
-                        self.pending.push_back(WorkerEvent::Exited { code: None });
-                    }
-                    Err(DriverError::EndedBeforeReady { code }) => {
-                        self.pending.push_back(WorkerEvent::Exited { code });
-                    }
-                    Err(_) => self.pending.push_back(WorkerEvent::Exited { code: None }),
+                    Err(error) => self.pending.extend(StartError::Driver(error).events()),
                 }
                 Ok(())
             }

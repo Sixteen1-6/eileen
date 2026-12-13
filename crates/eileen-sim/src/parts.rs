@@ -26,8 +26,9 @@
 //!   slots answer at once. A failed turn ends in an error with no text.
 //! - A worker session answers `Start` with `Ready`, `Bind` with the first turn's `Init`, one
 //!   `PreToolUse` for a write in its job folder and then `TurnDone` (later when slow, or
-//!   `Exited` when it crashes), `Prompt` with a `TurnDone` after the same work, `Interrupt` with an errored
-//!   `TurnDone` in place of the turn in progress, if one is, and `Cancel` with `Exited`. A
+//!   `Exited` when it crashes), `Prompt` with a `TurnDone` after the same work, `Interrupt`
+//!   with an errored `TurnDone` in place of the turn in progress, if one is, and `Cancel` with
+//!   `Exited`. A
 //!   test can make every turn's work take longer ([`Workers::set_work_ms`]), so jobs overlap.
 
 use std::collections::{BTreeMap, VecDeque};

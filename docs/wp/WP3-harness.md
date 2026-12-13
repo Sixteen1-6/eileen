@@ -394,8 +394,9 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   the old process and closes its endpoints before it opens fresh ones under the same `ws_` id.
   Both give the last exit code or a `StartError`: the spec's kind, the refused `open`, or the
   driver's own start error, kept whole so the component can give `Refused` for
-  `EileenNotConnected` once `wp3/worker-ready` adds it, and `StartError::exit_code` gives the
-  code an exit before readiness carries. A start that ends before any spawn logs
+  `EileenNotConnected` (`StartError::events`, since `wp3/worker-ready`), and
+  `StartError::exit_code` gives the code an exit before readiness carries. A start that ends
+  before any spawn logs
   `worker.fault` under the session's `ws_` id, a brain instance's included, since
   `eileen-trace` declares no brain event. Unit tests in `session::endpoints::tests` run both
   against a fake `SessionEndpoints`; the run through the component against the stub that
@@ -499,7 +500,9 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   guard hold and memory-off cases of acceptance 8 (sections 3.3.3 and 3.3.8). The worker
   command `Start` gives one `Ready { pid }` before the first user line. A failed connection
   gives `Refused { reason: EileenNotConnected }` then `Exited`. A deadline gives only
-  `Exited`. The direct `start` call still returns its result without queuing a second copy.
+  `Exited`; `StartError::events` maps a failed start for both that command and
+  `session::endpoints::run_worker`, so the two give the same inputs. The direct `start` call
+  still returns its result without queuing a second copy.
   Only the first checked init reaches the core. A failed init on any turn gives the
   refusal and exit alone, even if the caller drops a read while the process is ending; a
   brain's failed check still gives only its exit. The types came first, in
@@ -511,7 +514,10 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   exit that follows. Up to 64 `PreToolUse` requests across workers can wait for their
   own session's first init. The core keeps only the request and job and session ids, the
   file check's result and the deadline. It denies a call on overflow, after 10 s or when
-  the session ends. `eileen-core::tests::jobs` checks these cases with a manual clock.
+  the session ends. `eileen-core::tests::jobs` checks these cases with a manual clock. A
+  steer told after the bind but before that init sends its words alone and interrupts at the
+  init, since the driver offers interrupts only from then on (`tests::steering` and the
+  reference job model).
   `eileen-sim::it::world` checks the bind before init and the refusal before a bind. The
   core's other tests and its reference job model now bind on `Ready` too.
   The warm pool's lifecycle and backoff, approval routing and the harness component's

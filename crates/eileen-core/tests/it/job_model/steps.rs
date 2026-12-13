@@ -33,6 +33,7 @@ const STEER: &str = "check the error case";
 pub(super) enum Command {
     Dispatch(u8),
     Ready(JobId),
+    Init(JobId),
     Done(JobId, bool),
     Exit(JobId),
     Steer(JobId),
@@ -64,6 +65,8 @@ struct Details {
     fanout: u8,
     rerouted: bool,
     owed: u8,
+    /// The bound session sent its first init, so a steer can interrupt it.
+    initialized: bool,
     told: Vec<&'static str>,
     // Keep outcomes even after the model has dropped a finished child to make room.
     outcomes: Vec<JobStatus>,
@@ -120,6 +123,9 @@ impl State {
             if row.status == JobStatus::Queued {
                 choices.extend([Command::Ready(id); 3]);
             } else {
+                if !self.details[&id].initialized {
+                    choices.push(Command::Init(id));
+                }
                 choices.extend([Command::Done(id, false), Command::Done(id, true)]);
             }
         }
@@ -209,7 +215,10 @@ impl State {
             details.told.push(STEER);
             if details.owed > 0 {
                 details.owed += 1;
-                self.changes.extend([(worker, Change::Interrupt), (worker, Change::Prompt)]);
+                if details.initialized {
+                    self.changes.push((worker, Change::Interrupt));
+                }
+                self.changes.push((worker, Change::Prompt));
             }
         }
         if told {
@@ -298,6 +307,13 @@ impl ReferenceStateMachine for Steps {
                 }
             }
             Command::Ready(id) => state.ready(id),
+            Command::Init(id) => {
+                // A steer told before the first init interrupts at it.
+                if state.details[&id].owed > 1 {
+                    state.changes.push((id, Change::Interrupt));
+                }
+                state.details_mut(id).initialized = true;
+            }
             Command::Done(id, _) if state.details[&id].owed > 1 => {
                 state.details_mut(id).owed -= 1;
             }
@@ -381,6 +397,17 @@ impl Driver {
             Command::Ready(id) => {
                 Input::Worker(self.sessions[&self.ids[&id]], WorkerEvent::Ready { pid: 42 })
             }
+            Command::Init(id) => Input::Worker(
+                self.sessions[&self.ids[&id]],
+                WorkerEvent::Init {
+                    session_id: id.to_string(),
+                    model: "mid".to_owned(),
+                    tools: vec![],
+                    mcp_servers: vec![],
+                    plugins: vec![],
+                    capabilities: vec![],
+                },
+            ),
             Command::Done(id, is_error) => Input::Worker(
                 self.sessions[&self.ids[&id]],
                 WorkerEvent::TurnDone {

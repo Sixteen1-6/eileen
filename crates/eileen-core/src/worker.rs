@@ -1,6 +1,6 @@
 //! A job's worker session (BUILD.md sections 2.5 and 3.3.9): its cold `SessionSpec`, its
 //! events, which bind the job once the session is ready and end it with its last turn, and its
-//! gating hooks.
+//! gating hooks, held until the session's first checked init (section 3.3.8).
 //!
 //! A session gets its kind's built-in tools (section 3.3.9) narrowed to the file tools the
 //! minimal hook can pass, and `--allowedTools` repeats them with Eileen's own tools. The
@@ -176,9 +176,15 @@ impl Core {
                 return;
             }
             WorkerEvent::Init { .. } => {
-                if let Some(live) = self.jobs.live.get_mut(&id).filter(|live| live.bound) {
-                    live.initialized = true;
+                let Some(live) = self.jobs.live.get_mut(&id).filter(|live| live.bound) else {
+                    return;
+                };
+                // The driver offers interrupts only from the first init on, so a steer told
+                // to the session before it sent its words alone and interrupts now.
+                if !live.initialized && live.owed > 1 {
+                    cx.push(job_ctx(id), Effect::Worker(session, WorkerCmd::Interrupt));
                 }
+                live.initialized = true;
                 return;
             }
             WorkerEvent::Refused { reason } => {

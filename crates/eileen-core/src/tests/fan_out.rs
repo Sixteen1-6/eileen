@@ -10,7 +10,7 @@ use eileen_contracts::jobs::JobStatus;
 use eileen_contracts::tools::brain::JobsDispatchOutput;
 use serde_json::{Value, json};
 
-use super::jobs::{BRAIN, addressed, dispatch_from, finished, tool_reply, worker_ready};
+use super::jobs::{BRAIN, addressed, dispatch_from, finished, init, tool_reply, worker_ready};
 use super::steering::{
     accepted_all, announcements, bound_task, commands, control, row, start, starts,
 };
@@ -237,6 +237,7 @@ fn a_steer_to_a_fan_out_names_the_agents_still_catching_up() {
     let (_, sessions) = launch(&mut h, 2);
     for session in &sessions {
         h.step(Input::Worker(*session, worker_ready()));
+        h.step(Input::Worker(*session, init()));
     }
     let steer = |h: &mut Harness, name: &str| {
         let turn = ask_brain(h, "Eileen, tell them to skip the slow tests");
