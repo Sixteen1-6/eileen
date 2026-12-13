@@ -1,0 +1,56 @@
+# Mergify's merge queue for main. A pull request enters it once its own required checks
+# (`all-green` and `pr-meta`) pass, when it has the `automerge` label or someone comments
+# `@mergifyio queue` on it. The queue then tests it on top of main and of the pull requests
+# ahead of it, on a draft pull request that Mergify opens from a branch under the queue prefix
+# below, and squash merges it once the required checks pass there. So main only ever gets what
+# CI tested on top of it, and nobody brings a pull request up to date by hand: branch protection
+# does not require that, and Mergify pushes nothing to the pull request.
+#
+# A pull request whose test fails leaves the queue with the `dequeued` label and a comment that
+# says why, and the tests behind it start again without it. A new commit or taking the label off
+# also takes it out of the queue; `@mergifyio queue` puts it back.
+#
+# Mergify reads this file from main only, so a change here acts once it is merged.
+
+queue_rules:
+  - name: default
+    queue_conditions:
+      - base = main
+      - -draft
+      - check-success = all-green
+      - check-success = pr-meta
+    # Read from the queue's draft pull request, not from the pull requests in it. `pr-meta`
+    # passes there at once (.github/workflows/pr-meta.yml): Mergify writes the draft's
+    # description, and every pull request in it passed `pr-meta` to enter the queue. Mergify also
+    # adds what branch protection requires to both lists, so these restate it.
+    merge_conditions:
+      - check-success = all-green
+      - check-success = pr-meta
+    # One squash commit per pull request, with the title and description GitHub's squash
+    # setting for the repository gives it: the pull request's own.
+    merge_method: squash
+    # A hung run takes its pull requests out of the queue instead of holding it. CI takes
+    # about eight minutes, and each of its jobs has a limit of its own.
+    checks_timeout: 45 minutes
+    # Mergify's default, written here because pr-meta.yml tests it: a change to one is a change
+    # to both (xtask test `pr_meta_passes_merge_queue_drafts_at_once`).
+    queue_branch_prefix: mergify/merge-queue/
+
+merge_queue:
+  # Up to three tests at once, each on top of the ones ahead of it, so three pull requests
+  # merge in about the time of one CI run. Mergify's open source plan has no batches (several
+  # pull requests in one test), and this is the stacked form it does include. A test runs about
+  # five jobs at once and the account runs at most 20, which leaves room for the pull requests'
+  # own runs.
+  max_parallel_checks: 3
+  # A test that passes also merges the pull requests it was stacked on, even if their own test
+  # failed, since it tested them as well. A flaky run then holds nothing up.
+  skip_intermediate_results: true
+
+merge_protections_settings:
+  # The `automerge` label queues a pull request to main as soon as its checks pass. This takes
+  # effect only while Merge Protections is switched on for the repository in Mergify's
+  # dashboard; the `@mergifyio queue` comment works without it.
+  auto_merge_conditions:
+    - base = main
+    - label = automerge
