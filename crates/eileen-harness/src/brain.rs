@@ -276,7 +276,7 @@ impl BrainBackend for ClaudeBrain {
                     self.active = None;
                     return Some(BrainEvent::Exited { which, instance, code });
                 }
-                Output::Line { line, .. } => match active.on_line(line) {
+                Output::Line(line) => match active.on_line(line) {
                     Ok(Some(event)) => return Some(event),
                     Ok(None) => {}
                     Err(reason) => active.cli.refuse(reason).await,

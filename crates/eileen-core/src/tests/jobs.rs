@@ -107,7 +107,6 @@ fn hook_decision(effects: &[Effect]) -> Option<HookDecision> {
 pub(super) fn init() -> WorkerEvent {
     WorkerEvent::Init {
         session_id: "s1".to_owned(),
-        pid: 42,
         model: "mid-model".to_owned(),
         tools: Vec::new(),
         mcp_servers: Vec::new(),

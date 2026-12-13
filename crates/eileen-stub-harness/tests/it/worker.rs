@@ -206,11 +206,12 @@ fn binding() -> JobBinding {
 
 /// Starts a session of `worker` and binds the job to it. The stub writes nothing before the
 /// first user line, so `start` answers on `initialize` and `mcp_status` alone.
-async fn start_and_bind(worker: &mut ClaudeWorker) {
+async fn start_and_bind(worker: &mut ClaudeWorker) -> u32 {
     let session = timeout(HANG, worker.start(spec())).await.unwrap().unwrap();
     assert_eq!(session.session, session_id(), "Eileen's id for the session");
     assert_ne!(session.pid, 0, "the CLI's process id");
     timeout(HANG, worker.bind(binding())).await.unwrap().unwrap();
+    session.pid
 }
 
 /// A worker on `name` with its job bound.
@@ -264,7 +265,9 @@ fn summary(event: &WorkerEvent) -> String {
             format!("turn_done error={is_error} {}", summary.get())
         }
         WorkerEvent::Exited { code } => format!("exited {code:?}"),
-        other @ (WorkerEvent::MemoryLimit { .. }
+        other @ (WorkerEvent::Ready { .. }
+        | WorkerEvent::Refused { .. }
+        | WorkerEvent::MemoryLimit { .. }
         | WorkerEvent::RateLimit(_)
         | WorkerEvent::AuthFailed { .. }
         | WorkerEvent::Malformed { .. }) => format!("{other:?}"),
@@ -407,11 +410,13 @@ async fn a_crash_ends_the_job_with_its_exit_code_and_no_turn_done() {
 #[tokio::test]
 async fn cancel_kills_the_session_and_its_process_is_gone() {
     let dir = Scratch::new();
-    let mut worker = started(&dir, "driver-hold.ndjson").await;
+    let mut worker = worker(&dir, "driver-hold.ndjson");
+    let pid = start_and_bind(&mut worker).await;
     let events = events_until(&mut worker, |e| matches!(e, WorkerEvent::Narration { .. })).await;
-    let Some(WorkerEvent::Init { pid, .. }) = events.first() else {
-        panic!("the first turn's init comes first: {events:?}");
-    };
+    assert!(
+        matches!(events.first(), Some(WorkerEvent::Init { .. })),
+        "the first turn's init comes first: {events:?}"
+    );
     assert_eq!(summary(&events[1]), "narration Waiting for the build to finish", "held mid-job");
     // The stub now holds at `await_user`: only the kill ends it. The code is the kill's, not
     // the `None` the driver gives when the exit is not seen within its deadline: on Windows the
