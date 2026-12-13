@@ -1229,9 +1229,14 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "eileen-contracts",
+ "eileen-supervisor",
+ "eileen-trace",
  "ort",
  "sherpa-onnx",
  "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "tracing",
 ]
 
 [[package]]
