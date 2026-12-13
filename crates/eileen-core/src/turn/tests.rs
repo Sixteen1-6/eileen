@@ -176,11 +176,112 @@ fn a_stop_maps_the_samples_played_to_the_heard_prefix() {
         Some(&Out::Speech(SpeechCmd::Cancel { speak: speak(1) })),
         "then synthesis is cancelled"
     );
+    turns.device_stopped(speak(1), 1, 500, &mut out);
     // "The weather today" (17) plus half of "is sunny and warm." (18 chars, 9 heard).
     assert_eq!(turns.take_heard().as_deref(), Some("The weather today is sunny"), "prefix");
     assert_eq!(stopped(&out), Some((26, true, false)), "26 characters heard, interrupted");
     assert_eq!(turns.take_rest().as_deref(), Some("and warm."), "the rest starts at the cut word");
     assert_eq!(turns.take_heard(), None, "the heard prefix is given once");
+}
+
+#[test]
+fn a_mute_mid_sentence_counts_through_the_stopped_sample() {
+    let mut turns = speaking(&["Café noir."]);
+    let mut out = Vec::new();
+    turns.played(speak(1), 0, 300);
+    turns.set_mute(true, &mut out);
+    assert_eq!(turns.speaking(), None, "mute frees the floor at once");
+    assert!(out.contains(&Out::Audio(AudioCmd::Stop { speak: speak(1) })));
+    assert!(out.contains(&Out::Audio(AudioCmd::SetCapture(false))));
+    assert_eq!(stopped(&out), None, "the last report is only a lower bound");
+    assert_eq!(turns.take_heard(), None);
+    assert_eq!(turns.take_rest(), None);
+    turns.device_stopped(speak(1), 0, 500, &mut out);
+    assert_eq!(stopped(&out), Some((4, true, false)), "five characters, trimmed");
+    assert_eq!(turns.take_heard().as_deref(), Some("Café"));
+    assert_eq!(turns.take_rest().as_deref(), Some("noir."));
+}
+
+#[test]
+fn a_stop_after_one_window_counts_into_the_next_clause() {
+    let mut turns = speaking(&["First.", "Rivers run"]);
+    let mut out = Vec::new();
+    turns.played(speak(1), 0, 1_000);
+    turns.barge_in_window(ms(32), speak(1), 1, &mut out);
+    turns.resolve_barge_in(Verdict::Stop, &mut out);
+    assert!(out.contains(&Out::Audio(AudioCmd::Unduck)));
+    assert!(out.contains(&Out::BargeInEnded { speak: speak(1) }));
+    turns.device_stopped(speak(2), 0, 0, &mut out);
+    assert_eq!(stopped(&out), None, "another utterance cannot settle this one");
+    turns.device_stopped(speak(1), 1, 100, &mut out);
+    assert_eq!(turns.take_heard().as_deref(), Some("First. R"));
+    assert_eq!(stopped(&out), Some((8, true, false)));
+    assert_eq!(turns.take_rest().as_deref(), Some("Rivers run"));
+    out.clear();
+    turns.device_stopped(speak(1), 1, 200, &mut out);
+    assert!(out.is_empty(), "a duplicate stop cannot end it again");
+    assert_eq!(turns.take_heard(), None);
+}
+
+#[test]
+fn a_stop_at_the_last_sample_leaves_only_the_next_clause_for_go_on() {
+    let mut turns = speaking(&["Rivers run.", "Lakes fill."]);
+    let mut out = Vec::new();
+    turns.played(speak(1), 0, 950);
+    turns.stop(true, &mut out);
+    turns.device_stopped(speak(1), 0, 1_000, &mut out);
+    assert_eq!(turns.take_heard().as_deref(), Some("Rivers run."));
+    assert_eq!(stopped(&out), Some((11, true, false)));
+    assert_eq!(turns.take_rest().as_deref(), Some("Lakes fill."));
+}
+
+#[test]
+fn a_stale_drain_cannot_count_a_clause_the_device_stopped_before() {
+    let mut turns = speaking(&["Rivers run."]);
+    let mut out = Vec::new();
+    turns.played(speak(1), 0, 950);
+    // Clause 0 ran dry, but its report is still in flight when clause 1 is queued.
+    turns.append(speak(1), "", vec!["Lakes fill.".to_owned()], &mut out);
+    turns.clause_ready(speak(1), 1, 1_000);
+    turns.close(speak(1), &mut out);
+    turns.stop(true, &mut out);
+    turns.drained(speak(1), &mut out);
+    assert_eq!(stopped(&out), None, "the drain carries no position");
+    turns.device_stopped(speak(1), 0, 1_000, &mut out);
+    assert_eq!(stopped(&out), Some((11, true, false)));
+    assert_eq!(turns.take_heard().as_deref(), Some("Rivers run."));
+    assert_eq!(turns.take_rest().as_deref(), Some("Lakes fill."));
+}
+
+#[test]
+fn a_pause_report_in_flight_takes_precedence_over_a_drain_at_timeout() {
+    let mut turns = speaking(&["Rivers run.", "Lakes fill."]);
+    let mut out = Vec::new();
+    for window in 1..=3 {
+        turns.barge_in_window(ms(32 * u64::from(window)), speak(1), window, &mut out);
+    }
+    turns.stop(true, &mut out);
+    turns.drained(speak(1), &mut out);
+    turns.device_paused(speak(1), 0, 1_000);
+    turns.complete_stop(&mut out);
+    assert_eq!(stopped(&out), Some((11, true, false)));
+    assert_eq!(turns.take_heard().as_deref(), Some("Rivers run."));
+    assert_eq!(turns.take_rest().as_deref(), Some("Lakes fill."));
+}
+
+#[test]
+fn a_stop_between_batches_counts_the_drained_clause_without_a_stop_report() {
+    let mut turns = speaking(&["Rivers run."]);
+    let mut out = Vec::new();
+    turns.played(speak(1), 0, 950);
+    turns.drained(speak(1), &mut out);
+    turns.append(speak(1), "", vec!["Lakes fill.".to_owned()], &mut out);
+    turns.stop(true, &mut out);
+    // The queue ran dry before the stop, so the device may have forgotten the utterance.
+    turns.complete_stop(&mut out);
+    assert_eq!(turns.take_heard().as_deref(), Some("Rivers run."));
+    assert_eq!(stopped(&out), Some((11, true, false)));
+    assert_eq!(turns.take_rest().as_deref(), Some("Lakes fill."));
 }
 
 #[test]
@@ -296,6 +397,36 @@ fn muting_stops_speech_stops_capture_and_silences_everything() {
         ],
         "capture first, then the change, then its earcon outside the mute"
     );
+}
+
+#[test]
+fn a_call_cancels_a_pause_and_blocks_new_speech_and_earcons_until_release() {
+    let mut turns = speaking(&["A long reply."]);
+    let mut out = Vec::new();
+    for window in 1..=3 {
+        turns.barge_in_window(ms(32 * u64::from(window)), speak(1), window, &mut out);
+    }
+    assert!(turns.paused(), "paused for a barge-in");
+    out.clear();
+    turns.set_mic_in_use_elsewhere(true, &mut out);
+    assert!(out.contains(&Out::Audio(AudioCmd::Stop { speak: speak(1) })), "stopped");
+    assert!(out.contains(&Out::Speech(SpeechCmd::Cancel { speak: speak(1) })), "cancelled");
+    assert_eq!(stopped(&out), None, "the device has not confirmed the pause");
+    assert!(turns.waiting_for_stop(), "the final position is still owed");
+    out.clear();
+    turns.resolve_barge_in(Verdict::Resume, &mut out);
+    assert!(!turns.barge_in_deadline(&mut out), "the timer can no longer resume it");
+    turns.earcon(Earcon::Routed, &mut out);
+    let reply = vec!["New reply.".to_owned()];
+    assert!(!turns.speak(speak(2), SpeakCause::Reply, "", reply.clone(), &mut out), "blocked");
+    turns.device_stopped(speak(1), 0, 400, &mut out);
+    assert_eq!(stopped(&out), Some((5, true, false)), "the report settles it during the call");
+    assert_eq!(turns.take_heard().as_deref(), Some("A lon"), "the exact prefix");
+    assert_eq!(turns.rest(), Some("long reply."), "the rest for \"go on\"");
+    out.clear();
+    turns.set_mic_in_use_elsewhere(false, &mut out);
+    assert!(out.is_empty(), "no resume, speech or earcon: {out:?}");
+    assert!(turns.speak(speak(2), SpeakCause::Reply, "", reply, &mut out), "released");
 }
 
 #[test]

@@ -1,10 +1,13 @@
 //! The wire forms BUILD.md writes out, checked against the types: the dispatcher's rebuilt
 //! tool arguments and the shim's pipe lines (section 3.3.9), the `approve` call and reply as
 //! the real CLI sent and accepted them and its `PermissionRequest` hook body (2.5), the HUD's
-//! lines (3.3.6), a speech command frame (3.3.7), an enveloped input (3.3.3) and a recording
-//! line (3.3.16).
+//! lines (3.3.6), a speech command frame (3.3.7), an enveloped input and a worker's readiness
+//! and refusal events (3.3.3) and a recording line (3.3.16).
 
 use eileen_contracts::core_io::{Content, Input, ShimRole, UserInput};
+use eileen_contracts::desktop::{
+    DesktopChange, DesktopDelta, DesktopState, PresentationState, Rect, WindowInfo,
+};
 use eileen_contracts::harness::{
     HookDecision, HookReply, HookRequest, SessionToken, WorkerEvent, WorkerRefusal,
 };
@@ -13,7 +16,10 @@ use eileen_contracts::ids::{Envelope, MonoTime, Personal, TraceCtx, TurnId, Untr
 use eileen_contracts::record::{HookAnswerRecord, RecordLine};
 use eileen_contracts::speech::{SpeechCmd, SpeechCommandFrame, VoiceEvent};
 use eileen_contracts::tools::apps::{AppsMedia, AppsResolve, MediaAction, ResolveOp};
-use eileen_contracts::tools::desktop::{DesktopWindow, WindowAction};
+use eileen_contracts::tools::desktop::{
+    DesktopWindow, LaunchAppOutput, StateOutput, VolumeGetOutput, VolumeMuteOutput,
+    VolumeSetOutput, VolumeStepOutput, WaitForOutput, WaitMatch, WindowAction, WindowsOutput,
+};
 use eileen_contracts::tools::worker::{Approve, ApproveReply, PendingAsk};
 use eileen_contracts::tools::{
     CallLine, CallMeta, DISPATCH_VERSION, DispatcherLine, ResultLine, ShimHello, ShimLine, Welcome,
@@ -68,6 +74,138 @@ fn tool_arguments_have_the_dispatcher_s_wire_form() {
         &AppsResolve { op: ResolveOp::Goto { offset_s: 930.0 } },
         &json!({ "op": { "goto": { "offset_s": 930.0 } } }),
     );
+}
+
+fn browser_window(hwnd: i64, is_private: bool, host: &str) -> WindowInfo {
+    WindowInfo {
+        hwnd,
+        pid: 42,
+        process: "browser".to_owned(),
+        exe_version: None,
+        title: Untrusted::new("Page".to_owned()),
+        class: "Browser".to_owned(),
+        monitor_ordinal: None,
+        frame_rect: Rect::default(),
+        z_order: 0,
+        is_minimized: false,
+        is_cloaked: false,
+        is_foreground: false,
+        is_eileen: false,
+        is_private,
+        url_host: Some(Personal::new(host.to_owned())),
+    }
+}
+
+#[test]
+fn desktop_results_clear_only_private_window_hosts() {
+    let private = browser_window(1, true, "private.example");
+    let public = browser_window(2, false, "public.example");
+    let windows = vec![private.clone(), public.clone()];
+    let state = DesktopState {
+        captured_at: WallTime(12),
+        monitors: vec![],
+        windows: windows.clone(),
+        foreground: None,
+        focused_element: None,
+        selection: None,
+        caret: None,
+        recent_references: vec![],
+        presentation: PresentationState::Normal,
+        mic_in_use_elsewhere: false,
+        now_playing: None,
+        degraded: vec![],
+    };
+    let delta = DesktopDelta {
+        seq: 3,
+        changes: vec![
+            DesktopChange::WindowOpened(private.clone()),
+            DesktopChange::WindowChanged(private.clone()),
+            DesktopChange::WindowChanged(public.clone()),
+        ],
+    };
+    let result = StateOutput { state: Some(state), delta };
+    let wire = serde_json::to_value(&result).unwrap();
+    let hidden = WindowInfo { url_host: None, ..private.clone() };
+    let expected = json!([hidden, public]);
+    assert_eq!(wire["state"]["windows"], expected, "snapshot");
+    assert_eq!(wire["state"]["windows"][1]["url_host"], "public.example", "public host");
+    assert_eq!(
+        wire["delta"]["changes"],
+        json!([{ "window_opened": hidden }, { "window_changed": hidden }, { "window_changed": public }]),
+        "opened and changed windows"
+    );
+    assert_eq!(json!(WindowsOutput { windows })["windows"], expected, "window list");
+    for (window, shown) in [(private, hidden), (public.clone(), public)] {
+        let wait = WaitForOutput { matched: Some(WaitMatch::Window(window)) };
+        assert_eq!(json!(wait)["matched"]["window"], json!(shown), "wait match");
+    }
+    let cached = result.state.unwrap();
+    assert_eq!(
+        cached.windows[0].url_host.as_ref().unwrap().get(),
+        "private.example",
+        "the URL rule still has the cached host"
+    );
+}
+
+#[test]
+fn desktop_launch_distinguishes_new_and_reused_windows() {
+    for newly_opened in [true, false] {
+        let wire = json!({
+            "window": { "hwnd": 12, "pid": 34 },
+            "newly_opened": newly_opened,
+            "previous_foreground": { "hwnd": 56, "pid": 78 },
+            "candidates": []
+        });
+        let result: LaunchAppOutput = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(result).unwrap(), wire, "newly opened: {newly_opened}");
+    }
+    let dry_run = LaunchAppOutput {
+        window: None,
+        newly_opened: false,
+        previous_foreground: None,
+        candidates: vec![],
+    };
+    round_trip(
+        &dry_run,
+        &json!({ "window": null, "newly_opened": false, "previous_foreground": null, "candidates": [] }),
+    );
+}
+
+#[test]
+fn desktop_volume_rejects_invalid_percentages_on_read() {
+    let valid = json!({ "percent": 100, "muted": false });
+    let invalid = json!({ "percent": 101, "muted": true });
+    assert!(serde_json::from_value::<VolumeGetOutput>(invalid.clone()).is_err(), "get");
+    for field in ["current", "previous"] {
+        let mut change = json!({ "current": valid, "previous": valid });
+        change[field] = invalid.clone();
+        assert!(serde_json::from_value::<VolumeSetOutput>(change.clone()).is_err(), "set {field}");
+        assert!(
+            serde_json::from_value::<VolumeStepOutput>(change.clone()).is_err(),
+            "step {field}"
+        );
+        assert!(serde_json::from_value::<VolumeMuteOutput>(change).is_err(), "mute {field}");
+    }
+}
+
+#[test]
+fn desktop_volume_checks_percentages_on_write() {
+    let current = VolumeGetOutput { percent: 100, muted: false };
+    let previous = VolumeGetOutput { percent: 0, muted: true };
+    round_trip(
+        &VolumeSetOutput { current, previous },
+        &json!({
+            "current": { "percent": 100, "muted": false },
+            "previous": { "percent": 0, "muted": true }
+        }),
+    );
+    let invalid = VolumeGetOutput { percent: 101, muted: true };
+    assert!(serde_json::to_value(invalid).is_err(), "get");
+    for (current, previous) in [(invalid, previous), (current, invalid)] {
+        assert!(serde_json::to_value(VolumeSetOutput { current, previous }).is_err(), "set");
+        assert!(serde_json::to_value(VolumeStepOutput { current, previous }).is_err(), "step");
+        assert!(serde_json::to_value(VolumeMuteOutput { current, previous }).is_err(), "mute");
+    }
 }
 
 #[test]

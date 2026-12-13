@@ -54,6 +54,66 @@ pub(crate) const GOOD_CRATE_DOC: &str = "\
 pub const ANSWER: u8 = 42;
 ";
 
+/// A decision log with every form check 12 accepts: notes after a state and after a record,
+/// lists joined by `, ` and `and`, the optional fields, nested bullets and a number skipped
+/// because `xtask/tidy/decisions.toml` holds it.
+pub(crate) const GOOD_DECISIONS: &str = "\
+# Decisions
+
+The fixture log, one record per decision.
+
+## D1. Keep a log
+
+- Date: 2026-01-02
+- Status: superseded by D2 (its wording) and D4
+- Decision: Keep a decision log.
+- Why: So choices are written down.
+- Consequences:
+  - Records follow one grammar.
+- Source: the fixture.
+
+## D2. Keep a better log
+
+- Date: 2026-01-03
+- Status: accepted (the owner's answer, \"yes (twice)\"); amended by D4 (its dates), D5 and D6
+- Supersedes: D1
+- Decision:
+  - Keep a better log.
+- Why: The first was unclear.
+- Consequences: None.
+- Source: D1.
+
+## D4. Date the records
+
+- Date: 2026-01-04
+- Status: proposed
+- Amends: D2 (its dates)
+- Decision: Date every record.
+- Why: An open amendment held the number before it.
+- Consequences: None.
+- Source: D2.
+
+## D5. Name the fields
+
+- Date: 2026-02-28
+- Status: accepted; amended by D6
+- Amends: D2
+- Decision: Name every field.
+- Why: Readers scan for them.
+- Consequences: None.
+- Source: D2.
+
+## D6. Keep notes short
+
+- Date: 2026-03-01
+- Status: accepted
+- Amends: D2 and D5
+- Decision: Keep notes short.
+- Why: They are read often.
+- Consequences: None.
+- Source: D2.
+";
+
 impl MemTree {
     /// A small repository that passes every check: a workspace of one crate, the root
     /// guidance pair and the tidy files.
@@ -78,6 +138,7 @@ impl MemTree {
         tree.set("AGENTS.md", "# Guide\n\nRun `cargo xtask lint-repo` before pushing.\n");
         tree.set("CLAUDE.md", "@AGENTS.md\n\n# Claude only\n");
         tree.set("docs/a.md", "Plain prose, with a comma, a colon: and a hyphen-word.\n");
+        tree.set("docs/DECISIONS.md", GOOD_DECISIONS);
         tree.set(
             "xtask/tidy/denylist.toml",
             "salt = \"00112233445566778899aabbccddeeff\"\nentries = []\n",
@@ -87,6 +148,10 @@ impl MemTree {
             "[[exempt]]\npath = \"docs/research\"\nreason = \"quotes third-party text\"\n",
         );
         tree.set("xtask/tidy/allow.toml", "module = []\n");
+        tree.set(
+            "xtask/tidy/decisions.toml",
+            "[[held]]\nnumber = 3\nreason = \"an open amendment, the fixture's\"\n",
+        );
         tree.set(
             "xtask/tidy/guidance.toml",
             "[[nested]]\ndir = \"fuzz\"\nreason = \"nightly toolchain\"\n\n\
@@ -127,5 +192,10 @@ impl Tree for MemTree {
 
     fn read(&self, path: &str) -> Result<Option<String>, TreeError> {
         Ok(self.files.get(path).cloned())
+    }
+
+    fn reader(&self, path: &str) -> Result<Box<dyn std::io::Read + '_>, TreeError> {
+        let text = self.files.get(path).ok_or_else(|| TreeError(format!("missing {path}")))?;
+        Ok(Box::new(text.as_bytes()))
     }
 }

@@ -254,8 +254,7 @@ fn a_route_word_and_the_focus_pass_over_an_apps_own_render() {
     assert_eq!(moved, [report, render], "the render takes it once nothing else is open");
 }
 
-#[test]
-fn an_ordinal_or_an_agents_name_picks_the_agent_of_the_fan_out_in_focus() {
+fn two_coding_fan_outs() -> (Registry, [JobId; 6]) {
     let mut registry = Registry::default();
     for (n, hint) in [(1, "flaky login tests"), (4, "the parser fix")] {
         let parent = job(&registry, n, hint, JobKind::Coding, None);
@@ -266,8 +265,22 @@ fn an_ordinal_or_an_agents_name_picks_the_agent_of_the_fan_out_in_focus() {
             registry.accept(child).unwrap();
         }
     }
-    let [first, first_one, first_two, second, _, second_two] =
-        [1, 2, 3, 4, 5, 6].map(|n| JobId::from_parts(n, u128::from(n)));
+    (registry, [1, 2, 3, 4, 5, 6].map(|n| JobId::from_parts(n, u128::from(n))))
+}
+
+#[test]
+fn the_coding_job_picks_the_parent_of_the_agent_in_focus() {
+    let (mut registry, [first, first_one, _, second, _, _]) = two_coding_fan_outs();
+    let coding = name("the coding job");
+    assert_eq!(registry.pick(Some(&coding), None), Pick::Ask(vec![second, first]), "no focus");
+    registry.focus_on(first_one, WallTime(10));
+    assert_eq!(registry.pick(Some(&coding), None), Pick::One(first), "the focused agent's parent");
+}
+
+#[test]
+fn an_ordinal_or_an_agents_name_picks_the_agent_of_the_fan_out_in_focus() {
+    let (mut registry, [first, first_one, first_two, second, _, second_two]) =
+        two_coding_fan_outs();
     let agent_two = [JobRef::Ordinal(2), name("agent two")];
     for target in &agent_two {
         let picked = registry.pick(Some(target), None);

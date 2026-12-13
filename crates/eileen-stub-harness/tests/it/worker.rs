@@ -204,8 +204,10 @@ fn binding() -> JobBinding {
     }
 }
 
-/// The stub holds its first init until the bind. The core needs readiness before it can bind.
-async fn start_and_bind(worker: &mut ClaudeWorker) {
+/// Starts a session of `worker` through `Start` and binds the job on its `Ready`; the CLI's
+/// process id. The stub writes nothing before the first user line, so readiness comes from
+/// `initialize` and `mcp_status` alone.
+async fn start_and_bind(worker: &mut ClaudeWorker) -> u32 {
     let start = WorkerCmd::Start(Box::new(spec()));
     timeout(HANG, worker.send(start)).await.unwrap().unwrap();
     let Some(WorkerEvent::Ready { pid }) = next(worker).await else {
@@ -213,6 +215,7 @@ async fn start_and_bind(worker: &mut ClaudeWorker) {
     };
     assert_ne!(pid, 0, "the CLI's process id");
     timeout(HANG, worker.send(WorkerCmd::Bind(binding()))).await.unwrap().unwrap();
+    pid
 }
 
 /// A worker on `name` with its job bound.
@@ -299,7 +302,7 @@ fn recorded_envs(dir: &Path) -> Vec<BTreeMap<String, String>> {
 }
 
 /// Runs `test` on a runtime of its own with tracing captured, for the tests that check a log.
-fn with_logs<F: Future>(test: F) -> (F::Output, Captured) {
+pub(super) fn with_logs<F: Future>(test: F) -> (F::Output, Captured) {
     capture(|| {
         tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(test)
     })
@@ -307,11 +310,13 @@ fn with_logs<F: Future>(test: F) -> (F::Output, Captured) {
 
 /// The `reason` of each `worker.refused` event captured, each checked to carry the session's
 /// id and a reason alone, so no text the CLI wrote and no path reaches the log.
-fn refusals(captured: &Captured) -> Vec<String> {
+pub(super) fn refusals(captured: &Captured) -> Vec<String> {
     captured
         .events_named(names::WORKER_REFUSED)
         .iter()
         .map(|event| {
+            assert_eq!(event.level, "WARN");
+            assert_eq!(event.fields["ws_id"], session_id().to_string());
             let fields: Vec<&str> = event.fields.keys().map(String::as_str).collect();
             assert_eq!(fields, ["reason", "ws_id"], "a refusal logs its session and reason alone");
             event.fields.get("reason").and_then(Value::as_str).unwrap().to_owned()
@@ -426,13 +431,12 @@ async fn a_crash_ends_the_job_with_its_exit_code_and_no_turn_done() {
 async fn cancel_kills_the_session_and_its_process_is_gone() {
     let dir = Scratch::new();
     let mut worker = worker(&dir, "driver-hold.ndjson");
-    let session = timeout(HANG, worker.start(spec())).await.unwrap().unwrap();
-    assert_eq!(session.session, session_id());
-    let pid = session.pid;
-    assert_ne!(pid, 0);
-    worker.bind(binding()).await.unwrap();
+    let pid = start_and_bind(&mut worker).await;
     let events = events_until(&mut worker, |e| matches!(e, WorkerEvent::Narration { .. })).await;
-    assert!(matches!(events.first(), Some(WorkerEvent::Init { .. })), "{events:?}");
+    assert!(
+        matches!(events.first(), Some(WorkerEvent::Init { .. })),
+        "the first turn's init comes first: {events:?}"
+    );
     assert_eq!(summary(&events[1]), "narration Waiting for the build to finish", "held mid-job");
     // The stub now holds at `await_user`: only the kill ends it. The code is the kill's, not
     // the `None` the driver gives when the exit is not seen within its deadline: on Windows the

@@ -235,8 +235,12 @@ fn input<T: JsonSchema>(
     module: &'static str,
     name: &'static str,
 ) {
-    let schema = crate::schema::settings().into_generator().into_root_schema_for::<T>();
-    out.insert(name, ToolInput { module, schema: schema.to_value() });
+    out.insert(name, ToolInput { module, schema: tool_schema::<T>() });
+}
+
+/// The self-contained schema hashed for a tool input or an operation result.
+fn tool_schema<T: JsonSchema>() -> Value {
+    crate::schema::settings().into_generator().into_root_schema_for::<T>().to_value()
 }
 
 /// The tools of a toolset (the table of section 3.3.9). `approve`, in the worker toolset, is the

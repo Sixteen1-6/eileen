@@ -27,6 +27,7 @@ fn run(
         memory,
         clock,
         free_disk_gb: Some(300),
+        logical_cores: None,
         slot_held: None,
         pid: std::process::id(),
         report: &mut report,
@@ -214,12 +215,22 @@ fn a_nested_command_reuses_the_outer_slot() {
         memory: &mut memory,
         clock: &clock,
         free_disk_gb: Some(300),
+        logical_cores: None,
         slot_held: Some(held),
         pid: std::process::id(),
         report: &mut report,
     };
-    let inner = acquire(&Request::new("cargo xtask test", "wt"), &mut env).unwrap();
-    assert_eq!((inner.slots(), inner.jobs()), (Slots::Nested, 3), "reused, same jobs");
+    assert_eq!(outer.jobs(), 3, "the slot holder has three jobs");
+    for (cores, jobs) in [(None, 3), (Some(2), 2), (Some(8), 3), (Some(0), 1)] {
+        env.logical_cores = cores;
+        let inner = acquire(&Request::new("cargo xtask test", "wt"), &mut env).unwrap();
+        assert_eq!((inner.slots(), inner.jobs()), (Slots::Nested, jobs), "cores: {cores:?}");
+        assert!(
+            inner.env().contains(&("CARGO_BUILD_JOBS".to_owned(), jobs.to_string())),
+            "cargo gets the nested ticket's job count"
+        );
+    }
+    env.logical_cores = None;
     env.slot_held = Some("0:3:4242".to_owned());
     let refused =
         acquire(&Request::new("cargo xtask test", "wt").wait_max(Duration::ZERO), &mut env);
@@ -240,6 +251,7 @@ fn a_full_disk_refuses_at_once() {
         memory: &mut memory,
         clock: &clock,
         free_disk_gb: Some(12),
+        logical_cores: None,
         slot_held: None,
         pid: std::process::id(),
         report: &mut report,
@@ -267,6 +279,7 @@ fn a_recheck_past_its_wait_max_releases_the_slot_and_exits_75() {
         memory: &mut memory,
         clock: &clock,
         free_disk_gb: Some(300),
+        logical_cores: None,
         slot_held: None,
         pid: std::process::id(),
         report: &mut report,
@@ -296,6 +309,7 @@ fn a_recheck_passes_when_memory_is_fine() {
         memory: &mut memory,
         clock: &clock,
         free_disk_gb: Some(300),
+        logical_cores: None,
         slot_held: None,
         pid: std::process::id(),
         report: &mut report,

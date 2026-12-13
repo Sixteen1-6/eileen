@@ -270,9 +270,9 @@ fn a_worker_binds_on_ready_and_checks_its_first_turn_before_a_write() {
     let binds: Vec<_> = world
         .effects()
         .iter()
-        .filter_map(|e| match &e.body {
-            Effect::Worker(s, WorkerCmd::Bind(_)) => Some((*s, e.mono)),
-            _ => None,
+        .filter_map(|e| {
+            let Effect::Worker(s, WorkerCmd::Bind(_)) = &e.body else { return None };
+            Some((*s, e.mono))
         })
         .collect();
     assert_eq!(binds, [(session, ready_at)], "exactly one bind on readiness");
@@ -311,9 +311,9 @@ fn a_worker_refused_in_place_of_ready_never_binds_and_fails_once() {
     let failures: Vec<_> = world
         .published()
         .iter()
-        .filter_map(|event| match &event.body {
-            BusEvent::JobFailed { error, .. } => Some(error.as_str()),
-            _ => None,
+        .filter_map(|event| {
+            let BusEvent::JobFailed { error, .. } = &event.body else { return None };
+            Some(error.as_str())
         })
         .collect();
     assert_eq!(failures, ["the worker could not reach Eileen's tools"]);

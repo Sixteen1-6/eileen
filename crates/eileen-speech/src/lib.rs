@@ -1,7 +1,9 @@
 //! Eileen's speech process (BUILD.md sections 2.8, 3.3.7 and 4.2): voice activity, streaming
 //! recognition, end of turn, synthesis with the phrase cache, voices and cloning, the speaker
 //! check, the embedding model, and the speech pipe to the core. A lib and the `eileen-speech`
-//! binary. A stub until WP4 builds it; the stub binary says it is not built yet.
+//! binary. WP4 builds it in parts: the pipe's protocol (`pipe`), listening on a source
+//! (`listen`), the end-of-turn rules (`turn`) and the `speech_frame` fuzz entry are real, and the
+//! binary still says it is not built yet.
 //!
 //! # Owns
 //!
@@ -19,6 +21,12 @@
 //!
 //! # Invariants
 //!
+//! - On every connection the `Hello` goes first, each frame sent carries the newest audio frame
+//!   read, and a `Pong` goes only after the stages took the audio read with its `Ping` (tests in
+//!   `pipe::tests`).
+//! - A connection ends on a frame the codec refuses, when the core takes no byte for 2 s while
+//!   some wait, and when it sends nothing for 5 s while this end reads; reading, handing frames
+//!   to the stages and taking their replies stop while over 2 MiB waits for it.
 //! - The shipped `eileen` binary never links ONNX Runtime: `eileen voice` and `eileen setup`
 //!   run this binary through the supervisor (section 3.1's table keeps this crate out of
 //!   `eileen-cli`'s row; check 15 keeps `ort` in the target tables section 4.1 allows).
@@ -27,6 +35,11 @@
 //! - No watermark stage runs with default settings (WP4 acceptance 11).
 //! - No GPL component in a release build (owner answer 12; check 13's license list for crates,
 //!   WP4 acceptance 11 for the native libraries).
+//! - `turn::Turn` counts silence in the source's audio. One detector vote per pause can end
+//!   a turn early only when the partial has words and ends without a continuation cue.
+//!   A break in capture must reset the turn, including its audio and its vote.
+//! - A turn's ID is minted at the first window of the 8-window run that opens it; the recognizer
+//!   hears only speech, each onset after up to 320 ms before it, and nothing between turns.
 //!
 //! # Boundaries
 //!
@@ -43,9 +56,9 @@
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-speech`.
-//! - Layers: neutral unit tests on Linux (pipe protocol, turn fusion, log-mel, clause splitter,
-//!   phrase cache), the `speech_frame` fuzz target, and model tests under the exclusive build
-//!   slot.
+//! - Layers: neutral unit tests on Linux (pipe protocol on paused tokio time, turn fusion,
+//!   log-mel, clause splitter, phrase cache), the `speech_frame` fuzz target, and model tests
+//!   under the exclusive build slot.
 //! - A bug here starts as a turn that ended early, a misheard name, or a frame over its maximum.
 //!
 //! # Traps
@@ -53,11 +66,14 @@
 //! - `System32` holds an older `onnxruntime.dll` the loader searches first; `ort`'s
 //!   `copy-dylibs` puts the right one beside every test binary.
 //! - Model tests and benchmarks take the exclusive build slot (section 6.1 rule 2).
+//! - A stage's calls run on the connection's task: one that blocks holds back the heartbeat.
 //!
 //! # Logs and tracing
 //!
 //! - None yet. WP4's spans are `speech.segment`, `turn.detect` and `tts.synth` from
-//!   `eileen_trace::names`, each taking its remote parent from the pipe's `TraceCtx`.
+//!   `eileen_trace::names`, each taking its remote parent from the pipe's `TraceCtx`. No
+//!   `tts.synth` span is built until the plan settles how the core's span id reaches the command
+//!   frame, which carries `span` 0 today (docs/wp/WP4-voice.md).
 //!
 //! # Do not change without a decision record
 //!
@@ -65,6 +81,15 @@
 
 #![forbid(unsafe_code)]
 
+#[expect(dead_code, reason = "the stages behind the pipe listen through it once they land")]
+mod listen;
+#[expect(dead_code, reason = "later speech stages consume the turn decisions and model reports")]
+mod turn;
+
 pub mod cli;
 #[doc(hidden)]
 pub mod fuzz_entry;
+// The binary serves a connection through this once the transport's half and the stages behind
+// the pipe land; until then only its tests use it.
+#[cfg_attr(not(test), expect(dead_code, reason = "the binary runs the pipe in a later part"))]
+mod pipe;

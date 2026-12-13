@@ -22,6 +22,11 @@
 //!   body is a `Speak` of a long reply, its clauses and whole line together, a few tens of
 //!   kilobytes; the cap leaves room for that and keeps a corrupt length from reserving more.
 //!
+//! A `Hello` body is read only as the JSON object `{ token }` that section 3.3.7 gives. Serde
+//! would also read it from a one-element array, which is eight bytes shorter than the object the
+//! writer writes, so an array within [`HELLO_BODY_MAX`] could hold a token too long to write
+//! back. Refusing it keeps every `Hello` the reader accepts writable within the limit.
+//!
 //! [`Frame`] is a whole frame as a value and [`Frame::encode_into`] writes one;
 //! [`Frame::encode_audio_into`] writes an audio frame straight from a borrowed window of samples.
 //! [`FrameReader`] reads frames from bytes as they arrive and reserves a body only after its
@@ -30,6 +35,9 @@
 //! connection refuses any frame before the first. Both ends of the pipe use this codec, so neither crate depends on the other. The
 //! transport (WP2) checks the `Hello`'s token before it hands a connection on; the codec only
 //! reads it.
+//!
+//! [`EngineManifest`] describes one voice engine (section 2.8, decision D94). An engine that runs
+//! as a local command speaks these frames over its standard input and output.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -43,8 +51,10 @@ use crate::ids::{Personal, SpeakId, TraceCtx, TurnId};
 use crate::schema::Registry;
 
 mod codec;
+mod engine;
 
 pub use codec::{Frame, FrameBody, FrameReader};
+pub use engine::EngineManifest;
 
 /// The fixed header of every speech-pipe frame: 32 bytes, little-endian on the wire.
 #[repr(C)]
@@ -745,6 +755,7 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<SpeechCmd>();
     r.add::<ListenMode>();
     r.add::<EnrollKind>();
+    r.add::<EngineManifest>();
 }
 
 #[cfg(test)]

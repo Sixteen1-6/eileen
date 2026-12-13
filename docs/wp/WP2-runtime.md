@@ -36,8 +36,8 @@ WAV source, the transcript stub and the stub harness.
   changes to its `spawn`, `ChildSpec` and `Child` (WP0 reviews them), and the `PathProbe` trait
   with its fake in `crates/eileen-platform` (decision D86), `TESTING.md`, `docs/DEBUGGING.md`,
   `scenarios/runtime/`, the fuzz targets `mcp_client_message`, `mcp_tool_arguments`,
-  `dispatch_line`, `worker_hook_payload`, `http_request` and `scenario_file` with their corpora
-  and regressions, and this file.
+  `dispatch_line`, `worker_hook_payload`, `http_request`, `scenario_file` and `windows_path` with
+  their corpora and regressions, and this file.
 
 ## Done when
 
@@ -61,8 +61,8 @@ evidence when it holds. The lines below are reminders; the full text in BUILD.md
    leave the core, and `Record::PurgeJobs` leaves no trace of the purged jobs.
 8. `eileen scenario save`, `share` and `submit --dry-run` give a body that passes `pr-meta` and a
    redacted folder that passes `scenarios check` and still replays, both with the machine hash.
-9. The shuttle tests pass, and the six fuzz targets run clean for 10 minutes each, with their
-   corpora replaying on Windows.
+9. The shuttle tests pass, and the fuzz targets in section 6.4 run clean for 10 minutes
+   each, with their corpora replaying on Windows.
 10. Path classification: table tests over real files and links in a temporary folder give the
     classes, flags, `GitFact`s and `UrlFact`s of section 2.12.
 11. `eileen scenario bless` and `stale` behave as specified, and `eileen scenario check` agrees
@@ -124,14 +124,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   acceptance 15 to 14, so `wp2/speech-transport` does not wait for `wp0/machine-contracts`; until
   `eileen-guard` lands, `HangDumpThenKill` kills the speech process without a dump, with a
   warning. Section 6.4 lists the W1 order below.
-- `wp2/driver` (feature, the first half of W1 order item 8): the driver loop in
-  `eileen_runtime::driver`. Item 8 below names one pull request, `wp2/driver-loop`, for the
-  loop, the bus and the console view; neither half needs the other's code, so `wp2/driver` is
-  the loop (the input queue with its stamps, routing by family, the core's timers, components
-  and shutdown) and `wp2/driver-loop` follows it with the bus with explicit `Lagged` behind the
-  `Emit` family and `eileen run --console`'s view. Item 9's "after 8" means after both.
-  #193 amends BUILD.md section 6.4 to say so, and the list below keeps BUILD.md's words until
-  it merges. `Driver::new` takes the caller's `CoreConfig` and `CorePorts` with a `Setup`
+- `wp2/driver` (#184, merged, the first half of W1 order item 8) supplies the driver loop in
+  `eileen_runtime::driver`. #193 records the split in BUILD.md section 6.4. Item 9 waits for
+  both halves. `Driver::new` takes the caller's `CoreConfig` and `CorePorts` with a `Setup`
   (data directory, core session, clock, the core's RNG and snapshot, and `Limits`), and
   `Driver::run` owns the core in the task that awaits it. Components send through one bounded
   `eileen_rt` channel and get `Backpressure` when it is full. A component sends `seq` and times
@@ -142,9 +137,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   what the simulator does and what strict replay needs; stamping in the sink instead would
   give a queued input a lower `seq` and an earlier time than a timer stepped before it. #193
   also has section 3.3.15 say "as it hands the input to the core" for its "as it takes the
-  input". Acceptance 16 holds for what the core sees; its input-tap half waits for
-  the flight recorder (W2). `Envelope`'s `seq`, `at` and `mono` docs in `eileen-contracts` now
-  say so, with WP0 reviewing; the `core_io` schema snapshot changes only in those
+  input". This covers the core's half of acceptance 16. `wp2/input-tap` below covers replay.
+  `Envelope`'s `seq`, `at` and `mono` docs in `eileen-contracts` now describe the stamps,
+  with WP0 reviewing. The `core_io` schema snapshot changes only in those
   descriptions. Each effect goes to the one component that claims its family, through that
   component's own bounded queue, unchanged but for `Hud`, which section 3.3.3 has the driver
   hold to 10 a second: one snapshot every 100 ms at most, the newest replacing one still
@@ -165,23 +160,66 @@ Every pull request also meets the rules section 6.1 sets for every package.
   and the events `effect.unserved` and `component.ended`. Unit tests on paused tokio time, one
   with the real core (its speech load deadline fires through the driver at 120 s).
   `eileen run` still says it is not built: `wp2/s1-live` wires the composition root.
+- `wp2/incident-show` implements the incident summary in acceptance 6. `eileen incident show`
+  and `eileen incident show last` select the newest capture with both files. An access error
+  matters only if it could hide a newer capture. The reader checks the manifest ID and shows
+  its trigger when `IncidentTrigger` names it, so a capture the guard assembled without the
+  core's ring keeps its trigger. It counts turns, errors, restarts and stalls, shows the last
+  12 turns with routes and outcomes (`fast_path`, `replay`, `brain`, `worker`), and counts
+  damaged lines, invalid UTF-8 among them, without losing the readable ones. Tests use a real
+  ring dump and run the binary on temporary captures with private text. The `incident_bundle`
+  fuzz target covers names, manifests and diagnostics, and its corpus replays on every OS. A
+  follow-up amendment to BUILD.md sections 4.7 and 6.4 needs to assign `incident_bundle` to
+  WP2. Incident assembly, `trace last` and the log ID smoke test remain open.
+- `wp2/fuzz-scenario-file` (part of acceptance 9) runs each input through
+  `eileen_trace::privacy::check_files` separately as `scenario.toml` and `replay/inputs.jsonl`.
+  It checks binary detection, size and personal data against the bytes and the line scanner.
+  Each parsed `Scenario` and `RecordLine` must write and read back unchanged. A malformed
+  replay line does not prevent checking the next one. The eight seeds include the contract
+  example, a HUD setting from the privacy tests and typed input from the recording corpus.
+  `eileen-scenarios::it::fuzz_corpus::scenario_file_corpus_replays` passed on macOS with
+  the seeds and a regression for TOML NaNs. It also replays repository scenarios and
+  their inputs, skipping links and matching `sim.inputs` only against files found inside
+  the declaring scenario. The ten-minute Linux fuzz run and Windows replay remain open.
+- `wp2/path-probe-trait` (#211, first half of W1 item 5) adds section 3.4's `PathProbe`,
+  `FinalPath`, `ShareKind`, `FileHandler` and `FakePathProbe` to `eileen-platform`.
+  `wp2/path-classes` can test the classifier with the fake on any OS. Acceptance 10's tests
+  over real files also need `WinPathProbe` in `eileen-shell-win` (`wp2/path-probe-win`).
+  The classifier and both probes share `path_fully_qualified` for inputs to `full_path`
+  and `path_allow_listed` for file opens. The `it::paths` tables cover drive and volume
+  roots, pipes, devices and UNC spellings. Both checks reject embedded NULs so Windows
+  and the classifier see the same string. The `windows_path` fuzz target calls both checks
+  through `eileen_runtime::fuzz_entry`. Its `it::fuzz_corpus` test replays seeds from those
+  tables and any regressions on every OS. The `paths::tests` unit tests cover all four file
+  operations on links to pipes, shares and paths that expand to devices. A shortcut's stored
+  target is still just text. The call record lets a classifier test check that `share` came
+  first and no file method received a UNC path. Until #77 lands, `set_file_time` compares
+  the simulated duration of each call with its `Deadline` budget. Only a longer duration
+  gives `DeadlineExceeded`.
+- `wp2/fuzz-mcp-handshake` adds `mcp_handshake` for JSON-RPC lines on the shim's stdin.
+  The CLI needs method-not-found on `server/discover` to fall back to `initialize` (section
+  3.3.9). The target checks that reply, the other handshake results, request ids and silence
+  on notifications and responses. For a boolean, array or object id, the shim returns
+  `-32600` with a null id. `eileen-mcp` tests every byte prefix of each seed and
+  replays the seeds and regressions. A follow-up amendment to BUILD.md sections 4.7 and 6.4
+  needs to assign `mcp_handshake` to WP2. `mcp_client_message` is for replies from sidecars.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
-  2. `amend/wp2-session-wiring` (this amendment).
+  2. `amend/wp2-session-wiring` (#178, merged).
   3. `wp2/supervisor-pipes`: `PipeServer` and `PipeConn` with the pipe ends' process ids, and
      the incident when a next instance cannot be made.
   4. `wp2/supervisor-callers` (after 3): `Peer`, `PeerFacts` and the `Jobs` registry with the
      changes to `spawn`, `ChildSpec` and `Child` that WP0 reviews, `tcp_client_pid` and
      `write_user_only`.
-  5. `wp2/path-probe-trait`: the trait and `FakePathProbe` in `eileen-platform`, then
-     `WinPathProbe` in `eileen-shell-win`. If #77 is still held, it builds on `main`'s
-     `Deadline` and says so.
+  5. `wp2/path-probe-trait` (the trait and fake in `eileen-platform`), then
+     `wp2/path-probe-win` (`WinPathProbe` in `eileen-shell-win`).
   6. `wp2/shell-local-time`: the zone reader and its wiring into `CoreConfig.local_time`.
   7. `wp2/speech-transport` (after 3 and 4, since its caller check needs `Peer` and the
      registry): acceptance 15, with the interim kill without a dump. `wp1/speech-life` (#141)
      and WP4's `SpeechTransport` (#140) have merged.
-  8. `wp2/driver-loop`: the driver loop, effects routed by family, the bus with explicit
-     `Lagged`, and `eileen run --console`'s view.
+  8. `wp2/driver` (#184, merged) stamps inputs as it hands them to the core, routes effects
+     by family and runs the core's timers. `wp2/driver-loop` follows with the bus, explicit
+     `Lagged` and the console view of `eileen run --console`.
   9. `wp2/hook-endpoint` (after 4 and 8): the session registry with `open` and `close`, and the
      loopback server with the session hooks routed by role (a brain-role session's answered by
      the endpoint), the guard, the tripwire, the client mapping and job check, and `bus.json`.
@@ -198,6 +236,120 @@ Every pull request also meets the rules section 6.1 sets for every package.
   WP3's #159 (`ClaudeWorker`, merged) spawns sessions with no job key and refuses a memory
   limit; its key, limit and the core's process id follow `wp2/supervisor-callers` in a WP3 pull
   request.
+- `wp2/input-tap` (feature, W2) completes acceptance 16. `Driver::record_inputs` attaches the
+  flight recorder's in-memory lane. The driver puts each stamped `InputRecord` there just before
+  stepping the core, including timers and the input of a step that panics. The caller chooses
+  how many steps to keep. `InputLane::snapshot` returns them in order with the count evicted
+  from the front. Replay from startup requires that count to be zero.
+  `Driver::tap_inputs` gives live observers the same records over a bounded broadcast. With one
+  input slot, `a_timer_due_before_an_input_is_stepped_first` shows a waiting observer getting
+  `Lagged(1)` while the lane keeps both the overdue timer and the queued input.
+  Between `MicInUseElsewhere(true)` and `MicInUseElsewhere(false)`, the lane and observers get
+  empty partial and final text with the stamps and speech metadata intact (section 2.12).
+  The core still receives the words. On paused time, two components' inputs and a fired timer
+  round-trip through `eileen-record` with every field matching the steps. Replaying speech
+  startup on a fresh core gives the same commands at 0 and 120 s. Checkpoints with RNG state,
+  job pins and replacing unaddressed speech before writing to disk remain W2 work.
+- `wp2/recording-privacy` (feature, W2, toward acceptance 7): `InputWindow::recording_lines`
+  gives the lines a written lane may hold (section 2.12). Partial text is empty, call speech
+  stays empty, and a final keeps its words, redacted, only when the run's bus events hold its
+  `Heard` with the same turn and words. Otherwise it reads "[not addressed, n words]", unless
+  `keep_unaddressed` is set. Off the record, nothing is written. The recorder also follows a
+  turn heard during a call until its final, so the last words before the user hangs up, whose
+  final comes after `MicInUseElsewhere(false)`, leave no copy in the lane or for observers
+  (`a_turn_heard_in_a_call_has_no_words_when_its_final_comes_after`). With the real core
+  behind the driver,
+  `only_the_addressed_final_reaches_the_bus_and_its_card_is_redacted_on_write` shows a
+  greyed turn and both partials leaving no words on the bus, in the trace, inline or in a
+  blob, and the addressed card number written as `[redacted:card]`. The core's barge-in
+  verdict reads the latest partial, so a replay of a barge-in from a written lane can differ.
+  Redacting the lane's other inputs remains with the canary.
+- `wp2/memory-sampler` (feature, W2, toward acceptance 12): `eileen_runtime::sampler::MemorySampler`
+  is a component that claims no effect family. Every 5 s it reads `SystemMemory` on the blocking
+  pool and sends `Input::Memory` with `paging_limit_kb_s` filled in: the setting, or for `auto`
+  `samples::auto_paging_limit` over the last 7 days of machine-wide windows and `buildguard.toml`,
+  read at the first sample and again each hour, or at the next sample after a read that failed. A
+  sampler built with `Reading::Real` appends every sample to `memory-samples.jsonl` and each 30 s
+  window's average to `paging-30s.jsonl` through `eileen_buildguard::samples`. One built with
+  `Reading::Fake` reads the limit and writes nothing, not even the lock file. The first reading
+  starts a 30 s grid and is not written, because its rate covers the moment the source was opened,
+  which Linux reads as no paging. Each window is stamped with its grid end rather than the closing
+  sample's time, since `append_paging` refuses a window less than 30 s after the newest line and
+  ticks drift by a few ms. Shutdown does not wait for a sample in progress. Tests on paused time
+  with a temporary machine root: `a_fake_source_reads_the_limit_and_writes_nothing`,
+  `real_memory_appends_each_sample_and_one_window_per_30_s` (a build slot held over one sample marks
+  its window), `a_second_runtime_beside_the_first_adds_no_duplicate_window`,
+  `a_real_runtime_reports_the_machine_wide_limit_and_a_setting_wins`,
+  `the_auto_limit_is_computed_again_once_an_hour`,
+  `a_failed_limit_read_is_tried_again_at_the_next_sample`,
+  `a_failed_sample_sends_nothing_and_the_next_one_goes`,
+  `a_stop_during_a_stuck_sample_ends_the_sampler_at_once` and
+  `uneven_ticks_never_get_a_window_refused`. WP0's
+  `samples::tests::auto_limit_prefers_a_day_of_windows_then_the_baseline_then_the_default` is the
+  acceptance's table test. Still open: wiring the sampler into `eileen run` with the shell's
+  `SystemMemory` (`wp2/s1-live`), and a run of the binary with `LOCALAPPDATA` itself pointed at a
+  temporary folder, which needs a child process because the crate forbids `set_var`. The hourly
+  `memory-hours.jsonl` summaries are acceptance 14's.
+- `wp2/memory-hours` (feature, W2, toward acceptance 14): the sampler keeps each hour's readings,
+  on a grid from its first reading as the windows are, and makes one `HourSummary` of them
+  (available memory's 10th, 50th and 90th percentiles, headroom's 10th, paging's 75th, the median
+  of `plan_items_mb`, the share of readings with a build slot held, and the count). A sampler built
+  with `Reading::Real` appends it to `memory-hours.jsonl` through `Store::append_hour`, whose
+  newest-line rule leaves a second runtime's hour unwritten; hours are stamped with their grid end
+  for the same reason the windows are. A reading after a gap that skipped an hour's end closes the
+  hour being filled at its own end and starts the next one, so an hour is never stamped before a
+  reading it holds. An hour keeps at most 1,000 readings. The sampler sends `MachineEvent::Usual`
+  at the first reading when the file's last 7 days hold 24 hours of at least 360 readings
+  (`samples::usual_of`), and otherwise, when the first minute ends, that minute's highest
+  available reading with `hours` 0 and the plan's items at that same reading (the usual free
+  memory adds the two). After each hour it reads the file again and sends what it gives, or the
+  first minute's figure. A read that fails is tried again at the next sample, and a usual memory
+  the input queue refuses goes again with the next sample. `MemorySampler::plan_items_mb` is an
+  `Arc<AtomicU32>` that whoever measures the plan's own items keeps current; nothing feeds it yet,
+  so the summaries say 0 until the machine profile measures the spare, the pooled sessions and the
+  speech models. Tests:
+  `sampler::hours::tests::an_hour_of_readings_becomes_one_summary_stamped_with_its_end`,
+  `the_first_minute_gives_its_highest_available_reading`,
+  `a_reading_after_a_gap_is_not_of_the_first_minute`,
+  `ticks_a_moment_early_or_late_close_hours_the_store_accepts` and
+  `an_hour_keeps_at_most_1000_readings`;
+  `sampler::tests::real_memory_writes_one_summary_per_hour_and_a_second_runtime_adds_none` (with
+  23 hours of history, so the runtime's own first hour moves the usual figure from the first
+  minute's to the file's), `an_hour_stamped_just_ahead_of_the_clock_counts_at_once`,
+  `the_usual_memory_comes_from_the_file_at_start_once_it_has_24_hours`,
+  `a_failed_usual_memory_read_is_tried_again_at_the_next_sample` and
+  `a_usual_memory_the_queue_refuses_goes_again_with_the_next_sample`; and
+  `a_fake_source_reads_the_limit_and_writes_nothing` now runs past an hour and finds no hours file.
+  Still open in acceptance 14: `facts.toml`, `plan.toml` on `MachineCmd::WritePlan`,
+  `MachineEvent::Facts` on power and endpoint changes, the CPU busy figure, `eileen doctor
+  machine`, the bench link and the owner's PC checks. The core ignores `Input::Machine` until WP1
+  acceptance 16.
+- `wp2/machine-profile` (feature, W2, toward acceptance 14):
+  `eileen_runtime::machine::MachineProfile` is a component that claims `EffectFamily::Machine`. It
+  reads `MachineProbe` at start and on each change the probe reports, stamps `read_at` and
+  `probe_ms` from its own clock, and sends `MachineEvent::Facts`; it sends `MachineEvent::Load` at
+  start and every 30 s, with whether a build slot lock is held; and on `MachineCmd::WritePlan` it
+  writes the plan. Built with `Probing::Real` it writes `machine/facts.toml` with each reading and
+  `machine/plan.toml` with each plan, to a name of the process's own, flushed, then renamed over the
+  old file; built with `Probing::Fake` it writes nothing. Changes reported together give one read,
+  and a change during a read gives one more. A read that fails (the probe takes a 2 s deadline),
+  facts the input queue refuses, and a write that fails are each tried again with the next load, and
+  the load goes ahead of pending changes so a probe that keeps reporting them cannot hold it up.
+  Work that runs past 5 s logs a warning. `MachineCmd::Bench` is logged as not built yet. The
+  sampler's failure logger moved to a crate-private `trouble` module so both components share it.
+  Tests on paused tokio time with WP0's fixture probe and a temporary machine root:
+  `machine::tests::a_real_probe_writes_the_facts_at_start_and_sends_them_before_the_load`,
+  `changes_reported_together_are_read_once_and_sent_at_once`,
+  `a_change_during_a_read_gives_one_more_read`,
+  `the_load_goes_every_30_s_with_whether_a_build_slot_is_held`,
+  `a_plan_is_written_whole_for_a_real_probe_only`,
+  `a_read_past_its_deadline_is_tried_again_with_the_next_load` (at start and after a change),
+  `a_failed_write_is_tried_again_with_the_next_load`,
+  `facts_the_queue_refuses_go_again_with_the_next_load` and
+  `the_component_ends_when_its_effects_close_and_stops_watching`. Still open in acceptance 14: the
+  audio endpoints and execution providers joined into the facts over the machine link, the
+  benchmarks and `bench.jsonl`, `CoreConfig.machine` at start, the CPU busy figure's table test in
+  `eileen-shell-win`, `eileen doctor machine`, wiring in `eileen-cli`, and the owner's PC checks.
 
 ## Surprises
 
@@ -226,9 +378,22 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `jobs_dispatch`, so the endpoint answers them by role.
 - #142's test fixtures name the dispatcher pipe `eileen-dispatch-ws_...`. That is fixture data:
   the harness writes whatever pipe the endpoints give, and the plan keeps one pipe per runtime.
-- `FakePathProbe` should keep simulated time as #77 gives the other fakes; #77 is open and held
-  for the owner, so `wp2/path-probe-trait` builds on `main`'s `Deadline` if #77 has not merged
-  by then, and says so.
+- Once #77 adds the other fakes' `ManualClock`, `FakePathProbe` should advance it too.
+- The allow-list is a rule about a path's form, and a DOS device name has a drive path's form:
+  `C:\x\NUL` passes `path_allow_listed` until `full_path` turns it into `\\.\NUL`. Section 2.12
+  has the rule checked on `full_path`'s answer and again inside each call that opens a file,
+  so `WinPathProbe` has to take the full path again inside each such call before it applies
+  the rule. The fake checks the configured `full_path` answer without recording an extra
+  call. The rule also refuses `..` under `\\.\`, where Windows still applies it and the
+  drive is an ordinary component, so `\\.\C:\..\pipe\x` names a pipe.
+- Two things section 2.12's allow-list does not settle, both for `wp2/path-probe-win` and
+  proposed for section 7's open risks: a drive letter mapped to a share (`net use`, `subst`
+  onto a UNC path) has a drive path's form, so opening it reaches the server; and
+  `GetFullPathNameW` may read `\??\C:\x` as rooted with no drive, which would read the core's
+  current drive, although section 3.4 lists `\??\` among the paths `full_path` takes.
+- Section 3.4 does not say whether `PathProbe::handler`'s `extension` carries its dot.
+  `AssocQueryStringW` takes `.txt`; the trait's doc leaves it open and the fake matches what a
+  test set, so `wp2/path-probe-win` settles it with the classifier's first use.
 
 ## Decisions
 
@@ -236,6 +401,29 @@ Every pull request also meets the rules section 6.1 sets for every package.
   the `PathProbe` platform trait; every pipe client checks the server; `spawn` makes each child's
   Job Object itself; Linux forms are WP10's, and until then `ipc` answers `Unsupported` on
   Linux.
+- `wp2/path-probe-trait`, where section 3.4 leaves the fake's shape open, each the narrowest
+  reading:
+  - A path with no answer set is an ordinary file that exists (its own full and final path,
+    one name, no short name, no shortcut target); a host and share with none are
+    `NotThisMachine`, and an extension with none has no handler. A classifier row then sets
+    only what makes it differ. For a link the test sets `FinalPath.existing`. The fake
+    checks both the link and that destination against the allow-list, including each one's
+    configured full path, before any file operation.
+    A shortcut returns its stored target without opening it.
+  - Paths match as written, since case is what `full_path` and `final_path` report and the
+    classifier folds; hosts, shares and extensions match without ASCII case.
+  - A refusal by form comes before the deadline, since it is decided before anything is
+    opened; `share` and `handler` open no file of the user's but take the deadline, as the
+    trait has it.
+  - The allow-list takes backslashes in the root, and a volume only as `\\?\Volume{GUID}\` with a
+    whole GUID, section 2.12's list as written: `C:/x`, `\\.\Volume{...}\` and a drive or
+    volume with no root (`\\.\C:` is the raw volume) are refused. `path_fully_qualified` needs
+    both a host and a share for UNC paths. Only a backslash separates components under the
+    exact `\\?\` and `\??\` prefixes. Ordinary paths and `\\.\` take either separator.
+- `wp2/machine-profile`: section 6.4 lists `Usual` among what `eileen_runtime::machine` sends,
+  but the sampler sends it (`wp2/memory-hours`), since it is the one that closes each hour and
+  appends its summary; "at start and after each hourly summary" then needs no message between
+  the two components.
 
 ## Outcome
 

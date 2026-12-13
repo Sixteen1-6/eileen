@@ -89,9 +89,10 @@ impl WorkerDriver for ClaudeWorker {
     }
 
     async fn start(&mut self, spec: SessionSpec) -> Result<WorkerSession, DriverError> {
-        // A replacement must see none of the old session's blocks even if its start fails.
-        // A duplicate start against a running session leaves that session untouched.
+        // Clear both stores together before validation. A duplicate start against a running
+        // session leaves that session untouched.
         if !self.cli.running() {
+            self.cli.discard_exit().await;
             self.pending.clear();
         }
         let pid = self.cli.start(&spec, &self.cfg, &self.redactor).await?;
@@ -162,7 +163,7 @@ impl WorkerDriver for ClaudeWorker {
             if let Some(event) = self.pending.pop_front() {
                 return Some(event);
             }
-            match self.cli.next(&self.redactor).await? {
+            match self.cli.next(&self.redactor, None).await? {
                 Output::Exited { code } => return Some(WorkerEvent::Exited { code }),
                 Output::Refused(reason) => return Some(WorkerEvent::Refused { reason }),
                 Output::Line(line) => {
@@ -206,6 +207,14 @@ fn first_turn(binding: &JobBinding) -> Result<String, DriverError> {
         }
     }
     Ok(text)
+}
+
+/// The error a worker's refusal is logged with.
+const fn refusal_error(refusal: WorkerRefusal) -> DriverError {
+    match refusal {
+        WorkerRefusal::EileenNotConnected => DriverError::EileenNotConnected,
+        WorkerRefusal::MemoryPathReported => DriverError::MemoryPathReported,
+    }
 }
 
 /// Declares a worker driver for a designed slot, whose every call answers `$error`

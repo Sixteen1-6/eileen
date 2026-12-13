@@ -179,11 +179,11 @@ fn a_file_hook_waits_for_its_own_sessions_init() {
     let released = h.step(Input::Worker(session, init()));
     let answers: Vec<_> = released
         .iter()
-        .filter_map(|e| match e {
-            Effect::Hook(s, HookReply::PreToolUse { request, decision }) if *s == session => {
-                Some((*request, decision))
-            }
-            _ => None,
+        .filter_map(|e| {
+            let Effect::Hook(s, HookReply::PreToolUse { request, decision }) = e else {
+                return None;
+            };
+            (*s == session).then_some((*request, decision))
         })
         .collect();
     assert!(

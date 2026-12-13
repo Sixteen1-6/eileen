@@ -44,3 +44,18 @@ fn stream_json_line_corpus_replays() {
 fn control_message_corpus_replays() {
     replay("control_message", fuzz_entry::control_message);
 }
+
+#[test]
+fn cli_locate_corpus_replays() {
+    replay("cli_locate", fuzz_entry::cli_locate);
+}
+
+#[test]
+fn cli_locate_checks_the_small_file_limit() {
+    // A seed fits in 4 KiB. Reach the 64 KiB file limit and the read past it in memory.
+    let mut bytes = include_bytes!("../../../../fuzz/corpus/cli_locate/package").to_vec();
+    bytes.resize(64 * 1024, b' ');
+    assert_eq!(fuzz_entry::cli_locate(&bytes), Ok(()));
+    bytes.extend_from_slice(b"  ");
+    assert_eq!(fuzz_entry::cli_locate(&bytes), Ok(()));
+}

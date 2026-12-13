@@ -23,8 +23,8 @@
 //! - Control requests still open when the next turn's init arrives are abandoned, so a CLI that
 //!   drops a reply never fills `stream::control::MAX_OPEN_REQUESTS`, while a reply written
 //!   after its turn's `result` still settles its request.
-//! - Its stdout is read without a deadline: a turn's tool call can run for minutes with
-//!   nothing to say, so a session that stalls is ended by the core's cancel, not here.
+//! - An active brain turn supplies its silence deadline for stdout. An idle session can
+//!   wait for its next prompt, and the core controls cancellation of long worker jobs.
 //! - Dropping `next` is safe. A partly read line stays buffered, and a session being ended
 //!   stays in `ending`, with the deadline of the wait it is in, until its exit and its last
 //!   stderr lines are seen. A cancel kills it there too.
@@ -71,7 +71,8 @@ const KEPT_LINE_CAPACITY: usize = 64 * 1024;
 /// How long `start` waits between two `mcp_status` requests while `eileen` is still pending.
 const STATUS_POLL: Duration = Duration::from_millis(250);
 
-/// The shared driver passes on checked lines and exactly one exit per started session.
+/// The shared driver passes on checked lines and exactly one exit per started session, with
+/// the refusal of an init it held back just before that exit.
 pub(crate) enum Output {
     Line(Line),
     Refused(WorkerRefusal),
@@ -100,6 +101,13 @@ impl ClaudeSession {
 
     pub(crate) const fn running(&self) -> bool {
         self.session.is_some()
+    }
+
+    /// Finish a stopped worker before discarding its exit with the worker's unread blocks.
+    pub(super) async fn discard_exit(&mut self) {
+        self.finish_ending().await;
+        self.refusal = None;
+        self.exit = None;
     }
 
     fn session_mut(&mut self) -> Result<&mut Session, DriverError> {
@@ -154,15 +162,10 @@ impl ClaudeSession {
     }
 
     /// Kills the session for a policy reason (section 2.5, D77) and logs why.
-    async fn refuse(&mut self, reason: WorkerRefusal) {
+    pub(crate) async fn refuse(&mut self, reason: DriverError) {
         if let Some(session) = &self.session {
-            let detail = match reason {
-                WorkerRefusal::EileenNotConnected => DriverError::EileenNotConnected,
-                WorkerRefusal::MemoryPathReported => DriverError::MemoryPathReported,
-            };
-            tracing::warn!(name: names::WORKER_REFUSED, ws_id = %session.id, reason = %detail);
+            tracing::warn!(name: names::WORKER_REFUSED, ws_id = %session.id, reason = %reason);
         }
-        self.refusal = Some(reason);
         self.kill().await;
     }
 
@@ -172,8 +175,10 @@ impl ClaudeSession {
         match line {
             Line::Init(init) => {
                 abandon_open(session);
-                if let Err(reason) = check_init(&init) {
-                    self.refuse(reason).await;
+                if let Err(refusal) = check_init(&init) {
+                    // Set before awaiting the kill so a dropped read cannot lose the reason.
+                    self.refusal = Some(refusal);
+                    self.refuse(super::refusal_error(refusal)).await;
                     return None;
                 }
                 session.init = Some((*init).clone());
@@ -217,10 +222,6 @@ impl ClaudeSession {
         if self.session.is_some() {
             return Err(DriverError::AlreadyStarted);
         }
-        // An earlier session's exit and its unread events belong to it, not to this one.
-        self.finish_ending().await;
-        self.refusal = None;
-        self.exit = None;
         unsupported(spec)?;
         if !cfg.claude_exe.is_absolute() {
             return Err(DriverError::NoExecutable);
@@ -273,7 +274,11 @@ impl ClaudeSession {
         self.write(&line).await
     }
 
-    pub(crate) async fn next(&mut self, redactor: &Redactor) -> Option<Output> {
+    pub(crate) async fn next(
+        &mut self,
+        redactor: &Redactor,
+        until: Option<Instant>,
+    ) -> Option<Output> {
         loop {
             self.finish_ending().await;
             if let Some(reason) = self.refusal.take() {
@@ -283,9 +288,23 @@ impl ClaudeSession {
                 return Some(Output::Exited { code });
             }
             let session = self.session.as_mut()?;
-            let parsed =
-                session.process.io.stdout.next().await.map(|body| stream::parse(body, redactor));
-            let Some(line) = parsed else {
+            let stdout = &mut session.process.io.stdout;
+            let body = if let Some(until) = until {
+                // Give the deadline priority even if unrelated control lines keep arriving.
+                tokio::select! {
+                    biased;
+                    () = tokio::time::sleep_until(until) => {
+                        let fault = "the brain turn passed its silence deadline";
+                        tracing::warn!(name: names::WORKER_FAULT, ws_id = %session.id, fault);
+                        self.kill().await;
+                        continue;
+                    }
+                    body = stdout.next() => body,
+                }
+            } else {
+                stdout.next().await
+            };
+            let Some(line) = body.map(|body| stream::parse(body, redactor)) else {
                 self.end(false).await;
                 continue;
             };

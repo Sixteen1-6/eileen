@@ -1,6 +1,7 @@
 //! Claude brain readiness and turn boundaries against the supervised stub (WP3 acceptance 2).
 //! Its script starts at `await_user`, so no init can make the session ready.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,9 +15,10 @@ use eileen_harness::stream::control::SendError;
 use eileen_harness::{AnyBrain, BrainBackend as _, DriverError, HarnessConfig, brain_for};
 use eileen_stub_harness::SCRIPT_ENV;
 use eileen_trace::Redactor;
-use tokio::time::timeout;
+use serde_json::{Value, json};
+use tokio::time::{self, timeout};
 
-use super::worker::{Scratch, script, spec};
+use super::worker::{Scratch, refusals, script, spec, with_logs};
 
 const HANG: Duration = Duration::from_secs(20);
 const SLOT: BrainSlot = BrainSlot::Spare;
@@ -73,24 +75,27 @@ async fn ready(dir: &Path, lines: &str) -> AnyBrain {
     brain
 }
 
-async fn answer(brain: &mut AnyBrain, turn: TurnId, question: &str, deltas: &[&str]) {
+async fn prompt(brain: &mut AnyBrain, turn: TurnId, question: &str) {
     brain.turn(turn, question.to_owned()).await.unwrap();
     assert_eq!(
         brain.turn(TurnId::from_parts(1, 3), "another question".to_owned()).await,
         Err(DriverError::TurnInProgress),
         "a second prompt cannot take over the current answer"
     );
-    for (index, expected) in deltas.iter().enumerate() {
-        let event = next(brain).await;
-        assert!(
-            matches!(&event, Some(BrainEvent::TextDelta { instance: INSTANCE, turn: id, text })
-                if *id == turn && text.get() == *expected),
-            "only this turn's deltas, with no second Ready: {event:?}"
-        );
-        if index == 0 && turn == TURN_ONE {
-            // The stub acknowledges the interrupt and keeps playing the recorded turn.
-            brain.interrupt().await.expect("the first checked init offers interrupt");
-        }
+}
+
+async fn delta(brain: &mut AnyBrain, turn: TurnId, expected: &str) {
+    let event = next(brain).await;
+    assert!(
+        matches!(&event, Some(BrainEvent::TextDelta { instance: INSTANCE, turn: id, text })
+            if *id == turn && text.get() == expected),
+        "only this turn's deltas, with no second Ready: {event:?}"
+    );
+}
+
+async fn finish_answer(brain: &mut AnyBrain, turn: TurnId, deltas: &[&str]) {
+    for expected in deltas {
+        delta(brain, turn, expected).await;
     }
     let done = next(brain).await;
     assert!(
@@ -99,6 +104,11 @@ async fn answer(brain: &mut AnyBrain, turn: TurnId, question: &str, deltas: &[&s
         }) if id == turn),
         "the result ends the same turn: {done:?}"
     );
+}
+
+async fn first_answer(brain: &mut AnyBrain) {
+    prompt(brain, TURN_ONE, "What time is it?").await;
+    finish_answer(brain, TURN_ONE, &["It is ", "half past three."]).await;
 }
 
 async fn exited(brain: &mut AnyBrain) {
@@ -124,9 +134,113 @@ async fn ready_precedes_both_turns_and_never_repeats() {
         Err(DriverError::Interrupt(SendError::NotOffered)),
         "readiness alone says nothing about interrupt support"
     );
-    answer(&mut brain, TURN_ONE, "What time is it?", &["It is ", "half past three."]).await;
-    answer(&mut brain, TURN_TWO, "What's next?", &["You have ", "one meeting ", "at four."]).await;
+    first_answer(&mut brain).await;
+    prompt(&mut brain, TURN_TWO, "What's next?").await;
+    finish_answer(&mut brain, TURN_TWO, &["You have ", "one meeting ", "at four."]).await;
     timeout(HANG, brain.stop()).await.unwrap();
+    exited(&mut brain).await;
+}
+
+#[tokio::test]
+async fn an_interrupt_allows_one_replacement_before_the_previous_result() {
+    let dir = Scratch::new();
+    let mut brain = ready(&dir, TURNS).await;
+    prompt(&mut brain, TURN_ONE, "What time is it?").await;
+    delta(&mut brain, TURN_ONE, "It is ").await;
+    brain.interrupt().await.unwrap();
+    prompt(&mut brain, TURN_TWO, "What's next?").await;
+    // The stub keeps playing the old answer even after acknowledging the interrupt.
+    finish_answer(&mut brain, TURN_ONE, &["half past three."]).await;
+    finish_answer(&mut brain, TURN_TWO, &["You have ", "one meeting ", "at four."]).await;
+    timeout(HANG, brain.stop()).await.unwrap();
+    exited(&mut brain).await;
+}
+
+#[tokio::test]
+async fn a_failed_interrupt_cannot_admit_a_replacement() {
+    let dir = Scratch::new();
+    let mut brain = ready(&dir, TURNS).await;
+    prompt(&mut brain, TURN_ONE, "What time is it?").await;
+    assert_eq!(brain.interrupt().await, Err(DriverError::Interrupt(SendError::NotOffered)));
+    assert_eq!(
+        brain.turn(TURN_TWO, "What's next?".to_owned()).await,
+        Err(DriverError::TurnInProgress)
+    );
+    finish_answer(&mut brain, TURN_ONE, &["It is ", "half past three."]).await;
+    timeout(HANG, brain.stop()).await.unwrap();
+    exited(&mut brain).await;
+}
+
+/// The delta proves the driver has read the init and any preceding tool events. The stub
+/// leaves stdout open with nothing more to say.
+async fn stalled(dir: &Path, events: &[Value]) -> AnyBrain {
+    let mut lines = TURNS.lines();
+    let mut script = lines.by_ref().take(2).collect::<Vec<_>>().join("\n");
+    for event in events {
+        write!(script, "\n{}", json!({"kind": "event", "json": event})).unwrap();
+    }
+    write!(script, "\n{}", lines.find(|line| line.contains("text_delta")).unwrap()).unwrap();
+    let mut brain = ready(dir, &script).await;
+    prompt(&mut brain, TURN_ONE, "What time is it?").await;
+    delta(&mut brain, TURN_ONE, "It is ").await;
+    brain
+}
+
+/// Drop a read as a command arriving in a select would. Advance explicitly because a
+/// Windows pipe may keep a blocking thread busy and prevent automatic clock advances.
+async fn still_answering(brain: &mut AnyBrain, seconds: u64) {
+    tokio::select! {
+        biased;
+        event = brain.next_event() => panic!("turn ended early: {event:?}"),
+        () = time::advance(Duration::from_secs(seconds)) => {}
+    }
+    assert_eq!(brain.turn(TURN_TWO, "another".to_owned()).await, Err(DriverError::TurnInProgress));
+}
+
+#[tokio::test]
+async fn a_silent_turn_expires_even_when_reads_are_dropped() {
+    let dir = Scratch::new();
+    let mut brain = stalled(&dir, &[]).await;
+    time::pause();
+    for seconds in [10, 10, 9] {
+        still_answering(&mut brain, seconds).await;
+    }
+    time::advance(Duration::from_secs(2)).await;
+    // The OS waits for the child on the real clock.
+    time::resume();
+    exited(&mut brain).await;
+}
+
+#[tokio::test]
+async fn only_outstanding_eileen_tools_pause_the_silence_deadline() {
+    let dir = Scratch::new();
+    let mut events = vec![
+        json!({"type":"assistant","message":{"content":[
+            {"type":"tool_use","name":"mcp__eileen__apps_resolve","id":"slow"},
+            {"type":"tool_use","name":"mcp__eileen__jobs_status","id":"fast"},
+            {"type":"tool_use","name":"other","id":"unrelated"}
+        ]}}),
+        json!({"type":"user","message":{"content":[
+            {"type":"tool_result","tool_use_id":"fast"}
+        ]}}),
+    ];
+    let mut brain = stalled(&dir, &events).await;
+    time::pause();
+    // The second tool is done. The first can still be waiting for Resolve's bridge.
+    still_answering(&mut brain, 60).await;
+    // Even a lost result pauses for at most MCP_TOOL_TIMEOUT (150 s by default).
+    time::advance(Duration::from_secs(121)).await;
+    time::resume();
+    exited(&mut brain).await;
+
+    // An error also finishes the call. An unrelated tool buys no extra time.
+    events.push(json!({"type":"user","message":{"content":[
+        {"type":"tool_result","tool_use_id":"slow","is_error":true}
+    ]}}));
+    let mut brain = stalled(&dir, &events).await;
+    time::pause();
+    time::advance(Duration::from_secs(31)).await;
+    time::resume();
     exited(&mut brain).await;
 }
 
@@ -144,15 +258,39 @@ async fn a_crash_after_ready_keeps_the_instances_exit_code() {
     assert_eq!(next(&mut brain).await, None);
 }
 
-#[tokio::test]
-async fn a_second_turn_cannot_use_the_first_turns_init() {
+#[test]
+fn a_second_turn_cannot_use_the_first_turns_init() {
     let dir = Scratch::new();
     let (first, second) = TURNS.rsplit_once(r#""subtype":"init""#).unwrap();
     let lines = format!(r#"{first}"subtype":"notice"{second}"#);
-    let mut brain = ready(&dir, &lines).await;
-    answer(&mut brain, TURN_ONE, "What time is it?", &["It is ", "half past three."]).await;
-    brain.turn(TURN_TWO, "What's next?".to_owned()).await.unwrap();
-    exited(&mut brain).await;
+    let ((), logs) = with_logs(async {
+        let mut brain = ready(&dir, &lines).await;
+        prompt(&mut brain, TURN_ONE, "What time is it?").await;
+        delta(&mut brain, TURN_ONE, "It is ").await;
+        brain.interrupt().await.unwrap();
+        prompt(&mut brain, TURN_TWO, "What's next?").await;
+        finish_answer(&mut brain, TURN_ONE, &["half past three."]).await;
+        exited(&mut brain).await;
+    });
+    assert_eq!(refusals(&logs), [DriverError::MissingInit.to_string()]);
+    assert!(!format!("{logs:?}").contains("You have "), "no CLI text in the log");
+}
+
+#[test]
+fn an_extra_server_at_init_stops_the_brain_before_its_text() {
+    let dir = Scratch::new();
+    let lines = TURNS.replacen(
+        r#""mcp_servers":["#,
+        r#""mcp_servers":[{"name":"unexpected-connector","status":"connected"},"#,
+        1,
+    );
+    let ((), logs) = with_logs(async {
+        let mut brain = ready(&dir, &lines).await;
+        prompt(&mut brain, TURN_ONE, "What time is it?").await;
+        exited(&mut brain).await;
+    });
+    assert_eq!(refusals(&logs), [DriverError::UnexpectedMcpServer.to_string()]);
+    assert!(!format!("{logs:?}").contains("unexpected-connector"));
 }
 
 #[tokio::test]
@@ -193,7 +331,7 @@ async fn losing_eileen_at_the_second_init_stops_the_brain_before_its_text() {
     let (first, second) = TURNS.rsplit_once(r#""status":"connected""#).unwrap();
     let lines = format!(r#"{first}"status":"failed"{second}"#);
     let mut brain = ready(&dir, &lines).await;
-    answer(&mut brain, TURN_ONE, "What time is it?", &["It is ", "half past three."]).await;
+    first_answer(&mut brain).await;
     brain.turn(TURN_TWO, "What's next?".to_owned()).await.unwrap();
     exited(&mut brain).await;
 }

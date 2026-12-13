@@ -279,6 +279,22 @@ fn a_failed_restart_cannot_deliver_the_previous_workers_events() {
     let start = at_once(worker.start(coding_spec()));
     assert_eq!(start, Err(DriverError::Session(crate::session::SessionError::RelativeDataDir)));
     assert_eq!(at_once(worker.next_event()), None);
+
+    runtime().block_on(async {
+        let mut worker = worker_with(session_of(quiet_process(), Vec::new()), Arc::default());
+        let block = WorkerEvent::Text { delta: Untrusted::new("old".to_owned()) };
+        worker.pending.push_back(block.clone());
+        assert_eq!(at_once(worker.start(coding_spec())), Err(DriverError::AlreadyStarted));
+        assert_eq!(worker.pending.front(), Some(&block), "a duplicate start loses nothing");
+        timeout(HANG, worker.send(WorkerCmd::Cancel)).await.unwrap().unwrap();
+        let mut replacement = coding_spec();
+        replacement.memory_limit_mb = Some(2048);
+        assert_eq!(
+            at_once(worker.start(replacement)),
+            Err(DriverError::Unsupported { command: "a job memory limit" })
+        );
+        assert_eq!(at_once(worker.next_event()), None, "neither the block nor the old exit");
+    });
 }
 
 #[test]
@@ -557,10 +573,10 @@ fn a_refusal_survives_a_dropped_wait_for_the_process_to_end() {
         }));
         let mut worker = worker_with(session_of(process, Vec::new()), Arc::default());
         let bad = Line::Init(Box::new(init("failed", None)));
-        {
-            let mut checking = pin!(worker.cli.on_line(bad));
-            assert!(checking.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
-        }
+        // The check's read is dropped while the kill is still in flight.
+        let mut checking = Box::pin(worker.cli.on_line(bad));
+        assert!(checking.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
+        drop(checking);
         logged.send(()).unwrap();
         assert_eq!(
             timeout(HANG, worker.next_event()).await.unwrap(),

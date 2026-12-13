@@ -218,12 +218,15 @@ impl Core {
             WorkerEvent::MemoryLimit { limit_mb } => {
                 End::Failed { why: format!("it hit its memory limit of {limit_mb} MB") }
             }
+            WorkerEvent::RateLimit(usage) => {
+                self.plan_usage = usage;
+                return;
+            }
             WorkerEvent::Narration { .. }
             | WorkerEvent::Text { .. }
             | WorkerEvent::ToolUse { .. }
             | WorkerEvent::ToolResult { .. }
             | WorkerEvent::SkillInvoked { .. }
-            | WorkerEvent::RateLimit(_)
             | WorkerEvent::Malformed { .. } => return,
         };
         self.end_job(cx, id, end);
