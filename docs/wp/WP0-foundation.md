@@ -33,6 +33,7 @@ records when they exist.
 | 10 | `wp0/public-docs-fixture` | Check 11's fixture for acceptance 8, from 2026-12-12: the config assertion `workflows::tests::public_docs` (the lint on, every member inheriting it, the doc step denying warnings and blocking `all-green`, each rule failing alone on a fixture) and the end-to-end `it::public_docs`, `cargo doc` with ci.yml's flags over a scratch crate with the workspace's lints, failing on one undocumented public function and passing it documented. It takes about a second, so it runs on every pull request instead of waiting for `nightly.yml` |
 | 11 | `claude/project-thread-o80c2e` | Check 12 for acceptance 8, from 2026-12-13: `lint-repo` parses `docs/DECISIONS.md` against the grammar of its records, with a failing fixture for each rule in `lint_repo::decisions::tests`. Amendment #284 first moved D77's open parts inside its Status note, the one record of 92 outside the grammar |
 | 12 | `claude/project-thread-o80c2e` | `cargo xtask tidy denylist-add`, from 2026-12-13: names on standard input become salted hashes in `xtask/tidy/denylist.toml`, which check 6 then denies, with fixtures in `xtask::tidy::tests`. The list stays empty until the owner seeds it |
+| 13 | `claude/project-thread-o80c2e` | Check 29's `lint-repo` half for acceptance 8, from 2026-12-13: every numbered section of `docs/PLAYBOOK.md` without numbered subsections cites a research report, a decision record or a dated primary source, and every relative link resolves, with fixtures in `lint_repo::playbook::tests`. Amendment #325 first cited sources in the four sections that had none |
 
 `wp0/ci-bootstrap` holds the workspace root with the pins of section 4.1, the configuration of
 section 4b, `ci.yml` (`plan`, `hygiene`, `logic-linux`, `windows-clippy`, `windows-test`,
@@ -273,10 +274,26 @@ listed, repeated in the input), never names. Seeding the real entries still wait
 who says each name in chat for an agent to pipe in on the owner's machine; this file will then
 record how many entries were added.
 
+Check 29 (`xtask/src/lint_repo/playbook.rs`) reads the playbook's numbered sections. One with no
+numbered subsection holds the claims, so it needs a citation of the kinds section 4b.6 names: a
+link to a Markdown report under `docs/research/`, a link to a decision record
+(`DECISIONS.md#d<n>-...`), or a web link whose text gives the date it was read, or that sits in
+a list item or table row with the date. A chapter's opening paragraph and the unnumbered parts
+(how to use it, contents, references) need none, and a link to BUILD.md or OWNER-DIRECTION.md
+is context, not a citation. Every relative link, citation or not, resolves to a file or folder
+and, for a Markdown file, to a heading's anchor as GitHub forms it. A fence that never closes is
+reported, since nothing after it is read. External links wait for check 5's nightly link
+checker.
+
 `wp12/node-lane` amends WP0's workflow and xtask for [Mesh](../BUILD.md#613-wp12-mesh-agents-on-every-computer).
 The lane skips its checks until the subtree arrives. The import needs the retained package
 tests, `mesh/eileen/license-check.mjs` and the `mesh-hosts` selector in `lint-repo` to pass.
 The workflow fixtures exercise both events and the aggregate before the import.
+
+WP13's A0 amendment adds `logic-macos` to WP0's workflow on the `macos-15` arm64 image
+([MACOS.md](../MACOS.md) section 6), with the `macos` cache key and its pending snapshots.
+Every saving job now dates its cached artifacts with `touch -t`, which macOS's BSD `touch`
+accepts. `xtask::workflows::tests::macos` checks the job against `logic-linux`.
 
 `wp0/machine-contracts` (pull request #191) lays the machine profile's foundations of section 2.16
 as one pull request, so the lanes that read and write the profile build against fixed shapes:

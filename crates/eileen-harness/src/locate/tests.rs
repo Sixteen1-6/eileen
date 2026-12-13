@@ -19,6 +19,11 @@ impl Scratch {
             fs::remove_dir_all(&dir).unwrap();
         }
         fs::create_dir_all(&dir).unwrap();
+        // The macOS temporary folder sits under `/var`, a link to `/private/var`, and locating
+        // follows every link, so the expected paths start from the folder's real path. Windows
+        // keeps the plain path: canonicalising there adds the `\\?\` prefix.
+        #[cfg(unix)]
+        let dir = fs::canonicalize(&dir).unwrap();
         Self(dir)
     }
 

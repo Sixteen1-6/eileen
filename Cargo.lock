@@ -975,6 +975,9 @@ name = "eileen-desktop"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "eileen-contracts",
+ "eileen-platform",
+ "proptest",
  "thiserror 2.0.21",
 ]
 
@@ -1248,6 +1251,7 @@ dependencies = [
  "clap",
  "eileen-contracts",
  "ort",
+ "realfft",
  "sherpa-onnx",
  "thiserror 2.0.21",
  "tokio",

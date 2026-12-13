@@ -47,6 +47,7 @@ fn step(world: &mut World, input: Input) {
 fn settle(world: &mut World, ms: u64) {
     let outcomes = world.settle(ms);
     ok(&outcomes);
+    assert_eq!(world.pending_violation(), None, "after the last step");
 }
 
 /// The user speaks `text` as turn `n`: speech starts, 400 ms later the turn ends.
