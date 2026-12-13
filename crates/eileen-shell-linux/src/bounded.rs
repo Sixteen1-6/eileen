@@ -131,7 +131,7 @@ impl OneRead {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::Duration;
 
@@ -229,16 +229,24 @@ mod tests {
         assert_eq!(first.join().unwrap(), Ok(()), "the first call has its read's answer");
     }
 
-    /// A clock that moves on by its step at every reading, the first at 0.
-    struct Stepping {
-        step: Duration,
-        readings: AtomicU32,
+    /// How long the call under test waits for another call's read, of its 10 s deadline.
+    const WAITED: Duration = Duration::from_millis(9_900);
+
+    /// A clock that reads 0 until the other call's read has ended, as `done` marks, and
+    /// [`WAITED`] from then on. Its first reading releases that read, so a call whose readings
+    /// do not span its wait for the read waits for it to its own deadline.
+    struct UntilTheReadEnds {
+        release: Mutex<Option<mpsc::SyncSender<()>>>,
+        done: Arc<AtomicBool>,
     }
 
-    impl Clock for Stepping {
+    impl Clock for UntilTheReadEnds {
         fn mono(&self) -> MonoTime {
-            let readings = self.readings.fetch_add(1, Ordering::SeqCst);
-            MonoTime(u64::try_from((self.step * readings).as_nanos()).unwrap())
+            let now = if self.done.load(Ordering::SeqCst) { WAITED } else { Duration::ZERO };
+            if let Some(release) = self.release.lock().unwrap().take() {
+                let _ignored = release.send(());
+            }
+            MonoTime(u64::try_from(now.as_nanos()).unwrap())
         }
 
         fn wall(&self) -> WallTime {
@@ -248,21 +256,40 @@ mod tests {
 
     #[test]
     fn the_wait_for_another_calls_read_comes_out_of_the_wait_for_the_answer() {
-        let reads = OneRead::new("eileen-facts");
-        // As if this call had waited 9.9 s of its 10 s for another call's read to end: its own
-        // read then has 100 ms left, not 10 s.
+        let reads = Arc::new(OneRead::new("eileen-facts"));
+        let done = Arc::new(AtomicBool::new(false));
+        let (to_test, other_started) = mpsc::sync_channel(1);
+        let (release_other, other_released) = mpsc::sync_channel::<()>(1);
+        let other = {
+            let (reads, done) = (Arc::clone(&reads), Arc::clone(&done));
+            eileen_stdx::thread::spawn_named("other-call", move || {
+                reads.within("another call's read", LONG, move || {
+                    let _ignored = to_test.send(());
+                    let _released = other_released.recv();
+                    done.store(true, Ordering::SeqCst);
+                })
+            })
+            .unwrap()
+        };
+        other_started.recv().unwrap();
+        // This call reads the clock at 0 before it waits for the other call's read, which that
+        // reading releases, and at 9.9 s once the read has ended: its own read has 100 ms left
+        // of its 10 s, not 10 s.
+        let clock = UntilTheReadEnds { release: Mutex::new(Some(release_other)), done };
         let deadline = Deadline::after(Duration::from_secs(10));
-        let waited = Stepping { step: Duration::from_millis(9_900), readings: AtomicU32::new(0) };
         let (release, released) = mpsc::sync_channel::<()>(0);
         let real = eileen_stdx::clock::system();
         let before = real.mono();
-        let held = reads.within_on(&waited, "a held read", deadline, move || {
+        let held = reads.within_on(&clock, "a held read", deadline, move || {
             let _released = released.recv();
         });
         let took = Duration::from_nanos(real.mono().0.saturating_sub(before.0));
+        // Releases the other call's read too, had this call never read the clock.
+        drop(clock);
+        drop(release);
         assert_eq!(held, Err(PlatformError::DeadlineExceeded { call: "a held read" }), "held");
         assert!(took < deadline.budget() / 2, "answered within the deadline in all, took {took:?}");
-        drop(release);
+        assert_eq!(other.join().unwrap(), Ok(()), "the other call has its read's answer");
     }
 
     #[test]
