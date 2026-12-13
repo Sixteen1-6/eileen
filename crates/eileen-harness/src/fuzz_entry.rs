@@ -24,8 +24,6 @@ use crate::stream::{
 };
 use crate::worker::claude::{Status, eileen_status, reply_to};
 
-/// The process id the worker mapping is given.
-const PID: u32 = 4242;
 /// The instance the brain mapping is given.
 const INSTANCE: u32 = 7;
 /// A literal registered with the redactor, as a session's hook token is: no tool input, skill
@@ -165,7 +163,7 @@ pub fn stream_json_line(data: &[u8]) -> Result<(), &'static str> {
             return Err("plan usage is over 100 percent");
         }
     }
-    for event in stream::worker_events(line.clone(), PID) {
+    for event in stream::worker_events(line.clone()) {
         worker_event_holds(&event, malformed, line_len, &redactor)?;
     }
     let turn = TurnId::from_parts(1, 1);

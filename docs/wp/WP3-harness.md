@@ -483,6 +483,18 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   each drift's one-line text. Left: the runner that replays the scripts' prompts through the real
   CLI on the owner's PC, re-runs the approval cases and the skill-listing probe, and the harness
   binary that WP0's `contract-claude` dispatcher will call.
+- `amend/worker-readiness-contracts` (`type: amendment`): the contracts half of section 6.5's
+  worker readiness change, in a pull request of its own so the pinned `harness` module changes in
+  its own reviewed diff, as #281 and #286 did. `WorkerEvent` gains `Ready { pid }` and
+  `Refused { reason }`; `WorkerRefusal` names the two policy refusals, `EileenNotConnected` and
+  `MemoryPathReported`, and carries no vendor text or path; `Init` loses `pid`, as section 3.3.3
+  has said since #172. The other crates change only to compile: `stream::worker_events` takes no
+  pid, the shared driver's `Output::Line` carries only the line, the simulator's and the tests'
+  inits drop it, and the stub worker test takes the process id from `start`. No driver sends
+  `Ready` or `Refused` yet, and the core still binds on `Init` and ignores both (`FIXME(#5)`):
+  `wp3/worker-ready` moves the bind, answers refusals and holds hooks until `Init`. Tests:
+  `eileen-contracts::it::wire` (both new variants and the init without a pid, on the wire) and the
+  regenerated `contracts-harness` snapshot.
 
 ## Surprises
 

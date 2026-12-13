@@ -382,7 +382,6 @@ impl Driver {
                 self.sessions[&self.ids[&id]],
                 WorkerEvent::Init {
                     session_id: id.to_string(),
-                    pid: 42,
                     model: "mid".to_owned(),
                     tools: vec![],
                     mcp_servers: vec![],
