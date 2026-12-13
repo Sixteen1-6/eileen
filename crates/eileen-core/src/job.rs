@@ -2,7 +2,8 @@
 //! a fan-out of one to eight workers, the router (`router`) picks each job's route, model and
 //! depth, a cold worker session starts for each worker (`WorkerCmd::Start`, then `Bind` once it
 //! is ready, in `worker`), every job reaches one terminal state, and completions and failures
-//! are announced. States, names, slugs, ordinals and the focus job come from
+//! are announced. A deep answer goes to the HUD with a brief reply only when the conversation
+//! allows it (section 2.3). States, names, slugs, ordinals and the focus job come from
 //! [`crate::lifecycle`]; a kind v0.1 does not run is refused with a `UserError` before anything
 //! else is decided. Every job works in its session's own folder until the harness records an
 //! in-place snapshot and creates worktrees. Steering, rerouting and cancelling by name are in
@@ -19,7 +20,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use eileen_contracts::bus::{BusEvent, CancelSource};
+use eileen_contracts::bus::{BusEvent, CancelSource, SpeakCause};
 use eileen_contracts::core_io::{
     Caller, Content, Effect, Record, ShimRole, ToolCallRequest, ToolResult,
 };
@@ -35,6 +36,7 @@ use eileen_contracts::tools::brain::{DispatchedJob, JobsDispatch, JobsDispatchOu
 use crate::announce::{self, Announcement, Outcome};
 use crate::lifecycle::{self, Naming, Registry, Step};
 use crate::router::{Ask, Routed};
+use crate::speech::Owner;
 use crate::worker::session_spec;
 use crate::{Core, Cx, job_ctx, user_error};
 
@@ -75,6 +77,8 @@ pub(crate) struct Jobs {
     pub(crate) renders: VecDeque<(String, JobId)>,
     /// How the children of each unfinished fan-out have ended so far.
     fanouts: BTreeMap<JobId, Tally>,
+    /// The latest requested deep answer allows at most one anticipated follow-up.
+    follow_up_available: bool,
 }
 
 impl Jobs {
@@ -134,6 +138,16 @@ impl Tally {
     const fn ended(&self) -> usize {
         self.completed.saturating_add(self.cancelled).saturating_add(self.failed)
     }
+}
+
+/// Only announcements can wait for a pause. A reply belongs to the current conversation.
+/// During a call every outcome the user would hear about waits as a count for one summary.
+enum Delivery {
+    Announce(Outcome, String),
+    Reply(String),
+    /// Nothing to say beyond the panel, which already shows it; a call still counts it.
+    Count(Outcome),
+    Silent,
 }
 
 /// How a job ended.
@@ -336,6 +350,15 @@ impl Core {
         Ok(turn)
     }
 
+    /// Only an opted-in follow-up with known room in the current plan window may run.
+    fn can_anticipate(&self, at: WallTime) -> bool {
+        let policy = self.config.config.anticipation;
+        policy.enabled
+            && self.jobs.follow_up_available
+            && self.plan_usage.five_hour_pct.is_some_and(|pct| pct < policy.max_plan_pct)
+            && self.plan_usage.resets_at.is_none_or(|reset| reset > at)
+    }
+
     /// `jobs_dispatch`: one job or a fan-out, or an error result saying why not. A kind v0.1
     /// does not run is refused before routing and admission: its `UserError` goes on the bus
     /// for the HUD, and its sentence is the error result's text. The result carries no
@@ -364,6 +387,12 @@ impl Core {
         let fanout = args.fanout.unwrap_or(1);
         if fanout == 0 || fanout > FANOUT_MAX {
             return Err(refusal("A fan-out takes one to eight agents."));
+        }
+        if args.kind == JobKind::DeepAnswer && fanout > 1 {
+            return Err(refusal("Use one worker for a deep answer. I can't combine answers yet."));
+        }
+        if args.anticipated && (args.kind != JobKind::DeepAnswer || !self.can_anticipate(cx.at)) {
+            return Err(refusal("I can't start an anticipated lookup now."));
         }
         let mode = args.mode.unwrap_or(FanoutMode::Compete);
         if fanout > 1 && mode == FanoutMode::Split && args.subtasks.len() != usize::from(fanout) {
@@ -417,7 +446,11 @@ impl Core {
                 })
                 .map(|job| vec![job])
         };
-        jobs.as_deref().and_then(started).ok_or_else(|| refusal(FULL))
+        let result = jobs.as_deref().and_then(started).ok_or_else(|| refusal(FULL))?;
+        if args.anticipated {
+            self.jobs.follow_up_available = false;
+        }
+        Ok(result)
     }
 
     /// A fan-out: its parent, which takes the focus, then one child per worker, each with its
@@ -525,6 +558,7 @@ impl Core {
 
     /// Moves the focus to `id`, with the rows whose focus changed.
     pub(crate) fn focus(&mut self, cx: &mut Cx<'_>, id: JobId) {
+        self.hud.follow(id);
         let moved = self.jobs.registry.focus_on(id, cx.at);
         self.persist_rows(cx, moved);
     }
@@ -547,10 +581,53 @@ impl Core {
         self.refocus(cx);
     }
 
-    /// The job reaches its terminal state, once: its event, its row, its session's end, the
-    /// announcement of a completion (not of a fan-out child's, which its parent's covers), a
-    /// failure or a loss, and its fan-out's tally. Returns the job as it ended; nothing when it
-    /// cannot take that step from where it is.
+    /// A fan-out speaks through its parent. A deep answer belongs to the conversation at
+    /// arrival. Only a brief notice about its panel may wait for a pause.
+    fn completion(&mut self, cx: &mut Cx<'_>, job: &Job, summary: &str) -> Delivery {
+        if job.spec.parent.is_some() {
+            return Delivery::Silent;
+        }
+        if job.spec.kind != JobKind::DeepAnswer {
+            return Delivery::Announce(
+                Outcome::Completed,
+                announce::completed(&job.name, job.route.display_name(), summary),
+            );
+        }
+        let found = !summary.trim().is_empty();
+        if job.spec.anticipated || !found {
+            self.hud.lookup_hint(&job.name, found);
+            return Delivery::Silent;
+        }
+        self.jobs.follow_up_available = true;
+        self.hud.show_answer(summary);
+        // Retire the stale promise to check before testing quiet. A user who started
+        // talking while the brain was thinking still holds the floor.
+        if self.brain.pending_reply(job.spec.authorized_by) {
+            self.interrupt_brain(cx);
+        }
+        if self.turns.mic_in_use_elsewhere() {
+            // Nothing is said during a call, not even the notice. The panel holds the answer,
+            // and the summary after release counts it (sections 2.5 and 2.8).
+            self.announcements.panel_notice(None);
+            return Delivery::Count(Outcome::Completed);
+        }
+        let relevant = self.hud.relevant(job, cx.now);
+        let brief = if relevant && self.turns.quiet() && self.can_speak() {
+            announce::better_answer(summary)
+        } else {
+            None
+        };
+        // An answer shown but not spoken gets a short line at the next pause. A user already
+        // talking while the request is current keeps the floor, and the answer stays on the HUD
+        // alone (acceptance 7).
+        let talking = relevant && self.turns.hearing().is_some();
+        let notice = brief.is_none() && !talking && self.can_speak();
+        self.announcements.panel_notice(notice.then_some(job.id));
+        brief.map_or(Delivery::Silent, Delivery::Reply)
+    }
+
+    /// The job reaches its terminal state once, with its event, row, session's end, message
+    /// and fan-out tally. Returns nothing when it cannot take that step from where it is.
     fn finish(&mut self, cx: &mut Cx<'_>, id: JobId, end: End) -> Option<Job> {
         let step = match &end {
             End::Completed { .. } | End::Gathered { .. } => Step::Complete,
@@ -579,29 +656,36 @@ impl Core {
             }
         }
         self.jobs.fanouts.remove(&id);
-        let child = job.spec.parent.is_some();
-        let route = job.route.display_name();
-        let (event, spoken) = match end {
+        let (event, delivery) = match end {
             End::Completed { summary } => {
-                let spoken = (!child).then(|| {
-                    (Outcome::Completed, announce::completed(&job.name, route, summary.get()))
-                });
-                (BusEvent::JobCompleted { job: id, summary, artifacts: Vec::new() }, spoken)
+                let delivery = self.completion(cx, &job, summary.get());
+                (BusEvent::JobCompleted { job: id, summary, artifacts: Vec::new() }, delivery)
             }
             End::Gathered { finished, total } => {
                 let summary = Untrusted::new(format!("{finished} of {total} agents finished."));
-                let spoken = (Outcome::Completed, announce::gathered(&job.name, finished, total));
-                (BusEvent::JobCompleted { job: id, summary, artifacts: Vec::new() }, Some(spoken))
+                let spoken = announce::gathered(&job.name, finished, total);
+                (
+                    BusEvent::JobCompleted { job: id, summary, artifacts: Vec::new() },
+                    Delivery::Announce(Outcome::Completed, spoken),
+                )
             }
             End::Failed { why } => {
-                let spoken = (Outcome::Failed, announce::failed(&job.name, &why));
-                (BusEvent::JobFailed { job: id, error: why }, Some(spoken))
+                let delivery = if job.spec.anticipated {
+                    self.hud.lookup_hint(&job.name, false);
+                    Delivery::Silent
+                } else {
+                    Delivery::Announce(Outcome::Failed, announce::failed(&job.name, &why))
+                };
+                (BusEvent::JobFailed { job: id, error: why }, delivery)
             }
             End::Lost { why } => {
-                let spoken = (Outcome::Lost, announce::lost(&job.name, &why));
-                (BusEvent::JobFailed { job: id, error: why }, Some(spoken))
+                let spoken = announce::lost(&job.name, &why);
+                (
+                    BusEvent::JobFailed { job: id, error: why },
+                    Delivery::Announce(Outcome::Lost, spoken),
+                )
             }
-            End::Cancelled { by } => (BusEvent::JobCancelled { job: id, by }, None),
+            End::Cancelled { by } => (BusEvent::JobCancelled { job: id, by }, Delivery::Silent),
         };
         let ctx = job_ctx(id);
         cx.emit(ctx, event);
@@ -610,13 +694,20 @@ impl Core {
             cx.push(ctx, Effect::Worker(live.session, WorkerCmd::Cancel));
         }
         self.spans.close_job(id);
-        if let Some((outcome, text)) = spoken {
-            if self.turns.mic_in_use_elsewhere() {
-                self.hud.job_notice(&job, text);
-                self.announcements.hold(outcome);
-            } else {
-                self.announcements.push(Announcement { job: id, text });
+        match delivery {
+            Delivery::Announce(outcome, text) => {
+                if self.turns.mic_in_use_elsewhere() {
+                    self.hud.job_notice(&job, &text);
+                    self.announcements.hold(outcome);
+                } else {
+                    self.announcements.push(Announcement { job: id, text });
+                }
             }
+            Delivery::Count(outcome) => self.announcements.hold(outcome),
+            Delivery::Reply(text) => {
+                self.say(cx, Owner::job(id), SpeakCause::Reply, &text);
+            }
+            Delivery::Silent => {}
         }
         Some(job)
     }
