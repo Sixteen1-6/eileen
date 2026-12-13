@@ -1,0 +1,6 @@
+HTTP/1.1 101
+upgrade: WebSocket
+connection: keep-alive, upgrade
+SEC-WEBSOCKET-ACCEPT:s3pPLMBiTxaQ9kYGzzhZRbK+xOo=	
+
+Å{}
