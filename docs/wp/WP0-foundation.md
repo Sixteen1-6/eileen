@@ -38,6 +38,7 @@ records when they exist.
 | 15 | `claude/project-thread-o80c2e` | Check 20's `lint-repo` half for acceptance 8, from 2026-12-13: every `uses:` in a workflow or composite action is a local path, an image by digest or a full commit SHA with its version in a comment, and every workflow's top-level token is read-only, with jobs naming the scopes they write and `write-all` refused. Fixtures in `lint_repo::actions::tests`. The delegated half, zizmor in CI, is row 16 |
 | 16 | `claude/project-thread-o80c2e` | Check 20's delegated half, from 2026-12-13: `hygiene` runs zizmor 1.31.1 through zizmor-action 0.7.1 over `.github` on every pull request, online audits included, with findings as annotations. Its config assertion, `workflows::tests::zizmor`, fails alone on each rule. Offline, zizmor finds nothing in today's workflows; the nightly end-to-end fixture waits for `nightly.yml` |
 | 17 | `claude/project-thread-o80c2e` | Check 21's `lint-repo` half for acceptance 8, from 2026-12-13: outside tests, every span macro and every event macro that gives `name:` passes a `names::` constant that `eileen_trace::names` declares with the macro's kind, and `#[instrument]` is refused. Fixtures in `lint_repo::spans::tests`. `main` passes it |
+| 18 | `claude/project-thread-o80c2e` | Check 13's cooling-off half for acceptance 8, from 2026-12-13: on a pull request that changes `Cargo.lock`, `hygiene` runs `cargo xtask deps-age`, which holds back a crates.io version the lock gains while it is under 14 days old or yanked, unless an advisory against the version it replaces lists it as the fix or decision D93 admits it. Fixtures in `xtask::deps_age::tests`; the config assertion is `workflows::tests::deps_age`. Over #219's lock change it passes `pin-project-lite` 0.2.19 under D93 |
 
 `wp0/ci-bootstrap` holds the workspace root with the pins of section 4.1, the configuration of
 section 4b, `ci.yml` (`plan`, `hygiene`, `logic-linux`, `windows-clippy`, `windows-test`,
@@ -327,6 +328,22 @@ The table half is `eileen-trace`'s: the `names!` macro writes each constant and 
 `names::ALL` from one declaration, `names::tests` holds that every row has a parent rule and
 every named parent is a declared span, and the schema check that simulation runs rejects an
 undeclared span (`schema::tests::misplaced_undeclared_and_outliving_spans_fail`).
+
+`cargo xtask deps-age --base <rev>` (`xtask/src/deps_age.rs`) takes each crates.io version that
+`Cargo.lock` holds in the working tree and not at the base, and asks crates.io's API for the
+crate's releases through `curl`, a second apart. A version published at least 14 days ago and
+not yanked passes. A younger one passes under section 4.1's security-patch rule when it is on
+the minor line of the version it replaces and a RustSec advisory's OSV record against that
+version has it as a `fixed` event; GitHub's own records and withdrawn ones do not count. It
+passes under D93 when the version it replaces is yanked, it is the oldest unyanked release
+after that one, and no unyanked release past the period meets every requirement that the
+dependents of the new version state, which `cargo metadata --locked` lists. A lock can hold
+several versions of a crate, so the requirements on its other versions are left out. That last
+part is how the check reads D93's "no release past the cooling-off period is unyanked":
+`pin-project-lite` 0.1.12, 0.2.5 and 0.2.6 (2021) are still unyanked, and no dependent accepts
+them. A crate new to the lock has no version it replaces, so neither exception applies to it.
+CI runs the check in `hygiene`, after cargo-deny, only on pull requests whose `Cargo.lock`
+differs from the base, so only those depend on crates.io and OSV answering.
 
 `wp12/node-lane` amends WP0's workflow and xtask for [Mesh](../BUILD.md#613-wp12-mesh-agents-on-every-computer).
 The lane skips its checks until the subtree arrives. The import needs the retained package
