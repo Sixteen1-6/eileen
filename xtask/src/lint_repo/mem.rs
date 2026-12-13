@@ -114,6 +114,47 @@ The fixture log, one record per decision.
 - Source: D2.
 ";
 
+/// A playbook whose numbered sections without subsections each cite a source of one kind: a
+/// research report by its anchor, a decision record, a primary source dated in its link text
+/// and an autolink in a dated list item.
+pub(crate) const GOOD_PLAYBOOK: &str = "\
+# Playbook
+
+How the fixture works; see [the notes](a.md) and [the reports](research/).
+
+## How to use this
+
+Read it.
+
+## 1. Practices
+
+An introduction with no citation.
+
+### 1.1 Research first
+
+Measured, as [the report](research/r.md#2-findings) says.
+
+### 1.2 Decide in writing
+
+Recorded in [D2](DECISIONS.md#d2-keep-a-better-log).
+
+### 1.3 Read the docs
+
+The [docs (read 2026-01-05)](https://example.com/docs) agree.
+
+## 2. A chapter without sections
+
+- Per <https://example.com/chapter>, read 2026-01-06.
+
+## References
+
+- [The report](research/r.md)
+";
+
+/// The research report the fixture playbook cites, with one heading three times.
+pub(crate) const GOOD_REPORT: &str = "# Report\n\n## 2. Findings\n\nText.\n\n## Notes\n\nOne.\n\n\
+     ## Notes\n\nTwo.\n\n## Notes\n\nThree.\n";
+
 impl MemTree {
     /// A small repository that passes every check: a workspace of one crate, the root
     /// guidance pair and the tidy files.
@@ -139,6 +180,8 @@ impl MemTree {
         tree.set("CLAUDE.md", "@AGENTS.md\n\n# Claude only\n");
         tree.set("docs/a.md", "Plain prose, with a comma, a colon: and a hyphen-word.\n");
         tree.set("docs/DECISIONS.md", GOOD_DECISIONS);
+        tree.set("docs/PLAYBOOK.md", GOOD_PLAYBOOK);
+        tree.set("docs/research/r.md", GOOD_REPORT);
         tree.set(
             "xtask/tidy/denylist.toml",
             "salt = \"00112233445566778899aabbccddeeff\"\nentries = []\n",
