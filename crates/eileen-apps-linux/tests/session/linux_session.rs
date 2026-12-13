@@ -2,7 +2,7 @@
 //! `LinuxMedia` against the session's real player: mpv with its MPRIS plugin, which
 //! `session.sh` starts paused. The stage plays and pauses mpv as its user would, through a
 //! session connection of the test's own on a runtime of its own, and reads what mpv shows from mpv
-//! itself, apart from the client under test. It leaves mpv paused when it drops, a panicking
+//! itself, apart from the client under test, its text sanitized as any app's. It leaves mpv paused when it drops, a panicking
 //! test's included, as the next test expects to find it.
 //!
 //! What the stage lacks the session lacks: a second player, a record of the calls mpv received
@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::future::Future;
 
 use eileen_apps_linux::LinuxMedia;
+use eileen_contracts::desktop::sanitize;
 use eileen_contracts::tools::apps::MediaAction;
 use eileen_dbus_linux::{Bridge, session_bus};
 use zbus::zvariant::{OwnedValue, Value};
@@ -35,6 +36,10 @@ const OBJECT: &str = "/org/mpris/MediaPlayer2";
 const ROOT: &str = "org.mpris.MediaPlayer2";
 const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+
+/// How much of a player's text a `MediaState` keeps, once sanitized, as `eileen-contracts` asks of
+/// another app's text.
+const MAX_TEXT_CHARS: usize = 512;
 
 /// What the session lacks, as the cases' verdicts name it.
 const ONE_PLAYER: &str = "a second player: the session runs one, mpv";
@@ -111,10 +116,12 @@ impl MediaStage for RealPlayer {
         let status = String::try_from(self.property(PLAYER, "PlaybackStatus")).unwrap();
         let metadata = self.property(PLAYER, "Metadata");
         let metadata = HashMap::<String, OwnedValue>::try_from(metadata).unwrap();
+        let title = metadata.get("xesam:title").and_then(|title| text(title)).unwrap_or_default();
+        let app = String::try_from(self.property(ROOT, "Identity")).unwrap();
         Ok(Shown {
             session: MPV.to_owned(),
-            app: String::try_from(self.property(ROOT, "Identity")).unwrap(),
-            title: metadata.get("xesam:title").and_then(|title| text(title)).unwrap_or_default(),
+            app: sanitize(&app, MAX_TEXT_CHARS).into_inner(),
+            title: sanitize(&title, MAX_TEXT_CHARS).into_inner(),
             playing: status == "Playing",
         })
     }

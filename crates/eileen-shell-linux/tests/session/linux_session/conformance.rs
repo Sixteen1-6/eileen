@@ -105,8 +105,7 @@ async fn locked_hint(
 }
 
 /// The `Notify` calls the session bus carries from now on, seen by a connection that becomes a
-/// monitor for them alone. The bus copies a call to its monitors before it delivers it, so a
-/// toast's call is in the stream by the time the toast's reply has come.
+/// monitor for them alone: the bus sends it a copy of each, and `last_toast` waits for the next.
 async fn monitor() -> MessageStream {
     let monitor = session_bus().await.unwrap();
     let rule = MatchRule::builder().msg_type(Type::MethodCall).interface(NOTIFICATIONS).unwrap();
