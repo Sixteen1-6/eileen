@@ -73,7 +73,7 @@ const STATUS_POLL: Duration = Duration::from_millis(250);
 
 /// The shared driver passes on checked lines and exactly one exit per started session.
 pub(crate) enum Output {
-    Line { line: Line, pid: u32 },
+    Line(Line),
     Exited { code: Option<i32> },
 }
 
@@ -170,7 +170,6 @@ impl ClaudeSession {
     /// Handles control replies and validates every init before the driver sees the line.
     async fn on_line(&mut self, line: Line) -> Option<Output> {
         let session = self.session.as_mut()?;
-        let pid = session.process.pid;
         match line {
             Line::Init(init) => {
                 abandon_open(session);
@@ -179,7 +178,7 @@ impl ClaudeSession {
                     return None;
                 }
                 session.init = Some((*init).clone());
-                Some(Output::Line { line: Line::Init(init), pid })
+                Some(Output::Line(Line::Init(init)))
             }
             Line::Control(Message::Response { request_id, error }) => {
                 let fault = match session.requests.settle(&request_id, error) {
@@ -206,7 +205,7 @@ impl ClaudeSession {
             | Line::PermissionDenied(_)
             | Line::Result(_)
             | Line::Unknown { .. }
-            | Line::Malformed { .. }) => Some(Output::Line { line, pid }),
+            | Line::Malformed { .. }) => Some(Output::Line(line)),
         }
     }
 

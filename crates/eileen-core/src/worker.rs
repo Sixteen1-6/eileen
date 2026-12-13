@@ -185,7 +185,12 @@ impl Core {
                 self.plan_usage = usage;
                 return;
             }
-            WorkerEvent::Narration { .. }
+            // FIXME(#5) `wp3/worker-ready` binds on `Ready`, answers `Refused` and holds hooks
+            // until `Init` (section 6.5); until then no driver sends either, and the simulator
+            // still sends `Init` on `Start`.
+            WorkerEvent::Ready { .. }
+            | WorkerEvent::Refused { .. }
+            | WorkerEvent::Narration { .. }
             | WorkerEvent::Text { .. }
             | WorkerEvent::ToolUse { .. }
             | WorkerEvent::ToolResult { .. }
