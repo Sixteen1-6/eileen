@@ -402,6 +402,48 @@ Every pull request also meets the rules section 6.1 sets for every package.
   to the built forms. Still open: `--bench`; the report with Eileen running, which needs
   `eileen run` to wire the machine profile (the composition root in `eileen-cli`) and the core to
   send `MachineCmd::WritePlan` with each plan (WP1).
+- `wp2/store` (feature, W2, toward acceptance 7): `eileen_runtime::store::Store`, the component
+  that claims `EffectFamily::Persist`, opens `eileen.db` in the data directory with WAL,
+  `synchronous = NORMAL`, `secure_delete` and a 2 s busy deadline, refuses a file from a newer
+  Eileen before writing anything to it, runs the migrations it lacks by `user_version`, each in
+  an immediate transaction, sends `StoreEvent::Loaded` with every job and the newest settings
+  version, and writes each `Record`: `jobs`, `events` (with the run's session, `seq`, time and
+  `TraceCtx` columns), `approvals`, `journal`, `settings_versions` and the one `plan_usage` row,
+  each row whole as JSON beside the columns a query or purge selects on, with every string of
+  it through the runtime's `Redactor` and its numbers kept, since Eileen's own times pass the
+  card rule. `Record::PurgeJobs` removes the jobs' rows from `jobs`, `events`, `approvals` and
+  `journal` and every event of the turns in one transaction, checkpoints the WAL with
+  `TRUNCATE` and sends `StoreEvent::Purged` with the rows removed; when another connection
+  holds the checkpoint back, the report waits and the checkpoint is tried again every second.
+  An event that names a job only in its body is found by the purge too. SQLite runs on the
+  blocking pool, one batch of up to 256 records at a time in one transaction that takes the
+  write lock first, while the component keeps taking effects into a queue of at most 4,096
+  records (bus events dropped first past it, never a purge); a batch that does not commit goes
+  back whole and is tried again within a second, a record that fails alone is logged once and
+  dropped (a purge goes back), a database that does not open stores nothing for the run while
+  the effects are still taken, a refused input goes again within a second, at most 8 waiting,
+  never dropping `Loaded`, and at shutdown it takes the effects until they close, writes every
+  record it holds and closes the database within 4 s (a report still owed then is lost with the
+  run). `eileen-runtime` now depends on `rusqlite` (bundled SQLite, which section 3.1 and
+  check 24 allow only in this module). Tests:
+  `store::db::tests::a_new_database_is_wal_with_secure_delete_and_every_table`,
+  `each_record_lands_in_its_table_and_an_upsert_replaces_its_row`,
+  `the_jobs_and_the_newest_settings_version_load_after_a_restart`,
+  `a_newer_eileens_database_is_left_untouched`, `no_secret_reaches_any_row`,
+  `eileen_s_own_times_stay_while_the_text_around_them_is_redacted`,
+  `a_purge_removes_the_jobs_and_turns_rows_from_the_file_and_its_wal`,
+  `a_purge_whose_checkpoint_a_reader_holds_back_is_reported_once_it_lets_go`, and
+  `store::tests::the_store_loads_at_start_then_writes_each_record_and_reports_a_purge`,
+  `records_sent_while_sqlite_waits_on_a_lock_are_taken_and_all_land`,
+  `shutdown_writes_every_record_still_queued`,
+  `a_purge_a_reader_holds_back_is_reported_once_the_reader_lets_go`,
+  `records_and_a_purge_another_writer_keeps_out_land_once_it_lets_go`,
+  `a_refused_loaded_goes_again_a_second_later`,
+  `a_database_that_does_not_open_stores_nothing_and_keeps_taking_effects` and
+  `past_their_limits_the_queues_drop_bus_events_and_reports_before_jobs_purges_and_loaded`.
+  Still open: retention (30 days of events and approvals), the memory samples table, rewriting
+  the log files after a purge when `logging.include_personal` is on, a purge report owed across
+  a restart, and the composition root's wiring.
 
 ## Surprises
 
@@ -416,6 +458,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - WP3's generated MCP config holds no token: it names `${EILEEN_SHIM_TOKEN}`, and the tokens
   travel in the session's environment, so the token files are only `bus.json` and
   `session.json`.
+- Redacting a stored row's JSON text as one line would turn Eileen's own times into `0`: a
+  `MonoTime` passes the card rule about one time in ten after two days of uptime, and a
+  `WallTime` in microseconds will from 2033. The store redacts each string of the row instead,
+  as the trace ring dump redacts only its records' `fields`.
 - `Cargo.lock` holds three `getrandom` versions. 0.3.4 arrives only as a build dependency of
   `zip` 2.6.1 on Windows, while 0.4.3 is already in every binary through `ulid`'s `rand`, so
   the token pin is 0.4.3.
