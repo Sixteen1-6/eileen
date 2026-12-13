@@ -13,6 +13,8 @@
 //!   `#[expect(clippy::disallowed_methods)]` sites ([`code`]);
 //! - check 16, no ignored, panicking or sleeping tests, and modules over 800 lines only with a
 //!   reason ([`code`]);
+//! - check 17, every fuzz target's bin, entry, seed corpus and replay test, and the simulator
+//!   regressions' shape ([`fuzz`]);
 //! - check 29, the playbook's sections each cite a source and its relative links resolve
 //!   ([`playbook`]);
 //! - `mesh-hosts`, the host inventory and company domains under `mesh/` ([`mesh_hosts`]).
@@ -23,6 +25,7 @@
 mod code;
 mod crate_docs;
 mod decisions;
+mod fuzz;
 mod guidance;
 mod lexer;
 #[cfg(test)]
@@ -66,6 +69,8 @@ pub(crate) enum Check {
     CredentialBoundary,
     /// Check 16: tests and module sizes.
     Tests,
+    /// Check 17: fuzz targets and simulator regressions.
+    Fuzz,
     /// Check 29: the playbook cites its sources.
     Playbook,
     /// Section 6.13, M0: no company hosts under `mesh/`.
@@ -84,6 +89,7 @@ impl Check {
             Self::Decisions => "12",
             Self::CredentialBoundary => "14",
             Self::Tests => "16",
+            Self::Fuzz => "17",
             Self::Playbook => "29",
             Self::MeshHosts => "mesh-hosts",
         }
@@ -245,6 +251,7 @@ fn inspect<T: Tree>(mesh: &T, numbered: Option<&T>) -> Result<Report, TreeError>
         style::check(tree, &tidy, &mut findings)?;
         code::check(tree, &tidy, &mut findings)?;
         decisions::check(tree, &tidy, &mut findings)?;
+        fuzz::check(tree, &mut findings)?;
         playbook::check(tree, &mut findings)?;
         Scope::All
     } else {
@@ -291,7 +298,7 @@ pub(crate) fn main(root: &Path, only: Option<&str>, out: &mut dyn Write) -> io::
 /// reproduces it. On GitHub Actions each finding is also an error annotation on its line.
 fn render(report: &Report, annotate: bool, out: &mut dyn Write) -> io::Result<()> {
     let checks = match report.scope {
-        Scope::All => "checks 1, 2, 4, 6, 10, 12, 14, 16, 29 and mesh-hosts",
+        Scope::All => "checks 1, 2, 4, 6, 10, 12, 14, 16, 17, 29 and mesh-hosts",
         Scope::MeshHosts => "check mesh-hosts",
     };
     writeln!(out, "lint-repo: {checks} over {}", crate::count(report.files, "file", "files"))?;
