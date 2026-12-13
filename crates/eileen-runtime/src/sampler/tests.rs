@@ -1,24 +1,26 @@
 //! The memory sampler on paused tokio time, against a scripted memory source and a machine root
-//! in a temporary folder (WP2 acceptance 12). Every check happens between two samples, at a
-//! half period, so no check races the tick it looks at.
+//! in a temporary folder (WP2 acceptances 12 and 14). Every check happens between two samples,
+//! at a half period, so no check races the tick it looks at.
 
 use std::fmt::Write as _;
 use std::fs::File;
 use std::future::{Future, pending};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use eileen_buildguard::clock::RealClock;
 use eileen_buildguard::samples::{
-    Baseline, LOCK_FILE, PAGING_FILE, PagingWindow, SAMPLES_FILE, Sample, Source, Store,
+    Baseline, HOURS_FILE, HourSummary, LOCK_FILE, PAGING_FILE, PagingWindow, SAMPLES_FILE, Sample,
+    Source, Store,
 };
 use eileen_contracts::config::AutoOr;
-use eileen_contracts::core_io::{Effect, Input};
+use eileen_contracts::core_io::{Effect, Input, MachineEvent};
 use eileen_contracts::ids::{Envelope, MonoTime, SessionId, WallTime};
 use eileen_contracts::jobs::MemoryPressure;
+use eileen_contracts::machine::UsualMemory;
 use eileen_contracts::ports::{
     Backpressure, Component, ComponentCtx, ComponentError, EffectSource, InputSink, ShutdownSignal,
 };
@@ -28,7 +30,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until, timeout};
 
-use super::{EVERY, MemorySampler, Reading, Window};
+use super::{EVERY, MemorySampler, Reading, Sampling, Window};
 
 /// 2026-01-01T00:00:00Z in milliseconds, the paused clock's wall time at its start.
 const EPOCH_MS: u64 = 1_767_225_600_000;
@@ -49,22 +51,43 @@ impl Clock for Paused {
     }
 }
 
-/// Every input a sampler sent.
+/// Every input a sampler sent, and whether to refuse the next usual memory as a full queue
+/// would.
 #[derive(Clone, Default)]
-struct Inputs(Arc<Mutex<Vec<MemoryPressure>>>);
+struct Inputs {
+    taken: Arc<Mutex<Vec<Input>>>,
+    refuse_usual: Arc<AtomicBool>,
+}
 
 impl InputSink for Inputs {
     fn send(&self, input: Envelope<Input>) -> Result<(), Backpressure> {
         assert_eq!(input.seq, 0, "the driver stamps seq");
-        let Input::Memory(pressure) = input.body else { panic!("not a memory input") };
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).push(pressure);
+        let usual = matches!(input.body, Input::Machine(MachineEvent::Usual(_)));
+        assert!(usual || matches!(input.body, Input::Memory(_)), "not a sampler input");
+        if usual && self.refuse_usual.swap(false, Ordering::SeqCst) {
+            return Err(Backpressure { capacity: 1 });
+        }
+        self.taken.lock().unwrap_or_else(PoisonError::into_inner).push(input.body);
         Ok(())
     }
 }
 
 impl Inputs {
+    fn all(&self) -> Vec<Input> {
+        self.taken.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
     fn taken(&self) -> Vec<MemoryPressure> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        let memory =
+            |input| if let Input::Memory(pressure) = input { Some(pressure) } else { None };
+        self.all().into_iter().filter_map(memory).collect()
+    }
+
+    fn usuals(&self) -> Vec<UsualMemory> {
+        let usual = |input| {
+            if let Input::Machine(MachineEvent::Usual(usual)) = input { Some(usual) } else { None }
+        };
+        self.all().into_iter().filter_map(usual).collect()
     }
 
     fn limits(&self) -> Vec<u32> {
@@ -175,14 +198,41 @@ fn start(
     max_paging_kb_s: AutoOr<u32>,
     start: Instant,
 ) -> Running {
-    let sampler = MemorySampler {
+    launch(sampler(memory, reading, root, max_paging_kb_s, start), root)
+}
+
+fn sampler(
+    memory: &Arc<FakeSystemMemory>,
+    reading: Reading,
+    root: &Path,
+    max_paging_kb_s: AutoOr<u32>,
+    start: Instant,
+) -> MemorySampler {
+    MemorySampler {
         memory: Arc::<FakeSystemMemory>::clone(memory),
         reading,
         machine: Store::at(root),
         max_paging_kb_s,
+        plan_items_mb: Arc::default(),
         clock: Arc::new(Paused { start }),
-    };
-    launch(sampler, root)
+    }
+}
+
+/// An hour of 720 readings ending `hours_before` hours before the paused clock's start, its
+/// median available memory `available_mb`.
+fn past_hour(hours_before: u64, available_mb: u32) -> HourSummary {
+    HourSummary {
+        at_ms: EPOCH_MS - hours_before * 3_600_000,
+        avail_p10_mb: available_mb - 500,
+        avail_p50_mb: available_mb,
+        avail_p90_mb: available_mb + 500,
+        headroom_p10_mb: 5_000,
+        paging_p75_kb_s: 800,
+        plan_items_mb: 500,
+        slot_held_pct: 0,
+        samples: 720,
+        src: Source::Runtime,
+    }
 }
 
 /// Runs `sampler` as the driver would, with a fresh data directory under `root`.
@@ -201,14 +251,14 @@ fn launch(sampler: MemorySampler, root: &Path) -> Running {
     Running { inputs, stop, task }
 }
 
-/// Runs `test` on a paused current-thread runtime.
-fn on_paused_time(test: impl Future<Output = ()>) {
+/// Runs `test` on a paused current-thread runtime and returns what it gives.
+fn on_paused_time<T>(test: impl Future<Output = T>) -> T {
     tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .start_paused(true)
         .build()
         .unwrap()
-        .block_on(test);
+        .block_on(test)
 }
 
 /// The instant `seconds` after `start`.
@@ -228,14 +278,16 @@ fn a_fake_source_reads_the_limit_and_writes_nothing() {
         let t0 = Instant::now();
         let quiet = start(&memory, Reading::Fake, &empty, AutoOr::Auto, t0);
         let reading = start(&memory, Reading::Fake, &learned, AutoOr::Auto, t0);
-        sleep_until(at(t0, 62.5)).await;
+        sleep_until(at(t0, 3_602.5)).await;
         let quiet = quiet.stop().await;
         let reading = reading.stop().await;
-        assert_eq!(quiet.limits(), [5_000; 13], "no windows and no baseline: the default");
-        assert_eq!(reading.limits(), [10_000; 13], "the machine-wide windows' limit");
+        assert_eq!(quiet.limits(), [5_000; 721], "no windows and no baseline: the default");
+        assert_eq!(reading.limits(), [10_000; 721], "the machine-wide windows' limit");
+        let usuals = (quiet.usuals().len(), reading.usuals().len());
+        assert_eq!(usuals, (2, 2), "the first minute's and the hour's: an hour closed in each");
     });
     assert_eq!(files(&empty), Vec::<String>::new(), "nothing under an empty machine root");
-    assert_eq!(files(&learned), [PAGING_FILE], "no samples file and no lock file");
+    assert_eq!(files(&learned), [PAGING_FILE], "no samples, windows, hours or lock file");
     assert_eq!(std::fs::read(learned.join(PAGING_FILE)).unwrap(), before, "windows untouched");
     remove(&[empty, learned]);
 }
@@ -430,6 +482,7 @@ fn a_stop_during_a_stuck_sample_ends_the_sampler_at_once() {
             reading: Reading::Real,
             machine: Store::at(&root),
             max_paging_kb_s: AutoOr::Auto,
+            plan_items_mb: Arc::default(),
             clock: Arc::new(Paused { start: Instant::now() }),
         };
         let running = launch(sampler, &root);
@@ -467,5 +520,201 @@ fn uneven_ticks_never_get_a_window_refused() {
         [(30, 35), (60, 95), (90, 150), (150, 180)],
         "stamped on the grid: 5 to 29.999 s, 35 to 59.997 s, 70 to 90.001 s, then 160 s alone",
     );
+    remove(&[root]);
+}
+
+#[test]
+fn real_memory_writes_one_summary_per_hour_and_a_second_runtime_adds_none() {
+    let root = folder("hours");
+    let store = Store::at(&root);
+    // 23 hours of history: one short of the usual memory's 24.
+    for hours_before in (0..23).rev() {
+        assert!(store.append_hour(&past_hour(hours_before, 3_000), &RealClock).unwrap());
+    }
+    let (first, second) = on_paused_time(async {
+        let memory = Arc::new(FakeSystemMemory::default());
+        memory.push(pressure(400));
+        let t0 = Instant::now();
+        let mut owner = sampler(&memory, Reading::Real, &root, AutoOr::Auto, t0);
+        owner.plan_items_mb = Arc::new(AtomicU32::new(700));
+        let first = launch(owner, &root);
+        // Between the first runtime's ticks, so the two never wait on each other's lock.
+        sleep_until(at(t0, 12.5)).await;
+        let mut beside = sampler(&memory, Reading::Real, &root, AutoOr::Auto, t0);
+        beside.plan_items_mb = Arc::new(AtomicU32::new(900));
+        let second = launch(beside, &root);
+        sleep_until(at(t0, 7_214.0)).await;
+        (first.stop().await, second.stop().await)
+    });
+
+    let hours = store.hours_at(EPOCH_MS + 7_300_000, 7).unwrap();
+    assert_eq!(hours.len(), 25, "the history and two hours, none from the second runtime");
+    let ours = HourSummary {
+        at_ms: EPOCH_MS + 3_600_000,
+        avail_p10_mb: 2_400,
+        avail_p50_mb: 2_400,
+        avail_p90_mb: 2_400,
+        headroom_p10_mb: 6_000,
+        paging_p75_kb_s: 400,
+        plan_items_mb: 700,
+        slot_held_pct: 0,
+        samples: 720,
+        src: Source::Runtime,
+    };
+    assert_eq!(
+        hours[23..],
+        [ours, HourSummary { at_ms: EPOCH_MS + 7_200_000, ..ours }],
+        "the first runtime's hours from 5 s to 3,600 s and on to 7,200 s",
+    );
+
+    let first_minute =
+        UsualMemory { hours: 0, available_mb: 2_400, plan_items_mb: 700, headroom_p10_mb: 6_000 };
+    let learned = |hours| UsualMemory {
+        hours,
+        available_mb: 3_000,
+        plan_items_mb: 500,
+        headroom_p10_mb: 5_000,
+    };
+    assert_eq!(
+        first.usuals(),
+        [first_minute, learned(24), learned(25)],
+        "the first minute's until the hour it wrote made 24, then the file's after each hour",
+    );
+    assert_eq!(
+        second.usuals(),
+        [UsualMemory { plan_items_mb: 900, ..first_minute }, learned(24), learned(25)],
+        "the runtime beside it reads the same file",
+    );
+    remove(&[root]);
+}
+
+#[test]
+fn the_usual_memory_comes_from_the_file_at_start_once_it_has_24_hours() {
+    let learned = folder("usual-learned");
+    let empty = folder("usual-empty");
+    let store = Store::at(&learned);
+    for hours_before in (0..30).rev() {
+        let mut hour = past_hour(hours_before, 3_000 + u32::try_from(hours_before).unwrap() * 10);
+        // Under 360 readings: this hour does not count.
+        if hours_before == 5 {
+            hour.samples = 359;
+        }
+        assert!(store.append_hour(&hour, &RealClock).unwrap());
+    }
+    on_paused_time(async {
+        let steady = Arc::new(FakeSystemMemory::default());
+        steady.push(pressure(0));
+        let varied = Arc::new(FakeSystemMemory::default());
+        for available in [2_000, 2_600, 2_300] {
+            varied.push(MemoryPressure { available_mb: available, ..pressure(0) });
+        }
+        let t0 = Instant::now();
+        let from_file = start(&steady, Reading::Fake, &learned, AutoOr::Auto, t0);
+        let from_minute = start(&varied, Reading::Fake, &empty, AutoOr::Auto, t0);
+        sleep_until(at(t0, 2.5)).await;
+        let file_usual = UsualMemory {
+            hours: 29,
+            available_mb: 3_080,
+            plan_items_mb: 500,
+            headroom_p10_mb: 5_000,
+        };
+        assert_eq!(from_file.inputs.usuals(), [file_usual], "read at the first reading");
+        assert_eq!(from_minute.inputs.usuals(), [], "nothing until the first minute is over");
+        sleep_until(at(t0, 57.5)).await;
+        assert_eq!(from_minute.inputs.usuals(), [], "55 s in, the minute is not over");
+        sleep_until(at(t0, 62.5)).await;
+        assert_eq!(from_file.stop().await.usuals(), [file_usual], "the minute changes nothing");
+        assert_eq!(
+            from_minute.stop().await.usuals(),
+            [UsualMemory {
+                hours: 0,
+                available_mb: 2_600,
+                plan_items_mb: 0,
+                headroom_p10_mb: 6_000
+            }],
+            "the highest available reading of the minute, sent as it ends",
+        );
+    });
+    assert_eq!(files(&empty), Vec::<String>::new(), "read only");
+    remove(&[learned, empty]);
+}
+
+#[test]
+fn a_usual_memory_the_queue_refuses_goes_again_with_the_next_sample() {
+    let root = folder("usual-refused");
+    on_paused_time(async {
+        let memory = Arc::new(FakeSystemMemory::default());
+        memory.push(pressure(0));
+        let t0 = Instant::now();
+        let running = start(&memory, Reading::Fake, &root, AutoOr::Auto, t0);
+        running.inputs.refuse_usual.store(true, Ordering::SeqCst);
+        sleep_until(at(t0, 62.5)).await;
+        assert_eq!(running.inputs.usuals(), [], "refused at 60 s");
+        sleep_until(at(t0, 72.5)).await;
+        let inputs = running.stop().await;
+        assert_eq!(inputs.usuals().len(), 1, "sent at 65 s, and only once");
+        let at_65_s = inputs.all().iter().position(|input| matches!(input, Input::Machine(_)));
+        assert_eq!(at_65_s, Some(14), "after the memory inputs from 0 to 65 s");
+    });
+    remove(&[root]);
+}
+
+#[test]
+fn a_failed_usual_memory_read_is_tried_again_at_the_next_sample() {
+    let root = folder("usual-unreadable");
+    // A folder where the hours file should be: reading it fails, which is not "missing".
+    std::fs::create_dir_all(root.join(HOURS_FILE)).unwrap();
+    on_paused_time(async {
+        let memory = Arc::new(FakeSystemMemory::default());
+        memory.push(pressure(0));
+        let t0 = Instant::now();
+        let running = start(&memory, Reading::Fake, &root, AutoOr::Auto, t0);
+        sleep_until(at(t0, 2.5)).await;
+        assert_eq!(running.inputs.usuals(), [], "nothing read at start");
+        std::fs::remove_dir(root.join(HOURS_FILE)).unwrap();
+        let store = Store::at(&root);
+        for hours_before in (0..24).rev() {
+            assert!(store.append_hour(&past_hour(hours_before, 3_000), &RealClock).unwrap());
+        }
+        sleep_until(at(t0, 62.5)).await;
+        let file_usual = UsualMemory {
+            hours: 24,
+            available_mb: 3_000,
+            plan_items_mb: 500,
+            headroom_p10_mb: 5_000,
+        };
+        assert_eq!(
+            running.stop().await.usuals(),
+            [file_usual],
+            "read again at 5 s and sent then; the first minute's figure is not needed",
+        );
+    });
+    remove(&[root]);
+}
+
+#[test]
+fn an_hour_stamped_just_ahead_of_the_clock_counts_at_once() {
+    let root = folder("ahead");
+    let store = Store::at(&root);
+    for hours_before in (0..23).rev() {
+        assert!(store.append_hour(&past_hour(hours_before, 3_000), &RealClock).unwrap());
+    }
+    let memory = Arc::new(FakeSystemMemory::default());
+    memory.push(pressure(400));
+    // The sample steps below carry their own times; the clock is never read.
+    let setup = sampler(&memory, Reading::Real, &root, AutoOr::Auto, Instant::now());
+    let mut sampling = Sampling::new(setup);
+    let mut usuals = Vec::new();
+    // Each reading 2 s before its 5 s mark, so the hour closes with the one at 3,598 s and is
+    // stamped with its end, 2 s after that reading.
+    for i in 0..=720_u64 {
+        let ms = if i == 0 { 0 } else { i * 5_000 - 2_000 };
+        let wall = WallTime(i64::try_from((EPOCH_MS + ms) * 1_000).unwrap());
+        let (_, usual) = sampling.step(MonoTime(ms * 1_000_000), wall).unwrap();
+        usuals.extend(usual.map(|usual| (ms / 1_000, usual.hours)));
+    }
+    let newest = store.hours_at(EPOCH_MS + 3_600_000, 1).unwrap().last().map(|hour| hour.at_ms);
+    assert_eq!(newest, Some(EPOCH_MS + 3_600_000), "stamped with the hour's end, 2 s ahead");
+    assert_eq!(usuals, [(58, 0), (3_598, 24)], "the hour just written makes 24 at once");
     remove(&[root]);
 }

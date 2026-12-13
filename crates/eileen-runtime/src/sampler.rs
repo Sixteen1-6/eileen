@@ -1,43 +1,53 @@
-//! The memory sampler (BUILD.md sections 2.5 and 6.1, WP2 acceptance 12): one `Input::Memory`
-//! every 5 s from the `SystemMemory` trait, carrying the effective `memory.max_paging_kb_s`,
-//! and the machine-wide memory files that only a runtime reading real memory writes.
+//! The memory sampler (BUILD.md sections 2.5, 2.16 and 6.1, WP2 acceptance 12): one
+//! `Input::Memory` every 5 s from the `SystemMemory` trait, carrying the effective
+//! `memory.max_paging_kb_s`, the usual memory as `MachineEvent::Usual` (see `hours`), and the
+//! machine-wide memory files that only a runtime reading real memory writes.
 //!
 //! The `auto` limit is `samples::auto_paging_limit` over the last 7 days of 30 s windows in the
 //! machine-wide `paging-30s.jsonl` and the build guard's `buildguard.toml`, read at the first
 //! sample and again once an hour. Both live under the machine root, never the data directory,
 //! so a runtime with a fresh data directory still reports what this PC has learned.
 //!
-//! A sampler built with [`Reading::Real`] appends each sample to `memory-samples.jsonl` and
-//! each 30 s window's average to `paging-30s.jsonl`, through `eileen_buildguard::samples`,
-//! whose lock and newest-line rule keep a second runtime on the PC from writing a window
-//! twice. Its windows are stamped on a 30 s grid, so the same rule never refuses its own. One
-//! built with [`Reading::Fake`] reads the limit and writes nothing, not even the lock file,
-//! because a fake source says nothing about this PC.
+//! A sampler built with [`Reading::Real`] appends each sample to `memory-samples.jsonl`, each
+//! 30 s window's average to `paging-30s.jsonl` and each hour's summary to `memory-hours.jsonl`,
+//! through `eileen_buildguard::samples`, whose lock and newest-line rule keep a second runtime
+//! on the PC from writing a window or an hour twice. Its windows and hours are stamped on a
+//! grid, so the same rule never refuses its own. One built with [`Reading::Fake`] reads the
+//! limit and the usual memory and writes nothing, not even the lock file, because a fake source
+//! says nothing about this PC.
 //!
 //! Each sample, with its reads and writes, runs on the blocking pool, so a slow probe or a
 //! busy lock never holds a runtime worker, and shutdown does not wait for it. A sample that
 //! fails sends nothing, a limit read that fails is tried again at the next sample, and a write
-//! that fails is logged: the core still gets every reading the source gives.
+//! that fails is logged: the core still gets every reading the source gives. A read of the
+//! usual memory that fails is tried again at the next sample, and a usual memory the input queue
+//! refuses goes again with the next sample.
 
 use std::fmt;
 use std::future::Future;
 use std::pin::{Pin, pin};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use eileen_buildguard::clock::RealClock;
 use eileen_buildguard::samples::{
-    self, DEFAULT_PAGING_LIMIT_KB_S, PagingWindow, Sample, Source, Store, WINDOW,
+    self, DEFAULT_PAGING_LIMIT_KB_S, PagingWindow, Sample, Source, Store, USUAL_DAYS, Usual, WINDOW,
 };
 use eileen_contracts::config::AutoOr;
-use eileen_contracts::core_io::{EffectFamily, Input};
+use eileen_contracts::core_io::{EffectFamily, Input, MachineEvent};
 use eileen_contracts::ids::{Envelope, MonoTime, TraceCtx, WallTime};
 use eileen_contracts::jobs::MemoryPressure;
+use eileen_contracts::machine::UsualMemory;
 use eileen_contracts::ports::{Component, ComponentCtx, ComponentError, ShutdownSignal};
 use eileen_platform::SystemMemory;
 use eileen_stdx::clock::Clock;
 use tokio::task::{JoinError, JoinHandle};
 use tokio::time::MissedTickBehavior;
+
+use self::hours::{Closed, Hours, Kept, UsualDue};
+
+mod hours;
 
 /// The component's name, for logs.
 pub const NAME: &str = "memory";
@@ -70,6 +80,10 @@ pub struct MemorySampler {
     pub machine: Store,
     /// `memory.max_paging_kb_s`.
     pub max_paging_kb_s: AutoOr<u32>,
+    /// What the plan's own items hold now, MB (section 2.16: the spare's and the pooled
+    /// sessions' working sets and the chosen speech models' resident sizes), kept current by
+    /// whoever measures them and read at each sample for the hourly summaries.
+    pub plan_items_mb: Arc<AtomicU32>,
     /// The time each sample and window is stamped with.
     pub clock: Arc<dyn Clock>,
 }
@@ -80,6 +94,7 @@ impl fmt::Debug for MemorySampler {
             .field("reading", &self.reading)
             .field("machine", &self.machine)
             .field("max_paging_kb_s", &self.max_paging_kb_s)
+            .field("plan_items_mb", &self.plan_items_mb)
             .finish_non_exhaustive()
     }
 }
@@ -105,6 +120,7 @@ impl Component for MemorySampler {
 async fn run(mut sampling: Sampling, mut ctx: ComponentCtx) -> Result<(), ComponentError> {
     let mut tick = tokio::time::interval(EVERY);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut unsent: Option<UsualMemory> = None;
     loop {
         tokio::select! {
             biased;
@@ -119,27 +135,34 @@ async fn run(mut sampling: Sampling, mut ctx: ComponentCtx) -> Result<(), Compon
         }
         let now = (sampling.setup.clock.mono(), sampling.setup.clock.wall());
         let mut step = eileen_rt::task::spawn_blocking("memory.sample", move || {
-            let pressure = sampling.step(now.0, now.1);
-            (sampling, pressure)
+            let sampled = sampling.step(now.0, now.1);
+            (sampling, sampled)
         });
         let Some(done) = finish(&mut step, &*ctx.shutdown).await else { return Ok(()) };
-        let pressure;
-        (sampling, pressure) = done.map_err(|_| ComponentError {
+        let sampled;
+        (sampling, sampled) = done.map_err(|_| ComponentError {
             component: NAME,
             message: "a memory sample did not finish".to_owned(),
         })?;
-        let Some(pressure) = pressure else { continue };
-        let input = Envelope {
-            seq: 0,
-            at: WallTime(0),
-            mono: MonoTime(0),
-            ctx: TraceCtx::default(),
-            body: Input::Memory(pressure),
-        };
-        if let Err(full) = ctx.inputs.send(input) {
+        let Some((pressure, usual)) = sampled else { continue };
+        if let Err(full) = ctx.inputs.send(envelope(Input::Memory(pressure))) {
             tracing::debug!(%full, "a memory sample was dropped; the next one follows in 5 s");
         }
+        // A newer usual memory replaces one the queue refused.
+        let refused = unsent.take();
+        if let Some(usual) = usual.or(refused) {
+            let input = envelope(Input::Machine(MachineEvent::Usual(usual)));
+            if let Err(full) = ctx.inputs.send(input) {
+                tracing::debug!(%full, "the usual memory was dropped; it goes again in 5 s");
+                unsent = Some(usual);
+            }
+        }
     }
+}
+
+/// An input for the driver to stamp.
+fn envelope(body: Input) -> Envelope<Input> {
+    Envelope { seq: 0, at: WallTime(0), mono: MonoTime(0), ctx: TraceCtx::default(), body }
 }
 
 /// Waits for one sample, warning once when it runs past a period. `None` at shutdown, which
@@ -169,9 +192,17 @@ struct Sampling {
     limit_kb_s: u32,
     limit_due: Option<MonoTime>,
     window: Window,
+    hours: Hours,
+    /// The file's usual memory, as last read.
+    file_usual: Option<Usual>,
+    /// Whether the file's usual memory is owed a read: at the first reading, after each hour,
+    /// and after a read that failed.
+    usual_unread: bool,
     readings: Trouble,
     limits: Trouble,
+    usuals: Trouble,
     files: Trouble,
+    hours_file: Trouble,
 }
 
 impl Sampling {
@@ -185,15 +216,24 @@ impl Sampling {
             limit_kb_s,
             limit_due: None,
             window: Window::default(),
+            hours: Hours::default(),
+            file_usual: None,
+            usual_unread: false,
             readings: Trouble::new("memory sample"),
             limits: Trouble::new("auto paging limit"),
+            usuals: Trouble::new("usual memory"),
             files: Trouble::new("machine-wide memory files"),
+            hours_file: Trouble::new("hourly memory summaries"),
         }
     }
 
-    /// One sample at `mono` and `wall`: the reading with the effective limit, or `None` when
-    /// the source failed.
-    fn step(&mut self, mono: MonoTime, wall: WallTime) -> Option<MemoryPressure> {
+    /// One sample at `mono` and `wall`: the reading with the effective limit and the usual
+    /// memory when it is due, or `None` when the source failed.
+    fn step(
+        &mut self,
+        mono: MonoTime,
+        wall: WallTime,
+    ) -> Option<(MemoryPressure, Option<UsualMemory>)> {
         let at_ms = u64::try_from(wall.0 / 1_000).unwrap_or(0);
         if self.limit_due.is_none_or(|due| mono >= due) && self.refresh_limit(at_ms) {
             self.limit_due = Some(MonoTime(mono.0.saturating_add(nanos(LIMIT_EVERY))));
@@ -201,10 +241,61 @@ impl Sampling {
         let sampled = self.setup.memory.sample();
         let mut pressure = self.readings.check(sampled)?;
         pressure.paging_limit_kb_s = self.limit_kb_s;
-        if self.setup.reading == Reading::Real {
-            self.record(&pressure, mono, at_ms);
+        let real = self.setup.reading == Reading::Real;
+        let slot_held = real && self.setup.machine.slot_held();
+        if real {
+            self.record(&pressure, mono, at_ms, slot_held);
         }
-        Some(pressure)
+        let kept = Kept {
+            available_mb: pressure.available_mb,
+            headroom_mb: pressure.commit_headroom_mb,
+            paging_kb_s: pressure.paging_kb_s,
+            plan_items_mb: self.setup.plan_items_mb.load(Ordering::Relaxed),
+            slot_held,
+        };
+        let closed = self.hours.add(mono, at_ms, kept);
+        let usual = self.close_hour(closed, at_ms);
+        Some((pressure, usual))
+    }
+
+    /// Appends the hour a reading closed, for real memory, and returns the usual memory when
+    /// it is due: the file's once it has enough hours, else the first minute's. It is due at
+    /// the first reading, when the first minute ends unless the file gave one, after each hour,
+    /// and when a read tried again after a failure finds a different one.
+    fn close_hour(&mut self, closed: Closed, at_ms: u64) -> Option<UsualMemory> {
+        let mut now_ms = at_ms;
+        if let Some(hour) = closed.hour {
+            // A reading just before the grid end stamps the hour a moment ahead of the clock.
+            now_ms = now_ms.max(hour.at_ms);
+            if self.setup.reading == Reading::Real {
+                let written = self.setup.machine.append_hour(&hour, &RealClock).map(|written| {
+                    if !written {
+                        tracing::debug!(at_ms = hour.at_ms, "another runtime wrote this hour");
+                    }
+                });
+                self.hours_file.check(written);
+            }
+        }
+        if matches!(closed.usual, Some(UsualDue::Start | UsualDue::Hour)) {
+            self.usual_unread = true;
+        }
+        let before = self.file_usual;
+        if self.usual_unread {
+            let read = self.setup.machine.usual_at(now_ms, USUAL_DAYS);
+            if let Some(usual) = self.usuals.check(read) {
+                self.file_usual = usual;
+                self.usual_unread = false;
+            }
+        }
+        let due = match closed.usual {
+            Some(UsualDue::Start | UsualDue::Hour) => true,
+            Some(UsualDue::FirstMinute) => self.file_usual.is_none(),
+            None => self.file_usual != before,
+        };
+        if !due {
+            return None;
+        }
+        self.file_usual.map(hours::usual_memory).or(self.hours.fallback)
     }
 
     /// For `auto`, the limit the machine-wide windows and the baseline give now. False when
@@ -233,9 +324,8 @@ impl Sampling {
     /// Appends the sample, and the window it closes, to the machine-wide files. The first
     /// reading only starts the grid (see [`Window`]): a guard command that decides from the
     /// shared samples would take its rate for a quiet moment.
-    fn record(&mut self, pressure: &MemoryPressure, mono: MonoTime, at_ms: u64) {
+    fn record(&mut self, pressure: &MemoryPressure, mono: MonoTime, at_ms: u64, slot_held: bool) {
         let machine = &self.setup.machine;
-        let slot_held = machine.slot_held();
         let first = self.window.origin.is_none();
         let closed = self.window.add(mono, at_ms, pressure.paging_kb_s, slot_held);
         if first {
