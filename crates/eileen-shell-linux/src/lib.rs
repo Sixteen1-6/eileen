@@ -9,9 +9,9 @@
 //!   [`PowerChanges`]); the zone's offsets from `/etc/localtime` ([`zone`]); and `SystemMemory`
 //!   for [`LinuxSystemMemory`]: available memory, commit headroom under Linux's overcommit policy,
 //!   the major-fault paging rate and the largest process outside Eileen's tree.
-//! - `PathProbe` for [`LinuxPathProbe`]: paths as Linux writes them (absolute, from `/`), where
-//!   the trait's docs say Windows', walked from `/` one component at a time, with the mount rules
-//!   of `/proc/self/mountinfo` and a file's names across the mounts of its file system.
+//! - `PathProbe` for [`LinuxPathProbe`]: paths as Linux writes them, walked from `/` one component
+//!   at a time under the mount rules of `/proc/self/mountinfo`, a file's names across its mounts,
+//!   and a desktop entry's target (the trait's docs say Windows' paths and `.lnk` files).
 //! - `ShellHost` for [`LinuxShell`], whose D-Bus calls run on `eileen-dbus-linux`'s `Bridge`, and
 //!   the trait's clients: the XDG autostart entry ([`set_run_at_sign_in`]), the lock state over
 //!   logind ([`SessionLock`]), keeping the session awake ([`LinuxPowerRequest`]), toasts
@@ -26,7 +26,7 @@
 //! - The plan that reads the facts (`eileen_core::fit`, WP1); the runtime's sampler and path
 //!   classifier (WP2); the build guard's memory readings (WP0); the audio endpoints.
 //! - D-Bus plumbing and bounded reads: [`DbusError`] (re-exported), the buses and the bridge, name
-//!   owners, portal requests, the stream helpers and `bounded` are `eileen-dbus-linux`'s.
+//!   owners, portal requests, stream helpers, `bounded` and `keyfile` are `eileen-dbus-linux`'s.
 //!
 //! # Invariants
 //!
@@ -37,7 +37,7 @@
 //!   [`LinuxPowerRequest`] and the connections it was given, shows a toast only in
 //!   [`Notifier::notify`], binds shortcuts only in [`ShortcutsSession::bind`] and shows the tray
 //!   only from `set_tray`. It starts no process itself (a call may let the bus start a service),
-//!   never needs elevation, and the path probe opens what it is asked about only with `O_PATH`.
+//!   never needs elevation, and the path probe walks with `O_PATH` and reads desktop entries alone.
 //! - An unreadable fact is named in `degraded`, left at its unknown value, never a real zero. No
 //!   entry or error holds a user's or a fixture's path, only the fixed system file it names.
 //! - It never reads a serial-number file, user names or accounts, and never keeps the machine's
@@ -48,10 +48,10 @@
 //! # Boundaries
 //!
 //! - May depend on `eileen-platform`, `eileen-contracts` (text wrappers, `Toast`, `WallTime`),
-//!   `eileen-dbus-linux` (D-Bus, the bridge, bounded reads), `eileen-stdx` (the clock), `zbus`,
-//!   `tokio` (the portal's deadline, the holder tasks), `rustix` (`statvfs`, open flags, `openat2`,
-//!   `statx`, `readlinkat`) and `thiserror`. Only Linux's composition root and the fuzz workspace
-//!   may use it. No wire types.
+//!   `eileen-dbus-linux` (D-Bus, the bridge, bounded reads, desktop entries), `eileen-stdx` (the
+//!   clock), `zbus`, `tokio` (the portal's deadline, the holder tasks), `rustix` (`statvfs`, open
+//!   flags, `openat2`, `statx`, `readlinkat`) and `thiserror`. Only Linux's composition root and
+//!   the fuzz workspace may use it. No wire types.
 //!
 //! # Testing
 //!
