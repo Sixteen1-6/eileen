@@ -1,10 +1,12 @@
-//! The entry points of the fuzz targets this crate owns (BUILD.md section 4.7):
-//! `stream_json_line` and `control_message`, lines from `claude -p`. The seed corpora under
+//! The harness fuzz targets cover lines from `claude -p` (`stream_json_line` and
+//! `control_message`) and the inputs to CLI discovery (`cli_locate`). The seed corpora under
 //! `fuzz/corpus/<target>/` replay through these functions as ordinary tests
 //! (`it::fuzz_corpus`). Each returns `Ok` for every input that keeps the invariants it guards and
 //! `Err` naming the broken one; it never panics, because the harness runs in the core.
 
 use std::borrow::Cow;
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eileen_contracts::harness::{BrainEvent, BrainSlot, WorkerEvent};
@@ -12,6 +14,8 @@ use eileen_contracts::ids::{TurnId, WallTime};
 use eileen_trace::Redactor;
 use serde_json::Value;
 
+use crate::cli::doctor::MAX_STDOUT;
+use crate::locate::{self, ClaudeVersion, MAX_SMALL_FILE};
 use crate::stream::control::{self, INTERRUPT_CAPABILITY, MAX_REQUEST_ID_BYTES, Message, Requests};
 use crate::stream::{
     self, Block, BrainAt, Init, Line, MAX_LINE_BYTES, MAX_SKILL_NAME_BYTES, MAX_TOOL_INPUT_BYTES,
@@ -34,6 +38,99 @@ const READY_ID: &str = "eileen_ready_1";
 /// rule on what ends it. A cut text that the redactor would mark again kept one of these.
 const TOKEN_MARKS: [&str; 3] =
     ["[redacted:github_token]", "[redacted:api_key]", "[redacted:slack_token]"];
+
+/// Try the same bytes as `--version` output, an npm shim and `package.json`. Use the
+/// doctor's stdout limit and the locator's file reader without opening a path from the input.
+pub fn cli_locate(data: &[u8]) -> Result<(), &'static str> {
+    let output = String::from_utf8_lossy(data.get(..MAX_STDOUT).unwrap_or(data));
+    version_holds(output.split_whitespace().next(), ClaudeVersion::parse_version_output(&output))?;
+
+    let mut source = Cursor::new(data);
+    let result = locate::read_small_bytes(&mut source);
+    if source.position() > MAX_SMALL_FILE + 1 {
+        return Err("the locator read more than one byte past the file limit");
+    }
+    if u64::try_from(data.len()).unwrap_or(u64::MAX) > MAX_SMALL_FILE {
+        return if result.is_err() { Ok(()) } else { Err("an oversized file was accepted") };
+    }
+    let bytes = result.map_err(|_| "a file within the limit was refused")?;
+    if bytes != data {
+        return Err("the locator changed or dropped bytes within the file limit");
+    }
+    let shim = String::from_utf8_lossy(&bytes);
+    shim_targets_hold(&shim, locate::shim_targets(&shim, Path::new("npm")))?;
+
+    let package =
+        str::from_utf8(&bytes).ok().and_then(|text| serde_json::from_str::<Value>(text).ok());
+    let field = package.as_ref().and_then(|value| value.get("version")?.as_str());
+    version_holds(field, locate::package_version(&bytes))
+}
+
+/// The version must come from the first word of stdout or the top-level JSON string alone.
+/// Its printed form must give back the same three numbers.
+fn version_holds(field: Option<&str>, version: Option<ClaudeVersion>) -> Result<(), &'static str> {
+    // Check the numbers independently of ClaudeVersion::parse, which both readers use.
+    let expected = field.and_then(|raw| {
+        let (major, rest) = raw.trim().split_once('.')?;
+        let (minor, patch) = rest.split_once('.')?;
+        if raw.contains('+') {
+            return None; // u32 accepts a leading plus, the CLI's digits do not.
+        }
+        Some(ClaudeVersion {
+            major: major.parse().ok()?,
+            minor: minor.parse().ok()?,
+            patch: patch.parse().ok()?,
+        })
+    });
+    if expected != version {
+        return Err("the CLI version disagrees with its source field");
+    }
+    if let Some(version) = version
+        && ClaudeVersion::parse(&version.to_string()) != Some(version)
+    {
+        return Err("a CLI version changed when printed and read back");
+    }
+    Ok(())
+}
+
+/// Pair quotes independently of the locator. An unfinished field ends at the line break.
+fn quoted_fields(mut line: &str) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        let (_, rest) = line.split_once('"')?;
+        let (field, after) = rest.split_once('"')?;
+        line = after;
+        Some(field)
+    })
+}
+
+/// Each complete, relative executable field must produce exactly one target, in file order.
+fn shim_targets_hold(
+    text: &str,
+    targets: impl IntoIterator<Item = PathBuf>,
+) -> Result<(), &'static str> {
+    let normalized = text.replace('\\', "/");
+    let mut expected = normalized.split(['\r', '\n']).flat_map(quoted_fields).filter_map(|field| {
+        let relative = ["%dp0%", "%~dp0", "$basedir/"]
+            .into_iter()
+            .find_map(|marker| field.strip_prefix(marker))?
+            .trim_start_matches('/');
+        if relative.contains([':', '\0']) {
+            return None;
+        }
+        Path::new(relative).file_name()?.eq_ignore_ascii_case("claude.exe").then_some(relative)
+    });
+    for target in targets {
+        let path = target.to_str().ok_or("a shim path lost its encoding")?.replace('\\', "/");
+        let relative = path.strip_prefix("npm/").ok_or("a shim target replaced its directory")?;
+        if expected.next() != Some(relative) {
+            return Err("a shim target differs from the next quoted executable");
+        }
+    }
+    if expected.next().is_some() {
+        return Err("the shim reader dropped a quoted executable");
+    }
+    Ok(())
+}
 
 /// One stream-json line from `claude -p`: the parser's typed line, its denials and both
 /// mappings must keep the line cap, the caps on tool inputs and skill calls, the redaction of a
@@ -318,4 +415,21 @@ fn skill_holds(name: &str, args: &str, redactor: &Redactor) -> Result<(), &'stat
     }
     keeps_no_token(name, redactor)?;
     keeps_no_token(args, redactor)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::shim_targets_hold;
+
+    #[test]
+    fn the_shim_check_rejects_missing_targets() {
+        let powershell = include_str!("../../../fuzz/corpus/cli_locate/shim-powershell");
+        assert!(shim_targets_hold(powershell, []).is_err());
+
+        let pair = include_str!("../../../fuzz/regressions/cli_locate/shim-order");
+        let second = Path::new("npm").join("claude.exe");
+        assert!(shim_targets_hold(pair, [second]).is_err());
+    }
 }

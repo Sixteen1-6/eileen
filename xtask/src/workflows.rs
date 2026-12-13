@@ -4,11 +4,18 @@
 //! out of the tree and in the run's artifact, every changed one from a single run, that clippy
 //! lints the configuration that ships as well as every target, and check 11's configuration: the
 //! root manifest's `missing_docs` lint, which every member inherits, and the doc step that denies
-//! warnings. CI runs these tests like any other, so a later edit that drops or changes one of these
-//! steps fails the pull request that makes it.
+//! warnings. The Mesh fixtures run the shell steps that choose and enforce the lanes, including the
+//! aggregate that blocks a merge on a failure. CI runs these tests like any other, so a later edit
+//! that drops or changes one of these steps fails the pull request that makes it.
+
+#[cfg(all(test, unix))]
+pub(crate) use tests::bash_step;
 
 #[cfg(test)]
 mod tests {
+    mod mergify;
+    #[cfg(unix)]
+    mod mesh;
     mod pending;
     mod public_docs;
 
@@ -90,6 +97,20 @@ mod tests {
     fn position(steps: &[String], needles: &[&str]) -> usize {
         try_position(steps, needles)
             .unwrap_or_else(|| panic!("no step holds {needles:?}: {steps:#?}"))
+    }
+
+    /// Run a step with the runner's Bash flags. Fixtures can substitute commands such as
+    /// npm and cargo, and read the step's outputs in a scratch directory.
+    #[cfg(unix)]
+    pub(crate) fn bash_step(name: &str, label: &str, setup: &str) -> std::process::Command {
+        let steps = steps(&job(CI, name));
+        let step = &steps[position(&steps, &[label])];
+        let (_, script) = step.split_once("run: ").expect("a shell step");
+        let script = script.strip_prefix("|\n").unwrap_or(script);
+        let mut command = std::process::Command::new("timeout");
+        command.args(["10", "bash", "-eo", "pipefail", "-c", &format!("{setup}\n{script}")]);
+        command.env("GITHUB_OUTPUT", "outputs");
+        command
     }
 
     fn try_position(steps: &[String], needles: &[&str]) -> Option<usize> {
