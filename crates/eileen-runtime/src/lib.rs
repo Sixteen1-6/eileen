@@ -1,7 +1,7 @@
 //! Eileen's runtime around the core (BUILD.md sections 2.1, 2.2, 2.5, 2.12, 2.13, 2.16 and 6.4):
 //! the driver loop that owns `Core`, the store, the bus, the memory sampler, the machine profile,
 //! the loopback endpoint, path classification, the dispatcher pipe, the sidecar clients and the
-//! flight recorder wiring. Built so far: [`driver`], [`sampler`] and [`machine`].
+//! flight recorder wiring. Built so far: [`driver`], [`sampler`], [`machine`] and [`store`].
 //!
 //! # Owns
 //!
@@ -37,6 +37,11 @@
 //!   (`driver::tests::stopping::a_core_panic_still_stops_every_component`).
 //! - The `PreToolUse` endpoint never answers `allow`; `allow` comes only from a held `approve`
 //!   call after a `UserInput` approval (WP2 acceptance 3).
+//! - No string of an `eileen.db` row holds a secret the redactor knows, and a purge reports done
+//!   only once no copy of its rows is left in the file or its WAL (section 2.10 item 12):
+//!   `store::db::tests::no_secret_reaches_any_row`,
+//!   `store::db::tests::a_purge_removes_the_jobs_and_turns_rows_from_the_file_and_its_wal` and
+//!   `store::tests::a_purge_a_reader_holds_back_is_reported_once_the_reader_lets_go`.
 //! - Only a sampler or machine profile built `Real` (around the shell's `SystemMemory` or
 //!   `MachineProbe`) writes under the machine root (sections 2.16 and 6.1; acceptances 12, 14):
 //!   `sampler::tests::a_fake_source_reads_the_limit_and_writes_nothing` and
@@ -102,4 +107,5 @@ pub mod driver;
 pub mod fuzz_entry;
 pub mod machine;
 pub mod sampler;
+pub mod store;
 mod trouble;
