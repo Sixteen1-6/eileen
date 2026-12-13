@@ -237,7 +237,7 @@ fn brain_base(host: &HostEnv) -> SessionEnv {
 }
 
 /// The model-alias probe's environment (`crate::models`): the brain's allowlist, since the
-/// probe has no tools either, with connectors, vendor memory and file checkpointing off and
+/// probe has no tools either, with connectors, vendor memory, file checkpointing and workflows off and
 /// `run_folder` as its session id. It holds no token, since the probe has no hook and no MCP
 /// server.
 pub(crate) fn probe_env(host: &HostEnv, run_folder: &str) -> SessionEnv {

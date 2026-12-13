@@ -595,8 +595,9 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `Task` and `Agent`, so `--disallowedTools` denies it (the CLI's deny rules apply to a workflow
   call, per its workflows page, read 2026-12-13), `--tools` and `--allowedTools` never list it,
   and every session and the model probe set `CLAUDE_CODE_DISABLE_WORKFLOWS=1`, which the CLI
-  reads at start. `session::tests::no_session_gets_a_subagent_tool_or_a_workflow` checks all three for every
-  session kind.
+  reads at start. `session::tests::no_session_gets_a_subagent_tool_or_a_workflow` checks all
+  three for every session kind, and the stub's real spawn checks that a user's own `0`, in any
+  spelling, is replaced.
 
 ## Surprises
 
