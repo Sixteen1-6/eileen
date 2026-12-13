@@ -12,13 +12,15 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use eileen_contracts::ids::SpeakId;
+use eileen_contracts::speech::VoiceEvent;
 use tokio::time::sleep;
 
 use super::{
     CHUNK, ChunkReport, EchoCanceller, LEARNING_CHUNKS, MISSING_CHUNKS, RATE_HZ, Reference,
     SILENT_CHUNKS,
 };
-use crate::energy::{EnergyWindow, ONSET_WINDOWS, WindowAssembler};
+use crate::energy::{EnergyFallback, EnergyWindow, ONSET_WINDOWS, WindowAssembler};
 use crate::pace::Pace;
 use crate::room::{Bed, BedSource, RoomConfig, RoomMixer};
 use crate::stream::{
@@ -292,6 +294,10 @@ struct Measured {
 struct Listener {
     canceller: EchoCanceller,
     assembler: WindowAssembler,
+    /// When the speech connection is down during a reply, collect its fallback events
+    /// alongside the detector's independent record of every window.
+    fallback: Option<(SpeakId, EnergyFallback)>,
+    events: Vec<VoiceEvent>,
     own: [f32; CHUNK],
     loopback: Option<[f32; CHUNK]>,
     /// The loopback's last chunks, which reach the canceller [`LOOPBACK_LAG`] chunks late.
@@ -324,6 +330,9 @@ impl Listener {
         let mut out = [0.0; CHUNK];
         let report = self.canceller.process(&mic, loopback.as_ref(), &own, &mut out).unwrap();
         self.chunks.push(Measured { mic: mean_square(&mic), out: mean_square(&out), report });
+        if let Some((speak, fallback)) = &mut self.fallback {
+            self.events.extend(fallback.push(&out, &mic, report, Some(*speak), false));
+        }
         if let Some(window) = self.assembler.push(&out, &mic, report) {
             self.windows.push(window);
             if window.onset {
@@ -431,6 +440,8 @@ fn start(scene: Scene) -> (Shared, Vec<Box<dyn AudioStream>>) {
     let shared = Arc::new(Mutex::new(Listener {
         canceller: EchoCanceller::new(),
         assembler: WindowAssembler::new(),
+        fallback: None,
+        events: Vec::new(),
         own: [0.0; CHUNK],
         loopback: None,
         lag: [[0.0; CHUNK]; LOOPBACK_LAG],
@@ -642,6 +653,39 @@ async fn a_command_over_eileen_keeps_its_energy_and_the_detector_fires_on_its_on
     let over =
         command_over(|| Scene { eileen: Some(eileen()), loopback: true, ..Scene::default() }).await;
     assert_command_heard(&over);
+}
+
+#[tokio::test(start_paused = true)]
+async fn fallback_reports_each_window_of_a_command_over_a_long_reply() {
+    let speak = SpeakId::from_parts(1, 1);
+    let (shared, streams) = start(Scene {
+        eileen: Some(eileen()),
+        loopback: true,
+        near: Some(after(9.0, &command())),
+        ..Scene::default()
+    });
+    shared.lock().unwrap().fallback = Some((speak, EnergyFallback::new()));
+    sleep(ms(11_005)).await;
+    drop(streams);
+    let heard = take(&shared);
+    let events = std::mem::take(&mut shared.lock().unwrap().events);
+    assert!(
+        heard.first_onset().is_some_and(|at| (ms(9_000)..=ms(9_250)).contains(&at)),
+        "a run after the first 256 windows, once AEC3 has learned the room: {}",
+        heard.onset_levels()
+    );
+    let expected: Vec<_> = heard
+        .windows
+        .iter()
+        .enumerate()
+        .filter(|(_, judged)| judged.speech)
+        .map(|(index, _)| VoiceEvent::BargeInWindow {
+            speak,
+            window: u8::try_from((index + 1) % 256).unwrap(),
+            prob_pct: 100,
+        })
+        .collect();
+    assert_eq!(events, expected, "all speech windows, including the two before each onset");
 }
 
 /// A bed the speakers play 6 dB over Eileen's voice, so that its energy stands over hers

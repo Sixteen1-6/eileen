@@ -13,6 +13,10 @@ process = "core"
 owns = "WP1"
 unsafe = "forbid"
 
+[features]
+# Only the simulator's tests need to supply a live job's announcement.
+testing = []
+
 [dependencies]
 eileen-contracts.workspace = true
 eileen-stdx.workspace = true

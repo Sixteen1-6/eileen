@@ -2,3 +2,4 @@
 //! "Exhaustive tests").
 
 mod exhaustive;
+mod pause_before_ready;
