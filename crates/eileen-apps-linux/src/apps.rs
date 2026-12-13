@@ -13,14 +13,19 @@
 //! entry lives under their home folder. `launch` and `open_path` with an app find its
 //! [`DesktopEntry`] by that ID with [`entry_for`] among the entries of the last `index`, which
 //! the adapter keeps for this. An app not among them, as before the first `index` or one
-//! installed since, takes a new index, and one not in that either is `NotFound`.
+//! installed since, takes a new index, and one not in that either is `NotFound`. So is an app
+//! uninstalled since the index that kept it: when starting it, or opening a path with it, answers
+//! `Unavailable`, as when nothing owns its name or can start it, a new index looks for it, and an
+//! app that is no longer listed is gone (`PlatformError::NotFound`'s doc), where one still listed
+//! keeps the bus's answer.
 //!
 //! # The deadlines
 //!
 //! No method takes a `Deadline`, so each bridge call waits at most [`DEFAULT_DEADLINE`], the
 //! connection's method timeout and half a second. So does each read of the index, which a hung
 //! network mount can hold: past it the read is left to its thread, and the call answers
-//! `DeadlineExceeded` naming the app index. [`LinuxApps::reading_files_on`] runs the reads on a
+//! `DeadlineExceeded` naming the app index; `launch` or `open_path` with an app that answers
+//! `Unavailable` reads it once more, within the same bound. [`LinuxApps::reading_files_on`] runs the reads on a
 //! runtime's blocking pool instead, which caps the threads that hung reads keep; a read's wait
 //! there for a free thread counts against the same deadline.
 //!
@@ -80,7 +85,8 @@ const MAIN_WINDOW: &str = "an app's main window";
 ///   through `xdg-dbus-proxy`, whose ID it then probably is (yet to be measured on Ubuntu
 ///   26.04): no closer value is on the bus. An app that is not D-Bus activatable is
 ///   `Unavailable`: starting it from its `Exec` line waits for `eileen_supervisor::user_launch`
-///   and the supervisor's Linux process model (docs/LINUX.md sections 5 and 7).
+///   and the supervisor's Linux process model (docs/LINUX.md sections 5 and 7). An app
+///   uninstalled since the last index is `NotFound`, here and for `open_path` with an app.
 /// - `main_window` is `Unavailable` until phase L2 finds windows through AT-SPI and the
 ///   compositor (docs/LINUX.md section 4).
 /// - `open_url`, `open_uri` and `open_path` without an app are [`Opener::open_url`],
@@ -139,6 +145,22 @@ impl LinuxApps {
         bounded::read(INDEX, self.pool.as_ref(), move || index(&session))
     }
 
+    /// What `error`, from starting `app` or opening a path with it, means: when it is
+    /// `Unavailable` and a new index no longer lists the app, the app was uninstalled since the
+    /// index that gave its entry, and is `NotFound`; otherwise `error`. The new index is kept, and
+    /// one that cannot be read leaves `error` as it is.
+    fn unless_gone(&self, app: &platform::AppEntry, error: PlatformError) -> PlatformError {
+        if !matches!(error, PlatformError::Unavailable { .. }) {
+            return error;
+        }
+        let Ok(entries) = self.read_index() else {
+            return error;
+        };
+        let gone = entry_for(&entries, &from_platform(app)).err();
+        *self.indexed() = entries;
+        gone.map_or(error, PlatformError::from)
+    }
+
     /// The kept entries. A thread that panicked while holding them left a whole list, so a
     /// poisoned lock is taken all the same.
     fn indexed(&self) -> std::sync::MutexGuard<'_, Vec<DesktopEntry>> {
@@ -156,9 +178,10 @@ impl Apps for LinuxApps {
 
     fn launch(&self, app: &platform::AppEntry) -> Result<u32, PlatformError> {
         let entry = self.desktop_entry(app)?;
-        self.bridge.call(LAUNCH, DEFAULT_DEADLINE, move |buses| async move {
+        let launched = self.bridge.call(LAUNCH, DEFAULT_DEADLINE, move |buses| async move {
             Ok(Opener::new(&buses.session().await?).launch(&entry).await?)
-        })
+        });
+        launched.map_err(|error| self.unless_gone(app, error))
     }
 
     /// `Unavailable` until phase L2: AT-SPI's frames and the compositor.
@@ -194,14 +217,18 @@ impl Apps for LinuxApps {
         let path = PathBuf::from(path);
         let app = with_app.map(|app| self.desktop_entry(app)).transpose()?;
         let called = Instant::now();
-        self.bridge.call(OPEN_PATH, DEFAULT_DEADLINE, move |buses| async move {
+        let opened = self.bridge.call(OPEN_PATH, DEFAULT_DEADLINE, move |buses| async move {
             let opener = Opener::new(&buses.session().await?);
             match app {
                 Some(app) => opener.open_path_with(&path, &app).await?,
                 None => opener.open_path(&path, left(called)).await?,
             }
             Ok(())
-        })
+        });
+        match with_app {
+            Some(app) => opened.map_err(|error| self.unless_gone(app, error)),
+            None => opened,
+        }
     }
 }
 
