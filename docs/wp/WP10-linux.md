@@ -376,6 +376,11 @@ the spawn.
   (`repo_root` in `xtask/src/lib.rs`). With a `CARGO_TARGET_DIR` shared between worktrees,
   `cargo xtask pr-meta` ran a binary that another worktree had built, and checked that worktree's
   head. Each worktree keeps its own target folder, as BUILD.md section 6.1 rule 6 asks.
+- A D-Bus service that quits with a call unanswered leaves its caller dbus-daemon's
+  `org.freedesktop.DBus.Error.NoReply`, not `ServiceUnknown`, which comes only for a call sent
+  after it left; and a service may answer any error name itself, the bus's own included. So
+  `MprisSessions::control` finds a player gone only from an error the bus sent in its place,
+  after the bus confirms its unique name has no connection (`wp10/conformance-suites`).
 
 ## Decisions to record
 
