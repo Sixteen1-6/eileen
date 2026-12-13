@@ -358,7 +358,10 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `TraceGuard::redactor()` hands the log sinks. Workers built there would register session
   tokens with a private redactor, and the tokens would reach the log files unredacted. It needs
   an amendment to section 3.3.15 (`component(cfg, redactor: Arc<Redactor>)`) agreed with WP2,
-  whose `eileen-cli` wiring passes the guard's redactor.
+  whose `eileen-cli` wiring passes the guard's redactor. `amend/harness-component-redactor`
+  (`type: amendment`) makes it: the constructor takes the core's `Jobs`, the
+  `SessionEndpoints` and the process's `Arc<Redactor>`, and `wp2/s1-live` passes the one
+  `TraceGuard::redactor()` returns.
 - `amend/stub-script-fuzz` (#156, `type: amendment`): puts the `stub_script` fuzz target that
   `wp3/stub-play` (#154) built into the plan. Section 3.3.16 asks a fuzz target of each parser
   of its shared formats, `StubScriptLine` among them, but section 4.7's table had no row for
@@ -426,6 +429,33 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `package.json` leaves the version unknown, so the doctor asks the CLI. As in #109 and
   #154, WP0's `fuzz/Cargo.toml` registers the binary alongside its target. The plan
   amendment follows the example of #156 for `stub_script`.
+- `wp3/model-aliases` covers the alias half of acceptance 6 (section 2.3, D53), on the contract type
+  `ResolvedModels` that #286 added. `eileen_harness::models` keeps, per claude CLI version, the full
+  id each alias in `routing.models` names, in `run/models.json`: `resolve` reads the file for the
+  installed version, probes only the aliases it lacks, one at a time, drops those the config no
+  longer names and writes it back through a file renamed over it. It gives every alias it resolved
+  together with the first failed probe or the failed write, so a sharing violation on the file or
+  one bad alias does not cost the others at that start. A file that is missing, over 64 KiB,
+  malformed or from another version counts as no cache, so a new CLI probes every alias again. A
+  full id starts with `claude-`, so a config value that starts with it is passed as written and
+  never probed; an alias or id with any character outside ASCII letters, digits, `-`, `.`, `_` and
+  brackets, or a leading `-` (which the CLI would read as a flag), is refused. `full_id` gives a
+  session's model as a full id from a full id or a `routing.models` name, and `session_files` now
+  refuses a spec whose model is anything else (`SessionError::ModelNotResolved`), so every command
+  line carries a full id. `probe` starts the CLI through the supervisor in the Claude class with
+  `--tools ""`, `--strict-mcp-config` and no config, `--setting-sources ""`, no settings file,
+  `--no-session-persistence`, the subagent tools disallowed, the brain's environment allowlist and
+  vendor memory, checkpointing and connectors off; it writes one user line, reads stdout to that
+  turn's `system/init` within the init deadline, kills the process there with its stdin still open
+  and waits up to 10 s for it to go. Tests: `models::tests` (the id rules, the lookup, which aliases
+  are probed, the file per version and its caps, the refused data folders, a failed write that keeps
+  the resolved aliases, the probe's command line and environment, the session refusal) and
+  `eileen-stub-harness::it::models` (the first of two inits taken and a stub that would wait ten
+  minutes killed within 5 s, one probe per version with the answer kept, and an init without a full
+  id, a crash before the init and a silent stub each failing). `it::real_claude` now resolves the
+  fast alias with the probe before its worker starts. Left for acceptance 6: the harness component
+  calling `resolve` at start and `full_id` for each spec, the resolved id beside every recorded
+  timing, `eileen bench brain`, and the job memory limit.
 
 ## Surprises
 
