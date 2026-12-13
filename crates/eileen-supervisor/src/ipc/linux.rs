@@ -7,6 +7,12 @@
 //! as `/proc/self/fd/<n>/<name>`, so a folder renamed or replaced after the check is not the one
 //! used, and the address never depends on how deep `$XDG_RUNTIME_DIR` is. Abstract sockets are
 //! not used: their names have no permissions, so any user could take one first.
+//!
+//! A server holds its name with an exclusive `flock` on `<name>.lock` in the same folder, for as
+//! long as it lives, so two servers that start at once cannot both bind: a socket's file alone
+//! cannot say whether a server is between its `bind` and its `listen`. A pipe name holds no dot,
+//! so no lock file is another pipe's socket. The lock file stays when the server goes, since
+//! removing it would let two later servers lock two different files.
 
 use std::io;
 use std::os::fd::{AsRawFd as _, OwnedFd};
@@ -14,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
-use rustix::fs::{AtFlags, FileType, Mode, OFlags};
+use rustix::fs::{AtFlags, FileType, FlockOperation, Mode, OFlags};
 use rustix::io::Errno;
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -128,14 +134,33 @@ impl Folder {
         Some((stat.st_dev, stat.st_ino))
     }
 
-    /// Binds a new socket at `name`. A file already there is replaced only when it is a stale
-    /// socket: a socket a connect is refused at, which says nothing listens, as a server that
-    /// crashed leaves it. Anything else holds the name, and so does a second refusal.
-    fn bind(&self, name: &str) -> Result<OwnedFd, IpcError> {
+    /// Takes the lock that holds `name`: an exclusive `flock` on `<name>.lock`, made with mode
+    /// 0600 when it is missing and opened without following a link. The lock lasts as long as
+    /// the descriptor. A lock another server holds is [`IpcError::NameTaken`].
+    fn lock(&self, name: &str) -> Result<OwnedFd, IpcError> {
+        let flags =
+            OFlags::RDONLY | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
+        let lock =
+            rustix::fs::openat(&self.0, format!("{name}.lock"), flags, Mode::RUSR | Mode::WUSR)
+                .map_err(os("openat"))?;
+        match rustix::fs::flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => Ok(lock),
+            Err(Errno::WOULDBLOCK) => Err(IpcError::NameTaken { name: name.to_owned() }),
+            Err(errno) => Err(os("flock")(errno)),
+        }
+    }
+
+    /// Takes `name`'s lock, then binds a new socket at `name`, and answers both. With the lock
+    /// held no other server is binding, so a socket already there is stale when a connect to
+    /// it is refused, which says nothing listens, as a server that crashed leaves it; that one
+    /// is replaced. Anything else holds the name: a file of another type, a socket another
+    /// program listens on, and a socket bound again before the second bind.
+    fn bind(&self, name: &str) -> Result<(OwnedFd, OwnedFd), IpcError> {
         let address = self.address(name).map_err(os("bind"))?;
+        let lock = self.lock(name)?;
         let socket = new_socket().map_err(os("socket"))?;
         match rustix::net::bind(&socket, &address) {
-            Ok(()) => return Ok(socket),
+            Ok(()) => return Ok((lock, socket)),
             Err(Errno::ADDRINUSE) => {}
             Err(errno) => return Err(os("bind")(errno)),
         }
@@ -147,7 +172,7 @@ impl Folder {
             Err(errno) => return Err(os("unlinkat")(errno)),
         }
         match rustix::net::bind(&socket, &address) {
-            Ok(()) => Ok(socket),
+            Ok(()) => Ok((lock, socket)),
             Err(Errno::ADDRINUSE) => Err(IpcError::NameTaken { name: name.to_owned() }),
             Err(errno) => Err(os("bind")(errno)),
         }
@@ -190,6 +215,9 @@ pub(super) struct Server {
     pid: u32,
     /// The device and inode of the socket's file, which the drop removes.
     file: (u64, u64),
+    /// The descriptor whose `flock` holds the name. It closes after the drop has removed the
+    /// socket's file, so no other server binds before that.
+    _lock: OwnedFd,
 }
 
 impl Server {
@@ -206,7 +234,7 @@ impl Server {
     ) -> Result<Self, IpcError> {
         ready(name)?;
         let folder = Folder::open(runtime_dir, true)?;
-        let socket = folder.bind(name)?;
+        let (lock, socket) = folder.bind(name)?;
         let Some(file) = folder.file_id(name) else {
             return Err(IpcError::NameTaken { name: name.to_owned() });
         };
@@ -217,9 +245,14 @@ impl Server {
                     .map_err(|source| IpcError::Os { call: "epoll_ctl", source })
             });
         match listener {
-            Ok(listener) => {
-                Ok(Self { name: name.to_owned(), folder, listener, pid: std::process::id(), file })
-            }
+            Ok(listener) => Ok(Self {
+                name: name.to_owned(),
+                folder,
+                listener,
+                pid: std::process::id(),
+                file,
+                _lock: lock,
+            }),
             Err(error) => {
                 folder.remove_if_same(name, file);
                 Err(error)

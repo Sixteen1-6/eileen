@@ -35,7 +35,9 @@
 //!   (`tests::ipc::win::a_connection_names_the_process_at_each_end`,
 //!   `tests::ipc::linux::a_connection_names_the_process_at_each_end`).
 //! - On Linux the folder is the user's alone (`tests::ipc::linux::the_folder_is_the_users_alone`),
-//!   and [`PipeServer::bind`] fails closed on a name that holds anything but a socket nothing
+//!   a server holds its name's lock for its whole life
+//!   (`tests::ipc::linux::a_server_between_its_bind_and_its_listen_holds_the_name`), and
+//!   [`PipeServer::bind`] fails closed on a name that holds anything but a socket nothing
 //!   listens on, which it replaces (`tests::ipc::linux::bind_refuses_a_name_that_exists`,
 //!   `tests::ipc::linux::a_stale_socket_from_a_crash_is_replaced`).
 //! - On an OS other than Windows and Linux every constructor answers
@@ -98,8 +100,9 @@ pub enum IpcError {
     /// pipe file system sees the path.
     #[error("not a pipe name")]
     BadName,
-    /// A pipe of this name already exists, so another process holds the name. On Linux: a file
-    /// is at the name that is not a socket nothing listens on.
+    /// A pipe of this name already exists, so another process holds the name. On Linux: another
+    /// server holds the name's lock, or a file is at the name that is not a socket nothing
+    /// listens on.
     #[error("the pipe {name} already exists")]
     NameTaken {
         /// The name asked for.
@@ -190,9 +193,11 @@ impl PipeServer {
     /// outside one it answers [`IpcError::NoRuntime`].
     ///
     /// On Linux it binds `$XDG_RUNTIME_DIR/eileen/<name>`, a stream Unix socket, first making the
-    /// folder with mode 0700, and refuses a folder that is not the user's alone. A socket file
-    /// that a connect is refused at, as a server that crashed leaves it, is replaced; any other
-    /// file at the name is [`IpcError::NameTaken`].
+    /// folder with mode 0700, and refuses a folder that is not the user's alone. The server
+    /// holds the name with an exclusive `flock` on `<name>.lock` beside the socket, so of two
+    /// servers that start at once one gets [`IpcError::NameTaken`]. With the lock held, a socket
+    /// file that a connect is refused at, as a server that crashed leaves it, is replaced; any
+    /// other file at the name is [`IpcError::NameTaken`].
     pub fn bind(name: &str) -> Result<Self, IpcError> {
         sys::Server::bind(name, None).map(|inner| Self { inner })
     }

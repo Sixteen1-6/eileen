@@ -11,7 +11,9 @@ use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as 
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 
+use rustix::fs::{FlockOperation, flock};
 use rustix::io::Errno;
+use rustix::net::{AddressFamily, SocketAddrUnix, SocketType};
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::time::timeout;
@@ -192,6 +194,36 @@ fn a_stale_socket_from_a_crash_is_replaced() {
 }
 
 #[test]
+fn a_server_between_its_bind_and_its_listen_holds_the_name() {
+    let runtime = TempDir::new("ipc-lock");
+    current_thread().block_on(async {
+        // Another server mid-bind: it holds the name's lock, and its socket does not listen yet.
+        let path = make_folder(&runtime).join(NAME);
+        let lock = fs::File::create(folder(&runtime).join(format!("{NAME}.lock"))).unwrap();
+        flock(&lock, FlockOperation::NonBlockingLockExclusive).unwrap();
+        let socket = rustix::net::socket(AddressFamily::UNIX, SocketType::STREAM, None).unwrap();
+        rustix::net::bind(&socket, &SocketAddrUnix::new(path.as_path()).unwrap()).unwrap();
+        let bound = fs::symlink_metadata(&path).unwrap().ino();
+
+        assert!(
+            matches!(PipeServer::bind_in(&runtime.0, NAME, None), Err(IpcError::NameTaken { .. })),
+            "a connect to it is refused, yet the lock says a server holds the name"
+        );
+        assert_eq!(fs::symlink_metadata(&path).unwrap().ino(), bound, "and its socket is kept");
+        rustix::net::listen(&socket, 1).unwrap();
+        assert!(UnixStream::connect(&path).is_ok(), "so it listens once its bind is done");
+
+        // A server that left without listening, as one that crashed mid-bind, holds nothing.
+        drop((socket, lock));
+        let server = PipeServer::bind_in(&runtime.0, NAME, None).unwrap();
+        assert_ne!(fs::symlink_metadata(&path).unwrap().ino(), bound, "its socket is replaced");
+        drop(server);
+        assert!(folder(&runtime).join(format!("{NAME}.lock")).exists(), "the lock file stays");
+        assert!(PipeServer::bind_in(&runtime.0, NAME, None).is_ok(), "and holds nothing alone");
+    });
+}
+
+#[test]
 fn bind_and_connect_outside_a_runtime_are_errors() {
     let runtime = TempDir::new("ipc-no-runtime");
     let tokio = current_thread();
@@ -332,6 +364,9 @@ fn the_folder_is_the_users_alone() {
         assert_eq!(made.mode() & 0o777, 0o700, "with mode 0700");
         let user = fs::metadata(&runtime.0).unwrap().uid();
         assert_eq!(made.uid(), user, "owned by the user");
+        let lock = fs::symlink_metadata(folder(&runtime).join(format!("{NAME}.lock"))).unwrap();
+        assert!(lock.is_file(), "and the lock that holds the name is a plain file");
+        assert_eq!(lock.mode() & 0o777, 0o600, "with mode 0600");
 
         // A folder that grants group or others anything is refused, never repaired.
         let open = TempDir::new("ipc-folder-open");
