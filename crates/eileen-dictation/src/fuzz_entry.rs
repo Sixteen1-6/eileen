@@ -38,7 +38,7 @@ pub fn dictation_cleanup(data: &[u8]) -> Result<(), &'static str> {
 }
 
 /// Whether `raw` holds, in any ASCII case and even inside another word, a word that every cue
-/// of its kind needs ("mean" for "I mean", "that" for "make that").
+/// of its kind needs ("mean" for "I mean", "that" for "make that" and "scratch that").
 fn has_cue_word(raw: &str) -> bool {
     let lower = raw.to_ascii_lowercase();
     ["no", "wait", "mean", "rather", "that", "sorry", "actually", "correction"]
