@@ -769,11 +769,13 @@ Measured so far, each where it is recorded:
   patches, every lane passes with 306 of 306 (the findings above).
 - The hosted runner: pull request #26's `logic-linux` job asked for `ubuntu-latest` and ran on the
   `ubuntu-24.04` image, version 20261012.334.1 (Ubuntu 24.04.5 LTS), as its log's header says.
-- #203 on zbus 6.5.0, under WSL2 (Ubuntu 24.04): the five `-linux` crates' 527 tests pass, the
-  526 that passed on 6.1.0 and the new bridge test, which keeps acceptance items 1 and 2's
-  Linux checks and fakes green on the new zbus. With the lock put back to 6.1.0 in the worktree,
-  that test failed: the call after a send cut off midway passed its 5 s method timeout
-  (`DeadlineExceeded` naming `GetId`), since the bus read it as the rest of the torn message.
+- #203 on zbus 6.5.0, under WSL2 (Ubuntu 24.04): the five `-linux` crates' 533 tests pass, the
+  526 that passed on 6.1.0, the new bridge test and the six #199 added, ported to zbus 6, which
+  keeps acceptance items 1 and 2's Linux checks and fakes green on the new zbus. With the lock
+  put back to 6.1.0 in the worktree, and the bridge test's two reads of
+  `Connection::unwritten_len` left out, since zbus has it only from 6.3, that test failed: the
+  call after a send cut off midway passed its 5 s method timeout (`DeadlineExceeded` naming
+  `GetId`), since the bus read it as the rest of the torn message.
 
 Not yet verified:
 
