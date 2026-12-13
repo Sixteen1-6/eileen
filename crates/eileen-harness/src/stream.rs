@@ -21,7 +21,7 @@
 //!   `system/permission_denied`, and counts an `approve` call that errored, timed out or lost its
 //!   server as a denial, though the CLI reports it as a tool error, for a call the guard asked
 //!   about.
-//! - `system/api_retry` is [`Line::ApiRetry`] ([`retry`]), with no event of its own yet.
+//! - `system/api_retry` is [`Line::ApiRetry`] (the `retry` module), with no event of its own yet.
 //! - A `rate_limit_event` reports one window of the plan; [`PlanWindows`] keeps both and gives
 //!   the contract's [`PlanUsage`], so the mappings give no event for it.
 //! - A failed sign-in is read from the `result` event, never from the exit code.
