@@ -347,7 +347,7 @@ Since that planning note, work has begun on four parts of the speech series.
   on the owner's PC. Barge-in windows, the stricter threshold while Eileen speaks, `SetMode`,
   the calibration's input gain and VAD offset, the stages that route each source to its
   listener, and the engines themselves come later.
-- Smart Turn's log-mel (PR_NUMBER, open): the features the end-of-turn model reads, crate-private
+- Smart Turn's log-mel (#330, open): the features the end-of-turn model reads, crate-private
   in `eileen-speech` (`mel`) until Smart Turn's engine lands. `mel::LogMel::features` takes a
   turn's samples and returns 80 rows of 800 Whisper log-mel values, prepared as Smart Turn's
   own `inference.py` prepares them: the newest 8 s with zeros before a shorter turn, scaled to
