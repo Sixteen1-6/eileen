@@ -91,6 +91,13 @@ Every pull request also meets the rules section 6.1 sets for every package.
   pattern and its registered literals) are tested in `tiers::tests`. With the key policy's cases
   this covers acceptance 10 except `Show` while the user types. The checks that need the live
   desktop (another process at the point, private windows, the foreground) stay with the backend.
+- `eileen_desktop::show` gives the outcome of `desktop_window` `Show`: the window comes forward
+  with a spoken line and a journaled inverse only after 2 s of physical idle with no call
+  (another app on the microphone) and no presentation, full-screen app or recording, and never
+  while a condition cannot be read; otherwise nothing moves or is said and the result stays on
+  the HUD. `Show` while the user types gives the HUD outcome, the last case of acceptance 10.
+  The line is built from the reason kind and the app's name from the apps index or its
+  executable, cut to six spoken words, so every line stays within the core's 12.
 
 ## Surprises
 
@@ -109,6 +116,9 @@ None yet.
   the shell may register that hotkey under a spelling a worker's chord reaches, and no settings
   check reads hotkeys with this grammar yet. The grammar also reads the `KeyboardEvent.code`
   names hotkey libraries write (`KeyM`, `ArrowUp`), so this stays rare.
+- `Show` counts a call as another app using the microphone, the only call signal the desktop
+  server has, and quiet hours do not keep a window back: they limit what Eileen says, which the
+  core's speech rules decide.
 
 ## Outcome
 
