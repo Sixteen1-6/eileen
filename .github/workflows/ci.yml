@@ -328,9 +328,11 @@ jobs:
 
   logic-linux-2404:
     name: logic-linux-2404
-    # BUILD.md section 6.12, acceptance 1: the Linux tests on `ubuntu-24.04` too. Only the steps
-    # that run Eileen's code: clippy, rustdoc and the simulator's seeds read the same sources with
-    # the same toolchain and target on either image, so they run once, in logic-linux. A key of
+    # BUILD.md section 6.12, acceptance 1: the Linux tests on `ubuntu-24.04` too. Clippy and
+    # rustdoc read the same sources with the same toolchain and target on either image. The
+    # simulator's seeds run the real core against simulated parts and no OS service, so the image
+    # has nothing to change in their trace, and they cost 125 to 229 s; its own tests still run
+    # in the nextest step here. So those three run once, in logic-linux. A key of
     # its own: build scripts and proc macros built on 26.04 link against its newer glibc, and a
     # restore of `linux`, whose key does not name the image, would run them here on 24.04's.
     needs: plan

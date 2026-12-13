@@ -742,9 +742,10 @@ Not yet verified:
 - **A real Ubuntu desktop.** WSL2 has no GNOME, no portals and no PipeWire by default, and WSLg's
   compositor and audio are no measure of GNOME (LINUX.md section 6). L0's 200 ms budget has to
   hold on a real Ubuntu desktop, and L1's backends have to pass against the real services.
-- **Ubuntu 26.04**, the reference desktop. Only the desktop lane's `session` job (#83, on
-  `main`) has run there, on a headless session rather than GNOME, and L0's acceptance needs the
-  pull request lanes green on `ubuntu-26.04` as well as `ubuntu-24.04`.
+- **Ubuntu 26.04**, the reference desktop. The pull request lane runs there now (`main`'s run
+  49039219751, below), and the desktop lane's `session` job (#83) on a headless session, but no
+  test has run on a real GNOME desktop. The 24.04 half of L0's acceptance waits for
+  `wp10/ci-ubuntu-2404`'s run.
 - **The hosted runner's move to 26.04.** It happened: `main`'s CI run 49039219751 at ad0201d
   (2026-12-12) ran `logic-linux` on the `ubuntu-26.04` image, version 20261129.15.1, and passed,
   so the pull request lane is green on 26.04, and since the move no pull request job has run on
