@@ -1,8 +1,9 @@
 //! The registry query and the parser of its reply, the `registry_reply` fuzz target's subject
 //! (BUILD.md sections 2.5 and 4.7).
 //!
-//! The reply follows the registry's v0.1 API: `{"servers": [{"server": <server.json>, "_meta":
-//! {"io.modelcontextprotocol.registry/official": {...}}}], "metadata": {...}}`. Each entry is
+//! The reply follows the registry's v0.1 API: a `servers` list whose entries each hold a
+//! `server` object (the publisher's `server.json`) and the registry's own `_meta` block
+//! (`io.modelcontextprotocol.registry/official`), beside a `metadata` object. Each entry is
 //! read on its own, so one malformed entry drops only itself. Every field taken from
 //! `server.json` stays `Untrusted`, because anyone can publish there; only the namespace is
 //! verified, and Eileen derives the publisher from it alone.

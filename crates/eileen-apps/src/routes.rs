@@ -3,7 +3,7 @@
 //! `app-vendors.toml`, which alone decides whether an entry comes from the app's maker.
 //!
 //! The word "official" is never derived here: an entry's publisher is its verified namespace,
-//! shown as "GitHub user <user>" or as the domain, and `from_app_vendor` holds only for a domain
+//! shown as "GitHub user someone" or as the domain, and `from_app_vendor` holds only for a domain
 //! namespace listed for that app. Running the query (`curl.exe` through the supervisor) and the
 //! day's cache come later.
 
