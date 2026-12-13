@@ -297,7 +297,9 @@ fn the_socket_listens_while_connections_are_open() {
         assert!(first_client.since() <= first_served.since(), "accepted after it connected");
         assert!(first_served.since() <= second_served.since(), "the second was accepted later");
         assert!(second_served.since() <= after, "and before the test read the clock again");
-        // The boot clock in 100 ns steps, the clock and unit of a process's start in /proc.
+        // 100 ns steps of a clock counted from boot, the unit and epoch of a process's start in
+        // /proc, so not the realtime clock. Boot and monotonic time part only by time spent
+        // suspended, so no test without a suspend can tell CLOCK_BOOTTIME from CLOCK_MONOTONIC.
         assert!(uptime_before <= before.as_filetime(), "not before the boot clock read first");
         assert!(after.as_filetime() <= uptime_after + CENTISECOND, "nor after the one read last");
         let started = this_process_started();
