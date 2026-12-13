@@ -1,10 +1,11 @@
 //! Entry points for the fuzz targets this crate owns (BUILD.md section 4.7): `linux_mountinfo`
-//! (`/proc/self/mountinfo`, whose mount points, roots, FUSE sources and options users choose: a
-//! USB stick's label names its folder, and the path probe reads a FUSE mount's `user_id`) and `linux_proc_status` (`/proc/<pid>/status`, whose process names
-//! users choose). The seed corpora under `fuzz/corpus/<target>/` replay through these
-//! functions as ordinary tests (`it::fuzz_corpus`). Each returns `Ok` for every input that
-//! keeps the invariants it guards and `Err` naming the broken one; it never panics. The test and
-//! the cargo-fuzz targets turn an `Err` into a failure.
+//! (`/proc/self/mountinfo`, whose mount points, roots, FUSE sources and options users choose: a USB
+//! stick's label names its folder, and the path probe reads a FUSE mount's `user_id`) and
+//! `linux_proc_status` (`/proc/<pid>/status`, whose process names users choose). The seed corpora
+//! under `fuzz/corpus/<target>/` replay through these functions as ordinary tests
+//! (`it::fuzz_corpus`). Each returns `Ok` for every input that keeps the invariants it guards and
+//! `Err` naming the broken one; it never panics. The test and the cargo-fuzz targets turn an `Err`
+//! into a failure.
 //!
 //! Bytes are decoded lossily, as `uia_text` decodes them, so every input reaches the parser.
 //! The cargo-fuzz targets themselves are `fuzz/fuzz_targets/<target>.rs`. This crate builds only

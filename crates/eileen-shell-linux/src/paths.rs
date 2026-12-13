@@ -241,7 +241,8 @@ mod tests {
         #[test]
         fn full_path_keeps_every_name_and_dot_dot_in_order(path in written_path()) {
             let full = probe().full_path(&path).unwrap();
-            let kept: Vec<&str> = path.split('/').filter(|name| !name.is_empty() && *name != ".").collect();
+            let kept: Vec<&str> =
+                path.split('/').filter(|name| !name.is_empty() && *name != ".").collect();
             let answered: Vec<&str> = full.split('/').filter(|name| !name.is_empty()).collect();
             prop_assert_eq!(&answered, &kept, "only `.` and empty components go");
             prop_assert!(full.starts_with('/'), "absolute");
