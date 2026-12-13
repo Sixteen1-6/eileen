@@ -1,5 +1,6 @@
-//! The real core behind the driver, with ports that fail the test if the core calls them: the
-//! core the driver owns gets its own timers back.
+//! The real core behind the driver, with stand-in ports for speech startup and recording.
+
+mod recording;
 
 use std::time::Duration;
 
@@ -28,18 +29,29 @@ struct Uncalled;
 
 const UNCALLED: &str = "the core does not call this port while speech loads";
 
-impl IntentResolver for Uncalled {
+enum Resolver {
+    Unused,
+    NoMatch,
+}
+
+impl IntentResolver for Resolver {
     fn rebuild(&mut self, _: &[SkillMeta], _: &[PhrasingFact]) {
         panic!("{UNCALLED}");
     }
     fn resolve(&self, _: &str, _: &ResolveCtx) -> Resolution {
-        panic!("{UNCALLED}");
+        match self {
+            Self::Unused => panic!("{UNCALLED}"),
+            Self::NoMatch => Resolution::Brain { depth: None, addressee_unsure: false },
+        }
     }
     fn resolve_semantic(&self, _: &str, _: &[f32], _: &ResolveCtx) -> Resolution {
         panic!("{UNCALLED}");
     }
     fn follow_up(&self, _: &str, _: &ResolveCtx) -> FollowUp {
-        panic!("{UNCALLED}");
+        match self {
+            Self::Unused => panic!("{UNCALLED}"),
+            Self::NoMatch => FollowUp::None,
+        }
     }
     fn introspect(
         &self,
@@ -96,7 +108,7 @@ impl SkillEngine for Uncalled {
 
 fn ports() -> CorePorts {
     CorePorts {
-        resolver: Box::new(Uncalled),
+        resolver: Box::new(Resolver::Unused),
         cleaner: Box::new(Uncalled),
         settings: Box::new(Uncalled),
         skills: Box::new(Uncalled),
