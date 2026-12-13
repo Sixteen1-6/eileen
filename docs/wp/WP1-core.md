@@ -306,6 +306,25 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-core::tests::router::*`, `eileen-core::tests::fan_out::*`,
   `eileen-core::tests::apps::*`, `eileen-core::tests::refusals::*`, and the new cases in
   `eileen-core::tests::steering` and `eileen-core::lifecycle::tests`.
+- `wp1/deep-answer` covers acceptance 7 (section 2.3). A deep answer replaces the dispatching
+  turn's fast reply if its first clause has yet to arrive. The core speaks up to two sentences
+  once, in quiet, and leaves the details on the HUD; sentence ends count through closing
+  quotes, brackets and Markdown marks. A user already talking while the request is current
+  keeps the floor, and the answer goes to the HUD only. An answer that arrives while Eileen speaks, that has no spoken part,
+  or that comes within 20 s of an unrelated request leaves a short notice about the panel for
+  the next second of quiet instead. Focusing or steering the job keeps it relevant. Closing
+  or replacing the panel cancels its notice, as does losing speech or muting, and a closed
+  panel stays closed through later HUD changes. The panel has 32 KiB after JSON escaping and
+  the completion event keeps the whole result. A blank result leaves the panel intact and
+  adds a hint that the lookup found no answer.
+- A deep answer uses one worker until the core can combine several workers' results, so a
+  deep fan-out is refused before any worker starts. With anticipation enabled, the latest
+  requested answer permits one extra lookup when the five-hour usage from the latest rate
+  limit event is known and below the configured limit (50 percent by default); the core keeps
+  that usage in the snapshot. Its hint uses a HUD suggestion so a reply streaming on the
+  fallback line stays whole. The simulator exercises these cases in
+  `eileen-sim::it::jobs::deep_answer`, with `World::with_config` for opt-in. The answers cache
+  and refinements from it belong to acceptance 12.
 - `amend/wp1-speech-reload` again (#188), from review of #146's merged text.
   Section 6.4 has `wp2/speech-transport` answer `HangDumpThenKill` with the kill alone, and
   spawn the process again only on the core's `Restart`, as section 6.3 and D81 have it; #178's
@@ -410,6 +429,22 @@ Every pull request also meets the rules section 6.1 sets for every package.
   share the model's graph, naming, retention and restart rules (acceptance 3).
   `a_restored_job_keeps_its_slug_after_eviction` checks that four eight-agent fan-outs
   displace the restored parser job without freeing `parser-fix`.
+- Merging `main` into `wp1/deep-answer` after #244 and #236 joins the two-speed answer to the
+  call rule and the stop report. A deep answer that completes during a call goes to the panel
+  alone: nothing is spoken, no notice waits and no job notice repeats it, and it counts as a
+  completed job in the one summary after release, as section 2.5's table holds a
+  `JobCompleted` during a call. A blank or anticipated result still leaves only its hint, and a
+  failed deep answer counts as a failure. A notice no longer restarts the second of quiet when
+  a call summary is already waiting for it. An answer that completes while a stop report is
+  owed is shown at once and leaves its notice for the quiet after the report, which still
+  fixes the heard prefix. Replacing an unstarted fast reply interrupts only the brain turn
+  already sent (`interrupt_brain`), never a request waiting for the report. A call's job
+  notice is cut at 2 KiB after JSON escaping, so a full reply line, the notice and a full panel
+  still fit one HUD pipe line. `Turns::hearing` is `main`'s crate-private method. Tests:
+  `eileen-sim::it::jobs::deep_answer::an_answer_during_a_call_waits_on_the_panel_for_the_summary`,
+  `eileen-sim::it::jobs::deep_answer::an_answer_while_a_stop_report_is_owed_waits_for_the_report`,
+  `eileen-sim::it::jobs::deep_answer::a_call_cutting_the_fast_reply_keeps_its_rest_beside_the_answer`
+  and `eileen-core::tests::calls::a_full_line_and_a_call_notice_leave_the_answer_panel_room_in_one_hud_line`.
 - `wp1/job-deadlines`: invariant 4 in the world's check after every step, from item 2 of Next
   (`eileen-sim::invariants::jobs`). Every job the core accepts ends once: one terminal event and a
   saved row in the same terminal state, and a row saved again after the end keeps that state. It

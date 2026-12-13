@@ -298,6 +298,10 @@ impl Core {
     /// a second, or sets the timer that brings the step that will. Announcements wait while
     /// Eileen cannot speak, muted or with speech down.
     pub(crate) fn announce(&mut self, cx: &mut Cx<'_>) {
+        // The panel remains visible. Its notice must not play on unmute or speech recovery.
+        if !self.can_speak() {
+            self.announcements.panel_notice(None);
+        }
         let quiet = self.turns.quiet() && self.can_speak();
         self.announcements.note_quiet(quiet, cx.now);
         match self.announcements.due(cx.now) {

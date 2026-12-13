@@ -4,8 +4,9 @@ use eileen_contracts::bus::{BusEvent, SpeakCause};
 use eileen_contracts::connectors::SidecarEvent;
 use eileen_contracts::core_io::{ActivityEvent, AudioCmd, Effect, Input, PlaybackEvent, UserInput};
 use eileen_contracts::harness::WorkerEvent;
-use eileen_contracts::hud::MicState;
-use eileen_contracts::ids::{MonoTime, Personal, TurnId};
+use eileen_contracts::hud::{HudPanel, HudStateLine, MAX_LINE_BYTES, MicState};
+use eileen_contracts::ids::{MonoTime, Personal, TurnId, Untrusted};
+use eileen_contracts::jobs::Cost;
 use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
 use serde_json::json;
 
@@ -16,6 +17,7 @@ use super::{
     timer_set,
 };
 use crate::CoreConfig;
+use crate::hud::LINE_MAX_BYTES;
 
 const fn microphone(taken: bool) -> Input {
     Input::Activity(ActivityEvent::MicInUseElsewhere(taken))
@@ -421,4 +423,36 @@ fn a_job_notice_between_call_reply_clauses_keeps_the_whole_reply() {
     h.wait(1_000);
     let summary = spoken(&h.step(Input::Timer(timer)));
     assert_eq!(summary[0].1.join(" "), "During the call, 1 job completed.");
+}
+
+#[test]
+fn a_full_line_and_a_call_notice_leave_the_answer_panel_room_in_one_hud_line() {
+    // JSON escapes a control character to six bytes, the worst case for every field.
+    let controls = |n: usize| "\u{1}".repeat(n);
+    let mut h = Harness::new();
+    let (_, deep) = start(&mut h, "deep_answer", "lunch options");
+    let (job, other) = start(&mut h, "general", &controls(2 * LINE_MAX_BYTES));
+    h.step(Input::Worker(deep, init()));
+    h.step(Input::Worker(other, init()));
+    h.step(microphone(true));
+    let summary = Untrusted::new(controls(MAX_LINE_BYTES));
+    h.step(Input::Worker(
+        deep,
+        WorkerEvent::TurnDone { cost: Cost::default(), is_error: false, summary },
+    ));
+    let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
+    let sentence = format!("{}. ", controls(60));
+    for _ in 0..=LINE_MAX_BYTES / sentence.len() {
+        h.step(delta(turn, &sentence));
+    }
+    assert_silent(&h.step(Input::Worker(other, finished())));
+    let state = h.hud.clone().expect("a HUD state");
+    assert!(state.speaking.as_deref().is_some_and(|line| line.ends_with(" ...")), "a full line");
+    assert!(state.jobs.iter().any(|notice| notice.id == job), "the notice beside it");
+    assert!(
+        matches!(&state.panel, Some(HudPanel::Markdown(text)) if text.get().ends_with(" ...")),
+        "a full panel"
+    );
+    let wire = serde_json::to_string(&HudStateLine { v: 1, state }).unwrap();
+    assert!(wire.len() < MAX_LINE_BYTES, "{} bytes on the wire", wire.len());
 }

@@ -2,7 +2,8 @@
 //! the Claude brain, the warm pool's session lifecycle, the brain benchmark, and the Codex, ACP,
 //! `DeepSeek` and local routes as designed slots. The stream-json parser, each session's spawn
 //! files, the CLI's location, `eileen doctor claude`, the single-session [`ClaudeWorker`] and
-//! [`ClaudeBrain`] are built. The component, the pool and the benchmark are still to come.
+//! [`ClaudeBrain`], and the session endpoints' lifecycle ([`session::endpoints`]) are built. The
+//! component, the pool and the benchmark are still to come.
 //!
 //! # Owns
 //!
@@ -15,8 +16,9 @@
 //!   ([`stream::control`]).
 //! - [`SUBAGENT_TOOLS`], the subagent tools every session disallows in v0.1.
 //! - What each Claude session spawns with ([`session`]): its command line, settings file, MCP
-//!   config and environment, and the flag constants the nightly CLI drift job reads
-//!   ([`session::CLAUDE_FLAGS`], [`session::CLAUDE_UNLISTED_FLAGS`]).
+//!   config and environment, the flag constants the nightly CLI drift job reads
+//!   ([`session::CLAUDE_FLAGS`], [`session::CLAUDE_UNLISTED_FLAGS`]), and its endpoints'
+//!   lifecycle over [`SessionEndpoints`] ([`session::endpoints`]).
 //! - Finding the real `claude` executable ([`locate`]): through npm's shim or the native
 //!   installer's layout, with its version and the D77 floor ([`locate::MIN_CLI`]).
 //! - `eileen doctor claude` ([`cli::doctor`]): the CLI found, its version, `claude auth status`
@@ -51,6 +53,9 @@
 //!   own exit; `next_event` is cancel-safe; a spec asking for what the driver does not carry out
 //!   yet (snapshots, worktrees, build slots, a job memory limit) is refused
 //!   (`eileen-stub-harness::it::worker`, `worker::claude::tests`).
+//! - A session's endpoints are opened before each spawn with the role `shim_role` gives, into
+//!   a copy of its spec; a refused `open` spawns and closes nothing, and `close` follows every
+//!   end of a process whose `open` succeeded (`session::endpoints` and its tests).
 //! - A stream-json line longer than `stream::MAX_LINE_BYTES` is malformed before it is parsed,
 //!   an unknown `type` is `Unknown`, and a tool's input is redacted by the `Redactor` string by
 //!   string before it is serialized and leaves the parser, at most 2 KB (`stream::tests`, and the
@@ -109,7 +114,8 @@
 //!   wrote in WP3's approval contract test, copied under `tests/fixtures/wp3-approval/`), runs
 //!   against `eileen-stub-harness`, the CLI's location against fake npm and native layouts in a
 //!   temporary folder, `ClaudeWorker` against the stub in `eileen-stub-harness::it::worker`
-//!   (there because Cargo names the stub's binary only to its own package's tests), the doctor
+//!   (there because Cargo names the stub's binary only to its own package's tests), the
+//!   endpoints' lifecycle against a fake registry (`session::endpoints::tests`), the doctor
 //!   against a scripted probe runner, its supervised runner against
 //!   this test binary run again as a chatty child
 //!   (`cli::doctor::tests::the_supervised_runner_reads_a_real_child_to_its_exit`: exit code,
@@ -181,8 +187,9 @@
 //! - `worker.refused` (warn) when a Claude session is refused or killed for a policy reason,
 //!   with Eileen's session id and the driver's reason. `worker.fault` (warn) covers other
 //!   start failures, failed writes, a silent brain turn, a control reply that matched nothing
-//!   or carried an error, requests left unanswered until the next turn, and a kill whose exit
-//!   was not seen. Neither carries CLI text or a path
+//!   or carried an error, requests left unanswered until the next turn, a kill whose exit was
+//!   not seen, a recycle's failed cancel, and a start that ended before any spawn (a worker's
+//!   or a brain instance's, under its `ws_` id). Neither carries CLI text or a path
 //!   (`worker::claude::tests::the_initialize_reply_is_dropped_unread_and_never_logged`, and the
 //!   refusal tests in `eileen-stub-harness::it::worker` and `it::brain`). The rest of WP3's
 //!   spans come with the pool and the brain. Tool inputs are redacted in the
@@ -215,6 +222,7 @@ use eileen_contracts::config::{ApprovalsConfig, McpConfig};
 use eileen_contracts::core_io::EffectFamily;
 use eileen_contracts::jobs::Route;
 use eileen_contracts::ports::{Component, IdleComponent};
+pub use session::endpoints::{EndpointError, SessionEndpoints};
 pub use worker::{
     AcpWorker, AnyWorker, ClaudeWorker, CodexWorker, WorkerDriver, WorkerSession, worker_for,
 };
