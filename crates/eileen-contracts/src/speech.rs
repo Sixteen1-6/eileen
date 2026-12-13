@@ -22,6 +22,11 @@
 //!   body is a `Speak` of a long reply, its clauses and whole line together, a few tens of
 //!   kilobytes; the cap leaves room for that and keeps a corrupt length from reserving more.
 //!
+//! A `Hello` body is read only as the JSON object `{ token }` that section 3.3.7 gives. Serde
+//! would also read it from a one-element array, which is eight bytes shorter than the object the
+//! writer writes, so an array within [`HELLO_BODY_MAX`] could hold a token too long to write
+//! back. Refusing it keeps every `Hello` the reader accepts writable within the limit.
+//!
 //! [`Frame`] is a whole frame as a value and [`Frame::encode_into`] writes one;
 //! [`Frame::encode_audio_into`] writes an audio frame straight from a borrowed window of samples.
 //! [`FrameReader`] reads frames from bytes as they arrive and reserves a body only after its
