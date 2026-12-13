@@ -5,14 +5,16 @@
 //! the title and Close show whenever they and that line fit. The text of a block may be
 //! personal (an audio endpoint's name), so its `Debug` gives only lengths.
 //!
-//! Only the machine panel is drawn so far ([`machine`]); the other panels follow in later pull
-//! requests and are not drawn until then.
+//! Drawn so far: the machine panel ([`machine`]) and the panels made of text alone ([`text`]).
+//! The confirm panel, the contact sheet, draft review, route proposals and the voice picker
+//! follow in later pull requests and are not drawn until then.
 
 mod machine;
+mod text;
 
 use std::fmt;
 
-use eileen_contracts::hud::{HudInput, HudPanel};
+use eileen_contracts::hud::{HudInput, HudJob, HudPanel};
 
 use super::strip::{CONTROL, CONTROL_WIDTH, button};
 use super::{
@@ -24,8 +26,9 @@ use crate::draw::{Item, Rect, Rgba};
 /// The most lines a list row's detail takes.
 const DETAIL_LINES: u8 = 4;
 
-/// A panel ready to draw.
-#[derive(Debug, PartialEq)]
+/// A panel ready to draw. Its title can hold personal text (a repository's name), so its
+/// `Debug`, like a block's, gives only lengths.
+#[derive(PartialEq)]
 pub(super) struct Panel {
     /// The title.
     title: String,
@@ -45,6 +48,13 @@ pub(super) enum Block {
     /// A row of a list: a bold head, a detail of up to `detail_lines` small lines across the
     /// panel below it, and an optional button under the detail.
     Entry { head: String, detail: String, detail_lines: u8, tone: Tone, button: Option<Button> },
+}
+
+impl fmt::Debug for Panel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let title = self.title.chars().count();
+        write!(f, "Panel(title chars: {title}, {:?})", self.blocks)
+    }
 }
 
 impl fmt::Debug for Block {
@@ -167,24 +177,28 @@ impl Panel {
 }
 
 /// The panel to draw for `panel` in at most `room` device-independent pixels, or `None` when
-/// it is not drawn yet or does not fit.
-pub(super) fn build(panel: &HudPanel, room: u32, ctx: Ctx<'_>) -> Option<Panel> {
+/// it is not drawn yet or does not fit. `jobs` names the job a diff belongs to.
+pub(super) fn build(panel: &HudPanel, jobs: &[HudJob], room: u32, ctx: Ctx<'_>) -> Option<Panel> {
     let panel = match panel {
         HudPanel::Machine(view) => machine::panel(view, ctx.now),
-        HudPanel::Markdown(_)
-        | HudPanel::Learned { .. }
-        | HudPanel::Facts { .. }
-        | HudPanel::ScenarioPreview { .. }
-        | HudPanel::Confirm { .. }
+        HudPanel::Markdown(source) => text::markdown(source.get()),
+        HudPanel::Learned { lines } => text::learned(lines),
+        HudPanel::Facts { lines } => text::facts(lines),
+        HudPanel::ScenarioPreview { files, redactions } => {
+            text::scenario_preview(files, *redactions)
+        }
+        HudPanel::Diff { job, stat, tests } => text::diff(job, stat, tests, jobs),
+        HudPanel::Settings(settings) => text::settings(settings),
+        HudPanel::Error { sentence, fix_label } => text::error(sentence, fix_label.as_deref()),
+        HudPanel::About { version, channel, credits } => text::about(version, channel, credits),
+        HudPanel::SessionQuestion { repo, question, .. } => {
+            text::session_question(repo.as_ref(), question.get())
+        }
+        HudPanel::Confirm { .. }
         | HudPanel::ContactSheet { .. }
-        | HudPanel::Diff { .. }
-        | HudPanel::Settings(_)
         | HudPanel::DraftReview { .. }
         | HudPanel::RouteProposal { .. }
-        | HudPanel::VoicePicker { .. }
-        | HudPanel::Error { .. }
-        | HudPanel::About { .. }
-        | HudPanel::SessionQuestion { .. } => return None,
+        | HudPanel::VoicePicker { .. } => return None,
     };
     panel.fit(room)
 }

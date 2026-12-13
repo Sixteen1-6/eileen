@@ -16,8 +16,8 @@
 //! estimate let through.
 //!
 //! The open panel sits on the strip too, after the controls, because every panel has one. Not
-//! drawn yet, and built in later pull requests: the intent outline, the Back button, the panels
-//! other than the machine panel, and the first run.
+//! drawn yet, and built in later pull requests: the intent outline, the Back button, the confirm
+//! panel, the contact sheet, draft review, route proposals, the voice picker, and the first run.
 
 mod overlay;
 mod panel;
