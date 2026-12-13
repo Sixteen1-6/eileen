@@ -1248,6 +1248,7 @@ dependencies = [
  "clap",
  "eileen-contracts",
  "ort",
+ "realfft",
  "sherpa-onnx",
  "thiserror 2.0.21",
  "tokio",
