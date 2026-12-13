@@ -12,12 +12,16 @@
 //! on the route, model or depth asked for, then cancels the old job. Both are for a job a
 //! worker runs, and a fan-out's parent passes a steer to each of its running workers. However
 //! a render is cancelled, Eileen says the app is still running it.
+//!
+//! A cancel asked for in a turn, and the cancel that ends a rerouted job, are recorded by the
+//! turn's source (`cancel_by`). A turn whose source is not the user cannot cancel or reroute,
+//! and is refused before its words name a job, so it learns nothing about the user's jobs.
 
 use eileen_contracts::bus::{CancelSource, SpeakCause};
 use eileen_contracts::core_io::{Effect, ToolCallRequest, ToolResult};
 use eileen_contracts::harness::WorkerCmd;
 use eileen_contracts::ids::{JobId, MonoTime, TurnId, WorkerSessionId};
-use eileen_contracts::jobs::{JobKind, JobSpec};
+use eileen_contracts::jobs::{JobKind, JobSpec, TurnSource};
 use eileen_contracts::tools::brain::{JobAction, JobRef, JobsControl};
 
 use crate::job::{FULL, NewWorker, STEER_CHARS, TASK_CHARS, cut, refusal, text_result};
@@ -41,12 +45,33 @@ const NO_WORKER: &str = "Only a job a worker runs can move to another model.";
 /// Why a reroute that asks for no route, model or depth was refused.
 const SAY_WHERE: &str = "Say which model or route to move it to.";
 
+/// Why a cancel or reroute from a turn the user did not make was refused.
+const NOT_ASKED: &str = "Only something the user asked can cancel or move a job.";
+
 /// Why `show_changes`, `keep`, `undo` and `interrupt` are refused until they are built.
 const NOT_YET: &str = "I can't do that to a job yet.";
 
 /// The most turns one worker may owe, its bound task's included: past it a steer is refused
 /// with a sentence until the worker catches up.
 const STEERS_OWED: u8 = 8;
+
+/// Who a cancel asked for in a turn from `source` is recorded as (BUILD.md section 3.3.4): the
+/// user's own forms of input by name, a scenario and the first run's demo, which stand in for
+/// the user's input, as `Voice`, and `None` for the rest, whose cancel is refused. No arm
+/// catches all, so a new source must say how its cancels are recorded.
+pub(crate) const fn cancel_by(source: &TurnSource) -> Option<CancelSource> {
+    match source {
+        TurnSource::Voice | TurnSource::Scenario | TurnSource::FirstRun => {
+            Some(CancelSource::Voice)
+        }
+        TurnSource::Typed => Some(CancelSource::Typed),
+        TurnSource::Hud => Some(CancelSource::Hud),
+        TurnSource::Hotkey => Some(CancelSource::Hotkey),
+        TurnSource::Tray => Some(CancelSource::Tray),
+        TurnSource::Cli => Some(CancelSource::Cli),
+        TurnSource::ClaudeSession | TurnSource::JobEvent | TurnSource::Connector(_) => None,
+    }
+}
 
 /// `old` and then `new` on a line of its own, keeping the newest `STEER_CHARS` characters.
 fn added(old: &str, new: &str) -> String {
@@ -66,7 +91,8 @@ fn spoken_list(names: &[String]) -> String {
 
 impl Core {
     /// `jobs_control`: what the brain asks to do to a job the user named, or an error result
-    /// with a sentence the brain can say.
+    /// with a sentence the brain can say. A cancel or reroute is recorded as the cancel source
+    /// of the brain's turn in flight, and refused before the job is picked when it has none.
     pub(crate) fn control(
         &mut self,
         cx: &mut Cx<'_>,
@@ -75,6 +101,10 @@ impl Core {
         let turn = self.acting_turn(request, "Only something the user asked can change a job.")?;
         let args: JobsControl = serde_json::from_value(request.args.get().clone())
             .map_err(|_| refusal("That job request was not valid."))?;
+        let by = self.brain.live_cancel_by();
+        if by.is_none() && matches!(args.action, JobAction::Cancel | JobAction::Reroute { .. }) {
+            return Err(refusal(NOT_ASKED));
+        }
         let id = match self.jobs.registry.pick(Some(&args.job), self.brain.live_announced()) {
             Pick::One(id) => id,
             Pick::Ask(ids) => return Err(text_result(self.which_one(&ids), true, None)),
@@ -83,7 +113,8 @@ impl Core {
         let name = self.jobs.registry.get(id).map(|job| job.name.clone()).unwrap_or_default();
         match args.action {
             JobAction::Cancel => {
-                let said = self.cancel_named(cx, id, CancelSource::Voice);
+                let by = by.ok_or_else(|| refusal(NOT_ASKED))?;
+                let said = self.cancel_named(cx, id, by);
                 let said = said.map_or_else(|| format!("Cancelled {name}."), str::to_owned);
                 Ok(text_result(said, false, None))
             }
@@ -93,7 +124,8 @@ impl Core {
             }
             JobAction::Steer { text } => self.steer(cx, id, &text),
             JobAction::Reroute { route, model, depth } => {
-                self.reroute(cx, turn, id, Ask { route, model, depth, depth_said: true })
+                let by = by.ok_or_else(|| refusal(NOT_ASKED))?;
+                self.reroute(cx, turn, by, id, Ask { route, model, depth, depth_said: true })
             }
             JobAction::Interrupt | JobAction::ShowChanges | JobAction::Keep | JobAction::Undo => {
                 Err(refusal(NOT_YET))
@@ -178,9 +210,10 @@ impl Core {
     /// Reroutes the job `id`: the old worker's session ends, then a new job starts with its
     /// task, name, ordinal, working folder and taint, and with what the user told the old
     /// worker, on the route, model or depth asked for and recorded with the user's words; then
-    /// the old job is cancelled. The old session ends first, so no more than `MAX_LIVE`
-    /// workers run even for a moment, and the old job ends last, so a fan-out's parent never
-    /// sees all its children end in between. The new job takes the focus.
+    /// the old job is cancelled as `by`, the cancel source of `turn`'s source. The old session
+    /// ends first, so no more than `MAX_LIVE` workers run even for a moment, and the old job
+    /// ends last, so a fan-out's parent never sees all its children end in between. The new
+    /// job takes the focus.
     ///
     /// FIXME(#3): the old transcript is not attached yet: sessions run with no session
     /// persistence, so there is nothing to resume, and the harness keeps no transcript to
@@ -190,6 +223,7 @@ impl Core {
         &mut self,
         cx: &mut Cx<'_>,
         turn: TurnId,
+        by: CancelSource,
         id: JobId,
         ask: Ask,
     ) -> Result<ToolResult, ToolResult> {
@@ -224,7 +258,7 @@ impl Core {
             taint: old.taint.clone(),
         };
         let started = self.start_worker(cx, worker, &routed);
-        self.cancel(cx, id, CancelSource::Voice);
+        self.cancel(cx, id, by);
         // The room was checked above and the old session freed a worker's place, so the new
         // job starts; were it refused, the old one has stopped, and the brain hears so.
         let job = started.ok_or_else(|| {
@@ -234,12 +268,19 @@ impl Core {
         Ok(text_result(text, false, None))
     }
 
-    /// A spoken "cancel", with the words naming the job or none. Eileen says why when the
-    /// words name no job, asks which when several fit, and says that an app's own work goes
-    /// on when she only tracked it; a bare "cancel" with no job open says nothing.
-    pub(crate) fn cancel_spoken(&mut self, cx: &mut Cx<'_>, turn: TurnId, target: Option<&JobRef>) {
+    /// A "cancel" on the fast path, with the words naming the job or none, recorded as `by`,
+    /// the cancel source of `turn`'s source. Eileen says why when the words name no job, asks
+    /// which when several fit, and says that an app's own work goes on when she only tracked
+    /// it; a bare "cancel" with no job open says nothing.
+    pub(crate) fn cancel_spoken(
+        &mut self,
+        cx: &mut Cx<'_>,
+        turn: TurnId,
+        by: CancelSource,
+        target: Option<&JobRef>,
+    ) {
         let line = match self.jobs.registry.pick(target, self.announced(cx.now)) {
-            Pick::One(id) => self.cancel_named(cx, id, CancelSource::Voice).map(str::to_owned),
+            Pick::One(id) => self.cancel_named(cx, id, by).map(str::to_owned),
             Pick::Ask(ids) => Some(self.which_one(&ids)),
             Pick::Nothing => target.map(|_| NOT_FOUND.to_owned()),
         };
