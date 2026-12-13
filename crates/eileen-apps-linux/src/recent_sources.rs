@@ -1,8 +1,9 @@
 //! [`LinuxRecent`]: `eileen-platform`'s `RecentSources` over `recently-used.xbel`. `recent` is
 //! [`RecentlyUsed::recent`], whose doc gives the rules, read with std file reads on a thread of
-//! its own (the `bounded` module's rules): no bus, so no bridge. Its
-//! [`FileError`](crate::FileError) becomes its `PlatformError` twin, and each [`RecentItem`] the
-//! trait's.
+//! its own (the `bounded` module's rules): no bus, so no bridge. `watch` is the `recent` module's
+//! watch, started on such a thread too, since it sets its inotify watches and reads the list
+//! before it answers. A [`FileError`](crate::FileError) becomes its `PlatformError` twin, and
+//! each [`RecentItem`] the trait's.
 //!
 //! The trait's item keeps the app's name as a plain `String`, so the `Untrusted` mark the crate's
 //! item gives it, as another app wrote it, ends here. The name is sanitized first
@@ -13,10 +14,13 @@
 //! trimmed: what leaves holds no control, bidirectional or invisible formatting character, and a
 //! name left empty is no name.
 
+use std::path::PathBuf;
+
 use eileen_contracts::desktop::sanitize;
 use eileen_platform::{self as platform, PlatformError, RecentSources, RgbaImage, Subscription};
 
 use crate::bounded;
+use crate::recent::WATCHING;
 use crate::{RecentItem, RecentlyUsed};
 
 /// How many characters of an app's name are kept.
@@ -24,8 +28,6 @@ const APP_NAME_CHARS: usize = 512;
 
 /// What `recent` names when its read passes its deadline.
 const RECENT: &str = "recent files";
-/// What `watch` names as unavailable.
-const WATCH: &str = "watching recent files";
 /// What `thumbnail` names as unavailable.
 const THUMBNAIL: &str = "a recent file's thumbnail";
 
@@ -36,8 +38,12 @@ const THUMBNAIL: &str = "a recent file's thumbnail";
 ///   server hangs can hold the read, so it runs on a thread of its own: past
 ///   `eileen_dbus_linux::DEFAULT_DEADLINE`, as a D-Bus call would be, the call answers
 ///   `DeadlineExceeded` naming the recent files and leaves the read to its thread.
-/// - `watch` is `Unavailable` until phase L2 watches the file with `inotify` (docs/LINUX.md
-///   section 4).
+/// - `watch` calls the sink, on a thread of the watch's own, with each item the list gains under
+///   `roots`, or holds at a newer time, as GTK or KIO adds the files apps open or save: the
+///   `recent` module's watch, whose doc gives the rules. Its start, which sets the inotify
+///   watches and reads the list, has the same bound as `recent`, and past it the call answers
+///   `DeadlineExceeded` naming the watch; a start that ends later drops its subscription, which
+///   ends the watch. Dropping the subscription ends it too.
 /// - `thumbnail` is `Unavailable` until phase L2 reads the freedesktop thumbnail cache.
 #[derive(Debug, Clone)]
 pub struct LinuxRecent {
@@ -60,13 +66,15 @@ impl RecentSources for LinuxRecent {
         Ok(items.into_iter().map(to_platform).collect())
     }
 
-    /// `Unavailable` until phase L2 brings `inotify`.
     fn watch(
         &self,
-        _roots: &[String],
-        _sink: Box<dyn Fn(platform::RecentItem) + Send + Sync>,
+        roots: &[String],
+        sink: Box<dyn Fn(platform::RecentItem) + Send + Sync>,
     ) -> Result<Subscription, PlatformError> {
-        Err(PlatformError::Unavailable { what: WATCH })
+        let list = self.list.clone();
+        let roots = roots.iter().map(PathBuf::from).collect();
+        let sink = move |item| sink(to_platform(item));
+        Ok(bounded::read(WATCHING, None, move || list.watch(roots, sink))??)
     }
 
     /// `Unavailable` until phase L2 reads the thumbnail cache.
