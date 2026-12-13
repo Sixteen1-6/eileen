@@ -950,7 +950,6 @@ impl Workers {
             WorkerCmd::Start(_) => {
                 let init = WorkerEvent::Init {
                     session_id: format!("sim-{session}"),
-                    pid: 4_000,
                     model: "sim-model".to_owned(),
                     tools: vec!["Write".to_owned()],
                     mcp_servers: vec!["eileen".to_owned()],

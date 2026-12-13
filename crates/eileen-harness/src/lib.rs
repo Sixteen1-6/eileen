@@ -164,7 +164,7 @@
 //!   arrives, so both drivers get readiness from the `initialize` and `mcp_status` control
 //!   requests, which it answers before any user line, and the D77 memory check runs at the
 //!   first turn's init (the amendment of 2026-11-01, #161). The core binds on
-//!   `WorkerEvent::Init` until the follow-up `wp3/worker-ready` adds `WorkerEvent::Ready` and
+//!   `WorkerEvent::Init` until the follow-up `wp3/worker-ready` sends `WorkerEvent::Ready` and
 //!   `WorkerEvent::Refused` and moves the core's bind to `Ready`, so a live job does not bind
 //!   until then (`FIXME(#5)` in `worker` and `worker::claude`).
 //! - The CLI's `initialize` reply carries the signed-in account, so the shared driver checks
