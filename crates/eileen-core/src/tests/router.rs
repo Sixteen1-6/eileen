@@ -4,6 +4,7 @@
 
 use eileen_contracts::bus::BusEvent;
 use eileen_contracts::config::KindRouting;
+use eileen_contracts::core_io::{ActivityEvent, Input};
 use eileen_contracts::jobs::{JobKind, Route};
 use serde_json::{Value, json};
 
@@ -34,6 +35,17 @@ fn deep_answer() -> Value {
     let mut args = job_args("deep_answer", "the sky question");
     args["depth"] = json!("deep");
     args
+}
+
+#[test]
+fn an_override_heard_during_a_call_keeps_the_model_without_recording_the_words() {
+    let mut h = Harness::new();
+    h.step(Input::Activity(ActivityEvent::MicInUseElsewhere(true)));
+    let mut asked = job_args("research", "the price check");
+    asked["model"] = json!("fast");
+    let (model, _, words) = route(&mut h, "Eileen, use the fast model", asked);
+    assert_eq!(model, "fast", "the named request still works");
+    assert_eq!(words, None, "the transcript stays out of the job");
 }
 
 #[test]

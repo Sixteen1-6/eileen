@@ -2,15 +2,15 @@
 //! one `BrainCmd::Turn` to the primary slot with the transcript and any heard prefix, the
 //! streamed text cut into clauses and spoken as one utterance, and `TurnDone`. Text is accepted
 //! only for the turn in flight and from the instance it was sent to. A reply Eileen cannot say
-//! aloud, because the microphone is muted, speech is down or the speech process made no clause
+//! aloud, because of a call, mute, a speech outage or the speech process making no clause
 //! of it, is shown on the HUD from there to its end (section 6.3); a reply muted while Eileen
 //! speaks it goes on there from what the user had not heard.
 //!
 //! The core keeps the authority it sent each turn with: a job starts only from the turn in
-//! flight and with that authority, never with what a tool call claims (section 2.3). A turn that
-//! replaces one still unanswered holds both utterances with the weaker of their authorities, so
-//! an `eileen say` request never rides on a later spoken turn's authority (section 2.12) and
-//! neither request is dropped.
+//! flight and with that authority, never with what a tool call claims (section 2.3). If a new
+//! turn carries forward an unanswered request, it takes the weaker authority of the two, so an
+//! `eileen say` request never rides on a later spoken turn's authority (section 2.12). Words
+//! heard on a call go to the brain once and are never carried forward (section 2.8).
 
 use eileen_contracts::bus::SpeakCause;
 use eileen_contracts::config::{Humor, Verbosity};
@@ -20,6 +20,7 @@ use eileen_contracts::ids::{JobId, SpeakId, TurnId};
 use eileen_contracts::jobs::{Depth, TurnAuthority};
 
 use crate::clauses::Cutter;
+use crate::route::Routed;
 use crate::speech::{AfterStop, Owner};
 use crate::{Core, Cx, turn_ctx};
 
@@ -34,6 +35,14 @@ pub(crate) struct Brain {
     live: Option<Live>,
 }
 
+/// The core keeps no words from a call, even for a job override or a replacement turn. A call
+/// turn holds its words only while it waits for a stop report, and drops them once sent.
+#[derive(Debug)]
+enum Transcript {
+    DuringCall { unsent: Option<String> },
+    Words(String),
+}
+
 /// A brain turn. Only a turn already sent is installed in `Brain::live`.
 #[derive(Debug)]
 pub(crate) struct Live {
@@ -42,8 +51,7 @@ pub(crate) struct Live {
     instance: Option<u32>,
     /// The authority the core sent the turn with.
     authority: TurnAuthority,
-    /// The user's words it holds, for a turn that replaces it before it answered.
-    transcript: String,
+    transcript: Transcript,
     /// The depth the user's words set, an L1 override such as "think hard about this".
     depth: Option<Depth>,
     /// The job just announced when the user spoke, even if the brain answers later.
@@ -65,7 +73,10 @@ impl Brain {
 
     /// The user's words the turn in flight holds, for an override it passes on.
     pub(crate) fn live_words(&self) -> Option<&str> {
-        self.live.as_ref().map(|live| live.transcript.as_str())
+        match &self.live.as_ref()?.transcript {
+            Transcript::Words(words) => Some(words),
+            Transcript::DuringCall { .. } => None,
+        }
     }
 
     /// The depth the user's words set for the turn in flight (its L1 override), which a
@@ -81,30 +92,48 @@ impl Brain {
 }
 
 impl Core {
+    /// Whether the brain request in flight, or the one waiting for a stop report, came from a
+    /// call, even if the call has ended.
+    pub(crate) fn brain_during_call(&self) -> bool {
+        let waiting = match &self.after_stop {
+            Some(AfterStop::Brain(live)) => Some(live),
+            _ => None,
+        };
+        self.brain
+            .live
+            .as_ref()
+            .or(waiting)
+            .is_some_and(|live| matches!(live.transcript, Transcript::DuringCall { .. }))
+    }
+
     /// Sends `turn` to the primary brain, with the depth the user's words set, if any. A turn
-    /// still in flight is interrupted, and when it had not answered yet the new turn holds
-    /// both utterances, with the weaker authority, either one's depth and the job the
-    /// first utterance referred to.
+    /// still in flight is interrupted, and when it had not answered yet and kept its transcript
+    /// the new turn holds both utterances, with the weaker authority, either one's depth and
+    /// the job the first utterance referred to.
     pub(crate) fn send_brain_turn(
         &mut self,
         cx: &mut Cx<'_>,
-        turn: TurnId,
-        transcript: &str,
-        authority: TurnAuthority,
+        routed: Routed<'_>,
         depth: Option<Depth>,
     ) {
-        let unanswered = self.interrupt_reply(cx).filter(|old| old.speak.is_none());
+        let Routed { turn, text, authority, during_call } = routed;
+        let unanswered = self.interrupt_reply(cx).filter(|old| old.speak.is_none() && !old.on_hud);
         // `Ambient` orders after `Addressed`, so the larger is the weaker.
-        let (words, authority, depth, announced) = match unanswered {
-            Some(old) => (
-                format!("{} {transcript}", old.transcript),
+        let (words, authority, depth, announced) = if let Some(old) = unanswered
+            && let Transcript::Words(first) = old.transcript
+        {
+            (
+                format!("{first} {text}"),
                 old.authority.max(authority),
                 depth.or(old.depth),
                 old.announced,
-            ),
-            None => (transcript.to_owned(), authority, depth, self.announced(cx.now)),
+            )
+        } else {
+            (text.to_owned(), authority, depth, self.announced(cx.now))
         };
-        if !self.turns.muted() {
+        if during_call || self.turns.mic_in_use_elsewhere() {
+            self.hud.clear();
+        } else if self.turns.audio_allowed() {
             cx.push(turn_ctx(turn), Effect::Audio(AudioCmd::Earcon(Earcon::Routed)));
         }
         self.turns.think(turn);
@@ -112,7 +141,11 @@ impl Core {
             turn,
             instance: None,
             authority,
-            transcript: words,
+            transcript: if during_call {
+                Transcript::DuringCall { unsent: Some(words) }
+            } else {
+                Transcript::Words(words)
+            },
             depth,
             announced,
             cutter: Cutter::default(),
@@ -130,7 +163,13 @@ impl Core {
     /// Only now is the prefix final and the turn allowed to receive text or request a job.
     pub(crate) fn start_brain_turn(&mut self, cx: &mut Cx<'_>, mut next: Live) {
         let heard = self.turns.take_heard();
-        let message = self.message(&next.transcript, heard.as_deref());
+        let message = match &mut next.transcript {
+            Transcript::Words(words) => self.message(words, heard.as_deref()),
+            // Sent once, then forgotten.
+            Transcript::DuringCall { unsent } => {
+                self.message(&unsent.take().unwrap_or_default(), heard.as_deref())
+            }
+        };
         let Live { turn, authority, .. } = next;
         let turn_cmd = BrainCmd::Turn { slot: BrainSlot::Primary, turn, message, authority };
         cx.push(turn_ctx(turn), Effect::Brain(turn_cmd));
@@ -250,7 +289,8 @@ impl Core {
         if live.silenced {
             return;
         }
-        if live.on_hud || !can_speak {
+        // The first complete clause can arrive after the call.
+        if live.on_hud || !can_speak || matches!(live.transcript, Transcript::DuringCall { .. }) {
             let text = clauses.join(" ");
             if text.trim().is_empty() {
                 return;
