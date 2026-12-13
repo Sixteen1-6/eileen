@@ -1,7 +1,7 @@
 //! The Darwin calls the shell makes, all in libSystem: `sysctlbyname` for sizes, swap and the
 //! processor, `host_statistics64` for the VM counters, `host_statistics` for the CPU ticks,
-//! `statfs` for a volume and `gethostuuid` for the platform UUID. Each becomes a safe function
-//! that answers `PlatformError`.
+//! `statfs` for a volume, libproc for the process list and `gethostuuid` for the platform UUID.
+//! Each becomes a safe function that answers `PlatformError`.
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::io;
@@ -14,6 +14,7 @@ use eileen_platform::PlatformError;
 
 use crate::memory::Pages;
 use crate::probe::{CpuTicks, Volume};
+use crate::processes::Process;
 
 /// `errno`'s `EPERM` and `EACCES`: a sandbox may deny the swap query with either.
 const DENIED: [i32; 2] = [1, 13];
@@ -27,8 +28,8 @@ struct Timespec {
     nanoseconds: i64,
 }
 
-// From mach/mach_init.h, mach/mach_host.h, mach/mach_port.h, sys/sysctl.h and unistd.h. Mach
-// port names and counts are 32-bit even on a 64-bit host.
+// From mach/mach_init.h, mach/mach_host.h, mach/mach_port.h, sys/sysctl.h, libproc.h and
+// unistd.h. Mach port names and counts are 32-bit even on a 64-bit host.
 unsafe extern "C" {
     fn mach_host_self() -> u32;
     static mach_task_self_: u32;
@@ -44,6 +45,8 @@ unsafe extern "C" {
         new_len: usize,
     ) -> i32;
     fn gethostuuid(id: *mut u8, wait: *const Timespec) -> i32;
+    fn proc_listallpids(buffer: *mut c_void, buffer_size: i32) -> i32;
+    fn proc_pidinfo(pid: i32, flavor: i32, arg: u64, buffer: *mut c_void, size: i32) -> i32;
 }
 
 /// `struct statfs` in sys/mount.h with 64-bit inodes, the only layout on arm64 (where the
@@ -68,6 +71,74 @@ struct StatFs {
     flags_ext: u32,
     reserved: [u32; 7],
 }
+
+/// `MAXCOMLEN` in sys/param.h: the short command name's buffer.
+const MAXCOMLEN: usize = 16;
+
+/// `struct proc_bsdinfo` in `sys/proc_info.h`. The name buffers are bytes, as Darwin's `char`.
+#[repr(C)]
+struct ProcBsdInfo {
+    flags: u32,
+    status: u32,
+    exit_status: u32,
+    pid: u32,
+    ppid: u32,
+    uid: u32,
+    gid: u32,
+    real_uid: u32,
+    real_gid: u32,
+    saved_uid: u32,
+    saved_gid: u32,
+    reserved: u32,
+    /// The executable's name, cut to 16 bytes.
+    command: [u8; MAXCOMLEN],
+    /// The longer name, empty when none is registered.
+    name: [u8; 2 * MAXCOMLEN],
+    open_files: u32,
+    pgid: u32,
+    job_count: u32,
+    tty_device: u32,
+    tty_pgid: u32,
+    nice: i32,
+    start_seconds: u64,
+    start_microseconds: u64,
+}
+
+/// `struct proc_taskinfo` in `sys/proc_info.h`.
+#[repr(C)]
+struct ProcTaskInfo {
+    virtual_bytes: u64,
+    resident_bytes: u64,
+    total_user: u64,
+    total_system: u64,
+    threads_user: u64,
+    threads_system: u64,
+    policy: i32,
+    faults: i32,
+    pageins: i32,
+    cow_faults: i32,
+    messages_sent: i32,
+    messages_received: i32,
+    syscalls_mach: i32,
+    syscalls_unix: i32,
+    context_switches: i32,
+    threads: i32,
+    running: i32,
+    priority: i32,
+}
+
+/// `struct proc_taskallinfo`, what `PROC_PIDTASKALLINFO` fills.
+#[repr(C)]
+struct ProcTaskAllInfo {
+    bsd: ProcBsdInfo,
+    task: ProcTaskInfo,
+}
+
+/// The most pids one scan reads. `kern.maxproc` is a few thousand on a Mac.
+const MAX_PIDS: usize = 16_384;
+
+/// Room for processes started between the count and the list.
+const PID_SLACK: usize = 64;
 
 /// The calling thread's `errno`, as `PlatformError::Os` for `call`.
 fn os_error(call: &'static str) -> PlatformError {
@@ -331,6 +402,56 @@ pub(crate) fn vm_pages() -> Result<Pages, PlatformError> {
     Ok(vm.pages())
 }
 
+/// Every process this user may read, at most [`MAX_PIDS`] of them. libproc lists every pid,
+/// but answers `PROC_PIDTASKALLINFO` for another user's process only to root (xnu's
+/// `proc_info.c` checks the same user), so those, and any process that exits during the scan,
+/// are left out.
+pub(crate) fn processes() -> Result<Vec<Process>, PlatformError> {
+    // SAFETY: a null buffer with size zero asks only for the number of pids.
+    let estimate = unsafe { proc_listallpids(std::ptr::null_mut(), 0) };
+    let estimate = usize::try_from(estimate).map_err(|_| os_error("proc_listallpids"))?;
+    let mut pids = vec![0_i32; estimate.saturating_add(PID_SLACK).min(MAX_PIDS)];
+    let bytes = i32::try_from(size_of_val(pids.as_slice()))
+        .map_err(|_| PlatformError::Invalid { what: "pid list", detail: "size".into() })?;
+    // SAFETY: pids is writable for bytes bytes, and the call writes no more than that.
+    let count = unsafe { proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+    let count = usize::try_from(count).map_err(|_| os_error("proc_listallpids"))?;
+    pids.truncate(count);
+    Ok(pids.into_iter().filter_map(process).collect())
+}
+
+/// One process's pid, parent, name and resident size, or `None` when libproc refuses it.
+fn process(pid: i32) -> Option<Process> {
+    const PROC_PIDTASKALLINFO: i32 = 2;
+    let mut info = std::mem::MaybeUninit::<ProcTaskAllInfo>::zeroed();
+    let size = i32::try_from(size_of::<ProcTaskAllInfo>()).ok()?;
+    // SAFETY: info is writable for size bytes, one proc_taskallinfo, the layout flavor 2 fills.
+    let written =
+        unsafe { proc_pidinfo(pid, PROC_PIDTASKALLINFO, 0, info.as_mut_ptr().cast(), size) };
+    if written != size {
+        return None;
+    }
+    // SAFETY: the call wrote the whole struct; zeroed memory is valid for every field anyway.
+    let info = unsafe { info.assume_init() };
+    let name = if info.bsd.name.first().is_some_and(|&byte| byte != 0) {
+        c_text(&info.bsd.name)
+    } else {
+        c_text(&info.bsd.command)
+    };
+    Some(Process {
+        pid: info.bsd.pid,
+        ppid: info.bsd.ppid,
+        name,
+        resident_bytes: info.task.resident_bytes,
+    })
+}
+
+/// A fixed C string buffer's text up to its first NUL, decoded lossily.
+fn c_text(bytes: &[u8]) -> String {
+    let text = bytes.split(|&byte| byte == 0).next().unwrap_or_default();
+    String::from_utf8_lossy(text).into_owned()
+}
+
 /// The platform UUID's 16 bytes, waiting at most `wait` for `IOKit` to publish it. The kernel's
 /// `gethostuuid` reads `IOPlatformUUID` from the platform expert (xnu's `sys_generic.c` and
 /// `IOBSDGetPlatformUUID`), the value `ioreg` shows. A zero wait would mean "for ever" to the
@@ -369,6 +490,20 @@ mod tests {
         assert_eq!(offset_of!(super::StatFs, blocks_available), 24, "f_bavail");
         assert_eq!(offset_of!(super::StatFs, fs_type_name), 72, "f_fstypename");
         assert_eq!(offset_of!(super::StatFs, flags_ext), 2_136, "f_flags_ext");
+    }
+
+    #[test]
+    fn the_process_info_has_libprocs_layout() {
+        assert_eq!(size_of::<super::ProcBsdInfo>(), 136, "struct proc_bsdinfo bytes");
+        assert_eq!(offset_of!(super::ProcBsdInfo, ppid), 16, "pbi_ppid");
+        assert_eq!(offset_of!(super::ProcBsdInfo, command), 48, "pbi_comm");
+        assert_eq!(offset_of!(super::ProcBsdInfo, name), 64, "pbi_name");
+        assert_eq!(size_of::<super::ProcTaskInfo>(), 96, "struct proc_taskinfo bytes");
+        assert_eq!(offset_of!(super::ProcTaskInfo, resident_bytes), 8, "pti_resident_size");
+        assert_eq!(size_of::<super::ProcTaskAllInfo>(), 232, "struct proc_taskallinfo bytes");
+        assert_eq!(offset_of!(super::ProcTaskAllInfo, task), 136, "ptinfo");
+        assert_eq!(super::c_text(b"Safari\0\0junk"), "Safari", "up to the first NUL");
+        assert_eq!(super::c_text(b"full"), "full", "no NUL at all");
     }
 
     #[test]

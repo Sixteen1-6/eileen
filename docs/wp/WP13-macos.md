@@ -82,6 +82,8 @@ libSystem alone. The crate is Apple silicon only, since the layouts it reads are
 OS build, memory, the data volume and the CPU load, again through libSystem. The GPU,
 power, displays, Low Power Mode and disk media are named in `degraded` until a framework
 is linked.
+`SystemMemory` also names the largest process outside Eileen's own tree, read through
+`libproc`, so admission can name what crowds a job out.
 
 ## Surprises
 
