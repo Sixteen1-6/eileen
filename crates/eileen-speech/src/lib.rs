@@ -1,10 +1,9 @@
 //! Eileen's speech process (BUILD.md sections 2.8, 3.3.7 and 4.2): voice activity, streaming
 //! recognition, end of turn, synthesis with the phrase cache, voices and cloning, the speaker
 //! check, the embedding model, and the speech pipe to the core. A lib and the `eileen-speech`
-//! binary. WP4 builds it in parts: the pipe's protocol (`pipe`), the end-of-turn rules (`turn`)
-//! and the `speech_frame` fuzz entry are real, and the binary still says it is not built yet.
-//!
-//! The library's `turn` module combines detector votes with transcript cues and silence.
+//! binary. WP4 builds it in parts: the pipe's protocol (`pipe`), listening on a source
+//! (`listen`), the end-of-turn rules (`turn`) and the `speech_frame` fuzz entry are real, and the
+//! binary still says it is not built yet.
 //!
 //! # Owns
 //!
@@ -39,6 +38,8 @@
 //! - `turn::Turn` counts silence in the source's audio. One detector vote per pause can end
 //!   a turn early only when the partial has words and ends without a continuation cue.
 //!   A break in capture must reset the turn, including its audio and its vote.
+//! - A turn's ID is minted at the first window of the 8-window run that opens it; the recognizer
+//!   hears only speech, each onset after up to 320 ms before it, and nothing between turns.
 //!
 //! # Boundaries
 //!
@@ -80,6 +81,8 @@
 
 #![forbid(unsafe_code)]
 
+#[expect(dead_code, reason = "the stages behind the pipe listen through it once they land")]
+mod listen;
 #[expect(dead_code, reason = "later speech stages consume the turn decisions and model reports")]
 mod turn;
 
