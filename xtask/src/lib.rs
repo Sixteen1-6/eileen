@@ -11,7 +11,7 @@
 //!   `mesh-hosts` with `xtask/data/mesh-denied-hosts.txt`) and `pr-meta` (checks 7, 8, 30 and
 //!   the fix half of 19), with the path classes of section 4.6.
 //! - `check`, `test`, `clippy`, `build`, `insta`, `ci`, `pre-push`, `sim`, `setup`, `slots`,
-//!   `desktop-lock`, `fetch-native` (the native table) and `lock`.
+//!   `desktop-lock`, `fetch-native` (the native table), `lock` and `tidy denylist-add`.
 //!
 //! # Does not own
 //!
@@ -92,6 +92,7 @@ mod machine;
 mod pr_meta;
 mod repo;
 mod sha256;
+mod tidy;
 mod workflows;
 
 /// Entry points shared by the Linux fuzz targets and corpus replay on every OS.
@@ -164,6 +165,9 @@ where
         Ok(cli::Command::DesktopLock(options)) => machine::desktop_lock(options, out),
         Ok(cli::Command::FetchNative(options)) => machine::fetch_native(options, out),
         Ok(cli::Command::Lock) => machine::lock(out),
+        Ok(cli::Command::TidyDenylistAdd) => {
+            tidy::denylist_add(&repo_root(), &mut io::stdin().lock(), tidy::interactive(), out)
+        }
         Ok(cli::Command::Later { name, when }) => {
             writeln!(
                 out,

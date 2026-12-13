@@ -32,6 +32,7 @@ records when they exist.
 | 9 | `wp0/machine-contracts` | Pull request #191 supplies the machine profile contracts and fixtures for WP1, WP2, WP4, WP7, WP8, WP10 and WP13 (section 2.16, decision D76). Acceptance 13 passed on 3573cea. The 2026-12-12 merge of `main` at 105f6a3 needs a fresh CI run. |
 | 10 | `wp0/public-docs-fixture` | Check 11's fixture for acceptance 8, from 2026-12-12: the config assertion `workflows::tests::public_docs` (the lint on, every member inheriting it, the doc step denying warnings and blocking `all-green`, each rule failing alone on a fixture) and the end-to-end `it::public_docs`, `cargo doc` with ci.yml's flags over a scratch crate with the workspace's lints, failing on one undocumented public function and passing it documented. It takes about a second, so it runs on every pull request instead of waiting for `nightly.yml` |
 | 11 | `claude/project-thread-o80c2e` | Check 12 for acceptance 8, from 2026-12-13: `lint-repo` parses `docs/DECISIONS.md` against the grammar of its records, with a failing fixture for each rule in `lint_repo::decisions::tests`. Amendment #284 first moved D77's open parts inside its Status note, the one record of 92 outside the grammar |
+| 12 | `claude/project-thread-o80c2e` | `cargo xtask tidy denylist-add`, from 2026-12-13: names on standard input become salted hashes in `xtask/tidy/denylist.toml`, which check 6 then denies, with fixtures in `xtask::tidy::tests`. The list stays empty until the owner seeds it |
 
 `wp0/ci-bootstrap` holds the workspace root with the pins of section 4.1, the configuration of
 section 4b, `ci.yml` (`plan`, `hygiene`, `logic-linux`, `windows-clippy`, `windows-test`,
@@ -258,6 +259,19 @@ Numbers are sequential, each record one above the last, except across numbers th
 amendment holds its numbers until it merges: D87 and D88 belong to #169, and D89 to D94 merged
 after it opened, so the file lists 87 and 88. A typed jump such as D940 for D95 still fails. The
 check is not in CI yet, like the rest of `lint-repo`.
+
+`cargo xtask tidy denylist-add` (`xtask/src/tidy.rs`) reads names from standard input, one per
+line, and adds the salted SHA-256 of each to `xtask/tidy/denylist.toml` with the hash check 6
+uses, so a listed name fails `lint-repo` in the text check 6 scans and the list never holds it. It
+takes no arguments, so a name never lands in shell history, and no error repeats an argument. It
+refuses by line number alone a line that check 6 could never match (no words, or more than its
+longest phrase) and a line that is not UTF-8 or holds `?`, U+FFFD or a control character, the
+marks a shell's re-encoding leaves, which would otherwise store the hash of a fragment. It keeps
+the file's leading comment, refuses a list with a comment elsewhere that a rewrite would drop,
+writes through a staging file only when something was added, and reports counts (added, already
+listed, repeated in the input), never names. Seeding the real entries still waits for the owner,
+who says each name in chat for an agent to pipe in on the owner's machine; this file will then
+record how many entries were added.
 
 `wp12/node-lane` amends WP0's workflow and xtask for [Mesh](../BUILD.md#613-wp12-mesh-agents-on-every-computer).
 The lane skips its checks until the subtree arrives. The import needs the retained package
