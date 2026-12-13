@@ -10,10 +10,11 @@
 
 use serde_json::{Map, Value};
 
+use crate::ops;
 use crate::wire::{
-    self, Activity, EncodeError, Frame, Kind, MAX_FEATURES, MAX_FRAME_BYTES, MAX_ID_BYTES,
-    MAX_MESSAGE_BYTES, MAX_OPEN_QUESTIONS, MAX_TYPE_BYTES, MachineId, Outcome, ParseError, Reply,
-    RequestId, UNREADABLE_ERROR,
+    self, Activity, EncodeError, Frame, Kind, MAX_DAEMON_FRAME_BYTES, MAX_FEATURES,
+    MAX_FRAME_BYTES, MAX_ID_BYTES, MAX_MESSAGE_BYTES, MAX_OPEN_QUESTIONS, MAX_TYPE_BYTES,
+    MachineId, Outcome, ParseError, Reply, RequestId, UNREADABLE_ERROR,
 };
 
 /// The types [`wire::parse`] reads; any other is [`Frame::Other`] or a reply.
@@ -37,7 +38,7 @@ pub fn mesh_daemon_line(data: &[u8]) -> Result<(), &'static str> {
     if wire::parse(data) != parsed {
         return Err("the same frame parsed two ways");
     }
-    match (&parsed, data.len() > MAX_FRAME_BYTES) {
+    match (&parsed, data.len() > MAX_DAEMON_FRAME_BYTES) {
         (Err(ParseError::TooLarge { bytes }), true) if *bytes == data.len() => return Ok(()),
         (_, true) => return Err("a frame past the limit was read"),
         (Err(ParseError::TooLarge { .. }), false) => {
@@ -237,7 +238,7 @@ fn reply_holds(
             if got(payload, "error").is_some() || !kept || !whole {
                 return Err("an answer is not its payload without the request id");
             }
-            Ok(())
+            answer_holds(answer)
         }
         Outcome::Refused { code, message } => {
             let said =
@@ -253,6 +254,100 @@ fn reply_holds(
                 Err("a refusal's message is not the longest start of what the daemon said")
             }
         }
+    }
+}
+
+/// Every typed reading of an answer stays within its bounds and keeps only ids the answer holds.
+fn answer_holds(answer: &Map<String, Value>) -> Result<(), &'static str> {
+    agents_hold(answer)?;
+    if let Ok(recent) = ops::recent(answer) {
+        let max = usize::from(ops::MAX_RECENT);
+        let texts = recent.recaps.iter().chain(&recent.asks);
+        if recent.recaps.len() > max
+            || recent.asks.len() > max
+            || texts.clone().any(|text| text.len() > ops::MAX_TEXT_BYTES || text.trim().is_empty())
+        {
+            return Err("recaps or asks were kept past their limits, or blank");
+        }
+    }
+    creation_holds(answer)?;
+    if let Ok(ops::Input::Rejected { reason, .. }) = ops::input(answer)
+        && reason.len() > ops::MAX_TEXT_BYTES
+    {
+        return Err("a refused input kept a reason past its limit");
+    }
+    let yes = |key| got(answer, key).and_then(Value::as_bool) == Some(true);
+    let close = match (yes("closed"), yes("withoutConversation")) {
+        (false, _) => None,
+        (true, false) => Some(ops::Closed::Kept),
+        (true, true) => Some(ops::Closed::WithoutConversation),
+    };
+    if ops::closed(answer).ok() != close {
+        return Err("a close was read the wrong way round");
+    }
+    if ops::ok(answer).is_ok() != yes("ok") {
+        return Err("a plain yes was read the wrong way round");
+    }
+    Ok(())
+}
+
+/// An agent list keeps exactly the object rows with a usable id, within every limit, and a
+/// row's session and start only whole.
+fn agents_hold(answer: &Map<String, Value>) -> Result<(), &'static str> {
+    let Ok(rows) = ops::agents(answer) else { return Ok(()) };
+    let listed: Vec<&Map<String, Value>> = got(answer, "agents")
+        .and_then(Value::as_array)
+        .map(|rows| rows.iter().filter_map(Value::as_object).collect())
+        .unwrap_or_default();
+    let usable: Vec<&&Map<String, Value>> = listed
+        .iter()
+        .filter(|row| text(row, "id").is_some_and(|id| id_like(id, MAX_ID_BYTES)))
+        .collect();
+    if rows.len() != usable.len() || rows.len() > ops::MAX_AGENTS {
+        return Err("an agent list kept other rows than those with a usable id");
+    }
+    for (row, raw) in rows.iter().zip(usable) {
+        let whole = |key| text(raw, key).filter(|value| value.len() <= MAX_ID_BYTES);
+        let pair = whole("sessionId").zip(whole("createdAt"));
+        let kept = row.row.as_ref().map(|(session, created)| (session.as_str(), created.as_str()));
+        if text(raw, "id") != Some(row.id.as_str())
+            || kept != pair
+            || row.name.len() > ops::MAX_NAME_BYTES
+            || row.engine.len() > MAX_ID_BYTES
+            || row.status.len() > MAX_ID_BYTES
+        {
+            return Err("an agent row changed an id or kept a field past its limit");
+        }
+    }
+    Ok(())
+}
+
+/// A start is read as the agent the answer names, under the key its state puts it, and a
+/// failed start keeps the daemon's code when it is usable.
+fn creation_holds(answer: &Map<String, Value>) -> Result<(), &'static str> {
+    let object = |key| got(answer, key).and_then(Value::as_object);
+    match ops::creation(answer) {
+        Ok(ops::Creation::Created(agent))
+            if object("agent").and_then(|row| text(row, "id")) != Some(agent.as_str()) =>
+        {
+            Err("a start was read as an agent the answer does not name")
+        }
+        Ok(ops::Creation::Unavailable(agent))
+            if text(answer, "createdAgentId") != Some(agent.as_str()) =>
+        {
+            Err("an unavailable start named another agent")
+        }
+        Ok(ops::Creation::Failed { code, detail }) => {
+            let said = object("failure").and_then(|failure| text(failure, "code"));
+            let expected =
+                said.filter(|said| id_like(said, MAX_ID_BYTES)).unwrap_or(UNREADABLE_ERROR);
+            if code.as_str() != expected || detail.len() > ops::MAX_TEXT_BYTES {
+                Err("a failed start changed its code or kept a detail past its limit")
+            } else {
+                Ok(())
+            }
+        }
+        _ => Ok(()),
     }
 }
 
@@ -317,7 +412,7 @@ mod tests {
 
     #[test]
     fn a_frame_past_the_limit_holds() {
-        let bytes = vec![b' '; super::MAX_FRAME_BYTES + 1];
+        let bytes = vec![b' '; super::MAX_DAEMON_FRAME_BYTES + 1];
         assert_eq!(mesh_daemon_line(&bytes), Ok(()), "refused before it is read");
     }
 }
