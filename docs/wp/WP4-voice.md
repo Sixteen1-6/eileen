@@ -103,16 +103,8 @@ The parts of the audio series, in merge order, as each opens:
    an audio frame from a borrowed window, so the ring needs no copy. The `Hello`'s token is a
    `SessionToken`, like the dispatcher pipe's. Evidence: the unit and property tests in
    `eileen_contracts::speech::codec`.
-   The `speech_frame` fuzz entry stays a stub in this part, since the target is `eileen-speech`'s
-   and this part changes only the contracts. Whichever WP4 part lands first after it, from either
-   series, points `eileen_speech::fuzz_entry::speech_frame` at `FrameReader` (all three readers,
-   reporting `Err` when one takes more than it was given, needs more than a PCM body, or returns
-   a different error after its first), with a seed corpus. The entry stays
-   in `eileen-speech`, as BUILD.md section 4.7's table gives the target to WP4, though the parser
-   is in `eileen-contracts`; `fuzz/AGENTS.md` said "the neutral crate that owns the parser", and
-   `amend/wp4-audio-settled` writes there the rule #136 proposed. The audio series' parts changed
-   only `eileen-audio`, so the entry is still WP0's stub; the speech series' first part, which
-   changes `eileen-speech`, points it at `FrameReader` with the seed corpus.
+   The codec stays in `eileen-contracts`. WP4 owns its fuzz target in `eileen-speech`
+   (BUILD.md section 4.7).
 2. `wp4/s1-audio-transport` (#140, merged 2026-11-01): defines what WP2's
    `wp2/speech-transport` builds against, so it merges early. In `eileen-audio`: the `SpeechTransport` trait (`accept` a verified connection
    within a deadline, `close` one the component is done with), with std types only, as section
@@ -215,6 +207,10 @@ The parts of the audio series, in merge order, as each opens:
    `eileen_audio::energy::tests` (the window assembly, the detector's rules, and both inside
    `allocation_counter::measure`). Acceptance 1's transcript-level check needs the recognizer
    and comes after both series (W2).
+   In `wp4/s1-audio-barge-windows` (acceptance 15), `EnergyFallback` returns one `BargeInWindow`
+   per speech window over playback while disconnected. `energy::tests` checks runs across and
+   after window 255, and `aec::tests` checks a command over a long reply in `RoomMixer`. The
+   component still needs to pass in the playing utterance and forward the events to the core.
 8. `wp4/s1-audio-link` (#164, merged 2026-11-07): the connection half of the component.
    `eileen_audio::component` now returns the audio component, which takes the audio and speech
    effect families, captures
@@ -271,12 +267,71 @@ The amendment after the connection part:
   (`fuzz/AGENTS.md` and `fuzz/README.md`, #136). Evidence: the sources each change cites, read
   on `main`, listed in its pull request.
 
+`wp4/fuzz-speech-frame` feeds each input to all three `FrameReader` modes in pieces. At each
+accepted header it checks the declared length against the kind's limit before feeding any
+body bytes. Audio must be exactly 1024 bytes and heartbeats must be empty. The reader must
+make progress within the bytes supplied and keep its first error. Each complete frame must
+encode and decode to the same value, since JSON spacing can change. In `eileen-speech`,
+`it::fuzz_corpus` replays the seeds and any regressions and checks a byte-for-byte round trip
+for one seed of every kind. The ten-minute Linux fuzz run for acceptance 8 is still due.
+
 The speech series has not opened yet. When it does, `tts.synth` cannot take its remote `speak`
 parent from the command frame, since the audio component sends `span` 0 until the plan settles
 how the core's span id reaches it; so the series builds no span against that parent before then,
 which would fail the span-parent check in every simulation run.
 
+Since that planning note, work has begun on two parts of the speech series.
+
+- The speech pipe part (#289, open; begun on `wp4/s1-speech-pipe`, whose fuzz entry and
+  corpus merged on their own as #229): the protocol half of the speech process's end of the
+  pipe. In `eileen-speech`, crate-private until the binary runs it: `pipe::PipeEnd`, the
+  protocol of one connection with no I/O and no clock (the `Hello` first, the core's frames
+  read with `FrameReader::for_speech`, the newest audio frame read, one `Pong` for the `Ping`s
+  of a read with that frame's number and the open turn, its own `Ping`); `pipe::Stages`, what
+  sits behind the pipe (the models or the transcript stub), which takes each audio frame and
+  command in order and answers through `Replies` with events and PCM stamped with the audio
+  frame they follow; and `pipe::serve`, which runs one connection over any byte stream,
+  reading and writing on one task so neither waits for the other, with a `Ping` every second,
+  writes of at most 64 KiB, at most 2 MiB waiting for the core before the stages take no more
+  frames, reading stops, no `Ping` is added and `Replies` refuses more, and a typed end
+  (`PipeError`) when the codec refuses a frame, when the core takes no byte for 2 s while some
+  wait, when it sends nothing for 5 s while the speech end reads, or when it closes partway
+  through a frame. Evidence: the unit tests in
+  `eileen_speech::pipe::tests`, over an in-memory duplex on paused tokio time, the test
+  playing the core with the contracts' codec. Still to come, in the order planned: the
+  binary's run (the token and the core's process id from the environment, the check of the
+  pipe's server through `eileen_supervisor::ipc`, connecting once it listens, serving, and
+  exiting when the core closes the connection); the transcript-injection stub as the first
+  `Stages`, which waits for the plan to give `eileen-speech --stub <file>` a format (below);
+  then voice activity with turn IDs and barge-in windows, Nemotron, end of turn wired to
+  `turn::Turn`, and Kokoro with its front end, the last of them as `wp4/s1-speech`.
+- `wp4/s1-speech-turn` (#231, merged 2026-12-12) covers the neutral part of acceptance 4
+  (sections 2.2 and 2.8).
+  In `eileen-speech`, one `turn::Turn` per source keeps up to eight seconds of audio. It
+  asks a `TurnDetector` once per pause after 200 ms of silence. The vote can end a turn
+  only when the latest partial contains words and ends without a continuation cue.
+  A missing partial gets up to 1.2 s to arrive. The silence cap is 1.2 s, or 2.5 s
+  after a continuation. A revision can change the cap without restarting the pause.
+  With 32 ms frames the first eligible windows end at 224, 1,216 and 2,528 ms.
+  In `turn::tests`, 14 synthetic partials, including "Save that as" and "What's the best
+  place to eat near", stay open through 2,496 ms with a scripted 98 percent vote and
+  finish 224 ms after speech stops again. With the same vote, "What am I looking at?"
+  and "open the file I was working on" finish at 224 ms. "I was working on" still waits
+  for an object. A word needs a letter or number, so `___` gets the ordinary cap,
+  `jump to _` keeps the longer cap and `save_as` stays one word. The tests also cover
+  late words, resumed speech, a capture break and the eight-second limit. The detector
+  and recognizer still need wiring to the models and the pipe. The synthetic audio
+  check with real models and the owner's consented recordings remain open. Recordings
+  stay on the owner's PC.
+
 ## Surprises
+
+- The `speech_frame` target found a `Hello` that reads but cannot be written (#227). Serde accepts
+  a one-element JSON array as the body. With 245 ASCII bytes in the token the array takes
+  249 bytes, but the object the encoder writes takes 257, one over `HELLO_BODY_MAX`.
+  `it::fuzz_corpus::the_entry_reports_a_hello_that_outgrows_its_limit` pins both decodes,
+  the 256-byte object for a 244-byte token and the encoder's `BadLength` for 245 bytes.
+  The target reports the latter as a failed round trip. The codec is unchanged.
 
 - `assert_no_alloc`, the observability report's reference design, is BSD-1-Clause, which
   `deny.toml`'s allow list lacks, and the allocator the report proposed writing instead needs the
@@ -652,6 +707,88 @@ which would fail the span-parent check in every simulation run.
   the workspace that compiles test targets, clippy over `--all-targets` included, so #174
   amends section 4.6 with a clippy run over libraries and binaries alone, the one check of the
   configuration that ships.
+
+- The speech series' first part is the pipe's protocol alone. Section 6.6 lists the series'
+  scope and names no part; "the speech process's end of the pipe" comes first in that list and
+  everything else in the series sits behind it. The binary's run needs the check of the pipe's
+  server, and the stub needs a file format the plan does not give, so the part is the piece
+  that needs neither: the protocol over any byte stream, tested over an in-memory duplex.
+- The speech end is split as the codec is: `PipeEnd` holds the protocol with no I/O and no
+  clock, and `serve` adds the reads, the writes and the deadlines from tokio's timer, so the
+  protocol's rules are plain functions and the deadlines run on paused time in tests. Both are
+  crate-private until the binary runs them, so the part adds no public item. It adds `tokio`
+  from the workspace's table to `eileen-speech`, with `test-util` for the tests alone.
+- "The newest audio frame it has read" (D81), which every frame the speech process sends
+  carries, is the newest one handed to the stages: `serve` gives every frame of a read to the
+  stages before it answers that read's `Ping`s, and asks them for the open turn only then. A
+  `Pong` with no turn open lets the core's ring drop audio up to its number, so a number ahead
+  of what voice activity has taken could drop the start of a turn at the next restart. A stage
+  that later moves voice activity off the connection's task has to keep this.
+- One `Pong` answers all the `Ping`s of a read, as the core's end does, and it carries the
+  place after the whole read. A reply carries the audio frame it follows, not the newest of its
+  read, so an `EndOfTurn` confirms exactly the audio that ended the turn.
+- The stages' calls are synchronous and run on the connection's task, which fits voice activity
+  (under a millisecond a window) and the transcript stub. Synthesis and recognition take longer
+  and will run on threads of their own; the part that adds the first of them adds the bounded
+  queue their frames come back through, as one more arm of `serve`'s loop. It is not built
+  ahead of its first user.
+- `serve` reads and writes on one task and never waits for one to do the other: each turn of
+  its loop takes whichever is ready of the `Ping` tick, the write deadline, a write and a read.
+  Writing a reply to the end before reading again was weighed and not taken: a megabyte of PCM
+  does not fit a pipe's buffer, the core reads only between its own batches of audio, and with
+  each end blocked in a write both would wait out their 2 s deadlines and the connection would
+  break in the middle of a reply. What waits for the core is bounded instead: over 2 MiB (two
+  of the largest frames) the stages take no more frames, even the rest of a read already in,
+  and reading stops; the core then takes a byte within 2 s or the connection ends. `Replies`
+  refuses a reply once over 2 MiB waits (`ReplyError::Full`, the stage's to handle, as a reply
+  the codec refuses is), and no `Ping` is added then, so what waits is at most 2 MiB, one
+  reply, one `Ping` and one `Pong`.
+  Reading on while over the bound was weighed and not taken: what it read would have to wait
+  somewhere, and that store would need its own bound.
+- Holding reads back couples the two ends: the core's audio component does not read while one
+  of its writes waits (`eileen-audio`'s `write_pieces`), so if the core also stopped reading
+  PCM for long enough that over 2 MiB waited here, its audio would fill the pipe, both ends
+  would wait in a write, and the write deadlines would end the connection. On `main` the core
+  reads every frame as it comes, so this cannot happen; the audio series' part that plays PCM
+  (#183) has to keep reading it as it comes rather than at playback's pace, or this bound has
+  to change with it.
+- The write deadline is the core's own 2 s, counted from when bytes began to wait and again
+  from each byte the core takes, not from when a frame was queued: synthesis ahead of playback
+  can keep bytes waiting for longer than 2 s while the core reads steadily. Each write offers
+  at most 64 KiB: mio's named pipe client copies a whole write aside and reports it taken at
+  once, then refuses the next until the copy has gone, so offering all that waits would make
+  the deadline stand for megabytes on the real pipe and for a byte on the tests' duplex. In
+  pieces it stands for 64 KiB on both.
+- The speech end gives up on a core that sends nothing for 5 s. BUILD.md says only that the
+  speech process exits when the core closes its connection, and rule 7 asks a deadline of
+  every wait on another process; a core that hangs with the pipe open would otherwise hold the
+  speech process on a dead connection for as long as the pipe's buffer takes its `Ping`s. The
+  core sends a `Ping` every second and answers each of the speech end's, so 5 s, the time
+  after which the core counts a heartbeat missed (D83), is five missed in a row. The cost is
+  open: a core stalled for 5 s by memory pressure loses its speech process and pays a model
+  reload, where a longer deadline would ride it out. The silence counts only while the speech
+  end reads: while it holds back over 2 MiB, what the core sent waits unread in the pipe, so
+  the count starts again when reading does. It is judged after any read that is ready, so a
+  speech process held up for longer than 5 s (by memory pressure, or a stage that blocks)
+  reads what the core sent meanwhile before it counts the core silent.
+- A core that closes the connection partway through a frame ends it with `PipeError::Cut`, not
+  as the ordinary close, so a broken stream does not read as a clean shutdown in the logs.
+- A frame the codec refuses ends the connection with `PipeError::Refused`, and nothing after it
+  is taken: the reader is out of step. A reply the codec refuses to write (an event over
+  256 KiB, PCM over 1 MiB) is the stage's error to handle and is not sent in part; only a
+  frame of the pipe's own that does not encode, a `Hello` whose token is over its 256 bytes,
+  ends the connection, before any byte goes.
+
+Open questions the speech series has raised, each proposed in its pull request:
+
+- The stub's file. Section 6.6 builds `eileen-speech --stub <file>` and section 4.7 has the
+  stub replace the models for pull requests, but no section says what the file holds (which
+  transcripts, when each is injected against the audio frames, and whether it also scripts
+  `ClauseReady` and PCM for a `Speak`). Its parser reads a file a scenario supplies, so it
+  wants a fuzz target, and section 4.7's table has none for it.
+- The 5 s of silence above.
+- Whether the core may pace its reads of PCM to playback. The speech end's 2 MiB bound above
+  assumes it does not; the audio series' PCM part (#183, open) settles it on the core's side.
 
 ## Outcome
 

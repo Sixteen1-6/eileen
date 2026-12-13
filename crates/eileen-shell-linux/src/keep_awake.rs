@@ -73,8 +73,9 @@
 //!   manager drops an inhibitor whose caller leaves the bus (`gsm-inhibitor.c`), and the portal a
 //!   disconnected caller's requests (`xdp-request.c`), so when the request holds that connection
 //!   alone, dropping it ends the desktop's hold too, once the bus has seen it close.
-//! - It holds no signal stream, whose drop needs the tokio runtime (`eileen-dbus-linux`'s stream
-//!   traps): the portal's [`Request`] ends inside [`LinuxPowerRequest::keep_awake`].
+//! - It holds no signal stream, since one it held unpolled would stall the connection it owns
+//!   (`eileen-dbus-linux`'s stream traps): the portal's [`Request`] ends inside
+//!   [`LinuxPowerRequest::keep_awake`].
 //! - [`LinuxPowerRequest::release`] ends both now and says whether the desktop agreed:
 //!   `Uninhibit(cookie)`, or the portal request's `Close()` ([`close_request`]), answered.
 //!

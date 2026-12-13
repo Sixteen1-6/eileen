@@ -35,7 +35,7 @@ use reply::Outcome;
 /// The deadline of a trait method that takes none: [`METHOD_TIMEOUT`] plus half a second. A job
 /// that makes one call then fails on its connection's own timeout, whose error names the D-Bus
 /// call, before the bridge gives up on the job as a whole, provided connecting was quick.
-/// Connecting has no timeout: zbus 6.1, as 5.19 before it, bounds neither the SASL handshake nor
+/// Connecting has no timeout: zbus 6.5, as 5.19 before it, bounds neither the SASL handshake nor
 /// the `Hello` reply it reads within it, so a bus that accepts and never answers holds the job to
 /// this deadline.
 pub const DEFAULT_DEADLINE: Deadline =
@@ -47,10 +47,11 @@ const THREAD: &str = "eileen-dbus";
 const BLOCKING_THREAD: &str = "eileen-dbus-blk";
 /// At most this many blocking threads. They are zbus's alone, as `Bridge::call` tells jobs. zbus
 /// 6 connects a Unix socket on tokio's reactor and takes one only for a lookup that may block:
-/// a TCP host's name, a nonce file, a peer's groups (`Connection::peer_creds`). No job asks for
-/// a peer's credentials, and a bus at a Unix socket's address, as a desktop session's and the
-/// system's are, makes no lookup; a session bus at a `tcp:` or `nonce-tcp:` address takes one
-/// to resolve its host or read its nonce file, and later zbus releases may move more here.
+/// a TCP host's name, a nonce file, a peer's groups (`Connection::peer_creds`) where the socket
+/// cannot tell them (Linux before 4.13). No job asks for a peer's credentials, and a bus at a
+/// Unix socket's address, as a desktop session's and the system's are, makes no lookup; a
+/// session bus at a `tcp:` or `nonce-tcp:` address takes one to resolve its host or read its
+/// nonce file, and later zbus releases may move more here.
 const BLOCKING_THREADS: usize = 2;
 /// How many posted jobs wait for the thread, at most. The thread takes each at once, so the
 /// queue is full only when the thread is stuck.
@@ -156,7 +157,9 @@ impl Bridge {
     /// Runs `job` on the bridge and answers what it answers, waiting at most `deadline`. Past
     /// it, the answer is [`PlatformError::DeadlineExceeded`] naming `call`, and the job is
     /// cancelled: the bridge's thread drops it the next time it would run it, so a job still
-    /// queued then never begins. A job that ends without answering (it panicked) answers
+    /// queued then never begins. A job dropped in the middle of a send leaves the shared bus
+    /// whole: zbus writes the rest of the message ahead of the next one, so the bus never reads
+    /// a torn message. A job that ends without answering (it panicked) answers
     /// [`PlatformError::Io`] at once. Made on the bridge's own thread (in a job or a sink), a
     /// call answers [`PlatformError::Refused`] at once: its wait would stall the thread its job
     /// needs until the deadline.

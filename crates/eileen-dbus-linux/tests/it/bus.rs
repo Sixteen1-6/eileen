@@ -207,4 +207,7 @@ async fn next_ends_once_the_bus_has_gone() {
     assert_eq!(signal.body().deserialize::<u32>().unwrap(), 7, "the signal");
     drop(bus);
     assert!(next(&mut signals).await.is_none(), "the read error is passed over, then the end");
+    // zbus marks the connection closed before it ends its streams, so a job that sees a watch end
+    // finds the bus closed, and the bridge connects it anew.
+    assert!(client.is_closed(), "closed by the time its streams end");
 }

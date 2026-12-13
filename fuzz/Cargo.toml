@@ -1,9 +1,10 @@
 # The fuzz workspace of BUILD.md section 4.7, as cargo-fuzz lays it out: its own workspace, kept
 # out of the root one, built with the nightly that `rust-toolchain.toml` here pins, on Linux only.
 # Every target of section 4.7 is declared here, among them the three WP10 adds with its `-linux`
-# crates (`linux_mountinfo`, `linux_proc_status`, `desktop_entry`), and `stub_script`, which WP3
+# crates (`linux_mountinfo`, `linux_proc_status`, `desktop_entry`), `stub_script`, which WP3
 # adds for the stub harness's script and stdin parsers (section 3.3.16 asks a target of every
-# parser of its formats). Each target calls `fuzz_entry::<target>` in a crate that builds on
+# parser of its formats), and `linux_tzif`, which WP10 adds for `/etc/localtime` (section 4.7's
+# table does not list it yet). Each target calls `fuzz_entry::<target>` in a crate that builds on
 # Linux, owned by the package section 4.7's table names (`speech_frame`'s is in `eileen-speech`,
 # its parser in `eileen-contracts`); that crate's corpus replay test runs the same function on
 # every OS (on Linux only for the `-linux` crates' targets).
@@ -43,6 +44,14 @@ eileen-sim = { path = "../crates/eileen-sim" }
 eileen-skills = { path = "../crates/eileen-skills" }
 eileen-speech = { path = "../crates/eileen-speech" }
 eileen-stub-harness = { path = "../crates/eileen-stub-harness" }
+xtask = { path = "../xtask" }
+
+[[bin]]
+name = "cli_locate"
+path = "fuzz_targets/cli_locate.rs"
+test = false
+doc = false
+bench = false
 
 [[bin]]
 name = "command_grammar"
@@ -122,6 +131,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "incident_bundle"
+path = "fuzz_targets/incident_bundle.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "linux_mountinfo"
 path = "fuzz_targets/linux_mountinfo.rs"
 test = false
@@ -136,6 +152,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "linux_tzif"
+path = "fuzz_targets/linux_tzif.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "mcp_client_message"
 path = "fuzz_targets/mcp_client_message.rs"
 test = false
@@ -143,8 +166,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "mcp_handshake"
+path = "fuzz_targets/mcp_handshake.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "mcp_tool_arguments"
 path = "fuzz_targets/mcp_tool_arguments.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mesh_hosts"
+path = "fuzz_targets/mesh_hosts.rs"
 test = false
 doc = false
 bench = false
@@ -222,6 +259,13 @@ bench = false
 [[bin]]
 name = "uia_text"
 path = "fuzz_targets/uia_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "windows_path"
+path = "fuzz_targets/windows_path.rs"
 test = false
 doc = false
 bench = false
