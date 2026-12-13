@@ -1,7 +1,8 @@
 //! Eileen's runtime around the core (BUILD.md sections 2.1, 2.2, 2.5, 2.12, 2.13, 2.16 and 6.4):
 //! the driver loop that owns `Core`, the store, the bus, the memory sampler, the machine profile,
 //! the loopback endpoint, path classification, the dispatcher pipe, the sidecar clients and the
-//! flight recorder wiring. Built so far: [`driver`], [`sampler`], [`machine`] and [`store`].
+//! flight recorder wiring. Built so far: [`driver`], [`sampler`], [`machine`], [`store`] and
+//! part of [`paths`].
 //!
 //! # Owns
 //!
@@ -46,6 +47,8 @@
 //!   `MachineProbe`) writes under the machine root (sections 2.16 and 6.1; acceptances 12, 14):
 //!   `sampler::tests::a_fake_source_reads_the_limit_and_writes_nothing` and
 //!   `machine::tests::a_plan_is_written_whole_for_a_real_probe_only`.
+//! - A doubtful path, spelling or scope entry never gets a lower class than an exact one, and a
+//!   credential, browser-profile or data path keeps tier 3 (`paths::tests`).
 //! - Every command here but `incident show` and `doctor machine`, which read local files, says
 //!   it is not built yet (`eileen-cli`'s `every_command_of_section_3_5_says_not_built_yet`).
 //!
@@ -106,6 +109,7 @@ pub mod driver;
 #[doc(hidden)]
 pub mod fuzz_entry;
 pub mod machine;
+pub mod paths;
 pub mod sampler;
 pub mod store;
 mod trouble;
