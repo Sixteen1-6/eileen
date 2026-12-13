@@ -118,8 +118,22 @@ is still open. The platform-neutral parts that need no window are built ahead of
   like any panel on a short work area, so listing every credit of `NOTICE` and `models.toml`
   needs a way to page through it, and the test against `NOTICE` comes with the credits'
   generator.
-  Toward acceptance 1; the intent outline, the Back button, the confirm panel, the contact
-  sheet, draft review, route proposals, the voice picker and the first run follow.
+- The pick panels: a confirm panel with its image and options, a contact sheet of up to nine
+  numbered images in rows of three, a drafted skill's review, a route proposal and the voice
+  picker. Options and images answer with `Answer` and their place; a question's options and a
+  sheet's images are kept or cut together, and a confirm panel drops its image before its
+  answers, so a short work area never shows some answers without the rest. A draft held line
+  by line shows each held line in the warning colour with "Approve line <n>" under it; a draft
+  held whole has "Approve the draft" after its last line, so the button shows only when the
+  whole draft fits, never past 200 lines and never when one line needs more than 12 rows. A
+  line too long to show whole says it cannot be approved there. Untrusted text goes through
+  `eileen_contracts::desktop::sanitize` first, so bidirectional and invisible characters
+  cannot change what the user approves. A route proposal shows the registry's fields, a
+  publisher that is not the app's maker in the warning colour, and Claude's note apart, marked
+  as not checked, and says to answer "add that server"; the voice picker says what to say for
+  each voice. Images are a new draw item, `Item::Image`, by blob reference. The text estimate
+  now counts East Asian wide characters and emoji as two.
+  Toward acceptance 1; the intent outline, the Back button and the first run follow.
 
 ## Surprises
 
@@ -144,6 +158,23 @@ is still open. The platform-neutral parts that need no window are built ahead of
   way to answer a `ProposalId` by click, so the panel says "Say yes to apply it.", and a Claude
   session's question has no option to click, so it says "Answer by voice."
 
+- `HudInput::Answer` says it answers route proposals too, but its id is a `u64` and
+  `HudPanel::RouteProposal` carries a `RouteProposalId`, so the panel says to answer
+  "add that server" by voice. `HudPanel::VoicePicker` carries a sample per voice, but no
+  `HudInput` plays one and the picker has no id to answer, so each voice says its "use <voice>"
+  phrase. `DraftReview.held_lines` does not say where line numbers start or how lines are
+  split; the HUD counts from 1 over `str::lines` (a lone carriage return or U+2028 does not
+  start a line), as `ApproveSkillLine` does, and the core and `eileen-learn` must count the
+  same way. It also gives no flag for a draft held whole, so the HUD reads an empty
+  `held_lines` that way.
+
+- A draft held whole that is taller than the work area, or has a line longer than 12 rows,
+  cannot be approved from its panel, because panels have no paging yet (the about panel has the
+  same gap, acceptance 10). Acceptance 9 needs draft review to work from its panel, so paging
+  comes before it. "The whole draft shows" also rests on the layout's generous text estimate;
+  the renderer should report a text it had to trim in a draft panel, so the HUD can hold the
+  button back even when the estimate was wrong.
+
 ## Decisions
 
 - Text is placed in a box with a line limit, and the renderer fits it there with an ellipsis, so
@@ -153,8 +184,8 @@ is still open. The platform-neutral parts that need no window are built ahead of
   per character (`CHAR_EM` in the layout), worked out in device-independent pixels so it does
   not change with the scale; the renderer still fits and cuts. Live heard words drop their
   start, not their end, past two estimated lines; a final line keeps its start, so a greyed
-  line shows what a click would run. Text wider than the estimate (CJK, emoji) is cut at the
-  end by the renderer.
+  line shows what a click would run. East Asian wide characters and emoji count as two, so
+  their lines are not estimated at half their width.
 - On the strip, the rows that change most often come last: controls first (the mic, approvals,
   the lease, queued jobs), then the heard words, which change as they stream, then the
   thumbnail. Streaming words therefore never move a button under the pointer, and controls
