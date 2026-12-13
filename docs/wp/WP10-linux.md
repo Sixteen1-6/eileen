@@ -116,6 +116,10 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   local time zone's offsets from `/etc/localtime` (TZif versions 1 to 4, RFC 9636, the footer's
   rule included) for `CoreConfig.local_time` (BUILD.md section 3.3.3, decision D86), which
   `eileen-cli` does not call yet, and the `linux_tzif` fuzz target with its corpus.
+- `wp10/recent-watch` (feature): `LinuxRecent::watch` serves `RecentSources::watch`, reporting
+  each file `recently-used.xbel` gains under the roots, or holds at a newer time, once, from
+  inotify watches (through `rustix`) on the list's folder and the nearest folder above it, on a
+  named thread that ends when the subscription drops. `thumbnail` still answers `Unavailable`.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -296,6 +300,13 @@ Planned, not yet opened:
 - Idle I/O priority for builds, an amendment to WP0's build guard, beside #197's for Claude
   sessions.
 - `TextInsertion` on the AT-SPI2 client, then input and capture through the portals.
+- `RecentSources::thumbnail` from the freedesktop thumbnail cache (the Thumbnail Managing
+  Standard): the smallest of `normal`, `large`, `x-large` and `xx-large` that reaches the edge
+  asked for, else the largest, valid while its `Thumb::URI` and `Thumb::MTime` match the file,
+  with MD5 of the crate's own, a reader of the PNG's text chunks, which is a parser of another
+  app's file and so needs a fuzz target and seed corpus, and `image` (BUILD.md 4.1 pins it, and
+  section 3.1's table and 4.1's native-library table leave it to any crate) to decode and scale.
+  `image` is not yet in the lockfile, so that pull request adds it and its dependencies.
 
 Pull request #26 was one large change, 5,192 lines in 56 files, more than BUILD.md section 6.1's
 small pull requests allow. Since then each pull request has one purpose, and a plan change ships
@@ -402,6 +413,12 @@ the user's later changes, on 2026-12-13. Still open:
   asks for the players' names and owners one call at a time before it reads them (`LinuxMedia`'s
   doc). The watch reports in the order its reads started, so a player that never answers holds
   back the reports of the players behind it, whose reads go on, until its one bound.
+- The recent files' watch (`wp10/recent-watch`): a file that no app adds to
+  `recently-used.xbel` is not reported, since the roots' own folders are not watched (inotify
+  is not recursive, and its watches come from a limit every app of the user shares); a sink
+  that blocks holds the watch's thread, and past the kernel's queue limit the overflow reads the
+  whole list again; and a data folder on a hung mount holds that thread for good, so a dropped
+  subscription cannot end it.
 - From #66: the index's app names are a desktop entry's text, unsanitized; the threads that hung
   reads and checks keep are capped only where the caller gives a pool, which `LinuxRecent` and the
   opener `LinuxApps` makes per call do not take; the opener's calls before its wait each keep the
@@ -420,8 +437,8 @@ Not started yet:
 - launching apps without D-Bus activation, which waits for WP0's `eileen_supervisor::user_launch`,
   phase B, which is not on `main` (the Linux process model it starts children with is, #106;
   LINUX.md sections 5 and 7);
-- `RecentSources::watch` and `thumbnail`, and `Apps::main_window`, which answer `Unavailable`
-  until L2;
+- `RecentSources::thumbnail` and `Apps::main_window`, which answer `Unavailable` until L2
+  (`watch` is built, `wp10/recent-watch`; the thumbnail reader is planned above);
 - the conformance suites of LINUX.md section 6;
 - the default audio endpoints, which wait for L2's audio-server client (the owner's choice of
   crate), and `SystemVolume` in `eileen-desktop-linux`;
@@ -476,7 +493,12 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
   - Missing: the suites themselves, one per trait (LINUX.md section 6, proposed); `SecretStore`,
     which nothing serves on Linux; and `MediaSessions`, `Apps` and `RecentSources` against the
     real services, which no `linux_session` test checks.
-  - Advanced by: #111 (draft) for `SecretStore`, which waits for the owner's answer.
+  - Advanced by: #111 (draft) for `SecretStore`, which waits for the owner's answer; and
+    `wp10/recent-watch`, which builds `RecentSources::watch` on inotify, tested over real
+    folders in `logic-linux`
+    (`eileen-apps-linux::it::recent_watch::an_overflowed_queue_reads_the_list_again` among
+    them), so a `RecentSources` suite would find two of the trait's three methods served on
+    Linux; `thumbnail` still answers `Unavailable`.
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
   - Passes: nothing of the slice. On `main` are pieces of L2 it needs: `register_audio_thread`
     through RealtimeKit (#90, #123, #198), the tray and the mute hotkey's holder (#107, #110,
