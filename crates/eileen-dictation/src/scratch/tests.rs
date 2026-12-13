@@ -47,11 +47,12 @@ const POSITIVES: &[(&str, &str)] = &[
     ("Hi. Add milk. Scratch that.", "Hi."),
     ("Hi. Add milk. Scratch that", "Hi."),
     ("Hi.\nAdd milk. Scratch that.\n", "Hi.\n"),
+    ("Hi.\nAdd milk. Scratch that.\n  Indented.", "Hi.\n  Indented."),
     // Said again, it drops the sentence before.
     ("One. Two. Scratch that. Scratch that. Three.", "Three."),
     // A line starts a sentence, and the phrase may start a line.
     ("Hi Sam,\n\nAdd milk. Scratch that. Add oat milk.", "Hi Sam,\n\nAdd oat milk."),
-    ("Dear Sam\nScratch that. Hello Sam,", "Hello Sam,"),
+    ("Add milk\nScratch that. Add oat milk.", "Add oat milk."),
     ("Notes:\n- Add milk. Scratch that.\n- Add eggs.", "Notes:\n- Add eggs."),
 ];
 
@@ -63,6 +64,9 @@ const NEGATIVES: &[&str] = &[
     "Can you scratch that?",
     "You want me to cancel the trip. Scratch that? Really?",
     "I bought you a scratch card. Scratch that, and tell me what you win!",
+    "My arm itches. Scratch that! she yelled.",
+    "Add milk. Scratch that. and add eggs.",
+    "Add milk at 9 a.m., Scratch that.",
     "scratch-that",
     // Inside a sentence, the phrase might mean the sentence or only its last words.
     "Add milk, scratch that, add oat milk.",
@@ -80,6 +84,11 @@ const NEGATIVES: &[&str] = &[
     "Martin Luther King Jr. Day is Monday. Scratch that.",
     "Ask for invoice No. 4471. Scratch that.",
     "1. Buy bread.\n2. Buy milk. Scratch that.\n3. Buy eggs.",
+    "b. Buy milk. Scratch that.",
+    "We visited the John F. Kennedy Center. Scratch that.",
+    "I met J. K. Rowling yesterday. Scratch that. I met her last week.",
+    "Send it to 500 Harbor Blvd. Suite 200 by Friday. Scratch that.",
+    "I spoke with Sen. Warren about it. Scratch that.",
     // Quotes and brackets: reported speech or an aside.
     "He said, \"Go home. Add milk.\" Scratch that.",
     "Mom texted me \"Hi. Buy milk. Scratch that. Buy oat milk.\"",
@@ -91,11 +100,17 @@ const NEGATIVES: &[&str] = &[
     "\u{201c}Hi. Buy milk. Scratch that. Buy oat milk.\u{201d}",
     "(Hi. Buy milk. Scratch that. Buy oat milk.)",
     "[Hi. Buy milk. Scratch that. Buy oat milk.]",
+    "Mom texted me 'Hi. Buy milk. Scratch that. Buy oat milk.'",
+    "Mom texted me \u{2018}Hi. Buy milk. Scratch that. Buy oat milk.\u{2019}",
+    "\u{ab}Hi. Buy milk. Scratch that. Buy oat milk.\u{bb}",
+    // A greeting opens the sentence it would drop.
+    "Hi Sam, I'll send it Monday. Scratch that. I'll send it Tuesday.",
     // Nothing before it to drop, or only a phrase that had nothing before it.
     "Scratch that. Add oat milk.",
     "Scratch that",
     "Oh, scratch that. Add oat milk.",
     "Scratch that. Scratch that.",
+    "Oh, scratch that. Scratch that.",
     // "Strike that" and "delete that" are instructions people dictate.
     "See the old file? Delete that.",
     "The second bullet is wrong. Strike that.",

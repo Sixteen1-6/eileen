@@ -88,8 +88,19 @@ impl DictationCleaner for Cleaner {
                 corrections: 0,
             };
         }
-        // The research's order: "scratch that" before the self-corrections.
-        let (text, corrections) = correct::corrections(&scratch::scratches(raw));
+        // The research's order: "scratch that" before the self-corrections, again until neither
+        // changes anything, since a correction can make a "scratch that" clear. Each round that
+        // changes the text shortens it, so this ends.
+        let mut text = raw.to_owned();
+        let mut corrections: u16 = 0;
+        loop {
+            let (next, applied) = correct::corrections(&scratch::scratches(&text));
+            corrections = corrections.saturating_add(applied);
+            if next == text {
+                break;
+            }
+            text = next;
+        }
         Cleaned { text: Personal::new(text), fillers_removed: 0, corrections }
     }
 }
@@ -114,6 +125,17 @@ mod tests {
         let cleaned = Cleaner.clean(raw, FieldCategory::Document, &[]);
         assert_eq!(cleaned.text.get(), "Add oat milk at 6.");
         assert_eq!(cleaned.corrections, 1);
+    }
+
+    #[test]
+    fn the_steps_repeat_until_neither_changes_the_text() {
+        // The digit after "milk." hides the sentence start until the correction removes it.
+        let cleaned =
+            Cleaner.clean("Add milk. 3, no, four. Scratch that.", FieldCategory::Chat, &[]);
+        assert_eq!(cleaned.text.get(), "Add milk.");
+        assert_eq!(cleaned.corrections, 1);
+        let again = Cleaner.clean("Add milk.", FieldCategory::Chat, &[]);
+        assert_eq!((again.text.get().as_str(), again.corrections), ("Add milk.", 0));
     }
 
     #[test]

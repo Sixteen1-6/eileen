@@ -3,24 +3,29 @@
 //! list. Scratch that. Add oat milk." becomes "Add oat milk.". Text the user meant to keep costs
 //! more than a phrase left in, which takes one edit, so the phrase counts only when:
 //!
-//! - Its two words stand bare on one line and make a sentence of their own: a sentence end or a
-//!   line break before them, or only lead-ins such as "oh", "no" or "actually" (each with at most
-//!   a comma) after one, and a "." or "!" or the end of the text after them. "Don't scratch
-//!   that.", "Scratch that itch." and "Scratch that? Really?" stay, and so does the form inside
-//!   a sentence ("We need eggs, flour, scratch that, sugar."), which might mean the sentence or
-//!   only its last word.
-//! - The sentence before it is clear: the way back to its start crosses no dot that may or may
-//!   not end a sentence (after an abbreviation such as "Dr." or "St." in
-//!   `words::ABBREVIATIONS`, a dotted short form such as "U.S." or "a.m." before a capital, a bare
-//!   number such as a list's "2.", or any word before a digit); it holds no quote or bracket and
-//!   none is open before it (reported speech); and it is not itself a bare "scratch that".
+//! - Its two words stand bare on one line and make a sentence of their own: a sentence end, an
+//!   unclear dot (below) or a line break before them, or only lead-ins such as "oh", "no" or
+//!   "actually" (each with at most a comma) after one, and after them a "." or "!" that ends the
+//!   sentence, or the end of the text. "Don't scratch that.", "Scratch that itch.", "Scratch
+//!   that? Really?" and "Scratch that! she yelled." stay, and so does the form inside a sentence
+//!   ("We need eggs, flour, scratch that, sugar."), which might mean the sentence or only its
+//!   last words.
+//! - The sentence before it has a clear start: the way back crosses no dot that may or may not
+//!   end a sentence, which is one after an abbreviation such as "Dr.", "St." or "Blvd."
+//!   (`ABBREVIATIONS`), after a single letter ("John F. Kennedy", a list's "b."), after a bare
+//!   number (a list's "2."), after a dotted short form such as "U.S." or "a.m.", or before a
+//!   digit. It holds no quote or bracket and none opened before it is still open (reported
+//!   speech), it does not open with a greeting ("Hi Sam, I'll send it Monday."), and it is not
+//!   itself a bare "scratch that".
 //!
 //! It removes the sentence before the phrase through the phrase. A sentence starts at a line
-//! break or after a sentence end: "?" or "!" before anything but a small letter, or a dot before
-//! a capital; "etc. for" and "Where to? he asked" end none. Between what stays before and after,
-//! the gap with more line breaks is kept; at the end of the text only the spaces after the phrase
-//! stay, and with nothing left before, no gap. Said again, the phrase drops the sentence before
-//! that one.
+//! break or after a sentence end: "?", "!" or a clear dot before anything but a small letter;
+//! "etc. for" and "Where to? he asked" end none. Between what stays before and after, the gap
+//! after the phrase is kept unless the one before has more line breaks; at the end of the text
+//! only the spaces after the phrase stay, and with nothing left before, no gap. Said again, the
+//! phrase drops the sentence before that one. Each phrase splits the text into words again, so
+//! the cost grows with the text's length times the number of phrases (about 0.3 s for a crafted
+//! 4 KiB text in a debug build).
 //!
 //! "Delete that" and "strike that" are not phrases here, though the research lists them: people
 //! dictate both as instructions to someone else ("See the old file? Delete that.", "The second
@@ -28,11 +33,21 @@
 //! earlier insertion, which only the core can take back (the escape grammar of section 2.8), so
 //! it stays as said.
 
-use crate::words::{ABBREVIATIONS, Word, words};
+use crate::words::{Word, words};
 
 /// Words that may lead into the phrase within its sentence.
 const LEAD_INS: [&str; 11] =
     ["oh", "no", "wait", "sorry", "actually", "okay", "ok", "well", "um", "uh", "hmm"];
+
+/// Abbreviations whose dot may or may not end a sentence.
+const ABBREVIATIONS: [&str; 32] = [
+    "e.g.", "i.e.", "mr.", "mrs.", "ms.", "dr.", "prof.", "st.", "vs.", "cf.", "jr.", "sr.", "lt.",
+    "mt.", "gen.", "col.", "capt.", "sgt.", "rev.", "inc.", "co.", "ltd.", "ave.", "fig.", "vol.",
+    "sen.", "rep.", "gov.", "rd.", "blvd.", "ste.", "corp.",
+];
+
+/// Greetings that open a letter's first sentence, which the phrase must not take with it.
+const GREETINGS: [&str; 4] = ["hi", "hello", "hey", "dear"];
 
 /// Quotes and brackets, which mark reported speech or an aside.
 const QUOTES: [char; 14] = [
@@ -71,7 +86,8 @@ fn first_scratch(text: &str) -> Option<String> {
             && scratch.trail.is_empty()
             && that.lead.is_empty()
             && !that.after_break
-            && (that.trail.starts_with(['.', '!']) || (that.trail.is_empty() && next.is_none()));
+            && (that.trail.starts_with(['.', '!']) || (that.trail.is_empty() && next.is_none()))
+            && (next.is_none() || ends_sentence(&words, i + 1) != End::No);
         if !bare {
             return None;
         }
@@ -89,7 +105,8 @@ fn first_scratch(text: &str) -> Option<String> {
         let before = text.get(..first.start)?;
         if dropped.iter().all(|word| is_lead_in(word) || is_phrase_word(word))
             || dropped.iter().chain(lead_ins).chain([scratch, that]).any(quoted)
-            || open_quote(before)
+            || open_quote(words.get(..start)?)
+            || GREETINGS.iter().any(|g| first.core.eq_ignore_ascii_case(g))
         {
             return None;
         }
@@ -107,7 +124,7 @@ fn first_scratch(text: &str) -> Option<String> {
                     let gap_after = text.get(that.end()..next.start)?;
                     let breaks = |gap: &str| gap.matches('\n').count();
                     out.push_str(kept_before);
-                    out.push_str(if breaks(gap_after) > breaks(gap_before) {
+                    out.push_str(if breaks(gap_after) >= breaks(gap_before) {
                         gap_after
                     } else {
                         gap_before
@@ -130,13 +147,12 @@ const fn is_phrase_word(word: &Word<'_>) -> bool {
     word.core.eq_ignore_ascii_case("scratch") || word.core.eq_ignore_ascii_case("that")
 }
 
-/// Whether a quote or bracket opened in `before` is still open at its end.
-fn open_quote(before: &str) -> bool {
-    let count = |c: char| before.matches(c).count();
-    count('"') % 2 == 1
-        || count('\u{201c}') > count('\u{201d}')
-        || count('(') > count(')')
-        || count('[') > count(']')
+/// Whether a quote or bracket opened before is still open: more opened at the start of a word
+/// than closed at the end of one.
+fn open_quote(before: &[Word<'_>]) -> bool {
+    let opened: usize = before.iter().map(|word| word.lead.matches(QUOTES).count()).sum();
+    let closed: usize = before.iter().map(|word| word.trail.matches(QUOTES).count()).sum();
+    opened > closed
 }
 
 /// Whether word `k` ends a sentence.
@@ -149,14 +165,16 @@ fn ends_sentence(words: &[Word<'_>], k: usize) -> End {
     if tail.contains(['?', '!']) {
         return if small_next { End::No } else { End::Yes };
     }
-    if !(tail.contains('.') || word.core.ends_with('.')) || small_next {
+    if !(tail.contains('.') || (word.trail.is_empty() && word.core.ends_with('.'))) || small_next {
         return End::No;
     }
     let short = word.core.trim_end_matches('.').to_lowercase();
     let digit_next = next.is_some_and(|next| next.core.starts_with(|c: char| c.is_ascii_digit()));
     let number = !word.core.is_empty() && word.core.chars().all(|c| c.is_ascii_digit());
+    let initial = word.core.chars().count() == 1 && word.core.starts_with(char::is_alphabetic);
     if word.core.contains('.')
         || number
+        || initial
         || digit_next
         || ABBREVIATIONS.contains(&format!("{short}.").as_str())
     {

@@ -29,7 +29,7 @@
 //! blue room"), which only the scribe may judge. Corrections apply until none is left, so "3, no,
 //! 4, no, 5." becomes "5."
 
-use crate::words::{ABBREVIATIONS, CURRENCY, Word, words};
+use crate::words::{CURRENCY, Word, words};
 
 /// What a word can be inside a value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,6 +71,10 @@ const OPENERS: [char; 7] = ['(', '[', '{', '"', '\u{201c}', '\u{2018}', '\u{ab}'
 
 /// Quotes that open a sentence of their own.
 const QUOTES: [char; 3] = ['"', '\u{201c}', '\u{2018}'];
+
+/// Abbreviations whose dot does not end a sentence.
+const ABBREVIATIONS: [&str; 10] =
+    ["e.g.", "i.e.", "mr.", "mrs.", "ms.", "dr.", "prof.", "st.", "vs.", "cf."];
 
 /// Closing quotes and brackets, which may follow the punctuation that ends a sentence.
 const CLOSERS: [char; 5] = ['"', '\u{201d}', '\u{2019}', ')', ']'];
