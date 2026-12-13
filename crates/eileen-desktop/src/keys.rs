@@ -4,7 +4,7 @@
 //! A chord is written the way Eileen's settings write a hotkey (`ctrl+alt+m`): parts split on
 //! `+`, trimmed, in any case, with `_` and inner spaces ignored. The modifiers are `ctrl` (or
 //! `control`), `alt`, `shift` and `win` (or `super`, `logo` or `meta`), with the spellings
-//! hotkey libraries add in [`MODIFIERS`], each at most once, then one
+//! hotkey libraries add in `MODIFIERS`, each at most once, then one
 //! key: a letter, a digit, `f1` to `f24`, or a name in [`NAMED`] such as `enter`, `delete` or
 //! `pagedown`. The key names of the web's `KeyboardEvent.code`, which hotkey libraries use, are
 //! read too (`KeyM`, `Digit1`, `ArrowUp`, `Numpad0`, `ControlLeft`). A chord of modifiers alone
@@ -280,7 +280,7 @@ impl Chord {
         Self { modifiers: self.modifiers.with(extra), key: self.key }
     }
 
-    /// The events that press the chord: each modifier down in the order of [`MODIFIERS`], the
+    /// The events that press the chord: each modifier down in the order of `MODIFIERS`, the
     /// key down and up, then the modifiers up in reverse, so nothing is left held.
     #[must_use]
     pub fn events(self) -> Vec<InputEvent> {
