@@ -44,6 +44,7 @@ fn layer(out: &mut String, name: &str, layer: &Layer) {
             Item::Icon { rect: at, icon, colour } => {
                 format!("icon {} {icon:?} {colour:?}", rect(at))
             }
+            Item::Thumbnail { rect: at, hwnd } => format!("thumbnail {} hwnd {hwnd}", rect(at)),
             Item::Hit { rect: at, input } => {
                 format!("hit {} {}", rect(at), serde_json::to_string(input).unwrap())
             }
