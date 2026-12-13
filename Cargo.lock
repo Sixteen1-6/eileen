@@ -1132,6 +1132,7 @@ name = "eileen-runtime"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "eileen-buildguard",
  "eileen-contracts",
  "eileen-core",
  "eileen-platform",

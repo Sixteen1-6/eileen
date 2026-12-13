@@ -264,6 +264,32 @@ Every pull request also meets the rules section 6.1 sets for every package.
   blob, and the addressed card number written as `[redacted:card]`. The core's barge-in
   verdict reads the latest partial, so a replay of a barge-in from a written lane can differ.
   Redacting the lane's other inputs remains with the canary.
+- `wp2/memory-sampler` (feature, W2, toward acceptance 12): `eileen_runtime::sampler::MemorySampler`
+  is a component that claims no effect family. Every 5 s it reads `SystemMemory` on the blocking
+  pool and sends `Input::Memory` with `paging_limit_kb_s` filled in: the setting, or for `auto`
+  `samples::auto_paging_limit` over the last 7 days of machine-wide windows and `buildguard.toml`,
+  read at the first sample and again each hour, or at the next sample after a read that failed. A
+  sampler built with `Reading::Real` appends every sample to `memory-samples.jsonl` and each 30 s
+  window's average to `paging-30s.jsonl` through `eileen_buildguard::samples`. One built with
+  `Reading::Fake` reads the limit and writes nothing, not even the lock file. The first reading
+  starts a 30 s grid and is not written, because its rate covers the moment the source was opened,
+  which Linux reads as no paging. Each window is stamped with its grid end rather than the closing
+  sample's time, since `append_paging` refuses a window less than 30 s after the newest line and
+  ticks drift by a few ms. Shutdown does not wait for a sample in progress. Tests on paused time
+  with a temporary machine root: `a_fake_source_reads_the_limit_and_writes_nothing`,
+  `real_memory_appends_each_sample_and_one_window_per_30_s` (a build slot held over one sample marks
+  its window), `a_second_runtime_beside_the_first_adds_no_duplicate_window`,
+  `a_real_runtime_reports_the_machine_wide_limit_and_a_setting_wins`,
+  `the_auto_limit_is_computed_again_once_an_hour`,
+  `a_failed_limit_read_is_tried_again_at_the_next_sample`,
+  `a_failed_sample_sends_nothing_and_the_next_one_goes`,
+  `a_stop_during_a_stuck_sample_ends_the_sampler_at_once` and
+  `uneven_ticks_never_get_a_window_refused`. WP0's
+  `samples::tests::auto_limit_prefers_a_day_of_windows_then_the_baseline_then_the_default` is the
+  acceptance's table test. Still open: wiring the sampler into `eileen run` with the shell's
+  `SystemMemory` (`wp2/s1-live`), and a run of the binary with `LOCALAPPDATA` itself pointed at a
+  temporary folder, which needs a child process because the crate forbids `set_var`. The hourly
+  `memory-hours.jsonl` summaries are acceptance 14's.
 
 ## Surprises
 
