@@ -1,6 +1,6 @@
 //! The invariants of BUILD.md section 4.7, each a named function over the events and effects
 //! the run has produced so far. Their numbers are the section's, which regressions and
-//! acceptance lines cite. The world checks 4, 6, 8, 9, 10 and 13 after every step
+//! acceptance lines cite. The world checks 4, 5, 6, 8, 9, 10, 12 and 13 after every step
 //! ([`CHECKED`]) and 3 when recording audio, including replays for invariant 3.
 //! `turn::exhaustive` checks 2, 3, 9 and 10 after every input it enumerates ([`EXHAUSTIVE`]).
 //! WP1 adds the others.
@@ -19,6 +19,16 @@
 //!   the job deadline is the simulator's, and workers send no heartbeat, so the timeout is the
 //!   sidecars'. A session is live from its `Start` to its `Exited`. The world keeps the
 //!   check's state between steps, so it reads only each step's effects.
+//! - 5, `job_states_follow_the_graph`: every job row the core saves is checked against the job
+//!   graph, `eileen_core::lifecycle::legal`, which `eileen-core`'s reference model checks in
+//!   turn: a job is first saved `queued`, and each later row keeps its state or takes one edge
+//!   from the state its last row had, across core restarts too.
+//! - 12, `restarts_interrupt_jobs_and_repeat_no_id`: after the world restarts the core, the new
+//!   core's first step interrupts every job whose last row was unfinished, with its
+//!   `JobInterrupted` and an `interrupted` row; no other step interrupts a job; and no ID a
+//!   core mints (a job, a worker session, an utterance or a timer) is one an earlier core
+//!   minted, nor a job or session twice (the world reports a job accepted twice as invariant
+//!   4, which runs first).
 //! - 6, [`bus_events_are_attributed`]: every bus event carries a turn or job id where it
 //!   belongs, nothing is emitted for a job after its terminal event, order is kept, a slow
 //!   subscriber gets an explicit `Lagged` and never silent loss, and no unaddressed speech
@@ -34,7 +44,8 @@
 //!   another app uses the microphone. The world also checks each call turn against its routing
 //!   effects. A voice request must start with the name and its transcript must stay off the bus.
 //! - 10, [`utterances_do_not_overlap`]: two utterances never overlap and the speech queue stays
-//!   bounded.
+//!   bounded. The world checks the running core's events, since an utterance ends with the core
+//!   that spoke it.
 //! - 13, [`spans_follow_the_table`]: the span-parent table holds for every span the run
 //!   produced, and every log line inside a turn carries its turn id.
 
@@ -50,6 +61,7 @@ use serde_json::Value;
 
 mod audio;
 mod jobs;
+mod rows;
 
 pub(crate) use audio::CallWatch;
 pub use audio::{
@@ -59,14 +71,19 @@ pub use audio::{
 };
 pub use jobs::{JOB_DEADLINE_MS, KILL_BOUND_MS};
 pub(crate) use jobs::{JobWatch, jobs_end_on_time};
+pub(crate) use rows::{
+    RowWatch, job_states_follow_the_graph, restarts_interrupt_jobs_and_repeat_no_id,
+};
 
 /// The invariants the world checks after every step, by number and name.
 pub const CHECKED: &[(u8, &str)] = &[
     (4, "jobs_end_on_time"),
+    (5, "job_states_follow_the_graph"),
     (6, "bus_events_are_attributed"),
     (8, "children_restart_with_bounded_backoff"),
     (9, "call_turns_require_a_leading_name"),
     (10, "utterances_do_not_overlap"),
+    (12, "restarts_interrupt_jobs_and_repeat_no_id"),
     (13, "spans_follow_the_table"),
 ];
 
