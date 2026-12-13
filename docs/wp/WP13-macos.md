@@ -85,6 +85,10 @@ is linked.
 `SystemMemory` also names the largest process outside Eileen's own tree, read through
 `libproc`, so admission can name what crowds a job out.
 
+The build guard's crash cleanup tests run on the macOS lane too: killing `cargo xtask`
+mid-build or a guarded cargo leaves no stand-in rustc running, and both run 10 nice levels
+down. They wait on a socket each stand-in listens on, a short path in the temporary folder.
+
 ## Surprises
 
 On macOS 27.2.1 arm64, `cargo xtask pre-push` stopped before formatting with

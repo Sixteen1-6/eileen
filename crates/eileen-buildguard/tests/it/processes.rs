@@ -8,12 +8,13 @@ use eileen_buildguard::CargoChild;
 use eileen_buildguard::clock::{Clock, RealClock};
 #[cfg(windows)]
 use eileen_buildguard::procs::Watched;
-#[cfg(any(windows, target_os = "linux"))]
 use eileen_buildguard::procs::process_alive;
 use eileen_buildguard::samples::{HOURS_FILE, LOCK_FILE, PAGING_FILE, Source, Store};
 use eileen_buildguard::slots::{self, Holder, Slot};
+#[cfg(target_os = "macos")]
+use eileen_buildguard::{CargoInvocation, spawn_cargo};
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 use crate::support::Watched;
 use crate::support::{TempRoot, helper, read_ready, ready_helper, wait_until_free};
 
@@ -159,7 +160,6 @@ fn kill_stale_frees_a_dead_holders_slot() {
 }
 
 /// The process ids on a stand-in cargo's ready line: its own, then its stand-in rustc's.
-#[cfg(any(windows, target_os = "linux"))]
 fn cargo_and_rustc(stdout: &mut impl std::io::BufRead) -> (u32, u32) {
     let pids: Vec<u32> =
         read_ready(stdout).split_whitespace().map(|p| p.parse().unwrap()).collect();
@@ -168,20 +168,17 @@ fn cargo_and_rustc(stdout: &mut impl std::io::BufRead) -> (u32, u32) {
 }
 
 /// Opens each running process, so its end is waited on rather than polled for.
-#[cfg(any(windows, target_os = "linux"))]
 fn watch(pids: &[u32]) -> Vec<(u32, Watched)> {
     assert!(pids.iter().all(|pid| process_alive(*pid)), "{pids:?} run");
     pids.iter().map(|pid| (*pid, Watched::open(*pid).unwrap())).collect()
 }
 
-#[cfg(any(windows, target_os = "linux"))]
 fn assert_all_end(watched: &[(u32, Watched)]) {
     for (pid, process) in watched {
         assert!(process.wait_exit(END_WITHIN).unwrap(), "{pid} was left running");
     }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn killing_xtask_mid_build_leaves_no_rustc_running() {
     let root = TempRoot::new("kill-xtask");
@@ -200,7 +197,6 @@ fn killing_xtask_mid_build_leaves_no_rustc_running() {
     drop(block);
 }
 
-#[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn killing_a_guarded_cargo_takes_what_it_started() {
     let root = TempRoot::new("kill-cargo");
@@ -216,7 +212,6 @@ fn killing_a_guarded_cargo_takes_what_it_started() {
     drop(block);
 }
 
-#[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn dropping_a_guarded_cargo_takes_what_it_left_running() {
     let root = TempRoot::new("drop-cargo");
@@ -231,6 +226,13 @@ fn dropping_a_guarded_cargo_takes_what_it_left_running() {
     drop(block);
 }
 
+/// The highest nice value: Linux stops at 19 and macOS at 20, so a test that `cargo xtask`
+/// already runs 10 levels down expects the cap.
+#[cfg(target_os = "linux")]
+const NICE_MAX: i32 = 19;
+#[cfg(target_os = "macos")]
+const NICE_MAX: i32 = 20;
+
 /// The nice value of `pid`, the 19th field of `/proc/<pid>/stat`.
 #[cfg(target_os = "linux")]
 fn nice_of(pid: u32) -> i32 {
@@ -240,17 +242,33 @@ fn nice_of(pid: u32) -> i32 {
     rest.split_whitespace().nth(19 - 3).unwrap().parse().unwrap()
 }
 
-#[cfg(target_os = "linux")]
+/// The nice value of `pid` as `ps` reports it, since macOS has no `/proc`.
+#[cfg(target_os = "macos")]
+fn nice_of(pid: u32) -> i32 {
+    use std::io::Read as _;
+
+    let pid = pid.to_string();
+    let ps = CargoInvocation::program("ps", ["-o", "nice=", "-p", pid.as_str()]);
+    let mut ps = spawn_cargo(&ps.piped_stdout()).unwrap();
+    let mut text = String::new();
+    ps.take_stdout().unwrap().read_to_string(&mut text).unwrap();
+    assert!(ps.wait().unwrap().success(), "ps read the nice value of {pid}");
+    text.trim().parse().unwrap()
+}
+
+#[cfg(unix)]
 #[test]
 fn a_guarded_cargo_and_what_it_starts_run_ten_nice_levels_down() {
     let root = TempRoot::new("nice");
     let block = hold_block(&root);
     let (cargo, mut stdout) = ready_helper("fake-cargo", &root);
     let (cargo_pid, rustc) = cargo_and_rustc(&mut stdout);
-    let expected = (nice_of(std::process::id()) + 10).min(19);
+    let watched = watch(&[cargo_pid, rustc]);
+    let expected = (nice_of(std::process::id()) + 10).min(NICE_MAX);
     assert_eq!(nice_of(cargo_pid), expected, "the stand-in cargo");
     assert_eq!(nice_of(rustc), expected, "its stand-in rustc, which inherits it");
     drop(cargo);
+    assert_all_end(&watched);
     drop(stdout);
     drop(block);
 }
