@@ -69,6 +69,14 @@ Every pull request also meets the rules section 6.1 sets for every package.
   are refused, and `Shift+Delete` is tier 2. These are two of acceptance 10's cases. The
   `key_chord` fuzz target and its seeds guard the parser. Run `cargo xtask test -p
   eileen-desktop`.
+- `app-categories.toml` and `eileen_desktop::categories` name the mail, chat and social apps
+  and sites section 2.6 lists (Outlook, Thunderbird, Slack, Teams, Discord, WhatsApp, Telegram,
+  Signal; Gmail, Outlook on the web, Slack, WhatsApp Web, Messenger, Discord, X, LinkedIn) and
+  more, the terminals, the system tools (the Run dialog in 12 languages, the registry editor,
+  Task Manager, Windows Security, and the Settings security pages and the pages below them by
+  the page's breadcrumb), the recorders (OBS, ShareX, Loom and others) and the browsers. A
+  window is matched by process, package family or class, and a browser page by its address
+  bar's host, or by the site name in its title when the host is unknown.
 
 ## Surprises
 
