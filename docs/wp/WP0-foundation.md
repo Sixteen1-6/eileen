@@ -650,6 +650,10 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   otherwise `sherpa-onnx-sys`'s build script downloads it unchecked and without retries.
   `deny.toml` also bans `zip` everywhere but under `sherpa-onnx-sys`, so D78's three advisory
   ignores cannot cover a `zip` that arrives some other way.
+- serde's derived `Deserialize` reads a struct from a JSON array as well as from an object, and
+  the array leaves out the field names, so a body read within its kind's limit can outgrow it
+  when written back (#227). The speech codec reads a `Hello` only as the object section 3.3.7
+  gives (`eileen-contracts::speech::codec::tests::a_hello_is_read_only_from_a_token_object`).
 
 ## Decisions
 
