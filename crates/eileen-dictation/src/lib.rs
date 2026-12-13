@@ -1,13 +1,14 @@
 //! Eileen's tier-0 dictation cleanup (BUILD.md section 2.8), always on and pure: vocabulary
 //! replacement, scratch-that, fillers per language, stutters, typed-slot self-corrections ("at
 //! 3, no, 4 pm") and spoken punctuation. The core calls it through the `DictationCleaner` port.
-//! A stub until WP4 builds it.
+//! WP4 builds it in steps: the typed-slot self-corrections (`correct`) are real, and the other
+//! steps still leave the text as it was.
 //!
 //! # Owns
 //!
 //! - [`Cleaner`], the implementation of `eileen_contracts::ports::DictationCleaner`.
-//! - The 79 conformance cases of `SpeakoFlow` (MIT, attributed) and Eileen's typed-slot
-//!   positives and negatives.
+//! - Eileen's typed-slot positives and negatives, and later the 79 conformance cases of
+//!   `SpeakoFlow` (MIT, attributed), which are not in the repository yet.
 //! - The `dictation_cleanup` fuzz target's entry (`fuzz_entry`).
 //!
 //! # Does not own
@@ -20,8 +21,9 @@
 //! - Pure: no IO, no clock, no native library (check 24).
 //! - Text that is not a correction is left as it was ("I actually enjoyed the movie"; WP4
 //!   acceptance 8 tests Eileen's negatives).
-//! - The stub returns the text unchanged with nothing counted (unit test
-//!   `tests::the_stub_cleaner_returns_the_text_unchanged`).
+//! - A correction needs a value, a cue and a second value of the same kind in one sentence, and
+//!   only deletes, apart from raising the letter that now begins a sentence; code and terminal
+//!   fields get no corrections (`correct::tests`, `tests`).
 //!
 //! # Boundaries
 //!
@@ -35,8 +37,8 @@
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-dictation`.
-//! - Layers: the conformance cases as table tests, property tests, and the `dictation_cleanup`
-//!   fuzz target.
+//! - Layers: table tests of Eileen's cases, and the `dictation_cleanup` fuzz target with its
+//!   seed corpus replayed as a test; the `SpeakoFlow` cases and property tests are still to come.
 //! - A bug here starts as a sentence the cleaner changed that the user meant as said.
 //!
 //! # Traps
@@ -53,6 +55,7 @@
 
 #![forbid(unsafe_code)]
 
+mod correct;
 #[doc(hidden)]
 pub mod fuzz_entry;
 
@@ -61,7 +64,7 @@ use eileen_contracts::ids::Personal;
 use eileen_contracts::learn::VocabularyEntry;
 use eileen_contracts::ports::{Cleaned, DictationCleaner};
 
-/// The tier-0 cleaner. The stub returns the text unchanged.
+/// The tier-0 cleaner.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Cleaner;
 
@@ -69,10 +72,20 @@ impl DictationCleaner for Cleaner {
     fn clean(
         &self,
         raw: &str,
-        _category: FieldCategory,
+        category: FieldCategory,
         _vocabulary: &[VocabularyEntry],
     ) -> Cleaned {
-        Cleaned { text: Personal::new(raw.to_owned()), fillers_removed: 0, corrections: 0 }
+        // Code and terminal fields get literal text (BUILD.md E12, the dictation research's
+        // section 6.3).
+        if matches!(category, FieldCategory::Code | FieldCategory::Terminal) {
+            return Cleaned {
+                text: Personal::new(raw.to_owned()),
+                fillers_removed: 0,
+                corrections: 0,
+            };
+        }
+        let (text, corrections) = correct::corrections(raw);
+        Cleaned { text: Personal::new(text), fillers_removed: 0, corrections }
     }
 }
 
@@ -84,9 +97,26 @@ mod tests {
     use super::Cleaner;
 
     #[test]
-    fn the_stub_cleaner_returns_the_text_unchanged() {
-        let cleaned = Cleaner.clean("um, send it at 3, no, 4 pm", FieldCategory::Chat, &[]);
-        assert_eq!(cleaned.text.get(), "um, send it at 3, no, 4 pm", "unchanged");
-        assert_eq!((cleaned.fillers_removed, cleaned.corrections), (0, 0), "nothing counted");
+    fn a_self_correction_is_applied_and_counted() {
+        let cleaned = Cleaner.clean("send it at 3, no, 4 pm", FieldCategory::Chat, &[]);
+        assert_eq!(cleaned.text.get(), "send it at 4 pm");
+        assert_eq!((cleaned.fillers_removed, cleaned.corrections), (0, 1));
+    }
+
+    #[test]
+    fn code_and_terminal_fields_get_the_text_as_said() {
+        for category in [FieldCategory::Code, FieldCategory::Terminal] {
+            let cleaned = Cleaner.clean("sleep 3, no, 4", category, &[]);
+            assert_eq!(cleaned.text.get(), "sleep 3, no, 4", "{category:?}");
+            assert_eq!(cleaned.corrections, 0);
+        }
+    }
+
+    #[test]
+    fn the_steps_still_to_come_leave_the_text_as_it_was() {
+        // Fillers are a later step, so "um" stays and nothing is counted as a filler.
+        let cleaned = Cleaner.clean("um, send it", FieldCategory::Chat, &[]);
+        assert_eq!(cleaned.text.get(), "um, send it");
+        assert_eq!((cleaned.fillers_removed, cleaned.corrections), (0, 0));
     }
 }
