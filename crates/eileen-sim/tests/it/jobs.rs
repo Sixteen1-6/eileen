@@ -4,10 +4,13 @@
 //! agents ends once after one of them moved to a stronger model, and each job ends in exactly
 //! one terminal state, with every invariant the world checks holding at each step. A worker
 //! slower than the simulator's job deadline shows invariant 4 catching a job left open. The
-//! two-speed answer has its own cases in `deep_answer`.
+//! two-speed answer has its own cases in `deep_answer`, and a core restart (invariants 5 and
+//! 12) in `restart`.
 
 #[cfg(test)]
 mod deep_answer;
+#[cfg(test)]
+mod restart;
 
 use eileen_contracts::bus::{BusEvent, CancelSource, SpeakCause};
 use eileen_contracts::core_io::{Effect, Input, UserInput};

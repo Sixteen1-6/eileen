@@ -494,6 +494,15 @@ impl CallWatch {
         })
     }
 
+    /// The core restarted: the turns it heard and whether its replay could hold call audio
+    /// went with it, and only whether another app uses the microphone stays.
+    pub(crate) const fn core_restarted(&mut self) {
+        self.replay_may_include_call = false;
+        self.open = None;
+        self.private = None;
+        self.final_call = None;
+    }
+
     pub(crate) fn input(&mut self, input: &Input) {
         self.final_call = None;
         if let Input::Activity(ActivityEvent::MicInUseElsewhere(taken)) = input {
