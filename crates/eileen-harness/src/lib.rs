@@ -2,9 +2,9 @@
 //! the Claude brain, the warm pool's session lifecycle, the brain benchmark, and the Codex, ACP,
 //! `DeepSeek` and local routes as designed slots. The stream-json parser, each session's spawn
 //! files, the CLI's location, `eileen doctor claude`, the single-session [`ClaudeWorker`] and
-//! [`ClaudeBrain`], the session endpoints' lifecycle ([`session::endpoints`]) and the model
-//! aliases resolved per CLI version ([`models`]) are built. The component, the pool and the
-//! benchmark are still to come.
+//! [`ClaudeBrain`], the session endpoints' lifecycle ([`session::endpoints`]), the model
+//! aliases resolved per CLI version ([`models`]) and the event shape comparison ([`contract`])
+//! are built. The component, the pool and the benchmark are still to come.
 //!
 //! # Owns
 //!
@@ -65,7 +65,8 @@
 //!   end of a process whose `open` succeeded (`session::endpoints` and its tests).
 //! - A stream-json line longer than `stream::MAX_LINE_BYTES` is malformed before it is parsed,
 //!   an unknown `type` is `Unknown`, and a tool's input is redacted by the `Redactor` string by
-//!   string before it is serialized and leaves the parser, at most 2 KB (`stream::tests`, and the
+//!   string before it is serialized and leaves the parser, at most 2 KB; the same line's shapes
+//!   stay within `contract`'s caps (`stream::tests`, `contract::tests`, and the
 //!   `stream_json_line` fuzz target).
 //! - An interrupt is written only when `system/init` offers it, at most
 //!   `stream::control::MAX_OPEN_REQUESTS` are open at once, and a `control_response` settles

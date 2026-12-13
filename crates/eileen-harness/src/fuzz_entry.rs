@@ -15,6 +15,7 @@ use eileen_trace::Redactor;
 use serde_json::Value;
 
 use crate::cli::doctor::MAX_STDOUT;
+use crate::contract::{self, Shapes};
 use crate::locate::{self, ClaudeVersion, MAX_SMALL_FILE};
 use crate::stream::control::{self, INTERRUPT_CAPABILITY, MAX_REQUEST_ID_BYTES, Message, Requests};
 use crate::stream::{
@@ -134,7 +135,8 @@ fn shim_targets_hold(
 
 /// One stream-json line from `claude -p`: the parser's typed line, its denials and both
 /// mappings must keep the line cap, the caps on tool inputs and skill calls, the redaction of a
-/// registered secret and of every token the redactor finds, and the narration split.
+/// registered secret and of every token the redactor finds, and the narration split; its event
+/// shapes must keep theirs.
 pub fn stream_json_line(data: &[u8]) -> Result<(), &'static str> {
     let line_len = u32::try_from(data.len()).unwrap_or(u32::MAX);
     let redactor = Arc::new(Redactor::new());
@@ -170,6 +172,35 @@ pub fn stream_json_line(data: &[u8]) -> Result<(), &'static str> {
     let at = BrainAt { which: BrainSlot::Primary, instance: INSTANCE, turn: Some(turn) };
     for event in stream::brain_events(line, at) {
         brain_event_holds(&event)?;
+    }
+    shapes_hold(data)
+}
+
+/// The same line as a live run's line for `cargo xtask contract-claude`: its shapes stay within
+/// their caps, a line over the length cap is not read, and a line that is not a JSON object with
+/// a string `type` is counted, not shaped.
+fn shapes_hold(data: &[u8]) -> Result<(), &'static str> {
+    let mut live = Shapes::new();
+    live.add_line(data);
+    live.bounds_hold()?;
+    let event = (data.len() <= MAX_LINE_BYTES)
+        .then(|| serde_json::from_slice::<Value>(data).ok())
+        .flatten()
+        .is_some_and(|value| value.get("type").is_some_and(Value::is_string));
+    let counted = (live.kinds().count(), live.not_events());
+    let expected = match (event, data.len() > MAX_LINE_BYTES) {
+        (true, _) => (1, 0),
+        (false, true) => (0, 0),
+        (false, false) => (0, 1),
+    };
+    if counted != expected {
+        return Err("a line was shaped, counted or dropped against its kind");
+    }
+    if data.len() > MAX_LINE_BYTES && !live.capped() {
+        return Err("a line over the length cap did not mark its side");
+    }
+    if event && !live.capped() && !contract::compare(&live, &live).is_empty() {
+        return Err("a side differs from itself");
     }
     Ok(())
 }

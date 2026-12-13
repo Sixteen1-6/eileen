@@ -457,23 +457,29 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   calling `resolve` at start and `full_id` for each spec, the resolved id beside every recorded
   timing, `eileen bench brain`, and the job memory limit.
 - `wp3/contract-shapes`: the comparison half of `cargo xtask contract-claude`.
-  `eileen_harness::contract` gathers the shapes of stream-json lines, from the `event` lines of the
-  harness scripts or from a live run's stdout: each kind of line (its `type` with a `system` or
-  `result` subtype, a `stream_event`'s `event.type` or a control line's subtype) and every field's
-  path with the JSON types it was seen with. `compare` lists the drift: a recorded field the live
-  run stopped sending, or sends with a type the recordings never had, is breaking; new fields, new
-  kinds of line and recorded kinds not seen live are for review. Tool inputs and `tool_use_result`
-  are recorded by their type only, and `wire_tool_inputs` and `modelUsage` are keyed by data, so two
-  runs that called tools with other arguments compare equal. A field under an array that was empty
-  in every live line, or under a value whose type changed, is not called gone, and an added object
-  is reported once rather than for each field under it. A live run's output is untrusted: lines are
-  capped at `stream::MAX_LINE_BYTES` before parsing, keys at 64 bytes, nesting at 24 levels, and
-  each side at 256 kinds and 1024 paths per kind; a side that reached a cap is reported as breaking,
-  since part of it was not compared. `contract::tests`: every script in `tests/harness-scripts/`
-  compares equal with itself and the scripts cover ten kinds of line; each kind of drift, the opaque
-  and data-keyed values, the bounds and each drift's one-line text. Left: the runner that replays
-  the scripts' prompts through the real CLI on the owner's PC, re-runs the approval cases and the
-  skill-listing probe, and the harness binary that WP0's `contract-claude` dispatcher will call.
+  `eileen_harness::contract` gathers the shapes of stream-json lines, from a harness script's
+  `event` lines or from a live run's stdout: each kind of line (its `type` with its subtype, a
+  `stream_event`'s `event.type` or a control line's subtype), every field's path with the JSON types
+  it was seen with (integers, negative integers and floats apart), and how many lines held it. An
+  object with its own `type` puts its fields under that variant
+  (`message<message>.content[]<tool_use>.id`), so a text answer and a tool call do not mix.
+  `compare` lists the drift between a script and its replay. Breaking, to check against `stream`: a
+  field every recorded object that could hold it had and the replay left out, a field sent with a
+  type the recordings never had, a recorded kind the replay never sent, a line that is not an event,
+  and a cap. For review: a field recorded only as `null` that now has a value, new fields, variants
+  and kinds. Tool inputs and `tool_use_result` are recorded by type only, and `wire_tool_inputs` and
+  `modelUsage` are keyed by data, so runs that called tools with other arguments compare equal;
+  nothing is reported under an empty array, a variant one side never sent or a retyped value. A live
+  run's output is untrusted: lines over `stream::MAX_LINE_BYTES` are not read, keys and variants are
+  cut at 64 bytes, nesting at 16 levels, and a side keeps 256 kinds, 1024 paths per kind and 8192 in
+  all; a line, key or value that met a cap marks its side, which the comparison reports. The
+  `stream_json_line` fuzz entry checks the same bounds on every input. `contract::tests`: every
+  script reads and the scripts agree on each shared field's type; they hold ten kinds of line, so
+  `rate_limit_event`, the control lines, the hook and denial `system` lines and error results are
+  not yet recorded; each kind of drift, optional fields, variants, the opaque and data-keyed values,
+  the caps and each drift's one-line text. Left: the runner that replays the scripts' prompts
+  through the real CLI on the owner's PC, re-runs the approval cases and the skill-listing probe,
+  and the harness binary that WP0's `contract-claude` dispatcher will call.
 
 ## Surprises
 

@@ -1,26 +1,36 @@
 //! The event shapes `cargo xtask contract-claude` compares (BUILD.md section 6.5): the fields
-//! each kind of stream-json line carries and the JSON types of their values, gathered from the
-//! recorded scripts in `tests/harness-scripts/` on one side and from a run of the real CLI on
-//! the other, and the differences between the two. A drift here is how a CLI release that
-//! renames, drops or retypes a field the parser reads shows up before a session misreads it.
+//! each kind of stream-json line carries and the JSON types of their values, gathered from a
+//! recorded script in `tests/harness-scripts/` on one side and from a replay of that script
+//! through the real CLI on the other, and the differences between the two. A drift here is how
+//! a CLI release that renames, drops or retypes a field shows up before a session misreads it.
 //!
-//! - A line's kind is its `type`, with the `subtype` of a `system` or `result` line, the
-//!   `event.type` of a `stream_event`, and the `request.subtype` or `response.subtype` of a
+//! - A line's kind is its `type`, with its `subtype` when it has a string one, or the
+//!   `event.type` of a `stream_event`, or the `request.subtype` or `response.subtype` of a
 //!   control line, each cut at [`stream::MAX_KIND_BYTES`] with anything but printable ASCII
 //!   shown as `?`. A line that is not a JSON object with a string `type` is counted, not shaped.
 //! - A path names a field from the line's top: object keys, `[]` for the elements of an array,
-//!   and `{}` for the values of an object whose keys are data (the tool use ids of
-//!   `wire_tool_inputs`, the model ids of `modelUsage`). Values the model or a tool writes
-//!   (tool inputs, `tool_use_result`) are recorded by their type only, never entered, so two
-//!   runs of one script that called a tool with other arguments have one shape.
-//! - What a live run sends is untrusted: lines are capped at [`stream::MAX_LINE_BYTES`] before
+//!   `{}` for the values of an object whose keys are data (the tool use ids of
+//!   `wire_tool_inputs`, the model ids of `modelUsage`), and `<t>` after an object whose own
+//!   `type` is `t`, so the variants of a union (a content block's `text`, `tool_use` and
+//!   `tool_result`, a delta's `text_delta` and `input_json_delta`) keep their fields apart.
+//!   Values the model or a tool writes (tool inputs, `tool_use_result`) are recorded by their
+//!   type only, never entered, so two runs that called tools with other arguments have one
+//!   shape. Numbers are told apart as integers, negative integers and floats.
+//! - What a live run sends is untrusted. Lines are capped at [`stream::MAX_LINE_BYTES`] before
 //!   they are parsed, keys at [`MAX_KEY_BYTES`], nesting at [`MAX_DEPTH`], and each side keeps
-//!   at most [`MAX_KINDS`] kinds and [`MAX_PATHS`] paths per kind. A side that reached a cap is
-//!   marked, and the comparison reports it, since what was left out was not compared.
-//! - [`compare`] reports a recorded field that the live run no longer sends, or sends with a
-//!   type the recordings never had, as breaking, and new fields and kinds of line as additions
-//!   to look at. A field under an array that was empty in every live line, or under a value
-//!   whose type already changed, is not reported again.
+//!   at most [`MAX_KINDS`] kinds, [`MAX_PATHS`] paths per kind and [`MAX_TOTAL_PATHS`] in all.
+//!   A line, key or value that met a cap marks its side, and the comparison reports it, since
+//!   what was cut was not compared.
+//! - [`compare`] does not know which fields the parser reads. It calls breaking what can be: a
+//!   field the live run no longer sends though every recorded object that could hold it had it,
+//!   a field sent with a type the recordings never had, a recorded kind of line the replay never
+//!   sent, a line that is not an event, and a cap. A field some recorded lines left out (the
+//!   `wire_tool_inputs` of an assistant line with no tool call) may be missing.
+//!   A field recorded only as `null` that now carries a value, a new field, a new variant and a
+//!   new kind of line are for review. A breaking drift is a field to check against
+//!   [`stream`], not proof that it misreads one. Nothing is reported under an array that was
+//!   empty in every line, a variant one side never sent, or a value whose type changed, since
+//!   the drift of the value above it says it.
 
 #[cfg(test)]
 mod tests;
@@ -33,12 +43,12 @@ use serde_json::Value;
 
 use crate::stream;
 
-/// The most bytes of an object key a path keeps.
+/// The most bytes of an object key or a variant's `type` a path keeps.
 pub const MAX_KEY_BYTES: usize = 64;
 
-/// How deep a value is entered. A value deeper than this is recorded by its type only, and the
+/// How deep a value is entered. A value deeper than this is recorded by its type only, and its
 /// side is marked capped.
-pub const MAX_DEPTH: usize = 24;
+pub const MAX_DEPTH: usize = 16;
 
 /// The most kinds of line one side keeps.
 pub const MAX_KINDS: usize = 256;
@@ -46,11 +56,15 @@ pub const MAX_KINDS: usize = 256;
 /// The most paths one kind of line keeps.
 pub const MAX_PATHS: usize = 1024;
 
+/// The most paths one side keeps over all its kinds.
+pub const MAX_TOTAL_PATHS: usize = 8192;
+
 /// Objects whose keys are data, not field names: each value is shaped under `{}`.
 const DATA_KEYED: &[&[Seg<'static>]] =
     &[&[Seg::Key("wire_tool_inputs")], &[Seg::Key("modelUsage")]];
 
-/// Values the model or a tool writes, recorded by their type only.
+/// Values the model or a tool writes, recorded by their type only. Variant steps are skipped
+/// when a path is matched against these.
 const OPAQUE: &[&[Seg<'static>]] = &[
     &[Seg::Key("message"), Seg::Key("content"), Seg::Elem, Seg::Key("input")],
     &[Seg::Key("wire_tool_inputs"), Seg::Value],
@@ -60,8 +74,8 @@ const OPAQUE: &[&[Seg<'static>]] = &[
     &[Seg::Key("request"), Seg::Key("input")],
 ];
 
-/// One step of a path.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// One step of a pattern.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Seg<'a> {
     /// An object's field.
     Key(&'a str),
@@ -71,22 +85,17 @@ enum Seg<'a> {
     Value,
 }
 
-/// One step of a stored path.
+/// One step of a path.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Step {
+    /// An object's field.
     Key(String),
+    /// The elements of an array.
     Elem,
+    /// The values of an object whose keys are data.
     Value,
-}
-
-impl Step {
-    fn as_seg(&self) -> Seg<'_> {
-        match self {
-            Self::Key(key) => Seg::Key(key),
-            Self::Elem => Seg::Elem,
-            Self::Value => Seg::Value,
-        }
-    }
+    /// An object whose own `type` is this.
+    Variant(String),
 }
 
 /// A field's place in a line, from the top.
@@ -95,7 +104,13 @@ pub struct Path(Vec<Step>);
 
 impl Path {
     fn matches(&self, pattern: &[Seg<'_>]) -> bool {
-        self.0.len() == pattern.len() && self.0.iter().zip(pattern).all(|(s, p)| s.as_seg() == *p)
+        let mut steps = self.0.iter().filter_map(|step| match step {
+            Step::Key(key) => Some(Seg::Key(key)),
+            Step::Elem => Some(Seg::Elem),
+            Step::Value => Some(Seg::Value),
+            Step::Variant(_) => None,
+        });
+        pattern.iter().all(|want| steps.next() == Some(*want)) && steps.next().is_none()
     }
 
     fn parent(&self) -> Option<Self> {
@@ -133,6 +148,7 @@ impl fmt::Display for Path {
                 }
                 Step::Elem => f.write_str("[]")?,
                 Step::Value => f.write_str("{}")?,
+                Step::Variant(name) => write!(f, "<{name}>")?,
             }
         }
         Ok(())
@@ -151,24 +167,30 @@ pub struct Kinds(u8);
 impl Kinds {
     const NULL: u8 = 1;
     const BOOL: u8 = 2;
-    const NUMBER: u8 = 4;
-    const STRING: u8 = 8;
-    const ARRAY: u8 = 16;
-    const OBJECT: u8 = 32;
-    const NAMES: [(u8, &'static str); 6] = [
+    const INTEGER: u8 = 4;
+    const NEGATIVE: u8 = 8;
+    const FLOAT: u8 = 16;
+    const STRING: u8 = 32;
+    const ARRAY: u8 = 64;
+    const OBJECT: u8 = 128;
+    const NAMES: [(u8, &'static str); 8] = [
         (Self::NULL, "null"),
         (Self::BOOL, "bool"),
-        (Self::NUMBER, "number"),
+        (Self::INTEGER, "integer"),
+        (Self::NEGATIVE, "negative integer"),
+        (Self::FLOAT, "float"),
         (Self::STRING, "string"),
         (Self::ARRAY, "array"),
         (Self::OBJECT, "object"),
     ];
 
-    const fn of(value: &Value) -> Self {
+    fn of(value: &Value) -> Self {
         Self(match value {
             Value::Null => Self::NULL,
             Value::Bool(_) => Self::BOOL,
-            Value::Number(_) => Self::NUMBER,
+            Value::Number(n) if n.is_u64() => Self::INTEGER,
+            Value::Number(n) if n.is_i64() => Self::NEGATIVE,
+            Value::Number(_) => Self::FLOAT,
             Value::String(_) => Self::STRING,
             Value::Array(_) => Self::ARRAY,
             Value::Object(_) => Self::OBJECT,
@@ -191,6 +213,10 @@ impl Kinds {
     const fn has_object(self) -> bool {
         self.0 & Self::OBJECT != 0
     }
+
+    const fn only_null(self) -> bool {
+        self.0 == Self::NULL
+    }
 }
 
 impl fmt::Display for Kinds {
@@ -209,10 +235,19 @@ impl fmt::Display for Kinds {
     }
 }
 
-/// The shapes of the lines one side sent: for each kind of line, every path seen and its types.
+/// One path of one kind of line: the types it was seen with, and in how many lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Seen {
+    kinds: Kinds,
+    lines: u32,
+}
+
+/// The shapes of the lines one side sent: for each kind of line, every path seen, its types and
+/// how many lines held it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Shapes {
-    kinds: BTreeMap<String, BTreeMap<Path, Kinds>>,
+    kinds: BTreeMap<String, BTreeMap<Path, Seen>>,
+    total: usize,
     not_events: u32,
     capped: bool,
 }
@@ -244,10 +279,11 @@ impl Shapes {
         Ok(shapes)
     }
 
-    /// One line as the CLI wrote it, with or without its line ending.
+    /// One line as the CLI wrote it, with or without its line ending. A line over
+    /// [`stream::MAX_LINE_BYTES`] is not read and marks this side capped.
     pub fn add_line(&mut self, line: &[u8]) {
         if line.len() > stream::MAX_LINE_BYTES {
-            self.not_events = self.not_events.saturating_add(1);
+            self.capped = true;
             return;
         }
         match serde_json::from_slice::<Value>(line) {
@@ -266,10 +302,14 @@ impl Shapes {
             self.capped = true;
             return;
         }
-        let paths = self.kinds.entry(kind).or_default();
-        let mut capped = false;
-        walk(value, &Path::default(), 0, paths, &mut capped);
-        self.capped |= capped;
+        let mut walker = Walker { line: BTreeMap::new(), capped: false };
+        walker.walk(value, &Path::default(), 0);
+        let Self { kinds, total, capped, .. } = self;
+        *capped |= walker.capped;
+        let paths = kinds.entry(kind).or_default();
+        for (path, kinds) in walker.line {
+            *capped |= !record(paths, total, path, Seen { kinds, lines: 1 });
+        }
     }
 
     /// The lines that were not a JSON object with a string `type`.
@@ -296,64 +336,124 @@ impl Shapes {
                 self.capped = true;
                 continue;
             }
-            let mine = self.kinds.entry(kind.clone()).or_default();
-            for (path, kinds) in paths {
-                self.capped |= !add_path(mine, path, *kinds);
+            let Self { kinds, total, capped, .. } = self;
+            let mine = kinds.entry(kind.clone()).or_default();
+            for (path, seen) in paths {
+                *capped |= !record(mine, total, path.clone(), *seen);
             }
         }
         self.not_events = self.not_events.saturating_add(other.not_events);
         self.capped |= other.capped;
     }
+
+    /// The bounds every side keeps, whatever it was given, for the fuzz entry.
+    pub(crate) fn bounds_hold(&self) -> Result<(), &'static str> {
+        let total: usize = self.kinds.values().map(BTreeMap::len).sum();
+        if total != self.total || total > MAX_TOTAL_PATHS {
+            return Err("the side holds more paths than its budget, or miscounts them");
+        }
+        if self.kinds.len() > MAX_KINDS || self.kinds.values().any(|paths| paths.len() > MAX_PATHS)
+        {
+            return Err("the side holds more kinds, or more paths for one kind, than its caps");
+        }
+        let too_long = |step: &Step| match step {
+            Step::Key(text) | Step::Variant(text) => text.len() > MAX_KEY_BYTES,
+            Step::Elem | Step::Value => false,
+        };
+        let deepest = MAX_DEPTH.saturating_mul(2);
+        if self
+            .kinds
+            .values()
+            .flat_map(BTreeMap::keys)
+            .any(|path| path.0.len() > deepest || path.0.iter().any(too_long))
+        {
+            return Err("a path is deeper than the depth cap allows, or keeps an uncut key");
+        }
+        Ok(())
+    }
 }
 
-/// Records `path` with `kinds`. False when the kind already holds [`MAX_PATHS`] other paths.
-fn add_path(paths: &mut BTreeMap<Path, Kinds>, path: &Path, kinds: Kinds) -> bool {
-    if let Some(seen) = paths.get_mut(path) {
-        *seen = seen.with(kinds);
+/// Adds `seen` to a kind's `path`. False when the path is new and the kind or the side has
+/// no room for it.
+fn record(paths: &mut BTreeMap<Path, Seen>, total: &mut usize, path: Path, seen: Seen) -> bool {
+    if let Some(have) = paths.get_mut(&path) {
+        have.kinds = have.kinds.with(seen.kinds);
+        have.lines = have.lines.saturating_add(seen.lines);
         return true;
     }
-    if paths.len() >= MAX_PATHS {
+    if paths.len() >= MAX_PATHS || *total >= MAX_TOTAL_PATHS {
         return false;
     }
-    paths.insert(path.clone(), kinds);
+    paths.insert(path, seen);
+    *total = total.saturating_add(1);
     true
 }
 
-/// Records `value` at `path` and, unless it is opaque or too deep, everything under it.
-fn walk(
-    value: &Value,
-    path: &Path,
-    depth: usize,
-    paths: &mut BTreeMap<Path, Kinds>,
-    capped: &mut bool,
-) {
-    if !add_path(paths, path, Kinds::of(value)) {
-        *capped = true;
-        return;
-    }
-    if OPAQUE.iter().any(|pattern| path.matches(pattern)) {
-        return;
-    }
-    let children: Vec<(Step, &Value)> = match value {
-        Value::Array(items) => items.iter().map(|item| (Step::Elem, item)).collect(),
-        Value::Object(map) if DATA_KEYED.iter().any(|pattern| path.matches(pattern)) => {
-            map.values().map(|item| (Step::Value, item)).collect()
+/// The paths of one line, each once with every type it had there, within [`MAX_PATHS`].
+struct Walker {
+    line: BTreeMap<Path, Kinds>,
+    capped: bool,
+}
+
+impl Walker {
+    /// Records `path` with `kinds`. False, with the walk marked capped, when the line is full.
+    fn add(&mut self, path: &Path, kinds: Kinds) -> bool {
+        if let Some(seen) = self.line.get_mut(path) {
+            *seen = seen.with(kinds);
+            return true;
         }
-        Value::Object(map) => map
-            .iter()
-            .map(|(key, item)| (Step::Key(cut(key, MAX_KEY_BYTES).to_owned()), item))
-            .collect(),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => Vec::new(),
-    };
-    if children.is_empty() {
-        return;
+        if self.line.len() >= MAX_PATHS {
+            self.capped = true;
+            return false;
+        }
+        self.line.insert(path.clone(), kinds);
+        true
     }
-    if depth >= MAX_DEPTH {
-        *capped = true;
-        return;
+
+    /// A key or variant name as a path keeps it, marking the walk when it had to be cut.
+    fn name(&mut self, text: &str) -> String {
+        let kept = cut(text, MAX_KEY_BYTES);
+        if kept.len() < text.len() {
+            self.capped = true;
+        }
+        kept.to_owned()
     }
-    for (step, item) in children {
-        walk(item, &path.child(step), depth.saturating_add(1), paths, capped);
+
+    /// Records `value` at `path` and, unless it is opaque or too deep, everything under it.
+    fn walk(&mut self, value: &Value, path: &Path, depth: usize) {
+        if !self.add(path, Kinds::of(value)) || OPAQUE.iter().any(|pattern| path.matches(pattern)) {
+            return;
+        }
+        let base = match value.get("type").and_then(Value::as_str) {
+            Some(variant) if !path.0.is_empty() => {
+                let tagged = path.child(Step::Variant(printable(&self.name(variant))));
+                if !self.add(&tagged, Kinds(Kinds::OBJECT)) {
+                    return;
+                }
+                tagged
+            }
+            _ => path.clone(),
+        };
+        let children: Vec<(Step, &Value)> = match value {
+            Value::Array(items) => items.iter().map(|item| (Step::Elem, item)).collect(),
+            Value::Object(map) if DATA_KEYED.iter().any(|pattern| base.matches(pattern)) => {
+                map.values().map(|item| (Step::Value, item)).collect()
+            }
+            Value::Object(map) => {
+                map.iter().map(|(key, item)| (Step::Key(self.name(key)), item)).collect()
+            }
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => Vec::new(),
+        };
+        if children.is_empty() {
+            return;
+        }
+        if depth >= MAX_DEPTH {
+            self.capped = true;
+            return;
+        }
+        for (step, item) in children {
+            self.walk(item, &base.child(step), depth.saturating_add(1));
+        }
     }
 }
 
@@ -374,8 +474,8 @@ fn kind_of(value: &Value) -> Option<String> {
     })
 }
 
-/// `text` with every character that is not printable ASCII replaced by `?`, so a kind read
-/// from a live run prints as one plain word.
+/// `text` with every character that is not printable ASCII replaced by `?`, so a kind or a
+/// variant read from a live run prints as one plain word.
 fn printable(text: &str) -> String {
     text.chars().map(|c| if c.is_ascii_graphic() { c } else { '?' }).collect()
 }
@@ -395,21 +495,44 @@ fn cut(text: &str, max: usize) -> &str {
 /// Which side of a comparison.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
-    /// The recorded scripts.
+    /// The recorded script.
     Recorded,
     /// The live run.
     Live,
 }
 
+impl fmt::Display for Side {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Recorded => "recorded",
+            Self::Live => "live",
+        })
+    }
+}
+
 /// One difference between the recorded shapes and a live run's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Drift {
-    /// A side reached a cap, so part of it was not compared.
+    /// A side met a cap, so part of it was not compared.
     Capped {
         /// Which side.
         side: Side,
     },
-    /// A recorded field the live run never sent, though it sent the value that held it.
+    /// Lines of a side that were not a JSON object with a string `type`.
+    NotEvents {
+        /// Which side.
+        side: Side,
+        /// How many.
+        count: u32,
+    },
+    /// A recorded kind of line the live run did not send: the replay did not reproduce the
+    /// recording, or the CLI renamed it.
+    Unseen {
+        /// The kind of line.
+        kind: String,
+    },
+    /// A field every recorded object that could hold it had, which the live run never sent though
+    /// it sent such an object.
     Gone {
         /// The kind of line.
         kind: String,
@@ -429,7 +552,16 @@ pub enum Drift {
         /// The live types the recordings lack.
         new: Kinds,
     },
-    /// A field the recordings never had.
+    /// A field the recordings held only as `null` that the live run sent with a value.
+    Valued {
+        /// The kind of line.
+        kind: String,
+        /// The field.
+        path: Path,
+        /// The live types besides `null`.
+        new: Kinds,
+    },
+    /// A field, element or variant the recordings never had, under one they had.
     Added {
         /// The kind of line.
         kind: String,
@@ -443,44 +575,48 @@ pub enum Drift {
         /// The kind of line.
         kind: String,
     },
-    /// A recorded kind of line the live run did not send.
-    Unseen {
-        /// The kind of line.
-        kind: String,
-    },
 }
 
 impl Drift {
-    /// Whether the drift can break the parser: a field gone or retyped, or a comparison left
-    /// incomplete by a cap. Additions and unseen kinds are for review.
+    /// Whether the drift is one to check against the parser: a cap, a line that is not an
+    /// event, a recorded kind not seen, or a recorded field gone or retyped. The rest are
+    /// for review.
     #[must_use]
     pub const fn breaking(&self) -> bool {
-        matches!(self, Self::Capped { .. } | Self::Gone { .. } | Self::Retyped { .. })
+        matches!(
+            self,
+            Self::Capped { .. }
+                | Self::NotEvents { .. }
+                | Self::Unseen { .. }
+                | Self::Gone { .. }
+                | Self::Retyped { .. }
+        )
     }
 }
 
 impl fmt::Display for Drift {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Capped { side: Side::Recorded } => {
-                f.write_str("capped: the recorded shapes reached a limit")
+            Self::Capped { side } => write!(f, "capped: the {side} shapes met a limit"),
+            Self::NotEvents { side, count } => {
+                write!(f, "not events: {count} {side} lines without a string type")
             }
-            Self::Capped { side: Side::Live } => {
-                f.write_str("capped: the live shapes reached a limit")
-            }
+            Self::Unseen { kind } => write!(f, "not seen live: {kind}"),
             Self::Gone { kind, path, recorded } => write!(f, "gone: {kind} {path} ({recorded})"),
             Self::Retyped { kind, path, recorded, new } => {
                 write!(f, "retyped: {kind} {path} is now also {new} (recorded {recorded})")
             }
+            Self::Valued { kind, path, new } => {
+                write!(f, "valued: {kind} {path} is now {new} (recorded only as null)")
+            }
             Self::Added { kind, path, live } => write!(f, "added: {kind} {path} ({live})"),
             Self::NewKind { kind } => write!(f, "new kind of line: {kind}"),
-            Self::Unseen { kind } => write!(f, "not seen live: {kind}"),
         }
     }
 }
 
-/// The drifts between the recorded shapes and a live run's, breaking ones first, each group in
-/// the order of its kind and path.
+/// The drifts between a recorded script's shapes and those of its live replay, breaking ones
+/// first.
 #[must_use]
 pub fn compare(recorded: &Shapes, live: &Shapes) -> Vec<Drift> {
     let mut drifts = Vec::new();
@@ -488,36 +624,43 @@ pub fn compare(recorded: &Shapes, live: &Shapes) -> Vec<Drift> {
         if shapes.capped {
             drifts.push(Drift::Capped { side });
         }
+        if shapes.not_events > 0 {
+            drifts.push(Drift::NotEvents { side, count: shapes.not_events });
+        }
     }
     for (kind, paths) in &recorded.kinds {
         let Some(seen) = live.kinds.get(kind) else {
             drifts.push(Drift::Unseen { kind: kind.clone() });
             continue;
         };
-        for (path, &kinds) in paths {
-            match seen.get(path) {
-                Some(&now) => {
+        for (path, &Seen { kinds, lines }) in paths {
+            match seen.get(path).map(|now| now.kinds) {
+                Some(now) => {
                     let new = now.without(kinds);
-                    if !new.is_empty() {
-                        drifts.push(Drift::Retyped {
-                            kind: kind.clone(),
-                            path: path.clone(),
-                            recorded: kinds,
-                            new,
-                        });
+                    if new.is_empty() {
+                        continue;
                     }
+                    let (kind, path) = (kind.clone(), path.clone());
+                    drifts.push(if kinds.only_null() {
+                        Drift::Valued { kind, path, new }
+                    } else {
+                        Drift::Retyped { kind, path, recorded: kinds, new }
+                    });
                 }
-                None if holder_was_sent(path, seen) => drifts.push(Drift::Gone {
-                    kind: kind.clone(),
-                    path: path.clone(),
-                    recorded: kinds,
-                }),
+                None if holder_was_sent(path, seen) && always_held(path, lines, paths) => {
+                    drifts.push(Drift::Gone {
+                        kind: kind.clone(),
+                        path: path.clone(),
+                        recorded: kinds,
+                    });
+                }
                 None => {}
             }
         }
-        for (path, &now) in seen {
-            if !paths.contains_key(path) && paths_parent_known(path, paths) {
-                drifts.push(Drift::Added { kind: kind.clone(), path: path.clone(), live: now });
+        for (path, now) in seen {
+            if !paths.contains_key(path) && holder_was_recorded(path, paths) {
+                let live = now.kinds;
+                drifts.push(Drift::Added { kind: kind.clone(), path: path.clone(), live });
             }
         }
     }
@@ -530,26 +673,39 @@ pub fn compare(recorded: &Shapes, live: &Shapes) -> Vec<Drift> {
     drifts
 }
 
-/// Whether the live run sent the value that would hold `path`: its parent, as an object for a
-/// field. The elements of an array that was empty in every live line, and anything under a
-/// parent the live run never sent, are not called gone; the parent's own drift says it.
-fn holder_was_sent(path: &Path, live: &BTreeMap<Path, Kinds>) -> bool {
+/// Whether the live run sent the object that would hold the recorded `path`. An element, a
+/// data-keyed value or a variant is one of many that may or may not come, so its absence is
+/// not drift; a field under an object the live run never sent is covered by that object's own
+/// drift.
+fn holder_was_sent(path: &Path, live: &BTreeMap<Path, Seen>) -> bool {
     let Some(parent) = path.parent() else {
         return true;
     };
-    let Some(&kinds) = live.get(&parent) else {
-        return false;
-    };
-    match path.last() {
-        Some(Step::Key(_)) => kinds.has_object(),
-        Some(Step::Elem | Step::Value) | None => false,
+    match (path.last(), live.get(&parent)) {
+        (Some(Step::Key(_)), Some(seen)) => seen.kinds.has_object(),
+        _ => false,
     }
 }
 
-/// Whether the recordings had the parent of a live path, so an addition is reported once, at
-/// its top, and not again for every field under it.
-fn paths_parent_known(path: &Path, recorded: &BTreeMap<Path, Kinds>) -> bool {
-    path.parent().is_none_or(|parent| recorded.contains_key(&parent))
+/// Whether every recorded line that held the parent of `path` held `path` too, so its absence
+/// from a live run is a change and not one more line that leaves an optional field out.
+fn always_held(path: &Path, lines: u32, recorded: &BTreeMap<Path, Seen>) -> bool {
+    path.parent()
+        .and_then(|parent| recorded.get(&parent))
+        .is_none_or(|holder| lines >= holder.lines)
+}
+
+/// Whether the recordings had what would hold the live `path`, so an addition is reported
+/// once, at its top, and not again for each field under it or under a retyped value.
+fn holder_was_recorded(path: &Path, recorded: &BTreeMap<Path, Seen>) -> bool {
+    let Some(parent) = path.parent() else {
+        return true;
+    };
+    match (path.last(), recorded.get(&parent)) {
+        (Some(Step::Key(_)), Some(seen)) => seen.kinds.has_object(),
+        (Some(_), Some(_)) => true,
+        _ => false,
+    }
 }
 
 /// Why a script's shapes could not be read.
