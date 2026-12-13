@@ -2,8 +2,9 @@
 //! tools, with the Resolve bridge and its MCP route, media and the URL builder for video pages,
 //! Office, Explorer, recent work, face picking and sharpness on images, and `routes_lookup`, run
 //! as the `eileen-apps` sidecar. A lib and a binary. WP6 is building it: the registry half of
-//! `routes_lookup` ([`routes`]), the open rules ([`open`]), face geometry ([`faces`]) and
-//! recent-work ranking ([`recent`]) exist; the binary still says it is not built yet.
+//! `routes_lookup` ([`routes`]), the open rules ([`open`]), face geometry ([`faces`]),
+//! recent-work ranking ([`recent`]) and install plans ([`install`]) exist; the binary still says
+//! it is not built yet.
 //!
 //! # Owns
 //!
@@ -13,7 +14,7 @@
 //!   history; recent-work ranking ([`recent`]); face picking, crops and tracking ([`faces`]).
 //! - `routes_lookup` ([`routes`]: the registry query, the reply parser, verified namespaces and
 //!   `app-vendors.toml`, the only source of `from_app_vendor`) and the installer for approved
-//!   MCP servers; `models.toml` for the face model and `eileen-apps setup` and `doctor`
+//!   MCP servers ([`install`]: the plan and its refusals); `models.toml` for the face model and `eileen-apps setup` and `doctor`
 //!   ([`cli`]).
 //! - The `resolve_reply` and `registry_reply` fuzz targets' entries (`fuzz_entry`).
 //!
@@ -75,6 +76,7 @@ pub mod cli;
 pub mod faces;
 #[doc(hidden)]
 pub mod fuzz_entry;
+pub mod install;
 pub mod open;
 pub mod recent;
 pub mod routes;

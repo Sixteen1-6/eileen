@@ -86,6 +86,14 @@ Every pull request also meets the rules section 6.1 sets for every package.
   dropped; a name that says nothing (`IMG_4412.psd`) stays a candidate on its use alone and is
   never confident, nor is a best match within 0.15 of the next, so the HUD shows a contact sheet.
   Thumbnails and the index's sources are still open.
+- 2026-12-13: install plans for approved MCP servers (acceptance 8, in part).
+  `eileen_apps::install` picks an active entry's npm package, else its PyPI package, checks the
+  name (no leading `-`, no URL or path forms) and one exact version (semantic for npm, PEP 440
+  for PyPI), and builds the command: `npm install --ignore-scripts` from npmjs.org, or
+  `uv pip install --only-binary :all:` from pypi.org, into the app's folder. Remote-only
+  entries, OCI images and other registries are refused with a sentence. Running the install,
+  the digest, the check for packages that need their scripts and the generated config are
+  still open.
 
 ## Surprises
 
@@ -106,6 +114,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   plus the Windows package and launcher types), and treats a script named as `with_app` like an
   interpreter. Some URI schemes (`http`, `file`, `ms-msdt`, `search-ms` and others) can never be
   approved through `permissions.uri_schemes`, and `mailto:` links with an attachment are refused.
+- PyPI installs take wheels only (`--only-binary :all:`), since building a source distribution
+  runs the package's own code; this is the PyPI form of npm's `--ignore-scripts`. Both installs
+  name the public registry the MCP registry checks packages against.
 - A track stops at the last still where the face was found once it is missing from more than
   two stills in a row, and says where (`lost_at`), rather than guessing across the gap.
 - A domain namespace under a listed one (`com.adobe.photoshop` under `com.adobe`) counts as the
