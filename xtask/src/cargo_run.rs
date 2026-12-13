@@ -214,6 +214,11 @@ pub(crate) fn ci_steps(
             .to_owned(),
     );
     skipped.push(
+        "deps-age: CI runs it on pull requests that change Cargo.lock; `cargo xtask deps-age` \
+         asks crates.io and OSV"
+            .to_owned(),
+    );
+    skipped.push(
         "cargo mutants --in-diff: never run locally, it is heavy on this PC (CI's advisory lane)"
             .to_owned(),
     );
