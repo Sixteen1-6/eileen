@@ -13,8 +13,9 @@
 //! - The harness [`component`] (the brain's Primary, Spare and Fallback slots, the workers) and
 //!   `eileen bench brain`, `eileen claude` and `eileen doctor claude` ([`cli`]).
 //! - The typed stream-json parser and its mappings to `WorkerEvent` and `BrainEvent`
-//!   ([`stream`]), and the stdio control protocol's lines with the interrupt Eileen writes
-//!   ([`stream::control`]).
+//!   ([`stream`]), the stdio control protocol's lines with the interrupt Eileen writes
+//!   ([`stream::control`]), and the lines' shapes `cargo xtask contract-claude` compares
+//!   ([`contract`]).
 //! - [`SUBAGENT_TOOLS`], the subagent tools every session disallows in v0.1.
 //! - What each Claude session spawns with ([`session`]): its command line, settings file, MCP
 //!   config and environment, the flag constants the nightly CLI drift job reads
@@ -121,7 +122,8 @@
 //!   against `eileen-stub-harness`, the CLI's location against fake npm and native layouts in a
 //!   temporary folder, `ClaudeWorker` against the stub in `eileen-stub-harness::it::worker`
 //!   (there because Cargo names the stub's binary only to its own package's tests), the
-//!   endpoints' lifecycle against a fake registry (`session::endpoints::tests`), the doctor
+//!   endpoints' lifecycle against a fake registry (`session::endpoints::tests`), the event
+//!   shapes against every harness script (`contract::tests`), the doctor
 //!   against a scripted probe runner, its supervised runner against
 //!   this test binary run again as a chatty child
 //!   (`cli::doctor::tests::the_supervised_runner_reads_a_real_child_to_its_exit`: exit code,
@@ -210,6 +212,7 @@
 
 mod brain;
 pub mod cli;
+pub mod contract;
 #[doc(hidden)]
 pub mod fuzz_entry;
 pub mod locate;

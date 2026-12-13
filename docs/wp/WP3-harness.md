@@ -456,6 +456,24 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   fast alias with the probe before its worker starts. Left for acceptance 6: the harness component
   calling `resolve` at start and `full_id` for each spec, the resolved id beside every recorded
   timing, `eileen bench brain`, and the job memory limit.
+- `wp3/contract-shapes`: the comparison half of `cargo xtask contract-claude`.
+  `eileen_harness::contract` gathers the shapes of stream-json lines, from the `event` lines of the
+  harness scripts or from a live run's stdout: each kind of line (its `type` with a `system` or
+  `result` subtype, a `stream_event`'s `event.type` or a control line's subtype) and every field's
+  path with the JSON types it was seen with. `compare` lists the drift: a recorded field the live
+  run stopped sending, or sends with a type the recordings never had, is breaking; new fields, new
+  kinds of line and recorded kinds not seen live are for review. Tool inputs and `tool_use_result`
+  are recorded by their type only, and `wire_tool_inputs` and `modelUsage` are keyed by data, so two
+  runs that called tools with other arguments compare equal. A field under an array that was empty
+  in every live line, or under a value whose type changed, is not called gone, and an added object
+  is reported once rather than for each field under it. A live run's output is untrusted: lines are
+  capped at `stream::MAX_LINE_BYTES` before parsing, keys at 64 bytes, nesting at 24 levels, and
+  each side at 256 kinds and 1024 paths per kind; a side that reached a cap is reported as breaking,
+  since part of it was not compared. `contract::tests`: every script in `tests/harness-scripts/`
+  compares equal with itself and the scripts cover ten kinds of line; each kind of drift, the opaque
+  and data-keyed values, the bounds and each drift's one-line text. Left: the runner that replays
+  the scripts' prompts through the real CLI on the owner's PC, re-runs the approval cases and the
+  skill-listing probe, and the harness binary that WP0's `contract-claude` dispatcher will call.
 
 ## Surprises
 
