@@ -540,6 +540,30 @@ Every pull request also meets the rules section 6.1 sets for every package.
   together they draw all 33 kinds of input the generator makes; 512 bytes is the most the entry
   reads, at two bytes a step. `eileen-sim::it::fuzz_corpus::sim_corpus_replays` replays them,
   with `fuzz/regressions/sim/` once it exists, on every OS.
+- Invariant 11, two speeds, in the world's check after every step, from acceptance 1
+  (`invariants::speeds`). It follows each deep answer the user asked for, from its first saved row
+  (queued, no parent, not anticipated) to its `JobCompleted`. When it lands with text, the HUD's
+  panel shows that text, or its head cut with " ...", by the end of the step; a fast reply of the
+  dispatching turn that had not started by then never starts, while one already playing goes on;
+  no utterance holds more than two of its sentences, counting clauses added later, and its text is
+  said in at most one utterance; and if it lands while the user talks, its text is never said.
+  The user talks while the core has a turn open, as the core counts it: a `SpeechStarted`, or
+  during a call any speech event, opens its turn and closes the one before; the turn's
+  `EndOfTurn`, a mute or the speech process going down closes it; a pause or another turn's final
+  does not. Like the core, the watch remembers the turns it closed and those whose events came
+  while muted, and a late start for one is not the user talking: a fresh seed found that case,
+  kept as `regressions/deep-answer-muted-turn.toml`. A core restart forgets the old core's
+  answers and turns, as the new core keeps none. The simulated brain now dispatches its own deep
+  answer when the profile draws a dispatch for "tell me about", and a deep worker answers in
+  three sentences with no write hook. The pull request seeds land 40 deep answers, none of them
+  spoken, since the profiles that dispatch keep the user talking, muting or asking something new;
+  the scripted cases of `it::jobs::deep_answer` cover the spoken brief, the replaced reply and
+  the answer held on the panel under the same check. Tests:
+  `eileen-sim::invariants::tests::speeds::*` (a hand-built step that breaks each rule, and the
+  steps that keep it),
+  `eileen-sim::it::jobs::deep_answer::a_question_the_profile_dispatches_gets_a_deep_answer_of_its_own`
+  and
+  `eileen-sim::it::jobs::deep_answer::a_late_start_for_a_turn_heard_while_muted_leaves_the_user_quiet`.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
