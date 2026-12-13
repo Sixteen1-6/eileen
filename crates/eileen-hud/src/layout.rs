@@ -16,8 +16,8 @@
 //! estimate let through.
 //!
 //! The open panel sits on the strip too, after the controls, because every panel has one. Not
-//! drawn yet, and built in later pull requests: the intent outline, the Back button, the confirm
-//! panel, the contact sheet, draft review, route proposals, the voice picker, and the first run.
+//! drawn yet, and built in later pull requests: the intent outline, the Back button and the
+//! first run.
 
 mod overlay;
 mod panel;
@@ -380,11 +380,38 @@ fn per_line(width: u32, size: u32) -> usize {
     usize::try_from(chars).unwrap_or(usize::MAX).max(1)
 }
 
-/// How many lines `content` takes at `size` on lines `width` wide, by [`CHAR_EM`], from 1 to
-/// `max`.
+/// How many lines `content` takes at `size` on lines `width` wide, by [`CHAR_EM`], at least 1.
+/// A wide character counts as two ([`is_wide`]).
+fn lines_needed(content: &str, width: u32, size: u32) -> usize {
+    let units: usize = content.chars().map(|c| if is_wide(c) { 2 } else { 1 }).sum();
+    units.div_ceil(per_line(width, size)).max(1)
+}
+
+/// [`lines_needed`], from 1 to `max`.
 fn lines_for(content: &str, width: u32, size: u32, max: u8) -> u8 {
-    let lines = content.chars().count().div_ceil(per_line(width, size));
-    u8::try_from(lines).unwrap_or(u8::MAX).clamp(1, max.max(1))
+    u8::try_from(lines_needed(content, width, size)).unwrap_or(u8::MAX).clamp(1, max.max(1))
+}
+
+/// Whether `c` takes about two columns: the East Asian wide and fullwidth blocks and the emoji
+/// blocks, so a line of them is not estimated at half its width.
+const fn is_wide(c: char) -> bool {
+    matches!(
+        c,
+        '\u{1100}'..='\u{115F}'
+            | '\u{2E80}'..='\u{303E}'
+            | '\u{3041}'..='\u{33FF}'
+            | '\u{3400}'..='\u{4DBF}'
+            | '\u{4E00}'..='\u{9FFF}'
+            | '\u{A000}'..='\u{A4CF}'
+            | '\u{AC00}'..='\u{D7A3}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{FE30}'..='\u{FE4F}'
+            | '\u{FF00}'..='\u{FF60}'
+            | '\u{FFE0}'..='\u{FFE6}'
+            | '\u{1F300}'..='\u{1F64F}'
+            | '\u{1F900}'..='\u{1F9FF}'
+            | '\u{20000}'..='\u{3FFFD}'
+    )
 }
 
 /// The end of `content` that fits in `max` lines by [`CHAR_EM`], after an ellipsis when the

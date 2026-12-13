@@ -207,6 +207,8 @@ pub struct World {
     sound: AudioWatch,
     /// Invariant 9 checks routing even in runs that do not record audio.
     calls: CallWatch,
+    /// Invariant 11 over the running core's inputs and effects.
+    speeds: invariants::SpeedsWatch,
     bus: Bus,
     inputs: Vec<InputRecord>,
     log: String,
@@ -305,6 +307,7 @@ impl World {
             audio: None,
             sound: AudioWatch::default(),
             calls,
+            speeds: invariants::SpeedsWatch::default(),
             bus,
             inputs: Vec::new(),
             log: String::new(),
@@ -635,6 +638,7 @@ impl World {
         self.hash.record(&serde_json::to_vec(&record).unwrap_or_default());
         self.apply_input(&input);
         self.calls.input(&input);
+        self.speeds.input(&input);
         self.note(AudioEvent::Input(input.clone()));
         self.inputs.push(record);
         let envelope = Envelope { seq: self.seq, at, mono, ctx, body: input };
@@ -863,10 +867,12 @@ impl World {
     /// Every invariant the world checks, in number order; the first broken one. This step's
     /// effects start at `first_effect`.
     fn check(&mut self, first_effect: usize) -> Option<Violation> {
-        // Invariants 4, 5 and 12 run every step, whatever comes before them, as their watches
-        // follow the jobs and the IDs. Invariants 2, 3 and 9 followed each record as it came.
+        // Invariants 4, 5, 11 and 12 run every step, whatever comes before them, as their
+        // watches follow the jobs, the answers and the IDs. Invariants 2, 3 and 9 followed each
+        // record as it came.
         let step = self.effects.get(first_effect..).unwrap_or_default();
         let jobs = invariants::jobs_end_on_time(&mut self.jobs, self.now_ms, step, &self.sessions);
+        let speeds = self.speeds.step(step);
         let restarts = invariants::restarts_interrupt_jobs_and_repeat_no_id(&mut self.rows, step);
         let graph = invariants::job_states_follow_the_graph(&mut self.rows, step);
         let queue_max = usize::try_from(self.profile.speech_queue_max).unwrap_or(usize::MAX);
@@ -889,6 +895,7 @@ impl World {
                     queue_max,
                 )
             })
+            .and(speeds)
             .and(restarts)
             .and_then(|()| self.collector.check().map_or(Ok(()), Err))
             .err()

@@ -155,6 +155,20 @@ jobs:
         if: needs.plan.outputs.mesh_only != 'true'
         # Machete walks directories recursively, including crates outside the workspace.
         run: cargo machete crates xtask fuzz
+      - name: Cooling-off period of new crate versions (deps-age, check 13)
+        # Only a pull request that changes Cargo.lock brings new versions. The checkout holds the
+        # merge commit alone, so the base is fetched; cargo-deny above has fetched the packages
+        # that deps-age's `cargo metadata` reads for a yanked version.
+        if: github.event_name == 'pull_request' && needs.plan.outputs.mesh_only != 'true'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE"
+          if git diff --quiet "$BASE" HEAD -- Cargo.lock; then
+            echo "Cargo.lock is unchanged, so no crate version is new"
+          else
+            cargo --locked xtask deps-age --base "$BASE"
+          fi
       - name: No pending snapshot committed
         # The test jobs write insta's pending files under target/, so one in the tree came from
         # a hand copy, and no test would notice it (xtask test `ci_keeps_pending_snapshots`).

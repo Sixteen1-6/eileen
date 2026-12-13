@@ -1075,6 +1075,7 @@ name = "eileen-mesh"
 version = "0.0.0"
 dependencies = [
  "serde_json",
+ "sha1",
  "thiserror 2.0.21",
 ]
 

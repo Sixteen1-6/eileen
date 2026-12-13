@@ -91,7 +91,10 @@ fn choice(choice: &FitChoice) -> Block {
                 key: choice.key.clone(),
                 value: Personal::new(serde_json::Value::String("auto".to_owned())),
             };
-            ("Your choice", Some(Button { label: "Back to automatic", input, width: BACK_WIDTH }))
+            (
+                "Your choice",
+                Some(Button { label: "Back to automatic".to_owned(), input, width: BACK_WIDTH }),
+            )
         }
     };
     let (budget, tone) =

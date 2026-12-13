@@ -16,6 +16,8 @@ unsafe = "forbid"
 [dependencies]
 # The daemon's frames are JSON objects; an answer stays JSON until a tool types it.
 serde_json.workspace = true
+# The WebSocket handshake's Sec-WebSocket-Accept check; the frames are read here, sans-IO.
+sha1.workspace = true
 thiserror.workspace = true
 
 [lints]

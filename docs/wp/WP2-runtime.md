@@ -459,6 +459,48 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `old_rows_a_reader_holds_in_the_wal_leave_it_at_the_next_prune_once_it_lets_go`,
   `store::tests::events_and_approvals_past_30_days_go_once_the_store_opens_and_then_every_hour`
   and `past_a_thousand_old_events_the_next_prune_follows_at_once`.
+- `wp2/path-classes` (feature, first part, toward acceptance 10): `eileen_runtime::paths::classify`,
+  the pure class step of section 2.12 for one path, given the path as Windows reads it and its
+  final path, against a `PathScope` of the job's folders, temporary folders, git and common
+  directories, snapshot, data folder, toolchains, credentials and browser profiles. The classes
+  go in the section's order on the final path; `GitInternals` is a flagged path inside the
+  job's folders or any path inside the job's git directories, and a flagged path elsewhere keeps
+  its class with `git_component`. `paths::is_dotgit` is git's `core.protectNTFS` rule plus both
+  NTFS short names, over every component of both strings, and an ancestor the caller found to
+  hold a git directory flags the path too. Every doubtful match errs strict. The classes that
+  can give a lower tier than `Elsewhere` (job folders, temporary folders, git directories, the
+  snapshot, toolchains) match only a drive path by component ignoring ASCII case, never a
+  share, and a path that matches a git directory or the snapshot only broadly is `Unknown` or
+  `EileenData`, never the job folder around it. Credentials, browser profiles and the data
+  folder match drive or share paths with each component cut at its colon, trailing dots and
+  spaces dropped and case folded by Unicode's simple mapping, as NTFS does. A final path with a
+  `.` or `..` component or an odd root is `Unknown`, and so is every path while a scope entry
+  is not a full drive or share path (`PathScope::problem`), but tier 3 is tried first in both
+  cases: a path in a credential, browser-profile or data folder, with its dots applied or up to
+  the first of them, keeps that class, and a broken entry in one of those lists gives every
+  path its class. The tables are the research note's rows (case, trailing dots and spaces,
+  short names, stream suffixes, the junction rows r58, r60, r62 and r63, look-alikes), the
+  class order, the doubtful spellings and overlapping folders. The `windows_path` fuzz entry
+  now also checks that ASCII case never changes a class, a dot component never gives a class
+  below tier 3 other than `Unknown`, a share never takes a drive-only class, and a trailing
+  dot, space or stream on the last name never clears `git_component`, leaves tier 3 or gives a
+  lower class; five class seeds go with it. Tests:
+  `paths::tests::every_spelling_that_reaches_dotgit_is_one_and_lookalikes_are_not`,
+  `the_research_rows_take_the_class_the_note_gives_them`,
+  `the_classes_go_in_section_2_12s_order_on_the_final_path`,
+  `folders_compare_by_whole_component_ignoring_ascii_case_and_prefixes`,
+  `a_doubtful_spelling_takes_the_stricter_class`,
+  `overlapping_folders_take_the_first_class_in_the_order`,
+  `a_git_directory_found_above_the_final_path_counts_as_a_dotgit_component`,
+  `a_scope_entry_that_is_not_a_full_path_makes_every_path_unknown_below_tier_3` and
+  `fuzz_entry::tests::each_class_seed_takes_the_class_it_was_written_for`. Still open: making
+  the two strings through `PathProbe` (variables, the working folder, `full_path`, the
+  allow-list, mapping this machine's shares to their drive, `final_path`, hard links with the
+  strictest class, the git-directory test), `runs_code` and `opens_web`, the `Notes` class
+  after WP7's amendment of D77's shapes, the `PathFact`s of each `PreToolUse`
+  request once `wp2/hook-endpoint` lands, and `WinPathProbe`'s tests over real files. By the
+  section's order a job folder that holds Eileen's data folder (an in-place job in the user's
+  profile) would make that data the job's folder; whether such a job may start is not decided.
 
 ## Surprises
 

@@ -98,6 +98,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
   the HUD. `Show` while the user types gives the HUD outcome, the last case of acceptance 10.
   The line is built from the reason kind and the app's name from the apps index or its
   executable, cut to six spoken words, so every line stays within the core's 12.
+- `eileen_desktop::mapping` sizes a capture's image by its long edge (1280 pixels unless the
+  call asks otherwise, never enlarged), states the mapping line every screenshot reply carries,
+  and maps an image pixel to the screen, within a pixel of where the line leads, and back. The
+  mapping is in physical pixels and so does not depend on DPI; its tests cover the displays of
+  1280x800 logical pixels at 100, 125, 150 and 200 percent, monitors left of and above the
+  primary with negative origins, windows, regions and portrait monitors, and a property test
+  that every pixel lands inside the capture and maps back to itself (a rounded-up last row
+  lands on the capture's last pixel). The testpad at 144 DPI, the rest of acceptance 8, needs
+  the backend.
 
 ## Surprises
 

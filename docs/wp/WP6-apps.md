@@ -94,6 +94,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
   entries, OCI images and other registries are refused with a sentence. Running the install,
   the digest, the check for packages that need their scripts and the generated config are
   still open.
+- 2026-12-13: the render watch (acceptance 7, in part). `eileen_apps::render::RenderWatch`
+  asks `is_rendering` every 5 s while the bridge is up and at once when a turn mentions a
+  render, and `render_status` every 2 s while one runs. A render found in Resolve's own window
+  is announced once with `RenderStarted`; one started through `render_start` is tracked without
+  it. Progress is announced only when it rises, and `RenderDone` once, `ok` only for a complete
+  render. Wiring it to the bridge and the scenarios are still open.
 
 ## Surprises
 
