@@ -30,7 +30,10 @@
 //! another class has requests queued (mq-deadline serves one that has waited 10 s, its
 //! `prio_aging_expire`, from Linux 5.16; BFQ keeps the idle class a very thin share); buffered
 //! writes left to the kernel's writeback threads go out at their priority. On other Unix
-//! systems the child leads its own process group.
+//! systems the child leads its own process group, which is killed when the [`Child`] drops and
+//! on [`Child::start_kill`] while the child is unreaped. Once [`Child::wait`] or
+//! [`Child::try_wait`] has seen it exit, nothing signals its id or group again, since the id is
+//! free for reuse once the group is empty, and what is left of the group runs on.
 //!
 //! Stdout carries the protocol; stderr carries logs, which [`spawn`] forwards into
 //! `child.stderr` events from the start, on every OS, so no caller can leave the pipe
@@ -48,7 +51,7 @@ use std::path::PathBuf;
 use std::process::{ExitStatus, Stdio};
 
 use eileen_trace::names;
-use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
+use process_wrap::tokio::{ChildWrapper, CommandWrap};
 use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 use tokio::task::JoinHandle;
 
@@ -206,6 +209,10 @@ pub struct Child {
     inner: Box<dyn ChildWrapper>,
     /// The task that forwards stderr, until [`Child::forward_stderr`] hands it over.
     stderr_forwarding: Option<JoinHandle<()>>,
+    /// Whether [`Child::wait`] or [`Child::try_wait`] has seen the child exit. On Unix other
+    /// than Linux, process-wrap's process group reaps the leader with `waitpid(-pgid)`, which
+    /// tokio does not see, so tokio would go on reporting the freed id.
+    exited: bool,
 }
 
 /// Starts `spec` supervised: in a kill-on-close Job Object, without a console window, killed
@@ -240,13 +247,17 @@ pub fn spawn(spec: &ChildSpec) -> Result<Child, SupervisorError> {
     command.stderr(Stdio::piped());
     let mut wrap = CommandWrap::from(command);
     wrap_platform(&mut wrap, spec.class);
-    wrap.wrap(KillOnDrop);
+    // On other Unix systems tokio's kill on drop would send `SIGKILL` to the leader's id even
+    // after process-wrap reaped it, when the id may be another process's; `Child`'s own drop
+    // kills the group there instead, and only while the child is unreaped.
+    #[cfg(any(windows, target_os = "linux"))]
+    wrap.wrap(process_wrap::tokio::KillOnDrop);
     #[cfg(not(target_os = "linux"))]
     let spawned = wrap.spawn();
     #[cfg(target_os = "linux")]
     let spawned = crate::linux::spawn(wrap);
     let inner = spawned.map_err(error)?;
-    let mut child = Child { name: spec.name, inner, stderr_forwarding: None };
+    let mut child = Child { name: spec.name, inner, stderr_forwarding: None, exited: false };
     tracing::info!(name: names::CHILD_SPAWNED, child = spec.name, pid = child.id(), class = spec.class.as_str());
     // A child that fills the stderr pipe blocks in write(2) and never exits, so the pipe is
     // drained from the start, whatever the caller does next.
@@ -305,11 +316,20 @@ impl Drop for Child {
     }
 }
 
+/// Kills the whole group while the child is unreaped; tokio's orphan queue reaps the leader.
+/// After a reap nothing is signalled: the group's id may have been reused.
+#[cfg(all(unix, not(target_os = "linux")))]
+impl Drop for Child {
+    fn drop(&mut self) {
+        let _ignored = self.start_kill();
+    }
+}
+
 impl Child {
     /// The child's process id, while it runs.
     #[must_use]
     pub fn id(&self) -> Option<u32> {
-        self.inner.id()
+        if self.exited { None } else { self.inner.id() }
     }
 
     /// Its stdin, the first time it is asked for.
@@ -362,8 +382,13 @@ impl Child {
 
     /// Starts killing the child and everything it started (its Job Object, or its process
     /// group); [`Self::wait`] reaps it. On Linux, once the child is reaped it does nothing:
-    /// its group was killed before the reap.
+    /// its group was killed before the reap. On other Unix systems, once a wait has seen the
+    /// exit it does nothing either, and what is left of the group runs on.
     pub fn start_kill(&mut self) -> io::Result<()> {
+        #[cfg(all(unix, not(target_os = "linux")))]
+        if self.exited {
+            return Ok(());
+        }
         self.inner.start_kill()
     }
 
@@ -373,14 +398,17 @@ impl Child {
     /// [`Self::forward_stderr`] hands over to know they are in.
     pub async fn wait(&mut self) -> io::Result<ExitStatus> {
         let status = self.inner.wait().await?;
+        self.exited = true;
         tracing::info!(name: names::CHILD_EXITED, child = self.name, code = status.code());
         Ok(status)
     }
 
     /// The exit status, if it has exited. On Linux the call that first sees the exit kills
-    /// what is left of the group and has tokio reap the child, so [`Self::id`] is `None` from
-    /// then on.
+    /// what is left of the group and has tokio reap the child. On every OS [`Self::id`] is
+    /// `None` from then on.
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-        self.inner.try_wait()
+        let status = self.inner.try_wait()?;
+        self.exited |= status.is_some();
+        Ok(status)
     }
 }

@@ -80,16 +80,16 @@ const SESSION_VARS: [&str; 8] = [
     "TRACEPARENT",
 ];
 
-fn script(name: &str) -> PathBuf {
+pub(super) fn script(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/harness-scripts").join(name)
 }
 
 /// A fresh folder of this test's own under the system's temporary folder, removed on drop, so
 /// no run leaves its settings file or the stub's environment record behind.
-struct Scratch(PathBuf);
+pub(super) struct Scratch(PathBuf);
 
 impl Scratch {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("eileen-worker-{}-{n}", std::process::id()));
@@ -154,7 +154,7 @@ fn session_id() -> WorkerSessionId {
 }
 
 /// A coding job's session, as the core builds one, with its endpoints filled in.
-fn spec() -> SessionSpec {
+pub(super) fn spec() -> SessionSpec {
     let session = session_id();
     SessionSpec {
         session,
@@ -206,11 +206,12 @@ fn binding() -> JobBinding {
 
 /// Starts a session of `worker` and binds the job to it. The stub writes nothing before the
 /// first user line, so `start` answers on `initialize` and `mcp_status` alone.
-async fn start_and_bind(worker: &mut ClaudeWorker) {
+async fn start_and_bind(worker: &mut ClaudeWorker) -> u32 {
     let session = timeout(HANG, worker.start(spec())).await.unwrap().unwrap();
     assert_eq!(session.session, session_id(), "Eileen's id for the session");
     assert_ne!(session.pid, 0, "the CLI's process id");
     timeout(HANG, worker.bind(binding())).await.unwrap().unwrap();
+    session.pid
 }
 
 /// A worker on `name` with its job bound.
@@ -264,7 +265,9 @@ fn summary(event: &WorkerEvent) -> String {
             format!("turn_done error={is_error} {}", summary.get())
         }
         WorkerEvent::Exited { code } => format!("exited {code:?}"),
-        other @ (WorkerEvent::MemoryLimit { .. }
+        other @ (WorkerEvent::Ready { .. }
+        | WorkerEvent::Refused { .. }
+        | WorkerEvent::MemoryLimit { .. }
         | WorkerEvent::RateLimit(_)
         | WorkerEvent::AuthFailed { .. }
         | WorkerEvent::Malformed { .. }) => format!("{other:?}"),
@@ -295,7 +298,7 @@ fn recorded_envs(dir: &Path) -> Vec<BTreeMap<String, String>> {
 }
 
 /// Runs `test` on a runtime of its own with tracing captured, for the tests that check a log.
-fn with_logs<F: Future>(test: F) -> (F::Output, Captured) {
+pub(super) fn with_logs<F: Future>(test: F) -> (F::Output, Captured) {
     capture(|| {
         tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(test)
     })
@@ -303,11 +306,13 @@ fn with_logs<F: Future>(test: F) -> (F::Output, Captured) {
 
 /// The `reason` of each `worker.refused` event captured, each checked to carry the session's
 /// id and a reason alone, so no text the CLI wrote and no path reaches the log.
-fn refusals(captured: &Captured) -> Vec<String> {
+pub(super) fn refusals(captured: &Captured) -> Vec<String> {
     captured
         .events_named(names::WORKER_REFUSED)
         .iter()
         .map(|event| {
+            assert_eq!(event.level, "WARN");
+            assert_eq!(event.fields["ws_id"], session_id().to_string());
             let fields: Vec<&str> = event.fields.keys().map(String::as_str).collect();
             assert_eq!(fields, ["reason", "ws_id"], "a refusal logs its session and reason alone");
             event.fields.get("reason").and_then(Value::as_str).unwrap().to_owned()
@@ -405,11 +410,13 @@ async fn a_crash_ends_the_job_with_its_exit_code_and_no_turn_done() {
 #[tokio::test]
 async fn cancel_kills_the_session_and_its_process_is_gone() {
     let dir = Scratch::new();
-    let mut worker = started(&dir, "driver-hold.ndjson").await;
+    let mut worker = worker(&dir, "driver-hold.ndjson");
+    let pid = start_and_bind(&mut worker).await;
     let events = events_until(&mut worker, |e| matches!(e, WorkerEvent::Narration { .. })).await;
-    let Some(WorkerEvent::Init { pid, .. }) = events.first() else {
-        panic!("the first turn's init comes first: {events:?}");
-    };
+    assert!(
+        matches!(events.first(), Some(WorkerEvent::Init { .. })),
+        "the first turn's init comes first: {events:?}"
+    );
     assert_eq!(summary(&events[1]), "narration Waiting for the build to finish", "held mid-job");
     // The stub now holds at `await_user`: only the kill ends it. The code is the kill's, not
     // the `None` the driver gives when the exit is not seen within its deadline: on Windows the

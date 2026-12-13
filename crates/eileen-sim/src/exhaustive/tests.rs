@@ -2,9 +2,9 @@
 //! time is pruned, the decision timer fires at its instant, and a broken machine is caught by
 //! the invariant it breaks, with the sequence that broke it.
 
-use eileen_core::turn::Phase;
+use eileen_core::turn::{Out, Phase};
 
-use super::{Bench, Fact, Fault, PR_DEPTH, Start, Step, explore};
+use super::{Bench, Fact, Fault, PR_DEPTH, STEPS, Start, Step, explore};
 
 fn bench_at(start: Start) -> Bench {
     let mut bench = Bench::new(Fault::Off);
@@ -29,6 +29,25 @@ fn each_start_is_the_state_it_names() {
     let lapsing = bench_at(Start::DuckedDecisionDue);
     assert!(lapsing.turns().barge_in() && !lapsing.turns().paused(), "ducked, not paused");
     assert_eq!(lapsing.now_ms(), 608, "the duck, due to lapse at 632 ms, does so in the next tick");
+}
+
+#[test]
+fn both_paused_starts_settle_at_the_pause_before_the_stop_report() {
+    for start in [Start::Paused, Start::PausedDecisionDue] {
+        let mut bench = bench_at(start);
+        let speak = bench.turns.speaking().unwrap();
+        let mut out = Vec::new();
+        bench.turns.stop(true, &mut out);
+        // Three callbacks handed over 2,304 of 2,600 samples, or 16 of 19 characters.
+        assert!(
+            matches!(out.last(), Some(Out::Stopped { heard_chars: 16, interrupted: true, .. })),
+            "{start:?}: {out:?}"
+        );
+        assert_eq!(bench.turns.take_heard().as_deref(), Some("One two three fo"));
+        out.clear();
+        bench.turns.device_stopped(speak, 0, 2_304, &mut out);
+        assert!(out.is_empty(), "the later stop cannot settle it again");
+    }
 }
 
 #[test]
@@ -77,10 +96,11 @@ fn reaching_the_deadline_of_a_duck_that_never_paused_undoes_it() {
 #[test]
 fn a_short_search_covers_every_input_and_prunes() {
     let explored = explore(Start::Speaking, 3, Fault::Off).unwrap();
+    let inputs = u64::try_from(STEPS.len()).unwrap();
     assert_eq!(explored.depth, 3, "{explored:?}");
-    assert!(explored.transitions >= 11, "every input from the start at least: {explored:?}");
+    assert!(explored.transitions >= inputs, "every input from the start at least: {explored:?}");
     assert!(explored.pruned > 0, "no-op inputs are pruned: {explored:?}");
-    assert!(explored.transitions <= 11 + 11 * 11 + 11 * 11 * 11, "{explored:?}");
+    assert!(explored.transitions <= inputs + inputs.pow(2) + inputs.pow(3), "{explored:?}");
 }
 
 /// The fault is caught within the PR depth from `start`, by invariant `number`.
@@ -124,6 +144,16 @@ fn a_machine_that_ignores_a_mute_breaks_invariant_9() {
         steps.get(Start::Speaking.prefix().len()..),
         Some([Step::Mute, Step::PlaybackTick].as_slice()),
         "the shortest: the mute, then the next tick finds capture still on"
+    );
+}
+
+#[test]
+fn ignoring_another_microphone_user_breaks_invariant_9() {
+    let steps = caught(Start::Speaking, Fault::IgnoresCall, 9);
+    assert_eq!(
+        steps.get(Start::Speaking.prefix().len()..),
+        Some([Step::MicInUseElsewhere, Step::PlaybackTick].as_slice()),
+        "the first callback after the call begins plays samples"
     );
 }
 

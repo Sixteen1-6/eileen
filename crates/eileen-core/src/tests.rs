@@ -3,161 +3,25 @@
 //! `steering`, `fan_out`, `router`, `apps` and `refusals`, and the speech process in `life`.
 
 use eileen_contracts::bus::{BusEvent, TurnRoute};
-use eileen_contracts::config::{Config, Proposal, SettingChange, SettingSpecView, ValidationError};
-use eileen_contracts::connectors::{
-    AppCapability, ConnectorManifest, Platform, RunsIn, SidecarEvent, SidecarId,
-};
+use eileen_contracts::connectors::{ConnectorManifest, Platform, RunsIn, SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{
     AudioCmd, Earcon, Effect, Input, PlaybackEvent, TimerId, UserInput,
 };
-use eileen_contracts::desktop::FieldCategory;
 use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot};
 use eileen_contracts::hud::{HudState, MicState};
 use eileen_contracts::ids::{
-    ConnectorId, Envelope, MonoTime, Personal, SkillId, SpeakId, TraceCtx, TurnId, Untrusted,
-    WallTime,
+    ConnectorId, Envelope, MonoTime, Personal, SpeakId, TraceCtx, TurnId, Untrusted, WallTime,
 };
-use eileen_contracts::intent::{
-    Capabilities, CoreCommand, FollowUp, Resolution, ResolveCtx, SlotValues,
-};
-use eileen_contracts::jobs::{Cost, Depth, TurnAuthority};
-use eileen_contracts::learn::{
-    CheckPlan, ForgetTarget, Outcome, PhrasingFact, Recipe, ReplayRefusal, ReplayState, ReplayStep,
-    RouteStat, ShadowVerdict, SkillMeta, SkillRef, StepResult, TrajectoryStep, Transition,
-    UseRecord, VocabularyEntry,
-};
-use eileen_contracts::ports::{
-    Cleaned, DictationCleaner, IntentResolver, SettingsValidator, SkillEngine,
-};
+use eileen_contracts::jobs::{Cost, TurnAuthority};
 use eileen_contracts::record::CoreSnapshotV1;
 use eileen_contracts::speech::{SpeechCmd, TurnEndReason, VoiceEvent};
-use eileen_contracts::tools::ToolSpec;
-use eileen_contracts::tools::brain::JobRef;
 use eileen_stdx::rng::CoreRng;
 
-use crate::{Core, CoreConfig, CorePorts, fresh_snapshot};
+use self::scripted::ports;
+use crate::{Core, CoreConfig, fresh_snapshot};
 
 /// 2026-01-01T15:05:00Z, in microseconds: every step's wall clock starts here.
 const AFTERNOON_US: i64 = 1_767_225_600_000_000 + 905 * 60_000_000;
-
-/// The ports the minimal core never calls.
-struct NoPort;
-
-const UNCALLED: &str = "the minimal core does not call this port";
-
-impl DictationCleaner for NoPort {
-    fn clean(&self, _: &str, _: FieldCategory, _: &[VocabularyEntry]) -> Cleaned {
-        panic!("{UNCALLED}");
-    }
-}
-
-impl SettingsValidator for NoPort {
-    fn validate(&self, _: &Config, _: &[SettingChange]) -> Result<Proposal, ValidationError> {
-        panic!("{UNCALLED}");
-    }
-    fn specs(&self) -> &[SettingSpecView] {
-        panic!("{UNCALLED}");
-    }
-}
-
-impl SkillEngine for NoPort {
-    fn rebuild(&mut self, _: &[SkillMeta], _: &[Recipe], _: &[ConnectorManifest], _: &[RouteStat]) {
-        panic!("{UNCALLED}");
-    }
-    fn route_line(&self, _: &str, _: &AppCapability) -> Option<String> {
-        panic!("{UNCALLED}");
-    }
-    fn next_level(&self, _: &SkillId, _: &[UseRecord]) -> Transition {
-        panic!("{UNCALLED}");
-    }
-    fn success(&self, _: &Outcome) -> bool {
-        panic!("{UNCALLED}");
-    }
-    fn start_replay(&self, _: &SkillRef, _: &SlotValues) -> Result<ReplayState, ReplayRefusal> {
-        panic!("{UNCALLED}");
-    }
-    fn next(&self, _: &mut ReplayState, _: Option<&StepResult>) -> ReplayStep {
-        panic!("{UNCALLED}");
-    }
-    fn shadow_checks(&self, _: &SkillRef, _: &SlotValues, _: &[TrajectoryStep]) -> Vec<CheckPlan> {
-        panic!("{UNCALLED}");
-    }
-    fn shadow_agree(&self, _: &SkillRef, _: &SlotValues, _: &[TrajectoryStep]) -> ShadowVerdict {
-        panic!("{UNCALLED}");
-    }
-}
-
-/// A resolver that knows a few phrases and the follow-ups it is told about.
-struct Scripted {
-    follow_ups: Vec<&'static str>,
-}
-
-impl IntentResolver for Scripted {
-    fn rebuild(&mut self, _: &[SkillMeta], _: &[PhrasingFact]) {}
-
-    fn resolve(&self, utterance: &str, _: &ResolveCtx) -> Resolution {
-        if utterance.starts_with("think hard") {
-            return Resolution::Brain { depth: Some(Depth::Deep), addressee_unsure: false };
-        }
-        let command = match utterance {
-            "what time is it" => Some(CoreCommand::WhatTime),
-            "stop" => Some(CoreCommand::Stop),
-            "go on" => Some(CoreCommand::GoOn),
-            "mute" => Some(CoreCommand::Mute),
-            "unmute" => Some(CoreCommand::Unmute),
-            "cancel" => Some(CoreCommand::Cancel { job: None }),
-            "cancel agent one" => Some(CoreCommand::Cancel { job: Some(JobRef::Ordinal(1)) }),
-            "cancel the hello file" => {
-                Some(CoreCommand::Cancel { job: Some(JobRef::Name("The hello file".to_owned())) })
-            }
-            "cancel the other file" => {
-                Some(CoreCommand::Cancel { job: Some(JobRef::Name("the other file".to_owned())) })
-            }
-            "cancel the render" | "cancel the research" | "cancel it" | "cancel claude's job" => {
-                let words = utterance.trim_start_matches("cancel ").to_owned();
-                Some(CoreCommand::Cancel { job: Some(JobRef::Name(words)) })
-            }
-            "how's it going" => Some(CoreCommand::HowsItGoing),
-            "forget that" => Some(CoreCommand::Forget(ForgetTarget::Fact { id: "f1".to_owned() })),
-            "off the record" => Some(CoreCommand::OffTheRecord(true)),
-            _ => None,
-        };
-        command.map_or(Resolution::Brain { depth: None, addressee_unsure: false }, |command| {
-            Resolution::Command { command, slots: SlotValues::new() }
-        })
-    }
-
-    fn resolve_semantic(&self, utterance: &str, _: &[f32], ctx: &ResolveCtx) -> Resolution {
-        self.resolve(utterance, ctx)
-    }
-
-    fn follow_up(&self, utterance: &str, ctx: &ResolveCtx) -> FollowUp {
-        if ctx.last_turn.is_some() && self.follow_ups.contains(&utterance) {
-            FollowUp::Shared { word: "render".to_owned() }
-        } else {
-            FollowUp::None
-        }
-    }
-
-    fn introspect(
-        &self,
-        _: &[ToolSpec],
-        _: &[AppCapability],
-        _: &[RouteStat],
-        _: Option<&str>,
-    ) -> Capabilities {
-        Capabilities { focused: None, apps: Vec::new(), skills: Vec::new() }
-    }
-}
-
-fn ports(follow_ups: Vec<&'static str>) -> CorePorts {
-    CorePorts {
-        resolver: Box::new(Scripted { follow_ups }),
-        cleaner: Box::new(NoPort),
-        settings: Box::new(NoPort),
-        skills: Box::new(NoPort),
-    }
-}
 
 /// A core with a virtual clock, whose speech process is up: the HUD states it sends are kept
 /// apart from the other effects, in `hud`.
@@ -375,8 +239,9 @@ fn a_core_resumes_muted_with_its_counters() {
         effects.contains(&Effect::Audio(AudioCmd::SetCapture(true))),
         "unmuting starts capture"
     );
-    // The first step also starts speech: `Start`, its load deadline and the HUD's state.
-    assert_eq!(h.core.snapshot().counters.get("effect_seq"), Some(&46), "seq continues from 40");
+    // The first step also turns capture off, for the mute the snapshot held, and starts speech:
+    // `Start`, its load deadline and the HUD's state.
+    assert_eq!(h.core.snapshot().counters.get("effect_seq"), Some(&47), "seq continues from 40");
 }
 
 #[test]
@@ -548,6 +413,35 @@ fn mute_stops_capture_and_nothing_is_spoken_while_muted() {
 }
 
 #[test]
+fn a_core_restarted_muted_turns_capture_off_on_its_first_step() {
+    let mut h = Harness::new();
+    h.step(Input::User(UserInput::SetMute(true)));
+    let snapshot = h.core.snapshot();
+    assert!(snapshot.muted, "the snapshot holds the mute");
+    // A new process, whose audio component captures until the core turns capture off.
+    let mut h = Harness::booting(CoreConfig::default(), Vec::new());
+    h.core = Core::new(CoreConfig::default(), ports(Vec::new()), Some(snapshot));
+    let first = h.step(Input::Playback(PlaybackEvent::DeviceChanged));
+    assert!(first.contains(&Effect::Audio(AudioCmd::SetCapture(false))), "{first:?}");
+    assert!(
+        !first.iter().any(|effect| matches!(
+            effect,
+            Effect::Emit(BusEvent::MuteChanged { .. }) | Effect::Audio(AudioCmd::Earcon(_))
+        )),
+        "the mute did not change, so nothing announces it: {first:?}"
+    );
+    let later = h.step(Input::Playback(PlaybackEvent::DeviceChanged));
+    assert!(!later.contains(&Effect::Audio(AudioCmd::SetCapture(false))), "once: {later:?}");
+    assert!(h.core.turns().muted(), "still muted");
+
+    let (_, first) = Harness::resumed(Harness::new().core.snapshot());
+    assert!(
+        !first.contains(&Effect::Audio(AudioCmd::SetCapture(false))),
+        "a core restarted unmuted leaves capture on: {first:?}"
+    );
+}
+
+#[test]
 fn saying_mute_mutes() {
     let mut h = Harness::new();
     let effects = h.say("Eileen, mute");
@@ -689,9 +583,11 @@ fn safety_commands_not_built_yet_are_answered_and_never_reach_the_brain() {
 
 mod apps;
 mod barge_in;
+mod calls;
 mod fan_out;
 mod jobs;
 mod life;
 mod refusals;
 mod router;
+mod scripted;
 mod steering;

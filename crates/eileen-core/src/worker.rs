@@ -181,12 +181,20 @@ impl Core {
             WorkerEvent::MemoryLimit { limit_mb } => {
                 End::Failed { why: format!("it hit its memory limit of {limit_mb} MB") }
             }
-            WorkerEvent::Narration { .. }
+            WorkerEvent::RateLimit(usage) => {
+                self.plan_usage = usage;
+                return;
+            }
+            // FIXME(#5) `wp3/worker-ready` binds on `Ready`, answers `Refused` and holds hooks
+            // until `Init` (section 6.5); until then no driver sends either, and the simulator
+            // still sends `Init` on `Start`.
+            WorkerEvent::Ready { .. }
+            | WorkerEvent::Refused { .. }
+            | WorkerEvent::Narration { .. }
             | WorkerEvent::Text { .. }
             | WorkerEvent::ToolUse { .. }
             | WorkerEvent::ToolResult { .. }
             | WorkerEvent::SkillInvoked { .. }
-            | WorkerEvent::RateLimit(_)
             | WorkerEvent::Malformed { .. } => return,
         };
         self.end_job(cx, id, end);
