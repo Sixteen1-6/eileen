@@ -11,7 +11,7 @@
 //!   `xtask/tidy/*.toml`, and `mesh-hosts` with `xtask/data/mesh-denied-hosts.txt`) and
 //!   `pr-meta` (checks 7, 8, 30 and the fix half of 19), with the path classes of section 4.6.
 //! - `check`, `test`, `clippy`, `build`, `insta`, `ci`, `pre-push`, `sim`, `setup`, `slots`,
-//!   `desktop-lock`, `fetch-native` (the native table), `lock` and `tidy denylist-add`.
+//!   `desktop-lock`, `fetch-native` (the native table), `lock`, `deps-age` and `tidy denylist-add`.
 //!
 //! # Does not own
 //!
@@ -86,6 +86,7 @@
 
 mod cargo_run;
 mod cli;
+mod deps_age;
 mod guard;
 mod lint_repo;
 mod machine;
@@ -165,6 +166,7 @@ where
         Ok(cli::Command::DesktopLock(options)) => machine::desktop_lock(options, out),
         Ok(cli::Command::FetchNative(options)) => machine::fetch_native(options, out),
         Ok(cli::Command::Lock) => machine::lock(out),
+        Ok(cli::Command::DepsAge { base }) => deps_age::main(&repo_root(), &base, out),
         Ok(cli::Command::TidyDenylistAdd) => {
             tidy::denylist_add(&repo_root(), &mut io::stdin().lock(), tidy::interactive(), out)
         }
