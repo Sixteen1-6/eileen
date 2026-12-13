@@ -5,9 +5,11 @@
 /// Currency signs, kept with the digits they come before ("$5", "€20").
 pub(crate) const CURRENCY: [char; 5] = ['$', '\u{20ac}', '\u{a3}', '\u{a5}', '\u{20b9}'];
 
-/// Abbreviations whose dot does not end a sentence.
-pub(crate) const ABBREVIATIONS: [&str; 10] =
-    ["e.g.", "i.e.", "mr.", "mrs.", "ms.", "dr.", "prof.", "st.", "vs.", "cf."];
+/// Abbreviations whose dot does not end a sentence, or may not.
+pub(crate) const ABBREVIATIONS: [&str; 25] = [
+    "e.g.", "i.e.", "mr.", "mrs.", "ms.", "dr.", "prof.", "st.", "vs.", "cf.", "jr.", "sr.", "lt.",
+    "mt.", "gen.", "col.", "capt.", "sgt.", "rev.", "inc.", "co.", "ltd.", "ave.", "fig.", "vol.",
+];
 
 /// One word of the text: the byte it starts at, whether a line break comes before it, its
 /// punctuation before, its core, and its punctuation after.

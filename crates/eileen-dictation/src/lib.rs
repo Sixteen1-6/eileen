@@ -22,10 +22,10 @@
 //! - Text that is neither a correction nor a "scratch that" is left as it was ("I actually
 //!   enjoyed the movie", "Don't scratch that."; WP4 acceptance 8 tests Eileen's negatives).
 //! - A correction needs a value, a cue and a second value of the same kind in one sentence; a
-//!   "scratch that" must be a clause of its own and drops only the sentence before it (with any
-//!   lead-in such as "no," between them). Both only delete, apart from raising the letter that
-//!   now begins a sentence, and only corrections are counted (`Cleaned::corrections`); code and
-//!   terminal fields get neither (`correct::tests`, `scratch::tests`, `tests`).
+//!   "scratch that" must be a sentence of its own and drops only the sentence before it. Both
+//!   only delete, apart from a correction raising the letter that now begins a sentence, and
+//!   only corrections are counted (`Cleaned::corrections`); code and terminal fields get neither
+//!   (`correct::tests`, `scratch::tests`, `tests`).
 //!
 //! # Boundaries
 //!
@@ -119,8 +119,9 @@ mod tests {
     #[test]
     fn code_and_terminal_fields_get_the_text_as_said() {
         for category in [FieldCategory::Code, FieldCategory::Terminal] {
-            let cleaned = Cleaner.clean("sleep 3, no, 4", category, &[]);
-            assert_eq!(cleaned.text.get(), "sleep 3, no, 4", "{category:?}");
+            let raw = "rm out. Scratch that. sleep 3, no, 4";
+            let cleaned = Cleaner.clean(raw, category, &[]);
+            assert_eq!(cleaned.text.get(), raw, "{category:?}");
             assert_eq!(cleaned.corrections, 0);
         }
     }

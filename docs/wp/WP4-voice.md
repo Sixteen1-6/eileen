@@ -408,34 +408,29 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   that code and terminal fields are untouched; its seed corpus is replayed by
   `eileen_dictation::it::fuzz_corpus`. Acceptance 8's 79 `SpeakoFlow` cases are not in the
   repository yet and remain open.
-- "Scratch that" (#388, open): step 2 of the research's section 6.1, in
-  `eileen-dictation` (`scratch`), run before the self-corrections as the research orders them.
-  "Scratch that", said as a clause of its own, drops the sentence before it: "Add milk to the
-  list. Scratch that. Add oat milk." and "Add milk, scratch that, add oat milk." both become
-  "Add oat milk.". Text the user meant to keep costs more than a phrase left in, so the phrase
-  counts only as two bare words with a sentence end, comma, semicolon, colon or line break
-  before them and a sentence end other than "?", a comma, semicolon, colon or the end of the
-  text after them ("Scratch that itch.", "Scratch that? Really?" stay); not before a word that
-  carries the sentence on after a comma ("Scratch that, and tell me what you win!"); not when
-  the sentence it would drop starts with "if", "when" and the like, holds an opening quote or
-  bracket, or has a start that is unclear because the way back crosses a dot after an
-  abbreviation or a dotted short form before a capital ("12 Baker St. The parking is in the
-  back.", "the U.S. Army"). It drops the sentence of the word before it, and the sentence
-  before that when only lead-ins such as "oh," or "no," stand between ("Let's meet Monday. No,
-  scratch that, Tuesday." becomes "Tuesday."). Following the research, the comma form drops back
-  to the sentence start, not only the last clause. Between what stays, the gap with more line
-  breaks is kept. In the pause forms the next word's first letter is raised when the dropped
-  sentence began with a capital, unless the word has a capital of its own ("iPhone"). "Delete
+- "Scratch that" (#388, open): step 2 of the research's section 6.1, in `eileen-dictation`
+  (`scratch`), run before the self-corrections as the research orders them. "Scratch that",
+  said as a sentence of its own, drops the sentence before it: "Add milk to the list. Scratch
+  that. Add oat milk." becomes "Add oat milk.". Text the user meant to keep costs more than a
+  phrase left in, which takes one edit, so the phrase counts only as two bare words after a
+  sentence end or line break, or after lead-ins such as "oh," or "no," that follow one, with a
+  "." or "!" or the end of the text after them ("Scratch that itch." and "Scratch that? Really?"
+  stay). The form inside a sentence ("We need eggs, flour, scratch that, sugar.") stays as said,
+  since it may mean the sentence or only its last words. The sentence before must have a clear
+  start: the way back crosses no dot after an abbreviation ("Dr.", "St."), after a dotted short
+  form before a capital ("the U.S. Army"), after a bare number ("2." in a list) or before a
+  digit ("No. 4471"); it may hold no quote or bracket, none may be open before it, and it may
+  not be a bare "scratch that" itself. A dot or "?" before a small letter ends no sentence
+  ("etc. for the party"). Between what stays, the gap with more line breaks is kept. "Delete
   that" and "strike that", which the research also lists, are left out because people dictate
   them as instructions ("See the old file? Delete that.", "The second bullet is wrong. Strike
-  that."), and a phrase with nothing but lead-ins before it stays as said, since it means an
-  earlier insertion that only the core's escape grammar (section 2.8) can take back. Removals
-  are not counted in `Cleaned::corrections`, which counts self-corrections. The words of a
-  transcript, split with their punctuation and offsets, moved to their own module (`words`) so
-  both steps read them the same way. Fillers, stutters, spoken punctuation, vocabulary and
-  formatting still leave the text as it was. Evidence: `eileen_dictation::scratch::tests`
-  (38 cases dropped and 31 left alone, plus each word that carries a sentence
-  on, with each rule pinned by a case that fails without it),
+  that."), and a phrase with no sentence before it stays as said, since it means an earlier
+  insertion that only the core's escape grammar (section 2.8) can take back. Removals are not
+  counted in `Cleaned::corrections`, which counts self-corrections. The words of a transcript,
+  split with their punctuation and offsets, moved to their own module (`words`) so both steps
+  read them the same way. Fillers, stutters, spoken punctuation, vocabulary and formatting still
+  leave the text as it was. Evidence: `eileen_dictation::scratch::tests` (33 cases dropped and
+  46 left alone, each rule pinned by a case that fails without it),
   `eileen_dictation::tests::scratch_that_comes_before_the_self_corrections`, and two new seeds
   for the `dictation_cleanup` fuzz entry.
 
