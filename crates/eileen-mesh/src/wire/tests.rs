@@ -3,7 +3,7 @@ use serde_json::{Map, Value, json};
 use super::{
     Activity, AgentId, Code, EncodeError, Frame, Kind, MAX_FRAME_BYTES, MAX_ID_BYTES,
     MAX_MESSAGE_BYTES, MAX_OPEN_QUESTIONS, MachineId, Outcome, ParseError, RequestId, RequestIds,
-    machine_select, parse, request,
+    UNREADABLE_ERROR, machine_select, parse, request,
 };
 
 fn frame(value: &Value) -> Result<Frame, ParseError> {
@@ -24,7 +24,8 @@ fn connected_names_the_machine_and_the_tool_features() {
         "type": "connected",
         "payload": {
             "machineId": "m-office", "transport": "local", "localProtocolVersion": 1,
-            "terminalProtocolVersion": 3, "e2ee": false, "features": ["openclaw-local", "dial-watch"]
+            "terminalProtocolVersion": 3, "e2ee": false,
+            "features": ["openclaw-local", "dial-watch"]
         }
     }));
     let expected = Frame::Connected {
@@ -115,14 +116,54 @@ fn a_result_without_a_usable_request_id_is_malformed() {
 }
 
 #[test]
+fn a_reply_with_an_unreadable_error_still_settles_its_request() {
+    for error in [json!(5), json!(""), json!({ "code": "X" }), json!("TWO WORDS")] {
+        let parsed = frame(&json!({
+            "type": "agent_close_result",
+            "payload": { "requestId": "eileen-6", "error": error, "message": "busy" }
+        }));
+        let Ok(Frame::Reply(reply)) = parsed else { panic!("not a reply: {parsed:?}") };
+        let expected = Outcome::Refused {
+            code: Code::parse(UNREADABLE_ERROR).unwrap(),
+            message: Some("busy".to_owned()),
+        };
+        assert_eq!((reply.id, reply.outcome), (req("eileen-6"), expected), "{error}");
+    }
+}
+
+#[test]
+fn null_fields_are_read_as_absent() {
+    let answered = frame(&json!({
+        "type": "agent_close_result", "payload": { "requestId": "eileen-7", "error": null }
+    }));
+    let Ok(Frame::Reply(reply)) = answered else { panic!("not a reply: {answered:?}") };
+    let mut answer = Map::new();
+    answer.insert("error".to_owned(), Value::Null);
+    assert_eq!(reply.outcome, Outcome::Answer(answer), "a null error is no refusal");
+    let window = frame(&json!({
+        "type": "agent_activity", "agentId": null,
+        "payload": { "agentId": "a1", "state": null, "activity": { "state": "idle" } }
+    }));
+    assert_eq!(window, Ok(Frame::Activity { agent: agent("a1"), state: Activity::Idle }), "nulls");
+    let payload = frame(&json!({ "type": "agent_synced", "agentId": "a1", "payload": null }));
+    assert_eq!(payload, Ok(Frame::Synced { agent: agent("a1") }), "a null payload");
+}
+
+#[test]
 fn pushed_events_name_their_agent() {
     let cases = [
         (
-            json!({ "type": "agent_activity", "agentId": "a1", "payload": { "agentId": "a1", "state": "working" } }),
+            json!({
+                "type": "agent_activity", "agentId": "a1",
+                "payload": { "agentId": "a1", "state": "working" }
+            }),
             Frame::Activity { agent: agent("a1"), state: Activity::Working },
         ),
         (
-            json!({ "type": "turn_ended", "agentId": "a1", "payload": { "agentId": "a1", "state": "idle", "subagent": true } }),
+            json!({
+                "type": "turn_ended", "agentId": "a1",
+                "payload": { "agentId": "a1", "state": "idle", "subagent": true }
+            }),
             Frame::TurnEnded { agent: agent("a1"), state: Activity::Idle, subagent: true },
         ),
         (
@@ -130,11 +171,17 @@ fn pushed_events_name_their_agent() {
             Frame::TurnEnded { agent: agent("a1"), state: Activity::Idle, subagent: false },
         ),
         (
-            json!({ "type": "commander_question", "agentId": "a1", "payload": { "agentId": "a1", "requestId": "q1" } }),
+            json!({
+                "type": "commander_question", "agentId": "a1",
+                "payload": { "agentId": "a1", "requestId": "q1" }
+            }),
             Frame::QuestionOpened { agent: agent("a1"), request: req("q1") },
         ),
         (
-            json!({ "type": "commander_question_close", "agentId": "a1", "payload": { "requestId": "q1" } }),
+            json!({
+                "type": "commander_question_close", "agentId": "a1",
+                "payload": { "requestId": "q1" }
+            }),
             Frame::QuestionClosed { agent: agent("a1"), request: req("q1") },
         ),
         (
@@ -224,7 +271,7 @@ fn malformed_text_is_refused_by_name() {
 }
 
 #[test]
-fn a_frame_past_the_daemons_limit_is_refused_before_it_is_read() {
+fn a_frame_past_the_daemons_limit_is_refused() {
     let mut bytes = br#"{"type":"dial_status","payload":{"pad":""#.to_vec();
     bytes.resize(MAX_FRAME_BYTES - 3, b'p');
     bytes.extend_from_slice(b"\"}}");
@@ -239,6 +286,10 @@ fn ids_are_bounded_and_printable() {
     assert!(AgentId::parse(&"a".repeat(MAX_ID_BYTES + 1)).is_none(), "past the limit");
     assert!(AgentId::parse("").is_none(), "empty");
     assert!(AgentId::parse("a\nb").is_none(), "a control character");
+    assert!(AgentId::parse("a b").is_none(), "a space");
+    assert!(AgentId::parse("caf\u{e9}").is_none(), "a letter outside ASCII");
+    assert!(AgentId::parse("a\u{202e}b").is_none(), "a bidirectional override");
+    assert!(AgentId::parse("a\u{200b}b").is_none(), "a zero-width space");
     assert!(Kind::parse(&"k".repeat(100)).is_some(), "a type at 100 bytes");
     assert!(Kind::parse(&"k".repeat(101)).is_none(), "a type past 100 bytes");
 }

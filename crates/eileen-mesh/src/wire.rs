@@ -35,6 +35,9 @@ pub const PROTOCOL_VERSION: u64 = 1;
 const RESULT_SUFFIX: &str = "_result";
 /// The code a `machine_select_error` without one stands for, as the daemon's own client reads it.
 const MACHINE_UNAVAILABLE: &str = "MACHINE_UNAVAILABLE";
+/// The code of a refusal whose own `error` is not a usable code: the reply still settles its
+/// request.
+pub const UNREADABLE_ERROR: &str = "UNREADABLE_ERROR";
 
 /// Why a frame from the daemon was refused.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -77,9 +80,16 @@ pub enum EncodeError {
     Json(String),
 }
 
-/// Whether `text` is 1 to `max` bytes with no control character.
+/// Whether `text` is 1 to `max` bytes of printable ASCII, with no space. Upstream's ids are
+/// UUIDs and its codes and types ASCII words, and ASCII leaves no room for a bidirectional
+/// override or a zero-width character to change how an id reads.
 fn printable(text: &str, max: usize) -> bool {
-    !text.is_empty() && text.len() <= max && !text.chars().any(char::is_control)
+    !text.is_empty() && text.len() <= max && text.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
+/// The value under `key`, with JSON `null` read as absent, as upstream's optional fields are.
+fn present<'a>(map: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
+    map.get(key).filter(|value| !value.is_null())
 }
 
 macro_rules! bounded_id {
@@ -259,11 +269,11 @@ pub fn parse(bytes: &[u8]) -> Result<Frame, ParseError> {
     }
     let value: Value = serde_json::from_slice(bytes).map_err(|_| ParseError::NotJson)?;
     let Value::Object(object) = value else { return Err(ParseError::NotObject) };
-    let kind = object.get("type").and_then(Value::as_str).ok_or(ParseError::Type)?;
+    let kind = present(&object, "type").and_then(Value::as_str).ok_or(ParseError::Type)?;
     let kind = Kind::parse(kind).ok_or(ParseError::Type)?;
     let empty = Map::new();
-    let payload = match object.get("payload") {
-        None | Some(Value::Null) => &empty,
+    let payload = match present(&object, "payload") {
+        None => &empty,
         Some(Value::Object(payload)) => payload,
         Some(_) => return Err(ParseError::Field("payload")),
     };
@@ -274,12 +284,10 @@ pub fn parse(bytes: &[u8]) -> Result<Frame, ParseError> {
             Frame::MachineUnavailable { code: code_or(payload, "error", MACHINE_UNAVAILABLE)? }
         }
         "frame_too_large" => Frame::TooLarge {
-            bytes: payload
-                .get("bytes")
+            bytes: present(payload, "bytes")
                 .and_then(Value::as_u64)
                 .ok_or(ParseError::Field("bytes"))?,
-            limit: payload
-                .get("limit")
+            limit: present(payload, "limit")
                 .and_then(Value::as_u64)
                 .ok_or(ParseError::Field("limit"))?,
         },
@@ -287,7 +295,7 @@ pub fn parse(bytes: &[u8]) -> Result<Frame, ParseError> {
         "turn_ended" => Frame::TurnEnded {
             agent: agent()?,
             state: activity(payload).unwrap_or(Activity::Idle),
-            subagent: payload.get("subagent").and_then(Value::as_bool).unwrap_or(false),
+            subagent: present(payload, "subagent").and_then(Value::as_bool).unwrap_or(false),
         },
         "commander_question" => {
             Frame::QuestionOpened { agent: agent()?, request: request_id(payload)? }
@@ -307,16 +315,14 @@ pub fn parse(bytes: &[u8]) -> Result<Frame, ParseError> {
 }
 
 fn connected(payload: &Map<String, Value>) -> Result<Frame, ParseError> {
-    if payload.get("localProtocolVersion").and_then(Value::as_u64) != Some(PROTOCOL_VERSION) {
+    if present(payload, "localProtocolVersion").and_then(Value::as_u64) != Some(PROTOCOL_VERSION) {
         return Err(ParseError::Version);
     }
-    let machine = payload
-        .get("machineId")
+    let machine = present(payload, "machineId")
         .and_then(Value::as_str)
         .and_then(MachineId::parse)
         .ok_or(ParseError::Field("machineId"))?;
-    let features = payload
-        .get("features")
+    let features = present(payload, "features")
         .and_then(Value::as_array)
         .map(|names| {
             names
@@ -343,7 +349,7 @@ fn agent_of(
             })
             .transpose()
     };
-    match (read(object.get("agentId"))?, read(payload.get("agentId"))?) {
+    match (read(present(object, "agentId"))?, read(present(payload, "agentId"))?) {
         (Some(top), Some(inner)) if top != inner => Err(ParseError::Field("agentId")),
         (Some(agent), _) | (None, Some(agent)) => Ok(agent),
         (None, None) => Err(ParseError::Field("agentId")),
@@ -352,17 +358,16 @@ fn agent_of(
 
 /// A watch's `state`, or a window's `activity.state`.
 fn activity(payload: &Map<String, Value>) -> Result<Activity, ParseError> {
-    payload
-        .get("state")
-        .or_else(|| payload.get("activity")?.get("state"))
+    let nested = || present(payload, "activity")?.as_object().and_then(|a| present(a, "state"));
+    present(payload, "state")
+        .or_else(nested)
         .and_then(Value::as_str)
         .map(Activity::from_word)
         .ok_or(ParseError::Field("state"))
 }
 
 fn request_id(payload: &Map<String, Value>) -> Result<RequestId, ParseError> {
-    payload
-        .get("requestId")
+    present(payload, "requestId")
         .and_then(Value::as_str)
         .and_then(RequestId::parse)
         .ok_or(ParseError::Field("requestId"))
@@ -370,7 +375,8 @@ fn request_id(payload: &Map<String, Value>) -> Result<RequestId, ParseError> {
 
 fn open_questions(payload: &Map<String, Value>) -> Result<Vec<RequestId>, ParseError> {
     let field = ParseError::Field("requestIds");
-    let ids = payload.get("requestIds").and_then(Value::as_array).ok_or_else(|| field.clone())?;
+    let ids =
+        present(payload, "requestIds").and_then(Value::as_array).ok_or_else(|| field.clone())?;
     if ids.len() > MAX_OPEN_QUESTIONS {
         return Err(field);
     }
@@ -385,21 +391,24 @@ fn code_or(
     key: &'static str,
     default: &str,
 ) -> Result<Code, ParseError> {
-    let text = match payload.get(key) {
+    let text = match present(payload, key) {
         None => default,
         Some(value) => value.as_str().ok_or(ParseError::Field(key))?,
     };
     Code::parse(text).ok_or(ParseError::Field(key))
 }
 
+/// A reply settles its request whenever it names one: a refusal whose `error` is not a usable
+/// code is [`UNREADABLE_ERROR`], so its caller is not left waiting for a deadline.
 fn reply(request: &str, payload: &Map<String, Value>) -> Result<Frame, ParseError> {
     let request = Kind::parse(request).ok_or(ParseError::Type)?;
     let id = request_id(payload)?;
-    let outcome = if let Some(error) = payload.get("error") {
-        let code = error.as_str().and_then(Code::parse).ok_or(ParseError::Field("error"))?;
+    let outcome = if let Some(error) = present(payload, "error") {
+        let code = error.as_str().and_then(Code::parse);
+        let code = code.unwrap_or_else(|| Code(UNREADABLE_ERROR.to_owned()));
         let message = ["message", "detail"]
             .iter()
-            .find_map(|key| payload.get(*key)?.as_str())
+            .find_map(|key| present(payload, key)?.as_str())
             .map(|text| clip(text, MAX_MESSAGE_BYTES).to_owned());
         Outcome::Refused { code, message }
     } else {
@@ -411,13 +420,8 @@ fn reply(request: &str, payload: &Map<String, Value>) -> Result<Frame, ParseErro
 }
 
 /// The longest start of `text` within `max` bytes that ends on a character boundary.
-#[must_use]
-pub fn clip(text: &str, max: usize) -> &str {
-    let mut end = max.min(text.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text.get(..end).unwrap_or_default()
+fn clip(text: &str, max: usize) -> &str {
+    text.get(..text.floor_char_boundary(max)).unwrap_or_default()
 }
 
 /// The first frame Eileen sends: it selects `machine` and introduces Eileen as a tool, so the

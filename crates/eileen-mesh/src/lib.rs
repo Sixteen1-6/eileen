@@ -1,8 +1,9 @@
 //! Eileen's driver for Mesh (BUILD.md section 6.13, decisions D91 and D92): the daemon of
-//! `OpenHarness` in `mesh/`, run on each of the owner's computers, which starts and follows Claude Code, Codex
-//! and the other agents there. This crate is the only one that knows the daemon's local socket
-//! protocol. Its frames ([`wire`]) are built; the supervised daemon, the connection, the mapping
-//! to `eileen-contracts` types, the MCP tools and `eileen mesh` are still to come (M3).
+//! `OpenHarness` in `mesh/`, run on each of the owner's computers, which starts and follows
+//! Claude Code, Codex and the other agents there. This crate is the only one that knows the
+//! daemon's local socket protocol. Its frames ([`wire`]) are built; the supervised daemon, the
+//! connection, the mapping to `eileen-contracts` types, the MCP tools and `eileen mesh` are
+//! still to come (M3).
 //!
 //! # Owns
 //!
@@ -21,9 +22,12 @@
 //! # Invariants
 //!
 //! - Every frame from the daemon is untrusted. A frame past [`wire::MAX_FRAME_BYTES`] is refused
-//!   before it is read, an id is 1 to [`wire::MAX_ID_BYTES`] printable bytes, a refusal's message
-//!   is cut to [`wire::MAX_MESSAGE_BYTES`] at a character boundary, and a list is bounded
+//!   before it is read, an id is 1 to [`wire::MAX_ID_BYTES`] bytes of printable ASCII, a
+//!   refusal's message is cut to [`wire::MAX_MESSAGE_BYTES`] at a character boundary, and every
+//!   list the parser reads is bounded; an answer stays JSON, bounded by the frame's size
 //!   (`wire::tests`, the `mesh_daemon_line` fuzz target).
+//! - A reply that names its request always settles it: a refusal whose code is unusable is
+//!   [`wire::UNREADABLE_ERROR`]. JSON `null` reads as an absent field (`wire::tests`).
 //! - A `connected` at a local protocol version other than [`wire::PROTOCOL_VERSION`] is refused,
 //!   and a pushed frame whose two agent ids differ is malformed (`wire::tests`).
 //! - Eileen selects a machine as a tool, never as a window, so the daemon never counts it as a
@@ -43,9 +47,10 @@
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-mesh`.
-//! - Layers: unit tests of every frame type from upstream's sources, and every byte prefix of
-//!   each `mesh_daemon_line` seed; `it::fuzz_corpus` replays the corpus and regressions on every
-//!   OS. M3 adds the daemon under the supervisor and two daemons paired through the relay.
+//! - Layers: unit tests of every frame type, shaped as upstream builds them, and every byte
+//!   prefix of each `mesh_daemon_line` seed; `it::fuzz_corpus` replays the corpus and
+//!   regressions on every OS. M3 adds the daemon under the supervisor and two daemons paired
+//!   through the relay.
 //!
 //! # Traps
 //!
@@ -54,7 +59,8 @@
 //! - A watch tells only names and states. What an agent wrote, its question's words included,
 //!   is read with a request, never from a pushed frame.
 //! - Upstream adds frame types often. An unknown type is [`wire::Frame::Other`] and an unknown
-//!   activity word [`wire::Activity::Unknown`], never an error.
+//!   activity word [`wire::Activity::Unknown`], never an error; only a `_result` type is read
+//!   as a reply, and needs a `requestId`.
 //!
 //! # Logs and tracing
 //!
