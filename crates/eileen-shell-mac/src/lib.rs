@@ -1,12 +1,14 @@
 //! Eileen's shell on macOS (BUILD.md sections 2.5, 3.4 and 6.14, docs/MACOS.md section 4):
-//! `eileen-platform`'s `SystemMemory` and `MachineIdentity` for WP13's phase A1. `MachineProbe`,
-//! the menu-bar item, the mute hotkey, notifications, login start and the Keychain follow.
+//! `eileen-platform`'s `SystemMemory`, `MachineIdentity` and `MachineProbe` for WP13's phase A1.
+//! The menu-bar item, the mute hotkey, notifications, login start and the Keychain follow.
 //!
 //! # Owns
 //!
 //! - `MacSystemMemory`: available memory, commit headroom and the paging rate from Mach's VM
 //!   counters and `vm.swapusage`, by the build guard's macOS formula.
-//! - `MacMachineIdentity`: the platform UUID, read through `gethostuuid`.
+//! - `MacMachineIdentity` (the platform UUID, through `gethostuuid`) and `MacMachineProbe`
+//!   (processor, memory, OS build and data volume from `sysctlbyname` and `statfs`, load from
+//!   Mach's CPU ticks; GPU, power and displays not yet).
 //! - The private `ffi` module: every Darwin call the crate makes.
 //!
 //! # Does not own
@@ -25,6 +27,7 @@
 //!   agree (`memory::tests::available_memory_counts_speculative_pages_once_and_fits_in_ram`,
 //!   `memory::tests::the_rate_counts_swapins_over_the_interval`).
 //! - A failed read leaves the paging counters as they were.
+//! - A fact the probe cannot read is named in `degraded`, never reported as zero.
 //!
 //! # Boundaries
 //!
@@ -39,7 +42,8 @@
 //!
 //! - Fast command: `cargo xtask test -p eileen-shell-mac` on a Mac; elsewhere it runs no test.
 //! - Layers: unit tests of the formulas on fixed counters and a `ManualClock`, and tests that
-//!   read this Mac's real memory and UUID, which hold on any Mac, CI's runners included.
+//!   read this Mac's real memory, UUID and machine facts, which hold on any Mac, CI's runners
+//!   included.
 //! - A bug here starts as admission that lets a job in while macOS swaps, or a machine hash that
 //!   changes between starts.
 //!
@@ -47,7 +51,8 @@
 //!
 //! - The raw platform UUID never reaches a file or a log: only its hash with the install id does.
 //! - A `gethostuuid` wait of zero means "for ever" to the kernel; `ffi` raises it to 1 ms.
-//! - The VM counters are revision 1 of `vm_statistics64`; a test pins its field offsets.
+//! - The VM counters are revision 1 of `vm_statistics64`, and `statfs` fills the 64-bit inode
+//!   layout, the only one on arm64; tests pin both layouts.
 //!
 //! # Logs and tracing
 //!
@@ -59,26 +64,31 @@
 
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
-#[expect(unsafe_code, reason = "the Darwin calls for memory, swap and the platform UUID")]
+#[expect(unsafe_code, reason = "the Darwin calls for memory, the processor, volumes and the UUID")]
 mod ffi;
 mod identity;
 mod memory;
+mod probe;
 
 pub use identity::MacMachineIdentity;
 pub use memory::{MIN_RATE_INTERVAL_MS, MacSystemMemory};
+pub use probe::MacMachineProbe;
 
 #[cfg(test)]
 mod tests {
-    use eileen_platform::{MachineIdentity, SystemMemory};
+    use eileen_platform::{MachineIdentity, MachineProbe, SystemMemory};
 
-    use super::{MacMachineIdentity, MacSystemMemory};
+    use super::{MacMachineIdentity, MacMachineProbe, MacSystemMemory};
 
-    /// The traits need both across threads: the runtime samples on a task of its own.
+    /// The traits need them across threads: the runtime samples on a task of its own.
     #[test]
-    fn both_serve_their_traits() {
+    fn each_serves_its_trait() {
         fn serves<T: Send + Sync + 'static>() {}
         serves::<MacSystemMemory>();
         serves::<MacMachineIdentity>();
+        serves::<MacMachineProbe>();
+        let probe: Box<dyn MachineProbe> = Box::new(MacMachineProbe::new(std::env::temp_dir()));
+        assert!(probe.load().is_ok(), "a load through the trait");
         let memory: Box<dyn SystemMemory> = Box::new(MacSystemMemory::system().unwrap());
         let identity: Box<dyn MachineIdentity> = Box::new(MacMachineIdentity::system());
         assert!(memory.sample().is_ok(), "a sample through the trait");
