@@ -221,7 +221,7 @@ pub enum UriRefusal {
 
 /// Checks a URI against the allowlist: `ms-settings:`, `mailto:` without attachments, and the
 /// schemes in `approved` (`permissions.uri_schemes`, with or without the colon). The web,
-/// files and the schemes in [`NEVER_ALLOWED`] are refused even when approved.
+/// files and the schemes in `NEVER_ALLOWED` are refused even when approved.
 pub fn check_uri(uri: &str, approved: &[String]) -> Result<UriScheme, UriRefusal> {
     if uri.len() > MAX_URI_LEN || uri.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err(UriRefusal::Malformed);
