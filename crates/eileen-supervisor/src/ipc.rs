@@ -36,7 +36,9 @@
 //!   `tests::ipc::linux::a_connection_names_the_process_at_each_end`).
 //! - On Linux the folder is the user's alone (`tests::ipc::linux::the_folder_is_the_users_alone`),
 //!   a server holds its name's lock for its whole life
-//!   (`tests::ipc::linux::a_server_between_its_bind_and_its_listen_holds_the_name`), and
+//!   (`tests::ipc::linux::a_server_between_its_bind_and_its_listen_holds_the_name`) and no
+//!   longer, even with a child it started still running
+//!   (`tests::ipc::linux::a_child_started_while_a_server_lives_does_not_hold_its_name`), and
 //!   [`PipeServer::bind`] fails closed on a name that holds anything but a socket nothing
 //!   listens on, which it replaces (`tests::ipc::linux::bind_refuses_a_name_that_exists`,
 //!   `tests::ipc::linux::a_stale_socket_from_a_crash_is_replaced`).
