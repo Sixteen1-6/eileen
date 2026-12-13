@@ -88,6 +88,13 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `org.freedesktop.portal.Desktop` and binds its set again in a session on the name's new owner,
   and reports the user's later changes (`ShortcutsChanged`, this session's only) as
   `ShortcutsBound`.
+- `wp10/linux-machine-probe` (feature), this pull request, which replaces #201: `MachineProbe`
+  for `LinuxMachineProbe` on the machine contracts, the facts within the caller's deadline, the
+  load, and `watch`'s power changes; WP0's three fixture machines checked as shapes the Linux
+  probe expresses; the facts timed in the desktop lane against BUILD.md 2.16's 200 ms
+  (acceptance 1, below). #201 was written on the owner's #191 before #191 merged as one squash
+  commit, f85d33e, so its branch held #191's earlier commits; this pull request is the same
+  change built on `main`.
 
 Open on 2026-10-26, with what each waits for:
 
@@ -164,8 +171,23 @@ The follow-ups after the chains merged as #55 to #57, and the trait implementati
   adapters to the caller's deadline; once both merge, which is the owner's call,
   `set_run_at_sign_in` takes the deadline and still writes on the caller's thread, and moves to
   a named helper thread, abandoned past the deadline. `open_url` and `open_uri` take no deadline
-  in the trait and keep `DEFAULT_DEADLINE`. `bounded::within` could move to `eileen-dbus-linux`
-  and serve both crates.
+  in the trait and keep `DEFAULT_DEADLINE`. `eileen-shell-linux` now has its own form,
+  `bounded::OneRead`, for the machine's facts and the load's power read, which runs one read of
+  a kind at a time in place of the pool; moved to `eileen-dbus-linux`, one would serve both
+  crates.
+- `MachineProbe` (this pull request): `watch` reports no `Displays` yet, which needs the DRM
+  connectors' uevents (a netlink reader) or GNOME's `MonitorsChanged` on
+  `org.gnome.Mutter.DisplayConfig`; `facts` and `load` read the power state from sysfs, which
+  does not see a program's hold on `power-saver`, though `watch` reports that hold as
+  `BatterySaver` (the facts could take `LinuxPower::read`, and the load the changes stream's
+  state, since `read` would restart a daemon the user stopped every 30 s); `watch`'s stream ends
+  with its system-bus connection and nothing starts it again; a read past its deadline keeps its
+  thread until it returns, at most one for the facts and one for the load's power files, however
+  the calls overlap; `load` reads within `DEFAULT_DEADLINE`, since the trait gives it none; the
+  composition root on Linux must give the probe a bridge, or `watch` is `Unavailable`; Intel's
+  integrated GPU and NPU report no memory in sysfs, so the owner's shape reads 0 MB for both
+  where Windows gives the fixture's figures (`tests/it/fixture_shapes.rs`); and timing the facts
+  on a real Ubuntu desktop.
 - `SecretStore`, which waits for the owner's answer on #111 (the SecretStore record below).
 - `lint-repo` check 14 for tests that start a process: the private bus's `dbus-daemon` in
   `crates/eileen-dbus-linux/src/testing.rs` (the 2 problems `main` reports) and #94's copy of its
@@ -224,8 +246,6 @@ The follow-ups after the chains merged as #55 to #57, and the trait implementati
 
 Not started yet:
 
-- `MachineProbe` on Linux, which waits for WP0 phase B's `wp0/machine-contracts`; until then
-  `LinuxMachineProbe`'s readers mirror the contract shapes;
 - launching apps without D-Bus activation, which waits for WP0's `eileen_supervisor::user_launch`,
   phase B, which is not on `main` (the Linux process model it starts children with is, #106;
   LINUX.md sections 5 and 7);
@@ -305,6 +325,17 @@ The guard's fix, #108, leaves three limits, documented in the guard: a process t
 (cargo nextest runs each test so) leaves cargo's group and runs to its end; the build is not in
 the terminal's foreground group; and a program `nice` cannot start exits 127 instead of failing
 the spawn.
+
+On 2026-11-10 WP10 built `MachineProbe` on Linux against the owner's draft #191, as #201, and
+#191 merged on 2026-12-12 as f85d33e with the trait and contracts as #201 found them. This pull
+request replaces #201 with the same change on `main`, and its "Suggested guidance changes" carry
+what they say only for Windows: the sources of `load` and `watch`, what the facts' deadline
+bounds, deadlines for `load` and `watch`, the adapters' driver field, how core classes are
+numbered, the OS build's form and what battery saver is. Two points concern WP1's plan: on Linux
+`commit_limit_mb` binds only under strict overcommit (the overcommit record below); and none of
+the three fixture machines runs Linux, though the Linux probe expresses each of them but the
+owner's shape's GPU and NPU memory, which it reads as 0 MB with a `degraded` entry that a plan
+reading adapter memory must take as unknown.
 
 ## Surprises
 
@@ -533,7 +564,12 @@ The pull request that adds them changes `docs/DECISIONS.md`, so it also updates
   reads of `LinuxApps::index` and `LinuxRecent::recent` run on a named thread within
   `DEFAULT_DEADLINE` (#66), and `set_run_at_sign_in` still writes unbounded; the list under
   Progress has the rest. The L1 critic's finding 7 is closed when the adapters take the caller's
-  deadline and `set_run_at_sign_in` writes within it.
+  deadline and `set_run_at_sign_in` writes within it. `MachineProbe::facts` takes the caller's
+  deadline and reads every fact on a named thread within it (this pull request): the data
+  folder's volume is the reason, and the `/proc` and `/sys` reads come along, since some sysfs
+  files ask a driver or the firmware (a battery's `status` runs ACPI methods) and a hung device
+  holds them. `MachineProbe::load`, which takes no deadline, reads the same power files within
+  `DEFAULT_DEADLINE`.
 - Source: the L1 critic of 2026-10-22, finding 7; `within` in `crates/eileen-apps-linux/src/open.rs`
   on `wp10/open-portal`; BUILD.md section 2.1.
 
@@ -734,6 +770,15 @@ Measured so far, each where it is recorded:
   Ubuntu 24.04's systemd leaves `DefaultLimitRTTIME` unset (#80).
 - Pull request #26's head, 132c11b: every lane passes under WSL2 with 229 of 229 tests, and every
   job of CI run 39700538734 passes on the hosted runners (the pull request's Evidence).
+- This pull request, under WSL2 (Ubuntu 24.04 on a Ryzen 5 5600X, no desktop), in a debug build
+  with other builds running: `MachineProbe::facts` through the trait, its thread included, the
+  first call in each process, read this machine in 0.89 to 1.21 ms over 20 local runs of the
+  desktop lane's `linux_session::machine::the_machine_facts_are_read_within_200_ms`. WSL2 lists
+  no GPU, power supply or display, so a desktop reads more files. For BUILD.md 6.12 acceptance 1
+  the machine facts are now read through the trait, and the desktop lane times them on the
+  hosted `ubuntu-26.04` runner, a virtual machine, failing above 200 ms and putting the time in
+  the run's summary; the real Ubuntu desktop the item names is still to measure, so the item
+  stays partial.
 - Under WSL2, in a release build, each live test reads the facts, the load and a memory sample in
   about 5 ms, against BUILD.md section 2.16's 200 ms budget, and the recorded WSL2 fixture matches
   a live reading field for field (the pull request's Evidence). The sampler's live sample matches
@@ -749,7 +794,8 @@ Not yet verified:
 
 - **A real Ubuntu desktop.** WSL2 has no GNOME, no portals and no PipeWire by default, and WSLg's
   compositor and audio are no measure of GNOME (LINUX.md section 6). L0's 200 ms budget has to
-  hold on a real Ubuntu desktop, and L1's backends have to pass against the real services.
+  hold on a real Ubuntu desktop (the desktop lane times it on the hosted runner since this pull
+  request), and L1's backends have to pass against the real services.
 - **Ubuntu 26.04**, the reference desktop. Only the desktop lane's `session` job (#83, on
   `main`) has run there, on a headless session rather than GNOME, and L0's acceptance needs the
   pull request lanes green on `ubuntu-26.04` as well as `ubuntu-24.04`.
