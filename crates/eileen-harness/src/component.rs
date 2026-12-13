@@ -7,16 +7,19 @@
 //!   id. The session's `Ready` carries the new process's id; a start that had no process to
 //!   drive gives the inputs [`StartError::events`] names.
 //! - `Cancel` does not queue behind other commands: it sets the session's flag. A process that
-//!   has reached `Ready` is cancelled through its driver, whose exit follows; a session still
-//!   starting, a recycle's restart included, has its future dropped, which kills any process it
-//!   spawned and closes its endpoints, and the core gets `Exited` with no code. A cancel for a
-//!   session that already ended is the core's usual clean-up after an exit, and is ignored.
+//!   has reached `Ready` is cancelled through its driver, and the commands still queued behind
+//!   the cancel, a `Recycle` among them, are ignored until its exit; a session still starting,
+//!   a recycle's restart included, has its future dropped, which kills any process it spawned
+//!   and closes its endpoints, and the core gets `Exited` with no code. A cancel for a session
+//!   that already ended is the core's usual clean-up after an exit, and is ignored.
 //! - The session's other commands reach its task through a channel of [`MAX_COMMANDS`]. The
 //!   component never waits on it: a command that finds it full cancels the session, so the core
 //!   sees an exit rather than waiting on a command that was lost. A `Bind` the driver refuses
 //!   cancels the session too.
 //! - At most [`MAX_SESSIONS`] sessions run at once; a `Start` past that, for another route, or
-//!   whose spec names another session gives only `Exited`, sent from a task of its own. A
+//!   whose spec names another session gives only `Exited`, sent from a task of its own. At most
+//!   [`MAX_SESSIONS`] of those wait for the core's queue at once, and past that the exit is
+//!   logged and dropped; each one waiting is a live job of the core, which holds far fewer. A
 //!   `Start` for a session that still runs, or a command for one that does not, is logged as
 //!   `worker.fault` and dropped.
 //! - An input the core's queue refuses is offered again every [`RETRY_EVERY`] until it is
@@ -26,6 +29,7 @@
 //! - At shutdown, or once the effect source closes, every task is aborted first, which drops
 //!   each driver (killing the process's Job Object) and closes its endpoints, then the
 //!   component waits up to [`STOP_DEADLINE`] for all of them to finish.
+//! - Brain effects are logged as `effect.unserved` once, then dropped.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -75,6 +79,8 @@ struct Session {
 struct Tasks {
     sessions: BTreeMap<WorkerSessionId, Session>,
     refusals: Vec<JoinHandle<()>>,
+    /// Whether an effect the harness does not carry out yet was logged.
+    unserved: bool,
 }
 
 impl HarnessComponent {
@@ -103,12 +109,16 @@ impl HarnessComponent {
             tasks.refusals.retain(|task| !task.is_finished());
             self.route(effect, &mut tasks, &inputs);
         }
-        let Tasks { sessions, refusals } = tasks;
+        // Aborted before their senders go, so no session sees its channels close first.
+        for session in tasks.sessions.values() {
+            session.task.abort();
+        }
+        for refusal in &tasks.refusals {
+            refusal.abort();
+        }
+        let Tasks { sessions, refusals, .. } = tasks;
         let handles: Vec<JoinHandle<()>> =
             sessions.into_values().map(|session| session.task).chain(refusals).collect();
-        for handle in &handles {
-            handle.abort();
-        }
         // An aborted task ends at its next await; its error says only that it was aborted.
         let _stopped = tokio::time::timeout(STOP_DEADLINE, async {
             for handle in handles {
@@ -125,12 +135,15 @@ impl HarnessComponent {
         let family = body.family();
         // Logged without its content, which can hold what the user said.
         let Effect::Worker(ws, command) = body else {
-            tracing::warn!(
-                name: names::EFFECT_UNSERVED,
-                family = ?family,
-                component = "harness",
-                "the harness does not carry out these effects yet, so this one was dropped",
-            );
+            if !tasks.unserved {
+                tasks.unserved = true;
+                tracing::info!(
+                    name: names::EFFECT_UNSERVED,
+                    family = ?family,
+                    component = "harness",
+                    "the harness does not carry out these effects yet, so they are dropped",
+                );
+            }
             return;
         };
         let out = Outbox { inputs: Arc::clone(inputs), ws, ctx };
@@ -306,7 +319,9 @@ async fn drive_process<D: WorkerDriver>(
                     fault_with(out.ws, error);
                 }
             }
-            command = commands.recv() => match command {
+            // Once cancelled, only the exit is awaited: a queued recycle must not restart the
+            // session, and other commands have no process to reach.
+            command = commands.recv(), if !cancelled => match command {
                 // The component is stopping; dropping the driver kills the process.
                 None => return WorkerEnd::Exited { code: None },
                 Some(WorkerCmd::Recycle) => return WorkerEnd::Recycle,

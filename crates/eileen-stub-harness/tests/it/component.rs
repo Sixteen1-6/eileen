@@ -181,10 +181,14 @@ impl Harness {
         timeout(HANG, self.endpoints.opened.notified()).await.expect("the session never opened");
     }
 
-    /// Stops the component and waits for it, then gives the registry's calls.
-    async fn stop(self) -> Vec<String> {
+    /// Stops the component and waits for it, checks that no input came after the last one the
+    /// test read (so no session gave a second `Exited`), then gives the registry's calls.
+    async fn stop(mut self) -> Vec<String> {
         self.stop.send(true).unwrap();
         timeout(HANG, self.run).await.expect("the component hung").unwrap().unwrap();
+        if let Ok(input) = self.inputs.try_recv() {
+            panic!("an input after the last one read: {:?}", input.body);
+        }
         self.endpoints.calls()
     }
 }
@@ -342,4 +346,37 @@ fn a_command_past_a_full_queue_cancels_the_session_rather_than_losing_it() {
         assert_eq!(harness.stop().await, both);
     });
     assert_eq!(faults(&logs), ["the session's commands are full, so it is cancelled"]);
+}
+
+#[tokio::test]
+async fn a_cancel_sent_with_a_recycle_ends_the_session_without_a_fresh_process() {
+    let dir = Scratch::new();
+    let mut harness = Harness::new(&dir, "driver-hold.ndjson", Endpoints::default());
+    harness.send(WorkerCmd::Start(core_spec())).await;
+    assert!(matches!(harness.next().await, WorkerEvent::Ready { .. }));
+    harness.send(WorkerCmd::Recycle).await;
+    harness.send(WorkerCmd::Cancel).await;
+    assert!(matches!(harness.next().await, WorkerEvent::Exited { .. }), "no second readiness");
+    let both = [format!("open {}", ws()), format!("close {}", ws())];
+    assert_eq!(harness.endpoints.calls(), both, "never reopened");
+    assert_eq!(recorded_envs(&dir).len(), 1, "one process");
+    assert_eq!(harness.stop().await, both);
+}
+
+#[tokio::test]
+async fn a_cancel_during_a_recycles_restart_ends_the_session_at_once() {
+    let dir = Scratch::new();
+    let mut harness = Harness::new(&dir, "driver-hold.ndjson", Endpoints::default());
+    harness.send(WorkerCmd::Start(core_spec())).await;
+    harness.opened().await;
+    assert!(matches!(harness.next().await, WorkerEvent::Ready { .. }));
+    harness.send(WorkerCmd::Recycle).await;
+    harness.opened().await;
+    harness.send(WorkerCmd::Cancel).await;
+    assert_eq!(harness.next().await, WorkerEvent::Exited { code: None }, "no second readiness");
+    let open = format!("open {}", ws());
+    let close = format!("close {}", ws());
+    let calls = [open.clone(), close.clone(), open, close];
+    assert_eq!(harness.endpoints.calls(), calls, "the fresh endpoints closed before the exit");
+    assert_eq!(harness.stop().await, calls);
 }
