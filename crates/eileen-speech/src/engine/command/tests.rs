@@ -356,7 +356,10 @@ async fn malformed_frames_never_reach_playback() {
         let engine = async {
             let mut engine = Engine::next(&mut launches).await;
             engine.utterance().await;
-            engine.write(&bad).await;
+            // The adapter may hang up as soon as it has read enough to refuse the frame.
+            if let Err(error) = engine.0.write_all(&bad).await {
+                assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe, "only a hang-up");
+            }
         };
         let mut sink =
             |chunk: Chunk<'_>| -> bool { panic!("invalid audio reached playback: {chunk:?}") };
@@ -486,8 +489,8 @@ async fn audio_ready_after_the_deadline_never_plays() {
 async fn utterances_that_cannot_be_framed_start_nothing() {
     let (mut synth, mut launches) = synth();
     let clauses = clauses();
-    let blank = vec![" ".to_owned()];
-    let huge = vec!["word ".repeat(60_000)];
+    let blank = [" ".to_owned()];
+    let huge = ["word ".repeat(60_000)];
     for (voice, clauses) in
         [("Sam", &[][..]), (" ", &clauses[..]), ("Sam", &blank[..]), ("Sam", &huge[..])]
     {

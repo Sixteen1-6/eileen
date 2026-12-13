@@ -158,7 +158,7 @@ impl Synth for Local {
 fn builds_an_in_process_adapter_from_its_manifest() {
     let text = manifest(HERE);
     let (metadata, _) = text.split_once("\ncommand = ").unwrap();
-    let entry = format!("{metadata}languages = ['en', 'fr']").replace(&model(), "kokoro-v1");
+    let entry = format!("{metadata}\nlanguages = ['en', 'fr']").replace(&model(), "kokoro-v1");
     let mut registry = Registry::default();
     let local: super::Factory = |manifest| Ok(Box::new(Local(manifest.languages.clone())));
     let command = EngineManifest::parse(&manifest(HERE)).unwrap();
