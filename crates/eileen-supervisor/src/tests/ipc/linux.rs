@@ -217,9 +217,16 @@ fn a_server_between_its_bind_and_its_listen_holds_the_name() {
         drop((socket, lock));
         let server = PipeServer::bind_in(&runtime.0, NAME, None).unwrap();
         assert_ne!(fs::symlink_metadata(&path).unwrap().ino(), bound, "its socket is replaced");
+        let lock_path = folder(&runtime).join(format!("{NAME}.lock"));
+        let try_lock = || {
+            let file = fs::File::open(&lock_path).unwrap();
+            flock(&file, FlockOperation::NonBlockingLockExclusive)
+        };
+        assert_eq!(try_lock(), Err(Errno::WOULDBLOCK), "the new server holds the lock");
         drop(server);
-        assert!(folder(&runtime).join(format!("{NAME}.lock")).exists(), "the lock file stays");
-        assert!(PipeServer::bind_in(&runtime.0, NAME, None).is_ok(), "and holds nothing alone");
+        assert!(lock_path.exists(), "the lock file stays");
+        assert_eq!(try_lock(), Ok(()), "but its lock goes with the server");
+        assert!(PipeServer::bind_in(&runtime.0, NAME, None).is_ok(), "so the name is free");
     });
 }
 
