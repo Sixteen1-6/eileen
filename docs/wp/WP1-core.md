@@ -478,9 +478,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   first step to interrupt every job whose last row was unfinished, with its `JobInterrupted` and
   an `interrupted` row, no other step to interrupt a job, and no ID a core mints (a job, a worker
   session, an utterance or a timer) to repeat one an earlier core minted. Invariants 3 and 10
-  read the running core's part of the audio trace and its events only, since what the old core
-  was told the user heard and the utterance it was speaking end with it, and invariant 9's call
-  watch keeps only whether the microphone is taken. Tests:
+  follow the running core only, since what the old core was told the user heard and the
+  utterance it was speaking end with it, and invariant 9's call watch keeps only whether the
+  microphone is taken. Tests:
   `eileen-sim::invariants::tests::rows::*` (hand-built rows off the graph, a restart that leaves
   a job unfinished, gives an event without its row or interrupts an ended job, an interruption
   with no restart, and IDs minted again) and `eileen-sim::it::jobs::restart::*`: three running
@@ -491,6 +491,32 @@ Every pull request also meets the rules section 6.1 sets for every package.
   refuses every illegal step, so no fake part can make it save one, and invariant 5 is shown on
   hand-built rows. A turn the core mints for typed text and a call ID it fills in are not told
   apart from IDs that reach it, so invariant 12 does not count them yet.
+- Invariants 2, 3 and 9 in the world's check after every step, from item 3 of Next. The world
+  feeds the watches of `eileen-sim::invariants::audio` every input, effect and playback callback
+  as it comes (`invariants::audio_watch`), so a seeded run checks them with no trace kept; a core
+  restart starts the watches of 2 and 3 afresh and gives invariant 9's mute watch the snapshot's
+  mute and the new device's capture. The generator no longer draws barge-in windows at random
+  times: once the user starts speaking over Eileen, the speech process's windows come every
+  32 ms, numbered by their place among the 32 ms windows of virtual time, for one to eight
+  windows or until the user or Eileen stops (`inputs::Generator::window`). The 72 pull request
+  seed runs send 1,084 windows in 308 runs, 179 of them long enough to pause her. The check
+  found three things on its way in. The generator's injected early `Drained` was a report the
+  device never made, which breaks invariant 3 by construction, so the generator injects only a
+  stall and a device change. The world moved time in 10 ms callback steps, so a timer between
+  callbacks fired up to 9 ms late, past invariant 2's 600 ms for a pause; time now stops at the
+  millisecond anything is due. And a core restarted from a snapshot that held a mute left the
+  new process's microphone captured (invariant 9), so the core's first step turns capture off
+  when its snapshot holds a mute. That turn-off waits for the resumed core's first step, and
+  `eileen-runtime`'s driver steps the core only when an input arrives, so until one does the
+  microphone stays captured: the runtime should step a resumed core at once, or the audio
+  component start with capture off (WP2 and WP4). Every replay runs the device's callbacks
+  between its inputs, as the run did, so it judges 2, 3 and 9 as the run judged them. Tests:
+  `eileen-sim::it::barge_in::every_step::*` (windows slower than the speech process sends
+  them, reported at the next step and again by a replay, a stop report ahead of the device and
+  a restart from a checkpoint older than the user's mute each breaking their invariant, a core
+  restarted muted, and a seeded run's windows 32 ms apart), `eileen-sim::inputs::tests::*`,
+  `eileen-sim::world::tests::a_timer_between_callbacks_fires_at_its_own_millisecond` and
+  `eileen-core::tests::a_core_restarted_muted_turns_capture_off_on_its_first_step`.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
@@ -498,10 +524,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
      replay; WP4's first part added `SpeechStarted.replayed` (#136).
   2. Done for invariants 4, 5 and 12 (above). What remains is a deadline that counts from an
      approval's own, once a simulated job waits on an approval.
-  3. Invariants 2, 3 and 9 in the world's check after every step, with the generator pacing
-     barge-in windows at 32 ms (acceptance 1). The world already checks invariant 9's call
-     rule by turn ID, and the enumeration has its microphone step; nothing waits on #151 or
-     #152 now.
+  3. Done for invariants 2 and 3 and for invariant 9's mute, microphone and call parts
+     (above). Invariant 9's bound on "cancel" reaching the worker and the lease's physical
+     input follow with those parts of item 4.
   4. The rest of the full `Core::step` in section 6.3's order: the addressee gate of section
      2.8, intent dispatch, the fact path, `Act` jobs, the brain turn (with narration for the
      focus job), sessions and the warm pool, memory admission (with the worker cap in place of

@@ -1,9 +1,10 @@
 //! The invariants of BUILD.md section 4.7, each a named function over the events and effects
 //! the run has produced so far. Their numbers are the section's, which regressions and
-//! acceptance lines cite. The world checks 4, 5, 6, 8, 9, 10, 12 and 13 after every step
-//! ([`CHECKED`]) and 3 when recording audio, including replays for invariant 3.
-//! `turn::exhaustive` checks 2, 3, 9 and 10 after every input it enumerates ([`EXHAUSTIVE`]).
-//! WP1 adds the others.
+//! acceptance lines cite. The world checks 2, 3, 4, 5, 6, 8, 9, 10, 12 and 13 after every step
+//! ([`CHECKED`]); 2, 3 and 9's watches follow each input, effect and playback callback as it
+//! comes, so no trace is kept, and a replay runs the callbacks between its inputs as the run
+//! did. `turn::exhaustive` checks 2, 3, 9 and 10 after every input it enumerates
+//! ([`EXHAUSTIVE`]). WP1 adds the others.
 //!
 //! - 2, [`barge_in_pauses_in_time`]: after a speech window while Eileen speaks, playback is
 //!   ducked by the next callback and paused by the callback after the third consecutive
@@ -60,6 +61,7 @@ use eileen_trace::{EventRecord, SpanRecord};
 use serde_json::Value;
 
 mod audio;
+mod audio_watch;
 mod jobs;
 mod rows;
 
@@ -69,6 +71,7 @@ pub use audio::{
     MuteWatch, ONSET_TO_SILENCE_MS, OverlapWatch, PAUSE_BY_WINDOW, PAUSE_RESOLVES_MS, WINDOW_MS,
     barge_in_pauses_in_time, heard_prefix_matches_playback, nothing_sounds_while_muted,
 };
+pub(crate) use audio_watch::AudioWatch;
 pub use jobs::{JOB_DEADLINE_MS, KILL_BOUND_MS};
 pub(crate) use jobs::{JobWatch, jobs_end_on_time};
 pub(crate) use rows::{
@@ -77,10 +80,13 @@ pub(crate) use rows::{
 
 /// The invariants the world checks after every step, by number and name.
 pub const CHECKED: &[(u8, &str)] = &[
+    (2, "barge_in_pauses_in_time"),
+    (3, HeardWatch::NAME),
     (4, "jobs_end_on_time"),
     (5, "job_states_follow_the_graph"),
     (6, "bus_events_are_attributed"),
     (8, "children_restart_with_bounded_backoff"),
+    (9, "nothing_sounds_while_muted"),
     (9, "call_turns_require_a_leading_name"),
     (10, "utterances_do_not_overlap"),
     (12, "restarts_interrupt_jobs_and_repeat_no_id"),
