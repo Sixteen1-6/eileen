@@ -37,6 +37,7 @@ records when they exist.
 | 14 | `claude/project-thread-o80c2e` | Check 17 for acceptance 8, from 2026-12-13: every fuzz target has its `[[bin]]`, calls its own entry in the crate that defines it, and, unless the entry is still a stub, has a capped seed corpus and a replay test; each simulator regression has the shape of a `SimRegression`. Fixtures in `lint_repo::fuzz::tests`. On `main` it finds `sim` with no corpus and no replay test |
 | 15 | `claude/project-thread-o80c2e` | Check 20's `lint-repo` half for acceptance 8, from 2026-12-13: every `uses:` in a workflow or composite action is a local path, an image by digest or a full commit SHA with its version in a comment, and every workflow's top-level token is read-only, with jobs naming the scopes they write and `write-all` refused. Fixtures in `lint_repo::actions::tests`. The delegated half, zizmor in CI, is row 16 |
 | 16 | `claude/project-thread-o80c2e` | Check 20's delegated half, from 2026-12-13: `hygiene` runs zizmor 1.31.1 through zizmor-action 0.7.1 over `.github` on every pull request, online audits included, with findings as annotations. Its config assertion, `workflows::tests::zizmor`, fails alone on each rule. Offline, zizmor finds nothing in today's workflows; the nightly end-to-end fixture waits for `nightly.yml` |
+| 17 | `claude/project-thread-o80c2e` | Check 21's `lint-repo` half for acceptance 8, from 2026-12-13: outside tests, every span macro and every event macro that gives `name:` passes a `names::` constant that `eileen_trace::names` declares with the macro's kind, and `#[instrument]` is refused. Fixtures in `lint_repo::spans::tests`. `main` passes it |
 
 `wp0/ci-bootstrap` holds the workspace root with the pins of section 4.1, the configuration of
 section 4b, `ci.yml` (`plan`, `hygiene`, `logic-linux`, `windows-clippy`, `windows-test`,
@@ -314,6 +315,18 @@ either level. zizmor, the delegated half, audits everything else in a workflow, 
 template injection and checkout credentials. It runs as the first step of `hygiene`, before the
 Mesh-only skip, so every pull request gets it; it reports through annotations, because an upload
 to code scanning would need `security-events: write`.
+
+Check 21's scan (`xtask/src/lint_repo/spans.rs`) reads each crate's `src/` outside tests. A span
+macro's name argument (after `target:` and `parent:`, and after the level for `span!`) and an
+event macro's `name:` must be a path ending in `names::<CONST>`, where `<CONST>` is declared in
+`crates/eileen-trace/src/names.rs` as a span or an event to match the macro. A literal, even one
+equal to a declared name, is refused, because the names module keeps names as constants so that
+a search finds every place that emits one. An event without `name:` is a log line and is not
+checked. Test code is left out, as are a module declared under `#[cfg(test)]` and its folder.
+The table half is `eileen-trace`'s: the `names!` macro writes each constant and its row of
+`names::ALL` from one declaration, `names::tests` holds that every row has a parent rule and
+every named parent is a declared span, and the schema check that simulation runs rejects an
+undeclared span (`schema::tests::misplaced_undeclared_and_outliving_spans_fail`).
 
 `wp12/node-lane` amends WP0's workflow and xtask for [Mesh](../BUILD.md#613-wp12-mesh-agents-on-every-computer).
 The lane skips its checks until the subtree arrives. The import needs the retained package

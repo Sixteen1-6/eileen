@@ -7,9 +7,9 @@
 //! - The command line, its exit codes (0 pass, 1 findings, 2 usage or IO, 75 no build slot) and
 //!   the guard's use: one slot per command, the re-check, the waiting report and the guard's
 //!   log (`guard`, over `eileen-buildguard`).
-//! - `lint-repo` (checks 1, 2, 4, 6, 10, 12, 14, 16, 17, 20 and 29 with `xtask/tidy/*.toml`, and
-//!   `mesh-hosts` with `xtask/data/mesh-denied-hosts.txt`) and `pr-meta` (checks 7, 8, 30 and
-//!   the fix half of 19), with the path classes of section 4.6.
+//! - `lint-repo` (checks 1, 2, 4, 6, 10, 12, 14, 16, 17, 20, 21 and 29 with
+//!   `xtask/tidy/*.toml`, and `mesh-hosts` with `xtask/data/mesh-denied-hosts.txt`) and
+//!   `pr-meta` (checks 7, 8, 30 and the fix half of 19), with the path classes of section 4.6.
 //! - `check`, `test`, `clippy`, `build`, `insta`, `ci`, `pre-push`, `sim`, `setup`, `slots`,
 //!   `desktop-lock`, `fetch-native` (the native table), `lock` and `tidy denylist-add`.
 //!
