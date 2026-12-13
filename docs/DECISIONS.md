@@ -1002,7 +1002,7 @@ Architecture decision log for Eileen. One entry per decision, in the order they 
 ## D96. Mesh is Eileen's own Rust node and link; the OpenHarness import is not merged
 
 - Date: 2026-12-13
-- Status: proposed (needs the owner's explicit approval: it replaces part of the owner direction of 2026-12-12, so the standing rule does not apply; the pairing code's length is the owner's to confirm)
+- Status: proposed (needs the owner's explicit approval: it replaces part of the owner direction of 2026-12-12, so the standing rule does not apply; the owner confirmed the 20-character pairing code on 2026-12-13)
 - Supersedes: D91 ("Source and updates", "Kept", "Left out", "Removed from what is kept" and "How Eileen drives it") and D92 (the encryption "as upstream wrote it" and the relay built from upstream's `backend/`). D91's name, tool list, `eileen mesh mcp` and order stay, and so does D92's rule that no company's server and no third party's TURN service is used.
 - Decision:
   - **Source.** Mesh is Rust code in Eileen's workspace. No OpenHarness code enters the repository: the import pull request is closed unmerged and the fork is archived. OpenHarness, herdr, Orca and Paseo are design sources, named in `docs/research/`.
