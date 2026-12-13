@@ -250,6 +250,7 @@ fn a_child_started_while_a_server_lives_does_not_hold_its_name() {
             Ok(()),
             "the lock goes with its server while the child runs"
         );
+        drop(opened);
         assert!(
             PipeServer::bind_in(&runtime.0, NAME, None).is_ok(),
             "so the name is free for the next server"
