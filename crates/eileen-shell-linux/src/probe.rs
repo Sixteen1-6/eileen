@@ -31,9 +31,10 @@
 //! - `watch`'s sink runs on the bridge's thread, so it must not block, nor call the bridge.
 
 use std::ffi::OsString;
+use std::fmt;
 use std::io;
-use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use eileen_contracts::connectors::Platform;
 use eileen_contracts::ids::WallTime;
@@ -65,6 +66,8 @@ const WATCH: &str = "machine-change watch";
 pub struct LinuxMachineProbe {
     root: SysRoot,
     data_dir: PathBuf,
+    /// What measures the data folder's volume, inside the facts' pass.
+    measure: Measure,
     /// The CPU times at the previous [`load_within`](Self::load_within), and the share it
     /// reported.
     cpu: Mutex<Option<(CpuTimes, u8)>>,
@@ -84,6 +87,7 @@ impl LinuxMachineProbe {
         Self {
             root,
             data_dir: data_dir.into(),
+            measure: Measure(Arc::new(read_volume)),
             cpu: Mutex::new(None),
             passes: OneRead::new("eileen-facts"),
             power: OneRead::new("eileen-power"),
@@ -138,6 +142,16 @@ impl LinuxMachineProbe {
     pub fn facts_on(&self, volume: io::Result<Volume>) -> Result<MachineFacts, ReadError> {
         read_facts(&self.root, volume)
     }
+
+    /// The probe, measuring the data folder's volume with `measure` instead of [`read_volume`].
+    #[cfg(test)]
+    fn measuring_with(
+        mut self,
+        measure: impl Fn(&Path) -> io::Result<Volume> + Send + Sync + 'static,
+    ) -> Self {
+        self.measure = Measure(Arc::new(measure));
+        self
+    }
 }
 
 impl MachineProbe for LinuxMachineProbe {
@@ -146,9 +160,8 @@ impl MachineProbe for LinuxMachineProbe {
     /// `PlatformError::Io`, naming it; past the deadline, `DeadlineExceeded`.
     fn facts(&self, deadline: Deadline) -> Result<MachineFacts, PlatformError> {
         let (root, data_dir) = (self.root.clone(), self.data_dir.clone());
-        Ok(self
-            .passes
-            .within(FACTS, deadline, move || read_facts(&root, read_volume(&data_dir)))??)
+        let measure = Arc::clone(&self.measure.0);
+        Ok(self.passes.within(FACTS, deadline, move || read_facts(&root, measure(&data_dir)))??)
     }
 
     /// [`LinuxMachineProbe::load_within`] at [`DEFAULT_DEADLINE`], since the trait gives `load`
@@ -170,6 +183,18 @@ impl MachineProbe for LinuxMachineProbe {
             Ok::<_, PlatformError>(MachineChanges::new(power))
         };
         bridge.watch(WATCH, DEFAULT_DEADLINE, open, sink)
+    }
+}
+
+/// Measures the data folder's volume: [`read_volume`], but for a test's stand-in.
+struct Measure(Arc<MeasureVolume>);
+
+/// What [`Measure`] holds.
+type MeasureVolume = dyn Fn(&Path) -> io::Result<Volume> + Send + Sync;
+
+impl fmt::Debug for Measure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Measure")
     }
 }
 
@@ -244,9 +269,65 @@ fn data_dir_from(xdg_data_home: Option<OsString>, home: Option<OsString>) -> Opt
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::io;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, mpsc};
+    use std::time::Duration;
 
-    use super::data_dir_from;
+    use eileen_platform::{Deadline, MachineProbe, PlatformError};
+
+    use super::{LinuxMachineProbe, data_dir_from};
+    use crate::SysRoot;
+
+    /// A deadline no pass in these tests comes near, unless it is held.
+    const LONG: Deadline = Deadline::after(Duration::from_secs(30));
+    /// The deadline of a held pass: it passes whatever its length.
+    const SHORT: Deadline = Deadline::after(Duration::from_millis(20));
+
+    /// A probe of a root with no files: its pass measures the volume, the pass's argument, then
+    /// ends at `/proc/meminfo`.
+    fn probe() -> LinuxMachineProbe {
+        LinuxMachineProbe::new(SysRoot::at("/nonexistent-eileen-root"), "/unused")
+    }
+
+    /// Whether `facts` is the answer of a pass that ran: no `/proc/meminfo` under the root.
+    fn ran(facts: &Result<eileen_contracts::machine::MachineFacts, PlatformError>) -> bool {
+        matches!(facts, Err(PlatformError::Io { what: "/proc/meminfo", .. }))
+    }
+
+    #[test]
+    fn the_data_folders_volume_is_measured_on_the_facts_thread() {
+        let (to_test, measured) = mpsc::sync_channel(1);
+        let probe = probe().measuring_with(move |_: &Path| {
+            let _ignored = to_test.send(std::thread::current().name().map(str::to_owned));
+            Err(io::Error::from(io::ErrorKind::NotFound))
+        });
+        assert!(ran(&probe.facts(LONG)), "the pass ran");
+        assert_eq!(measured.recv(), Ok(Some("eileen-facts".to_owned())), "not the caller's");
+    }
+
+    #[test]
+    fn a_volume_that_never_answers_holds_the_facts_only_to_their_deadline() {
+        // Room for every measure that could start, so none waits to report it.
+        let (to_test, measuring) = mpsc::sync_channel(3);
+        let (release, released) = mpsc::sync_channel::<()>(0);
+        let released = Mutex::new(released);
+        let probe = probe().measuring_with(move |_: &Path| {
+            let _ignored = to_test.send(());
+            // Held only on a thread of its own: on the caller's, it would hold the test itself.
+            if std::thread::current().name() == Some("eileen-facts") {
+                let _released = released.lock().map(|released| released.recv());
+            }
+            Err(io::Error::from(io::ErrorKind::NotFound))
+        });
+        let held = Err(PlatformError::DeadlineExceeded { call: "MachineProbe::facts" });
+        assert_eq!(probe.facts(SHORT), held, "the call answers at its deadline");
+        measuring.recv().unwrap();
+        assert_eq!(probe.facts(SHORT), held, "and the next, which waits for the same measure");
+        drop(release);
+        assert!(ran(&probe.facts(LONG)), "once it ends, the next call measures and reads anew");
+        assert_eq!(measuring.try_iter().count(), 1, "none for the second held call, one anew");
+    }
 
     #[test]
     fn the_data_folder_follows_the_xdg_rules() {
