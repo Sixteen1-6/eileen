@@ -247,6 +247,8 @@ pub(super) fn walk(path: &str, tables: &Tables) -> Result<Walked, PlatformError>
             continue;
         };
         let stat = cached_stat(&fd)?;
+        // Before a link is read: a link sits on its folder's mount, checked already, unless it
+        // is itself a mount point (a bind of a link), which no test can make without privilege.
         tables.check(&stat)?;
         if FileType::from_raw_mode(stat.stx_mode.into()) == FileType::Symlink {
             if step.removed_by_name {

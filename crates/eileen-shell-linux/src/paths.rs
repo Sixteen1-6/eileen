@@ -128,7 +128,9 @@ impl PathProbe for LinuxPathProbe {
 
     /// [`ShareKind::OtherShare`] when `host` names this machine (a loopback address, `localhost`
     /// or this machine's name in `proc/sys/kernel/hostname`, compared as text), else
-    /// [`ShareKind::NotThisMachine`]. Linux has no administrative drive shares.
+    /// [`ShareKind::NotThisMachine`]; `Refused` when `proc/sys/kernel/hostname` cannot be read,
+    /// so an unknown name never counts as another machine. Linux has no administrative drive
+    /// shares.
     fn share(
         &self,
         host: &str,
