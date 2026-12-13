@@ -269,6 +269,13 @@ fn text_panels_stay_on_the_strip() {
         repo: Some(Personal::new(long.clone())),
         question: Untrusted::new(long),
     });
+    stay_on_the_strip(&panels);
+}
+
+/// Lays out each panel on four work areas, in every corner, at three scales and in both themes,
+/// and checks that every item stays on the strip, the strip stays in the work area, and no two
+/// hit areas overlap.
+pub(super) fn stay_on_the_strip(panels: &[HudPanel]) {
     let screens = [
         DESKTOP,
         Screen { work_area: Rect { x: -1366, y: 0, w: 1366, h: 728 }, dpi_pct: 175 },
@@ -276,7 +283,7 @@ fn text_panels_stay_on_the_strip() {
         Screen { work_area: Rect { x: 0, y: 0, w: 640, h: 90 }, dpi_pct: 200 },
     ];
     let corners = [Corner::TopLeft, Corner::TopRight, Corner::BottomLeft, Corner::BottomRight];
-    for panel in &panels {
+    for panel in panels {
         for screen in screens {
             for corner in corners {
                 for (scale_pct, high_contrast) in [(50, false), (100, true), (300, false)] {
