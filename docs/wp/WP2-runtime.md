@@ -380,6 +380,28 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `Providers` into `MachineEvent`s over the machine link, reading the latest result per kind, the
   facts and the plan into `MachineStart`, an uncached read, `eileen doctor machine`, and the
   composition root's wiring in `eileen-cli`.
+- `wp2/doctor-machine` (feature, W2, toward acceptance 14): `eileen doctor machine` prints the
+  facts (the processor with its maker, core classes and instruction sets, the adapters, memory,
+  the data volume, power, the audio endpoints by form and connection, the monitors), the plan
+  with its class, summary, usual memory, budget and each row's value, source and reason, the
+  staged and paused items, and the newest benchmark of each kind in the order of section 2.16's
+  table, from `machine/facts.toml`, `machine/plan.toml` and `machine/bench.jsonl` under the
+  machine root, with no connection to Eileen. A missing file gives a sentence saying when Eileen
+  writes it; a file that is not a regular file, cannot be read, is past 1 MB, is not text or does
+  not parse is named with what is wrong, never quoting it, and a plan in another format says
+  which. Strings from the files go through `eileen_contracts::desktop::sanitize`, with line
+  breaks made spaces, and stop at 120 characters; the `Personal` names (audio endpoints, the
+  largest other program) are left out, since a report is often pasted into a bug report, where
+  the HUD's machine panel shows them. `--bench` says it is not built yet, because it runs
+  `eileen-speech.exe bench`. `DoctorCheck` is now `Copy`, and `CliError` gains `NoMachineRoot`
+  and `DoctorOutput`. Tests:
+  `cli::machine::tests::a_machine_root_with_no_files_says_what_is_missing`,
+  `the_report_gives_the_facts_the_plan_with_its_reasons_and_the_newest_benchmarks`,
+  `damaged_files_are_named_without_quoting_them`, `text_from_every_file_is_cleaned_and_bounded`
+  and `numbers_and_times_read_plainly`, with `eileen-cli`'s `it::commands` moving `doctor machine`
+  to the built forms. Still open: `--bench`; the report with Eileen running, which needs
+  `eileen run` to wire the machine profile (the composition root in `eileen-cli`) and the core to
+  send `MachineCmd::WritePlan` with each plan (WP1).
 
 ## Surprises
 
