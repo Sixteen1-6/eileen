@@ -1,15 +1,16 @@
 //! Eileen's on-screen layer (BUILD.md sections 2.9 and 3.3.6): the platform-neutral layout from
 //! `HudState` to a draw list (the mic, the conversation ring, the heard line, jobs, approvals,
 //! panels, suggestions, the first run, the machine panel), the HUD protocol, and the
-//! `eileen-hud` process that drives `eileen-hud-win`. A lib and a binary. A stub until WP8 builds
-//! it; the stub binary says it is not built yet.
+//! `eileen-hud` process that drives `eileen-hud-win`. A lib and a binary. The protocol's reader
+//! and writer are built ([`protocol`]); the layout and the process are not yet, and the binary
+//! says so.
 //!
 //! # Owns
 //!
 //! - The layout, with insta snapshots of the draw lists, corners, scale, opacity and high
 //!   contrast.
-//! - The HUD protocol with the `physical` flag on every input, and the process's command line
-//!   ([`cli`]).
+//! - The HUD protocol's reader and writer with the `physical` flag on every input
+//!   ([`protocol`]), and the process's command line ([`cli`]).
 //! - The `hud_line` fuzz target's entry (`fuzz_entry`).
 //!
 //! # Does not own
@@ -24,6 +25,10 @@
 //! - Every clickable `HudInput` maps to a grammar entry or a hotkey (the accessibility test,
 //!   WP8 acceptance 9).
 //! - The window is excluded from capture (WP8 acceptance 2: a `desktop_screenshot` lacks it).
+//! - An accepted protocol line is at most `MAX_LINE_BYTES` without its ending, one line, valid
+//!   JSON throughout, with the line's `v` at 1 (the state's own `v` is not read), and a state
+//!   carries at most 8 jobs and 3 suggestions. Anything else is refused whole, and a refusal
+//!   names the rule, never the line's text.
 //!
 //! # Boundaries
 //!
@@ -38,8 +43,9 @@
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-hud`.
-//! - Layers: draw-list snapshots on Linux, the accessibility test, the `hud_line` fuzz target,
-//!   and desktop tests of the overlay on the owner's PC.
+//! - Layers: protocol unit tests and the `hud_line` corpus replay (`it::fuzz_corpus`) on every
+//!   OS, draw-list snapshots on Linux, the accessibility test, the `hud_line` fuzz target, and
+//!   desktop tests of the overlay on the owner's PC.
 //! - A bug here starts as a draw-list snapshot diff nobody meant.
 //!
 //! # Traps
@@ -59,3 +65,4 @@
 pub mod cli;
 #[doc(hidden)]
 pub mod fuzz_entry;
+pub mod protocol;
