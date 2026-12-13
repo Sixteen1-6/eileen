@@ -4,9 +4,9 @@
 //!
 //! # Owns
 //!
-//! - [`MacSystemMemory`]: available memory, commit headroom and the paging rate from Mach's VM
+//! - `MacSystemMemory`: available memory, commit headroom and the paging rate from Mach's VM
 //!   counters and `vm.swapusage`, by the build guard's macOS formula.
-//! - [`MacMachineIdentity`]: the platform UUID, read through `gethostuuid`.
+//! - `MacMachineIdentity`: the platform UUID, read through `gethostuuid`.
 //! - The private `ffi` module: every Darwin call the crate makes.
 //!
 //! # Does not own
