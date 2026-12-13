@@ -1,25 +1,35 @@
 //! The harness component (sections 3.3.8 and 3.3.15): the worker sessions the core starts,
 //! each driven by its own task from `WorkerCmd::Start` to its last exit. The brain's slots are
-//! not built yet: brain commands are logged and dropped.
+//! not built yet: brain effects are logged as unserved and dropped.
 //!
 //! - Each `Start` runs the session through [`run_worker`], so its endpoints are opened before
 //!   every spawn and closed after every end, and a recycle opens fresh ones under the same `ws_`
 //!   id. The session's `Ready` carries the new process's id; a start that had no process to
 //!   drive gives the inputs [`StartError::events`] names.
-//! - The session's later commands reach its task through a channel of [`MAX_COMMANDS`]; a full
-//!   one makes the component wait, so no command is dropped. A `Bind` that fails cancels the
-//!   session, so the core sees its exit rather than waiting for a job that never began.
-//! - At most [`MAX_SESSIONS`] sessions run at once; a `Start` past that gives only `Exited`.
-//!   A `Start` for a session that still runs, or a command for one that does not, is logged
-//!   as `worker.fault` and dropped.
-//! - An input the core's queue refuses is offered again every [`RETRY_EVERY`] until
-//!   [`RETRY_FOR`] has passed, then logged and dropped.
-//! - At shutdown, or once the effect source closes, every session task is aborted, which drops
-//!   its driver (killing the process's Job Object) and closes its endpoints, and the component
-//!   waits up to [`STOP_DEADLINE`] for each to finish.
+//! - `Cancel` does not queue behind other commands: it sets the session's flag. A process that
+//!   has reached `Ready` is cancelled through its driver, whose exit follows; a session still
+//!   starting, a recycle's restart included, has its future dropped, which kills any process it
+//!   spawned and closes its endpoints, and the core gets `Exited` with no code. A cancel for a
+//!   session that already ended is the core's usual clean-up after an exit, and is ignored.
+//! - The session's other commands reach its task through a channel of [`MAX_COMMANDS`]. The
+//!   component never waits on it: a command that finds it full cancels the session, so the core
+//!   sees an exit rather than waiting on a command that was lost. A `Bind` the driver refuses
+//!   cancels the session too.
+//! - At most [`MAX_SESSIONS`] sessions run at once; a `Start` past that, for another route, or
+//!   whose spec names another session gives only `Exited`, sent from a task of its own. A
+//!   `Start` for a session that still runs, or a command for one that does not, is logged as
+//!   `worker.fault` and dropped.
+//! - An input the core's queue refuses is offered again every [`RETRY_EVERY`] until it is
+//!   taken, so the core sees every event in order and exactly one `Exited` for each `Start`.
+//!   The component's own loop never waits on that queue, so it keeps taking effects, and the
+//!   runtime keeps draining inputs.
+//! - At shutdown, or once the effect source closes, every task is aborted first, which drops
+//!   each driver (killing the process's Job Object) and closes its endpoints, then the
+//!   component waits up to [`STOP_DEADLINE`] for all of them to finish.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use eileen_contracts::core_io::{Effect, EffectFamily, Input};
@@ -28,13 +38,13 @@ use eileen_contracts::ids::{Envelope, MonoTime, TraceCtx, WallTime, WorkerSessio
 use eileen_contracts::jobs::Route;
 use eileen_contracts::ports::{Component, ComponentCtx, ComponentError, InputSink};
 use eileen_trace::{Redactor, names};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 use crate::session::endpoints::{SessionEndpoints, StartError, WorkerEnd, run_worker};
 use crate::{ClaudeWorker, DriverError, HarnessConfig, WorkerDriver, WorkerSession};
 
-/// The most worker sessions running at once.
+/// The most worker sessions running at once, and the most refusals waiting to reach the core.
 pub const MAX_SESSIONS: usize = 64;
 
 /// The most commands waiting for one session's task.
@@ -43,10 +53,7 @@ pub const MAX_COMMANDS: usize = 16;
 /// How often an input the core's queue refused is offered again.
 pub const RETRY_EVERY: Duration = Duration::from_millis(20);
 
-/// How long an input the core's queue keeps refusing is offered before it is dropped.
-pub const RETRY_FOR: Duration = Duration::from_secs(2);
-
-/// How long the component waits for each session task to finish once it is aborted.
+/// How long the component waits, in all, for its aborted tasks to finish at shutdown.
 pub const STOP_DEADLINE: Duration = Duration::from_secs(5);
 
 /// The harness component: the workers now, the brain's slots later.
@@ -56,10 +63,18 @@ pub(crate) struct HarnessComponent {
     redactor: Arc<Redactor>,
 }
 
-/// One running session: where its commands go, and its task.
+/// One running session: where its commands go, its cancel flag, and its task.
 struct Session {
     commands: mpsc::Sender<WorkerCmd>,
+    cancel: watch::Sender<bool>,
     task: JoinHandle<()>,
+}
+
+/// The component loop's tasks: the sessions, and the refusals still on their way to the core.
+#[derive(Default)]
+struct Tasks {
+    sessions: BTreeMap<WorkerSessionId, Session>,
+    refusals: Vec<JoinHandle<()>>,
 }
 
 impl HarnessComponent {
@@ -74,7 +89,7 @@ impl HarnessComponent {
     async fn run(self, ctx: ComponentCtx) -> Result<(), ComponentError> {
         let ComponentCtx { inputs, mut effects, shutdown, .. } = ctx;
         let inputs: Arc<dyn InputSink> = Arc::from(inputs);
-        let mut sessions = BTreeMap::new();
+        let mut tasks = Tasks::default();
         let mut stop = shutdown.wait();
         loop {
             let effect = tokio::select! {
@@ -84,60 +99,72 @@ impl HarnessComponent {
             let Some(effect) = effect else {
                 break;
             };
-            sessions.retain(|_, session: &mut Session| !session.task.is_finished());
-            self.route(effect, &mut sessions, &inputs).await;
+            tasks.sessions.retain(|_, session| !session.task.is_finished());
+            tasks.refusals.retain(|task| !task.is_finished());
+            self.route(effect, &mut tasks, &inputs);
         }
-        for session in sessions.into_values() {
-            session.task.abort();
-            // An aborted task ends at its next await; its error says only that it was aborted.
-            let _ended = tokio::time::timeout(STOP_DEADLINE, session.task).await;
+        let Tasks { sessions, refusals } = tasks;
+        let handles: Vec<JoinHandle<()>> =
+            sessions.into_values().map(|session| session.task).chain(refusals).collect();
+        for handle in &handles {
+            handle.abort();
         }
+        // An aborted task ends at its next await; its error says only that it was aborted.
+        let _stopped = tokio::time::timeout(STOP_DEADLINE, async {
+            for handle in handles {
+                let _ended = handle.await;
+            }
+        })
+        .await;
         Ok(())
     }
 
-    /// Carries out one effect routed to the harness.
-    async fn route(
-        &self,
-        effect: Envelope<Effect>,
-        sessions: &mut BTreeMap<WorkerSessionId, Session>,
-        inputs: &Arc<dyn InputSink>,
-    ) {
+    /// Carries out one effect routed to the harness, without waiting on anything.
+    fn route(&self, effect: Envelope<Effect>, tasks: &mut Tasks, inputs: &Arc<dyn InputSink>) {
         let Envelope { ctx, body, .. } = effect;
+        let family = body.family();
         // Logged without its content, which can hold what the user said.
         let Effect::Worker(ws, command) = body else {
-            tracing::warn!("an effect the harness does not carry out yet was dropped");
+            tracing::warn!(
+                name: names::EFFECT_UNSERVED,
+                family = ?family,
+                component = "harness",
+                "the harness does not carry out these effects yet, so this one was dropped",
+            );
             return;
         };
         let out = Outbox { inputs: Arc::clone(inputs), ws, ctx };
         match command {
-            WorkerCmd::Start(spec) => self.start(ws, spec, sessions, out).await,
+            WorkerCmd::Start(spec) => self.start(ws, spec, tasks, out),
+            WorkerCmd::Cancel => {
+                // No session: it ended, and the core's clean-up after its exit cancels it.
+                if let Some(session) = tasks.sessions.get(&ws) {
+                    session.cancel.send_replace(true);
+                }
+            }
             command @ (WorkerCmd::Bind(_)
             | WorkerCmd::Prompt { .. }
             | WorkerCmd::Interrupt
-            | WorkerCmd::Cancel
             | WorkerCmd::Recycle
             | WorkerCmd::RemoveWorktree
-            | WorkerCmd::RestoreSnapshot { .. }) => match sessions.get(&ws) {
-                // A send fails only once the task has ended, and then the command has no
-                // process to reach.
-                Some(session) => {
-                    if session.commands.send(command).await.is_err() {
+            | WorkerCmd::RestoreSnapshot { .. }) => match tasks.sessions.get(&ws) {
+                Some(session) => match session.commands.try_send(command) {
+                    Ok(()) => {}
+                    Err(mpsc::error::TrySendError::Full(_)) => {
+                        fault(ws, "the session's commands are full, so it is cancelled");
+                        session.cancel.send_replace(true);
+                    }
+                    Err(mpsc::error::TrySendError::Closed(_)) => {
                         fault(ws, "the session ended before the command reached it");
                     }
-                }
+                },
                 None => fault(ws, "no session runs under that id"),
             },
         }
     }
 
-    async fn start(
-        &self,
-        ws: WorkerSessionId,
-        spec: Box<SessionSpec>,
-        sessions: &mut BTreeMap<WorkerSessionId, Session>,
-        out: Outbox,
-    ) {
-        if sessions.contains_key(&ws) {
+    fn start(&self, ws: WorkerSessionId, spec: Box<SessionSpec>, tasks: &mut Tasks, out: Outbox) {
+        if tasks.sessions.contains_key(&ws) {
             fault(ws, "a start for a session that still runs");
             return;
         }
@@ -145,29 +172,38 @@ impl HarnessComponent {
             Some("the spec names another session")
         } else if spec.route != Route::Claude {
             Some("the route is not available")
-        } else if sessions.len() >= MAX_SESSIONS {
+        } else if tasks.sessions.len() >= MAX_SESSIONS {
             Some("too many sessions run already")
         } else {
             None
         };
         if let Some(refusal) = refusal {
             fault(ws, refusal);
-            out.deliver(WorkerEvent::Exited { code: None }).await;
+            if tasks.refusals.len() >= MAX_SESSIONS {
+                fault(ws, "too many refusals wait for the core, so this exit was dropped");
+                return;
+            }
+            let exit = async move { out.deliver(WorkerEvent::Exited { code: None }).await };
+            tasks.refusals.push(eileen_rt::task::spawn("harness.refusal", exit));
             return;
         }
         let (commands, receiver) = mpsc::channel(MAX_COMMANDS);
+        let (cancel, cancelled) = watch::channel(false);
         let task = eileen_rt::task::spawn(
             "harness.worker",
             drive(
                 Arc::clone(&self.endpoints),
                 spec,
-                self.cfg.clone(),
-                Arc::clone(&self.redactor),
-                receiver,
+                Driving {
+                    cfg: self.cfg.clone(),
+                    redactor: Arc::clone(&self.redactor),
+                    commands: receiver,
+                    cancel: cancelled,
+                },
                 out,
             ),
         );
-        sessions.insert(ws, Session { commands, task });
+        tasks.sessions.insert(ws, Session { commands, cancel, task });
     }
 }
 
@@ -188,36 +224,88 @@ impl Component for HarnessComponent {
     }
 }
 
+/// What a session's task drives its processes with.
+struct Driving {
+    cfg: HarnessConfig,
+    redactor: Arc<Redactor>,
+    commands: mpsc::Receiver<WorkerCmd>,
+    cancel: watch::Receiver<bool>,
+}
+
 /// One session from its start to its last end.
 async fn drive(
     endpoints: Arc<dyn SessionEndpoints>,
     spec: Box<SessionSpec>,
-    cfg: HarnessConfig,
-    redactor: Arc<Redactor>,
-    mut commands: mpsc::Receiver<WorkerCmd>,
+    driving: Driving,
     out: Outbox,
 ) {
+    let Driving { cfg, redactor, mut commands, cancel } = driving;
+    // Set while a process of the session is past `Ready`; its own loop carries a cancel out.
+    let ready = Arc::new(AtomicBool::new(false));
     let new_driver = || ClaudeWorker::new(cfg.clone(), Arc::clone(&redactor));
     let events = out.clone();
+    let mut process_cancel = cancel.clone();
+    let process_ready = Arc::clone(&ready);
     let run = async move |driver: &mut ClaudeWorker, started: WorkerSession| {
+        process_ready.store(true, Ordering::Release);
         events.deliver(WorkerEvent::Ready { pid: started.pid }).await;
-        drive_process(driver, &mut commands, &events).await
+        let end = drive_process(driver, &mut commands, &mut process_cancel, &events).await;
+        // A recycle's restart is a start again, which a cancel ends by dropping it.
+        process_ready.store(false, Ordering::Release);
+        end
     };
-    if let Err(error) = run_worker(&*endpoints, &spec, new_driver, run).await {
-        for event in StartError::events(error) {
-            out.deliver(event).await;
+    let mut cancel = cancel;
+    // Both futures are dropped when this ends, so a cancelled start's process and endpoints
+    // are gone before its exit is sent.
+    let ended = tokio::select! {
+        biased;
+        () = cancelled_while_starting(&mut cancel, &ready) => None,
+        result = run_worker(&*endpoints, &spec, new_driver, run) => Some(result),
+    };
+    match ended {
+        None => out.deliver(WorkerEvent::Exited { code: None }).await,
+        Some(Ok(_code)) => {}
+        Some(Err(error)) => {
+            for event in StartError::events(error) {
+                out.deliver(event).await;
+            }
         }
     }
+}
+
+/// Resolves once the session is cancelled while none of its processes is past `Ready`.
+async fn cancelled_while_starting(cancel: &mut watch::Receiver<bool>, ready: &AtomicBool) {
+    // A ready process's loop sees the same flag first and ends the session, so this need not
+    // look again. The flag's sender goes only at shutdown, which aborts this task.
+    if !cancel_set(cancel).await || ready.load(Ordering::Acquire) {
+        std::future::pending::<()>().await;
+    }
+}
+
+/// Waits for the session's cancel flag: true once it is set, false once the component that
+/// holds its sender has gone.
+async fn cancel_set(cancel: &mut watch::Receiver<bool>) -> bool {
+    cancel.wait_for(|cancelled| *cancelled).await.is_ok()
 }
 
 /// One process of a session, from its `Ready` to its exit or a recycle.
 async fn drive_process<D: WorkerDriver>(
     driver: &mut D,
     commands: &mut mpsc::Receiver<WorkerCmd>,
+    cancel: &mut watch::Receiver<bool>,
     out: &Outbox,
 ) -> WorkerEnd {
+    let mut cancelled = false;
     loop {
         tokio::select! {
+            // First, so a cancel is carried out before a recycle queued with it.
+            biased;
+            _set = cancel_set(cancel), if !cancelled => {
+                cancelled = true;
+                if let Err(error) = driver.send(WorkerCmd::Cancel).await {
+                    fault_with(out.ws, error);
+                }
+            }
             command = commands.recv() => match command {
                 // The component is stopping; dropping the driver kills the process.
                 None => return WorkerEnd::Exited { code: None },
@@ -267,22 +355,17 @@ struct Outbox {
 }
 
 impl Outbox {
-    /// Sends `event`, offering it again while the queue is full, up to [`RETRY_FOR`].
+    /// Sends `event`, offering it again every [`RETRY_EVERY`] while the queue is full. The wait
+    /// is on this process's runtime, not another process, and shutdown aborts it.
     async fn deliver(&self, event: WorkerEvent) {
-        let mut waited = Duration::ZERO;
         loop {
             let body = Input::Worker(self.ws, event.clone());
             let input =
                 Envelope { seq: 0, at: WallTime(0), mono: MonoTime(0), ctx: self.ctx, body };
-            let Err(full) = self.inputs.send(input) else {
-                return;
-            };
-            if waited >= RETRY_FOR {
-                tracing::warn!(name: names::WORKER_FAULT, ws_id = %self.ws, fault = %full);
+            if self.inputs.send(input).is_ok() {
                 return;
             }
             tokio::time::sleep(RETRY_EVERY).await;
-            waited = waited.saturating_add(RETRY_EVERY);
         }
     }
 }

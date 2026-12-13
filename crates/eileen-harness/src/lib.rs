@@ -67,9 +67,10 @@
 //! - A session's endpoints are opened before each spawn with the role `shim_role` gives, into
 //!   a copy of its spec; a refused `open` spawns and closes nothing, and `close` follows every
 //!   end of a process whose `open` succeeded (`session::endpoints` and its tests). The
-//!   component runs each worker session the core starts on a task of its own, never drops a
-//!   command, holds at most `component::MAX_SESSIONS` sessions and `component::MAX_COMMANDS`
-//!   commands for each, and ends every session at shutdown
+//!   component runs each worker session the core starts on a task of its own and gives the
+//!   core one `Exited` for each session it starts or refuses: a cancel ends a session still
+//!   starting at once, a command that finds its session's queue full cancels the session
+//!   rather than being lost, and shutdown ends every session
 //!   (`eileen-stub-harness::it::component`).
 //! - A stream-json line longer than `stream::MAX_LINE_BYTES` is malformed before it is parsed,
 //!   an unknown `type` is `Unknown`, and a tool's input is redacted by the `Redactor` string by

@@ -6,6 +6,7 @@
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use eileen_contracts::core_io::{Effect, Input, ShimRole};
 use eileen_contracts::harness::{
@@ -17,19 +18,28 @@ use eileen_contracts::jobs::Route;
 use eileen_contracts::ports::{
     Backpressure, ComponentCtx, ComponentError, EffectSource, InputSink, ShutdownSignal,
 };
+use eileen_harness::component::MAX_COMMANDS;
 use eileen_harness::{EndpointError, SessionEndpoints, component};
 use eileen_trace::Redactor;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
-use super::worker::{HANG, Scratch, VENDOR_SESSION, binding, config, recorded_envs, spec, summary};
+use super::worker::{
+    HANG, Scratch, VENDOR_SESSION, binding, config, faults, recorded_envs, spec, summary, with_logs,
+};
+
+/// The init deadline of the tests that cancel a session while it starts: far past [`HANG`],
+/// so a session that waited for its readiness check before ending would fail them.
+const LONG_START: Duration = Duration::from_secs(60);
 
 /// The fake session registry: what was opened and closed, in order, and whether `open` refuses.
+/// `opened` is notified at each `open`, which comes just before the spawn.
 #[derive(Default)]
 struct Endpoints {
     calls: Mutex<Vec<String>>,
     refuse: bool,
+    opened: Notify,
 }
 
 impl Endpoints {
@@ -46,6 +56,7 @@ impl SessionEndpoints for Endpoints {
     ) -> Result<(HookEndpoint, ShimEndpoint), EndpointError> {
         assert_eq!(role, ShimRole::Worker(session), "a worker opens as itself");
         self.calls.lock().unwrap().push(format!("open {session}"));
+        self.opened.notify_one();
         if self.refuse {
             return Err(EndpointError::AlreadyOpen);
         }
@@ -102,8 +113,13 @@ fn trace() -> TraceCtx {
 
 impl Harness {
     fn new(dir: &Path, script: &str, endpoints: Endpoints) -> Self {
+        Self::within(dir, script, endpoints, HANG)
+    }
+
+    /// [`Harness::new`], with `init_deadline` as each session's readiness deadline.
+    fn within(dir: &Path, script: &str, endpoints: Endpoints, init_deadline: Duration) -> Self {
         let endpoints = Arc::new(endpoints);
-        let cfg = config(dir, script, HANG);
+        let cfg = config(dir, script, init_deadline);
         let registry: Arc<dyn SessionEndpoints> = Arc::<Endpoints>::clone(&endpoints);
         let harness = component(&cfg, registry, Arc::new(Redactor::new()));
         let (effects, effect_rx) = mpsc::channel(16);
@@ -160,6 +176,11 @@ impl Harness {
         }
     }
 
+    /// Waits for the registry's next `open`.
+    async fn opened(&self) {
+        timeout(HANG, self.endpoints.opened.notified()).await.expect("the session never opened");
+    }
+
     /// Stops the component and waits for it, then gives the registry's calls.
     async fn stop(self) -> Vec<String> {
         self.stop.send(true).unwrap();
@@ -210,9 +231,10 @@ async fn a_job_runs_through_the_component_with_endpoints_open_only_while_its_pro
     harness.send(WorkerCmd::Cancel).await;
     let exit = harness.until(|event| matches!(event, WorkerEvent::Exited { .. })).await;
     assert!(exit.len() == 1 && exit[0].starts_with("exited "), "{exit:?}");
+    let both = [format!("open {}", ws()), format!("close {}", ws())];
+    assert_eq!(harness.endpoints.calls(), both, "closed once the process ended");
     assert_eq!(recorded_envs(&dir).len(), 1, "one process");
-    let calls = harness.stop().await;
-    assert_eq!(calls, [format!("open {}", ws()), format!("close {}", ws())]);
+    assert_eq!(harness.stop().await, both);
 }
 
 #[tokio::test]
@@ -231,16 +253,22 @@ async fn a_refused_open_or_another_route_gives_only_an_exit_and_spawns_nothing()
     assert_eq!(calls, [format!("open {}", ws())], "a refused open is never closed");
 }
 
-#[tokio::test]
-async fn a_failed_connection_is_refused_then_exits_and_its_endpoints_close() {
+#[test]
+fn a_failed_connection_is_refused_then_exits_and_its_endpoints_close() {
     let dir = Scratch::new();
-    let mut harness = Harness::new(&dir, "driver-no-eileen.ndjson", Endpoints::default());
-    harness.send(WorkerCmd::Start(core_spec())).await;
-    let refused = WorkerEvent::Refused { reason: WorkerRefusal::EileenNotConnected };
-    assert_eq!(harness.next().await, refused);
-    assert!(matches!(harness.next().await, WorkerEvent::Exited { .. }));
-    let calls = harness.stop().await;
-    assert_eq!(calls, [format!("open {}", ws()), format!("close {}", ws())]);
+    let both = [format!("open {}", ws()), format!("close {}", ws())];
+    let ((), logs) = with_logs(async {
+        let mut harness = Harness::new(&dir, "driver-no-eileen.ndjson", Endpoints::default());
+        harness.send(WorkerCmd::Start(core_spec())).await;
+        let refused = WorkerEvent::Refused { reason: WorkerRefusal::EileenNotConnected };
+        assert_eq!(harness.next().await, refused);
+        assert!(matches!(harness.next().await, WorkerEvent::Exited { .. }));
+        assert_eq!(harness.endpoints.calls(), both, "closed once the process ended");
+        // The core cancels a job's session after its exit, when the session has ended.
+        harness.send(WorkerCmd::Cancel).await;
+        assert_eq!(harness.stop().await, both);
+    });
+    assert!(faults(&logs).is_empty(), "a refusal and the cancel after it are no fault");
 }
 
 #[tokio::test]
@@ -253,8 +281,9 @@ async fn a_bind_the_driver_refuses_cancels_the_session_so_the_core_sees_it_exit(
     unnamed.inline_skill = Some("steps with no skill named".to_owned());
     harness.send(WorkerCmd::Bind(unnamed)).await;
     assert!(matches!(harness.next().await, WorkerEvent::Exited { .. }), "the exit comes next");
-    let calls = harness.stop().await;
-    assert_eq!(calls, [format!("open {}", ws()), format!("close {}", ws())]);
+    let both = [format!("open {}", ws()), format!("close {}", ws())];
+    assert_eq!(harness.endpoints.calls(), both, "closed once the process ended");
+    assert_eq!(harness.stop().await, both);
 }
 
 #[tokio::test]
@@ -278,4 +307,39 @@ async fn a_recycle_reopens_the_session_and_a_shutdown_ends_what_still_runs() {
     assert_eq!(recorded_envs(&dir).len(), 2, "two processes");
     let calls = harness.stop().await;
     assert_eq!(calls, [open.clone(), close.clone(), open, close], "the shutdown closed the rest");
+}
+
+#[tokio::test]
+async fn a_cancel_while_the_session_starts_ends_it_at_once_and_closes_its_endpoints() {
+    let dir = Scratch::new();
+    // The stub keeps `eileen` pending, so the readiness check would wait out `LONG_START`.
+    let mut harness =
+        Harness::within(&dir, "driver-pending.ndjson", Endpoints::default(), LONG_START);
+    harness.send(WorkerCmd::Start(core_spec())).await;
+    harness.opened().await;
+    harness.send(WorkerCmd::Cancel).await;
+    assert_eq!(harness.next().await, WorkerEvent::Exited { code: None }, "no readiness first");
+    let both = [format!("open {}", ws()), format!("close {}", ws())];
+    assert_eq!(harness.endpoints.calls(), both, "closed before the exit was sent");
+    assert_eq!(harness.stop().await, both);
+}
+
+#[test]
+fn a_command_past_a_full_queue_cancels_the_session_rather_than_losing_it() {
+    let dir = Scratch::new();
+    let both = [format!("open {}", ws()), format!("close {}", ws())];
+    let ((), logs) = with_logs(async {
+        let mut harness =
+            Harness::within(&dir, "driver-pending.ndjson", Endpoints::default(), LONG_START);
+        harness.send(WorkerCmd::Start(core_spec())).await;
+        harness.opened().await;
+        // A session that is still starting takes no command but a cancel.
+        for _ in 0..=MAX_COMMANDS {
+            harness.send(WorkerCmd::Interrupt).await;
+        }
+        assert_eq!(harness.next().await, WorkerEvent::Exited { code: None });
+        assert_eq!(harness.endpoints.calls(), both, "closed before the exit was sent");
+        assert_eq!(harness.stop().await, both);
+    });
+    assert_eq!(faults(&logs), ["the session's commands are full, so it is cancelled"]);
 }

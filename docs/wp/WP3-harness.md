@@ -568,17 +568,26 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   its own through `session::endpoints::run_worker`, so the endpoints open before every spawn
   and close after every end, and the core gets `Ready` with the new process's id, then the
   driver's events, with the trace context of the effect that started the session; a start with
-  no process to drive gives `StartError::events`. Later commands reach the task through a
-  channel of 16 that the component waits on, so none is dropped; a `Bind` the driver refuses
-  cancels the session so the core sees it exit; at most 64 sessions run, a duplicate start or a
-  command for no session is logged as `worker.fault`, and an input the core's queue refuses is
-  offered again for 2 s. At shutdown every session task is aborted, which kills its process and
-  closes its endpoints. Brain commands are dropped with a log line until the brain half.
+  no process to drive gives `StartError::events`. `Cancel` sets the session's flag rather than
+  queueing: a ready process is cancelled through its driver, and a session still starting (a
+  cold start can take 30 to 111 s, and a recycle's restart counts) is dropped at once, which
+  kills its process and closes its endpoints before `Exited` is sent. A cancel for a session
+  that already ended is the core's clean-up after an exit and logs nothing. Other commands go
+  through a channel of 16 that the component never waits on: a command that finds it full
+  cancels the session, so the core sees an exit instead of a lost command, and a `Bind` the
+  driver refuses cancels it too. At most 64 sessions run; a refusal's `Exited` is sent from a
+  task of its own; a duplicate start or a command for no session is logged as `worker.fault`.
+  Inputs the core's queue refuses are offered again every 20 ms until taken, never dropped,
+  which the component's loop can afford because it never waits itself. At shutdown every task
+  is aborted first, then all are awaited for up to 5 s in all. Brain effects are logged as
+  `effect.unserved` and dropped until the brain half.
   `eileen-cli` wires `eileen_harness::unwired()`, the idle stand-in, until `wp2/s1-live` has
   the registry to give `component`. `eileen-stub-harness::it::component` runs it against the
   stub: a job from `Start` through `Bind` to its turn's end and a cancel, a refused `open` and
-  another route, a failed connection, a refused bind, and a recycle followed by a shutdown,
-  each with the fake registry's `open` and `close` calls checked in order.
+  another route, a failed connection followed by the core's cancel, a refused bind, a cancel
+  during a start, a command past a full queue, and a recycle followed by a shutdown, each with
+  the fake registry's `open` and `close` calls checked in order, and `close` checked as soon
+  as the process has ended.
 
 ## Surprises
 
