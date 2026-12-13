@@ -28,9 +28,9 @@ impl Registry {
     /// slug; an ordinal or a name (its words with the articles dropped, in any case); a kind
     /// word ("the render", "the coding job"); a route word ("Claude's job"); then, for a
     /// pronoun or no words at all, the job announced just before (`announced`, which the
-    /// caller gives only right after an announcement), the focus job and the most recent job
+    /// caller takes when routing the turn), the focus job and the most recent job
     /// outside a fan-out. An ordinal, name, kind word or route word that fits several jobs
-    /// picks the one in focus among them (the focus job, a child of it, or a sibling of a
+    /// picks the one in focus among them (the focus job, its parent or child, or a sibling of a
     /// focused child), or asks which. Kind and route words name only jobs outside a fan-out,
     /// whose children are named by ordinal, and a route word never names an app's own work or
     /// an action, which no route runs.

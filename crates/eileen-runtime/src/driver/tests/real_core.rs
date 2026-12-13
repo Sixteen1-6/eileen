@@ -1,5 +1,6 @@
-//! The real core behind the driver, with ports that fail the test if the core calls them: the
-//! core the driver owns gets its own timers back.
+//! The real core behind the driver, with stand-in ports for speech startup and recording.
+
+mod recording;
 
 use std::time::Duration;
 
@@ -18,28 +19,39 @@ use eileen_contracts::ports::{
     Cleaned, DictationCleaner, IntentResolver, SettingsValidator, SkillEngine,
 };
 use eileen_contracts::tools::ToolSpec;
-use eileen_core::{CoreConfig, CorePorts};
+use eileen_core::{Core, CoreConfig, CorePorts};
 use tokio::time::timeout;
 
-use super::{Driver, Limits, Probes, Shutdown, envelope, next_seen, secs, setup};
+use super::{Driver, Limits, Probes, Shutdown, envelope, next_seen, nz, recorded, secs, setup};
 
 /// The ports the core does not call while it starts the speech process and waits for it.
 struct Uncalled;
 
 const UNCALLED: &str = "the core does not call this port while speech loads";
 
-impl IntentResolver for Uncalled {
+enum Resolver {
+    Unused,
+    NoMatch,
+}
+
+impl IntentResolver for Resolver {
     fn rebuild(&mut self, _: &[SkillMeta], _: &[PhrasingFact]) {
         panic!("{UNCALLED}");
     }
     fn resolve(&self, _: &str, _: &ResolveCtx) -> Resolution {
-        panic!("{UNCALLED}");
+        match self {
+            Self::Unused => panic!("{UNCALLED}"),
+            Self::NoMatch => Resolution::Brain { depth: None, addressee_unsure: false },
+        }
     }
     fn resolve_semantic(&self, _: &str, _: &[f32], _: &ResolveCtx) -> Resolution {
         panic!("{UNCALLED}");
     }
     fn follow_up(&self, _: &str, _: &ResolveCtx) -> FollowUp {
-        panic!("{UNCALLED}");
+        match self {
+            Self::Unused => panic!("{UNCALLED}"),
+            Self::NoMatch => FollowUp::None,
+        }
     }
     fn introspect(
         &self,
@@ -94,15 +106,19 @@ impl SkillEngine for Uncalled {
     }
 }
 
-#[tokio::test(start_paused = true)]
-async fn the_core_it_owns_kills_a_speech_process_that_never_gets_ready() {
-    let ports = CorePorts {
-        resolver: Box::new(Uncalled),
+fn ports() -> CorePorts {
+    CorePorts {
+        resolver: Box::new(Resolver::Unused),
         cleaner: Box::new(Uncalled),
         settings: Box::new(Uncalled),
         skills: Box::new(Uncalled),
-    };
-    let driver = Driver::new(CoreConfig::default(), ports, setup(Limits::default()));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_core_it_owns_kills_a_speech_process_that_never_gets_ready() {
+    let mut driver = Driver::new(CoreConfig::default(), ports(), setup(Limits::default()));
+    let lane = driver.record_inputs(nz(2));
     let (probes, mut seen) = Probes::new();
     let (sidecars, sink) = probes.feeder("sidecars", &[EffectFamily::Sidecar]);
     let shutdown = Shutdown::new();
@@ -123,4 +139,14 @@ async fn the_core_it_owns_kills_a_speech_process_that_never_gets_ready() {
 
     shutdown.trigger();
     assert_eq!(run.await.unwrap(), Ok(()), "the run ends well");
+
+    // Replay from the same starting state. Only the recording can fire the timer here.
+    let mut core = Core::new(CoreConfig::default(), ports(), None);
+    let mut rng = setup(Limits::default()).rng;
+    let mut effects = Vec::new();
+    for step in recorded(&lane) {
+        core.step(step.now, &mut rng, step.input, &mut effects);
+    }
+    effects.retain(|effect| effect.body.family() == EffectFamily::Sidecar);
+    assert_eq!(effects, [start, kill], "the same speech commands with the same stamps");
 }

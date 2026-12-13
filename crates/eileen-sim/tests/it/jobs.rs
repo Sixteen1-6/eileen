@@ -2,14 +2,21 @@
 //! parallel jobs and reroute: three jobs dispatched in three turns run side by side, a steer
 //! reaches the bound session of one, a spoken "cancel" names another, a fan-out of three
 //! agents ends once after one of them moved to a stronger model, and each job ends in exactly
-//! one terminal state, with every invariant the world checks holding at each step.
+//! one terminal state, with every invariant the world checks holding at each step. A worker
+//! slower than the simulator's job deadline shows invariant 4 catching a job left open. The
+//! two-speed answer has its own cases in `deep_answer`.
+
+#[cfg(test)]
+mod deep_answer;
 
 use eileen_contracts::bus::{BusEvent, CancelSource, SpeakCause};
 use eileen_contracts::core_io::{Effect, Input, UserInput};
 use eileen_contracts::harness::WorkerCmd;
 use eileen_contracts::ids::{JobId, Personal, TurnId, WorkerSessionId};
 use eileen_contracts::speech::{TurnEndReason, VoiceEvent};
+use eileen_sim::invariants::{JOB_DEADLINE_MS, KILL_BOUND_MS};
 use eileen_sim::parts::{LOAD_MS, Process};
+use eileen_sim::pc::MEMORY_SAMPLE_MS;
 use eileen_sim::{BrainReply, Profile, World};
 use serde_json::json;
 
@@ -18,7 +25,10 @@ const WORK_MS: u64 = 30_000;
 
 /// A world whose core took its first step and whose speech process is ready.
 fn world() -> World {
-    let mut world = World::new(Profile::default_profile().unwrap(), 1);
+    ready(World::new(Profile::default_profile().unwrap(), 1))
+}
+
+fn ready(mut world: World) -> World {
     step(&mut world, Input::User(UserInput::SetMute(false)));
     settle(&mut world, LOAD_MS);
     assert_eq!(world.speech().process(), Process::Up, "speech is ready");
@@ -42,6 +52,10 @@ fn say(world: &mut World, n: u64, text: &str) {
     let turn = TurnId::from_parts(world.now_ms(), u128::from(n));
     step(world, Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
     settle(world, 400);
+    finish_saying(world, turn, text);
+}
+
+fn finish_saying(world: &mut World, turn: TurnId, text: &str) {
     step(
         world,
         Input::Voice(VoiceEvent::EndOfTurn {
@@ -99,6 +113,44 @@ fn accepted_jobs(all: &[BusEvent]) -> Vec<(JobId, String)> {
             }
         })
         .collect()
+}
+
+#[test]
+fn a_worker_that_outlasts_the_job_deadline_breaks_invariant_4() {
+    let mut world = world();
+    // The fake worker never finishes within the simulator's deadline, and the core keeps no
+    // deadline of its own, so the job stays open with its session live.
+    world.set_worker_ms(2 * JOB_DEADLINE_MS);
+    world.script_brain(
+        BrainReply::text(&["Starting it now. "]).dispatching("the report", "write the report"),
+    );
+    say(&mut world, 1, "Eileen, start the report");
+    settle(&mut world, 3_000);
+    let (job, accepted_ms) = world
+        .published()
+        .iter()
+        .find_map(|event| {
+            if let BusEvent::JobAccepted { job, .. } = event.body {
+                Some((job, event.mono.0 / 1_000_000))
+            } else {
+                None
+            }
+        })
+        .expect("the report was accepted");
+    let end_by = accepted_ms + JOB_DEADLINE_MS + KILL_BOUND_MS;
+    // Every step up to the deadline and the kill bound keeps the invariant.
+    let until_end = end_by - world.now_ms();
+    settle(&mut world, until_end);
+    let broken = world
+        .settle(2 * MEMORY_SAMPLE_MS)
+        .into_iter()
+        .find_map(|step| step.violation)
+        .expect("the first step past the deadline and the kill bound breaks invariant 4");
+    assert_eq!(broken.number, 4, "{broken}");
+    assert!(broken.detail.contains(&job.to_string()), "{broken}");
+    assert!(broken.detail.contains(&format!("did not end by {end_by} ms")), "{broken}");
+    assert_eq!(world.eileen_use().workers, 1, "its session is still live");
+    assert_eq!(ends(&events(&world), job), 0, "and the job never ended");
 }
 
 /// Three jobs dispatched in three turns, each running when the next starts; returns them,

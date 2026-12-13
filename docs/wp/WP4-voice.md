@@ -103,16 +103,8 @@ The parts of the audio series, in merge order, as each opens:
    an audio frame from a borrowed window, so the ring needs no copy. The `Hello`'s token is a
    `SessionToken`, like the dispatcher pipe's. Evidence: the unit and property tests in
    `eileen_contracts::speech::codec`.
-   The `speech_frame` fuzz entry stays a stub in this part, since the target is `eileen-speech`'s
-   and this part changes only the contracts. Whichever WP4 part lands first after it, from either
-   series, points `eileen_speech::fuzz_entry::speech_frame` at `FrameReader` (all three readers,
-   reporting `Err` when one takes more than it was given, needs more than a PCM body, or returns
-   a different error after its first), with a seed corpus. The entry stays
-   in `eileen-speech`, as BUILD.md section 4.7's table gives the target to WP4, though the parser
-   is in `eileen-contracts`; `fuzz/AGENTS.md` said "the neutral crate that owns the parser", and
-   `amend/wp4-audio-settled` writes there the rule #136 proposed. The audio series' parts changed
-   only `eileen-audio`, so the entry is still WP0's stub; the speech series' first part, which
-   changes `eileen-speech`, points it at `FrameReader` with the seed corpus.
+   The codec stays in `eileen-contracts`. WP4 owns its fuzz target in `eileen-speech`
+   (BUILD.md section 4.7).
 2. `wp4/s1-audio-transport` (#140, merged 2026-11-01): defines what WP2's
    `wp2/speech-transport` builds against, so it merges early. In `eileen-audio`: the `SpeechTransport` trait (`accept` a verified connection
    within a deadline, `close` one the component is done with), with std types only, as section
@@ -215,6 +207,10 @@ The parts of the audio series, in merge order, as each opens:
    `eileen_audio::energy::tests` (the window assembly, the detector's rules, and both inside
    `allocation_counter::measure`). Acceptance 1's transcript-level check needs the recognizer
    and comes after both series (W2).
+   In `wp4/s1-audio-barge-windows` (acceptance 15), `EnergyFallback` returns one `BargeInWindow`
+   per speech window over playback while disconnected. `energy::tests` checks runs across and
+   after window 255, and `aec::tests` checks a command over a long reply in `RoomMixer`. The
+   component still needs to pass in the playing utterance and forward the events to the core.
 8. `wp4/s1-audio-link` (#164, merged 2026-11-07): the connection half of the component.
    `eileen_audio::component` now returns the audio component, which takes the audio and speech
    effect families, captures
@@ -271,12 +267,49 @@ The amendment after the connection part:
   (`fuzz/AGENTS.md` and `fuzz/README.md`, #136). Evidence: the sources each change cites, read
   on `main`, listed in its pull request.
 
+`wp4/fuzz-speech-frame` feeds each input to all three `FrameReader` modes in pieces. At each
+accepted header it checks the declared length against the kind's limit before feeding any
+body bytes. Audio must be exactly 1024 bytes and heartbeats must be empty. The reader must
+make progress within the bytes supplied and keep its first error. Each complete frame must
+encode and decode to the same value, since JSON spacing can change. In `eileen-speech`,
+`it::fuzz_corpus` replays the seeds and any regressions and checks a byte-for-byte round trip
+for one seed of every kind. The ten-minute Linux fuzz run for acceptance 8 is still due.
+
 The speech series has not opened yet. When it does, `tts.synth` cannot take its remote `speak`
 parent from the command frame, since the audio component sends `span` 0 until the plan settles
 how the core's span id reaches it; so the series builds no span against that parent before then,
 which would fail the span-parent check in every simulation run.
 
+Since that planning note, work has begun on two parts of the speech series.
+
+- `wp4/s1-speech-pipe` carries the speech end of the pipe and the `speech_frame` fuzz
+  entry and corpus. They have not merged.
+- `wp4/s1-speech-turn` covers the neutral part of acceptance 4 (sections 2.2 and 2.8).
+  In `eileen-speech`, one `turn::Turn` per source keeps up to eight seconds of audio. It
+  asks a `TurnDetector` once per pause after 200 ms of silence. The vote can end a turn
+  only when the latest partial contains words and ends without a continuation cue.
+  A missing partial gets up to 1.2 s to arrive. The silence cap is 1.2 s, or 2.5 s
+  after a continuation. A revision can change the cap without restarting the pause.
+  With 32 ms frames the first eligible windows end at 224, 1,216 and 2,528 ms.
+  In `turn::tests`, 14 synthetic partials, including "Save that as" and "What's the best
+  place to eat near", stay open through 2,496 ms with a scripted 98 percent vote and
+  finish 224 ms after speech stops again. With the same vote, "What am I looking at?"
+  and "open the file I was working on" finish at 224 ms. "I was working on" still waits
+  for an object. A word needs a letter or number, so `___` gets the ordinary cap,
+  `jump to _` keeps the longer cap and `save_as` stays one word. The tests also cover
+  late words, resumed speech, a capture break and the eight-second limit. The detector
+  and recognizer still need wiring to the models and the pipe. The synthetic audio
+  check with real models and the owner's consented recordings remain open. Recordings
+  stay on the owner's PC.
+
 ## Surprises
+
+- The `speech_frame` target found a `Hello` that reads but cannot be written (#227). Serde accepts
+  a one-element JSON array as the body. With 245 ASCII bytes in the token the array takes
+  249 bytes, but the object the encoder writes takes 257, one over `HELLO_BODY_MAX`.
+  `it::fuzz_corpus::the_entry_reports_a_hello_that_outgrows_its_limit` pins both decodes,
+  the 256-byte object for a 244-byte token and the encoder's `BadLength` for 245 bytes.
+  The target reports the latter as a failed round trip. The codec is unchanged.
 
 - `assert_no_alloc`, the observability report's reference design, is BSD-1-Clause, which
   `deny.toml`'s allow list lacks, and the allocator the report proposed writing instead needs the
