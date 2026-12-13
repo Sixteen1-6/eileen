@@ -69,10 +69,11 @@ const DENIED: [(&str, &str); 6] = [
 
 /// The variables Eileen sets in every session after the policy has run, whatever the user's
 /// environment held (`eileen_harness::session`).
-const SESSION_VARS: [&str; 8] = [
+const SESSION_VARS: [&str; 9] = [
     "ENABLE_CLAUDEAI_MCP_SERVERS",
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
     "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING",
+    "CLAUDE_CODE_DISABLE_WORKFLOWS",
     "EILEEN_SESSION_ID",
     "EILEEN_HOOK_TOKEN",
     "EILEEN_SHIM_TOKEN",

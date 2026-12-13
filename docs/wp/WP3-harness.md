@@ -590,6 +590,13 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `close` calls checked in order, `close` checked as soon as the process has ended, and no input
   after the last one expected, so no session gives a second `Exited`. Brain effects are logged
   as unserved once, as the runtime does.
+- `wp3/block-workflow-tool`: Claude Code 2.1.346 has a `Workflow` tool whose script starts
+  subagents of its own, which v0.1 gives no session. `SUBAGENT_TOOLS` now names `Workflow` beside
+  `Task` and `Agent`, so `--disallowedTools` denies it (the CLI's deny rules apply to a workflow
+  call, per its workflows page, read 2026-12-13), `--tools` and `--allowedTools` never list it,
+  and every session and the model probe set `CLAUDE_CODE_DISABLE_WORKFLOWS=1`, which the CLI
+  reads at start. `session::tests::no_session_gets_a_subagent_tool_or_a_workflow` checks all three for every
+  session kind.
 
 ## Surprises
 

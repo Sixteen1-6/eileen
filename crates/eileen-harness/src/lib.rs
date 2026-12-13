@@ -253,9 +253,11 @@ pub use worker::{
 };
 
 /// The subagent tools, which no session gets in v0.1 (section 2.5): `--disallowedTools` names
-/// them and `--tools` never lists them. Both names, because `system/init` lists the tool as
-/// `Task` and the model calls it `Agent` (WP3's approval contract test, section 2.5).
-pub const SUBAGENT_TOOLS: [&str; 2] = ["Task", "Agent"];
+/// them and `--tools` never lists them. `Task` and `Agent` are one tool, because `system/init`
+/// lists it as `Task` and the model calls it `Agent` (WP3's approval contract test, section
+/// 2.5). `Workflow` runs a script that starts subagents of its own, so it is closed the same
+/// way, and every session also turns workflows off by the environment.
+pub const SUBAGENT_TOOLS: [&str; 3] = ["Task", "Agent", "Workflow"];
 
 /// How long a Claude session may take from its spawn to being ready for its job by default. A
 /// worker's cold start under load took 30 to 111 s (section 0).

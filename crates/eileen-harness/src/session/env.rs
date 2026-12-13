@@ -253,6 +253,8 @@ fn add_off_switches(env: &mut SessionEnv) {
     // D77: vendor memory stays off in every session until the memory gate passes.
     env.set("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1".to_owned());
     env.set("CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING", "1".to_owned());
+    // Workflows start subagents, which no session gets in v0.1 (`SUBAGENT_TOOLS`).
+    env.set("CLAUDE_CODE_DISABLE_WORKFLOWS", "1".to_owned());
 }
 
 /// The session's own variables, which every policy adds last, so a user's variable of the same
