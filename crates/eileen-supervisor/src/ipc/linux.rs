@@ -11,8 +11,10 @@
 //! A server holds its name with an exclusive `flock` on `<name>.lock` in the same folder, for as
 //! long as it lives, so two servers that start at once cannot both bind: a socket's file alone
 //! cannot say whether a server is between its `bind` and its `listen`. A pipe name holds no dot,
-//! so no lock file is another pipe's socket. The lock file stays when the server goes, since
-//! removing it would let two later servers lock two different files.
+//! so no lock file is another pipe's socket. A server removes its lock file as it goes, while it
+//! still holds the lock, and a server that locked a file checks that it is still the one at
+//! `<name>.lock`, opening it again when it is not, so two servers never lock two different
+//! files. The lock's descriptor closes on exec, so no child holds the name after its server.
 
 use std::io;
 use std::os::fd::{AsRawFd as _, OwnedFd};
@@ -33,6 +35,10 @@ const FOLDER: &str = "eileen";
 
 /// The backlog a server's socket listens with, the one tokio's own `UnixListener::bind` sets.
 const BACKLOG: i32 = 1024;
+
+/// How many times a server opens `<name>.lock` before it gives up, each time because the file
+/// it locked was removed by a server that went in the meantime.
+const LOCK_TRIES: usize = 4;
 
 impl Moment {
     /// The boot clock now (`CLOCK_BOOTTIME`), in 100 ns steps: the clock in which
@@ -88,6 +94,19 @@ fn new_socket() -> Result<OwnedFd, Errno> {
     rustix::net::socket_with(AddressFamily::UNIX, SocketType::STREAM, flags, None)
 }
 
+/// The file that holds `name`'s lock.
+fn lock_name(name: &str) -> String {
+    format!("{name}.lock")
+}
+
+/// The lock that holds a name: the descriptor whose `flock` it is, which closes on exec, and
+/// the device and inode of the lock file.
+#[derive(Debug)]
+struct NameLock {
+    _fd: OwnedFd,
+    file: (u64, u64),
+}
+
 /// The folder that holds the sockets, open, after its owner and mode were checked.
 #[derive(Debug)]
 struct Folder(OwnedFd);
@@ -137,42 +156,74 @@ impl Folder {
     /// Takes the lock that holds `name`: an exclusive `flock` on `<name>.lock`, made with mode
     /// 0600 when it is missing and opened without following a link. The lock lasts as long as
     /// the descriptor. A lock another server holds is [`IpcError::NameTaken`].
-    fn lock(&self, name: &str) -> Result<OwnedFd, IpcError> {
+    fn lock(&self, name: &str) -> Result<NameLock, IpcError> {
         let flags =
             OFlags::RDONLY | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
-        let lock =
-            rustix::fs::openat(&self.0, format!("{name}.lock"), flags, Mode::RUSR | Mode::WUSR)
+        for _ in 0..LOCK_TRIES {
+            let fd = rustix::fs::openat(&self.0, lock_name(name), flags, Mode::RUSR | Mode::WUSR)
                 .map_err(os("openat"))?;
-        match rustix::fs::flock(&lock, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => Ok(lock),
-            Err(Errno::WOULDBLOCK) => Err(IpcError::NameTaken { name: name.to_owned() }),
-            Err(errno) => Err(os("flock")(errno)),
+            if let Some(lock) = self.lock_opened(name, fd)? {
+                return Ok(lock);
+            }
+        }
+        Err(IpcError::NameTaken { name: name.to_owned() })
+    }
+
+    /// Locks `fd`, opened at `<name>.lock`, and answers the lock when that file is still the one
+    /// at `<name>.lock`. A server removes its lock file before its lock goes, so a file locked
+    /// after that holds no name, and `None` says to open the name's file again.
+    fn lock_opened(&self, name: &str, fd: OwnedFd) -> Result<Option<NameLock>, IpcError> {
+        match rustix::fs::flock(&fd, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => {}
+            Err(Errno::WOULDBLOCK) => return Err(IpcError::NameTaken { name: name.to_owned() }),
+            Err(errno) => return Err(os("flock")(errno)),
+        }
+        let stat = rustix::fs::fstat(&fd).map_err(os("fstat"))?;
+        let file = (stat.st_dev, stat.st_ino);
+        Ok((self.file_id(&lock_name(name)) == Some(file)).then_some(NameLock { _fd: fd, file }))
+    }
+
+    /// Removes `name`'s lock file while `lock` still holds it, so the next server makes a new
+    /// one, and one that locked this file after it goes opens the name's file again.
+    fn unlock(&self, name: &str, lock: &NameLock) {
+        self.remove_if_same(&lock_name(name), lock.file);
+    }
+
+    /// Takes `name`'s lock, then binds a new socket at `name`, and answers both. A failed bind
+    /// removes the lock file again.
+    fn bind(&self, name: &str) -> Result<(NameLock, OwnedFd), IpcError> {
+        let address = self.address(name).map_err(os("bind"))?;
+        let lock = self.lock(name)?;
+        match self.bind_locked(name, &address) {
+            Ok(socket) => Ok((lock, socket)),
+            Err(error) => {
+                self.unlock(name, &lock);
+                Err(error)
+            }
         }
     }
 
-    /// Takes `name`'s lock, then binds a new socket at `name`, and answers both. With the lock
-    /// held no other server is binding, so a socket already there is stale when a connect to
-    /// it is refused, which says nothing listens, as a server that crashed leaves it; that one
-    /// is replaced. Anything else holds the name: a file of another type, a socket another
-    /// program listens on, and a socket bound again before the second bind.
-    fn bind(&self, name: &str) -> Result<(OwnedFd, OwnedFd), IpcError> {
-        let address = self.address(name).map_err(os("bind"))?;
-        let lock = self.lock(name)?;
+    /// Binds a new socket at `name`, whose lock is held. With the lock held no other server is
+    /// binding, so a socket already there is stale when a connect to it is refused, which says
+    /// nothing listens, as a server that crashed leaves it; that one is replaced. Anything else
+    /// holds the name: a file of another type, a socket another program listens on, and a
+    /// socket bound again before the second bind.
+    fn bind_locked(&self, name: &str, address: &SocketAddrUnix) -> Result<OwnedFd, IpcError> {
         let socket = new_socket().map_err(os("socket"))?;
-        match rustix::net::bind(&socket, &address) {
-            Ok(()) => return Ok((lock, socket)),
+        match rustix::net::bind(&socket, address) {
+            Ok(()) => return Ok(socket),
             Err(Errno::ADDRINUSE) => {}
             Err(errno) => return Err(os("bind")(errno)),
         }
-        if !self.is_stale(name, &address) {
+        if !self.is_stale(name, address) {
             return Err(IpcError::NameTaken { name: name.to_owned() });
         }
         match rustix::fs::unlinkat(&self.0, name, AtFlags::empty()) {
             Ok(()) | Err(Errno::NOENT) => {}
             Err(errno) => return Err(os("unlinkat")(errno)),
         }
-        match rustix::net::bind(&socket, &address) {
-            Ok(()) => Ok((lock, socket)),
+        match rustix::net::bind(&socket, address) {
+            Ok(()) => Ok(socket),
             Err(Errno::ADDRINUSE) => Err(IpcError::NameTaken { name: name.to_owned() }),
             Err(errno) => Err(os("bind")(errno)),
         }
@@ -215,9 +266,9 @@ pub(super) struct Server {
     pid: u32,
     /// The device and inode of the socket's file, which the drop removes.
     file: (u64, u64),
-    /// The descriptor whose `flock` holds the name. It closes after the drop has removed the
-    /// socket's file, so no other server binds before that.
-    _lock: OwnedFd,
+    /// The lock that holds the name. Its descriptor closes after the drop has removed the
+    /// socket's file and the lock file, so no other server binds before that.
+    lock: NameLock,
 }
 
 impl Server {
@@ -236,6 +287,7 @@ impl Server {
         let folder = Folder::open(runtime_dir, true)?;
         let (lock, socket) = folder.bind(name)?;
         let Some(file) = folder.file_id(name) else {
+            folder.unlock(name, &lock);
             return Err(IpcError::NameTaken { name: name.to_owned() });
         };
         let listener = rustix::net::listen(&socket, backlog.unwrap_or(BACKLOG))
@@ -251,10 +303,11 @@ impl Server {
                 listener,
                 pid: std::process::id(),
                 file,
-                _lock: lock,
+                lock,
             }),
             Err(error) => {
                 folder.remove_if_same(name, file);
+                folder.unlock(name, &lock);
                 Err(error)
             }
         }
@@ -275,9 +328,11 @@ impl Server {
 
 impl Drop for Server {
     /// Removes the socket's file, as a pipe goes with its last handle, so a later client finds
-    /// no server rather than a stale file.
+    /// no server rather than a stale file, then the lock file, before the lock's descriptor
+    /// closes.
     fn drop(&mut self) {
         self.folder.remove_if_same(&self.name, self.file);
+        self.folder.unlock(&self.name, &self.lock);
     }
 }
 
@@ -404,7 +459,52 @@ impl AsyncWrite for Conn {
 
 #[cfg(test)]
 mod tests {
-    use super::{IpcError, peer_pid, users_alone};
+    use std::path::PathBuf;
+
+    use rustix::fs::{Mode, OFlags};
+
+    use super::{Folder, IpcError, peer_pid, users_alone};
+
+    /// A runtime folder for one test, removed however the test ends.
+    struct Runtime(PathBuf);
+
+    impl Runtime {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir()
+                .join(format!("eileen-supervisor-{}-{name}", std::process::id()));
+            let _ignored = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for Runtime {
+        fn drop(&mut self) {
+            let _ignored = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_lock_file_removed_after_its_open_is_opened_again() {
+        let runtime = Runtime::new("ipc-relock");
+        let folder = Folder::open(&runtime.0, true).unwrap();
+        let first = folder.lock("name").unwrap();
+        // A second server opens the lock file while the first holds it, and the first goes.
+        let flags = OFlags::RDONLY | OFlags::CLOEXEC;
+        let late = rustix::fs::openat(&folder.0, "name.lock", flags, Mode::empty()).unwrap();
+        folder.unlock("name", &first);
+        drop(first);
+        assert!(
+            matches!(folder.lock_opened("name", late), Ok(None)),
+            "the file it then locks is no longer the name's, so it holds no name"
+        );
+        let next = folder.lock("name").unwrap();
+        assert_eq!(
+            folder.file_id("name.lock"),
+            Some(next.file),
+            "so it locks the file now at the name"
+        );
+    }
 
     #[test]
     fn a_folder_of_another_user_or_open_to_others_is_refused() {

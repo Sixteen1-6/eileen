@@ -18,7 +18,9 @@ use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::time::timeout;
 
-use super::super::{EXITS_WITHIN, TempDir, current_thread, helper, read_ready, say_ready};
+use super::super::{
+    EXITS_WITHIN, TempDir, current_thread, helper, hold_block, read_ready, say_ready,
+};
 use crate::ipc::{IpcError, MAX_PIPE_NAME, Moment, PipeConn, PipeServer};
 use crate::spawn;
 
@@ -218,15 +220,43 @@ fn a_server_between_its_bind_and_its_listen_holds_the_name() {
         let server = PipeServer::bind_in(&runtime.0, NAME, None).unwrap();
         assert_ne!(fs::symlink_metadata(&path).unwrap().ino(), bound, "its socket is replaced");
         let lock_path = folder(&runtime).join(format!("{NAME}.lock"));
-        let try_lock = || {
-            let file = fs::File::open(&lock_path).unwrap();
-            flock(&file, FlockOperation::NonBlockingLockExclusive)
-        };
+        let opened = fs::File::open(&lock_path).unwrap();
+        let try_lock = || flock(&opened, FlockOperation::NonBlockingLockExclusive);
         assert_eq!(try_lock(), Err(Errno::WOULDBLOCK), "the new server holds the lock");
         drop(server);
-        assert!(lock_path.exists(), "the lock file stays");
-        assert_eq!(try_lock(), Ok(()), "but its lock goes with the server");
-        assert!(PipeServer::bind_in(&runtime.0, NAME, None).is_ok(), "so the name is free");
+        assert!(!lock_path.exists(), "a server removes its lock file as it goes");
+        assert_eq!(try_lock(), Ok(()), "and its lock goes with it");
+        let next = PipeServer::bind_in(&runtime.0, NAME, None).unwrap();
+        assert!(lock_path.exists(), "so the name is free, and the next server makes a new one");
+        drop(next);
+    });
+}
+
+#[test]
+fn a_child_started_while_a_server_lives_does_not_hold_its_name() {
+    let runtime = TempDir::new("ipc-inherit");
+    current_thread().block_on(async {
+        let block = hold_block(&runtime.0);
+        let server = PipeServer::bind_in(&runtime.0, NAME, None).unwrap();
+        let lock_path = folder(&runtime).join(format!("{NAME}.lock"));
+        let opened = fs::File::open(&lock_path).unwrap();
+        // The supervisor's spawn closes no descriptor in the child, so a lock that did not close
+        // on exec would stay held by every child the server's process started.
+        // The child waits on `block` until the end, so it runs through every check below.
+        let mut child = spawn(&helper("block", &runtime.0)).unwrap();
+        drop(server);
+        assert_eq!(
+            flock(&opened, FlockOperation::NonBlockingLockExclusive),
+            Ok(()),
+            "the lock goes with its server while the child runs"
+        );
+        assert!(
+            PipeServer::bind_in(&runtime.0, NAME, None).is_ok(),
+            "so the name is free for the next server"
+        );
+        drop(block);
+        let status = soon("the child's exit", child.wait()).await.unwrap();
+        assert!(status.success(), "{status:?}");
     });
 }
 
@@ -408,6 +438,19 @@ fn the_folder_is_the_users_alone() {
             ),
             "and so does a client"
         );
+
+        // Nor is a link in the place of a name's lock file, which bind would otherwise make.
+        let target = runtime.0.join("made-through-a-link");
+        std::os::unix::fs::symlink(&target, folder(&runtime).join("pointed.lock")).unwrap();
+        assert!(
+            matches!(
+                PipeServer::bind_in(&runtime.0, "pointed", None),
+                Err(IpcError::Os { call: "openat", .. })
+            ),
+            "bind refuses a link at the lock file"
+        );
+        assert!(!target.exists(), "and makes nothing where it points");
+        assert!(!folder(&runtime).join("pointed").exists(), "nor a socket at the name");
     });
 }
 
