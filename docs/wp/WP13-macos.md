@@ -75,6 +75,10 @@ build. Record results against the
 Issue #254 found that Mach's `pageins` also counts file reads, so the guard refused every
 build slot on the owner's Mac while other work ran. The guard now counts swap-ins alone.
 
+A1 started on 2026-12-13 with `eileen-shell-mac`: `SystemMemory` by the guard's macOS
+formula and `MachineIdentity` from the platform UUID through `gethostuuid`, both through
+libSystem alone. The crate is Apple silicon only, since the layouts it reads are arm64's.
+
 ## Surprises
 
 On macOS 27.2.1 arm64, `cargo xtask pre-push` stopped before formatting with

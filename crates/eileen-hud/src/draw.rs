@@ -168,6 +168,8 @@ pub enum Icon {
     Voice,
     /// Desktop jobs are paused.
     Paused,
+    /// The machine chip: memory, a paused warm session or battery saver.
+    Machine,
 }
 
 /// A colour, red, green, blue and alpha, 8 bits each.
