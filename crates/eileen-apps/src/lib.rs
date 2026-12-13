@@ -2,13 +2,15 @@
 //! tools, with the Resolve bridge and its MCP route, media and the URL builder for video pages,
 //! Office, Explorer, recent work, face picking and sharpness on images, and `routes_lookup`, run
 //! as the `eileen-apps` sidecar. A lib and a binary. WP6 is building it: the registry half of
-//! `routes_lookup` ([`routes`]) exists; the binary still says it is not built yet.
+//! `routes_lookup` ([`routes`]), the open rules ([`open`]) and face geometry ([`faces`]) exist;
+//! the binary still says it is not built yet.
 //!
 //! # Owns
 //!
-//! - The tool handlers and their `ToolSpec`s with per-op tiers, `observes` rules and
-//!   `preview_before`; the bridge line protocol, drop-frame-aware timecode math and the render
-//!   events; the media history; recent-work ranking.
+//! - The tool handlers and their `ToolSpec`s with per-op tiers (`apps_open_path`'s per-call tier
+//!   and `apps_open_uri`'s allowlist in [`open`]), `observes` rules and `preview_before`; the
+//!   bridge line protocol, drop-frame-aware timecode math and the render events; the media
+//!   history; recent-work ranking; face picking, crops and tracking ([`faces`]).
 //! - `routes_lookup` ([`routes`]: the registry query, the reply parser, verified namespaces and
 //!   `app-vendors.toml`, the only source of `from_app_vendor`) and the installer for approved
 //!   MCP servers; `models.toml` for the face model and `eileen-apps setup` and `doctor`
@@ -24,12 +26,10 @@
 //!
 //! - Bridge replies are parsed as JSON, never compared as strings (the fuzzed `resolve_reply`
 //!   parser; WP6 acceptance 6).
-//! - "Official" is never said of a route; the publisher's verified namespace is shown instead
-//!   (WP6 acceptance 8 tests it). `from_app_vendor` holds only for a domain namespace that
-//!   `app-vendors.toml` lists for the app, or one under it; never for `io.github.<user>`, and
-//!   never from anything in the registry's `_meta` block, of which only `status` is read.
-//! - A registry reply over 256 KB is refused before parsing; one malformed entry drops alone,
-//!   and a lookup keeps at most 30 entries with each text field cut to 300 characters.
+//! - "Official" is never said of a route: the publisher's verified namespace is shown, and
+//!   `from_app_vendor` comes only from `app-vendors.toml` (WP6 acceptance 8; see [`routes`]).
+//! - Code, shells and unclassified paths open at tier 2 on the HUD only, protected paths at
+//!   tier 3, and never-allowed URI schemes stay refused even when approved (see [`open`]).
 //! - `ort` appears only under the Windows target table (section 4.1, check 15).
 //!
 //! # Boundaries
@@ -54,12 +54,9 @@
 //! # Traps
 //!
 //! - The registry query runs `curl.exe` through the supervisor against one fixed host, with a
-//!   10 s deadline and a 256 KB cap. It asks for `version=latest`, so the parser never reads
-//!   the bookkeeping block's `isLatest`.
-//! - Since the registry's 2025-12-11 schema an entry's status lives only in `_meta`
-//!   (`io.modelcontextprotocol.registry/official`); older entries carry it in `server.json`.
-//! - The registry's search matches any server name containing the term: a lookup for
-//!   `resolve` also lists servers that have nothing to do with the app.
+//!   10 s deadline and a 256 KB cap.
+//! - The registry's 2025-12-11 schema keeps an entry's status only in its `_meta` block, and
+//!   its search matches any server name containing the term (see [`routes`]).
 //!
 //! # Logs and tracing
 //!
@@ -75,6 +72,8 @@
 #![forbid(unsafe_code)]
 
 pub mod cli;
+pub mod faces;
 #[doc(hidden)]
 pub mod fuzz_entry;
+pub mod open;
 pub mod routes;

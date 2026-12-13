@@ -350,6 +350,36 @@ Every pull request also meets the rules section 6.1 sets for every package.
   audio endpoints and execution providers joined into the facts over the machine link, the
   benchmarks and `bench.jsonl`, `CoreConfig.machine` at start, the CPU busy figure's table test in
   `eileen-shell-win`, `eileen doctor machine`, wiring in `eileen-cli`, and the owner's PC checks.
+- `wp2/machine-bench` (feature, W2, toward acceptance 14): the machine profile runs `DiskRead` on
+  `MachineCmd::Bench`, a sequential read of up to 64 MB of the installed model file the composition
+  root names in `MachineProfile::disk_read_file`, timed on the component's clock, stopping at 10 s
+  or at shutdown, and sends it as `MachineEvent::Bench`. Each kind a command names runs once, so a
+  command holds the component's queue for at most one read. The conditions are the last load's CPU
+  busy figure (dropped when a load fails), the newest power state from the facts or a load, a
+  fresh available memory reading from a `SystemMemory` source of the profile's own (each reading
+  moves the paging counter the sampler keeps), and Eileen's version. A missing, unreadable or
+  empty file, or a read the clock could not time, gives `BenchResult::Failed` with a reason in
+  Eileen's own words and never the path; the speech kinds are answered `Failed` until the machine
+  link forwards them. Built with `Probing::Real` the profile keeps `machine/bench.jsonl`, one
+  `MachineBench` per line, ordered by time, the last 20 of each kind: results wait in a list of at
+  most 64, and each attempt takes `machine/bench.lock` without waiting, reads the file again (at
+  most 1 MB; a line that does not parse is dropped), adds them and writes it whole, so two
+  runtimes keep each other's lines; a busy lock or a failed read or write leaves them for the next
+  load. A failure, or a result whose conditions were not all known, is sent but not kept, so it
+  never stands in for an earlier good result. Built with `Probing::Fake` it writes nothing. The
+  read goes through the OS cache, so a file read moments before reports the cache's speed; an
+  uncached read needs a platform call, which waits for a platform trait. `eileen-runtime` now
+  depends on `serde_json` outside its tests, and `BENCH_FILE`, `MachineProfile::memory` and
+  `MachineProfile::disk_read_file` are new public items. Tests:
+  `machine::bench::tests::disk_read_reads_at_most_64_mb_and_reports_mb_per_second`,
+  `disk_read_fails_in_its_own_words`, `the_benchmarks_file_keeps_the_last_20_of_each_kind`,
+  `results_wait_while_another_runtime_holds_the_file_and_keep_its_lines`,
+  `a_result_that_could_not_be_written_goes_with_the_next_attempt` and
+  `machine::tests::disk_read_runs_on_request_and_only_a_real_probe_keeps_what_it_could_measure`.
+  Still open: forwarding the speech kinds as `SpeechCmd::Bench` and turning `VoiceEvent::Bench` and
+  `Providers` into `MachineEvent`s over the machine link, reading the latest result per kind, the
+  facts and the plan into `MachineStart`, an uncached read, `eileen doctor machine`, and the
+  composition root's wiring in `eileen-cli`.
 
 ## Surprises
 

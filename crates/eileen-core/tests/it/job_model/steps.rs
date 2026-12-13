@@ -32,6 +32,7 @@ const STEER: &str = "check the error case";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Command {
     Dispatch(u8),
+    Ready(JobId),
     Init(JobId),
     Done(JobId, bool),
     Exit(JobId),
@@ -64,6 +65,8 @@ struct Details {
     fanout: u8,
     rerouted: bool,
     owed: u8,
+    /// The bound session sent its first init, so a steer can interrupt it.
+    initialized: bool,
     told: Vec<&'static str>,
     // Keep outcomes even after the model has dropped a finished child to make room.
     outcomes: Vec<JobStatus>,
@@ -118,8 +121,11 @@ impl State {
             workers += 1;
             choices.extend([Command::Exit(id), Command::Reroute(id)]);
             if row.status == JobStatus::Queued {
-                choices.extend([Command::Init(id); 3]);
+                choices.extend([Command::Ready(id); 3]);
             } else {
+                if !self.details[&id].initialized {
+                    choices.push(Command::Init(id));
+                }
                 choices.extend([Command::Done(id, false), Command::Done(id, true)]);
             }
         }
@@ -180,7 +186,7 @@ impl State {
         self.write(id);
     }
 
-    fn init(&mut self, id: JobId) {
+    fn ready(&mut self, id: JobId) {
         let worker = self.details_mut(id);
         worker.owed = 1;
         let mut task = "a task".to_owned();
@@ -209,7 +215,10 @@ impl State {
             details.told.push(STEER);
             if details.owed > 0 {
                 details.owed += 1;
-                self.changes.extend([(worker, Change::Interrupt), (worker, Change::Prompt)]);
+                if details.initialized {
+                    self.changes.push((worker, Change::Interrupt));
+                }
+                self.changes.push((worker, Change::Prompt));
             }
         }
         if told {
@@ -231,7 +240,8 @@ impl State {
         assert!(self.model.keep(next), "room for a successor");
         let told = self.details[&id].told.clone();
         self.admit(Details { fanout: 1, rerouted: true, told, ..Details::default() }, true);
-        self.change(id, Move::Cancel, Change::Cancelled(CancelSource::Voice));
+        // The reroute's brain turn was typed (`request`), so the old job's cancel is too.
+        self.change(id, Move::Cancel, Change::Cancelled(CancelSource::Typed));
     }
 
     fn end(&mut self, id: JobId, mv: Move, event: Change) {
@@ -297,7 +307,14 @@ impl ReferenceStateMachine for Steps {
                     }
                 }
             }
-            Command::Init(id) => state.init(id),
+            Command::Ready(id) => state.ready(id),
+            Command::Init(id) => {
+                // A steer told before the first init interrupts at it.
+                if state.details[&id].owed > 1 {
+                    state.changes.push((id, Change::Interrupt));
+                }
+                state.details_mut(id).initialized = true;
+            }
             Command::Done(id, _) if state.details[&id].owed > 1 => {
                 state.details_mut(id).owed -= 1;
             }
@@ -378,6 +395,9 @@ impl Driver {
                 )
             }
             Command::Cancel(id) => Input::User(UserInput::CancelJob(self.ids[&id])),
+            Command::Ready(id) => {
+                Input::Worker(self.sessions[&self.ids[&id]], WorkerEvent::Ready { pid: 42 })
+            }
             Command::Init(id) => Input::Worker(
                 self.sessions[&self.ids[&id]],
                 WorkerEvent::Init {
