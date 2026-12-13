@@ -81,6 +81,16 @@ Every pull request also meets the rules section 6.1 sets for every package.
   with their forms in German, French, Spanish, Italian, Portuguese, Dutch, Polish, Russian,
   Japanese, Chinese (both scripts) and Korean, and read a control's name or automation id word
   by word (`&Send`, `sendButton` and `btn-submit` match; `Deleted Items` and `Sender` do not).
+- `eileen_desktop::tiers` gives one input's tier from the tool's base tier and the safety rules
+  of section 2.6, with every rule that fired as a reason for the approval question: Enter, a
+  line break or an unreadable control in a mail, chat or social app or page, a send-like control
+  in any app (by click, Invoke, Enter or Space, or by the button an unnamed icon sits in), Enter
+  in a field of several lines on an unknown page, any input to a terminal, a system tool or a
+  Settings security page, an app without the user's grant, keys or text into a password field
+  or while one has focus, and text holding a secret or a Luhn-valid card number (every Redactor
+  pattern and its registered literals) are tested in `tiers::tests`. With the key policy's cases
+  this covers acceptance 10 except `Show` while the user types. The checks that need the live
+  desktop (another process at the point, private windows, the foreground) stay with the backend.
 
 ## Surprises
 
