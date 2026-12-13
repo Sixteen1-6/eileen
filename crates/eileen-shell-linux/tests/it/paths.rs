@@ -253,30 +253,65 @@ fn a_path_on_a_users_fuse_mount_or_an_automounter_or_a_kernel_file_system_is_ref
     assert_eq!(through_a_link, refused("on a FUSE mount a user made"), "through a link");
 }
 
-/// A mount of this machine other than the root's, outside `/proc`, `/sys` and `/dev`, whose
-/// point is a folder the system probe walks to as it is, with its id and point; `None` when
-/// this machine has no such mount.
-fn mount_below_the_root() -> Option<(u64, String)> {
+/// The mounts of this machine other than the root's, outside `/proc`, `/sys` and `/dev`, whose
+/// points are folders the system probe walks to as they are, with their ids and points, in
+/// `mountinfo`'s order.
+fn mounts_below_the_root() -> Vec<(u64, String)> {
     let flags = AtFlags::SYMLINK_NOFOLLOW | AtFlags::NO_AUTOMOUNT;
     let id_at = |path: &str| {
         rustix::fs::statx(CWD, path, flags, StatxFlags::MNT_ID | StatxFlags::TYPE).ok()
     };
-    let root = id_at("/")?.stx_mnt_id;
+    let Some(root) = id_at("/").map(|stat| stat.stx_mnt_id) else { return Vec::new() };
     let table = fs::read_to_string("/proc/self/mountinfo").unwrap();
-    table.lines().find_map(|line| {
-        let fields: Vec<&str> = line.split(' ').collect();
-        let (id, point) = (fields[0].parse::<u64>().ok()?, *fields.get(4)?);
-        let kernel = ["/proc", "/sys", "/dev"]
-            .iter()
-            .any(|folder| point == *folder || point.starts_with(&format!("{folder}/")));
-        if id == root || point == "/" || kernel || point.contains('\\') {
-            return None;
-        }
-        let stat = id_at(point)?;
-        let folder = FileType::from_raw_mode(stat.stx_mode.into()) == FileType::Directory;
-        let walked = final_path(point) == Ok(found(point, &[]));
-        (stat.stx_mnt_id == id && folder && walked).then(|| (id, point.to_owned()))
-    })
+    table
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split(' ').collect();
+            let (id, point) = (fields[0].parse::<u64>().ok()?, *fields.get(4)?);
+            let kernel = ["/proc", "/sys", "/dev"]
+                .iter()
+                .any(|folder| point == *folder || point.starts_with(&format!("{folder}/")));
+            if id == root || point == "/" || kernel || point.contains('\\') {
+                return None;
+            }
+            let stat = id_at(point)?;
+            let folder = FileType::from_raw_mode(stat.stx_mode.into()) == FileType::Directory;
+            let walked = final_path(point) == Ok(found(point, &[]));
+            (stat.stx_mnt_id == id && folder && walked).then(|| (id, point.to_owned()))
+        })
+        .collect()
+}
+
+/// The first of [`mounts_below_the_root`], or `None` when this machine has none.
+fn mount_below_the_root() -> Option<(u64, String)> {
+    mounts_below_the_root().into_iter().next()
+}
+
+/// A symbolic link this test made outside its tree, removed when the guard drops.
+struct Placed(PathBuf);
+
+impl Placed {
+    /// A link to `target` at the point of the first mount below the root that this user can
+    /// write to (`/run/lock` on most machines), with that mount's id and point; `None` when
+    /// there is none.
+    fn on_a_mount_below_the_root(target: &str) -> Option<(Self, u64, String)> {
+        mounts_below_the_root().into_iter().find_map(|(id, point)| {
+            let link = Path::new(&point).join(format!("eileen-paths-{}", std::process::id()));
+            let _ignored = fs::remove_file(&link);
+            symlink(target, &link).ok()?;
+            Some((Self(link), id, point))
+        })
+    }
+
+    fn at(&self) -> String {
+        self.0.to_str().unwrap().to_owned()
+    }
+}
+
+impl Drop for Placed {
+    fn drop(&mut self) {
+        let _ignored = fs::remove_file(&self.0);
+    }
 }
 
 #[test]
@@ -309,6 +344,36 @@ fn a_component_on_a_refused_mount_below_the_root_is_refused_as_the_walk_reaches_
     }
     let walked = probe(as_mount("ext4", "/dev/sdx1", "rw"), &tree.at("under"));
     assert_eq!(walked, Ok(found(&point, &["none", "x"])), "a local mount there is walked");
+}
+
+#[test]
+fn a_link_on_a_refused_mount_below_the_root_is_refused_before_it_is_followed() {
+    let tree = Tree::new("link-below-root");
+    tree.file("f");
+    let file = tree.at("f");
+    let Some((link, id, point)) = Placed::on_a_mount_below_the_root(&file) else {
+        eprintln!("skipped: no mount below the root that this user can write to");
+        return;
+    };
+    let probe = |rewrite| {
+        LinuxPathProbe::new(recorded_with(&tree, id, rewrite, b"")).final_path(&link.at(), SOON)
+    };
+    for (fstype, source, options, reason) in [
+        (
+            "fuse.bindfs",
+            "/home/u/.ssh",
+            "rw,user_id=1000,group_id=1000",
+            "on a FUSE mount a user made",
+        ),
+        ("autofs", "systemd-1", "rw,fd=54,direct", "an automount point"),
+        ("proc", "proc", "rw", "on a kernel file system"),
+        ("nfs4", "myhost:/home", "rw,vers=4.2,addr=192.168.1.5", "a network mount of this machine"),
+    ] {
+        let answer = probe(as_mount(fstype, source, options));
+        assert_eq!(answer, refused(reason), "{fstype} at {point}: a link to the tree's file");
+    }
+    let walked = probe(as_mount("ext4", "/dev/sdx1", "rw"));
+    assert_eq!(walked, Ok(found(&file, &[])), "a local mount there: the link is followed");
 }
 
 #[test]
