@@ -109,8 +109,17 @@ is still open. The platform-neutral parts that need no window are built ahead of
   Snapshots cover views shaped like WP0's three fixture machines and a paused spare; tests
   check that every control goes back to automatic or closes, and that endpoint names appear
   only on the panel. The accessibility half of acceptance 11 waits for WP7's grammar.
-  Toward acceptance 1; the intent outline, the Back button, the other panels and the first run
-  follow.
+- The text panels: the brain's `---hud---` part (headings, bullets, numbered items, fenced
+  lines and paragraphs, at most 64 blocks, then "The rest was cut."), what Eileen learned and
+  knows, a scenario share's preview with its redaction count, a job's changes, a settings
+  proposal, an error with its fix, the about panel with each credit's licence and attribution,
+  and a question from the user's own Claude session. Their only control is Close; each says how
+  to answer by voice where it asks something. Acceptance 10 stays open: the about panel is cut
+  like any panel on a short work area, so listing every credit of `NOTICE` and `models.toml`
+  needs a way to page through it, and the test against `NOTICE` comes with the credits'
+  generator.
+  Toward acceptance 1; the intent outline, the Back button, the confirm panel, the contact
+  sheet, draft review, route proposals, the voice picker and the first run follow.
 
 ## Surprises
 
@@ -128,6 +137,12 @@ is still open. The platform-neutral parts that need no window are built ahead of
   `ContinueDesktopJobs`, which lifts the pause after the user took over, and `RunHeardLine`.
   The HUD sends the `physical` flag with every input either way; whether the core should
   require it for those two is for the owner.
+
+- `HudPanel::Error` carries no error id, so its Fix button cannot send `HudInput::Fix { error }`
+  (acceptance 9: "an error's Fix button runs its fix"). Until an amendment adds the id, the
+  panel says `Say "fix it" to <label>`. The same holds for a settings proposal: `HudInput` has no
+  way to answer a `ProposalId` by click, so the panel says "Say yes to apply it.", and a Claude
+  session's question has no option to click, so it says "Answer by voice."
 
 ## Decisions
 

@@ -155,7 +155,7 @@ pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<
     }
     if let Some(open) = &state.panel {
         let left = room.saturating_sub(height(&rows, ctx)).saturating_sub(ctx.px(GAP));
-        if let Some(panel) = hud_panel::build(open, ctx.dips(left), ctx) {
+        if let Some(panel) = hud_panel::build(open, &state.jobs, ctx.dips(left), ctx) {
             push(&mut rows, Row::Panel(panel));
         }
     }
