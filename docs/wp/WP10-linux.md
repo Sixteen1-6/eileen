@@ -112,14 +112,19 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   new table rows.
 - `wp10/rtkit-realtime-threads`, #198 (fix): `register_audio_thread` reads the thread's policy
   from procfs and leaves a thread already real-time as it is, with no bus call at all.
+- `wp10/linux-local-time`, #202 (feature): `zone::local_offsets` in `eileen-shell-linux`, the
+  local time zone's offsets from `/etc/localtime` (TZif versions 1 to 4, RFC 9636, the footer's
+  rule included) for `CoreConfig.local_time` (BUILD.md section 3.3.3, decision D86), which
+  `eileen-cli` does not call yet, and the `linux_tzif` fuzz target with its corpus.
 - `wp10/zbus-6`, #203 (refactor): the five `-linux` crates on zbus 6.5.0, superseding
   Dependabot's #207 (6.3.0) and the closed #167; BUILD.md section 4.1's pin and comment follow
   in the amendment #204 stacked on it. Advances no acceptance item to done: it keeps item 1's
   Linux checks and item 2's backends passing against their fakes on zbus 6.5.0 (Measured,
   below).
 
-What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own #199
-(above). None of it is WP10's work; each item says what it changes for WP10's files or plans:
+What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
+requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
+plans:
 
 - #191 (`wp0/machine-contracts`, merged on 2026-12-12 as f85d33e): the `machine` contracts in
   `eileen-contracts`, and in `eileen-platform` the `MachineProbe` trait (`facts` with the
@@ -204,13 +209,11 @@ need `main` merged in first. D91 gives the owner's review time to WP12 first.
     8). Its checks passed at dbe552d (run 49044473515), `logic-linux-2404` among them.
 - WP10's own, opened on 2026-11-10 against `main` at 18f71fd:
   - #196 (`wp10/record-wave-6`, into `main`): merged since, with its line above.
-  - #198 (`wp10/rtkit-realtime-threads`, ready, into `main`): this pull request. An audio
-    thread that is already real-time when it registers is left as it is, read from its
-    `/proc/self/task/<tid>/stat`, which narrows the RealtimeKit point below. Its checks passed
-    at c00c983, before `main` was merged in.
-  - #202 (`wp10/linux-local-time`, ready, into `main`): `eileen_shell_linux::zone`, the zone
-    reader of D86, which reads `/etc/localtime` (TZif, RFC 9636) for the offsets of a year,
-    with the fuzz target `linux_tzif` and its corpus. Its checks passed at d5a9c5b. #205
+  - #198 (`wp10/rtkit-realtime-threads`, into `main`): merged since, with its line above.
+  - #202 (`wp10/linux-local-time`, ready, into `main`): this pull request.
+    `eileen_shell_linux::zone`, the zone reader of D86, which reads `/etc/localtime` (TZif,
+    RFC 9636) for the offsets of a year, with the fuzz target `linux_tzif` and its corpus. Its
+    checks passed at d5a9c5b (run 42903855344), before `main` was merged in. #205
     (`wp10/tzif-fuzz-row`, draft, into #202's branch) is its amendment of section 4.7, which
     adds `linux_tzif` to the table and to section 6.12's Owns list and acceptance 4; the
     amendment is the owner's to review (AGENTS.md rule 8).
@@ -286,7 +289,7 @@ Planned, not yet opened:
     put on `main` (item 5), as #200 plans it; how it applies the trait's two rules of form,
     which pass no Linux path, is for that pull request to propose (Findings for other
     packages). Until it lands a path that needs a probe is `Unknown` on Linux (D86);
-  - `LocalTime` from `/etc/localtime`: #202 (open, above) is the reader, and wiring it into
+  - `LocalTime` from `/etc/localtime`: #202 (above) is the reader, and wiring it into
     `CoreConfig.local_time` follows `wp2/shell-local-time` (item 6, not opened yet), which
     wires Windows' reader. Until then Linux logs a warning at start and uses UTC (BUILD.md
     section 3.3.3).
@@ -374,9 +377,14 @@ the user's later changes, on 2026-12-13. Still open:
   when its ticket reverts, since its policy is read once, before the request.
 - The supervisor (#106, #115, #118): the cgroup scope (Planned above), and idle I/O priority for
   Claude sessions and builds, which needs an `ioprio_set` call (LINUX.md section 5).
-- The three Linux fuzz targets (#109) have never been built: no workflow runs `cargo fuzz build`
-  yet. Until WP0 phase B's fuzz job, the owner or CI builds them from `fuzz/` on Linux after
-  copying the root `Cargo.lock` there.
+- The Linux fuzz targets (#109, and #202's `linux_tzif`) have never been built: no workflow runs
+  `cargo fuzz build` yet. Until WP0 phase B's fuzz job, the owner or CI builds them from `fuzz/`
+  on Linux after copying the root `Cargo.lock` there. BUILD.md section 4.7's table lists
+  `linux_tzif` once its amendment, #205, merges.
+- The local time zone (#202): `eileen-cli` does not call `zone::local_offsets` yet, so Linux
+  keeps UTC with the start-up warning. WP2's `wp2/shell-local-time` wires the Windows reader into
+  `CoreConfig.local_time` and settles its signature, which the Linux reader then follows; on
+  Linux the same wiring calls it.
 - The desktop lane (#83): tests that need input or a clipboard need a compositor with a seat; and
   the owner profile's `all()` filter takes the `linux_session` tests, so it must not run on a
   Linux desktop (it is harmless on the owner's Windows PC, where that binary is empty). Since
@@ -495,12 +503,15 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     (`eileen-shell-linux::it::fuzz_corpus::linux_mountinfo_corpus_replays`,
     `eileen-shell-linux::it::fuzz_corpus::linux_proc_status_corpus_replays` and
     `eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`, all in run
-    49039219751), and the targets are declared in `fuzz/` (#32, #109).
+    49039219751), and the targets are declared in `fuzz/` (#32, #109). #202 declares a fourth,
+    `linux_tzif`, whose corpus replays in
+    `eileen-shell-linux::it::fuzz_corpus::linux_tzif_corpus_replays` (#202's run 42903855344 at
+    d5a9c5b).
   - Missing: 10 minutes clean for each in `long.yml`, which does not exist on `main` (its
     workflows are `ci.yml`, `linux-desktop.yml` and `pr-meta.yml`), and no workflow runs
     `cargo fuzz build`, so the targets have never been built in CI.
-  - Advanced by: nothing open builds or runs them. #202 adds a fourth target, `linux_tzif`,
-    with its corpus replay, and its amendment #205 adds it to this item.
+  - Advanced by: nothing open builds or runs them. #205 (draft), #202's amendment of section
+    4.7, adds `linux_tzif` to this item.
 
 ## Findings for other packages
 
@@ -675,6 +686,12 @@ to decide.
 - On Windows tokio reads a child's pipe as a blocking file, each pending read holding a thread
   of the blocking pool, so forwarding every child's stderr that way would fill the pool's 16
   threads; #118 reads it on a named thread of its own (`supervisor.err`).
+- Ubuntu's tzdata (2026c on 24.04) ships fat zone files, each transition written out to 2037
+  (New York's is 3552 bytes, the slim one 1744, and the last of its 64-bit block is in November
+  2037), so its footer rules matter only after 2037. glibc 2.39 reads RFC 9636 section 3.3.1's
+  all-year daylight saving rule (`XXX3EDT4,0/0,J365/23`) as standard time for the first hours of
+  each year; no zone of 2026c has such a rule, and `zone` keeps daylight saving time all year, as
+  tzcode does (#202).
 
 ## Decisions to record
 
