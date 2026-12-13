@@ -170,6 +170,7 @@ fn the_ring_shows_only_while_the_conversation_window_is_open() {
             | Item::Text(_)
             | Item::Icon { .. }
             | Item::Thumbnail { .. }
+            | Item::Image { .. }
             | Item::Hit { .. } => None,
         })
         .collect();
@@ -213,7 +214,8 @@ fn the_thumbnail_fills_the_strip_at_sixteen_by_nine() {
             .iter()
             .filter_map(|item| match item {
                 Item::Thumbnail { rect, hwnd } => Some((*rect, *hwnd)),
-                Item::Fill { .. }
+                Item::Image { .. }
+                | Item::Fill { .. }
                 | Item::Stroke { .. }
                 | Item::Text(_)
                 | Item::Icon { .. }

@@ -261,6 +261,7 @@ fn texts(frame: &Frame) -> Vec<&str> {
             | Item::Stroke { .. }
             | Item::Icon { .. }
             | Item::Thumbnail { .. }
+            | Item::Image { .. }
             | Item::Hit { .. } => None,
         })
         .collect()
@@ -341,6 +342,7 @@ fn endpoint_names_appear_only_on_the_panel() {
         | Item::Stroke { .. }
         | Item::Icon { .. }
         | Item::Thumbnail { .. }
+        | Item::Image { .. }
         | Item::Hit { .. } => None,
     });
     let overlay: Vec<_> = overlay.collect();
@@ -403,6 +405,7 @@ fn an_override_keeps_its_whole_reason_above_its_button() {
         | Item::Text(_)
         | Item::Icon { .. }
         | Item::Thumbnail { .. }
+        | Item::Image { .. }
         | Item::Hit { .. } => None,
     });
     let reason = reason.unwrap();
