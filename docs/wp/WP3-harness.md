@@ -598,6 +598,15 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   reads at start. `session::tests::no_session_gets_a_subagent_tool_or_a_workflow` checks all
   three for every session kind, and the stub's real spawn checks that a user's own `0`, in any
   spelling, is replaced.
+- `wp3/cli-2-1-346-session-env`: the session settings of BUILD.md section 3.3.8, "Claude CLI
+  2.1.346". Every session and the model probe set `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, so
+  a `result` stays the end of the work the core counts it as, and `MAX_MCP_OUTPUT_TOKENS=25000`,
+  so a user's lower value cannot push the CLI's spill line under the result budgets. The brain
+  alone sets `DISABLE_AUTO_COMPACT=1`, leaving the core's recycle as the only thing that
+  shortens its context, and its `eileen` server entry carries `"alwaysLoad": true`. The tests
+  moved with the workflow test into `session::tests::off_switches`; the stub's real spawn checks
+  that a user's `MAX_MCP_OUTPUT_TOKENS=5000` is replaced. The spawn test through
+  `get_context_usage` waits for a recorded run against the real CLI.
 
 ## Surprises
 

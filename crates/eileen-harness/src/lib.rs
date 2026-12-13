@@ -85,8 +85,10 @@
 //!   `control_message` fuzz target).
 //! - Every session spawns with `--setting-sources ""`, `--strict-mcp-config`, `--permission-mode
 //!   dontAsk`, the `approve` permission-prompt tool, the subagent tools disallowed, vendor memory,
-//!   file checkpointing and workflows off, and its tokens only in its environment, never in a
-//!   file or on the command line; the brain gets no built-in tool and no third-party MCP server, the brain
+//!   file checkpointing, workflows and background tasks off, `MAX_MCP_OUTPUT_TOKENS` set, and
+//!   its tokens only in its environment, never in a file or on the command line; the brain also
+//!   turns auto-compaction off, loads its `eileen` tools up front (`alwaysLoad`), and gets no
+//!   built-in tool and no third-party MCP server, the brain
 //!   and the librarian only the constructed allowlist, a worker the user's environment minus the
 //!   denylist (sections 2.3, 2.5 and 2.12; `session::tests`). Every path a session is given is
 //!   absolute and none lies under a `.claude` folder. A third-party MCP server reaches only the
