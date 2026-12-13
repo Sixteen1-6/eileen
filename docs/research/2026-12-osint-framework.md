@@ -608,7 +608,7 @@ The owner's direction (2026-12-13): anyone should be able to find out what is pu
 
 Design for the minute: the claim, the code and the instruction arrive in one tool result; `op=check` polls the profile every 3 seconds for up to 2 minutes so the user never has to say "done" twice; collectors run in parallel under their manifests' rate limits; the first report is cut at 20 seconds of collection and marked partial.
 
-**Found but not proven.** Identifiers the run turns up (a second email on a proven profile, a handle on another site, an account with the same name) are listed as **"possibly yours: confirm"** with existence and a link only. Each gets a one-tap proof offer (inbox evidence if the mailbox is connected, otherwise a bio code). Nothing is collected in depth on them until they are proven. Full depth never means going around a login, CAPTCHA or paywall (G8); for pages only the user can see, the report says "sign in and check this yourself" with the link.
+**Found but not proven.** Identifiers that a proven source links to (a second email or a handle shown on a proven profile, an account named in a sign-up message in a proven mailbox) are listed as **"possibly yours: confirm"** with the link only. Accounts that merely share a name or handle are never matched (section 13, H1). Each gets a one-step proof offer. Nothing is collected in depth on them until they are proven. Full depth never means going around a login, CAPTCHA or paywall (G8); for pages only the user can see, the report says "sign in and check this yourself" with the link.
 
 ### 7.1 Where the proof lives
 
@@ -620,7 +620,7 @@ Challenge codes come from the server's random port (128 bits, shown as a short w
 
 | Identifier | Proof | How the server checks | Time |
 |---|---|---|---|
-| Username on a site | The user puts the code in their bio or a public post | One ordinary read of the public profile page (contact level Touch, robots.txt honoured, no login); the code must be present. A profile that cannot be read without logging in returns `unknown` and the server offers another proof | About a minute |
+| Username on a site | The user puts the code in the profile's own bio field (a field only the account holder can edit) | One ordinary read of the public profile page (contact level Touch, robots.txt honoured, no login); a per-site extractor reads only the owner-controlled bio field, and the code must be there. Posts, comments, guestbooks and any text others can write on the profile never count (section 13, H2). A profile that cannot be read without logging in returns `unknown` and the server offers another proof | About a minute |
 | Domain | A DNS TXT record `eileen-verify=<code>`, or a file at `/.well-known/eileen-verify.txt` | DNS over HTTPS lookup, or one fetch | A few minutes for DNS |
 | Email, with the user's own SMTP settings | The server sends the code to the address through the SMTP account the user configured; the user types it into `eileen-osint self confirm` | Code match in the terminal | A minute |
 | Email, with nothing configured | The user emails the code from that address to themselves, saves the message as a file (`.eml`, or "show original" then download) and drops it in the server's `maildrop/` folder | The server verifies the DKIM signature against the key in DNS, checks that the signing domain aligns with the From address and that the body holds the code | Two minutes |
@@ -657,7 +657,7 @@ Two things the owner must settle before this ships (section 11): a project-wide 
 | `op=claim`, `op=check` | A challenge and its instruction; then the result of the server's own check | `claim` is the only op that takes a raw identifier |
 | `op=seed_inbox` | Accounts found in the user's mail, each with its message as evidence | `mail_source`: export folder, IMAP with the user's settings, or the sign-in |
 | `op=breaches` | Breaches that include a verified email, with data classes and dates | User's HIBP key; CC BY 4.0, attribution and link added by code |
-| `op=accounts` | For a verified handle: on its proven site, the public profile as others see it; on other sites, existence only ("an account with this name exists here; it may not be yours") | Sherlock's site list (MIT, with attribution). No profile extraction beyond proven sites, no recursion, bot-walled sites return `unknown`, no proxies [G] |
+| `op=accounts` | For each proven handle, the public profile on its proven site as others see it. No cross-site existence check from the agent path (section 13, H1): other accounts become findings only when a proven source links to them (a link on a proven profile, a sign-up message in a proven mailbox), and then they are listed for the user to prove | No recursion, bot-walled sites return `unknown`, no proxies |
 | `op=brokers` | Data-broker listings: see 7.6 | Removal only |
 | `op=mentions` | Public pages that contain a verified email, handle or domain | GDELT and the user's own browser searches, captured as evidence |
 | `op=removal_draft`, `removal_send` | GDPR Article 15 and 17 letters, CCPA deletion requests, one per broker | Drafting is tier 1; sending from the user's mailbox is tier 2 with a preview |
@@ -666,7 +666,7 @@ Two things the owner must settle before this ships (section 11): a project-wide 
 
 **Passwords never pass through a model.** `eileen-osint self password-check` reads the password in the terminal with echo off, hashes it locally and sends only the first five characters of the SHA-1 to the Pwned Passwords range API (free, keyless) [today]. It is a CLI command, not an MCP op.
 
-A residual the design accepts and states: someone can register a handle on a small site, prove it, and learn whether the same string exists elsewhere. The answer is existence only, the same yes or no that Sherlock gives anyone, and anything more on another site needs that site's own proof.
+Withdrawn after review (section 13, H1): an earlier draft accepted that someone could prove a handle on a small site and learn whether the same string exists elsewhere. That is account enumeration from an agent path, which section 1 blocks, so the agent path no longer checks other sites for a proven string.
 
 ### 7.6 Name and city: removal only
 
@@ -1114,3 +1114,20 @@ Order of value: PRs 0 to 5 and 8 to 9 give a working `osint-verify-media` on any
 - Rate limits for adsb.lol, OpenSky and Copernicus are report E's, partly from a secondary source.
 - Auto-archiver was read at commit e0b4fab (2026-11-27); only its hash, WACZ, Wayback, timestamping and antibot modules were opened.
 - No listed third-party MCP server was reviewed; the design wraps sources directly and does not depend on one.
+
+
+## 13. Corrections after independent review (2026-12-13)
+
+An independent review of this specification and decision D95 found guardrails that did not hold as written. Where this section and an earlier one differ, this section governs; the earlier text was corrected in place where marked.
+
+- **H1. No account enumeration from the agent path, self-audit included.** `osint_self op=accounts` no longer checks other sites for a proven handle, and "possibly yours" comes only from links in proven sources, never from a shared name or string. Cross-site existence checks exist only in the standalone handle check (section 8).
+- **H2. Proof only from owner-controlled fields.** A bio code counts only in a field the account holder alone can edit, read by a per-site extractor in the source manifest. A site without such a field, or whose field others can write to, offers no bio proof. Posts, comments, guestbooks and walls never count.
+- **H3. Free-text fields are gated too.** Every op field that takes free text (`osint_registry` `name` and `query` including `edgar_fulltext`, `osint_world` `query`, `osint_capture` `url`) passes through `gate::classify_text`, and a person-shaped value is refused unless the scope is `PublicRole` for that person or `SelfFootprint` for the user. `osint_capture op=url` is limited to hosts the confirmed scope names or the egress allowlist compiled from it; social-media profile URLs are refused outside `SelfFootprint` and `PublicRole` scopes. The claim in section 2.3 that the private-individual block rests on no confirmation is withdrawn for these fields: it rests on the classifier plus the host allowlist.
+- **H4. Ownership never comes from the model.** The draft selector type that `osint_scope op=propose` accepts cannot express `SelfIdentifier`; `SelfFootprint` scopes are filled only by the server from `identities.json`, whose entries are written only by the server's own checks. Proof variants that carry no evidence are server-internal records, not inputs. Media origin `own` no longer lifts the precision cap. For privately owned, non-commercial aircraft and vessels, history is limited to the window of a media item or event under verification (no pattern-of-life over days), and a standing watch is refused. The name-and-city lookup of 7.6 is listed in D95, and its 30-day limit is stated as local only.
+- **M5. Keys and secrets.** Data-source keys the user supplies are allowed and live in `SecretStore`; this amendment rewords AGENTS.md rule 3 and BUILD.md 2.12 to say so. Eileen never stores a mail password: the SMTP and IMAP routes of 7.2 and 7.5 are withdrawn, leaving the mail drop, mail exports, and the optional sign-in after its own decision record. Where `SecretStore` has no implementation for the OS yet, keyed sources stay off rather than falling back to files or environment variables.
+- **M6, M9. Sign-in and mail proof.** The optional sign-in is decided only by its own later record. The mail proof is the DKIM mail drop (no setup) or, after that record, a code sent through the sign-in; there is no mailed link.
+- **M7. Accounts.** Keyless sources need no account. Companies House, OpenSanctions (restricted keys), CourtListener, Global Fishing Watch, aisstream, NASA FIRMS, Copernicus and OpenSky need the user's own free key or account, HIBP's per-email search needs a paid key, and EDGAR needs the user's own header. "One command" assumes the Rust toolchain plus ExifTool, ffmpeg and a headless Chromium for the capture fidelities that use them.
+- **M8. Self-certification is a physical act.** "This is me" is recorded only from `eileen-osint self certify` in a terminal or from Eileen's own physical input, never from a tool call.
+- **M10. The handle check is not exposed as an agent tool**, which is all code can say: a pty wrapper or `env -i` defeats its terminal and harness checks, and any agent with a shell can run Sherlock itself. Building it waits for the owner to read the Usage Policy's clause on building surveillance tools (section 11.6), and WP14 lists that gate.
+- **M11.** Usage Policy quotations stay out of D95 until checked against the page.
+- **Plan.** Section 10's pull request 0 planned five records and other edits; the amendment ships one record, D95, and BUILD.md 2.17 and 6.15. The other records follow with the pull requests they govern.

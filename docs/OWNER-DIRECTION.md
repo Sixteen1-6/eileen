@@ -181,7 +181,7 @@ What the owner has asked Eileen to be, in dated entries. Design documents (BUILD
   - The framework runs from any agent CLI, not only Claude Code, and from Eileen's voice layer (decision D95).
 - **Anyone can audit themselves.** "Say we want anyone to be able to use it for themselves easily, to find out all info about them." Then: "Eileen should not be logon by default; it is basically able to be cloned and used easily by anyone." The self-audit needs no account: the person says "this is me", which is recorded, makes one quick proof, and gets a full report on their own footprint, the owner adding: "and they certify if that's them, and we see it", and "make it good" (decision D95).
 - **An honour-system lookup.** "Honour system makes sense with OSINT, because they suffer the consequences of their actions; we state the terms explicitly." A standalone username lookup with terms the person accepts ships with Eileen, outside every agent path (decision D95).
-- **Phone access through Eileen's own connector.** About Mesh: "I want it on my phone too, but not using its apps; we will have our own connector of everything." Recorded here; the Mesh decision that follows from it is a separate amendment.
+- **More intelligence later, with Doppler.** The owner wants OSINT beyond usernames ("cameras etc and other stuff we can pull and intel techniques"), and then: "we will add the more intelligence stuff later, as part of the other Doppler thing." Cameras, imagery and technique playbooks are parked for the Aircraft Doppler Geolocation work, which the framework is to work with rather than duplicate.
 
 ## Proposed 2026-10-20 (by the assistant, not yet confirmed by the owner)
 

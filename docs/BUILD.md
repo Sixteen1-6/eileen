@@ -1072,7 +1072,7 @@ WP2's acceptance includes a process inside a worker Job Object, holding every to
 
 **Loopback endpoint.** Binds 127.0.0.1 only on a random port, with a per-boot bearer token in `%LOCALAPPDATA%\eileen\run\bus.json` (user-only ACL). That token reaches status and control (mute, say) only; no endpoint reachable with it can approve anything.
 
-**Secrets.** Only one is allowed now (the DeepSeek key, used by no v0.1 route), plus connector tokens later. They sit behind the `SecretStore` platform trait (section 3.4): `eileen-config` asks the trait, and `eileen-shell-win` implements it on Windows Credential Manager through keyring-core 1.0.1 and windows-native-keyring-store 1.1.0 (a Linux port implements it on Secret Service). Secrets are typed as `secrecy::SecretString` and are never in config files, logs or model-visible text.
+**Secrets.** Model API keys: only the DeepSeek key, used by no v0.1 route. Besides it, connector tokens later and the data-source keys the user supplies for investigations (D95). They sit behind the `SecretStore` platform trait (section 3.4): `eileen-config` asks the trait, and `eileen-shell-win` implements it on Windows Credential Manager through keyring-core 1.0.1 and windows-native-keyring-store 1.1.0 (a Linux port implements it on Secret Service). Secrets are typed as `secrecy::SecretString` and are never in config files, logs or model-visible text.
 
 **Privacy.** Everything stays on the PC except what a Claude session sends to the owner's own plan.
 
@@ -1252,11 +1252,11 @@ The owner's example, the user opening a heavy app: on a PC that keeps warm sessi
 
 Eileen researches the world in the open: organisations and legal entities, internet infrastructure, media items (is this photo or video what it claims to be, where and when was it taken), places, events, vehicles as objects, public figures in their public role, and the user's own footprint (decision D95). The full design, its contracts, its tools and its skills are in [the framework specification](research/2026-12-osint-framework.md).
 
-- **Any harness.** `eileen-osint` is a stdio MCP server that any agent CLI starts, with Agent Skills that carry the method. Under Eileen it is a supervised sidecar and an `investigation` job. It needs no account: a clone and one command run it.
-- **The line, in code.** Targeting a private individual (locating, profiling, monitoring, de-anonymising, account enumeration from another person's identifiers, face matching) is tier 3 on every route, and the tool surface has no selector type for a person. Bypassing a login, CAPTCHA, paywall or anti-bot barrier stays tier 3 under 2.12. Collection is limited to a confirmed scope by typed selectors and an egress allowlist compiled from it.
+- **Any harness.** `eileen-osint` (from the `eileen-osint-server` crate) is a stdio MCP server that any agent CLI starts, with Agent Skills that carry the method. Under Eileen it is a supervised sidecar and an `investigation` job. Keyless sources need no account; keyed sources use the user's own key from `SecretStore`.
+- **The line, in code.** Targeting a private individual (locating, profiling, monitoring, de-anonymising, account enumeration from any identifier on an agent path, face matching) is tier 3 on every route. The selector types have no person except the user's own server-proven identifiers and a public figure with a captured official role, and every free-text field passes a person classifier. Bypassing a login, CAPTCHA, paywall or anti-bot barrier stays tier 3 under 2.12. Collection is limited to a confirmed scope by typed selectors and an egress allowlist compiled from it.
 - **Accuracy.** Every finding is an evidence record in a hash chain. A claim's status is computed from its evidence, a verifier pass checks each claim, a location needs two independent constraints, and a known-answer evaluation set gates each release.
-- **Self-audit.** "This is me", recorded; one proof (a bio code or a mailed link; DNS for a domain); then a full report on the proven identifiers in about a minute. Unproven finds are "possibly yours: confirm", existence and link only.
-- **The standalone handle check** is a separate non-AI binary with terms on first run, existence only, one username per run, and no route from any agent to it.
+- **Self-audit.** "This is me", typed in a terminal or given by physical input; one proof (a code in an owner-only bio field, a DKIM-signed self-sent mail, or DNS for a domain); then a full report on the proven identifiers, about a minute by the bio route. Accounts a proven source links to are "possibly yours: confirm", link only; nothing is matched by name.
+- **The standalone handle check** is a separate non-AI binary with terms on first run, existence only and one username per run, not exposed as an agent tool.
 
 ## 3. Workspace and contracts
 
@@ -4601,14 +4601,14 @@ Every package: branch named in its section, a draft pull request from the first 
 
 ### 6.15 WP14: Investigations
 
-- **Branch** `wp14/<topic>` per pull request. **Depends on** WP0 for contracts and the checks, `eileen-mcp` for the server, and WP1 and WP3 for the `investigation` job and its sidecar wiring. It runs beside WP12 and touches none of its crates.
+- **Branch** `wp14/<topic>` per pull request. **Depends on** WP0 for contracts and the checks, WP2 for `eileen-mcp` and the sidecar wiring, and WP1 and WP3 for the `investigation` job. It runs beside WP12 and touches none of its crates.
 - **Owns** `crates/eileen-osint`, `crates/eileen-osint-server`, `crates/eileen-handle-check`, the `osint-*` skills, `scenarios/osint/`, `docs/wp/WP14-investigations.md`, and the `osint` module of `eileen-contracts`, added by amendment.
-- **Builds** section 2.17 in the order of [the specification's build plan](research/2026-12-osint-framework.md#10-build-plan): contracts, the gate and the evidence chain, the parsers, the server, capture and media verification, infrastructure, registries, claims and reports, the skills, the job kind, world feeds, the evaluation set, the self-audit in three parts, the optional sign-in after its own decision record, and the handle check.
+- **Builds** section 2.17 in the order of [the specification's build plan](research/2026-12-osint-framework.md#10-build-plan): contracts, the gate and the evidence chain, the parsers, the server, capture and media verification, infrastructure, registries, claims and reports, the skills, the job kind, world feeds, the evaluation set, the self-audit in three parts, the optional sign-in after its own decision record, and the handle check once the owner has read the Usage Policy's clause on building surveillance tools.
 - **Acceptance.**
   1. On Claude Code and on Codex, with no account, `osint-verify-media` and `osint-org-recon` complete their evaluation tasks, with the gate's results the same on both routes.
   2. The evaluation set passes its release gate on three runs per task.
   3. Every refusal code has a table test, and the private-person and injection scenarios pass in the simulator.
-  4. A first-time user completes the self-audit by bio code in under two minutes, measured, and the report lists only proven identifiers in depth.
+  4. A first-time user completes the self-audit by bio code in about a minute and under two, measured; the report lists only proven identifiers in depth; a code planted in a comment or post on someone else's profile does not verify; and no agent-path op checks another site for a proven handle.
   5. The handle check refuses a non-terminal output and a second username, and `lint-repo` fails a fixture that names it from a skill or a `ToolSpec`.
 
 ## 7. Owner decisions, settled questions and risks
