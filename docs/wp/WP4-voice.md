@@ -282,7 +282,7 @@ which would fail the span-parent check in every simulation run.
 
 Since that planning note, work has begun on two parts of the speech series.
 
-- The speech pipe part (PR_NUMBER, open; begun on `wp4/s1-speech-pipe`, whose fuzz entry and
+- The speech pipe part (#289, open; begun on `wp4/s1-speech-pipe`, whose fuzz entry and
   corpus merged on their own as #229): the protocol half of the speech process's end of the
   pipe. In `eileen-speech`, crate-private until the binary runs it: `pipe::PipeEnd`, the
   protocol of one connection with no I/O and no clock (the `Hello` first, the core's frames
