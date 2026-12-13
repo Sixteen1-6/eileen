@@ -231,7 +231,8 @@ impl State {
         assert!(self.model.keep(next), "room for a successor");
         let told = self.details[&id].told.clone();
         self.admit(Details { fanout: 1, rerouted: true, told, ..Details::default() }, true);
-        self.change(id, Move::Cancel, Change::Cancelled(CancelSource::Voice));
+        // The reroute's brain turn was typed (`request`), so the old job's cancel is too.
+        self.change(id, Move::Cancel, Change::Cancelled(CancelSource::Typed));
     }
 
     fn end(&mut self, id: JobId, mv: Move, event: Change) {
