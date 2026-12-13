@@ -1,0 +1,63 @@
+---
+source: crates/eileen-hud/src/layout/tests.rs
+expression: "frames(cases.iter().map(|(h, f)| (h.clone(), f)))"
+---
+# TopLeft with every indicator
+overlay 16,70 320x26 opacity 90%
+  fill 16,70 320x26 r10 #18181ce6
+  icon 24,74 18x18 Recording #ff5c5cff
+  icon 48,74 18x18 OffTheRecord #ffb020ff
+  icon 72,74 18x18 Learning #f2f2f2ff
+  icon 96,74 18x18 Warming #a0a0a8ff
+  icon 120,74 18x18 Voice #a0a0a8ff
+  icon 144,74 18x18 Paused #ffb020ff
+  icon 168,74 18x18 Gauge #ffb020ff
+  text 189,74 36x18 12px #f2f2f2ff lines 1 "95%"
+strip 16,16 320x48 opacity 90%
+  fill 16,16 320x48 r10 #18181ce6
+  fill 24,24 32x32 r16 #3a3a44ff
+  icon 30,30 20x20 Mic #f2f2f2ff
+  hit 24,24 32x32 "toggle_mute"
+  text 62,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+
+# TopLeft with plan usage only
+overlay 16,70 320x26 opacity 90%
+  fill 16,70 320x26 r10 #18181ce6
+  icon 24,74 18x18 Gauge #a0a0a8ff
+  text 45,74 36x18 12px #f2f2f2ff lines 1 "31%"
+strip 16,16 320x48 opacity 90%
+  fill 16,16 320x48 r10 #18181ce6
+  fill 24,24 32x32 r16 #3a3a44ff
+  icon 30,30 20x20 Mic #f2f2f2ff
+  hit 24,24 32x32 "toggle_mute"
+  text 62,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+
+# BottomRight with every indicator
+overlay 1584,944 320x26 opacity 90%
+  fill 1584,944 320x26 r10 #18181ce6
+  icon 1592,948 18x18 Recording #ff5c5cff
+  icon 1616,948 18x18 OffTheRecord #ffb020ff
+  icon 1640,948 18x18 Learning #f2f2f2ff
+  icon 1664,948 18x18 Warming #a0a0a8ff
+  icon 1688,948 18x18 Voice #a0a0a8ff
+  icon 1712,948 18x18 Paused #ffb020ff
+  icon 1736,948 18x18 Gauge #ffb020ff
+  text 1757,948 36x18 12px #f2f2f2ff lines 1 "95%"
+strip 1584,976 320x48 opacity 90%
+  fill 1584,976 320x48 r10 #18181ce6
+  fill 1592,984 32x32 r16 #3a3a44ff
+  icon 1598,990 20x20 Mic #f2f2f2ff
+  hit 1592,984 32x32 "toggle_mute"
+  text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+
+# BottomRight with plan usage only
+overlay 1584,944 320x26 opacity 90%
+  fill 1584,944 320x26 r10 #18181ce6
+  icon 1592,948 18x18 Gauge #a0a0a8ff
+  text 1613,948 36x18 12px #f2f2f2ff lines 1 "31%"
+strip 1584,976 320x48 opacity 90%
+  fill 1584,976 320x48 r10 #18181ce6
+  fill 1592,984 32x32 r16 #3a3a44ff
+  icon 1598,990 20x20 Mic #f2f2f2ff
+  hit 1592,984 32x32 "toggle_mute"
+  text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
