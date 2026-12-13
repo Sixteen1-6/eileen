@@ -408,7 +408,7 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   that code and terminal fields are untouched; its seed corpus is replayed by
   `eileen_dictation::it::fuzz_corpus`. Acceptance 8's 79 `SpeakoFlow` cases are not in the
   repository yet and remain open.
-- "Scratch that" (#PR_NUMBER, open): step 2 of the research's section 6.1, in
+- "Scratch that" (#388, open): step 2 of the research's section 6.1, in
   `eileen-dictation` (`scratch`), run before the self-corrections as the research orders them.
   "Scratch that", said as a clause of its own, drops the sentence before it: "Add milk to the
   list. Scratch that. Add oat milk." and "Add milk, scratch that, add oat milk." both become
