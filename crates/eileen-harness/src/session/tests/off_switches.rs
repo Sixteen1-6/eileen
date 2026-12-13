@@ -1,7 +1,7 @@
 //! What every session turns off, and what the brain alone turns off (BUILD.md section 3.3.8,
 //! "Claude CLI 2.1.346").
 
-use super::{all_three, brain, files, flag_value};
+use super::{all_three, brain, files, flag_value, librarian};
 use crate::SUBAGENT_TOOLS;
 
 /// The variables only the brain sets.
@@ -33,7 +33,7 @@ fn no_session_gets_a_subagent_tool_or_a_workflow() {
 
 #[test]
 fn no_session_backgrounds_work_or_lowers_the_output_limit() {
-    for (kind, spec) in all_three() {
+    for (kind, spec) in all_three().into_iter().chain([("librarian", librarian())]) {
         let files = files(&spec);
         let env = &files.env;
         assert_eq!(env.get("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"), Some("1"), "{kind}: off");
@@ -44,7 +44,7 @@ fn no_session_backgrounds_work_or_lowers_the_output_limit() {
 
 #[test]
 fn only_the_brain_turns_auto_compaction_off_and_loads_its_tools_up_front() {
-    for (kind, spec) in all_three() {
+    for (kind, spec) in all_three().into_iter().chain([("librarian", librarian())]) {
         let files = files(&spec);
         let is_brain = crate::session::is_brain(&spec);
         let compact = files.env.get("DISABLE_AUTO_COMPACT");

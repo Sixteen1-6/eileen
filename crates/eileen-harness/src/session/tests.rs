@@ -122,6 +122,12 @@ fn computer_use_worker() -> SessionSpec {
     spec
 }
 
+pub(super) fn librarian() -> SessionSpec {
+    let mut spec = base_spec(session_id(4), JobKind::Librarian, vec![Toolset::Learn]);
+    spec.env = EnvPolicy::ConstructedAllowlist;
+    spec
+}
+
 pub(super) fn brain() -> SessionSpec {
     let mut spec = base_spec(session_id(3), JobKind::Act, vec![Toolset::Brain, Toolset::Act]);
     spec.model = "claude-haiku-5-5".to_owned();
@@ -235,6 +241,9 @@ pub(super) fn host() -> HostEnv {
         ("NO_PROXY", "localhost"),
         ("NODE_EXTRA_CA_CERTS", "/etc/ssl/extra.pem"),
         ("ENABLE_CLAUDEAI_MCP_SERVERS", "true"),
+        ("max_mcp_output_tokens", "5000"),
+        ("Claude_Code_Disable_Background_Tasks", "0"),
+        ("CLAUDE_AUTO_BACKGROUND_TASKS", "1"),
     ];
     HostEnv {
         vars: vars.map(|(name, value)| (name.to_owned(), value.to_owned())).into(),
