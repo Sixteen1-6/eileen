@@ -226,11 +226,7 @@ impl Core {
         let exit = if hung { Exit::Awaited } else { Exit::Seen };
         self.life.life = Life::Down { why, since: cx.now, exit };
         self.timers.set(cx, TimerKind::Speech, after(cx.now, backoff_ns(self.life.failures)));
-        if let Some(open) = self.turns.end_of_turn() {
-            // Its audio is recognised afresh under a new turn: its own late events are dropped.
-            self.handled.first_time(open);
-        }
-        self.partial = None;
+        self.retire_hearing();
         if let Some(speak) = self.turns.speaking() {
             // The utterance can take no more clauses, so the rest of a reply goes to the HUD.
             self.brain_reply_on_hud(speak);
@@ -240,9 +236,9 @@ impl Core {
         self.apply(cx, out);
     }
 
-    /// Whether Eileen can speak aloud: not muted, and the speech process is ready.
+    /// Speech also needs the speech process to be ready.
     pub(crate) const fn can_speak(&self) -> bool {
-        !self.turns.muted() && self.life.up()
+        self.turns.audio_allowed() && self.life.up()
     }
 
     /// The microphone as the HUD shows it.

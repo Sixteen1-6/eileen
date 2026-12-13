@@ -1,8 +1,8 @@
 //! The invariants of BUILD.md section 4.7, each a named function over what the run produced so
 //! far. Their numbers are the section's, which regressions and acceptance lines cite. The world
-//! checks 6, 8, 10 and 13 after every step ([`CHECKED`]) and 3 when recording audio, including
-//! replays for invariant 3. `turn::exhaustive` checks 2, 3, 9 and 10 after every input it enumerates
-//! ([`EXHAUSTIVE`]). WP1 adds the others.
+//! checks 6, 8, 9, 10 and 13 after every step ([`CHECKED`]) and 3 when recording audio,
+//! including replays for invariant 3. `turn::exhaustive` checks 2, 3, 9 and 10 after every input
+//! it enumerates ([`EXHAUSTIVE`]). WP1 adds the others.
 //!
 //! - 2, [`barge_in_pauses_in_time`]: after a speech window while Eileen speaks, playback is
 //!   ducked by the next callback and paused by the callback after the third consecutive
@@ -23,8 +23,8 @@
 //!   simulated Job Objects.
 //! - 9, [`nothing_sounds_while_muted`]: capture stops within one 10 ms frame of a mute the user
 //!   asks for, and nothing is spoken, played or handed to the device while muted or while
-//!   another app uses the microphone. The core does not act on the microphone part yet (#152).
-//!   The call, cancel and input-lease parts wait for those features.
+//!   another app uses the microphone. The world also checks each call turn against its routing
+//!   effects. A voice request must start with the name and its transcript must stay off the bus.
 //! - 10, [`utterances_do_not_overlap`]: two utterances never overlap and the speech queue stays
 //!   bounded.
 //! - 13, [`spans_follow_the_table`]: the span-parent table holds for every span the run
@@ -42,6 +42,7 @@ use serde_json::Value;
 
 mod audio;
 
+pub(crate) use audio::CallWatch;
 pub use audio::{
     AudioEvent, AudioRecord, BargeInWatch, CAPTURE_STOPS_MS, HEARD_MARKER, Handed, HeardWatch,
     MuteWatch, ONSET_TO_SILENCE_MS, OverlapWatch, PAUSE_BY_WINDOW, PAUSE_RESOLVES_MS, WINDOW_MS,
@@ -52,6 +53,7 @@ pub use audio::{
 pub const CHECKED: &[(u8, &str)] = &[
     (6, "bus_events_are_attributed"),
     (8, "children_restart_with_bounded_backoff"),
+    (9, "call_turns_require_a_leading_name"),
     (10, "utterances_do_not_overlap"),
     (13, "spans_follow_the_table"),
 ];

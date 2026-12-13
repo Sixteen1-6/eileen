@@ -2,14 +2,14 @@
 //! device's 10 ms callbacks: onset to pause within 96 ms of virtual time plus one callback, the
 //! heard prefix equal to the text of the samples played, and a backchannel that resumes from
 //! the paused sample. Each test also runs invariants 2, 3 and 9 over the world's audio trace.
-//! One test still records the known gap where Eileen keeps speaking while another app uses
-//! the microphone (#152).
+//! The call tests check that Eileen falls silent and keeps call speech private while another
+//! app uses the microphone.
 
 use eileen_contracts::bus::BusEvent;
 use eileen_contracts::core_io::{ActivityEvent, AudioCmd, Effect, Input, PlaybackEvent, UserInput};
 use eileen_contracts::harness::BrainCmd;
 use eileen_contracts::ids::{Personal, SpeakId, TurnId};
-use eileen_contracts::speech::{SpeechCmd, TurnEndReason, VoiceEvent};
+use eileen_contracts::speech::{SpeechCmd, TurnEndReason, VoiceCalibration, VoiceEvent};
 use eileen_sim::invariants::{
     AudioEvent, AudioRecord, HEARD_MARKER, WINDOW_MS, barge_in_pauses_in_time,
     heard_prefix_matches_playback, nothing_sounds_while_muted,
@@ -454,17 +454,128 @@ fn a_missing_stop_report_settles_once_at_100_ms_with_the_latest_position() {
 }
 
 #[test]
-fn eileen_keeps_speaking_while_another_app_uses_the_microphone() {
+fn eileen_stays_silent_until_the_other_app_releases_the_microphone() {
     let mut world = world();
     let speak = speaking_a_long_answer(&mut world);
     let before = handed(world.audio(), speak);
+    assert!(before > 0, "the answer has started playing");
     step(&mut world, Input::Activity(ActivityEvent::MicInUseElsewhere(true)));
     settle(&mut world, 200);
-    // FIXME(#152): the core ignores the call; she should fall silent and keep to the HUD.
-    assert!(handed(world.audio(), speak) > before, "she plays on");
-    let error = nothing_sounds_while_muted(world.audio(), world.now_ms()).unwrap_err();
-    assert_eq!(error.number, 9, "{error}");
-    assert!(error.detail.contains("another app used the microphone"), "{error}");
+    assert_eq!(handed(world.audio(), speak), before, "playback stops at once");
+    let line = world.hud().and_then(|state| state.speaking.as_deref()).unwrap();
+    assert!(line.contains("the sea."), "the rest is on the HUD: {line}");
+
+    let turn = speech_started(&mut world, 2);
+    end_of_turn(&mut world, turn, "Eileen, what time is it?");
+    settle(&mut world, 500);
+    let line = world.hud().and_then(|state| state.speaking.as_deref()).unwrap();
+    assert!(line.starts_with("It's "), "the new answer is on the HUD: {line}");
+    invariants_hold(&world);
+
+    step(&mut world, Input::Activity(ActivityEvent::MicInUseElsewhere(false)));
+    let turn = speech_started(&mut world, 3);
+    end_of_turn(&mut world, turn, "what time is it?");
+    settle(&mut world, 1_000);
+    let next = world.effects().iter().find_map(|effect| {
+        if let Effect::Speech(SpeechCmd::Speak { speak, .. }) = &effect.body
+            && effect.ctx.turn == Some(turn)
+        {
+            Some(*speak)
+        } else {
+            None
+        }
+    });
+    assert!(handed(world.audio(), next.expect("a new spoken reply")) > 0);
+    assert_eq!(handed(world.audio(), speak), before, "the old answer never restarts");
+    invariants_hold(&world);
+}
+
+#[test]
+fn a_call_while_a_stop_report_is_owed_keeps_the_exact_prefix_and_the_reply_silent() {
+    let mut world = world();
+    let speak = speaking_a_long_answer(&mut world);
+    let (reported, played) = until_the_report_lags_a_character(&mut world, speak);
+    assert!(played.starts_with(&reported) && played.len() > reported.len(), "{played:?}");
+    world.script_brain(BrainReply::text(&["Lakes hold still water. ", "Most are fresh."]));
+    let turn = speech_started(&mut world, 2);
+    end_of_turn(&mut world, turn, "Eileen, what about lakes");
+    assert!(world.device().position(speak).is_none(), "playback stopped at once");
+    let start = world.effects().len();
+    step(&mut world, Input::Activity(ActivityEvent::MicInUseElsewhere(true)));
+    settle(&mut world, 3_000);
+    let message = last_brain_message(&world).expect("the request went to the brain");
+    assert!(message.contains("what about lakes"), "{message}");
+    assert_eq!(told_in(&message), Some(played.as_str()), "{message}");
+    assert_eq!(heard_chars_of(&world, speak), Some(u32::try_from(played.chars().count()).unwrap()));
+    let line = world.hud().and_then(|state| state.speaking.as_deref()).unwrap();
+    assert_eq!(line, "Lakes hold still water. Most are fresh.", "the reply is on the HUD");
+    assert!(
+        !world.effects()[start..]
+            .iter()
+            .any(|effect| matches!(effect.body, Effect::Speech(SpeechCmd::Speak { .. }))),
+        "nothing is spoken during the call"
+    );
+    invariants_hold(&world);
+}
+
+#[test]
+fn a_call_rejects_unnamed_and_trailing_name_commands_even_after_release() {
+    let mut world = world();
+    step(&mut world, Input::Activity(ActivityEvent::MicInUseElsewhere(true)));
+    for (id, text) in [(1, "mute"), (2, "what time is it, Eileen?"), (3, "mute, Eileen")] {
+        let turn = speech_started(&mut world, id);
+        if id == 3 {
+            step(&mut world, Input::Activity(ActivityEvent::MicInUseElsewhere(false)));
+        }
+        end_of_turn(&mut world, turn, text);
+        assert!(!world.published().iter().any(|event| event.ctx.turn == Some(turn)));
+        assert!(
+            !world.effects().iter().any(|effect| {
+                matches!(effect.body, Effect::Audio(AudioCmd::SetCapture(false)))
+            })
+        );
+    }
+    let live = speech_started(&mut world, 4);
+    end_of_turn(&mut world, live, "what time is it?");
+    assert!(world.published().iter().any(|event| {
+        event.ctx.turn == Some(live) && matches!(event.body, BusEvent::Heard { .. })
+    }));
+    invariants_hold(&world);
+}
+
+#[test]
+fn a_replayed_call_command_with_a_leading_alias_stays_private() {
+    let mut world = world();
+    let calibration = VoiceCalibration {
+        level_ref_db: -28,
+        noise_floor_db: -60,
+        name_aliases: vec![Personal::new("Blue Sky".to_owned())],
+    };
+    step(&mut world, Input::Voice(VoiceEvent::Calibration(Some(calibration))));
+    step(&mut world, Input::Activity(ActivityEvent::MicInUseElsewhere(true)));
+    let old = speech_started(&mut world, 1);
+    world.crash_speech();
+    settle(&mut world, 10);
+    step(&mut world, Input::Activity(ActivityEvent::MicInUseElsewhere(false)));
+    settle(&mut world, 1_000 + LOAD_MS);
+    end_of_turn(&mut world, old, "mute");
+    let turn = TurnId::from_parts(world.now_ms(), 2);
+    step(&mut world, Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: true }));
+    end_of_turn(&mut world, turn, "Blue Sky, what time is it?");
+    let routes: Vec<_> = world
+        .published()
+        .iter()
+        .filter_map(|event| {
+            assert!(!matches!(event.body, BusEvent::Heard { .. }), "no call transcript");
+            matches!(event.body, BusEvent::TurnRouted { .. }).then_some(event.ctx.turn)
+        })
+        .collect();
+    assert_eq!(routes, [Some(turn)], "only the replay is routed");
+    assert!(world.hud().unwrap().speaking.as_deref().unwrap().starts_with("It's "));
+    assert!(
+        !world.effects().iter().any(|e| matches!(e.body, Effect::Speech(SpeechCmd::Speak { .. })))
+    );
+    invariants_hold(&world);
 }
 
 #[test]
