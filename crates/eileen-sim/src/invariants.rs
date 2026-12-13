@@ -27,7 +27,8 @@
 //!   core's first step interrupts every job whose last row was unfinished, with its
 //!   `JobInterrupted` and an `interrupted` row; no other step interrupts a job; and no ID a
 //!   core mints (a job, a worker session, an utterance or a timer) is one an earlier core
-//!   minted, nor a job or session twice.
+//!   minted, nor a job or session twice (the world reports a job accepted twice as invariant
+//!   4, which runs first).
 //! - 6, [`bus_events_are_attributed`]: every bus event carries a turn or job id where it
 //!   belongs, nothing is emitted for a job after its terminal event, order is kept, a slow
 //!   subscriber gets an explicit `Lagged` and never silent loss, and no unaddressed speech

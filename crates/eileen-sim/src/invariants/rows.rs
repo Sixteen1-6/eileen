@@ -67,7 +67,8 @@ impl RowWatch {
     }
 
     /// Takes an ID the effect mints. A job or session is minted once in the whole run; an
-    /// utterance or a timer, which the same core names again, only by one core.
+    /// utterance, which one core streams in several commands, and a timer, which the contract
+    /// lets one core set again, only by one core.
     fn mint(&mut self, effect: &Effect) -> Result<(), Violation> {
         let repeated = if let Effect::Emit(BusEvent::JobAccepted { job, .. }) = effect {
             let again = self.earlier.jobs.contains(job) || !self.current.jobs.insert(*job);
@@ -155,7 +156,8 @@ pub(crate) fn restarts_interrupt_jobs_and_repeat_no_id(
             (false, false) => "its `JobInterrupted` or its interrupted row",
         };
         return fail(format!(
-            "job {job} was unfinished at the restart, and the first step after it gave not {missing}"
+            "job {job} was unfinished at the restart, and the first step after it gave not \
+             {missing}"
         ));
     }
     match events.difference(&unfinished).next() {

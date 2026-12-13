@@ -118,10 +118,12 @@ fn each_later_row_keeps_its_state_or_takes_an_edge_of_the_graph() {
 fn rows_of_one_step_are_checked_in_order() {
     let row = report();
     let mut watch = RowWatch::default();
-    step(&mut watch, [saved(&row, Queued), saved(&row, Running), saved(&row, Completed)]).unwrap();
-    let error =
-        step(&mut RowWatch::default(), [saved(&row, Queued), saved(&row, Completed)]).unwrap_err();
+    step(&mut watch, [saved(&row, Queued)]).unwrap();
+    step(&mut watch.clone(), [saved(&row, Running), saved(&row, Completed)]).unwrap();
+    // The step's last row alone would be a legal move from queued.
+    let error = step(&mut watch, [saved(&row, Completed), saved(&row, Running)]).unwrap_err();
     assert_eq!(error.number, 5, "queued straight to completed skips running: {error}");
+    assert!(error.detail.contains("Completed after Queued"), "{error}");
 }
 
 #[test]
@@ -191,7 +193,8 @@ fn no_id_a_core_minted_is_minted_by_a_core_after_a_restart() {
     let mut watch = RowWatch::default();
     step(&mut watch, [accepted(&first), saved(&first, Queued), speak_cmd(speak(1)), timer(1)])
         .unwrap();
-    // Within one core an utterance streams in several commands and a timer is set again.
+    // Within one core an utterance streams in several commands, and the contract lets a timer
+    // be set again.
     step(&mut watch, [speak_cmd(speak(1)), timer(1)]).unwrap();
     step(&mut watch, [saved(&first, Failed)]).unwrap();
     watch.restart();

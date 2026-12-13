@@ -3,20 +3,22 @@
 //! IDs no earlier core minted. A core restarted from a snapshot older than its last job leaves
 //! that job running, and one restarted from a snapshot without its counters mints an ID again,
 //! both of which invariant 12 catches. A restart during a call tells the new core the
-//! microphone is taken, and seeded runs restart the core through a fault point.
+//! microphone is taken, a restart after a stop owes the new core no heard prefix, and seeded
+//! runs restart the core through a fault point.
 
 use eileen_contracts::bus::BusEvent;
 use eileen_contracts::core_io::{ActivityEvent, Effect, Input};
+use eileen_contracts::harness::BrainCmd;
 use eileen_contracts::record::SimRegression;
 use eileen_contracts::speech::SpeechCmd;
 use eileen_sim::faults::CORE_RESTART;
 use eileen_sim::parts::{LOAD_MS, Process};
 use eileen_sim::pc::MEMORY_SAMPLE_MS;
 use eileen_sim::run::{replay, run_seed};
-use eileen_sim::{BrainReply, Profile};
+use eileen_sim::{BrainReply, Profile, World};
 
 use super::{
-    WORK_MS, accepted_jobs, ends, events, say, session_of, settle, start_three, step, world,
+    WORK_MS, accepted_jobs, ends, events, ready, say, session_of, settle, start_three, step, world,
 };
 
 #[test]
@@ -105,6 +107,39 @@ fn a_snapshot_without_its_counters_repeats_an_id_and_breaks_invariant_12() {
         .expect("the new core mints an ID the old one did");
     assert_eq!(broken.number, 12, "{broken}");
     assert!(broken.detail.contains("minted again"), "{broken}");
+}
+
+#[test]
+fn a_restart_after_a_stop_owes_the_new_core_no_heard_prefix() {
+    let mut recording = World::new(Profile::default_profile().unwrap(), 1);
+    recording.record_audio();
+    let mut world = ready(recording);
+    world.script_brain(BrainReply::text(&[
+        "Rivers carry water from the hills down to the sea. ",
+        "Along the way they cut valleys and feed the lakes and marshes.",
+    ]));
+    say(&mut world, 1, "Eileen, tell me about rivers");
+    settle(&mut world, 1_500);
+    say(&mut world, 2, "Eileen, stop");
+    settle(&mut world, 500);
+    let stopped = world.published().iter().any(|event| {
+        matches!(event.body, BusEvent::SpeakingStopped { interrupted: true, heard_chars, .. }
+            if heard_chars > 0)
+    });
+    assert!(stopped, "the old core owes its next brain turn what the user heard");
+
+    // What the old core was told went with it: the new core's first brain turn tells nothing.
+    world.restart_core();
+    settle(&mut world, MEMORY_SAMPLE_MS + LOAD_MS);
+    world.script_brain(BrainReply::text(&["Lakes hold still water."]));
+    say(&mut world, 3, "Eileen, tell me about lakes");
+    settle(&mut world, 1_500);
+    let turns = world
+        .effects()
+        .iter()
+        .filter(|effect| matches!(effect.body, Effect::Brain(BrainCmd::Turn { .. })))
+        .count();
+    assert_eq!(turns, 2, "one brain turn on each core");
 }
 
 #[test]

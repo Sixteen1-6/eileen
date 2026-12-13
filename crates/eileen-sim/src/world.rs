@@ -16,8 +16,9 @@
 //! A world a test builds is fault-free; a seeded run switches the fault points of
 //! [`crate::faults`] on ([`World::set_faults`]), and every fault that fires is recorded with its
 //! step. One of them restarts the core from its snapshot ([`World::restart_core`]), and every
-//! child of the old core goes with it, as the supervisor's kill-on-close Job Objects have them. The brain's pace comes from the profile, drawn from the world's own random stream,
-//! apart from the core's and the generator's.
+//! child of the old core goes with it, as the supervisor's kill-on-close Job Objects have them.
+//! The brain's pace comes from the profile, drawn from the world's own random stream, apart from
+//! the core's and the generator's.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::{self, Write as _};
@@ -53,6 +54,8 @@ use crate::pc::{EileenUse, Load, MEMORY_SAMPLE_MS, Pc};
 use crate::profile::Profile;
 use crate::resolver::SimResolver;
 use restart::Facts;
+
+mod restart;
 
 /// The wall clock the world starts at: 2026-01-01T00:00:00Z, in microseconds. Wall time only
 /// stamps envelopes; nothing in a run depends on today's date.
@@ -183,6 +186,9 @@ pub struct World {
     /// Where the running core's bus events start in `published`: an utterance the old core
     /// was speaking ended with it (invariant 10).
     core_events_from: usize,
+    /// Where the running core's part of the audio trace starts: what the old core was told
+    /// the user heard went with it (invariant 3).
+    core_audio_from: usize,
     /// The fault points and every fault that fired.
     faults: Faults,
     /// The random numbers the parts draw their pace from (the brain's delays and dispatches).
@@ -288,6 +294,7 @@ impl World {
             resolver,
             facts: Facts::default(),
             core_events_from: 0,
+            core_audio_from: 0,
             faults: Faults::off(),
             parts_rng,
             speech_queue: Vec::new(),
@@ -845,7 +852,8 @@ impl World {
         let restarts = invariants::restarts_interrupt_jobs_and_repeat_no_id(&mut self.rows, step);
         let graph = invariants::job_states_follow_the_graph(&mut self.rows, step);
         let queue_max = usize::try_from(self.profile.speech_queue_max).unwrap_or(usize::MAX);
-        invariants::heard_prefix_matches_playback(self.audio())
+        let audio = self.audio().get(self.core_audio_from..).unwrap_or_default();
+        invariants::heard_prefix_matches_playback(audio)
             .and(jobs)
             .and(graph)
             .and_then(|()| {
@@ -939,7 +947,6 @@ pub fn format_line(step: u32, now_ms: u64, input: &str, effects: usize, status: 
 
 #[cfg(test)]
 mod pronouns;
-mod restart;
 
 #[cfg(test)]
 mod tests {

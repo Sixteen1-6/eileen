@@ -28,8 +28,8 @@ impl World {
         self.core.snapshot()
     }
 
-    /// The core restarts from its snapshot taken now (invariant 12). The next step is the new
-    /// core's first.
+    /// The core restarts from its snapshot taken now (invariant 12). The next input the core
+    /// takes is the new core's first.
     pub fn restart_core(&mut self) {
         let snapshot = self.core.snapshot();
         self.restart_core_from(snapshot);
@@ -41,7 +41,8 @@ impl World {
     /// playback device's utterances and the core's timers. The new core's random numbers start
     /// again from the seed, so only the snapshot keeps its IDs apart from the old core's. The
     /// runtime starts a fresh primary brain for it and tells it what the PC is doing now, and
-    /// the next step is its first.
+    /// the next input the core takes is its first. Invariant 9's call watch keeps whether the
+    /// microphone is taken and forgets the turns the old core heard.
     pub fn restart_core_from(&mut self, snapshot: CoreSnapshotV1) {
         self.core = Core::new(self.config.clone(), ports(self.resolver.clone()), Some(snapshot));
         // The core's stream from its start, as `build` takes it: the seed's, one jump on.
@@ -61,6 +62,8 @@ impl World {
         self.hud = None;
         self.rows.restart();
         self.core_events_from = self.published.len();
+        self.core_audio_from = self.audio().len();
+        self.calls.core_restarted();
         if self.facts.other_audio {
             let playing = Input::Activity(ActivityEvent::OtherAudio { playing: true });
             self.due.schedule(self.now_ms, playing);

@@ -477,14 +477,17 @@ Every pull request also meets the rules section 6.1 sets for every package.
   takes one edge from its last row's, across restarts too. Invariant 12 wants the new core's
   first step to interrupt every job whose last row was unfinished, with its `JobInterrupted` and
   an `interrupted` row, no other step to interrupt a job, and no ID a core mints (a job, a worker
-  session, an utterance or a timer) to repeat one an earlier core minted. Invariant 10 reads the
-  running core's events only, since an utterance ends with the core that spoke it. Tests:
+  session, an utterance or a timer) to repeat one an earlier core minted. Invariants 3 and 10
+  read the running core's part of the audio trace and its events only, since what the old core
+  was told the user heard and the utterance it was speaking end with it, and invariant 9's call
+  watch keeps only whether the microphone is taken. Tests:
   `eileen-sim::invariants::tests::rows::*` (hand-built rows off the graph, a restart that leaves
   a job unfinished, gives an event without its row or interrupts an ended job, an interruption
   with no restart, and IDs minted again) and `eileen-sim::it::jobs::restart::*`: three running
   jobs interrupted on the new core's first step and a job after it on new IDs, a snapshot older
   than the last job and one without its counters each breaking invariant 12 through the real
-  core, a restart during a call, and a seeded run that restarts and replays. The core's registry
+  core, a restart during a call, a restart after a stop that owes the new core no heard prefix,
+  and a seeded run that restarts and replays. The core's registry
   refuses every illegal step, so no fake part can make it save one, and invariant 5 is shown on
   hand-built rows. A turn the core mints for typed text and a call ID it fills in are not told
   apart from IDs that reach it, so invariant 12 does not count them yet.
