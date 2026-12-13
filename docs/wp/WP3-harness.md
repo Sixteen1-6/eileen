@@ -358,7 +358,10 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `TraceGuard::redactor()` hands the log sinks. Workers built there would register session
   tokens with a private redactor, and the tokens would reach the log files unredacted. It needs
   an amendment to section 3.3.15 (`component(cfg, redactor: Arc<Redactor>)`) agreed with WP2,
-  whose `eileen-cli` wiring passes the guard's redactor.
+  whose `eileen-cli` wiring passes the guard's redactor. `amend/harness-component-redactor`
+  (`type: amendment`) makes it: the constructor takes the core's `Jobs`, the
+  `SessionEndpoints` and the process's `Arc<Redactor>`, and `wp2/s1-live` passes the one
+  `TraceGuard::redactor()` returns.
 - `amend/stub-script-fuzz` (#156, `type: amendment`): puts the `stub_script` fuzz target that
   `wp3/stub-play` (#154) built into the plan. Section 3.3.16 asks a fuzz target of each parser
   of its shared formats, `StubScriptLine` among them, but section 4.7's table had no row for
