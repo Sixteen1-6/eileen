@@ -1248,6 +1248,16 @@ The owner's example, the user opening a heavy app: on a PC that keeps warm sessi
 
 **What the build guard shares.** The build guard of 6.1 stays a small tool for building Eileen itself and keeps its rules. It shares the machine-wide memory files with the runtime through `samples` (now with the hourly summaries), and from WP0 phase B its memory-scaled `CARGO_BUILD_JOBS` is also capped at the PC's logical core count, so a four-core PC never runs six compile jobs.
 
+### 2.17 Investigations
+
+Eileen researches the world in the open: organisations and legal entities, internet infrastructure, media items (is this photo or video what it claims to be, where and when was it taken), places, events, vehicles as objects, public figures in their public role, and the user's own footprint (decision D95). The full design, its contracts, its tools and its skills are in [the framework specification](research/2026-12-osint-framework.md).
+
+- **Any harness.** `eileen-osint` is a stdio MCP server that any agent CLI starts, with Agent Skills that carry the method. Under Eileen it is a supervised sidecar and an `investigation` job. It needs no account: a clone and one command run it.
+- **The line, in code.** Targeting a private individual (locating, profiling, monitoring, de-anonymising, account enumeration from another person's identifiers, face matching) is tier 3 on every route, and the tool surface has no selector type for a person. Bypassing a login, CAPTCHA, paywall or anti-bot barrier stays tier 3 under 2.12. Collection is limited to a confirmed scope by typed selectors and an egress allowlist compiled from it.
+- **Accuracy.** Every finding is an evidence record in a hash chain. A claim's status is computed from its evidence, a verifier pass checks each claim, a location needs two independent constraints, and a known-answer evaluation set gates each release.
+- **Self-audit.** "This is me", recorded; one proof (a bio code or a mailed link; DNS for a domain); then a full report on the proven identifiers in about a minute. Unproven finds are "possibly yours: confirm", existence and link only.
+- **The standalone handle check** is a separate non-AI binary with terms on first run, existence only, one username per run, and no route from any agent to it.
+
 ## 3. Workspace and contracts
 
 ### 3.1 The Cargo workspace
@@ -4589,6 +4599,18 @@ Every package: branch named in its section, a draft pull request from the first 
   3. Slice S1 of section 6.4 passes on the owner's Mac with the real microphone and speakers: mute and the menu-bar item (while muted the capture stream stops and the system's microphone indicator goes off), one fast-path command, one barge-in, one brain answer and one Claude job, with latencies recorded.
   4. With each macOS permission Eileen asks for (Microphone, Accessibility, Screen Recording) withheld in turn, Eileen says which feature is off and why, and every other feature keeps working.
 
+### 6.15 WP14: Investigations
+
+- **Branch** `wp14/<topic>` per pull request. **Depends on** WP0 for contracts and the checks, `eileen-mcp` for the server, and WP1 and WP3 for the `investigation` job and its sidecar wiring. It runs beside WP12 and touches none of its crates.
+- **Owns** `crates/eileen-osint`, `crates/eileen-osint-server`, `crates/eileen-handle-check`, the `osint-*` skills, `scenarios/osint/`, `docs/wp/WP14-investigations.md`, and the `osint` module of `eileen-contracts`, added by amendment.
+- **Builds** section 2.17 in the order of [the specification's build plan](research/2026-12-osint-framework.md#10-build-plan): contracts, the gate and the evidence chain, the parsers, the server, capture and media verification, infrastructure, registries, claims and reports, the skills, the job kind, world feeds, the evaluation set, the self-audit in three parts, the optional sign-in after its own decision record, and the handle check.
+- **Acceptance.**
+  1. On Claude Code and on Codex, with no account, `osint-verify-media` and `osint-org-recon` complete their evaluation tasks, with the gate's results the same on both routes.
+  2. The evaluation set passes its release gate on three runs per task.
+  3. Every refusal code has a table test, and the private-person and injection scenarios pass in the simulator.
+  4. A first-time user completes the self-audit by bio code in under two minutes, measured, and the report lists only proven identifiers in depth.
+  5. The handle check refuses a non-terminal output and a second username, and `lint-repo` fails a fixture that names it from a skill or a `ToolSpec`.
+
 ## 7. Owner decisions, settled questions and risks
 
 The owner answered the 23 questions this section used to ask on 2026-10-20 ([OWNER-DIRECTION.md](OWNER-DIRECTION.md), "Owner answers to BUILD.md's open questions"), with a standing rule: the assistant's recommendation applies unless the owner explicitly says otherwise. Every answer below took the place of its question, and the design already follows it; the third column says what each one changed and where. Decision D74 records this revision's part.
@@ -4968,3 +4990,4 @@ Open risks (each has an owner package that measures it):
 - 2026-12-13, amendment for WP13 phase A0, the arm64 lane that [MACOS.md](MACOS.md) section 6 plans, after the build guard's macOS port (#226) passed its tests on the owner's Mac. `ci.yml` gains `logic-macos` on the `macos-15` arm64 image: an architecture check that also records the image, clippy twice, nextest with the `ci` profile, doc tests and rustdoc with warnings denied, over the neutral and `-mac` crates; `all-green` waits for it (4.6, 4b.3). It saves the `macos` cache key on `main`, which `prune-caches` keeps to its newest entry (4.6 "Cache budget"), and keeps its pending snapshots as `logic-macos-junit` (4.7). The step that dates cached artifacts now uses `touch -t` in every saving job, because macOS's BSD `touch` has no `-d @seconds`. `xtask::workflows::tests` holds the new job to these rules. No contract changes.
 - 2026-12-13, amendment from `amend/rusqlite-advisory`, before the first crate uses `rusqlite`. RUSTSEC-2026-0459 (CVE-2026-119375: SQLite before 3.54.0 can return uninitialised page-cache memory when a process opens a database together with a `-wal` file whose page size differs, so a crafted pair of files can make ordinary queries return stale bytes of the process's memory) affects the SQLite that `libsqlite3-sys` 0.38.2 bundles, which the `rusqlite` 0.40.2 pin locks. `cargo deny --locked check` failed its advisories step on the store's pull request, the first to lock it. The advisory lists `libsqlite3-sys` 0.39.0 and later as patched, released with `rusqlite` 0.41.0 (2026-10-24), which is past the cooling-off period, so no exception is needed: the pin in section 4.1 moves to 0.41.0, whose newest patch the lock takes, and the store's pull request, the first user, moves the root `Cargo.toml` with it and locks it. `rusqlite` 0.41 declares Rust 1.89, inside the pinned toolchain. No contract, ignore or decision record changes.
 - 2026-12-13, amendment for WP12's Mesh client. Section 4.1 adds `sha1` 0.10.7, default features off, for the Sec-WebSocket-Accept check of the WebSocket handshake that `eileen-mesh` makes with the daemon over its local socket (6.13). `eileen-mesh` reads and writes the WebSocket frames itself, sans-IO, so no WebSocket library and no HTTP stack join the tree; `sha1` and the digest 0.10 crates it takes are already locked through zip, so `Cargo.lock` does not change. PLAYBOOK.md's crate table gains its row. No contract changes.
+- 2026-12-13, amendment from `amend/osint-framework`, applying the owner's entry of 2026-12-13 in [OWNER-DIRECTION.md](OWNER-DIRECTION.md). Section 2 gains 2.17, Investigations, and section 6 gains 6.15, WP14, after decision D95. The design, contracts and build plan are in [the framework specification](research/2026-12-osint-framework.md). No contract changes in this amendment; the `osint` contracts module arrives by WP14's first pull request.

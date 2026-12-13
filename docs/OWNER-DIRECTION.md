@@ -175,6 +175,14 @@ What the owner has asked Eileen to be, in dated entries. Design documents (BUILD
 - **Voice engines should be plug and play.** About a voice model they had just downloaded, the owner said (spelling tidied), "the model should just be plug and play; nothing big about the whole job should be changed." They then added, "the build overall should be amenable to any engine, maybe with Ming too, but overall make it as plug and play as possible."
   - The user chooses an engine by name for each voice. An engine that needs its own runtime can run as a separate local process without rebuilding Eileen or changing how a reply is spoken or interrupted (decision D94).
 
+## 2026-12-13
+
+- **OSINT, open and accurate, for anyone.** The owner, spelling tidied: "look at OSINT methods, because Eileen should be able to do all of this." Then: "for OSINT it should be whatever is possible, since it's OSINT, so people can use it freely. The whole idea is open, but just build the framework of it and make it accurate. It's not just Claude Code but others."
+  - The framework runs from any agent CLI, not only Claude Code, and from Eileen's voice layer (decision D95).
+- **Anyone can audit themselves.** "Say we want anyone to be able to use it for themselves easily, to find out all info about them." Then: "Eileen should not be logon by default; it is basically able to be cloned and used easily by anyone." The self-audit needs no account: the person says "this is me", which is recorded, makes one quick proof, and gets a full report on their own footprint, the owner adding: "and they certify if that's them, and we see it", and "make it good" (decision D95).
+- **An honour-system lookup.** "Honour system makes sense with OSINT, because they suffer the consequences of their actions; we state the terms explicitly." A standalone username lookup with terms the person accepts ships with Eileen, outside every agent path (decision D95).
+- **Phone access through Eileen's own connector.** About Mesh: "I want it on my phone too, but not using its apps; we will have our own connector of everything." Recorded here; the Mesh decision that follows from it is a separate amendment.
+
 ## Proposed 2026-10-20 (by the assistant, not yet confirmed by the owner)
 
 Ideas to make Eileen genuinely easier to use and more trusted. The architect adopts for v0.1 the ones that are cheap and high value and schedules the rest; the owner can strike any of them.
