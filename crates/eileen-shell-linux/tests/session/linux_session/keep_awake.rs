@@ -40,7 +40,7 @@ const INTROSPECTABLE: &str = "org.freedesktop.DBus.Introspectable";
 type Inhibitor = (String, String, String, String, u32, u32);
 
 /// The locks logind lists for this process: what, who, why and mode of each.
-async fn locks_of_this_process(system: &zbus::Connection) -> Vec<[String; 4]> {
+pub(super) async fn locks_of_this_process(system: &zbus::Connection) -> Vec<[String; 4]> {
     let reply = system
         .call_method(Some(LOGIND), MANAGER_PATH, Some(MANAGER), "ListInhibitors", &())
         .await

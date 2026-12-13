@@ -103,7 +103,7 @@ impl Fakes {
     }
 
     /// Serves logind: its `manager`, and `session` as the caller's.
-    fn logind(&mut self, bus: &PrivateBus, manager: FakeManager, session: FakeSession) {
+    pub(super) fn logind(&mut self, bus: &PrivateBus, manager: FakeManager, session: FakeSession) {
         let service = self.runtime.block_on(async {
             let service = serve(bus, LOGIND, MANAGER_PATH, manager).await;
             service.object_server().at(SESSION_PATH, session).await.unwrap();

@@ -1,5 +1,6 @@
-//! The shell crate on the session's real services: `ShellHost` through `LinuxShell`, and the
-//! clients behind it where the trait does not show what they did. On the system bus: logind,
+//! The shell crate on the session's real services: `ShellHost` through `LinuxShell`, its
+//! conformance suite (`conformance`), and the clients behind it where the trait does not show what
+//! they did. On the system bus: logind,
 //! `UPower` and power-profiles-daemon; on the session bus: the notification server and the
 //! Inhibit portal. What the tests share: the shell they test, a runtime of the test's own with a
 //! connection to the system bus, to see what logind did, and a guard that sets the power profile
@@ -27,6 +28,7 @@ use eileen_shell_linux::{
 };
 use zbus::zvariant::{OwnedValue, Value};
 
+mod conformance;
 mod keep_awake;
 mod lock;
 mod notifications;
