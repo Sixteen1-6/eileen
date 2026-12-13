@@ -2,9 +2,10 @@ use std::fmt::Write as _;
 
 use eileen_contracts::bus::{HudOnlyReason, VoiceApproval};
 use eileen_contracts::hud::{
-    Corner, HudApproval, HudInput, HudJob, HudLayout, HudState, Indicators, MicState,
+    Corner, HeardLine, HudApproval, HudInput, HudJob, HudLayout, HudLease, HudState, HudWatch,
+    Indicators, MicState,
 };
-use eileen_contracts::ids::{Untrusted, WallTime};
+use eileen_contracts::ids::{Personal, TurnId, Untrusted, WallTime};
 use eileen_contracts::jobs::{JobStatus, Tier};
 
 use super::{OPACITY_RANGE, SCALE_RANGE, Screen, layout};
@@ -12,6 +13,7 @@ use crate::draw::snapshot::render;
 use crate::draw::{Frame, Item, Rect, Text, Weight};
 
 mod parts;
+mod speech;
 
 /// The HUD's clock in every test.
 const NOW: WallTime = WallTime(1_765_000_000_000_000);
@@ -58,9 +60,32 @@ fn job(n: u8, name: &str, status: JobStatus) -> HudJob {
     }
 }
 
-/// Eight jobs, two of them queued, and four approvals: more than the strip shows.
+/// Words heard but not for Eileen, which a tap runs.
+fn greyed(words: &str) -> HeardLine {
+    HeardLine {
+        text: Personal::new(words.to_owned()),
+        is_final: true,
+        addressed: Some(false),
+        turn: TurnId::from_parts(7, 3),
+    }
+}
+
+/// A watched window.
+fn watched() -> HudWatch {
+    HudWatch { hwnd: 0x0004_0A2C, label: "DaVinci Resolve".to_owned() }
+}
+
+/// Everything at once: eight jobs, two of them queued, four approvals (more than the strip
+/// shows), a greyed heard line, an open conversation window, a long reply, the user's takeover,
+/// the input lock, a watched window and three suggestions.
 fn crowded(corner: Corner) -> HudState {
     let mut state = state(corner);
+    state.conversation = Some(30);
+    state.heard = Some(greyed(&"want coffee before the meeting ".repeat(4)));
+    state.speaking = Some("I started the render. ".repeat(8));
+    state.input_lock = Some("a job".to_owned());
+    state.watch = Some(watched());
+    state.suggestions = ["pause", "go to 3:20", "what can you do here"].map(str::to_owned).into();
     state.approvals = (1..=4).map(|n| approval(n, "Send the email to Sam")).collect();
     state.jobs = (1..=8)
         .map(|n| {
@@ -72,6 +97,7 @@ fn crowded(corner: Corner) -> HudState {
             }
         })
         .collect();
+    state.lease = Some(HudLease::TookOver { job: state.jobs[0].id });
     state
 }
 
@@ -255,6 +281,7 @@ fn with_nothing_to_answer_only_the_mic_button_takes_a_click() {
             | Item::Stroke { .. }
             | Item::Text(_)
             | Item::Icon { .. }
+            | Item::Thumbnail { .. }
             | Item::Hit { .. } => None,
         });
         assert_eq!(Some(*rect), button, "the hit covers the round button");
