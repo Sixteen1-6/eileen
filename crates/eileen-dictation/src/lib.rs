@@ -1,13 +1,13 @@
 //! Eileen's tier-0 dictation cleanup (BUILD.md section 2.8), always on and pure: vocabulary
 //! replacement, scratch-that, fillers per language, stutters, typed-slot self-corrections ("at
 //! 3, no, 4 pm") and spoken punctuation. The core calls it through the `DictationCleaner` port.
-//! WP4 builds it in steps: the typed-slot self-corrections (`correct`) are real, and the other
-//! steps still leave the text as it was.
+//! WP4 builds it in steps: "scratch that" (`scratch`) and the typed-slot self-corrections
+//! (`correct`) are real, in that order, and the other steps still leave the text as it was.
 //!
 //! # Owns
 //!
 //! - [`Cleaner`], the implementation of `eileen_contracts::ports::DictationCleaner`.
-//! - Eileen's typed-slot positives and negatives, and later the 79 conformance cases of
+//! - Eileen's own positives and negatives for each step, and later the 79 conformance cases of
 //!   `SpeakoFlow` (MIT, attributed), which are not in the repository yet.
 //! - The `dictation_cleanup` fuzz target's entry (`fuzz_entry`).
 //!
@@ -19,11 +19,13 @@
 //! # Invariants
 //!
 //! - Pure: no IO, no clock, no native library (check 24).
-//! - Text that is not a correction is left as it was ("I actually enjoyed the movie"; WP4
-//!   acceptance 8 tests Eileen's negatives).
-//! - A correction needs a value, a cue and a second value of the same kind in one sentence, and
-//!   only deletes, apart from raising the letter that now begins a sentence; code and terminal
-//!   fields get no corrections (`correct::tests`, `tests`).
+//! - Text that is neither a correction nor a "scratch that" is left as it was ("I actually
+//!   enjoyed the movie", "Don't scratch that."; WP4 acceptance 8 tests Eileen's negatives).
+//! - A correction needs a value, a cue and a second value of the same kind in one sentence; a
+//!   "scratch that" must be a clause of its own and drops only the sentence before it (with any
+//!   lead-in such as "no," between them). Both only delete, apart from raising the letter that
+//!   now begins a sentence, and only corrections are counted (`Cleaned::corrections`); code and
+//!   terminal fields get neither (`correct::tests`, `scratch::tests`, `tests`).
 //!
 //! # Boundaries
 //!
@@ -58,6 +60,8 @@
 mod correct;
 #[doc(hidden)]
 pub mod fuzz_entry;
+mod scratch;
+mod words;
 
 use eileen_contracts::desktop::FieldCategory;
 use eileen_contracts::ids::Personal;
@@ -84,7 +88,8 @@ impl DictationCleaner for Cleaner {
                 corrections: 0,
             };
         }
-        let (text, corrections) = correct::corrections(raw);
+        // The research's order: "scratch that" before the self-corrections.
+        let (text, corrections) = correct::corrections(&scratch::scratches(raw));
         Cleaned { text: Personal::new(text), fillers_removed: 0, corrections }
     }
 }
@@ -101,6 +106,14 @@ mod tests {
         let cleaned = Cleaner.clean("send it at 3, no, 4 pm", FieldCategory::Chat, &[]);
         assert_eq!(cleaned.text.get(), "send it at 4 pm");
         assert_eq!((cleaned.fillers_removed, cleaned.corrections), (0, 1));
+    }
+
+    #[test]
+    fn scratch_that_comes_before_the_self_corrections() {
+        let raw = "Add milk at 3, no, 4. Scratch that. Add oat milk at 5, sorry, 6.";
+        let cleaned = Cleaner.clean(raw, FieldCategory::Document, &[]);
+        assert_eq!(cleaned.text.get(), "Add oat milk at 6.");
+        assert_eq!(cleaned.corrections, 1);
     }
 
     #[test]
