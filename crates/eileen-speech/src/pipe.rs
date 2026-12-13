@@ -47,10 +47,15 @@ const READ_BYTES: usize = 16 * 1024;
 const WRITE_BYTES: usize = 64 * 1024;
 
 /// The stages take no more frames, reading stops, no `Ping` is added and [`Replies`] refuses
-/// more, while more than this waits for the core: two of the largest frames. The core then
+/// more PCM, while more than this waits for the core: two of the largest frames. The core then
 /// takes a piece within [`WRITE_WITHIN`] or the connection ends, so what waits stays under this,
-/// one reply, one `Ping` and one `Pong`.
+/// [`EVENT_ROOM`], one reply, one `Ping` and one `Pong`.
 const WAITING_MAX: usize = 2 * 1024 * 1024;
+
+/// How far past [`WAITING_MAX`] an event may still go. The stages take a frame only while
+/// [`WAITING_MAX`] or less waits, and the events one frame causes are few and at most 256 KiB
+/// each, so the cap PCM fills never splits them: an `EndOfTurn` after a `Partial` still goes.
+const EVENT_ROOM: usize = 1024 * 1024;
 
 /// Why a connection ended, other than the core closing it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -84,8 +89,9 @@ pub(crate) enum ReplyError {
     /// The codec refused it, as for an event over its kind's maximum.
     #[error("a reply did not encode: {0}")]
     Refused(#[source] FrameError),
-    /// More than [`WAITING_MAX`] already waits for the core.
-    #[error("over {WAITING_MAX} bytes already wait for the core")]
+    /// More than [`WAITING_MAX`] already waits for the core, or [`EVENT_ROOM`] more for an
+    /// event.
+    #[error("too many bytes already wait for the core")]
     Full,
 }
 
@@ -204,25 +210,35 @@ pub(crate) struct Replies<'a> {
 }
 
 impl Replies<'_> {
-    /// Sends an event. A refused one is not sent at all.
+    /// Sends an event, unless over [`WAITING_MAX`] and [`EVENT_ROOM`] already wait. A refused
+    /// one is not sent at all.
     pub(crate) fn event(&mut self, event: SpeechEventFrame) -> Result<(), ReplyError> {
-        self.send(FrameBody::Event(event))
+        self.send(FrameBody::Event(event), WAITING_MAX + EVENT_ROOM)
     }
 
-    /// Sends synthesized samples for playback. A refused frame is not sent at all.
+    /// Sends synthesized samples for playback, unless over [`WAITING_MAX`] already waits. A
+    /// refused frame is not sent at all.
     pub(crate) fn pcm(&mut self, header: PcmHeader, samples: Vec<i16>) -> Result<(), ReplyError> {
-        self.send(FrameBody::Pcm { header, samples })
+        self.send(FrameBody::Pcm { header, samples }, WAITING_MAX)
     }
 
-    /// Queues a frame unless over [`WAITING_MAX`] already waits, so what waits for the core
-    /// stays bounded however many replies a stage sends for one frame.
-    fn send(&mut self, body: FrameBody) -> Result<(), ReplyError> {
-        if self.out.len() > WAITING_MAX {
+    /// Queues a frame unless over `cap` already waits, so what waits for the core stays bounded
+    /// however many replies a stage sends for one frame.
+    fn send(&mut self, body: FrameBody, cap: usize) -> Result<(), ReplyError> {
+        if self.out.len() > cap {
             return Err(ReplyError::Full);
         }
         Frame { seq: self.seq, ..Frame::new(body) }
             .encode_into(self.out)
             .map_err(ReplyError::Refused)
+    }
+}
+
+#[cfg(test)]
+impl<'a> Replies<'a> {
+    /// Replies stamped with audio frame `seq`, for the stages' own tests.
+    pub(crate) const fn stamped(seq: u64, out: &'a mut Vec<u8>) -> Self {
+        Self { seq, out }
     }
 }
 
