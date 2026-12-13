@@ -1,0 +1,41 @@
+schema = 1
+id = "resolve-goto-timecode"
+title = "Go to a time in the Resolve timeline"
+area = "apps/resolve"
+tags = ["resolve", "navigation"]
+origin = "synthetic"
+outcome = "pass"
+
+[intent]
+utterances = ["Open Resolve and go to 15:30", "uh go to fifteen thirty in resolve"]
+voice = "kokoro:af_heart"            # used when a runner needs audio; the text is the source of truth
+
+[environment]
+requires = ["resolve-studio>=21.0"]
+lanes = ["sim", "desktop"]
+
+[fixtures]
+apps = [{ launch = "resolve", project_template = "_fixtures/eileen-test" }]
+
+[[steps]]
+say = { utterance = 0 }
+
+[[steps]]
+wait_for = { event = "turn.ended", timeout_ms = 20000 }
+
+[[expect]]
+kind = "resolve_playhead"
+timecode = "01:15:30:00"
+tolerance_frames = 0
+
+[[expect]]
+kind = "call"
+tool = "apps_resolve"
+args_contain = { op = { goto = { offset_s = 930.0 } } }
+
+[timing]
+"turn.ended -> speaking.started" = { max_ms = 2500, ci_factor = 3.0 }
+
+[sim]
+inputs = "replay/inputs.jsonl"
+expected = "replay/expected.trace"

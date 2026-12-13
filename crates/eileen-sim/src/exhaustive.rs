@@ -14,12 +14,11 @@
 //! the tick it falls in, before that tick's callback. Other audio and physical input reach the
 //! core, which does not act on them yet (section 2.8's media pause and the input leases come
 //! with the full core), so they leave the state as it was and the search folds them at once.
-//! Another app taking the microphone is not a step: the core does not act on it yet (#152).
+//! A microphone step alternates between another app taking the microphone and releasing it.
 //!
-//! The device reports after every tick, so the core always knows the exact position and a
-//! stop with no pause first tells the brain exactly what was heard. The world's device reports
-//! every 50 ms, where the same stop can be a character short (#151, asserted in
-//! `it::barge_in`); the enumeration does not show that case.
+//! This device reports after every tick and confirms a pause or stop in the same step.
+//! The world's device reports every 50 ms. Its tests in `it::barge_in` cover stops between
+//! reports and a final `Stopped` position that arrives after the deadline.
 //!
 //! The search is depth first from each [`Start`], cloning the bench to share each prefix, and
 //! skips a state it already explored with at least as many inputs left. A state is keyed by a
@@ -96,12 +95,14 @@ pub enum Step {
     Backchannel,
     /// Other audio starts playing.
     OtherAudio,
+    /// Another app takes or releases the microphone.
+    MicInUseElsewhere,
     /// Physical keyboard or mouse input.
     PhysicalInput,
 }
 
 /// Every [`Step`], in the order the search tries them.
-pub const STEPS: [Step; 11] = [
+pub const STEPS: [Step; 12] = [
     Step::SpeechStart,
     Step::SpeechEnd,
     Step::EndOfTurn,
@@ -112,6 +113,7 @@ pub const STEPS: [Step; 11] = [
     Step::BrainText,
     Step::Backchannel,
     Step::OtherAudio,
+    Step::MicInUseElsewhere,
     Step::PhysicalInput,
 ];
 
@@ -197,6 +199,10 @@ pub enum Fact {
     CaptureOff,
     /// A mute stopped Eileen mid-utterance.
     MutedMidUtterance,
+    /// Another app took the microphone while Eileen was speaking.
+    CallMidUtterance,
+    /// The other app released the microphone.
+    MicReleased,
     /// A reply went to the HUD instead of being spoken.
     ReplyOnHud,
     /// One callback handed samples of two clauses.
@@ -215,7 +221,7 @@ pub enum Fact {
 
 impl Fact {
     /// Every fact.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 18] = [
         Self::Idle,
         Self::Hearing,
         Self::Thinking,
@@ -225,6 +231,8 @@ impl Fact {
         Self::Muted,
         Self::CaptureOff,
         Self::MutedMidUtterance,
+        Self::CallMidUtterance,
+        Self::MicReleased,
         Self::ReplyOnHud,
         Self::AcrossClauses,
         Self::SpokeToTheEnd,
@@ -251,6 +259,8 @@ pub enum Fault {
     CaptureLeftOn,
     /// A mute the user asks for is dropped, and Eileen goes on speaking (invariant 9).
     IgnoresMute,
+    /// Another app takes the microphone and Eileen goes on speaking (invariant 9).
+    IgnoresCall,
     /// Every utterance is announced after another that never stops (invariant 10).
     PhantomUtterance,
 }
@@ -419,7 +429,7 @@ struct Device {
     paused: bool,
     /// Whether the microphone is captured.
     capture: bool,
-    /// It ran dry and said so; it says so again only after more samples arrive.
+    /// No drain is due until the next samples arrive.
     dry: bool,
 }
 
@@ -445,33 +455,40 @@ impl Device {
         self.dry = false;
     }
 
-    /// A clause's samples arrive.
-    fn clause_ready(&mut self, speak: SpeakId, clause: u16, samples: u32) {
+    /// Like the player, hold an utterance from its first samples or an earlier pause.
+    fn hold(&mut self, speak: SpeakId, clause: u16) {
         if self.speak != Some(speak) {
             self.forget();
             self.speak = Some(speak);
             self.last = (clause, 0);
+            self.dry = true;
         }
+    }
+
+    /// A clause's samples arrive.
+    fn clause_ready(&mut self, speak: SpeakId, clause: u16, samples: u32) {
+        self.hold(speak, clause);
         self.queued.push_back((clause, samples));
         self.dry = false;
     }
 
     /// Carries out an audio command; the report it sends back, if any.
     fn command(&mut self, cmd: &AudioCmd) -> Option<PlaybackEvent> {
-        let (clause, samples_played) = self.last;
         match cmd {
             AudioCmd::SetCapture(on) => self.capture = *on,
-            AudioCmd::Pause { speak } if self.speak == Some(*speak) => {
+            AudioCmd::Pause { speak } => {
+                self.hold(*speak, 0);
                 self.paused = true;
+                let (clause, samples_played) = self.last;
                 return Some(PlaybackEvent::Paused { speak: *speak, clause, samples_played });
             }
             AudioCmd::Resume { speak } if self.speak == Some(*speak) => self.paused = false,
             AudioCmd::Stop { speak } if self.speak == Some(*speak) => {
+                let (clause, samples_played) = self.last;
                 self.forget();
                 return Some(PlaybackEvent::Stopped { speak: *speak, clause, samples_played });
             }
-            AudioCmd::Pause { .. }
-            | AudioCmd::Resume { .. }
+            AudioCmd::Resume { .. }
             | AudioCmd::Stop { .. }
             | AudioCmd::Duck { .. }
             | AudioCmd::Unduck
@@ -649,6 +666,7 @@ impl Bench {
             Step::OtherAudio => {
                 self.input(Input::Activity(ActivityEvent::OtherAudio { playing: true }))?;
             }
+            Step::MicInUseElsewhere => self.toggle_call()?,
             Step::PhysicalInput => self.input(Input::Activity(ActivityEvent::PhysicalInput))?,
         }
         // The speech process numbers windows; only consecutiveness within a run matters, so
@@ -720,6 +738,7 @@ impl Bench {
             source: 0,
             level_db: -30,
         }))?;
+        let during_call = self.turns.heard_during_call(turn);
         self.turns.end_of_turn();
         if self.turns.muted() {
             return Ok(());
@@ -753,12 +772,17 @@ impl Bench {
             }
             None => format!("[heard] {text}"),
         };
-        self.effect(Effect::Audio(AudioCmd::Earcon(Earcon::Routed)))?;
+        if !during_call {
+            let mut out = Vec::new();
+            self.turns.earcon(Earcon::Routed, &mut out);
+            self.apply_outs(out)?;
+        }
         let authority = TurnAuthority::Addressed;
         let slot = BrainSlot::Primary;
         self.effect(Effect::Brain(BrainCmd::Turn { slot, turn, message, authority }))?;
         self.turns.think(turn);
-        self.brain = Some(Reply { turn, speak: None, sent: 0, silenced: false, on_hud: false });
+        self.brain =
+            Some(Reply { turn, speak: None, sent: 0, silenced: false, on_hud: during_call });
         Ok(())
     }
 
@@ -846,28 +870,30 @@ impl Bench {
         self.apply_outs(out)
     }
 
-    /// The user mutes or unmutes, as `speech::set_mute` does it: a reply muting stopped goes
-    /// on to the HUD.
+    /// The user mutes or unmutes, as `speech::set_mute` does it.
     fn set_mute(&mut self, muted: bool) -> Result<(), Violation> {
         self.input(Input::User(UserInput::SetMute(muted)))?;
         if muted && self.fault == Fault::IgnoresMute {
             return Ok(());
         }
-        let stopped = self.turns.speaking().filter(|_| muted);
         let mut out = Vec::new();
-        let changed = self.turns.set_mute(muted, &mut out);
-        self.apply_outs(out)?;
-        if changed && stopped.is_some() {
-            self.facts.insert(Fact::MutedMidUtterance);
+        self.turns.set_mute(muted, &mut out);
+        self.apply_outs(out)
+    }
+
+    /// The watch sees the activity even when the broken machine ignores it.
+    fn toggle_call(&mut self) -> Result<(), Violation> {
+        let in_use = !self.turns.mic_in_use_elsewhere();
+        self.input(Input::Activity(ActivityEvent::MicInUseElsewhere(in_use)))?;
+        if self.fault == Fault::IgnoresCall {
+            return Ok(());
         }
-        if changed
-            && let Some(reply) = self.brain.as_mut()
-            && stopped.is_some()
-            && reply.speak == stopped
-        {
-            reply.on_hud = true;
+        let mut out = Vec::new();
+        self.turns.set_mic_in_use_elsewhere(in_use, &mut out);
+        if !in_use {
+            self.facts.insert(Fact::MicReleased);
         }
-        Ok(())
+        self.apply_outs(out)
     }
 
     /// The brain sends its next clause, as `brain::brain_event` takes a `TextDelta`; the last
@@ -887,13 +913,13 @@ impl Bench {
     }
 
     /// `brain::reply`: the first clause starts the reply's utterance, the rest extend it; while
-    /// muted it goes to the HUD, and once its utterance was stopped the rest is dropped.
+    /// muted or in a call it goes to the HUD.
     fn reply(&mut self, clauses: Vec<String>, close: bool) -> Result<(), Violation> {
         let Some(mut reply) = self.brain else { return Ok(()) };
         if reply.silenced {
             return Ok(());
         }
-        if reply.on_hud || self.turns.muted() {
+        if reply.on_hud || !self.turns.audio_allowed() {
             reply.on_hud = true;
             self.brain = Some(reply);
             return Ok(());
@@ -985,6 +1011,17 @@ impl Bench {
                     self.effect(Effect::Emit(BusEvent::Speaking { speak, cause, text }))?;
                 }
                 Out::Stopped { speak, text, heard_chars, interrupted, resumed } => {
+                    if interrupted && !self.turns.audio_allowed() {
+                        self.facts.insert(if self.turns.muted() {
+                            Fact::MutedMidUtterance
+                        } else {
+                            Fact::CallMidUtterance
+                        });
+                        if let Some(reply) = self.brain.as_mut().filter(|r| r.speak == Some(speak))
+                        {
+                            reply.on_hud = true;
+                        }
+                    }
                     if !interrupted
                         && usize::try_from(heard_chars).ok() == Some(text.chars().count())
                     {
@@ -1003,8 +1040,10 @@ impl Bench {
             self.input(Input::Playback(report))?;
             let mut out = Vec::new();
             match report {
-                PlaybackEvent::Paused { speak, clause, samples_played }
-                | PlaybackEvent::Played { speak, clause, samples_played } => {
+                PlaybackEvent::Paused { speak, clause, samples_played } => {
+                    self.turns.device_paused(speak, clause, samples_played);
+                }
+                PlaybackEvent::Played { speak, clause, samples_played } => {
                     self.turns.played(speak, clause, samples_played);
                 }
                 PlaybackEvent::Stopped { speak, clause, samples_played } => {
