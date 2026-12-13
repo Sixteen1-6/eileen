@@ -32,7 +32,7 @@ use eileen_contracts::jobs::{
 };
 use eileen_contracts::tools::brain::{DispatchedJob, JobsDispatch, JobsDispatchOutput};
 
-use crate::announce::{self, Announcement};
+use crate::announce::{self, Announcement, Outcome};
 use crate::lifecycle::{self, Naming, Registry, Step};
 use crate::router::{Ask, Routed};
 use crate::worker::session_spec;
@@ -583,20 +583,22 @@ impl Core {
         let route = job.route.display_name();
         let (event, spoken) = match end {
             End::Completed { summary } => {
-                let spoken = (!child).then(|| announce::completed(&job.name, route, summary.get()));
+                let spoken = (!child).then(|| {
+                    (Outcome::Completed, announce::completed(&job.name, route, summary.get()))
+                });
                 (BusEvent::JobCompleted { job: id, summary, artifacts: Vec::new() }, spoken)
             }
             End::Gathered { finished, total } => {
                 let summary = Untrusted::new(format!("{finished} of {total} agents finished."));
-                let spoken = announce::gathered(&job.name, finished, total);
+                let spoken = (Outcome::Completed, announce::gathered(&job.name, finished, total));
                 (BusEvent::JobCompleted { job: id, summary, artifacts: Vec::new() }, Some(spoken))
             }
             End::Failed { why } => {
-                let spoken = announce::failed(&job.name, &why);
+                let spoken = (Outcome::Failed, announce::failed(&job.name, &why));
                 (BusEvent::JobFailed { job: id, error: why }, Some(spoken))
             }
             End::Lost { why } => {
-                let spoken = announce::lost(&job.name, &why);
+                let spoken = (Outcome::Lost, announce::lost(&job.name, &why));
                 (BusEvent::JobFailed { job: id, error: why }, Some(spoken))
             }
             End::Cancelled { by } => (BusEvent::JobCancelled { job: id, by }, None),
@@ -608,8 +610,13 @@ impl Core {
             cx.push(ctx, Effect::Worker(live.session, WorkerCmd::Cancel));
         }
         self.spans.close_job(id);
-        if let Some(text) = spoken {
-            self.announcements.push(Announcement { job: id, text });
+        if let Some((outcome, text)) = spoken {
+            if self.turns.mic_in_use_elsewhere() {
+                self.hud.job_notice(&job, text);
+                self.announcements.hold(outcome);
+            } else {
+                self.announcements.push(Announcement { job: id, text });
+            }
         }
         Some(job)
     }

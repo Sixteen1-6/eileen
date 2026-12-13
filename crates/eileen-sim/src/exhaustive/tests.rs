@@ -4,7 +4,7 @@
 
 use eileen_core::turn::{Out, Phase};
 
-use super::{Bench, Fact, Fault, PR_DEPTH, Start, Step, explore};
+use super::{Bench, Fact, Fault, PR_DEPTH, STEPS, Start, Step, explore};
 
 fn bench_at(start: Start) -> Bench {
     let mut bench = Bench::new(Fault::Off);
@@ -96,10 +96,11 @@ fn reaching_the_deadline_of_a_duck_that_never_paused_undoes_it() {
 #[test]
 fn a_short_search_covers_every_input_and_prunes() {
     let explored = explore(Start::Speaking, 3, Fault::Off).unwrap();
+    let inputs = u64::try_from(STEPS.len()).unwrap();
     assert_eq!(explored.depth, 3, "{explored:?}");
-    assert!(explored.transitions >= 11, "every input from the start at least: {explored:?}");
+    assert!(explored.transitions >= inputs, "every input from the start at least: {explored:?}");
     assert!(explored.pruned > 0, "no-op inputs are pruned: {explored:?}");
-    assert!(explored.transitions <= 11 + 11 * 11 + 11 * 11 * 11, "{explored:?}");
+    assert!(explored.transitions <= inputs + inputs.pow(2) + inputs.pow(3), "{explored:?}");
 }
 
 /// The fault is caught within the PR depth from `start`, by invariant `number`.
@@ -143,6 +144,16 @@ fn a_machine_that_ignores_a_mute_breaks_invariant_9() {
         steps.get(Start::Speaking.prefix().len()..),
         Some([Step::Mute, Step::PlaybackTick].as_slice()),
         "the shortest: the mute, then the next tick finds capture still on"
+    );
+}
+
+#[test]
+fn ignoring_another_microphone_user_breaks_invariant_9() {
+    let steps = caught(Start::Speaking, Fault::IgnoresCall, 9);
+    assert_eq!(
+        steps.get(Start::Speaking.prefix().len()..),
+        Some([Step::MicInUseElsewhere, Step::PlaybackTick].as_slice()),
+        "the first callback after the call begins plays samples"
     );
 }
 

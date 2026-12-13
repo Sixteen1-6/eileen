@@ -32,7 +32,7 @@ const NOT_BUILT: &str = "I can't do that yet.";
 /// again.
 const HANDLED_KEPT: usize = 8;
 
-/// The speech turns already routed, or dropped when speech went down, newest last, at most
+/// The speech turns already routed or retired, newest last, at most
 /// `HANDLED_KEPT`.
 #[derive(Debug, Default)]
 pub(crate) struct Handled(VecDeque<TurnId>);
@@ -124,34 +124,40 @@ pub(crate) const fn is_full_command(resolution: &Resolution) -> bool {
     )
 }
 
-/// `TurnRouted`, then `Heard`: a turn is heard on the bus only once it is routed.
+/// Only routed turns reach the bus. Speech heard during a call stays out of the event log.
 fn emit_routed(cx: &mut Cx<'_>, routed: Routed<'_>, route: TurnRoute, reason: &str) {
     let ctx = turn_ctx(routed.turn);
     cx.emit(ctx, BusEvent::TurnRouted { route, reason: reason.to_owned() });
-    cx.emit(ctx, BusEvent::Heard { text: Personal::new(routed.text.to_owned()) });
+    if !routed.during_call {
+        cx.emit(ctx, BusEvent::Heard { text: Personal::new(routed.text.to_owned()) });
+    }
 }
 
 /// An addressed turn on its way to the router.
 #[derive(Debug, Clone, Copy)]
-struct Routed<'t> {
-    turn: TurnId,
-    text: &'t str,
-    authority: TurnAuthority,
+pub(crate) struct Routed<'t> {
+    pub(crate) turn: TurnId,
+    pub(crate) text: &'t str,
+    pub(crate) authority: TurnAuthority,
+    /// Spoken while another app used the microphone. Never record its words.
+    pub(crate) during_call: bool,
 }
 
 impl Core {
-    /// The speech process's final transcript of `turn`. A turn already handled is not routed
-    /// again.
+    /// An unmatched final has no reliable call or replay history. It must not close a
+    /// different turn that is still being heard.
     pub(crate) fn end_of_turn(&mut self, cx: &mut Cx<'_>, turn: TurnId, text: &str) {
-        if !self.handled.first_time(turn) {
+        if !self.handled.first_time(turn) || self.turns.hearing() != Some(turn) {
             return;
         }
-        self.turns.end_of_turn();
         self.partial = None;
-        if self.turns.muted() {
-            return;
+        if !self.turns.heard_during_call(turn) {
+            // The ring replays in capture order. A confirmed live turn after release
+            // puts all the call audio behind the replay cursor.
+            self.replay_may_include_call = false;
         }
         self.utterance(cx, turn, text, TurnSource::Voice);
+        self.turns.end_of_turn();
     }
 
     /// Text typed in Eileen's own UI, or sent from the command line, as a turn of its own.
@@ -200,10 +206,14 @@ impl Core {
 
     /// One utterance through the gate; an addressed one goes on to the router.
     fn utterance(&mut self, cx: &mut Cx<'_>, turn: TurnId, text: &str, source: TurnSource) {
-        let named = addressee::strip_name(text, &self.names());
+        let voice = matches!(source, TurnSource::Voice);
+        let during_call = voice && self.turns.heard_during_call(turn);
+        let named = addressee::strip_name(text, &self.names(), during_call);
+        if during_call && !named.named {
+            return;
+        }
         let ctx = self.resolve_ctx(cx.now);
         let resolution = self.ports.resolver.resolve(&named.rest, &ctx);
-        let voice = matches!(source, TurnSource::Voice);
         self.spans.open_turn(turn, &source);
         if voice && self.turns.barge_in() && !named.named && addressee::is_backchannel(&named.rest)
         {
@@ -242,7 +252,7 @@ impl Core {
             TurnAuthority::Addressed
         };
         cx.emit(turn_ctx(turn), BusEvent::TurnStarted { source, authority });
-        self.route(cx, Routed { turn, text, authority }, &resolution);
+        self.route(cx, Routed { turn, text, authority, during_call }, &resolution);
         if self.after_stop.as_ref().is_none_or(|next| next.turn() != turn) {
             self.spans.close_turn_if_done(turn);
         }
@@ -272,15 +282,15 @@ impl Core {
             self.interrupt_reply(cx);
         }
         match fast {
-            Fast::Mute => self.set_mute(cx, true),
+            Fast::Mute => self.set_mute(cx, true, routed.during_call),
             Fast::Unmute if refused => {}
-            Fast::Unmute => self.set_mute(cx, false),
+            Fast::Unmute => self.set_mute(cx, false, routed.during_call),
             Fast::Stop => self.stop_speaking(cx, true),
             Fast::Cancel(job) => {
                 self.stop_speaking(cx, true);
                 self.cancel_spoken(cx, routed.turn, job.as_ref());
             }
-            Fast::GoOn => self.go_on(cx, routed.turn),
+            Fast::GoOn => self.go_on(cx, routed.turn, routed.during_call),
             Fast::WhatTime => {
                 self.stop_speaking(cx, true);
                 let line = clock::spoken_time(cx.at, &self.config.local_time);
@@ -304,18 +314,23 @@ impl Core {
         emit_routed(cx, routed, TurnRoute::Brain, "brain");
         self.spans.router(routed.turn, "brain", "not a core command");
         self.stop_speaking(cx, true);
-        self.send_brain_turn(cx, routed.turn, routed.text, routed.authority, depth);
+        self.send_brain_turn(cx, routed, depth);
     }
 
     /// "Go on": a paused barge-in resumes from the paused sample; after a stop, the part the
-    /// user did not hear is spoken again.
-    pub(crate) fn go_on(&mut self, cx: &mut Cx<'_>, turn: TurnId) {
+    /// user did not hear is spoken again. Asked during a call, the part goes to the HUD even
+    /// when the stop report arrives after the call has ended.
+    pub(crate) fn go_on(&mut self, cx: &mut Cx<'_>, turn: TurnId, during_call: bool) {
         if self.turns.barge_in() {
             self.resolve_barge_in(cx, Verdict::Resume);
         } else if self.turns.waiting_for_stop() {
-            self.after_stop = Some(AfterStop::GoOn(turn));
+            self.after_stop = Some(AfterStop::GoOn { turn, during_call });
         } else if let Some(rest) = self.turns.take_rest() {
-            self.say(cx, Owner::turn(turn), SpeakCause::Reply, &rest);
+            if during_call {
+                self.hud.show(Owner::turn(turn), &rest);
+            } else {
+                self.say(cx, Owner::turn(turn), SpeakCause::Reply, &rest);
+            }
         }
     }
 
@@ -333,7 +348,7 @@ impl Core {
     /// stops Eileen, except "go on"; a backchannel, unaddressed speech or nothing heard resumes.
     fn verdict_from_partial(&self, now: MonoTime) -> Verdict {
         let Some((_, text)) = &self.partial else { return Verdict::Resume };
-        let named = addressee::strip_name(text, &self.names());
+        let named = addressee::strip_name(text, &self.names(), false);
         if !named.named && addressee::is_backchannel(&named.rest) {
             return Verdict::Resume;
         }
