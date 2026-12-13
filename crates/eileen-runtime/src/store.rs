@@ -16,15 +16,21 @@
 //! reported once a later try empties the WAL, so a forget reports done only when no copy is
 //! left. A database that does not open (a newer Eileen's, a damaged file) is left untouched,
 //! nothing is loaded or written for the run, and the effects are still taken. An input the
-//! queue refuses is sent again within a second; at most 8 wait, and past that the oldest
-//! `Purged` is dropped, never `Loaded`.
+//! queue refuses is sent again a second later, with any that came after it; at most 8 wait,
+//! and past that the oldest `Purged` is dropped, never `Loaded`.
+//!
+//! Retention (section 2.15): once the database has opened and then every hour, events and
+//! approvals older than 30 days by the store's clock go, at most 1,000 of each per call on the
+//! blocking pool, and only while no record waits, so writes always come first; when a call
+//! reaches its limit the next follows as soon as the records allow. A prune that fails is
+//! logged and tried again the next hour.
 //!
 //! At shutdown the store takes the effects until the runtime closes them, writes every record
 //! it holds and closes the database, whose own last checkpoint empties the WAL, all within
 //! 4 s, under the runtime's 5 s. A report still owed then is lost with the run.
 //!
-//! Not built yet: retention (30 days of events and approvals), the memory samples, and
-//! rewriting the log files after a purge when `logging.include_personal` is on.
+//! Not built yet: the memory samples, and rewriting the log files after a purge when
+//! `logging.include_personal` is on.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -37,6 +43,7 @@ use std::time::Duration;
 use eileen_contracts::core_io::{Effect, EffectFamily, Input, Record, StoreEvent};
 use eileen_contracts::ids::{Envelope, MonoTime, SessionId, TraceCtx, WallTime};
 use eileen_contracts::ports::{Component, ComponentCtx, ComponentError, EffectSource, InputSink};
+use eileen_stdx::clock::Clock;
 use eileen_trace::Redactor;
 use tokio::task::{JoinError, JoinHandle};
 use tokio::time::{Instant, MissedTickBehavior};
@@ -45,7 +52,7 @@ use crate::trouble::Trouble;
 
 mod db;
 
-use db::{Database, StoreError};
+use db::{Database, Pruned, StoreError};
 
 /// The component's name, for logs.
 const NAME: &str = "store";
@@ -66,12 +73,20 @@ const SLOW: Duration = Duration::from_secs(5);
 const STOP_WITHIN: Duration = Duration::from_secs(4);
 /// How long, within that, it waits for the runtime to close the effects.
 const DRAIN_WITHIN: Duration = Duration::from_secs(1);
+/// How long events and approvals are kept, in microseconds: 30 days.
+const RETAIN_US: i64 = 30 * 24 * 60 * 60 * 1_000_000;
+/// How often old events and approvals are removed.
+const PRUNE_EVERY: Duration = Duration::from_hours(1);
+/// The most events, and the most approvals, one call on the blocking pool removes.
+const PRUNE_MOST: usize = 1000;
 
 /// The store's component, which claims `EffectFamily::Persist`.
 pub struct Store {
     /// The redactor every row passes through: the runtime's own, so the literals it holds (a
     /// session's hook token) leave the rows too.
     pub redactor: Arc<Redactor>,
+    /// The wall clock retention measures 30 days by.
+    pub clock: Arc<dyn Clock>,
 }
 
 impl fmt::Debug for Store {
@@ -104,6 +119,7 @@ async fn run(setup: Store, mut ctx: ComponentCtx) -> Result<(), ComponentError> 
     let path = ctx.data_dir.join(DB_FILE);
     let session = ctx.session;
     let redactor = setup.redactor;
+    let clock = setup.clock;
     let mut state = State::new(eileen_rt::task::spawn_blocking("store.open", move || {
         opened(&path, redactor, session)
     }));
@@ -111,13 +127,20 @@ async fn run(setup: Store, mut ctx: ComponentCtx) -> Result<(), ComponentError> 
     retry.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut resend = tokio::time::interval(RETRY);
     resend.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    // Its first tick is at once, so the first prune follows the open.
+    let mut janitor = tokio::time::interval(PRUNE_EVERY);
+    janitor.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut slow = pin!(tokio::time::sleep(SLOW));
     let mut warned = false;
+    // After a refusal no input is sent before the resend's second has passed, however often
+    // the component wakes meanwhile.
+    let mut held = false;
     loop {
-        if state.send(&*ctx.inputs) {
+        if !held && state.send(&*ctx.inputs) {
             resend.reset();
+            held = true;
         }
-        if state.start_write(false) {
+        if state.start_write(false) || (state.janitor.due && state.start_prune(clock.wall())) {
             slow.as_mut().reset(Instant::now().checked_add(SLOW).unwrap_or_else(Instant::now));
             warned = false;
         }
@@ -133,7 +156,8 @@ async fn run(setup: Store, mut ctx: ComponentCtx) -> Result<(), ComponentError> 
                 }
             }
             _ = retry.tick(), if retrying => state.due = true,
-            _ = resend.tick(), if resending => {}
+            _ = resend.tick(), if resending => held = false,
+            _ = janitor.tick() => state.janitor.due = true,
             effect = ctx.effects.recv() => {
                 let Some(effect) = effect else { break };
                 state.take(effect);
@@ -164,6 +188,8 @@ struct Done {
     checkpoint: Option<Result<(), StoreError>>,
     /// The records to try again, in order: a batch that did not commit, or a purge that failed.
     unwritten: Vec<Record>,
+    /// The prune's outcome, when one ran.
+    pruned: Option<Result<Pruned, StoreError>>,
 }
 
 impl Done {
@@ -174,6 +200,7 @@ impl Done {
             outcomes: Vec::new(),
             checkpoint: None,
             unwritten: Vec::new(),
+            pruned: None,
         }
     }
 }
@@ -224,6 +251,14 @@ fn written(mut db: Database, batch: Vec<Record>, settle: bool) -> Done {
     done
 }
 
+/// Removes events and approvals older than `cutoff`, on the blocking pool.
+fn pruned(mut db: Database, cutoff: WallTime) -> Done {
+    let mut done = Done::new();
+    done.pruned = Some(db.prune(cutoff, PRUNE_MOST));
+    done.db = Some(db);
+    done
+}
+
 /// The component's state between calls on the blocking pool.
 struct State {
     /// The database while no call holds it.
@@ -237,11 +272,19 @@ struct State {
     stalled: bool,
     /// A retry is due.
     due: bool,
+    janitor: Janitor,
     waiting: Waiting,
     /// Inputs for the core, at most [`PENDING_MOST`].
     pending: VecDeque<StoreEvent>,
     writes: Trouble,
     checkpoint: Trouble,
+}
+
+/// Retention's state.
+struct Janitor {
+    /// A prune is due: the hour has come, or the last one reached its limit.
+    due: bool,
+    trouble: Trouble,
 }
 
 impl State {
@@ -252,6 +295,10 @@ impl State {
             owes: false,
             stalled: false,
             due: false,
+            janitor: Janitor {
+                due: false,
+                trouble: Trouble::new("eileen.db retention", "every hour"),
+            },
             waiting: Waiting::new(WAITING_MOST),
             pending: VecDeque::new(),
             writes: Trouble::new("eileen.db writes", "a batch that did not commit, within 1 s"),
@@ -293,6 +340,21 @@ impl State {
         true
     }
 
+    /// Hands the database a prune of what is older than 30 days before `now`, when one is due
+    /// and nothing is held back. The loop tries [`Self::start_write`] first, so a prune starts
+    /// only when no record waits. True when a call started.
+    fn start_prune(&mut self, now: WallTime) -> bool {
+        if !self.janitor.due || self.busy.is_some() || self.stalled {
+            return false;
+        }
+        let Some(db) = self.db.take() else { return false };
+        self.janitor.due = false;
+        let cutoff = WallTime(now.0.saturating_sub(RETAIN_US));
+        self.busy =
+            Some(eileen_rt::task::spawn_blocking("store.prune", move || pruned(db, cutoff)));
+        true
+    }
+
     /// Takes back the database from a finished call; true when something now waits for a
     /// retry that did not before.
     fn finish(&mut self, done: Done) -> bool {
@@ -308,6 +370,12 @@ impl State {
         }
         if let Some(checkpoint) = done.checkpoint {
             self.checkpoint.check(checkpoint);
+        }
+        if let Some(Pruned { removed, more }) =
+            done.pruned.and_then(|pruned| self.janitor.trouble.check(pruned))
+        {
+            tracing::debug!(removed, "events and approvals past 30 days removed from eileen.db");
+            self.janitor.due |= more;
         }
         self.stalled = !done.unwritten.is_empty();
         self.waiting.restore(done.unwritten);
