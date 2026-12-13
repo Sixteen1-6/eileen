@@ -1,13 +1,13 @@
 //! Eileen's tier-0 dictation cleanup (BUILD.md section 2.8), always on and pure: vocabulary
 //! replacement, scratch-that, fillers per language, stutters, typed-slot self-corrections ("at
 //! 3, no, 4 pm") and spoken punctuation. The core calls it through the `DictationCleaner` port.
-//! WP4 builds it in steps: the typed-slot self-corrections (`correct`) are real, and the other
-//! steps still leave the text as it was.
+//! WP4 builds it in steps: "scratch that" (`scratch`) and the typed-slot self-corrections
+//! (`correct`) are real, in that order, and the other steps still leave the text as it was.
 //!
 //! # Owns
 //!
 //! - [`Cleaner`], the implementation of `eileen_contracts::ports::DictationCleaner`.
-//! - Eileen's typed-slot positives and negatives, and later the 79 conformance cases of
+//! - Eileen's own positives and negatives for each step, and later the 79 conformance cases of
 //!   `SpeakoFlow` (MIT, attributed), which are not in the repository yet.
 //! - The `dictation_cleanup` fuzz target's entry (`fuzz_entry`).
 //!
@@ -19,11 +19,13 @@
 //! # Invariants
 //!
 //! - Pure: no IO, no clock, no native library (check 24).
-//! - Text that is not a correction is left as it was ("I actually enjoyed the movie"; WP4
-//!   acceptance 8 tests Eileen's negatives).
-//! - A correction needs a value, a cue and a second value of the same kind in one sentence, and
-//!   only deletes, apart from raising the letter that now begins a sentence; code and terminal
-//!   fields get no corrections (`correct::tests`, `tests`).
+//! - Text that is neither a correction nor a "scratch that" is left as it was ("I actually
+//!   enjoyed the movie", "Don't scratch that."; WP4 acceptance 8 tests Eileen's negatives).
+//! - A correction needs a value, a cue and a second value of the same kind in one sentence; a
+//!   "scratch that" must be a sentence of its own and drops only the sentence before it. Both
+//!   only delete, apart from a correction raising the letter that now begins a sentence, and
+//!   only corrections are counted (`Cleaned::corrections`); code and terminal fields get neither
+//!   (`correct::tests`, `scratch::tests`, `tests`).
 //!
 //! # Boundaries
 //!
@@ -58,6 +60,8 @@
 mod correct;
 #[doc(hidden)]
 pub mod fuzz_entry;
+mod scratch;
+mod words;
 
 use eileen_contracts::desktop::FieldCategory;
 use eileen_contracts::ids::Personal;
@@ -84,7 +88,19 @@ impl DictationCleaner for Cleaner {
                 corrections: 0,
             };
         }
-        let (text, corrections) = correct::corrections(raw);
+        // The research's order: "scratch that" before the self-corrections, again until neither
+        // changes anything, since a correction can make a "scratch that" clear. Each round that
+        // changes the text shortens it, so this ends.
+        let mut text = raw.to_owned();
+        let mut corrections: u16 = 0;
+        loop {
+            let (next, applied) = correct::corrections(&scratch::scratches(&text));
+            corrections = corrections.saturating_add(applied);
+            if next == text {
+                break;
+            }
+            text = next;
+        }
         Cleaned { text: Personal::new(text), fillers_removed: 0, corrections }
     }
 }
@@ -104,10 +120,30 @@ mod tests {
     }
 
     #[test]
+    fn scratch_that_comes_before_the_self_corrections() {
+        let raw = "Add milk at 3, no, 4. Scratch that. Add oat milk at 5, sorry, 6.";
+        let cleaned = Cleaner.clean(raw, FieldCategory::Document, &[]);
+        assert_eq!(cleaned.text.get(), "Add oat milk at 6.");
+        assert_eq!(cleaned.corrections, 1);
+    }
+
+    #[test]
+    fn the_steps_repeat_until_neither_changes_the_text() {
+        // The digit after "milk." hides the sentence start until the correction removes it.
+        let cleaned =
+            Cleaner.clean("Add milk. 3, no, four. Scratch that.", FieldCategory::Chat, &[]);
+        assert_eq!(cleaned.text.get(), "Add milk.");
+        assert_eq!(cleaned.corrections, 1);
+        let again = Cleaner.clean("Add milk.", FieldCategory::Chat, &[]);
+        assert_eq!((again.text.get().as_str(), again.corrections), ("Add milk.", 0));
+    }
+
+    #[test]
     fn code_and_terminal_fields_get_the_text_as_said() {
         for category in [FieldCategory::Code, FieldCategory::Terminal] {
-            let cleaned = Cleaner.clean("sleep 3, no, 4", category, &[]);
-            assert_eq!(cleaned.text.get(), "sleep 3, no, 4", "{category:?}");
+            let raw = "rm out. Scratch that. sleep 3, no, 4";
+            let cleaned = Cleaner.clean(raw, category, &[]);
+            assert_eq!(cleaned.text.get(), raw, "{category:?}");
             assert_eq!(cleaned.corrections, 0);
         }
     }

@@ -29,6 +29,8 @@
 //! blue room"), which only the scribe may judge. Corrections apply until none is left, so "3, no,
 //! 4, no, 5." becomes "5."
 
+use crate::words::{CURRENCY, Word, words};
+
 /// What a word can be inside a value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Piece {
@@ -46,17 +48,6 @@ enum Slot {
     Number,
     Weekday,
     Month,
-}
-
-/// One word of the text: the byte it starts at, whether a line break comes before it, its
-/// punctuation before, its core, and its punctuation after.
-#[derive(Debug, Clone, Copy)]
-struct Word<'a> {
-    start: usize,
-    after_break: bool,
-    lead: &'a str,
-    core: &'a str,
-    trail: &'a str,
 }
 
 /// The cues, by their lower-case words; the longer ones first, so "no wait" is taken whole.
@@ -81,15 +72,12 @@ const OPENERS: [char; 7] = ['(', '[', '{', '"', '\u{201c}', '\u{2018}', '\u{ab}'
 /// Quotes that open a sentence of their own.
 const QUOTES: [char; 3] = ['"', '\u{201c}', '\u{2018}'];
 
-/// Closing quotes and brackets, which may follow the punctuation that ends a sentence.
-const CLOSERS: [char; 5] = ['"', '\u{201d}', '\u{2019}', ')', ']'];
-
 /// Abbreviations whose dot does not end a sentence.
 const ABBREVIATIONS: [&str; 10] =
     ["e.g.", "i.e.", "mr.", "mrs.", "ms.", "dr.", "prof.", "st.", "vs.", "cf."];
 
-/// Currency signs, kept with the digits they come before ("$5", "€20").
-const CURRENCY: [char; 5] = ['$', '\u{20ac}', '\u{a3}', '\u{a5}', '\u{20b9}'];
+/// Closing quotes and brackets, which may follow the punctuation that ends a sentence.
+const CLOSERS: [char; 5] = ['"', '\u{201d}', '\u{2019}', ')', ']'];
 
 const NUMBER_WORDS: [&str; 32] = [
     "zero",
@@ -249,47 +237,6 @@ fn begins_sentence(text: &str, word: &Word<'_>) -> bool {
         && !ABBREVIATIONS.contains(&last_word.as_str());
     let starts = said.is_empty() || ended || gap.contains('\n') || word.lead.contains(QUOTES);
     starts && !word.core.starts_with(char::is_lowercase)
-}
-
-/// The words of `text`, split at whitespace.
-fn words(text: &str) -> Vec<Word<'_>> {
-    let mut out = Vec::new();
-    let mut rest = text;
-    let mut offset = 0;
-    while let Some(skip) = rest.find(|c: char| !c.is_whitespace()) {
-        let after = rest.get(skip..).unwrap_or_default();
-        let len = after.find(char::is_whitespace).unwrap_or(after.len());
-        let token = after.get(..len).unwrap_or_default();
-        let after_break = rest.get(..skip).is_some_and(|gap| gap.contains('\n'));
-        out.push(split(offset + skip, after_break, token));
-        offset += skip + len;
-        rest = after.get(len..).unwrap_or_default();
-    }
-    out
-}
-
-/// A token's punctuation before, core and punctuation after. The core runs from the first to
-/// the last letter, digit, currency sign or `%`, and keeps the closing dot of "a.m." and "p.m.".
-fn split(start: usize, after_break: bool, token: &str) -> Word<'_> {
-    let inner = |c: char| c.is_alphanumeric() || CURRENCY.contains(&c) || c == '%';
-    let core_from = token.find(inner).unwrap_or(token.len());
-    let core_to = token.rfind(inner).map_or(core_from, |i| {
-        i + token.get(i..).and_then(|s| s.chars().next()).map_or(0, char::len_utf8)
-    });
-    let mut core_to = core_to.max(core_from);
-    let core = token.get(core_from..core_to).unwrap_or_default();
-    if ["a.m", "p.m"].iter().any(|abbr| core.eq_ignore_ascii_case(abbr))
-        && token.get(core_to..).is_some_and(|rest| rest.starts_with('.'))
-    {
-        core_to += 1;
-    }
-    Word {
-        start,
-        after_break,
-        lead: token.get(..core_from).unwrap_or_default(),
-        core: token.get(core_from..core_to).unwrap_or_default(),
-        trail: token.get(core_to..).unwrap_or_default(),
-    }
 }
 
 /// What `core` can be inside a value.
