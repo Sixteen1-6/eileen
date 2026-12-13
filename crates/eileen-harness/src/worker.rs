@@ -3,6 +3,7 @@
 
 pub(crate) mod claude;
 
+use std::collections::VecDeque;
 use std::future::{Future, ready};
 use std::sync::Arc;
 
@@ -12,7 +13,8 @@ use eileen_contracts::jobs::Route;
 use eileen_contracts::speech::LanguageSupport;
 use eileen_trace::Redactor;
 
-pub use self::claude::ClaudeWorker;
+use self::claude::{ClaudeSession, Output};
+use crate::stream::{self, Line};
 use crate::{DriverError, HarnessConfig};
 
 /// A vendor CLI that runs worker sessions.
@@ -45,6 +47,147 @@ pub struct WorkerSession {
     pub session: WorkerSessionId,
     /// The process id of the CLI.
     pub pid: u32,
+}
+
+/// The Claude worker driver, one session at a time.
+#[derive(Debug)]
+pub struct ClaudeWorker {
+    cfg: HarnessConfig,
+    redactor: Arc<Redactor>,
+    cli: ClaudeSession,
+    bound: bool,
+    gave_init: bool,
+    /// At most one stdout line's blocks, drained before the next line is read.
+    pending: VecDeque<WorkerEvent>,
+}
+
+impl ClaudeWorker {
+    /// A driver with no session yet. Each session registers its tokens with the shared
+    /// redactor until its last stderr line is logged.
+    #[must_use]
+    pub const fn new(cfg: HarnessConfig, redactor: Arc<Redactor>) -> Self {
+        Self {
+            cfg,
+            redactor,
+            cli: ClaudeSession::new(),
+            bound: false,
+            gave_init: false,
+            pending: VecDeque::new(),
+        }
+    }
+}
+
+impl WorkerDriver for ClaudeWorker {
+    fn route(&self) -> Route {
+        Route::Claude
+    }
+
+    fn languages(&self) -> LanguageSupport {
+        LanguageSupport::Any
+    }
+
+    async fn start(&mut self, spec: SessionSpec) -> Result<WorkerSession, DriverError> {
+        // Clear both stores together before validation. A duplicate start against a running
+        // session leaves that session untouched.
+        if !self.cli.running() {
+            self.cli.discard_exit().await;
+            self.pending.clear();
+        }
+        let pid = self.cli.start(&spec, &self.cfg, &self.redactor).await?;
+        self.bound = false;
+        self.gave_init = false;
+        // FIXME(#5) The core binds on Ready once wp3/worker-ready adds it (section 3.3.8).
+        Ok(WorkerSession { session: spec.session, pid })
+    }
+
+    async fn bind(&mut self, binding: JobBinding) -> Result<(), DriverError> {
+        if !self.cli.running() {
+            return Err(DriverError::NoSession);
+        }
+        if self.bound {
+            return Err(DriverError::AlreadyBound);
+        }
+        self.cli.prompt(&first_turn(&binding)?).await?;
+        self.bound = true;
+        Ok(())
+    }
+
+    async fn send(&mut self, cmd: WorkerCmd) -> Result<(), DriverError> {
+        match cmd {
+            WorkerCmd::Start(spec) => self.start(*spec).await.map(drop),
+            WorkerCmd::Bind(binding) => self.bind(binding).await,
+            WorkerCmd::Prompt { text } => {
+                if !self.cli.running() {
+                    return Err(DriverError::NoSession);
+                }
+                if !self.bound {
+                    return Err(DriverError::NotBound);
+                }
+                self.cli.prompt(&text).await
+            }
+            WorkerCmd::Interrupt => self.cli.interrupt().await,
+            WorkerCmd::Cancel => {
+                self.cli.kill().await;
+                Ok(())
+            }
+            WorkerCmd::Recycle => Err(DriverError::Unsupported { command: "recycle" }),
+            WorkerCmd::RemoveWorktree => {
+                Err(DriverError::Unsupported { command: "remove_worktree" })
+            }
+            WorkerCmd::RestoreSnapshot { .. } => {
+                Err(DriverError::Unsupported { command: "restore_snapshot" })
+            }
+        }
+    }
+
+    async fn next_event(&mut self) -> Option<WorkerEvent> {
+        loop {
+            if let Some(event) = self.pending.pop_front() {
+                return Some(event);
+            }
+            match self.cli.next(&self.redactor, None).await? {
+                Output::Exited { code } => return Some(WorkerEvent::Exited { code }),
+                Output::Line { line, pid } => {
+                    if matches!(line, Line::Init(_)) {
+                        if self.gave_init {
+                            continue;
+                        }
+                        self.gave_init = true;
+                    }
+                    self.pending.extend(stream::worker_events(line, pid));
+                }
+            }
+        }
+    }
+}
+
+/// The first turn gives the task, any skill and the facts block (sections 2.10 and 3.3.8).
+/// Calling a skill outside the snapshot would mark the trajectory `snapshot_tampered`.
+/// In that case the turn carries the steps inline and names the skill as their source.
+fn first_turn(binding: &JobBinding) -> Result<String, DriverError> {
+    let mut text = binding.task.clone();
+    match (&binding.skill, &binding.inline_skill) {
+        (Some(skill), None) => {
+            text.push_str("\n\nFollow skill eileen-learned:");
+            text.push_str(skill.id.as_str());
+        }
+        (Some(skill), Some(inline)) => {
+            text.push_str("\n\nFollow these steps (Eileen skill ");
+            text.push_str(skill.id.as_str());
+            text.push_str("):\n\n");
+            text.push_str(inline);
+        }
+        (None, Some(_)) => return Err(DriverError::UnnamedInlineSkill),
+        (None, None) => {}
+    }
+    if !binding.facts.is_empty() {
+        text.push_str("\n\nFacts:");
+        for fact in &binding.facts {
+            text.push_str("\n- ");
+            text.push_str(fact);
+        }
+    }
+    Ok(text)
 }
 
 /// Declares a worker driver for a designed slot, whose every call answers `$error`
