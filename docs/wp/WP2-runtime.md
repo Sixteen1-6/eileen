@@ -290,6 +290,40 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `SystemMemory` (`wp2/s1-live`), and a run of the binary with `LOCALAPPDATA` itself pointed at a
   temporary folder, which needs a child process because the crate forbids `set_var`. The hourly
   `memory-hours.jsonl` summaries are acceptance 14's.
+- `wp2/memory-hours` (feature, W2, toward acceptance 14): the sampler keeps each hour's readings,
+  on a grid from its first reading as the windows are, and makes one `HourSummary` of them
+  (available memory's 10th, 50th and 90th percentiles, headroom's 10th, paging's 75th, the median
+  of `plan_items_mb`, the share of readings with a build slot held, and the count). A sampler built
+  with `Reading::Real` appends it to `memory-hours.jsonl` through `Store::append_hour`, whose
+  newest-line rule leaves a second runtime's hour unwritten; hours are stamped with their grid end
+  for the same reason the windows are. A reading after a gap that skipped an hour's end closes the
+  hour being filled at its own end and starts the next one, so an hour is never stamped before a
+  reading it holds. An hour keeps at most 1,000 readings. The sampler sends `MachineEvent::Usual`
+  at the first reading when the file's last 7 days hold 24 hours of at least 360 readings
+  (`samples::usual_of`), and otherwise, when the first minute ends, that minute's highest
+  available reading with `hours` 0 and the plan's items at that same reading (the usual free
+  memory adds the two). After each hour it reads the file again and sends what it gives, or the
+  first minute's figure. A read that fails is tried again at the next sample, and a usual memory
+  the input queue refuses goes again with the next sample. `MemorySampler::plan_items_mb` is an
+  `Arc<AtomicU32>` that whoever measures the plan's own items keeps current; nothing feeds it yet,
+  so the summaries say 0 until the machine profile measures the spare, the pooled sessions and the
+  speech models. Tests:
+  `sampler::hours::tests::an_hour_of_readings_becomes_one_summary_stamped_with_its_end`,
+  `the_first_minute_gives_its_highest_available_reading`,
+  `a_reading_after_a_gap_is_not_of_the_first_minute`,
+  `ticks_a_moment_early_or_late_close_hours_the_store_accepts` and
+  `an_hour_keeps_at_most_1000_readings`;
+  `sampler::tests::real_memory_writes_one_summary_per_hour_and_a_second_runtime_adds_none` (with
+  23 hours of history, so the runtime's own first hour moves the usual figure from the first
+  minute's to the file's), `an_hour_stamped_just_ahead_of_the_clock_counts_at_once`,
+  `the_usual_memory_comes_from_the_file_at_start_once_it_has_24_hours`,
+  `a_failed_usual_memory_read_is_tried_again_at_the_next_sample` and
+  `a_usual_memory_the_queue_refuses_goes_again_with_the_next_sample`; and
+  `a_fake_source_reads_the_limit_and_writes_nothing` now runs past an hour and finds no hours file.
+  Still open in acceptance 14: `facts.toml`, `plan.toml` on `MachineCmd::WritePlan`,
+  `MachineEvent::Facts` on power and endpoint changes, the CPU busy figure, `eileen doctor
+  machine`, the bench link and the owner's PC checks. The core ignores `Input::Machine` until WP1
+  acceptance 16.
 
 ## Surprises
 

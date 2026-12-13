@@ -38,9 +38,9 @@
 //!   (`driver::tests::stopping::a_core_panic_still_stops_every_component`).
 //! - The `PreToolUse` endpoint never answers `allow`; `allow` comes only from a held `approve`
 //!   call after a `UserInput` approval (WP2 acceptance 3).
-//! - Only a sampler built with `Reading::Real`, which the composition root builds only around
-//!   the shell's `SystemMemory`, writes the machine-wide memory files (section 6.1; WP2
-//!   acceptance 12, `sampler::tests::a_fake_source_reads_the_limit_and_writes_nothing`).
+//! - Only a sampler built with `Reading::Real`, around the shell's `SystemMemory`, writes the
+//!   machine-wide memory files, hourly summaries included (sections 2.16 and 6.1; acceptances
+//!   12 and 14, `sampler::tests::a_fake_source_reads_the_limit_and_writes_nothing`).
 //! - Every command here but `incident show`, which only reads local captures, says it is not
 //!   built yet (`eileen-cli`'s `it::commands::every_command_of_section_3_5_says_not_built_yet`).
 //!
