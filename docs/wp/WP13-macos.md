@@ -50,9 +50,15 @@ On 2026-12-12 the owner asked for work on every package, including macOS. At the
 owner's request we wrote [the port plan](../MACOS.md) and this file on
 `wp13/macos-plan` ahead of WP12 acceptance 4.
 
-The A0 CI lane and every later phase still wait for that acceptance. Before
-proceeding, check `docs/wp/WP12-mesh.md` for the home network pairing time and
-the times to start each agent and receive its first output.
+The owner then asked for work on every package at once, so the parts that CI can
+check go ahead of that acceptance; runs on the owner's Mac still wait for it. Before
+those runs, check `docs/wp/WP12-mesh.md` for the home network pairing time and the
+times to start each agent and receive its first output.
+
+On 2026-12-12 the build guard's macOS port landed as #226, with all 62 of its tests
+passing on the owner's Mac. On 2026-12-13 the A0 CI amendment added `logic-macos`
+to `ci.yml` on the `macos-15` arm64 image. It checks the neutral crates and every
+`-mac` crate, and `all-green` waits for it. Its pull request's own run is the lane's first.
 
 A0 remains open until the lane passes. Record results against the
 [phase table](../MACOS.md#7-phases-and-acceptance) as each phase lands.
@@ -61,11 +67,14 @@ A0 remains open until the lane passes. Record results against the
 
 On macOS 27.2.1 arm64, `cargo xtask pre-push` stopped before formatting with
 `xtask: cannot write the report: No such file or directory (os error 2)`.
-The [guard](../../xtask/src/guard.rs) opens its [memory counter](../../crates/eileen-buildguard/src/memory.rs)
-by reading `/proc/vmstat` on every non-Windows host. That file is absent on this Mac.
-`cargo xtask lint-repo` runs without opening the counter. The guard's own tests open
-it and check [process liveness](../../crates/eileen-buildguard/src/procs.rs) through
-`/proc` even when CI runs nextest directly.
+The [guard](../../xtask/src/guard.rs) opened its [memory counter](../../crates/eileen-buildguard/src/memory.rs)
+by reading `/proc/vmstat` on every non-Windows host, and that file is absent on a Mac.
+#226 fixed it with Mach VM statistics. It also found that pageouts can stay flat while
+macOS swaps heavily, so the guard counts page-ins and swap-ins instead.
+
+GitHub's macOS runners ship BSD `touch`, which has no `-d @seconds`. The step that dates
+cached build artifacts before `main` saves them now uses `touch -t`, which GNU, Git Bash
+and BSD all accept.
 
 ## Decisions
 

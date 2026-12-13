@@ -27,7 +27,7 @@ fn the_jobs_use_the_lane_decisions() {
         let binding = format!("{key}: ${{{{ {input} }}}}");
         assert!(plan.lines().any(|line| line.trim() == binding), "plan reads {binding}");
     }
-    for name in ["logic-linux", "windows-clippy", "windows-test", "mesh"] {
+    for name in ["logic-linux", "logic-macos", "windows-clippy", "windows-test", "mesh"] {
         let flag = if name == "mesh" { "mesh" } else { "rust" };
         let condition = format!("if: needs.plan.outputs.{flag} == 'true'");
         assert!(job(CI, name).iter().any(|line| line.trim() == condition), "{name}: {condition}");

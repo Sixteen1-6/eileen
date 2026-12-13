@@ -249,6 +249,11 @@ The lane skips its checks until the subtree arrives. The import needs the retain
 tests, `mesh/eileen/license-check.mjs` and the `mesh-hosts` selector in `lint-repo` to pass.
 The workflow fixtures exercise both events and the aggregate before the import.
 
+WP13's A0 amendment adds `logic-macos` to WP0's workflow on the `macos-15` arm64 image
+([MACOS.md](../MACOS.md) section 6), with the `macos` cache key and its pending snapshots.
+Every saving job now dates its cached artifacts with `touch -t`, which macOS's BSD `touch`
+accepts. `xtask::workflows::tests::macos` checks the job against `logic-linux`.
+
 `wp0/machine-contracts` (pull request #191) lays the machine profile's foundations of section 2.16
 as one pull request, so the lanes that read and write the profile build against fixed shapes:
 
