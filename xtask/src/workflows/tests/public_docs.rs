@@ -2,15 +2,17 @@
 //! `missing_docs` lint names an undocumented public item, and CI turns its warning into a failure.
 //! This is the check's config assertion. Its rules: `[workspace.lints.rust]` turns `missing_docs`
 //! on, every member inherits the workspace lints, and a job that `all-green` waits for runs
-//! `cargo doc --workspace` with `RUSTDOCFLAGS: -D warnings` on the step, with no `if:` or
-//! `continue-on-error:` that could skip it or let it pass. Each rule is shown failing alone on a
-//! fixture and holding on the repository. The clippy steps' `-D warnings` is held by
+//! `cargo doc --workspace` with `RUSTDOCFLAGS: -D warnings` on the step, without `--exclude`, and
+//! with nothing that could let the step pass on a failure or skip it: no `||`, no `if:` on the
+//! step and no `continue-on-error:` on it or its job. A job-level `if:` stays allowed, since
+//! `logic-linux` runs only when Rust changed. Each rule is shown failing alone on a fixture and
+//! holding on the repository. The clippy steps' `-D warnings` is held by
 //! `clippy_lints_the_shipped_configuration_as_well_as_every_target`, and the end-to-end run of
 //! rustdoc over an undocumented item by the integration test `it::public_docs`.
 
 use std::path::Path;
 
-use super::{CI, has_key, job, jobs, steps, try_job};
+use super::{CI, has_key, indent_of, job, jobs, steps, try_job};
 
 /// The line of the doc step's `env:` that makes rustdoc fail on any warning.
 const DENY_WARNINGS: &str = "RUSTDOCFLAGS: -D warnings";
@@ -63,13 +65,18 @@ fn inherits_workspace_lints(member: &str) -> bool {
         == Some(true)
 }
 
-/// Whether one of a step's commands is `cargo doc` over the whole workspace.
-fn documents_the_workspace(step: &str) -> bool {
-    step.lines().any(|line| {
+/// The words of a step's `cargo doc` command over the whole workspace, if it has one.
+fn workspace_doc_command(step: &str) -> Option<Vec<&str>> {
+    step.lines().find_map(|line| {
         let command = line.trim_start_matches("- ").trim_start_matches("run: ");
         let words: Vec<&str> = command.split_whitespace().collect();
-        words.starts_with(&["cargo", "doc"]) && words.contains(&"--workspace")
+        (words.starts_with(&["cargo", "doc"]) && words.contains(&"--workspace")).then_some(words)
     })
+}
+
+/// Whether a job's own keys, not its steps' or a comment, include `key`.
+fn job_has_key(job: &[&str], key: &str) -> bool {
+    job.iter().any(|line| indent_of(line) == 4 && line.trim().starts_with(key))
 }
 
 /// The jobs `all-green` waits for, from its `needs:` line, as a list or one name.
@@ -84,16 +91,16 @@ fn blocking_jobs(workflow: &str) -> Vec<&str> {
 }
 
 /// The doc steps' rules: there is one, and each denies warnings on the step itself, has no
-/// `if:` or `continue-on-error:`, and sits in a job `all-green` waits for.
+/// `if:`, `continue-on-error:` (its job neither), `||` or `--exclude`, and sits in a job
+/// `all-green` waits for.
 fn doc_step_problems(workflow: &str) -> Vec<String> {
     let blocking = blocking_jobs(workflow);
     let mut problems = Vec::new();
     let mut found = false;
     for name in jobs(workflow) {
-        for step in steps(&job(workflow, name)) {
-            if !documents_the_workspace(&step) {
-                continue;
-            }
+        let job = job(workflow, name);
+        for step in steps(&job) {
+            let Some(command) = workspace_doc_command(&step) else { continue };
             found = true;
             let first = step.lines().next().unwrap_or_default();
             if !step.lines().any(|line| line.trim_start_matches("- ") == DENY_WARNINGS) {
@@ -103,6 +110,15 @@ fn doc_step_problems(workflow: &str) -> Vec<String> {
                 if has_key(&step, key) {
                     problems.push(format!("{name}: `{first}` has `{key}`, so it may skip or pass"));
                 }
+            }
+            if step.contains("||") {
+                problems.push(format!("{name}: `{first}` has `||`, so it may pass on a failure"));
+            }
+            if command.contains(&"--exclude") {
+                problems.push(format!("{name}: `{first}` leaves members out with `--exclude`"));
+            }
+            if job_has_key(&job, "continue-on-error:") {
+                problems.push(format!("{name}: the job has `continue-on-error:`, so it may pass"));
             }
             if !blocking.contains(&name) {
                 problems.push(format!("{name}: `all-green` does not wait for the job"));
@@ -216,7 +232,7 @@ jobs:
 type Edit = (&'static str, &'static str);
 
 /// Each case: what it breaks, its edits to the fixture, and the one problem it gives.
-const BROKEN_RULES: [(&str, &[Edit], &str); 11] = [
+const BROKEN_RULES: [(&str, &[Edit], &str); 14] = [
     ("the lint allowed", &[("missing_docs = \"warn\"", "missing_docs = \"allow\"")], LINT_OFF),
     ("the lint left out", &[("missing_docs = \"warn\"\n", "")], LINT_OFF),
     (
@@ -264,6 +280,21 @@ const BROKEN_RULES: [(&str, &[Edit], &str); 11] = [
             "        if: github.event_name == 'push'\n        run: cargo doc --workspace",
         )],
         "lint: `- name: Docs, warnings denied` has `if:`, so it may skip or pass",
+    ),
+    (
+        "a doc command that may pass on a failure",
+        &[("--no-deps --locked\n", "--no-deps --locked || true\n")],
+        "lint: `- name: Docs, warnings denied` has `||`, so it may pass on a failure",
+    ),
+    (
+        "a doc command that leaves a member out",
+        &[("--workspace --no-deps", "--workspace --exclude one --no-deps")],
+        "lint: `- name: Docs, warnings denied` leaves members out with `--exclude`",
+    ),
+    (
+        "a doc job that may pass on a failure",
+        &[("  lint:\n    runs-on:", "  lint:\n    continue-on-error: true\n    runs-on:")],
+        "lint: the job has `continue-on-error:`, so it may pass",
     ),
     (
         "a doc job all-green does not wait for",

@@ -63,8 +63,8 @@ fn scratch_crate(case: &str, lib: &str) -> PathBuf {
     dir
 }
 
-/// Runs `cargo doc` over the scratch crate, offline, with `rustdocflags` as its only
-/// `RUSTDOCFLAGS`, or none. It runs from inside the repository, so the pinned toolchain and the
+/// Runs `cargo doc` over the scratch crate, offline, with `rustdocflags` as rustdoc's only
+/// flags, or none. It runs from inside the repository, so the pinned toolchain and the
 /// repository's cargo configuration apply as they do to the workspace.
 fn document(dir: &Path, rustdocflags: Option<&str>) -> Documented {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
@@ -73,13 +73,11 @@ fn document(dir: &Path, rustdocflags: Option<&str>) -> Documented {
         .current_dir(dir)
         .args(["doc", "--no-deps", "--offline", "--message-format", "json", "--target-dir"])
         .arg(dir.join("target"));
-    // The encoded and configured forms take precedence over RUSTDOCFLAGS, so none may leak in.
-    for name in ["RUSTDOCFLAGS", "CARGO_ENCODED_RUSTDOCFLAGS", "CARGO_BUILD_RUSTDOCFLAGS"] {
-        command.env_remove(name);
-    }
-    if let Some(flags) = rustdocflags {
-        command.env("RUSTDOCFLAGS", flags);
-    }
+    // Cargo takes rustdoc's flags from CARGO_ENCODED_RUSTDOCFLAGS, else RUSTDOCFLAGS, else its
+    // configuration (`build.rustdocflags` in any config file up to the user's). RUSTDOCFLAGS set,
+    // even empty, keeps the configuration out, so no flags of the caller's reach the run.
+    command.env_remove("CARGO_ENCODED_RUSTDOCFLAGS");
+    command.env("RUSTDOCFLAGS", rustdocflags.unwrap_or_default());
     let output = command.output().unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     let mut diagnostics = Vec::new();
@@ -95,7 +93,9 @@ fn document(dir: &Path, rustdocflags: Option<&str>) -> Documented {
         else {
             continue;
         };
-        assert_eq!(span["file_name"], "src/lib.rs", "a diagnostic outside the crate: {line}");
+        // The path is the one cargo passed rustdoc, with the OS's separator.
+        let file = span["file_name"].as_str().unwrap_or_default().replace('\\', "/");
+        assert_eq!(file, "src/lib.rs", "a diagnostic outside the crate: {line}");
         diagnostics.push((
             diagnostic["level"].as_str().unwrap_or_default().to_owned(),
             diagnostic["code"]["code"].as_str().unwrap_or_default().to_owned(),
