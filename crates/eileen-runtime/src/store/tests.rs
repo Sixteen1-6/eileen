@@ -2,7 +2,7 @@
 //! (which stands still while SQLite works on the blocking pool): `Loaded` at start, then each
 //! record written, records taken while SQLite waits on a lock, every record written at
 //! shutdown, a purge a reader holds back, a refused `Loaded` sent again, a database that does
-//! not open, and the two queues' limits.
+//! not open, the two queues' limits, and retention at start and every hour.
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -14,18 +14,19 @@ use std::time::Duration;
 use std::collections::VecDeque;
 
 use eileen_contracts::core_io::{Effect, Input, Record, StoreEvent};
-use eileen_contracts::ids::{Envelope, MonoTime, SessionId, TraceCtx, WallTime};
+use eileen_contracts::ids::{ApprovalId, Envelope, MonoTime, SessionId, TraceCtx, WallTime};
 use eileen_contracts::jobs::JobStatus;
 use eileen_contracts::ports::{
     Backpressure, Component, ComponentCtx, ComponentError, EffectSource, InputSink, ShutdownSignal,
 };
+use eileen_stdx::clock::{Clock, ManualClock};
 use eileen_trace::Redactor;
 use rusqlite::Connection;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 
-use super::db::tests::{heard, job};
+use super::db::tests::{approval, heard, job};
 use super::{DB_FILE, Database, Store, Waiting, queue_input};
 
 const SESSION: SessionId = SessionId::from_parts(1, 1);
@@ -124,7 +125,12 @@ impl Running {
     }
 }
 
+/// The store with a clock in 1970, whose 30 days end before any time the tests write.
 fn start(data_dir: &Path, inputs: Inputs) -> Running {
+    start_at(data_dir, inputs, Arc::new(ManualClock::new(WallTime(0))))
+}
+
+fn start_at(data_dir: &Path, inputs: Inputs, clock: Arc<dyn Clock>) -> Running {
     let (effects, received) = mpsc::channel(4);
     let (stop, stopped) = watch::channel(false);
     let ctx = ComponentCtx {
@@ -134,7 +140,7 @@ fn start(data_dir: &Path, inputs: Inputs) -> Running {
         session: SESSION,
         shutdown: Box::new(Stop(stopped)),
     };
-    let store = Store { redactor: Arc::new(Redactor::new()) };
+    let store = Store { redactor: Arc::new(Redactor::new()), clock };
     let task = eileen_rt::task::spawn("store-test", Box::new(store).start(ctx));
     Running { inputs, effects, stop, task }
 }
@@ -403,5 +409,89 @@ fn records_and_a_purge_another_writer_keeps_out_land_once_it_lets_go() {
         Input::Store(StoreEvent::Purged { jobs: vec![job(1, JobStatus::Queued).id], rows: 1 });
     assert_eq!(taken.last().map(|(_, input)| input), Some(&purged), "the purge, in its place");
     assert_eq!(count(&data, "jobs"), 1, "job 2 written, job 1 written then purged");
+    drop(std::fs::remove_dir_all(&data));
+}
+
+#[test]
+fn events_and_approvals_past_30_days_go_once_the_store_opens_and_then_every_hour() {
+    const DAY_US: i64 = 24 * 60 * 60 * 1_000_000;
+    let now = 20_000 * DAY_US;
+    let data = folder("retention");
+    let event = |seq: u64, age_days: i64| {
+        let mut event = heard(seq, "said", None);
+        event.at = WallTime(now - age_days * DAY_US);
+        Record::EventAppend(event)
+    };
+    let asked = |n: u64, age_days: i64| {
+        let mut row = approval(Some(true));
+        row.approval = ApprovalId::from_parts(n, u128::from(n));
+        row.asked = WallTime(now - age_days * DAY_US);
+        Record::ApprovalRow(row)
+    };
+    let mut earlier =
+        Database::open(&data.join(DB_FILE), Arc::new(Redactor::new()), SESSION).unwrap();
+    for record in [
+        Record::JobUpsert(Box::new(job(1, JobStatus::Completed))),
+        event(1, 31),
+        event(2, 29),
+        event(3, 1),
+        asked(1, 40),
+        asked(2, 29),
+    ] {
+        earlier.apply(&record).unwrap();
+    }
+    drop(earlier);
+    let clock = Arc::new(ManualClock::new(WallTime(now)));
+    let rows = |data: &Path| ["jobs", "events", "approvals"].map(|table| count(data, table));
+    on_paused_time(async {
+        let running = start_at(&data, Inputs::default(), Arc::<ManualClock>::clone(&clock));
+        let pruned = timeout(Duration::from_secs(60), async {
+            while rows(&data) != [1, 2, 1] {
+                sleep(Duration::from_millis(10)).await;
+            }
+        });
+        pruned.await.expect("the rows past 30 days go once the store opens");
+        clock.advance(Duration::from_hours(48));
+        sleep(Duration::from_mins(30)).await;
+        assert_eq!(rows(&data), [1, 2, 1], "nothing more goes before the hour");
+        sleep(Duration::from_mins(31)).await;
+        let hourly = timeout(Duration::from_secs(60), async {
+            while rows(&data) != [1, 1, 0] {
+                sleep(Duration::from_millis(10)).await;
+            }
+        });
+        hourly.await.expect("the next hour takes what has passed 30 days since");
+        running.shut_down().await;
+    });
+    drop(std::fs::remove_dir_all(&data));
+}
+
+#[test]
+fn past_a_thousand_old_events_the_next_prune_follows_at_once() {
+    const DAY_US: i64 = 24 * 60 * 60 * 1_000_000;
+    let now = 20_000 * DAY_US;
+    let data = folder("retention-many");
+    let mut earlier =
+        Database::open(&data.join(DB_FILE), Arc::new(Redactor::new()), SESSION).unwrap();
+    let old: Vec<Record> = (1..=2_500_u64)
+        .map(|seq| {
+            let mut event = heard(seq, "said", None);
+            event.at = WallTime(now - 31 * DAY_US);
+            Record::EventAppend(event)
+        })
+        .collect();
+    assert!(earlier.write(&old).unwrap().iter().all(Result::is_ok));
+    drop(earlier);
+    on_paused_time(async {
+        let clock = Arc::new(ManualClock::new(WallTime(now)));
+        let running = start_at(&data, Inputs::default(), clock);
+        let pruned = timeout(Duration::from_secs(60), async {
+            while count(&data, "events") > 0 {
+                sleep(Duration::from_millis(10)).await;
+            }
+        });
+        pruned.await.expect("three calls of at most 1,000 each, well before the hour");
+        running.shut_down().await;
+    });
     drop(std::fs::remove_dir_all(&data));
 }

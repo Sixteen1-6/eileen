@@ -441,9 +441,24 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `a_refused_loaded_goes_again_a_second_later`,
   `a_database_that_does_not_open_stores_nothing_and_keeps_taking_effects` and
   `past_their_limits_the_queues_drop_bus_events_and_reports_before_jobs_purges_and_loaded`.
-  Still open: retention (30 days of events and approvals), the memory samples table, rewriting
-  the log files after a purge when `logging.include_personal` is on, a purge report owed across
-  a restart, and the composition root's wiring.
+  Still open: retention (30 days of events and approvals, `wp2/store-retention` below), the
+  memory samples table, rewriting the log files after a purge when `logging.include_personal`
+  is on, a purge report owed across a restart, and the composition root's wiring.
+- `wp2/store-retention` (feature, W2, toward acceptance 7): the store keeps events and
+  approvals 30 days (section 2.15). `Store.clock` is the wall clock it measures by. Once the
+  database has opened and then every hour, `Database::prune` removes events older than 30 days
+  by `at` and approvals by `asked`, at most 1,000 of each per transaction, oldest first, and
+  only while no record waits, so writes come first; a call that reaches its limit is followed
+  by the next as soon as the records allow. Once none is left it empties the WAL with
+  `TRUNCATE`, and when a reader holds that back the next prune tries again, so the old rows
+  leave the file too, as after a purge. Jobs, the journal, settings versions and plan usage
+  are kept. A refused input now waits for the resend's second however often the component
+  wakes meanwhile, since the prune wakes it right after the open. The age is by the wall
+  clock, so a forward jump of the PC's clock removes what it skips over. Tests:
+  `store::db::tests::a_prune_removes_old_events_and_approvals_a_limit_at_a_time_from_the_file_and_its_wal`,
+  `old_rows_a_reader_holds_in_the_wal_leave_it_at_the_next_prune_once_it_lets_go`,
+  `store::tests::events_and_approvals_past_30_days_go_once_the_store_opens_and_then_every_hour`
+  and `past_a_thousand_old_events_the_next_prune_follows_at_once`.
 - `wp2/path-classes` (feature, first part, toward acceptance 10): `eileen_runtime::paths::classify`,
   the pure class step of section 2.12 for one path, given the path as Windows reads it and its
   final path, against a `PathScope` of the job's folders, temporary folders, git and common
