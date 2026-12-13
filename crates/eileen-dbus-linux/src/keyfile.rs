@@ -2,29 +2,32 @@
 //! `Key=Value` lines, keys with an optional `[locale]`, and the escapes of string values.
 //!
 //! Eileen reads the format itself: the `freedesktop-desktop-entry` crate is MPL-2.0, which
-//! `deny.toml` does not allow (docs/LINUX.md section 4).
+//! `deny.toml` does not allow (docs/LINUX.md section 4). `eileen-apps-linux` reads its app index
+//! with it and owns its fuzz target, `desktop_entry`; `eileen-shell-linux` reads a desktop
+//! entry's target with it.
 
 /// One `Key[locale]=value` line of a group.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Line {
+pub struct Line {
     /// The key, such as `Name`.
-    pub(crate) key: String,
+    pub key: String,
     /// The locale in brackets, such as `de_DE@euro`, for a localized key.
-    pub(crate) locale: Option<String>,
+    pub locale: Option<String>,
     /// The value as written, escapes unresolved.
-    pub(crate) raw: String,
+    pub raw: String,
 }
 
 /// A parsed file: its groups in order, each with its lines in order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct KeyFile {
+pub struct KeyFile {
     /// `(group name, lines)`.
-    pub(crate) groups: Vec<(String, Vec<Line>)>,
+    pub groups: Vec<(String, Vec<Line>)>,
 }
 
 impl KeyFile {
     /// The lines of the first group called `name`.
-    pub(crate) fn group(&self, name: &str) -> Option<&[Line]> {
+    #[must_use]
+    pub fn group(&self, name: &str) -> Option<&[Line]> {
         self.groups.iter().find(|(group, _)| group == name).map(|(_, lines)| lines.as_slice())
     }
 }
@@ -32,7 +35,8 @@ impl KeyFile {
 /// Parses a desktop entry file. `None` when a line before the first group, a group name the
 /// format does not allow, or a line that is neither a group header, a `Key=Value` line, a
 /// comment nor blank, makes it malformed.
-pub(crate) fn parse(text: &str) -> Option<KeyFile> {
+#[must_use]
+pub fn parse(text: &str) -> Option<KeyFile> {
     let mut file = KeyFile::default();
     for line in text.lines() {
         let line = line.trim_start();
@@ -71,7 +75,8 @@ fn is_group_name(name: &str) -> bool {
 
 /// Resolves a string value's escapes: `\s`, `\n`, `\t`, `\r` and `\\`. An unknown escape is
 /// kept as written.
-pub(crate) fn unescape(raw: &str) -> String {
+#[must_use]
+pub fn unescape(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut chars = raw.chars();
     while let Some(c) = chars.next() {
@@ -97,7 +102,8 @@ pub(crate) fn unescape(raw: &str) -> String {
 
 /// Splits a list value at its unescaped semicolons (`\;` is a semicolon inside an item),
 /// resolving each item's escapes and dropping empty items.
-pub(crate) fn list(raw: &str) -> Vec<String> {
+#[must_use]
+pub fn list(raw: &str) -> Vec<String> {
     let mut items = Vec::new();
     let mut item = String::new();
     let mut chars = raw.chars();
@@ -121,7 +127,8 @@ pub(crate) fn list(raw: &str) -> Vec<String> {
 
 /// The user's locale for messages, as the C library chooses it: `LC_ALL`, then `LC_MESSAGES`,
 /// then `LANG`; `None` for `C`, `POSIX` or nothing set.
-pub(crate) fn messages_locale(
+#[must_use]
+pub fn messages_locale(
     lc_all: Option<&str>,
     lc_messages: Option<&str>,
     lang: Option<&str>,
@@ -134,7 +141,8 @@ pub(crate) fn messages_locale(
 /// The keys to try for `locale` (`lang_COUNTRY.ENCODING@MODIFIER`), most specific first, as the
 /// specification orders them: `lang_COUNTRY@MODIFIER`, `lang_COUNTRY`, `lang@MODIFIER`,
 /// `lang`. The encoding is ignored.
-pub(crate) fn locale_keys(locale: &str) -> Vec<String> {
+#[must_use]
+pub fn locale_keys(locale: &str) -> Vec<String> {
     let (rest, modifier) = match locale.split_once('@') {
         Some((rest, modifier)) => (rest, Some(modifier)),
         None => (locale, None),
@@ -160,7 +168,8 @@ pub(crate) fn locale_keys(locale: &str) -> Vec<String> {
 
 /// The raw value of `key` in `lines` for the first matching locale key, else the unlocalized
 /// one.
-pub(crate) fn localized<'l>(lines: &'l [Line], key: &str, locales: &[String]) -> Option<&'l str> {
+#[must_use]
+pub fn localized<'l>(lines: &'l [Line], key: &str, locales: &[String]) -> Option<&'l str> {
     locales
         .iter()
         .find_map(|locale| {

@@ -5,9 +5,9 @@
 //!
 //! - `eileen-platform`'s `Apps` for [`LinuxApps`], a thin adapter like the other two trait
 //!   implementations, over the index of desktop entries (the XDG Desktop Entry Specification 1.5):
-//!   their format, which entries the menu shows, the data folders' precedence, desktop file IDs and
-//!   which apps are packaged; and over [`Opener`]: opening through the `OpenURI` portal, and D-Bus
-//!   activation for the entry that [`entry_for`] finds from the trait's `AppEntry`.
+//!   which entries the menu shows, the data folders' precedence, desktop file IDs and which apps
+//!   are packaged; and over [`Opener`]: opening through the `OpenURI` portal, and D-Bus activation
+//!   for the entry that [`entry_for`] finds from the trait's `AppEntry`.
 //! - `RecentSources` for [`LinuxRecent`], over reading `recently-used.xbel` (the Desktop Bookmark
 //!   Specification 0.8.5): which bookmarks are local files, when each was last opened, by which
 //!   app, of what kind. [`RecentItem`] keeps the app's name `Untrusted`, as another app wrote it.
@@ -19,8 +19,8 @@
 //! # Does not own
 //!
 //! - The traits (`eileen-platform`, WP0), whose types [`AppEntry`], [`AppKind`], [`RecentItem`] and
-//!   [`FileError`] mirror, but for the app's name, for the adapters to convert; the D-Bus plumbing
-//!   and the bridge the adapters call through (`eileen-dbus-linux`'s, [`DbusError`] re-exported).
+//!   [`FileError`] mirror, but for the app's name, for the adapters to convert; the D-Bus plumbing,
+//!   the bridge and the desktop entry parser (`eileen-dbus-linux`'s, [`DbusError`] re-exported).
 //! - Launching apps that are not D-Bus activatable, and opening files with packaged apps: they need
 //!   `eileen_supervisor::user_launch` and its Linux process model (docs/LINUX.md section 5).
 //! - Ranking recent files, and the media history: the recent-work index (BUILD.md section 2.7).
@@ -51,10 +51,10 @@
 //! # Testing
 //!
 //! - Fast command: `cargo nextest run -p eileen-apps-linux`.
-//! - Layers: unit tests for the formats and the MPRIS values and calls; property tests for the
-//!   desktop entry lists and locale keys; the fuzz target `desktop_entry`, whose seed corpus runs
-//!   as a test; integration tests over `tests/fixtures/` (see its README), the live session, and
-//!   fakes on `eileen-dbus-linux`'s private bus, the adapters' through `Bridge::on_private_bus`.
+//! - Layers: unit tests for the formats and the MPRIS values and calls; the fuzz target
+//!   `desktop_entry` (the parser, then the index), whose seed corpus runs as a test; integration
+//!   tests over `tests/fixtures/` (see its README), the live session, and fakes on
+//!   `eileen-dbus-linux`'s private bus, the adapters' through `Bridge::on_private_bus`.
 //!
 //! # Traps
 //!
@@ -88,7 +88,6 @@ mod error;
 #[doc(hidden)]
 pub mod fuzz_entry;
 mod index;
-mod keyfile;
 mod media;
 mod mpris;
 mod open;
