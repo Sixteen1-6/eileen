@@ -292,6 +292,34 @@ fn a_chatty_child_exits_when_its_caller_only_polls_try_wait() {
     assert_hostile_lines_forwarded(&captured);
 }
 
+/// Once `try_wait` has seen the exit nothing signals the child again: its id, and once its
+/// group is empty the group's id, may belong to another process by then. With nothing left in
+/// the group a `killpg` would fail with `ESRCH`, so an `Ok` shows none was sent.
+#[cfg(unix)]
+#[test]
+fn killing_a_child_after_try_wait_saw_it_exit_signals_nothing() {
+    let dir = TempDir::new("kill-after-reap");
+    let ((), _captured) = test_support::capture(|| {
+        current_thread().block_on(async {
+            let mut child = spawn(&ChildSpec { piped: false, ..helper("stderr", &dir.0) }).unwrap();
+            let polling = async {
+                loop {
+                    if let Some(status) = child.try_wait().unwrap() {
+                        return status;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            };
+            let status = timeout(EXITS_WITHIN, polling).await.expect("the helper exits");
+            assert_eq!(status.code(), Some(101), "the helper's failure comes back");
+            assert_eq!(child.id(), None, "the freed id is forgotten");
+            child.start_kill().expect("a reaped child is not signalled");
+            assert_eq!(child.try_wait().unwrap(), Some(status), "the same status again");
+            forwarded(child.forward_stderr().unwrap()).await;
+        });
+    });
+}
+
 #[test]
 fn a_raw_stderr_pipe_nobody_took_is_forwarded_on_request() {
     let dir = TempDir::new("stderr-raw-forwarded");

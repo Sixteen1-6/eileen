@@ -239,8 +239,9 @@ fn a_core_resumes_muted_with_its_counters() {
         effects.contains(&Effect::Audio(AudioCmd::SetCapture(true))),
         "unmuting starts capture"
     );
-    // The first step also starts speech: `Start`, its load deadline and the HUD's state.
-    assert_eq!(h.core.snapshot().counters.get("effect_seq"), Some(&46), "seq continues from 40");
+    // The first step also turns capture off, for the mute the snapshot held, and starts speech:
+    // `Start`, its load deadline and the HUD's state.
+    assert_eq!(h.core.snapshot().counters.get("effect_seq"), Some(&47), "seq continues from 40");
 }
 
 #[test]
@@ -408,6 +409,35 @@ fn mute_stops_capture_and_nothing_is_spoken_while_muted() {
     assert!(
         effects.contains(&Effect::Emit(BusEvent::MuteChanged { muted: false })),
         "toggled back"
+    );
+}
+
+#[test]
+fn a_core_restarted_muted_turns_capture_off_on_its_first_step() {
+    let mut h = Harness::new();
+    h.step(Input::User(UserInput::SetMute(true)));
+    let snapshot = h.core.snapshot();
+    assert!(snapshot.muted, "the snapshot holds the mute");
+    // A new process, whose audio component captures until the core turns capture off.
+    let mut h = Harness::booting(CoreConfig::default(), Vec::new());
+    h.core = Core::new(CoreConfig::default(), ports(Vec::new()), Some(snapshot));
+    let first = h.step(Input::Playback(PlaybackEvent::DeviceChanged));
+    assert!(first.contains(&Effect::Audio(AudioCmd::SetCapture(false))), "{first:?}");
+    assert!(
+        !first.iter().any(|effect| matches!(
+            effect,
+            Effect::Emit(BusEvent::MuteChanged { .. }) | Effect::Audio(AudioCmd::Earcon(_))
+        )),
+        "the mute did not change, so nothing announces it: {first:?}"
+    );
+    let later = h.step(Input::Playback(PlaybackEvent::DeviceChanged));
+    assert!(!later.contains(&Effect::Audio(AudioCmd::SetCapture(false))), "once: {later:?}");
+    assert!(h.core.turns().muted(), "still muted");
+
+    let (_, first) = Harness::resumed(Harness::new().core.snapshot());
+    assert!(
+        !first.contains(&Effect::Audio(AudioCmd::SetCapture(false))),
+        "a core restarted unmuted leaves capture on: {first:?}"
     );
 }
 

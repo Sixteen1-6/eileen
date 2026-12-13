@@ -227,27 +227,29 @@ to the sender. An entitlement does not replace the user's permission.
 
 ## 6. Testing on macOS
 
-**Before the A0 lane.** After WP12 acceptance 4, land a separate owner-reviewed
-amendment to WP0's `eileen-buildguard`. Its [memory tests](../crates/eileen-buildguard/src/memory.rs)
-read `/proc/vmstat` and `/proc/meminfo`, and its [process test](../crates/eileen-buildguard/src/procs.rs)
-reads `/proc/<pid>/stat` even when CI runs nextest directly. Replace those reads on
-macOS and run `cargo xtask test -p eileen-buildguard` on arm64. Check that real
-memory samples are plausible and the first reading covers the minimum interval.
-Distinguish live from absent PIDs. Verify that cleanup preserves a live holder's
-record and removes an abandoned one. Keep these tests enabled.
+**Before the A0 lane.** The owner-reviewed amendment to WP0's `eileen-buildguard`
+landed as #226. Its [memory source](../crates/eileen-buildguard/src/memory.rs) reads
+Mach VM statistics and swap usage on macOS instead of `/proc/vmstat` and `/proc/meminfo`,
+and its [process check](../crates/eileen-buildguard/src/procs.rs) uses `proc_pidinfo`
+instead of `/proc/<pid>/stat`. `cargo nextest run -p eileen-buildguard` passed all 62
+tests on the owner's arm64 Mac, including plausible real memory samples, a first reading
+that covers the minimum interval, live and absent PIDs, and cleanup that keeps a live
+holder's record and removes an abandoned one. These tests stay enabled.
 
-**Pull requests.** Only after those tests pass, add the blocking job on the
-[`macos-15` arm64 runner][ci] by a separate amendment to WP0's
-[CI workflow](../.github/workflows/ci.yml). Use the existing Rust path selection and
-include the job in `all-green`. Check the host architecture, record the runner image,
-use the pinned Rust toolchain and lockfile, and run the following over the neutral crates
-and every `-mac` crate as it lands.
+**Pull requests.** `ci.yml`'s `logic-macos` job runs on the [`macos-15` arm64 runner][ci],
+added by a separate amendment to WP0's [CI workflow](../.github/workflows/ci.yml). It uses
+the existing Rust path selection and `all-green` waits for it. Its first step fails unless
+the host is arm64 and writes the runner image and macOS build to the run's summary. It uses
+the pinned Rust toolchain and lockfile, saves the `macos` cache key on `main` and runs the
+following over the neutral crates and every `-mac` crate as it lands.
 
 - Build and run clippy with warnings denied, once over all targets and once over the
   libraries and binaries with the features that ship.
 - Run nextest with the CI profile, doc tests and the docs build with warnings denied.
   Use fake services, recorded inputs and owned fixtures. No system prompts, live
   microphone, signed-in vendor session or signing keys belong in this job.
+
+`xtask::workflows::tests::macos` holds the job to this list.
 
 **Caller conformance.** Test each role with fixed peer facts, then repeat over the
 dispatcher sockets and loopback with test processes. Use the correct token for each
@@ -302,17 +304,18 @@ test ends. Use only windows and devices the test created or the owner agreed to.
 
 | Phase | Work in [BUILD.md section 6.14](BUILD.md#614-wp13-macos) | Evidence to record |
 |---|---|---|
-| A0 | This plan and the living file. After WP12 acceptance 4, land the build guard portability amendment before the arm64 CI amendment. | Passing guard tests and a green GitHub-hosted macOS run over neutral and available `-mac` crates. The documents alone leave A0 open. |
+| A0 | This plan and the living file, the build guard portability amendment (#226), then the arm64 CI amendment that adds `logic-macos`. | Passing guard tests and a green GitHub-hosted macOS run over neutral and available `-mac` crates. The documents alone leave A0 open. |
 | A1 | `eileen-shell-mac` implements `SystemMemory`, `MachineIdentity` and `MachineProbe`. Amend the supervisor and validate build guard admission against runtime memory samples. | Trait results, memory and slot decisions under load, stable machine hash and process cleanup after a crash. |
 | A2 | Core Audio, the speech sidecar, the menu-bar item and mute hotkey. | Live S1 on the owner's Mac, both mute checks and the timings in section 6. |
 | A3 | Accessibility grounding and automation, ScreenCaptureKit only where needed, `Apps`, `RecentSources`, HUD and distribution. | Each backend passes its suite on the owner's Mac. Record the refusal tests and a signed, notarized build passing the installation checks. |
 
 ## 8. Work package and dependencies
 
-The owner requested [these documents](wp/WP13-macos.md#progress) in advance.
-The A0 amendments and all later phases wait for the home network timings from
-[WP12 acceptance 4](BUILD.md#613-wp12-mesh-agents-on-every-computer).
-WP13 then runs beside the Windows waves. No other package waits for it. WP0 phase A supplies
+The owner requested [these documents](wp/WP13-macos.md#progress) in advance, and then
+work on every package at once. So the A0 amendments, and the parts of later phases that CI
+can check, go ahead of [WP12 acceptance 4](BUILD.md#613-wp12-mesh-agents-on-every-computer).
+Runs on the owner's Mac (conformance, the signed permission probes and S1) wait for its
+home network timings. WP13 then runs beside the Windows waves. No other package waits for it. WP0 phase A supplies
 the base traits and phase B the machine contracts. Wiring waits for WP2 (runtime),
 WP4 (voice), WP5 (desktop), WP6 (apps) and WP8 (HUD) as each consumer lands.
 The [living file](wp/WP13-macos.md) lists the owned files. Changes to neutral crates,

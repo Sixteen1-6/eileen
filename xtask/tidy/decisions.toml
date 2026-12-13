@@ -1,0 +1,11 @@
+# Check 12 (BUILD.md section 4b.3): decision numbers that an open amendment holds, so the log may
+# skip them until it merges. Each entry names the pull request. Remove an entry once its record is
+# on main or the pull request closes; a later record then takes the next number.
+
+[[held]]
+number = 87
+reason = "pull request #169, the evaluation framework amendment, holds D87 (Evaluation is one framework, built by WP9 from W2)"
+
+[[held]]
+number = 88
+reason = "pull request #169 holds D88 (The live evaluation lane may hold the owner's Claude token, scoped to the run)"

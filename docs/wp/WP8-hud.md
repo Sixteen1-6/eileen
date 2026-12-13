@@ -68,15 +68,79 @@ Every pull request also meets the rules section 6.1 sets for every package.
 
 ## Progress
 
-Not started.
+The renderer probe (the first pull request in BUILD.md's order) needs the owner's Windows PC and
+is still open. The platform-neutral parts that need no window are built ahead of it, on Linux:
+
+- The protocol (#311): `eileen_hud::protocol`, the HUD's reader and writer for both line kinds.
+  A blank line, one over `MAX_LINE_BYTES` without its ending, holding a second line break, not
+  valid JSON throughout, of another version or of the wrong shape, or a state with more than 8
+  jobs or 3 suggestions, is refused whole with an error that never quotes the line. The `hud_line`
+  fuzz entry reads every input both ways and checks that an accepted line writes back to one line
+  that reads the same, with a seed corpus of every `HudInput` kind, two states and seven refused
+  lines, replayed by `it::fuzz_corpus` (acceptance 8 still needs its 10 minute `long.yml` run).
+- The draw list and the layout's first part: `eileen_hud::draw` (two layers, the overlay and the
+  strip, of fills, strokes, text boxes, icons and the strip's hit areas, in physical pixels) and
+  `eileen_hud::layout` (the column in each corner, scaled by DPI and `hud.scale` together, with
+  the strip's mic button, state and level, the indicators row, and both themes), pinned by insta
+  snapshots and checked to stay on its window and the work area at each corner, in both themes,
+  at scales from 50 to 300 percent and DPI from 100 to 250 percent, on work areas down to 200
+  pixels wide, where the whole column scales down to fit.
+- Approvals and jobs: the strip holds every control, so it grows from the mic row with up to
+  three approvals (tier stripe, summary, Allow and Deny, the voice hint and the countdown to the
+  default decline from the HUD's own clock, which `layout` now takes) and a count of the rest,
+  then "Start anyway" for each queued job. The overlay stacks the jobs (ordinal, name, route,
+  status or paused, last line, progress, focus) after the indicators. Snapshots and the sweep
+  cover them; no two hit areas overlap.
+- Speech, the lease and the thumbnail: the strip adds the conversation ring around the mic,
+  the lease countdown, or "You took over, I stopped" with Continue (`ContinueDesktopJobs`), what
+  was heard (greyed with "Not for me? Click if it was" and a `RunHeardLine` hit when not
+  addressed; live words keep their newest part), and the watched window's label and 16:9 DWM
+  thumbnail slot (`Item::Thumbnail`). The overlay adds who holds the input lock, what Eileen is
+  saying in up to three lines, and up to three suggestions under "Try saying". The sweep's
+  crowded state carries all of them.
+  Toward acceptance 1; the intent outline, the Back button, the machine chip, panels and the
+  first run follow.
 
 ## Surprises
 
-None yet.
+- The renderer's interface is WP0's provisional `eileen_platform::HudSurface::draw(&DrawList)`
+  (BUILD.md section 3.4), whose `DrawList` holds only fills, one-line text at a point and images:
+  no layers for the overlay and the strip, no strokes, icons, text boxes or hit areas, and the
+  strip needs the hit areas to turn a physical click into a `HudInput`. The crate table also lets
+  `eileen-hud` depend on `eileen-hud-win` but not on `eileen-platform`, whose trait it drives.
+  The layout's draw list therefore lives in `eileen_hud::draw` for now. Before the HUD process is
+  built, an amendment gives `eileen_platform::DrawList` this shape (or moves it there) and
+  settles how `eileen-hud` reaches the trait.
+
+- BUILD.md section 3.3.6 lists the inputs the core ignores unless physical: approvals, mute
+  changes, draft and line approvals, "start it anyway" and first-run consent. It leaves out
+  `ContinueDesktopJobs`, which lifts the pause after the user took over, and `RunHeardLine`.
+  The HUD sends the `physical` flag with every input either way; whether the core should
+  require it for those two is for the owner.
 
 ## Decisions
 
-None yet.
+- Text is placed in a box with a line limit, and the renderer fits it there with an ellipsis, so
+  the platform-neutral layout needs no font metrics and its snapshots match on every OS. It is
+  drawn from the box's left edge and centred vertically.
+- Without font metrics, a text that may wrap gets its line count from an estimate of 0.6 em
+  per character (`CHAR_EM` in the layout), worked out in device-independent pixels so it does
+  not change with the scale; the renderer still fits and cuts. Live heard words drop their
+  start, not their end, past two estimated lines; a final line keeps its start, so a greyed
+  line shows what a click would run. Text wider than the estimate (CJK, emoji) is cut at the
+  end by the renderer.
+- On the strip, the rows that change most often come last: controls first (the mic, approvals,
+  the lease, queued jobs), then the heard words, which change as they stream, then the
+  thumbnail. Streaming words therefore never move a button under the pointer, and controls
+  keep the room when it is short.
+- With `hud.show_transcript` off the heard line is not drawn at all, greyed lines included;
+  "that was for you" still runs a greyed line by voice.
+- The live thumbnail sits in the strip, where BUILD.md puts the DWM thumbnail, at the strip's
+  far end so a new thumbnail never moves the controls.
+- `hud.scale` is held to 50 to 300 percent and `hud.opacity` to 20 to 100 percent in the
+  layout, whatever value arrives, so a typed setting can neither hide the HUD nor push it off the
+  screen. On a work area too small for the column the scale drops further until it fits. High
+  contrast draws at full opacity.
 
 ## Outcome
 

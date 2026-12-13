@@ -2,8 +2,9 @@
 //! the Claude brain, the warm pool's session lifecycle, the brain benchmark, and the Codex, ACP,
 //! `DeepSeek` and local routes as designed slots. The stream-json parser, each session's spawn
 //! files, the CLI's location, `eileen doctor claude`, the single-session [`ClaudeWorker`] and
-//! [`ClaudeBrain`], and the session endpoints' lifecycle ([`session::endpoints`]) are built. The
-//! component, the pool and the benchmark are still to come.
+//! [`ClaudeBrain`], the session endpoints' lifecycle ([`session::endpoints`]), the model
+//! aliases resolved per CLI version ([`models`]) and the event shape comparison ([`contract`])
+//! are built. The component, the pool and the benchmark are still to come.
 //!
 //! # Owns
 //!
@@ -12,15 +13,17 @@
 //! - The harness [`component`] (the brain's Primary, Spare and Fallback slots, the workers) and
 //!   `eileen bench brain`, `eileen claude` and `eileen doctor claude` ([`cli`]).
 //! - The typed stream-json parser and its mappings to `WorkerEvent` and `BrainEvent`
-//!   ([`stream`]), and the stdio control protocol's lines with the interrupt Eileen writes
-//!   ([`stream::control`]).
+//!   ([`stream`]), the stdio control protocol's lines with the interrupt Eileen writes
+//!   ([`stream::control`]), and the lines' shapes `cargo xtask contract-claude` compares
+//!   ([`contract`]).
 //! - [`SUBAGENT_TOOLS`], the subagent tools every session disallows in v0.1.
 //! - What each Claude session spawns with ([`session`]): its command line, settings file, MCP
 //!   config and environment, the flag constants the nightly CLI drift job reads
 //!   ([`session::CLAUDE_FLAGS`], [`session::CLAUDE_UNLISTED_FLAGS`]), and its endpoints'
 //!   lifecycle over [`SessionEndpoints`] ([`session::endpoints`]).
 //! - Finding the real `claude` executable ([`locate`]): through npm's shim or the native
-//!   installer's layout, with its version and the D77 floor ([`locate::MIN_CLI`]).
+//!   installer's layout, with its version and the D77 floor ([`locate::MIN_CLI`]); and the full
+//!   id each model alias names under that version, kept in `run/models.json` ([`models`]).
 //! - `eileen doctor claude` ([`cli::doctor`]): the CLI found, its version, `claude auth status`
 //!   by exit code, the running sessions' versions and the toolchains a worker sees.
 //! - The `stream_json_line`, `control_message` and `cli_locate` targets in `fuzz_entry`.
@@ -53,12 +56,17 @@
 //!   own exit; `next_event` is cancel-safe; a spec asking for what the driver does not carry out
 //!   yet (snapshots, worktrees, build slots, a job memory limit) is refused
 //!   (`eileen-stub-harness::it::worker`, `worker::claude::tests`).
+//! - `--model` carries only a full id: `session_files` refuses any other model text, the probe
+//!   takes the id from its first `system/init` and kills the process there, and
+//!   `run/models.json` counts only for the CLI version it was written under
+//!   (`models::tests`, `eileen-stub-harness::it::models`).
 //! - A session's endpoints are opened before each spawn with the role `shim_role` gives, into
 //!   a copy of its spec; a refused `open` spawns and closes nothing, and `close` follows every
 //!   end of a process whose `open` succeeded (`session::endpoints` and its tests).
 //! - A stream-json line longer than `stream::MAX_LINE_BYTES` is malformed before it is parsed,
 //!   an unknown `type` is `Unknown`, and a tool's input is redacted by the `Redactor` string by
-//!   string before it is serialized and leaves the parser, at most 2 KB (`stream::tests`, and the
+//!   string before it is serialized and leaves the parser, at most 2 KB; the same line's shapes
+//!   stay within `contract`'s caps (`stream::tests`, `contract::tests`, and the
 //!   `stream_json_line` fuzz target).
 //! - An interrupt is written only when `system/init` offers it, at most
 //!   `stream::control::MAX_OPEN_REQUESTS` are open at once, and a `control_response` settles
@@ -115,7 +123,8 @@
 //!   against `eileen-stub-harness`, the CLI's location against fake npm and native layouts in a
 //!   temporary folder, `ClaudeWorker` against the stub in `eileen-stub-harness::it::worker`
 //!   (there because Cargo names the stub's binary only to its own package's tests), the
-//!   endpoints' lifecycle against a fake registry (`session::endpoints::tests`), the doctor
+//!   endpoints' lifecycle against a fake registry (`session::endpoints::tests`), the event
+//!   shapes against every harness script (`contract::tests`), the doctor
 //!   against a scripted probe runner, its supervised runner against
 //!   this test binary run again as a chatty child
 //!   (`cli::doctor::tests::the_supervised_runner_reads_a_real_child_to_its_exit`: exit code,
@@ -155,7 +164,7 @@
 //!   arrives, so both drivers get readiness from the `initialize` and `mcp_status` control
 //!   requests, which it answers before any user line, and the D77 memory check runs at the
 //!   first turn's init (the amendment of 2026-11-01, #161). The core binds on
-//!   `WorkerEvent::Init` until the follow-up `wp3/worker-ready` adds `WorkerEvent::Ready` and
+//!   `WorkerEvent::Init` until the follow-up `wp3/worker-ready` sends `WorkerEvent::Ready` and
 //!   `WorkerEvent::Refused` and moves the core's bind to `Ready`, so a live job does not bind
 //!   until then (`FIXME(#5)` in `worker` and `worker::claude`).
 //! - The CLI's `initialize` reply carries the signed-in account, so the shared driver checks
@@ -204,9 +213,11 @@
 
 mod brain;
 pub mod cli;
+pub mod contract;
 #[doc(hidden)]
 pub mod fuzz_entry;
 pub mod locate;
+pub mod models;
 pub mod session;
 pub mod stream;
 mod worker;

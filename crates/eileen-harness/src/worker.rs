@@ -96,7 +96,7 @@ impl WorkerDriver for ClaudeWorker {
         let pid = self.cli.start(&spec, &self.cfg, &self.redactor).await?;
         self.bound = false;
         self.gave_init = false;
-        // FIXME(#5) The core binds on Ready once wp3/worker-ready adds it (section 3.3.8).
+        // FIXME(#5) The core binds on Ready once wp3/worker-ready sends it (section 3.3.8).
         Ok(WorkerSession { session: spec.session, pid })
     }
 
@@ -147,14 +147,14 @@ impl WorkerDriver for ClaudeWorker {
             }
             match self.cli.next(&self.redactor, None).await? {
                 Output::Exited { code } => return Some(WorkerEvent::Exited { code }),
-                Output::Line { line, pid } => {
+                Output::Line(line) => {
                     if matches!(line, Line::Init(_)) {
                         if self.gave_init {
                             continue;
                         }
                         self.gave_init = true;
                     }
-                    self.pending.extend(stream::worker_events(line, pid));
+                    self.pending.extend(stream::worker_events(line));
                 }
             }
         }

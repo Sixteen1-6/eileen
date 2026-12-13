@@ -1,0 +1,35 @@
+# The maker of each app in Eileen's app index, and the reverse-DNS namespaces that maker
+# publishes MCP servers under (BUILD.md section 2.5, "Who published it").
+#
+# This file is the only source of `from_app_vendor`. A registry entry is from the app's maker
+# only when its server name's namespace is one listed here for that app, or a sub-namespace of
+# one (`com.adobe.photoshop` under `com.adobe`), because the registry verifies a domain
+# namespace through DNS or HTTP proof for that domain. GitHub namespaces (`io.github.<user>`)
+# are never listed: anyone can open a GitHub account with a maker's name.
+#
+# Each key is an app-index key. `name` is the maker's name as Eileen says it ("not by Blackmagic
+# Design"). Namespaces are lowercase, two or more labels, written as the registry writes them.
+
+[resolve]
+name = "Blackmagic Design"
+namespaces = ["com.blackmagicdesign"]
+
+[premiere]
+name = "Adobe"
+namespaces = ["com.adobe"]
+
+[photoshop]
+name = "Adobe"
+namespaces = ["com.adobe"]
+
+[word]
+name = "Microsoft"
+namespaces = ["com.microsoft"]
+
+[excel]
+name = "Microsoft"
+namespaces = ["com.microsoft"]
+
+[explorer]
+name = "Microsoft"
+namespaces = ["com.microsoft"]

@@ -426,15 +426,15 @@ mod tests {
     }
 
     #[test]
-    fn macos_slot0_checks_both_free_swap_and_pageins() {
-        let decide = |free_swap, pageins| {
-            let pages = MacPages { free: 131_072, pageins, ..MacPages::default() };
+    fn macos_slot0_checks_both_free_swap_and_swapins() {
+        let decide = |free_swap, swapins| {
+            let pages = MacPages { free: 131_072, swapins, ..MacPages::default() };
             macos_slot0(&pages, 5, free_swap)
         };
         assert_eq!(decide(2 << 30, 1_562), Decision::Admit { jobs: 2 }, "at the headroom floor");
         assert!(
             matches!(decide(2 << 30, 1_563), Decision::Refuse(Reason::Paging { .. })),
-            "one more pagein puts the average over 5,000 KB/s"
+            "one more swapin puts the average over 5,000 KB/s"
         );
         assert!(
             matches!(decide((2 << 30) - 1, 0), Decision::Refuse(Reason::Headroom { .. })),
