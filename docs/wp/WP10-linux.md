@@ -388,9 +388,9 @@ the user's later changes, on 2026-12-13. Still open:
 - `notifications.rs`'s own mapping of the server's error names (`already_gone`) moves into
   `DbusError`'s mappings.
 - zbus 6.5.0 (#203): BUILD.md section 4.1's `zbus` pin and comment, and the
-  `zbus::Executor::spawn` ban in both `clippy.toml` files and section 4b.2, which names a type
-  zbus 6 no longer has (clippy warns that the path does not resolve), change in the amendment
-  #204 stacked on it. The ban moves to `zbus::Connection::spawn`, public though `#[doc(hidden)]`,
+  `zbus::Executor::spawn` ban in the three `clippy.toml` files (root, `xtask/`,
+  `crates/eileen-core/`) and section 4b.2, which names a type zbus 6 no longer has (clippy warns
+  that the path does not resolve), change in the amendment #204 stacked on it. The ban moves to `zbus::Connection::spawn`, public though `#[doc(hidden)]`,
   which on the tokio backend is a bare `Handle::spawn` with the same reason. The drafts #94,
   #111, #112 and #116 move to zbus 6 when they next merge `main`.
 - A read-only file system (`EROFS`) is `Io` in both `FileError` and `AutostartError`; if it should
