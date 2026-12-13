@@ -5,7 +5,7 @@
 use eileen_contracts::bus::BusEvent;
 use eileen_contracts::connectors::{SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{ActivityEvent, Effect, Input, UserInput};
-use eileen_contracts::harness::WorkerEvent;
+use eileen_contracts::harness::{HookDecision, HookReply, WorkerCmd, WorkerEvent, WorkerRefusal};
 use eileen_contracts::ids::{Personal, TurnId};
 use eileen_contracts::jobs::MemoryPressure;
 use eileen_contracts::speech::{SpeechCmd, TurnEndReason, VoiceEvent};
@@ -244,6 +244,81 @@ fn a_speech_process_that_crashes_at_each_heartbeat_is_restarted_with_backoff() {
         )),
         "each crash is an exit with a code"
     );
+}
+
+#[test]
+fn a_worker_binds_on_ready_and_checks_its_first_turn_before_a_write() {
+    let mut world = ready("default");
+    world.script_brain(
+        BrainReply::text(&["Sure. "]).dispatching("the hello file", "create hello.txt"),
+    );
+    say(&mut world, 1, "Eileen, create a file called hello dot txt");
+    settle(&mut world, 5_000);
+    let mut workers = world.inputs().iter().filter_map(|record| {
+        if let Input::Worker(session, event) = &record.input {
+            Some((*session, record.mono, event))
+        } else {
+            None
+        }
+    });
+    let (session, ready_at, WorkerEvent::Ready { .. }) = workers.next().unwrap() else {
+        panic!("the session must be ready before it can write its first init");
+    };
+    let (started, init_at, WorkerEvent::Init { .. }) = workers.next().unwrap() else {
+        panic!("the bound task must give a checked init");
+    };
+    assert_eq!(session, started);
+    let binds: Vec<_> = world
+        .effects()
+        .iter()
+        .filter_map(|e| {
+            let Effect::Worker(s, WorkerCmd::Bind(_)) = &e.body else { return None };
+            Some((*s, e.mono))
+        })
+        .collect();
+    assert_eq!(binds, [(session, ready_at)], "exactly one bind on readiness");
+    assert!(init_at > ready_at, "the first turn follows the bind");
+    assert!(
+        world.effects().iter().any(|e| matches!(
+            e.body,
+            Effect::Hook(s, HookReply::PreToolUse { decision: HookDecision::None, .. })
+                if s == session && e.mono >= init_at
+        )),
+        "the write passes after init"
+    );
+}
+
+#[test]
+fn a_worker_refused_in_place_of_ready_never_binds_and_fails_once() {
+    let mut world = ready("default");
+    world.script_brain(
+        BrainReply::text(&["Sure. "]).dispatching("the hello file", "create hello.txt"),
+    );
+    say(&mut world, 1, "Eileen, create a file called hello dot txt");
+    let deadline = world.now_ms() + 5_000;
+    let session = loop {
+        let input = world.advance(deadline - world.now_ms()).expect("a worker starts");
+        if let Input::Worker(session, WorkerEvent::Ready { .. }) = input {
+            break session;
+        }
+        step(&mut world, input);
+    };
+    let reason = WorkerRefusal::EileenNotConnected;
+    step(&mut world, Input::Worker(session, WorkerEvent::Refused { reason }));
+    settle(&mut world, 5_000);
+    assert!(
+        !world.effects().iter().any(|e| matches!(e.body, Effect::Worker(_, WorkerCmd::Bind(_))))
+    );
+    let failures: Vec<_> = world
+        .published()
+        .iter()
+        .filter_map(|event| {
+            let BusEvent::JobFailed { error, .. } = &event.body else { return None };
+            Some(error.as_str())
+        })
+        .collect();
+    assert_eq!(failures, ["the worker could not reach Eileen's tools"]);
+    assert_eq!(world.eileen_use().workers, 0, "the exit freed the session");
 }
 
 #[test]

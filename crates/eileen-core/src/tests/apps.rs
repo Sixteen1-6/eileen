@@ -9,7 +9,7 @@ use eileen_contracts::ids::JobId;
 use eileen_contracts::jobs::{JobKind, JobStatus};
 use serde_json::json;
 
-use super::jobs::{finished, init, tool_reply};
+use super::jobs::{finished, tool_reply, worker_ready};
 use super::steering::{accepted_all, announcements, control, replies, row, start, starts};
 use super::{Harness, ask_brain, done, events};
 
@@ -123,7 +123,7 @@ fn the_focus_and_a_route_word_pass_over_an_apps_own_render() {
     let (research, _) = start(&mut h, "research", "the price check");
     let (_, report) = start(&mut h, "general", "the report");
     let render_job = opened(&mut h, "r1");
-    h.step(Input::Worker(report, init()));
+    h.step(Input::Worker(report, worker_ready()));
     h.step(Input::Worker(report, finished()));
     assert!(row(&h, research).focus, "the focus passes over the newer render");
     assert!(!row(&h, render_job).focus, "which the user did not ask for");
