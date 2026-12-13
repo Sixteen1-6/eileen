@@ -78,6 +78,10 @@ build slot on the owner's Mac while other work ran. The guard now counts swap-in
 A1 started on 2026-12-13 with `eileen-shell-mac`: `SystemMemory` by the guard's macOS
 formula and `MachineIdentity` from the platform UUID through `gethostuuid`, both through
 libSystem alone. The crate is Apple silicon only, since the layouts it reads are arm64's.
+`MachineProbe` follows: the processor's performance levels as efficiency classes, the
+OS build, memory, the data volume and the CPU load, again through libSystem. The GPU,
+power, displays, Low Power Mode and disk media are named in `degraded` until a framework
+is linked.
 
 ## Surprises
 
