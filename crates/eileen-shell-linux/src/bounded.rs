@@ -4,10 +4,10 @@
 //! answered `DeadlineExceeded` and the read is left to its thread, which ends when the read does,
 //! if ever: a read that a network file server or a FUSE daemon holds cannot be interrupted.
 //!
-//! [`OneRead`] runs reads of one kind one at a time, which `eileen-apps-linux`'s blocking pool
-//! does for its reads: from the moment a read starts until it ends, any other call waits for it
-//! within its own deadline rather than start another, so a hang keeps one thread however often
-//! it is asked, and however the calls overlap.
+//! [`OneRead`] runs reads of one kind one at a time (where `eileen-apps-linux` limits hung reads
+//! to the size of a pool its caller gives): from the moment a read starts until it ends, any
+//! other call waits for it within its own deadline rather than start another, so a hang keeps
+//! one thread however often it is asked, and however the calls overlap.
 //!
 //! # Traps
 //!

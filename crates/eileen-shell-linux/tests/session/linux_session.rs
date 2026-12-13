@@ -1,9 +1,9 @@
 //! The shell crate on the session's real services: `ShellHost` through `LinuxShell`, and the
 //! clients behind it where the trait does not show what they did, and `MachineProbe` through
 //! `LinuxMachineProbe`. On the system bus: logind, `UPower` and power-profiles-daemon; on the
-//! session bus: the notification server and the Inhibit portal. What the tests share: the shell they test, a runtime of the test's own with a
-//! connection to the system bus, to see what logind did, and a guard that sets the power profile
-//! back.
+//! session bus: the notification server and the Inhibit portal. What the tests share: the shell
+//! they test, a runtime of the test's own with a connection to the system bus, to see what logind
+//! did, and a guard that sets the power profile back.
 //!
 //! - A test of the shell makes its own bridge with `Bridge::start()`, as the core makes one, and
 //!   a test of a client gives it connections of the test's own. The profile runs the tests one at
