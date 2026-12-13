@@ -1,15 +1,16 @@
 //! Scenarios from real use (BUILD.md sections 3.3.14, 3.3.16 and 4.8): saving one from the
 //! flight recorder, the automatic local scenarios, `check`, `bless`, `stale`, sharing with
 //! generalisation and redaction, submitting through the contributor's own `gh`, and the
-//! real-desktop runner. Shipped, so contributors can share from the first slice. A stub until WP2
-//! builds it.
+//! real-desktop runner. Shipped, so contributors can share from the first slice. The CLI
+//! remains a stub while WP2 builds it.
 //!
 //! # Owns
 //!
 //! - `eileen scenario` ([`cli`]), every form but `replay`, which it passes to `eileen-replay`.
 //! - The real-desktop runner: fixtures, steps through the test endpoint, transcript injection
 //!   or `WavSource`, expectations through the replay matcher, `ci_factor` timing.
-//! - The `scenario_file` fuzz target's entry (`fuzz_entry`).
+//! - The `scenario_file` fuzz entry, which checks privacy reports and typed round trips for
+//!   scenario TOML and replay JSON lines.
 //!
 //! # Does not own
 //!

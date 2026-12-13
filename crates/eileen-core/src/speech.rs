@@ -1,7 +1,7 @@
 //! Eileen speaking (BUILD.md sections 2.2 and 2.8): starting an utterance, carrying out what the
 //! turn-taking machine asks for, the conversation window that opens when she stops, mute, and
-//! the announcements that wait for a quiet moment. What she cannot say aloud, while muted or
-//! while speech is down, goes to the HUD's line instead (section 6.3).
+//! the announcements that wait for a quiet moment. What she cannot say aloud during a call,
+//! while muted or while speech is down goes to the HUD's line instead.
 
 use eileen_contracts::bus::{BusEvent, SpeakCause};
 use eileen_contracts::core_io::{AudioCmd, Effect};
@@ -23,18 +23,19 @@ const NS_PER_MS: u64 = 1_000_000;
 const STOP_WAIT_NS: u64 = 100 * NS_PER_MS;
 
 /// One request can be waiting for the prefix, the cut word or the floor. A new request
-/// interrupts it just as it would a reply that had already started.
+/// interrupts it just as it would a reply that had already started. A "go on" asked during a
+/// call keeps to the HUD even if the call ends before the stop report.
 pub(crate) enum AfterStop {
     Brain(Live),
     Say { turn: TurnId, cause: SpeakCause, text: String },
-    GoOn(TurnId),
+    GoOn { turn: TurnId, during_call: bool },
 }
 
 impl AfterStop {
     pub(crate) const fn turn(&self) -> TurnId {
         match self {
             Self::Brain(live) => live.turn,
-            Self::Say { turn, .. } | Self::GoOn(turn) => *turn,
+            Self::Say { turn, .. } | Self::GoOn { turn, .. } => *turn,
         }
     }
 }
@@ -76,9 +77,8 @@ struct Ended {
 }
 
 impl Core {
-    /// Says `text` whole: it is cut into clauses and closed at once. While Eileen cannot speak
-    /// (muted, or speech is down) it goes to the HUD instead; nothing is said while another
-    /// utterance holds the floor.
+    /// Cuts `text` into clauses and closes it at once. While Eileen cannot speak it goes to
+    /// the HUD instead. Nothing is said while another utterance holds the floor.
     pub(crate) fn say(
         &mut self,
         cx: &mut Cx<'_>,
@@ -86,7 +86,7 @@ impl Core {
         cause: SpeakCause,
         text: &str,
     ) -> Option<SpeakId> {
-        if !self.can_speak() {
+        if !self.can_speak() || owner.turn.is_some_and(|turn| self.turns.heard_during_call(turn)) {
             self.hud.show(owner, text);
             return None;
         }
@@ -203,7 +203,9 @@ impl Core {
         if self.current.take().is_some_and(|current| current.show_rest)
             && let Some(rest) = self.turns.rest()
         {
-            // More of the reply may have reached the HUD while the stop was in flight.
+            // A mute or a call cut playback short. More of the reply may have reached the HUD
+            // while the stop was in flight, or earlier because speech went down: the part the
+            // device had yet to play goes in front of it.
             self.hud.lead(owner, rest);
         }
         self.last_spoken =
@@ -221,7 +223,7 @@ impl Core {
                 AfterStop::Say { cause, text, .. } => {
                     self.say(cx, Owner::turn(turn), cause, &text);
                 }
-                AfterStop::GoOn(_) => self.go_on(cx, turn),
+                AfterStop::GoOn { during_call, .. } => self.go_on(cx, turn, during_call),
             }
             self.spans.close_turn_if_done(turn);
         }
@@ -248,21 +250,47 @@ impl Core {
         self.apply(cx, out);
     }
 
-    /// Mutes or unmutes: capture stops or starts, an earcon plays at the change, and nothing is
-    /// spoken while muted. What the user had not heard of an utterance muting stopped goes to
-    /// the HUD, and when it was the reply in flight, the rest of the reply follows it there.
-    pub(crate) fn set_mute(&mut self, cx: &mut Cx<'_>, muted: bool) {
-        let mut out = Vec::new();
-        if muted {
-            self.partial = None;
-            if let Some(speak) = self.turns.speaking() {
-                if let Some(current) = self.current.as_mut() {
-                    current.show_rest = true;
-                }
-                self.brain_reply_on_hud(speak);
-            }
+    /// Ignore late events for a turn cut off by mute, speech loss or a newer turn.
+    pub(crate) fn retire_hearing(&mut self) {
+        if let Some(open) = self.turns.end_of_turn() {
+            self.handled.first_time(open);
         }
-        self.turns.set_mute(muted, &mut out);
+        self.partial = None;
+    }
+
+    /// Mute and calls cut Eileen off mid-sentence. Once the device reports its final position,
+    /// what the user had not heard goes to the HUD, and when it was the reply in flight, the
+    /// rest of the reply follows it there. A stop already owed keeps its rest for "go on".
+    fn silence_to_hud(&mut self) {
+        if let Some(speak) = self.turns.speaking() {
+            if let Some(current) = self.current.as_mut() {
+                current.show_rest = true;
+            }
+            self.brain_reply_on_hud(speak);
+        }
+    }
+
+    /// Muting stops capture and Eileen. A call command is confirmed only on the HUD.
+    pub(crate) fn set_mute(&mut self, cx: &mut Cx<'_>, muted: bool, during_call: bool) {
+        if muted {
+            self.retire_hearing();
+            self.silence_to_hud();
+        }
+        let mut out = Vec::new();
+        self.turns.change_mute(muted, during_call, &mut out);
+        self.apply(cx, out);
+    }
+
+    /// Another app took or released the microphone. Taking it stops playback and synthesis
+    /// without changing capture or the user's mute; the speech ring may now replay call audio.
+    pub(crate) fn set_mic_in_use_elsewhere(&mut self, cx: &mut Cx<'_>, in_use: bool) {
+        if in_use {
+            self.replay_may_include_call = true;
+            self.partial = None;
+            self.silence_to_hud();
+        }
+        let mut out = Vec::new();
+        self.turns.set_mic_in_use_elsewhere(in_use, &mut out);
         self.apply(cx, out);
     }
 
@@ -276,7 +304,9 @@ impl Core {
             Due::Never => {}
             Due::At(at) => self.timers.set(cx, TimerKind::Announce, at),
             Due::Now => {
-                if let Some(next) = self.announcements.pop() {
+                if let Some(summary) = self.announcements.take_summary() {
+                    self.say(cx, Owner::default(), SpeakCause::Announcement, &summary);
+                } else if let Some(next) = self.announcements.pop() {
                     self.say(cx, Owner::job(next.job), SpeakCause::Announcement, &next.text);
                 }
             }
