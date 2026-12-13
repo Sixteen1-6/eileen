@@ -68,7 +68,16 @@ Every pull request also meets the rules section 6.1 sets for every package.
 
 ## Progress
 
-Not started.
+The renderer probe (the first pull request in BUILD.md's order) needs the owner's Windows PC and
+is still open. The platform-neutral parts that need no window are built ahead of it, on Linux:
+
+- The protocol: `eileen_hud::protocol`, the HUD's reader and writer for both line kinds.
+  A blank line, one over `MAX_LINE_BYTES` without its ending, holding a second line break, not
+  valid JSON throughout, of another version or of the wrong shape, or a state with more than 8
+  jobs or 3 suggestions, is refused whole with an error that never quotes the line. The `hud_line`
+  fuzz entry reads every input both ways and checks that an accepted line writes back to one line
+  that reads the same, with a seed corpus of every `HudInput` kind, two states and seven refused
+  lines, replayed by `it::fuzz_corpus` (acceptance 8 still needs its 10 minute `long.yml` run).
 
 ## Surprises
 
