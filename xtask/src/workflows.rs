@@ -1,9 +1,12 @@
-//! Config assertions over `.github/workflows/` and `.config/nextest.toml` that no command checks:
-//! how the jobs that save rust-cache, and every job that restores what they save, keep the cache
-//! usable, how the test jobs keep insta's pending snapshots from a failed run out of the tree and
-//! in the run's artifact, every changed one from a single run, and that clippy lints the
-//! configuration that ships as well as every target. The Mesh fixtures run the shell steps that
-//! choose and enforce the lanes, including the aggregate that blocks a merge on a failure.
+//! Config assertions over `.github/workflows/`, `.config/nextest.toml` and the manifests' lints
+//! that no command checks: how the jobs that save rust-cache, and every job that restores what they
+//! save, keep the cache usable, how the test jobs keep insta's pending snapshots from a failed run
+//! out of the tree and in the run's artifact, every changed one from a single run, that clippy
+//! lints the configuration that ships as well as every target, and check 11's configuration: the
+//! root manifest's `missing_docs` lint, which every member inherits, and the doc step that denies
+//! warnings. The Mesh fixtures run the shell steps that choose and enforce the lanes, including the
+//! aggregate that blocks a merge on a failure. CI runs these tests like any other, so a later edit
+//! that drops or changes one of these steps fails the pull request that makes it.
 
 #[cfg(all(test, unix))]
 pub(crate) use tests::bash_step;
@@ -14,6 +17,7 @@ mod tests {
     #[cfg(unix)]
     mod mesh;
     mod pending;
+    mod public_docs;
 
     const CI: &str = include_str!("../../.github/workflows/ci.yml");
     const TOOLCHAIN: &str = include_str!("../../rust-toolchain.toml");
