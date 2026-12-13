@@ -813,8 +813,12 @@ name = "eileen-apps"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "eileen-contracts",
  "ort",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]
@@ -868,6 +872,7 @@ version = "0.0.0"
 dependencies = [
  "eileen-dbus-linux",
  "eileen-platform",
+ "eileen-stdx",
  "proptest",
  "rustix",
  "tokio",
@@ -970,6 +975,9 @@ name = "eileen-desktop"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "eileen-contracts",
+ "eileen-platform",
+ "proptest",
  "thiserror 2.0.21",
 ]
 
@@ -1044,6 +1052,10 @@ name = "eileen-hud"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "eileen-contracts",
+ "insta",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -1076,6 +1088,14 @@ name = "eileen-mcp"
 version = "0.0.0"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "eileen-mesh"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1131,6 +1151,7 @@ name = "eileen-runtime"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "eileen-buildguard",
  "eileen-contracts",
  "eileen-core",
  "eileen-platform",
@@ -1141,6 +1162,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "toml",
  "tracing",
 ]
 
@@ -1149,8 +1171,12 @@ name = "eileen-scenarios"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "eileen-contracts",
  "eileen-replay",
+ "eileen-trace",
+ "serde_json",
  "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]
@@ -1225,8 +1251,10 @@ dependencies = [
  "clap",
  "eileen-contracts",
  "ort",
+ "realfft",
  "sherpa-onnx",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

@@ -458,7 +458,7 @@ fn ci_keeps_pending_snapshots() {
     let problems = pending_snapshot_problems(CI);
     assert!(problems.is_empty(), "ci.yml loses pending snapshots: {problems:#?}");
     let testing = test_jobs(CI);
-    for name in ["logic-linux", "logic-linux-2404", "windows-test"] {
+    for name in ["logic-linux", "logic-linux-2404", "logic-macos", "windows-test"] {
         assert!(testing.contains(&name), "{name} runs tests: {testing:?}");
     }
 }
@@ -525,5 +525,8 @@ fn one_failed_run_writes_every_changed_snapshot() {
             }
         }
     }
-    assert!(runs >= 3, "logic-linux, logic-linux-2404 and windows-test run nextest: {runs} runs");
+    assert!(
+        runs >= 4,
+        "logic-linux, logic-linux-2404, logic-macos and windows-test run nextest: {runs} runs"
+    );
 }

@@ -315,14 +315,16 @@ jobs:
         # dates as fresh, so dating only some entries, or each at its own moment, would make
         # restored build scripts and their dependents rebuild. Only main's runs save, and
         # rust-cache saves after the last step, so this is the last step and runs only there.
+        # `touch -t` with local time is the form GNU, Git Bash and macOS's BSD touch all read;
+        # BSD touch has no `-d @seconds`.
         if: success() && github.ref == 'refs/heads/main'
         shell: bash
         run: |
-          stamp="$(date +%s)"
+          stamp="$(date +%Y%m%d%H%M.%S)"
           for dir in target/debug/build target/debug/.fingerprint target/debug/deps; do
             if [ -d "$dir" ]; then
-              find "$dir" -exec touch -c -d "@$stamp" -- {} +
-              echo "$dir: dated $(find "$dir" | wc -l) files and folders to @$stamp"
+              find "$dir" -exec touch -c -t "$stamp" -- {} +
+              echo "$dir: dated $(find "$dir" | wc -l) files and folders to $stamp"
             fi
           done
 
@@ -395,11 +397,122 @@ jobs:
         if: success() && github.ref == 'refs/heads/main'
         shell: bash
         run: |
-          stamp="$(date +%s)"
+          stamp="$(date +%Y%m%d%H%M.%S)"
           for dir in target/debug/build target/debug/.fingerprint target/debug/deps; do
             if [ -d "$dir" ]; then
-              find "$dir" -exec touch -c -d "@$stamp" -- {} +
-              echo "$dir: dated $(find "$dir" | wc -l) files and folders to @$stamp"
+              find "$dir" -exec touch -c -t "$stamp" -- {} +
+              echo "$dir: dated $(find "$dir" | wc -l) files and folders to $stamp"
+            fi
+          done
+
+  logic-macos:
+    name: logic-macos
+    needs: plan
+    if: needs.plan.outputs.rust == 'true'
+    # WP13's lane on Apple silicon (MACOS.md section 6): the neutral crates and every `-mac`
+    # crate, built, linted and tested as logic-linux does, without the simulator's seeds, which
+    # run the core against simulated parts and no OS service. `macos-15` is an arm64 image; the
+    # first step fails on any other architecture, so a label change cannot quietly test Intel.
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      # Pending snapshots, as in logic-linux.
+      INSTA_UPDATE: new
+      INSTA_PENDING_DIR: ${{ github.workspace }}/target/insta-pending
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the architecture and record the runner image
+        run: |
+          arch="$(uname -m)"
+          echo "Runner image $ImageOS $ImageVersion, macOS $(sw_vers -productVersion) build $(sw_vers -buildVersion), $arch" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$arch" != arm64 ]; then
+            echo "::error::logic-macos tests Apple silicon, and this runner is $arch"
+            exit 1
+          fi
+      - name: Install the toolchain rust-toolchain.toml pins
+        run: rustup toolchain install --no-self-update && rustup show active-toolchain
+      - name: Keep only the pinned toolchain, so the cache key does not follow the runner image
+        # rust-cache hashes `rustc -vV` of every installed toolchain into its key (config.ts,
+        # getRustVersions). The image's own stable toolchain changed the Linux key when an image
+        # update moved it, and the next run found no cache at all. Every run of this job does this,
+        # pull requests included, so they compute the key that main saved.
+        shell: bash
+        run: |
+          pinned="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
+          if [ -z "$pinned" ]; then
+            echo "::error file=rust-toolchain.toml::no channel line to read the pinned version from"
+            exit 1
+          fi
+          rustup default "$pinned"
+          installed="$(rustup toolchain list --quiet)"
+          for toolchain in $installed; do
+            case "$toolchain" in
+              "$pinned"-*) ;;
+              *) rustup toolchain uninstall "$toolchain" ;;
+            esac
+          done
+          rustup toolchain list
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: macos
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+        with:
+          tool: cargo-nextest@0.9.148
+      - name: Clippy, warnings denied
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Clippy of the shipped configuration, warnings denied
+        # As in logic-linux: without --all-targets, the features only dev-dependencies turn on
+        # stay out, so this lints what eileen-cli links.
+        run: cargo clippy --workspace --locked -- -D warnings
+      - name: Tests
+        run: cargo nextest run --workspace --locked --profile ci
+      - name: Doc tests
+        run: cargo test --workspace --doc --locked
+      - name: Docs, warnings denied
+        # The `cfg(target_os = "macos")` items' docs and links are built only here. The `-linux`
+        # and `-win` crates compile empty on macOS, and their crate docs link items that exist
+        # only on their own OS, so they are documented on their own lanes.
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          excluded=()
+          for crate in crates/*-linux crates/*-win; do
+            excluded+=(--exclude "${crate#crates/}")
+          done
+          cargo doc --workspace --no-deps --locked "${excluded[@]}"
+      - name: Keep the test report and the pending snapshots
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logic-macos-junit
+          path: |
+            target/nextest/ci/junit.xml
+            target/insta-pending/
+          include-hidden-files: true
+          if-no-files-found: ignore
+      - name: Date the cached dependency artifacts to this save
+        # On a restore that is not a full match, rust-cache deletes the entries of these folders
+        # whose date is more than a week old (restore.ts, then cleanup.ts rmExcept with
+        # checkTimestamp). Artifacts carried from key to key keep their first build's date, so a
+        # Cargo.toml or Cargo.lock change a week later rebuilt 107 to 245 crates. Every file and
+        # folder below them gets one and the same date: cargo rebuilds a unit whose dependency's
+        # output is newer than its own (fingerprint/mod.rs, StaleDependency) and counts equal
+        # dates as fresh, so dating only some entries, or each at its own moment, would make
+        # restored build scripts and their dependents rebuild. Only main's runs save, and
+        # rust-cache saves after the last step, so this is the last step and runs only there.
+        # `touch -t` with local time is the form GNU, Git Bash and macOS's BSD touch all read;
+        # BSD touch has no `-d @seconds`.
+        if: success() && github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          stamp="$(date +%Y%m%d%H%M.%S)"
+          for dir in target/debug/build target/debug/.fingerprint target/debug/deps; do
+            if [ -d "$dir" ]; then
+              find "$dir" -exec touch -c -t "$stamp" -- {} +
+              echo "$dir: dated $(find "$dir" | wc -l) files and folders to $stamp"
             fi
           done
 
@@ -462,14 +575,16 @@ jobs:
         # dates as fresh, so dating only some entries, or each at its own moment, would make
         # restored build scripts and their dependents rebuild. Only main's runs save, and
         # rust-cache saves after the last step, so this is the last step and runs only there.
+        # `touch -t` with local time is the form GNU, Git Bash and macOS's BSD touch all read;
+        # BSD touch has no `-d @seconds`.
         if: success() && github.ref == 'refs/heads/main'
         shell: bash
         run: |
-          stamp="$(date +%s)"
+          stamp="$(date +%Y%m%d%H%M.%S)"
           for dir in target/debug/build target/debug/.fingerprint target/debug/deps; do
             if [ -d "$dir" ]; then
-              find "$dir" -exec touch -c -d "@$stamp" -- {} +
-              echo "$dir: dated $(find "$dir" | wc -l) files and folders to @$stamp"
+              find "$dir" -exec touch -c -t "$stamp" -- {} +
+              echo "$dir: dated $(find "$dir" | wc -l) files and folders to $stamp"
             fi
           done
 
@@ -545,28 +660,30 @@ jobs:
         # dates as fresh, so dating only some entries, or each at its own moment, would make
         # restored build scripts and their dependents rebuild. Only main's runs save, and
         # rust-cache saves after the last step, so this is the last step and runs only there.
+        # `touch -t` with local time is the form GNU, Git Bash and macOS's BSD touch all read;
+        # BSD touch has no `-d @seconds`.
         if: success() && github.ref == 'refs/heads/main'
         shell: bash
         run: |
-          stamp="$(date +%s)"
+          stamp="$(date +%Y%m%d%H%M.%S)"
           for dir in target/debug/build target/debug/.fingerprint target/debug/deps; do
             if [ -d "$dir" ]; then
-              find "$dir" -exec touch -c -d "@$stamp" -- {} +
-              echo "$dir: dated $(find "$dir" | wc -l) files and folders to @$stamp"
+              find "$dir" -exec touch -c -t "$stamp" -- {} +
+              echo "$dir: dated $(find "$dir" | wc -l) files and folders to $stamp"
             fi
           done
 
   prune-caches:
     name: prune-caches
-    # Each lockfile change leaves a superseded generation of the four rust-cache entries (1.0
+    # Each lockfile change leaves a superseded generation of the five rust-cache entries (1.0
     # to 1.25 GB) until it goes seven days unread, which kept the repository over its 10 GB
-    # cache limit, where GitHub evicts. After main's four jobs have saved, keep the newest
+    # cache limit, where GitHub evicts. After main's five saving jobs, keep the newest
     # entry of each shared key and delete the rest. The Linux desktop lane restores the `linux`
     # entry, so the older entry it matched while it kept the image's stable toolchain goes too;
     # it matches again once it keeps only the pinned one (FIXME(#144), tracked by
     # xtask::workflows::tests). Other caches, such as that lane's packages, are never touched.
     # Not an all-green need: it is upkeep, and only runs where nothing waits for it.
-    needs: [logic-linux, logic-linux-2404, windows-clippy, windows-test]
+    needs: [logic-linux, logic-linux-2404, logic-macos, windows-clippy, windows-test]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -578,14 +695,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          for shared in linux linux-2404 win-clippy win-test; do
+          for shared in linux linux-2404 macos win-clippy win-test; do
             # The key prefix alone would also match a later key such as `linux-fuzz`, so only
-            # entries whose next part is rust-cache's OS name count, newest first, and the first
-            # of those is kept.
+            # entries whose next part is rust-cache's OS name (Node's os.type()) count, newest
+            # first, and the first of those is kept.
             superseded="$(gh cache list --ref refs/heads/main --key "v0-rust-$shared-" \
               --sort created_at --order desc --limit 1000 --json id,key \
               --jq '.[] | "\(.id) \(.key)"' |
-              { grep -E "^[0-9]+ v0-rust-$shared-(Linux|Windows_NT)-" || true; } |
+              { grep -E "^[0-9]+ v0-rust-$shared-(Linux|Darwin|Windows_NT)-" || true; } |
               tail -n +2)"
             if [ -z "$superseded" ]; then
               echo "$shared: nothing superseded"
@@ -603,7 +720,7 @@ jobs:
 
   all-green:
     name: all-green
-    needs: [plan, hygiene, mesh, logic-linux, logic-linux-2404, windows-clippy, windows-test]
+    needs: [plan, hygiene, mesh, logic-linux, logic-linux-2404, logic-macos, windows-clippy, windows-test]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

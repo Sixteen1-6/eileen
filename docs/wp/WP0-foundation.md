@@ -30,6 +30,10 @@ records when they exist.
 | 7 | `wp0/ci-pending-snapshots` | Pull request #133, merged on 2026-11-07 as f56604e, after a rebase that day onto `main` with #139 that moved its tests into `xtask::workflows::tests`; alone on that `main`, they failed in run 42386485533 and passed with the workflow change in run 42386891065. Throwaway probes, both reverted: runs 41268772719 and 41269051828 showed both test jobs keeping a new `.snap.new` and an inline `.pending-snap`; run 41270636534 showed both writing them under `target/insta-pending` and uploading them, the unreferenced-snapshot check passing, and `hygiene` failing on two pending files committed to the tree. It merged before `wp0/machine-contracts`, which takes its pinned snapshots from CI by this route. Its review's fixes follow in pull request #176, from the same branch, and its amendment of sections 4.6, 4.7, 4b.3 and 6.1 in pull request #177 |
 | 8 | `wp0/ci-cache-fresh` | Pull request #139, merged on 2026-11-01 as 833ab4c, from the CI measurements of that day: cached dependency artifacts kept fresh across key misses, and superseded caches pruned. Throwaway probes, reverted, ran the steps that only run on `main` in runs 41310530260 and 41314107974. Its amendment, pull request #143, merged on 2026-11-07 as 499c945, and its follow-up amendment, pull request #170, merged on 2026-11-07 as c05fa14 |
 | 9 | `wp0/machine-contracts` | Pull request #191 supplies the machine profile contracts and fixtures for WP1, WP2, WP4, WP7, WP8, WP10 and WP13 (section 2.16, decision D76). Acceptance 13 passed on 3573cea. The 2026-12-12 merge of `main` at 105f6a3 needs a fresh CI run. |
+| 10 | `wp0/public-docs-fixture` | Check 11's fixture for acceptance 8, from 2026-12-12: the config assertion `workflows::tests::public_docs` (the lint on, every member inheriting it, the doc step denying warnings and blocking `all-green`, each rule failing alone on a fixture) and the end-to-end `it::public_docs`, `cargo doc` with ci.yml's flags over a scratch crate with the workspace's lints, failing on one undocumented public function and passing it documented. It takes about a second, so it runs on every pull request instead of waiting for `nightly.yml` |
+| 11 | `claude/project-thread-o80c2e` | Check 12 for acceptance 8, from 2026-12-13: `lint-repo` parses `docs/DECISIONS.md` against the grammar of its records, with a failing fixture for each rule in `lint_repo::decisions::tests`. Amendment #284 first moved D77's open parts inside its Status note, the one record of 92 outside the grammar |
+| 12 | `claude/project-thread-o80c2e` | `cargo xtask tidy denylist-add`, from 2026-12-13: names on standard input become salted hashes in `xtask/tidy/denylist.toml`, which check 6 then denies, with fixtures in `xtask::tidy::tests`. The list stays empty until the owner seeds it |
+| 13 | `claude/project-thread-o80c2e` | Check 29's `lint-repo` half for acceptance 8, from 2026-12-13: every numbered section of `docs/PLAYBOOK.md` without numbered subsections cites a research report, a decision record or a dated primary source, and every relative link resolves, with fixtures in `lint_repo::playbook::tests`. Amendment #325 first cited sources in the four sections that had none |
 
 `wp0/ci-bootstrap` holds the workspace root with the pins of section 4.1, the configuration of
 section 4b, `ci.yml` (`plan`, `hygiene`, `logic-linux`, `windows-clippy`, `windows-test`,
@@ -234,10 +238,62 @@ which failed on its second case (`-6.481044486608049e-108` read back one unit in
 off), passed with `-p eileen-record` added to the same command, and passed alone with #157's root
 entry. Since #194, the test's pass in CI depends on the root entry alone.
 
+`wp0/desktop-result-contracts` gives WP5 a result type for each of the 28 operations on the
+18 desktop tools. In `eileen-contracts`, `tools::desktop::output_schemas()` indexes the schemas
+by tool name and operation tag for recipe references and schema hashes. The desktop snapshot
+pins the result definitions and each operation's self-contained schema. The text walk starts
+at each result because `ToolResult.output` wraps an opaque JSON value. Integration tests check
+the operation tags against the inputs, keep private browser hosts out of results, distinguish
+window states and new or reused app windows for undo, and enforce the volume range in both
+directions on the wire.
+
+Check 12 (`xtask/src/lint_repo/decisions.rs`) reads the decision log line by line. After the
+title and introduction, every `## ` heading is a record's, `## D<n>. <title>`, and every line of a
+record is in one of its fields: a top-level bullet `- <Field>: ...`, then indented lines and
+nested bullets. The fields come in the order Date, Status, Supersedes and Amends (both optional),
+Decision, Why, Consequences, Source, each once and none empty. The Date is `YYYY-MM-DD`. The
+Status is `accepted`, `proposed` or `superseded by D<n>`, then optionally `; amended by D<n>`,
+with lists joined by `, ` and `and` and notes in parentheses, which may nest. Every `D<n>` that
+stands as a word outside fenced code, in a heading's title or a field, names a record of the log.
+Numbers are sequential, each record one above the last, except across numbers that
+`xtask/tidy/decisions.toml` lists as held, each with the pull request that holds it. An open
+amendment holds its numbers until it merges: D87 and D88 belong to #169, and D89 to D94 merged
+after it opened, so the file lists 87 and 88. A typed jump such as D940 for D95 still fails. The
+check is not in CI yet, like the rest of `lint-repo`.
+
+`cargo xtask tidy denylist-add` (`xtask/src/tidy.rs`) reads names from standard input, one per
+line, and adds the salted SHA-256 of each to `xtask/tidy/denylist.toml` with the hash check 6
+uses, so a listed name fails `lint-repo` in the text check 6 scans and the list never holds it. It
+takes no arguments, so a name never lands in shell history, and no error repeats an argument. It
+refuses by line number alone a line that check 6 could never match (no words, or more than its
+longest phrase) and a line that is not UTF-8 or holds `?`, U+FFFD or a control character, the
+marks a shell's re-encoding leaves, which would otherwise store the hash of a fragment. It keeps
+the file's leading comment, refuses a list with a comment elsewhere that a rewrite would drop,
+writes through a staging file only when something was added, and reports counts (added, already
+listed, repeated in the input), never names. Seeding the real entries still waits for the owner,
+who says each name in chat for an agent to pipe in on the owner's machine; this file will then
+record how many entries were added.
+
+Check 29 (`xtask/src/lint_repo/playbook.rs`) reads the playbook's numbered sections. One with no
+numbered subsection holds the claims, so it needs a citation of the kinds section 4b.6 names: a
+link to a Markdown report under `docs/research/`, a link to a decision record
+(`DECISIONS.md#d<n>-...`), or a web link whose text gives the date it was read, or that sits in
+a list item or table row with the date. A chapter's opening paragraph and the unnumbered parts
+(how to use it, contents, references) need none, and a link to BUILD.md or OWNER-DIRECTION.md
+is context, not a citation. Every relative link, citation or not, resolves to a file or folder
+and, for a Markdown file, to a heading's anchor as GitHub forms it. A fence that never closes is
+reported, since nothing after it is read. External links wait for check 5's nightly link
+checker.
+
 `wp12/node-lane` amends WP0's workflow and xtask for [Mesh](../BUILD.md#613-wp12-mesh-agents-on-every-computer).
 The lane skips its checks until the subtree arrives. The import needs the retained package
 tests, `mesh/eileen/license-check.mjs` and the `mesh-hosts` selector in `lint-repo` to pass.
 The workflow fixtures exercise both events and the aggregate before the import.
+
+WP13's A0 amendment adds `logic-macos` to WP0's workflow on the `macos-15` arm64 image
+([MACOS.md](../MACOS.md) section 6), with the `macos` cache key and its pending snapshots.
+Every saving job now dates its cached artifacts with `touch -t`, which macOS's BSD `touch`
+accepts. `xtask::workflows::tests::macos` checks the job against `logic-linux`.
 
 `wp0/machine-contracts` (pull request #191) lays the machine profile's foundations of section 2.16
 as one pull request, so the lanes that read and write the profile build against fixed shapes:
@@ -641,6 +697,10 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   otherwise `sherpa-onnx-sys`'s build script downloads it unchecked and without retries.
   `deny.toml` also bans `zip` everywhere but under `sherpa-onnx-sys`, so D78's three advisory
   ignores cannot cover a `zip` that arrives some other way.
+- serde's derived `Deserialize` reads a struct from a JSON array as well as from an object, and
+  the array leaves out the field names, so a body read within its kind's limit can outgrow it
+  when written back (#227). The speech codec reads a `Hello` only as the object section 3.3.7
+  gives (`eileen-contracts::speech::codec::tests::a_hello_is_read_only_from_a_token_object`).
 
 ## Decisions
 

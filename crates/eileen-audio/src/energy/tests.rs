@@ -1,4 +1,9 @@
-use super::{Canceller, EnergyDetector, EnergyWindow, ONSET_WINDOWS, WINDOW, WindowAssembler};
+use eileen_contracts::ids::SpeakId;
+use eileen_contracts::speech::VoiceEvent;
+
+use super::{
+    Canceller, EnergyDetector, EnergyFallback, EnergyWindow, ONSET_WINDOWS, WINDOW, WindowAssembler,
+};
 use crate::aec::{CHUNK, ChunkReport, Reference};
 use crate::ring::CaptureFlags;
 
@@ -238,4 +243,116 @@ fn assembling_windows_allocates_nothing() {
     });
     assert_eq!(counted, allocation_counter::AllocationInfo::default(), "no allocation or free");
     assert_eq!(windows, 62, "a window every 3.2 chunks");
+}
+
+#[test]
+fn fallback_counts_quiet_windows_and_wraps_during_and_before_speech() {
+    let speak = SpeakId::from_parts(1, 1);
+    let mut fallback = EnergyFallback::new();
+    // Two runs separated by a quiet window. Make the edges exact even where a chunk
+    // straddles two windows. The first window of playback is numbered 1.
+    let mut events = Vec::new();
+    for chunk in 0..(265 * WINDOW / CHUNK) {
+        let audio = std::array::from_fn(|i| {
+            let window = (chunk * CHUNK + i) / WINDOW + 1;
+            if matches!(window, 254..=257 | 259..=261) { 0.05 } else { 0.0 }
+        });
+        if let Some(event) = fallback.push(&audio, &audio, report(false, false), Some(speak), false)
+        {
+            events.push((chunk + 1, event));
+        }
+    }
+    let expected = [(254, 254), (255, 255), (256, 0), (257, 1), (259, 3), (260, 4), (261, 5)].map(
+        |(place, window)| {
+            let at_chunk = (place * WINDOW).div_ceil(CHUNK);
+            (at_chunk, VoiceEvent::BargeInWindow { speak, window, prob_pct: 100 })
+        },
+    );
+    assert_eq!(events, expected, "each speech window as soon as its last sample arrives");
+}
+
+#[test]
+fn fallback_tracks_playback_across_connections_but_starts_each_outage_fresh() {
+    let speak = SpeakId::from_parts(1, 1);
+    let mut fallback = EnergyFallback::new();
+    let mut feed_chunk = |level, connected| {
+        let audio = [level; CHUNK];
+        fallback.push(&audio, &audio, report(false, false), Some(speak), connected)
+    };
+    // Start with a quiet floor and part of a loud window, then reconnect. Even the
+    // partially filled window must be gone at the next disconnect.
+    for chunk in 0..819 {
+        let level = if chunk < 4 { 0.0 } else { 0.05 };
+        assert_eq!(feed_chunk(level, chunk >= 6), None);
+    }
+    // Playback has lasted 8,190 ms (255 full windows and 30 ms). The next five windows
+    // set a loud floor, then five quiet ones let it drop. Counting the entire last
+    // chunk instead of just the completed window would put some events a window ahead.
+    for chunk in 0..32 {
+        assert_eq!(feed_chunk(if chunk < 16 { 0.05 } else { 0.0 }, false), None);
+    }
+    let events: Vec<_> = (0..16).filter_map(|_| feed_chunk(0.05, false)).collect();
+    assert_eq!(
+        events,
+        [10, 11, 12, 13, 14].map(|window| VoiceEvent::BargeInWindow {
+            speak,
+            window,
+            prob_pct: 100,
+        })
+    );
+}
+
+#[test]
+fn fallback_only_interrupts_the_current_utterance() {
+    let first = SpeakId::from_parts(1, 1);
+    let next = SpeakId::from_parts(1, 2);
+    let mut fallback = EnergyFallback::new();
+    let mut feed_chunk = |playing, level, learning| {
+        let audio = [level; CHUNK];
+        fallback.push(&audio, &audio, report(learning, false), playing, false)
+    };
+    // The room sets the floor before playback. Speech without an utterance has no target.
+    for chunk in 0..16 {
+        assert_eq!(feed_chunk(None, if chunk < 8 { 0.0 } else { 0.05 }, false), None);
+    }
+    // Count the five windows while AEC3 learns, but report none. Leave a partial
+    // window behind when the next utterance takes over.
+    for _ in 0..16 {
+        assert_eq!(feed_chunk(Some(first), 0.05, true), None);
+    }
+    let events: Vec<_> = (0..6).filter_map(|_| feed_chunk(Some(first), 0.05, false)).collect();
+    assert_eq!(events, [VoiceEvent::BargeInWindow { speak: first, window: 6, prob_pct: 100 }]);
+    for _ in 0..3 {
+        assert_eq!(feed_chunk(Some(next), 0.05, false), None);
+    }
+    assert_eq!(
+        feed_chunk(Some(next), 0.05, false),
+        Some(VoiceEvent::BargeInWindow { speak: next, window: 1, prob_pct: 100 })
+    );
+    for _ in 0..8 {
+        assert_eq!(feed_chunk(None, 0.05, false), None);
+    }
+    // The same utterance resumes 120 ms after it began. Its first complete window
+    // after the pause ends at 152 ms, in place 4, with no samples from the pause.
+    let resumed: Vec<_> = (0..4).filter_map(|_| feed_chunk(Some(next), 0.05, false)).collect();
+    assert_eq!(resumed, [VoiceEvent::BargeInWindow { speak: next, window: 4, prob_pct: 100 }]);
+}
+
+#[test]
+fn fallback_allocates_nothing_even_when_the_connection_changes() {
+    let speak = SpeakId::from_parts(1, 1);
+    let mut emitted = 0;
+    let counted = allocation_counter::measure(|| {
+        let mut fallback = EnergyFallback::new();
+        for connected in [false, true, false] {
+            for chunk in 0..32 {
+                let audio = [if chunk < 16 { 0.0 } else { 0.05 }; CHUNK];
+                let event =
+                    fallback.push(&audio, &audio, report(false, false), Some(speak), connected);
+                emitted += u32::from(event.is_some());
+            }
+        }
+    });
+    assert_eq!(counted, allocation_counter::AllocationInfo::default(), "no allocation or free");
+    assert_eq!(emitted, 10, "five speech windows during each outage");
 }

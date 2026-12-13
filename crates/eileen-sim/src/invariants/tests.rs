@@ -323,3 +323,5 @@ fn invariant_13_fails_on_a_turn_without_its_id() {
 }
 
 mod audio;
+mod jobs;
+mod rows;

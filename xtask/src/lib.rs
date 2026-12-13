@@ -7,11 +7,11 @@
 //! - The command line, its exit codes (0 pass, 1 findings, 2 usage or IO, 75 no build slot) and
 //!   the guard's use: one slot per command, the re-check, the waiting report and the guard's
 //!   log (`guard`, over `eileen-buildguard`).
-//! - `lint-repo` (checks 1, 2, 4, 6, 10, 14 and 16 with `xtask/tidy/*.toml`, and `mesh-hosts`
-//!   with `xtask/data/mesh-denied-hosts.txt`) and `pr-meta` (checks 7, 8, 30 and the fix half of
-//!   19), with the path classes of section 4.6.
+//! - `lint-repo` (checks 1, 2, 4, 6, 10, 12, 14, 16 and 29 with `xtask/tidy/*.toml`, and
+//!   `mesh-hosts` with `xtask/data/mesh-denied-hosts.txt`) and `pr-meta` (checks 7, 8, 30 and
+//!   the fix half of 19), with the path classes of section 4.6.
 //! - `check`, `test`, `clippy`, `build`, `insta`, `ci`, `pre-push`, `sim`, `setup`, `slots`,
-//!   `desktop-lock`, `fetch-native` (the native table) and `lock`.
+//!   `desktop-lock`, `fetch-native` (the native table), `lock` and `tidy denylist-add`.
 //!
 //! # Does not own
 //!
@@ -41,6 +41,8 @@
 //!   binaries alone, which lints the configuration that ships, without the features only
 //!   dev-dependencies turn on (test
 //!   `workflows::tests::clippy_lints_the_shipped_configuration_as_well_as_every_target`).
+//! - Check 11 stays on: every member inherits `missing_docs`, and CI's doc step denies warnings
+//!   (tests in `workflows::tests::public_docs`, each rule also shown failing on a fixture).
 //! - Every failure names its check or step, where it is, the fix and the command to rerun.
 //!
 //! # Boundaries
@@ -58,6 +60,7 @@
 //!   fake memory and a manual clock, and scratch git repositories (they need `git` on `PATH`).
 //!   On Unix, the Mesh workflow fixtures run the shell steps with `timeout`, Bash and `jq`.
 //! - `it::fuzz_corpus` replays the Mesh host parser's seeds through `fuzz_entry::mesh_hosts`.
+//! - `it::public_docs` runs rustdoc over a scratch crate with the workspace's lints (check 11).
 //! - A bug here starts as a fixture test: a tree, description or memory reading misjudged.
 //!
 //! # Traps
@@ -89,6 +92,7 @@ mod machine;
 mod pr_meta;
 mod repo;
 mod sha256;
+mod tidy;
 mod workflows;
 
 /// Entry points shared by the Linux fuzz targets and corpus replay on every OS.
@@ -161,6 +165,9 @@ where
         Ok(cli::Command::DesktopLock(options)) => machine::desktop_lock(options, out),
         Ok(cli::Command::FetchNative(options)) => machine::fetch_native(options, out),
         Ok(cli::Command::Lock) => machine::lock(out),
+        Ok(cli::Command::TidyDenylistAdd) => {
+            tidy::denylist_add(&repo_root(), &mut io::stdin().lock(), tidy::interactive(), out)
+        }
         Ok(cli::Command::Later { name, when }) => {
             writeln!(
                 out,
