@@ -781,6 +781,7 @@ const fn label(input: &Input) -> &'static str {
         Input::Settings(_) => "settings",
         Input::Store(_) => "store",
         Input::Timer(_) => "timer",
+        Input::Machine(_) => "machine",
     }
 }
 

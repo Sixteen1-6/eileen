@@ -17,11 +17,13 @@ unsafe = "forbid"
 clap.workspace = true
 eileen-contracts.workspace = true
 eileen-core.workspace = true
+eileen-platform.workspace = true
 eileen-rt.workspace = true
 eileen-stdx.workspace = true
 eileen-trace.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+toml.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

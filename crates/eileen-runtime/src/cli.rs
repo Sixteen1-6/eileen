@@ -1,7 +1,9 @@
 //! The commands of BUILD.md section 3.5 that `eileen-runtime` implements, which `eileen-cli`
 //! dispatches here: `run`, `say`, `status`, `jobs`, `about`, `setup`, `doctor` (every check but
 //! `claude`), `voice` (forwarded to `eileen-speech.exe`), `trace`, `logs`, `incident`, `debug`,
-//! `mcp-probe` and `bench`. A stub until WP2 builds them: each says it is not built yet.
+//! `mcp-probe` and `bench`. Only `incident show` runs so far.
+
+pub(crate) mod incident;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -24,6 +26,28 @@ pub enum CliError {
         /// The command as the user typed it, without its arguments.
         command: &'static str,
     },
+    /// No user data directory can be located.
+    #[error("Cannot find Eileen's data directory. Set EILEEN_DATA_DIR.")]
+    NoDataDir,
+    /// There are no incident bundles with both a manifest and a diagnostic lane.
+    #[error("No incident has been captured yet.")]
+    NoIncident,
+    /// The bundle could not be read. Paths can contain personal data.
+    #[error("Could not read the incident ({0}).")]
+    IncidentRead(std::io::ErrorKind),
+    /// The manifest does not parse or names another incident. The parser's message is dropped
+    /// because it could quote the user's note.
+    #[error("The incident manifest is invalid or its ID does not match the directory.")]
+    InvalidManifest,
+    /// One of the bundle's files exceeds the reader's memory budget.
+    #[error("The incident's {0} is too large to summarise.")]
+    IncidentTooLarge(&'static str),
+    /// The diagnostic lane is empty or damaged.
+    #[error("The incident's events.jsonl contains no readable spans or events.")]
+    NoDiagnostics,
+    /// The summary could not be written to standard output.
+    #[error("Could not print the incident summary ({0}).")]
+    IncidentOutput(std::io::ErrorKind),
 }
 
 /// `eileen run`: start everything.
@@ -133,7 +157,8 @@ pub struct TraceArgs {
 pub enum IncidentCommand {
     /// List the incidents.
     List,
-    /// Summarise one incident.
+    /// Summarise the latest captured incident.
+    #[command(arg(clap::Arg::new("target").value_parser(["last"])))]
     Show,
     /// Capture an incident now.
     Capture,
@@ -207,8 +232,11 @@ pub const fn logs() -> Result<(), CliError> {
 }
 
 /// Runs `eileen incident`.
-pub const fn incident(_command: Option<IncidentCommand>) -> Result<(), CliError> {
-    not_built("eileen incident")
+pub fn incident(command: Option<IncidentCommand>) -> Result<(), CliError> {
+    match command {
+        Some(IncidentCommand::Show) => incident::show(),
+        _ => not_built("eileen incident"),
+    }
 }
 
 /// Runs `eileen debug`.

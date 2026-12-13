@@ -148,14 +148,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
   as the core's announcement and wants capture off within one 10 ms frame. `Turns::set_mute`
   now announces an unmute before its earcon, so no earcon sounds inside a mute. A world keeps
   an audio trace (inputs, effects, and each callback's samples while the device holds an
-  utterance and the first callback after) only when a test asks (`World::record_audio`), and `eileen-sim::it::barge_in`
+  utterance and the first callback after) for tests and replays of invariant 3
+  (`World::record_audio`). `eileen-sim::it::barge_in`
   shows acceptance 4 through the real core: onset to silence within 96 ms plus one callback,
   the heard prefix the brain is told equal to the scripted sentence cut at the samples handed
   to the device, and a backchannel that resumes from the exact paused sample, with invariants
-  2, 3 and 9 holding over each trace. It also asserts two gaps as they are today, with
-  `FIXME`: a stop with no pause first tells a prefix a character short (#151), and Eileen keeps
-  speaking while another app uses the microphone (#152). The nightly hook: `nightly.yml` is not
-  on `main` yet, so WP0 phase B's nightly job runs
+  2, 3 and 9 holding over each trace. The two gaps it first asserted with a `FIXME`, a stop
+  with no pause first telling a prefix a character short (#151) and Eileen speaking on while
+  another app uses the microphone (#152), are both closed below. The nightly hook:
+  `nightly.yml` is not on `main` yet, so WP0 phase B's nightly job runs
   `EILEEN_EXHAUSTIVE_DEPTH=8 cargo nextest run -p eileen-sim --profile nightly -E 'test(/turn::exhaustive/)'`;
   the test reads the variable (`eileen_sim::exhaustive::DEPTH_ENV`) and runs depth 6 without
   it.
@@ -242,11 +243,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   seven days and after a job is dropped, ordinals after a child is dropped),
   `eileen-core::lifecycle::tests::*`, and `eileen-core::tests::jobs::*` (acceptance 14, the
   restart, speech going down and up with a job running, slugs, the folder a coding job works
-  in, cancel by name and ordinal). Still open: acceptance 3's other half, a reference model
-  driving `Core::step` itself (dispatch, the worker's `Init`, `TurnDone` and `Exited`, cancel,
-  a restart from `snapshot()`) and checking its `JobUpsert` rows and `Job*` events, which comes
-  with fan-out, when the core runs more than one job; and the simulator's checks of invariants
-  4, 5 and 12 (a simulated core restart in the world, every persisted row against the graph).
+  in, cancel by name and ordinal). The `Core::step` half of acceptance 3 follows below in
+  `wp1/job-model`.
 - `wp1/job-steering` (#165, merged): section 6.3's jobs, second half. The core runs many jobs
   at once (at most 16 live worker sessions, `job::MAX_LIVE`). `jobs_dispatch` takes `fanout` 1
   to 8: a fan-out is a parent job with no session, which takes the focus, and one child per
@@ -285,8 +283,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-sim::it::jobs::*`: three parallel jobs side by side with a steer and a cancel, and a
   fan-out of three whose agent two moves to a stronger model and which ends once, the bases
   of `scenarios/jobs/`'s three parallel jobs and reroute. Still open from section 6.3's jobs:
-  acceptance 3's other half (a reference model driving `Core::step` with many jobs), the
-  simulator's checks of invariants 4, 5 and 12, narration for the focus job, the one spoken
+  the simulator's checks of invariants 4, 5 and 12, narration for the focus job, the one spoken
   sentence on how a compete run's results differ (it needs the brain's completion turn; the
   parent says Eileen's own count until then), worktrees for a coding fan-out's children
   (`FIXME(#5)`), and the scenarios themselves once `eileen-replay`'s scenario mode runs them.
@@ -338,32 +335,109 @@ Every pull request also meets the rules section 6.1 sets for every package.
   3.3.4 maps a turn's source to `CancelSource` in an exhaustive match (`Scenario` and
   `FirstRun` as `Voice`, no variant for `ClaudeSession`, `JobEvent` and `Connector`), says a
   cancel from a CLI turn is recorded as `Voice` today as well as a typed one, and keeps a
-  provisional D79 line. The code and its tests are in items 2 and 4 of Next.
+  provisional D79 line. Item 4 of Next covers the source of a cancel.
+- `wp1/mic-in-use-elsewhere` (#152): section 2.8's call rule. On `MicInUseElsewhere(true)`,
+  `Turns` stops playback and cancels synthesis. Capture and the user's mute setting stay as
+  they were. Only speech beginning with the name or a calibrated alias reaches the resolver.
+  Its transcript stays off the bus and out of job overrides, even across microphone release.
+  The HUD shows the unheard words and the rest of the reply. The routing cue stays until the
+  first clause arrives. A delayed mute stops capture with only the HUD as confirmation.
+  The latest job notice uses the job row when the reply line is busy. Three counters keep
+  completions, failures and jobs Eileen lost track of for one summary after release and a
+  second of quiet. `MicInUseElsewhere(false)` allows new speech when unmuted and ready.
+  The core tests are in `tests::calls`, `tests::router`, `announce::tests`, `addressee::tests`
+  and `turn::tests`. In `eileen-sim::it::barge_in` playback stops, unnamed and trailing-name
+  commands do nothing, an alias works on replay after a crash and a fresh request plays aloud.
+  The world checks invariant 9 by turn ID at every step, even without an audio trace.
+  `world::tests::invariant_9_catches_a_silent_route_without_a_leading_name` injects a bad
+  fast-path route. The regressions `muted-call-partial.toml` and `muted-call-speech-end.toml`
+  cover a second start after unmute for an ID first seen while muted. The new step in
+  `turn::exhaustive` alternates taking and releasing the microphone. Invariant 9 catches
+  continued playback on the next tick.
+- `wp1/heard-prefix-stopped` (#151) covers a stop between playback reports. Muting or
+  interrupting still stops playback and cancels synthesis at once. The device's `Stopped`
+  position sets the character count, the prefix for the next brain turn and the rest for
+  "go on" or the HUD. A confirmed pause already gives the exact position.
+  `eileen-core::turn::tests` covers a stop across clauses and a stale drain. The world tests
+  in `it::barge_in` check mute and a one-window interruption against the device's callbacks
+  with invariants 2, 3 and 9. Both played "Rivers car" where the last `Played` covered only
+  "Rivers ca". Replaying `regressions/heard-prefix-151.toml` runs the device's callbacks
+  between recorded inputs. Substituting the last periodic position fails invariant 3.
+  The world also holds back a stop report through the deadline and checks that a reply
+  shown while muted stays on the HUD after unmuting.
+- The exhaustive bench confirms a pause through `Turns::device_paused` just as the core
+  does. Both paused starts settle an interruption before the stop report. A pause before
+  the first clause is ready holds it at sample zero, the case the depth 8 search found.
+  The search hashes the drain boundary and the text left for "go on", which excludes a
+  fully heard last word. Across the five starts the depth 6 totals change from 4,388 states
+  and 31,955 inputs on `main` to 4,435 states and 32,318 inputs. Both decision deadlines
+  still fire 11 times each. Depth 8 covers 16,755 states and 163,086 inputs.
+- Merging `main` into `wp1/mic-in-use-elsewhere` after #236 joins the call rule to the stop
+  report. A call stops playback and cancels synthesis at once, as a mute does, and marks the
+  reply in flight. Once `Stopped` or the 100 ms deadline fixes the position, the unheard part
+  leads the HUD and the rest of the reply follows it there. A stop already owed when the call
+  starts keeps its rest for "go on", and the request waiting on it answers on the HUD. A call
+  turn waiting for the stop report keeps its words only until the brain turn is sent, and its
+  thinking cue outlasts release. A "go on" asked during a call stays on the HUD even when the
+  report arrives after release.
+  `tests::calls::a_call_stops_playback_and_moves_the_unheard_reply_to_the_hud` now waits for
+  the report, `turn::tests::a_call_cancels_a_pause_and_blocks_new_speech_and_earcons_until_release`
+  settles an unconfirmed pause through it, and four tests cover the combination:
+  `tests::calls::a_call_starting_while_a_stop_report_is_owed_answers_the_waiting_request_on_the_hud`,
+  `tests::calls::a_call_request_waiting_for_a_stop_report_keeps_its_cue_across_release`,
+  `tests::calls::a_go_on_during_a_call_stays_on_the_hud_when_the_stop_report_comes_after_release`
+  and `eileen-sim::it::barge_in::a_call_while_a_stop_report_is_owed_keeps_the_exact_prefix_and_the_reply_silent`.
+  `regressions/heard-prefix-151.toml` gains a `SpeechStarted` before each final, since the
+  core now routes a final only for the turn it is hearing. The microphone step meets the
+  bench's pause acknowledgment and its hashed drain boundary and rest, so the two paused
+  starts reach more states at depth 6: Speaking 1,435 to 1,437 states, Paused 1,919 to 1,957
+  states and 14,904 to 15,024 inputs, PausedDecisionDue 2,120 to 2,222 states and 16,596 to
+  17,436 inputs. Idle and DuckedDecisionDue are unchanged. Across the five starts the totals
+  go from 7,617 states and 57,240 inputs on this branch, and 4,435 and 32,318 on `main`
+  without the microphone step, to 7,759 states and 58,200 inputs.
+- `wp1/job-model` covers the pronoun rules of #190. In `tests::steering`, "cancel it"
+  heard 3 s after a report announcement cancels the report at 12 s, even if the user adds
+  "Eileen, please" at 9 s. In `eileen-sim::world::pronouns`, a stalled brain handles
+  "Eileen, could you cancel it?" and the continuation while the hotel search keeps focus.
+  Until the core announces progress, the simulator's tests enable `eileen-core`'s
+  `testing` feature to queue the report's line for playback. In `lifecycle::tests`,
+  "the coding job" asks which of two fan-outs, then picks the parent when one of its
+  agents has the focus.
+  `eileen-core::it::job_model::the_core_agrees_with_the_reference_model` drives
+  `Core::step` through dispatch, fan-out, `Init`, `TurnDone`, `Exited`, steer, reroute,
+  cancel and a restart from `snapshot()`. It checks the job events, persisted rows and
+  worker commands in order and the jobs in each snapshot. The registry and core tests
+  share the model's graph, naming, retention and restart rules (acceptance 3).
+  `a_restored_job_keeps_its_slug_after_eviction` checks that four eight-agent fan-outs
+  displace the restored parser job without freeing `parser-fix`.
+- `wp1/job-deadlines`: invariant 4 in the world's check after every step, from item 2 of Next
+  (`eileen-sim::invariants::jobs`). Every job the core accepts ends once: one terminal event and a
+  saved row in the same terminal state, and a row saved again after the end keeps that state. It
+  ends within a minute of its acceptance (`JOB_DEADLINE_MS`) plus 10 s for the supervisor's kill
+  (`KILL_BOUND_MS`). The job contract gives a deadline only to approvals, so the minute is the
+  simulator's, and the core keeps no job deadline of its own: a worker slower than a minute breaks
+  the invariant. A running job that a worker runs (not a fan-out's parent, an app task, an `Act` or
+  a `Replay` job) is never without its live session for more than one 5 s heartbeat timeout
+  (`HUNG_KILL_MS`). Tests: `eileen-sim::invariants::tests::jobs::*` (hand-built traces: an end past
+  the deadline even while queued, a terminal event without its row or with another state, two
+  terminal events, a row changed after the end, a job saved before it was accepted or accepted
+  twice, a running job whose session is gone for over 5 s, and which jobs need a session) and
+  `eileen-sim::it::jobs::a_worker_that_outlasts_the_job_deadline_breaks_invariant_4`. Workers send
+  no heartbeat, so the timeout is the sidecars', and the 10 s kill bound is borrowed from the core's
+  wait after `HangDumpThenKill`, since the core never kills a worker. Still open from item 2: the
+  simulator's checks of invariants 5 and 12, and, once a simulated job waits on an approval, a
+  deadline that counts from the approval's own.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
      of a named command spoken while the speech process restarts and acted on once from the
      replay; WP4's first part added `SpeechStarted.replayed` (#136).
-  2. `wp1/job-model`: acceptance 3's other half, `tests/it/job_model.rs` driving `Core::step`
-     with many jobs (dispatch and fan-out, `Init` or `Ready`, `TurnDone` and `Exited`, steer,
-     reroute, cancel, a restart from `snapshot()`) against the reference model's rows and
-     events, and the simulator's checks of invariants 4, 5 and 12 with a core restart in the
-     world. This pull request, or whichever WP1 pull request touches `control.rs` or
-     `lifecycle` first, also takes two fixes from review of #190. The core takes the announced
-     job once, when it routes the turn: `send_brain_turn` keeps `self.announced(cx.now)` on the
-     brain's `Live`, and `control` passes that to `Registry::pick` instead of reading
-     `announced` when the call arrives (section 2.5), tested in `tests::steering` with job A
-     announced ending at t, the focus on B, "cancel it" heard at t + 3 s and sent to the brain,
-     and `jobs_control { job: "it", action: cancel }` arriving at t + 12 s, giving
-     `JobCancelled` for A, not B. And a test in `lifecycle::tests` of `choose`'s parent arm: in
-     the two coding fan-outs of
-     `an_ordinal_or_an_agents_name_picks_the_agent_of_the_fan_out_in_focus`, "the coding job"
-     gives `Pick::Ask(vec![second, first])` with no focus and `Pick::One(first)` with the focus
-     on `first_one`.
+  2. The simulator's checks of invariants 5 and 12 with a core restart in the world and every
+     persisted row checked against the job graph (`wp1/job-deadlines` checks invariant 4).
   3. Invariants 2, 3 and 9 in the world's check after every step, with the generator pacing
-     barge-in windows at 32 ms (acceptance 1), once #151 is fixed. Invariant 9's microphone
-     part waits for the core to act on `MicInUseElsewhere` (#152), and the enumeration gains a
-     step for it then.
+     barge-in windows at 32 ms (acceptance 1). The world already checks invariant 9's call
+     rule by turn ID, and the enumeration has its microphone step; nothing waits on #151 or
+     #152 now.
   4. The rest of the full `Core::step` in section 6.3's order: the addressee gate of section
      2.8, intent dispatch, the fact path, `Act` jobs, the brain turn (with narration for the
      focus job), sessions and the warm pool, memory admission (with the worker cap in place of
@@ -422,18 +496,21 @@ Every pull request also meets the rules section 6.1 sets for every package.
   seeds. The simulator now collects span records as they happen and checks invariant 13 only
   after a step that produced one.
 
-- The core ends an utterance it stops at once, so after a stop with no pause first (muting, a
-  request after one or two windows) the heard prefix is the position of the last `Played`
-  report, up to 50 ms of audio behind the device, under one character at speaking pace (#151).
-  A barge-in pauses first, and the `Paused` report is exact, so the brain is told exactly what
-  was heard there. The exhaustive bench reports after every tick, so invariant 3 holds in it
-  and the enumeration cannot show the gap; in the world, whose device reports every 50 ms,
-  `it::barge_in` asserts the shortfall for a mute and for a request after one window, with
-  `FIXME(#151)`, which is why invariant 3 is not yet in the world's per-step check. Taking the
-  `Stopped` report's position for a heard prefix not yet handed to the brain would close it.
+- The exhaustive bench reports every tick. The world's 50 ms between `Played` reports can
+  leave four 10 ms callbacks (960 samples) unreported when playback stops. A request can
+  stop playback and need the prefix in the same step, before the device can answer (#151).
 
 ## Decisions
 
+- One interrupted utterance and one next request can wait for `Stopped`. The request waits
+  so the brain gets the prefix once and `SpeakingStopped` precedes the next `Speaking`.
+  The stop normally takes one callback. After 100 ms (two reporting intervals) the core uses
+  the latest known position once and ignores a late report. A `Drained` can describe an
+  earlier batch of audio. The core keeps its inferred boundary for a dry queue that never
+  answers the stop. An explicit stop or confirmed pause takes precedence. Without either,
+  the count can be short between reports or long after a stale drain. A call turn waiting
+  there holds its words until it is sent, and a newer request drops them rather than
+  carrying them forward (section 2.8).
 - The `heavy-app` and `roomy` profiles wait for `wp1/machine-fit`: section 6.3 runs them on
   WP0's fixture machines (the 32 GB fixture for the heavy app), which come with the machine's
   facts. `low-memory` already carries a heavy app on the owner's shape, so the world's app that
@@ -455,8 +532,14 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - A memory reading is due every 5 s of virtual time and goes before a timer or a part's answer
   only when strictly earlier, so the readings never reorder what the slice tests deliver.
 
-- The core strips the assistant's name (at the start or the end of the turn) before it calls
-  the resolver, and passes the lower-cased words that remain.
+- The core strips the assistant's name before it calls the resolver and passes the lower-cased
+  words that remain. A spoken turn during a call needs the name first. Otherwise the name can
+  come first or last.
+- A dropped speech start can leave a partial or speech end as the first sign of a call turn.
+  The core remembers its ID alone. Mute, speech loss and a newer turn retire the open ID.
+  A final with no matching open turn is discarded because its origin is unknown. The speech
+  ring replays unconfirmed audio in order under new IDs. After a call, replayed starts keep
+  the call rules until a fresh live turn finishes and confirms the audio through that turn.
 - A worker session's `SessionSpec` leaves the hook and shim endpoints empty for the runtime to
   fill at spawn (it mints the tokens), and names its working folder `run/<session>/cwd`
   relative to the data directory.
@@ -490,9 +573,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - The HUD's line keeps its start and is cut at 4 KiB with " ..." rather than keeping the
   newest text: a full line takes no more, so a long reply stops resending the HUD state, and
   the start of a reply is what the user reads first.
-- Muting while Eileen speaks a reply puts what the user had not heard on the HUD and the rest of
-  the reply after it, since section 6.3 shows every reply on the HUD while muted; the unheard
-  rest is still kept for "go on".
+- Muting or a call during a reply puts its unheard part on the HUD ahead of any more text
+  from the same reply. A newer answer shown while muted keeps the line even if the user
+  unmutes before playback reports the stop. The unheard part stays available for "go on".
 - While speech is down announcements wait in their bounded queue, as they do while muted,
   rather than going to the HUD; a reply goes to the HUD because the user is waiting for it.
 - Simulator invariant 8 bounds each restart to 1 to 60 s after the child went down (its kill or
@@ -582,12 +665,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - The core cannot see the user's uncommitted files, so the overlap rule of section 2.5
   (a worktree when they overlap the files the task names) waits for the runtime to report
   them; `Registry::checkout` takes the fact as an argument and the core passes false.
-- Slugs are checked against the jobs the core keeps (at most 32) and against the slugs it
-  has given in the last seven days (at most 1024, `lifecycle::SLUGS_KEPT`), so a job dropped
-  to make room still holds its slug, branch and worktree folder. The snapshot keeps only its
-  jobs, so after a core restart only the kept jobs' slugs count until the snapshot or the
-  store hands the core the week's slugs (a contracts change); a worktree path that already
-  exists is then the harness's to refuse.
+- Slugs are checked against the jobs the core keeps (at most 32) and the last seven days
+  of reservations (at most 1024, `lifecycle::SLUGS_KEPT`). `Registry::resumed` restores
+  each snapshot job's reservation from its creation time, so a later eviction leaves the
+  rest of the week intact. Jobs dropped before the snapshot cannot supply a reservation
+  until the snapshot or the store carries the week's slugs (a contracts change). The
+  harness must refuse a worktree path that already exists.
 - A repository's key ignores case and the kind of separator only in a Windows path (a drive
   letter or a backslash); a Linux path keeps its case.
 - A cancel whose target names no unfinished job cancels nothing; with pronoun resolution
@@ -611,11 +694,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - Section 2.5 listed "it right after an announcement" last among the pronoun rules; the core
   tries it first for a pronoun, since the focus job would otherwise always win, and only for
   an unfinished job announced within `conversation.follow_up_s` with no reply since. Section
-  2.5 gives that order since #190. `control` reads that window when the brain's `jobs_control`
-  call arrives, so a slow brain can carry a request heard inside it past its end; section 2.5
-  runs it to when the request was heard since the follow-up to #190, and item 2 of Next keeps
-  the announced job on the brain turn. `pick` passes over finished jobs because its callers
-  cancel, focus, steer and reroute; a request about what a job did names finished jobs too
+  2.5 gives that order since #190. `send_brain_turn` records the announced job on the
+  brain's `Live` when it routes the turn. A continuation keeps the unanswered turn's
+  announcement with its words. `control` passes that job to `Registry::pick` so
+  a slow `jobs_control` call cannot change what "it" meant when the user spoke.
+  `pick` passes over finished jobs because its callers cancel, focus, steer and reroute.
+  A request about what a job did names finished jobs too
   (section 2.5), which `show_changes`, `keep` and `undo` need when they are built. Names
   match after the articles and the words "job", "task", "please" and "now" are dropped. Kind
   and route words name only jobs outside a fan-out, whose children are named by ordinal or

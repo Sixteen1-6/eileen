@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use eileen_contracts::speech::{Frame, FrameError, FrameHeader, FrameKind};
+use eileen_contracts::speech::{Frame, FrameError, FrameHeader, FrameKind, FrameReader};
 use eileen_speech::fuzz_entry;
 
 const MAX_SEED_BYTES: u64 = 4096;
@@ -52,7 +52,8 @@ fn every_kind_has_a_valid_seed() {
     }
 }
 
-fn array_hello(token_len: usize) -> (Frame, Vec<u8>) {
+/// A `Hello` whose body is a one-element JSON array instead of the `{"token": ...}` object.
+fn array_hello(token_len: usize) -> Vec<u8> {
     let body = format!(r#"["{}"]"#, "x".repeat(token_len));
     let header = FrameHeader {
         kind: FrameKind::Hello.code(),
@@ -62,27 +63,22 @@ fn array_hello(token_len: usize) -> (Frame, Vec<u8>) {
         seq: 0,
         turn: [0; 16],
     };
-    let frame = Frame::decode(&header, body.as_bytes()).unwrap();
-    (frame, [header.encode().as_slice(), body.as_bytes()].concat())
+    [header.encode().as_slice(), body.as_bytes()].concat()
 }
 
 #[test]
-fn the_entry_reports_a_hello_that_outgrows_its_limit() {
-    // Serde reads both arrays. The writer adds the field name when it writes an object.
-    let (fits, bytes) = array_hello(244);
-    assert_eq!(fits.encode().unwrap().len(), FrameHeader::SIZE + 256, "at the limit");
-    assert_eq!(fuzz_entry::speech_frame(&bytes), Ok(()), "244-byte token");
-
-    // FIXME(#227): Update these expectations when every decoded Hello can be written.
-    let (longer, bytes) = array_hello(245);
-    assert_eq!(
-        longer.encode(),
-        Err(FrameError::BadLength { kind: FrameKind::Hello, len: 257 }),
-        "the 249-byte array grows by eight bytes"
-    );
-    assert_eq!(
-        fuzz_entry::speech_frame(&bytes),
-        Err("a decoded speech frame did not encode"),
-        "245-byte token"
-    );
+fn the_reader_refuses_an_array_hello_the_writer_could_not_write_back() {
+    // With a 245-byte token the array takes 249 bytes and the object the writer writes 257, one
+    // over the limit. The reader refuses every array, so no Hello it accepts outgrows the limit.
+    let regression = fuzz_dir().join("regressions/speech_frame/hello-array-245");
+    assert_eq!(std::fs::read(&regression).unwrap(), array_hello(245), "the minimised input");
+    for len in [244, 245] {
+        let bytes = array_hello(len);
+        assert_eq!(
+            FrameReader::for_core().feed(&bytes),
+            Err(FrameError::BadJson { kind: FrameKind::Hello }),
+            "{len}-byte token"
+        );
+        assert_eq!(fuzz_entry::speech_frame(&bytes), Ok(()), "{len}-byte token");
+    }
 }

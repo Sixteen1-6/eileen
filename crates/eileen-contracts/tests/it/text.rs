@@ -1,15 +1,18 @@
 //! The text rule (BUILD.md section 3.3.1, check 26): every free-text string reachable from
-//! `Input`, `ToolResult` and `DesktopState` is `Untrusted` or `Personal` (their schemas carry
-//! `x-eileen-text`), or is listed in `text-allowlist.toml` with a reason. A string with an
-//! `enum`, `const`, `pattern` or `format` is not free text. A schema that accepts any value
-//! (`true`, or one with no `type`, `$ref`, `const`, `enum` or combinator, as schemars writes a
-//! `serde_json::Value`) can hold free text, and so can the keys of a map.
+//! `Input`, `ToolResult`, `DesktopState` and the desktop operation results is `Untrusted` or
+//! `Personal` (their schemas carry `x-eileen-text`), or is listed in `text-allowlist.toml` with
+//! a reason. A string with an `enum`, `const`, `pattern` or `format` is not free text.
+//! A schema that accepts any value (`true`, or one with no `type`, `$ref`, `const`, `enum` or
+//! combinator, as schemars writes a `serde_json::Value`) can hold free text, and so can the
+//! keys of a map.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use eileen_contracts::core_io::{Input, ToolResult};
 use eileen_contracts::desktop::DesktopState;
-use eileen_contracts::schema::settings;
+use eileen_contracts::schema::catalogue;
+use eileen_contracts::tools::desktop;
+use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -116,27 +119,27 @@ fn walk(schema: &Value, path: &str, found: &mut BTreeSet<String>, refs: &mut Vec
     }
 }
 
-/// Every free-text path reachable from the three roots.
+/// `ToolResult.output` is an opaque `Untrusted<Value>`, so also start at each desktop result
+/// to check the types the server uses before it serializes that value.
 fn free_text_paths() -> BTreeSet<String> {
-    let mut generator = settings().into_generator();
-    let roots = [
-        generator.subschema_for::<Input>(),
-        generator.subschema_for::<ToolResult>(),
-        generator.subschema_for::<DesktopState>(),
+    let definitions: BTreeMap<_, _> = catalogue().modules.into_values().flatten().collect();
+    let mut queue = vec![
+        Input::schema_name().into_owned(),
+        ToolResult::schema_name().into_owned(),
+        DesktopState::schema_name().into_owned(),
     ];
-    let definitions = generator.take_definitions(true);
     let mut found = BTreeSet::new();
-    let mut queue = Vec::new();
-    for root in &roots {
-        walk(root.as_value(), "", &mut found, &mut queue);
+    for ops in desktop::output_schemas().into_values() {
+        for output in ops.into_values() {
+            queue.push(output["title"].as_str().unwrap().to_owned());
+        }
     }
     let mut seen = BTreeSet::new();
     while let Some(name) = queue.pop() {
         if !seen.insert(name.clone()) {
             continue;
         }
-        let definition = definitions.get(&name).unwrap();
-        walk(definition, &name, &mut found, &mut queue);
+        walk(&definitions[&name], &name, &mut found, &mut queue);
     }
     found
 }
@@ -148,9 +151,8 @@ fn free_text_is_wrapped_or_allowlisted() {
     let unwrapped: Vec<_> = found.iter().filter(|path| !allowed.contains_key(*path)).collect();
     assert!(
         unwrapped.is_empty(),
-        "free-text strings reachable from Input, ToolResult or DesktopState that are neither \
-         Untrusted nor Personal; wrap them, or list them in text-allowlist.toml with a reason: \
-         {unwrapped:#?}"
+        "wrap free text in Untrusted or Personal, or give a reason in text-allowlist.toml. \
+         Unwrapped paths include {unwrapped:#?}"
     );
     let stale: Vec<_> = allowed.keys().filter(|path| !found.contains(*path)).collect();
     assert!(stale.is_empty(), "text-allowlist.toml lists paths that no longer exist: {stale:#?}");
@@ -193,4 +195,51 @@ fn the_walk_sees_a_plain_string_and_skips_a_wrapped_one() {
             .collect();
     assert_eq!(found, expected, "free text");
     assert_eq!(refs, ["Other"], "references followed");
+}
+
+#[test]
+fn the_machine_profile_s_names_are_wrapped_and_its_plain_strings_listed() {
+    let found = free_text_paths();
+    assert!(
+        found.contains("MachineFacts.os_build"),
+        "the walk reaches the machine profile through Input::Machine: {found:#?}"
+    );
+    let catalogue = catalogue();
+    let machine = &catalogue.modules["machine"];
+    for (definition, kind) in
+        [("CpuFacts", "untrusted"), ("AdapterFacts", "untrusted"), ("EndpointFacts", "personal")]
+    {
+        assert_eq!(
+            machine[definition]["properties"]["name"]["x-eileen-text"], kind,
+            "{definition}.name is {kind}"
+        );
+        let path = format!("{definition}.name");
+        assert!(!found.contains(&path), "{path} is wrapped, so it is not free text");
+    }
+    let allowed = allowlist();
+    let listed: Vec<&str> = allowed
+        .keys()
+        .map(String::as_str)
+        .filter(|path| {
+            ["MachineFacts.", "AdapterFacts.", "BenchKind.", "BenchConditions.", "BenchResult."]
+                .iter()
+                .any(|prefix| path.starts_with(prefix))
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            "AdapterFacts.driver",
+            "BenchConditions.eileen_version",
+            "BenchKind.asr.engine",
+            "BenchKind.clone_ttfa.engine",
+            "BenchKind.embed.model",
+            "BenchKind.tts.engine",
+            "BenchResult.failed.reason",
+            "MachineFacts.degraded[]",
+            "MachineFacts.execution_providers[]",
+            "MachineFacts.os_build",
+        ],
+        "the machine profile's plain strings, each listed with a reason"
+    );
 }

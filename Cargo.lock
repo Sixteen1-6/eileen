@@ -1084,9 +1084,12 @@ version = "0.0.0"
 dependencies = [
  "blake3",
  "eileen-contracts",
+ "eileen-platform",
+ "eileen-stdx",
  "secrecy",
  "serde_json",
  "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]
@@ -1130,6 +1133,7 @@ dependencies = [
  "clap",
  "eileen-contracts",
  "eileen-core",
+ "eileen-platform",
  "eileen-record",
  "eileen-rt",
  "eileen-stdx",
@@ -1137,6 +1141,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "toml",
  "tracing",
 ]
 
@@ -1145,8 +1150,12 @@ name = "eileen-scenarios"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "eileen-contracts",
  "eileen-replay",
+ "eileen-trace",
+ "serde_json",
  "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]
