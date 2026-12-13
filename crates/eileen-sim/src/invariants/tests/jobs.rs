@@ -16,7 +16,7 @@ fn worker(n: u64) -> WorkerSessionId {
     WorkerSessionId::from_parts(n, u128::from(n))
 }
 
-fn report() -> Job {
+pub(super) fn report() -> Job {
     Job {
         id: job(1),
         name: "report".to_owned(),
@@ -64,7 +64,7 @@ fn report() -> Job {
     }
 }
 
-fn accepted(row: &Job) -> Effect {
+pub(super) fn accepted(row: &Job) -> Effect {
     Effect::Emit(BusEvent::JobAccepted {
         job: row.id,
         name: row.name.clone(),
@@ -76,7 +76,7 @@ fn accepted(row: &Job) -> Effect {
     })
 }
 
-fn saved(row: &Job, status: JobStatus) -> Effect {
+pub(super) fn saved(row: &Job, status: JobStatus) -> Effect {
     Effect::Persist(Record::JobUpsert(Box::new(Job { status, ..row.clone() })))
 }
 

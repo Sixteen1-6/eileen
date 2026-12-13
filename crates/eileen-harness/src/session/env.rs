@@ -236,13 +236,29 @@ fn brain_base(host: &HostEnv) -> SessionEnv {
     env
 }
 
-/// The session's own variables, which every policy adds last, so a user's variable of the same
-/// name never survives.
-fn add_session_vars(env: &mut SessionEnv, spec: &SessionSpec, cfg: &HarnessConfig) {
+/// The model-alias probe's environment (`crate::models`): the brain's allowlist, since the
+/// probe has no tools either, with connectors, vendor memory and file checkpointing off and
+/// `run_folder` as its session id. It holds no token, since the probe has no hook and no MCP
+/// server.
+pub(crate) fn probe_env(host: &HostEnv, run_folder: &str) -> SessionEnv {
+    let mut env = brain_base(host);
+    add_off_switches(&mut env);
+    env.set(SESSION_ID, run_folder.to_owned());
+    env
+}
+
+/// What every Claude process Eileen starts turns off, set after the policy has run.
+fn add_off_switches(env: &mut SessionEnv) {
     env.set("ENABLE_CLAUDEAI_MCP_SERVERS", "false".to_owned());
     // D77: vendor memory stays off in every session until the memory gate passes.
     env.set("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1".to_owned());
     env.set("CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING", "1".to_owned());
+}
+
+/// The session's own variables, which every policy adds last, so a user's variable of the same
+/// name never survives.
+fn add_session_vars(env: &mut SessionEnv, spec: &SessionSpec, cfg: &HarnessConfig) {
+    add_off_switches(env);
     env.set(SESSION_ID, spec.session.to_string());
     env.set(HOOK_TOKEN, spec.hook_endpoint.token.expose().to_owned());
     env.set(SHIM_TOKEN, spec.shim.token.expose().to_owned());

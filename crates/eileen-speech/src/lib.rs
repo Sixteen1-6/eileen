@@ -1,10 +1,9 @@
 //! Eileen's speech process (BUILD.md sections 2.8, 3.3.7 and 4.2): voice activity, streaming
 //! recognition, end of turn, synthesis with the phrase cache, voices and cloning, the speaker
 //! check, the embedding model, and the speech pipe to the core. A lib and the `eileen-speech`
-//! binary. WP4 builds it in parts: the pipe's protocol (`pipe`), the end-of-turn rules (`turn`)
-//! and the `speech_frame` fuzz entry are real, and the binary still says it is not built yet.
-//!
-//! The library's `turn` module combines detector votes with transcript cues and silence.
+//! binary. WP4 builds it in parts: the pipe's protocol (`pipe`), listening on a source
+//! (`listen`), the end-of-turn rules (`turn`), Smart Turn's log-mel (`mel`) and the
+//! `speech_frame` fuzz entry are real, and the binary still says it is not built yet.
 //!
 //! # Owns
 //!
@@ -36,9 +35,12 @@
 //! - No watermark stage runs with default settings (WP4 acceptance 11).
 //! - No GPL component in a release build (owner answer 12; check 13's license list for crates,
 //!   WP4 acceptance 11 for the native libraries).
-//! - `turn::Turn` counts silence in the source's audio. One detector vote per pause can end
-//!   a turn early only when the partial has words and ends without a continuation cue.
-//!   A break in capture must reset the turn, including its audio and its vote.
+//! - `turn::Turn` counts silence in the source's audio; one vote per pause ends a turn early only
+//!   when the partial has words and does not end on a continuation cue; a break resets it all.
+//! - A turn's ID is minted at the first window of the 8-window run that opens it; the recognizer
+//!   hears only speech, each onset after up to 320 ms before it, and nothing between turns.
+//! - `mel` makes Smart Turn's features as the model's own preparation does, within 1e-5 of
+//!   `transformers`' Whisper extractor (`mel::tests`, reference from `tools/mel_reference.py`).
 //!
 //! # Boundaries
 //!
@@ -70,9 +72,8 @@
 //! # Logs and tracing
 //!
 //! - None yet. WP4's spans are `speech.segment`, `turn.detect` and `tts.synth` from
-//!   `eileen_trace::names`, each taking its remote parent from the pipe's `TraceCtx`. No
-//!   `tts.synth` span is built until the plan settles how the core's span id reaches the command
-//!   frame, which carries `span` 0 today (docs/wp/WP4-voice.md).
+//!   `eileen_trace::names`, each with its remote parent from the pipe's `TraceCtx`; no
+//!   `tts.synth` span until the command frame carries the core's span id (docs/wp/WP4-voice.md).
 //!
 //! # Do not change without a decision record
 //!
@@ -80,6 +81,10 @@
 
 #![forbid(unsafe_code)]
 
+#[expect(dead_code, reason = "the stages behind the pipe listen through it once they land")]
+mod listen;
+#[cfg_attr(not(test), expect(dead_code, reason = "Smart Turn's engine reads it once it lands"))]
+mod mel;
 #[expect(dead_code, reason = "later speech stages consume the turn decisions and model reports")]
 mod turn;
 

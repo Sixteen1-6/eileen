@@ -790,8 +790,12 @@ name = "eileen-apps"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "eileen-contracts",
  "ort",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]
@@ -948,6 +952,9 @@ name = "eileen-desktop"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "eileen-contracts",
+ "eileen-platform",
+ "proptest",
  "thiserror 2.0.21",
 ]
 
@@ -1022,6 +1029,10 @@ name = "eileen-hud"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "eileen-contracts",
+ "insta",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -1054,6 +1065,14 @@ name = "eileen-mcp"
 version = "0.0.0"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "eileen-mesh"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1109,6 +1128,7 @@ name = "eileen-runtime"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "eileen-buildguard",
  "eileen-contracts",
  "eileen-core",
  "eileen-platform",
@@ -1208,6 +1228,7 @@ dependencies = [
  "clap",
  "eileen-contracts",
  "ort",
+ "realfft",
  "sherpa-onnx",
  "thiserror 2.0.21",
  "tokio",

@@ -1,6 +1,7 @@
-//! Integration tests run the supervised stub on its own and through the worker and brain
-//! drivers. They also replay the scripts in `tests/harness-scripts/` and the `stub_script`
-//! fuzz corpus. Each module is `cfg(test)` so clippy holds it to the test rules.
+//! Integration tests run the supervised stub on its own, through the worker and brain drivers
+//! and as the model-alias probe. They also replay the scripts in `tests/harness-scripts/` and
+//! the `stub_script` fuzz corpus. Each module is `cfg(test)` so clippy holds it to the test
+//! rules.
 
 #[cfg(test)]
 mod brain;
@@ -8,6 +9,8 @@ mod brain;
 mod corpus;
 #[cfg(test)]
 mod fuzz_corpus;
+#[cfg(test)]
+mod models;
 #[cfg(test)]
 mod play;
 #[cfg(test)]

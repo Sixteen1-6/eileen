@@ -280,9 +280,9 @@ parent from the command frame, since the audio component sends `span` 0 until th
 how the core's span id reaches it; so the series builds no span against that parent before then,
 which would fail the span-parent check in every simulation run.
 
-Since that planning note, work has begun on two parts of the speech series.
+Since that planning note, work has begun on four parts of the speech series.
 
-- The speech pipe part (#289, open; begun on `wp4/s1-speech-pipe`, whose fuzz entry and
+- The speech pipe part (#289, merged 2026-12-13; begun on `wp4/s1-speech-pipe`, whose fuzz entry and
   corpus merged on their own as #229): the protocol half of the speech process's end of the
   pipe. In `eileen-speech`, crate-private until the binary runs it: `pipe::PipeEnd`, the
   protocol of one connection with no I/O and no clock (the `Hello` first, the core's frames
@@ -303,8 +303,8 @@ Since that planning note, work has begun on two parts of the speech series.
   pipe's server through `eileen_supervisor::ipc`, connecting once it listens, serving, and
   exiting when the core closes the connection); the transcript-injection stub as the first
   `Stages`, which waits for the plan to give `eileen-speech --stub <file>` a format (below);
-  then voice activity with turn IDs and barge-in windows, Nemotron, end of turn wired to
-  `turn::Turn`, and Kokoro with its front end, the last of them as `wp4/s1-speech`.
+  then the engines behind the listening part below (Silero, Nemotron, Smart Turn), barge-in
+  windows, and Kokoro with its front end, the last of them as `wp4/s1-speech`.
 - `wp4/s1-speech-turn` (#231, merged 2026-12-12) covers the neutral part of acceptance 4
   (sections 2.2 and 2.8).
   In `eileen-speech`, one `turn::Turn` per source keeps up to eight seconds of audio. It
@@ -323,6 +323,45 @@ Since that planning note, work has begun on two parts of the speech series.
   and recognizer still need wiring to the models and the pipe. The synthetic audio
   check with real models and the owner's consented recordings remain open. Recordings
   stay on the owner's PC.
+- The listening part (#318, merged 2026-12-13): one source's listening, crate-private in
+  `eileen-speech` (`listen`) until the stages behind the pipe use it. `listen::Listener` scores
+  every window with a `VoiceActivity` (speech from a probability of 0.5, quiet again under
+  0.35) and opens a turn once 8 speech windows come in a row (256 ms). The turn's ID is minted
+  through `MintTurn` at the run's first window and `open_turn` reports it from then on, so each
+  `Pong` keeps the run's audio in the core's ring; a run that falls short drops its ID unsent.
+  `SpeechStarted` goes out at the opening window and at each later onset inside the turn with
+  the same ID, `replayed` when the opening run began in a replayed window, and `SpeechEnded` at
+  each offset. The `Recognizer` hears only speech windows, as section 2.2 step 2 says, each
+  onset after up to 10 windows before it (320 ms, the section's 300 ms pre-roll), and nothing
+  between turns. At each offset it settles the words it holds (`Recognizer::settle`), and its
+  partial is read on every window of the turn, so each change goes out as `Partial` and reaches
+  the vote, pauses included. `turn::Turn` hears the turn from its first speech window and
+  decides the end, which goes out as `EndOfTurn` with the recognizer's final words and
+  confidence and the level: the median of the turn's speech windows' RMS in whole dBFS, from a
+  bounded count per dB. A capture break resets both engines and the turn, drops the open turn
+  or the pending ID without an end and empties the pre-roll. Evidence: the unit tests in
+  `eileen_speech::listen::tests`, with scripted voice activity, a recognizer that gains a word
+  every few windows and settles a part chunk as a word, and a detector that votes as told. They
+  include a unit-level stand-in for acceptance 12's measurement: constant windows 12 dB apart
+  report -18 and -30 dBFS; the acceptance itself needs the committed clip and the calibration
+  on the owner's PC. Barge-in windows, the stricter threshold while Eileen speaks, `SetMode`,
+  the calibration's input gain and VAD offset, the stages that route each source to its
+  listener, and the engines themselves come later.
+- Smart Turn's log-mel (#330, open): the features the end-of-turn model reads, crate-private
+  in `eileen-speech` (`mel`) until Smart Turn's engine lands. `mel::LogMel::features` takes a
+  turn's samples and returns 80 rows of 800 Whisper log-mel values, prepared as Smart Turn's
+  own `inference.py` prepares them: the newest 8 s with zeros before a shorter turn, scaled to
+  zero mean and unit variance, then `WhisperFeatureExtractor` with `chunk_length` 8 (25 ms
+  periodic Hann frames every 10 ms with reflected edges, 80 Slaney mel filters to 8 kHz,
+  each mel value floored at 1e-10 before its log10, raised to 8 below the clip's largest,
+  (x + 4) / 4, the last frame dropped). The FFT is `realfft`, the pin section 4.1 lists, now a dependency of this crate.
+  Evidence: `eileen_speech::mel::tests` compares two synthetic clips (3.2 s, and 9.4 s so the
+  oldest audio is cut) with `transformers` 4.57.3's extractor, which
+  `crates/eileen-speech/tools/mel_reference.py` runs on the extractor's numpy path (the script
+  refuses to run with torch installed, whose float32 path lands about 1e-5 away). The compared
+  means and values are within 1e-6, and the tests hold them to 1e-5, under the 1.1e-5 section
+  2.8 records. Silence gives the floor,
+  -1.5, everywhere.
 
 ## Surprises
 
@@ -779,6 +818,42 @@ Since that planning note, work has begun on two parts of the speech series.
   frame of the pipe's own that does not encode, a `Hello` whose token is over its 256 bytes,
   ends the connection, before any byte goes.
 
+- A turn opens only after 8 speech windows in a row, Silero's own 250 ms minimum speech rounded
+  up to whole windows, so a click or a cough opens none, and `SpeechStarted` comes 256 ms after
+  the speech began. The core takes a turn's partials only after its `SpeechStarted`, and its
+  barge-in verdict reads that partial, so the delay reaches barge-in too, and speech shorter
+  than the run is never heard (see the open questions). The ID is minted at the run's first
+  window, which section 2.2 calls the first speech onset, so the core's ring keeps the run while
+  it is still being judged, and the recognizer and `turn::Turn` hear the turn from its first
+  speech window once it opens. The thresholds are Silero's defaults (0.5 to start, 0.15 lower
+  to stop); acceptance 4 and the first-run calibration's VAD offset are where they get measured.
+- The recognizer hears only speech, with up to 300 ms before each onset, including onsets
+  inside a turn: the quiet windows of a pause wait in a bounded pre-roll (17 windows), and the
+  newest 10 go to the recognizer when speech resumes. After a break, or when a turn starts just
+  after the last one ended, fewer windows are there to give. Between turns it is fed nothing,
+  which keeps idle listening to voice activity alone (acceptance 3). `turn::Turn` hears every
+  window of the turn, pauses included, since its silence count and its vote's audio need them.
+- A recognizer fed only during speech still holds the end of the last chunk when speech stops
+  (Nemotron decodes 560 ms at a time), and the vote 200 ms on needs those words: a missing
+  continuation cue would end a turn early, and a short command with no word yet would wait for
+  the 1.2 s cap. So the recognizer settles at each offset, as `turn::Turn`'s note on a partial
+  revised while the recognizer flushes expects, and its partial is read on quiet windows too.
+- A capture break drops the open turn with no `EndOfTurn`: its audio is gone. The core's `hear`
+  in `eileen-core` forgets a turn once a new ID arrives, so until the next speech the core stays
+  in its hearing phase; mute and a speech restart already clear it on the core's side, a ring
+  overflow on a live connection does not. The next onset mints a new ID.
+- Each turn's level counts its speech windows per whole dB, 121 counters, so a turn of any
+  length keeps a fixed size; the median of an even count is the louder middle window.
+- A `Pong` sent before an onset lets the core's ring drop the frames up to it, the next turn's
+  pre-roll included. After a restart, a turn whose speech began just after that `Pong` loses
+  that part of its pre-roll in the replay. The window is at most 320 ms, and only at a restart.
+
+- Smart Turn's preparation puts the zeros before a short turn first and normalises after, so
+  the variance scaling covers the zeros too; the log-mel does the same, since that is what the
+  model was trained on. The reference file keeps each clip's 80 row means, 800 frame means and
+  every 97th value (35 KB), not all 64,000 values, and its clips are integer signals the test
+  rebuilds, so no audio is committed.
+
 Open questions the speech series has raised, each proposed in its pull request:
 
 - The stub's file. Section 6.6 builds `eileen-speech --stub <file>` and section 4.7 has the
@@ -787,6 +862,20 @@ Open questions the speech series has raised, each proposed in its pull request:
   `ClauseReady` and PCM for a `Speak`). Its parser reads a file a scenario supplies, so it
   wants a fuzz target, and section 4.7's table has none for it.
 - The 5 s of silence above.
+- A turn's maximum length. `TurnEndReason::MaxLength` exists, but no section gives the limit,
+  so a voice that never pauses (or noise that voice activity scores as speech) keeps a turn
+  open until it stops, and each `Partial` repeats the whole growing text, up to the codec's
+  256 KiB event cap. The listening part ends turns only through `turn::Turn`; a limit, once the
+  plan names one, is one more check there.
+- The run that opens a turn. Section 2.2 mints the ID at the first onset and says nothing of a
+  minimum, and the listening part waits for 8 speech windows (256 ms) so clicks open no turn. A
+  short answer whose voice activity lasts under 256 ms ("no", "stop") is then never heard, and
+  every first partial, which the core's barge-in verdict reads, comes 256 ms later. Acceptance
+  4's clips and the calibration's VAD offset are where the run's length should be measured
+  before the engines land; a shorter run is a one-line change.
+- A turn dropped by a capture break. The contract has no event for it, so the core stays in
+  its hearing phase until the next speech brings a new ID (above). An `EndOfTurn` reason for a
+  lost turn, or a rule that the core leaves hearing on a ring overflow, would close it.
 - Whether the core may pace its reads of PCM to playback. The speech end's 2 MiB bound above
   assumes it does not; the audio series' PCM part (#183, open) settles it on the core's side.
 

@@ -1,0 +1,346 @@
+//! The layout: from a [`HudState`] and the screen to a [`Frame`] (BUILD.md sections 2.9 and
+//! 3.3.6). Pure and deterministic, so its insta snapshots pin what the HUD draws on every OS.
+//!
+//! The HUD is one column in the corner the user chose. The strip, the window that takes clicks,
+//! sits against the corner's edge and holds every control: the mic row nearest the corner, then
+//! the open approvals with Allow and Deny, then a "start it anyway" row per queued job. The rest
+//! stacks away from the strip on the overlay, nearest first, until the work area runs out: the
+//! indicators, then the jobs. Sizes are written in device-independent pixels at 100 percent and
+//! scaled by the monitor's DPI and the user's `hud.scale` together.
+//!
+//! Not drawn yet, and built in later pull requests: the machine chip, heard and spoken lines,
+//! the conversation window, the intent outline, the input lock and lease, the live thumbnail,
+//! panels, suggestions and the first run.
+
+mod overlay;
+mod strip;
+
+use eileen_contracts::hud::{Corner, HudState};
+use eileen_contracts::ids::WallTime;
+
+use crate::draw::{Align, Frame, Item, Layer, Rect, Rgba, Text, Weight};
+
+/// The monitor the HUD is drawn on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Screen {
+    /// The monitor's work area (the monitor without the taskbar), physical pixels.
+    pub work_area: Rect,
+    /// The monitor's DPI scale, percent: 100 at 96 DPI.
+    pub dpi_pct: u16,
+}
+
+/// The range `hud.scale` is held to, percent, so a typed value can neither shrink the HUD
+/// past reading nor grow it past the screen.
+pub const SCALE_RANGE: (u16, u16) = (50, 300);
+
+/// The range `hud.opacity` is held to, percent, so the HUD never turns invisible.
+pub const OPACITY_RANGE: (u8, u8) = (20, 100);
+
+/// The range of DPI scales the layout accepts, percent.
+const DPI_RANGE: (u16, u16) = (100, 500);
+
+// Sizes in device-independent pixels at 100 percent, shared by the parts.
+/// Distance from the work area's edges.
+const MARGIN: u32 = 16;
+/// The column's width.
+const WIDTH: u32 = 320;
+/// Padding inside a box.
+const PAD: u32 = 8;
+/// Space between boxes and between items in a row.
+const GAP: u32 = 6;
+/// A box's corner radius.
+const RADIUS: u32 = 10;
+/// The mic button, and the height of the mic row.
+const BUTTON: u32 = 32;
+/// Body text.
+const TEXT: u32 = 14;
+/// Small text.
+const SMALL: u32 = 12;
+/// One line of body text.
+const LINE: u32 = 18;
+/// One line of small text.
+const SMALL_LINE: u32 = 16;
+
+/// Lays out one frame. `now` is the HUD's own wall clock, for the countdown to each approval's
+/// deadline between the core's updates.
+#[must_use]
+pub fn layout(state: &HudState, screen: &Screen, now: WallTime) -> Frame {
+    let scale = Scale::new(state.layout.scale_pct, screen);
+    let (theme, opacity_pct) = if state.layout.high_contrast {
+        (&HIGH_CONTRAST, OPACITY_RANGE.1)
+    } else {
+        (&NORMAL, state.layout.opacity_pct.clamp(OPACITY_RANGE.0, OPACITY_RANGE.1))
+    };
+    let ctx = Ctx { scale, theme, now };
+    let place = Place::new(state.layout.corner, screen, scale);
+
+    let room = place.room().saturating_sub(overlay::indicators_room(&state.indicators, ctx));
+    let rows = strip::rows(state, room, ctx);
+    let strip_rect = place.strip(strip::height(&rows, ctx));
+    let mut strip = Layer { bounds: strip_rect, opacity_pct, items: Vec::new() };
+    strip::draw(&mut strip.items, &rows, strip_rect, place.up, ctx);
+
+    let gap = scale.px(GAP);
+    let start = if place.up {
+        strip_rect.y.saturating_sub(signed(gap))
+    } else {
+        offset(strip_rect.y, strip_rect.h + gap)
+    };
+    let mut stack = Stack::new(strip_rect.x, strip_rect.w, start, place.up, place.far, gap);
+    let mut overlay_items = Vec::new();
+    overlay::indicators(&mut overlay_items, &mut stack, &state.indicators, ctx);
+    overlay::jobs(&mut overlay_items, &mut stack, &state.jobs, ctx);
+
+    let overlay = Layer { bounds: stack.bounds(), opacity_pct, items: overlay_items };
+    Frame { overlay, strip }
+}
+
+/// What every part needs: the scale, the colours and the HUD's clock.
+#[derive(Debug, Clone, Copy)]
+struct Ctx<'a> {
+    scale: Scale,
+    theme: &'a Theme,
+    now: WallTime,
+}
+
+impl Ctx<'_> {
+    /// Device-independent pixels to physical pixels.
+    fn px(self, dips: u32) -> u32 {
+        self.scale.px(dips)
+    }
+
+    /// A line width of 2 device-independent pixels, never under 1 pixel.
+    fn line_width(self) -> u32 {
+        self.px(2).max(1)
+    }
+}
+
+/// The DPI and the user's scale together, as a product of percents.
+#[derive(Debug, Clone, Copy)]
+struct Scale(u64);
+
+impl Scale {
+    /// The user's scale times the monitor's, each held to its range, and lowered further when
+    /// the strip's mic row and its margins would not fit the work area, so a small screen gets
+    /// a smaller HUD rather than one that runs off it.
+    fn new(scale_pct: u16, screen: &Screen) -> Self {
+        let scale = u64::from(scale_pct.clamp(SCALE_RANGE.0, SCALE_RANGE.1));
+        let dpi = u64::from(screen.dpi_pct.clamp(DPI_RANGE.0, DPI_RANGE.1));
+        let area = screen.work_area;
+        let wide = u64::from(area.w) * 10_000 / u64::from(WIDTH + 2 * MARGIN);
+        let tall = u64::from(area.h) * 10_000 / u64::from(BUTTON + 2 * PAD + 2 * MARGIN);
+        Self((scale * dpi).min(wide).min(tall))
+    }
+
+    /// Device-independent pixels at 100 percent to physical pixels, rounded to nearest.
+    fn px(self, dips: u32) -> u32 {
+        let px = (u64::from(dips) * self.0 + 5_000) / 10_000;
+        u32::try_from(px).unwrap_or(u32::MAX)
+    }
+}
+
+/// The column's place on the screen.
+#[derive(Debug, Clone, Copy)]
+struct Place {
+    /// The column's left edge.
+    x: i32,
+    /// The column's width.
+    w: u32,
+    /// Whether the column grows upward from the corner (a bottom corner).
+    up: bool,
+    /// The corner's edge, inside the margin: where the strip starts.
+    near: i32,
+    /// The opposite edge, inside the margin: how far the column may reach.
+    far: i32,
+}
+
+impl Place {
+    fn new(corner: Corner, screen: &Screen, scale: Scale) -> Self {
+        let area = screen.work_area;
+        let margin = scale.px(MARGIN);
+        let w = scale.px(WIDTH);
+        let left = matches!(corner, Corner::TopLeft | Corner::BottomLeft);
+        let up = matches!(corner, Corner::BottomLeft | Corner::BottomRight);
+        let x = if left {
+            offset(area.x, margin)
+        } else {
+            right(&area).saturating_sub(signed(margin + w))
+        };
+        let top = offset(area.y, margin);
+        let bottom = offset(area.y, area.h).saturating_sub(signed(margin));
+        let (near, far) = if up { (bottom, top) } else { (top, bottom) };
+        Self { x, w, up, near, far }
+    }
+
+    /// The height between the corner's edge and the opposite one.
+    const fn room(&self) -> u32 {
+        self.near.abs_diff(self.far)
+    }
+
+    /// The strip of height `h`, against the corner's edge.
+    fn strip(&self, h: u32) -> Rect {
+        let y = if self.up { self.near.saturating_sub(signed(h)) } else { self.near };
+        Rect { x: self.x, y, w: self.w, h }
+    }
+}
+
+/// Boxes stacked away from a starting edge, nearest first, up to a limit.
+#[derive(Debug)]
+struct Stack {
+    x: i32,
+    w: u32,
+    up: bool,
+    gap: u32,
+    /// The edge the next box starts from.
+    edge: i32,
+    limit: i32,
+    /// The far edge of the last box placed, or `None` before any.
+    reached: Option<i32>,
+    start: i32,
+}
+
+impl Stack {
+    const fn new(x: i32, w: u32, start: i32, up: bool, limit: i32, gap: u32) -> Self {
+        Self { x, w, up, gap, edge: start, limit, reached: None, start }
+    }
+
+    /// The next box of `h` pixels, or `None` when it would cross the limit.
+    fn take(&mut self, h: u32) -> Option<Rect> {
+        let (y, far) = if self.up {
+            let y = self.edge.saturating_sub(signed(h));
+            (y, y)
+        } else {
+            (self.edge, offset(self.edge, h))
+        };
+        let fits = if self.up { y >= self.limit } else { far <= self.limit };
+        if !fits {
+            return None;
+        }
+        self.edge =
+            if self.up { y.saturating_sub(signed(self.gap)) } else { offset(far, self.gap) };
+        self.reached = Some(far);
+        Some(Rect { x: self.x, y, w: self.w, h })
+    }
+
+    /// Everything placed so far, or an empty rectangle at the start when nothing was.
+    fn bounds(&self) -> Rect {
+        let Some(far) = self.reached else {
+            return Rect { x: self.x, y: self.start, w: self.w, h: 0 };
+        };
+        let (top, bottom) = if self.up { (far, self.start) } else { (self.start, far) };
+        Rect { x: self.x, y: top, w: self.w, h: span(top, bottom) }
+    }
+}
+
+/// A box's background, with a border in high contrast.
+fn panel(items: &mut Vec<Item>, rect: Rect, ctx: Ctx<'_>) {
+    let radius = ctx.px(RADIUS);
+    items.push(Item::Fill { rect, radius, colour: ctx.theme.panel });
+    if let Some(colour) = ctx.theme.border {
+        items.push(Item::Stroke { rect, radius, width: ctx.line_width(), colour });
+    }
+}
+
+/// A text box drawn from its left edge.
+const fn text(rect: Rect, content: String, size: u32, colour: Rgba, max_lines: u8) -> Item {
+    let weight = Weight::Regular;
+    Item::Text(Text { rect, content, size, weight, colour, max_lines, align: Align::Start })
+}
+
+/// A bold text box of one line, drawn from its left edge.
+const fn bold(rect: Rect, content: String, size: u32, colour: Rgba) -> Item {
+    let weight = Weight::Bold;
+    Item::Text(Text { rect, content, size, weight, colour, max_lines: 1, align: Align::Start })
+}
+
+/// The colours of one theme.
+#[derive(Debug)]
+struct Theme {
+    /// A box's background.
+    panel: Rgba,
+    /// A box's border, in high contrast only.
+    border: Option<Rgba>,
+    /// Text and icons at rest.
+    text: Rgba,
+    /// Secondary text and waiting states.
+    dim: Rgba,
+    /// Dictation, the job in focus, and the Allow button.
+    accent: Rgba,
+    /// Text on an accent fill.
+    on_accent: Rgba,
+    /// Speech being heard.
+    live: Rgba,
+    /// Muted, recording, a failed job.
+    alert: Rgba,
+    /// Off the record, paused, a plan nearly used, a consequential approval.
+    warn: Rgba,
+    /// Buttons at rest and the tracks of meters and progress bars.
+    track: Rgba,
+}
+
+/// The default theme: light text on a dark, slightly translucent panel.
+const NORMAL: Theme = Theme {
+    panel: Rgba([24, 24, 28, 230]),
+    border: None,
+    text: Rgba([242, 242, 242, 255]),
+    dim: Rgba([160, 160, 168, 255]),
+    accent: Rgba([78, 161, 255, 255]),
+    on_accent: Rgba([16, 16, 20, 255]),
+    live: Rgba([61, 220, 132, 255]),
+    alert: Rgba([255, 92, 92, 255]),
+    warn: Rgba([255, 176, 32, 255]),
+    track: Rgba([58, 58, 68, 255]),
+};
+
+/// High contrast: black panels with white borders, drawn fully opaque whatever `hud.opacity`
+/// says, and pure colours for states.
+const HIGH_CONTRAST: Theme = Theme {
+    panel: Rgba([0, 0, 0, 255]),
+    border: Some(Rgba([255, 255, 255, 255])),
+    text: Rgba([255, 255, 255, 255]),
+    dim: Rgba([255, 255, 255, 255]),
+    accent: Rgba([0, 255, 255, 255]),
+    on_accent: Rgba([0, 0, 0, 255]),
+    live: Rgba([0, 255, 0, 255]),
+    alert: Rgba([255, 64, 64, 255]),
+    warn: Rgba([255, 255, 0, 255]),
+    track: Rgba([96, 96, 96, 255]),
+};
+
+/// `start + by`, saturating.
+fn offset(start: i32, by: u32) -> i32 {
+    start.saturating_add(signed(by))
+}
+
+/// A length as a signed offset, saturating.
+fn signed(length: u32) -> i32 {
+    i32::try_from(length).unwrap_or(i32::MAX)
+}
+
+/// A rectangle's right edge, saturating.
+fn right(rect: &Rect) -> i32 {
+    offset(rect.x, rect.w)
+}
+
+/// The width from `x` to `end`, or zero when `end` is not past `x`.
+fn span(x: i32, end: i32) -> u32 {
+    u32::try_from(end.saturating_sub(x)).unwrap_or(0)
+}
+
+/// A square of side `size` centred in `outer`, its odd pixel to the bottom right.
+fn centred(outer: Rect, size: u32) -> Rect {
+    Rect {
+        x: offset(outer.x, outer.w.saturating_sub(size) / 2),
+        y: offset(outer.y, outer.h.saturating_sub(size) / 2),
+        w: size,
+        h: size,
+    }
+}
+
+/// The part of `whole` that is `pct` percent of it, at most all of it.
+fn portion(whole: u32, pct: u8) -> u32 {
+    u32::try_from(u64::from(whole) * u64::from(pct.min(100)) / 100).unwrap_or(whole)
+}
+
+#[cfg(test)]
+mod tests;

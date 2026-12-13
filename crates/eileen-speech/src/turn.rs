@@ -40,6 +40,7 @@ pub(crate) struct End {
 }
 
 /// Empty history means no turn is open. No transcript is retained between frames.
+#[derive(Debug)]
 pub(crate) struct Turn {
     audio: VecDeque<i16>,
     silence_ms: u32,
