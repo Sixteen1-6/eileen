@@ -37,6 +37,18 @@ section 4b, `ci.yml` (`plan`, `hygiene`, `logic-linux`, `windows-clippy`, `windo
 the pull request template, Dependabot and `CODEOWNERS`. The tag `python-scaffold-final` marks
 `main`'s last commit with the Python scaffold, `7694c44`, and is on GitHub.
 
+`wp0/playbook-check` implements the `pr-meta` part of phase B's check 30
+([D75](../DECISIONS.md#d75-the-playbook-check-accepts-a-stated-reason)). A pull request that
+changes `docs/DECISIONS.md` must edit the text of `docs/PLAYBOOK.md` or explain under
+`## Playbook` why the guidance still holds. Reviewers judge the reason. The fixtures in
+`xtask::pr_meta::tests` cover both ways to pass. The check ignores template comments,
+generated footers and lines that only reference issues. It rejects bare answers such as
+"Unaffected" even with inline emphasis. Neither deleting the playbook nor changing its file
+mode alone counts as a text edit. A diff in a partial clone can stall fetching a blob, so
+`pr-meta` gives each Git command 30 seconds. The fixtures in `xtask::repo::tests` cover a
+stalled child and a patch larger than a pipe. Check 9 will cover the generated copies in
+`templates/` with `cargo xtask codegen --check`.
+
 `wp0/contracts` adds `crates/eileen-contracts` (and `crates/*` to the members): every type of
 section 3.3 with serde and schemars, one module per producing area, the schema catalogue, one
 insta snapshot per module and per toolset (24 in `crates/eileen-contracts/tests/it/snapshots/`,
@@ -221,6 +233,15 @@ run 42395695216 ran `cargo test -p eileen-contracts --test it` on `main` with #1
 which failed on its second case (`-6.481044486608049e-108` read back one unit in the last place
 off), passed with `-p eileen-record` added to the same command, and passed alone with #157's root
 entry. Since #194, the test's pass in CI depends on the root entry alone.
+
+`wp0/desktop-result-contracts` gives WP5 a result type for each of the 28 operations on the
+18 desktop tools. In `eileen-contracts`, `tools::desktop::output_schemas()` indexes the schemas
+by tool name and operation tag for recipe references and schema hashes. The desktop snapshot
+pins the result definitions and each operation's self-contained schema. The text walk starts
+at each result because `ToolResult.output` wraps an opaque JSON value. Integration tests check
+the operation tags against the inputs, keep private browser hosts out of results, distinguish
+window states and new or reused app windows for undo, and enforce the volume range in both
+directions on the wire.
 
 `wp12/node-lane` amends WP0's workflow and xtask for [Mesh](../BUILD.md#613-wp12-mesh-agents-on-every-computer).
 The lane skips its checks until the subtree arrives. The import needs the retained package

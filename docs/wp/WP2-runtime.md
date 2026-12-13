@@ -171,6 +171,16 @@ Every pull request also meets the rules section 6.1 sets for every package.
   fuzz target covers names, manifests and diagnostics, and its corpus replays on every OS. A
   follow-up amendment to BUILD.md sections 4.7 and 6.4 needs to assign `incident_bundle` to
   WP2. Incident assembly, `trace last` and the log ID smoke test remain open.
+- `wp2/fuzz-scenario-file` (part of acceptance 9) runs each input through
+  `eileen_trace::privacy::check_files` separately as `scenario.toml` and `replay/inputs.jsonl`.
+  It checks binary detection, size and personal data against the bytes and the line scanner.
+  Each parsed `Scenario` and `RecordLine` must write and read back unchanged. A malformed
+  replay line does not prevent checking the next one. The eight seeds include the contract
+  example, a HUD setting from the privacy tests and typed input from the recording corpus.
+  `eileen-scenarios::it::fuzz_corpus::scenario_file_corpus_replays` passed on macOS with
+  the seeds and a regression for TOML NaNs. It also replays repository scenarios and
+  their inputs, skipping links and matching `sim.inputs` only against files found inside
+  the declaring scenario. The ten-minute Linux fuzz run and Windows replay remain open.
 - `wp2/path-probe-trait` (#211, first half of W1 item 5) adds section 3.4's `PathProbe`,
   `FinalPath`, `ShareKind`, `FileHandler` and `FakePathProbe` to `eileen-platform`.
   `wp2/path-classes` can test the classifier with the fake on any OS. Acceptance 10's tests
