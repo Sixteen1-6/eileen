@@ -123,6 +123,20 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   job needs paths classified on Linux, where every path that needs a probe is `Unknown` until a
   probe is wired) and 4 (the `linux_mountinfo` invariants cover the parser's new fields, and a
   new seed replays in `it::fuzz_corpus`), and closes neither.
+- `wp10/path-probe-desktop-entries` (feature, stacked on `wp10/path-probe-linux`):
+  `LinuxPathProbe::shortcut_target` reads a desktop entry (`.desktop`), Linux's shortcut, as
+  stored: a `Link`'s `URL`, a `file:` URL as its path, an `Application`'s program from `Exec`,
+  `None` for an entry that names no file, and `Refused` for a file that is not a desktop entry or
+  that names its file in a form a launcher reads otherwise; the walk reaches the file under
+  `final_path`'s rules, within the caller's deadline. The desktop entry parser moves from
+  `eileen-apps-linux` into `eileen-dbus-linux` for both crates, with its tests, and the
+  `desktop_entry` fuzz target and its corpus replay keep calling it. `handler` still answers
+  `Unavailable`. It advances BUILD.md 6.12 acceptance 3 (slice S1's Claude job needs a
+  shortcut's target classified, and on Linux every `.desktop` file's was `Unavailable`:
+  `eileen-shell-linux::it::paths::a_desktop_entry_names_its_link_or_program_as_stored_and_is_read_through_links`
+  and the `paths::entry` unit and property tests) and keeps acceptance 4's `desktop_entry`
+  replay passing over the moved parser
+  (`eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`); it closes neither.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -415,16 +429,22 @@ the user's later changes, on 2026-12-13. Still open:
   method timeout, so a slow one can still let the bridge's deadline end the call with the portal's
   request left open; and which process ID a Flatpak app's `Activate` reply carries is yet to be
   measured on Ubuntu 26.04.
-- `PathProbe` (`wp10/path-probe-linux`): `shortcut_target` and `handler` answer `Unavailable` until
-  `wp10/path-probe-shortcuts` (a desktop entry's target, with `eileen-apps-linux`'s parser moved
-  where this crate may use it, or BUILD.md 3.1's row amended) and `wp10/path-probe-handler`
-  (shared-mime-info's `globs2` and the `mimeapps.list` files, each parser with a fuzz target); each
-  call starts a thread that a hung walk keeps, with no cap, where `LinuxApps` takes a pool; the
-  probe is not wired: nothing composes a `PathProbe` on Linux yet, and BUILD.md 3.4 has
+- `PathProbe` (`wp10/path-probe-linux`, `wp10/path-probe-desktop-entries`): `handler` answers
+  `Unavailable` until `wp10/path-probe-handler` (shared-mime-info's `globs2` and the
+  `mimeapps.list` files, the latter with the desktop entry parser given a mode for MIME-type
+  keys); neither those parsers nor `shortcut_target`'s reading of an entry gets a fuzz target
+  until BUILD.md 4.7's table is amended (Findings for other packages), so they have property
+  tests that never panic on any input; each call starts a thread that a hung walk keeps, with
+  no cap, where `LinuxApps` takes a pool; the probe is not wired: nothing composes a `PathProbe`
+  on Linux yet, and BUILD.md 3.4 has
   `eileen-cli` hand the runtime one that answers `Unavailable` until WP2's classifier and
   composition take this one; a real FUSE mount, an automount point and a network mount are tested
   only as recorded `mountinfo` lines; and two points stay inferred: that `fusermount3` sets
   `user_id` to its caller's id, and that the claude CLI's file tools read `..` by name.
+- From `wp10/path-probe-desktop-entries`: GLib reads the last of a key or group written twice
+  (Surprises), and the app index (`eileen-apps-linux`'s `interpret`) the first, so an entry with
+  two `Exec` lines is indexed with the one GLib does not run; `shortcut_target` refuses such an
+  entry.
 
 Not started yet:
 
@@ -607,6 +627,25 @@ applied by `final_path`. And `final_path`'s answer for a process's folder of `/p
 with its components missing, which may exist, so the classifier classes that answer by the path
 alone.
 
+For WP2, from `LinuxPathProbe::shortcut_target` (`wp10/path-probe-desktop-entries`): on Linux the
+method reads a desktop entry where the trait's docs say a `.lnk` file, and its one string carries
+three kinds: a path (a `Link`'s `file:` URL, decoded), a URL (any other `Link`) and a program (an
+`Application`'s first `Exec` argument, never looked up in `PATH`), whose own arguments may name
+what runs (`env FOO=1 /usr/bin/x`, `flatpak run org.example.App`, `sh -c ...`). #200's plan
+(its Findings, point 11) asks for a shortcut kind per OS and an answer that says which kind it
+is; for an `Application` that answer can carry the arguments too, so the classifier sets
+`runs_code` and never takes the program alone for what runs.
+
+For the owner, from the same pull request: AGENTS.md gives every parser of untrusted input a
+fuzz target, and the reading of a desktop entry's target (a `file:` URL's decoding, the `Exec`
+program's unquoting, the rule against a key written twice) has property tests that never panic
+on any input but no target of its own, since a new target needs BUILD.md 4.7's table changed by
+an amendment: a row `linux_desktop_target`, a desktop entry file into `shortcut_target`'s
+reading, WP10 (`eileen-shell-linux`), and rows for `globs2` lines and `mimeapps.list` once
+`wp10/path-probe-handler` reads them. And BUILD.md 3.1's note says `eileen-dbus-linux` holds the
+D-Bus helpers; since `wp10/path-probe-linux` it also holds `bounded`, and since this pull request
+the desktop entry parser (`keyfile`), which an amendment of the note can name.
+
 ## Surprises
 
 - zbus 5.19 bounds no connect. `Builder::build` was still connecting after 3 s, with a 500 ms
@@ -691,6 +730,12 @@ alone.
   all-year daylight saving rule (`XXX3EDT4,0/0,J365/23`) as standard time for the first hours of
   each year; no zone of 2026c has such a rule, and `zone` keeps daylight saving time all year, as
   tzcode does (#202).
+- GLib 2.80 (Ubuntu 24.04) reads the last of a key or a group written twice in a key file, where
+  Eileen's desktop entry parser keeps the first; its `g_filename_from_uri` drops a `file:` URL's
+  query and fragment and answers another host's path with the host beside it; and its
+  `g_shell_parse_argv`, which reads `Exec`, takes `'a b'` as one argument and `"a"b` as `ab`.
+  Measured with GLib's own `KeyFile`, `filename_from_uri` and `shell_parse_argv` on 2026-12-13;
+  `shortcut_target` refuses each such entry (`wp10/path-probe-desktop-entries`).
 
 ## Decisions to record
 

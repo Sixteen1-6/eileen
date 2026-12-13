@@ -5,9 +5,10 @@
 //!
 //! # Traps
 //!
-//! - `GLib` reads the last of a key written twice, and the parser keeps the first, so a key or the
-//!   `Desktop Entry` group written twice is refused: the answer never names a file other than the
-//!   one a launcher would.
+//! - `GLib` (2.80) reads the last of a key or a group written twice, and the parser keeps the
+//!   first, so a key or the `Desktop Entry` group written twice is refused. So is what a launcher
+//!   reads otherwise than the specification writes it: `GLib` drops a `file:` URL's query and
+//!   fragment, and parses `Exec` as a shell would (`'a b'` is one argument, `"a"b` is `ab`).
 //! - The program is the first argument of `Exec` as written, never looked up in `PATH`, so it can
 //!   be a bare name (`firefox`) or a wrapper whose own arguments name what runs (`env`, `flatpak`).
 
@@ -121,9 +122,9 @@ fn link(url: String) -> Result<String, PlatformError> {
 }
 
 /// The path of a `file:` URL, from the part after its scheme (`///p`, `//localhost/p` or `/p`),
-/// its escapes decoded as `GLib`'s `g_filename_from_uri` decodes them: another host, a query or
-/// fragment, an escape that is not two hex digits or that makes a `/` or a NUL, and a path that
-/// is not absolute or not UTF-8 are refused.
+/// its escapes decoded as `GLib`'s `g_filename_from_uri` decodes them. Refused: another host, a
+/// query or fragment (which `GLib` drops), an escape that is not two hex digits or that makes a
+/// `/` or a NUL, and a path that is not absolute or not UTF-8.
 fn file_path(rest: &str) -> Result<String, PlatformError> {
     let path = match rest.strip_prefix("//") {
         Some(named) => {
