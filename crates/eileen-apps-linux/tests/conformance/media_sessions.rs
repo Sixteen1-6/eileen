@@ -1,8 +1,9 @@
 //! The conformance suite of `MediaSessions` (BUILD.md section 3.4; docs/LINUX.md section 6): one
-//! case per rule of the trait's docs and of section 2.7's media control, each named after its
-//! rule, generic over the trait and run on a [`MediaStage`], the place it runs in. It names no
-//! type of any one OS and takes and gives plain data, so it moves to `eileen-platform` unchanged,
-//! for every implementation to run.
+//! case per rule of the trait's docs, of `PlatformError`'s docs where they say which error a case
+//! expects, and of section 2.7's media control, each named after its rule and citing its source,
+//! generic over the trait and run on a [`MediaStage`], the place it runs in. It names no type of
+//! any one OS and takes and gives plain data, so it moves to `eileen-platform` unchanged, for every
+//! implementation to run.
 //!
 //! A case ends at the first step that breaks its rule or that its stage lacks. It waits only for
 //! what it or its stage caused, with no timer of its own: a state that never reaches a sink holds
@@ -116,7 +117,10 @@ pub fn control_sends_each_action_to_the_session<S: MediaStage>(stage: &mut S) ->
 }
 
 /// `control` of a session the OS does not list sends the action nowhere, so it fails as
-/// `PlatformError::NotFound`: "the window, element, app or file is gone or never existed".
+/// `PlatformError::NotFound`. The rule's source is that variant's doc, "the window, element, app or
+/// file is gone or never existed": `MediaSessions::control`'s own doc, "Sends `action` to
+/// `session`", says nothing of it until WP0 adds it (finding CS1 in docs/wp/WP10-linux.md), and
+/// until then `FakeMediaSessions` answers `Ok` and breaks this case.
 pub fn control_of_a_session_the_os_does_not_list_is_not_found<S: MediaStage>(
     stage: &mut S,
 ) -> Verdict {

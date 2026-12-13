@@ -1,9 +1,9 @@
 //! The `MediaSessions` conformance suite (`tests/conformance/`, docs/LINUX.md section 6) on
-//! `eileen-platform`'s `FakeMediaSessions`, which shows that the suite asks only what the trait
-//! documents; `mpris::conformance` runs it on `LinuxMedia` over fake players, and the session
-//! tests on the desktop lane's real player. A case the fake breaks is a finding for WP0, never a
-//! case bent to pass: its test asserts the break, with a `FIXME` naming the finding in
-//! docs/wp/WP10-linux.md.
+//! `eileen-platform`'s `FakeMediaSessions`, the reference WP0 keeps beside the trait;
+//! `mpris::conformance` runs it on `LinuxMedia` over fake players, and the session tests on the
+//! desktop lane's real player. A case the fake breaks is a finding for WP0, never a case bent to
+//! pass: its test asserts the break, with a `FIXME` naming the finding in docs/wp/WP10-linux.md and
+//! the doc the rule comes from.
 
 use eileen_contracts::desktop::MediaState;
 use eileen_contracts::ids::Untrusted;
@@ -142,7 +142,9 @@ fn control_of_a_session_the_os_does_not_list_is_not_found() {
     let verdict =
         suite::control_of_a_session_the_os_does_not_list_is_not_found(&mut OnTheFake::default());
     // FIXME(CS1): FakeMediaSessions records a control of a session it does not list and answers
-    // Ok, where the action reached nothing (docs/wp/WP10-linux.md, Findings for other packages).
+    // Ok, where the action reached nothing. The rule is `PlatformError::NotFound`'s doc, which
+    // `MediaSessions::control`'s doc does not repeat yet (docs/wp/WP10-linux.md, Findings for
+    // other packages).
     assert!(
         matches!(verdict, Verdict::Broken(_)),
         "the fake breaks this rule until WP0 changes it: {verdict:?}"

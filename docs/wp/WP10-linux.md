@@ -33,9 +33,10 @@ recorded here with its evidence when it holds:
   and against the real service on Ubuntu 26.04. Partly met since `wp10/conformance-suites`, which
   adds the first suites (LINUX.md section 6): `LinuxMedia` passes the `MediaSessions` suite, and
   `LinuxShell` the `ShellHost` suite's toast, keep-awake and lock cases, against fake services
-  in CI's `logic-linux` and, as far as the session has what each case needs, against the desktop
-  lane's real services on Ubuntu 26.04 (that pull request's `logic-linux` and `Linux desktop`
-  runs). `Apps`, `RecentSources`, `SystemMemory`, `MachineProbe` and `SecretStore` have none yet.
+  in CI's `logic-linux`. Their cases against the desktop lane's real services on Ubuntu 26.04 are
+  written and wait for that pull request's `Linux desktop` run; this line names the run once it
+  passes, and until then the real-service half is pending. `Apps`, `RecentSources`,
+  `SystemMemory`, `MachineProbe` and `SecretStore` have none yet.
 - **L2.** S1-L on Ubuntu 26.04: the real microphone and speakers, mute and tray, one fast-path
   command, one barge-in, one brain answer and one Claude job, with latencies recorded.
 - **L3.** LINUX.md section 7 names its builds (`.deb`, then Flatpak; the Linux fleet; the Linux
@@ -84,7 +85,7 @@ parser of untrusted input. WP10's acceptance is BUILD.md section 6.12 (from #31)
 | 31 | #87 | `wp10/desktop-atspi-client` | Merged on 2026-10-26 as 4729302: `eileen-desktop-linux` with a bounded AT-SPI2 client, the first of `eileen-desktop-linux`'s L2 pull requests, which #94 and #112 build on |
 | 32 | #90 | `wp10/audio-rtkit` | Merged on 2026-10-26 as aac5055: `eileen-audio-linux` with `register_audio_thread` through RealtimeKit |
 | 33 | this pull request | `wp10/docs-linux-status` | This file and LINUX.md brought up to date with `main` at a84c198 |
-| 34 | open | `wp10/conformance-suites` | The conformance suites of `MediaSessions` and of `ShellHost`'s toasts, keep-awake and lock state, on each trait's fake, on the Linux backends over the private bus and against the desktop lane's real services; a control of a media player that is not on the bus answers `NotFound` |
+| 34 | open | `wp10/conformance-suites` | The conformance suites of `MediaSessions` and of `ShellHost`'s toasts, keep-awake and lock state, on each trait's fake and on the Linux backends over the private bus, with cases for the desktop lane's real services awaiting their first run; a control of a media player that is not on the bus answers `NotFound` |
 | none | #29 | `Ubuntu-Compatible-L1` | Closed: the first D-Bus work as one pull request, replaced by orders 8 and 9 |
 
 Open on 2026-10-26, with what each waits for:
@@ -308,14 +309,14 @@ fixed, by an amendment from WP10 with a regression test:
 | BU5 | Off Windows cargo ran as a plain child at nice 0, a kill took cargo alone, and a killed `cargo xtask` left cargo building while its slot was already free | #108 |
 
 The first conformance suites (`wp10/conformance-suites`, LINUX.md section 6) ran on
-`eileen-platform`'s fakes, which shows the cases ask only what the traits document, and found
-where the fakes, the Linux backends and the trait docs disagree. `LinuxMedia` answered
+`eileen-platform`'s fakes and the Linux backends, and found where the fakes, the backends and the
+docs disagree. `LinuxMedia` answered
 `Unavailable` for a control of a player that is not on the bus, which that pull request fixes
 to `NotFound`. The rest are WP0's:
 
 | Finding | What the suites found | Suggested |
 |---|---|---|
-| CS1 | `FakeMediaSessions::control` records a control of a session it does not list and answers `Ok`, where the action reached nothing. `PlatformError::NotFound` is "the window, element, app or file is gone or never existed", the suite's rule | The fake answers `NotFound` for a session it does not list, and `MediaSessions::control`'s doc says so. Its case asserts the break until then, with `FIXME(CS1)` |
+| CS1 | `FakeMediaSessions::control` records a control of a session it does not list and answers `Ok`, where the action reached nothing. `PlatformError::NotFound` is "the window, element, app or file is gone or never existed", the doc the suite's case cites, since `MediaSessions::control`'s doc ("Sends `action` to `session`") says nothing of it | The fake answers `NotFound` for a session it does not list, and `MediaSessions::control`'s doc says so. Its case asserts the break until then, with `FIXME(CS1)` |
 | CS2 | `FakeShellHost`'s session locks only through `lock_workstation` and never unlocks, and one count stands for both of its holds, so a test can neither show `session_locked` following the session nor tell a display hold from a system one | A `set_locked` on the fake, and the two holds counted apart |
 | CS3 | `MediaSessions::subscribe`'s doc, "calls `sink` with every change", says neither whether the sink first takes each session's state nor how a session that leaves reaches it. `LinuxMedia` sends both, the last state with `playing` false; `FakeMediaSessions` sends neither | The doc says which; the suite checks neither until it does |
 | CS4 | The suites' home is `eileen-platform`, beside the traits and their fakes, where every OS's implementation can run them | An amendment of BUILD.md section 3.4 and of `eileen-platform`: a `conformance` module behind a feature, holding `tests/conformance/` of `eileen-apps-linux` and `eileen-shell-linux` as they are, `verdict.rs` once, their `use eileen_platform::` lines becoming `use crate::` |
@@ -701,23 +702,25 @@ The pull request that adds them changes `docs/DECISIONS.md`, so it also updates
 - Amends: LINUX.md section 6's "one conformance suite per trait", marked proposed, which said
   neither where a suite lives nor how a backend runs it
 - Decision: A trait's conformance suite is one module, generic over the trait, naming no type of
-  any OS, with plain data in and out and one function per rule of the trait's docs, named after
-  the rule. A backend runs it by implementing the suite's stage, which hands over the
-  implementation, drives the world around it and reports what the services saw; each case answers
-  kept, unchecked from a step the stage lacks (naming it), or broken. Each suite runs on the
-  trait's fake, on the Linux backend over fake services on the private bus in CI, and against the
-  real services in the desktop lane. Its home is `eileen-platform` (CS4 above); until that
-  amendment merges, it is a file under the `-linux` crate's `tests/conformance/`, included by each
-  test binary with `#[path]`.
+  any OS, with plain data in and out and one function per documented rule (the trait's docs,
+  `PlatformError`'s, BUILD.md), named after the rule and citing its source. A backend runs it by
+  implementing the suite's stage, which hands over the implementation, drives the world around it
+  and reports what the services saw; each case answers kept, unchecked from a step the stage lacks
+  (naming it), or broken. Each suite runs on the trait's fake, on the Linux backend over fake
+  services on the private bus in CI, and against the real services in the desktop lane. Its home
+  is `eileen-platform` (CS4 above); until that amendment merges, it is a file under the `-linux`
+  crate's `tests/conformance/`, included by each test binary with `#[path]`.
 - Why: BUILD.md section 6.12's acceptance 2 and section 6.14's acceptance 2 ask the same suites
   of Linux and macOS, and the Windows implementations must keep to them too, so a suite belongs
   where all of them, and the fakes, already depend. A crate of its own, or a home in
   `eileen-dbus-linux`, adds a crate or a dependency and is Linux only; each backend's own tests
-  would be copied per OS and drift. The fake's run keeps the suite to what the trait documents,
-  so a case the fake breaks is a finding against the fake or the trait, not a case to bend.
+  would be copied per OS and drift. Each case cites the doc its rule comes from, and the fake's
+  run checks the suite against WP0's reference, so a case the fake breaks is a finding against the
+  fake or the trait's doc, not a case to bend.
 - Consequences: Until the move, the Windows and macOS implementations cannot run the suites, and
   the two `verdict.rs` copies stay equal by a test. A trait rule the docs leave open (CS3) has no
-  case until WP0 writes it down.
+  case until WP0 writes it down; a rule another doc of `eileen-platform` sets and the trait's doc
+  does not repeat (`PlatformError::NotFound`, CS1) has its case, which cites that doc.
 - Source: `wp10/conformance-suites`; BUILD.md sections 3.4, 6.12 and 6.14; LINUX.md section 6.
 
 ## Owner direction to record
