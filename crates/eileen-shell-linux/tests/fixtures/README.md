@@ -14,6 +14,7 @@ reads drivers from `uevent` and never follows links by name.
 | `nvidia-desktop-lvm` | Synthetic: Ubuntu 24.04, NVIDIA's own driver, ext4 on LVM on a hard disk |
 | `arm-rk3588-board` | Synthetic: an Arm big.LITTLE board with SoC GPU and NPU platform devices |
 | `ubuntu-vm-qemu` | Synthetic: Ubuntu 26.04 in a QEMU/KVM virtual machine |
+| `wp0-owners-shape`, `wp0-one-class-laptop`, `wp0-desktop` | Synthetic: WP0's three fixture machines (`eileen_platform::FixtureMachine`) as Linux PCs with the same hardware, whose made-up names the PCI ID database gives under the vendor `Fixture` |
 
 Synthetic fixtures follow the kernel's formats; their versions and figures are illustrative. A
 recorded fixture never holds a serial number, a hardware id such as a GPU UUID, a host name, a
