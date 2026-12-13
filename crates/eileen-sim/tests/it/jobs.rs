@@ -48,6 +48,7 @@ fn settle(world: &mut World, ms: u64) {
     for outcome in world.settle(ms) {
         assert_eq!(outcome.violation, None, "{}", outcome.line);
     }
+    assert_eq!(world.pending_violation(), None, "after the last step");
 }
 
 /// The user speaks `text` as turn `n`: speech starts, 400 ms later the turn ends.
