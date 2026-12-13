@@ -324,6 +324,32 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `MachineEvent::Facts` on power and endpoint changes, the CPU busy figure, `eileen doctor
   machine`, the bench link and the owner's PC checks. The core ignores `Input::Machine` until WP1
   acceptance 16.
+- `wp2/machine-profile` (feature, W2, toward acceptance 14):
+  `eileen_runtime::machine::MachineProfile` is a component that claims `EffectFamily::Machine`. It
+  reads `MachineProbe` at start and on each change the probe reports, stamps `read_at` and
+  `probe_ms` from its own clock, and sends `MachineEvent::Facts`; it sends `MachineEvent::Load` at
+  start and every 30 s, with whether a build slot lock is held; and on `MachineCmd::WritePlan` it
+  writes the plan. Built with `Probing::Real` it writes `machine/facts.toml` with each reading and
+  `machine/plan.toml` with each plan, to a name of the process's own, flushed, then renamed over the
+  old file; built with `Probing::Fake` it writes nothing. Changes reported together give one read,
+  and a change during a read gives one more. A read that fails (the probe takes a 2 s deadline),
+  facts the input queue refuses, and a write that fails are each tried again with the next load, and
+  the load goes ahead of pending changes so a probe that keeps reporting them cannot hold it up.
+  Work that runs past 5 s logs a warning. `MachineCmd::Bench` is logged as not built yet. The
+  sampler's failure logger moved to a crate-private `trouble` module so both components share it.
+  Tests on paused tokio time with WP0's fixture probe and a temporary machine root:
+  `machine::tests::a_real_probe_writes_the_facts_at_start_and_sends_them_before_the_load`,
+  `changes_reported_together_are_read_once_and_sent_at_once`,
+  `a_change_during_a_read_gives_one_more_read`,
+  `the_load_goes_every_30_s_with_whether_a_build_slot_is_held`,
+  `a_plan_is_written_whole_for_a_real_probe_only`,
+  `a_read_past_its_deadline_is_tried_again_with_the_next_load` (at start and after a change),
+  `a_failed_write_is_tried_again_with_the_next_load`,
+  `facts_the_queue_refuses_go_again_with_the_next_load` and
+  `the_component_ends_when_its_effects_close_and_stops_watching`. Still open in acceptance 14: the
+  audio endpoints and execution providers joined into the facts over the machine link, the
+  benchmarks and `bench.jsonl`, `CoreConfig.machine` at start, the CPU busy figure's table test in
+  `eileen-shell-win`, `eileen doctor machine`, wiring in `eileen-cli`, and the owner's PC checks.
 
 ## Surprises
 
@@ -394,6 +420,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
     volume with no root (`\\.\C:` is the raw volume) are refused. `path_fully_qualified` needs
     both a host and a share for UNC paths. Only a backslash separates components under the
     exact `\\?\` and `\??\` prefixes. Ordinary paths and `\\.\` take either separator.
+- `wp2/machine-profile`: section 6.4 lists `Usual` among what `eileen_runtime::machine` sends,
+  but the sampler sends it (`wp2/memory-hours`), since it is the one that closes each hour and
+  appends its summary; "at start and after each hourly summary" then needs no message between
+  the two components.
 
 ## Outcome
 
