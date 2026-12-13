@@ -49,6 +49,7 @@ fn layer(out: &mut String, name: &str, layer: &Layer) {
             Item::Hit { rect: at, input } => {
                 format!("hit {} {}", rect(at), serde_json::to_string(input).unwrap())
             }
+            Item::ConsentToggle { rect: at } => format!("consent toggle {}", rect(at)),
         };
         writeln!(out, "  {line}").unwrap();
     }

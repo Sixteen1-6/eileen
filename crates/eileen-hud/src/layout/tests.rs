@@ -12,6 +12,7 @@ use super::{OPACITY_RANGE, SCALE_RANGE, Screen, layout};
 use crate::draw::snapshot::render;
 use crate::draw::{Frame, Item, Rect, Text, Weight};
 
+mod first_run;
 mod machine;
 mod panels;
 mod parts;
@@ -289,7 +290,8 @@ fn with_nothing_to_answer_only_the_mic_button_takes_a_click() {
             | Item::Icon { .. }
             | Item::Thumbnail { .. }
             | Item::Image { .. }
-            | Item::Hit { .. } => None,
+            | Item::Hit { .. }
+            | Item::ConsentToggle { .. } => None,
         });
         assert_eq!(Some(*rect), button, "the hit covers the round button");
     }

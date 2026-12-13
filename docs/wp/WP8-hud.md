@@ -133,7 +133,15 @@ is still open. The platform-neutral parts that need no window are built ahead of
   as not checked, and says to answer "add that server"; the voice picker says what to say for
   each voice. Images are a new draw item, `Item::Image`, by blob reference. The text estimate
   now counts East Asian wide characters and emoji as two.
-  Toward acceptance 1; the intent outline, the Back button and the first run follow.
+- The first run's row: the choices on offer as buttons ("Take the tour",
+  "Skip", "Show me something cool"), each sending `FirstRun` with the consent box's tick; the
+  box and its sentence from BUILD.md section 2.8 under "Show me something cool"; a line with
+  the phrases that make each choice by voice, and "yes, use my voice" while the box is empty;
+  "Getting ready" with a bar while the demo's lines render, never naming what is prepared; and
+  the reveal's question, above the voice picker when it is open. The row is kept or cut whole,
+  and the voice-rendering indicator stays off while "Getting ready" shows, since it would say
+  what is being prepared.
+  Toward acceptance 1; the intent outline and the Back button follow.
 
 ## Surprises
 
@@ -159,14 +167,29 @@ is still open. The platform-neutral parts that need no window are built ahead of
   session's question has no option to click, so it says "Answer by voice."
 
 - `HudInput::Answer` says it answers route proposals too, but its id is a `u64` and
-  `HudPanel::RouteProposal` carries a `RouteProposalId`, so the panel says to answer
-  "add that server" by voice. `HudPanel::VoicePicker` carries a sample per voice, but no
-  `HudInput` plays one and the picker has no id to answer, so each voice says its "use <voice>"
-  phrase. `DraftReview.held_lines` does not say where line numbers start or how lines are
-  split; the HUD counts from 1 over `str::lines` (a lone carriage return or U+2028 does not
-  start a line), as `ApproveSkillLine` does, and the core and `eileen-learn` must count the
-  same way. It also gives no flag for a draft held whole, so the HUD reads an empty
-  `held_lines` that way.
+  `HudPanel::RouteProposal` carries a `RouteProposalId`, so the panel says to answer "add that
+  server" by voice. `HudPanel::VoicePicker` carries a sample per voice, but no `HudInput` plays
+  one and the picker has no id to answer, so each voice says its "use <voice>" phrase. The
+  reveal's three answers (keep it, pick another voice, back to the default) have no `HudInput`
+  either, so the reveal is answered by voice. `DraftReview.held_lines` does not say where line
+  numbers start or how lines are split; the HUD counts from 1 over `str::lines` (a lone carriage
+  return or U+2028 does not start a line), as `ApproveSkillLine` does, and the core and
+  `eileen-learn` must count the same way. It also gives no flag for a draft held whole, so the HUD
+  reads an empty `held_lines` that way.
+
+- `HudInput` has no input for the first run's consent box alone: `FirstRun` carries the tick with
+  the choice, and `FirstRunView.consent_own_voice` reports the core's. So a click on the box is an
+  `Item::ConsentToggle`, which sends nothing. Until an amendment adds an input for the box, the
+  HUD process, when built, keeps its own tick: a physical click on the toggle flips it; a new
+  state whose `consent_own_voice` differs from the last one received replaces it (the user said
+  "yes, use my voice"); and it starts again from the core's tick whenever `first_run` was absent
+  or offered no choices, so a later surprise from the tray starts unticked, as BUILD.md section
+  2.8 asks. The layout draws the state with that tick. This leaves a risk only the amendment
+  removes: a choice said aloud uses the core's tick, so after "yes, use my voice" and a click that
+  empties the box, saying "show me something cool" still records with consent while the box shows
+  none (and the reverse), and the core cannot check that the box click itself was physical. An
+  input for the box alone, sent with its `physical` flag, lets the core hold the one tick and
+  record when it was given; it comes before acceptance 5.
 
 - A draft held whole that is taller than the work area, or has a line longer than 12 rows,
   cannot be approved from its panel, because panels have no paging yet (the about panel has the
@@ -176,6 +199,10 @@ is still open. The platform-neutral parts that need no window are built ahead of
   button back even when the estimate was wrong.
 
 ## Decisions
+
+- The first run's row comes right after the mic, before approvals: it is the first thing the
+  user answers and nothing above it moves while it shows. Its parts are kept or cut together,
+  so a short work area never shows a choice without the box under it.
 
 - Text is placed in a box with a line limit, and the renderer fits it there with an ellipsis, so
   the platform-neutral layout needs no font metrics and its snapshots match on every OS. It is

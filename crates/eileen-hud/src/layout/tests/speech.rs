@@ -171,7 +171,8 @@ fn the_ring_shows_only_while_the_conversation_window_is_open() {
             | Item::Icon { .. }
             | Item::Thumbnail { .. }
             | Item::Image { .. }
-            | Item::Hit { .. } => None,
+            | Item::Hit { .. }
+            | Item::ConsentToggle { .. } => None,
         })
         .collect();
     assert_eq!(edges, [Rgba([0, 255, 255, 255])]);
@@ -219,7 +220,8 @@ fn the_thumbnail_fills_the_strip_at_sixteen_by_nine() {
                 | Item::Stroke { .. }
                 | Item::Text(_)
                 | Item::Icon { .. }
-                | Item::Hit { .. } => None,
+                | Item::Hit { .. }
+                | Item::ConsentToggle { .. } => None,
             })
             .collect::<Vec<_>>()
             .try_into()

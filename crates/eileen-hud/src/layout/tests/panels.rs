@@ -3,13 +3,13 @@
 //! question from the user's own Claude session.
 
 use eileen_contracts::config::DiffLine;
-use eileen_contracts::hud::{Corner, Credit, HudInput, HudPanel, SettingsPanel};
+use eileen_contracts::hud::{Corner, Credit, HudInput, HudPanel, HudState, SettingsPanel};
 use eileen_contracts::ids::{Personal, Untrusted};
 use eileen_contracts::jobs::JobStatus;
 
 use super::super::{Ctx, NORMAL, Scale, panel};
 use super::{DESKTOP, NOW, frames, job, lay, state};
-use crate::draw::{Frame, Rect};
+use crate::draw::{Frame, Item, Rect};
 use crate::layout::Screen;
 
 /// A tall portrait monitor, where whole panels fit.
@@ -273,9 +273,17 @@ fn text_panels_stay_on_the_strip() {
 }
 
 /// Lays out each panel on four work areas, in every corner, at three scales and in both themes,
-/// and checks that every item stays on the strip, the strip stays in the work area, and no two
-/// hit areas overlap.
+/// and checks what [`stays_on_the_strip`] checks.
 pub(super) fn stay_on_the_strip(panels: &[HudPanel]) {
+    for panel in panels {
+        stays_on_the_strip(|state| state.panel = Some(panel.clone()));
+    }
+}
+
+/// Lays out the base state with `set` applied on four work areas, in every corner, at three
+/// scales and in both themes, and checks that every item stays on the strip, the strip stays in
+/// the work area, and no two click areas overlap, the consent box's included.
+pub(super) fn stays_on_the_strip(set: impl Fn(&mut HudState)) {
     let screens = [
         DESKTOP,
         Screen { work_area: Rect { x: -1366, y: 0, w: 1366, h: 728 }, dpi_pct: 175 },
@@ -283,26 +291,29 @@ pub(super) fn stay_on_the_strip(panels: &[HudPanel]) {
         Screen { work_area: Rect { x: 0, y: 0, w: 640, h: 90 }, dpi_pct: 200 },
     ];
     let corners = [Corner::TopLeft, Corner::TopRight, Corner::BottomLeft, Corner::BottomRight];
-    for panel in panels {
-        for screen in screens {
-            for corner in corners {
-                for (scale_pct, high_contrast) in [(50, false), (100, true), (300, false)] {
-                    let mut state = state(corner);
-                    state.layout.scale_pct = scale_pct;
-                    state.layout.high_contrast = high_contrast;
-                    state.panel = Some(panel.clone());
-                    let frame = lay(&state, &screen);
-                    let case = format!("{corner:?} {scale_pct}% on {screen:?}");
-                    let strip = &frame.strip;
-                    assert!(super::within(&strip.bounds, &screen.work_area), "{case}");
-                    for item in &strip.items {
-                        assert!(super::within(item.rect(), &strip.bounds), "{case}: {item:?}");
-                    }
-                    let hits: Vec<_> = strip.hits().map(|(rect, _)| rect).collect();
-                    for (i, a) in hits.iter().enumerate() {
-                        for b in &hits[i + 1..] {
-                            assert!(!super::overlaps(a, b), "{case}: one click, two inputs");
-                        }
+    for screen in screens {
+        for corner in corners {
+            for (scale_pct, high_contrast) in [(50, false), (100, true), (300, false)] {
+                let mut state = state(corner);
+                state.layout.scale_pct = scale_pct;
+                state.layout.high_contrast = high_contrast;
+                set(&mut state);
+                let frame = lay(&state, &screen);
+                let case = format!("{corner:?} {scale_pct}% on {screen:?}");
+                let strip = &frame.strip;
+                assert!(super::within(&strip.bounds, &screen.work_area), "{case}");
+                for item in &strip.items {
+                    assert!(super::within(item.rect(), &strip.bounds), "{case}: {item:?}");
+                }
+                let clicks: Vec<_> = strip
+                    .items
+                    .iter()
+                    .filter(|item| matches!(item, Item::Hit { .. } | Item::ConsentToggle { .. }))
+                    .map(Item::rect)
+                    .collect();
+                for (i, a) in clicks.iter().enumerate() {
+                    for b in &clicks[i + 1..] {
+                        assert!(!super::overlaps(a, b), "{case}: one click, two meanings");
                     }
                 }
             }

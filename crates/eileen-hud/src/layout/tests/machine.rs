@@ -262,7 +262,8 @@ fn texts(frame: &Frame) -> Vec<&str> {
             | Item::Icon { .. }
             | Item::Thumbnail { .. }
             | Item::Image { .. }
-            | Item::Hit { .. } => None,
+            | Item::Hit { .. }
+            | Item::ConsentToggle { .. } => None,
         })
         .collect()
 }
@@ -343,7 +344,8 @@ fn endpoint_names_appear_only_on_the_panel() {
         | Item::Icon { .. }
         | Item::Thumbnail { .. }
         | Item::Image { .. }
-        | Item::Hit { .. } => None,
+        | Item::Hit { .. }
+        | Item::ConsentToggle { .. } => None,
     });
     let overlay: Vec<_> = overlay.collect();
     for name in names {
@@ -406,7 +408,8 @@ fn an_override_keeps_its_whole_reason_above_its_button() {
         | Item::Icon { .. }
         | Item::Thumbnail { .. }
         | Item::Image { .. }
-        | Item::Hit { .. } => None,
+        | Item::Hit { .. }
+        | Item::ConsentToggle { .. } => None,
     });
     let reason = reason.unwrap();
     assert_eq!(reason.rect.w, 304, "across the panel");

@@ -120,7 +120,8 @@ pub(super) fn texts(items: &[Item]) -> Vec<&str> {
             | Item::Icon { .. }
             | Item::Thumbnail { .. }
             | Item::Image { .. }
-            | Item::Hit { .. } => None,
+            | Item::Hit { .. }
+            | Item::ConsentToggle { .. } => None,
         })
         .collect()
 }

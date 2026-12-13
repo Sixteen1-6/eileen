@@ -98,6 +98,16 @@ pub enum Item {
         /// What a click sends.
         input: HudInput,
     },
+    /// The first run's consent box and its sentence, on the strip. A physical click here flips
+    /// the tick the HUD keeps and sends with the next first-run choice
+    /// (`HudInput::FirstRun.consent_own_voice`); the click itself sends nothing, because
+    /// `HudInput` has no input for the box alone. The HUD draws the next frame with the tick
+    /// flipped in its copy of the state, until the core's own tick changes or the first run
+    /// starts again (docs/wp/WP8-hud.md, Surprises).
+    ConsentToggle {
+        /// Where.
+        rect: Rect,
+    },
 }
 
 /// Text fitted into a box: centred vertically in it, wrapped at its width, and drawn from its
@@ -179,6 +189,8 @@ pub enum Icon {
     Paused,
     /// The machine chip: memory, a paused warm session or battery saver.
     Machine,
+    /// A ticked box.
+    Tick,
 }
 
 /// A colour, red, green, blue and alpha, 8 bits each.
@@ -202,7 +214,8 @@ impl Layer {
             | Item::Text(_)
             | Item::Icon { .. }
             | Item::Image { .. }
-            | Item::Thumbnail { .. } => None,
+            | Item::Thumbnail { .. }
+            | Item::ConsentToggle { .. } => None,
         })
     }
 }
@@ -218,6 +231,7 @@ impl Item {
             | Self::Image { rect, .. }
             | Self::Thumbnail { rect, .. }
             | Self::Hit { rect, .. }
+            | Self::ConsentToggle { rect }
             | Self::Text(Text { rect, .. }) => rect,
         }
     }

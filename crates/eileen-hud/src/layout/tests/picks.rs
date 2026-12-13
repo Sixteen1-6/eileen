@@ -119,7 +119,8 @@ fn text_at<'f>(frame: &'f Frame, start: &str) -> &'f Text {
         | Item::Icon { .. }
         | Item::Thumbnail { .. }
         | Item::Image { .. }
-        | Item::Hit { .. } => None,
+        | Item::Hit { .. }
+        | Item::ConsentToggle { .. } => None,
     });
     found.unwrap_or_else(|| panic!("no text starts with {start:?}"))
 }
@@ -198,7 +199,8 @@ fn a_contact_sheet_shows_nine_in_rows_of_three() {
             | Item::Text(_)
             | Item::Icon { .. }
             | Item::Thumbnail { .. }
-            | Item::Hit { .. } => None,
+            | Item::Hit { .. }
+            | Item::ConsentToggle { .. } => None,
         })
         .collect();
     assert_eq!(images.len(), 9);

@@ -3,8 +3,8 @@
 //! panels, suggestions, the first run, the machine panel), the HUD protocol, and the
 //! `eileen-hud` process that drives `eileen-hud-win`. A lib and a binary. Built so far: the
 //! protocol's reader and writer ([`protocol`]), the draw list ([`draw`]) and the layout's strip
-//! (mic and conversation ring, approvals, lease, queued jobs, every panel, heard line, live
-//! thumbnail) and overlay (indicators, machine chip, the input lock, what
+//! (mic and conversation ring, the first run, approvals, lease, queued jobs, every panel, heard
+//! line, live thumbnail) and overlay (indicators, machine chip, the input lock, what
 //! Eileen says, jobs, suggestions) ([`layout`]); the rest of the layout and the process are not,
 //! and the binary says so.
 //!
@@ -25,9 +25,10 @@
 //! # Invariants
 //!
 //! - Only physical clicks count: every `HudInput` carries the `physical` flag from Raw Input
-//!   (WP8 acceptance 2: a synthetic click on Allow is ignored).
-//! - Every clickable `HudInput` maps to a grammar entry or a hotkey (the accessibility test,
-//!   WP8 acceptance 9).
+//!   (WP8 acceptance 2: a synthetic click on Allow is ignored), and only a physical click on the
+//!   first run's consent box (`draw::Item::ConsentToggle`) flips the tick the HUD keeps.
+//! - Every clickable `HudInput` maps to a grammar entry or a hotkey, and so does the consent box
+//!   ("yes, use my voice") (the accessibility test, WP8 acceptance 9).
 //! - The window is excluded from capture (WP8 acceptance 2: a `desktop_screenshot` lacks it).
 //! - An accepted protocol line is at most `MAX_LINE_BYTES` without its ending, one line, valid
 //!   JSON throughout, with the line's `v` at 1 (the state's own `v` is not read), and a state
