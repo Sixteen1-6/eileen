@@ -3,9 +3,10 @@
 //! panels, suggestions, the first run, the machine panel), the HUD protocol, and the
 //! `eileen-hud` process that drives `eileen-hud-win`. A lib and a binary. Built so far: the
 //! protocol's reader and writer ([`protocol`]), the draw list ([`draw`]) and the layout's strip
-//! (mic and conversation ring, heard line, lease, approvals, queued jobs, live thumbnail) and
-//! overlay (indicators, what Eileen says, the input lock, jobs, suggestions) ([`layout`]); the
-//! rest of the layout and the process are not, and the binary says so.
+//! (mic and conversation ring, approvals, lease, queued jobs, the machine panel, heard line,
+//! live thumbnail) and overlay (indicators, machine chip, the input lock, what Eileen says,
+//! jobs, suggestions) ([`layout`]); the rest of the layout and the process are not, and the
+//! binary says so.
 //!
 //! # Owns
 //!

@@ -98,8 +98,19 @@ is still open. The platform-neutral parts that need no window are built ahead of
   thumbnail slot (`Item::Thumbnail`). The overlay adds who holds the input lock, what Eileen is
   saying in up to three lines, and up to three suggestions under "Try saying". The sweep's
   crowded state carries all of them.
-  Toward acceptance 1; the intent outline, the Back button, the machine chip, panels and the
-  first run follow.
+- The machine panel and chip (toward acceptance 11): panels sit on the strip after the other
+  controls, because each has Close (`DismissPanel`), as a title row and blocks read top to
+  bottom; on a short work area the blocks that fit stay and a line counts the rest. The machine
+  panel shows the summary, what the live re-check let go and why, every plan row with its value,
+  reason and whether it is automatic or the user's (an override over the budget in the warning
+  colour, and "Back to automatic", which sends `SetSetting` with `"auto"`), the optional
+  features, the facts, the audio endpoints and the last measurements. The chip is its own
+  overlay row after the indicators, in the chip's words, and the strip leaves room for it.
+  Snapshots cover views shaped like WP0's three fixture machines and a paused spare; tests
+  check that every control goes back to automatic or closes, and that endpoint names appear
+  only on the panel. The accessibility half of acceptance 11 waits for WP7's grammar.
+  Toward acceptance 1; the intent outline, the Back button, the other panels and the first run
+  follow.
 
 ## Surprises
 
@@ -133,6 +144,13 @@ is still open. The platform-neutral parts that need no window are built ahead of
   the lease, queued jobs), then the heard words, which change as they stream, then the
   thumbnail. Streaming words therefore never move a button under the pointer, and controls
   keep the room when it is short.
+- An open panel takes the room it needs on the strip before the heard words and the
+  thumbnail, which show only in what it leaves: the panel is what the user asked to see, and
+  placing it after them would let streaming words move its buttons. A panel cut short counts
+  the rows left out (headings are not rows) and keeps its title and Close while they and that
+  line fit.
+- The machine chip gets its own overlay row rather than a place in the indicators row: its
+  words ("spare paused: Resolve, 6 GB") need most of the column's width.
 - With `hud.show_transcript` off the heard line is not drawn at all, greyed lines included;
   "that was for you" still runs a greyed line by voice.
 - The live thumbnail sits in the strip, where BUILD.md puts the DWM thumbnail, at the strip's
