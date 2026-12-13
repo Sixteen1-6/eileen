@@ -1,9 +1,9 @@
 //! The `MediaSessions` conformance suite (`tests/conformance/`, docs/LINUX.md section 6) on
-//! `LinuxMedia` against the session's real player: mpv with its MPRIS plugin, which
-//! `session.sh` starts paused. The stage plays and pauses mpv as its user would, through a
-//! session connection of the test's own on a runtime of its own, and reads what mpv shows from mpv
-//! itself, apart from the client under test, its text sanitized as any app's. It leaves mpv paused when it drops, a panicking
-//! test's included, as the next test expects to find it.
+//! `LinuxMedia` against the session's real player: mpv with its MPRIS plugin, which `session.sh`
+//! starts paused. The stage plays and pauses mpv as its user would, through a session connection of
+//! the test's own on a runtime of its own, and reads what mpv shows from mpv itself, apart from the
+//! client under test, its text sanitized as any app's. It leaves mpv paused when it drops, a
+//! panicking test's included, as the next test expects to find it.
 //!
 //! What the stage lacks the session lacks: a second player, a record of the calls mpv received
 //! (it reports what it does), and a player that may quit, since every test after needs mpv. A case
