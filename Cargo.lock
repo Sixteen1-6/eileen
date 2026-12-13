@@ -954,6 +954,7 @@ dependencies = [
  "clap",
  "eileen-contracts",
  "eileen-platform",
+ "eileen-trace",
  "proptest",
  "serde",
  "thiserror 2.0.21",
