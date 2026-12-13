@@ -1080,6 +1080,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "eileen-mesh"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "eileen-platform"
 version = "0.0.0"
 dependencies = [
