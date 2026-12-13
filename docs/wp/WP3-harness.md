@@ -561,6 +561,35 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   builds a relative one today. A restore that fails between taking files out of the index and
   the reset (a lock held by another git, say) leaves the checkout half done, with
   `<name>-replaced-<n>` holding what was there.
+- `wp3/component-workers`: the worker half of `wp3/worker-brain`. `eileen_harness::component`
+  now runs the worker sessions the core starts (section 3.3.15's constructor, with the session
+  registry and the process's `Redactor`; the core's `Jobs` joins it with
+  `wp2/supervisor-callers`, which adds the registry). Each `WorkerCmd::Start` runs on a task of
+  its own through `session::endpoints::run_worker`, so the endpoints open before every spawn and
+  close after every end, and the core gets `Ready` with the new process's id, then the driver's
+  events, with the trace context of the effect that started the session; a start with no process
+  to drive gives `StartError::events`. `Cancel` sets the session's flag rather than queueing: a
+  ready process is cancelled through its driver, and a session still starting (a cold start can
+  take 30 to 111 s, and a recycle's restart counts) is dropped at once, which kills its process
+  and closes its endpoints before `Exited` is sent; a ready process ignores the commands queued
+  behind its cancel, so a recycle sent with it starts nothing. A cancel for a session that
+  already ended is the core's clean-up after an exit and logs nothing. Other commands go through
+  a channel of 16 that the component never waits on: a command that finds it full cancels the
+  session, so the core sees an exit instead of a lost command, and a `Bind` the driver refuses
+  cancels it too. At most 64 sessions run; a refusal's `Exited` is sent from a task of its own;
+  a duplicate start or a command for no session is logged as `worker.fault`. Inputs the core's
+  queue refuses are offered again every 20 ms until taken, never dropped, which the component's
+  loop can afford because it never waits itself. At shutdown every task is aborted first, then
+  all are awaited for up to 5 s in all. Brain effects are dropped until the brain half.
+  `eileen-cli` wires `eileen_harness::unwired()`, the idle stand-in, until `wp2/s1-live` has the
+  registry to give `component`. `eileen-stub-harness::it::component` runs it against the stub: a
+  job from `Start` through `Bind` to its turn's end and a cancel, a refused `open` and another
+  route, a failed connection followed by the core's cancel, a refused bind, a cancel during a
+  start, a command past a full queue, a recycle followed by a shutdown, a cancel sent with a
+  recycle, and a cancel during a recycle's restart, each with the fake registry's `open` and
+  `close` calls checked in order, `close` checked as soon as the process has ended, and no input
+  after the last one expected, so no session gives a second `Exited`. Brain effects are logged
+  as unserved once, as the runtime does.
 
 ## Surprises
 

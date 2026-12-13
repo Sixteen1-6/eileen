@@ -37,7 +37,7 @@ use tokio::time::timeout;
 
 /// How long a call may take before the test calls the driver hung: a guard, far above anything
 /// a working stub needs, never a measurement.
-const HANG: Duration = Duration::from_secs(20);
+pub(super) const HANG: Duration = Duration::from_secs(20);
 
 /// The init deadline of the test whose stub never reports `eileen` connected: short, and in
 /// whole seconds, which the error names. It is a real wait. Paused tokio time cannot stand in
@@ -46,7 +46,7 @@ const HANG: Duration = Duration::from_secs(20);
 const SHORT_DEADLINE: Duration = Duration::from_secs(1);
 
 /// The vendor session id every script's `system/init` carries.
-const VENDOR_SESSION: &str = "a3b57c79-73b3-485d-8511-c5ae9b1cdac5";
+pub(super) const VENDOR_SESSION: &str = "a3b57c79-73b3-485d-8511-c5ae9b1cdac5";
 
 /// The shim token the test session carries, which `driver-token.ndjson` quotes.
 const SHIM_TOKEN: &str = "shim-token-for-the-stub";
@@ -125,6 +125,11 @@ fn worker(dir: &Path, name: &str) -> ClaudeWorker {
 
 /// [`worker`], with `init_deadline` as its readiness deadline.
 fn worker_within(dir: &Path, name: &str, init_deadline: Duration) -> ClaudeWorker {
+    ClaudeWorker::new(config(dir, name, init_deadline), Arc::new(Redactor::new()))
+}
+
+/// The harness config of [`worker_within`]: the stub as `claude`, playing `name`.
+pub(super) fn config(dir: &Path, name: &str, init_deadline: Duration) -> HarnessConfig {
     let mut vars: Vec<(String, String)> =
         DENIED.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
     vars.extend([
@@ -138,15 +143,14 @@ fn worker_within(dir: &Path, name: &str, init_deadline: Duration) -> ClaudeWorke
     if let Some(root) = std::env::var_os("SystemRoot") {
         vars.push(("SystemRoot".to_owned(), root.to_string_lossy().into_owned()));
     }
-    let cfg = HarnessConfig {
+    HarnessConfig {
         data_dir: dir.join("data"),
         shim_exe: dir.join("eileen-shim"),
         claude_exe: PathBuf::from(env!("CARGO_BIN_EXE_eileen-stub-harness")),
         host: HostEnv { vars, names_ignore_case: cfg!(windows), ..HostEnv::default() },
         init_deadline,
         ..HarnessConfig::default()
-    };
-    ClaudeWorker::new(cfg, Arc::new(Redactor::new()))
+    }
 }
 
 fn session_id() -> WorkerSessionId {
@@ -192,7 +196,7 @@ pub(super) fn spec() -> SessionSpec {
     }
 }
 
-fn binding() -> JobBinding {
+pub(super) fn binding() -> JobBinding {
     JobBinding {
         job: JobId::from_parts(1_700_000_000_000, 9),
         kind: JobKind::Coding,
@@ -255,7 +259,7 @@ async fn rest(worker: &mut ClaudeWorker) -> Vec<WorkerEvent> {
 }
 
 /// Each event written short: its kind and the fields a script sets.
-fn summary(event: &WorkerEvent) -> String {
+pub(super) fn summary(event: &WorkerEvent) -> String {
     match event {
         WorkerEvent::Init { session_id, mcp_servers, .. } => {
             format!("init {session_id} {}", mcp_servers.join(","))
@@ -296,7 +300,7 @@ async fn cancel(worker: &mut ClaudeWorker) -> Option<i32> {
 }
 
 /// The environments the stub recorded, one per process it ran as.
-fn recorded_envs(dir: &Path) -> Vec<BTreeMap<String, String>> {
+pub(super) fn recorded_envs(dir: &Path) -> Vec<BTreeMap<String, String>> {
     let text = fs::read_to_string(dir.join("env.ndjson")).unwrap_or_default();
     text.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
 }
@@ -325,7 +329,7 @@ pub(super) fn refusals(captured: &Captured) -> Vec<String> {
 }
 
 /// The `fault` of each `worker.fault` event captured.
-fn faults(captured: &Captured) -> Vec<String> {
+pub(super) fn faults(captured: &Captured) -> Vec<String> {
     captured
         .events_named(names::WORKER_FAULT)
         .iter()
