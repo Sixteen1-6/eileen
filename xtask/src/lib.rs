@@ -8,7 +8,7 @@
 //!   the guard's use: one slot per command, the re-check, the waiting report and the guard's
 //!   log (`guard`, over `eileen-buildguard`).
 //! - `lint-repo` (checks 1, 2, 4, 6, 10, 14 and 16 with `xtask/tidy/*.toml`, and `mesh-hosts`
-//!   with `xtask/data/mesh-denied-hosts.txt`) and `pr-meta` (checks 7, 8 and the fix half of
+//!   with `xtask/data/mesh-denied-hosts.txt`) and `pr-meta` (checks 7, 8, 30 and the fix half of
 //!   19), with the path classes of section 4.6.
 //! - `check`, `test`, `clippy`, `build`, `insta`, `ci`, `pre-push`, `sim`, `setup`, `slots`,
 //!   `desktop-lock`, `fetch-native` (the native table) and `lock`.
@@ -30,10 +30,13 @@
 //!   `cargo_run::tests::the_desktop_filter_is_nextests`).
 //! - `ci.yml`'s cache-saving jobs keep only the pinned toolchain and date their artifacts before
 //!   `main` saves, and only `main` prunes superseded caches (tests in `workflows::tests`).
-//! - Every `ci.yml` job that runs tests sets `INSTA_UPDATE=new` and `INSTA_PENDING_DIR` for all
+//! - Every `ci.yml` job that runs Rust tests sets `INSTA_UPDATE=new` and `INSTA_PENDING_DIR` for all
 //!   its steps and, after its tests, keeps the pending snapshots a failure leaves under `target/`;
 //!   nextest's `ci` profile runs on after a failure; `hygiene` rejects a pending file committed
 //!   to the tree (tests in `workflows::tests::pending`, each rule also shown failing on a fixture).
+//! - Mesh runs its package, license and host checks once imported. At the PR file limit,
+//!   CI runs both Mesh and Rust (tests in `workflows::tests::mesh` and
+//!   `pr_meta::classes::tests::ci_routes_mesh_and_rust_on_both_events`).
 //! - `logic-linux` and `windows-clippy` run clippy over every target and then over libraries and
 //!   binaries alone, which lints the configuration that ships, without the features only
 //!   dev-dependencies turn on (test
@@ -53,6 +56,7 @@
 //!   itself compiles before the guard can run).
 //! - Layers: unit tests over in-memory trees and repositories for every check, the guard with
 //!   fake memory and a manual clock, and scratch git repositories (they need `git` on `PATH`).
+//!   On Unix, the Mesh workflow fixtures run the shell steps with `timeout`, Bash and `jq`.
 //! - `it::fuzz_corpus` replays the Mesh host parser's seeds through `fuzz_entry::mesh_hosts`.
 //! - A bug here starts as a fixture test: a tree, description or memory reading misjudged.
 //!

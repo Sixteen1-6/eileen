@@ -1,14 +1,15 @@
 //! Eileen speaking (BUILD.md sections 2.2 and 2.8): starting an utterance, carrying out what the
 //! turn-taking machine asks for, the conversation window that opens when she stops, mute, and
-//! the announcements that wait for a quiet moment. What she cannot say aloud, while muted or
-//! while speech is down, goes to the HUD's line instead (section 6.3).
+//! the announcements that wait for a quiet moment. What she cannot say aloud during a call,
+//! while muted or while speech is down goes to the HUD's line instead.
 
 use eileen_contracts::bus::{BusEvent, SpeakCause};
-use eileen_contracts::core_io::Effect;
-use eileen_contracts::ids::{JobId, SpeakId, TraceCtx, TurnId};
+use eileen_contracts::core_io::{AudioCmd, Effect};
+use eileen_contracts::ids::{JobId, MonoTime, SpeakId, TraceCtx, TurnId};
 
 use crate::addressee::content_words;
 use crate::announce::Due;
+use crate::brain::Live;
 use crate::clauses::Cutter;
 use crate::spans::SpeakParent;
 use crate::turn::{Out, Verdict};
@@ -16,6 +17,28 @@ use crate::{Core, Current, Cx, LastSpoken, TimerKind};
 
 /// Nanoseconds in a millisecond.
 const NS_PER_MS: u64 = 1_000_000;
+
+/// The device normally confirms a stop on its next 10 ms callback. Allow two whole
+/// reporting intervals before falling back to the latest position.
+const STOP_WAIT_NS: u64 = 100 * NS_PER_MS;
+
+/// One request can be waiting for the prefix, the cut word or the floor. A new request
+/// interrupts it just as it would a reply that had already started. A "go on" asked during a
+/// call keeps to the HUD even if the call ends before the stop report.
+pub(crate) enum AfterStop {
+    Brain(Live),
+    Say { turn: TurnId, cause: SpeakCause, text: String },
+    GoOn { turn: TurnId, during_call: bool },
+}
+
+impl AfterStop {
+    pub(crate) const fn turn(&self) -> TurnId {
+        match self {
+            Self::Brain(live) => live.turn,
+            Self::Say { turn, .. } | Self::GoOn { turn, .. } => *turn,
+        }
+    }
+}
 
 /// What an utterance belongs to: a turn it answers, or a job it announces.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -54,9 +77,8 @@ struct Ended {
 }
 
 impl Core {
-    /// Says `text` whole: it is cut into clauses and closed at once. While Eileen cannot speak
-    /// (muted, or speech is down) it goes to the HUD instead; nothing is said while another
-    /// utterance holds the floor.
+    /// Cuts `text` into clauses and closes it at once. While Eileen cannot speak it goes to
+    /// the HUD instead. Nothing is said while another utterance holds the floor.
     pub(crate) fn say(
         &mut self,
         cx: &mut Cx<'_>,
@@ -64,8 +86,14 @@ impl Core {
         cause: SpeakCause,
         text: &str,
     ) -> Option<SpeakId> {
-        if !self.can_speak() {
+        if !self.can_speak() || owner.turn.is_some_and(|turn| self.turns.heard_during_call(turn)) {
             self.hud.show(owner, text);
+            return None;
+        }
+        if self.turns.waiting_for_stop()
+            && let Some(turn) = owner.turn
+        {
+            self.after_stop = Some(AfterStop::Say { turn, cause, text: text.to_owned() });
             return None;
         }
         let speak = self.start_speaking(cx, owner, cause, clauses_of(text))?;
@@ -91,7 +119,7 @@ impl Core {
             return None;
         }
         self.hud.clear();
-        self.current = Some(Current { speak, turn: owner.turn, job: owner.job });
+        self.current = Some(Current { speak, turn: owner.turn, job: owner.job, show_rest: false });
         let parent = owner.turn.map_or(SpeakParent::Root, SpeakParent::Turn);
         self.spans.open_speak(speak, parent, cause, chars);
         self.apply(cx, out);
@@ -136,7 +164,14 @@ impl Core {
         for out in outs {
             let ctx = self.current_ctx();
             match out {
-                Out::Audio(cmd) => cx.push(ctx, Effect::Audio(cmd)),
+                Out::Audio(cmd) => {
+                    let stopping = matches!(cmd, AudioCmd::Stop { .. });
+                    cx.push(ctx, Effect::Audio(cmd));
+                    if stopping && self.turns.waiting_for_stop() {
+                        let at = MonoTime(cx.now.0.saturating_add(STOP_WAIT_NS));
+                        self.timers.set(cx, TimerKind::Stop, at);
+                    }
+                }
                 Out::Speech(cmd) => cx.push(ctx, Effect::Speech(cmd)),
                 Out::Started { speak, cause, text } => {
                     cx.emit(ctx, BusEvent::Speaking { speak, cause, text });
@@ -163,17 +198,35 @@ impl Core {
         let Ended { speak, text, heard_chars, interrupted, resumed } = ended;
         cx.emit(ctx, BusEvent::SpeakingStopped { speak, heard_chars, interrupted, resumed });
         self.spans.close_speak(speak, heard_chars, interrupted);
-        let job = self.current.filter(|current| current.speak == speak).and_then(|c| c.job);
-        if self.current.is_some_and(|current| current.speak == speak) {
-            self.current = None;
+        self.timers.cancel(cx, TimerKind::Stop);
+        let owner = self.owner_of(speak);
+        if self.current.take().is_some_and(|current| current.show_rest)
+            && let Some(rest) = self.turns.rest()
+        {
+            // A mute or a call cut playback short. More of the reply may have reached the HUD
+            // while the stop was in flight, or earlier because speech went down: the part the
+            // device had yet to play goes in front of it.
+            self.hud.lead(owner, rest);
         }
-        self.last_spoken = Some(LastSpoken { at: cx.now, words: content_words(&text), job });
+        self.last_spoken =
+            Some(LastSpoken { at: cx.now, words: content_words(&text), job: owner.job });
         let conversation = self.config.config.conversation;
         let until = self.window.spoke(cx.now, conversation.follow_up_s, conversation.window_s);
         let until_ms =
             u32::try_from(until.0.saturating_sub(cx.now.0) / NS_PER_MS).unwrap_or(u32::MAX);
         cx.emit(TraceCtx::default(), BusEvent::ConversationWindow { open: true, until_ms });
         self.timers.set(cx, TimerKind::Window, until);
+        if let Some(next) = self.after_stop.take() {
+            let turn = next.turn();
+            match next {
+                AfterStop::Brain(live) => self.start_brain_turn(cx, live),
+                AfterStop::Say { cause, text, .. } => {
+                    self.say(cx, Owner::turn(turn), cause, &text);
+                }
+                AfterStop::GoOn { during_call, .. } => self.go_on(cx, turn, during_call),
+            }
+            self.spans.close_turn_if_done(turn);
+        }
     }
 
     /// The conversation window's timer fired.
@@ -197,26 +250,48 @@ impl Core {
         self.apply(cx, out);
     }
 
-    /// Mutes or unmutes: capture stops or starts, an earcon plays at the change, and nothing is
-    /// spoken while muted. What the user had not heard of an utterance muting stopped goes to
-    /// the HUD, and when it was the reply in flight, the rest of the reply follows it there.
-    pub(crate) fn set_mute(&mut self, cx: &mut Cx<'_>, muted: bool) {
-        let stopped = self.turns.speaking().filter(|_| muted);
-        let owner = stopped.map_or_else(Owner::default, |speak| self.owner_of(speak));
-        let mut out = Vec::new();
-        let changed = self.turns.set_mute(muted, &mut out);
-        if muted {
-            self.partial = None;
+    /// Ignore late events for a turn cut off by mute, speech loss or a newer turn.
+    pub(crate) fn retire_hearing(&mut self) {
+        if let Some(open) = self.turns.end_of_turn() {
+            self.handled.first_time(open);
         }
-        self.apply(cx, out);
-        if changed && let Some(speak) = stopped {
-            // Text of it already on the HUD, lost when speech went down, follows what was not
-            // heard.
-            if let Some(rest) = self.turns.rest() {
-                self.hud.lead(owner, rest);
+        self.partial = None;
+    }
+
+    /// Mute and calls cut Eileen off mid-sentence. Once the device reports its final position,
+    /// what the user had not heard goes to the HUD, and when it was the reply in flight, the
+    /// rest of the reply follows it there. A stop already owed keeps its rest for "go on".
+    fn silence_to_hud(&mut self) {
+        if let Some(speak) = self.turns.speaking() {
+            if let Some(current) = self.current.as_mut() {
+                current.show_rest = true;
             }
             self.brain_reply_on_hud(speak);
         }
+    }
+
+    /// Muting stops capture and Eileen. A call command is confirmed only on the HUD.
+    pub(crate) fn set_mute(&mut self, cx: &mut Cx<'_>, muted: bool, during_call: bool) {
+        if muted {
+            self.retire_hearing();
+            self.silence_to_hud();
+        }
+        let mut out = Vec::new();
+        self.turns.change_mute(muted, during_call, &mut out);
+        self.apply(cx, out);
+    }
+
+    /// Another app took or released the microphone. Taking it stops playback and synthesis
+    /// without changing capture or the user's mute; the speech ring may now replay call audio.
+    pub(crate) fn set_mic_in_use_elsewhere(&mut self, cx: &mut Cx<'_>, in_use: bool) {
+        if in_use {
+            self.replay_may_include_call = true;
+            self.partial = None;
+            self.silence_to_hud();
+        }
+        let mut out = Vec::new();
+        self.turns.set_mic_in_use_elsewhere(in_use, &mut out);
+        self.apply(cx, out);
     }
 
     /// After every step: speaks the next announcement once the conversation has been quiet for
@@ -233,7 +308,9 @@ impl Core {
             Due::Never => {}
             Due::At(at) => self.timers.set(cx, TimerKind::Announce, at),
             Due::Now => {
-                if let Some(next) = self.announcements.pop() {
+                if let Some(summary) = self.announcements.take_summary() {
+                    self.say(cx, Owner::default(), SpeakCause::Announcement, &summary);
+                } else if let Some(next) = self.announcements.pop() {
                     self.say(cx, Owner::job(next.job), SpeakCause::Announcement, &next.text);
                 }
             }

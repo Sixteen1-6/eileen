@@ -1,11 +1,13 @@
 //! The HUD state the minimal core assembles (BUILD.md sections 2.3, 3.3.6 and 6.3): the
-//! microphone, the line Eileen shows when she cannot speak, a lookup hint and the deep answer
-//! panel. Speech clears only the line. The state goes out only when it changed.
+//! microphone, the line Eileen shows during a call, while speech is down or the microphone is
+//! muted, or when the speech process made no clause of what she was saying, a job notice
+//! during a call, a lookup hint and the deep answer panel. Speech clears only the line. The
+//! full core fills the rest of `HudState`. The state goes out only when it changed.
 
 use eileen_contracts::bus::BusEvent;
 use eileen_contracts::config::HudConfig;
 use eileen_contracts::core_io::Effect;
-use eileen_contracts::hud::{HudLayout, HudPanel, HudState, Indicators, MAX_LINE_BYTES};
+use eileen_contracts::hud::{HudJob, HudLayout, HudPanel, HudState, Indicators, MAX_LINE_BYTES};
 use eileen_contracts::ids::{JobId, MonoTime, TraceCtx, TurnId, Untrusted};
 use eileen_contracts::jobs::{Job, TurnAuthority};
 
@@ -53,6 +55,8 @@ pub(crate) struct Hud {
     answer: Option<Untrusted<String>>,
     /// One lookup hint beside the panel, independent of a reply still streaming in.
     hint: Option<String>,
+    /// The latest job notice during a call, separate from the streamed reply.
+    notice: Option<HudJob>,
     /// The state last sent without the panel. A panel change invalidates it.
     sent: Option<HudState>,
 }
@@ -116,6 +120,22 @@ impl Hud {
         }
     }
 
+    /// Keep the reply's owner and all its clauses when a job ends mid-answer.
+    pub(crate) fn job_notice(&mut self, job: &Job, mut text: String) {
+        text.truncate(text.floor_char_boundary(LINE_MAX_BYTES));
+        self.notice = Some(HudJob {
+            id: job.id,
+            name: crate::job::cut(&job.name, 160),
+            ordinal: job.ordinal,
+            route: job.route.display_name().to_owned(),
+            status: job.status,
+            line: Some(Untrusted::new(text)),
+            pct: job.progress_pct,
+            focus: false,
+            paused: false,
+        });
+    }
+
     /// Shows `text` as a new line belonging to `owner`; empty text changes nothing.
     pub(crate) fn show(&mut self, owner: Owner, text: &str) {
         let text = text.trim();
@@ -142,18 +162,16 @@ impl Hud {
         }
     }
 
-    /// Puts `text` in front of the line when it belongs to `owner`, and shows it as a new line
-    /// otherwise.
+    /// The unheard part of a stopped reply precedes any more of that reply already
+    /// shown. Leave a newer reply from another turn alone.
     pub(crate) fn lead(&mut self, owner: Owner, text: &str) {
-        match self.line.take() {
-            Some(old) if self.owner == owner => {
-                self.show(owner, text);
-                self.push(&old);
-            }
-            old => {
-                self.line = old;
-                self.show(owner, text);
-            }
+        if self.line.is_some() && self.owner != owner {
+            return;
+        }
+        let rest = self.line.take();
+        self.show(owner, text);
+        if let Some(rest) = rest {
+            self.push(&rest);
         }
     }
 
@@ -180,7 +198,7 @@ impl Hud {
         }
     }
 
-    /// Clears the line: Eileen speaks aloud again.
+    /// Clears the line for a new reply.
     pub(crate) fn clear(&mut self) {
         self.line = None;
         self.full = false;
@@ -220,14 +238,31 @@ impl Core {
                 break;
             }
         }
+        let in_call = self.turns.mic_in_use_elsewhere();
+        if !in_call {
+            self.hud.notice = None;
+        }
+        // The visual routing cue lasts until the first clause, even across release.
+        let mut speaking = self.hud.line.clone().or_else(|| {
+            (self.turns.thinking().is_some() && (in_call || self.brain_during_call()))
+                .then(|| "Thinking...".to_owned())
+        });
+        let mut jobs = Vec::new();
+        if let Some(notice) = &self.hud.notice {
+            if speaking.is_some() {
+                jobs.push(notice.clone());
+            } else {
+                speaking = notice.line.as_ref().map(|line| line.get().clone());
+            }
+        }
         let mut state = HudState {
             v: STATE_VERSION,
             layout: layout(self.config.config.hud),
             mic: self.mic_state(),
             conversation: None,
             heard: None,
-            speaking: self.hud.line.clone(),
-            jobs: Vec::new(),
+            speaking,
+            jobs,
             approvals: Vec::new(),
             intent: None,
             input_lock: None,

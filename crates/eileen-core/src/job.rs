@@ -33,7 +33,7 @@ use eileen_contracts::jobs::{
 };
 use eileen_contracts::tools::brain::{DispatchedJob, JobsDispatch, JobsDispatchOutput};
 
-use crate::announce::{self, Announcement};
+use crate::announce::{self, Announcement, Outcome};
 use crate::lifecycle::{self, Naming, Registry, Step};
 use crate::router::{Ask, Routed};
 use crate::speech::Owner;
@@ -141,9 +141,12 @@ impl Tally {
 }
 
 /// Only announcements can wait for a pause. A reply belongs to the current conversation.
+/// During a call every outcome the user would hear about waits as a count for one summary.
 enum Delivery {
-    Announce(String),
+    Announce(Outcome, String),
     Reply(String),
+    /// Nothing to say beyond the panel, which already shows it; a call still counts it.
+    Count(Outcome),
     Silent,
 }
 
@@ -585,11 +588,10 @@ impl Core {
             return Delivery::Silent;
         }
         if job.spec.kind != JobKind::DeepAnswer {
-            return Delivery::Announce(announce::completed(
-                &job.name,
-                job.route.display_name(),
-                summary,
-            ));
+            return Delivery::Announce(
+                Outcome::Completed,
+                announce::completed(&job.name, job.route.display_name(), summary),
+            );
         }
         let found = !summary.trim().is_empty();
         if job.spec.anticipated || !found {
@@ -602,6 +604,12 @@ impl Core {
         // talking while the brain was thinking still holds the floor.
         if self.brain.pending_reply(job.spec.authorized_by) {
             self.interrupt_brain(cx);
+        }
+        if self.turns.mic_in_use_elsewhere() {
+            // Nothing is said during a call, not even the notice. The panel holds the answer,
+            // and the summary after release counts it (sections 2.5 and 2.8).
+            self.announcements.panel_notice(None);
+            return Delivery::Count(Outcome::Completed);
         }
         let relevant = self.hud.relevant(job, cx.now);
         let brief = if relevant && self.turns.quiet() && self.can_speak() {
@@ -658,7 +666,7 @@ impl Core {
                 let spoken = announce::gathered(&job.name, finished, total);
                 (
                     BusEvent::JobCompleted { job: id, summary, artifacts: Vec::new() },
-                    Delivery::Announce(spoken),
+                    Delivery::Announce(Outcome::Completed, spoken),
                 )
             }
             End::Failed { why } => {
@@ -666,13 +674,16 @@ impl Core {
                     self.hud.lookup_hint(&job.name, false);
                     Delivery::Silent
                 } else {
-                    Delivery::Announce(announce::failed(&job.name, &why))
+                    Delivery::Announce(Outcome::Failed, announce::failed(&job.name, &why))
                 };
                 (BusEvent::JobFailed { job: id, error: why }, delivery)
             }
             End::Lost { why } => {
                 let spoken = announce::lost(&job.name, &why);
-                (BusEvent::JobFailed { job: id, error: why }, Delivery::Announce(spoken))
+                (
+                    BusEvent::JobFailed { job: id, error: why },
+                    Delivery::Announce(Outcome::Lost, spoken),
+                )
             }
             End::Cancelled { by } => (BusEvent::JobCancelled { job: id, by }, Delivery::Silent),
         };
@@ -684,7 +695,15 @@ impl Core {
         }
         self.spans.close_job(id);
         match delivery {
-            Delivery::Announce(text) => self.announcements.push(Announcement { job: id, text }),
+            Delivery::Announce(outcome, text) => {
+                if self.turns.mic_in_use_elsewhere() {
+                    self.hud.job_notice(&job, text);
+                    self.announcements.hold(outcome);
+                } else {
+                    self.announcements.push(Announcement { job: id, text });
+                }
+            }
+            Delivery::Count(outcome) => self.announcements.hold(outcome),
             Delivery::Reply(text) => {
                 self.say(cx, Owner::job(id), SpeakCause::Reply, &text);
             }

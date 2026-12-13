@@ -1,4 +1,4 @@
-//! `turn::exhaustive` (section 6.3 acceptance 2): every sequence of the eleven turn-taking
+//! `turn::exhaustive` (section 6.3 acceptance 2): every sequence of the twelve turn-taking
 //! inputs to depth 6 from each start, with invariants 2, 3, 9 and 10 checked after every
 //! input. The nightly lane sets `EILEEN_EXHAUSTIVE_DEPTH=8`.
 
@@ -12,11 +12,11 @@ use eileen_sim::invariants::EXHAUSTIVE;
 
 /// What the search reaches from each start at the pull request depth. A change here is a
 /// change in the search's reach, to be explained in review.
-const REACH_AT_PR_DEPTH: &str = "Idle: 158 states, 1045 inputs, 823 pruned, 0 deadlines
-Speaking: 827 states, 5258 inputs, 4088 pruned, 0 deadlines
-Paused: 1111 states, 8448 inputs, 6651 pruned, 0 deadlines
-PausedDecisionDue: 1219 states, 9174 inputs, 7276 pruned, 11 deadlines
-DuckedDecisionDue: 1073 states, 8030 inputs, 6355 pruned, 11 deadlines
+const REACH_AT_PR_DEPTH: &str = "Idle: 288 states, 2112 inputs, 1691 pruned, 0 deadlines
+Speaking: 1437 states, 9216 inputs, 7226 pruned, 0 deadlines
+Paused: 1957 states, 15024 inputs, 11956 pruned, 0 deadlines
+PausedDecisionDue: 2222 states, 17436 inputs, 14014 pruned, 11 deadlines
+DuckedDecisionDue: 1855 states, 14412 inputs, 11556 pruned, 11 deadlines
 ";
 
 /// The depth to run: `EILEEN_EXHAUSTIVE_DEPTH` when it is set, else the pull request depth.
@@ -31,7 +31,7 @@ fn depth() -> u8 {
 
 #[test]
 fn every_sequence_to_the_depth_keeps_invariants_2_3_9_and_10() {
-    assert_eq!(STEPS.len(), 11, "section 4.7 names eleven turn-taking inputs");
+    assert_eq!(STEPS.len(), 12, "section 4.7's eleven inputs plus another app using the mic");
     let numbers: Vec<u8> = EXHAUSTIVE.iter().map(|(number, _)| *number).collect();
     assert_eq!(numbers, [2, 3, 9, 10], "section 4.7 names invariants 2, 3, 9 and 10");
     let depth = depth();
