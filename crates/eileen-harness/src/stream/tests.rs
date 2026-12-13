@@ -713,10 +713,10 @@ fn a_new_retry_cause_is_kept_short_and_a_missing_one_is_unknown() {
     let retry = |cause: Value| {
         let line = json!({"type": "system", "subtype": "api_retry", "attempt": 1,
             "max_retries": 3, "retry_delay_ms": 0, "error": cause});
-        match parse(line.to_string().as_bytes(), &Redactor::new()) {
-            Line::ApiRetry(retry) => retry.cause,
-            other => panic!("an api_retry line, not {other:?}"),
-        }
+        let Line::ApiRetry(retry) = parse(line.to_string().as_bytes(), &Redactor::new()) else {
+            panic!("an api_retry line")
+        };
+        retry.cause
     };
     let long = "x".repeat(MAX_KIND_BYTES * 2);
     assert_eq!(retry(json!(long)), RetryCause::Other("x".repeat(MAX_KIND_BYTES)), "cut");
