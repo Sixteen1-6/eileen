@@ -1,13 +1,15 @@
 //! Eileen's desktop control (BUILD.md section 2.6): the neutral MCP server behind the 18
 //! `desktop_*` tools, with their per-op tiers, safety rules, grounding, element indexing,
 //! self-healing selectors, DPI mapping and the insertion ladder, run as the `eileen-desktop`
-//! sidecar. A lib and a binary. A stub until WP5 builds it; the stub binary says it is not built
-//! yet.
+//! sidecar. A lib and a binary. WP5 builds it a module at a time; until the server exists, the
+//! binary says it is not built yet.
 //!
 //! # Owns
 //!
 //! - The tool handlers and their `ToolSpec`s, the target-category tiers from
-//!   `app-categories.toml`, typed-text redaction, the send-like word list, per-app grants.
+//!   `app-categories.toml`, the key chords of `desktop_press_keys` with the blocked combos and
+//!   Eileen's own hotkeys ([`keys`]), typed-text redaction, the send-like word list, per-app
+//!   grants.
 //! - Element indexing and selector identity, evidence-based re-finding, set-of-mark drawing,
 //!   the app-name scorer, the insertion ladder's decisions.
 //! - The sidecar's command line, `eileen-desktop doctor` included ([`cli`]).
@@ -22,7 +24,9 @@
 //! - Physical input during a lease stops synthetic input within one event (simulator invariant
 //!   9; WP5 acceptance 1 on the desktop).
 //! - Eileen's own hotkeys are blocked combos; typed text is redacted before any log (WP5
-//!   acceptance 10 tests both).
+//!   acceptance 10 tests both). A blocked combo refuses every chord with its key and at least
+//!   its modifiers, so holding another modifier never lowers a chord's tier (`keys`'s tests and
+//!   the `key_chord` fuzz target check it).
 //! - Every UI Automation string enters through `eileen_contracts::desktop::sanitize` (check 26
 //!   keeps the strings `Untrusted`; WP5 adds the test).
 //!
@@ -42,11 +46,16 @@
 //! - Fast command: `cargo xtask test -p eileen-desktop`.
 //! - Layers: neutral unit tests on Linux against the platform fakes, and desktop tests in the
 //!   `desktop` group under `desktop.lock`, on windows the test created.
+//! - Fuzzing: `key_chord` calls `fuzz_entry::key_chord`; `it::fuzz_corpus` replays its seeds
+//!   in `fuzz/corpus/key_chord/` on every OS.
 //! - A bug here starts as a click that landed somewhere it should not have.
 //!
 //! # Traps
 //!
 //! - Desktop tests touch only windows the test created (owned fixtures such as `testpad`).
+//! - A hotkey the chord grammar cannot read is not refused by chord
+//!   ([`keys::KeyPolicy::unreadable`] lists it). That is safe only while the settings check
+//!   reads hotkeys with the same grammar.
 //!
 //! # Logs and tracing
 //!
@@ -60,3 +69,6 @@
 #![forbid(unsafe_code)]
 
 pub mod cli;
+#[doc(hidden)]
+pub mod fuzz_entry;
+pub mod keys;
