@@ -1,16 +1,22 @@
 //! The strip's rows: the controls the user can click (the mic, the open approvals with Allow and
-//! Deny, and "start it anyway" for each queued job) and a count of approvals that did not fit.
-//! The strip sends what a click hits with the click's `physical` flag; the core ignores an
-//! approval, a mute change or "start it anyway" that was not physical.
+//! Deny, Continue after the user took over, "start it anyway" for each queued job, and a greyed
+//! heard line), a count of approvals that did not fit, the lease's countdown, what was heard,
+//! and the live thumbnail of a window a job works in (a DWM thumbnail, which BUILD.md section
+//! 2.9 places in the strip). The rows that change most often come last, so streaming words never
+//! move a button under the pointer. The strip sends what a click hits with the click's
+//! `physical` flag; the core ignores an approval, a mute change or "start it anyway" that was
+//! not physical.
 
 use eileen_contracts::bus::{HudOnlyReason, VoiceApproval};
-use eileen_contracts::hud::{HudApproval, HudInput, HudJob, HudState, MicState};
-use eileen_contracts::ids::WallTime;
+use eileen_contracts::hud::{
+    HudApproval, HudInput, HudJob, HudLease, HudState, HudWatch, MicState,
+};
+use eileen_contracts::ids::{JobId, Personal, TurnId, WallTime};
 use eileen_contracts::jobs::{JobStatus, Tier};
 
 use super::{
-    BUTTON, Ctx, GAP, LINE, PAD, SMALL, SMALL_LINE, Stack, TEXT, bold, centred, offset, panel,
-    portion, right, signed, span, text,
+    BUTTON, Ctx, GAP, INNER, LINE, PAD, SMALL, SMALL_LINE, Stack, TEXT, WIDTH, bold, centred,
+    lines_for, offset, panel, portion, right, signed, span, tail, text,
 };
 use crate::draw::{Align, Icon, Item, Rect, Rgba, Text, Weight};
 
@@ -34,37 +40,79 @@ const CONTROL_RADIUS: u32 = 6;
 const STRIPE: u32 = 3;
 /// An approval's row: two lines of summary, then its buttons.
 const APPROVAL: u32 = 2 * LINE + GAP + CONTROL;
+/// Continue's width.
+const CONTINUE_WIDTH: u32 = 80;
+/// The most lines the heard words take.
+const HEARD_LINES: u8 = 2;
+/// The live thumbnail's height: 16 by 9 across the strip's inner width.
+const THUMBNAIL: u32 = (WIDTH - 2 * PAD) * 9 / 16;
+/// The watch row: what the window is, then its thumbnail.
+const WATCH: u32 = SMALL_LINE + GAP + THUMBNAIL;
 
 /// One row of the strip.
 #[derive(Debug)]
 pub(super) enum Row<'a> {
-    /// The mic button and the mic's state.
-    Mic(&'a MicState),
+    /// The mic button and the mic's state, and whether the conversation window is open.
+    Mic(&'a MicState, bool),
+    /// What was heard.
+    Heard(Heard),
+    /// A job holds the foreground, or the user took it back.
+    Lease(Lease<'a>),
     /// An open approval.
     Approval(&'a HudApproval),
     /// How many approvals did not fit.
     More(usize),
     /// A queued job, with "start it anyway".
     Queued(&'a HudJob),
+    /// The window a job works in.
+    Watch(&'a HudWatch),
+}
+
+/// What was heard, ready to draw.
+#[derive(Debug)]
+pub(super) struct Heard {
+    /// The words, or the newest part of live words after an ellipsis. Personal, so a `Debug`
+    /// print of a row leaves them out.
+    words: Personal<String>,
+    /// The lines the words take, by the layout's estimate.
+    lines: u8,
+    /// Whether the words were not for Eileen: greyed, and a tap runs them as `turn`.
+    not_addressed: Option<TurnId>,
+}
+
+/// The foreground lease, with the job's name looked up.
+#[derive(Debug)]
+pub(super) enum Lease<'a> {
+    /// The job holds the foreground for `seconds` more.
+    Active { job: &'a str, seconds: u16 },
+    /// The user took over and the job stopped.
+    TookOver { job: &'a str },
 }
 
 impl Row<'_> {
     /// The row's height in device-independent pixels.
-    const fn height(&self) -> u32 {
+    fn height(&self) -> u32 {
         match self {
-            Self::Mic(_) => BUTTON,
+            Self::Mic(..) => BUTTON,
+            Self::Heard(heard) => {
+                let hint = if heard.not_addressed.is_some() { SMALL_LINE } else { 0 };
+                LINE * u32::from(heard.lines) + hint
+            }
+            Self::Lease(_) | Self::Queued(_) => CONTROL,
             Self::Approval(_) => APPROVAL,
             Self::More(_) => SMALL_LINE,
-            Self::Queued(_) => CONTROL,
+            Self::Watch(_) => WATCH,
         }
     }
 }
 
 /// The rows that fit in `room` pixels: the mic always, then up to [`MAX_APPROVALS`] approvals
-/// and a count of the rest, then one row per queued job. The caller leaves out of `room` what
-/// the overlay must keep, such as the indicators.
+/// and a count of the rest, the lease, one row per queued job, what was heard (unless the user
+/// turned the transcript off), and the watched window. Controls come first, so they keep the
+/// room when it is short, and words that change as they stream come after them. The caller
+/// leaves out of `room` what the overlay must keep, such as the indicators.
 pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<'a>> {
-    let mut rows = vec![Row::Mic(&state.mic)];
+    let mut rows = vec![Row::Mic(&state.mic, state.conversation.is_some())];
     let mut used = height(&rows, ctx);
     let mut push = |rows: &mut Vec<Row<'a>>, row: Row<'a>| {
         let more = ctx.px(GAP).saturating_add(ctx.px(row.height()));
@@ -84,8 +132,33 @@ pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<
     if hidden > 0 {
         push(&mut rows, Row::More(hidden));
     }
+    if let Some(lease) = &state.lease {
+        let name = |id: &JobId| {
+            state.jobs.iter().find(|job| job.id == *id).map_or("A job", |job| job.name.as_str())
+        };
+        let lease = match lease {
+            HudLease::Active { job, seconds_left } => {
+                Lease::Active { job: name(job), seconds: *seconds_left }
+            }
+            HudLease::TookOver { job } => Lease::TookOver { job: name(job) },
+        };
+        push(&mut rows, Row::Lease(lease));
+    }
     for job in state.jobs.iter().filter(|job| job.status == JobStatus::Queued) {
         push(&mut rows, Row::Queued(job));
+    }
+    if let Some(heard) = state.heard.as_ref().filter(|_| state.layout.show_transcript) {
+        // Live words keep their newest part; a final line keeps its start, so the user sees
+        // what a click on a greyed line would run.
+        let said = heard.text.get();
+        let words =
+            if heard.is_final { said.clone() } else { tail(said, INNER, TEXT, HEARD_LINES) };
+        let lines = lines_for(&words, INNER, TEXT, HEARD_LINES);
+        let not_addressed = (heard.addressed == Some(false)).then_some(heard.turn);
+        push(&mut rows, Row::Heard(Heard { words: Personal::new(words), lines, not_addressed }));
+    }
+    if let Some(watch) = &state.watch {
+        push(&mut rows, Row::Watch(watch));
     }
     rows
 }
@@ -111,7 +184,9 @@ pub(super) fn draw(items: &mut Vec<Item>, rows: &[Row<'_>], strip: Rect, up: boo
     for row in rows {
         let Some(rect) = stack.take(ctx.px(row.height())) else { break };
         match row {
-            Row::Mic(state) => mic(items, state, rect, ctx),
+            Row::Mic(state, ring) => mic(items, state, *ring, rect, ctx),
+            Row::Heard(heard) => self::heard(items, heard, rect, ctx),
+            Row::Lease(lease) => self::lease(items, lease, rect, ctx),
             Row::Approval(approval) => self::approval(items, approval, rect, ctx),
             Row::More(count) => {
                 let noun = if *count == 1 { "approval" } else { "approvals" };
@@ -119,12 +194,14 @@ pub(super) fn draw(items: &mut Vec<Item>, rows: &[Row<'_>], strip: Rect, up: boo
                 items.push(text(rect, line, ctx.px(SMALL), ctx.theme.dim, 1));
             }
             Row::Queued(job) => queued(items, job, rect, ctx),
+            Row::Watch(watch) => self::watch(items, watch, rect, ctx),
         }
     }
 }
 
-/// The mic button, which toggles mute, and the mic's state beside it.
-fn mic(items: &mut Vec<Item>, mic: &MicState, row: Rect, ctx: Ctx<'_>) {
+/// The mic button, which toggles mute, with a ring while the conversation window is open, and
+/// the mic's state beside it.
+fn mic(items: &mut Vec<Item>, mic: &MicState, ring: bool, row: Rect, ctx: Ctx<'_>) {
     let theme = ctx.theme;
     let size = ctx.px(BUTTON);
     let button = Rect { x: row.x, y: row.y, w: size, h: size };
@@ -139,9 +216,10 @@ fn mic(items: &mut Vec<Item>, mic: &MicState, row: Rect, ctx: Ctx<'_>) {
         MicState::SpeechRestarting => (Icon::Hourglass, theme.dim, "Speech restarting".to_owned()),
     };
     items.push(Item::Fill { rect: button, radius: size / 2, colour: theme.track });
-    if let Some(border) = theme.border {
+    let edge = if ring { Some(theme.accent) } else { theme.border };
+    if let Some(colour) = edge {
         let width = ctx.line_width();
-        items.push(Item::Stroke { rect: button, radius: size / 2, width, colour: border });
+        items.push(Item::Stroke { rect: button, radius: size / 2, width, colour });
     }
     items.push(Item::Icon { rect: centred(button, ctx.px(ICON).min(size)), icon, colour });
     items.push(Item::Hit { rect: button, input: HudInput::ToggleMute });
@@ -158,6 +236,62 @@ fn mic(items: &mut Vec<Item>, mic: &MicState, row: Rect, ctx: Ctx<'_>) {
         items.push(Item::Fill { rect: filled, radius: meter / 2, colour: theme.live });
     }
     items.push(bold(label_box, label, ctx.px(TEXT), theme.text));
+}
+
+/// What was heard. Words that were not for Eileen are greyed, with a hint, and a click anywhere
+/// on the row runs them as if they had been. The hint speaks as Eileen, like the rest of the HUD,
+/// because the assistant's name is a setting the state does not carry.
+fn heard(items: &mut Vec<Item>, heard: &Heard, row: Rect, ctx: Ctx<'_>) {
+    let theme = ctx.theme;
+    let hint_h = if heard.not_addressed.is_some() { ctx.px(SMALL_LINE).min(row.h) } else { 0 };
+    let words = Rect { h: row.h - hint_h, ..row };
+    let colour = if heard.not_addressed.is_some() { theme.dim } else { theme.text };
+    items.push(text(words, heard.words.get().clone(), ctx.px(TEXT), colour, heard.lines));
+    if let Some(turn) = heard.not_addressed {
+        let hint = Rect { y: offset(row.y, words.h), h: hint_h, ..row };
+        let line = "Not for me? Click if it was".to_owned();
+        items.push(text(hint, line, ctx.px(SMALL), theme.accent, 1));
+        items.push(Item::Hit { rect: row, input: HudInput::RunHeardLine { turn } });
+    }
+}
+
+/// The lease: the countdown while a job holds the foreground, or "you took over" with Continue,
+/// which lets paused desktop jobs act again.
+fn lease(items: &mut Vec<Item>, lease: &Lease<'_>, row: Rect, ctx: Ctx<'_>) {
+    let theme = ctx.theme;
+    let line = ctx.px(SMALL_LINE).min(row.h);
+    let first = Rect { h: line, ..row };
+    let second_y = offset(row.y, line);
+    let second = Rect { y: second_y, h: span(second_y, offset(row.y, row.h)), ..row };
+    match lease {
+        Lease::Active { job, seconds } => {
+            let head = format!("{job} has the screen: {seconds} s");
+            items.push(bold(first, head, ctx.px(SMALL), theme.warn));
+            let hint = "Move the mouse to stop".to_owned();
+            items.push(text(second, hint, ctx.px(SMALL), theme.dim, 1));
+        }
+        Lease::TookOver { job } => {
+            let w = ctx.px(CONTINUE_WIDTH).min(row.w);
+            let resume = Rect { x: right(&row).saturating_sub(signed(w)), w, ..row };
+            let label_w = span(row.x, resume.x.saturating_sub(signed(ctx.px(GAP))));
+            let head = "You took over, I stopped".to_owned();
+            items.push(bold(Rect { w: label_w, ..first }, head, ctx.px(SMALL), theme.text));
+            let paused = format!("{job} is paused");
+            items.push(text(Rect { w: label_w, ..second }, paused, ctx.px(SMALL), theme.dim, 1));
+            let colours = (theme.accent, theme.on_accent);
+            button(items, resume, "Continue", colours, HudInput::ContinueDesktopJobs, ctx);
+        }
+    }
+}
+
+/// The window a job works in: what it is, and its live thumbnail below.
+fn watch(items: &mut Vec<Item>, watch: &HudWatch, row: Rect, ctx: Ctx<'_>) {
+    let line = ctx.px(SMALL_LINE).min(row.h);
+    let label = format!("Watching {}", watch.label);
+    items.push(text(Rect { h: line, ..row }, label, ctx.px(SMALL), ctx.theme.dim, 1));
+    let y = offset(row.y, (line + ctx.px(GAP)).min(row.h));
+    let thumbnail = Rect { y, h: span(y, offset(row.y, row.h)), ..row };
+    items.push(Item::Thumbnail { rect: thumbnail, hwnd: watch.hwnd });
 }
 
 /// An approval: its tier's stripe, its summary, Allow and Deny, how it can be answered by voice
