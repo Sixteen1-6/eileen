@@ -1058,11 +1058,16 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ]
     },
     "CancelSource": {
-      "description": "Who cancelled a job.",
+      "description": "Who cancelled a job. A cancel asked for in a turn takes the variant of the turn's\n[`TurnSource`] with the same name; the core maps the sources that stand in for the user to\n`Voice` and refuses a cancel from the others (BUILD.md section 3.3.4).",
       "oneOf": [
         {
           "const": "voice",
           "description": "The user, by voice.",
+          "type": "string"
+        },
+        {
+          "const": "typed",
+          "description": "The user, typing in Eileen's own UI.",
           "type": "string"
         },
         {
