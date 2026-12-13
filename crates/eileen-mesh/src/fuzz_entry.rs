@@ -182,7 +182,7 @@ fn connected_holds(
     features: &[Kind],
     payload: &Map<String, Value>,
 ) -> Result<(), &'static str> {
-    let version = got(payload, "localProtocolVersion").and_then(Value::as_u64);
+    let version = got(payload, "localProtocolVersion");
     let expected: Vec<&str> = got(payload, "features")
         .and_then(Value::as_array)
         .map(|names| {
@@ -191,7 +191,7 @@ fn connected_holds(
         })
         .unwrap_or_default();
     let kept: Vec<&str> = features.iter().map(Kind::as_str).collect();
-    let holds = version == Some(wire::PROTOCOL_VERSION)
+    let holds = version.is_none_or(|version| version.as_u64() == Some(wire::PROTOCOL_VERSION))
         && text(payload, "machineId") == Some(machine.as_str())
         && id_like(machine.as_str(), MAX_ID_BYTES)
         && kept == expected;

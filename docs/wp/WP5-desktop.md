@@ -77,6 +77,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   the page's breadcrumb), the recorders (OBS, ShareX, Loom and others) and the browsers. A
   window is matched by process, package family or class, and a browser page by its address
   bar's host, or by the site name in its title when the host is unknown.
+- `send-like-words.toml` and `eileen_desktop::send_like` hold section 2.6's send-like words
+  with their forms in German, French, Spanish, Italian, Portuguese, Dutch, Polish, Russian,
+  Japanese, Chinese (both scripts) and Korean, and read a control's name or automation id word
+  by word (`&Send`, `sendButton` and `btn-submit` match; `Deleted Items` and `Sender` do not).
 
 ## Surprises
 

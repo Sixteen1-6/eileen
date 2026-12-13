@@ -35,6 +35,7 @@ records when they exist.
 | 12 | `claude/project-thread-o80c2e` | `cargo xtask tidy denylist-add`, from 2026-12-13: names on standard input become salted hashes in `xtask/tidy/denylist.toml`, which check 6 then denies, with fixtures in `xtask::tidy::tests`. The list stays empty until the owner seeds it |
 | 13 | `claude/project-thread-o80c2e` | Check 29's `lint-repo` half for acceptance 8, from 2026-12-13: every numbered section of `docs/PLAYBOOK.md` without numbered subsections cites a research report, a decision record or a dated primary source, and every relative link resolves, with fixtures in `lint_repo::playbook::tests`. Amendment #325 first cited sources in the four sections that had none |
 | 14 | `claude/project-thread-o80c2e` | Check 17 for acceptance 8, from 2026-12-13: every fuzz target has its `[[bin]]`, calls its own entry in the crate that defines it, and, unless the entry is still a stub, has a capped seed corpus and a replay test; each simulator regression has the shape of a `SimRegression`. Fixtures in `lint_repo::fuzz::tests`. On `main` it finds `sim` with no corpus and no replay test |
+| 15 | `claude/project-thread-o80c2e` | Check 20's `lint-repo` half for acceptance 8, from 2026-12-13: every `uses:` in a workflow or composite action is a local path, an image by digest or a full commit SHA with its version in a comment, and every workflow's top-level token is read-only, with jobs naming the scopes they write and `write-all` refused. Fixtures in `lint_repo::actions::tests`. The delegated half, zizmor in CI, is still to come |
 
 `wp0/ci-bootstrap` holds the workspace root with the pins of section 4.1, the configuration of
 section 4b, `ci.yml` (`plan`, `hygiene`, `logic-linux`, `windows-clippy`, `windows-test`,
@@ -299,6 +300,17 @@ seed and 128 KiB in all (the largest, `stream_json_line`'s, is about 28 KB); a l
 regressions folder with no target is reported. The simulator's regressions are read in the
 form `eileen-sim` writes, stricter than what it decodes, since xtask does not link the
 contracts; `eileen-sim`'s own test decodes and replays them.
+
+Check 20's scan (`xtask/src/lint_repo/actions.rs`) reads the workflows in `.github/workflows/`
+(`.yml` and `.yaml`) and any composite action under `.github/` line by line, in the block style
+they are written in, and skips the lines of `run:` scripts and other block scalars. A step or a
+job written in flow style is reported rather than read. Every `uses:` is a local path, a
+`docker://` image by `@sha256:` digest, or `owner/repo@<40 hex digits>` with the version in the
+comment after it, the form Dependabot updates. Every workflow sets `permissions` at the top,
+read-only (`{}`, `read-all` or scopes of `read` and `none`), since every job without its own
+`permissions` gets that token; a job that writes names each scope, and `write-all` is refused at
+either level. zizmor, the delegated half, audits everything else in a workflow, such as
+template injection and checkout credentials, and joins CI in its own pull request.
 
 `wp12/node-lane` amends WP0's workflow and xtask for [Mesh](../BUILD.md#613-wp12-mesh-agents-on-every-computer).
 The lane skips its checks until the subtree arrives. The import needs the retained package

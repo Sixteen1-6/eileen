@@ -62,7 +62,7 @@ pub enum ParseError {
     /// a reply that names no request.
     #[error("the frame has no usable type")]
     Type,
-    /// A `connected` at a local protocol version other than [`PROTOCOL_VERSION`].
+    /// A `connected` that names a local protocol version other than [`PROTOCOL_VERSION`].
     #[error("the daemon does not speak local protocol version {PROTOCOL_VERSION}")]
     Version,
     /// A field the frame's type needs is missing or malformed.
@@ -204,7 +204,8 @@ pub struct Reply {
 /// One frame from the daemon.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Frame {
-    /// `connected`: the daemon took the `machine_select`, at [`PROTOCOL_VERSION`].
+    /// `connected`: the daemon took the `machine_select`, at [`PROTOCOL_VERSION`], or with no
+    /// version when the line reaches another machine, whose relay makes its own `connected`.
     Connected {
         /// The machine the line reaches.
         machine: MachineId,
@@ -330,7 +331,8 @@ pub fn parse(bytes: &[u8]) -> Result<Frame, ParseError> {
 }
 
 fn connected(payload: &Map<String, Value>) -> Result<Frame, ParseError> {
-    if present(payload, "localProtocolVersion").and_then(Value::as_u64) != Some(PROTOCOL_VERSION) {
+    let version = present(payload, "localProtocolVersion");
+    if version.is_some_and(|version| version.as_u64() != Some(PROTOCOL_VERSION)) {
         return Err(ParseError::Version);
     }
     let machine = present(payload, "machineId")

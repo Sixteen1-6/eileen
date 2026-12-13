@@ -534,6 +534,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-core::tests::cancels::*` (`eileen say` "cancel the render" gives `Cli`, typed text
   `Typed`, a scenario's turn `Voice`, a `jobs_control` cancel or reroute from a typed turn
   `Typed`, the refusals and the merge) and the job model, whose reroutes come from typed turns.
+- The `sim` fuzz target's seed corpus (section 4.7, check 17), which it lacked. Three 512-byte
+  seeds in `fuzz/corpus/sim/`, each the input buffer of a seeded 256-step run (`CoreRng` from the
+  seed, two jumps on, as `run_seed_here` fills it), chosen from the first 300 seeds so that
+  together they draw all 33 kinds of input the generator makes; 512 bytes is the most the entry
+  reads, at two bytes a step. `eileen-sim::it::fuzz_corpus::sim_corpus_replays` replays them,
+  with `fuzz/regressions/sim/` once it exists, on every OS.
 - Invariant 11, two speeds, in the world's check after every step, from acceptance 1
   (`invariants::speeds`). It follows each deep answer the user asked for, from its first saved row
   (no parent, not anticipated) to its `JobCompleted`. When it lands with text, the HUD's panel
