@@ -2,15 +2,15 @@
 //! tools, with the Resolve bridge and its MCP route, media and the URL builder for video pages,
 //! Office, Explorer, recent work, face picking and sharpness on images, and `routes_lookup`, run
 //! as the `eileen-apps` sidecar. A lib and a binary. WP6 is building it: the registry half of
-//! `routes_lookup` ([`routes`]) and the open rules ([`open`]) exist; the binary still says it is
-//! not built yet.
+//! `routes_lookup` ([`routes`]), the open rules ([`open`]) and face geometry ([`faces`]) exist;
+//! the binary still says it is not built yet.
 //!
 //! # Owns
 //!
 //! - The tool handlers and their `ToolSpec`s with per-op tiers (`apps_open_path`'s per-call tier
 //!   and `apps_open_uri`'s allowlist in [`open`]), `observes` rules and `preview_before`; the
 //!   bridge line protocol, drop-frame-aware timecode math and the render events; the media
-//!   history; recent-work ranking.
+//!   history; recent-work ranking; face picking, crops and tracking ([`faces`]).
 //! - `routes_lookup` ([`routes`]: the registry query, the reply parser, verified namespaces and
 //!   `app-vendors.toml`, the only source of `from_app_vendor`) and the installer for approved
 //!   MCP servers; `models.toml` for the face model and `eileen-apps setup` and `doctor`
@@ -72,6 +72,7 @@
 #![forbid(unsafe_code)]
 
 pub mod cli;
+pub mod faces;
 #[doc(hidden)]
 pub mod fuzz_entry;
 pub mod open;
