@@ -239,6 +239,20 @@ Every pull request also meets the rules section 6.1 sets for every package.
   round-trip through `eileen-record` with every field matching the steps. Replaying speech
   startup on a fresh core gives the same commands at 0 and 120 s. Checkpoints with RNG state,
   job pins and replacing unaddressed speech before writing to disk remain W2 work.
+- `wp2/recording-privacy` (feature, W2, toward acceptance 7): `InputWindow::recording_lines`
+  gives the lines a written lane may hold (section 2.12). Partial text is empty, call speech
+  stays empty, and a final keeps its words, redacted, only when the run's bus events hold its
+  `Heard` with the same turn and words. Otherwise it reads "[not addressed, n words]", unless
+  `keep_unaddressed` is set. Off the record, nothing is written. The recorder also follows a
+  turn heard during a call until its final, so the last words before the user hangs up, whose
+  final comes after `MicInUseElsewhere(false)`, leave no copy in the lane or for observers
+  (`a_turn_heard_in_a_call_has_no_words_when_its_final_comes_after`). With the real core
+  behind the driver,
+  `only_the_addressed_final_reaches_the_bus_and_its_card_is_redacted_on_write` shows a
+  greyed turn and both partials leaving no words on the bus, in the trace, inline or in a
+  blob, and the addressed card number written as `[redacted:card]`. The core's barge-in
+  verdict reads the latest partial, so a replay of a barge-in from a written lane can differ.
+  Redacting the lane's other inputs remains with the canary.
 
 ## Surprises
 
