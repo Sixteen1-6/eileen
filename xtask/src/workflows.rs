@@ -108,15 +108,40 @@ mod tests {
     /// Run a step with the runner's Bash flags. Fixtures can substitute commands such as
     /// npm and cargo, and read the step's outputs in a scratch directory.
     #[cfg(unix)]
-    pub(crate) fn bash_step(name: &str, label: &str, setup: &str) -> std::process::Command {
+    pub(crate) fn bash_step(name: &str, label: &str, setup: &str) -> BashStep {
         let steps = steps(&job(CI, name));
         let step = &steps[position(&steps, &[label])];
         let (_, script) = step.split_once("run: ").expect("a shell step");
         let script = script.strip_prefix("|\n").unwrap_or(script);
-        let mut command = std::process::Command::new("timeout");
-        command.args(["10", "bash", "-eo", "pipefail", "-c", &format!("{setup}\n{script}")]);
+        let mut command = std::process::Command::new("bash");
+        command.args(["-eo", "pipefail", "-c", &format!("{setup}\n{script}")]);
         command.env("GITHUB_OUTPUT", "outputs");
-        command
+        BashStep(command)
+    }
+
+    /// A workflow step ready to run, which [`BashStep::output`] stops after ten seconds.
+    #[cfg(unix)]
+    pub(crate) struct BashStep(std::process::Command);
+
+    #[cfg(unix)]
+    impl BashStep {
+        pub(crate) fn current_dir(&mut self, dir: impl AsRef<std::path::Path>) -> &mut Self {
+            self.0.current_dir(dir);
+            self
+        }
+
+        pub(crate) fn env(
+            &mut self,
+            key: impl AsRef<std::ffi::OsStr>,
+            value: impl AsRef<std::ffi::OsStr>,
+        ) -> &mut Self {
+            self.0.env(key, value);
+            self
+        }
+
+        pub(crate) fn output(&mut self) -> std::io::Result<std::process::Output> {
+            crate::repo::bounded_output(&mut self.0, 10_000)
+        }
     }
 
     fn try_position(steps: &[String], needles: &[&str]) -> Option<usize> {

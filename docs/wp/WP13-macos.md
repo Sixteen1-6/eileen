@@ -60,6 +60,13 @@ passing on the owner's Mac. On 2026-12-13 the A0 CI amendment added `logic-macos
 to `ci.yml` on the `macos-15` arm64 image. It checks the neutral crates and every
 `-mac` crate, and `all-green` waits for it. Its pull request's own run is the lane's first.
 
+The lane's first run found 22 tests that fail only on macOS, in four places. The same
+pull request fixes three: the workflow tests ran GNU `timeout`, the harness's locate
+fixtures expected `/var` where macOS resolves `/private/var`, and the supervisor kept a
+reaped child's id on macOS (process-wrap reaps the group leader behind tokio's back, so
+tokio would later signal the freed id). The fourth, a false barge-in onset over the music
+bed on arm64, is #316; its test asserts the onset on aarch64 until a fix lands.
+
 A0 remains open until the lane passes. Record results against the
 [phase table](../MACOS.md#7-phases-and-acceptance) as each phase lands.
 
@@ -71,6 +78,9 @@ The [guard](../../xtask/src/guard.rs) opened its [memory counter](../../crates/e
 by reading `/proc/vmstat` on every non-Windows host, and that file is absent on a Mac.
 #226 fixed it with Mach VM statistics. It also found that pageouts can stay flat while
 macOS swaps heavily, so the guard counts page-ins and swap-ins instead.
+
+On macOS, `/var` is a link to `/private/var`, so a temporary folder's canonical path
+differs from `std::env::temp_dir()`. The runners have no GNU `timeout` either.
 
 GitHub's macOS runners ship BSD `touch`, which has no `-d @seconds`. The step that dates
 cached build artifacts before `main` saves them now uses `touch -t`, which GNU, Git Bash
