@@ -1,14 +1,16 @@
 //! Eileen's on-screen layer (BUILD.md sections 2.9 and 3.3.6): the platform-neutral layout from
 //! `HudState` to a draw list (the mic, the conversation ring, the heard line, jobs, approvals,
 //! panels, suggestions, the first run, the machine panel), the HUD protocol, and the
-//! `eileen-hud` process that drives `eileen-hud-win`. A lib and a binary. The protocol's reader
-//! and writer are built ([`protocol`]); the layout and the process are not yet, and the binary
+//! `eileen-hud` process that drives `eileen-hud-win`. A lib and a binary. Built so far: the
+//! protocol's reader and writer ([`protocol`]), the draw list ([`draw`]) and the layout's strip
+//! and indicators ([`layout`]); the rest of the layout and the process are not, and the binary
 //! says so.
 //!
 //! # Owns
 //!
-//! - The layout, with insta snapshots of the draw lists, corners, scale, opacity and high
-//!   contrast.
+//! - The layout and its draw list, with insta snapshots of the draw lists at each corner, at
+//!   several scales and in high contrast. Text goes in a box with a line limit, fitted by the
+//!   renderer.
 //! - The HUD protocol's reader and writer with the `physical` flag on every input
 //!   ([`protocol`]), and the process's command line ([`cli`]).
 //! - The `hud_line` fuzz target's entry (`fuzz_entry`).
@@ -63,6 +65,8 @@
 #![forbid(unsafe_code)]
 
 pub mod cli;
+pub mod draw;
 #[doc(hidden)]
 pub mod fuzz_entry;
+pub mod layout;
 pub mod protocol;
