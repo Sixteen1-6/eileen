@@ -1,9 +1,9 @@
 //! Eileen's speech process (BUILD.md sections 2.8, 3.3.7 and 4.2): voice activity, streaming
 //! recognition, end of turn, synthesis with the phrase cache, voices and cloning, the speaker
 //! check, the embedding model, and the speech pipe to the core. A lib and the `eileen-speech`
-//! binary. WP4 builds it in parts: the pipe's protocol (`pipe`), listening on a source
-//! (`listen`), the end-of-turn rules (`turn`), Smart Turn's log-mel (`mel`) and the
-//! `speech_frame` fuzz entry are real, and the binary still says it is not built yet.
+//! binary. WP4 builds it in parts: the pipe's protocol (`pipe`), the listening stages behind it
+//! (`stages`, one `listen::Listener` per source), the end-of-turn rules (`turn`), Smart Turn's
+//! log-mel (`mel`) and the `speech_frame` fuzz entry are real; the binary is not built yet.
 //!
 //! # Owns
 //!
@@ -22,8 +22,8 @@
 //! # Invariants
 //!
 //! - On every connection the `Hello` goes first, each frame sent carries the newest audio frame
-//!   read, and a `Pong` goes only after the stages took the audio read with its `Ping` (tests in
-//!   `pipe::tests`).
+//!   read, and a `Pong` goes only after the stages took the audio read with its `Ping`; it
+//!   reports a turn while any source has one open or opening (`pipe::tests`, `stages::tests`).
 //! - A connection ends on a frame the codec refuses, when the core takes no byte for 2 s while
 //!   some wait, and when it sends nothing for 5 s while this end reads; reading, handing frames
 //!   to the stages and taking their replies stop while over 2 MiB waits for it.
@@ -81,7 +81,7 @@
 
 #![forbid(unsafe_code)]
 
-#[expect(dead_code, reason = "the stages behind the pipe listen through it once they land")]
+#[expect(dead_code, reason = "the binary serves the stages that listen through it later")]
 mod listen;
 #[cfg_attr(not(test), expect(dead_code, reason = "Smart Turn's engine reads it once it lands"))]
 mod mel;
@@ -91,7 +91,9 @@ mod turn;
 pub mod cli;
 #[doc(hidden)]
 pub mod fuzz_entry;
-// The binary serves a connection through this once the transport's half and the stages behind
-// the pipe land; until then only its tests use it.
+#[cfg_attr(not(test), expect(dead_code, reason = "the binary serves the pipe through it later"))]
+mod stages;
+// The binary serves a connection through this once the transport's half lands; until then only
+// its tests use it.
 #[cfg_attr(not(test), expect(dead_code, reason = "the binary runs the pipe in a later part"))]
 mod pipe;
