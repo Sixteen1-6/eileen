@@ -46,8 +46,7 @@ measured memory, and exits with code 75 when none comes within `--wait-max`: wai
    user signs in to each CLI themselves.
 2. The product is Eileen. Workers are named by route: Claude, Codex, Grok, DeepSeek. No film or
    trademark names, no earlier working names, no vendor product name inside an Eileen name.
-3. No model API keys except DeepSeek's; data-source keys only as the user supplies them (D95);
-   none ever in the repository, a config file or a log.
+3. No model keys but DeepSeek's; data-source keys only from the user (D95); none in the repository.
 4. No `unwrap`, `expect`, `panic!` or `todo!` outside tests. Libraries return typed error enums.
 5. `unsafe` only in a crate's private `ffi` module: one unsafe operation per block, each with a
    `// SAFETY:` comment saying which precondition holds and why.
