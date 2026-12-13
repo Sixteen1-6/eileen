@@ -18,7 +18,8 @@
 //!   heavy app that grows and closes; and [`SimResolver`], the scripted intent resolver beside
 //!   its own settings validator.
 //! - The world's fault points ([`faults`]), switched per run through `eileen_stdx::buggify`,
-//!   each fire recorded with its step, and fired exactly from those records in a replay.
+//!   each fire recorded with its step, and fired exactly from those records in a replay; one
+//!   restarts the core from its snapshot, with its children gone.
 //! - The profiles `default`, `barge-in-heavy`, `many-jobs`, `flaky-sidecars`, `media-playing`
 //!   and `low-memory` (`heavy-app` and `roomy` follow with the machine's facts).
 //! - The `eileen-sim` binary ([`cli`]) and the `sim` fuzz target's entry (`fuzz_entry`).
@@ -62,9 +63,9 @@
 //! - Layers: unit tests per module, one test per pull request seed and profile (`it::pr_seeds`),
 //!   every stored regression (`it::regressions`), the world's PC, fault points and stalling brain
 //!   through the real core (`it::world`), slice S1's flows through the minimal core, the speech
-//!   process's life among them (`it::slice`), many jobs and invariant 4's deadline (`it::jobs`),
-//!   barge-in's timing and heard prefix (`it::barge_in`), and `it::turn::exhaustive` to depth 6, or
-//!   to the depth in `EILEEN_EXHAUSTIVE_DEPTH` (8 nightly).
+//!   process's life among them (`it::slice`), many jobs, invariant 4's deadline and a core
+//!   restart (`it::jobs`), barge-in's timing and heard prefix (`it::barge_in`), and
+//!   `it::turn::exhaustive` to depth 6, or to the depth in `EILEEN_EXHAUSTIVE_DEPTH` (8 nightly).
 //! - A bug here starts as a seed that fails only on one OS.
 //!
 //! # Traps
