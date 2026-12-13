@@ -3,9 +3,10 @@
 //! `DeepSeek` and local routes as designed slots. The stream-json parser, each session's spawn
 //! files, the CLI's location, `eileen doctor claude`, the single-session [`ClaudeWorker`] and
 //! [`ClaudeBrain`], the session endpoints' lifecycle ([`session::endpoints`]), the model
-//! aliases resolved per CLI version ([`models`]), the event shape comparison ([`contract`]) and
-//! coding jobs' worktrees and snapshots ([`git`]) are built. The component, the pool and the
-//! benchmark are still to come.
+//! aliases resolved per CLI version ([`models`]), the event shape comparison ([`contract`]),
+//! coding jobs' worktrees and snapshots ([`git`]) and the component's worker sessions
+//! ([`component`]) are built. The component's brain slots, the pool and the benchmark are
+//! still to come.
 //!
 //! # Owns
 //!
@@ -65,7 +66,11 @@
 //!   (`models::tests`, `eileen-stub-harness::it::models`).
 //! - A session's endpoints are opened before each spawn with the role `shim_role` gives, into
 //!   a copy of its spec; a refused `open` spawns and closes nothing, and `close` follows every
-//!   end of a process whose `open` succeeded (`session::endpoints` and its tests).
+//!   end of a process whose `open` succeeded (`session::endpoints` and its tests). The
+//!   component runs each worker session the core starts on a task of its own, never drops a
+//!   command, holds at most `component::MAX_SESSIONS` sessions and `component::MAX_COMMANDS`
+//!   commands for each, and ends every session at shutdown
+//!   (`eileen-stub-harness::it::component`).
 //! - A stream-json line longer than `stream::MAX_LINE_BYTES` is malformed before it is parsed,
 //!   an unknown `type` is `Unknown`, and a tool's input is redacted by the `Redactor` string by
 //!   string before it is serialized and leaves the parser, at most 2 KB; the same line's shapes
@@ -126,7 +131,8 @@
 //!   against `eileen-stub-harness`, the CLI's location against fake npm and native layouts in a
 //!   temporary folder, `ClaudeWorker` against the stub in `eileen-stub-harness::it::worker`
 //!   (there because Cargo names the stub's binary only to its own package's tests), the
-//!   endpoints' lifecycle against a fake registry (`session::endpoints::tests`), the event
+//!   endpoints' lifecycle against a fake registry (`session::endpoints::tests`), the component
+//!   against the stub and a fake registry (`eileen-stub-harness::it::component`), the event
 //!   shapes against every harness script (`contract::tests`), worktrees and snapshots against
 //!   the real `git` in temporary repositories (`git::tests`), the doctor
 //!   against a scripted probe runner, its supervised runner against
@@ -216,6 +222,7 @@
 
 mod brain;
 pub mod cli;
+pub mod component;
 pub mod contract;
 #[doc(hidden)]
 pub mod fuzz_entry;
@@ -227,6 +234,7 @@ pub mod stream;
 mod worker;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 pub use brain::{
@@ -237,6 +245,7 @@ use eileen_contracts::config::{ApprovalsConfig, McpConfig};
 use eileen_contracts::core_io::EffectFamily;
 use eileen_contracts::jobs::Route;
 use eileen_contracts::ports::{Component, IdleComponent};
+use eileen_trace::Redactor;
 pub use session::endpoints::{EndpointError, SessionEndpoints};
 pub use worker::{
     AcpWorker, AnyWorker, ClaudeWorker, CodexWorker, WorkerDriver, WorkerSession, worker_for,
@@ -404,10 +413,24 @@ pub enum DriverError {
     WriteDeadline,
 }
 
-/// The harness component: the brain's slots and the workers. The stub accepts the brain and
-/// worker families and does nothing.
+/// The harness component (section 3.3.15): the worker sessions the core starts, each opening
+/// its endpoints through `endpoints` before every spawn and registering its tokens with
+/// `redactor`, the process's own, while it lives. The brain's slots are not built yet. The
+/// core's `Jobs` joins the arguments with `wp2/supervisor-callers`, which adds the registry.
 #[must_use]
-pub fn component(_cfg: &HarnessConfig) -> Box<dyn Component> {
+pub fn component(
+    cfg: &HarnessConfig,
+    endpoints: Arc<dyn SessionEndpoints>,
+    redactor: Arc<Redactor>,
+) -> Box<dyn Component> {
+    Box::new(component::HarnessComponent::new(cfg.clone(), endpoints, redactor))
+}
+
+/// The harness for a runtime that has no session registry to give [`component`] yet: it
+/// accepts the brain and worker families and does nothing. `eileen-cli` wires it until
+/// `wp2/s1-live` passes the registry and the process's redactor.
+#[must_use]
+pub fn unwired() -> Box<dyn Component> {
     Box::new(IdleComponent::new("harness", &[EffectFamily::Brain, EffectFamily::Worker]))
 }
 

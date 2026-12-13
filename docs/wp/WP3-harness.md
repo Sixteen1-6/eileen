@@ -561,6 +561,24 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   builds a relative one today. A restore that fails between taking files out of the index and
   the reset (a lock held by another git, say) leaves the checkout half done, with
   `<name>-replaced-<n>` holding what was there.
+- `wp3/component-workers`: the worker half of `wp3/worker-brain`. `eileen_harness::component`
+  now runs the worker sessions the core starts (section 3.3.15's constructor, with the session
+  registry and the process's `Redactor`; the core's `Jobs` joins it with
+  `wp2/supervisor-callers`, which adds the registry). Each `WorkerCmd::Start` runs on a task of
+  its own through `session::endpoints::run_worker`, so the endpoints open before every spawn
+  and close after every end, and the core gets `Ready` with the new process's id, then the
+  driver's events, with the trace context of the effect that started the session; a start with
+  no process to drive gives `StartError::events`. Later commands reach the task through a
+  channel of 16 that the component waits on, so none is dropped; a `Bind` the driver refuses
+  cancels the session so the core sees it exit; at most 64 sessions run, a duplicate start or a
+  command for no session is logged as `worker.fault`, and an input the core's queue refuses is
+  offered again for 2 s. At shutdown every session task is aborted, which kills its process and
+  closes its endpoints. Brain commands are dropped with a log line until the brain half.
+  `eileen-cli` wires `eileen_harness::unwired()`, the idle stand-in, until `wp2/s1-live` has
+  the registry to give `component`. `eileen-stub-harness::it::component` runs it against the
+  stub: a job from `Start` through `Bind` to its turn's end and a cancel, a refused `open` and
+  another route, a failed connection, a refused bind, and a recycle followed by a shutdown,
+  each with the fake registry's `open` and `close` calls checked in order.
 
 ## Surprises
 
