@@ -73,6 +73,13 @@ Every pull request also meets the rules section 6.1 sets for every package.
   otherwise. `apps_open_uri` opens `ms-settings:`, `mailto:` without attachments and approved app
   protocols, and refuses the web, files, `ms-msdt:` and the other never-allowed schemes even when
   approved. Opening a fixture file on the owner's PC is still open.
+- 2026-12-13: face geometry (acceptance 3, in part). `eileen_apps::faces` picks a face by
+  position (left and right as the image shows them), grows the confirmation crop by a margin
+  inside the frame, and tracks the confirmed face across the stills of one `export_stills` call:
+  the detection overlapping the last box most continues the track, else the nearest one of
+  similar size within one box side, and a face missing from more than two stills in a row ends
+  it with `lost_at`. The frames between stills are interpolated in integer arithmetic. YuNet on
+  the committed synthetic image, the crop file and the sharpness check are still open.
 
 ## Surprises
 
@@ -93,6 +100,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   plus the Windows package and launcher types), and treats a script named as `with_app` like an
   interpreter. Some URI schemes (`http`, `file`, `ms-msdt`, `search-ms` and others) can never be
   approved through `permissions.uri_schemes`, and `mailto:` links with an attachment are refused.
+- A track stops at the last still where the face was found once it is missing from more than
+  two stills in a row, and says where (`lost_at`), rather than guessing across the gap.
 - A domain namespace under a listed one (`com.adobe.photoshop` under `com.adobe`) counts as the
   maker's, because the registry verifies a domain namespace through that domain. A GitHub
   namespace never counts, and `io.github.` names with more than one label after it are dropped.
