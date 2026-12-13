@@ -80,16 +80,16 @@ const SESSION_VARS: [&str; 8] = [
     "TRACEPARENT",
 ];
 
-fn script(name: &str) -> PathBuf {
+pub(super) fn script(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/harness-scripts").join(name)
 }
 
 /// A fresh folder of this test's own under the system's temporary folder, removed on drop, so
 /// no run leaves its settings file or the stub's environment record behind.
-struct Scratch(PathBuf);
+pub(super) struct Scratch(PathBuf);
 
 impl Scratch {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("eileen-worker-{}-{n}", std::process::id()));
@@ -154,7 +154,7 @@ fn session_id() -> WorkerSessionId {
 }
 
 /// A coding job's session, as the core builds one, with its endpoints filled in.
-fn spec() -> SessionSpec {
+pub(super) fn spec() -> SessionSpec {
     let session = session_id();
     SessionSpec {
         session,
@@ -295,7 +295,7 @@ fn recorded_envs(dir: &Path) -> Vec<BTreeMap<String, String>> {
 }
 
 /// Runs `test` on a runtime of its own with tracing captured, for the tests that check a log.
-fn with_logs<F: Future>(test: F) -> (F::Output, Captured) {
+pub(super) fn with_logs<F: Future>(test: F) -> (F::Output, Captured) {
     capture(|| {
         tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(test)
     })
@@ -303,11 +303,13 @@ fn with_logs<F: Future>(test: F) -> (F::Output, Captured) {
 
 /// The `reason` of each `worker.refused` event captured, each checked to carry the session's
 /// id and a reason alone, so no text the CLI wrote and no path reaches the log.
-fn refusals(captured: &Captured) -> Vec<String> {
+pub(super) fn refusals(captured: &Captured) -> Vec<String> {
     captured
         .events_named(names::WORKER_REFUSED)
         .iter()
         .map(|event| {
+            assert_eq!(event.level, "WARN");
+            assert_eq!(event.fields["ws_id"], session_id().to_string());
             let fields: Vec<&str> = event.fields.keys().map(String::as_str).collect();
             assert_eq!(fields, ["reason", "ws_id"], "a refusal logs its session and reason alone");
             event.fields.get("reason").and_then(Value::as_str).unwrap().to_owned()

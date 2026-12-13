@@ -160,6 +160,27 @@ Every pull request also meets the rules section 6.1 sets for every package.
   and the events `effect.unserved` and `component.ended`. Unit tests on paused tokio time, one
   with the real core (its speech load deadline fires through the driver at 120 s).
   `eileen run` still says it is not built: `wp2/s1-live` wires the composition root.
+- `wp2/incident-show` implements the incident summary in acceptance 6. `eileen incident show`
+  and `eileen incident show last` select the newest capture with both files. An access error
+  matters only if it could hide a newer capture. The reader checks the manifest ID and shows
+  its trigger when `IncidentTrigger` names it, so a capture the guard assembled without the
+  core's ring keeps its trigger. It counts turns, errors, restarts and stalls, shows the last
+  12 turns with routes and outcomes (`fast_path`, `replay`, `brain`, `worker`), and counts
+  damaged lines, invalid UTF-8 among them, without losing the readable ones. Tests use a real
+  ring dump and run the binary on temporary captures with private text. The `incident_bundle`
+  fuzz target covers names, manifests and diagnostics, and its corpus replays on every OS. A
+  follow-up amendment to BUILD.md sections 4.7 and 6.4 needs to assign `incident_bundle` to
+  WP2. Incident assembly, `trace last` and the log ID smoke test remain open.
+- `wp2/fuzz-scenario-file` (part of acceptance 9) runs each input through
+  `eileen_trace::privacy::check_files` separately as `scenario.toml` and `replay/inputs.jsonl`.
+  It checks binary detection, size and personal data against the bytes and the line scanner.
+  Each parsed `Scenario` and `RecordLine` must write and read back unchanged. A malformed
+  replay line does not prevent checking the next one. The eight seeds include the contract
+  example, a HUD setting from the privacy tests and typed input from the recording corpus.
+  `eileen-scenarios::it::fuzz_corpus::scenario_file_corpus_replays` passed on macOS with
+  the seeds and a regression for TOML NaNs. It also replays repository scenarios and
+  their inputs, skipping links and matching `sim.inputs` only against files found inside
+  the declaring scenario. The ten-minute Linux fuzz run and Windows replay remain open.
 - `wp2/path-probe-trait` (#211, first half of W1 item 5) adds section 3.4's `PathProbe`,
   `FinalPath`, `ShareKind`, `FileHandler` and `FakePathProbe` to `eileen-platform`.
   `wp2/path-classes` can test the classifier with the fake on any OS. Acceptance 10's tests
@@ -229,6 +250,20 @@ Every pull request also meets the rules section 6.1 sets for every package.
   round-trip through `eileen-record` with every field matching the steps. Replaying speech
   startup on a fresh core gives the same commands at 0 and 120 s. Checkpoints with RNG state,
   job pins and replacing unaddressed speech before writing to disk remain W2 work.
+- `wp2/recording-privacy` (feature, W2, toward acceptance 7): `InputWindow::recording_lines`
+  gives the lines a written lane may hold (section 2.12). Partial text is empty, call speech
+  stays empty, and a final keeps its words, redacted, only when the run's bus events hold its
+  `Heard` with the same turn and words. Otherwise it reads "[not addressed, n words]", unless
+  `keep_unaddressed` is set. Off the record, nothing is written. The recorder also follows a
+  turn heard during a call until its final, so the last words before the user hangs up, whose
+  final comes after `MicInUseElsewhere(false)`, leave no copy in the lane or for observers
+  (`a_turn_heard_in_a_call_has_no_words_when_its_final_comes_after`). With the real core
+  behind the driver,
+  `only_the_addressed_final_reaches_the_bus_and_its_card_is_redacted_on_write` shows a
+  greyed turn and both partials leaving no words on the bus, in the trace, inline or in a
+  blob, and the addressed card number written as `[redacted:card]`. The core's barge-in
+  verdict reads the latest partial, so a replay of a barge-in from a written lane can differ.
+  Redacting the lane's other inputs remains with the canary.
 
 ## Surprises
 

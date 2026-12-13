@@ -10,7 +10,8 @@
 //!   core with that same monotonic time (section 3.3.15). A fired timer takes its stamp the same
 //!   way. In the order the core sees, `seq` counts up by one and time never runs backwards.
 //!   [`Driver::record_inputs`] captures that order and each input's time for replay directly
-//!   in the flight recorder's [`InputLane`] (section 3.3.16).
+//!   in the flight recorder's [`InputLane`] (section 3.3.16), and
+//!   [`InputWindow::recording_lines`] gives the lines a recording may keep (section 2.12).
 //! - **Effects.** Each effect goes, in order, to the component whose [`Component::accepts`]
 //!   names its [`EffectFamily`], through that component's own bounded queue, unchanged but for
 //!   `Hud`: section 3.3.3 has the driver hold HUD snapshots to 10 a second, so one goes at most

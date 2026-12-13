@@ -935,6 +935,28 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         }
       ]
     },
+    "ResolvedModels": {
+      "additionalProperties": false,
+      "description": "`run/models.json` (section 2.15): the vendor model aliases the Claude harness resolved to\nfull ids under one CLI version (section 2.3). The harness probes each alias that\n`routing.models` names with a one-turn session and keeps the model its `system/init`\nreports; when the installed CLI's version differs from `cli_version`, it probes every alias\nagain, since aliases have moved between CLI builds.",
+      "properties": {
+        "cli_version": {
+          "description": "The CLI version the aliases were resolved under, as the harness found it installed.",
+          "type": "string"
+        },
+        "models": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Each alias (`haiku`) to the full id the CLI reported for it (`claude-haiku-5-5`).",
+          "type": "object"
+        }
+      },
+      "required": [
+        "cli_version",
+        "models"
+      ],
+      "type": "object"
+    },
     "SessionSpec": {
       "description": "Everything a driver needs to spawn a session.",
       "properties": {

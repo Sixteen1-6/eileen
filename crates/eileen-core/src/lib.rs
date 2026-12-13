@@ -13,8 +13,8 @@
 //!   and cancelled by name or pronoun, and app tasks that track an app's render with its
 //!   progress), mute, the completion announcement, the speech process's life (`life`: started
 //!   on the first step, hang-dumped, killed and restarted with a bounded backoff when it stops
-//!   answering) and the HUD's microphone state and reply line (`hud`). Later: the rest of
-//!   section 6.3's list, turns heard late first (`wp1/speech-late`).
+//!   answering), deep answers and the HUD's microphone state, reply line, hint and panel
+//!   (`hud`). Later: the rest of section 6.3's list, turns heard late first (`wp1/speech-late`).
 //! - [`turn`]: the pure, cloneable turn-taking machine `Core::step` delegates to.
 //! - [`lifecycle`]: the job registry `Core::step` keeps, pure and cloneable: the job states and
 //!   the one legal graph of steps between them, names, slugs and fan-out ordinals given at
@@ -49,6 +49,13 @@
 //! - Mute and calls silence speech and earcons (invariant 9). During a call only speech that
 //!   begins with the name is addressed, and its transcript stays off the bus. Replies go to
 //!   the HUD during calls, on mute and when speech is down.
+//! - A deep answer goes to the HUD's panel and replaces its turn's fast reply when no clause of
+//!   that reply has arrived. It is spoken at most once, as up to two sentences at arrival, and
+//!   only when the conversation is quiet, speech is available and the topic has not moved;
+//!   otherwise a short notice waits for a pause, unless the user is talking while the request
+//!   is current. During a call it counts in the summary after release, with no notice of its
+//!   own. An anticipated lookup starts only when enabled, once per answered deep question and
+//!   below the plan threshold, and its result is never spoken (section 2.3).
 //! - The speech process is started on the core's first step. A missed heartbeat (none for 5 s
 //!   from its `Ready` or the latest `Heartbeat`) or no `Ready` within 120 s of a `Start` or
 //!   `Restart` gets `HangDumpThenKill`; every `Restart` waits a backoff step of 1 s doubling to
@@ -123,13 +130,17 @@
 //!   once the killed process's `Exited` came and the backoff step passed, or 10 s after the
 //!   kill if the exit is never reported; only an `Exited` that comes later still is taken for
 //!   the new process.
-//! - The speech process's life and the HUD's line are not in the snapshot: a resumed core
+//! - The speech process's life and the HUD's state (its line, hint, answer panel and the topic
+//!   that decides whether a deep answer is spoken) are not in the snapshot: a resumed core
 //!   starts the process again on its first step, with the backoff from its first step. A core
 //!   restored from a checkpoint taken while speech was up therefore emits `Start` and treats
 //!   speech as loading, so strict replay can start only from a checkpoint taken at the core's
-//!   start until the snapshot carries them (section 3.3.16).
-//! - The HUD's line holds at most 4 KiB: model text has no bound, and the whole HUD state must
-//!   fit one line of the HUD pipe. A line cut at the limit ends with " ..." and takes no more.
+//!   start until the snapshot carries them (section 3.3.16). The latest plan usage is in the
+//!   snapshot; the anticipated lookup a deep answer allows is not.
+//! - The HUD's line holds at most 4 KiB, a call's job notice 2 KiB after JSON escaping and the
+//!   answer panel 32 KiB after JSON escaping: model text has no bound, and the whole HUD state
+//!   must fit one line of the HUD pipe. A line, notice or panel cut at its limit ends with
+//!   " ..."; a cut line takes no more.
 //!
 //! # Logs and tracing
 //!
@@ -172,10 +183,11 @@ use eileen_contracts::bus::{BusEvent, CancelSource};
 use eileen_contracts::config::Config;
 use eileen_contracts::connectors::{ConnectorEvent, SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{ActivityEvent, Effect, Input, PlaybackEvent, TimerId, UserInput};
+use eileen_contracts::hud::HudInput;
 use eileen_contracts::ids::{
     Envelope, JobId, MonoTime, SpeakId, TraceCtx, TurnId, WallTime, WorkerSessionId,
 };
-use eileen_contracts::jobs::{Job, JobKind, TurnSource};
+use eileen_contracts::jobs::{Job, JobKind, PlanUsage, TurnSource};
 use eileen_contracts::ports::{DictationCleaner, IntentResolver, SettingsValidator, SkillEngine};
 use eileen_contracts::record::CoreSnapshotV1;
 use eileen_contracts::speech::{VoiceCalibration, VoiceEvent};
@@ -368,6 +380,7 @@ pub struct Core {
     last_spoken: Option<LastSpoken>,
     brain: Brain,
     jobs: Jobs,
+    plan_usage: PlanUsage,
     announcements: Queue,
     timers: Timers,
     spans: Spans,
@@ -375,7 +388,7 @@ pub struct Core {
     handled: Handled,
     /// The speech process's life.
     life: SpeechLife,
-    /// The HUD's line and the state last sent.
+    /// The HUD's reply, lookup hint, answer panel and the state last sent.
     hud: Hud,
     seq: u64,
     /// The timestamp of the last ID minted, in milliseconds.
@@ -417,6 +430,7 @@ impl Core {
             last_spoken: None,
             brain: Brain::default(),
             jobs: Jobs::resumed(resumed.jobs.clone()),
+            plan_usage: resumed.plan_usage,
             announcements: Queue::default(),
             timers,
             spans: Spans::default(),
@@ -489,6 +503,7 @@ impl Core {
         let mut snapshot = self.resumed.clone();
         snapshot.v = 1;
         snapshot.jobs = self.jobs.all().to_vec();
+        snapshot.plan_usage = self.plan_usage;
         snapshot.muted = self.turns.muted();
         snapshot.conversation_until = self.window.closes_at();
         snapshot.counters.insert(COUNTER_SEQ.to_owned(), self.seq);
@@ -595,6 +610,10 @@ impl Core {
             UserInput::Typed { text } => self.typed(cx, text.get(), TurnSource::Typed),
             UserInput::Cli { text } => self.typed(cx, text.get(), TurnSource::Cli),
             UserInput::CancelJob(id) => self.cancel(cx, id, CancelSource::Hud),
+            UserInput::Hud { input: HudInput::DismissPanel, .. } => {
+                self.hud.dismiss_panel();
+                self.announcements.panel_notice(None);
+            }
             UserInput::Approve(_)
             | UserInput::Deny(_)
             | UserInput::PauseDesktopJobs

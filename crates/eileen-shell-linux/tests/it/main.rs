@@ -1,14 +1,15 @@
 //! Integration tests of `eileen-shell-linux` through its public API: the probe and the memory
-//! sampler over the fixture machines in `tests/fixtures/`, and once over the machine the tests run
-//! on, and the fuzz seed corpora; Eileen's autostart entry, in a folder of each test's own that a
-//! guard removes; the session's lock state and keeping it awake, against fake logind, GNOME session
-//! manager and Inhibit portal services on `eileen-dbus-linux`'s private bus; the notification
-//! client against fake servers on the same bus; the power facts over D-Bus against fake daemons
-//! there too; the `GlobalShortcuts` client against a fake portal; the tray as a host reads it, with
-//! a fake watcher; `ShellHost` through `LinuxShell` on a bridge to that bus, against the same
-//! fakes; and the `ShellHost` conformance suite of `tests/conformance/` on `eileen-platform`'s fake
-//! and on `LinuxShell` against those fakes (`conformance`). Linux only, as the crate is. Each
-//! module is `cfg(test)`, so clippy holds it to the test rules (`clippy.toml`'s test allowances and
+//! sampler over the fixture machines in `tests/fixtures/`, and once over the machine the tests
+//! run on, and the fuzz seed corpora; Eileen's autostart entry, in a folder of each test's own
+//! that a guard removes; the session's lock state and keeping it awake, against fake logind,
+//! GNOME session manager and Inhibit portal services on `eileen-dbus-linux`'s private bus; the
+//! notification client against fake servers on the same bus; the power facts over D-Bus against
+//! fake daemons there too; the `GlobalShortcuts` client against a fake portal; the tray as a host
+//! reads it, with a fake watcher; `ShellHost` through `LinuxShell` on a bridge to that bus,
+//! against the same fakes; the `ShellHost` conformance suite of `tests/conformance/` on
+//! `eileen-platform`'s fake and on `LinuxShell` against those fakes (`conformance`); and the local
+//! time zone under a root of each test's own. Linux only, as the crate is. Each module is
+//! `cfg(test)`, so clippy holds it to the test rules (`clippy.toml`'s test allowances and
 //! `tests_outside_test_module`).
 
 #![cfg(target_os = "linux")]
@@ -45,3 +46,5 @@ mod tray;
 mod tree;
 #[cfg(test)]
 mod upower;
+#[cfg(test)]
+mod zone;

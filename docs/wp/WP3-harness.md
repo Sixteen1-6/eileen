@@ -327,7 +327,7 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `wp3/worker-ready`, the contract pull request of section 6.5 (`WorkerEvent::Ready`,
   `WorkerEvent::Refused` and `WorkerRefusal`, `pid` out of `Init`, the core's bind on `Ready`
   and its `PreToolUse` hold; until it merges a live job does not bind, and `FIXME(#5)` marks
-  both places in `worker::claude`); the pool, recycle, worktrees, the snapshot check and
+  both places in `worker` and `worker::claude`); the pool, recycle, worktrees, the snapshot check and
   restore, build slots, `JOB_OBJECT_LIMIT_JOB_MEMORY`, rate-limit events, a stub grandchild
   to show the kill takes the whole Job Object, and `session_files` reading the host from
   `HarnessConfig::host` instead of a third argument.
@@ -378,6 +378,45 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `float_roundtrip` in every build. Unit tests in `eileen-stub-harness::fuzz_entry::tests`
   cover the float that exposed the rounding error in #157 and reject a change in an event's
   cost from `0.30000000000000004` to `0.3`, which the old tolerance accepted.
+- `wp3/session-endpoints`: `SessionEndpoints` and `EndpointError` in `eileen-harness`, as
+  section 3.3.8 proposes them, re-exported at the crate root for `eileen-cli`, and the lifecycle
+  the harness component drives each Claude session through: `session::endpoints::run_worker`
+  for a worker or the librarian, `session::endpoints::run_brain` for a brain instance. Each
+  checks that the spec is for that kind of process, opens the session's endpoints with the role
+  `shim_role` gives, fills them into a copy of the spec made for that one spawn, so the
+  borrowed core spec keeps none, and closes them after every end of a process whose `open`
+  succeeded (a failed start or readiness check, an exit, a recycle, the future dropped by a
+  kill), with the driver or the brain's process dropped first. A refused `open` spawns nothing
+  and closes nothing, since the `ws_` id may be a live session's; a worker's recycle cancels
+  the old process and closes its endpoints before it opens fresh ones under the same `ws_` id.
+  Both give the last exit code or a `StartError`: the spec's kind, the refused `open`, or the
+  driver's own start error, kept whole so the component can give `Refused` for
+  `EileenNotConnected` once `wp3/worker-ready` adds it, and `StartError::exit_code` gives the
+  code an exit before readiness carries. A start that ends before any spawn logs
+  `worker.fault` under the session's `ws_` id, a brain instance's included, since
+  `eileen-trace` declares no brain event. Unit tests in `session::endpoints::tests` run both
+  against a fake `SessionEndpoints`; the run through the component against the stub that
+  acceptance item 2 asks for comes with `wp3/worker-brain`, which also builds the component
+  with the trait and the core's `Jobs` (section 3.3.15, a change to `eileen-cli`'s wiring) and
+  each brain instance's spec with a `ws_` id of its own.
+- `wp3/brain-ready` covers the brain readiness part of acceptance 2 (section 3.3.8).
+  `ClaudeBrain` shares the worker's supervised session and control exchange. It gives one
+  `Ready` with the slot, instance and model passed to `--model` after `initialize` succeeds
+  and `mcp_status` reports `eileen` connected. Every brain turn needs its own init listing
+  only `eileen` connected and no memory path. It supplies interrupt capabilities and gives
+  no event. A successful interrupt lets one new prompt go out at once. Deltas through the
+  old result keep the old turn id. The replacement then needs a fresh init.
+  `eileen-stub-harness::it::brain` runs `brain-two-turns.ndjson` from the session's scratch
+  folder so the brain keeps its environment allowlist. The script waits for a user line
+  while the test waits for `Ready`. Both answers then stream on the same instance with
+  their own turn ids. A failed start, a missing init, an extra server, a reported memory
+  path and a lost connection each give `Exited` before any text from the affected turn.
+  Paused-time tests cover the 30 s of silence that end a turn's process, even across dropped
+  reads. The driver tracks calls to Eileen's brain and act tools from `tool_use` to a matching
+  result or denial. Each call pauses the timer for at most `MCP_TOOL_TIMEOUT`. A worker
+  restart clears unread blocks and the old exit together even if the new spec is refused.
+  The caller still supplies the session spec and endpoints. The worker's bind on `Ready`, the pool,
+  approval routing and the component's `SessionEndpoints` lifecycle remain open for item 2.
 - `wp3/fuzz-cli-locate` adds `cli_locate` for the version output, npm shims and `package.json`
   that identify the installed CLI. `eileen-harness::it::fuzz_corpus` replays the seeds and
   regressions and exercises the 64 KiB file limit in memory. The fuzz check compares every

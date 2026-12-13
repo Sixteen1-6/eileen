@@ -1,0 +1,14 @@
+schema = 1
+id = "nan"
+title = "Timing"
+area = "core"
+origin = "synthetic"
+outcome = "pass"
+intent = { utterances = [] }
+environment = { lanes = ["sim"] }
+timing.turn = { max_ms = 1, ci_factor = nan }
+
+[[expect]]
+kind = "media_position"
+seconds = nan
+tolerance_s = 0.0
