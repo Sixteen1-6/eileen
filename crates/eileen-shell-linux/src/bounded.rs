@@ -243,7 +243,8 @@ mod tests {
     impl Clock for UntilTheReadEnds {
         fn mono(&self) -> MonoTime {
             let now = if self.done.load(Ordering::SeqCst) { WAITED } else { Duration::ZERO };
-            if let Some(release) = self.release.lock().unwrap().take() {
+            let release = self.release.lock().unwrap().take();
+            if let Some(release) = release {
                 let _ignored = release.send(());
             }
             MonoTime(u64::try_from(now.as_nanos()).unwrap())
