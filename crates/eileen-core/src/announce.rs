@@ -1,7 +1,9 @@
 //! Announcements in their minimal form (BUILD.md section 2.5, "Announcements"): a job's
 //! completion, or its failure, waits in a bounded queue and is spoken, attributed to the route
-//! that did the work, once the user and Eileen have been quiet for a second. Outcomes during
-//! a call wait as counts for one summary. The workers' words stay out of that summary.
+//! that did the work, once the user and Eileen have been quiet for a second. A deep answer
+//! (section 2.3) is a brief reply at arrival. After a change of topic, only a notice about
+//! the visible panel can wait for a pause. Outcomes during a call wait as counts for one
+//! summary. The workers' words stay out of that summary.
 
 use std::collections::VecDeque;
 
@@ -62,10 +64,17 @@ pub(crate) enum Due {
     At(MonoTime),
 }
 
+/// A panel notice can be withdrawn without losing ordinary job announcements.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Pending {
+    Job(Announcement),
+    Panel(JobId),
+}
+
 /// The bounded queue and how long the conversation has been quiet.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Queue {
-    items: VecDeque<Announcement>,
+    items: VecDeque<Pending>,
     call: CallOutcomes,
     quiet_since: Option<MonoTime>,
 }
@@ -73,10 +82,31 @@ pub(crate) struct Queue {
 impl Queue {
     /// Queues an announcement, dropping the oldest when full.
     pub(crate) fn push(&mut self, announcement: Announcement) {
+        self.enqueue(Pending::Job(announcement));
+    }
+
+    fn enqueue(&mut self, item: Pending) {
         while self.items.len() >= CAPACITY {
             self.items.pop_front();
         }
-        self.items.push_back(announcement);
+        self.items.push_back(item);
+    }
+
+    /// A new panel replaces any earlier notice. Count quiet from arrival at the earliest,
+    /// unless a line or a call summary was already waiting for that quiet.
+    pub(crate) fn panel_notice(&mut self, job: Option<JobId>) {
+        self.items.retain(|item| matches!(item, Pending::Job(_)));
+        if let Some(job) = job {
+            if !self.waiting() {
+                self.quiet_since = None;
+            }
+            self.enqueue(Pending::Panel(job));
+        }
+    }
+
+    /// Whether a line or a call summary waits to be spoken.
+    fn waiting(&self) -> bool {
+        !self.items.is_empty() || self.call != CallOutcomes::default()
     }
 
     /// Constant space even if more jobs end during the call than the queue holds.
@@ -119,8 +149,7 @@ impl Queue {
 
     /// When the next announcement may be spoken.
     pub(crate) fn due(&self, now: MonoTime) -> Due {
-        let pending = !self.items.is_empty() || self.call != CallOutcomes::default();
-        let Some(since) = self.quiet_since.filter(|_| pending) else {
+        let Some(since) = self.quiet_since.filter(|_| self.waiting()) else {
             return Due::Never;
         };
         let at = MonoTime(since.0.saturating_add(QUIET_NS));
@@ -129,19 +158,33 @@ impl Queue {
 
     /// Takes the next announcement.
     pub(crate) fn pop(&mut self) -> Option<Announcement> {
-        self.items.pop_front()
+        Some(match self.items.pop_front()? {
+            Pending::Job(line) => line,
+            Pending::Panel(job) => {
+                Announcement { job, text: "The answer is on the HUD.".to_owned() }
+            }
+        })
     }
 }
 
 /// What Eileen says when a job completes: its name, then the worker's summary attributed to
 /// the route ("Claude says: ..."), cut to its first sentence.
 pub(crate) fn completed(name: &str, route: &str, summary: &str) -> String {
-    let summary = first_sentence(summary);
+    let summary = first_sentences(summary, 1);
     if summary.is_empty() {
         format!("{} is done.", capitalised(name))
     } else {
         format!("{} is done. {route} says: {summary}", capitalised(name))
     }
+}
+
+/// The spoken part of a deep answer. A screen-only result needs no spoken introduction.
+pub(crate) fn better_answer(text: &str) -> Option<String> {
+    if text.trim_start().starts_with("---") {
+        return None;
+    }
+    let brief = first_sentences(text, 2);
+    (!brief.is_empty()).then(|| format!("Better answer: {brief}"))
 }
 
 /// What Eileen says when every worker of a fan-out has ended and at least one completed.
@@ -165,20 +208,32 @@ fn capitalised(text: &str) -> String {
     chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
 }
 
-/// The first sentence of `text`, at most `SUMMARY_CHARS` characters, cut at a word, ending
-/// with a full stop.
-fn first_sentence(text: &str) -> String {
+/// Quotes, brackets and Markdown delimiters can follow the last punctuation of a sentence.
+const fn closer(c: char) -> bool {
+    matches!(c, '"' | '\'' | '”' | '’' | '»' | ')' | ']' | '}' | '*' | '_' | '`' | '~')
+}
+
+/// Up to `count` sentences from the first line, cut at a word, with a final punctuation mark.
+fn first_sentences(text: &str, mut count: usize) -> String {
     let text = text.trim();
     let mut sentence = String::new();
-    let mut chars = text.chars().peekable();
+    let mut chars = text.chars().take(SUMMARY_CHARS + 1).peekable();
     while let Some(c) = chars.next() {
         if c == '\n' {
             break;
         }
         sentence.push(c);
-        let ends = chars.peek().is_none_or(|next| next.is_whitespace());
-        if matches!(c, '.' | '!' | '?') && ends {
-            break;
+        if matches!(c, '.' | '!' | '?') {
+            while let Some(close) = chars.next_if(|next| closer(*next)) {
+                sentence.push(close);
+            }
+            if chars.peek().is_some_and(|next| !next.is_whitespace()) {
+                continue;
+            }
+            count = count.saturating_sub(1);
+            if count == 0 {
+                break;
+            }
         }
     }
     let sentence = sentence.trim();
@@ -188,7 +243,7 @@ fn first_sentence(text: &str) -> String {
     } else {
         sentence.to_owned()
     };
-    if !sentence.is_empty() && !sentence.ends_with(['.', '!', '?']) {
+    if !sentence.is_empty() && !sentence.trim_end_matches(closer).ends_with(['.', '!', '?']) {
         sentence.push('.');
     }
     sentence
@@ -199,11 +254,48 @@ mod tests {
     use eileen_contracts::ids::{JobId, MonoTime};
 
     use super::{
-        Announcement, CAPACITY, Due, Outcome, QUIET_NS, Queue, completed, failed, gathered, lost,
+        Announcement, CAPACITY, Due, Outcome, QUIET_NS, Queue, SUMMARY_CHARS, better_answer,
+        completed, failed, gathered, lost,
     };
 
     fn line(n: u64) -> Announcement {
         Announcement { job: JobId::from_parts(n, u128::from(n)), text: format!("line {n}") }
+    }
+
+    #[test]
+    fn a_better_answer_is_short_and_skips_screen_text() {
+        assert_eq!(better_answer("  "), None, "no empty update");
+        assert_eq!(better_answer("---hud---\n[Menu](url)"), None, "only a panel");
+        assert_eq!(
+            better_answer("Open now! Lunch is $9.95.\n[Menu](url)").as_deref(),
+            Some("Better answer: Open now! Lunch is $9.95."),
+            "two sentences"
+        );
+        assert_eq!(
+            better_answer("Nearby\n[Map](url)").as_deref(),
+            Some("Better answer: Nearby."),
+            "stop at the first line"
+        );
+        let long = format!("Nearby. Try {}", "é".repeat(SUMMARY_CHARS));
+        assert_eq!(
+            better_answer(&long).as_deref(),
+            Some("Better answer: Nearby. Try."),
+            "a word boundary"
+        );
+    }
+
+    #[test]
+    fn quotes_and_markdown_close_a_sentence() {
+        for (first, second) in [
+            ("**Open now.**", "Lunch is $10."),
+            ("“Open now!”", "_Lunch is $9.95._"),
+            ("\"Open now?\"", "**“Yes.”**"),
+            ("(Open now.)", "Try `menu.txt`."),
+        ] {
+            let brief = format!("{first} {second}");
+            let answer = format!("{brief} Call ahead.");
+            assert_eq!(better_answer(&answer), Some(format!("Better answer: {brief}")));
+        }
     }
 
     #[test]
@@ -215,6 +307,20 @@ mod tests {
         let kept: Vec<Announcement> = std::iter::from_fn(|| queue.pop()).collect();
         assert_eq!(kept.len(), CAPACITY, "bounded");
         assert_eq!(kept.first(), Some(&line(6)), "the newest four are kept, oldest first");
+    }
+
+    #[test]
+    fn only_the_latest_panel_has_a_place_in_the_queue() {
+        let mut queue = Queue::default();
+        for n in 0..4 {
+            queue.push(line(n));
+        }
+        queue.panel_notice(Some(line(4).job));
+        queue.panel_notice(Some(line(5).job));
+        let kept: Vec<_> = std::iter::from_fn(|| queue.pop()).collect();
+        assert_eq!(kept.len(), CAPACITY);
+        assert_eq!(kept.last().map(|item| item.job), Some(line(5).job));
+        assert!(!kept.iter().any(|item| item.job == line(4).job));
     }
 
     #[test]

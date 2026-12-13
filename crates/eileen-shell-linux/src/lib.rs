@@ -1,13 +1,13 @@
 //! The core process's platform implementations on Linux, as `eileen-shell-win`'s on Windows
-//! (BUILD.md section 3.4; docs/LINUX.md sections 4 and 5): the machine profile's facts (section
-//! 2.16), the memory sample (2.5), `ShellHost`, power facts and the path probe (decision D86).
+//! (BUILD.md sections 2.5, 2.16, 3.3.3 and 3.4; decision D86; docs/LINUX.md sections 4 and 5).
 //!
 //! # Owns
 //!
-//! - The machine's facts, load and memory: the processor and its core classes, memory totals,
-//!   GPUs and NPUs, the data folder's volume ([`default_data_dir`]), the OS, power and monitors,
-//!   read under a [`SysRoot`] in the shapes of [`facts`] until `eileen-contracts::machine` exists;
-//!   the power facts over D-Bus ([`LinuxPower`], [`PowerChanges`]); and `SystemMemory` for
+//! - The machine's facts, load and memory: the processor and its core classes, memory totals, GPUs
+//!   and NPUs, the data folder's volume ([`default_data_dir`]), the OS, power and monitors, read
+//!   under a [`SysRoot`] in the shapes of [`facts`]; the power facts over D-Bus ([`LinuxPower`])
+//!   with a stream of their changes ([`PowerChanges`]), which [`LinuxMachineProbe`] does not use
+//!   yet; the local time zone's offsets from `/etc/localtime` ([`zone`]); and `SystemMemory` for
 //!   [`LinuxSystemMemory`]: available memory, commit headroom under Linux's overcommit policy,
 //!   the major-fault paging rate and the largest process outside Eileen's tree.
 //! - `PathProbe` for [`LinuxPathProbe`]: paths as Linux writes them (absolute, from `/`), where
@@ -48,21 +48,23 @@
 //!
 //! # Boundaries
 //!
-//! - May depend on `eileen-platform`, `eileen-contracts` (text wrappers, `Toast`),
+//! - May depend on `eileen-platform`, `eileen-contracts` (text wrappers, `Toast`, `WallTime`),
 //!   `eileen-dbus-linux` (D-Bus, the bridge, bounded reads), `eileen-stdx` (the clock), `zbus`,
-//!   `tokio` (the portal's deadline, the holder tasks), `rustix` (`statvfs`, `openat2`, `statx`,
-//!   `readlinkat`) and `thiserror`. Only Linux's composition root depends on it. No wire types.
+//!   `tokio` (the portal's deadline, the holder tasks), `rustix` (`statvfs`, open flags, `openat2`,
+//!   `statx`, `readlinkat`) and `thiserror`. Only Linux's composition root and the fuzz workspace
+//!   may use it. No wire types.
 //!
 //! # Testing
 //!
 //! - Fast command: `cargo nextest run -p eileen-shell-linux`.
-//! - Layers: unit and property tests for each parser and rule; the fuzz targets of `fuzz_entry`,
-//!   whose seed corpora replay as tests; six fixture machines in `tests/fixtures/`, one live test
-//!   of this machine, and the autostart entry and the path probe (with recorded `mountinfo`) over
-//!   real trees a guard removes. D-Bus clients run against fakes on `eileen-dbus-linux`'s private
-//!   bus (feature `private-bus`, tests only) in tokio's paused time, [`LinuxShell`] on them over
+//! - Layers: unit and property tests of each parser and rule, tzdata's zone files among them
+//!   (`tests/fixtures/zoneinfo/`); the fuzz targets of `fuzz_entry`, whose seed corpora replay as
+//!   tests; six fixture machines in `tests/fixtures/`, live tests of this machine, and the
+//!   autostart entry, the zone and the path probe (with recorded `mountinfo`) over real trees a
+//!   guard removes. D-Bus clients run against fakes on `eileen-dbus-linux`'s private bus (feature
+//!   `private-bus`, tests only) in tokio's paused time, [`LinuxShell`] on them over
 //!   `Bridge::on_private_bus`, and both on the desktop lane's real buses (`tests/session/`).
-//! - A bug here starts as a machine panel line or plan class the PC does not explain, a call the
+//! - A bug here starts as a machine panel line or spoken hour the PC does not explain, a call the
 //!   desktop does not honour, or a path classified under a name the kernel does not give it.
 //!
 //! # Traps
@@ -107,6 +109,7 @@ mod session_lock;
 mod shortcuts;
 mod tray;
 mod upower;
+pub mod zone;
 
 pub use autostart::{default_autostart_dir, set_run_at_sign_in};
 pub use disk::{Volume, read_volume};

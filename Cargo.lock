@@ -868,6 +868,7 @@ version = "0.0.0"
 dependencies = [
  "eileen-dbus-linux",
  "eileen-platform",
+ "eileen-stdx",
  "proptest",
  "rustix",
  "tokio",
@@ -1141,6 +1142,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "toml",
  "tracing",
 ]
 
