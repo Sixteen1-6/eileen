@@ -27,7 +27,7 @@ fn the_jobs_use_the_lane_decisions() {
         let binding = format!("{key}: ${{{{ {input} }}}}");
         assert!(plan.lines().any(|line| line.trim() == binding), "plan reads {binding}");
     }
-    for name in ["logic-linux", "windows-clippy", "windows-test", "mesh"] {
+    for name in ["logic-linux", "logic-macos", "windows-clippy", "windows-test", "mesh"] {
         let flag = if name == "mesh" { "mesh" } else { "rust" };
         let condition = format!("if: needs.plan.outputs.{flag} == 'true'");
         assert!(job(CI, name).iter().any(|line| line.trim() == condition), "{name}: {condition}");
@@ -137,7 +137,9 @@ fn the_retained_packages_run_their_own_tests() {
         }"#;
         bash_step("mesh", "Test the retained Node packages", npm)
             .current_dir(repo.path())
-            .env("ROOT", repo.path())
+            // Bash starts from the physical working folder, and on macOS the temporary
+            // folder's `/var` is a link to `/private/var`.
+            .env("ROOT", repo.path().canonicalize().unwrap())
             .env("FAIL", fail)
             .output()
             .unwrap()
