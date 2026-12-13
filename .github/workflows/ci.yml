@@ -392,10 +392,17 @@ jobs:
       - name: Doc tests
         run: cargo test --workspace --doc --locked
       - name: Docs, warnings denied
-        # The `cfg(target_os = "macos")` items' docs and links are built only here.
+        # The `cfg(target_os = "macos")` items' docs and links are built only here. The `-linux`
+        # and `-win` crates compile empty on macOS, and their crate docs link items that exist
+        # only on their own OS, so they are documented on their own lanes.
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --workspace --no-deps --locked
+        run: |
+          excluded=()
+          for crate in crates/*-linux crates/*-win; do
+            excluded+=(--exclude "${crate#crates/}")
+          done
+          cargo doc --workspace --no-deps --locked "${excluded[@]}"
       - name: Keep the test report and the pending snapshots
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

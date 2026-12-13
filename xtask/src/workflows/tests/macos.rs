@@ -6,13 +6,14 @@ use super::{CI, bash_step, has_key, job, job_text, position, steps};
 use crate::repo::mem::ScratchGit;
 
 /// The commands `logic-macos` runs as `logic-linux` does, word for word, so a flag added to one
-/// lane and not the other fails here.
+/// lane and not the other fails here. The docs command is the same but for the crates it leaves
+/// out, which [`the_macos_docs_leave_out_the_other_platforms_crates`] checks.
 const SHARED_COMMANDS: [&str; 5] = [
     "run: cargo clippy --workspace --all-targets --locked -- -D warnings\n",
     "run: cargo clippy --workspace --locked -- -D warnings\n",
     "run: cargo nextest run --workspace --locked --profile ci\n",
     "run: cargo test --workspace --doc --locked\n",
-    "run: cargo doc --workspace --no-deps --locked\n",
+    "cargo doc --workspace --no-deps --locked",
 ];
 
 #[test]
@@ -40,6 +41,27 @@ fn the_macos_lane_runs_the_linux_checks_on_an_arm64_image() {
     let aggregate = job_text("all-green");
     let needs = aggregate.lines().find_map(|line| line.trim().strip_prefix("needs: [")).unwrap();
     assert!(needs.trim_end_matches(']').split(", ").any(|name| name == "logic-macos"), "{needs}");
+}
+
+/// The `-linux` and `-win` crates are empty on macOS, so their crate docs' links to their own
+/// items cannot resolve there; every other crate is documented with warnings denied.
+#[test]
+fn the_macos_docs_leave_out_the_other_platforms_crates() {
+    let repo = ScratchGit::new("macos-docs");
+    for krate in ["eileen-core", "eileen-shell-mac", "eileen-shell-linux", "eileen-shell-win"] {
+        repo.write(&format!("crates/{krate}/Cargo.toml"), "");
+    }
+    let cargo = r#"cargo() { echo "cargo $*"; }"#;
+    let output =
+        bash_step("logic-macos", "cargo doc", cargo).current_dir(repo.path()).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let log = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        log.trim(),
+        "cargo doc --workspace --no-deps --locked --exclude eileen-shell-linux \
+         --exclude eileen-shell-win",
+        "only the other platforms' crates are left out"
+    );
 }
 
 #[test]
