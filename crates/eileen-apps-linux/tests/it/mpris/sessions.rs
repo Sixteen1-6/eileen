@@ -2,6 +2,7 @@
 //! how leniently it reads odd players, each control call and each refusal, and players that
 //! never answer.
 
+use std::collections::HashMap;
 use std::pin::pin;
 use std::time::Duration;
 
@@ -13,7 +14,7 @@ use eileen_dbus_linux::{METHOD_TIMEOUT, next};
 use tokio::time::Instant;
 use zbus::MessageStream;
 use zbus::message::Type;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::zvariant::{OwnedObjectPath, Value};
 
 use super::fake::{
     Call, FLOAT, FULL, Gate, OBJECT, ODD, Player, SilentRoot, TRACK, calls, float_player,
@@ -159,6 +160,45 @@ async fn a_player_that_leaves_before_it_answers_is_not_found() {
         control,
         Err(DbusError::NotFound { what: "media player" }),
         "the read of its properties found it gone, as the lookup would have a moment later"
+    );
+}
+
+#[tokio::test]
+async fn a_player_that_leaves_between_its_properties_and_the_action_is_not_found() {
+    let bus = PrivateBus::start();
+    let leaving = named(&bus, "org.mpris.MediaPlayer2.leaving").await;
+    let mut calls = MessageStream::from(&leaving);
+    // It answers the read of its properties as a player that can play, then quits, so the bus
+    // answers the action for it.
+    let answer = async {
+        while let Some(call) = next(&mut calls).await {
+            if call.message_type() != Type::MethodCall {
+                continue;
+            }
+            let header = call.header();
+            if header.member().is_some_and(|member| member.as_str() == "GetAll") {
+                let player: HashMap<&str, Value<'_>> = HashMap::from([
+                    ("PlaybackStatus", Value::from("Paused")),
+                    ("CanControl", Value::from(true)),
+                    ("CanPlay", Value::from(true)),
+                ]);
+                leaving.reply(&header, &(player,)).await.unwrap();
+            } else {
+                let unknown = "org.freedesktop.DBus.Error.ServiceUnknown";
+                leaving.reply_error(&header, unknown, &("gone",)).await.unwrap();
+            }
+        }
+    };
+    let mpris = MprisSessions::new(&bus.connect().await);
+    let control = mpris.control("org.mpris.MediaPlayer2.leaving", &MediaAction::Play);
+    let control = tokio::select! {
+        () = answer => panic!("the leaving player stopped answering"),
+        control = control => control,
+    };
+    assert_eq!(
+        control,
+        Err(DbusError::NotFound { what: "media player" }),
+        "the Play call found it gone, after its properties allowed the action"
     );
 }
 
