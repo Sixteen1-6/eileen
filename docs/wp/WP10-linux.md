@@ -233,11 +233,11 @@ The follow-ups after the chains merged as #55 to #57, and the trait implementati
   where this crate may use it, or BUILD.md 3.1's row amended) and `wp10/path-probe-handler`
   (shared-mime-info's `globs2` and the `mimeapps.list` files, each parser with a fuzz target); each
   call starts a thread that a hung walk keeps, with no cap, where `LinuxApps` takes a pool; the
-  probe is not wired, since `eileen-cli` on Linux hands the runtime one that answers `Unavailable`
-  (BUILD.md 3.4) until WP2's classifier and composition take it; a real FUSE mount, an automount
-  point and a network mount are tested only as recorded `mountinfo` lines; and two points stay
-  inferred: that `fusermount3` sets `user_id` to its caller's id, and that the claude CLI's file
-  tools read `..` by name.
+  probe is not wired: nothing composes a `PathProbe` on Linux yet, and BUILD.md 3.4 has
+  `eileen-cli` hand the runtime one that answers `Unavailable` until WP2's classifier and
+  composition take this one; a real FUSE mount, an automount point and a network mount are tested
+  only as recorded `mountinfo` lines; and two points stay inferred: that `fusermount3` sets
+  `user_id` to its caller's id, and that the claude CLI's file tools read `..` by name.
 
 Not started yet:
 
