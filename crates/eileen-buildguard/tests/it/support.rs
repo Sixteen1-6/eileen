@@ -155,7 +155,14 @@ impl Watched {
     pub(crate) fn wait_exit(&self, timeout: std::time::Duration) -> std::io::Result<bool> {
         use std::io::{ErrorKind, Read as _};
 
-        self.0.set_read_timeout(Some(timeout))?;
+        match self.0.set_read_timeout(Some(timeout)) {
+            Ok(()) => {}
+            // XNU refuses any socket option once the connection is shut both ways, which is how
+            // a stand-in that has already ended leaves it. A read that cannot block then says
+            // whether it has, and never waits.
+            Err(e) if e.kind() == ErrorKind::InvalidInput => self.0.set_nonblocking(true)?,
+            Err(e) => return Err(e),
+        }
         match (&self.0).read(&mut [0_u8; 1]) {
             Ok(0) => Ok(true),
             Err(e)
