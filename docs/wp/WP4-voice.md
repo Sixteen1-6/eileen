@@ -207,6 +207,10 @@ The parts of the audio series, in merge order, as each opens:
    `eileen_audio::energy::tests` (the window assembly, the detector's rules, and both inside
    `allocation_counter::measure`). Acceptance 1's transcript-level check needs the recognizer
    and comes after both series (W2).
+   In `wp4/s1-audio-barge-windows` (acceptance 15), `EnergyFallback` returns one `BargeInWindow`
+   per speech window over playback while disconnected. `energy::tests` checks runs across and
+   after window 255, and `aec::tests` checks a command over a long reply in `RoomMixer`. The
+   component still needs to pass in the playing utterance and forward the events to the core.
 8. `wp4/s1-audio-link` (#164, merged 2026-11-07): the connection half of the component.
    `eileen_audio::component` now returns the audio component, which takes the audio and speech
    effect families, captures

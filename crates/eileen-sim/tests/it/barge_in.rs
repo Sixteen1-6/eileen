@@ -2,9 +2,8 @@
 //! device's 10 ms callbacks: onset to pause within 96 ms of virtual time plus one callback, the
 //! heard prefix equal to the text of the samples played, and a backchannel that resumes from
 //! the paused sample. Each test also runs invariants 2, 3 and 9 over the world's audio trace.
-//! Two known gaps are asserted as they are today: a stop with no pause first can tell a heard
-//! prefix a character short (#151), and Eileen keeps speaking while another app uses the
-//! microphone (#152).
+//! One test still records the known gap where Eileen keeps speaking while another app uses
+//! the microphone (#152).
 
 use eileen_contracts::bus::BusEvent;
 use eileen_contracts::core_io::{ActivityEvent, AudioCmd, Effect, Input, PlaybackEvent, UserInput};
@@ -340,37 +339,118 @@ fn the_heard_prefix_equals_the_text_of_the_samples_played() {
 }
 
 #[test]
-fn a_mute_mid_sentence_counts_the_heard_prefix_a_character_short() {
+fn a_mute_mid_sentence_counts_the_samples_played_since_the_last_report() {
     let mut world = world();
     let speak = speaking_a_long_answer(&mut world);
     let (reported, played) = until_the_report_lags_a_character(&mut world, speak);
-    step(&mut world, Input::User(UserInput::SetMute(true)));
-    let heard_chars = heard_chars_of(&world, speak).expect("muting stopped the answer");
-    // FIXME(#151): the stop counts the last report's prefix, not the samples played.
-    assert_eq!(usize::try_from(heard_chars).unwrap(), reported.chars().count(), "{reported:?}");
     assert!(played.starts_with(&reported) && played.len() > reported.len(), "{played:?}");
-    let error = heard_prefix_matches_playback(world.audio()).unwrap_err();
-    assert_eq!(error.number, 3, "invariant 3 sees the shortfall: {error}");
-    let audio = world.audio();
-    assert_eq!(barge_in_pauses_in_time(audio, world.now_ms()), Ok(()), "invariant 2");
-    assert_eq!(nothing_sounds_while_muted(audio, world.now_ms()), Ok(()), "invariant 9");
+    step(&mut world, Input::User(UserInput::SetMute(true)));
+    settle(&mut world, CALLBACK_MS);
+    let heard_chars = heard_chars_of(&world, speak).expect("muting stopped the answer");
+    assert_eq!(usize::try_from(heard_chars).unwrap(), played.chars().count(), "{played:?}");
+    invariants_hold(&world);
 }
 
 #[test]
-fn a_request_after_one_window_tells_the_brain_a_heard_prefix_a_character_short() {
+fn a_reply_typed_during_a_mute_stays_on_the_hud_after_unmuting() {
+    let mut world = world();
+    let speak = speaking_a_long_answer(&mut world);
+    step(&mut world, Input::User(UserInput::SetMute(true)));
+    let stopped = world.advance(0).expect("the stop report");
+    let start = world.effects().len();
+    let text = Personal::new("what time is it".to_owned());
+    step(&mut world, Input::User(UserInput::Typed { text }));
+    let time = world.hud().unwrap().speaking.clone().expect("the answer is visible at once");
+    assert!(time.starts_with("It's "), "{time}");
+    step(&mut world, Input::User(UserInput::SetMute(false)));
+    step(&mut world, stopped);
+    assert!(heard_chars_of(&world, speak).is_some(), "the older utterance ended");
+    assert_eq!(world.hud().unwrap().speaking.as_deref(), Some(time.as_str()));
+    assert!(
+        !world.effects()[start..]
+            .iter()
+            .any(|effect| matches!(effect.body, Effect::Speech(SpeechCmd::Speak { .. })))
+    );
+    invariants_hold(&world);
+}
+
+#[test]
+fn a_request_after_one_window_tells_the_brain_the_exact_heard_prefix() {
     let mut world = world();
     let speak = speaking_a_long_answer(&mut world);
     let (reported, played) = until_the_report_lags_a_character(&mut world, speak);
+    assert!(played.starts_with(&reported) && played.len() > reported.len(), "{played:?}");
     let turn = speech_started(&mut world, 2);
     step(&mut world, Input::Voice(VoiceEvent::BargeInWindow { speak, window: 1, prob_pct: 90 }));
     assert!(emitted_at(world.audio(), &AudioCmd::Pause { speak }).is_none(), "ducked only");
     end_of_turn(&mut world, turn, "Eileen, what about lakes");
+    settle(&mut world, CALLBACK_MS);
     let message = last_brain_message(&world).expect("the request went to the brain");
-    // FIXME(#151): the brain is told the last report's prefix, not the samples played.
-    assert_eq!(told_in(&message), Some(reported.as_str()), "{message}");
-    assert!(played.starts_with(&reported) && played.len() > reported.len(), "{played:?}");
-    let error = heard_prefix_matches_playback(world.audio()).unwrap_err();
-    assert_eq!(error.number, 3, "invariant 3 sees the shortfall: {error}");
+    assert_eq!(told_in(&message), Some(played.as_str()), "{message}");
+    invariants_hold(&world);
+}
+
+#[test]
+fn a_missing_stop_report_settles_once_at_100_ms_with_the_latest_position() {
+    let mut world = world();
+    let speak = speaking_a_long_answer(&mut world);
+    let (earlier, _) = until_the_report_lags_a_character(&mut world, speak);
+    // Hold the periodic report until after the request, as if it were still in flight.
+    let played = world.advance(50).expect("the next periodic report");
+    assert!(
+        matches!(played, Input::Playback(PlaybackEvent::Played { speak: s, .. }) if s == speak)
+    );
+    let reported = world.device().position(speak).unwrap();
+    let expected = heard_after(&world, speak, reported);
+    assert_ne!(expected, earlier, "the report adds at least one character");
+    settle(&mut world, CALLBACK_MS);
+    let at_stop = world.device().position(speak).unwrap();
+    assert!(at_stop > reported, "the late stop will report a different sample");
+    assert_eq!(heard_after(&world, speak, at_stop), expected, "still within the same character");
+    let turn = speech_started(&mut world, 2);
+    let start = world.effects().len();
+    let at = world.now_ms();
+    end_of_turn(&mut world, turn, "Eileen, what about lakes");
+    let stopped = world.advance(0).expect("the device answered the stop");
+    assert!(
+        matches!(stopped, Input::Playback(PlaybackEvent::Stopped { speak: s, .. }) if s == speak)
+    );
+    assert_eq!(world.device().position(speak), None, "playback stopped at once");
+    settle(&mut world, 99);
+    step(&mut world, played);
+    let releases = |world: &World| {
+        world.effects()[start..]
+            .iter()
+            .filter_map(|effect| {
+                if let Effect::Emit(BusEvent::SpeakingStopped { speak: ended, .. }) = &effect.body {
+                    assert_eq!(*ended, speak);
+                    Some("stop")
+                } else if let Effect::Brain(BrainCmd::Turn { turn: sent, .. }) = &effect.body {
+                    assert_eq!(*sent, turn);
+                    Some("request")
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(releases(&world).is_empty(), "neither the count nor the request is due yet");
+    settle(&mut world, 1);
+    assert_eq!(world.now_ms(), at + 100);
+    assert_eq!(releases(&world), ["stop", "request"], "each once and in order");
+    assert_eq!(
+        heard_chars_of(&world, speak),
+        Some(u32::try_from(expected.chars().count()).unwrap())
+    );
+    let message = last_brain_message(&world).unwrap();
+    assert!(message.contains("what about lakes"), "{message}");
+    assert_eq!(told_in(&message), Some(expected.as_str()));
+    settle(&mut world, CALLBACK_MS);
+    let before = world.effects().len();
+    step(&mut world, stopped);
+    assert_eq!(world.effects().len(), before, "the late report has no effect");
+    assert_eq!(releases(&world), ["stop", "request"]);
+    invariants_hold(&world);
 }
 
 #[test]

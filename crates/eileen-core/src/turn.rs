@@ -11,6 +11,9 @@
 //! One utterance holds the floor at a time. Its clauses may arrive in several
 //! `SpeechCmd::Speak` commands that name the same `SpeakId` (a brain reply is cut into clauses
 //! as its text streams in), numbered on across them; [`Turns::close`] says no more will come.
+//! A stop silences it at once. Between playback reports only the device knows the final
+//! sample, so the interrupted utterance waits for `Stopped` or the core's deadline before
+//! giving up its heard prefix and the rest for "go on".
 
 use eileen_contracts::bus::SpeakCause;
 use eileen_contracts::core_io::{AudioCmd, Earcon};
@@ -119,8 +122,10 @@ enum Barge {
         window: u8,
         run: u8,
     },
-    /// Paused, waiting for the core's verdict.
-    Paused,
+    /// A pause was requested. Only the device's report fixes the position.
+    Paused {
+        reported: bool,
+    },
 }
 
 /// The utterance holding the floor.
@@ -130,9 +135,10 @@ struct Utterance {
     clauses: Vec<Clause>,
     /// No more clauses will come.
     closed: bool,
-    /// Every sample of the clauses ready so far was played.
-    drained: bool,
-    /// The clause playing and the samples of it handed to the device.
+    /// The end of the ready clauses when the last drain arrived. A drain carries no
+    /// clause number, and more audio may have been queued since the device sent it.
+    drained_through: Option<(usize, u32)>,
+    /// The clause and sample the device explicitly reported.
     clause: usize,
     samples: u32,
     resumed: bool,
@@ -144,9 +150,21 @@ impl Utterance {
         join(self.clauses.iter().map(|clause| clause.text.as_str()))
     }
 
-    /// Whether every clause was reported ready.
-    fn all_ready(&self) -> bool {
-        self.clauses.iter().all(|clause| clause.samples.is_some())
+    /// More text can arrive after the device ran dry.
+    fn all_drained(&self) -> bool {
+        self.drained_through.is_some_and(|(last, _)| last + 1 == self.clauses.len())
+    }
+
+    const fn pause_confirmed(&self) -> bool {
+        matches!(self.barge, Barge::Paused { reported: true })
+    }
+
+    /// Keep the furthest reported position.
+    fn advance(&mut self, clause: usize, samples: u32) {
+        if clause < self.clauses.len() && (clause, samples) > (self.clause, self.samples) {
+            self.clause = clause;
+            self.samples = samples;
+        }
     }
 
     /// The heard prefix (the clauses played in full, then the playing clause's characters in
@@ -162,6 +180,9 @@ impl Utterance {
                     let chars: Vec<char> = clause.text.chars().collect();
                     let cut = heard_chars_of(chars.len(), self.samples, clause.samples);
                     heard.push(chars.iter().take(cut).collect());
+                    if cut == chars.len() {
+                        continue;
+                    }
                     let mut start = cut.min(chars.len());
                     while start > 0 && chars.get(start - 1).is_some_and(|c| !c.is_whitespace()) {
                         start -= 1;
@@ -207,6 +228,8 @@ pub struct Turns {
     hearing: Option<TurnId>,
     thinking: Option<TurnId>,
     utterance: Option<Utterance>,
+    /// Silent, waiting only for the device's final position.
+    stopping: Option<Utterance>,
     /// What the user heard of the last interrupted utterance, for the next brain turn.
     heard: Option<String>,
     /// What they did not hear of it, for "go on".
@@ -243,7 +266,17 @@ impl Turns {
     /// Whether the user and Eileen are both quiet and no brain turn is pending.
     #[must_use]
     pub const fn quiet(&self) -> bool {
-        matches!(self.phase(), Phase::Idle)
+        matches!(self.phase(), Phase::Idle) && !self.waiting_for_stop()
+    }
+
+    /// Whether the last interruption still needs the device's position.
+    pub(crate) const fn waiting_for_stop(&self) -> bool {
+        self.stopping.is_some()
+    }
+
+    /// A follow-up can refer to the interrupted reply before the final sample is known.
+    pub(crate) fn stopping_text(&self) -> Option<String> {
+        self.stopping.as_ref().map(Utterance::text)
     }
 
     /// The utterance holding the floor.
@@ -261,7 +294,7 @@ impl Turns {
     /// Whether playback is paused for a barge-in.
     #[must_use]
     pub fn paused(&self) -> bool {
-        self.utterance.as_ref().is_some_and(|utterance| utterance.barge == Barge::Paused)
+        self.utterance.as_ref().is_some_and(|u| matches!(u.barge, Barge::Paused { .. }))
     }
 
     /// The brain turn in flight, if any.
@@ -330,7 +363,7 @@ impl Turns {
     }
 
     /// Starts an utterance. Refused (false) while muted, with no clauses, or while another
-    /// utterance holds the floor: the core stops that one first.
+    /// utterance holds the floor or still owes its stop report.
     pub fn speak(
         &mut self,
         speak: SpeakId,
@@ -340,7 +373,7 @@ impl Turns {
         out: &mut Vec<Out>,
     ) -> bool {
         let clauses: Vec<String> = clauses.into_iter().filter(|c| !c.trim().is_empty()).collect();
-        if self.muted || self.utterance.is_some() || clauses.is_empty() {
+        if self.muted || self.utterance.is_some() || self.waiting_for_stop() || clauses.is_empty() {
             return false;
         }
         let text = join(&clauses);
@@ -353,7 +386,7 @@ impl Turns {
                 .map(|clause| Clause { text: clause.clone(), samples: None })
                 .collect(),
             closed: false,
-            drained: false,
+            drained_through: None,
             clause: 0,
             samples: 0,
             resumed: false,
@@ -388,7 +421,6 @@ impl Turns {
         utterance
             .clauses
             .extend(clauses.iter().map(|clause| Clause { text: clause.clone(), samples: None }));
-        utterance.drained = false;
         let whole_line = join(&clauses);
         out.push(Out::Speech(SpeechCmd::Speak {
             speak,
@@ -404,41 +436,42 @@ impl Turns {
             return;
         };
         utterance.closed = true;
-        if utterance.drained && utterance.all_ready() {
+        if utterance.all_drained() {
             self.finish(out);
         }
     }
 
+    /// A report already on its way when playback stopped still counts.
+    fn accounting(&mut self, speak: SpeakId) -> Option<&mut Utterance> {
+        self.utterance.as_mut().or(self.stopping.as_mut()).filter(|u| u.speak == speak)
+    }
+
     /// The speech process synthesized clause `clause` of `speak`.
     pub fn clause_ready(&mut self, speak: SpeakId, clause: u16, samples: u32) {
-        let Some(utterance) = self.utterance.as_mut().filter(|u| u.speak == speak) else {
-            return;
-        };
+        let Some(utterance) = self.accounting(speak) else { return };
         if let Some(entry) = utterance.clauses.get_mut(usize::from(clause)) {
             entry.samples = Some(samples);
-            utterance.drained = false;
         }
     }
 
-    /// The device has been handed `samples` of clause `clause` of `speak` (a `Played`,
-    /// `Paused` or `Stopped` report); the position never moves backwards.
+    /// Records a periodic playback position. Acknowledgments go through
+    /// [`Self::device_paused`] and [`Self::device_stopped`] so they can settle a stop.
     pub fn played(&mut self, speak: SpeakId, clause: u16, samples: u32) {
-        let Some(utterance) = self.utterance.as_mut().filter(|u| u.speak == speak) else {
-            return;
-        };
-        let clause = usize::from(clause);
-        if clause >= utterance.clauses.len() {
-            return;
-        }
-        let ahead = clause > utterance.clause
-            || (clause == utterance.clause && samples > utterance.samples);
-        if ahead {
-            utterance.clause = clause;
-            utterance.samples = samples;
+        if let Some(utterance) = self.accounting(speak) {
+            utterance.advance(usize::from(clause), samples);
         }
     }
 
-    /// The device stopped `speak` on its own (the core's own stops have already ended it).
+    /// The device confirmed a pause. A stop can now settle at this sample without waiting.
+    pub fn device_paused(&mut self, speak: SpeakId, clause: u16, samples: u32) {
+        let Some(utterance) = self.accounting(speak) else { return };
+        utterance.advance(usize::from(clause), samples);
+        if let Barge::Paused { reported } = &mut utterance.barge {
+            *reported = true;
+        }
+    }
+
+    /// The device answered a stop, or stopped `speak` on its own.
     pub fn device_stopped(
         &mut self,
         speak: SpeakId,
@@ -446,21 +479,34 @@ impl Turns {
         samples: u32,
         out: &mut Vec<Out>,
     ) {
-        if self.speaking() != Some(speak) {
-            return;
-        }
         self.played(speak, clause, samples);
-        self.end(false, out);
+        if let Some(utterance) = self.stopping.take_if(|u| u.speak == speak) {
+            self.record_stop(&utterance, true, out);
+        } else if self.speaking() == Some(speak) {
+            self.end(false, out);
+        }
     }
 
-    /// Every sample of `speak` ready so far was played. It ends here when it is closed and
-    /// every clause was ready; otherwise synthesis is behind and playback waits for more.
+    /// A dry device may never answer a stop. Only fall back to the inferred boundary
+    /// if neither the stop nor a confirmed pause gave us a final position.
+    pub(crate) fn complete_stop(&mut self, out: &mut Vec<Out>) {
+        if let Some(mut utterance) = self.stopping.take() {
+            if !utterance.pause_confirmed()
+                && let Some((clause, samples)) = utterance.drained_through
+            {
+                utterance.advance(clause, samples);
+            }
+            self.record_stop(&utterance, true, out);
+        }
+    }
+
+    /// The queue ran dry. A stop can let an old drain through after the next clause
+    /// became ready, so keep this estimate separate from the device's position.
     pub fn drained(&mut self, speak: SpeakId, out: &mut Vec<Out>) {
-        let Some(utterance) = self.utterance.as_mut().filter(|u| u.speak == speak) else {
-            return;
-        };
-        utterance.drained = true;
-        if utterance.closed && utterance.all_ready() {
+        let Some(utterance) = self.accounting(speak) else { return };
+        utterance.drained_through =
+            utterance.clauses.iter().map_while(|c| c.samples).enumerate().last();
+        if utterance.closed && utterance.all_drained() && !self.waiting_for_stop() {
             self.finish(out);
         }
     }
@@ -487,7 +533,7 @@ impl Turns {
         let ready = utterance.clauses.iter().take_while(|c| c.samples.is_some()).count();
         let lost = utterance.clauses.split_off(ready);
         utterance.closed = true;
-        let (speak, drained) = (utterance.speak, utterance.drained);
+        let (speak, drained) = (utterance.speak, utterance.all_drained());
         if !lost.is_empty() {
             let text = join(lost.iter().map(|clause| clause.text.as_str()));
             out.push(Out::Unspoken { speak, text });
@@ -534,14 +580,14 @@ impl Turns {
                     1
                 };
                 if run >= PAUSE_WINDOWS {
-                    utterance.barge = Barge::Paused;
+                    utterance.barge = Barge::Paused { reported: false };
                     out.push(Out::Audio(AudioCmd::Pause { speak }));
                     out.push(Out::DecideBy(deadline));
                 } else {
                     utterance.barge = Barge::Ducked { window, run };
                 }
             }
-            Barge::Paused => {}
+            Barge::Paused { .. } => {}
         }
     }
 
@@ -557,7 +603,7 @@ impl Turns {
                 out.push(Out::BargeInEnded { speak: utterance.speak });
                 false
             }
-            Barge::Paused => true,
+            Barge::Paused { .. } => true,
         }
     }
 
@@ -570,7 +616,7 @@ impl Turns {
                 let speak = utterance.speak;
                 match utterance.barge {
                     Barge::None => return,
-                    Barge::Paused => {
+                    Barge::Paused { .. } => {
                         utterance.resumed = true;
                         out.push(Out::Audio(AudioCmd::Resume { speak }));
                         out.push(Out::Speech(SpeechCmd::Resume { speak }));
@@ -594,13 +640,25 @@ impl Turns {
         self.end(interrupted, out);
     }
 
-    /// Ends the utterance at its current position.
+    /// End the barge-in at once. With no audio ready there is nothing to count, and a
+    /// confirmed pause already tells us the exact sample.
     fn end(&mut self, interrupted: bool, out: &mut Vec<Out>) {
         let Some(utterance) = self.utterance.take() else { return };
         if utterance.barge != Barge::None {
             out.push(Out::Audio(AudioCmd::Unduck));
             out.push(Out::BargeInEnded { speak: utterance.speak });
         }
+        if interrupted
+            && !utterance.pause_confirmed()
+            && utterance.clauses.iter().any(|clause| clause.samples.is_some())
+        {
+            self.stopping = Some(utterance);
+        } else {
+            self.record_stop(&utterance, interrupted, out);
+        }
+    }
+
+    fn record_stop(&mut self, utterance: &Utterance, interrupted: bool, out: &mut Vec<Out>) {
         let (heard, rest) = utterance.split_heard();
         out.push(Out::Stopped {
             speak: utterance.speak,
