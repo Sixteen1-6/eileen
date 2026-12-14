@@ -1,14 +1,15 @@
 //! Eileen's runtime around the core (BUILD.md sections 2.1, 2.2, 2.5, 2.12, 2.13, 2.16 and 6.4):
 //! the driver loop that owns `Core`, the store, the bus, the memory sampler, the machine profile,
 //! the loopback endpoint, path classification, the dispatcher pipe, the sidecar clients and the
-//! flight recorder wiring. Built so far: [`driver`], [`sampler`], [`machine`], [`store`] and
-//! part of [`paths`].
+//! flight recorder wiring. Built so far: [`driver`], [`bus`], [`console`], [`sampler`],
+//! [`machine`], [`store`] and part of [`paths`].
 //!
 //! # Owns
 //!
 //! - The driver loop ([`driver`]: one task owns the core, inputs through a bounded channel,
 //!   effects routed to components by family, the core's timers), the store, the bus with
-//!   explicit `Lagged`, the sampler and the machine profile.
+//!   explicit `Lagged` ([`bus`]), the view `eileen run --console` prints from it ([`console`]),
+//!   the sampler and the machine profile.
 //! - The loopback endpoint and the hooks, `PathFact`, `GitFact` and `UrlFact` classification,
 //!   the dispatcher and the `session` and `dev` toolsets.
 //! - The commands of section 3.5 it implements ([`cli`]) and the `fuzz_entry` functions for
@@ -34,6 +35,11 @@
 //!   (`driver::tests::timers::a_timer_due_before_an_input_is_stepped_first`).
 //! - `Hud` snapshots reach their component at most 10 a second, the newest at each turn
 //!   (`driver::tests::hud_snapshots_go_at_most_ten_a_second_ending_with_the_last`).
+//! - A bus subscriber that never reads holds neither the core nor the others
+//!   (`driver::tests::bus::a_subscriber_that_never_reads_never_holds_the_core`), and what it
+//!   missed is counted by a `Lagged` notice (`bus::tests::every_event_is_delivered_or_counted`).
+//! - No control character from an event's text reaches the console
+//!   (`console::tests::text_from_outside_cannot_add_a_line_or_drive_the_terminal`).
 //! - When a run ends, however it ends, every component's task has ended or been aborted
 //!   (`driver::tests::stopping::a_core_panic_still_stops_every_component`).
 //! - The `PreToolUse` endpoint never answers `allow`; `allow` comes only from a held `approve`
@@ -67,8 +73,8 @@
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-runtime`.
-//! - Layers: unit and table tests (the driver on paused tokio time, path classes, the HTTP
-//!   parser), shuttle tests of the bus and the supervisor glue, the redaction canary, the
+//! - Layers: unit and table tests (the driver and the bus on paused tokio time, path classes,
+//!   the HTTP parser), an insta snapshot of the console's lines, shuttle tests of the bus and the supervisor glue, the redaction canary, the
 //!   end-to-end smoke with stubs, and `it::fuzz_corpus`, which replays `incident_bundle` and the
 //!   Windows path corpus.
 //! - A bug here starts as an event out of order, a lagging subscriber that lost events silently,
@@ -92,7 +98,8 @@
 //!
 //! - Span `core.step` (DEBUG, one per input: `seq`, `input`, `effects`); events
 //!   `effect.unserved` (once per family per run) and `component.ended` (its error in
-//!   `pii.message`); components warn once per kind of failure; the lag probe is W2 work.
+//!   `pii.message`); components warn once per kind of failure. The bus and the console log
+//!   nothing; the lag probe is W2 work.
 //!
 //! # Do not change without a decision record
 //!
@@ -104,7 +111,9 @@
 /// composition root reaches it through the crate that runs the components.
 pub use eileen_contracts::ports::Component;
 
+pub mod bus;
 pub mod cli;
+pub mod console;
 pub mod driver;
 #[doc(hidden)]
 pub mod fuzz_entry;
