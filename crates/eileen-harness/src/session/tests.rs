@@ -20,7 +20,7 @@ use super::{
     BRAIN_ALLOWLIST, CLAUDE_FLAGS, CLAUDE_UNLISTED_FLAGS, HostEnv, PASS_THROUGH, SessionError,
     SessionFiles, is_denylisted, mcp_tool_timeout_ms, session_files, under_claude_folder,
 };
-use crate::{HarnessConfig, SUBAGENT_TOOLS};
+use crate::HarnessConfig;
 
 /// What makes the fixture's paths absolute on this OS: a drive on Windows, where a path that
 /// starts with a slash alone is relative to the current drive.
@@ -35,11 +35,13 @@ const HOOK_TOKEN: &str = "hook-token-c0ffee-0123456789";
 const SHIM_TOKEN: &str = "shim-token-decaf-9876543210";
 
 /// The variables Eileen sets in every session, whatever the user's environment held.
-const SESSION_VARS: [&str; 9] = [
+pub(super) const SESSION_VARS: [&str; 11] = [
     "ENABLE_CLAUDEAI_MCP_SERVERS",
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
     "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING",
     "CLAUDE_CODE_DISABLE_WORKFLOWS",
+    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
+    "MAX_MCP_OUTPUT_TOKENS",
     "EILEEN_SESSION_ID",
     "EILEEN_HOOK_TOKEN",
     "EILEEN_SHIM_TOKEN",
@@ -120,7 +122,13 @@ fn computer_use_worker() -> SessionSpec {
     spec
 }
 
-fn brain() -> SessionSpec {
+pub(super) fn librarian() -> SessionSpec {
+    let mut spec = base_spec(session_id(4), JobKind::Librarian, vec![Toolset::Learn]);
+    spec.env = EnvPolicy::ConstructedAllowlist;
+    spec
+}
+
+pub(super) fn brain() -> SessionSpec {
     let mut spec = base_spec(session_id(3), JobKind::Act, vec![Toolset::Brain, Toolset::Act]);
     spec.model = "claude-haiku-5-5".to_owned();
     spec.effort = Some(Effort::Low);
@@ -196,7 +204,7 @@ const KEPT: [&str; 13] = [
 
 /// A user's Windows environment with one of each kind of variable: the brain's allowlist, the
 /// denylist in several spellings, the pass-through list, and ordinary variables.
-fn host() -> HostEnv {
+pub(super) fn host() -> HostEnv {
     let vars = [
         ("Path", "/usr/bin"),
         ("SystemRoot", r"C:\Windows"),
@@ -233,6 +241,9 @@ fn host() -> HostEnv {
         ("NO_PROXY", "localhost"),
         ("NODE_EXTRA_CA_CERTS", "/etc/ssl/extra.pem"),
         ("ENABLE_CLAUDEAI_MCP_SERVERS", "true"),
+        ("max_mcp_output_tokens", "5000"),
+        ("Claude_Code_Disable_Background_Tasks", "0"),
+        ("CLAUDE_AUTO_BACKGROUND_TASKS", "1"),
     ];
     HostEnv {
         vars: vars.map(|(name, value)| (name.to_owned(), value.to_owned())).into(),
@@ -243,7 +254,7 @@ fn host() -> HostEnv {
     }
 }
 
-fn files(spec: &SessionSpec) -> SessionFiles {
+pub(super) fn files(spec: &SessionSpec) -> SessionFiles {
     session_files(spec, &config(), &host()).unwrap()
 }
 
@@ -274,12 +285,12 @@ fn portable_argv(files: &SessionFiles) -> Vec<String> {
 }
 
 /// The value after `flag` in the command line.
-fn flag_value<'a>(files: &'a SessionFiles, flag: &str) -> Option<&'a str> {
+pub(super) fn flag_value<'a>(files: &'a SessionFiles, flag: &str) -> Option<&'a str> {
     let at = files.argv.iter().position(|arg| arg == flag)?;
     files.argv.get(at + 1).map(String::as_str)
 }
 
-fn all_three() -> [(&'static str, SessionSpec); 3] {
+pub(super) fn all_three() -> [(&'static str, SessionSpec); 3] {
     [("coding", coding_worker()), ("computer use", computer_use_worker()), ("brain", brain())]
 }
 
@@ -415,7 +426,7 @@ fn the_brain_environment_holds_only_the_allowlist() {
     for name in files.env.names() {
         let allowed = BRAIN_ALLOWLIST.iter().any(|var| var.eq_ignore_ascii_case(name));
         assert!(
-            allowed || SESSION_VARS.contains(&name),
+            allowed || SESSION_VARS.contains(&name) || off_switches::BRAIN_VARS.contains(&name),
             "{name} is neither on the brain's allowlist nor the session's own"
         );
     }
@@ -566,30 +577,6 @@ fn every_session_turns_vendor_memory_and_file_checkpointing_off() {
             Some(&Value::Bool(true)),
             "{kind}: no shell from a skill"
         );
-    }
-}
-
-#[test]
-fn no_session_gets_a_subagent_tool_or_a_workflow() {
-    assert_eq!(SUBAGENT_TOOLS, ["Task", "Agent", "Workflow"], "the subagent tools");
-    for (kind, mut spec) in all_three() {
-        spec.builtin_tools.extend(["Task".to_owned(), "Agent".to_owned(), "Workflow".to_owned()]);
-        spec.allowed_tools.extend(["Agent".to_owned(), "Workflow".to_owned()]);
-        spec.disallowed_tools = vec!["Task".to_owned(), "WebSearch".to_owned()];
-        let files = files(&spec);
-        assert_eq!(
-            flag_value(&files, "--disallowedTools"),
-            Some("Task,Agent,Workflow,WebSearch"),
-            "{kind}: the subagent tools first, each once"
-        );
-        for flag in ["--tools", "--allowedTools"] {
-            let listed = flag_value(&files, flag).unwrap_or_default();
-            assert!(
-                !listed.split(',').any(|tool| SUBAGENT_TOOLS.contains(&tool)),
-                "{kind}: {flag} lists a subagent tool"
-            );
-        }
-        assert_eq!(files.env.get("CLAUDE_CODE_DISABLE_WORKFLOWS"), Some("1"), "{kind}: off");
     }
 }
 
@@ -798,3 +785,5 @@ fn the_denylist_matches_any_case_and_spares_the_pass_through_list() {
         assert!(!is_denylisted(name), "{name}");
     }
 }
+
+mod off_switches;

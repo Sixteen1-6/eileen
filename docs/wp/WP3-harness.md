@@ -595,9 +595,19 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `Task` and `Agent`, so `--disallowedTools` denies it (the CLI's deny rules apply to a workflow
   call, per its workflows page, read 2026-12-13), `--tools` and `--allowedTools` never list it,
   and every session and the model probe set `CLAUDE_CODE_DISABLE_WORKFLOWS=1`, which the CLI
-  reads at start. `session::tests::no_session_gets_a_subagent_tool_or_a_workflow` checks all
-  three for every session kind, and the stub's real spawn checks that a user's own `0`, in any
+  reads at start. `session::tests::off_switches::no_session_gets_a_subagent_tool_or_a_workflow`
+  checks all three for every session kind, and the stub's real spawn checks that a user's own `0`, in any
   spelling, is replaced.
+- `wp3/cli-2-1-346-session-env`: the session settings of BUILD.md section 3.3.8, "Claude CLI
+  2.1.346". Every session and the model probe set `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, so
+  a `result` stays the end of the work the core counts it as, and `MAX_MCP_OUTPUT_TOKENS=25000`,
+  so a user's lower value cannot push the CLI's spill line under the result budgets. The brain
+  alone sets `DISABLE_AUTO_COMPACT=1`, leaving the core's recycle as the only thing that
+  shortens its context, and its `eileen` server entry carries `"alwaysLoad": true`. The tests
+  moved with the workflow test into `session::tests::off_switches`, which also checks that the
+  librarian gets none of the brain's settings; a user's own copy of each variable, in another
+  letter case, is replaced, and the stub's real spawn checks a user's `MAX_MCP_OUTPUT_TOKENS=5000`. The spawn test through
+  `get_context_usage` waits for a recorded run against the real CLI.
 - `wp3/parse-api-retry`: `system/api_retry` is now `Line::ApiRetry` (`stream::retry`), with the
   attempt, the retry limit, the delay, the HTTP status and the documented category, any other
   category kept and cut to `MAX_KIND_BYTES`; a line without its counts is malformed. The shape
