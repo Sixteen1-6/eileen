@@ -35,7 +35,6 @@ pub(super) mod win {
     use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
     use std::path::Path;
 
-    use tokio::io::AsyncBufReadExt as _;
     use tokio::time::timeout;
 
     use super::super::{EXITS_WITHIN, TempDir, current_thread, helper};
@@ -131,10 +130,10 @@ pub(super) mod win {
             let (stream, std::net::SocketAddr::V4(peer)) = accepted else {
                 panic!("an IPv4 listener accepts IPv4 clients")
             };
-            let stdout = child.take_stdout().unwrap();
-            let mut lines = tokio::io::BufReader::new(stdout).lines();
-            let line = timeout(EXITS_WITHIN, lines.next_line()).await.unwrap().unwrap().unwrap();
-            assert_eq!(line, format!("ready {peer}"), "the client's end is the one accepted");
+            // The helper's stdout starts with the test harness's own lines.
+            let (said, _lines) =
+                timeout(EXITS_WITHIN, super::super::read_ready(&mut child)).await.unwrap();
+            assert_eq!(said, peer.to_string(), "the client's end is the one accepted");
 
             assert_eq!(
                 tcp_client_pid(local, peer).unwrap(),
