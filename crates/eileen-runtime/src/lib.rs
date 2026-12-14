@@ -2,7 +2,7 @@
 //! the driver loop that owns `Core`, the store, the bus, the memory sampler, the machine profile,
 //! the loopback endpoint, path classification, the dispatcher pipe, the sidecar clients and the
 //! flight recorder wiring. Built so far: [`driver`], [`bus`], [`console`], [`sampler`],
-//! [`machine`], [`store`] and part of [`paths`].
+//! [`machine`], [`store`], [`sessions`] and part of [`paths`].
 //!
 //! # Owns
 //!
@@ -120,5 +120,6 @@ pub mod fuzz_entry;
 pub mod machine;
 pub mod paths;
 pub mod sampler;
+pub mod sessions;
 pub mod store;
 mod trouble;
