@@ -39,11 +39,13 @@
 //! and an entry of one of those three lists that is not a full path gives every path that
 //! list's class. A volume path with no drive letter matches no folder and is `Elsewhere`.
 //!
-//! Not here yet: making the two strings (variables, the working folder, `full_path`,
-//! `final_path`, shares, hard links and the git-directory test, all through `PathProbe`), the
-//! `Notes` class, which waits for WP7's amendment of D77's shapes, `runs_code` and `opens_web`.
+//! [`place`] makes the two strings from a path argument as a tool call writes it, through
+//! `PathProbe`, and turns a built-in tool's call into its `PathFact`s. Not here yet: the `Notes`
+//! class, which waits for WP7's amendment of D77's shapes, `runs_code` and `opens_web`.
 
 use eileen_contracts::core_io::PathClass;
+
+pub mod place;
 
 /// The folders of one session's job that the classes test, each a full Windows path.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
