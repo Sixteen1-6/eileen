@@ -1,0 +1,196 @@
+//! The session registry and the caller decisions, on every OS, with tokens from a counter and
+//! the calling process's facts written out by hand.
+
+use std::fmt::Write as _;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+use eileen_contracts::connectors::SidecarId;
+use eileen_contracts::core_io::ShimRole;
+use eileen_contracts::ids::WorkerSessionId;
+use eileen_supervisor::ipc::{JobKey, PeerFacts};
+
+use super::{
+    CallerRefusal, OpenError, OsRandom, RandomFailed, Role, Sessions, TOKEN_BYTES, TokenSource,
+    hook_caller, other_caller,
+};
+
+const PIPE: &str = r"\\.\pipe\eileen-dispatch-test";
+
+/// Gives the nth token the bytes `32 n`, `32 n + 1` and so on, so every position differs and
+/// two tokens never match.
+#[derive(Default)]
+struct Counter(AtomicU8);
+
+impl TokenSource for Counter {
+    fn fill(&self, bytes: &mut [u8; TOKEN_BYTES]) -> Result<(), RandomFailed> {
+        let first = self.0.fetch_add(1, Ordering::Relaxed).wrapping_mul(32);
+        for (byte, n) in bytes.iter_mut().zip(first..) {
+            *byte = n;
+        }
+        Ok(())
+    }
+}
+
+/// A generator that always fails.
+struct Broken;
+
+impl TokenSource for Broken {
+    fn fill(&self, _bytes: &mut [u8; TOKEN_BYTES]) -> Result<(), RandomFailed> {
+        Err(RandomFailed)
+    }
+}
+
+fn ws(n: u128) -> WorkerSessionId {
+    WorkerSessionId::from_parts(1_790_000_000_000, n)
+}
+
+fn registry() -> Sessions {
+    Sessions::new(47_615, PIPE.to_owned(), Arc::new(Counter::default()))
+}
+
+#[test]
+fn an_open_session_gets_both_endpoints_with_distinct_hex_tokens() {
+    let sessions = registry();
+    let (hook, shim) = sessions.open(ws(1), ShimRole::Worker(ws(1))).unwrap();
+    assert_eq!(hook.port, 47_615);
+    assert_eq!(hook.path, format!("v1/hooks/claude/{}", ws(1)), "the path names the ws_ id");
+    assert_eq!(shim.pipe, PIPE, "every session shares the one dispatcher pipe");
+    for token in [hook.token.expose(), shim.token.expose()] {
+        assert_eq!(token.len(), 64, "32 bytes as hex");
+        assert!(token.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+    }
+    let hex = |from: u8| {
+        (from..from + 32).fold(String::new(), |mut text, b| {
+            write!(text, "{b:02x}").unwrap();
+            text
+        })
+    };
+    assert_eq!(hook.token.expose(), hex(0), "each byte in order, high digit first");
+    assert_eq!(shim.token.expose(), hex(32));
+    assert_eq!(sessions.len(), 1);
+}
+
+#[test]
+fn each_role_a_spec_gives_registers_and_no_other_does() {
+    let sessions = registry();
+    sessions.open(ws(1), ShimRole::Brain).unwrap();
+    sessions.open(ws(2), ShimRole::Librarian).unwrap();
+    sessions.open(ws(3), ShimRole::Worker(ws(3))).unwrap();
+    for (n, role) in [(4, ShimRole::Worker(ws(5))), (6, ShimRole::Session), (7, ShimRole::Dev)] {
+        assert_eq!(sessions.open(ws(n), role), Err(OpenError::Role), "{role:?}");
+    }
+    assert_eq!(sessions.len(), 3, "a refused role registers nothing");
+}
+
+#[test]
+fn a_hook_token_opens_only_its_own_session_with_its_role() {
+    let sessions = registry();
+    let (brain, brain_shim) = sessions.open(ws(1), ShimRole::Brain).unwrap();
+    let (worker, _) = sessions.open(ws(2), ShimRole::Worker(ws(2))).unwrap();
+    let (librarian, _) = sessions.open(ws(3), ShimRole::Librarian).unwrap();
+
+    assert_eq!(sessions.hook_role(ws(1), brain.token.expose()), Some(Role::Brain));
+    assert_eq!(sessions.hook_role(ws(2), worker.token.expose()), Some(Role::Worker));
+    assert_eq!(sessions.hook_role(ws(3), librarian.token.expose()), Some(Role::Librarian));
+
+    assert_eq!(sessions.hook_role(ws(1), worker.token.expose()), None, "another session's token");
+    assert_eq!(sessions.hook_role(ws(1), brain_shim.token.expose()), None, "the shim's token");
+    assert_eq!(sessions.hook_role(ws(1), ""), None, "no token");
+    assert_eq!(
+        sessions.hook_role(ws(1), brain.token.expose().get(..63).unwrap()),
+        None,
+        "a prefix"
+    );
+    assert_eq!(sessions.hook_role(ws(9), brain.token.expose()), None, "a session never opened");
+}
+
+#[test]
+fn a_shim_token_names_its_own_session_and_role() {
+    let sessions = registry();
+    let (hook, brain) = sessions.open(ws(1), ShimRole::Brain).unwrap();
+    let (_, librarian) = sessions.open(ws(2), ShimRole::Librarian).unwrap();
+    let (_, worker) = sessions.open(ws(3), ShimRole::Worker(ws(3))).unwrap();
+    assert_eq!(sessions.shim_session(brain.token.expose()), Some((ws(1), Role::Brain)));
+    assert_eq!(sessions.shim_session(librarian.token.expose()), Some((ws(2), Role::Librarian)));
+    assert_eq!(sessions.shim_session(worker.token.expose()), Some((ws(3), Role::Worker)));
+    assert_eq!(sessions.shim_session(hook.token.expose()), None, "the hook's token");
+    assert_eq!(sessions.shim_session(""), None, "no token");
+}
+
+#[test]
+fn the_os_generator_mints_tokens_that_differ() {
+    let sessions = Sessions::new(47_615, PIPE.to_owned(), Arc::new(OsRandom));
+    let (hook, shim) = sessions.open(ws(1), ShimRole::Brain).unwrap();
+    let (hook, shim) = (hook.token.expose().to_owned(), shim.token.expose().to_owned());
+    assert_ne!(hook, shim, "two mints differ");
+    for token in [&hook, &shim] {
+        assert_eq!(token.len(), 64);
+        assert_ne!(token.as_str(), "0".repeat(64), "the generator filled the bytes");
+    }
+}
+
+#[test]
+fn a_closed_session_s_tokens_open_nothing_and_it_can_open_again() {
+    let sessions = registry();
+    let (hook, shim) = sessions.open(ws(1), ShimRole::Worker(ws(1))).unwrap();
+    assert_eq!(sessions.open(ws(1), ShimRole::Worker(ws(1))), Err(OpenError::AlreadyOpen));
+    sessions.close(ws(1));
+    sessions.close(ws(1));
+    assert!(sessions.is_empty(), "closing twice, or a session holding nothing, does nothing");
+    assert_eq!(sessions.hook_role(ws(1), hook.token.expose()), None);
+    assert_eq!(sessions.shim_session(shim.token.expose()), None);
+
+    let (again, _) = sessions.open(ws(1), ShimRole::Worker(ws(1))).unwrap();
+    assert_ne!(again.token.expose(), hook.token.expose(), "a recycle gets fresh tokens");
+    assert_eq!(sessions.hook_role(ws(1), hook.token.expose()), None, "the old one stays dead");
+}
+
+#[test]
+fn a_failed_generator_registers_nothing() {
+    let sessions = Sessions::new(47_615, PIPE.to_owned(), Arc::new(Broken));
+    assert_eq!(sessions.open(ws(1), ShimRole::Brain), Err(OpenError::Random));
+    assert!(sessions.is_empty());
+}
+
+#[test]
+fn the_registry_s_debug_shows_no_token() {
+    let sessions = registry();
+    let (hook, shim) = sessions.open(ws(1), ShimRole::Brain).unwrap();
+    let shown = format!("{sessions:?}");
+    assert!(!shown.contains(hook.token.expose()) && !shown.contains(shim.token.expose()));
+}
+
+fn facts(jobs: &[JobKey], in_any_job: bool) -> PeerFacts {
+    PeerFacts {
+        image: Some(r"C:\eileen\eileen-shim.exe".to_owned()),
+        jobs: jobs.to_vec(),
+        in_any_job,
+    }
+}
+
+#[test]
+fn a_hook_is_taken_only_from_inside_its_own_session_s_job() {
+    let own = JobKey::Session(ws(1));
+    let table = [
+        (facts(&[own], true), Ok(())),
+        (facts(&[JobKey::Session(ws(2))], true), Err(CallerRefusal::NotInSessionJob)),
+        (facts(&[JobKey::Sidecar(SidecarId::Speech)], true), Err(CallerRefusal::NotInSessionJob)),
+        (facts(&[], true), Err(CallerRefusal::NotInSessionJob)),
+        (facts(&[], false), Err(CallerRefusal::NotInSessionJob)),
+    ];
+    for (caller, expected) in table {
+        assert_eq!(hook_caller(&caller, ws(1)), expected, "{caller:?}");
+    }
+}
+
+#[test]
+fn every_other_endpoint_refuses_a_process_inside_any_eileen_job() {
+    assert_eq!(other_caller(&facts(&[], false)), Ok(()));
+    assert_eq!(other_caller(&facts(&[], true)), Err(CallerRefusal::InsideEileenJob), "a tool run");
+    assert_eq!(
+        other_caller(&facts(&[JobKey::Session(ws(1))], true)),
+        Err(CallerRefusal::InsideEileenJob),
+        "a worker holding bus.json"
+    );
+}

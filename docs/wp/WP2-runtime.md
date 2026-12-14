@@ -268,6 +268,17 @@ Every pull request also meets the rules section 6.1 sets for every package.
   registry under its key, so the counts follow the children, and the memory limit is not
   applied yet. process-wrap's `job-object` feature is no longer used; dropping it from the
   root manifest's feature list is a separate amendment.
+- `wp2/hook-endpoint`, first part (feature, W1 order item 9): `eileen_runtime::sessions`, the
+  session registry. `Sessions::open` mints a session's hook and shim tokens (32 bytes from
+  `getrandom` through a `TokenSource`, as 64 lowercase hex digits) and registers them under its
+  `ws_` id with the role its spec gives (`brain`, `librarian`, or `worker` with its own `ws_` id;
+  `session`, `dev` and a worker naming another id are refused), all or nothing, returning the
+  `HookEndpoint` (`v1/hooks/claude/<ws_id>` on the loopback port) and the `ShimEndpoint` (the one
+  dispatcher pipe). `close` forgets them. `hook_role` and `shim_token_matches` compare tokens in
+  constant time. `hook_caller` and `other_caller` are the pure caller decisions over `PeerFacts`:
+  a hook only from inside that session's own job, every other endpoint only from outside every
+  Eileen job. `OpenError` mirrors the harness's `EndpointError`, which `eileen-cli` maps in
+  `wp2/s1-live`. The HTTP parser and hook bodies, then the server with its routes, follow.
 - `wp2/hook-endpoint`, the parser part (feature, W1 order item 9, with the `http_request` and
   `worker_hook_payload` fuzz targets of section 4.7): `eileen_runtime::loopback::http`, an
   HTTP/1.1 head parser that refuses anything outside a narrow grammar (only `GET` and `POST`,
