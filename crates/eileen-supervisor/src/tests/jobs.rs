@@ -5,7 +5,7 @@
 use eileen_contracts::connectors::SidecarId;
 
 use super::{TempDir, current_thread, helper};
-use crate::ipc::{JobKey, Jobs};
+use crate::ipc::JobKey;
 use crate::spawn;
 
 const SPEECH: JobKey = JobKey::Sidecar(SidecarId::Speech);
@@ -28,7 +28,7 @@ fn a_dropped_child_leaves_the_registry_and_a_restarted_key_holds_both() {
     let dir = TempDir::new("registry");
     let block = super::hold_block(&dir.0);
     current_thread().block_on(async {
-        let jobs = Jobs::new();
+        let jobs = crate::ipc::Jobs::new();
         let spec = crate::ChildSpec {
             jobs: Some(jobs.clone()),
             job_key: Some(SPEECH),
