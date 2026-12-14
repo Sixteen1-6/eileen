@@ -110,7 +110,7 @@ impl Server {
 
     #[cfg(test)]
     pub(super) fn grants_only_user(&self) -> Result<bool, IpcError> {
-        pipe::grants_only_user(self.front.as_handle())
+        pipe::grants_only_user(self.front.as_handle(), pipe::USER_RIGHTS)
             .map_err(|fault| IpcError::Os { call: fault.call, source: fault.source })
     }
 }
@@ -276,5 +276,5 @@ pub(super) fn write_user_only(path: &Path, bytes: &[u8]) -> Result<(), IpcError>
 pub(super) fn file_grants_only_user(path: &Path) -> Result<bool, IpcError> {
     let file =
         std::fs::File::open(path).map_err(|source| IpcError::Os { call: "CreateFileW", source })?;
-    pipe::grants_only_user(file.as_handle()).map_err(os)
+    pipe::grants_only_user(file.as_handle(), pipe::FILE_RIGHTS).map_err(os)
 }

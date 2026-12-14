@@ -26,7 +26,11 @@ pub(crate) const CREATE: &str = "CreateNamedPipeW";
 /// What the one ACE grants the user: reading and writing the pipe. Writing includes
 /// `FILE_CREATE_PIPE_INSTANCE`, which the server needs for its next instance and which a
 /// DACL cannot keep from the user's other processes (BUILD.md section 2.12).
-const USER_RIGHTS: u32 = FILE_GENERIC_READ.0 | FILE_GENERIC_WRITE.0;
+pub(crate) const USER_RIGHTS: u32 = FILE_GENERIC_READ.0 | FILE_GENERIC_WRITE.0;
+
+/// What the one ACE of a user-only file grants: [`USER_RIGHTS`] and `DELETE`, so the file can
+/// be renamed over and replaced in a folder that lets the user add files but not delete them.
+pub(crate) const FILE_RIGHTS: u32 = USER_RIGHTS | windows::Win32::Storage::FileSystem::DELETE.0;
 
 /// An OS call that failed, by name.
 #[derive(Debug)]
@@ -102,9 +106,9 @@ impl UserSid {
     }
 }
 
-/// A DACL with one ACE, which allows the user `sid` [`USER_RIGHTS`], as 32-bit words so the
+/// A DACL with one ACE, which allows the user `sid` `rights`, as 32-bit words so the
 /// ACL is aligned.
-fn user_only_acl(user: &UserSid) -> Result<Vec<u32>, Fault> {
+fn user_only_acl(user: &UserSid, rights: u32) -> Result<Vec<u32>, Fault> {
     let sid = user.as_psid();
     // SAFETY: `sid` points at the valid SID inside `user`, which the borrow keeps alive.
     let sid_len = unsafe { GetLengthSid(sid) };
@@ -118,7 +122,7 @@ fn user_only_acl(user: &UserSid) -> Result<Vec<u32>, Fault> {
         .map_err(fault("InitializeAcl"))?;
     // SAFETY: `acl` is the ACL initialised above, with room for this ACE, and `sid` is the
     // valid SID inside `user`.
-    unsafe { AddAccessAllowedAce(acl.as_mut_ptr().cast(), ACL_REVISION, USER_RIGHTS, sid) }
+    unsafe { AddAccessAllowedAce(acl.as_mut_ptr().cast(), ACL_REVISION, rights, sid) }
         .map_err(fault("AddAccessAllowedAce"))?;
     Ok(acl)
 }
@@ -137,7 +141,7 @@ pub(crate) fn create_instance(
     if let Some(max) = max_instances {
         options.max_instances(max);
     }
-    with_user_only_attributes(|attributes| {
+    with_user_only_attributes(USER_RIGHTS, |attributes| {
         let attributes_ptr: *mut c_void = attributes.cast_mut().cast();
         // SAFETY: `attributes_ptr` points at a SECURITY_ATTRIBUTES whose descriptor, ACL and
         // SID outlive the call, which copies what it needs and writes nothing through it.
@@ -147,13 +151,14 @@ pub(crate) fn create_instance(
 }
 
 /// Calls `make` with security attributes whose protected DACL grants only the current user
-/// [`USER_RIGHTS`], for an object that `make` creates. The pointer is valid only during the
+/// `rights`, for an object that `make` creates. The pointer is valid only during the
 /// call.
 pub(crate) fn with_user_only_attributes<T>(
+    rights: u32,
     make: impl FnOnce(*const SECURITY_ATTRIBUTES) -> Result<T, Fault>,
 ) -> Result<T, Fault> {
     let sid = UserSid::current()?;
-    let acl = user_only_acl(&sid)?;
+    let acl = user_only_acl(&sid, rights)?;
     let mut descriptor = SECURITY_DESCRIPTOR::default();
     let descriptor_ptr = PSECURITY_DESCRIPTOR((&raw mut descriptor).cast());
     // SAFETY: `descriptor` is a writable SECURITY_DESCRIPTOR.
@@ -225,10 +230,10 @@ pub(crate) fn this_process_created() -> io::Result<u64> {
 }
 
 /// Whether the DACL of the kernel object behind `object` is protected and holds exactly one
-/// ACE, which allows the current user exactly [`USER_RIGHTS`] and is inherited by nothing.
+/// ACE, which allows the current user exactly `rights` and is inherited by nothing.
 /// The tests read a pipe's or a file's DACL back with it.
 #[cfg(test)]
-pub(crate) fn grants_only_user(object: BorrowedHandle<'_>) -> Result<bool, Fault> {
+pub(crate) fn grants_only_user(object: BorrowedHandle<'_>, rights: u32) -> Result<bool, Fault> {
     use windows::Win32::Security::{
         DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetKernelObjectSecurity,
         GetSecurityDescriptorControl, GetSecurityDescriptorDacl,
@@ -295,7 +300,7 @@ pub(crate) fn grants_only_user(object: BorrowedHandle<'_>) -> Result<bool, Fault
     // SAFETY: `ace` is the same ACE; every kind of ACE a DACL holds has a mask after its
     // header.
     let mask = unsafe { (*ace).Mask };
-    if u32::from(kind) != ACCESS_ALLOWED_ACE_TYPE || flags != 0 || mask != USER_RIGHTS {
+    if u32::from(kind) != ACCESS_ALLOWED_ACE_TYPE || flags != 0 || mask != rights {
         return Ok(false);
     }
     // An allow ACE's SID starts at its last field.

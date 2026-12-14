@@ -299,7 +299,11 @@ pub(super) mod win {
             // instance, the server's or another's, widens who may open the pipe.
             let added = ServerOptions::new().create(pipe_path(&name).unwrap()).unwrap();
             assert!(
-                crate::ffi::pipe::grants_only_user(added.as_handle()).unwrap(),
+                crate::ffi::pipe::grants_only_user(
+                    added.as_handle(),
+                    crate::ffi::pipe::USER_RIGHTS
+                )
+                .unwrap(),
                 "an instance added the plain way"
             );
 
@@ -307,7 +311,11 @@ pub(super) mod win {
             // default DACL, which also grants the system, administrators and everyone.
             let plain = plain_instance(&unique("dacl-plain"), 4).unwrap();
             assert!(
-                !crate::ffi::pipe::grants_only_user(plain.as_handle()).unwrap(),
+                !crate::ffi::pipe::grants_only_user(
+                    plain.as_handle(),
+                    crate::ffi::pipe::USER_RIGHTS
+                )
+                .unwrap(),
                 "a default DACL grants more than the user"
             );
         });

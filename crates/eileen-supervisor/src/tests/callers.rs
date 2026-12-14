@@ -68,8 +68,11 @@ pub(super) mod win {
         assert_eq!(peer.pid(), std::process::id(), "the peer is the process asked for");
         let image = peer.image().unwrap().unwrap();
         let exe = std::env::current_exe().unwrap();
-        assert!(
-            image.eq_ignore_ascii_case(&exe.display().to_string()),
+        // Both through the same canonical form, since a mapped drive, a link or a short name
+        // can spell one file two ways.
+        assert_eq!(
+            std::fs::canonicalize(&image).unwrap(),
+            std::fs::canonicalize(&exe).unwrap(),
             "the image is this test binary: {image} against {}",
             exe.display()
         );
@@ -79,16 +82,24 @@ pub(super) mod win {
     fn a_process_created_after_the_connection_is_refused() {
         let dir = TempDir::new("peer-too-new");
         current_thread().block_on(async {
-            let before = Moment::now();
             let _hold = super::super::hold_block(&dir.0);
             let mut child = spawn(&helper("block", &dir.0)).unwrap();
             let pid = child.id().unwrap();
+            // The child's own creation time, so the test does not depend on how often the
+            // clock that stamps it moves.
+            let process = crate::ffi::peer::open_process(pid).unwrap();
+            let created =
+                crate::ffi::peer::created(std::os::windows::io::AsHandle::as_handle(&process))
+                    .unwrap();
+            let before = Moment::from_filetime(created - 1);
             assert!(
                 matches!(Peer::open(pid, before), Err(IpcError::PeerTooNew { pid: p }) if p == pid),
                 "a process made after the moment cannot be the one that connected"
             );
+            let peer = Peer::open(pid, Moment::from_filetime(created)).unwrap();
+            assert_eq!(peer.pid(), pid, "one made at the moment is opened");
             let peer = Peer::open(pid, Moment::now()).unwrap();
-            assert_eq!(peer.pid(), pid, "one made before it is opened");
+            assert_eq!(peer.pid(), pid, "and so is one made before it");
             child.start_kill().unwrap();
             let _status = timeout(EXITS_WITHIN, child.wait()).await.unwrap();
         });
@@ -106,15 +117,18 @@ pub(super) mod win {
     #[test]
     fn the_owner_of_a_loopback_connection_is_named() {
         let dir = TempDir::new("tcp-owner");
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let std::net::SocketAddr::V4(local) = listener.local_addr().unwrap() else {
-            panic!("an IPv4 listener has an IPv4 address")
-        };
         current_thread().block_on(async {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            let std::net::SocketAddr::V4(local) = listener.local_addr().unwrap() else {
+                panic!("an IPv4 listener has an IPv4 address")
+            };
             let spec = helper("tcp-client", &dir.0).envs([(PORT_ENV, local.port().to_string())]);
             let mut child = spawn(&spec).unwrap();
             let child_pid = child.id().unwrap();
-            let (stream, std::net::SocketAddr::V4(peer)) = listener.accept().unwrap() else {
+            let accepted = timeout(EXITS_WITHIN, listener.accept()).await.unwrap().unwrap();
+            let (stream, std::net::SocketAddr::V4(peer)) = accepted else {
                 panic!("an IPv4 listener accepts IPv4 clients")
             };
             let stdout = child.take_stdout().unwrap();

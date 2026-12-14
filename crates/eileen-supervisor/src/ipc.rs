@@ -164,6 +164,12 @@ impl Moment {
         sys::now()
     }
 
+    /// The moment `filetime`, for a test that compares it with a process's creation time.
+    #[cfg(all(windows, test))]
+    pub(crate) const fn from_filetime(filetime: u64) -> Self {
+        Self(filetime)
+    }
+
     /// The moment as Windows counts file times: 100 ns steps since 1601-01-01 UTC, the unit
     /// in which the OS reports when a process was created.
     #[must_use]
@@ -318,6 +324,11 @@ impl Peer {
     /// a process took over the id of one that connected and has since exited. A process that
     /// cannot be opened is [`IpcError::PeerGone`]. The check holds for as long as the [`Peer`]
     /// lives, since an open process keeps its id.
+    ///
+    /// Windows stamps a process's creation with its coarse clock, which moves once a tick
+    /// (about 15.6 ms), so a process that took over the id within the tick before `since`
+    /// still passes. Both times are the wall clock: one set back between a caller's start and
+    /// `since` refuses that caller.
     pub fn open(pid: u32, since: Moment) -> Result<Self, IpcError> {
         sys::Peer::open(pid, since).map(|inner| Self { pid, inner })
     }

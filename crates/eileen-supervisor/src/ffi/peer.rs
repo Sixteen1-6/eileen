@@ -16,8 +16,7 @@ use windows::Win32::NetworkManagement::IpHelper::{
     TCP_TABLE_OWNER_PID_CONNECTIONS,
 };
 use windows::Win32::Storage::FileSystem::{
-    CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
-    FILE_SHARE_NONE,
+    CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_NONE,
 };
 use windows::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -25,7 +24,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::{PCWSTR, PWSTR};
 
-use super::pipe::{Fault, os_error, with_user_only_attributes};
+use super::pipe::{FILE_RIGHTS, Fault, os_error, with_user_only_attributes};
 
 /// The IPv4 address family of Windows sockets: the only constant this module needs from them,
 /// so the `windows` crate's networking feature stays out.
@@ -153,16 +152,16 @@ fn endpoint(addr: u32, port: u32) -> SocketAddrV4 {
 }
 
 /// Creates the new file `path`, which must not exist, with a protected DACL that grants only
-/// the current user, and returns it open for writing.
+/// the current user, reading, writing and deleting, and returns it open for writing.
 pub(crate) fn create_user_only(path: &Path) -> Result<File, Fault> {
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-    with_user_only_attributes(|attributes| {
+    with_user_only_attributes(FILE_RIGHTS, |attributes| {
         // SAFETY: `wide` is a NUL-terminated path that lives across the call, and `attributes`
         // points at a SECURITY_ATTRIBUTES whose descriptor, ACL and SID outlive the call.
         let handle = unsafe {
             CreateFileW(
                 PCWSTR(wide.as_ptr()),
-                (FILE_GENERIC_READ | FILE_GENERIC_WRITE).0,
+                FILE_RIGHTS,
                 FILE_SHARE_NONE,
                 Some(attributes),
                 CREATE_NEW,
