@@ -656,6 +656,29 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `sessions::tests::a_closed_session_s_tokens_open_nothing_and_it_can_open_again`. Still open:
   building each session's `Grounds` from its spec in `eileen-cli` (with `wp2/s1-live`), and
   `WinPathProbe` (W1 order item 5b), without which no Windows build can place a path.
+- `wp2/path-probe-win` (feature, W1 order item 5b): `WinPathProbe` in `eileen-shell-win`,
+  the first unsafe code there, in its private `ffi` module. Each call that opens a file takes
+  the path's full path again and checks the allow-list on it (a `\\?\` or `\??\` path as
+  written, so `GetFullPathNameW` never reads `\??\` as driveless), then opens under `\\?\` so
+  no component gets Win32's DOS device or trailing-dot rules. `final_path` walks from the
+  root one component at a time with `FILE_FLAG_OPEN_REPARSE_POINT`, reads each symbolic
+  link's or junction's target with `FSCTL_GET_REPARSE_POINT`, refuses a target off the
+  allow-list and any other name-surrogate reparse point, and goes on along the target
+  (a relative target applied as Windows applies it, `..` leaving a folder); at most 63 links
+  and 1,024 opens a walk. Only then does it open the deepest existing part for
+  `GetFinalPathNameByHandleW`. `link_names` reads `FindFirstFileNameW` names (at most 64)
+  when the link count is above one, a folder answering its one name; `share` reads this
+  machine's names once and a share's type with `NetShareGetInfo` at level 1, which answers
+  for one share what section 3.4's `NetShareEnum` would; a loopback address counts in every
+  form Windows reads one (`127.1`, `0x7f.1`, `[::1]`, `0--1.ipv6-literal.net`). Deadlines are
+  kept on the probe's clock between opens. `shortcut_target` and `handler` answer
+  `Unavailable`, so a `.lnk` path stays `Unknown`, until the shell's COM thread exists.
+  Tests over files, folders, hard links and junctions in a scratch folder, Windows only:
+  `paths::tests::a_junction_is_walked_to_its_target`,
+  `a_junction_to_a_share_or_a_pipe_is_refused_unopened`,
+  `a_junction_that_leads_to_itself_is_refused`, `a_file_with_two_names_answers_both` and eleven
+  others. Still open: the COM thread with `shortcut_target` and `handler`, and acceptance 10's
+  tests in `eileen-cli` over the runtime and this probe together.
 
 ## Surprises
 
