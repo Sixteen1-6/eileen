@@ -5,7 +5,8 @@
 //! - **Open.** [`Sessions::open`] mints a session's hook and shim tokens, 32 bytes each from the
 //!   [`TokenSource`] written as 64 lowercase hex digits, and registers them with the role its
 //!   spec gives, all or nothing: a role no spec gives, a `ws_` id that already holds tokens or a
-//!   failed generator leaves nothing registered. `eileen-cli` implements the harness's
+//!   failed generator leaves nothing registered. The session's [`Grounds`], what its paths are
+//!   placed against, are kept beside its tokens. `eileen-cli` implements the harness's
 //!   `SessionEndpoints` over it.
 //! - **Close.** [`Sessions::close`] forgets a session's tokens, so they open nothing once its
 //!   process has ended; closing a session that holds nothing does nothing.
@@ -28,6 +29,8 @@ use eileen_contracts::core_io::ShimRole;
 use eileen_contracts::harness::{HookEndpoint, SessionToken, ShimEndpoint};
 use eileen_contracts::ids::WorkerSessionId;
 use eileen_supervisor::ipc::{JobKey, PeerFacts};
+
+use crate::paths::place::Grounds;
 
 /// How many random bytes make one token.
 pub const TOKEN_BYTES: usize = 32;
@@ -91,6 +94,7 @@ struct Entry {
     role: Role,
     hook: SessionToken,
     shim: SessionToken,
+    grounds: Arc<Grounds>,
 }
 
 /// The registry of every open session. Clones share it.
@@ -132,6 +136,7 @@ impl Sessions {
         &self,
         session: WorkerSessionId,
         role: ShimRole,
+        grounds: Grounds,
     ) -> Result<(HookEndpoint, ShimEndpoint), OpenError> {
         let role = match role {
             ShimRole::Brain => Role::Brain,
@@ -145,7 +150,8 @@ impl Sessions {
         if open.contains_key(&session) {
             return Err(OpenError::AlreadyOpen);
         }
-        open.insert(session, Entry { role, hook: hook.clone(), shim: shim.clone() });
+        let grounds = Arc::new(grounds);
+        open.insert(session, Entry { role, hook: hook.clone(), shim: shim.clone(), grounds });
         drop(open);
         let hook = HookEndpoint {
             port: self.hook_port,
@@ -159,6 +165,13 @@ impl Sessions {
     /// Forgets `session`'s tokens; nothing when it holds none.
     pub fn close(&self, session: WorkerSessionId) {
         self.open.lock().unwrap_or_else(PoisonError::into_inner).remove(&session);
+    }
+
+    /// What `session`'s paths are placed against, while it is open.
+    #[must_use]
+    pub fn grounds(&self, session: WorkerSessionId) -> Option<Arc<Grounds>> {
+        let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        open.get(&session).map(|entry| Arc::clone(&entry.grounds))
     }
 
     /// The role `session` was registered with, when `token` is its hook token.

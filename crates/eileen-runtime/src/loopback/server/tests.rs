@@ -2,6 +2,7 @@
 //! caller check, and the core's ends played by the test: each refusal, each role's routes, the
 //! core's decision and its absence, and the end.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::net::SocketAddrV4;
 use std::num::NonZeroUsize;
@@ -11,11 +12,14 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use eileen_contracts::core_io::{Effect, Input, ShimRole};
+use eileen_contracts::core_io::{Effect, Input, PathAccess, ShimRole};
 use eileen_contracts::harness::{HookDecision, HookReply, HookRequest};
 use eileen_contracts::ids::{Envelope, MonoTime, SessionId, TraceCtx, WallTime, WorkerSessionId};
 use eileen_contracts::ports::{
     Backpressure, Component, ComponentCtx, ComponentError, EffectSource, InputSink,
+};
+use eileen_platform::{
+    Deadline, FakePathProbe, FileHandler, FinalPath, PathProbe, PlatformError, ShareKind,
 };
 use eileen_rt::channel::{self, Receiver, Sender};
 use eileen_supervisor::ipc::{IpcError, JobKey, Moment, PeerFacts};
@@ -27,7 +31,76 @@ use tokio::time::timeout;
 
 use super::{CallerUnknown, Callers, Limits, Loopback, bind};
 use crate::driver::Shutdown;
+use crate::paths::PathScope;
+use crate::paths::place::Grounds;
 use crate::sessions::{RandomFailed, Sessions, TOKEN_BYTES, TokenSource};
+
+/// Every test session works in `C:\job`.
+fn grounds() -> Grounds {
+    let scope = PathScope {
+        job_folders: vec![r"C:\job".to_owned()],
+        data_dir: r"C:\data".to_owned(),
+        ..PathScope::default()
+    };
+    Grounds { cwd: r"C:\job".to_owned(), env: BTreeMap::new(), scope }
+}
+
+/// A probe whose every call waits until the test lets it go, or 30 seconds.
+struct Stuck(Mutex<std::sync::mpsc::Receiver<()>>);
+
+impl Stuck {
+    fn wait(&self) -> Result<(), PlatformError> {
+        let _released = self.0.lock().unwrap().recv_timeout(PATIENCE);
+        Err(PlatformError::DeadlineExceeded { call: "stuck" })
+    }
+}
+
+impl PathProbe for Stuck {
+    fn full_path(&self, _path: &str) -> Result<String, PlatformError> {
+        self.wait().map(|()| String::new())
+    }
+
+    fn final_path(&self, _path: &str, _deadline: Deadline) -> Result<FinalPath, PlatformError> {
+        self.wait().map(|()| FinalPath { existing: String::new(), missing: Vec::new() })
+    }
+
+    fn link_names(&self, _path: &str, _deadline: Deadline) -> Result<Vec<String>, PlatformError> {
+        self.wait().map(|()| Vec::new())
+    }
+
+    fn short_path(
+        &self,
+        _path: &str,
+        _deadline: Deadline,
+    ) -> Result<Option<String>, PlatformError> {
+        self.wait().map(|()| None)
+    }
+
+    fn share(
+        &self,
+        _host: &str,
+        _share: &str,
+        _deadline: Deadline,
+    ) -> Result<ShareKind, PlatformError> {
+        self.wait().map(|()| ShareKind::NotThisMachine)
+    }
+
+    fn shortcut_target(
+        &self,
+        _path: &str,
+        _deadline: Deadline,
+    ) -> Result<Option<String>, PlatformError> {
+        self.wait().map(|()| None)
+    }
+
+    fn handler(
+        &self,
+        _extension: &str,
+        _deadline: Deadline,
+    ) -> Result<Option<FileHandler>, PlatformError> {
+        self.wait().map(|()| None)
+    }
+}
 
 /// Long enough for anything the server owes a test over loopback.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -108,6 +181,10 @@ fn nz(n: usize) -> NonZeroUsize {
 }
 
 fn rig_with(limits: Limits, full: bool) -> Rig {
+    rig_probing(limits, full, Arc::new(FakePathProbe::default()))
+}
+
+fn rig_probing(limits: Limits, full: bool, probe: Arc<dyn PathProbe>) -> Rig {
     let listener = bind().unwrap();
     let port = listener.local_addr().unwrap().port();
     let sessions = Sessions::new(port, "pipe".to_owned(), Arc::new(Counter::default()));
@@ -116,7 +193,7 @@ fn rig_with(limits: Limits, full: bool) -> Rig {
     let (effects, effect_rx) = channel::bounded("test.loopback.effects", nz(8));
     let shutdown = Shutdown::new();
     let checker: Arc<dyn Callers> = Arc::<FakeCallers>::clone(&callers);
-    let server = Loopback::new(listener, sessions.clone(), checker, limits);
+    let server = Loopback::new(listener, sessions.clone(), checker, probe, limits);
     let ctx = ComponentCtx {
         inputs: Box::new(Inputs((!full).then_some(input_tx))),
         effects: Box::new(Queue(effect_rx)),
@@ -135,7 +212,7 @@ fn rig() -> Rig {
 impl Rig {
     /// Opens `session` under `role`, with the caller inside its own job; returns its token.
     fn open(&self, session: WorkerSessionId, role: ShimRole) -> String {
-        let (hook, _) = self.sessions.open(session, role).unwrap();
+        let (hook, _) = self.sessions.open(session, role, grounds()).unwrap();
         *self.callers.0.lock().unwrap() =
             Some(PeerFacts { image: None, jobs: vec![JobKey::Session(session)], in_any_job: true });
         hook.token.expose().to_owned()
@@ -301,7 +378,8 @@ async fn every_check_before_the_body_refuses_and_nothing_reaches_the_core() {
     let mut rig = rig();
     let token = rig.open(ws(1), ShimRole::Worker(ws(1)));
     let other = {
-        let (hook, _) = rig.sessions.open(ws(2), ShimRole::Worker(ws(2))).unwrap();
+        let (hook, _) =
+            rig.sessions.open(ws(2), ShimRole::Worker(ws(2)), Grounds::default()).unwrap();
         hook.token.expose().to_owned()
     };
     let body = recorded_body("pre_tool_use_ask");
@@ -543,4 +621,52 @@ async fn a_decision_naming_another_session_does_not_answer_the_hook() {
         reply.pointer("/hookSpecificOutput/permissionDecisionReason"),
         Some(&json!("Eileen: right session"))
     );
+}
+
+/// The recorded `PreToolUse` body, as a `Read` of `file_path`.
+fn read_body(file_path: &str) -> String {
+    let mut body: Value = serde_json::from_str(&recorded_body("pre_tool_use_ask")).unwrap();
+    body["tool_name"] = json!("Read");
+    body["tool_input"] = json!({ "file_path": file_path });
+    body.to_string()
+}
+
+#[tokio::test]
+async fn a_worker_s_read_reaches_the_core_with_its_path_placed() {
+    let mut rig = rig();
+    let token = rig.open(ws(1), ShimRole::Worker(ws(1)));
+    let request = hook_request(
+        rig.port,
+        ws(1),
+        "pre-tool-use",
+        &token,
+        &ws(1).to_string(),
+        &read_body(r"src\main.rs"),
+    );
+    let _conn = rig.post(&request).await;
+    let Input::Hook(_, HookRequest::PreToolUse { tool_name, paths, .. }) = rig.next_input().await
+    else {
+        panic!("a PreToolUse for the core");
+    };
+    assert_eq!(tool_name, "Read");
+    let placed: Vec<_> = paths
+        .into_iter()
+        .map(|fact| (fact.arg, fact.access, fact.canonical.into_inner()))
+        .collect();
+    assert_eq!(
+        placed,
+        vec![("file_path".to_owned(), PathAccess::Read, r"C:\job\src\main.rs".to_owned())]
+    );
+}
+
+#[tokio::test]
+async fn a_call_whose_paths_are_not_placed_in_time_is_denied_before_the_core() {
+    let (release, stuck) = std::sync::mpsc::channel();
+    let limits = Limits { decide_within: Duration::ZERO, ..Limits::default() };
+    let mut rig = rig_probing(limits, false, Arc::new(Stuck(Mutex::new(stuck))));
+    let token = rig.open(ws(1), ShimRole::Worker(ws(1)));
+    let (code, reply) = rig.hook(ws(1), "pre-tool-use", &token, &read_body("a.txt")).await;
+    drop(release);
+    assert_eq!((code, decision(&reply)), (200, Some("deny")));
+    rig.no_input();
 }

@@ -21,9 +21,12 @@
 //!   `PermissionRequest` from any session gets the tripwire's `deny`, logged the same way.
 //! - **Never `allow`.** The guard's replies can only be no decision, `ask` or `deny`
 //!   ([`super::hooks::pre_tool_use_reply`]).
-//! - **No facts yet.** A `PreToolUse` reaches the core with no path, git or URL facts: the core
-//!   denies any call it cannot place in the job's own folders, so until the runtime classifies
-//!   a call's arguments ([`crate::paths`]) every worker tool call is denied.
+//! - **Path facts.** A worker's `PreToolUse` reaches the core with a `PathFact` for every name
+//!   each path argument reaches ([`crate::paths::place::tool_facts`] over the session's
+//!   [`Grounds`](crate::paths::place::Grounds)), placed on the blocking pool through the
+//!   server's `PathProbe`; placement that does not end by the answer's deadline, or a session
+//!   closed meanwhile, is a `deny`. Any facts in the request body are replaced. No git or URL
+//!   facts yet, so the core treats a call that needs them as it does one without them.
 //! - **End.** The server stops accepting at shutdown or when its effect queue closes and
 //!   aborts every connection still open, so a hook still waiting gets no answer and the CLI
 //!   blocks its call.
@@ -37,10 +40,11 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use eileen_contracts::core_io::{Effect, EffectFamily, Input};
+use eileen_contracts::core_io::{Effect, EffectFamily, Input, PathFact};
 use eileen_contracts::harness::{HookDecision, HookReply, HookRequest};
 use eileen_contracts::ids::{Envelope, MonoTime, TraceCtx, WallTime, WorkerSessionId};
 use eileen_contracts::ports::{Component, ComponentCtx, ComponentError, InputSink};
+use eileen_platform::{Deadline, PathProbe};
 use eileen_supervisor::ipc::{IpcError, Jobs, Moment, Peer, PeerFacts, tcp_client_pid};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
@@ -50,6 +54,7 @@ use tokio::time::{Instant, timeout, timeout_at};
 
 use super::hooks::{self, HookRoute};
 use super::http::{self, Head, HttpError, Method, Status};
+use crate::paths::place::{takes_paths, tool_facts};
 use crate::sessions::{Role, Sessions, hook_caller};
 
 /// The name the server runs under, and claims `Hook` with.
@@ -150,6 +155,7 @@ pub struct Loopback {
     listener: StdListener,
     sessions: Sessions,
     callers: Arc<dyn Callers>,
+    probe: Arc<dyn PathProbe>,
     limits: Limits,
 }
 
@@ -165,15 +171,16 @@ impl std::fmt::Debug for Loopback {
 
 impl Loopback {
     /// A server on `listener` (from [`bind`]) checking hooks against `sessions` and callers
-    /// through `callers`.
+    /// through `callers`, and placing a worker's paths through `probe`.
     #[must_use]
     pub fn new(
         listener: StdListener,
         sessions: Sessions,
         callers: Arc<dyn Callers>,
+        probe: Arc<dyn PathProbe>,
         limits: Limits,
     ) -> Self {
-        Self { listener, sessions, callers, limits }
+        Self { listener, sessions, callers, probe, limits }
     }
 }
 
@@ -200,6 +207,7 @@ impl Component for Loopback {
 struct Shared {
     sessions: Sessions,
     callers: Arc<dyn Callers>,
+    probe: Arc<dyn PathProbe>,
     inputs: Box<dyn InputSink>,
     limits: Limits,
     waiting: Mutex<Waiting>,
@@ -225,6 +233,7 @@ impl Loopback {
         let shared = Arc::new(Shared {
             sessions: self.sessions,
             callers: self.callers,
+            probe: self.probe,
             inputs,
             limits: self.limits,
             waiting: Mutex::default(),
@@ -515,8 +524,11 @@ async fn decide(
     answer_by: Instant,
     shared: &Shared,
 ) -> HookDecision {
-    let HookRequest::PreToolUse { tool_name, tool_input, tool_use_id, paths, git, urls, .. } =
-        request
+    let HookRequest::PreToolUse { tool_name, tool_input, tool_use_id, git, urls, .. } = request
+    else {
+        return HookDecision::Deny { reason: DENY_LATE.to_owned() };
+    };
+    let Some(paths) = path_facts(route, &tool_name, tool_input.get(), answer_by, shared).await
     else {
         return HookDecision::Deny { reason: DENY_LATE.to_owned() };
     };
@@ -543,6 +555,35 @@ async fn decide(
     shared.waiting.lock().unwrap_or_else(PoisonError::into_inner).open.remove(&number);
     decision
 }
+
+/// The `PathFact`s of a worker's call, placed on the blocking pool, since every probe call can
+/// touch the disk; `None` when the session has closed or placing did not end by `answer_by`.
+async fn path_facts(
+    route: HookRoute,
+    tool_name: &str,
+    tool_input: &serde_json::Value,
+    answer_by: Instant,
+    shared: &Shared,
+) -> Option<Vec<PathFact>> {
+    if !takes_paths(tool_name) {
+        return Some(Vec::new());
+    }
+    let grounds = shared.sessions.grounds(route.session)?;
+    let probe = Arc::clone(&shared.probe);
+    let (tool_name, tool_input) = (tool_name.to_owned(), tool_input.clone());
+    let placing = eileen_rt::task::spawn_blocking("loopback.paths", move || {
+        tool_facts(&tool_name, &tool_input, grounds.place(), probe.as_ref(), PROBE_CALL)
+    });
+    if let Ok(Ok(facts)) = timeout_at(answer_by, placing).await {
+        Some(facts)
+    } else {
+        tracing::warn!(ws_id = %route.session, "a tool call's paths were not placed in time");
+        None
+    }
+}
+
+/// How long one probe call placing a path may take.
+const PROBE_CALL: Deadline = Deadline::after(Duration::from_secs(1));
 
 /// A number for one more `PreToolUse` and the end its decision arrives at, unless the server
 /// is ending or too many already wait.

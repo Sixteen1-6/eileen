@@ -71,6 +71,33 @@ pub struct Place<'a> {
     pub scope: &'a PathScope,
 }
 
+/// What one session's paths are placed against, kept beside its tokens: its tracked working
+/// folder, its environment (names in ASCII upper case) and its job's folders. Its `Debug`
+/// shows only the working folder, since the environment can hold personal data.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Grounds {
+    /// The session's working folder, a full drive path.
+    pub cwd: String,
+    /// The worker's environment, each name in ASCII upper case.
+    pub env: BTreeMap<String, String>,
+    /// The folders of the session's job.
+    pub scope: PathScope,
+}
+
+impl Grounds {
+    /// The view [`place`] and [`tool_facts`] read.
+    #[must_use]
+    pub fn place(&self) -> Place<'_> {
+        Place { cwd: &self.cwd, env: &self.env, scope: &self.scope }
+    }
+}
+
+impl std::fmt::Debug for Grounds {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Grounds").field("cwd", &self.cwd).finish_non_exhaustive()
+    }
+}
+
 /// One name a path argument reaches, classified.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Placed {
@@ -93,6 +120,13 @@ fn tool_args(tool: &str) -> &'static [(&'static str, PathAccess, bool)] {
         "Grep" | "Glob" => &[("path", PathAccess::Read, true)],
         _ => &[],
     }
+}
+
+/// Whether `tool` has a path argument [`tool_facts`] places, so a call to any other needs no
+/// probe.
+#[must_use]
+pub fn takes_paths(tool: &str) -> bool {
+    !tool_args(tool).is_empty()
 }
 
 /// The `PathFact`s of a built-in tool's call: one per name each path argument reaches. A tool

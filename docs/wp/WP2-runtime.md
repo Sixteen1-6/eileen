@@ -636,6 +636,20 @@ Every pull request also meets the rules section 6.1 sets for every package.
   sixteen others in that module. Still open: attaching the facts to each worker `PreToolUse` in the
   loopback server, with each session's scope, working folder and environment kept beside its
   tokens; `runs_code`, `opens_web` and the `Notes` class.
+- `wp2/path-classes`, the third part (feature): the facts reach the core. `Sessions::open`
+  takes the session's `paths::place::Grounds` (its working folder, its environment and its
+  job's `PathScope`) and keeps them beside its tokens until `close`; `Sessions::grounds` reads
+  them. `Loopback::new` takes the `PathProbe` it places through. A worker's or the librarian's
+  `PreToolUse` for a tool with a path argument has its `PathFact`s placed on the blocking pool
+  (`place::tool_facts`, one second for each probe call) and sent in place of any the body
+  carried; when placing has not ended by the answer's deadline, or the session closed
+  meanwhile, the call is denied before the core sees it. A tool with no path argument, such as
+  Bash, is sent with none and needs no probe. Tests:
+  `loopback::server::tests::a_worker_s_read_reaches_the_core_with_its_path_placed`,
+  `a_call_whose_paths_are_not_placed_in_time_is_denied_before_the_core` and
+  `sessions::tests::a_closed_session_s_tokens_open_nothing_and_it_can_open_again`. Still open:
+  building each session's `Grounds` from its spec in `eileen-cli` (with `wp2/s1-live`), and
+  `WinPathProbe` (W1 order item 5b), without which no Windows build can place a path.
 
 ## Surprises
 
