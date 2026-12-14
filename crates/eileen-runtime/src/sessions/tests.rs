@@ -10,6 +10,8 @@ use eileen_contracts::core_io::ShimRole;
 use eileen_contracts::ids::WorkerSessionId;
 use eileen_supervisor::ipc::{JobKey, PeerFacts};
 
+use crate::paths::place::Grounds;
+
 use super::{
     CallerRefusal, OpenError, OsRandom, RandomFailed, Role, Sessions, TOKEN_BYTES, TokenSource,
     hook_caller, other_caller,
@@ -52,7 +54,7 @@ fn registry() -> Sessions {
 #[test]
 fn an_open_session_gets_both_endpoints_with_distinct_hex_tokens() {
     let sessions = registry();
-    let (hook, shim) = sessions.open(ws(1), ShimRole::Worker(ws(1))).unwrap();
+    let (hook, shim) = sessions.open(ws(1), ShimRole::Worker(ws(1)), Grounds::default()).unwrap();
     assert_eq!(hook.port, 47_615);
     assert_eq!(hook.path, format!("v1/hooks/claude/{}", ws(1)), "the path names the ws_ id");
     assert_eq!(shim.pipe, PIPE, "every session shares the one dispatcher pipe");
@@ -74,11 +76,15 @@ fn an_open_session_gets_both_endpoints_with_distinct_hex_tokens() {
 #[test]
 fn each_role_a_spec_gives_registers_and_no_other_does() {
     let sessions = registry();
-    sessions.open(ws(1), ShimRole::Brain).unwrap();
-    sessions.open(ws(2), ShimRole::Librarian).unwrap();
-    sessions.open(ws(3), ShimRole::Worker(ws(3))).unwrap();
+    sessions.open(ws(1), ShimRole::Brain, Grounds::default()).unwrap();
+    sessions.open(ws(2), ShimRole::Librarian, Grounds::default()).unwrap();
+    sessions.open(ws(3), ShimRole::Worker(ws(3)), Grounds::default()).unwrap();
     for (n, role) in [(4, ShimRole::Worker(ws(5))), (6, ShimRole::Session), (7, ShimRole::Dev)] {
-        assert_eq!(sessions.open(ws(n), role), Err(OpenError::Role), "{role:?}");
+        assert_eq!(
+            sessions.open(ws(n), role, Grounds::default()),
+            Err(OpenError::Role),
+            "{role:?}"
+        );
     }
     assert_eq!(sessions.len(), 3, "a refused role registers nothing");
 }
@@ -86,9 +92,9 @@ fn each_role_a_spec_gives_registers_and_no_other_does() {
 #[test]
 fn a_hook_token_opens_only_its_own_session_with_its_role() {
     let sessions = registry();
-    let (brain, brain_shim) = sessions.open(ws(1), ShimRole::Brain).unwrap();
-    let (worker, _) = sessions.open(ws(2), ShimRole::Worker(ws(2))).unwrap();
-    let (librarian, _) = sessions.open(ws(3), ShimRole::Librarian).unwrap();
+    let (brain, brain_shim) = sessions.open(ws(1), ShimRole::Brain, Grounds::default()).unwrap();
+    let (worker, _) = sessions.open(ws(2), ShimRole::Worker(ws(2)), Grounds::default()).unwrap();
+    let (librarian, _) = sessions.open(ws(3), ShimRole::Librarian, Grounds::default()).unwrap();
 
     assert_eq!(sessions.hook_role(ws(1), brain.token.expose()), Some(Role::Brain));
     assert_eq!(sessions.hook_role(ws(2), worker.token.expose()), Some(Role::Worker));
@@ -108,9 +114,9 @@ fn a_hook_token_opens_only_its_own_session_with_its_role() {
 #[test]
 fn a_shim_token_names_its_own_session_and_role() {
     let sessions = registry();
-    let (hook, brain) = sessions.open(ws(1), ShimRole::Brain).unwrap();
-    let (_, librarian) = sessions.open(ws(2), ShimRole::Librarian).unwrap();
-    let (_, worker) = sessions.open(ws(3), ShimRole::Worker(ws(3))).unwrap();
+    let (hook, brain) = sessions.open(ws(1), ShimRole::Brain, Grounds::default()).unwrap();
+    let (_, librarian) = sessions.open(ws(2), ShimRole::Librarian, Grounds::default()).unwrap();
+    let (_, worker) = sessions.open(ws(3), ShimRole::Worker(ws(3)), Grounds::default()).unwrap();
     assert_eq!(sessions.shim_session(brain.token.expose()), Some((ws(1), Role::Brain)));
     assert_eq!(sessions.shim_session(librarian.token.expose()), Some((ws(2), Role::Librarian)));
     assert_eq!(sessions.shim_session(worker.token.expose()), Some((ws(3), Role::Worker)));
@@ -121,7 +127,7 @@ fn a_shim_token_names_its_own_session_and_role() {
 #[test]
 fn the_os_generator_mints_tokens_that_differ() {
     let sessions = Sessions::new(47_615, PIPE.to_owned(), Arc::new(OsRandom));
-    let (hook, shim) = sessions.open(ws(1), ShimRole::Brain).unwrap();
+    let (hook, shim) = sessions.open(ws(1), ShimRole::Brain, Grounds::default()).unwrap();
     let (hook, shim) = (hook.token.expose().to_owned(), shim.token.expose().to_owned());
     assert_ne!(hook, shim, "two mints differ");
     for token in [&hook, &shim] {
@@ -133,15 +139,22 @@ fn the_os_generator_mints_tokens_that_differ() {
 #[test]
 fn a_closed_session_s_tokens_open_nothing_and_it_can_open_again() {
     let sessions = registry();
-    let (hook, shim) = sessions.open(ws(1), ShimRole::Worker(ws(1))).unwrap();
-    assert_eq!(sessions.open(ws(1), ShimRole::Worker(ws(1))), Err(OpenError::AlreadyOpen));
+    let grounds = Grounds { cwd: r"C:\job".to_owned(), ..Grounds::default() };
+    let (hook, shim) = sessions.open(ws(1), ShimRole::Worker(ws(1)), grounds.clone()).unwrap();
+    let kept = sessions.hook_session(ws(1), hook.token.expose()).map(|(_, kept)| kept);
+    assert_eq!(kept.as_deref(), Some(&grounds), "kept beside its tokens");
+    assert_eq!(
+        sessions.open(ws(1), ShimRole::Worker(ws(1)), Grounds::default()),
+        Err(OpenError::AlreadyOpen)
+    );
     sessions.close(ws(1));
     sessions.close(ws(1));
     assert!(sessions.is_empty(), "closing twice, or a session holding nothing, does nothing");
     assert_eq!(sessions.hook_role(ws(1), hook.token.expose()), None);
     assert_eq!(sessions.shim_session(shim.token.expose()), None);
+    assert_eq!(sessions.hook_session(ws(1), hook.token.expose()), None, "nor its grounds");
 
-    let (again, _) = sessions.open(ws(1), ShimRole::Worker(ws(1))).unwrap();
+    let (again, _) = sessions.open(ws(1), ShimRole::Worker(ws(1)), Grounds::default()).unwrap();
     assert_ne!(again.token.expose(), hook.token.expose(), "a recycle gets fresh tokens");
     assert_eq!(sessions.hook_role(ws(1), hook.token.expose()), None, "the old one stays dead");
 }
@@ -149,14 +162,14 @@ fn a_closed_session_s_tokens_open_nothing_and_it_can_open_again() {
 #[test]
 fn a_failed_generator_registers_nothing() {
     let sessions = Sessions::new(47_615, PIPE.to_owned(), Arc::new(Broken));
-    assert_eq!(sessions.open(ws(1), ShimRole::Brain), Err(OpenError::Random));
+    assert_eq!(sessions.open(ws(1), ShimRole::Brain, Grounds::default()), Err(OpenError::Random));
     assert!(sessions.is_empty());
 }
 
 #[test]
 fn the_registry_s_debug_shows_no_token() {
     let sessions = registry();
-    let (hook, shim) = sessions.open(ws(1), ShimRole::Brain).unwrap();
+    let (hook, shim) = sessions.open(ws(1), ShimRole::Brain, Grounds::default()).unwrap();
     let shown = format!("{sessions:?}");
     assert!(!shown.contains(hook.token.expose()) && !shown.contains(shim.token.expose()));
 }
