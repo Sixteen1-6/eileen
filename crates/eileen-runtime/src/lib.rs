@@ -1,20 +1,23 @@
-//! Eileen's runtime around the core (BUILD.md sections 2.1, 2.2, 2.5, 2.12, 2.13 and 6.4): the
-//! driver loop that owns `Core`, the store, the bus, the memory sampler, the loopback endpoint,
-//! path classification, the dispatcher, the sidecar clients and the flight recorder wiring.
-//! [`driver`], [`bus`] and [`console`] are built; the rest is a stub until WP2 builds it.
+//! Eileen's runtime around the core (BUILD.md sections 2.1, 2.2, 2.5, 2.12, 2.13, 2.16 and 6.4):
+//! the driver loop that owns `Core`, the store, the bus, the memory sampler, the machine profile,
+//! the loopback endpoint, path classification, the dispatcher pipe, the sidecar clients and the
+//! flight recorder wiring. Built so far: [`driver`], [`bus`], [`console`], [`sampler`],
+//! [`machine`], [`store`] and part of [`paths`].
 //!
 //! # Owns
 //!
-//! - The driver loop ([`driver`]), the store, the bus with explicit `Lagged` ([`bus`]), the
-//!   view `eileen run --console` prints from it ([`console`]), and the sampler.
+//! - The driver loop ([`driver`]: one task owns the core, inputs through a bounded channel,
+//!   effects routed to components by family, the core's timers), the store, the bus with
+//!   explicit `Lagged` ([`bus`]), the view `eileen run --console` prints from it ([`console`]),
+//!   the sampler and the machine profile.
 //! - The loopback endpoint and the hooks, `PathFact`, `GitFact` and `UrlFact` classification,
 //!   the dispatcher and the `session` and `dev` toolsets.
-//! - The commands of section 3.5 it implements ([`cli`]) and the `worker_hook_payload` and
-//!   `http_request` fuzz targets' entries (`fuzz_entry`).
+//! - The commands of section 3.5 it implements ([`cli`]) and the `fuzz_entry` functions for
+//!   `incident_bundle`, `windows_path`, `worker_hook_payload` and `http_request`.
 //!
 //! # Does not own
 //!
-//! - Decisions (`eileen-core`), the components it starts, the composition root (`eileen-cli`),
+//! - Decisions (`eileen-core`), other crates' components, the composition root (`eileen-cli`),
 //!   MCP itself (`eileen-mcp`) or child processes (`eileen-supervisor`).
 //!
 //! # Invariants
@@ -25,9 +28,11 @@
 //! - Each effect family has at most one component; a second claim, or a claim on `Timer`,
 //!   refuses to start (`driver::tests::a_family_claimed_twice_refuses_to_start`).
 //! - Inputs, a fired timer's included, reach the core in `seq` order with times that never run
-//!   backwards and never past a pending timer's `at` (WP2 acceptance 16,
-//!   `driver::tests::inputs_take_seq_and_time_in_the_order_the_core_sees`,
-//!   `driver::tests::timers::a_timer_due_before_an_input_is_stepped_first`).
+//!   backwards, and a timer comes back at its `at` (WP2 acceptance 16,
+//!   `driver::tests::inputs_take_seq_and_time_in_the_order_the_core_sees`).
+//! - No input is stepped at a time past a pending timer's `at`: a timer due strictly earlier
+//!   goes first, as in the simulator, even when tokio has not woken it yet
+//!   (`driver::tests::timers::a_timer_due_before_an_input_is_stepped_first`).
 //! - `Hud` snapshots reach their component at most 10 a second, the newest at each turn
 //!   (`driver::tests::hud_snapshots_go_at_most_ten_a_second_ending_with_the_last`).
 //! - A bus subscriber that never reads holds neither the core nor the others
@@ -37,43 +42,64 @@
 //!   (`console::tests::text_from_outside_cannot_add_a_line_or_drive_the_terminal`).
 //! - When a run ends, however it ends, every component's task has ended or been aborted
 //!   (`driver::tests::stopping::a_core_panic_still_stops_every_component`).
-//! - The `PreToolUse` endpoint never answers `allow` (WP2 acceptance 3), and only a runtime
-//!   reading real memory writes the machine-wide memory files (WP2 acceptance 12).
-//! - The stub runs nothing: every command here says it is not built yet (`eileen-cli`'s
-//!   `it::commands::every_command_of_section_3_5_says_not_built_yet`).
+//! - The `PreToolUse` endpoint never answers `allow`; `allow` comes only from a held `approve`
+//!   call after a `UserInput` approval (WP2 acceptance 3).
+//! - No string of an `eileen.db` row holds a secret the redactor knows, and a purge reports done
+//!   only once no copy of its rows is left in the file or its WAL (section 2.10 item 12):
+//!   `store::db::tests::no_secret_reaches_any_row`,
+//!   `store::db::tests::a_purge_removes_the_jobs_and_turns_rows_from_the_file_and_its_wal` and
+//!   `store::tests::a_purge_a_reader_holds_back_is_reported_once_the_reader_lets_go`.
+//! - Only a sampler or machine profile built `Real` (around the shell's `SystemMemory` or
+//!   `MachineProbe`) writes under the machine root (sections 2.16 and 6.1; acceptances 12, 14):
+//!   `sampler::tests::a_fake_source_reads_the_limit_and_writes_nothing` and
+//!   `machine::tests::a_plan_is_written_whole_for_a_real_probe_only`.
+//! - A doubtful path, spelling or scope entry never gets a lower class than an exact one, and a
+//!   credential, browser-profile or data path keeps tier 3 (`paths::tests`).
+//! - Every command here but `incident show` and `doctor machine`, which read local files, says
+//!   it is not built yet (`eileen-cli`'s `every_command_of_section_3_5_says_not_built_yet`).
 //!
 //! # Boundaries
 //!
-//! - Called by `eileen-cli`. May depend on `eileen-core`, `eileen-record`, `eileen-replay`,
-//!   `eileen-config`, `eileen-mcp`, `eileen-supervisor`, `eileen-buildguard` (`samples` only),
+//! - Called by `eileen-cli`.
+//! - May depend on `eileen-core`, `eileen-record`, `eileen-replay`, `eileen-config`,
+//!   `eileen-mcp`, `eileen-supervisor`, `eileen-buildguard` (`samples` and `clock::RealClock`),
 //!   `eileen-platform`, `eileen-rt`, `eileen-contracts`, `eileen-stdx` and `eileen-trace`.
-//! - Must not depend on a component's crate (which `eileen-cli` wires), on rmcp except through
-//!   `eileen-mcp`, on vendored C outside `eileen-runtime::store` (check 24) or on a `-win` or
-//!   `-linux` crate (check 15), nor know vendor CLI flags (section 3.1).
+//! - Must not depend on a component's crate (`eileen-harness`, `eileen-audio`, `eileen-learn`
+//!   and the like, which `eileen-cli` wires) or on rmcp except through `eileen-mcp`, nor know
+//!   vendor CLI flags (section 3.1); nor on vendored C outside `eileen-runtime::store`
+//!   (check 24), or on a `-win` or `-linux` crate (check 15).
 //! - Wire types: the loopback endpoint's JSON and the store's rows, built from contract types.
 //!
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-runtime`.
 //! - Layers: unit and table tests (the driver and the bus on paused tokio time, path classes,
-//!   the HTTP parser), an insta snapshot of the console's lines, shuttle tests of the bus and
-//!   the supervisor glue (not built yet), the redaction canary, the smoke with stubs.
+//!   the HTTP parser), an insta snapshot of the console's lines, shuttle tests of the bus and the supervisor glue, the redaction canary, the
+//!   end-to-end smoke with stubs, and `it::fuzz_corpus`, which replays `incident_bundle` and the
+//!   Windows path corpus.
 //! - A bug here starts as an event out of order, a lagging subscriber that lost events silently,
 //!   or a path in the wrong class.
 //!
 //! # Traps
 //!
-//! - The store's SQLite runs on the blocking pool, never on a runtime worker.
-//! - A component sends an input's `seq` and times as zero: the driver stamps them ([`driver`]).
-//! - A full component queue holds the driver and the core until there is room, so a component
-//!   keeps taking effects while it waits on anything else. [`console`] blocks: give it a thread.
-//! - `RunError::Component` keeps the component's words `Personal`, out of its message.
+//! - The store's SQLite runs on the blocking pool, never on a runtime worker
+//!   (`eileen-runtime::store` is the only module here that may use vendored C).
+//! - A component sends an input's `seq` and times as zero (a non-zero `seq` fails a soft
+//!   assertion): the queue's receiving end in the driver stamps them as it hands the input to the
+//!   core, and stamps a fired timer the same way, never through its own queue.
+//! - A full component queue holds the driver, and the core with it, until there is room: no
+//!   input is stepped and no timer fires meanwhile, the core's own deadlines included, though
+//!   shutdown and any component's end still end the run. So a component keeps taking effects
+//!   while it waits on anything else.
+//! - `RunError::Component` keeps the component's words as `Personal`, out of its message, since
+//!   they can quote a path: log `message.get()` only under `pii.message`.
 //!
 //! # Logs and tracing
 //!
-//! - Span `core.step` (DEBUG, one per input); events `effect.unserved` (once per family per
-//!   run) and `component.ended` (its error under `pii.message`). The bus and the console log
-//!   nothing; the lag probe and the flight recorder's input tap come with WP2's W2 work.
+//! - Span `core.step` (DEBUG, one per input: `seq`, `input`, `effects`); events
+//!   `effect.unserved` (once per family per run) and `component.ended` (its error in
+//!   `pii.message`); components warn once per kind of failure. The bus and the console log
+//!   nothing; the lag probe is W2 work.
 //!
 //! # Do not change without a decision record
 //!
@@ -91,3 +117,8 @@ pub mod console;
 pub mod driver;
 #[doc(hidden)]
 pub mod fuzz_entry;
+pub mod machine;
+pub mod paths;
+pub mod sampler;
+pub mod store;
+mod trouble;

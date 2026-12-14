@@ -1,7 +1,8 @@
 //! The checks' data in `xtask/tidy/`: the hashed denylist, the files exempt from check 6, the
 //! long modules allowed with a reason, the folders whose guidance may differ, the sanctioned
-//! `#[expect(clippy::disallowed_methods)]` sites and the credential boundary's patterns. Each
-//! file is read through the [`Tree`], so a fixture supplies its own.
+//! `#[expect(clippy::disallowed_methods)]` sites, the credential boundary's patterns and the
+//! decision numbers an open amendment holds. Each file is read through the [`Tree`], so a
+//! fixture supplies its own.
 
 use std::collections::BTreeSet;
 
@@ -13,6 +14,7 @@ const ALLOW: &str = "xtask/tidy/allow.toml";
 const GUIDANCE: &str = "xtask/tidy/guidance.toml";
 const DISALLOWED: &str = "xtask/tidy/disallowed-methods.toml";
 const CREDENTIALS: &str = "xtask/tidy/credential-boundary.toml";
+const DECISIONS: &str = "xtask/tidy/decisions.toml";
 
 /// A path, with the reason it is listed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +63,8 @@ pub(crate) struct Tidy {
     pub(crate) source_extensions: Vec<String>,
     /// Files and folders that credential scan skips.
     pub(crate) credential_exempt: Vec<Listed>,
+    /// Decision numbers an open amendment holds, which check 12 lets the log skip.
+    pub(crate) held_decisions: BTreeSet<u32>,
 }
 
 impl Tidy {
@@ -73,6 +77,7 @@ impl Tidy {
         let guidance = table(tree, GUIDANCE)?;
         let disallowed = table(tree, DISALLOWED)?;
         let credentials = table(tree, CREDENTIALS)?;
+        let decisions = table(tree, DECISIONS)?;
         let sites = disallowed
             .get("site")
             .and_then(toml::Value::as_array)
@@ -92,6 +97,7 @@ impl Tidy {
             credential_commands: strings(&credentials, "commands"),
             source_extensions: strings(&credentials, "extensions"),
             credential_exempt: listed(&credentials, "exempt", CREDENTIALS)?,
+            held_decisions: held(&decisions)?,
         })
     }
 }
@@ -153,6 +159,32 @@ fn entries(
         .collect()
 }
 
+/// The `[[held]]` entries of the decisions file, each a record `number` and a `reason` naming
+/// the pull request that holds it.
+fn held(table: &toml::Table) -> Result<BTreeSet<u32>, TreeError> {
+    let Some(items) = table.get("held").and_then(toml::Value::as_array) else {
+        return Ok(BTreeSet::new());
+    };
+    items
+        .iter()
+        .map(|item| {
+            let number = item
+                .get("number")
+                .and_then(toml::Value::as_integer)
+                .and_then(|number| u32::try_from(number).ok())
+                .filter(|number| *number > 0);
+            let reason = item.get("reason").and_then(toml::Value::as_str);
+            match (number, reason) {
+                (Some(number), Some(reason)) if !reason.trim().is_empty() => Ok(number),
+                _ => Err(TreeError(format!(
+                    "{DECISIONS}: every [[held]] needs a positive `number` and a non-empty \
+                     `reason`"
+                ))),
+            }
+        })
+        .collect()
+}
+
 fn site(item: &toml::Value) -> Result<Site, TreeError> {
     let field = |name: &str| item.get(name).and_then(toml::Value::as_str);
     match (field("path"), field("function"), field("reason")) {
@@ -180,6 +212,7 @@ mod tests {
         assert_eq!(tidy.sites.len(), 1, "one site");
         assert!(tidy.sites.iter().all(|s| s.spawns), "it may spawn");
         assert_eq!(tidy.nested.len(), 1, "one nested folder");
+        assert_eq!(tidy.held_decisions.into_iter().collect::<Vec<_>>(), [3], "one held number");
     }
 
     #[test]
@@ -188,5 +221,9 @@ mod tests {
         tree.set("xtask/tidy/allow.toml", "[[module]]\npath = \"a.rs\"\nreason = \" \"\n");
         let error = Tidy::load(&tree).unwrap_err();
         assert!(error.0.contains("reason"), "it names the missing reason: {error}");
+        let mut held = MemTree::clean();
+        held.set("xtask/tidy/decisions.toml", "[[held]]\nnumber = 0\nreason = \"#1\"\n");
+        let error = Tidy::load(&held).unwrap_err();
+        assert!(error.0.contains("positive `number`"), "a held number is a record's: {error}");
     }
 }

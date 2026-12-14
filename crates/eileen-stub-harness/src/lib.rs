@@ -3,9 +3,9 @@
 //! runs workers and the brain with no vendor CLI and no credentials. Development only. A lib and
 //! the `eileen-stub-harness` binary.
 //!
-//! The script is named by `--stub-script <path>` ([`SCRIPT_ARG`]) or, when no argument names
-//! one, by `EILEEN_STUB_SCRIPT` ([`SCRIPT_ENV`]); every other argument is ignored, so
-//! `ClaudeWorker` can start the stub with the argv it gives the claude CLI. The whole script is
+//! The stub takes `--stub-script <path>` ([`SCRIPT_ARG`]), then `EILEEN_STUB_SCRIPT` ([`SCRIPT_ENV`]),
+//! then `stub.ndjson` in the session's scratch folder. This lets the brain keep its usual argv
+//! and environment allowlist. The stub ignores other arguments. The whole script is
 //! loaded and checked before anything plays. Then each line plays in order: an `Event` is
 //! written as one stream-json line, its `json` text exactly as the script holds it (key order
 //! and number digits included); a `Delay` waits, a `Crash` exits with its code, `Malformed`
@@ -73,8 +73,9 @@
 //! - Layers: unit tests of the player on in-memory stdio; integration tests that start the
 //!   binary through the supervisor and read its stdout with `eileen_harness::stream`; a corpus
 //!   test over `tests/harness-scripts/`; the `stub_script` corpus replay (`it::fuzz_corpus`);
-//!   `eileen_harness::ClaudeWorker` running jobs against it (`it::worker`, WP3 acceptance 2),
-//!   which live here because Cargo names this package's binary only to its own tests.
+//!   the Claude drivers running against it (`it::worker` and `it::brain`, WP3 acceptance 2)
+//!   and the model-alias probe (`it::models`, acceptance 6), which live here because Cargo
+//!   names this package's binary only to its own tests.
 //! - A bug here starts as a harness test that passes against the stub and fails against the
 //!   real CLI.
 //!
@@ -165,10 +166,26 @@ pub fn read_script(path: &Path) -> Result<Script, RunError> {
     Ok(load(&text)?)
 }
 
-/// Runs the stub harness: loads the script named by this process's arguments or environment,
-/// then plays it on stdout while a named thread reads stdin.
+/// A brain's allowlist omits the script variable. Only look for a local fixture in the
+/// session's own scratch folder, since a worker may start in a repository.
+fn scratch_script() -> Option<PathBuf> {
+    let session = std::env::var_os("EILEEN_SESSION_ID")?;
+    let cwd = std::env::current_dir().ok()?;
+    let run = cwd.parent()?;
+    if cwd.file_name()? != "cwd"
+        || run.file_name()? != session
+        || run.parent()?.file_name()? != "run"
+    {
+        return None;
+    }
+    let path = cwd.join("stub.ndjson");
+    path.is_file().then_some(path)
+}
+
+/// Loads the selected script and plays it on stdout while a named thread reads stdin.
 pub fn run() -> Result<Ending, RunError> {
     let path = script_path(std::env::args_os().skip(1), std::env::var_os(SCRIPT_ENV))
+        .or_else(scratch_script)
         .ok_or(RunError::NoScript)?;
     let script = read_script(&path)?;
     if let Some(file) = std::env::var_os(ENV_FILE_ENV).filter(|file| !file.is_empty()) {

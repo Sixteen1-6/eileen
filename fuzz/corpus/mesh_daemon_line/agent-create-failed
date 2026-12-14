@@ -1,0 +1,1 @@
+{"type":"agent_create_status_result","payload":{"requestId":"eileen-10","creationId":"eileen-00112233445566778899aabbccddeeff","state":"failed","preparedFolder":"/Users/u/Harness/auth-fix","failure":{"code":"PROJECT_EXISTS","detail":"A project folder with this name already exists.","existingFolder":"/Users/u/Harness/auth-fix"}}}

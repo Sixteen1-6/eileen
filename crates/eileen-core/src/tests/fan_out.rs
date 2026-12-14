@@ -10,7 +10,7 @@ use eileen_contracts::jobs::JobStatus;
 use eileen_contracts::tools::brain::JobsDispatchOutput;
 use serde_json::{Value, json};
 
-use super::jobs::{BRAIN, addressed, dispatch_from, finished, init, tool_reply};
+use super::jobs::{BRAIN, addressed, dispatch_from, finished, init, tool_reply, worker_ready};
 use super::steering::{
     accepted_all, announcements, bound_task, commands, control, row, start, starts,
 };
@@ -110,14 +110,14 @@ fn split_mode_gives_each_worker_its_own_sub_task_and_the_parent_runs_with_the_fi
     let effects = h.step(dispatch_from(BRAIN, addressed(turn), args));
     let parent = accepted_all(&effects)[0].0;
     let sessions = starts(&effects);
-    let effects = h.step(Input::Worker(sessions[1].0, init()));
+    let effects = h.step(Input::Worker(sessions[1].0, worker_ready()));
     assert_eq!(bound_task(&effects).as_deref(), Some("fix the lexer"), "agent two's own sub-task");
     let started = events(&effects)
         .into_iter()
         .any(|e| matches!(e, BusEvent::JobStarted { job, .. } if *job == parent));
     assert!(started, "the parent runs with its first child: {effects:?}");
     assert_eq!(row(&h, parent).status, JobStatus::Running, "its row");
-    let again = h.step(Input::Worker(sessions[0].0, init()));
+    let again = h.step(Input::Worker(sessions[0].0, worker_ready()));
     assert!(
         !events(&again)
             .iter()
@@ -132,7 +132,7 @@ fn a_fan_out_ends_once_after_its_last_child_with_one_announcement() {
     let (jobs, sessions) = launch(&mut h, 3);
     let parent = jobs[0];
     for session in &sessions {
-        h.step(Input::Worker(*session, init()));
+        h.step(Input::Worker(*session, worker_ready()));
     }
     h.step(Input::Worker(sessions[0], finished()));
     h.step(Input::Worker(sessions[2], WorkerEvent::Exited { code: Some(1) }));
@@ -164,14 +164,14 @@ fn a_fan_out_counts_its_finished_agents_after_they_are_dropped_to_make_room() {
     let (jobs, sessions) = launch(&mut h, 8);
     let parent = jobs[0];
     for session in &sessions {
-        h.step(Input::Worker(*session, init()));
+        h.step(Input::Worker(*session, worker_ready()));
     }
     for session in &sessions[..7] {
         h.step(Input::Worker(*session, finished()));
     }
     for n in 0..30 {
         let (_, session) = start(&mut h, "general", &format!("report {n}"));
-        h.step(Input::Worker(session, init()));
+        h.step(Input::Worker(session, worker_ready()));
         h.step(Input::Worker(session, finished()));
     }
     let kept = h.core.snapshot().jobs;
@@ -236,6 +236,7 @@ fn a_steer_to_a_fan_out_names_the_agents_still_catching_up() {
     let mut h = Harness::new();
     let (_, sessions) = launch(&mut h, 2);
     for session in &sessions {
+        h.step(Input::Worker(*session, worker_ready()));
         h.step(Input::Worker(*session, init()));
     }
     let steer = |h: &mut Harness, name: &str| {

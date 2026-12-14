@@ -1,11 +1,6 @@
-//! Acceptance 3 of BUILD.md section 6.3, its registry half: a reference model of the job
-//! lifecycle, written apart from the core's own code, agrees with
-//! `eileen_core::lifecycle::Registry` on random command sequences (proptest-state-machine).
-//! The model holds section 2.5's graph as a table of edges, each job's state and approval
-//! deadline, its name, slug and fan-out ordinal, the jobs dropped to make room and the
-//! refusals, the decline at the approval deadline, a restart, the job a cancel names, and
-//! where a coding job works. How `Core::step` drives the registry is checked by the core's own
-//! tests (`tests::jobs`), not by this model yet.
+//! Acceptance 3 of BUILD.md section 6.3. The registry and `Core::step` share a reference
+//! model of the job graph, names, ordinals, retention and restart. The registry test adds
+//! deadlines, checkout and refusals. `steps` adds the worker sessions, fan-outs and focus.
 
 use std::collections::BTreeMap;
 
@@ -20,6 +15,11 @@ use eileen_core::lifecycle::{
 use proptest::prelude::*;
 use proptest::sample::select;
 use proptest_state_machine::{ReferenceStateMachine, StateMachineTest, prop_state_machine};
+
+use self::steps::Steps;
+
+#[cfg(test)]
+mod steps;
 
 /// 2026-01-01T00:00:00Z, in microseconds: the model's clock starts here.
 const START_US: i64 = 1_767_225_600_000_000;
@@ -147,24 +147,13 @@ enum Target {
     Agent(u8),
 }
 
-/// One command of a random sequence.
+/// One command of a random sequence. `Again` tries to reuse a kept job's id.
 #[derive(Debug, Clone)]
 enum Cmd {
-    Accept {
-        title: usize,
-        repo: usize,
-        parent: Option<JobId>,
-        overlap: bool,
-    },
-    /// A new job carrying the id of one the registry keeps.
+    Accept { title: usize, repo: usize, parent: Option<JobId>, overlap: bool },
     Again(JobId),
-    Move {
-        job: JobId,
-        mv: Move,
-    },
-    Wait {
-        minutes: u32,
-    },
+    Move { job: JobId, mv: Move },
+    Wait { minutes: u32 },
     Expire,
     Restart,
     Cancel(Target),
@@ -203,6 +192,7 @@ enum Expect {
 #[derive(Debug, Clone)]
 struct ModelJob {
     id: JobId,
+    parent: Option<JobId>,
     status: JobStatus,
     deadline: Option<i64>,
     ordinal: Option<u8>,
@@ -220,9 +210,22 @@ struct Model {
     jobs: Vec<ModelJob>,
     /// Every child each parent has had, counted up and never down.
     children: BTreeMap<JobId, u8>,
-    /// Every slug given, with when, that a restart has not forgotten.
+    /// Slugs from the snapshot and later accepts, even after the rows leave the registry.
     given: Vec<(i64, String)>,
     expect: Expect,
+}
+
+impl Default for Model {
+    fn default() -> Self {
+        Self {
+            now: START_US,
+            minted: 0,
+            jobs: Vec::new(),
+            children: BTreeMap::new(),
+            given: Vec::new(),
+            expect: Expect::Nothing,
+        }
+    }
 }
 
 /// The id of the `n`th job minted.
@@ -308,20 +311,9 @@ impl Model {
                 }
             }
         };
-        if self.jobs.len() >= KEPT {
-            match self.jobs.iter().position(|job| !open(job.status)) {
-                Some(oldest) => {
-                    self.jobs.remove(oldest);
-                }
-                None => return Expect::Accept { name, slug, ordinal, place, kept: false },
-            }
-        }
-        if let Some(parent) = parent {
-            *self.children.entry(parent).or_insert(0) += 1;
-        }
-        self.given.push((self.now, slug.clone()));
-        self.jobs.push(ModelJob {
+        let kept = self.keep(ModelJob {
             id,
+            parent,
             status: JobStatus::Queued,
             deadline: None,
             ordinal,
@@ -331,7 +323,20 @@ impl Model {
             repo,
             created: self.now,
         });
-        Expect::Accept { name, slug, ordinal, place, kept: true }
+        Expect::Accept { name, slug, ordinal, place, kept }
+    }
+
+    fn keep(&mut self, job: ModelJob) -> bool {
+        if self.jobs.len() >= KEPT {
+            let Some(oldest) = self.jobs.iter().position(|j| !open(j.status)) else { return false };
+            self.jobs.remove(oldest);
+        }
+        if let Some(parent) = job.parent {
+            *self.children.entry(parent).or_insert(0) += 1;
+        }
+        self.given.push((self.now, job.slug.clone()));
+        self.jobs.push(job);
+        true
     }
 
     fn take(&mut self, id: JobId, mv: Move) -> Expect {
@@ -401,15 +406,7 @@ impl ReferenceStateMachine for Lifecycle {
     type Transition = Cmd;
 
     fn init_state() -> BoxedStrategy<Model> {
-        Just(Model {
-            now: START_US,
-            minted: 0,
-            jobs: Vec::new(),
-            children: BTreeMap::new(),
-            given: Vec::new(),
-            expect: Expect::Nothing,
-        })
-        .boxed()
+        Just(Model::default()).boxed()
     }
 
     fn transitions(state: &Model) -> BoxedStrategy<Cmd> {
@@ -720,11 +717,14 @@ impl StateMachineTest for Lifecycle {
 }
 
 prop_state_machine! {
-    // Up to 200 commands, so a sequence often fills the 32 kept jobs and drops finished ones.
+    // The registry adds one row per accept. One core dispatch can add nine.
     #![proptest_config(ProptestConfig::with_cases(256))]
 
     #[test]
     fn the_registry_agrees_with_the_reference_model(sequential 1..200 => Lifecycle);
+
+    #[test]
+    fn the_core_agrees_with_the_reference_model(sequential 1..100 => Steps);
 }
 
 /// Names and keeps the `n`th job, of `title`, at the start of the clock.
@@ -742,20 +742,21 @@ fn finish(registry: &mut Registry, id: JobId) {
     registry.step(id, Step::Complete, at).expect("completed");
 }
 
-/// A slug is checked against seven days of jobs: one a week old is free again.
+/// The week starts at accept, even if the job ended later and the core restarted.
 #[test]
 fn a_slug_is_free_again_after_seven_days() {
     let mut registry = Registry::default();
-    let naming =
-        registry.naming(Some("the hello file"), JobKind::General, None, WallTime(START_US));
-    let naming = naming.expect("named");
-    assert_eq!(naming.slug, "hello-file", "the first");
-    registry.accept(job(id_of(1), naming, 0, 0, None, START_US)).expect("kept");
-    let soon = registry.naming(Some("the hello file"), JobKind::General, None, WallTime(START_US));
-    assert_eq!(soon.expect("named").slug, "hello-file-2", "taken within the week");
-    let later = WallTime(START_US + SLUG_WINDOW_US + 1);
-    let free = registry.naming(Some("the hello file"), JobKind::General, None, later);
-    assert_eq!(free.expect("named").slug, "hello-file", "free again after it");
+    let first = keep(&mut registry, 1, 0, None);
+    assert_eq!(registry.get(first).unwrap().slug, "hello-file", "the first");
+    registry.step(first, Step::Cancel, WallTime(START_US + MINUTE_US)).unwrap();
+    let resumed = Registry::resumed(registry.jobs().to_vec());
+    for jobs in [&registry, &resumed] {
+        let slug = |at| {
+            jobs.naming(Some("the hello file"), JobKind::General, None, WallTime(at)).unwrap().slug
+        };
+        assert_eq!(slug(START_US + SLUG_WINDOW_US), "hello-file-2", "held for seven days");
+        assert_eq!(slug(START_US + SLUG_WINDOW_US + 1), "hello-file", "free again after it");
+    }
 }
 
 /// A job dropped to make room keeps its slug for the week: its branch and its worktree folder

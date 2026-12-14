@@ -3,6 +3,42 @@ source: crates/eileen-contracts/tests/it/schemas.rs
 ---
 {
   "definitions": {
+    "ClickElementOutput": {
+      "description": "What `desktop_click_element` returns.",
+      "properties": {
+        "element": {
+          "description": "The element actually invoked, which can change after a selector match.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "foreground_changed": {
+          "description": "Whether the invocation changed the foreground window.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "element",
+        "foreground_changed"
+      ],
+      "type": "object"
+    },
+    "ClickOutput": {
+      "description": "What `desktop_click` returns.",
+      "properties": {
+        "clicks": {
+          "description": "Complete button presses and releases delivered to the target.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "clicks"
+      ],
+      "type": "object"
+    },
     "DesktopClick": {
       "description": "`desktop_click`. Tier 1, by arguments; takes the foreground.",
       "properties": {
@@ -420,6 +456,83 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       },
       "type": "object"
     },
+    "DragOutput": {
+      "description": "What `desktop_drag` returns.",
+      "properties": {
+        "end": {
+          "$ref": "#/$defs/Point",
+          "description": "The last point reached before completion or interruption."
+        }
+      },
+      "required": [
+        "end"
+      ],
+      "type": "object"
+    },
+    "ImageMapping": {
+      "description": "How to map a pixel in a capture to the virtual screen.",
+      "properties": {
+        "height": {
+          "description": "Height of the returned image in pixels.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "screen_rect": {
+          "$ref": "#/$defs/Rect",
+          "description": "The physical rectangle covered by the image, including its origin."
+        },
+        "width": {
+          "description": "Width of the returned image in pixels.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "screen_rect",
+        "width",
+        "height"
+      ],
+      "type": "object"
+    },
+    "IndexedElement": {
+      "description": "An element a later action can address by window and index.",
+      "properties": {
+        "index": {
+          "description": "The index accepted by `desktop_click_element` and the text tools.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "info": {
+          "$ref": "#/$defs/ElementInfo",
+          "description": "The element and the window it belongs to."
+        },
+        "parent": {
+          "description": "The parent index, when included in the tree.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "value": {
+          "description": "The value read back when available. Password fields never supply a value.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-eileen-text": "untrusted"
+        }
+      },
+      "required": [
+        "index",
+        "info"
+      ],
+      "type": "object"
+    },
     "InsertTarget": {
       "description": "Where inserted text goes.",
       "oneOf": [
@@ -483,6 +596,135 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         }
       ]
     },
+    "InsertTextOutput": {
+      "description": "What `desktop_insert_text` returns. Dictation records the length and category only.",
+      "properties": {
+        "category": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FieldCategory"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The kind of field, when known."
+        },
+        "chars": {
+          "description": "Characters inserted.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "element": {
+          "description": "The element index when known.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "verified": {
+          "description": "Whether a read-back confirmed the insertion.",
+          "type": "boolean"
+        },
+        "window": {
+          "$ref": "#/$defs/WindowRef",
+          "description": "The window that received the insertion, even for a focused target."
+        }
+      },
+      "required": [
+        "window",
+        "chars",
+        "verified"
+      ],
+      "type": "object"
+    },
+    "LaunchAppOutput": {
+      "description": "What `desktop_launch_app` returns.",
+      "properties": {
+        "candidates": {
+          "description": "Ranked choices when resolving a name without launching.",
+          "items": {
+            "$ref": "#/$defs/LaunchCandidate"
+          },
+          "type": "array"
+        },
+        "newly_opened": {
+          "description": "True only if this call opened the window. Undo must never close a reused window.",
+          "type": "boolean"
+        },
+        "previous_foreground": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WindowRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The foreground to restore after activation, if any."
+        },
+        "window": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WindowRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The main window once ready, or `None` for a dry run or an ambiguous match."
+        }
+      },
+      "required": [
+        "newly_opened",
+        "candidates"
+      ],
+      "type": "object"
+    },
+    "LaunchCandidate": {
+      "description": "One match in the app index.",
+      "properties": {
+        "id": {
+          "description": "The app id, which can be a path inside the user's profile.",
+          "type": "string",
+          "x-eileen-text": "personal"
+        },
+        "name": {
+          "description": "The name the app supplied to the launcher.",
+          "type": "string",
+          "x-eileen-text": "untrusted"
+        },
+        "score": {
+          "description": "How well the app matched, higher first.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "score"
+      ],
+      "type": "object"
+    },
+    "LookOutput": {
+      "description": "What `desktop_look` records for its one image.",
+      "properties": {
+        "mapping": {
+          "$ref": "#/$defs/ImageMapping",
+          "description": "The mapping stated in the text beside the image."
+        }
+      },
+      "required": [
+        "mapping"
+      ],
+      "type": "object"
+    },
     "MouseButton": {
       "description": "A mouse button.",
       "oneOf": [
@@ -502,6 +744,98 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "string"
         }
       ]
+    },
+    "PressKeysOutput": {
+      "description": "What `desktop_press_keys` returns.",
+      "properties": {
+        "events_sent": {
+          "description": "Key events sent before completion or interruption.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "events_sent"
+      ],
+      "type": "object"
+    },
+    "ScreenshotOutput": {
+      "description": "What `desktop_screenshot` records for its image.",
+      "properties": {
+        "mapping": {
+          "$ref": "#/$defs/ImageMapping",
+          "description": "The mapping stated in the text beside the image."
+        },
+        "marks": {
+          "description": "Number of element marks drawn on the image.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "mapping",
+        "marks"
+      ],
+      "type": "object"
+    },
+    "ScrollOutput": {
+      "description": "What `desktop_scroll` returns.",
+      "properties": {
+        "dx": {
+          "description": "Horizontal wheel delta sent.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "dy": {
+          "description": "Vertical wheel delta sent.",
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "dx",
+        "dy"
+      ],
+      "type": "object"
+    },
+    "SelectionOutput": {
+      "description": "What `desktop_selection` returns.",
+      "properties": {
+        "selection": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Selection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The text and its source, if anything was selected."
+        }
+      },
+      "type": "object"
+    },
+    "SetValueOutput": {
+      "description": "What `desktop_set_value` returns.",
+      "properties": {
+        "element": {
+          "description": "The element whose value was replaced.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "verified": {
+          "description": "Whether the read-back matched the requested value.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "element",
+        "verified"
+      ],
+      "type": "object"
     },
     "ShotTarget": {
       "description": "What a screenshot captures.",
@@ -653,6 +987,71 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         }
       ]
     },
+    "StateOutput": {
+      "description": "What `desktop_state` returns.",
+      "properties": {
+        "delta": {
+          "$ref": "#/$defs/DesktopDelta",
+          "description": "The sequence to use for the next call and the changes since `since_seq`, if requested."
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DesktopState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The cached snapshot, or `None` when only changes were requested."
+        }
+      },
+      "required": [
+        "delta"
+      ],
+      "type": "object"
+    },
+    "TreeOutput": {
+      "description": "What `desktop_tree` returns.",
+      "properties": {
+        "elements": {
+          "description": "Matching elements, parents before children.",
+          "items": {
+            "$ref": "#/$defs/IndexedElement"
+          },
+          "type": "array"
+        },
+        "truncated": {
+          "description": "Whether a limit cut the tree short.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "elements",
+        "truncated"
+      ],
+      "type": "object"
+    },
+    "TypeTextOutput": {
+      "description": "What `desktop_type_text` returns.",
+      "properties": {
+        "chars": {
+          "description": "Characters typed.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "verified": {
+          "description": "Whether the read-back matched the text.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "chars",
+        "verified"
+      ],
+      "type": "object"
+    },
     "VolumeAction": {
       "description": "What `desktop_volume` does.",
       "oneOf": [
@@ -725,6 +1124,81 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "string"
         }
       ]
+    },
+    "VolumeGetOutput": {
+      "description": "What `desktop_volume` `get` returns. The two fields of `eileen_platform::VolumeState`\ntravel together so undo can restore a muted output without losing its volume.",
+      "properties": {
+        "muted": {
+          "description": "Whether the output is muted.",
+          "type": "boolean"
+        },
+        "percent": {
+          "description": "Master volume, 0 to 100.",
+          "format": "uint8",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "percent",
+        "muted"
+      ],
+      "type": "object"
+    },
+    "VolumeMuteOutput": {
+      "description": "What `desktop_volume` `mute` returns.",
+      "properties": {
+        "current": {
+          "$ref": "#/$defs/VolumeGetOutput",
+          "description": "The state read back after muting or unmuting."
+        },
+        "previous": {
+          "$ref": "#/$defs/VolumeGetOutput",
+          "description": "The state to restore on undo."
+        }
+      },
+      "required": [
+        "current",
+        "previous"
+      ],
+      "type": "object"
+    },
+    "VolumeSetOutput": {
+      "description": "What `desktop_volume` `set` returns.",
+      "properties": {
+        "current": {
+          "$ref": "#/$defs/VolumeGetOutput",
+          "description": "The state read back after setting the volume."
+        },
+        "previous": {
+          "$ref": "#/$defs/VolumeGetOutput",
+          "description": "The state to restore on undo."
+        }
+      },
+      "required": [
+        "current",
+        "previous"
+      ],
+      "type": "object"
+    },
+    "VolumeStepOutput": {
+      "description": "What `desktop_volume` `step` returns.",
+      "properties": {
+        "current": {
+          "$ref": "#/$defs/VolumeGetOutput",
+          "description": "The state read back after the step."
+        },
+        "previous": {
+          "$ref": "#/$defs/VolumeGetOutput",
+          "description": "The state to restore even if the step reached 0 or 100."
+        }
+      },
+      "required": [
+        "current",
+        "previous"
+      ],
+      "type": "object"
     },
     "WaitCondition": {
       "description": "What `desktop_wait_for` waits for.",
@@ -829,6 +1303,77 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           },
           "required": [
             "foreground"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "WaitForOutput": {
+      "description": "What `desktop_wait_for` returns.",
+      "properties": {
+        "matched": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WaitMatch"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The match, or `None` if the deadline passed."
+        }
+      },
+      "type": "object"
+    },
+    "WaitMatch": {
+      "description": "The observation that satisfied a wait.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "A window opened or took the foreground.",
+          "properties": {
+            "window": {
+              "$ref": "#/$defs/WindowInfo"
+            }
+          },
+          "required": [
+            "window"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A selector matched an element.",
+          "properties": {
+            "element": {
+              "$ref": "#/$defs/IndexedElement"
+            }
+          },
+          "required": [
+            "element"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The requested window closed, so there is no live window to return.",
+          "properties": {
+            "window_closed": {
+              "properties": {
+                "hwnd": {
+                  "description": "The handle that disappeared.",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "hwnd"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "window_closed"
           ],
           "type": "object"
         }
@@ -949,6 +1494,238 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "object"
         }
       ]
+    },
+    "WindowCloseOutput": {
+      "description": "What `desktop_window` `close` returns.",
+      "properties": {
+        "closed": {
+          "description": "Whether it closed. An unsaved document may still have a prompt open.",
+          "type": "boolean"
+        },
+        "window": {
+          "$ref": "#/$defs/WindowRef",
+          "description": "The window asked to close."
+        }
+      },
+      "required": [
+        "window",
+        "closed"
+      ],
+      "type": "object"
+    },
+    "WindowFocusOutput": {
+      "description": "What `desktop_window` `focus` returns.",
+      "properties": {
+        "previous_foreground": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WindowRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The previous foreground window, if any."
+        },
+        "window": {
+          "$ref": "#/$defs/WindowRef",
+          "description": "The window that took the foreground."
+        }
+      },
+      "required": [
+        "window"
+      ],
+      "type": "object"
+    },
+    "WindowMaximizeOutput": {
+      "description": "What `desktop_window` `maximize` returns.",
+      "properties": {
+        "previous_rect": {
+          "$ref": "#/$defs/Rect",
+          "description": "The frame to restore on undo."
+        },
+        "previous_state": {
+          "$ref": "#/$defs/WindowState",
+          "description": "The state to restore after putting back the previous frame."
+        },
+        "rect": {
+          "$ref": "#/$defs/Rect",
+          "description": "The frame after maximizing."
+        },
+        "window": {
+          "$ref": "#/$defs/WindowRef",
+          "description": "The maximized window."
+        }
+      },
+      "required": [
+        "window",
+        "rect",
+        "previous_state",
+        "previous_rect"
+      ],
+      "type": "object"
+    },
+    "WindowMinimizeOutput": {
+      "description": "What `desktop_window` `minimize` returns.",
+      "properties": {
+        "previous_state": {
+          "$ref": "#/$defs/WindowState",
+          "description": "Its state before the call, so undo leaves an already minimized window alone."
+        },
+        "was_maximized": {
+          "description": "Whether restoring it should maximize it again.",
+          "type": "boolean"
+        },
+        "window": {
+          "$ref": "#/$defs/WindowRef",
+          "description": "The minimized window."
+        }
+      },
+      "required": [
+        "window",
+        "previous_state",
+        "was_maximized"
+      ],
+      "type": "object"
+    },
+    "WindowMoveOutput": {
+      "description": "What `desktop_window` `move` returns.",
+      "properties": {
+        "previous_rect": {
+          "$ref": "#/$defs/Rect",
+          "description": "The frame to restore on undo."
+        },
+        "previous_state": {
+          "$ref": "#/$defs/WindowState",
+          "description": "The state to restore after putting back the previous frame."
+        },
+        "rect": {
+          "$ref": "#/$defs/Rect",
+          "description": "The frame the window actually took."
+        },
+        "window": {
+          "$ref": "#/$defs/WindowRef",
+          "description": "The moved window."
+        }
+      },
+      "required": [
+        "window",
+        "rect",
+        "previous_state",
+        "previous_rect"
+      ],
+      "type": "object"
+    },
+    "WindowRestoreOutput": {
+      "description": "What `desktop_window` `restore` returns.",
+      "properties": {
+        "previous_state": {
+          "$ref": "#/$defs/WindowState",
+          "description": "Whether undo should minimize, maximize or leave the window as it is."
+        },
+        "rect": {
+          "$ref": "#/$defs/Rect",
+          "description": "The restored frame."
+        },
+        "window": {
+          "$ref": "#/$defs/WindowRef",
+          "description": "The restored window."
+        }
+      },
+      "required": [
+        "window",
+        "rect",
+        "previous_state"
+      ],
+      "type": "object"
+    },
+    "WindowShowOutput": {
+      "description": "What `desktop_window` `show` returns.",
+      "properties": {
+        "previous_foreground": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WindowRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The foreground window that Back restores, if any."
+        },
+        "window": {
+          "$ref": "#/$defs/WindowRef",
+          "description": "The window brought forward."
+        }
+      },
+      "required": [
+        "window"
+      ],
+      "type": "object"
+    },
+    "WindowSnapOutput": {
+      "description": "What `desktop_window` `snap` returns.",
+      "properties": {
+        "previous_rect": {
+          "$ref": "#/$defs/Rect",
+          "description": "The frame to restore on undo."
+        },
+        "previous_state": {
+          "$ref": "#/$defs/WindowState",
+          "description": "The state to restore after putting back the previous frame."
+        },
+        "rect": {
+          "$ref": "#/$defs/Rect",
+          "description": "The frame the window actually took."
+        },
+        "window": {
+          "$ref": "#/$defs/WindowRef",
+          "description": "The snapped window."
+        }
+      },
+      "required": [
+        "window",
+        "rect",
+        "previous_state",
+        "previous_rect"
+      ],
+      "type": "object"
+    },
+    "WindowState": {
+      "description": "The state before a window action. The restored frame alone cannot identify that state.",
+      "oneOf": [
+        {
+          "const": "normal",
+          "description": "The window was in its normal frame.",
+          "type": "string"
+        },
+        {
+          "const": "minimized",
+          "description": "The window was minimized.",
+          "type": "string"
+        },
+        {
+          "const": "maximized",
+          "description": "The window was maximized.",
+          "type": "string"
+        }
+      ]
+    },
+    "WindowsOutput": {
+      "description": "What `desktop_windows` returns.",
+      "properties": {
+        "windows": {
+          "description": "Matching top-level windows, front to back.",
+          "items": {
+            "$ref": "#/$defs/WindowInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "windows"
+      ],
+      "type": "object"
     }
   },
   "tool_inputs": {
@@ -2263,6 +3040,2856 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       },
       "title": "DesktopWindows",
       "type": "object"
+    }
+  },
+  "tool_outputs": {
+    "desktop_click": {
+      "": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_click` returns.",
+        "properties": {
+          "clicks": {
+            "description": "Complete button presses and releases delivered to the target.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "clicks"
+        ],
+        "title": "ClickOutput",
+        "type": "object"
+      }
+    },
+    "desktop_click_element": {
+      "": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_click_element` returns.",
+        "properties": {
+          "element": {
+            "description": "The element actually invoked, which can change after a selector match.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "foreground_changed": {
+            "description": "Whether the invocation changed the foreground window.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "element",
+          "foreground_changed"
+        ],
+        "title": "ClickElementOutput",
+        "type": "object"
+      }
+    },
+    "desktop_drag": {
+      "": {
+        "$defs": {
+          "Point": {
+            "description": "A point in physical virtual-screen pixels.",
+            "properties": {
+              "x": {
+                "description": "Horizontal position.",
+                "format": "int32",
+                "type": "integer"
+              },
+              "y": {
+                "description": "Vertical position.",
+                "format": "int32",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_drag` returns.",
+        "properties": {
+          "end": {
+            "$ref": "#/$defs/Point",
+            "description": "The last point reached before completion or interruption."
+          }
+        },
+        "required": [
+          "end"
+        ],
+        "title": "DragOutput",
+        "type": "object"
+      }
+    },
+    "desktop_insert_text": {
+      "": {
+        "$defs": {
+          "FieldCategory": {
+            "description": "What kind of field text goes into, for dictation and insertion.",
+            "oneOf": [
+              {
+                "const": "plain",
+                "description": "Plain text.",
+                "type": "string"
+              },
+              {
+                "const": "email",
+                "description": "An e-mail.",
+                "type": "string"
+              },
+              {
+                "const": "chat",
+                "description": "A chat message.",
+                "type": "string"
+              },
+              {
+                "const": "document",
+                "description": "A document.",
+                "type": "string"
+              },
+              {
+                "const": "code",
+                "description": "Source code.",
+                "type": "string"
+              },
+              {
+                "const": "terminal",
+                "description": "A terminal.",
+                "type": "string"
+              },
+              {
+                "const": "search",
+                "description": "A search box.",
+                "type": "string"
+              },
+              {
+                "const": "form",
+                "description": "A form field.",
+                "type": "string"
+              }
+            ]
+          },
+          "WindowRef": {
+            "description": "A window, by handle and process.",
+            "properties": {
+              "hwnd": {
+                "description": "Its handle.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "pid": {
+                "description": "Its process id.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "hwnd",
+              "pid"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_insert_text` returns. Dictation records the length and category only.",
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FieldCategory"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind of field, when known."
+          },
+          "chars": {
+            "description": "Characters inserted.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "element": {
+            "description": "The element index when known.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "verified": {
+            "description": "Whether a read-back confirmed the insertion.",
+            "type": "boolean"
+          },
+          "window": {
+            "$ref": "#/$defs/WindowRef",
+            "description": "The window that received the insertion, even for a focused target."
+          }
+        },
+        "required": [
+          "window",
+          "chars",
+          "verified"
+        ],
+        "title": "InsertTextOutput",
+        "type": "object"
+      }
+    },
+    "desktop_launch_app": {
+      "": {
+        "$defs": {
+          "LaunchCandidate": {
+            "description": "One match in the app index.",
+            "properties": {
+              "id": {
+                "description": "The app id, which can be a path inside the user's profile.",
+                "type": "string",
+                "x-eileen-text": "personal"
+              },
+              "name": {
+                "description": "The name the app supplied to the launcher.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              },
+              "score": {
+                "description": "How well the app matched, higher first.",
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "score"
+            ],
+            "type": "object"
+          },
+          "WindowRef": {
+            "description": "A window, by handle and process.",
+            "properties": {
+              "hwnd": {
+                "description": "Its handle.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "pid": {
+                "description": "Its process id.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "hwnd",
+              "pid"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_launch_app` returns.",
+        "properties": {
+          "candidates": {
+            "description": "Ranked choices when resolving a name without launching.",
+            "items": {
+              "$ref": "#/$defs/LaunchCandidate"
+            },
+            "type": "array"
+          },
+          "newly_opened": {
+            "description": "True only if this call opened the window. Undo must never close a reused window.",
+            "type": "boolean"
+          },
+          "previous_foreground": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/WindowRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The foreground to restore after activation, if any."
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/WindowRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The main window once ready, or `None` for a dry run or an ambiguous match."
+          }
+        },
+        "required": [
+          "newly_opened",
+          "candidates"
+        ],
+        "title": "LaunchAppOutput",
+        "type": "object"
+      }
+    },
+    "desktop_look": {
+      "": {
+        "$defs": {
+          "ImageMapping": {
+            "description": "How to map a pixel in a capture to the virtual screen.",
+            "properties": {
+              "height": {
+                "description": "Height of the returned image in pixels.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "screen_rect": {
+                "$ref": "#/$defs/Rect",
+                "description": "The physical rectangle covered by the image, including its origin."
+              },
+              "width": {
+                "description": "Width of the returned image in pixels.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "screen_rect",
+              "width",
+              "height"
+            ],
+            "type": "object"
+          },
+          "Rect": {
+            "description": "A rectangle in physical virtual-screen pixels.",
+            "properties": {
+              "h": {
+                "description": "Height.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "w": {
+                "description": "Width.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "x": {
+                "description": "Left edge.",
+                "format": "int32",
+                "type": "integer"
+              },
+              "y": {
+                "description": "Top edge.",
+                "format": "int32",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "w",
+              "h"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_look` records for its one image.",
+        "properties": {
+          "mapping": {
+            "$ref": "#/$defs/ImageMapping",
+            "description": "The mapping stated in the text beside the image."
+          }
+        },
+        "required": [
+          "mapping"
+        ],
+        "title": "LookOutput",
+        "type": "object"
+      }
+    },
+    "desktop_press_keys": {
+      "": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_press_keys` returns.",
+        "properties": {
+          "events_sent": {
+            "description": "Key events sent before completion or interruption.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "events_sent"
+        ],
+        "title": "PressKeysOutput",
+        "type": "object"
+      }
+    },
+    "desktop_screenshot": {
+      "": {
+        "$defs": {
+          "ImageMapping": {
+            "description": "How to map a pixel in a capture to the virtual screen.",
+            "properties": {
+              "height": {
+                "description": "Height of the returned image in pixels.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "screen_rect": {
+                "$ref": "#/$defs/Rect",
+                "description": "The physical rectangle covered by the image, including its origin."
+              },
+              "width": {
+                "description": "Width of the returned image in pixels.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "screen_rect",
+              "width",
+              "height"
+            ],
+            "type": "object"
+          },
+          "Rect": {
+            "description": "A rectangle in physical virtual-screen pixels.",
+            "properties": {
+              "h": {
+                "description": "Height.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "w": {
+                "description": "Width.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "x": {
+                "description": "Left edge.",
+                "format": "int32",
+                "type": "integer"
+              },
+              "y": {
+                "description": "Top edge.",
+                "format": "int32",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "w",
+              "h"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_screenshot` records for its image.",
+        "properties": {
+          "mapping": {
+            "$ref": "#/$defs/ImageMapping",
+            "description": "The mapping stated in the text beside the image."
+          },
+          "marks": {
+            "description": "Number of element marks drawn on the image.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mapping",
+          "marks"
+        ],
+        "title": "ScreenshotOutput",
+        "type": "object"
+      }
+    },
+    "desktop_scroll": {
+      "": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_scroll` returns.",
+        "properties": {
+          "dx": {
+            "description": "Horizontal wheel delta sent.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "dy": {
+            "description": "Vertical wheel delta sent.",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dx",
+          "dy"
+        ],
+        "title": "ScrollOutput",
+        "type": "object"
+      }
+    },
+    "desktop_selection": {
+      "": {
+        "$defs": {
+          "Selection": {
+            "description": "The user's selection.",
+            "properties": {
+              "source": {
+                "$ref": "#/$defs/SelectionSource",
+                "description": "Where it came from."
+              },
+              "text": {
+                "description": "The text, at most 4,000 characters.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              }
+            },
+            "required": [
+              "text",
+              "source"
+            ],
+            "type": "object"
+          },
+          "SelectionSource": {
+            "description": "Where a selection's text came from.",
+            "oneOf": [
+              {
+                "const": "text_pattern",
+                "description": "The element's UI Automation text pattern.",
+                "type": "string"
+              },
+              {
+                "const": "clipboard_fallback",
+                "description": "The clipboard, only when the request refers to something copied, never from clipboard\ndata marked for exclusion from monitoring or history, and always after the Redactor.",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_selection` returns.",
+        "properties": {
+          "selection": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Selection"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The text and its source, if anything was selected."
+          }
+        },
+        "title": "SelectionOutput",
+        "type": "object"
+      }
+    },
+    "desktop_set_value": {
+      "": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_set_value` returns.",
+        "properties": {
+          "element": {
+            "description": "The element whose value was replaced.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "verified": {
+            "description": "Whether the read-back matched the requested value.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "element",
+          "verified"
+        ],
+        "title": "SetValueOutput",
+        "type": "object"
+      }
+    },
+    "desktop_state": {
+      "": {
+        "$defs": {
+          "DesktopChange": {
+            "description": "One change to the desktop.",
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "description": "A window opened.",
+                "properties": {
+                  "window_opened": {
+                    "$ref": "#/$defs/WindowInfo"
+                  }
+                },
+                "required": [
+                  "window_opened"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "A window changed (moved, renamed, minimized, cloaked).",
+                "properties": {
+                  "window_changed": {
+                    "$ref": "#/$defs/WindowInfo"
+                  }
+                },
+                "required": [
+                  "window_changed"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "A window closed.",
+                "properties": {
+                  "window_closed": {
+                    "properties": {
+                      "hwnd": {
+                        "description": "The window.",
+                        "format": "int64",
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "hwnd"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "window_closed"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "The foreground window changed.",
+                "properties": {
+                  "foreground": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/WindowRef"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "foreground"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "The focused element changed.",
+                "properties": {
+                  "focus": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/ElementInfo"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "focus"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "The selection changed.",
+                "properties": {
+                  "selection": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Selection"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "selection"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "The caret moved.",
+                "properties": {
+                  "caret": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Rect"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "caret"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "The monitors changed.",
+                "properties": {
+                  "monitors": {
+                    "items": {
+                      "$ref": "#/$defs/Monitor"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "monitors"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "The presentation state changed.",
+                "properties": {
+                  "presentation": {
+                    "$ref": "#/$defs/PresentationState"
+                  }
+                },
+                "required": [
+                  "presentation"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Another app started or stopped using the microphone.",
+                "properties": {
+                  "mic_in_use_elsewhere": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "mic_in_use_elsewhere"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "The user referred to something.",
+                "properties": {
+                  "reference": {
+                    "$ref": "#/$defs/Reference"
+                  }
+                },
+                "required": [
+                  "reference"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "DesktopDelta": {
+            "description": "A change to the desktop, from the desktop server's event hooks.",
+            "properties": {
+              "changes": {
+                "description": "The changes, in order.",
+                "items": {
+                  "$ref": "#/$defs/DesktopChange"
+                },
+                "type": "array"
+              },
+              "seq": {
+                "description": "The desktop server's own order.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "seq",
+              "changes"
+            ],
+            "type": "object"
+          },
+          "DesktopState": {
+            "description": "A snapshot of the desktop.",
+            "properties": {
+              "captured_at": {
+                "$ref": "#/$defs/WallTime",
+                "description": "When it was captured."
+              },
+              "caret": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Rect"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The text caret."
+              },
+              "degraded": {
+                "description": "Fields that timed out or are stale: unknown, not empty.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "focused_element": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/ElementInfo"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The focused element."
+              },
+              "foreground": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/WindowRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The foreground window."
+              },
+              "mic_in_use_elsewhere": {
+                "description": "Whether another app is using the microphone.",
+                "type": "boolean"
+              },
+              "monitors": {
+                "description": "The monitors.",
+                "items": {
+                  "$ref": "#/$defs/Monitor"
+                },
+                "type": "array"
+              },
+              "now_playing": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/MediaState"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Merged in by the core from `pc.apps`."
+              },
+              "presentation": {
+                "$ref": "#/$defs/PresentationState",
+                "description": "Whether the user is presenting, recording or in quiet hours."
+              },
+              "recent_references": {
+                "description": "What the user referred to recently, at most 8, newest first.",
+                "items": {
+                  "$ref": "#/$defs/Reference"
+                },
+                "type": "array"
+              },
+              "selection": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Selection"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The user's selection."
+              },
+              "windows": {
+                "description": "The top-level windows, in z-order.",
+                "items": {
+                  "$ref": "#/$defs/WindowInfo"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "captured_at",
+              "monitors",
+              "windows",
+              "recent_references",
+              "presentation",
+              "mic_in_use_elsewhere",
+              "degraded"
+            ],
+            "type": "object"
+          },
+          "ElementInfo": {
+            "description": "One UI Automation element.",
+            "properties": {
+              "automation_id": {
+                "description": "Its automation id, when the app set one. Untrusted: in Chromium, Firefox and Electron\napps it is the DOM element's `id`, which any page sets.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              },
+              "control_type": {
+                "description": "Its control type, for example `Edit`.",
+                "type": "string"
+              },
+              "is_password": {
+                "description": "Whether it is a password field.",
+                "type": "boolean"
+              },
+              "name": {
+                "description": "Its name.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              },
+              "patterns": {
+                "description": "The UI Automation patterns it supports.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "rect": {
+                "$ref": "#/$defs/Rect",
+                "description": "Its bounds."
+              },
+              "window": {
+                "$ref": "#/$defs/WindowRef",
+                "description": "Its window."
+              }
+            },
+            "required": [
+              "control_type",
+              "name",
+              "rect",
+              "patterns",
+              "is_password",
+              "window"
+            ],
+            "type": "object"
+          },
+          "MediaState": {
+            "description": "A media session (the system's media transport controls).",
+            "properties": {
+              "app": {
+                "description": "The app that owns it.",
+                "type": "string"
+              },
+              "artist": {
+                "description": "Who made it.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              },
+              "duration_s": {
+                "description": "The length, seconds.",
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "playing": {
+                "description": "Whether it is playing.",
+                "type": "boolean"
+              },
+              "position_s": {
+                "description": "The position, seconds.",
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "session": {
+                "description": "The session's id.",
+                "type": "string"
+              },
+              "title": {
+                "description": "What is playing.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              }
+            },
+            "required": [
+              "session",
+              "app",
+              "title",
+              "playing"
+            ],
+            "type": "object"
+          },
+          "Monitor": {
+            "description": "One monitor.",
+            "properties": {
+              "device_path": {
+                "description": "Its device path, for example `\\\\.\\DISPLAY1`.",
+                "type": "string"
+              },
+              "dpi": {
+                "description": "Its DPI.",
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "friendly_name": {
+                "description": "Its name from the display's own data.",
+                "type": "string"
+              },
+              "is_primary": {
+                "description": "Whether it is the primary monitor.",
+                "type": "boolean"
+              },
+              "ordinal": {
+                "description": "\"screen two\": its ordinal, left to right from 1.",
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "rect": {
+                "$ref": "#/$defs/Rect",
+                "description": "Its bounds."
+              },
+              "work_rect": {
+                "$ref": "#/$defs/Rect",
+                "description": "Its bounds without the taskbar."
+              }
+            },
+            "required": [
+              "ordinal",
+              "device_path",
+              "friendly_name",
+              "rect",
+              "work_rect",
+              "dpi",
+              "is_primary"
+            ],
+            "type": "object"
+          },
+          "PresentationState": {
+            "description": "Whether the user is presenting, recording or in quiet hours.",
+            "oneOf": [
+              {
+                "const": "normal",
+                "description": "Nothing special.",
+                "type": "string"
+              },
+              {
+                "const": "busy",
+                "description": "The shell reports the user busy.",
+                "type": "string"
+              },
+              {
+                "const": "full_screen",
+                "description": "A full-screen app.",
+                "type": "string"
+              },
+              {
+                "const": "presentation",
+                "description": "Presentation mode.",
+                "type": "string"
+              },
+              {
+                "const": "recording",
+                "description": "An app of the recorder category runs.",
+                "type": "string"
+              },
+              {
+                "const": "quiet_hours",
+                "description": "Quiet hours.",
+                "type": "string"
+              }
+            ]
+          },
+          "Rect": {
+            "description": "A rectangle in physical virtual-screen pixels.",
+            "properties": {
+              "h": {
+                "description": "Height.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "w": {
+                "description": "Width.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "x": {
+                "description": "Left edge.",
+                "format": "int32",
+                "type": "integer"
+              },
+              "y": {
+                "description": "Top edge.",
+                "format": "int32",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "w",
+              "h"
+            ],
+            "type": "object"
+          },
+          "Reference": {
+            "description": "Something the user referred to.",
+            "properties": {
+              "at": {
+                "$ref": "#/$defs/WallTime",
+                "description": "When the user referred to it."
+              },
+              "kind": {
+                "$ref": "#/$defs/ReferenceKind",
+                "description": "What kind of thing."
+              },
+              "label": {
+                "description": "What it is called on screen.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              },
+              "path": {
+                "description": "Its path, for a file.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "personal"
+              },
+              "window": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/WindowRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Its window, when it has one."
+              }
+            },
+            "required": [
+              "kind",
+              "label",
+              "at"
+            ],
+            "type": "object"
+          },
+          "ReferenceKind": {
+            "description": "The kinds of thing a reference names.",
+            "oneOf": [
+              {
+                "const": "window",
+                "description": "A window.",
+                "type": "string"
+              },
+              {
+                "const": "element",
+                "description": "An element.",
+                "type": "string"
+              },
+              {
+                "const": "file",
+                "description": "A file.",
+                "type": "string"
+              },
+              {
+                "const": "selection",
+                "description": "A selection.",
+                "type": "string"
+              },
+              {
+                "const": "media",
+                "description": "Media.",
+                "type": "string"
+              }
+            ]
+          },
+          "Selection": {
+            "description": "The user's selection.",
+            "properties": {
+              "source": {
+                "$ref": "#/$defs/SelectionSource",
+                "description": "Where it came from."
+              },
+              "text": {
+                "description": "The text, at most 4,000 characters.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              }
+            },
+            "required": [
+              "text",
+              "source"
+            ],
+            "type": "object"
+          },
+          "SelectionSource": {
+            "description": "Where a selection's text came from.",
+            "oneOf": [
+              {
+                "const": "text_pattern",
+                "description": "The element's UI Automation text pattern.",
+                "type": "string"
+              },
+              {
+                "const": "clipboard_fallback",
+                "description": "The clipboard, only when the request refers to something copied, never from clipboard\ndata marked for exclusion from monitoring or history, and always after the Redactor.",
+                "type": "string"
+              }
+            ]
+          },
+          "WallTime": {
+            "description": "Microseconds since the Unix epoch, UTC",
+            "format": "int64",
+            "type": "integer"
+          },
+          "WindowInfo": {
+            "description": "One top-level window.",
+            "properties": {
+              "class": {
+                "description": "Its window class.",
+                "type": "string"
+              },
+              "exe_version": {
+                "description": "Its executable's file version.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "frame_rect": {
+                "$ref": "#/$defs/Rect",
+                "description": "Its frame."
+              },
+              "hwnd": {
+                "description": "Its handle (an `i64`, because `HWND` is not `Send`).",
+                "format": "int64",
+                "type": "integer"
+              },
+              "is_cloaked": {
+                "description": "Whether it is cloaked (on another virtual desktop, or hidden by the shell).",
+                "type": "boolean"
+              },
+              "is_eileen": {
+                "description": "Whether it is one of Eileen's own windows.",
+                "type": "boolean"
+              },
+              "is_foreground": {
+                "description": "Whether it is the foreground window.",
+                "type": "boolean"
+              },
+              "is_minimized": {
+                "description": "Whether it is minimized.",
+                "type": "boolean"
+              },
+              "is_private": {
+                "description": "Whether it is a private browser window or a private app.",
+                "type": "boolean"
+              },
+              "monitor_ordinal": {
+                "description": "The monitor it is mostly on.",
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "pid": {
+                "description": "Its process id.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "process": {
+                "description": "Its process name.",
+                "type": "string"
+              },
+              "title": {
+                "description": "Its title.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              },
+              "url_host": {
+                "description": "A browser window's page host from its address bar over UI Automation; `None` for other\nwindows, and for a browser window whose bar could not be read. For a private window it\nserves only the URL rule and is never shown or stored.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "personal"
+              },
+              "z_order": {
+                "description": "Its z-order, 0 at the top.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "hwnd",
+              "pid",
+              "process",
+              "title",
+              "class",
+              "frame_rect",
+              "z_order",
+              "is_minimized",
+              "is_cloaked",
+              "is_foreground",
+              "is_eileen",
+              "is_private"
+            ],
+            "type": "object"
+          },
+          "WindowRef": {
+            "description": "A window, by handle and process.",
+            "properties": {
+              "hwnd": {
+                "description": "Its handle.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "pid": {
+                "description": "Its process id.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "hwnd",
+              "pid"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_state` returns.",
+        "properties": {
+          "delta": {
+            "$ref": "#/$defs/DesktopDelta",
+            "description": "The sequence to use for the next call and the changes since `since_seq`, if requested."
+          },
+          "state": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DesktopState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The cached snapshot, or `None` when only changes were requested."
+          }
+        },
+        "required": [
+          "delta"
+        ],
+        "title": "StateOutput",
+        "type": "object"
+      }
+    },
+    "desktop_tree": {
+      "": {
+        "$defs": {
+          "ElementInfo": {
+            "description": "One UI Automation element.",
+            "properties": {
+              "automation_id": {
+                "description": "Its automation id, when the app set one. Untrusted: in Chromium, Firefox and Electron\napps it is the DOM element's `id`, which any page sets.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              },
+              "control_type": {
+                "description": "Its control type, for example `Edit`.",
+                "type": "string"
+              },
+              "is_password": {
+                "description": "Whether it is a password field.",
+                "type": "boolean"
+              },
+              "name": {
+                "description": "Its name.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              },
+              "patterns": {
+                "description": "The UI Automation patterns it supports.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "rect": {
+                "$ref": "#/$defs/Rect",
+                "description": "Its bounds."
+              },
+              "window": {
+                "$ref": "#/$defs/WindowRef",
+                "description": "Its window."
+              }
+            },
+            "required": [
+              "control_type",
+              "name",
+              "rect",
+              "patterns",
+              "is_password",
+              "window"
+            ],
+            "type": "object"
+          },
+          "IndexedElement": {
+            "description": "An element a later action can address by window and index.",
+            "properties": {
+              "index": {
+                "description": "The index accepted by `desktop_click_element` and the text tools.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "info": {
+                "$ref": "#/$defs/ElementInfo",
+                "description": "The element and the window it belongs to."
+              },
+              "parent": {
+                "description": "The parent index, when included in the tree.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "value": {
+                "description": "The value read back when available. Password fields never supply a value.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              }
+            },
+            "required": [
+              "index",
+              "info"
+            ],
+            "type": "object"
+          },
+          "Rect": {
+            "description": "A rectangle in physical virtual-screen pixels.",
+            "properties": {
+              "h": {
+                "description": "Height.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "w": {
+                "description": "Width.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "x": {
+                "description": "Left edge.",
+                "format": "int32",
+                "type": "integer"
+              },
+              "y": {
+                "description": "Top edge.",
+                "format": "int32",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "w",
+              "h"
+            ],
+            "type": "object"
+          },
+          "WindowRef": {
+            "description": "A window, by handle and process.",
+            "properties": {
+              "hwnd": {
+                "description": "Its handle.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "pid": {
+                "description": "Its process id.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "hwnd",
+              "pid"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_tree` returns.",
+        "properties": {
+          "elements": {
+            "description": "Matching elements, parents before children.",
+            "items": {
+              "$ref": "#/$defs/IndexedElement"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "description": "Whether a limit cut the tree short.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "elements",
+          "truncated"
+        ],
+        "title": "TreeOutput",
+        "type": "object"
+      }
+    },
+    "desktop_type_text": {
+      "": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_type_text` returns.",
+        "properties": {
+          "chars": {
+            "description": "Characters typed.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "verified": {
+            "description": "Whether the read-back matched the text.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "chars",
+          "verified"
+        ],
+        "title": "TypeTextOutput",
+        "type": "object"
+      }
+    },
+    "desktop_volume": {
+      "get": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_volume` `get` returns. The two fields of `eileen_platform::VolumeState`\ntravel together so undo can restore a muted output without losing its volume.",
+        "properties": {
+          "muted": {
+            "description": "Whether the output is muted.",
+            "type": "boolean"
+          },
+          "percent": {
+            "description": "Master volume, 0 to 100.",
+            "format": "uint8",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "percent",
+          "muted"
+        ],
+        "title": "VolumeGetOutput",
+        "type": "object"
+      },
+      "mute": {
+        "$defs": {
+          "VolumeGetOutput": {
+            "description": "What `desktop_volume` `get` returns. The two fields of `eileen_platform::VolumeState`\ntravel together so undo can restore a muted output without losing its volume.",
+            "properties": {
+              "muted": {
+                "description": "Whether the output is muted.",
+                "type": "boolean"
+              },
+              "percent": {
+                "description": "Master volume, 0 to 100.",
+                "format": "uint8",
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "percent",
+              "muted"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_volume` `mute` returns.",
+        "properties": {
+          "current": {
+            "$ref": "#/$defs/VolumeGetOutput",
+            "description": "The state read back after muting or unmuting."
+          },
+          "previous": {
+            "$ref": "#/$defs/VolumeGetOutput",
+            "description": "The state to restore on undo."
+          }
+        },
+        "required": [
+          "current",
+          "previous"
+        ],
+        "title": "VolumeMuteOutput",
+        "type": "object"
+      },
+      "set": {
+        "$defs": {
+          "VolumeGetOutput": {
+            "description": "What `desktop_volume` `get` returns. The two fields of `eileen_platform::VolumeState`\ntravel together so undo can restore a muted output without losing its volume.",
+            "properties": {
+              "muted": {
+                "description": "Whether the output is muted.",
+                "type": "boolean"
+              },
+              "percent": {
+                "description": "Master volume, 0 to 100.",
+                "format": "uint8",
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "percent",
+              "muted"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_volume` `set` returns.",
+        "properties": {
+          "current": {
+            "$ref": "#/$defs/VolumeGetOutput",
+            "description": "The state read back after setting the volume."
+          },
+          "previous": {
+            "$ref": "#/$defs/VolumeGetOutput",
+            "description": "The state to restore on undo."
+          }
+        },
+        "required": [
+          "current",
+          "previous"
+        ],
+        "title": "VolumeSetOutput",
+        "type": "object"
+      },
+      "step": {
+        "$defs": {
+          "VolumeGetOutput": {
+            "description": "What `desktop_volume` `get` returns. The two fields of `eileen_platform::VolumeState`\ntravel together so undo can restore a muted output without losing its volume.",
+            "properties": {
+              "muted": {
+                "description": "Whether the output is muted.",
+                "type": "boolean"
+              },
+              "percent": {
+                "description": "Master volume, 0 to 100.",
+                "format": "uint8",
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "percent",
+              "muted"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_volume` `step` returns.",
+        "properties": {
+          "current": {
+            "$ref": "#/$defs/VolumeGetOutput",
+            "description": "The state read back after the step."
+          },
+          "previous": {
+            "$ref": "#/$defs/VolumeGetOutput",
+            "description": "The state to restore even if the step reached 0 or 100."
+          }
+        },
+        "required": [
+          "current",
+          "previous"
+        ],
+        "title": "VolumeStepOutput",
+        "type": "object"
+      }
+    },
+    "desktop_wait_for": {
+      "": {
+        "$defs": {
+          "ElementInfo": {
+            "description": "One UI Automation element.",
+            "properties": {
+              "automation_id": {
+                "description": "Its automation id, when the app set one. Untrusted: in Chromium, Firefox and Electron\napps it is the DOM element's `id`, which any page sets.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              },
+              "control_type": {
+                "description": "Its control type, for example `Edit`.",
+                "type": "string"
+              },
+              "is_password": {
+                "description": "Whether it is a password field.",
+                "type": "boolean"
+              },
+              "name": {
+                "description": "Its name.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              },
+              "patterns": {
+                "description": "The UI Automation patterns it supports.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "rect": {
+                "$ref": "#/$defs/Rect",
+                "description": "Its bounds."
+              },
+              "window": {
+                "$ref": "#/$defs/WindowRef",
+                "description": "Its window."
+              }
+            },
+            "required": [
+              "control_type",
+              "name",
+              "rect",
+              "patterns",
+              "is_password",
+              "window"
+            ],
+            "type": "object"
+          },
+          "IndexedElement": {
+            "description": "An element a later action can address by window and index.",
+            "properties": {
+              "index": {
+                "description": "The index accepted by `desktop_click_element` and the text tools.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "info": {
+                "$ref": "#/$defs/ElementInfo",
+                "description": "The element and the window it belongs to."
+              },
+              "parent": {
+                "description": "The parent index, when included in the tree.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "value": {
+                "description": "The value read back when available. Password fields never supply a value.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              }
+            },
+            "required": [
+              "index",
+              "info"
+            ],
+            "type": "object"
+          },
+          "Rect": {
+            "description": "A rectangle in physical virtual-screen pixels.",
+            "properties": {
+              "h": {
+                "description": "Height.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "w": {
+                "description": "Width.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "x": {
+                "description": "Left edge.",
+                "format": "int32",
+                "type": "integer"
+              },
+              "y": {
+                "description": "Top edge.",
+                "format": "int32",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "w",
+              "h"
+            ],
+            "type": "object"
+          },
+          "WaitMatch": {
+            "description": "The observation that satisfied a wait.",
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "description": "A window opened or took the foreground.",
+                "properties": {
+                  "window": {
+                    "$ref": "#/$defs/WindowInfo"
+                  }
+                },
+                "required": [
+                  "window"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "A selector matched an element.",
+                "properties": {
+                  "element": {
+                    "$ref": "#/$defs/IndexedElement"
+                  }
+                },
+                "required": [
+                  "element"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "The requested window closed, so there is no live window to return.",
+                "properties": {
+                  "window_closed": {
+                    "properties": {
+                      "hwnd": {
+                        "description": "The handle that disappeared.",
+                        "format": "int64",
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "hwnd"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "window_closed"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "WindowInfo": {
+            "description": "One top-level window.",
+            "properties": {
+              "class": {
+                "description": "Its window class.",
+                "type": "string"
+              },
+              "exe_version": {
+                "description": "Its executable's file version.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "frame_rect": {
+                "$ref": "#/$defs/Rect",
+                "description": "Its frame."
+              },
+              "hwnd": {
+                "description": "Its handle (an `i64`, because `HWND` is not `Send`).",
+                "format": "int64",
+                "type": "integer"
+              },
+              "is_cloaked": {
+                "description": "Whether it is cloaked (on another virtual desktop, or hidden by the shell).",
+                "type": "boolean"
+              },
+              "is_eileen": {
+                "description": "Whether it is one of Eileen's own windows.",
+                "type": "boolean"
+              },
+              "is_foreground": {
+                "description": "Whether it is the foreground window.",
+                "type": "boolean"
+              },
+              "is_minimized": {
+                "description": "Whether it is minimized.",
+                "type": "boolean"
+              },
+              "is_private": {
+                "description": "Whether it is a private browser window or a private app.",
+                "type": "boolean"
+              },
+              "monitor_ordinal": {
+                "description": "The monitor it is mostly on.",
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "pid": {
+                "description": "Its process id.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "process": {
+                "description": "Its process name.",
+                "type": "string"
+              },
+              "title": {
+                "description": "Its title.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              },
+              "url_host": {
+                "description": "A browser window's page host from its address bar over UI Automation; `None` for other\nwindows, and for a browser window whose bar could not be read. For a private window it\nserves only the URL rule and is never shown or stored.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "personal"
+              },
+              "z_order": {
+                "description": "Its z-order, 0 at the top.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "hwnd",
+              "pid",
+              "process",
+              "title",
+              "class",
+              "frame_rect",
+              "z_order",
+              "is_minimized",
+              "is_cloaked",
+              "is_foreground",
+              "is_eileen",
+              "is_private"
+            ],
+            "type": "object"
+          },
+          "WindowRef": {
+            "description": "A window, by handle and process.",
+            "properties": {
+              "hwnd": {
+                "description": "Its handle.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "pid": {
+                "description": "Its process id.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "hwnd",
+              "pid"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_wait_for` returns.",
+        "properties": {
+          "matched": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/WaitMatch"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The match, or `None` if the deadline passed."
+          }
+        },
+        "title": "WaitForOutput",
+        "type": "object"
+      }
+    },
+    "desktop_window": {
+      "close": {
+        "$defs": {
+          "WindowRef": {
+            "description": "A window, by handle and process.",
+            "properties": {
+              "hwnd": {
+                "description": "Its handle.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "pid": {
+                "description": "Its process id.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "hwnd",
+              "pid"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_window` `close` returns.",
+        "properties": {
+          "closed": {
+            "description": "Whether it closed. An unsaved document may still have a prompt open.",
+            "type": "boolean"
+          },
+          "window": {
+            "$ref": "#/$defs/WindowRef",
+            "description": "The window asked to close."
+          }
+        },
+        "required": [
+          "window",
+          "closed"
+        ],
+        "title": "WindowCloseOutput",
+        "type": "object"
+      },
+      "focus": {
+        "$defs": {
+          "WindowRef": {
+            "description": "A window, by handle and process.",
+            "properties": {
+              "hwnd": {
+                "description": "Its handle.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "pid": {
+                "description": "Its process id.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "hwnd",
+              "pid"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_window` `focus` returns.",
+        "properties": {
+          "previous_foreground": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/WindowRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The previous foreground window, if any."
+          },
+          "window": {
+            "$ref": "#/$defs/WindowRef",
+            "description": "The window that took the foreground."
+          }
+        },
+        "required": [
+          "window"
+        ],
+        "title": "WindowFocusOutput",
+        "type": "object"
+      },
+      "maximize": {
+        "$defs": {
+          "Rect": {
+            "description": "A rectangle in physical virtual-screen pixels.",
+            "properties": {
+              "h": {
+                "description": "Height.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "w": {
+                "description": "Width.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "x": {
+                "description": "Left edge.",
+                "format": "int32",
+                "type": "integer"
+              },
+              "y": {
+                "description": "Top edge.",
+                "format": "int32",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "w",
+              "h"
+            ],
+            "type": "object"
+          },
+          "WindowRef": {
+            "description": "A window, by handle and process.",
+            "properties": {
+              "hwnd": {
+                "description": "Its handle.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "pid": {
+                "description": "Its process id.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "hwnd",
+              "pid"
+            ],
+            "type": "object"
+          },
+          "WindowState": {
+            "description": "The state before a window action. The restored frame alone cannot identify that state.",
+            "oneOf": [
+              {
+                "const": "normal",
+                "description": "The window was in its normal frame.",
+                "type": "string"
+              },
+              {
+                "const": "minimized",
+                "description": "The window was minimized.",
+                "type": "string"
+              },
+              {
+                "const": "maximized",
+                "description": "The window was maximized.",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_window` `maximize` returns.",
+        "properties": {
+          "previous_rect": {
+            "$ref": "#/$defs/Rect",
+            "description": "The frame to restore on undo."
+          },
+          "previous_state": {
+            "$ref": "#/$defs/WindowState",
+            "description": "The state to restore after putting back the previous frame."
+          },
+          "rect": {
+            "$ref": "#/$defs/Rect",
+            "description": "The frame after maximizing."
+          },
+          "window": {
+            "$ref": "#/$defs/WindowRef",
+            "description": "The maximized window."
+          }
+        },
+        "required": [
+          "window",
+          "rect",
+          "previous_state",
+          "previous_rect"
+        ],
+        "title": "WindowMaximizeOutput",
+        "type": "object"
+      },
+      "minimize": {
+        "$defs": {
+          "WindowRef": {
+            "description": "A window, by handle and process.",
+            "properties": {
+              "hwnd": {
+                "description": "Its handle.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "pid": {
+                "description": "Its process id.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "hwnd",
+              "pid"
+            ],
+            "type": "object"
+          },
+          "WindowState": {
+            "description": "The state before a window action. The restored frame alone cannot identify that state.",
+            "oneOf": [
+              {
+                "const": "normal",
+                "description": "The window was in its normal frame.",
+                "type": "string"
+              },
+              {
+                "const": "minimized",
+                "description": "The window was minimized.",
+                "type": "string"
+              },
+              {
+                "const": "maximized",
+                "description": "The window was maximized.",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_window` `minimize` returns.",
+        "properties": {
+          "previous_state": {
+            "$ref": "#/$defs/WindowState",
+            "description": "Its state before the call, so undo leaves an already minimized window alone."
+          },
+          "was_maximized": {
+            "description": "Whether restoring it should maximize it again.",
+            "type": "boolean"
+          },
+          "window": {
+            "$ref": "#/$defs/WindowRef",
+            "description": "The minimized window."
+          }
+        },
+        "required": [
+          "window",
+          "previous_state",
+          "was_maximized"
+        ],
+        "title": "WindowMinimizeOutput",
+        "type": "object"
+      },
+      "move": {
+        "$defs": {
+          "Rect": {
+            "description": "A rectangle in physical virtual-screen pixels.",
+            "properties": {
+              "h": {
+                "description": "Height.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "w": {
+                "description": "Width.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "x": {
+                "description": "Left edge.",
+                "format": "int32",
+                "type": "integer"
+              },
+              "y": {
+                "description": "Top edge.",
+                "format": "int32",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "w",
+              "h"
+            ],
+            "type": "object"
+          },
+          "WindowRef": {
+            "description": "A window, by handle and process.",
+            "properties": {
+              "hwnd": {
+                "description": "Its handle.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "pid": {
+                "description": "Its process id.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "hwnd",
+              "pid"
+            ],
+            "type": "object"
+          },
+          "WindowState": {
+            "description": "The state before a window action. The restored frame alone cannot identify that state.",
+            "oneOf": [
+              {
+                "const": "normal",
+                "description": "The window was in its normal frame.",
+                "type": "string"
+              },
+              {
+                "const": "minimized",
+                "description": "The window was minimized.",
+                "type": "string"
+              },
+              {
+                "const": "maximized",
+                "description": "The window was maximized.",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_window` `move` returns.",
+        "properties": {
+          "previous_rect": {
+            "$ref": "#/$defs/Rect",
+            "description": "The frame to restore on undo."
+          },
+          "previous_state": {
+            "$ref": "#/$defs/WindowState",
+            "description": "The state to restore after putting back the previous frame."
+          },
+          "rect": {
+            "$ref": "#/$defs/Rect",
+            "description": "The frame the window actually took."
+          },
+          "window": {
+            "$ref": "#/$defs/WindowRef",
+            "description": "The moved window."
+          }
+        },
+        "required": [
+          "window",
+          "rect",
+          "previous_state",
+          "previous_rect"
+        ],
+        "title": "WindowMoveOutput",
+        "type": "object"
+      },
+      "restore": {
+        "$defs": {
+          "Rect": {
+            "description": "A rectangle in physical virtual-screen pixels.",
+            "properties": {
+              "h": {
+                "description": "Height.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "w": {
+                "description": "Width.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "x": {
+                "description": "Left edge.",
+                "format": "int32",
+                "type": "integer"
+              },
+              "y": {
+                "description": "Top edge.",
+                "format": "int32",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "w",
+              "h"
+            ],
+            "type": "object"
+          },
+          "WindowRef": {
+            "description": "A window, by handle and process.",
+            "properties": {
+              "hwnd": {
+                "description": "Its handle.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "pid": {
+                "description": "Its process id.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "hwnd",
+              "pid"
+            ],
+            "type": "object"
+          },
+          "WindowState": {
+            "description": "The state before a window action. The restored frame alone cannot identify that state.",
+            "oneOf": [
+              {
+                "const": "normal",
+                "description": "The window was in its normal frame.",
+                "type": "string"
+              },
+              {
+                "const": "minimized",
+                "description": "The window was minimized.",
+                "type": "string"
+              },
+              {
+                "const": "maximized",
+                "description": "The window was maximized.",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_window` `restore` returns.",
+        "properties": {
+          "previous_state": {
+            "$ref": "#/$defs/WindowState",
+            "description": "Whether undo should minimize, maximize or leave the window as it is."
+          },
+          "rect": {
+            "$ref": "#/$defs/Rect",
+            "description": "The restored frame."
+          },
+          "window": {
+            "$ref": "#/$defs/WindowRef",
+            "description": "The restored window."
+          }
+        },
+        "required": [
+          "window",
+          "rect",
+          "previous_state"
+        ],
+        "title": "WindowRestoreOutput",
+        "type": "object"
+      },
+      "show": {
+        "$defs": {
+          "WindowRef": {
+            "description": "A window, by handle and process.",
+            "properties": {
+              "hwnd": {
+                "description": "Its handle.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "pid": {
+                "description": "Its process id.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "hwnd",
+              "pid"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_window` `show` returns.",
+        "properties": {
+          "previous_foreground": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/WindowRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The foreground window that Back restores, if any."
+          },
+          "window": {
+            "$ref": "#/$defs/WindowRef",
+            "description": "The window brought forward."
+          }
+        },
+        "required": [
+          "window"
+        ],
+        "title": "WindowShowOutput",
+        "type": "object"
+      },
+      "snap": {
+        "$defs": {
+          "Rect": {
+            "description": "A rectangle in physical virtual-screen pixels.",
+            "properties": {
+              "h": {
+                "description": "Height.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "w": {
+                "description": "Width.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "x": {
+                "description": "Left edge.",
+                "format": "int32",
+                "type": "integer"
+              },
+              "y": {
+                "description": "Top edge.",
+                "format": "int32",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "w",
+              "h"
+            ],
+            "type": "object"
+          },
+          "WindowRef": {
+            "description": "A window, by handle and process.",
+            "properties": {
+              "hwnd": {
+                "description": "Its handle.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "pid": {
+                "description": "Its process id.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "hwnd",
+              "pid"
+            ],
+            "type": "object"
+          },
+          "WindowState": {
+            "description": "The state before a window action. The restored frame alone cannot identify that state.",
+            "oneOf": [
+              {
+                "const": "normal",
+                "description": "The window was in its normal frame.",
+                "type": "string"
+              },
+              {
+                "const": "minimized",
+                "description": "The window was minimized.",
+                "type": "string"
+              },
+              {
+                "const": "maximized",
+                "description": "The window was maximized.",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_window` `snap` returns.",
+        "properties": {
+          "previous_rect": {
+            "$ref": "#/$defs/Rect",
+            "description": "The frame to restore on undo."
+          },
+          "previous_state": {
+            "$ref": "#/$defs/WindowState",
+            "description": "The state to restore after putting back the previous frame."
+          },
+          "rect": {
+            "$ref": "#/$defs/Rect",
+            "description": "The frame the window actually took."
+          },
+          "window": {
+            "$ref": "#/$defs/WindowRef",
+            "description": "The snapped window."
+          }
+        },
+        "required": [
+          "window",
+          "rect",
+          "previous_state",
+          "previous_rect"
+        ],
+        "title": "WindowSnapOutput",
+        "type": "object"
+      }
+    },
+    "desktop_windows": {
+      "": {
+        "$defs": {
+          "Rect": {
+            "description": "A rectangle in physical virtual-screen pixels.",
+            "properties": {
+              "h": {
+                "description": "Height.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "w": {
+                "description": "Width.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "x": {
+                "description": "Left edge.",
+                "format": "int32",
+                "type": "integer"
+              },
+              "y": {
+                "description": "Top edge.",
+                "format": "int32",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "w",
+              "h"
+            ],
+            "type": "object"
+          },
+          "WindowInfo": {
+            "description": "One top-level window.",
+            "properties": {
+              "class": {
+                "description": "Its window class.",
+                "type": "string"
+              },
+              "exe_version": {
+                "description": "Its executable's file version.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "frame_rect": {
+                "$ref": "#/$defs/Rect",
+                "description": "Its frame."
+              },
+              "hwnd": {
+                "description": "Its handle (an `i64`, because `HWND` is not `Send`).",
+                "format": "int64",
+                "type": "integer"
+              },
+              "is_cloaked": {
+                "description": "Whether it is cloaked (on another virtual desktop, or hidden by the shell).",
+                "type": "boolean"
+              },
+              "is_eileen": {
+                "description": "Whether it is one of Eileen's own windows.",
+                "type": "boolean"
+              },
+              "is_foreground": {
+                "description": "Whether it is the foreground window.",
+                "type": "boolean"
+              },
+              "is_minimized": {
+                "description": "Whether it is minimized.",
+                "type": "boolean"
+              },
+              "is_private": {
+                "description": "Whether it is a private browser window or a private app.",
+                "type": "boolean"
+              },
+              "monitor_ordinal": {
+                "description": "The monitor it is mostly on.",
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "pid": {
+                "description": "Its process id.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "process": {
+                "description": "Its process name.",
+                "type": "string"
+              },
+              "title": {
+                "description": "Its title.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              },
+              "url_host": {
+                "description": "A browser window's page host from its address bar over UI Automation; `None` for other\nwindows, and for a browser window whose bar could not be read. For a private window it\nserves only the URL rule and is never shown or stored.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "personal"
+              },
+              "z_order": {
+                "description": "Its z-order, 0 at the top.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "hwnd",
+              "pid",
+              "process",
+              "title",
+              "class",
+              "frame_rect",
+              "z_order",
+              "is_minimized",
+              "is_cloaked",
+              "is_foreground",
+              "is_eileen",
+              "is_private"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `desktop_windows` returns.",
+        "properties": {
+          "windows": {
+            "description": "Matching top-level windows, front to back.",
+            "items": {
+              "$ref": "#/$defs/WindowInfo"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "windows"
+        ],
+        "title": "WindowsOutput",
+        "type": "object"
+      }
     }
   }
 }
