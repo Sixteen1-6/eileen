@@ -8,7 +8,7 @@
 //! # Owns
 //!
 //! - `WinShell`, `WinSystemMemory`, `WinMachineIdentity`, `WinSecretStore` and
-//!   [`WinPathProbe`], the Windows implementations of those traits; from WP0 phase B,
+//!   `WinPathProbe`, the Windows implementations of those traits; from WP0 phase B,
 //!   `MachineProbe` too. The path probe reads full paths, final paths by its own link walk,
 //!   hard-link names, short names and this machine's shares (section 2.12, decision D86);
 //!   shortcut targets and file handlers answer `PlatformError::Unavailable` until the shell's
