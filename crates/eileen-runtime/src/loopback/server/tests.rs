@@ -442,3 +442,104 @@ async fn the_server_ends_at_shutdown_and_closes_a_waiting_hook() {
     let _read = timeout(PATIENCE, conn.read_to_end(&mut answer)).await.unwrap();
     assert!(answer.is_empty(), "no answer, so the CLI blocks the call");
 }
+
+#[tokio::test]
+async fn the_checks_refuse_before_any_body_arrives() {
+    let mut rig = rig();
+    let _token = rig.open(ws(1), ShimRole::Worker(ws(1)));
+    let head = format!(
+        "POST /v1/hooks/claude/{}/pre-tool-use HTTP/1.1\r\nAuthorization: Bearer 00\r\n\
+         X-Eileen-Session: {}\r\nContent-Length: 8388608\r\nHost: 127.0.0.1:{}\r\n\r\n",
+        ws(1),
+        ws(1),
+        rig.port
+    );
+    // No body follows: a server that read it first would answer only at its read deadline.
+    let (code, reply) = rig.send(head.as_bytes()).await;
+    assert_eq!((code, reply), (401, json!({ "error": "not this session's token" })));
+    rig.no_input();
+}
+
+#[tokio::test]
+async fn a_head_that_has_not_arrived_by_its_deadline_is_refused() {
+    let limits = Limits { head_within: Duration::ZERO, ..Limits::default() };
+    let mut rig = rig_with(limits, false);
+    let (code, reply) = rig.send(b"POST /v1/hooks/claude/").await;
+    assert_eq!((code, reply), (400, json!({ "error": "the request did not arrive in time" })));
+    rig.no_input();
+}
+
+#[tokio::test]
+async fn a_connection_past_the_limit_is_answered_at_once() {
+    let limits = Limits { connections: 1, ..Limits::default() };
+    let rig = rig_with(limits, false);
+    let held = rig.post(b"POST /v1/hooks/claude/").await;
+    let (code, reply) = rig.send(b"").await;
+    assert_eq!((code, reply), (503, json!({ "error": "too many connections" })));
+    drop(held);
+}
+
+#[tokio::test]
+async fn too_many_waiting_hooks_deny_the_next() {
+    let limits = Limits { pending: 0, ..Limits::default() };
+    let mut rig = rig_with(limits, false);
+    let token = rig.open(ws(1), ShimRole::Worker(ws(1)));
+    let (code, reply) =
+        rig.hook(ws(1), "pre-tool-use", &token, &recorded_body("pre_tool_use_ask")).await;
+    assert_eq!((code, decision(&reply)), (200, Some("deny")));
+    rig.no_input();
+}
+
+/// The request number and session of the next `PreToolUse` the core gets.
+async fn next_pre_tool_use(rig: &mut Rig) -> (WorkerSessionId, u64) {
+    match rig.next_input().await {
+        Input::Hook(session, HookRequest::PreToolUse { request, .. }) => (session, request),
+        other => panic!("a PreToolUse for the core, not {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn two_waiting_hooks_each_get_their_own_decision() {
+    let mut rig = rig();
+    let token = rig.open(ws(1), ShimRole::Worker(ws(1)));
+    let body = recorded_body("pre_tool_use_ask");
+    let request = hook_request(rig.port, ws(1), "pre-tool-use", &token, &ws(1).to_string(), &body);
+    let first = rig.post(&request).await;
+    let (_, first_number) = next_pre_tool_use(&mut rig).await;
+    let second = rig.post(&request).await;
+    let (_, second_number) = next_pre_tool_use(&mut rig).await;
+    assert_ne!(first_number, second_number);
+    for (number, decision) in [
+        (second_number, HookDecision::Deny { reason: "Eileen: second".to_owned() }),
+        (first_number, HookDecision::Ask { reason: "Eileen: first".to_owned() }),
+    ] {
+        let reply = HookReply::PreToolUse { request: number, decision };
+        rig.effects.send(effect(Effect::Hook(ws(1), reply))).await.unwrap();
+    }
+    let (_, first) = answer(first).await;
+    let (_, second) = answer(second).await;
+    assert_eq!(decision(&first), Some("ask"));
+    assert_eq!(decision(&second), Some("deny"));
+}
+
+#[tokio::test]
+async fn a_decision_naming_another_session_does_not_answer_the_hook() {
+    let mut rig = rig();
+    let token = rig.open(ws(1), ShimRole::Worker(ws(1)));
+    let body = recorded_body("pre_tool_use_ask");
+    let conn = rig
+        .post(&hook_request(rig.port, ws(1), "pre-tool-use", &token, &ws(1).to_string(), &body))
+        .await;
+    let (_, number) = next_pre_tool_use(&mut rig).await;
+    let ask = |reason: &str| HookReply::PreToolUse {
+        request: number,
+        decision: HookDecision::Ask { reason: reason.to_owned() },
+    };
+    rig.effects.send(effect(Effect::Hook(ws(2), ask("Eileen: wrong session")))).await.unwrap();
+    rig.effects.send(effect(Effect::Hook(ws(1), ask("Eileen: right session")))).await.unwrap();
+    let (_, reply) = answer(conn).await;
+    assert_eq!(
+        reply.pointer("/hookSpecificOutput/permissionDecisionReason"),
+        Some(&json!("Eileen: right session"))
+    );
+}
