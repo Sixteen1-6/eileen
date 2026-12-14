@@ -2,8 +2,9 @@
 //! (the incident reader's directory names, manifests and diagnostic lanes), `windows_path` (the
 //! two path rules every probe applies, and the class rule over the same bytes),
 //! `worker_hook_payload` (hook bodies, routes and the guard's replies) and `http_request`
-//! (the loopback HTTP parser, which fails closed). A rejected input is ordinary: an entry returns `Err` only for a broken invariant,
-//! naming it, and its seed corpus replays as a test in `it::fuzz_corpus`.
+//! (the loopback HTTP parser, which fails closed). A rejected input is ordinary: an entry
+//! returns `Err` only for a broken invariant, naming it, and its seed corpus replays as a test
+//! in `it::fuzz_corpus`.
 
 use eileen_contracts::core_io::PathClass;
 use eileen_contracts::harness::{HookDecision, HookRequest};
@@ -239,6 +240,17 @@ pub fn http_request(data: &[u8]) -> Result<(), &'static str> {
             };
             if controls(&head.bearer) || controls(&head.session) || controls(&head.host) {
                 return Err("a header value with a control character");
+            }
+            let framed_otherwise = data.get(..end).is_some_and(|bytes| {
+                bytes.split(|&b| b == b'\n').any(|line| {
+                    line.len() >= 18
+                        && line
+                            .get(..18)
+                            .is_some_and(|name| name.eq_ignore_ascii_case(b"transfer-encoding:"))
+                })
+            });
+            if framed_otherwise {
+                return Err("a head with a transfer encoding");
             }
             if data.get(..end).map(http::parse_head) != Some(Ok(Some((head, end)))) {
                 return Err("a head that parses differently from its own bytes");
