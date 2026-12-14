@@ -167,22 +167,27 @@ impl Sessions {
         self.open.lock().unwrap_or_else(PoisonError::into_inner).remove(&session);
     }
 
-    /// What `session`'s paths are placed against, while it is open.
-    #[must_use]
-    pub fn grounds(&self, session: WorkerSessionId) -> Option<Arc<Grounds>> {
-        let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
-        open.get(&session).map(|entry| Arc::clone(&entry.grounds))
-    }
-
     /// The role `session` was registered with, when `token` is its hook token.
     #[must_use]
     pub fn hook_role(&self, session: WorkerSessionId, token: &str) -> Option<Role> {
+        self.hook_session(session, token).map(|(role, _)| role)
+    }
+
+    /// The role `session` was registered with and what its paths are placed against, when
+    /// `token` is its hook token: read together, so a request's paths are placed against the
+    /// grounds of the session its token opened, even if that session closes and opens again.
+    #[must_use]
+    pub fn hook_session(
+        &self,
+        session: WorkerSessionId,
+        token: &str,
+    ) -> Option<(Role, Arc<Grounds>)> {
         self.open
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(&session)
             .filter(|entry| same(entry.hook.expose(), token))
-            .map(|entry| entry.role)
+            .map(|entry| (entry.role, Arc::clone(&entry.grounds)))
     }
 
     /// The session whose shim token `token` is, with the role it was registered with, for the

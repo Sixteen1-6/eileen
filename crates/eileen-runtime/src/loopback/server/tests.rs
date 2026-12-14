@@ -8,11 +8,11 @@ use std::net::SocketAddrV4;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use eileen_contracts::core_io::{Effect, Input, PathAccess, ShimRole};
+use eileen_contracts::core_io::{Effect, Input, PathAccess, PathClass, ShimRole};
 use eileen_contracts::harness::{HookDecision, HookReply, HookRequest};
 use eileen_contracts::ids::{Envelope, MonoTime, SessionId, TraceCtx, WallTime, WorkerSessionId};
 use eileen_contracts::ports::{
@@ -45,12 +45,34 @@ fn grounds() -> Grounds {
     Grounds { cwd: r"C:\job".to_owned(), env: BTreeMap::new(), scope }
 }
 
-/// A probe whose every call waits until the test lets it go, or 30 seconds.
-struct Stuck(Mutex<std::sync::mpsc::Receiver<()>>);
+/// A probe whose every call notes it was asked, then waits until the test lets it go, or 30
+/// seconds.
+#[derive(Default)]
+struct Stuck {
+    released: Mutex<bool>,
+    wake: std::sync::Condvar,
+    asked: AtomicBool,
+}
+
+/// Lets a [`Stuck`] probe go when dropped.
+struct Release(Arc<Stuck>);
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        *self.0.released.lock().unwrap() = true;
+        self.0.wake.notify_all();
+    }
+}
 
 impl Stuck {
+    fn new() -> (Release, Arc<Self>) {
+        let stuck = Arc::new(Self::default());
+        (Release(Arc::clone(&stuck)), stuck)
+    }
+
     fn wait(&self) -> Result<(), PlatformError> {
-        let _released = self.0.lock().unwrap().recv_timeout(PATIENCE);
+        self.asked.store(true, Ordering::Relaxed);
+        drop(self.wake.wait_timeout_while(self.released.lock().unwrap(), PATIENCE, |go| !*go));
         Err(PlatformError::DeadlineExceeded { call: "stuck" })
     }
 }
@@ -631,9 +653,24 @@ fn read_body(file_path: &str) -> String {
     body.to_string()
 }
 
+/// A probe in which every path exists as written and no folder is a git directory.
+fn plain_probe(folders: &[&str]) -> Arc<dyn PathProbe> {
+    let probe = FakePathProbe::default();
+    for folder in folders {
+        let head = format!(r"{folder}\HEAD");
+        // A drive's own final path keeps its root separator.
+        let existing =
+            if folder.ends_with(':') { format!(r"{folder}\") } else { (*folder).to_owned() };
+        let found = FinalPath { existing, missing: vec!["HEAD".to_owned()] };
+        probe.set_final_path(&head, Ok(found));
+    }
+    Arc::new(probe)
+}
+
 #[tokio::test]
 async fn a_worker_s_read_reaches_the_core_with_its_path_placed() {
-    let mut rig = rig();
+    let probe = plain_probe(&[r"C:", r"C:\job", r"C:\job\src", r"C:\job\src\main.rs"]);
+    let mut rig = rig_probing(Limits::default(), false, probe);
     let token = rig.open(ws(1), ShimRole::Worker(ws(1)));
     let request = hook_request(
         rig.port,
@@ -651,22 +688,62 @@ async fn a_worker_s_read_reaches_the_core_with_its_path_placed() {
     assert_eq!(tool_name, "Read");
     let placed: Vec<_> = paths
         .into_iter()
-        .map(|fact| (fact.arg, fact.access, fact.canonical.into_inner()))
+        .map(|fact| (fact.arg, fact.class, fact.access, fact.canonical.into_inner()))
         .collect();
+    let path = r"C:\job\src\main.rs".to_owned();
     assert_eq!(
         placed,
-        vec![("file_path".to_owned(), PathAccess::Read, r"C:\job\src\main.rs".to_owned())]
+        vec![("file_path".to_owned(), PathClass::JobFolder, PathAccess::Read, path)],
+        "placed against the session's own folders"
     );
 }
 
 #[tokio::test]
 async fn a_call_whose_paths_are_not_placed_in_time_is_denied_before_the_core() {
-    let (release, stuck) = std::sync::mpsc::channel();
+    let (release, stuck) = Stuck::new();
     let limits = Limits { decide_within: Duration::ZERO, ..Limits::default() };
-    let mut rig = rig_probing(limits, false, Arc::new(Stuck(Mutex::new(stuck))));
+    // Placing either never starts, its first call failing once the answer stops waiting, or
+    // waits in the probe until released after the answer: a `deny` either way.
+    let mut rig = rig_probing(limits, false, stuck);
     let token = rig.open(ws(1), ShimRole::Worker(ws(1)));
     let (code, reply) = rig.hook(ws(1), "pre-tool-use", &token, &read_body("a.txt")).await;
     drop(release);
     assert_eq!((code, decision(&reply)), (200, Some("deny")));
     rig.no_input();
+}
+
+#[tokio::test]
+async fn a_call_past_the_placing_limit_is_denied_unprobed() {
+    let (_release, stuck) = Stuck::new();
+    let limits = Limits { placing: 0, ..Limits::default() };
+    let mut rig = rig_probing(limits, false, Arc::<Stuck>::clone(&stuck));
+    let token = rig.open(ws(1), ShimRole::Worker(ws(1)));
+    let (code, reply) = rig.hook(ws(1), "pre-tool-use", &token, &read_body("a.txt")).await;
+    assert_eq!((code, decision(&reply)), (200, Some("deny")));
+    assert!(!stuck.asked.load(Ordering::Relaxed), "nothing was probed");
+    rig.no_input();
+}
+
+#[tokio::test]
+async fn a_tool_with_no_path_argument_reaches_the_core_unprobed() {
+    let (_release, stuck) = Stuck::new();
+    let mut rig = rig_probing(Limits::default(), false, Arc::<Stuck>::clone(&stuck));
+    let token = rig.open(ws(1), ShimRole::Librarian);
+    let conn = rig
+        .post(&hook_request(
+            rig.port,
+            ws(1),
+            "pre-tool-use",
+            &token,
+            &ws(1).to_string(),
+            &recorded_body("pre_tool_use_ask"),
+        ))
+        .await;
+    let Input::Hook(_, HookRequest::PreToolUse { tool_name, paths, .. }) = rig.next_input().await
+    else {
+        panic!("a PreToolUse for the core");
+    };
+    assert_eq!((tool_name.as_str(), paths.len()), ("Bash", 0));
+    assert!(!stuck.asked.load(Ordering::Relaxed), "nothing was probed");
+    drop(conn);
 }

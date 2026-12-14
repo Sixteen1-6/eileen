@@ -23,10 +23,13 @@
 //!   ([`super::hooks::pre_tool_use_reply`]).
 //! - **Path facts.** A worker's `PreToolUse` reaches the core with a `PathFact` for every name
 //!   each path argument reaches ([`crate::paths::place::tool_facts`] over the session's
-//!   [`Grounds`](crate::paths::place::Grounds)), placed on the blocking pool through the
-//!   server's `PathProbe`; placement that does not end by the answer's deadline, or a session
-//!   closed meanwhile, is a `deny`. Any facts in the request body are replaced. No git or URL
-//!   facts yet, so the core treats a call that needs them as it does one without them.
+//!   [`Grounds`](crate::paths::place::Grounds), read with its token, so a session closed and
+//!   opened again meanwhile cannot change them), placed on the blocking pool through the
+//!   server's `PathProbe`. At most [`Limits::placing`] run at once, a call past it is denied as
+//!   busy, and placement that does not end by the answer's deadline is denied and fails its
+//!   next probe call. The caller check on the blocking pool ends within
+//!   [`Limits::read_within`]. Any facts in the request body are replaced. No git or URL facts
+//!   yet, so the core treats a call that needs them as it does one without them.
 //! - **End.** The server stops accepting at shutdown or when its effect queue closes and
 //!   aborts every connection still open, so a hook still waiting gets no answer and the CLI
 //!   blocks its call.
@@ -37,6 +40,7 @@ use std::future::Future;
 use std::io;
 use std::net::{SocketAddr, SocketAddrV4, TcpListener as StdListener};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -44,7 +48,7 @@ use eileen_contracts::core_io::{Effect, EffectFamily, Input, PathFact};
 use eileen_contracts::harness::{HookDecision, HookReply, HookRequest};
 use eileen_contracts::ids::{Envelope, MonoTime, TraceCtx, WallTime, WorkerSessionId};
 use eileen_contracts::ports::{Component, ComponentCtx, ComponentError, InputSink};
-use eileen_platform::{Deadline, PathProbe};
+use eileen_platform::{Deadline, FileHandler, FinalPath, PathProbe, PlatformError, ShareKind};
 use eileen_supervisor::ipc::{IpcError, Jobs, Moment, Peer, PeerFacts, tcp_client_pid};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
@@ -54,7 +58,7 @@ use tokio::time::{Instant, timeout, timeout_at};
 
 use super::hooks::{self, HookRoute};
 use super::http::{self, Head, HttpError, Method, Status};
-use crate::paths::place::{takes_paths, tool_facts};
+use crate::paths::place::{Grounds, takes_paths, tool_facts};
 use crate::sessions::{Role, Sessions, hook_caller};
 
 /// The name the server runs under, and claims `Hook` with.
@@ -91,6 +95,9 @@ pub struct Limits {
     pub connections: usize,
     /// The most `PreToolUse` requests waiting for the core at once.
     pub pending: usize,
+    /// The most calls whose paths are being placed at once, each on a thread of the blocking
+    /// pool; a call past it is denied as busy.
+    pub placing: usize,
 }
 
 impl Default for Limits {
@@ -101,6 +108,7 @@ impl Default for Limits {
             decide_within: Duration::from_secs(9),
             connections: 64,
             pending: 256,
+            placing: 8,
         }
     }
 }
@@ -208,6 +216,7 @@ struct Shared {
     sessions: Sessions,
     callers: Arc<dyn Callers>,
     probe: Arc<dyn PathProbe>,
+    placing: Arc<Semaphore>,
     inputs: Box<dyn InputSink>,
     limits: Limits,
     waiting: Mutex<Waiting>,
@@ -234,6 +243,7 @@ impl Loopback {
             sessions: self.sessions,
             callers: self.callers,
             probe: self.probe,
+            placing: Arc::new(Semaphore::new(self.limits.placing)),
             inputs,
             limits: self.limits,
             waiting: Mutex::default(),
@@ -422,7 +432,10 @@ async fn read_more(conn: &mut TcpStream, buf: &mut Vec<u8>) -> Result<usize, Htt
     conn.read_buf(buf).await.map_err(|_| HttpError::Malformed("the read failed"))
 }
 
-type Checked = ((Head, usize), (HookRoute, Role));
+type Checked = ((Head, usize), Hooked);
+
+/// A checked hook's route, its session's role and what its paths are placed against.
+type Hooked = (HookRoute, Role, Arc<Grounds>);
 
 /// The route, the session header, the token and the caller, before any body is read.
 async fn checked(
@@ -447,26 +460,27 @@ async fn checked(
         return Err(refuse(Status::Unauthorized, "the session header does not name the path's"));
     }
     let token = head.bearer.as_deref().unwrap_or_default();
-    let Some(role) = shared.sessions.hook_role(route.session, token) else {
+    let Some((role, grounds)) = shared.sessions.hook_session(route.session, token) else {
         tracing::warn!(ws_id = %route.session, "a hook with a token its session does not hold");
         return Err(refuse(Status::Unauthorized, "not this session's token"));
     };
     let facts = match (local, conn.peer_addr()) {
         (Some(SocketAddr::V4(local)), Ok(SocketAddr::V4(peer))) => {
             let callers = Arc::clone(&shared.callers);
-            eileen_rt::task::spawn_blocking("loopback.caller", move || {
+            let check = eileen_rt::task::spawn_blocking("loopback.caller", move || {
                 callers.facts(local, peer, accepted)
-            })
-            .await
-            .map_err(|_| "the caller check stopped".to_owned())
-            .and_then(|facts| facts.map_err(|error| error.to_string()))
+            });
+            match timeout(shared.limits.read_within, check).await {
+                Ok(Ok(facts)) => facts.map_err(|error| error.to_string()),
+                Ok(Err(_)) | Err(_) => Err("the caller check did not end in time".to_owned()),
+            }
         }
         _ => Err("not an IPv4 loopback connection".to_owned()),
     };
     match facts
         .map(|facts| hook_caller(&facts, route.session).map_err(|refusal| refusal.to_string()))
     {
-        Ok(Ok(())) => Ok(((head, end), (route, role))),
+        Ok(Ok(())) => Ok(((head, end), (route, role, grounds))),
         Ok(Err(why)) | Err(why) => {
             tracing::warn!(ws_id = %route.session, %why, "a hook from a process outside its session's job");
             Err(refuse(Status::Forbidden, "the caller is not this session's"))
@@ -476,7 +490,7 @@ async fn checked(
 
 /// Answers a checked hook by its session's role.
 async fn route_hook(
-    (route, role): (HookRoute, Role),
+    (route, role, grounds): Hooked,
     body: &[u8],
     answer_by: Instant,
     shared: &Shared,
@@ -504,7 +518,7 @@ async fn route_hook(
             (Status::Ok, hooks::acknowledged())
         }
         (Role::Worker | Role::Librarian, Some(request @ HookRequest::PreToolUse { .. })) => {
-            let decision = decide(route, request, answer_by, shared).await;
+            let decision = decide((route, grounds), request, answer_by, shared).await;
             (Status::Ok, hooks::pre_tool_use_reply(&decision))
         }
         (Role::Worker | Role::Librarian, Some(request)) => {
@@ -519,7 +533,7 @@ async fn route_hook(
 
 /// Sends a worker's `PreToolUse` to the core and waits for its decision, or denies it.
 async fn decide(
-    route: HookRoute,
+    (route, grounds): (HookRoute, Arc<Grounds>),
     request: HookRequest,
     answer_by: Instant,
     shared: &Shared,
@@ -528,10 +542,12 @@ async fn decide(
     else {
         return HookDecision::Deny { reason: DENY_LATE.to_owned() };
     };
-    let Some(paths) = path_facts(route, &tool_name, tool_input.get(), answer_by, shared).await
-    else {
-        return HookDecision::Deny { reason: DENY_LATE.to_owned() };
-    };
+    let paths =
+        match path_facts(route, grounds, &tool_name, tool_input.get(), answer_by, shared).await {
+            Placing::Placed(paths) => paths,
+            Placing::Busy => return HookDecision::Deny { reason: DENY_BUSY.to_owned() },
+            Placing::Late => return HookDecision::Deny { reason: DENY_LATE.to_owned() },
+        };
     let Some((number, waiter)) = wait_for_core(route.session, shared) else {
         return HookDecision::Deny { reason: DENY_BUSY.to_owned() };
     };
@@ -556,33 +572,123 @@ async fn decide(
     decision
 }
 
+/// How placing a call's paths ended.
+enum Placing {
+    Placed(Vec<PathFact>),
+    /// [`Limits::placing`] placements were already running.
+    Busy,
+    /// Placing had not ended by the answer's deadline.
+    Late,
+}
+
 /// The `PathFact`s of a worker's call, placed on the blocking pool, since every probe call can
-/// touch the disk; `None` when the session has closed or placing did not end by `answer_by`.
+/// touch the disk. At most [`Limits::placing`] run at once, and one the answer stopped waiting
+/// for fails its next probe call, so none outlives its request by more than one call.
 async fn path_facts(
     route: HookRoute,
+    grounds: Arc<Grounds>,
     tool_name: &str,
     tool_input: &serde_json::Value,
     answer_by: Instant,
     shared: &Shared,
-) -> Option<Vec<PathFact>> {
+) -> Placing {
     if !takes_paths(tool_name) {
-        return Some(Vec::new());
+        return Placing::Placed(Vec::new());
     }
-    let grounds = shared.sessions.grounds(route.session)?;
-    let probe = Arc::clone(&shared.probe);
+    let Ok(permit) = Arc::clone(&shared.placing).try_acquire_owned() else {
+        return Placing::Busy;
+    };
+    let probe = Until { probe: Arc::clone(&shared.probe), stop: Arc::new(AtomicBool::new(false)) };
+    let _stop = Stop(Arc::clone(&probe.stop));
     let (tool_name, tool_input) = (tool_name.to_owned(), tool_input.clone());
     let placing = eileen_rt::task::spawn_blocking("loopback.paths", move || {
-        tool_facts(&tool_name, &tool_input, grounds.place(), probe.as_ref(), PROBE_CALL)
+        let facts = tool_facts(&tool_name, &tool_input, grounds.place(), &probe, PROBE_CALL);
+        drop(permit);
+        facts
     });
     if let Ok(Ok(facts)) = timeout_at(answer_by, placing).await {
-        Some(facts)
+        Placing::Placed(facts)
     } else {
         tracing::warn!(ws_id = %route.session, "a tool call's paths were not placed in time");
-        None
+        Placing::Late
     }
 }
 
-/// How long one probe call placing a path may take.
+/// Sets its flag when dropped, so a placement stops once its request stops waiting for it.
+struct Stop(Arc<AtomicBool>);
+
+impl Drop for Stop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The server's probe, failing every call once `stop` is set.
+struct Until {
+    probe: Arc<dyn PathProbe>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Until {
+    fn go(&self, call: &'static str) -> Result<(), PlatformError> {
+        if self.stop.load(Ordering::Relaxed) {
+            Err(PlatformError::DeadlineExceeded { call })
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl PathProbe for Until {
+    fn full_path(&self, path: &str) -> Result<String, PlatformError> {
+        self.go("full_path")?;
+        self.probe.full_path(path)
+    }
+
+    fn final_path(&self, path: &str, deadline: Deadline) -> Result<FinalPath, PlatformError> {
+        self.go("final_path")?;
+        self.probe.final_path(path, deadline)
+    }
+
+    fn link_names(&self, path: &str, deadline: Deadline) -> Result<Vec<String>, PlatformError> {
+        self.go("link_names")?;
+        self.probe.link_names(path, deadline)
+    }
+
+    fn short_path(&self, path: &str, deadline: Deadline) -> Result<Option<String>, PlatformError> {
+        self.go("short_path")?;
+        self.probe.short_path(path, deadline)
+    }
+
+    fn share(
+        &self,
+        host: &str,
+        share: &str,
+        deadline: Deadline,
+    ) -> Result<ShareKind, PlatformError> {
+        self.go("share")?;
+        self.probe.share(host, share, deadline)
+    }
+
+    fn shortcut_target(
+        &self,
+        path: &str,
+        deadline: Deadline,
+    ) -> Result<Option<String>, PlatformError> {
+        self.go("shortcut_target")?;
+        self.probe.shortcut_target(path, deadline)
+    }
+
+    fn handler(
+        &self,
+        extension: &str,
+        deadline: Deadline,
+    ) -> Result<Option<FileHandler>, PlatformError> {
+        self.go("handler")?;
+        self.probe.handler(extension, deadline)
+    }
+}
+
 const PROBE_CALL: Deadline = Deadline::after(Duration::from_secs(1));
 
 /// A number for one more `PreToolUse` and the end its decision arrives at, unless the server

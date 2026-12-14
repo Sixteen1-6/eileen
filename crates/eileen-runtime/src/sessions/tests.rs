@@ -141,7 +141,8 @@ fn a_closed_session_s_tokens_open_nothing_and_it_can_open_again() {
     let sessions = registry();
     let grounds = Grounds { cwd: r"C:\job".to_owned(), ..Grounds::default() };
     let (hook, shim) = sessions.open(ws(1), ShimRole::Worker(ws(1)), grounds.clone()).unwrap();
-    assert_eq!(sessions.grounds(ws(1)).as_deref(), Some(&grounds), "kept beside its tokens");
+    let kept = sessions.hook_session(ws(1), hook.token.expose()).map(|(_, kept)| kept);
+    assert_eq!(kept.as_deref(), Some(&grounds), "kept beside its tokens");
     assert_eq!(
         sessions.open(ws(1), ShimRole::Worker(ws(1)), Grounds::default()),
         Err(OpenError::AlreadyOpen)
@@ -151,7 +152,7 @@ fn a_closed_session_s_tokens_open_nothing_and_it_can_open_again() {
     assert!(sessions.is_empty(), "closing twice, or a session holding nothing, does nothing");
     assert_eq!(sessions.hook_role(ws(1), hook.token.expose()), None);
     assert_eq!(sessions.shim_session(shim.token.expose()), None);
-    assert_eq!(sessions.grounds(ws(1)), None, "a closed session's paths are placed nowhere");
+    assert_eq!(sessions.hook_session(ws(1), hook.token.expose()), None, "nor its grounds");
 
     let (again, _) = sessions.open(ws(1), ShimRole::Worker(ws(1)), Grounds::default()).unwrap();
     assert_ne!(again.token.expose(), hook.token.expose(), "a recycle gets fresh tokens");
