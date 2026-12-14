@@ -132,6 +132,26 @@ pub(crate) fn create_instance(
     first: bool,
     max_instances: Option<usize>,
 ) -> Result<NamedPipeServer, Fault> {
+    let mut options = ServerOptions::new();
+    options.first_pipe_instance(first).reject_remote_clients(true);
+    if let Some(max) = max_instances {
+        options.max_instances(max);
+    }
+    with_user_only_attributes(|attributes| {
+        let attributes_ptr: *mut c_void = attributes.cast_mut().cast();
+        // SAFETY: `attributes_ptr` points at a SECURITY_ATTRIBUTES whose descriptor, ACL and
+        // SID outlive the call, which copies what it needs and writes nothing through it.
+        unsafe { options.create_with_security_attributes_raw(path, attributes_ptr) }
+            .map_err(|source| Fault { call: CREATE, source })
+    })
+}
+
+/// Calls `make` with security attributes whose protected DACL grants only the current user
+/// [`USER_RIGHTS`], for an object that `make` creates. The pointer is valid only during the
+/// call.
+pub(crate) fn with_user_only_attributes<T>(
+    make: impl FnOnce(*const SECURITY_ATTRIBUTES) -> Result<T, Fault>,
+) -> Result<T, Fault> {
     let sid = UserSid::current()?;
     let acl = user_only_acl(&sid)?;
     let mut descriptor = SECURITY_DESCRIPTOR::default();
@@ -143,25 +163,17 @@ pub(crate) fn create_instance(
     // use of the descriptor, which keeps only a pointer to it.
     unsafe { SetSecurityDescriptorDacl(descriptor_ptr, true, Some(acl.as_ptr().cast()), false) }
         .map_err(fault("SetSecurityDescriptorDacl"))?;
-    // Protected: the pipe takes no inheritable ACE from anywhere else.
+    // Protected: the object takes no inheritable ACE from its parent or anywhere else.
     // SAFETY: `descriptor` is the initialised descriptor above.
     unsafe { SetSecurityDescriptorControl(descriptor_ptr, SE_DACL_PROTECTED, SE_DACL_PROTECTED) }
         .map_err(fault("SetSecurityDescriptorControl"))?;
-    let mut attributes = SECURITY_ATTRIBUTES {
+    let attributes = SECURITY_ATTRIBUTES {
         nLength: u32::try_from(size_of::<SECURITY_ATTRIBUTES>()).unwrap_or(0),
         lpSecurityDescriptor: descriptor_ptr.0,
         bInheritHandle: false.into(),
     };
-    let mut options = ServerOptions::new();
-    options.first_pipe_instance(first).reject_remote_clients(true);
-    if let Some(max) = max_instances {
-        options.max_instances(max);
-    }
-    let attributes_ptr: *mut c_void = (&raw mut attributes).cast();
-    // SAFETY: `attributes_ptr` points at a SECURITY_ATTRIBUTES whose descriptor, ACL and SID
-    // are the locals above, all alive across the call, which copies what it needs.
-    unsafe { options.create_with_security_attributes_raw(path, attributes_ptr) }
-        .map_err(|source| Fault { call: CREATE, source })
+    // `descriptor`, `acl` and `sid` live until this returns, past every use of the pointer.
+    make(&raw const attributes)
 }
 
 /// The process id of the client end of the pipe `pipe` is an end of.
@@ -214,7 +226,7 @@ pub(crate) fn this_process_created() -> io::Result<u64> {
 
 /// Whether the DACL of the kernel object behind `object` is protected and holds exactly one
 /// ACE, which allows the current user exactly [`USER_RIGHTS`] and is inherited by nothing.
-/// The tests read a pipe's DACL back with it.
+/// The tests read a pipe's or a file's DACL back with it.
 #[cfg(test)]
 pub(crate) fn grants_only_user(object: BorrowedHandle<'_>) -> Result<bool, Fault> {
     use windows::Win32::Security::{

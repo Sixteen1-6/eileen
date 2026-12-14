@@ -221,6 +221,20 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `wp2/dispatcher`); the module logs nothing. No new dependency. The crate doc
   names the module; its invariants, traps and tests are in the module doc, because the crate
   doc is at check 1's 80 lines.
+- `wp2/supervisor-callers`, first half (feature, W1 order item 4): the caller checks' facts
+  that need no Job Object registry. `ipc::Peer::open(pid, since)` opens a process once with
+  query access, refuses one created after `since` (`PeerTooNew`) or one that cannot be opened
+  (`PeerGone`), and gives its `pid` and its executable's full path (`image`). `Moment::now` is
+  public for the loopback server, and counts in Windows file time on every OS.
+  `tcp_client_pid(local, peer)` reads the IPv4 TCP table with owners and returns the process
+  whose row has the client's end as local and the server's as remote. `write_user_only` makes
+  a new file with the user-only protected DACL beside the target (`CREATE_NEW`, since a DACL
+  given to an existing file is ignored), writes and syncs it, and renames it over the target,
+  so the target keeps that DACL. The Windows tests open this process and a helper child, name
+  the helper as the owner of a loopback connection to this process, and read a token file's
+  DACL back; off Windows every call answers `Unsupported`. The second half, the `Jobs`
+  registry, `PeerFacts` and the changes to `spawn`, `ChildSpec` and `Child` that WP0 reviews,
+  is its own pull request, which keeps each under the size rule.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (#178, merged).

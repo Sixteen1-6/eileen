@@ -4,6 +4,8 @@
 use std::convert::Infallible;
 use std::future::Ready;
 use std::io;
+use std::net::SocketAddrV4;
+use std::path::Path;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
@@ -79,4 +81,44 @@ impl AsyncWrite for Conn {
     fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         match self.never {}
     }
+}
+
+/// The system's clock now, in Windows' file time units, so a [`Moment`] means the same on
+/// every OS.
+pub(super) fn now() -> Moment {
+    // 1601-01-01 to 1970-01-01, in 100 ns steps.
+    const UNIX_EPOCH_AS_FILETIME: u64 = 116_444_736_000_000_000;
+    use eileen_stdx::clock::Clock as _;
+
+    // Microseconds since 1970, from the real clock every crate reads.
+    let micros = eileen_stdx::clock::system().wall().0;
+    let since_epoch = u64::try_from(micros).unwrap_or(0).saturating_mul(10);
+    Moment(UNIX_EPOCH_AS_FILETIME.saturating_add(since_epoch))
+}
+
+/// A process that cannot be opened here.
+#[derive(Debug)]
+pub(super) struct Peer {
+    never: Infallible,
+}
+
+impl Peer {
+    pub(super) const fn open(_pid: u32, _since: Moment) -> Result<Self, IpcError> {
+        Err(IpcError::Unsupported)
+    }
+
+    pub(super) const fn image(&self) -> Result<Option<String>, IpcError> {
+        match self.never {}
+    }
+}
+
+pub(super) const fn tcp_client_pid(
+    _local: SocketAddrV4,
+    _peer: SocketAddrV4,
+) -> Result<Option<u32>, IpcError> {
+    Err(IpcError::Unsupported)
+}
+
+pub(super) const fn write_user_only(_path: &Path, _bytes: &[u8]) -> Result<(), IpcError> {
+    Err(IpcError::Unsupported)
 }
