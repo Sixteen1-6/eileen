@@ -33,6 +33,7 @@ tracing.workspace = true
 eileen-platform = { workspace = true, features = ["fake"] }
 eileen-record.workspace = true
 eileen-trace = { workspace = true, features = ["testing"] }
+insta.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
