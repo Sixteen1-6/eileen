@@ -210,7 +210,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   Publishing never waits, so a subscriber that reads slowly holds neither the driver nor the
   others; one that fell further behind than the bus keeps gets `BusEvent::Lagged` with the
   number it missed, then the oldest event still kept (simulator invariant 6). The bus
-  publishes what is already queued for it, then stops at shutdown or when its queue closes,
+  publishes every effect routed to it and stops when its queue closes, after shutdown,
   and each subscriber gets what was kept for it, then `None`. `eileen_runtime::console` is
   the view `eileen run --console` prints: one line for `Heard`, for `Speaking`, for each
   `Job*` event (the job by the name its `JobAccepted` gave it, by its id otherwise) and for a
@@ -612,10 +612,13 @@ Every pull request also meets the rules section 6.1 sets for every package.
     spends the budget down to one operation first. tokio always gives the oldest event it
     kept after a lag, so a count is never left at the end without one; a soft assertion
     says so rather than a notice with no event to be stamped as.
-  - At shutdown the bus takes what is still queued for it before it stops, polling its
-    queue outside tokio's cooperative budget so that a poll finding nothing means the queue
-    is empty. Looking at the queue before shutdown is not enough on a multi-thread runtime:
-    the driver can queue an effect and trigger shutdown between the two polls.
+  - The bus ends when its effect queue closes, not at the shutdown trigger. The driver
+    triggers shutdown and then drops its senders, so the queue closes once the driver has
+    stopped routing. Stopping at the trigger would lose an effect whose send was still in
+    progress on another thread, since tokio's queue looks empty while a send has claimed its
+    slot but not written it (`bus::tests::an_effect_sent_after_the_bus_saw_shutdown_still_goes_out`).
+    The driver's abort deadline bounds the wait. `bounded` keeps at most 65,536 events,
+    since tokio's broadcast channel panics on a capacity above half the address space.
   - A publish that nobody is subscribed to is dropped, and the bus goes on.
   - A subscriber never keeps the bus running: the handle holds a weak reference, and a
     subscriber made after the bus stopped is at its end from the start.

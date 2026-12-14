@@ -80,28 +80,6 @@ fn rig(capacity: usize) -> Rig {
     Rig { effects, shutdown, task, handle }
 }
 
-/// A queue on which, the first time the bus finds it empty, an effect is sent and shutdown is
-/// triggered before the bus looks at shutdown: what other threads can do between its two polls.
-struct Racing {
-    queue: Receiver<Envelope<Effect>>,
-    race: Option<(Sender<Envelope<Effect>>, Shutdown)>,
-}
-
-impl EffectSource for Racing {
-    fn recv(&mut self) -> Pin<Box<dyn Future<Output = Option<Envelope<Effect>>> + Send + '_>> {
-        Box::pin(poll_fn(|cx| {
-            let polled = self.queue.poll_recv(cx);
-            if polled.is_pending()
-                && let Some((effects, shutdown)) = self.race.take()
-            {
-                effects.try_send(emit(1)).unwrap();
-                shutdown.trigger();
-            }
-            polled
-        }))
-    }
-}
-
 /// The event the core emits as its `n`th effect: its job, times and body all follow from `n`.
 fn event(n: u64) -> Envelope<BusEvent> {
     Envelope {
@@ -214,6 +192,7 @@ async fn every_event_is_delivered_or_counted() {
         }
     }
     rig.shutdown.trigger();
+    drop(rig.effects);
     assert_eq!(rig.task.await.unwrap(), Ok(()), "the bus stops well");
     while let Some(event) = next(&mut subscriber).await {
         got.push(event);
@@ -314,6 +293,7 @@ async fn the_bus_publishes_what_is_queued_then_stops_at_shutdown() {
         rig.effects.try_send(emit(n)).unwrap();
     }
     rig.shutdown.trigger();
+    drop(rig.effects);
     assert_eq!(timeout(PATIENCE, rig.task).await.unwrap().unwrap(), Ok(()), "the bus stops well");
 
     for n in 1..=3 {
@@ -336,18 +316,21 @@ async fn the_bus_stops_when_its_queue_closes() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_effect_queued_as_shutdown_comes_still_goes_out() {
-    let (bus, handle) = bounded(nz(4));
-    // This sender stays open, so the bus stops for shutdown, not for a closed queue.
-    let (effects, queue) = channel::bounded("test.bus", nz(4));
-    let shutdown = Shutdown::new();
-    let racing = Racing { queue, race: Some((effects.clone(), shutdown.clone())) };
+async fn an_effect_sent_after_the_bus_saw_shutdown_still_goes_out() {
+    let Rig { effects, task, handle, shutdown } = rig(8);
     let mut subscriber = handle.subscribe();
-    let task = start(bus, Box::new(racing), &shutdown);
-    assert_eq!(timeout(PATIENCE, task).await.unwrap().unwrap(), Ok(()), "the bus stops well");
-    assert_eq!(next(&mut subscriber).await, Some(event(1)), "the effect queued before shutdown");
-    assert_eq!(next(&mut subscriber).await, None, "then the end");
+    // What a send still in progress on another thread when shutdown came looks like to the
+    // bus: shutdown first, with the queue empty, and the effect only after the bus has run.
+    shutdown.trigger();
+    tokio::task::yield_now().await;
+    tokio::task::yield_now().await;
+    assert!(!task.is_finished(), "shutdown alone does not stop the bus while the driver routes");
+    effects.try_send(emit(1)).unwrap();
+    // The driver drops its senders once it has stopped routing.
     drop(effects);
+    assert_eq!(timeout(PATIENCE, task).await.unwrap().unwrap(), Ok(()), "the bus stops well");
+    assert_eq!(next(&mut subscriber).await, Some(event(1)), "the late effect was published");
+    assert_eq!(next(&mut subscriber).await, None, "then the end");
 }
 
 #[tokio::test(start_paused = true)]
@@ -372,6 +355,7 @@ async fn a_subscriber_that_stopped_far_behind_still_gets_its_count() {
     let mut subscriber = rig.handle.subscribe();
     rig.publish(1, 9).await;
     rig.shutdown.trigger();
+    drop(rig.effects);
     assert_eq!(timeout(PATIENCE, rig.task).await.unwrap().unwrap(), Ok(()), "the bus stops well");
     assert_eq!(next(&mut subscriber).await, Some(lagged(5, 6)), "the count survives the stop");
     for n in 6..=9 {

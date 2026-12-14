@@ -14,13 +14,13 @@
 //!   followed by the oldest event still kept. The notice has no place of its own in the core's
 //!   order, so it carries the `seq` and times of the event that follows it, where the
 //!   subscriber's view resumes, and no turn or job.
-//! - **End.** The bus publishes what is already queued for it, then stops at shutdown or when
-//!   its effect queue closes. Each subscriber still gets what the bus kept for it, then `None`.
+//! - **End.** The bus publishes every effect routed to it and stops when its effect queue
+//!   closes, which the driver does once it has stopped routing at shutdown. Each subscriber
+//!   still gets what the bus kept for it, then `None`.
 
-use std::future::{Future, poll_fn};
+use std::future::Future;
 use std::num::NonZeroUsize;
-use std::pin::{Pin, pin};
-use std::task::Poll;
+use std::pin::Pin;
 
 use eileen_contracts::bus::BusEvent;
 use eileen_contracts::core_io::{Effect, EffectFamily};
@@ -35,10 +35,15 @@ pub const NAME: &str = "bus";
 /// How many events a running Eileen's bus keeps for a subscriber that has fallen behind.
 pub const CAPACITY: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1_024 - 1);
 
-/// A bus keeping at least `capacity` events, and the handle to subscribe through.
+/// The most events a bus keeps, whatever its caller asks: tokio's broadcast channel panics on a
+/// capacity above half the address space, and no reader needs more than this.
+pub const MAX_CAPACITY: NonZeroUsize = NonZeroUsize::MIN.saturating_add(65_536 - 1);
+
+/// A bus keeping at least `capacity` events, at most [`MAX_CAPACITY`], and the handle to
+/// subscribe through.
 #[must_use]
 pub fn bounded(capacity: NonZeroUsize) -> (Bus, BusHandle) {
-    let (sender, _first) = eileen_rt::channel::broadcast(capacity);
+    let (sender, _first) = eileen_rt::channel::broadcast(capacity.min(MAX_CAPACITY));
     let handle = BusHandle(sender.downgrade());
     (Bus { sender }, handle)
 }
@@ -76,30 +81,18 @@ impl Component for Bus {
         ctx: ComponentCtx,
     ) -> Pin<Box<dyn Future<Output = Result<(), ComponentError>> + Send>> {
         Box::pin(async move {
-            let ComponentCtx { mut effects, shutdown, .. } = ctx;
-            let mut stop = shutdown.wait();
-            loop {
-                let mut next = effects.recv();
-                let effect = poll_fn(|cx| {
-                    if let Poll::Ready(effect) = next.as_mut().poll(cx) {
-                        return Poll::Ready(effect);
-                    }
-                    stop.as_mut().poll(cx).map(|()| None)
-                })
-                .await;
-                drop(next);
-                let Some(effect) = effect else { break };
+            // The bus ends when its queue closes, not when shutdown is triggered. The driver
+            // triggers shutdown and then drops its senders, so the queue closes as soon as the
+            // driver has stopped routing, and an effect whose send was still in progress on
+            // another thread when shutdown came is published, not dropped: stopping at the
+            // trigger would have to read an empty-looking queue as empty, and tokio's queue
+            // looks empty while a send has claimed its slot but not yet written it. The
+            // driver's abort deadline bounds the wait.
+            let ComponentCtx { mut effects, .. } = ctx;
+            while let Some(effect) = effects.recv().await {
                 self.publish(effect);
             }
-            // On a multi-thread runtime the driver can queue an effect and trigger shutdown
-            // between the two polls above, so what it routed here before it stopped is taken
-            // now. Outside tokio's budget a poll that finds nothing means the queue is empty.
-            loop {
-                let mut next = pin!(tokio::task::unconstrained(effects.recv()));
-                let polled = poll_fn(|cx| Poll::Ready(next.as_mut().poll(cx))).await;
-                let Poll::Ready(Some(effect)) = polled else { return Ok(()) };
-                self.publish(effect);
-            }
+            Ok(())
         })
     }
 }
