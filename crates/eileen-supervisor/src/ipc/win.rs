@@ -2,8 +2,12 @@
 //! (an instance with a security descriptor, the process ids, the clock) are in the crate's
 //! `ffi` module.
 
+use std::ffi::OsString;
 use std::io;
-use std::os::windows::io::AsHandle as _;
+use std::io::Write as _;
+use std::net::SocketAddrV4;
+use std::os::windows::io::{AsHandle as _, OwnedHandle};
+use std::path::Path;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
@@ -14,7 +18,7 @@ use windows::Win32::Foundation::{
 };
 
 use super::{Connection, IpcError, Moment, pipe_path};
-use crate::ffi::pipe;
+use crate::ffi::{peer, pipe};
 
 /// The Win32 code of an OS error, when it has one.
 fn os_code(error: &io::Error) -> Option<u32> {
@@ -27,11 +31,9 @@ fn runtime_here() -> Result<(), IpcError> {
     tokio::runtime::Handle::try_current().map(drop).map_err(|_none| IpcError::NoRuntime)
 }
 
-impl Moment {
-    /// The system's clock now.
-    pub(crate) fn now() -> Self {
-        Self(pipe::now_filetime())
-    }
+/// The system's clock now.
+pub(super) fn now() -> Moment {
+    Moment(pipe::now_filetime())
 }
 
 #[derive(Debug)]
@@ -89,7 +91,7 @@ impl Server {
                     return Err(IpcError::Os { call: "ConnectNamedPipe", source });
                 }
             }
-            let at = Moment::now();
+            let at = now();
             self.connected_at = Some(at);
             at
         };
@@ -108,7 +110,7 @@ impl Server {
 
     #[cfg(test)]
     pub(super) fn grants_only_user(&self) -> Result<bool, IpcError> {
-        pipe::grants_only_user(self.front.as_handle())
+        pipe::grants_only_user(self.front.as_handle(), pipe::USER_RIGHTS)
             .map_err(|fault| IpcError::Os { call: fault.call, source: fault.source })
     }
 }
@@ -133,7 +135,7 @@ impl Conn {
         // tokio's defaults: read and write access, and identification-level impersonation, so
         // a server that is not the core learns who called and can do nothing as the caller.
         match ClientOptions::new().open(&path) {
-            Ok(client) => Ok(Self { end: End::Client(client), since: Moment::now() }),
+            Ok(client) => Ok(Self { end: End::Client(client), since: now() }),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 Err(IpcError::NoServer { name: name.to_owned() })
             }
@@ -207,4 +209,72 @@ impl AsyncWrite for Conn {
             End::Client(pipe) => Pin::new(pipe).poll_shutdown(cx),
         }
     }
+}
+
+/// A process opened with query access.
+#[derive(Debug)]
+pub(super) struct Peer {
+    process: OwnedHandle,
+}
+
+impl Peer {
+    pub(super) fn open(pid: u32, since: Moment) -> Result<Self, IpcError> {
+        let process = peer::open_process(pid)
+            .map_err(|fault| IpcError::PeerGone { pid, source: fault.source })?;
+        let created = peer::created(process.as_handle()).map_err(os)?;
+        if created > since.as_filetime() {
+            return Err(IpcError::PeerTooNew { pid });
+        }
+        Ok(Self { process })
+    }
+
+    pub(super) fn image(&self) -> Result<Option<String>, IpcError> {
+        peer::image(self.process.as_handle()).map(OsString::into_string).map(Result::ok).map_err(os)
+    }
+}
+
+fn os(fault: pipe::Fault) -> IpcError {
+    IpcError::Os { call: fault.call, source: fault.source }
+}
+
+pub(super) fn tcp_client_pid(
+    local: SocketAddrV4,
+    peer: SocketAddrV4,
+) -> Result<Option<u32>, IpcError> {
+    // The client's row in the table has its own end as local and the server's as remote.
+    peer::tcp_owner(peer, local).map_err(os)
+}
+
+pub(super) fn write_user_only(path: &Path, bytes: &[u8]) -> Result<(), IpcError> {
+    let bad = || IpcError::Os {
+        call: "write_user_only",
+        source: io::Error::new(io::ErrorKind::InvalidInput, "the path names no file in a folder"),
+    };
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else { return Err(bad()) };
+    let mut temporary = OsString::from(".");
+    temporary.push(name);
+    temporary.push(format!(".{}.{}.tmp", std::process::id(), pipe::now_filetime()));
+    let temporary = folder.join(temporary);
+    let written = peer::create_user_only(&temporary).map_err(os).and_then(|mut file| {
+        file.write_all(bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(|source| IpcError::Os { call: "WriteFile", source })
+    });
+    // A rename keeps the file's own DACL, so `path` ends with the one made above.
+    let renamed = written.and_then(|()| {
+        std::fs::rename(&temporary, path)
+            .map_err(|source| IpcError::Os { call: "MoveFileExW", source })
+    });
+    if renamed.is_err() {
+        let _gone = std::fs::remove_file(&temporary);
+    }
+    renamed
+}
+
+/// Whether the file at `path` has a protected DACL that grants only the current user.
+#[cfg(test)]
+pub(super) fn file_grants_only_user(path: &Path) -> Result<bool, IpcError> {
+    let file =
+        std::fs::File::open(path).map_err(|source| IpcError::Os { call: "CreateFileW", source })?;
+    pipe::grants_only_user(file.as_handle(), pipe::FILE_RIGHTS).map_err(os)
 }

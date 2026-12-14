@@ -1,6 +1,8 @@
 //! The pipes between Eileen's processes (BUILD.md sections 2.12 and 3.1, decision D86): a
 //! server that owns a pipe's name from its first instance, and one connection with the process
-//! id of each end. The module reports facts and decides nothing: which caller a role or an
+//! id of each end; and the caller checks' facts: the other end's process opened once
+//! ([`Peer`]), the owner of a loopback connection ([`tcp_client_pid`]), and token files only
+//! the user can open ([`write_user_only`]). The module reports facts and decides nothing: which caller a role or an
 //! endpoint accepts is the runtime's decision over those facts.
 //!
 //! The types exist on every OS, so the runtime, the speech process and the shim call them with
@@ -28,8 +30,16 @@
 //!   `tests::ipc::win::a_next_instance_that_cannot_be_made_is_an_error_and_keeps_the_connection`).
 //! - A connection names the process at each end
 //!   (`tests::ipc::win::a_connection_names_the_process_at_each_end`).
-//! - Off Windows every constructor answers [`IpcError::Unsupported`]
-//!   (`tests::ipc::every_call_answers_unsupported_off_windows`).
+//! - A [`Peer`] is never a process created after its connection's moment, nor one that cannot
+//!   be opened (`tests::callers::win::a_process_created_after_the_connection_is_refused`,
+//!   `tests::callers::win::a_process_that_cannot_be_opened_is_refused`).
+//! - A loopback connection's owner is its client's process
+//!   (`tests::callers::win::the_owner_of_a_loopback_connection_is_named`), and a token file
+//!   is replaced whole by one only the user can open
+//!   (`tests::callers::win::a_token_file_is_replaced_by_one_only_the_user_can_open`).
+//! - Off Windows every constructor and check answers [`IpcError::Unsupported`]
+//!   (`tests::ipc::every_call_answers_unsupported_off_windows`,
+//!   `tests::callers::every_caller_check_answers_unsupported_off_windows`).
 //!
 //! # Traps
 //!
@@ -46,6 +56,8 @@
 //!   incident for a pipe that cannot make its next instance.
 
 use std::io;
+use std::net::SocketAddrV4;
+use std::path::Path;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
@@ -110,6 +122,24 @@ pub enum IpcError {
         /// The name asked for.
         name: String,
     },
+    /// The process at the other end could not be opened: it has exited, or it is not one the
+    /// user may query. Either way it cannot be checked, so it is refused.
+    #[error("the process {pid} at the other end could not be opened: {source}")]
+    PeerGone {
+        /// Its process id.
+        pid: u32,
+        /// The OS's error.
+        source: io::Error,
+    },
+    /// The process that holds the id now was created after the connection was made, so it
+    /// took over the id of the process that connected, which has exited.
+    #[error(
+        "the process {pid} was created after the connection, so it is not the one that made it"
+    )]
+    PeerTooNew {
+        /// Its process id.
+        pid: u32,
+    },
     /// Any other failure of an OS call.
     #[error("{call} failed: {source}")]
     Os {
@@ -127,6 +157,19 @@ pub enum IpcError {
 pub struct Moment(u64);
 
 impl Moment {
+    /// The system's clock now. A loopback server reads it when it accepts a connection, to
+    /// open the process behind it with [`Peer::open`].
+    #[must_use]
+    pub fn now() -> Self {
+        sys::now()
+    }
+
+    /// The moment `filetime`, for a test that compares it with a process's creation time.
+    #[cfg(all(windows, test))]
+    pub(crate) const fn from_filetime(filetime: u64) -> Self {
+        Self(filetime)
+    }
+
     /// The moment as Windows counts file times: 100 ns steps since 1601-01-01 UTC, the unit
     /// in which the OS reports when a process was created.
     #[must_use]
@@ -265,4 +308,77 @@ impl AsyncWrite for PipeConn {
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
     }
+}
+
+/// The process at the other end of a connection, opened once, so its id cannot pass to
+/// another process while the caller checks it.
+#[derive(Debug)]
+pub struct Peer {
+    pid: u32,
+    inner: sys::Peer,
+}
+
+impl Peer {
+    /// Opens process `pid` with query access, and refuses it with [`IpcError::PeerTooNew`]
+    /// when it was created after `since`, the moment its connection was accepted or made: such
+    /// a process took over the id of one that connected and has since exited. A process that
+    /// cannot be opened is [`IpcError::PeerGone`]. The check holds for as long as the [`Peer`]
+    /// lives, since an open process keeps its id.
+    ///
+    /// Windows stamps a process's creation with its coarse clock, which moves once a tick
+    /// (about 15.6 ms), so a process that took over the id within the tick before `since`
+    /// still passes. Both times are the wall clock: one set back between a caller's start and
+    /// `since` refuses that caller.
+    pub fn open(pid: u32, since: Moment) -> Result<Self, IpcError> {
+        sys::Peer::open(pid, since).map(|inner| Self { pid, inner })
+    }
+
+    /// Its process id.
+    #[must_use]
+    pub const fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    /// The full path of its executable, or `None` when the path is not valid Unicode, which
+    /// no Eileen binary's path is.
+    #[cfg_attr(
+        not(windows),
+        expect(
+            clippy::missing_const_for_fn,
+            reason = "it could be const only where it is not built"
+        )
+    )]
+    pub fn image(&self) -> Result<Option<String>, IpcError> {
+        self.inner.image()
+    }
+}
+
+/// The process that owns the client end of a loopback TCP connection: `local` is the
+/// server's end and `peer` the client's, as the server's socket reports them. `None` when the
+/// OS lists no such connection, which a client that already closed leaves. Open the answer
+/// with [`Peer::open`] and the moment the connection was accepted.
+#[cfg_attr(
+    not(windows),
+    expect(clippy::missing_const_for_fn, reason = "it could be const only where it is not built")
+)]
+pub fn tcp_client_pid(local: SocketAddrV4, peer: SocketAddrV4) -> Result<Option<u32>, IpcError> {
+    sys::tcp_client_pid(local, peer)
+}
+
+/// Whether the file at `path` has a protected DACL that grants only the current user.
+#[cfg(all(windows, test))]
+pub(crate) fn file_grants_only_user(path: &Path) -> Result<bool, IpcError> {
+    sys::file_grants_only_user(path)
+}
+
+/// Writes `bytes` to `path` in a file whose protected DACL grants only the current user. The
+/// bytes go to a new file in the same folder, made with that DACL, which is then renamed over
+/// `path`, so a token never sits in a file with inherited access, and a reader sees the old
+/// file or the new one, never part of one.
+#[cfg_attr(
+    not(windows),
+    expect(clippy::missing_const_for_fn, reason = "it could be const only where it is not built")
+)]
+pub fn write_user_only(path: &Path, bytes: &[u8]) -> Result<(), IpcError> {
+    sys::write_user_only(path, bytes)
 }
