@@ -17,24 +17,34 @@
 //!   unopened; an administrative drive share (`C$`) is placed as the local path it names.
 //! - **Allow-list.** Anything but a drive or volume path is `Unknown` and never opened (a pipe,
 //!   `GLOBALROOT`, a device).
+//! - **One reading.** A spelling that `full_path` and the tool opening it could read as two
+//!   files is `Unknown`: a component ending in a dot or a space, and under `\\?\` or `\??\` a
+//!   slash, an empty component, `.` or `..`.
 //! - **Final path.** The probe's `final_path` (links and junctions checked, short names
-//!   followed), then the git-directory test: an ancestor of the final path that holds `HEAD`,
-//!   `objects` and `refs` counts as a `.git` component. More than [`MAX_DEPTH`] components is
-//!   `Unknown`.
+//!   followed), then the git-directory test: the final path's existing part or a folder above it
+//!   that holds `HEAD`, `objects` and `refs` counts as a `.git` component. More than
+//!   [`MAX_DEPTH`] components is `Unknown`.
 //! - **Other names.** An existing file's other hard-link names, and a `.lnk` file's stored
 //!   target (its variables expanded, a relative target taken from the shortcut's folder), are
-//!   placed too, one level deep.
+//!   placed too, one level deep; a file with more than [`MAX_NAMES`] names is `Unknown`.
 //!
 //! Every probe error, a passed deadline included, makes that name `Unknown`, which the core
-//! never passes. Not here yet: `runs_code` and `opens_web`, which only `apps_open_path` reads,
+//! never passes, and so does every call past [`MAX_CALLS`] for one argument.
+//!
+//! A relative or driveless path is placed against the tracked working folder, as section 2.12
+//! says; a tool that resolved it against another folder would open another file, so the
+//! tracked folder must be the one the session's tools use. Grep over a folder is placed at the
+//! folder only: links and hard links inside it are read unplaced. Not here yet: `runs_code` and `opens_web`, which only `apps_open_path` reads,
 //! and the paths in a shell command line.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use eileen_contracts::core_io::{PathAccess, PathClass, PathFact};
 use eileen_contracts::ids::Personal;
 use eileen_platform::{
-    Deadline, FinalPath, PathProbe, ShareKind, path_allow_listed, path_fully_qualified,
+    Deadline, FileHandler, FinalPath, PathProbe, PlatformError, ShareKind, path_allow_listed,
+    path_fully_qualified,
 };
 use serde_json::Value;
 
@@ -42,6 +52,13 @@ use super::{Located, PathScope, classify};
 
 /// The most components of a final path the git-directory test walks.
 pub const MAX_DEPTH: usize = 64;
+
+/// The most probe calls placing one path argument makes; every call past it fails, which
+/// gives `Unknown`. With each call's own deadline this bounds the whole placement.
+pub const MAX_CALLS: usize = 512;
+
+/// The most hard-link names of one file placed; a file with more is `Unknown`.
+pub const MAX_NAMES: usize = 8;
 
 /// What the runtime knows of one session for placing its paths.
 #[derive(Debug, Clone, Copy)]
@@ -113,7 +130,8 @@ pub fn tool_facts(
 /// Every name `text`, a path argument as written, reaches, classified; never empty.
 #[must_use]
 pub fn place(text: &str, at: Place<'_>, probe: &dyn PathProbe, deadline: Deadline) -> Vec<Placed> {
-    let ask = Ask { at, probe, deadline };
+    let counted = Counted { probe, left: AtomicUsize::new(MAX_CALLS) };
+    let ask = Ask { at, probe: &counted, deadline };
     let mut all = Vec::new();
     for spelling in spellings(text, at.env) {
         match spelling {
@@ -137,7 +155,7 @@ struct Ask<'a> {
 /// Places one spelling, relative to `base`, into `all`; `follow` places its other names too.
 fn place_one(spelling: &str, base: &str, ask: Ask<'_>, follow: bool, all: &mut Vec<Placed>) {
     let Ask { at, probe, deadline } = ask;
-    let Some(qualified) = qualify(spelling, base) else {
+    let Some(qualified) = qualify(spelling, base).filter(|path| !read_two_ways(path)) else {
         all.push(unknown(spelling));
         return;
     };
@@ -189,6 +207,7 @@ fn place_one(spelling: &str, base: &str, ask: Ask<'_>, follow: bool, all: &mut V
 fn other_names(final_path: &str, ask: Ask<'_>, all: &mut Vec<Placed>) {
     let Ask { at, probe, deadline } = ask;
     match probe.link_names(final_path, deadline) {
+        Ok(names) if names.len() > MAX_NAMES => all.push(unknown(final_path)),
         Ok(names) => {
             for name in names.iter().filter(|name| name.as_str() != final_path) {
                 place_one(name, at.cwd, ask, false, all);
@@ -298,6 +317,24 @@ fn qualify(path: &str, base: &str) -> Option<String> {
     Some(format!(r"{}\{path}", base.trim_end_matches(['\\', '/'])))
 }
 
+/// Whether `path` could name one file to `full_path` and another to the tool that opens it, so
+/// placing it could miss a link: a component ending in a dot or a space, which `full_path`
+/// drops and a tool opening the exact name keeps, or under `\\?\` or `\??\`, where Windows
+/// applies nothing, a slash, an empty component or a `.` or `..` component, which a tool
+/// normalises before it adds the prefix itself.
+fn read_two_ways(path: &str) -> bool {
+    let trailing = |part: &str| part != "." && part != ".." && part.ends_with(['.', ' ']);
+    if path.split(['\\', '/']).any(trailing) {
+        return true;
+    }
+    let Some(rest) = [r"\\?\", r"\??\"].into_iter().find_map(|prefix| path.strip_prefix(prefix))
+    else {
+        return false;
+    };
+    rest.contains('/')
+        || rest.split('\\').any(|part| part.is_empty() || part == "." || part == "..")
+}
+
 /// Whether Windows takes `path` as written.
 fn is_verbatim(path: &str) -> bool {
     path.starts_with(r"\\?\") || path.starts_with(r"\??\")
@@ -338,8 +375,8 @@ fn joined(found: &FinalPath) -> String {
     path
 }
 
-/// Whether a folder above the final path is a git directory: one that holds `HEAD`, `objects`
-/// and `refs`. The existing part itself counts when parts below it do not exist yet.
+/// Whether the final path's existing part, or a folder above it, is a git directory: one that
+/// holds `HEAD`, `objects` and `refs`.
 fn git_dir_above(
     found: &FinalPath,
     probe: &dyn PathProbe,
@@ -351,9 +388,7 @@ fn git_dir_above(
     if parts.len().saturating_add(found.missing.len()) > MAX_DEPTH {
         return Err(Unclear);
     }
-    let deepest =
-        if found.missing.is_empty() { parts.len().saturating_sub(1) } else { parts.len() };
-    for depth in (0..=deepest).rev() {
+    for depth in (0..=parts.len()).rev() {
         let mut folder = root.trim_end_matches('\\').to_owned();
         for part in parts.iter().take(depth) {
             folder.push('\\');
@@ -364,6 +399,71 @@ fn git_dir_above(
         }
     }
     Ok(false)
+}
+
+/// A probe that fails every call once [`MAX_CALLS`] have been made.
+struct Counted<'a> {
+    probe: &'a dyn PathProbe,
+    left: AtomicUsize,
+}
+
+impl Counted<'_> {
+    fn spend(&self, call: &'static str) -> Result<(), PlatformError> {
+        self.left
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(1))
+            .map(drop)
+            .map_err(|_| PlatformError::DeadlineExceeded { call })
+    }
+}
+
+impl PathProbe for Counted<'_> {
+    fn full_path(&self, path: &str) -> Result<String, PlatformError> {
+        self.spend("full_path")?;
+        self.probe.full_path(path)
+    }
+
+    fn final_path(&self, path: &str, deadline: Deadline) -> Result<FinalPath, PlatformError> {
+        self.spend("final_path")?;
+        self.probe.final_path(path, deadline)
+    }
+
+    fn link_names(&self, path: &str, deadline: Deadline) -> Result<Vec<String>, PlatformError> {
+        self.spend("link_names")?;
+        self.probe.link_names(path, deadline)
+    }
+
+    fn short_path(&self, path: &str, deadline: Deadline) -> Result<Option<String>, PlatformError> {
+        self.spend("short_path")?;
+        self.probe.short_path(path, deadline)
+    }
+
+    fn share(
+        &self,
+        host: &str,
+        share: &str,
+        deadline: Deadline,
+    ) -> Result<ShareKind, PlatformError> {
+        self.spend("share")?;
+        self.probe.share(host, share, deadline)
+    }
+
+    fn shortcut_target(
+        &self,
+        path: &str,
+        deadline: Deadline,
+    ) -> Result<Option<String>, PlatformError> {
+        self.spend("shortcut_target")?;
+        self.probe.shortcut_target(path, deadline)
+    }
+
+    fn handler(
+        &self,
+        extension: &str,
+        deadline: Deadline,
+    ) -> Result<Option<FileHandler>, PlatformError> {
+        self.spend("handler")?;
+        self.probe.handler(extension, deadline)
+    }
 }
 
 /// A name the probe could not settle.

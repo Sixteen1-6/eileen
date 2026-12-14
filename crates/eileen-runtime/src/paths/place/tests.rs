@@ -12,7 +12,7 @@ use eileen_platform::{
 };
 use serde_json::json;
 
-use super::{MAX_DEPTH, Place, Placed, place, tool_facts};
+use super::{MAX_DEPTH, MAX_NAMES, Place, Placed, place, tool_facts};
 use crate::paths::PathScope;
 
 const DEADLINE: Deadline = Deadline::after(Duration::from_secs(1));
@@ -63,7 +63,9 @@ impl Disk {
         let calls = self.calls.lock().unwrap();
         calls
             .iter()
-            .filter(|(call, _)| *call != "full_path")
+            .filter(|(call, _)| {
+                matches!(*call, "final_path" | "link_names" | "short_path" | "shortcut_target")
+            })
             .map(|(_, path)| path.clone())
             .collect()
     }
@@ -83,6 +85,11 @@ impl PathProbe for Disk {
     fn final_path(&self, path: &str, _deadline: Deadline) -> Result<FinalPath, PlatformError> {
         self.record("final_path", path);
         path_allow_listed(path)?;
+        // Under these prefixes Windows applies nothing: a slash is part of a name.
+        let path = [r"\\?\", r"\??\"]
+            .into_iter()
+            .find_map(|prefix| path.strip_prefix(prefix))
+            .unwrap_or(path);
         let mut parts: Vec<String> = path.split('\\').map(str::to_owned).collect();
         let mut at = 1;
         while at < parts.len() {
@@ -325,8 +332,103 @@ fn a_probe_that_fails_or_runs_past_its_deadline_gives_unknown() {
 
 #[test]
 fn a_path_deeper_than_the_walk_is_unknown() {
-    let deep = format!(r"C:\job\{}", vec!["d"; MAX_DEPTH].join("\\"));
-    assert_eq!(placed(&disk(), &deep).first().map(|placed| placed.0), Some(PathClass::Unknown));
+    let deep = |n| format!(r"C:\job\{}", vec!["d"; n].join("\\"));
+    let class = |path: &str| placed(&disk(), path).first().map(|placed| placed.0);
+    assert_eq!(class(&deep(MAX_DEPTH - 1)), Some(PathClass::JobFolder), "at the limit");
+    assert_eq!(class(&deep(MAX_DEPTH)), Some(PathClass::Unknown), "past it");
+}
+
+#[test]
+fn a_verbatim_path_is_taken_as_written_unless_it_reads_two_ways() {
+    let mut disk = disk();
+    disk.link(r"C:\job\keys", r"C:\Users\u\.ssh");
+    assert_eq!(
+        placed(&disk, r"\\?\C:\job\src\main.rs"),
+        one(PathClass::JobFolder, r"C:\job\src\main.rs")
+    );
+    let two_ways = [
+        r"\\?\C:\job\keys/id",
+        r"\\?\C:\job\\keys\id",
+        r"\??\C:\job\.\keys\id",
+        r"\\?\C:\job\x\..\keys\id",
+        r"C:\job\keys.\id",
+        r"C:\job\keys \id",
+        r"C:\job\notes.",
+    ];
+    for path in two_ways {
+        let disk = Disk { links: disk.links.clone(), ..Disk::default() };
+        assert_eq!(placed(&disk, path), one(PathClass::Unknown, path), "{path}");
+        assert_eq!(disk.opened(), Vec::<String>::new(), "{path} was opened");
+    }
+}
+
+#[test]
+fn a_git_directory_named_as_the_path_itself_is_a_git_component() {
+    let mut disk = disk();
+    disk.git_dir(r"C:\job\vendored");
+    assert_eq!(
+        placed(&disk, r"C:\job\vendored"),
+        vec![(PathClass::GitInternals, true, r"C:\job\vendored".to_owned())]
+    );
+}
+
+#[test]
+fn every_share_spelling_is_settled_by_name() {
+    let mut shares = BTreeMap::new();
+    shares.insert(r"\\localhost\c$".to_owned(), ShareKind::AdminDrive('C'));
+    for path in [r"\\.\UNC\server\share\x", r"\??\UNC\server\share\x"] {
+        let disk = Disk { shares: shares.clone(), ..Disk::default() };
+        assert_eq!(placed(&disk, path).first().map(|placed| placed.0), Some(PathClass::Elsewhere));
+        assert_eq!(disk.opened(), Vec::<String>::new(), "{path} was opened");
+    }
+    let disk = Disk { shares, ..disk() };
+    assert_eq!(
+        placed(&disk, r"\\?\UNC\localhost\C$\job\src\main.rs"),
+        one(PathClass::JobFolder, r"C:\job\src\main.rs")
+    );
+}
+
+#[test]
+fn a_failed_share_link_or_shortcut_read_gives_unknown() {
+    const REFUSED: PlatformError = PlatformError::Refused { what: "path", reason: "test" };
+    let share = FakePathProbe::default();
+    share.set_share("localhost", "C$", Err(REFUSED));
+    assert_eq!(
+        placed(&share, r"\\localhost\C$\job\x").first().map(|placed| placed.0),
+        Some(PathClass::Unknown)
+    );
+    let names = FakePathProbe::default();
+    names.set_link_names(r"C:\job\x", Err(REFUSED));
+    assert!(placed(&names, r"C:\job\x").iter().any(|placed| placed.0 == PathClass::Unknown));
+    let shortcut = FakePathProbe::default();
+    shortcut.set_shortcut_target(r"C:\job\x.lnk", Err(REFUSED));
+    assert!(placed(&shortcut, r"C:\job\x.lnk").iter().any(|placed| placed.0 == PathClass::Unknown));
+}
+
+#[test]
+fn a_file_with_too_many_names_or_too_many_probe_calls_is_unknown() {
+    let mut disk = disk();
+    let many: Vec<String> = (0..=MAX_NAMES).map(|n| format!(r"C:\job\n{n}")).collect();
+    for name in &many {
+        disk.add(name);
+    }
+    disk.names.insert(many[0].clone(), many.clone());
+    assert_eq!(
+        placed(&disk, &many[0]).iter().filter(|placed| placed.0 == PathClass::Unknown).count(),
+        1
+    );
+
+    // Each name of a file 63 components deep costs about 66 calls (its full and final paths
+    // and a git test on every folder above it), so eight names need more than MAX_CALLS.
+    let deep = |n: usize| format!(r"C:\job\n{n}\{}\f", vec!["d"; MAX_DEPTH - 4].join("\\"));
+    let mut disk = Disk::default();
+    let names: Vec<String> = (0..MAX_NAMES).map(deep).collect();
+    for name in &names {
+        disk.add(name);
+    }
+    disk.names.insert(names[0].clone(), names.clone());
+    let all = placed(&disk, &names[0]);
+    assert!(all.iter().any(|placed| placed.0 == PathClass::Unknown), "{all:?}");
 }
 
 #[test]
@@ -358,6 +460,19 @@ fn each_file_tool_s_path_argument_becomes_its_facts() {
     assert_eq!(
         facts("Write", json!({"file_path": 7})),
         vec![("file_path".to_owned(), PathClass::Unknown, PathAccess::Write, "7".to_owned())]
+    );
+    assert_eq!(
+        facts("MultiEdit", json!({"file_path": "a"})),
+        job("file_path", PathAccess::Write, r"C:\job\a")
+    );
+    assert_eq!(
+        facts("NotebookEdit", json!({"notebook_path": "n.ipynb"})),
+        job("notebook_path", PathAccess::Write, r"C:\job\n.ipynb")
+    );
+    assert_eq!(facts("Glob", json!({"pattern": "*.rs"})), job("path", PathAccess::Read, r"C:\job"));
+    assert_eq!(
+        facts("Read", json!({"file_path": null})),
+        vec![("file_path".to_owned(), PathClass::Unknown, PathAccess::Read, "null".to_owned())]
     );
     assert_eq!(facts("Read", json!({})), Vec::new(), "no path, so the core refuses");
     assert_eq!(facts("WebFetch", json!({"url": "https://example.com"})), Vec::new());

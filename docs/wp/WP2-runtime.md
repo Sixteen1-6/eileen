@@ -614,11 +614,18 @@ Every pull request also meets the rules section 6.1 sets for every package.
   runs on all but a `\\?\` or `\??\` path; a UNC path in any spelling goes to `share` and is
   `Elsewhere` for another machine, `Unknown` for another share of this one, and the local path
   for an administrative drive share, never opened as a share. Anything off the allow-list is
-  `Unknown` unopened. `final_path` follows, then the git-directory test on every folder above
-  the final path (one that holds `HEAD`, `objects` and `refs`; more than 64 components is
-  `Unknown`). An existing file's other hard-link names and a `.lnk` file's stored target are
-  placed too, one level deep, each as its own name, so a call passes only when every name does.
-  Any probe error or passed deadline is `Unknown`. `place::tool_facts` turns a built-in tool's
+  `Unknown` unopened, and so is a spelling `full_path` and the opening tool could read as two
+  files: a component ending in a dot or a space (which `full_path` drops and Node keeps), and
+  under `\\?\` or `\??\` a slash, an empty component, `.` or `..` (which Node normalises
+  before adding the prefix, while Windows takes them as written). `final_path` follows, then the
+  git-directory test on the final path's existing part and every folder above it (one that
+  holds `HEAD`, `objects` and `refs`; more than 64 components is `Unknown`). An existing file's
+  other hard-link names (more than 8 is `Unknown`) and a `.lnk` file's stored target are placed
+  too, one level deep, each as its own name, so a call passes only when every name does. Any
+  probe error or passed deadline is `Unknown`, and so is every call past 512 for one argument,
+  which with each call's deadline bounds the whole placement. A relative or driveless path is
+  placed against the tracked working folder, so that folder must be the one the session's tools
+  resolve against, and Grep over a folder is placed at the folder only. `place::tool_facts` turns a built-in tool's
   call into its `PathFact`s: `file_path` for Read, Write, Edit and MultiEdit, `notebook_path`
   for NotebookEdit, and `path` for Grep and Glob, the working folder when absent. The
   `windows_path` fuzz entry now also places its bytes over a probe in which every allowed
@@ -626,7 +633,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   allow-list is opened; five placement seeds go with it. `WinPathProbe` must answer a
   directory's `link_names` with its one name, or every Grep of a folder is `Unknown`. Tests:
   `paths::place::tests::a_relative_or_rooted_path_is_placed_from_the_working_folder` and the
-  ten others in that module. Still open: attaching the facts to each worker `PreToolUse` in the
+  sixteen others in that module. Still open: attaching the facts to each worker `PreToolUse` in the
   loopback server, with each session's scope, working folder and environment kept beside its
   tokens; `runs_code`, `opens_web` and the `Notes` class.
 
