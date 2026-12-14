@@ -19,6 +19,7 @@ use crate::{ChildSpec, MAX_STDERR_LINE, spawn};
 
 mod callers;
 mod ipc;
+mod jobs;
 #[cfg(target_os = "linux")]
 mod linux;
 
@@ -178,6 +179,9 @@ fn helper_entry() {
         // A client of the loopback port its environment names, for the test of its owner.
         #[cfg(windows)]
         "tcp-client" => callers::win::helper_tcp_client(),
+        // Commits more memory than its job allows.
+        #[cfg(windows)]
+        "allocate" => jobs::win::helper_allocate(),
         other => panic!("unknown helper {other}"),
     }
 }

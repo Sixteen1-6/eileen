@@ -110,6 +110,10 @@ impl Peer {
     pub(super) const fn image(&self) -> Result<Option<String>, IpcError> {
         match self.never {}
     }
+
+    pub(super) const fn facts(&self, _jobs: &super::Jobs) -> Result<super::PeerFacts, IpcError> {
+        match self.never {}
+    }
 }
 
 pub(super) const fn tcp_client_pid(

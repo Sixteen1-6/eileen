@@ -253,6 +253,21 @@ Every pull request also meets the rules section 6.1 sets for every package.
   DACL back; off Windows every call answers `Unsupported`. The second half, the `Jobs`
   registry, `PeerFacts` and the changes to `spawn`, `ChildSpec` and `Child` that WP0 reviews,
   is its own pull request, which keeps each under the size rule.
+- `wp2/supervisor-jobs`, the second half of W1 order item 4 (feature, with WP0 reviewing the
+  changes to `spawn`, `ChildSpec` and `Child`): `ipc::Jobs`, `JobKey` and `PeerFacts`, and
+  `Peer::facts(&jobs)` (`IsProcessInJob` against each job the registry holds). On Windows
+  `spawn` makes each child's Job Object itself, kill-on-close, with
+  `JOB_OBJECT_LIMIT_BREAKAWAY_OK` when `breakaway_ok` and `JOB_OBJECT_LIMIT_JOB_MEMORY` when
+  `job_memory_limit_mb` is set, before the child, so a job that cannot be made starts
+  nothing; starts the child with `CREATE_SUSPENDED`, assigns it, enters the registry and only
+  then resumes its threads through a ToolHelp32 snapshot. A named thread per child reads the
+  job's completion port: `Child::wait` waits for `JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO`, and
+  `Child::memory_limit_hit` resolves on `JOB_OBJECT_MSG_JOB_MEMORY_LIMIT`. `start_kill`
+  terminates the job. A dropped `Child` removes its own entry, stops the reader and closes the
+  job's handle. `spawn` refuses a key with no registry. Off Windows a child still enters the
+  registry under its key, so the counts follow the children, and the memory limit is not
+  applied yet. process-wrap's `job-object` feature is no longer used; dropping it from the
+  root manifest's feature list is a separate amendment.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (#178, merged).

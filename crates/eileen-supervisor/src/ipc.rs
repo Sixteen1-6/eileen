@@ -63,6 +63,7 @@ use std::task::{Context, Poll};
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
+mod jobs;
 #[cfg(not(windows))]
 mod other;
 #[cfg(windows)]
@@ -72,6 +73,9 @@ mod win;
 use other as sys;
 #[cfg(windows)]
 use win as sys;
+
+pub(crate) use jobs::JobEntry;
+pub use jobs::{JobKey, Jobs, PeerFacts};
 
 /// The longest pipe name [`PipeServer::bind`] and [`PipeConn::connect`] take, in bytes. Windows
 /// allows 256 characters for the whole path; Eileen's names are a fixed word and an id.
@@ -350,6 +354,19 @@ impl Peer {
     )]
     pub fn image(&self) -> Result<Option<String>, IpcError> {
         self.inner.image()
+    }
+
+    /// Its image, the keys of the registry's jobs it is in, and whether it is in any of them
+    /// (`IsProcessInJob` against each job `jobs` holds now).
+    #[cfg_attr(
+        not(windows),
+        expect(
+            clippy::missing_const_for_fn,
+            reason = "it could be const only where it is not built"
+        )
+    )]
+    pub fn facts(&self, jobs: &Jobs) -> Result<PeerFacts, IpcError> {
+        self.inner.facts(jobs)
     }
 }
 

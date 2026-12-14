@@ -2,6 +2,7 @@
 //! module's pipes ([`pipe`]) and caller checks ([`peer`]) and, for the tests, process liveness. Every function here is safe
 //! to call; each unsafe block holds one operation and says why its preconditions hold.
 
+pub(crate) mod job;
 pub(crate) mod peer;
 pub(crate) mod pipe;
 
