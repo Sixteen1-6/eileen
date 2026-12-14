@@ -1,0 +1,19 @@
+profile = "default"
+seed = "1"
+found_at_commit = "d395a2e"
+inputs = [
+    '{"seq":2,"mono":2000000000,"at":1767225602000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech",{"ready":{"manifest":{"id":"pc.speech","version":"0.1.0","runs":{"sidecar":{"binary":"eileen-speech"}},"platforms":["windows","linux"],"tools":[],"events":[],"checks":[],"senses_room":false,"requires_opt_in":false}}}]}}',
+    '{"seq":3,"mono":2000000000,"at":1767225602000000,"ctx":{"turn":"turn_00000001YG0000000000000001","job":null,"call":null},"input":{"voice":{"speech_started":{"turn":"turn_00000001YG0000000000000001","source":0,"replayed":false}}}}',
+    '{"seq":4,"mono":2400000000,"at":1767225602400000,"ctx":{"turn":"turn_00000001YG0000000000000001","job":null,"call":null},"input":{"voice":{"end_of_turn":{"turn":"turn_00000001YG0000000000000001","text":"Eileen, where can I eat?","smart_turn_pct":92,"silence_ms":250,"asr_confidence_pct":96,"reason":"smart_turn","source":0,"level_db":-28}}}}',
+    "{\"seq\":6,\"mono\":3200000000,\"at\":1767225603200000,\"ctx\":{\"turn\":null,\"job\":null,\"call\":null},\"input\":{\"brain\":{\"text_delta\":{\"instance\":1,\"turn\":\"turn_00000001YG0000000000000001\",\"text\":\"I'm checking the hours. \"}}}}",
+    '{"seq":7,"mono":3220000000,"at":1767225603220000,"ctx":{"turn":null,"job":null,"call":null},"input":{"tool_call":{"caller":{"shim":{"connection":1,"role":"brain"}},"origin":{"brain":{"turn":"turn_00000001YG0000000000000001","authority":"addressed"}},"tool":"jobs_dispatch","args":{"depth":"deep","kind":"deep_answer","task":"Check opening hours","title_hint":"lunch options","topic":"food near me"},"paths":[],"urls":[],"traceparent":null}}}',
+    '{"seq":11,"mono":3350000000,"at":1767225603350000,"ctx":{"turn":null,"job":null,"call":null},"input":{"brain":{"turn_done":{"instance":1,"turn":"turn_00000001YG0000000000000001","cost":{"duration_ms":0,"api_ms":0,"model_turns":0,"tokens_in":0,"tokens_out":0,"tokens_cache_read":0},"context_tokens":1000,"is_error":false}}}}',
+    '{"seq":20,"mono":3720000000,"at":1767225603720000,"ctx":{"turn":null,"job":null,"call":null},"input":{"worker":["ws_01KDVDND4PN2E1XABC87DXHR7F",{"ready":{"pid":4000}}]}}',
+    '{"seq":50,"mono":7400000000,"at":1767225607400000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"set_mute":true}}}',
+    '{"seq":51,"mono":7400000000,"at":1767225607400000,"ctx":{"turn":"turn_00000007780000000000000002","job":null,"call":null},"input":{"voice":{"speech_started":{"turn":"turn_00000007780000000000000002","source":0,"replayed":false}}}}',
+    '{"seq":52,"mono":7400000000,"at":1767225607400000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"set_mute":false}}}',
+    '{"seq":54,"mono":7400000000,"at":1767225607400000,"ctx":{"turn":"turn_00000007780000000000000002","job":null,"call":null},"input":{"voice":{"speech_started":{"turn":"turn_00000007780000000000000002","source":0,"replayed":false}}}}',
+    '{"seq":55,"mono":7400000000,"at":1767225607400000,"ctx":{"turn":null,"job":null,"call":null},"input":{"worker":["ws_01KDVDND4PN2E1XABC87DXHR7F",{"turn_done":{"cost":{"duration_ms":0,"api_ms":0,"model_turns":0,"tokens_in":0,"tokens_out":0,"tokens_cache_read":0},"is_error":false,"summary":"The noodle bar is open. It is five minutes away. The cafe is closed.\n[Menu](https://example.org/menu)"}}]}}',
+]
+faults = []
+invariant = "deep_answers_replace_or_go_to_the_hud"

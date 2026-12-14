@@ -1,8 +1,8 @@
 //! The `GlobalShortcuts` client against a fake portal on a private bus: the host registry's call
 //! before the session, the bind's shortcuts and the desktop's triggers, the U+0000 rule,
-//! refusals and odd answers, the session's signals and its close, a session or a bind left
-//! unanswered, and portals without the interface. The fake's items are `pub(super)` for the
-//! shell's tests.
+//! refusals and odd answers, the session's signals, its shortcuts' changes and its close, a
+//! session or a bind left unanswered, and portals without the interface. The fake's items are
+//! `pub(super)` for the shell's tests.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
@@ -13,8 +13,9 @@ use eileen_dbus_linux::testing::{PrivateBus, nothing_ready, round_trip, serve};
 use eileen_shell_linux::{BoundShortcut, DbusError, Shortcut, ShortcutEvent, ShortcutsSession};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
+use zbus::fdo::{RequestNameFlags, RequestNameReply};
 use zbus::message::Header;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 
 /// The portal's service and object, and the interfaces the fake serves or signals on.
 pub(super) const PORTAL: &str = "org.freedesktop.portal.Desktop";
@@ -124,7 +125,7 @@ impl FakeShortcuts {
 impl FakeShortcuts {
     async fn create_session(
         &self,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &zbus::Connection,
     ) -> zbus::fdo::Result<OwnedObjectPath> {
@@ -136,7 +137,7 @@ impl FakeShortcuts {
         conn.object_server().at(&session, FakeSession(closer)).await?;
         let _ignored = self.reports.send(Report::Created(session.clone())).await;
         // A string, as xdg-desktop-portal sends it: the documented erratum.
-        let results = HashMap::from([("session_handle", Value::from(session.to_string()))]);
+        let results = HashMap::from([("session_handle", Variant::from(session.to_string()))]);
         answer(conn, &caller, &request, self.modes.create, results).await;
         Ok(request)
     }
@@ -148,9 +149,9 @@ impl FakeShortcuts {
     async fn bind_shortcuts(
         &self,
         session_handle: OwnedObjectPath,
-        shortcuts: Vec<(String, HashMap<String, OwnedValue>)>,
+        shortcuts: Vec<(String, HashMap<String, OwnedVariant>)>,
         parent_window: &str,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &zbus::Connection,
     ) -> zbus::fdo::Result<OwnedObjectPath> {
@@ -188,7 +189,7 @@ impl FakeRegistry {
     async fn register(
         &self,
         app_id: &str,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
         #[zbus(header)] header: Header<'_>,
     ) {
         let (_caller, first) = self.0.caller(&header);
@@ -232,6 +233,22 @@ pub(super) async fn serve_portal(bus: &PrivateBus, fake: FakeShortcuts) -> zbus:
     portal
 }
 
+/// Serves `fake` as [`serve_portal`] does, and then asks the bus for the portal's name with
+/// `flag`: `ALLOW_REPLACEMENT`, as xdg-desktop-portal asks, lets a portal that asks with
+/// `REPLACE_EXISTING`, as `xdg-desktop-portal --replace` does, take the name straight from it.
+pub(super) async fn serve_portal_with(
+    bus: &PrivateBus,
+    fake: FakeShortcuts,
+    flag: RequestNameFlags,
+) -> zbus::Connection {
+    let portal = bus.connect().await;
+    portal.object_server().at(PORTAL_PATH, fake.clone()).await.unwrap();
+    portal.object_server().at(PORTAL_PATH, FakeRegistry(fake)).await.unwrap();
+    let reply = portal.request_name_with_flags(PORTAL, flag).await.unwrap();
+    assert_eq!(reply, RequestNameReply::PrimaryOwner, "the fake owns the portal's name");
+    portal
+}
+
 /// The handle of the kind `kind` (`request` or `session`) the portal gives `caller`'s `token`.
 fn handle(kind: &str, caller: &str, token: &str) -> OwnedObjectPath {
     let caller = caller.trim_start_matches(':').replace('.', "_");
@@ -239,25 +256,32 @@ fn handle(kind: &str, caller: &str, token: &str) -> OwnedObjectPath {
 }
 
 /// The text option `key` of `options`.
-fn text(options: &HashMap<String, OwnedValue>, key: &str) -> Option<String> {
+fn text(options: &HashMap<String, OwnedVariant>, key: &str) -> Option<String> {
     options.get(key).map(|value| <&str>::try_from(value).unwrap().to_owned())
 }
 
-/// The desktop's answer to a bind of `listed`: each shortcut with its description and, for one
-/// offered with a trigger, a description of the trigger that names it.
-pub(super) fn triggers(listed: &[Listed]) -> Value<'static> {
+/// The desktop's answer to a bind of `listed`, as a bind's results hold it: [`described`].
+pub(super) fn triggers(listed: &[Listed]) -> Variant<'static> {
+    Variant::from(described(listed))
+}
+
+/// What the desktop says of `listed`: each shortcut with its description and, for one offered
+/// with a trigger, a description of the trigger that names it.
+fn described(listed: &[Listed]) -> Vec<(String, HashMap<String, Variant<'static>>)> {
     let described = |(id, description, trigger): &Listed| {
-        let mut details: HashMap<String, Value<'static>> = HashMap::new();
+        let mut details: HashMap<String, Variant<'static>> = HashMap::new();
         if let Some(description) = description {
-            details.insert("description".to_owned(), Value::from(description.clone()));
+            details.insert("description".to_owned(), Variant::from(description.clone()));
         }
         if let Some(trigger) = trigger {
-            details
-                .insert("trigger_description".to_owned(), Value::from(format!("Press {trigger}")));
+            details.insert(
+                "trigger_description".to_owned(),
+                Variant::from(format!("Press {trigger}")),
+            );
         }
         (id.clone(), details)
     };
-    Value::from(listed.iter().map(described).collect::<Vec<_>>())
+    listed.iter().map(described).collect()
 }
 
 /// Answers `request` from `conn` to `caller` as `mode` says, with `results` when it grants.
@@ -266,7 +290,7 @@ async fn answer(
     caller: &str,
     request: &OwnedObjectPath,
     mode: Mode,
-    results: HashMap<&str, Value<'_>>,
+    results: HashMap<&str, Variant<'_>>,
 ) {
     match mode {
         Mode::Grant => respond(conn, caller, request, 0, results).await,
@@ -281,7 +305,7 @@ pub(super) async fn respond(
     caller: &str,
     request: &OwnedObjectPath,
     code: u32,
-    results: HashMap<&str, Value<'_>>,
+    results: HashMap<&str, Variant<'_>>,
 ) {
     conn.emit_signal(Some(caller), request, REQUEST, "Response", &(code, results)).await.unwrap();
 }
@@ -295,13 +319,27 @@ pub(super) async fn press(
     session: &OwnedObjectPath,
     id: &str,
 ) {
-    let body = (session, id, 7_u64, HashMap::<&str, Value<'_>>::new());
+    let body = (session, id, 7_u64, HashMap::<&str, Variant<'_>>::new());
     conn.emit_signal(Some(caller), PORTAL_PATH, SHORTCUTS, member, &body).await.unwrap();
+}
+
+/// Emits the portal's `ShortcutsChanged` for `session` from `conn` to `caller`, with the desktop's
+/// description of each of `listed`, as [`described`] gives it.
+pub(super) async fn change(
+    conn: &zbus::Connection,
+    caller: &str,
+    session: &OwnedObjectPath,
+    listed: &[Listed],
+) {
+    let body = (session, described(listed));
+    conn.emit_signal(Some(caller), PORTAL_PATH, SHORTCUTS, "ShortcutsChanged", &body)
+        .await
+        .unwrap();
 }
 
 /// Emits the session's `Closed` for `session` from `conn` to `caller`, as the portal ends one.
 pub(super) async fn end_session(conn: &zbus::Connection, caller: &str, session: &OwnedObjectPath) {
-    let no_details = (HashMap::<&str, Value<'_>>::new(),);
+    let no_details = (HashMap::<&str, Variant<'_>>::new(),);
     conn.emit_signal(Some(caller), session, SESSION, "Closed", &no_details).await.unwrap();
 }
 
@@ -421,7 +459,7 @@ async fn a_bind_whose_shortcuts_are_malformed_is_invalid() {
                 break bind;
             }
         };
-        let odd = HashMap::from([("shortcuts", Value::from("odd"))]);
+        let odd = HashMap::from([("shortcuts", Variant::from("odd"))]);
         respond(&portal, &bind.caller, &bind.request, 0, odd).await;
     });
     let detail = "the bound shortcuts are not a(sa{sv})".to_owned();
@@ -482,6 +520,36 @@ async fn only_this_sessions_signals_from_the_portal_are_events() {
 }
 
 #[tokio::test]
+async fn only_this_sessions_shortcuts_changed_is_a_change_with_the_new_triggers() {
+    let bus = PrivateBus::start();
+    let (fake, _reports) = FakeShortcuts::new(Modes::GRANT);
+    let portal = serve_portal(&bus, fake).await;
+    let (client, session) = opened(&bus).await;
+    let mut events = session.events().await.unwrap();
+    let to = client.unique_name().unwrap().to_string();
+    let ours = OwnedObjectPath::from(session.handle().to_owned());
+    let theirs = handle("session", ":1.999", "other");
+    let rebound = listed(&[("hotkey-1", Some("Mute or unmute"), Some("Ctrl+Alt+K"))]);
+    change(&portal, &to, &theirs, &rebound).await;
+    let odd = (&ours, "odd");
+    portal.emit_signal(Some(&*to), PORTAL_PATH, SHORTCUTS, "ShortcutsChanged", &odd).await.unwrap();
+    change(&portal, &to, &ours, &rebound).await;
+    press(&portal, &to, "Activated", &ours, "hotkey-1").await;
+    let changed = vec![BoundShortcut {
+        id: "hotkey-1".to_owned(),
+        trigger: Untrusted::new("Press Ctrl+Alt+K".to_owned()),
+    }];
+    assert_eq!(
+        events.next().await,
+        Some(ShortcutEvent::Changed(changed)),
+        "another session's change and a malformed one are passed over, and this session's \
+         comes before the press sent after it, with the desktop's new words for the trigger"
+    );
+    let down = Some(ShortcutEvent::Activated("hotkey-1".to_owned()));
+    assert_eq!(events.next().await, down, "then the press");
+}
+
+#[tokio::test]
 async fn the_sessions_close_ends_its_events() {
     let bus = PrivateBus::start();
     let (fake, _reports) = FakeShortcuts::new(Modes::GRANT);
@@ -490,7 +558,7 @@ async fn the_sessions_close_ends_its_events() {
     let mut events = session.events().await.unwrap();
     let to = client.unique_name().unwrap().to_string();
     let ours = OwnedObjectPath::from(session.handle().to_owned());
-    let no_details = (HashMap::<&str, Value<'_>>::new(),);
+    let no_details = (HashMap::<&str, Variant<'_>>::new(),);
     let theirs = handle("session", ":1.999", "other");
     portal.emit_signal(Some(&*to), &theirs, SESSION, "Closed", &no_details).await.unwrap();
     press(&portal, &to, "Activated", &ours, "hotkey-1").await;

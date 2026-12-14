@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "barge_in_pct": {
-      "description": "The chance, in percent, that a voice input drawn while Eileen speaks is a barge-in\nwindow rather than the next event of the user's turn.",
+      "description": "The chance, in percent, that a voice input drawn while Eileen speaks and the user is\nsilent starts speech over her, whose barge-in windows then come every 32 ms.",
       "type": "integer",
       "format": "uint8",
       "maximum": 255,

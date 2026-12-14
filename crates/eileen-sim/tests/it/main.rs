@@ -1,11 +1,13 @@
 //! Integration tests of `eileen-sim`: one test per pull request seed and profile, every stored
-//! regression, the world's PC, fault points and stalling brain, slice S1's flows through the
+//! regression, the `sim` fuzz target's seed corpus, the world's PC, fault points and stalling brain, slice S1's flows through the
 //! minimal core, many jobs side by side (a fan-out and a reroute among them), barge-in's timing
 //! and heard prefix, and the exhaustive enumeration of turn-taking. Each module is `cfg(test)`,
 //! so clippy holds it to the test rules.
 
 #[cfg(test)]
 mod barge_in;
+#[cfg(test)]
+mod fuzz_corpus;
 #[cfg(test)]
 mod jobs;
 #[cfg(test)]

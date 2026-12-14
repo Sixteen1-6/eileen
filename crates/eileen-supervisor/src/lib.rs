@@ -55,7 +55,7 @@
 //!
 //! # Traps
 //!
-//! - A [`Child`] kills its tree when dropped (its Job Object, or on Linux its process group,
+//! - A [`Child`] kills its tree when dropped (its Job Object, or on Unix its process group,
 //!   which a descendant can leave, or outlive in a crash): keep it while the child should live.
 //! - On Linux [`Child::wait`] kills what is left of the group once the child exits, where
 //!   Windows waits for the whole job; a set-user-ID program loses its parent-death signal.

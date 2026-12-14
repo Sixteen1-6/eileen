@@ -1,7 +1,171 @@
-//! The entry points of the fuzz targets this crate owns (BUILD.md section 4.7):
-//! `worker_hook_payload` (hook bodies) and `http_request` (the loopback HTTP parser, which fails
-//! closed). Stubs until WP2 builds the parsers; each then returns `Err` naming the invariant an
-//! input broke, and its seed corpus replays as a test.
+//! The entry points of the fuzz targets this crate owns (BUILD.md section 4.7): `incident_bundle`
+//! (the incident reader's directory names, manifests and diagnostic lanes), `windows_path` (the
+//! two path rules every probe applies, and the class rule over the same bytes),
+//! `worker_hook_payload` (hook bodies) and `http_request`
+//! (the loopback HTTP parser, which fails closed). The last two are stubs until WP2 builds the
+//! parsers. A rejected input is ordinary: an entry returns `Err` only for a broken invariant,
+//! naming it, and its seed corpus replays as a test in `it::fuzz_corpus`.
+
+use eileen_contracts::core_io::PathClass;
+use eileen_contracts::ids::IncidentId;
+use eileen_platform::{path_allow_listed, path_fully_qualified};
+
+use crate::cli::incident;
+use crate::paths::{Located, PathScope, classify};
+
+/// Try the bytes as a directory name, a manifest and a diagnostic lane independently.
+/// A malformed name must never let a path separator or terminal control into the report.
+pub fn incident_bundle(data: &[u8]) -> Result<(), &'static str> {
+    if let Ok(name) = str::from_utf8(data)
+        && let Some(id) = incident::bundle_id(name)
+    {
+        let stamp = name.strip_suffix(&format!("Z_{id}")).ok_or("incident ID changed")?;
+        if stamp.len() != "YYYY-MM-DDThh-mm-ss".len()
+            || !stamp.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'-' | b'T'))
+        {
+            return Err("unsafe incident name");
+        }
+    }
+    // The seeds' manifests carry this ID, so the fuzzer reaches the trigger check.
+    let id = IncidentId::from_parts(0, 0);
+    if let Ok(Some(trigger)) = incident::manifest_trigger(id, data)
+        && !trigger.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+    {
+        return Err("unsafe incident trigger");
+    }
+    if let Ok(report) = incident::summary(data, incident::MAX_BYTES)
+        && (report.lines().count() > 20
+            || !report.bytes().all(|b| b.is_ascii_graphic() || matches!(b, b' ' | b'\n')))
+    {
+        return Err("incident summary exceeds one screen or contains unsafe text");
+    }
+    Ok(())
+}
+
+/// Both checks see the same worker path, including any embedded NUL. A refusal is normal.
+/// Only the test and the fuzz target turn a broken invariant into a failure.
+pub fn windows_path(data: &[u8]) -> Result<(), &'static str> {
+    let path = String::from_utf8_lossy(data);
+    let qualified = path_fully_qualified(&path).is_ok();
+    let allowed = path_allow_listed(&path).is_ok();
+    if (qualified || allowed) && path.contains('\0') {
+        return Err("a path check accepted an embedded NUL");
+    }
+    if allowed && !qualified {
+        return Err("an allowed path was not fully qualified");
+    }
+    // Under either exact prefix a slash is just another character. Substituting a letter
+    // for it must never create or remove a separator between a UNC host and share.
+    if (path.starts_with(r"\\?\") || path.starts_with(r"\??\"))
+        && path.contains('/')
+        && path_fully_qualified(&path.replace('/', "x")).is_ok() != qualified
+    {
+        return Err("a slash changed the components of a verbatim path");
+    }
+    if allowed && !drive_or_volume(&path) {
+        return Err("the allow-list passed a path without a drive or volume root");
+    }
+    if allowed && path.starts_with(r"\\.\") && path.split(['\\', '/']).any(|part| part == "..") {
+        return Err("a device path could climb past its drive");
+    }
+    path_class(&path)
+}
+
+/// The class rule's invariants, with the bytes as both the path as written and its final path.
+fn path_class(path: &str) -> Result<(), &'static str> {
+    let scope = path_scope();
+    let at = |path: &str| {
+        classify(Located { written: path, final_path: path, under_git_dir: false }, &scope)
+    };
+    let found = at(path);
+    if at(&path.to_ascii_uppercase()) != found {
+        return Err("ASCII case changed a path's class");
+    }
+    let slashed = path.replace('/', "\\");
+    let rest = slashed.strip_prefix(r"\\.\").unwrap_or(&slashed);
+    if rest.split('\\').any(|part| part == "." || part == "..")
+        && found.class != PathClass::Unknown
+        && !tier_three(found.class)
+    {
+        return Err("a path with a dot component took a class below tier 3");
+    }
+    let bare =
+        [r"\\?\", r"\??\", r"\\.\"].into_iter().find_map(|prefix| slashed.strip_prefix(prefix));
+    let share = match bare {
+        Some(bare) => bare.get(..4).is_some_and(|unc| unc.eq_ignore_ascii_case(r"UNC\")),
+        None => slashed.starts_with(r"\\"),
+    };
+    let strict = [
+        PathClass::JobFolder,
+        PathClass::JobTemp,
+        PathClass::GitInternals,
+        PathClass::SkillSnapshot,
+        PathClass::Toolchain,
+    ];
+    if share && strict.contains(&found.class) {
+        return Err("a share took a class that matches drive paths only");
+    }
+    // A tail Windows drops or reads as a stream on the last name never lowers the class.
+    let last = path.rsplit(['\\', '/']).next().unwrap_or_default();
+    if path.len() > last.len() && !last.is_empty() && last != "." && last != ".." {
+        for tail in [".", " ", "::$INDEX_ALLOCATION", ":$DATA"] {
+            let tailed = at(&format!("{path}{tail}"));
+            if found.git_component && !tailed.git_component {
+                return Err("a tail Windows ignores hid a .git component");
+            }
+            if tier_three(found.class) && !tier_three(tailed.class) {
+                return Err("a tail Windows ignores took a path out of tier 3");
+            }
+            let job = |class| matches!(class, PathClass::JobFolder | PathClass::JobTemp);
+            if strict.contains(&tailed.class)
+                && tailed.class != found.class
+                && !(job(tailed.class) && job(found.class))
+            {
+                return Err("a tail Windows ignores gave a path a lower class");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The classes no worker reaches without the user (section 2.12).
+const fn tier_three(class: PathClass) -> bool {
+    matches!(class, PathClass::Credential | PathClass::BrowserProfile | PathClass::EileenData)
+}
+
+/// The folders the class invariants test against: a job on a drive and on a share, a temporary
+/// folder, a git directory and a credential folder inside it, and one folder of every other
+/// class.
+fn path_scope() -> PathScope {
+    PathScope {
+        job_folders: vec![r"C:\work\job".to_owned(), r"\\nas\work\job".to_owned()],
+        job_temp: vec![r"C:\work\job\tmp".to_owned()],
+        git_dirs: vec![r"D:\repos\main.git".to_owned(), r"C:\work\job\gitdir".to_owned()],
+        snapshot: Some(r"C:\data\run\s\plugin".to_owned()),
+        data_dir: r"C:\data".to_owned(),
+        toolchains: vec![r"C:\cargo".to_owned()],
+        credentials: vec![r"C:\work\job\.ssh".to_owned()],
+        browser_profiles: vec![r"C:\profile".to_owned()],
+    }
+}
+
+/// Check the whole root component independently of the probe's byte offsets.
+fn drive_or_volume(path: &str) -> bool {
+    let rest = [r"\\?\", r"\??\", r"\\.\"]
+        .into_iter()
+        .find_map(|prefix| path.strip_prefix(prefix))
+        .unwrap_or(path);
+    let Some((root, _)) = rest.split_once('\\') else { return false };
+    if matches!(root.as_bytes(), [letter, b':'] if letter.is_ascii_alphabetic()) {
+        return true;
+    }
+    let Some((name, guid)) = root.split_once('{') else { return false };
+    let Some(guid) = guid.strip_suffix('}') else { return false };
+    path.starts_with(r"\\?\")
+        && name.eq_ignore_ascii_case("volume")
+        && guid.split('-').map(str::len).eq([8, 4, 4, 4, 12])
+        && guid.bytes().all(|byte| byte == b'-' || byte.is_ascii_hexdigit())
+}
 
 /// One hook body from a worker. The stub accepts every input.
 #[expect(
@@ -21,4 +185,90 @@ pub fn worker_hook_payload(_data: &[u8]) -> Result<(), &'static str> {
 )]
 pub fn http_request(_data: &[u8]) -> Result<(), &'static str> {
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use eileen_contracts::core_io::PathClass;
+    use eileen_contracts::ids::IncidentId;
+
+    use super::{incident_bundle, path_scope};
+    use crate::cli::CliError;
+    use crate::cli::incident::{MAX_BYTES, bundle_id, manifest_trigger, summary};
+    use crate::paths::{Located, classify};
+
+    fn corpus() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/incident_bundle")
+    }
+
+    fn seed(name: &str) -> Vec<u8> {
+        std::fs::read(corpus().join(name)).unwrap()
+    }
+
+    // A rejected input is an ordinary fuzz case, so check that each seed still reaches the
+    // branch it was written for.
+    #[test]
+    fn each_seed_reaches_the_parser_it_was_written_for() {
+        let name = |file| String::from_utf8(seed(file)).unwrap();
+        assert!(bundle_id(&name("leap-day")).is_some());
+        for malformed in ["bad-date", "bad-time", "control-suffix"] {
+            assert_eq!(bundle_id(&name(malformed)), None, "{malformed}");
+        }
+
+        let id = IncidentId::from_parts(0, 0);
+        let trigger = |file| manifest_trigger(id, seed(file).as_slice());
+        assert_eq!(trigger("manifest.toml"), Ok(Some("crash".to_owned())));
+        assert_eq!(trigger("manifest-unknown-trigger"), Ok(None));
+        assert_eq!(trigger("manifest-other-id"), Err(CliError::InvalidManifest));
+
+        let report = summary(seed("ring-dump").as_slice(), MAX_BYTES).unwrap();
+        for field in ["Turns 2", "Errors 1", "Restarts 1", "Stalls 1 (longest 730 ms)"] {
+            assert!(report.contains(field), "{field} missing from {report}");
+        }
+        for route in ["replay", "worker"] {
+            let row = report.lines().find(|line| line.contains(route)).unwrap();
+            assert_eq!(row.matches(route).count(), 2, "route and outcome in {row}");
+        }
+        assert!(!report.contains("private"), "{report}");
+        let report = summary(seed("truncated-event").as_slice(), MAX_BYTES).unwrap();
+        assert!(report.contains("Errors 1") && report.contains("Skipped 1 unreadable line."));
+    }
+
+    #[test]
+    fn each_class_seed_takes_the_class_it_was_written_for() {
+        let folder =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/windows_path");
+        let rows = [
+            ("class-dotdot", PathClass::Unknown, false),
+            ("class-share-job", PathClass::Elsewhere, false),
+            ("class-stream-credential", PathClass::Credential, false),
+            ("class-short-dotgit", PathClass::GitInternals, true),
+            ("class-snapshot-device", PathClass::SkillSnapshot, false),
+            ("class-git-dir-in-job", PathClass::GitInternals, false),
+        ];
+        for (seed, class, git_component) in rows {
+            let path = String::from_utf8(std::fs::read(folder.join(seed)).unwrap()).unwrap();
+            let found = classify(
+                Located { written: &path, final_path: &path, under_git_dir: false },
+                &path_scope(),
+            );
+            assert_eq!((found.class, found.git_component), (class, git_component), "{seed}");
+        }
+    }
+
+    // A capture cut short by a crash or a full disk ends at an arbitrary byte.
+    #[test]
+    fn every_seed_can_end_at_any_byte() {
+        for entry in std::fs::read_dir(corpus()).unwrap() {
+            let path = entry.unwrap().path();
+            let bytes = std::fs::read(&path).unwrap();
+            for end in 0..=bytes.len() {
+                if let Err(broken) = incident_bundle(&bytes[..end]) {
+                    panic!("{} cut at {end}: {broken}", path.display());
+                }
+            }
+        }
+    }
 }
