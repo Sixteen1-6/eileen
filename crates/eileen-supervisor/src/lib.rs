@@ -17,8 +17,8 @@
 //!
 //! # Invariants
 //!
-//! - Killing a child's Job Object kills its grandchildren (Windows test
-//!   `tests::killing_the_job_kills_the_grandchild`).
+//! - Killing a child's own Job Object kills its grandchildren, and it leaves [`ipc::Jobs`] when
+//!   the [`Child`] drops (`tests::killing_the_job_kills_the_grandchild`, `tests::jobs`).
 //! - [`spawn`] forwards stderr at once, holding no runtime thread, so a full pipe never blocks a
 //!   child (`tests::a_chatty_child_exits_*`, `tests::a_quiet_child_leaves_the_blocking_pool_free`);
 //!   it survives bytes that are not UTF-8 and keeps at most [`MAX_STDERR_LINE`] bytes of a line
@@ -41,8 +41,8 @@
 //! # Boundaries
 //!
 //! - Called by `eileen-runtime`, `eileen-harness`, `eileen-scenarios`, the sidecars.
-//! - May depend on `eileen-rt`, `eileen-stdx`, `eileen-trace`, `process-wrap`, `thiserror`,
-//!   `tokio` (`net` for the pipes) and `tracing`; `windows` on Windows; `rustix` on Linux.
+//! - May depend on `eileen-contracts` (job keys), `eileen-rt`, `eileen-stdx`, `eileen-trace`,
+//!   `process-wrap`, `thiserror`, `tokio` (`net`), `tracing`; `windows`; `rustix` on Linux.
 //! - Wire types: none; the protocols on the pipes belong to their crates.
 //!
 //! # Testing

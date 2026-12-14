@@ -228,6 +228,23 @@ impl Peer {
         Ok(Self { process })
     }
 
+    pub(super) fn facts(&self, jobs: &super::Jobs) -> Result<super::PeerFacts, IpcError> {
+        let image = self.image()?;
+        let mut keys = Vec::new();
+        let mut in_any_job = false;
+        for (key, job) in jobs.snapshot() {
+            let inside = crate::ffi::job::contains(job.as_handle(), self.process.as_handle())
+                .map_err(|source| IpcError::Os { call: "IsProcessInJob", source })?;
+            in_any_job |= inside;
+            if inside && let Some(key) = key {
+                keys.push(key);
+            }
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        Ok(super::PeerFacts { image, jobs: keys, in_any_job })
+    }
+
     pub(super) fn image(&self) -> Result<Option<String>, IpcError> {
         peer::image(self.process.as_handle()).map(OsString::into_string).map(Result::ok).map_err(os)
     }
