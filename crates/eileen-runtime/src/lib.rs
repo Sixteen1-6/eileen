@@ -2,8 +2,7 @@
 //! the driver loop that owns `Core`, the store, the bus, the memory sampler, the machine profile,
 //! the loopback endpoint, path classification, the dispatcher pipe, the sidecar clients and the
 //! flight recorder wiring. Built so far: [`driver`], [`bus`], [`console`], [`sampler`],
-//! [`machine`], [`store`], [`sessions`], the parts of [`loopback`] that read requests and
-//! part of [`paths`].
+//! [`machine`], [`store`], [`sessions`], the hooks of [`loopback`] and part of [`paths`].
 //!
 //! # Owns
 //!
@@ -48,6 +47,8 @@
 //! - The `PreToolUse` endpoint never answers `allow`; `allow` comes only from a held `approve`
 //!   call after a `UserInput` approval (WP2 acceptance 3); no reply it can write says `allow`
 //!   (`loopback::tests::the_guard_s_replies_are_the_recorded_shapes_and_never_allow`).
+//! - A hook reaches the core only from inside its own session's job, with its own token, and
+//!   never a brain's (`loopback::server::tests`).
 //! - No string of an `eileen.db` row holds a secret the redactor knows, and a purge reports done
 //!   only once no copy of its rows is left in the file or its WAL (section 2.10 item 12):
 //!   `store::db::tests::no_secret_reaches_any_row`,

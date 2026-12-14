@@ -16,8 +16,9 @@
 //!   `PermissionRequest` from any session gets the tripwire's `deny`, logged the same way.
 //! - **Never `allow`.** The guard's replies can only be no decision, `ask` or `deny`
 //!   ([`super::hooks::pre_tool_use_reply`]).
-//! - **End.** The server stops accepting at shutdown or when its effect queue closes, drops
-//!   every waiting decision (each answered `deny`) and aborts every connection still open.
+//! - **End.** The server stops accepting at shutdown or when its effect queue closes and
+//!   aborts every connection still open, so a hook still waiting gets no answer and the CLI
+//!   blocks its call.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -37,7 +38,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, oneshot, watch};
 use tokio::task::JoinHandle;
 
-use super::hooks::{self, HookEvent, HookRoute};
+use super::hooks::{self, HookRoute};
 use super::http::{self, Head, HttpError, Method, Status};
 use crate::sessions::{Role, Sessions, hook_caller};
 
@@ -202,8 +203,8 @@ impl Loopback {
     async fn run(self, ctx: ComponentCtx) -> Result<(), ComponentError> {
         let ComponentCtx { inputs, mut effects, shutdown, .. } = ctx;
         let listener = TcpListener::from_std(self.listener).map_err(|error| ComponentError {
-            component: NAME.to_owned(),
-            message: eileen_contracts::ids::Personal::new(error.to_string()),
+            component: NAME,
+            message: format!("the loopback listener could not join the runtime: {error}"),
         })?;
         let shared = Arc::new(Shared {
             sessions: self.sessions,
@@ -213,7 +214,10 @@ impl Loopback {
             waiting: Mutex::default(),
         });
         let (stop, stopped) = watch::channel(false);
-        let accept = eileen_rt::task::spawn("loopback.accept", accept(listener, Arc::clone(&shared), stopped));
+        let accept = eileen_rt::task::spawn(
+            "loopback.accept",
+            accept(listener, Arc::clone(&shared), stopped),
+        );
         let waiting = shutdown.wait();
         tokio::pin!(waiting);
         loop {
@@ -240,7 +244,8 @@ fn answer(shared: &Shared, effect: Effect) {
     let Effect::Hook(_, HookReply::PreToolUse { request, decision }) = effect else {
         return;
     };
-    let waiter = shared.waiting.lock().unwrap_or_else(PoisonError::into_inner).open.remove(&request);
+    let waiter =
+        shared.waiting.lock().unwrap_or_else(PoisonError::into_inner).open.remove(&request);
     if let Some(waiter) = waiter {
         // The connection may have given up already; its deadline answered it.
         let _sent = waiter.send(decision);
@@ -294,7 +299,13 @@ async fn respond(conn: &mut TcpStream, accepted: Moment, shared: &Shared) -> (St
     let mut buf = Vec::with_capacity(1024);
     let head = match tokio::time::timeout(read_within, read_head(conn, &mut buf)).await {
         Ok(Ok(head)) => head,
-        Ok(Err(error)) => return refuse(error.status(), &error.to_string()),
+        Ok(Err(error)) => {
+            if error == HttpError::TransferEncoding {
+                // Every gating hook is blocked while a CLI frames its bodies this way.
+                tracing::warn!("contract drift: a request with a transfer encoding was refused");
+            }
+            return refuse(error.status(), &error.to_string());
+        }
         Err(_) => return refuse(Status::BadRequest, "the request did not arrive in time"),
     };
     let ((head, end), route) = match checked(conn, accepted, head, shared) {
@@ -325,7 +336,11 @@ async fn read_head(conn: &mut TcpStream, buf: &mut Vec<u8>) -> Result<(Head, usi
 
 /// Reads until `buf` holds exactly `total` bytes; more is refused, since one connection carries
 /// one request.
-async fn read_until(conn: &mut TcpStream, buf: &mut Vec<u8>, total: usize) -> Result<(), HttpError> {
+async fn read_until(
+    conn: &mut TcpStream,
+    buf: &mut Vec<u8>,
+    total: usize,
+) -> Result<(), HttpError> {
     while buf.len() < total {
         if read_more(conn, buf).await? == 0 {
             return Err(HttpError::Malformed("the connection closed mid-body"));
@@ -338,10 +353,8 @@ async fn read_until(conn: &mut TcpStream, buf: &mut Vec<u8>, total: usize) -> Re
 }
 
 async fn read_more(conn: &mut TcpStream, buf: &mut Vec<u8>) -> Result<usize, HttpError> {
-    let mut chunk = [0_u8; 16 * 1024];
-    let n = conn.read(&mut chunk).await.map_err(|_| HttpError::Malformed("the read failed"))?;
-    buf.extend_from_slice(chunk.get(..n).unwrap_or_default());
-    Ok(n)
+    buf.reserve(16 * 1024);
+    conn.read_buf(buf).await.map_err(|_| HttpError::Malformed("the read failed"))
 }
 
 type Checked = ((Head, usize), (HookRoute, Role));
@@ -353,6 +366,12 @@ fn checked(
     (head, end): (Head, usize),
     shared: &Shared,
 ) -> Result<Checked, (Status, Vec<u8>)> {
+    let local = conn.local_addr().ok();
+    // A page in a browser can reach 127.0.0.1 under a name it controls; only this address is
+    // the endpoint's own name.
+    if local.map(|local| local.to_string()) != head.host {
+        return Err(refuse(Status::BadRequest, "the host is not this endpoint"));
+    }
     let Some(route) = hooks::route(&head.path) else {
         return Err(refuse(Status::NotFound, "no such endpoint"));
     };
@@ -367,13 +386,15 @@ fn checked(
         tracing::warn!(ws_id = %route.session, "a hook with a token its session does not hold");
         return Err(refuse(Status::Unauthorized, "not this session's token"));
     };
-    let facts = match (conn.local_addr(), conn.peer_addr()) {
-        (Ok(SocketAddr::V4(local)), Ok(SocketAddr::V4(peer))) => {
+    let facts = match (local, conn.peer_addr()) {
+        (Some(SocketAddr::V4(local)), Ok(SocketAddr::V4(peer))) => {
             shared.callers.facts(local, peer, accepted).map_err(|error| error.to_string())
         }
         _ => Err("not an IPv4 loopback connection".to_owned()),
     };
-    match facts.map(|facts| hook_caller(&facts, route.session).map_err(|refusal| refusal.to_string())) {
+    match facts
+        .map(|facts| hook_caller(&facts, route.session).map_err(|refusal| refusal.to_string()))
+    {
         Ok(Ok(())) => Ok(((head, end), (route, role))),
         Ok(Err(why)) | Err(why) => {
             tracing::warn!(ws_id = %route.session, %why, "a hook from a process outside its session's job");
@@ -383,7 +404,11 @@ fn checked(
 }
 
 /// Answers a checked hook by its session's role.
-async fn route_hook((route, role): (HookRoute, Role), body: &[u8], shared: &Shared) -> (Status, Vec<u8>) {
+async fn route_hook(
+    (route, role): (HookRoute, Role),
+    body: &[u8],
+    shared: &Shared,
+) -> (Status, Vec<u8>) {
     let parsed = match hooks::parse_body(route.event, 0, body) {
         Ok(parsed) => parsed,
         Err(error) => return refuse(Status::BadRequest, &error.to_string()),
@@ -422,21 +447,23 @@ async fn route_hook((route, role): (HookRoute, Role), body: &[u8], shared: &Shar
 
 /// Sends a worker's `PreToolUse` to the core and waits for its decision, or denies it.
 async fn decide(route: HookRoute, request: HookRequest, shared: &Shared) -> HookDecision {
-    let HookRequest::PreToolUse { tool_name, tool_input, tool_use_id, paths, git, urls, .. } = request else {
+    let HookRequest::PreToolUse { tool_name, tool_input, tool_use_id, paths, git, urls, .. } =
+        request
+    else {
         return HookDecision::Deny { reason: DENY_LATE.to_owned() };
     };
-    let (number, waiter) = {
-        let mut waiting = shared.waiting.lock().unwrap_or_else(PoisonError::into_inner);
-        if waiting.closed || waiting.open.len() >= shared.limits.pending {
-            return HookDecision::Deny { reason: DENY_BUSY.to_owned() };
-        }
-        waiting.next = waiting.next.wrapping_add(1);
-        let number = waiting.next;
-        let (tell, waiter) = oneshot::channel();
-        waiting.open.insert(number, tell);
-        (number, waiter)
+    let Some((number, waiter)) = wait_for_core(shared) else {
+        return HookDecision::Deny { reason: DENY_BUSY.to_owned() };
     };
-    let request = HookRequest::PreToolUse { request: number, tool_name, tool_input, tool_use_id, paths, git, urls };
+    let request = HookRequest::PreToolUse {
+        request: number,
+        tool_name,
+        tool_input,
+        tool_use_id,
+        paths,
+        git,
+        urls,
+    };
     let decision = if shared.inputs.send(envelope(Input::Hook(route.session, request))).is_err() {
         HookDecision::Deny { reason: DENY_BUSY.to_owned() }
     } else {
@@ -449,6 +476,21 @@ async fn decide(route: HookRoute, request: HookRequest, shared: &Shared) -> Hook
     decision
 }
 
+/// A number for one more `PreToolUse` and the end its decision arrives at, unless the server
+/// is ending or too many already wait.
+fn wait_for_core(shared: &Shared) -> Option<(u64, oneshot::Receiver<HookDecision>)> {
+    let mut waiting = shared.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+    if waiting.closed || waiting.open.len() >= shared.limits.pending {
+        return None;
+    }
+    waiting.next = waiting.next.wrapping_add(1);
+    let number = waiting.next;
+    let (tell, waiter) = oneshot::channel();
+    waiting.open.insert(number, tell);
+    drop(waiting);
+    Some((number, waiter))
+}
+
 /// The tripwire's reason.
 const DENY_PERMISSION: &str =
     "Eileen: permission requests are not used. Do not retry this call or work around it.";
@@ -456,8 +498,7 @@ const DENY_PERMISSION: &str =
 const DENY_BRAIN: &str =
     "Eileen: the brain has no built-in tools. Do not retry this call or work around it.";
 /// The reason when the core is too busy to decide.
-const DENY_BUSY: &str =
-    "Eileen: too busy to check this call. Do not retry it or work around it.";
+const DENY_BUSY: &str = "Eileen: too busy to check this call. Do not retry it or work around it.";
 /// The reason when no decision came in time.
 const DENY_LATE: &str =
     "Eileen: no decision in time for this call. Do not retry it or work around it.";

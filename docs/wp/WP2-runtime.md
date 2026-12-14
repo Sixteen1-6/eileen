@@ -290,6 +290,21 @@ Every pull request also meets the rules section 6.1 sets for every package.
   CLI sent in WP3's approval contract test), and the replies, where a `PreToolUse` reply can
   be no decision, `ask` or `deny` and the `PermissionRequest` tripwire only `deny`. The server
   that uses them follows.
+- `wp2/hook-endpoint`, the server part (feature, W1 order item 9): `loopback::server::Loopback`,
+  the component that claims `Hook` effects. `bind` takes 127.0.0.1 on a port the OS picks, so
+  the composition root makes the session registry with that port. One request per connection,
+  read within 5 s; before the body it checks the `Host` against its own address, the hook
+  route and `POST`, the `X-Eileen-Session` header against the path, the session's hook token
+  (which gives the role) and, through `Callers` (`OsCallers` over `tcp_client_pid`,
+  `Peer::open` and `facts`), that the caller is inside the session's own job. A worker's and
+  the librarian's hooks reach the core; a `PreToolUse` waits up to 9 s for the core's
+  decision and is denied when none comes, when the input queue is full or when 256 already
+  wait. A brain's `PreToolUse` gets no decision for `mcp__eileen__*` and `deny` otherwise; a
+  `PermissionRequest` from any session gets the tripwire's `deny`; both drifts are logged. At
+  the end every open connection is aborted, so a waiting hook blocks its call. Still to come
+  with the status and control endpoints: `run\bus.json`, whose file needs a contracts type
+  (rule 10), and its token. Off Windows every caller check is `Unsupported`, so no hook is
+  taken there until WP10.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (#178, merged).
