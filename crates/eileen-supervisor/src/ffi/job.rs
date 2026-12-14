@@ -15,9 +15,10 @@ use windows::Win32::System::IO::{
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT,
     JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_JOB_MEMORY, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    JOBOBJECT_ASSOCIATE_COMPLETION_PORT, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JobObjectAssociateCompletionPortInformation, JobObjectExtendedLimitInformation,
-    SetInformationJobObject, TerminateJobObject,
+    JOBOBJECT_ASSOCIATE_COMPLETION_PORT, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectAssociateCompletionPortInformation,
+    JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
+    QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
 };
 use windows::Win32::System::SystemServices::{
     JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO, JOB_OBJECT_MSG_JOB_MEMORY_LIMIT,
@@ -54,12 +55,6 @@ pub(crate) struct Job {
     pub(crate) port: OwnedHandle,
 }
 
-fn owned(handle: HANDLE) -> OwnedHandle {
-    // SAFETY: the caller passes a valid handle a Win32 call just returned to this process,
-    // which nothing else owns or closes.
-    unsafe { OwnedHandle::from_raw_handle(handle.0) }
-}
-
 fn size_u32<T>() -> u32 {
     u32::try_from(size_of::<T>()).unwrap_or(u32::MAX)
 }
@@ -71,13 +66,17 @@ impl Job {
     pub(crate) fn new(breakaway_ok: bool, memory_limit_mb: Option<u32>) -> io::Result<Self> {
         // SAFETY: an unnamed job with default security; the call returns a new handle or an
         // error.
-        let job = owned(unsafe { CreateJobObjectW(None, None) }.map_err(os_error)?);
+        let job = unsafe { CreateJobObjectW(None, None) }.map_err(os_error)?;
+        // SAFETY: CreateJobObjectW just returned this handle to this process, which owns it
+        // alone.
+        let job = unsafe { OwnedHandle::from_raw_handle(job.0) };
         // SAFETY: a new completion port, associated with no file; the call returns a new
         // handle or an error.
-        let port = owned(
-            unsafe { CreateIoCompletionPort(INVALID_HANDLE_VALUE, None, 0, 1) }
-                .map_err(os_error)?,
-        );
+        let port = unsafe { CreateIoCompletionPort(INVALID_HANDLE_VALUE, None, 0, 1) }
+            .map_err(os_error)?;
+        // SAFETY: CreateIoCompletionPort just returned this handle to this process, which owns
+        // it alone.
+        let port = unsafe { OwnedHandle::from_raw_handle(port.0) };
         let associate = JOBOBJECT_ASSOCIATE_COMPLETION_PORT {
             CompletionKey: std::ptr::without_provenance_mut(JOB_KEY),
             CompletionPort: HANDLE(port.as_raw_handle()),
@@ -153,6 +152,25 @@ pub(crate) fn contains(job: BorrowedHandle<'_>, process: BorrowedHandle<'_>) -> 
     Ok(inside.as_bool())
 }
 
+/// How many processes are in the job `job` now. The job's own message that it is empty may
+/// never arrive, since the OS does not guarantee job messages, so a waiter asks this as well.
+pub(crate) fn active_processes(job: BorrowedHandle<'_>) -> io::Result<u32> {
+    let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+    // SAFETY: the borrow keeps the job handle open across the call, and `info` is the writable
+    // structure this class fills, with its size.
+    unsafe {
+        QueryInformationJobObject(
+            Some(HANDLE(job.as_raw_handle())),
+            JobObjectBasicAccountingInformation,
+            (&raw mut info).cast(),
+            size_u32::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>(),
+            None,
+        )
+    }
+    .map_err(os_error)?;
+    Ok(info.ActiveProcesses)
+}
+
 /// Waits for the next message on the job's port `port`. Only the thread that reads the port
 /// calls it; [`stop_reader`] wakes it.
 pub(crate) fn next_message(port: BorrowedHandle<'_>) -> io::Result<JobMessage> {
@@ -190,8 +208,10 @@ pub(crate) fn stop_reader(port: BorrowedHandle<'_>) -> io::Result<()> {
 /// Resumes every thread of process `pid`, created suspended; an error when it has none.
 pub(crate) fn resume_threads(pid: u32) -> io::Result<()> {
     // SAFETY: a snapshot of every thread on the system; the process argument is ignored.
-    let snapshot =
-        owned(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) }.map_err(os_error)?);
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) }.map_err(os_error)?;
+    // SAFETY: CreateToolhelp32Snapshot just returned this handle to this process, which owns
+    // it alone.
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot.0) };
     let mut entry = THREADENTRY32 { dwSize: size_u32::<THREADENTRY32>(), ..Default::default() };
     // SAFETY: the snapshot is open and `entry` is writable with its size set.
     let mut more = unsafe { Thread32First(HANDLE(snapshot.as_raw_handle()), &raw mut entry) };
@@ -205,10 +225,11 @@ pub(crate) fn resume_threads(pid: u32) -> io::Result<()> {
         if entry.th32OwnerProcessID == pid {
             // SAFETY: opens a thread id the snapshot listed, with no handle inheritance; the
             // call returns a new handle or an error.
-            let thread = owned(
-                unsafe { OpenThread(THREAD_SUSPEND_RESUME, false, entry.th32ThreadID) }
-                    .map_err(os_error)?,
-            );
+            let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, false, entry.th32ThreadID) }
+                .map_err(os_error)?;
+            // SAFETY: OpenThread just returned this handle to this process, which owns it
+            // alone.
+            let thread = unsafe { OwnedHandle::from_raw_handle(thread.0) };
             // SAFETY: the thread handle is open with the right to resume it.
             if unsafe { ResumeThread(HANDLE(thread.as_raw_handle())) } == u32::MAX {
                 return Err(io::Error::last_os_error());

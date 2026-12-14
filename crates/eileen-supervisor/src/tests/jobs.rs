@@ -60,9 +60,13 @@ pub(super) mod win {
     use crate::ipc::{Jobs, Moment, Peer};
     use crate::spawn;
 
-    /// Commits far more memory than a test's job allows, which the job refuses.
+    /// Asks to commit far more memory than a test's job allows, which the job refuses, and
+    /// exits with code 3 rather than aborting, so no crash report holds the process open.
     pub(in crate::tests) fn helper_allocate() {
-        let big: Vec<u8> = Vec::with_capacity(512 * 1024 * 1024);
+        let mut big: Vec<u8> = Vec::new();
+        if big.try_reserve_exact(512 * 1024 * 1024).is_err() {
+            crate::ffi::process::exit_now(3);
+        }
         std::hint::black_box(&big);
     }
 
@@ -106,6 +110,9 @@ pub(super) mod win {
         drop(block);
     }
 
+    /// Under the build guard the test itself runs in a job that allows no breakaway. The
+    /// grandchild then leaves the child's job but stays in the guard's, which still lets it
+    /// outlive the child's job, which is what this test is about.
     #[test]
     fn a_job_that_allows_breakaway_lets_a_grandchild_go() {
         let dir = TempDir::new("breakaway");
@@ -136,7 +143,7 @@ pub(super) mod win {
             let hit = child.memory_limit_hit();
             timeout(EXITS_WITHIN, hit).await.expect("the job reported its memory limit");
             let status = timeout(EXITS_WITHIN, child.wait()).await.unwrap().unwrap();
-            assert!(!status.success(), "the allocation was refused: {status:?}");
+            assert_eq!(status.code(), Some(3), "the allocation was refused: {status:?}");
         });
     }
 

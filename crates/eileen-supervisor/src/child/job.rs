@@ -8,6 +8,7 @@ use std::io;
 use std::os::windows::io::{AsHandle as _, OwnedHandle};
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use process_wrap::tokio::ChildWrapper;
 use tokio::sync::watch;
@@ -15,6 +16,9 @@ use tokio::sync::watch;
 use super::ChildSpec;
 use crate::ffi::job::{self as sys, Job, JobMessage};
 use crate::ipc::JobEntry;
+
+/// How often [`ChildJob::emptied`] counts the job's processes while no message has come.
+const RECOUNT_EVERY: Duration = Duration::from_secs(1);
 
 /// What the job's port has said so far.
 #[derive(Debug, Default, Clone, Copy)]
@@ -110,13 +114,24 @@ impl ChildJob {
         sys::terminate(self.job.as_handle())
     }
 
-    /// Waits until no process is left in the job, or its reader has ended.
+    /// Waits until no process is left in the job, or its reader has ended. The OS does not
+    /// guarantee the job's message that it is empty, so this also counts the job's processes
+    /// itself, now and every [`RECOUNT_EVERY`] while it waits.
     pub(super) async fn emptied(&self) {
         let mut state = self.state.clone();
-        let _ended = state.wait_for(|state| state.empty).await;
+        loop {
+            if matches!(sys::active_processes(self.job.as_handle()), Ok(0)) {
+                return;
+            }
+            let said = state.wait_for(|state| state.empty);
+            if tokio::time::timeout(RECOUNT_EVERY, said).await.is_ok() {
+                return;
+            }
+        }
     }
 
-    /// Resolves once the job reaches its memory limit; never if its reader ends first.
+    /// Resolves once the job reaches its memory limit; never if its reader ends first, or if
+    /// the OS drops the message, which it does not guarantee.
     pub(super) fn memory_limit_hit(&self) -> Pin<Box<dyn Future<Output = ()> + Send>> {
         let mut state = self.state.clone();
         Box::pin(async move {

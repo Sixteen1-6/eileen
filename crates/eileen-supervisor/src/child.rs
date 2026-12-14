@@ -446,7 +446,8 @@ impl Child {
     }
 
     /// Resolves once the child's job reaches its [`ChildSpec::job_memory_limit_mb`], and
-    /// never for a child with no limit, or where the OS does not apply one yet. It holds
+    /// never for a child with no limit, or where the OS does not apply one yet. Windows does
+    /// not guarantee the job message behind it, so it is a report, not a promise. It holds
     /// nothing of the [`Child`], so a caller can await it beside [`Self::wait`].
     #[cfg_attr(
         not(windows),
