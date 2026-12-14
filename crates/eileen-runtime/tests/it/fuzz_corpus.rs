@@ -1,4 +1,5 @@
-//! Replay WP2's fuzz seeds (`incident_bundle`, `windows_path`) and any minimised failures on
+//! Replay WP2's fuzz seeds (`incident_bundle`, `windows_path`, `worker_hook_payload`,
+//! `http_request`) and any minimised failures on
 //! every OS (BUILD.md section 4.7).
 
 use std::path::{Path, PathBuf};
@@ -43,6 +44,24 @@ fn incident_bundle_corpus_replays() {
 fn windows_path_corpus_replays() {
     for input in inputs("windows_path") {
         if let Err(broken) = fuzz_entry::windows_path(&std::fs::read(&input).unwrap()) {
+            panic!("{}: {broken}", input.display());
+        }
+    }
+}
+
+#[test]
+fn worker_hook_payload_corpus_replays() {
+    for input in inputs("worker_hook_payload") {
+        if let Err(broken) = fuzz_entry::worker_hook_payload(&std::fs::read(&input).unwrap()) {
+            panic!("{}: {broken}", input.display());
+        }
+    }
+}
+
+#[test]
+fn http_request_corpus_replays() {
+    for input in inputs("http_request") {
+        if let Err(broken) = fuzz_entry::http_request(&std::fs::read(&input).unwrap()) {
             panic!("{}: {broken}", input.display());
         }
     }

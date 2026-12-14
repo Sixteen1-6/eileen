@@ -1,16 +1,19 @@
 //! The entry points of the fuzz targets this crate owns (BUILD.md section 4.7): `incident_bundle`
 //! (the incident reader's directory names, manifests and diagnostic lanes), `windows_path` (the
 //! two path rules every probe applies, and the class rule over the same bytes),
-//! `worker_hook_payload` (hook bodies) and `http_request`
-//! (the loopback HTTP parser, which fails closed). The last two are stubs until WP2 builds the
-//! parsers. A rejected input is ordinary: an entry returns `Err` only for a broken invariant,
-//! naming it, and its seed corpus replays as a test in `it::fuzz_corpus`.
+//! `worker_hook_payload` (hook bodies, routes and the guard's replies) and `http_request`
+//! (the loopback HTTP parser, which fails closed). A rejected input is ordinary: an entry
+//! returns `Err` only for a broken invariant, naming it, and its seed corpus replays as a test
+//! in `it::fuzz_corpus`.
 
 use eileen_contracts::core_io::PathClass;
+use eileen_contracts::harness::{HookDecision, HookRequest};
 use eileen_contracts::ids::IncidentId;
 use eileen_platform::{path_allow_listed, path_fully_qualified};
 
 use crate::cli::incident;
+use crate::loopback::hooks::{self, HookEvent};
+use crate::loopback::http;
 use crate::paths::{Located, PathScope, classify};
 
 /// Try the bytes as a directory name, a manifest and a diagnostic lane independently.
@@ -167,23 +170,100 @@ fn drive_or_volume(path: &str) -> bool {
         && guid.bytes().all(|byte| byte == b'-' || byte.is_ascii_hexdigit())
 }
 
-/// One hook body from a worker. The stub accepts every input.
-#[expect(
-    clippy::missing_const_for_fn,
-    clippy::unnecessary_wraps,
-    reason = "a stub until WP2's hook endpoint, whose checks can fail"
-)]
-pub fn worker_hook_payload(_data: &[u8]) -> Result<(), &'static str> {
+/// One hook body from a worker, tried as every event's body, and one path tried as a hook
+/// route. A body that parses keeps its event and request number and a non-empty tool name, a
+/// route reproduces its path exactly, and no reply the guard can write says `allow`.
+pub fn worker_hook_payload(data: &[u8]) -> Result<(), &'static str> {
+    for event in HookEvent::ALL {
+        match hooks::parse_body(event, 7, data) {
+            Ok(Some(
+                HookRequest::PreToolUse { request, tool_name, .. }
+                | HookRequest::PermissionRequest { request, tool_name, .. },
+            )) => {
+                if !event.gating() || request != 7 {
+                    return Err("a gating request from another event, or renumbered");
+                }
+                if tool_name.is_empty() {
+                    return Err("a gating request with no tool name");
+                }
+            }
+            Ok(Some(_)) if event.gating() => return Err("a gating event parsed as another"),
+            Ok(Some(_) | None) | Err(_) => {}
+        }
+    }
+    let text = String::from_utf8_lossy(data);
+    if let Some(route) = hooks::route(&text) {
+        let path = format!("/v1/hooks/claude/{}/{}", route.session, route.event.segment());
+        if path != text {
+            return Err("a route that does not reproduce its path");
+        }
+    }
+    for decision in [
+        HookDecision::None,
+        HookDecision::Ask { reason: text.to_string() },
+        HookDecision::Deny { reason: text.to_string() },
+    ] {
+        let reply = hooks::pre_tool_use_reply(&decision);
+        let Ok(reply) = serde_json::from_slice::<serde_json::Value>(&reply) else {
+            return Err("a guard reply that is not JSON");
+        };
+        if reply
+            .pointer("/hookSpecificOutput/permissionDecision")
+            .and_then(serde_json::Value::as_str)
+            == Some("allow")
+        {
+            return Err("a guard reply that says allow");
+        }
+    }
     Ok(())
 }
 
-/// One request to the loopback endpoint. The stub accepts every input.
-#[expect(
-    clippy::missing_const_for_fn,
-    clippy::unnecessary_wraps,
-    reason = "a stub until WP2's HTTP parser, whose checks can fail"
-)]
-pub fn http_request(_data: &[u8]) -> Result<(), &'static str> {
+/// One request to the loopback endpoint. A head that parses took no more than the bytes given
+/// and the limit, parses the same from exactly those bytes, has a plain path and a body within
+/// the limit; one that has not ended is still under the limit.
+pub fn http_request(data: &[u8]) -> Result<(), &'static str> {
+    match http::parse_head(data) {
+        Ok(Some((head, end))) => {
+            if end > data.len() || end > http::MAX_HEAD {
+                return Err("a head longer than its bytes or the limit");
+            }
+            if head.content_length > http::MAX_BODY {
+                return Err("a body past the limit");
+            }
+            let plain = |b: u8| b.is_ascii_graphic() && !matches!(b, b'?' | b'#' | b'%');
+            if !head.path.starts_with('/') || !head.path.bytes().all(plain) {
+                return Err("a path that is not plain");
+            }
+            let controls = |text: &Option<String>| {
+                text.as_ref()
+                    .is_some_and(|text| text.bytes().any(|b| b.is_ascii_control() && b != b'\t'))
+            };
+            if controls(&head.bearer) || controls(&head.session) || controls(&head.host) {
+                return Err("a header value with a control character");
+            }
+            let framed_otherwise = data.get(..end).is_some_and(|bytes| {
+                bytes.split(|&b| b == b'\n').any(|line| {
+                    line.len() >= 18
+                        && line
+                            .get(..18)
+                            .is_some_and(|name| name.eq_ignore_ascii_case(b"transfer-encoding:"))
+                })
+            });
+            if framed_otherwise {
+                return Err("a head with a transfer encoding");
+            }
+            if data.get(..end).map(http::parse_head) != Some(Ok(Some((head, end)))) {
+                return Err("a head that parses differently from its own bytes");
+            }
+        }
+        Ok(None) if data.len() >= http::MAX_HEAD => return Err("an unended head past the limit"),
+        Ok(None) => {}
+        Err(error) => {
+            if error.status().line().0 < 400 {
+                return Err("a refusal answered with a success status");
+            }
+        }
+    }
     Ok(())
 }
 

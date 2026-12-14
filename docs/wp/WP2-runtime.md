@@ -279,6 +279,17 @@ Every pull request also meets the rules section 6.1 sets for every package.
   a hook only from inside that session's own job, every other endpoint only from outside every
   Eileen job. `OpenError` mirrors the harness's `EndpointError`, which `eileen-cli` maps in
   `wp2/s1-live`. The HTTP parser and hook bodies, then the server with its routes, follow.
+- `wp2/hook-endpoint`, the parser part (feature, W1 order item 9, with the `http_request` and
+  `worker_hook_payload` fuzz targets of section 4.7): `eileen_runtime::loopback::http`, an
+  HTTP/1.1 head parser that refuses anything outside a narrow grammar (only `GET` and `POST`,
+  only `HTTP/1.1`, a plain path with no query or percent sign, CR LF line ends, no folding,
+  `Content-Length` as the only framing and `Transfer-Encoding` refused, `Authorization`,
+  `X-Eileen-Session`, `Host` and the length each at most once, an 8 KiB head and an 8 MiB
+  body), and `loopback::hooks`: the route `/v1/hooks/claude/<ws_id>/<event>` as the registry
+  writes it, each event's body into the core's `HookRequest` (checked against the bodies the
+  CLI sent in WP3's approval contract test), and the replies, where a `PreToolUse` reply can
+  be no decision, `ask` or `deny` and the `PermissionRequest` tripwire only `deny`. The server
+  that uses them follows.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (#178, merged).
