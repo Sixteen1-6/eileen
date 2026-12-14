@@ -23,7 +23,7 @@
 //!   ([`super::hooks::pre_tool_use_reply`]).
 //! - **Path facts.** A worker's `PreToolUse` reaches the core with a `PathFact` for every name
 //!   each path argument reaches ([`crate::paths::place::tool_facts`] over the session's
-//!   [`Grounds`](crate::paths::place::Grounds), read with its token, so a session closed and
+//!   [`Grounds`], read with its token, so a session closed and
 //!   opened again meanwhile cannot change them), placed on the blocking pool through the
 //!   server's `PathProbe`. At most [`Limits::placing`] run at once, a call past it is denied as
 //!   busy, and placement that does not end by the answer's deadline is denied and fails its
