@@ -1,6 +1,7 @@
 //! The entry points of the fuzz targets this crate owns (BUILD.md section 4.7): `incident_bundle`
 //! (the incident reader's directory names, manifests and diagnostic lanes), `windows_path` (the
-//! two path rules every probe applies, and the class rule over the same bytes),
+//! two path rules every probe applies, the class rule over the same bytes, and placing them as
+//! a tool's path argument),
 //! `worker_hook_payload` (hook bodies, routes and the guard's replies) and `http_request`
 //! (the loopback HTTP parser, which fails closed). A rejected input is ordinary: an entry
 //! returns `Err` only for a broken invariant, naming it, and its seed corpus replays as a test
@@ -9,11 +10,19 @@
 use eileen_contracts::core_io::PathClass;
 use eileen_contracts::harness::{HookDecision, HookRequest};
 use eileen_contracts::ids::IncidentId;
-use eileen_platform::{path_allow_listed, path_fully_qualified};
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use eileen_platform::{
+    Deadline, FileHandler, FinalPath, PathProbe, PlatformError, ShareKind, path_allow_listed,
+    path_fully_qualified,
+};
 
 use crate::cli::incident;
 use crate::loopback::hooks::{self, HookEvent};
 use crate::loopback::http;
+use crate::paths::place::{Place, place};
 use crate::paths::{Located, PathScope, classify};
 
 /// Try the bytes as a directory name, a manifest and a diagnostic lane independently.
@@ -71,7 +80,94 @@ pub fn windows_path(data: &[u8]) -> Result<(), &'static str> {
     if allowed && path.starts_with(r"\\.\") && path.split(['\\', '/']).any(|part| part == "..") {
         return Err("a device path could climb past its drive");
     }
-    path_class(&path)
+    path_class(&path)?;
+    path_placed(&path)
+}
+
+/// Placing the bytes as a tool's path argument gives at least one name and never asks the probe
+/// to open a path off the allow-list.
+fn path_placed(path: &str) -> Result<(), &'static str> {
+    let (scope, probe) = (path_scope(), Echo::default());
+    let env = BTreeMap::from([("USERPROFILE".to_owned(), r"C:\Users\u".to_owned())]);
+    let at = Place { cwd: r"C:\work\job", env: &env, scope: &scope };
+    if place(path, at, &probe, Deadline::after(Duration::from_secs(1))).is_empty() {
+        return Err("a path argument was placed nowhere");
+    }
+    if *probe.opened_off_list.lock().map_err(|_| "the probe's lock was poisoned")? {
+        return Err("placing asked the probe to open a path off the allow-list");
+    }
+    Ok(())
+}
+
+/// A probe in which every allow-listed path exists as its own final path, `C$` is this
+/// machine's drive share, and an open of any other path is noted.
+#[derive(Default)]
+struct Echo {
+    opened_off_list: Mutex<bool>,
+}
+
+impl Echo {
+    fn open(&self, path: &str) -> Result<(), PlatformError> {
+        let checked = path_allow_listed(path);
+        if checked.is_err()
+            && let Ok(mut noted) = self.opened_off_list.lock()
+        {
+            *noted = true;
+        }
+        checked
+    }
+}
+
+impl PathProbe for Echo {
+    fn full_path(&self, path: &str) -> Result<String, PlatformError> {
+        path_fully_qualified(path)?;
+        Ok(path.to_owned())
+    }
+
+    fn final_path(&self, path: &str, _deadline: Deadline) -> Result<FinalPath, PlatformError> {
+        self.open(path)?;
+        Ok(FinalPath { existing: path.to_owned(), missing: Vec::new() })
+    }
+
+    fn link_names(&self, path: &str, _deadline: Deadline) -> Result<Vec<String>, PlatformError> {
+        self.open(path)?;
+        Ok(vec![path.to_owned()])
+    }
+
+    fn short_path(&self, path: &str, _deadline: Deadline) -> Result<Option<String>, PlatformError> {
+        self.open(path)?;
+        Ok(None)
+    }
+
+    fn share(
+        &self,
+        _host: &str,
+        share: &str,
+        _deadline: Deadline,
+    ) -> Result<ShareKind, PlatformError> {
+        Ok(if share.eq_ignore_ascii_case("C$") {
+            ShareKind::AdminDrive('C')
+        } else {
+            ShareKind::NotThisMachine
+        })
+    }
+
+    fn shortcut_target(
+        &self,
+        path: &str,
+        _deadline: Deadline,
+    ) -> Result<Option<String>, PlatformError> {
+        self.open(path)?;
+        Ok(Some(r"%USERPROFILE%\x".to_owned()))
+    }
+
+    fn handler(
+        &self,
+        _extension: &str,
+        _deadline: Deadline,
+    ) -> Result<Option<FileHandler>, PlatformError> {
+        Ok(None)
+    }
 }
 
 /// The class rule's invariants, with the bytes as both the path as written and its final path.

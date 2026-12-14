@@ -606,6 +606,29 @@ Every pull request also meets the rules section 6.1 sets for every package.
   request once `wp2/hook-endpoint` lands, and `WinPathProbe`'s tests over real files. By the
   section's order a job folder that holds Eileen's data folder (an in-place job in the user's
   profile) would make that data the job's folder; whether such a job may start is not decided.
+- `wp2/path-classes`, the second part (feature): `paths::place` makes the two strings through
+  `PathProbe`. A path argument is placed as written and, when it names `%VAR%`, `$env:VAR`,
+  `${VAR}`, `$VAR` or starts with `~`, expanded against the worker's environment too, an
+  unknown variable giving `Unknown`. A relative path joins the tracked working folder, a rooted
+  one takes its drive, and a drive-relative or empty one is `Unknown` unprobed. `full_path`
+  runs on all but a `\\?\` or `\??\` path; a UNC path in any spelling goes to `share` and is
+  `Elsewhere` for another machine, `Unknown` for another share of this one, and the local path
+  for an administrative drive share, never opened as a share. Anything off the allow-list is
+  `Unknown` unopened. `final_path` follows, then the git-directory test on every folder above
+  the final path (one that holds `HEAD`, `objects` and `refs`; more than 64 components is
+  `Unknown`). An existing file's other hard-link names and a `.lnk` file's stored target are
+  placed too, one level deep, each as its own name, so a call passes only when every name does.
+  Any probe error or passed deadline is `Unknown`. `place::tool_facts` turns a built-in tool's
+  call into its `PathFact`s: `file_path` for Read, Write, Edit and MultiEdit, `notebook_path`
+  for NotebookEdit, and `path` for Grep and Glob, the working folder when absent. The
+  `windows_path` fuzz entry now also places its bytes over a probe in which every allowed
+  path exists, and checks that a path is always placed somewhere and nothing off the
+  allow-list is opened; five placement seeds go with it. `WinPathProbe` must answer a
+  directory's `link_names` with its one name, or every Grep of a folder is `Unknown`. Tests:
+  `paths::place::tests::a_relative_or_rooted_path_is_placed_from_the_working_folder` and the
+  ten others in that module. Still open: attaching the facts to each worker `PreToolUse` in the
+  loopback server, with each session's scope, working folder and environment kept beside its
+  tokens; `runs_code`, `opens_web` and the `Notes` class.
 
 ## Surprises
 
