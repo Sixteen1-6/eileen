@@ -492,10 +492,11 @@ async fn too_many_waiting_hooks_deny_the_next() {
 
 /// The request number and session of the next `PreToolUse` the core gets.
 async fn next_pre_tool_use(rig: &mut Rig) -> (WorkerSessionId, u64) {
-    match rig.next_input().await {
-        Input::Hook(session, HookRequest::PreToolUse { request, .. }) => (session, request),
-        other => panic!("a PreToolUse for the core, not {other:?}"),
-    }
+    let Input::Hook(session, HookRequest::PreToolUse { request, .. }) = rig.next_input().await
+    else {
+        panic!("a PreToolUse for the core");
+    };
+    (session, request)
 }
 
 #[tokio::test]
