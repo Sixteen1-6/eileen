@@ -2,7 +2,8 @@
 //! the driver loop that owns `Core`, the store, the bus, the memory sampler, the machine profile,
 //! the loopback endpoint, path classification, the dispatcher pipe, the sidecar clients and the
 //! flight recorder wiring. Built so far: [`driver`], [`bus`], [`console`], [`sampler`],
-//! [`machine`], [`store`] and part of [`paths`].
+//! [`machine`], [`store`], the parts of [`loopback`] that read requests and part of
+//! [`paths`].
 //!
 //! # Owns
 //!
@@ -43,7 +44,8 @@
 //! - When a run ends, however it ends, every component's task has ended or been aborted
 //!   (`driver::tests::stopping::a_core_panic_still_stops_every_component`).
 //! - The `PreToolUse` endpoint never answers `allow`; `allow` comes only from a held `approve`
-//!   call after a `UserInput` approval (WP2 acceptance 3).
+//!   call after a `UserInput` approval (WP2 acceptance 3); no reply it can write says `allow`
+//!   (`loopback::tests::the_guard_s_replies_are_the_recorded_shapes_and_never_allow`).
 //! - No string of an `eileen.db` row holds a secret the redactor knows, and a purge reports done
 //!   only once no copy of its rows is left in the file or its WAL (section 2.10 item 12):
 //!   `store::db::tests::no_secret_reaches_any_row`,
@@ -75,8 +77,8 @@
 //! - Fast command: `cargo xtask test -p eileen-runtime`.
 //! - Layers: unit and table tests (the driver and the bus on paused tokio time, path classes,
 //!   the HTTP parser), an insta snapshot of the console's lines, shuttle tests of the bus and the supervisor glue, the redaction canary, the
-//!   end-to-end smoke with stubs, and `it::fuzz_corpus`, which replays `incident_bundle` and the
-//!   Windows path corpus.
+//!   end-to-end smoke with stubs, and `it::fuzz_corpus`, which replays the seeds of all four
+//!   targets.
 //! - A bug here starts as an event out of order, a lagging subscriber that lost events silently,
 //!   or a path in the wrong class.
 //!
@@ -117,6 +119,7 @@ pub mod console;
 pub mod driver;
 #[doc(hidden)]
 pub mod fuzz_entry;
+pub mod loopback;
 pub mod machine;
 pub mod paths;
 pub mod sampler;
