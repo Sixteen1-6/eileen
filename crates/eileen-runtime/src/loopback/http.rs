@@ -7,8 +7,9 @@
 //! - Every line ends in CR LF; a lone CR or LF, a folded line, a header name outside the token
 //!   characters or a value with a control character is refused.
 //! - `Content-Length` is the only framing: `Transfer-Encoding` is refused, a `POST` must carry
-//!   exactly one length, and a `GET` none but zero. `Authorization`, `X-Eileen-Session`,
-//!   `Host` and the length may each appear once.
+//!   exactly one length, and a `GET` none but zero. `Host` must appear, as HTTP/1.1 asks, and
+//!   it, `Authorization`, `X-Eileen-Session` and the length may each appear once; the server
+//!   checks the host's value against its own address.
 //! - The head stops at [`MAX_HEAD`] bytes and [`MAX_HEADERS`] lines, the body at [`MAX_BODY`].
 
 use std::fmt;
@@ -161,7 +162,9 @@ impl Status {
 ///
 /// # Errors
 ///
-/// The [`HttpError`] that refuses the request, as soon as the bytes so far show one.
+/// The [`HttpError`] that refuses the request, once its head has ended or reached
+/// [`MAX_HEAD`]. Until then nothing is refused, so the server's read deadline bounds a client
+/// that never ends its head.
 pub fn parse_head(buf: &[u8]) -> Result<Option<(Head, usize)>, HttpError> {
     let Some(end) = find_head_end(buf) else {
         return if buf.len() >= MAX_HEAD { Err(HttpError::HeadTooLarge) } else { Ok(None) };
@@ -195,6 +198,9 @@ pub fn parse_head(buf: &[u8]) -> Result<Option<(Head, usize)>, HttpError> {
         } else if name.eq_ignore_ascii_case("host") {
             once(&mut head.host, value.to_owned())?;
         }
+    }
+    if head.host.is_none() {
+        return Err(HttpError::Malformed("host"));
     }
     head.content_length = match (method, length) {
         (Method::Post, None) => return Err(HttpError::LengthRequired),

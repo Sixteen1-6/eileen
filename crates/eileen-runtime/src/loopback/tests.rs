@@ -89,7 +89,9 @@ fn anything_outside_the_grammar_is_refused() {
         (b"GET / HTTP/1.1\r\nHost: \x01\r\n\r\n", Malformed("header value")),
         (b"GET / HTTP/1.1\r\nHost: \xc3\xa9\r\n\r\n", Malformed("header value")),
         (b"GET / HTTP/1.1\r\nHost: a\r\nhost: a\r\n\r\n", Malformed("a header repeated")),
-        (b"POST / HTTP/1.1\r\n\r\n", LengthRequired),
+        (b"POST / HTTP/1.1\r\nHost: a\r\n\r\n", LengthRequired),
+        (b"POST / HTTP/1.1\r\nContent-Length: 0\r\n\r\n", Malformed("host")),
+        (b"GET / HTTP/1.1\r\n\r\n", Malformed("host")),
         (b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n", TransferEncoding),
         (
             b"POST / HTTP/1.1\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\n",
@@ -98,7 +100,7 @@ fn anything_outside_the_grammar_is_refused() {
         (b"POST / HTTP/1.1\r\nContent-Length: +2\r\n\r\n", Malformed("content length")),
         (b"POST / HTTP/1.1\r\nContent-Length: 2, 2\r\n\r\n", Malformed("content length")),
         (b"POST / HTTP/1.1\r\nContent-Length: 99999999999\r\n\r\n", Malformed("content length")),
-        (b"GET / HTTP/1.1\r\nContent-Length: 1\r\n\r\n", Malformed("a GET with a body")),
+        (b"GET / HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\n\r\n", Malformed("a GET with a body")),
         (b"GET / HTTP/1.1\r\nAuthorization: Basic abc\r\n\r\n", Malformed("authorization")),
         (b"GET / HTTP/1.1\r\nAuthorization: Bearer\r\n\r\n", Malformed("authorization")),
         (b"GET / HTTP/1.1\r\nAuthorization: Bearer a b\r\n\r\n", Malformed("authorization")),
@@ -243,6 +245,27 @@ fn a_gating_body_missing_what_the_guard_needs_is_refused() {
             parse_body(HookEvent::PreToolUse, 1, bytes.as_bytes()),
             Err(expected),
             "{field}"
+        );
+    }
+    let base = recorded("permission_request")["body"].clone();
+    for (field, value) in [
+        ("tool_name", Value::Null),
+        ("tool_name", json!("")),
+        ("tool_input", Value::Null),
+        ("tool_input", json!(["mkdir", "x"])),
+        ("tool_use_id", json!(7)),
+    ] {
+        let mut body = base.clone();
+        if value.is_null() {
+            body.as_object_mut().unwrap().remove(field);
+        } else {
+            body[field] = value;
+        }
+        let bytes = body.to_string();
+        assert_eq!(
+            parse_body(HookEvent::PermissionRequest, 1, bytes.as_bytes()),
+            Err(BodyError::Field(field)),
+            "a permission request's {field}"
         );
     }
     for bad in [&b""[..], b"[]", b"null", b"{", b"{\"hook_event_name\":\"PreToolUse\"} x"] {

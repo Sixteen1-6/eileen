@@ -3,8 +3,9 @@
 //! read into the core's `HookRequest`, and the replies the CLI reads.
 //!
 //! - **Route.** `/v1/hooks/claude/<ws_id>/<event in kebab case>`, matched as written: the
-//!   session comes from the path before the body is read, and an event outside the list the
-//!   harness's settings file registers is no route.
+//!   session comes from the path before the body is read, and an event outside section 2.5's
+//!   list is no route: the two gating hooks, the bus hooks, and the receipt hooks `PostToolUse`
+//!   and `InstructionsLoaded`, which the harness's settings file does not register yet.
 //! - **Body.** A JSON object whose `hook_event_name` is the path's event, or it is refused.
 //!   A gating hook (`PreToolUse`, `PermissionRequest`) must carry the tool's name and input,
 //!   and `PreToolUse` its `tool_use_id`; a refused body blocks the call, since every gating hook
