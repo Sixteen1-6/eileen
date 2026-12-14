@@ -206,13 +206,7 @@ pub(crate) fn this_process_created() -> io::Result<u64> {
     let process = unsafe { GetCurrentProcess() };
     // SAFETY: the pseudo-handle is valid for this process, and the four outputs are writable.
     unsafe {
-        GetProcessTimes(
-            process,
-            &raw mut created,
-            &raw mut exited,
-            &raw mut kernel,
-            &raw mut user,
-        )
+        GetProcessTimes(process, &raw mut created, &raw mut exited, &raw mut kernel, &raw mut user)
     }
     .map_err(os_error)?;
     Ok((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
