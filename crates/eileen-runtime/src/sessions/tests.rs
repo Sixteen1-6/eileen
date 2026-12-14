@@ -1,6 +1,7 @@
 //! The session registry and the caller decisions, on every OS, with tokens from a counter and
 //! the calling process's facts written out by hand.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -10,19 +11,23 @@ use eileen_contracts::ids::WorkerSessionId;
 use eileen_supervisor::ipc::{JobKey, PeerFacts};
 
 use super::{
-    CallerRefusal, OpenError, RandomFailed, Role, Sessions, TOKEN_BYTES, TokenSource, hook_caller,
-    other_caller,
+    CallerRefusal, OpenError, OsRandom, RandomFailed, Role, Sessions, TOKEN_BYTES, TokenSource,
+    hook_caller, other_caller,
 };
 
 const PIPE: &str = r"\\.\pipe\eileen-dispatch-test";
 
-/// Gives each token the next byte value in every position, so two tokens never match.
+/// Gives the nth token the bytes `32 n`, `32 n + 1` and so on, so every position differs and
+/// two tokens never match.
 #[derive(Default)]
 struct Counter(AtomicU8);
 
 impl TokenSource for Counter {
     fn fill(&self, bytes: &mut [u8; TOKEN_BYTES]) -> Result<(), RandomFailed> {
-        bytes.fill(self.0.fetch_add(1, Ordering::Relaxed));
+        let first = self.0.fetch_add(1, Ordering::Relaxed).wrapping_mul(32);
+        for (byte, n) in bytes.iter_mut().zip(first..) {
+            *byte = n;
+        }
         Ok(())
     }
 }
@@ -55,8 +60,14 @@ fn an_open_session_gets_both_endpoints_with_distinct_hex_tokens() {
         assert_eq!(token.len(), 64, "32 bytes as hex");
         assert!(token.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
     }
-    assert_eq!(hook.token.expose(), "00".repeat(32));
-    assert_eq!(shim.token.expose(), "01".repeat(32));
+    let hex = |from: u8| {
+        (from..from + 32).fold(String::new(), |mut text, b| {
+            write!(text, "{b:02x}").unwrap();
+            text
+        })
+    };
+    assert_eq!(hook.token.expose(), hex(0), "each byte in order, high digit first");
+    assert_eq!(shim.token.expose(), hex(32));
     assert_eq!(sessions.len(), 1);
 }
 
@@ -95,13 +106,28 @@ fn a_hook_token_opens_only_its_own_session_with_its_role() {
 }
 
 #[test]
-fn a_shim_token_matches_only_its_own_session() {
+fn a_shim_token_names_its_own_session_and_role() {
     let sessions = registry();
+    let (hook, brain) = sessions.open(ws(1), ShimRole::Brain).unwrap();
+    let (_, librarian) = sessions.open(ws(2), ShimRole::Librarian).unwrap();
+    let (_, worker) = sessions.open(ws(3), ShimRole::Worker(ws(3))).unwrap();
+    assert_eq!(sessions.shim_session(brain.token.expose()), Some((ws(1), Role::Brain)));
+    assert_eq!(sessions.shim_session(librarian.token.expose()), Some((ws(2), Role::Librarian)));
+    assert_eq!(sessions.shim_session(worker.token.expose()), Some((ws(3), Role::Worker)));
+    assert_eq!(sessions.shim_session(hook.token.expose()), None, "the hook's token");
+    assert_eq!(sessions.shim_session(""), None, "no token");
+}
+
+#[test]
+fn the_os_generator_mints_tokens_that_differ() {
+    let sessions = Sessions::new(47_615, PIPE.to_owned(), Arc::new(OsRandom));
     let (hook, shim) = sessions.open(ws(1), ShimRole::Brain).unwrap();
-    let (_, other) = sessions.open(ws(2), ShimRole::Librarian).unwrap();
-    assert!(sessions.shim_token_matches(ws(1), shim.token.expose()));
-    assert!(!sessions.shim_token_matches(ws(1), other.token.expose()));
-    assert!(!sessions.shim_token_matches(ws(1), hook.token.expose()), "the hook's token");
+    let (hook, shim) = (hook.token.expose().to_owned(), shim.token.expose().to_owned());
+    assert_ne!(hook, shim, "two mints differ");
+    for token in [&hook, &shim] {
+        assert_eq!(token.len(), 64);
+        assert_ne!(token.as_str(), "0".repeat(64), "the generator filled the bytes");
+    }
 }
 
 #[test]
@@ -113,7 +139,7 @@ fn a_closed_session_s_tokens_open_nothing_and_it_can_open_again() {
     sessions.close(ws(1));
     assert!(sessions.is_empty(), "closing twice, or a session holding nothing, does nothing");
     assert_eq!(sessions.hook_role(ws(1), hook.token.expose()), None);
-    assert!(!sessions.shim_token_matches(ws(1), shim.token.expose()));
+    assert_eq!(sessions.shim_session(shim.token.expose()), None);
 
     let (again, _) = sessions.open(ws(1), ShimRole::Worker(ws(1))).unwrap();
     assert_ne!(again.token.expose(), hook.token.expose(), "a recycle gets fresh tokens");

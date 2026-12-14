@@ -10,7 +10,8 @@
 //! - **Close.** [`Sessions::close`] forgets a session's tokens, so they open nothing once its
 //!   process has ended; closing a session that holds nothing does nothing.
 //! - **Check.** [`Sessions::hook_role`] answers the role of the session a hook request names
-//!   only when its token is that session's hook token, compared in constant time; a shim token
+//!   only when its token is that session's hook token, and [`Sessions::shim_session`] the
+//!   session and role a shim token belongs to, each compared in constant time; a shim token
 //!   never opens a hook, nor a hook token the dispatcher.
 //! - **Callers.** [`hook_caller`] and [`other_caller`] decide over the facts
 //!   `eileen_supervisor::ipc` reports about the calling process, and decide nothing else:
@@ -171,14 +172,21 @@ impl Sessions {
             .map(|entry| entry.role)
     }
 
-    /// Whether `token` is `session`'s shim token, for the dispatcher.
+    /// The session whose shim token `token` is, with the role it was registered with, for the
+    /// dispatcher: a brain's or the librarian's hello names no `ws_` id, so the token finds
+    /// the session, and the dispatcher then holds the hello's role and the caller's job to
+    /// it. Every open session's token is compared, each in constant time.
     #[must_use]
-    pub fn shim_token_matches(&self, session: WorkerSessionId, token: &str) -> bool {
-        self.open
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&session)
-            .is_some_and(|entry| same(entry.shim.expose(), token))
+    pub fn shim_session(&self, token: &str) -> Option<(WorkerSessionId, Role)> {
+        let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut found = None;
+        for (session, entry) in open.iter() {
+            if same(entry.shim.expose(), token) {
+                found = Some((*session, entry.role));
+            }
+        }
+        drop(open);
+        found
     }
 
     /// How many sessions hold tokens.
@@ -216,7 +224,8 @@ fn same(expected: &str, given: &str) -> bool {
     if expected.len() != given.len() {
         return false;
     }
-    expected.iter().zip(given).fold(0_u8, |diff, (a, b)| diff | (a ^ b)) == 0
+    // `black_box` keeps the compiler from ending the loop at the first difference.
+    expected.iter().zip(given).fold(0_u8, |diff, (a, b)| std::hint::black_box(diff | (a ^ b))) == 0
 }
 
 /// Why a caller check refused the calling process.
