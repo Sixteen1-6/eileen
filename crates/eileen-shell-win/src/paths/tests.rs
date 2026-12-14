@@ -10,8 +10,8 @@ use std::time::Duration;
 use eileen_platform::{Deadline, FinalPath, PathProbe, PlatformError};
 
 use super::{
-    TAG_JUNCTION, TAG_SYMLINK, Target, WinPathProbe, address, drive_share, link_target, relative,
-    split, verbatim,
+    Device, TAG_JUNCTION, TAG_SYMLINK, Target, WinPathProbe, address, device, drive_share,
+    link_target, relative, split, verbatim,
 };
 use crate::ffi;
 
@@ -105,6 +105,23 @@ fn refused(result: &Result<FinalPath, PlatformError>) -> bool {
     matches!(result, Err(PlatformError::Refused { .. }))
 }
 
+/// Whether `result` was refused for `why`.
+fn refused_for<T>(result: &Result<T, PlatformError>, why: &str) -> bool {
+    matches!(result, Err(PlatformError::Refused { reason, .. }) if *reason == why)
+}
+
+/// What a path off section 2.12's allow-list answers.
+const OFF_LIST: &str = "not a drive or volume path";
+
+/// A drive letter nothing in this session's device map uses.
+fn free_letter() -> String {
+    ('M'..='Z')
+        .rev()
+        .map(|letter| format!("{letter}:"))
+        .find(|name| ffi::dos_device(name).is_err())
+        .unwrap()
+}
+
 #[test]
 fn the_parts_past_the_deepest_existing_folder_are_answered_as_written() {
     let scratch = Scratch::new("missing");
@@ -141,8 +158,44 @@ fn a_junction_to_a_share_or_a_pipe_is_refused_unopened() {
     scratch.junction("pipe", r"\??\pipe\eileen-probe-test");
     let probe = WinPathProbe::default();
     // An open would have answered an OS error: no host or pipe of that name exists.
-    assert!(refused(&probe.final_path(&scratch.at(r"share\x"), PATIENT)), "the share");
-    assert!(refused(&probe.final_path(&scratch.at(r"pipe\x"), PATIENT)), "the pipe");
+    let share = probe.final_path(&scratch.at(r"share\x"), PATIENT);
+    assert!(refused_for(&share, OFF_LIST), "the share: {share:?}");
+    let pipe = probe.final_path(&scratch.at(r"pipe\x"), PATIENT);
+    assert!(refused_for(&pipe, OFF_LIST), "the pipe: {pipe:?}");
+}
+
+#[test]
+fn a_drive_letter_is_entered_only_when_it_names_a_local_volume() {
+    let scratch = Scratch::new("drive");
+    scratch.folder(r"real\inner");
+    let probe = WinPathProbe::default();
+    let name = free_letter();
+    // Any process of the user can point a drive letter at the pipe file system.
+    let pipe = ffi::drive::Defined::new(&name, r"\Device\NamedPipe").unwrap();
+    let found = probe.final_path(&format!(r"{name}\eileen-probe-test"), PATIENT);
+    assert!(refused_for(&found, "the drive is not a local volume"), "{found:?}");
+    drop(pipe);
+    let _substituted =
+        ffi::drive::Defined::new(&name, &format!(r"\??\{}", scratch.at("real"))).unwrap();
+    let found = probe.final_path(&format!(r"{name}\inner\x"), PATIENT).unwrap();
+    assert_eq!(found.existing, scratch.final_of(r"real\inner"), "a substituted drive is followed");
+    assert_eq!(found.missing, ["x"]);
+    let names = probe.link_names(&format!(r"{name}\inner"), PATIENT);
+    assert!(refused_for(&names, "not a final path"), "{names:?}");
+}
+
+#[test]
+fn a_call_that_opens_a_named_file_takes_only_a_final_path() {
+    let scratch = Scratch::new("exact");
+    scratch.folder("real");
+    scratch.file(r"real\a.txt");
+    scratch.junction("link", &format!(r"\??\{}", scratch.at("real")));
+    let probe = WinPathProbe::default();
+    let names = probe.link_names(&scratch.at(r"link\a.txt"), PATIENT);
+    assert!(refused_for(&names, "not a final path"), "through a junction: {names:?}");
+    let short = probe.short_path(&scratch.at(r"real\gone.txt"), PATIENT);
+    assert!(refused_for(&short, "not a final path"), "a missing file: {short:?}");
+    assert!(probe.short_path(&scratch.at(r"real\a.txt"), PATIENT).is_ok());
 }
 
 #[test]
@@ -213,6 +266,8 @@ fn reparse_data_gives_a_link_s_target() {
     assert_eq!(unc, Target::Absolute(r"\\?\UNC\host\share".to_owned()));
     let near = link_target(TAG_SYMLINK, &symlink(r"..\sibling", 1)).unwrap();
     assert_eq!(near, Target::Relative(r"..\sibling".to_owned()));
+    let win32 = link_target(TAG_JUNCTION, &mount_point(r"C:\x\COM1"));
+    assert!(win32.is_err(), "a target in Win32's spelling");
     let cut = mount_point(r"\??\D:\work");
     assert!(link_target(TAG_JUNCTION, &cut[..20]).is_err(), "a short buffer");
 }
@@ -266,6 +321,20 @@ fn a_host_is_this_machine_only_by_loopback_or_its_own_names() {
     let first = own.first().unwrap();
     assert!(probe.this_machine(&first.to_lowercase()), "its own name, in any case");
     assert_eq!(address("0177.0.0.1").map(|ip| ip.is_loopback()), Some(true), "octal");
+}
+
+#[test]
+fn only_a_disk_volume_is_a_local_device() {
+    assert_eq!(device(r"\Device\HarddiskVolume3"), Device::Volume);
+    assert_eq!(device(r"\??\C:\work"), Device::Substituted(r"\\?\C:\work".to_owned()));
+    for other in [
+        r"\Device\NamedPipe",
+        r"\Device\Mup\host\share",
+        r"\Device\LanmanRedirector\;Z:0\h\s",
+        r"\Device\HarddiskVolume3\x",
+    ] {
+        assert_eq!(device(other), Device::Other, "{other}");
+    }
 }
 
 #[test]

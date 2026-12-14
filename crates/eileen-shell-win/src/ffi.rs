@@ -18,8 +18,8 @@ use windows::Win32::Storage::FileSystem::{
     FILE_SHARE_WRITE, FileAttributeTagInfo, FindClose, FindFirstFileNameW, FindNextFileNameW,
     GETFINALPATHNAMEBYHANDLE_FLAGS, GetFileInformationByHandle, GetFileInformationByHandleEx,
     GetFinalPathNameByHandleW, GetFullPathNameW, GetShortPathNameW,
-    MAXIMUM_REPARSE_DATA_BUFFER_SIZE, NetShareGetInfo, OPEN_EXISTING, SHARE_INFO_1,
-    VOLUME_NAME_DOS,
+    MAXIMUM_REPARSE_DATA_BUFFER_SIZE, NetShareGetInfo, OPEN_EXISTING, QueryDosDeviceW,
+    SHARE_INFO_1, VOLUME_NAME_DOS,
 };
 use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Ioctl::FSCTL_GET_REPARSE_POINT;
@@ -236,9 +236,27 @@ pub(crate) fn file_names(path: &str, most: usize) -> Result<Vec<String>, Platfor
 fn link_name(buffer: &[u16], length: u32) -> Result<String, PlatformError> {
     let units = usize::try_from(length).ok().and_then(|length| buffer.get(..length));
     let name = units.ok_or_else(|| too_long("FindFirstFileNameW"))?;
-    let name = name.strip_suffix(&[0]).unwrap_or(name);
+    // Cut at the first NUL whatever the length says: the call documents the length only when
+    // the buffer was too small.
+    let name = name.split(|unit| *unit == 0).next().unwrap_or_default();
     String::from_utf16(name)
         .map_err(|_| PlatformError::Refused { what: "path", reason: "not valid UTF-16" })
+}
+
+/// What the drive or volume name `name` (`C:`, `Volume{...}`) stands for in the object
+/// manager, the first answer of `QueryDosDeviceW`. It reads names only and touches no disk.
+pub(crate) fn dos_device(name: &str) -> Result<String, PlatformError> {
+    let name = HSTRING::from(name);
+    let mut buffer = vec![0_u16; LONGEST];
+    // SAFETY: `name` is a NUL-terminated wide string that outlives the call, and `buffer` is
+    // writable for the length the slice gives.
+    let written = unsafe { QueryDosDeviceW(&name, Some(&mut buffer)) };
+    if written == 0 {
+        return Err(last_error("QueryDosDeviceW"));
+    }
+    let first = buffer.split(|unit| *unit == 0).next().unwrap_or_default();
+    String::from_utf16(first)
+        .map_err(|_| PlatformError::Refused { what: "drive", reason: "not valid UTF-16" })
 }
 
 /// `GetShortPathNameW` of an existing path.
@@ -354,6 +372,40 @@ pub(crate) mod junction {
                 None,
                 None,
             )
+        }
+    }
+}
+
+/// Defining drive letters in the tests: a name in the user's own device map, removed on drop.
+#[cfg(test)]
+pub(crate) mod drive {
+    use windows::Win32::Storage::FileSystem::{
+        DDD_EXACT_MATCH_ON_REMOVE, DDD_RAW_TARGET_PATH, DDD_REMOVE_DEFINITION, DefineDosDeviceW,
+    };
+    use windows::core::HSTRING;
+
+    /// A drive letter defined as an object manager path, removed on drop.
+    pub(crate) struct Defined {
+        name: HSTRING,
+        target: HSTRING,
+    }
+
+    impl Defined {
+        /// Defines `name` (`Q:`) as `target` (`\Device\NamedPipe`, `\??\C:\x`).
+        pub(crate) fn new(name: &str, target: &str) -> windows::core::Result<Self> {
+            let (name, target) = (HSTRING::from(name), HSTRING::from(target));
+            // SAFETY: both are NUL-terminated wide strings that outlive the call.
+            unsafe { DefineDosDeviceW(DDD_RAW_TARGET_PATH, &name, &target) }?;
+            Ok(Self { name, target })
+        }
+    }
+
+    impl Drop for Defined {
+        fn drop(&mut self) {
+            let flags = DDD_RAW_TARGET_PATH | DDD_REMOVE_DEFINITION | DDD_EXACT_MATCH_ON_REMOVE;
+            // SAFETY: both are NUL-terminated wide strings that outlive the call, and the exact
+            // match removes only the definition `new` made.
+            let _removed = unsafe { DefineDosDeviceW(flags, &self.name, &self.target) };
         }
     }
 }

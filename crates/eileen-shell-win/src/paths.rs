@@ -107,8 +107,7 @@ impl PathProbe for WinPathProbe {
         let full = allowed(path)?;
         let budget = self.budget(deadline, "final_path");
         let (root, parts) = split(&full)?;
-        let walk = Walk { budget: &budget, hops: 0, opens: 0 };
-        let walked = walk.resolve(verbatim(&root), parts)?;
+        let walked = Walk::new(&budget).resolve(verbatim(&root), parts)?;
         budget.check()?;
         let file = ffi::open(&walked.existing, Last::Followed)?
             .ok_or(PlatformError::NotFound { what: "path" })?;
@@ -116,11 +115,8 @@ impl PathProbe for WinPathProbe {
     }
 
     fn link_names(&self, path: &str, deadline: Deadline) -> Result<Vec<String>, PlatformError> {
-        let full = allowed(path)?;
         let budget = self.budget(deadline, "link_names");
-        budget.check()?;
-        let (root, parts) = split(&full)?;
-        let exact = joined(&verbatim(&root), &parts);
+        let (root, exact) = exact(path, &budget)?;
         let file =
             ffi::open(&exact, Last::Link)?.ok_or(PlatformError::NotFound { what: "path" })?;
         if ffi::reparse_tag(&file)?.is_some_and(names_another) {
@@ -136,10 +132,11 @@ impl PathProbe for WinPathProbe {
     }
 
     fn short_path(&self, path: &str, deadline: Deadline) -> Result<Option<String>, PlatformError> {
-        let full = allowed(path)?;
-        self.budget(deadline, "short_path").check()?;
-        let short = ffi::short_path(&full)?;
-        Ok((short != full).then_some(short))
+        let budget = self.budget(deadline, "short_path");
+        let (_, exact) = exact(path, &budget)?;
+        budget.check()?;
+        let short = ffi::short_path(&exact)?;
+        Ok((short != exact).then_some(short))
     }
 
     fn share(
@@ -199,6 +196,8 @@ impl Budget<'_> {
 struct Walked {
     existing: String,
     missing: Vec<String>,
+    /// How many links, junctions and substituted drives the walk went through.
+    hops: usize,
 }
 
 /// One walk along a path and the targets of the links on it.
@@ -208,12 +207,16 @@ struct Walk<'a> {
     opens: usize,
 }
 
-impl Walk<'_> {
+impl<'a> Walk<'a> {
+    const fn new(budget: &'a Budget<'a>) -> Self {
+        Self { budget, hops: 0, opens: 0 }
+    }
+
+    /// Walks `parts` from `root`, a root spelled under `\\?\`.
     fn resolve(mut self, root: String, parts: Vec<String>) -> Result<Walked, PlatformError> {
-        let mut root = root;
+        let (mut root, ahead) = self.enter(root)?;
         let mut done: Vec<String> = Vec::new();
-        let mut queue: VecDeque<String> = parts.into();
-        self.open_root(&root)?;
+        let mut queue: VecDeque<String> = ahead.into_iter().chain(parts).collect();
         while let Some(part) = queue.pop_front() {
             self.spend()?;
             let parent = joined(&root, &done);
@@ -224,28 +227,21 @@ impl Walk<'_> {
             };
             let Some(file) = ffi::open(&next, Last::Link)? else {
                 let missing = std::iter::once(part).chain(queue).collect();
-                return Ok(Walked { existing: parent, missing });
+                return Ok(Walked { existing: parent, missing, hops: self.hops });
             };
             match ffi::reparse_tag(&file)? {
                 Some(tag @ (TAG_SYMLINK | TAG_JUNCTION)) => {
-                    self.hops = self.hops.saturating_add(1);
-                    if self.hops > MAX_HOPS {
-                        return Err(PlatformError::Refused {
-                            what: "path",
-                            reason: "too many links",
-                        });
-                    }
+                    self.hop()?;
                     let target = link_target(tag, &ffi::reparse_data(&file)?)?;
                     let ahead = match target {
                         Target::Absolute(target) => {
                             path_allow_listed(&target)?;
                             let (target_root, target_parts) = split(&target)?;
-                            if target_root != root {
-                                self.open_root(&target_root)?;
-                            }
-                            root = target_root;
+                            let (entered, mut ahead) = self.enter(target_root)?;
+                            root = entered;
                             done.clear();
-                            target_parts
+                            ahead.extend(target_parts);
+                            ahead
                         }
                         Target::Relative(target) => relative(&target, &mut done)?,
                     };
@@ -262,12 +258,45 @@ impl Walk<'_> {
                 _ => done.push(part),
             }
         }
-        Ok(Walked { existing: joined(&root, &done), missing: Vec::new() })
+        Ok(Walked { existing: joined(&root, &done), missing: Vec::new(), hops: self.hops })
     }
 
-    fn open_root(&mut self, root: &str) -> Result<(), PlatformError> {
-        self.spend()?;
-        ffi::open(root, Last::Followed)?.ok_or(PlatformError::NotFound { what: "drive" })?;
+    /// Enters a drive or volume root spelled under `\\?\` only once the object manager says
+    /// it names a local volume. A drive letter is a name in the user's own device map, which
+    /// any process of the user can point anywhere without privilege (a mapped network drive,
+    /// or `DefineDosDeviceW` to the pipe file system), so its spelling alone proves nothing.
+    /// A substituted drive is followed to its folder like a junction. Answers the root of the
+    /// volume reached and the folders to walk below it first.
+    fn enter(&mut self, root: String) -> Result<(String, Vec<String>), PlatformError> {
+        let mut root = root;
+        let mut ahead: Vec<String> = Vec::new();
+        loop {
+            self.spend()?;
+            let name = root
+                .strip_prefix(r"\\?\")
+                .and_then(|name| name.strip_suffix('\\'))
+                .ok_or(NOT_PLAIN)?;
+            match device(&ffi::dos_device(name)?) {
+                Device::Volume => break,
+                Device::Substituted(folder) => {
+                    self.hop()?;
+                    path_allow_listed(&folder)?;
+                    let (folder_root, folder_parts) = split(&folder)?;
+                    root = folder_root;
+                    ahead.splice(..0, folder_parts);
+                }
+                Device::Other => return Err(NOT_LOCAL),
+            }
+        }
+        ffi::open(&root, Last::Followed)?.ok_or(PlatformError::NotFound { what: "drive" })?;
+        Ok((root, ahead))
+    }
+
+    const fn hop(&mut self) -> Result<(), PlatformError> {
+        self.hops = self.hops.saturating_add(1);
+        if self.hops > MAX_HOPS {
+            return Err(PlatformError::Refused { what: "path", reason: "too many links" });
+        }
         Ok(())
     }
 
@@ -279,6 +308,46 @@ impl Walk<'_> {
         }
         Ok(())
     }
+}
+
+/// What a drive or volume name stands for in the object manager.
+#[derive(Debug, PartialEq, Eq)]
+enum Device {
+    /// A local disk volume.
+    Volume,
+    /// A substituted drive: a folder, spelled under `\\?\`.
+    Substituted(String),
+    /// Anything else: a network redirector, a pipe or another device.
+    Other,
+}
+
+/// What a `QueryDosDeviceW` answer names.
+fn device(target: &str) -> Device {
+    if let Some(folder) = target.strip_prefix(r"\??\") {
+        return Device::Substituted(format!(r"\\?\{folder}"));
+    }
+    match target.strip_prefix(r"\Device\HarddiskVolume") {
+        Some(rest) if !rest.contains('\\') => Device::Volume,
+        _ => Device::Other,
+    }
+}
+
+/// What a root that names no local volume answers.
+const NOT_LOCAL: PlatformError =
+    PlatformError::Refused { what: "path", reason: "the drive is not a local volume" };
+
+/// The volume root of an existing path reached through no link or substituted drive, as the
+/// caller spelled it, and the path spelled under `\\?\`. `link_names` and `short_path` open
+/// it, and their Win32 calls follow links, so they take only a path `final_path` would answer
+/// unchanged.
+fn exact(path: &str, budget: &Budget<'_>) -> Result<(String, String), PlatformError> {
+    let full = allowed(path)?;
+    let (root, parts) = split(&full)?;
+    let walked = Walk::new(budget).resolve(verbatim(&root), parts.clone())?;
+    if walked.hops > 0 || !walked.missing.is_empty() {
+        return Err(PlatformError::Refused { what: "path", reason: "not a final path" });
+    }
+    Ok((root.clone(), joined(&verbatim(&root), &parts)))
 }
 
 /// `path` as Windows reads it, on section 2.12's allow-list both as written and as read.
@@ -357,11 +426,13 @@ fn link_target(tag: u32, data: &[u8]) -> Result<Target, PlatformError> {
     if relative {
         return Ok(Target::Relative(name));
     }
-    let name = match name.strip_prefix(r"\??\") {
-        Some(rest) => format!(r"\\?\{rest}"),
-        None => name,
-    };
-    Ok(Target::Absolute(name))
+    // Windows follows an absolute target only in the object manager's spelling; a Win32
+    // spelling such as `C:\x\COM1` would get Win32's device rules here and nowhere else.
+    let rest = name.strip_prefix(r"\??\").ok_or(PlatformError::Refused {
+        what: "link",
+        reason: "an absolute target not under the object namespace",
+    })?;
+    Ok(Target::Absolute(format!(r"\\?\{rest}")))
 }
 
 /// Applies a relative link target to the folder that holds the link, as Windows does: `..`

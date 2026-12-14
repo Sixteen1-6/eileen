@@ -62,8 +62,12 @@
 //!
 //! - The raw `MachineGuid` never reaches a file: only its hash with the install id does.
 //! - A link changed between the path probe's walk and its last open can still lead that open
-//!   off the allow-list (BUILD.md section 7); `link_names` and `short_path` open paths the
-//!   walk already resolved, so the same race is their only way off it.
+//!   off the allow-list (BUILD.md section 7), and so can a drive letter redefined between its
+//!   check and its open; `link_names` and `short_path` take only a path the walk finds
+//!   unchanged, so the same races are their only way off it.
+//! - The path probe checks its deadline between Win32 calls; one call that blocks (a stuck
+//!   filter driver, the share query) runs past it on the runtime's blocking pool, which stops
+//!   waiting for it.
 //!
 //! # Logs and tracing
 //!
