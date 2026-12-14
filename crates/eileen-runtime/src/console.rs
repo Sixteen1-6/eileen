@@ -159,7 +159,8 @@ impl<W: Write> Console<W> {
             | BusEvent::FirstRun(_)
             | BusEvent::RecordingChanged { .. }
             | BusEvent::IncidentCaptured { .. }
-            | BusEvent::SidecarRestarted { .. } => return None,
+            | BusEvent::SidecarRestarted { .. }
+            | BusEvent::MachinePlanChanged { .. } => return None,
         };
         Some(fit(format!("{label:<7}{text}")))
     }
@@ -285,6 +286,7 @@ const fn awaited(reason: QueueReason) -> &'static str {
 const fn canceller(by: CancelSource) -> &'static str {
     match by {
         CancelSource::Voice => "by voice",
+        CancelSource::Typed => "by typing",
         CancelSource::Hud => "on the HUD",
         CancelSource::Hotkey => "by hotkey",
         CancelSource::Tray => "from the tray",

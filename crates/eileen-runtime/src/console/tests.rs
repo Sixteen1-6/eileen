@@ -168,13 +168,8 @@ fn long_text_is_cut_to_one_bounded_line() {
     let (wide, too_wide) = ("\u{65e5}".repeat(36), "\u{65e5}".repeat(37));
     // Each escape takes five columns, so 14 of them fill what is left beside the cut mark.
     let escapes = "\u{1}".repeat(200);
-    let output = printed([
-        heard(&long),
-        heard(&exact),
-        heard(&wide),
-        heard(&too_wide),
-        heard(&escapes),
-    ]);
+    let output =
+        printed([heard(&long), heard(&exact), heard(&wide), heard(&too_wide), heard(&escapes)]);
     let wanted = format!(
         "heard  {}...\nheard  {exact}\nheard  {wide}\nheard  {}...\nheard  {}...\n",
         "a".repeat(fits - 3),
