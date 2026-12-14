@@ -2,7 +2,7 @@
 //! the driver loop that owns `Core`, the store, the bus, the memory sampler, the machine profile,
 //! the loopback endpoint, path classification, the dispatcher pipe, the sidecar clients and the
 //! flight recorder wiring. Built so far: [`driver`], [`bus`], [`console`], [`sampler`],
-//! [`machine`], [`store`] and part of [`paths`].
+//! [`machine`], [`store`], [`sessions`] and part of [`paths`].
 //!
 //! # Owns
 //!
@@ -42,6 +42,8 @@
 //!   (`console::tests::text_from_outside_cannot_add_a_line_or_drive_the_terminal`).
 //! - When a run ends, however it ends, every component's task has ended or been aborted
 //!   (`driver::tests::stopping::a_core_panic_still_stops_every_component`).
+//! - A session's tokens open only its own session, and nothing once it is closed
+//!   (`sessions::tests`).
 //! - The `PreToolUse` endpoint never answers `allow`; `allow` comes only from a held `approve`
 //!   call after a `UserInput` approval (WP2 acceptance 3).
 //! - No string of an `eileen.db` row holds a secret the redactor knows, and a purge reports done
@@ -120,5 +122,6 @@ pub mod fuzz_entry;
 pub mod machine;
 pub mod paths;
 pub mod sampler;
+pub mod sessions;
 pub mod store;
 mod trouble;
