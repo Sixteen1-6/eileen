@@ -130,8 +130,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   each file `recently-used.xbel` gains under the roots, or holds at a newer time, once, from
   inotify watches (through `rustix`) on the list's folder and the nearest folder above it, on a
   named thread that ends when the subscription drops. Only absolute paths with no `..` count, as
-  roots and in the list, so the list cannot name a file outside the roots. `thumbnail` still
-  answers `Unavailable`.
+  roots and in the list, so the list cannot leave a root through `..`; a symbolic link under a
+  root is followed as written. `thumbnail` still answers `Unavailable`.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -464,8 +464,10 @@ the user's later changes, on 2026-12-13. Still open:
   `recently-used.xbel` is not reported, since the roots' own folders are not watched (inotify
   is not recursive, and its watches come from a limit every app of the user shares); a sink
   that blocks holds the watch's thread, and past the kernel's queue limit the overflow reads the
-  whole list again; and a data folder on a hung mount holds that thread for good, so a dropped
-  subscription cannot end it.
+  whole list again; a data folder on a hung mount holds that thread for good, so a dropped
+  subscription cannot end it; and a path through a symbolic link under a root is reported as
+  written, though the file it names may be outside every root, since nothing is resolved on
+  disk.
 - From #66: the index's app names are a desktop entry's text, unsanitized; the threads that hung
   reads and checks keep are capped only where the caller gives a pool, which `LinuxRecent` and the
   opener `LinuxApps` makes per call do not take; the opener's calls before its wait each keep the

@@ -148,6 +148,28 @@ fn each_file_the_list_gains_under_the_roots_is_reported_once_from_the_list_as_it
 }
 
 #[test]
+fn a_path_through_a_symbolic_link_under_a_root_is_reported_as_written() {
+    let home = Home::new();
+    let share = home.share();
+    let documents = home.0.path().join("Documents");
+    let ssh = home.0.path().join(".ssh");
+    fs::create_dir_all(&documents).unwrap();
+    fs::create_dir_all(&ssh).unwrap();
+    fs::write(ssh.join("id_ed25519"), "key").unwrap();
+    std::os::unix::fs::symlink(&ssh, documents.join("link")).unwrap();
+    let root = documents.to_str().unwrap().to_owned();
+    let (_watch, reports) = home.watch_under(&[root.as_str()]);
+    let through = format!("{root}/link/id_ed25519");
+    replace(&share, &[(through.as_str(), "2026-12-02T10:00:00Z")]);
+    assert_eq!(next(&reports), through, "the path as the list writes it, not resolved on disk");
+    assert_eq!(
+        documents.join("link/id_ed25519").canonicalize().unwrap(),
+        ssh.join("id_ed25519"),
+        "the file it names is outside the root, a limit the module doc records"
+    );
+}
+
+#[test]
 fn a_folder_that_vanishes_or_is_replaced_is_watched_again_and_reports_only_what_changed() {
     let home = Home::new();
     let share = home.share();

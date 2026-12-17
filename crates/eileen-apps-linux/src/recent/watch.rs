@@ -33,7 +33,9 @@
 //! root that is not plain, the empty one included, holds nothing, and an item that is not plain
 //! is never reported, as a list that another process of the user writes may name
 //! `/home/sam/Documents/../.ssh/id_ed25519`, which leaves its root. With no plain root nothing
-//! is reported.
+//! is reported. Nothing is resolved on disk, so a symbolic link under a root is followed as
+//! written: `/home/sam/Documents/link/id_ed25519`, with `link` pointing at `/home/sam/.ssh`, is
+//! reported under `/home/sam/Documents`, though the file it names is outside every root.
 //!
 //! # The thread
 //!
