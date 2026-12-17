@@ -1,5 +1,6 @@
 //! `MprisSessions::subscribe`'s `MprisWatch` against fake players: the first states, changes,
-//! arrivals, departures and the end, the order of its reads, and the races a listing meets.
+//! arrivals, departures and the end, the order of its reads and reports, and the races and
+//! stalls a listing meets.
 //!
 //! No test waits on the wall clock. Where a test shows that something was not reported, it
 //! makes the bus deliver what came before (`delivered`, a round trip), then makes a change of
@@ -7,21 +8,20 @@
 //! messages in order, so a wrong report would have come first.
 
 use std::collections::HashMap;
-use std::num::NonZeroUsize;
+use std::pin::pin;
 use std::time::Duration;
 
 use eileen_apps_linux::{MprisEvent, MprisSessions, MprisWatch};
 use eileen_contracts::desktop::MediaState;
 use eileen_contracts::ids::Untrusted;
 use eileen_dbus_linux::METHOD_TIMEOUT;
-use eileen_dbus_linux::testing::{PrivateBus, next_message, nothing_ready, round_trip};
-use tokio::time::Instant;
+use eileen_dbus_linux::testing::{PrivateBus, next_message, nothing_ready, ready_now, round_trip};
 use zbus::Variant;
 use zbus::message::Type;
 use zbus::{MatchRule, MessageStream};
 
 use super::fake::{
-    FULL, Gate, OBJECT, ODD, Player, Root, full_player, full_root, full_state, interface,
+    FULL, Gate, OBJECT, ODD, Player, Root, full_player, full_root, full_state, interface, jam,
     odd_player, odd_root, odd_state, serve, serve_with, track_path,
 };
 
@@ -40,6 +40,26 @@ const ASLEEP: &str = "org.mpris.MediaPlayer2.asleep";
 /// The watch's next change; the watch stays open.
 async fn next(watch: &mut MprisWatch) -> MprisEvent {
     watch.next().await.expect("the watch stays open")
+}
+
+/// `events` by bus name: changes of different players come as their reads finish, in no order
+/// a test can rely on.
+fn by_name(mut events: Vec<MprisEvent>) -> Vec<MprisEvent> {
+    let name = |event: &MprisEvent| match event {
+        MprisEvent::Changed(state) | MprisEvent::Gone(state) => state.session.clone(),
+    };
+    events.sort_by_key(name);
+    events
+}
+
+/// The first state of the full player and of the odd one, by bus name.
+async fn full_and_odd(watch: &mut MprisWatch) -> Vec<MprisEvent> {
+    by_name(vec![next(watch).await, next(watch).await])
+}
+
+/// What [`full_and_odd`] gives.
+fn full_and_odd_states() -> [MprisEvent; 2] {
+    [MprisEvent::Changed(full_state()), MprisEvent::Changed(odd_state())]
 }
 
 /// Returns once every signal `sender` has sent so far is in `conn`'s streams. The bus handles
@@ -88,8 +108,7 @@ async fn the_watch_reports_each_player_then_each_change() {
     let full = serve(&bus, FULL, full_root(), full_player()).await;
     let _odd = serve(&bus, ODD, odd_root(), odd_player()).await;
     let mut watch = MprisSessions::new(&bus.connect().await).subscribe().await.unwrap();
-    assert_eq!(next(&mut watch).await, MprisEvent::Changed(full_state()), "the first player");
-    assert_eq!(next(&mut watch).await, MprisEvent::Changed(odd_state()), "then the second");
+    assert_eq!(full_and_odd(&mut watch).await, full_and_odd_states(), "each player");
 
     let player = interface(&full).await;
     player.get_mut().await.status = "Paused";
@@ -117,38 +136,41 @@ async fn the_watch_reports_each_player_then_each_change() {
 }
 
 #[tokio::test]
-async fn a_player_that_never_answers_holds_back_no_other_players_read() {
+async fn a_player_that_never_answers_holds_back_no_other_players_report() {
     let bus = PrivateBus::start();
     let gate = Gate::default();
     let asleep = Player { gate: Some(gate.clone()), ..full_player() };
     let _asleep = serve(&bus, ASLEEP, full_root(), asleep).await;
     let full = serve(&bus, FULL, full_root(), full_player()).await;
     let odd = serve(&bus, ODD, odd_root(), odd_player()).await;
-    let conn = bus.connect_within(METHOD_TIMEOUT).await;
+    let conn = bus.connect().await;
     let mut replies = MessageStream::from(&conn);
     let mut watch = MprisSessions::new(&conn).subscribe().await.unwrap();
 
-    // In real time, the two other players answer while the first one has not: read one after
-    // the other, they would be asked only once its read had passed the method timeout, and the
-    // first of them would be reported before the second was asked.
+    // In real time until the two other players have answered both reads of their first states,
+    // taking what the watch reports meanwhile, while the first player by name, whose read
+    // started first, waits at the gate.
+    let mut reported = Vec::new();
     let others = [&full, &odd];
-    tokio::select! {
-        () = first_reads_answered(&mut replies, &others) => {}
-        event = watch.next() => panic!("a player was reported before the others were read: {event:?}"),
+    let mut answered = pin!(first_reads_answered(&mut replies, &others));
+    loop {
+        tokio::select! {
+            () = &mut answered => break,
+            event = watch.next() => reported.push(event.expect("the watch stays open")),
+        }
     }
-    // Unpolled, the stream would hold up the connection once its queue is full.
-    drop(replies);
-    // Only the stalled read's timeouts are left to fire, and tokio's paused clock reaches them as
-    // soon as the runtime is idle.
-    tokio::time::pause();
-    let paused = Instant::now();
-    assert_eq!(next(&mut watch).await, MprisEvent::Changed(full_state()), "the full player");
-    assert_eq!(next(&mut watch).await, MprisEvent::Changed(odd_state()), "then the odd one");
-    let waited = paused.elapsed();
-    assert!(
-        waited <= METHOD_TIMEOUT + ROUNDING,
-        "in bus name order, once the stalled read has passed its one method timeout: {waited:?}"
-    );
+    // Their reads need nothing more from the bus, so what is left of their reports is ready
+    // now: reported in the order the reads started, it would wait behind the stalled read.
+    while reported.len() < 2 {
+        let report = ready_now(&mut watch);
+        reported.push(report.expect("a report that waits for no other player's read"));
+    }
+    assert_eq!(by_name(reported), full_and_odd_states(), "the players that answer");
+
+    // The stalled read still runs: through the gate, it is reported too.
+    gate.open.notify_one();
+    let named = MediaState { session: ASLEEP.to_owned(), ..full_state() };
+    assert_eq!(next(&mut watch).await, MprisEvent::Changed(named), "the player that answers last");
 }
 
 #[tokio::test]
@@ -173,8 +195,7 @@ async fn only_a_players_own_signals_read_it_and_an_unchanged_state_reports_nothi
     let stranger = bus.connect().await;
     let conn = bus.connect().await;
     let mut watch = MprisSessions::new(&conn).subscribe().await.unwrap();
-    assert_eq!(next(&mut watch).await, MprisEvent::Changed(full_state()), "the first player");
-    assert_eq!(next(&mut watch).await, MprisEvent::Changed(odd_state()), "then the second");
+    assert_eq!(full_and_odd(&mut watch).await, full_and_odd_states(), "each player");
 
     // The first player stops without saying so, and a stranger sends both kinds of signal for
     // the players' object. A read they caused would report the stop before the second player's
@@ -228,8 +249,7 @@ async fn a_flood_of_signals_is_folded_and_never_stalls_the_watch() {
     let conn = bus.connect().await;
     let mpris = MprisSessions::new(&conn);
     let mut watch = mpris.subscribe().await.unwrap();
-    assert_eq!(next(&mut watch).await, MprisEvent::Changed(full_state()), "the first player");
-    assert_eq!(next(&mut watch).await, MprisEvent::Changed(odd_state()), "then the second");
+    assert_eq!(full_and_odd(&mut watch).await, full_and_odd_states(), "each player");
 
     // More signals than the watch's queue holds, sent while nothing polls it.
     let player = interface(&full).await;
@@ -380,11 +400,11 @@ async fn a_player_that_leaves_while_the_watch_lists_is_never_reported() {
     let conn = bus.connect().await;
     let mut watch = MprisSessions::new(&conn).subscribe().await.unwrap();
 
-    // Step the listing by hand: each poll sends its next call, and a round trip to the bus
-    // brings the answer in. The listing asks for the names, then who owns the first player.
+    // Step the listing by hand: each poll sends its next calls, and a round trip to the bus
+    // brings the answers in. The listing asks for the names, then who owns each player, at once.
     assert!(nothing_ready(&mut watch), "the listing asks for the names");
     round_trip(&conn, None).await;
-    assert!(nothing_ready(&mut watch), "then who owns the first player");
+    assert!(nothing_ready(&mut watch), "then who owns each player");
     round_trip(&conn, None).await;
     // The first player leaves the bus while the listing still runs, though its connection
     // still serves it, and the bus's NameOwnerChanged reaches the watch before its next poll.
@@ -405,16 +425,15 @@ async fn a_player_that_leaves_while_the_watch_lists_is_never_reported() {
 }
 
 #[tokio::test]
-async fn a_player_that_changes_while_it_is_read_waits_behind_the_others() {
+async fn a_player_that_changes_while_it_is_read_is_read_again_once_that_read_ends() {
     let bus = PrivateBus::start();
     let full = serve(&bus, FULL, full_root(), full_player()).await;
     let odd = serve(&bus, ODD, odd_root(), odd_player()).await;
     let conn = bus.connect().await;
     let mut watch = MprisSessions::new(&conn).subscribe().await.unwrap();
-    assert_eq!(next(&mut watch).await, MprisEvent::Changed(full_state()), "the first player");
-    assert_eq!(next(&mut watch).await, MprisEvent::Changed(odd_state()), "then the second");
+    assert_eq!(full_and_odd(&mut watch).await, full_and_odd_states(), "each player");
 
-    // The first player, first by name, pauses, and its read waits at the gate.
+    // The first player pauses, and its read waits at the gate.
     let gate = Gate::default();
     let busy = interface(&full).await;
     let mut player = busy.get_mut().await;
@@ -427,15 +446,10 @@ async fn a_player_that_changes_while_it_is_read_waits_behind_the_others() {
         event = watch.next() => panic!("nothing to report while the read waits: {event:?}"),
     }
 
-    // Meanwhile the second player starts playing, and then the first changes again. One poll
-    // takes both signals and starts what is due: the second player's read, and no second read of
-    // the first, which still waits at the gate. Had it started, the poll would have sent its call,
-    // and the round trips would have brought that call to the first player before their answers.
+    // It changes again. One poll takes the signal and starts no second read of it, which still
+    // waits at the gate. Had it started, the poll would have sent its call, and the round trips
+    // would have brought that call to the player before their answers.
     let mut reads_of_busy = player_reads(&full).await;
-    let other = interface(&odd).await;
-    other.get_mut().await.status = "Playing";
-    other.get().await.playback_status_changed(other.signal_emitter()).await.unwrap();
-    delivered(&odd, &conn).await;
     busy.get().await.volume_changed(busy.signal_emitter()).await.unwrap();
     delivered(&full, &conn).await;
     assert!(nothing_ready(&mut watch), "nothing to report while the first read waits");
@@ -445,19 +459,23 @@ async fn a_player_that_changes_while_it_is_read_waits_behind_the_others() {
         nothing_ready(&mut reads_of_busy),
         "a player has one read at a time: the one marked again is not read beside its read"
     );
+
+    // Meanwhile the second player starts playing: its read started after the first player's,
+    // and its change is reported while that read still waits at the gate, so no second read of
+    // the first player has started, which the first read's end would start.
+    let other = interface(&odd).await;
+    other.get_mut().await.status = "Playing";
+    other.get().await.playback_status_changed(other.signal_emitter()).await.unwrap();
+    let playing = MediaState { playing: true, ..odd_state() };
+    assert_eq!(next(&mut watch).await, MprisEvent::Changed(playing), "as soon as it is read");
+    round_trip(&conn, None).await;
+    round_trip(&full, None).await;
+    assert!(nothing_ready(&mut reads_of_busy), "the first read still waits at the gate");
+
+    // Through the gate, the first read is reported, and only then is the player read again.
     gate.open.notify_one();
     let paused = MediaState { playing: false, ..full_state() };
     assert_eq!(next(&mut watch).await, MprisEvent::Changed(paused), "the read at the gate");
-
-    // The first player is read again only now, behind the second, whose read started while the
-    // first one waited at the gate: the second's change is reported first, though the first
-    // player's new read may already wait at the gate, for good.
-    let playing = MediaState { playing: true, ..odd_state() };
-    assert_eq!(
-        next(&mut watch).await,
-        MprisEvent::Changed(playing),
-        "the player that changed first is reported first"
-    );
     tokio::select! {
         () = gate.entered.notified() => {}
         event = watch.next() => panic!("nothing to report while the first player is read again: {event:?}"),
@@ -474,24 +492,8 @@ async fn a_listing_that_fails_leaves_the_watch_open_and_the_next_signal_lists_ag
     let conn = bus.connect_within(Duration::from_secs(5)).await;
     let mut watch = MprisSessions::new(&conn).subscribe().await.unwrap();
 
-    // Jam the connection: a stream that holds one signal and is never polled stops the
-    // connection reading at the second, so the listing's call gets no answer. Once the bus has
-    // answered the jammer, both signals are on their way, ahead of anything the listing asks.
-    let rule = MatchRule::builder()
-        .msg_type(Type::Signal)
-        .interface("org.eileen.Test")
-        .member("Jam")
-        .build()
-        .unwrap();
-    let jam = MessageStream::for_match_rule(rule, &conn, Some(NonZeroUsize::MIN)).await.unwrap();
-    let jammer = bus.connect().await;
-    for _ in 0..2 {
-        jammer
-            .emit_signal(None::<&str>, "/org/eileen/Test", "org.eileen.Test", "Jam", &())
-            .await
-            .unwrap();
-    }
-    round_trip(&jammer, None).await;
+    // Jam the connection, so the listing's call gets no answer.
+    let jam = jam(&bus, &conn).await;
 
     // The listing's method timeout is the only timer left, and tokio's paused clock reaches it
     // as soon as the runtime is idle: the listing fails, and the watch stays open.
@@ -502,6 +504,48 @@ async fn a_listing_that_fails_leaves_the_watch_open_and_the_next_signal_lists_ag
 
     // Unjammed, the player that was there all along signals, and the watch lists again.
     drop(jam);
+    let player = interface(&full).await;
+    player.get().await.volume_changed(player.signal_emitter()).await.unwrap();
+    assert_eq!(
+        next(&mut watch).await,
+        MprisEvent::Changed(full_state()),
+        "the player, found by the second listing"
+    );
+}
+
+#[tokio::test]
+async fn a_listing_that_gets_no_owner_ends_within_its_bound_and_the_next_signal_lists_again() {
+    let bus = PrivateBus::start();
+    let full = serve(&bus, FULL, full_root(), full_player()).await;
+    let mut reads_of_full = player_reads(&full).await;
+    // No method timeout bounds this connection's calls: only the listing's own bound does.
+    let conn = bus.connect().await;
+    let mut watch = MprisSessions::new(&conn).subscribe().await.unwrap();
+
+    // Step the listing by hand: the names come in, then the connection jams, so the owner the
+    // listing asks for next never does.
+    assert!(nothing_ready(&mut watch), "the listing asks for the names");
+    round_trip(&conn, None).await;
+    let jam = jam(&bus, &conn).await;
+    assert!(nothing_ready(&mut watch), "then who owns the player");
+
+    // The listing's bound is the only timer left, and tokio's paused clock reaches it as soon as
+    // the runtime is idle: the listing fails, and the watch stays open.
+    tokio::time::pause();
+    let listing = tokio::time::timeout(METHOD_TIMEOUT + ROUNDING, watch.next()).await;
+    assert!(listing.is_err(), "the watch stays open when its listing fails: {listing:?}");
+    tokio::time::resume();
+
+    // Unjammed, the owner's answer comes in, and nothing waits for it: a listing still waiting
+    // would read the player now, and the round trips would bring that read to it.
+    drop(jam);
+    round_trip(&conn, None).await;
+    assert!(nothing_ready(&mut watch), "nothing to report until a signal");
+    round_trip(&conn, None).await;
+    round_trip(&full, None).await;
+    assert!(nothing_ready(&mut reads_of_full), "the failed listing found no player to read");
+
+    // The player signals, and the watch lists again.
     let player = interface(&full).await;
     player.get().await.volume_changed(player.signal_emitter()).await.unwrap();
     assert_eq!(
