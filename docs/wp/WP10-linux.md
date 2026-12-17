@@ -243,6 +243,14 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   loses its owner, the holder closes the dead session and binds the set again in a new one,
   once per restart, reporting the answer as `ShortcutsBound`, or waits for the portal's next
   owner when the portal went with its backend. Advances no acceptance item.
+- `wp10/bounded-one-read` (refactor): `OneRead`, which runs reads of one kind one at a time
+  so that a hung read keeps one thread however many calls come, moves from
+  `eileen-shell-linux` into `eileen-dbus-linux`'s `bounded` beside `within`, with its tests,
+  and a clone shares its one read; `LinuxMachineProbe`'s facts and power reads use the shared
+  one. `LinuxRecent`'s list read, its watch's start and its thumbnail lookups each run through
+  one of their own, which its clones share: while a read that a hung mount holds runs, each
+  later call of its kind answers `DeadlineExceeded` at its bound and starts none, and the
+  first call after the read returns is served. Advances no acceptance item.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -509,15 +517,15 @@ the user's later changes, on 2026-12-13. Still open:
   since #76, and the owner's #77 (open) changes the signatures. On `main`, `LinuxApps::index` and
   `LinuxRecent::recent` (and `thumbnail`, with `wp10/recent-thumbnail`) read on a named thread
   within `DEFAULT_DEADLINE` (`bounded`, #66, in `eileen-dbus-linux` since #298, which `PathProbe`
-  shares), and
+  shares; `LinuxRecent` one read of each kind at a time, through `bounded::OneRead`), and
   `set_run_at_sign_in` writes on the caller's thread with no bound. #116 (into #77) moves the
   adapters to the caller's deadline; once both merge, which is the owner's call,
   `set_run_at_sign_in` takes the deadline and still writes on the caller's thread, and moves to
   a named helper thread, abandoned past the deadline. `open_url` and `open_uri` take no deadline
-  in the trait and keep `DEFAULT_DEADLINE`. `eileen-shell-linux` also has its own form,
-  `bounded::OneRead` (#307), for the machine's facts and the load's power read, which runs one
-  read of a kind at a time in place of the pool; moved into `eileen-dbus-linux`'s `bounded`, it
-  would serve `eileen-apps-linux` too.
+  in the trait and keep `DEFAULT_DEADLINE`. `bounded::OneRead` (#307, moved from
+  `eileen-shell-linux` into `eileen-dbus-linux` by `wp10/bounded-one-read`) runs one read of a
+  kind at a time in place of a pool, for the machine's facts, the load's power read and
+  `LinuxRecent`'s three reads; the opener's checks are the next to take it (the #66 point below).
 - `MachineProbe` (#307): `watch` reports no `Displays` yet, which needs the DRM
   connectors' uevents (a netlink reader) or GNOME's `MonitorsChanged` on
   `org.gnome.Mutter.DisplayConfig`; `facts` and `load` read the power state from sysfs, which
@@ -695,11 +703,13 @@ the user's later changes, on 2026-12-13. Still open:
   reading on the lane's image, not how a session's list is found, and does not count toward the
   real-service half of acceptance 2.
 - From #66: the index's app names are a desktop entry's text, unsanitized; the threads that hung
-  reads and checks keep are capped only where the caller gives a pool, which `LinuxRecent` and the
-  opener `LinuxApps` makes per call do not take; the opener's calls before its wait each keep the
-  method timeout, so a slow one can still let the bridge's deadline end the call with the portal's
-  request left open; and which process ID a Flatpak app's `Activate` reply carries is yet to be
-  measured on Ubuntu 26.04.
+  checks keep are capped only where the caller gives a pool, which the opener `LinuxApps` makes
+  per call does not take (`LinuxRecent` keeps one per kind of read since
+  `wp10/bounded-one-read`; the opener is the next, through `bounded::OneRead`, once
+  `wp10/open-portal-close`, which changes `open.rs`, merges); the opener's calls before its wait
+  each keep the method timeout, so a slow one can still let the bridge's deadline end the call
+  with the portal's request left open; and which process ID a Flatpak app's `Activate` reply
+  carries is yet to be measured on Ubuntu 26.04.
 
 Not started yet:
 
