@@ -25,9 +25,10 @@
 //! connection's method timeout and half a second. So does each read of the index, which a hung
 //! network mount can hold: past it the read is left to its thread, and the call answers
 //! `DeadlineExceeded` naming the app index; `launch` or `open_path` with an app that answers
-//! `Unavailable` reads it once more, within the same bound. [`LinuxApps::reading_files_on`] runs
-//! the reads on a runtime's blocking pool instead, which caps the threads that hung reads keep; a
-//! read's wait there for a free thread counts against the same deadline.
+//! `Unavailable` reads it once more after the bridge call, with a bound of its own of the same
+//! length. [`LinuxApps::reading_files_on`] runs the reads on a runtime's blocking pool instead,
+//! which caps the threads that hung reads keep; a read's wait there for a free thread counts
+//! against the same deadline.
 //!
 //! An opening method's request gets [`REQUEST_BUDGET`] of the bridge's deadline, counted from the
 //! trait call's start: the opener's wait for the portal's `Response` gets what connecting and the

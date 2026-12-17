@@ -1,10 +1,10 @@
 //! The `RecentSources` conformance suite (`tests/conformance/`, docs/LINUX.md section 6) on
 //! `LinuxRecent` in the session, over the `recently-used.xbel` of a data folder of the stage's own,
 //! found as the apps process finds the session's (`RecentlyUsed::for_session`). The session's own
-//! list is left alone. An opening is recorded as GTK's recent manager records one: the file's
-//! bookmark keeps its place in the file, is added the first time, and takes the opening's time and
-//! app each time, written whole. The folder goes when the stage drops, a panicking test's
-//! included.
+//! list is left alone. The session has no app that records openings through GTK's recent manager,
+//! so the stage records each opening as it does: the file's bookmark keeps its place in the file,
+//! is added the first time, and takes the opening's time and app each time, written whole. The
+//! folder goes when the stage drops, a panicking test's included.
 
 use std::fmt::Write as _;
 use std::fs;
