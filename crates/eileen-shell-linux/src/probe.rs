@@ -194,16 +194,10 @@ impl LinuxMachineProbe {
         let start = clock.mono();
         let half = Deadline::after(deadline.budget() / 2);
         let answer = bridge.call(SAVER, half, |buses: Buses| async move {
-            let bus = match buses.system().await {
-                Ok(bus) => bus,
-                // A bus that hangs past its connect's own bound, as past this call's.
-                Err(DbusError::DeadlineExceeded { .. }) => {
-                    return Err(PlatformError::DeadlineExceeded { call: SAVER });
-                }
-                // No system bus to connect to: the files answer, as without a bridge.
-                Err(_) => return Ok(None),
-            };
-            Ok(Some(LinuxPower::new(&bus).running_saver().await))
+            match buses.system().await {
+                Ok(bus) => Ok(Some(LinuxPower::new(&bus).running_saver().await)),
+                Err(error) => unconnected(error),
+            }
         });
         let spent = Duration::from_nanos(clock.mono().0.saturating_sub(start.0));
         (saver_of(answer), Deadline::after(deadline.budget().saturating_sub(spent)))
@@ -274,6 +268,19 @@ type MeasureVolume = dyn Fn(&Path) -> io::Result<Volume> + Send + Sync;
 impl fmt::Debug for Measure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Measure")
+    }
+}
+
+/// The battery saver reading's answer when connecting to the system bus failed with `error`.
+/// With no system bus to connect to (no address, or no socket where it says) there is none to
+/// ask, and the files answer, as without a bridge. A bus that hangs past its connect's own bound
+/// is one past this call's half. A bus that is there and failed its connect otherwise, its
+/// handshake or `Hello`, is named, as a failed reading is.
+fn unconnected(error: DbusError) -> Result<Option<Result<bool, DbusError>>, PlatformError> {
+    match error {
+        DbusError::Unavailable { .. } => Ok(None),
+        DbusError::DeadlineExceeded { .. } => Err(PlatformError::DeadlineExceeded { call: SAVER }),
+        error => Ok(Some(Err(error))),
     }
 }
 
@@ -381,7 +388,7 @@ mod tests {
 
     use eileen_platform::{Deadline, MachineProbe, PlatformError};
 
-    use super::{LinuxMachineProbe, data_dir_from, saver_of};
+    use super::{LinuxMachineProbe, data_dir_from, saver_of, unconnected};
     use crate::power::RunningSaver;
     use crate::{DbusError, SysRoot};
 
@@ -469,6 +476,35 @@ mod tests {
                  here); taken from the files"
             ),
             "the bridge's thread has ended"
+        );
+    }
+
+    #[test]
+    fn only_a_system_bus_that_is_not_there_leaves_battery_saver_to_the_files_unnamed() {
+        let what = "the system bus";
+        let failed = |entry: &str| RunningSaver::Failed(entry.to_owned());
+        let absent = DbusError::Unavailable { what };
+        assert_eq!(saver_of(unconnected(absent)), RunningSaver::NotRunning, "no system bus");
+        let hung = DbusError::DeadlineExceeded { call: what };
+        assert_eq!(
+            saver_of(unconnected(hung)),
+            failed(
+                "battery saver: the system bus or the power-profiles daemon did not answer in \
+                 time; taken from the files"
+            ),
+            "a bus that hangs past its connect's bound"
+        );
+        let broken = DbusError::Io { what, detail: "handshake failed".to_owned() };
+        assert_eq!(
+            saver_of(unconnected(broken)),
+            failed("battery saver: the system bus failed (handshake failed); taken from the files"),
+            "a bus that is there and refused the handshake"
+        );
+        let reset = DbusError::Io { what, detail: "connection reset".to_owned() };
+        assert_eq!(
+            saver_of(unconnected(reset)),
+            failed("battery saver: the system bus failed (connection reset); taken from the files"),
+            "a bus that reset the connection during `Hello`"
         );
     }
 
