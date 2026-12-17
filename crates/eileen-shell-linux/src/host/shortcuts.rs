@@ -20,7 +20,7 @@ use tokio::time::Instant;
 use zbus::Connection;
 use zbus::names::UniqueName;
 
-use crate::shortcuts::PORTAL;
+use crate::shortcuts::{BACKEND_NAMESPACE, BACKENDS, PORTAL};
 use crate::{BoundShortcut, DbusError, Shortcut, ShortcutEvent, ShortcutEvents, ShortcutsSession};
 
 /// How long the set waits after a change for the next one before it is bound, so that the
@@ -212,15 +212,16 @@ pub(super) async fn put(
 }
 
 /// The holder: on a session connection of its own, so that its close ends the session and the
-/// registry's call is the connection's first, it follows the portal's name and opens a session
-/// and serves it, and a new one each time a set must be bound again, or the name has a new
-/// owner. The old one is closed first, when its portal still owns the name, so that its grabs
-/// stand in no new one's way. It ends when the shell's end of the asks drops, when the portal
-/// ends the session, or when a session cannot open, which every ask then waiting is answered
-/// with; the next ask starts a new holder.
+/// registry's call is the connection's first, it follows the portal's name and its backends' and
+/// opens a session and serves it, and a new one each time a set must be bound again, the name
+/// has a new owner, or a backend loses its owner. The old one is closed first, when its portal
+/// still owns the name, so that its grabs stand in no new one's way. It ends when the shell's
+/// end of the asks drops, when the portal ends the session, or when a session cannot open,
+/// which every ask then waiting is answered with; the next ask starts a new holder.
 async fn hold(buses: Buses, holder: Holder) {
     let Holder { asks, deadline, app_id, sink } = holder;
-    // zbus bounds no connect, so the holder bounds its own, as the keep-awake holder does.
+    // A connect gives up on its own only at its method timeout, so the holder bounds its own by
+    // the deadline, as the keep-awake holder does.
     let until = Instant::now().checked_add(deadline.budget());
     let conn = match super::within(until, super::SESSION_BUS, buses.unshared_session()).await {
         Ok(conn) => conn,
@@ -232,11 +233,16 @@ async fn hold(buses: Buses, holder: Holder) {
         Ok(owners) => owners,
         Err(error) => return refuse(asks, &error),
     };
+    let backends = match owner_changes(&conn, Names::Namespace(BACKEND_NAMESPACE)).await {
+        Ok(backends) => backends,
+        Err(error) => return refuse(asks, &error),
+    };
     let wanted = Wanted::default();
-    Holding { conn, app_id, deadline, asks, owners, sink, wanted }.run().await;
+    Holding { conn, app_id, deadline, asks, owners, backends, sink, wanted }.run().await;
 }
 
-/// A started holder: its connection, the asks, the portal's owner changes, the sink, and the set.
+/// A started holder: its connection, the asks, the owner changes of the portal and its backends,
+/// the sink, and the set.
 struct Holding {
     conn: Connection,
     /// The app ID the portal's host registry is given.
@@ -246,6 +252,9 @@ struct Holding {
     asks: mpsc::Receiver<Ask>,
     /// The owner changes of the portal's name, from before the first session.
     owners: OwnerChanges,
+    /// The owner changes of every backend's name, from before the first session: the portal
+    /// keeps a session whose backend has gone, and tells no one (`crate::shortcuts`' Traps).
+    backends: OwnerChanges,
     sink: Option<EventSink>,
     wanted: Wanted,
 }
@@ -285,9 +294,13 @@ impl Holding {
             drop(events);
             self.wanted.session_ended();
             next = match served {
+                // After a backend's restart too: the portal keeps the dead session until closed.
                 Ok(Next::Again(rebind)) => {
                     let _ignored = session.close().await;
-                    Opening { opened: self.open().await, rebind: Some(rebind), ask: None }
+                    match self.reopen(rebind).await {
+                        Ok(next) => next,
+                        Err(ended) => return refuse(self.asks, &ended),
+                    }
                 }
                 // The session went with its portal: a `Close` would only reach the new one.
                 Ok(Next::Moved(rebind)) => Opening { opened: self.open().await, rebind, ask: None },
@@ -314,6 +327,23 @@ impl Holding {
             ShortcutsSession::open(&self.conn, &self.app_id, self.deadline.budget()).await?;
         let events = session.events().await?;
         Ok((session, events))
+    }
+
+    /// A new session on the same portal, which binds `rebind`. When the portal's name has no
+    /// owner by then, as when the portal went at the same time as its backend and the holder
+    /// heard the backend's change first, it waits for the name's next owner as after `Lost`,
+    /// once the sink hears the shortcuts are off; so which change it heard first does not
+    /// decide whether the holder ends. `Err` ends the holder.
+    async fn reopen(&mut self, rebind: Option<Rebind>) -> Result<Opening, DbusError> {
+        match self.open().await {
+            Err(error @ DbusError::Unavailable { .. }) => {
+                if rebind.is_some() {
+                    self.report(LinuxShellEvent::ShortcutsRefused(error));
+                }
+                self.without_portal(rebind).await
+            }
+            opened => Ok(Opening { opened, rebind, ask: None }),
+        }
     }
 
     /// Passes `event` to the sink, if there is one.
@@ -348,17 +378,21 @@ impl Holding {
                         return Ok(Opening { opened: self.open().await, rebind, ask: None });
                     }
                 }
+                // Passed over: no session is open, and the next opens on the backend of then.
+                change = self.backends.next() => {
+                    let _change = change.ok_or_else(|| ended(HOLDER, CONNECTION_GONE))?;
+                }
             }
         }
     }
 
     /// Serves `session`: takes each ask in, binds the whole set [`SETTLE`] after the last ask
     /// that finds the session holding another, hands the session's events on, and follows the
-    /// portal's name; a session opened to bind again binds `first` at once. A session takes
-    /// one bind, so a set that changes once it has had one, or a changed set the desktop
-    /// refuses, asks for a new session ([`Next::Again`]). So after a refusal any call binds
-    /// again, and shows the dialog again. `Err` ends the holder, with what the asks still
-    /// waiting are answered.
+    /// names of the portal and its backends; a session opened to bind again binds `first` at
+    /// once. A session takes one bind, so a set that changes once it has had one, a changed set
+    /// the desktop refuses, or a backend that loses its owner asks for a new session
+    /// ([`Next::Again`]). So after a refusal any call binds again, and shows the dialog again.
+    /// `Err` ends the holder, with what the asks still waiting are answered.
     async fn serve(
         &mut self,
         session: &ShortcutsSession,
@@ -389,11 +423,17 @@ impl Holding {
                         return Ok(next);
                     }
                 }
+                change = self.backends.next() => {
+                    let change = change.ok_or_else(|| ended(HOLDER, CONNECTION_GONE))?;
+                    if let Some(next) = turn.after_backend(&change) {
+                        return Ok(next);
+                    }
+                }
                 () = tokio::time::sleep_until(turn.bind_at.unwrap_or_else(Instant::now)),
                     if turn.bind_at.is_some() && binding.is_none() =>
                 {
                     if turn.had_bind {
-                        return Ok(Next::Again(Rebind::Whole));
+                        return Ok(Next::Again(Some(Rebind::Whole)));
                     }
                     let list = turn.start(&self.wanted);
                     let session = session.clone();
@@ -431,9 +471,9 @@ enum Rebind {
 /// Why a session's service ended without ending the holder.
 #[derive(Debug)]
 enum Next {
-    /// The session cannot bind what the holder wants: a new session on the same portal binds
-    /// this.
-    Again(Rebind),
+    /// The session cannot bind what the holder wants, or went with its backend: once it is
+    /// closed, a new session on the same portal binds this, when there is anything to bind.
+    Again(Option<Rebind>),
     /// The portal's name has a new owner: the session went with the old one, and a new session
     /// there binds this, when the old one held or was binding anything.
     Moved(Option<Rebind>),
@@ -494,7 +534,7 @@ impl Turn {
                 self.held = None;
                 report(LinuxShellEvent::ShortcutsRefused(error));
                 let again = !wanted.accepted.is_empty() && list != wanted.accepted;
-                again.then(|| Next::Again(Rebind::These(wanted.accepted.clone())))
+                again.then(|| Next::Again(Some(Rebind::These(wanted.accepted.clone()))))
             }
         }
     }
@@ -502,21 +542,33 @@ impl Turn {
     /// What follows `change` of the portal's owner for a session that `portal` serves: `None`
     /// unless the change takes the name from that portal. The session opened on the name's
     /// owner of the time, and a unique name is never given twice, so every change after it
-    /// starts from `portal`, and one that does not is from before the session opened. What the
-    /// next session binds is what this one would have: its `first` set, the whole set when a
-    /// change waits, or else what its bind sent, unless the desktop refused it.
+    /// starts from `portal`, and one that does not is from before the session opened.
     fn after(&self, portal: &UniqueName<'_>, change: &OwnerChange) -> Option<Next> {
-        let rebind = || {
-            let waiting = self.bind_at.map(|_at| Rebind::Whole);
-            let first = self.first.clone().or(waiting);
-            first.or_else(|| self.held.clone().map(Rebind::These))
-        };
         match (&change.old, &change.new) {
             (Some(old), _) if old.as_str() != portal.as_str() => None,
-            (Some(_), Some(_)) => Some(Next::Moved(rebind())),
-            (Some(_), None) => Some(Next::Lost(rebind())),
+            (Some(_), Some(_)) => Some(Next::Moved(self.rebind())),
+            (Some(_), None) => Some(Next::Lost(self.rebind())),
             (None, _) => None,
         }
+    }
+
+    /// What follows `change` of a backend's owner: a new session, once a backend of `BACKENDS`
+    /// loses the owner it had, whether another took the name or none did. In the second case
+    /// the new session's call lets the bus start the backend again, which nothing else does:
+    /// GNOME's systemd unit has no `Restart=`. A restart takes the name from an owner once, so
+    /// it binds again once, and the name's next owner ends nothing. The portal names no
+    /// session's backend, so a change from before the session opened counts too, once.
+    fn after_backend(&self, change: &OwnerChange) -> Option<Next> {
+        let followed = BACKENDS.contains(&change.name.as_str());
+        (followed && change.old.is_some()).then(|| Next::Again(self.rebind()))
+    }
+
+    /// What a session that follows this one binds: this one's `first` set, the whole set when a
+    /// change waits, or else what its bind sent, unless the desktop refused it.
+    fn rebind(&self) -> Option<Rebind> {
+        let waiting = self.bind_at.map(|_at| Rebind::Whole);
+        let first = self.first.clone().or(waiting);
+        first.or_else(|| self.held.clone().map(Rebind::These))
     }
 }
 
@@ -643,17 +695,51 @@ mod tests {
     use zbus::message::Sequence;
     use zbus::names::{OwnedBusName, OwnedUniqueName, UniqueName};
 
-    use super::{Next, PORTAL, Rebind, ShortcutEvent, Turn, Wanted};
+    use super::{BACKENDS, Next, PORTAL, Rebind, Shortcut, ShortcutEvent, Turn, Wanted};
 
     /// The bus's word that the portal's name went from `old` to `new`.
     fn change(old: Option<&str>, new: Option<&str>) -> OwnerChange {
+        change_of(PORTAL, old, new)
+    }
+
+    /// The bus's word that `name` went from `old` to `new`.
+    fn change_of(name: &str, old: Option<&str>, new: Option<&str>) -> OwnerChange {
         let owner = |name: &str| OwnedUniqueName::try_from(name).unwrap();
         OwnerChange {
-            name: OwnedBusName::try_from(PORTAL).unwrap(),
+            name: OwnedBusName::try_from(name).unwrap(),
             old: old.map(owner),
             new: new.map(owner),
             received: Sequence::default(),
         }
+    }
+
+    #[test]
+    fn a_backend_that_loses_its_owner_binds_the_set_again_once() {
+        let mute =
+            Shortcut { id: "hotkey-1".to_owned(), description: "Mute".to_owned(), trigger: None };
+        let held = vec![mute];
+        let turn = Turn { had_bind: true, held: Some(held.clone()), ..Turn::default() };
+        for name in BACKENDS {
+            // A restart: the name goes from its owner to none, then to the next; or straight on.
+            let gone = turn.after_backend(&change_of(name, Some(":1.30"), None));
+            assert!(
+                matches!(&gone, Some(Next::Again(Some(Rebind::These(list)))) if *list == held),
+                "{name} with no owner ended a session as {gone:?}"
+            );
+            let next = turn.after_backend(&change_of(name, None, Some(":1.40")));
+            assert!(next.is_none(), "{name}'s next owner ended a session as {next:?}");
+            let replaced = turn.after_backend(&change_of(name, Some(":1.30"), Some(":1.40")));
+            assert!(
+                matches!(&replaced, Some(Next::Again(Some(Rebind::These(list)))) if *list == held),
+                "{name} replaced ended a session as {replaced:?}"
+            );
+        }
+        let gtk = "org.freedesktop.impl.portal.desktop.gtk";
+        let other = turn.after_backend(&change_of(gtk, Some(":1.30"), None));
+        assert!(other.is_none(), "a backend with no GlobalShortcuts ended a session as {other:?}");
+        let refused = Turn { had_bind: true, ..Turn::default() };
+        let nothing = refused.after_backend(&change_of(BACKENDS[0], Some(":1.30"), None));
+        assert!(matches!(nothing, Some(Next::Again(None))), "with nothing bound, {nothing:?}");
     }
 
     #[test]

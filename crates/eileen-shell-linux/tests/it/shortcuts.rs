@@ -46,16 +46,20 @@ pub(super) enum Mode {
     Later,
 }
 
-/// How the fake answers `CreateSession` and `BindShortcuts`.
+/// How the fake answers `CreateSession` and `BindShortcuts`, and whether it leaves the bus as a
+/// session closes.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Modes {
     pub(super) create: Mode,
     pub(super) bind: Mode,
+    /// Whether a session's `Close` gives up the portal's name before it is answered, so that the
+    /// caller's next call finds no portal.
+    pub(super) leaves: bool,
 }
 
 impl Modes {
     /// Every request granted.
-    pub(super) const GRANT: Self = Self { create: Mode::Grant, bind: Mode::Grant };
+    pub(super) const GRANT: Self = Self { create: Mode::Grant, bind: Mode::Grant, leaves: false };
 }
 
 /// A shortcut as a bind lists it: its ID, description and preferred trigger.
@@ -116,7 +120,7 @@ impl FakeShortcuts {
 
     /// Serves a request object at `path` on `conn`.
     async fn serve_request(&self, conn: &zbus::Connection, path: &OwnedObjectPath) {
-        let closer = Closer { path: path.clone(), reports: self.reports.clone() };
+        let closer = Closer { path: path.clone(), reports: self.reports.clone(), leaves: false };
         conn.object_server().at(path, FakeRequest(closer)).await.unwrap();
     }
 }
@@ -133,7 +137,8 @@ impl FakeShortcuts {
         let request = handle("request", &caller, &text(&options, "handle_token").unwrap());
         let session = handle("session", &caller, &text(&options, "session_handle_token").unwrap());
         self.serve_request(conn, &request).await;
-        let closer = Closer { path: session.clone(), reports: self.reports.clone() };
+        let leaves = self.modes.leaves;
+        let closer = Closer { path: session.clone(), reports: self.reports.clone(), leaves };
         conn.object_server().at(&session, FakeSession(closer)).await?;
         let _ignored = self.reports.send(Report::Created(session.clone())).await;
         // A string, as xdg-desktop-portal sends it: the documented erratum.
@@ -204,6 +209,8 @@ impl FakeRegistry {
 struct Closer {
     path: OwnedObjectPath,
     reports: mpsc::Sender<Report>,
+    /// Whether a session's `Close` gives up the portal's name first ([`Modes::leaves`]).
+    leaves: bool,
 }
 
 /// A request the fake made.
@@ -221,7 +228,11 @@ struct FakeSession(Closer);
 
 #[zbus::interface(name = "org.freedesktop.portal.Session")]
 impl FakeSession {
-    async fn close(&self) {
+    async fn close(&self, #[zbus(connection)] conn: &zbus::Connection) {
+        if self.0.leaves {
+            let released = conn.release_name(PORTAL).await.unwrap();
+            assert!(released, "the fake gave up the portal's name");
+        }
         let _ignored = self.0.reports.send(Report::SessionClosed(self.0.path.clone())).await;
     }
 }

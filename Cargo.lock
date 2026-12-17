@@ -1182,10 +1182,12 @@ dependencies = [
  "eileen-dbus-linux",
  "eileen-platform",
  "eileen-stdx",
+ "eileen-trace",
  "proptest",
  "rustix",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "zbus",
 ]
 

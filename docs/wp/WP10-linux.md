@@ -237,6 +237,55 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `RecentSources` stages, CI's and the desktop lane's, give `LinuxRecent` an empty cache, so the
   thumbnail case judges `thumbnail`'s answer and is unchecked only from its last step, the
   thumbnail a stage keeps, which none writes yet.
+- `wp10/shortcuts-backend-restart` (fix): the GlobalShortcuts holder follows the owners of
+  GNOME's and KDE's portal backend names too, since xdg-desktop-portal 1.18 to 1.21 keeps a
+  session whose backend restarted, dead, and sends its client no `Closed`; when either name
+  loses its owner, the holder closes the dead session and binds the set again in a new one,
+  once per restart, reporting the answer as `ShortcutsBound`, or waits for the portal's next
+  owner when the portal went with its backend. Advances no acceptance item.
+- `wp10/tray-watcher-retry` (fix): the tray holder keeps `set_tray` quick while the watcher
+  stalls, and asks a watcher that turned the item down again (#110's and #122's). A call waits
+  for a registration under way only until it stalls, half a second after it started, then
+  answers `Unavailable` as soon as its state is shown, as while no watcher has the item
+  (`ShellHost::set_tray`'s doc, "Shows the tray state.", names no other answer for that state);
+  the registration goes on, and a late answer stands. A watcher that refused or did not answer
+  is asked again after `TraySettings::retry_after`'s waits (30 s, doubling up to 10 minutes),
+  and a new owner of its name at once, which starts the waits over; one registration is under
+  way at most, and a call no longer registers again itself.
+- `wp10/bus-connect-bound` (fix): every bus connect the `-linux` crates make, through
+  `eileen-dbus-linux`'s `session_bus`, `system_bus`, their `_within` forms, `bus_at_within` and
+  the bridge's `Buses`, ends within its connection's method timeout, the socket's connect, the
+  SASL handshake and `Hello` included, which zbus bounds not, as `DeadlineExceeded` naming the
+  bus, with its socket closed; the accessibility bus's within its call timeout. The holders that
+  bound their connects themselves keep a bus whose own bound passed first late, not absent. It
+  keeps acceptance 2's backends to BUILD.md section 2.1's rule 2 and closes no item.
+- `wp10/mpris-listing-bound` (fix): `MprisSessions::sessions` ends within one method timeout as
+  a whole, the names, then every player's owner and read at the same time, so an owner the bus
+  never gives leaves out only that player and `LinuxMedia::sessions` answers within its deadline;
+  the watch's listing asks for the owners at once within the same bound, and the watch reports
+  each read as it finishes, so a player that never answers holds back no other player's change.
+  It advances no acceptance item: `LinuxMedia` still passes the `MediaSessions` suite (acceptance
+  2), and the new cases sit beside `MprisSessions`' other tests, since neither rule is the trait's.
+- `wp10/dbus-error-names` (refactor): two rules for error names a callee chose move into
+  `eileen-dbus-linux`'s `DbusError`, each tested there. `DbusError::from_app`, the AT-SPI2
+  client's rule, makes an error reply to a call to an app whose name no mapping knows `Invalid`
+  with the detail "an error name the callee may have chosen" (the bus can answer in the app's
+  place, and zbus keeps no sender for a name it defines), for the AT-SPI2 client as before and
+  now for MPRIS's `control` and the opener's `Activate` and `Open`, which kept the name although
+  `mpris.rs` says errors never carry a player's text. MPRIS's property reads use it too, though
+  no error of theirs leaves the crate. `DbusError::already_gone`, `notifications.rs`'s rule for
+  a notification already closed, moves unchanged. The desktop's services keep their names, which
+  tell their failures apart (`error.rs`'s doc). It advances no acceptance item.
+- `wp10/machine-displays` (feature): `LinuxMachineProbe::watch` reports `Displays` (BUILD.md
+  section 2.16) from the kernel's DRM uevents: each watch opens a `NETLINK_KOBJECT_UEVENT` socket
+  on the kernel's group, read by a named thread of its own, takes a message only from port id 0
+  with `SUBSYSTEM=drm`, and counts the connected DRM connectors once a burst is quiet, reporting
+  a count that changed; the facts' `monitors` counts the same connectors, so a monitor turned off
+  in the display settings now counts. A watch whose socket does not open keeps its power changes
+  and logs why once; a count past `DEFAULT_DEADLINE` is given up and logged once, and no other
+  starts until it returns. With it come the `linux_uevent` fuzz target and its 18 seeds, and the
+  `MachineProbe` suite's display case kept on the fixture stage. It advances BUILD.md 6.12
+  acceptance 2 and 4, and closes neither (Acceptance records, below).
 - `wp10/rtkit-revert-policy` (fix): `register_audio_thread`'s revert reads the thread's policy
   and nice level again, just before its call, and leaves a thread that something else changed
   after its promotion as it is: one no longer `SCHED_RR` at the priority rtkit granted, or no
@@ -520,16 +569,24 @@ the user's later changes, on 2026-12-13. Still open:
   `bounded::OneRead` (#307), for the machine's facts and the load's power read, which runs one
   read of a kind at a time in place of the pool; moved into `eileen-dbus-linux`'s `bounded`, it
   would serve `eileen-apps-linux` too.
-- `MachineProbe` (#307): `watch` reports no `Displays` yet, which needs the DRM
-  connectors' uevents (a netlink reader) or GNOME's `MonitorsChanged` on
-  `org.gnome.Mutter.DisplayConfig`; `facts` and `load` read the power state from sysfs, which
-  does not see a program's hold on `power-saver`, though `watch` reports that hold as
-  `BatterySaver` (the facts could take `LinuxPower::read`, and the load the changes stream's
-  state, since `read` would restart a daemon the user stopped every 30 s); `watch`'s stream ends
-  with its system-bus connection and nothing starts it again; a read past its deadline keeps its
-  thread until it returns, at most one for the facts and one for the load's power files, however
-  the calls overlap; `load` reads within `DEFAULT_DEADLINE`, since the trait gives it none; the
-  composition root on Linux must give the probe a bridge, or `watch` is `Unavailable`; Intel's
+- `MachineProbe` (#307, `wp10/machine-displays`): `watch`'s `Displays` comes from the kernel's
+  uevents, so it does not see a monitor turned on or off in the display settings, which changes
+  no connector's status and which only the compositor announces (GNOME's `MonitorsChanged` on
+  `org.gnome.Mutter.DisplayConfig`, the route not taken, Decisions to record), nor any change
+  inside a network namespace of its own (most containers, a Flatpak without network access),
+  where the socket opens and hears nothing; each watch keeps a reader thread for its life; the
+  desktop lane cannot plug a monitor in, so a real hotplug is untested there; `facts` and `load`
+  read the power state from sysfs, which does not see a program's hold on `power-saver`, though
+  `watch` reports that hold as `BatterySaver` (the facts could take `LinuxPower::read`, and the
+  load the changes stream's state, since `read` would restart a daemon the user stopped every
+  30 s); `watch`'s power changes end with its system-bus connection and nothing starts them
+  again; a read past its deadline keeps its thread until it returns, at most one for the facts
+  and one for the load's power files, however the calls overlap, one for the first display
+  count, and one for each watch's later counts, which the watch gives up at `DEFAULT_DEADLINE`
+  and logs, starting no other until it returns; `watch` waits at most twice `DEFAULT_DEADLINE`,
+  the first count's and the bus's; `load` reads within `DEFAULT_DEADLINE`, since the trait gives
+  it none; the composition root on
+  Linux must give the probe a bridge, or `watch` is `Unavailable`; Intel's
   integrated GPU and NPU report no memory in sysfs, so the owner's shape reads 0 MB for both
   where Windows gives the fixture's figures (`tests/it/fixture_shapes.rs`); and timing the facts
   on a real Ubuntu desktop.
@@ -558,16 +615,20 @@ the user's later changes, on 2026-12-13. Still open:
 - `lint-repo` check 14 for tests that start a process: the private bus's `dbus-daemon` in
   `crates/eileen-dbus-linux/src/testing.rs` (the 2 problems `main` reports) and #94's copy of its
   test binary wait for the owner's answer on #113.
-- The GlobalShortcuts holder (#107, #199): section 3's fallback on Ubuntu 24.04 (GNOME custom
-  shortcuts that run `eileen ctl`); a restart of the desktop's portal backend alone
-  (`xdg-desktop-portal-gnome`), which the holder does not see, since it follows only
-  `org.freedesktop.portal.Desktop` (#199 follows that name and `ShortcutsChanged`); and
-  `PhysicalActivity`, which `watch_input` never sends, since no source of it is chosen yet.
-- The tray (#110, #122): a watcher that never answers keeps the holder's registration under way
-  for its connection's method timeout, and each `set_tray` meanwhile spends half its deadline
-  before it answers `Unavailable`; and a watcher that never answered, or refused the first
-  registration and the three retries the next calls make (`RETRIES`), is not asked again until
-  its name gets a new owner, so until then no host shows the item (`host.rs`'s tray section and
+- The GlobalShortcuts holder (#107, #199, `wp10/shortcuts-backend-restart`): section 3's
+  fallback on Ubuntu 24.04 (GNOME custom shortcuts that run `eileen ctl`); a restart of a
+  portal backend other than GNOME's or KDE's that serves GlobalShortcuts, such as Hyprland's,
+  which the holder does not see, since it follows only those two backends' names beside
+  `org.freedesktop.portal.Desktop`; a check of a backend's restart on a real desktop, where the
+  new session's call is to start a backend that has gone again (read in the sources; the
+  private bus starts nothing); and `PhysicalActivity`, which `watch_input` never sends, since
+  no source of it is chosen yet.
+- The tray (#110, #122, `wp10/tray-watcher-retry`): the half second after which a registration
+  counts as stalled and the retry waits are chosen, not measured: how long GNOME's
+  `AppIndicator` extension takes to answer `RegisterStatusNotifierItem` at sign-in, and how
+  often it turns an item down, wait for a desktop with a tray watcher, which the desktop lane's
+  session lacks; and a watcher that never answers still holds each registration for the
+  connection's 5 s method timeout, before the next wait begins (`host.rs`'s tray section and
   Traps).
 - For the owner, from #107 and #110: a hotkey's press and a tray choice carry no device on Linux
   (any program on the session bus can send dbusmenu an `Event`), so they cannot meet BUILD.md
@@ -579,16 +640,9 @@ the user's later changes, on 2026-12-13. Still open:
   that comes up later waits for the next run; it reads the server's capabilities for every
   toast, as `LinuxShell::toast` does; and a toast that finds its queue of 16 full, while a
   server holds each toast to its deadline, is dropped unlogged.
-- The AT-SPI2 client (#87): its connect is unbounded. `accessibility_bus` connects through
-  `eileen_dbus_linux::bus_at_within(&address, BUS, call_timeout)`, which refuses an address that
-  is not a Unix socket's and gives the connection `call_timeout` as its method timeout, but
-  zbus bounds no connect (5.19, and 6.5 still), its handshake and `Hello` included (Surprises),
-  so a socket that accepts and never answers holds `accessibility_bus` until the caller's
-  deadline (the crate doc's Traps);
-  the first reads of a just-launched app get 800 ms where libatspi allows up to 15 s (the AT-SPI2
-  record below); and whether its rule for an error name an app chose (`APPS_OWN_ERROR`) moves into
-  `DbusError::from_error_name` for every service, MPRIS players being apps too, is
-  `eileen-dbus-linux`'s next pull request's decision.
+- The AT-SPI2 client (#87): the first reads of a just-launched app get 800 ms where libatspi
+  allows up to 15 s (the AT-SPI2 record below). Its connect ends within `call_timeout` since
+  `wp10/bus-connect-bound`, its handshake and `Hello` included.
 - RealtimeKit (#90, #123, #198, `wp10/rtkit-revert-policy`): a ticket's revert reads the thread
   just before its call, so a change between that read and rtkit's act is still undone; and the
   revert of a real-time thread asks for the nice level it had at registration, so a level set
@@ -608,10 +662,11 @@ the user's later changes, on 2026-12-13. Still open:
   clock a `Moment` counts on Linux, which wait for WP2's interface (points 2 to 4); the cost of
   `tcp_client_pid`'s walk, which L1 measures; and the inotify watch on the folder that
   LINUX.md section 5 proposes.
-- The Linux fuzz targets (#109, and #202's `linux_tzif`) have never been built: no workflow runs
-  `cargo fuzz build` yet. Until WP0 phase B's fuzz job, the owner or CI builds them from `fuzz/`
-  on Linux after copying the root `Cargo.lock` there. BUILD.md section 4.7's table lists
-  `linux_tzif` once its amendment, #205, merges.
+- The Linux fuzz targets (#109, #202's `linux_tzif` and `wp10/machine-displays`' `linux_uevent`)
+  have never been built: no workflow runs `cargo fuzz build` yet. Until WP0 phase B's fuzz job,
+  the owner or CI builds them from `fuzz/` on Linux after copying the root `Cargo.lock` there.
+  BUILD.md section 4.7's table lists `linux_tzif` once its amendment, #205, merges, and
+  `linux_uevent` once an amendment of its own adds its row, which waits to be written.
 - The local time zone (#202): `eileen-cli` does not call `zone::local_offsets` yet, so Linux
   keeps UTC with the start-up warning. WP2's `wp2/shell-local-time` wires the Windows reader into
   `CoreConfig.local_time` and settles its signature, which the Linux reader then follows; on
@@ -624,8 +679,6 @@ the user's later changes, on 2026-12-13. Still open:
   run tries again: so it went on 2026-11-06 (run 42210445439, the first on image
   20261101.186.1), and the next night's run saved the key. Its rust-cache step finds no cache on
   `main` (the open #144 above amends that step's key).
-- `notifications.rs`'s own mapping of the server's error names (`already_gone`) moves into
-  `DbusError`'s mappings.
 - zbus 6.5.0 (#203): BUILD.md section 4.1's `zbus` pin and comment, and the
   `zbus::Executor::spawn` ban in the three `clippy.toml` files (root, `xtask/`,
   `crates/eileen-core/`) and section 4b.2, which names a type zbus 6 no longer has (clippy warns
@@ -639,12 +692,12 @@ the user's later changes, on 2026-12-13. Still open:
   `Opener::checking_files_on` and the test helpers that hold blocking threads
   (`stall_file_checks`, `take_blocking_threads`, `hold_the_blocking_thread`). The answer #84's
   entries name is a thread from `eileen_stdx::thread::spawn_named`.
-- MPRIS (#65, #68, #124): each player's read is bounded as a whole (`READ_BOUND`, one method
-  timeout), and the listing and the watch read their players at once, but the bus itself can
-  still hold `LinuxMedia::sessions` past its deadline: connecting has no timeout, and the listing
-  asks for the players' names and owners one call at a time before it reads them (`LinuxMedia`'s
-  doc). The watch reports in the order its reads started, so a player that never answers holds
-  back the reports of the players behind it, whose reads go on, until its one bound.
+- MPRIS (#65, #68, #124, `wp10/mpris-listing-bound`): a listing ends within one method timeout
+  as a whole (`READ_BOUND`), its names, owners and reads together, and the watch reports each
+  read as it finishes, but the bus itself can still hold `LinuxMedia::sessions` past its
+  deadline while it connects: the connect before the listing can take up to one method timeout
+  too, and one that never finishes answers `DeadlineExceeded` naming the session bus at it, since
+  `wp10/bus-connect-bound` (`LinuxMedia`'s doc).
 - The conformance suites (#299): they live in the `-linux` crates' tests until WP0 takes them into
   `eileen-platform` (CS4 below); `ShellHost`'s `register_hotkey`, `watch_input`, `set_tray` and
   `set_run_at_sign_in` have no cases yet, the first three needing a consent dialog or a tray
@@ -653,8 +706,9 @@ the user's later changes, on 2026-12-13. Still open:
   subscription's sink took by the time a second subscriber had the change, so a break shows unless
   the dropped watch lags the kept one.
 - The `SystemMemory` and `MachineProbe` suites (`wp10/conformance-machine`): `MachineProbe`'s
-  display case is unchecked on every Linux stage, since `MachineChanges` reports no display change
-  yet and neither a fixture tree nor the lane's runner can plug a display in; on the runner's own
+  display case is kept on the fixture stage since `wp10/machine-displays`, through the uevent
+  sockets the stage gives the probe, and unchecked on the lane's runner, which cannot plug a
+  display in; on the runner's own
   machine the cases that need a battery, a held read, a hidden fact, or a CPU load, hard faults or
   programs of the stage's making are unchecked, and so is the commit limit's case on a kernel that
   overcommits; and since `facts` and `load` read battery saver from sysfs while `watch` follows the
@@ -783,8 +837,11 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     (`eileen-shell-linux::it::conformance::memory::linux`) and `LinuxMachineProbe` the
     `MachineProbe` suite with the power facts
     (`eileen-shell-linux::it::conformance::machine::linux`) in `logic-linux`, over the laptop
-    fixture machine with fake `UPower` and power-profiles-daemon services: every case kept but the
-    display count's, which no Linux stage can cause. Both suites run on their fakes too, where
+    fixture machine with fake `UPower` and power-profiles-daemon services: every case kept, the
+    display count's since `wp10/machine-displays`, whose stage marks a connector connected and
+    sends the kernel's hotplug uevent on the socket it gave the probe
+    (`eileen-shell-linux::it::conformance::machine::linux::watch_reports_a_display_count_change_once`).
+    Both suites run on their fakes too, where
     the stage sets what the fake gives back (each memory sample, worked out by the stage; the
     load, the power state and each change), so a kept case there checks only the fake's own
     work, its sample queue, deadline, two empty fields and watchers, and the rules themselves are
@@ -883,11 +940,13 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     `wp10/recent-thumbnail` declares a fifth, `thumbnail_text`, for the thumbnails' PNG text
     reader, whose 17 seeds replay in
     `eileen-apps-linux::it::fuzz_corpus::thumbnail_text_corpus_replays`.
+    `wp10/machine-displays` declares a sixth, `linux_uevent`, the display watch's uevent parser,
+    whose 18 seeds replay in `eileen-shell-linux::it::fuzz_corpus::linux_uevent_corpus_replays`.
   - Missing: 10 minutes clean for each in `long.yml`, which does not exist on `main` (its
     workflows are `ci.yml`, `linux-desktop.yml` and `pr-meta.yml`), and no workflow runs
     `cargo fuzz build`, so the targets have never been built in CI.
   - Advanced by: nothing open builds or runs them. #205 (draft), #202's amendment of section
-    4.7, adds `linux_tzif` to this item.
+    4.7, adds `linux_tzif` to this item; `linux_uevent` waits for an amendment of its own.
 
 ## Findings for other packages
 
@@ -1126,6 +1185,7 @@ fixes to `NotFound`. The rest are WP0's:
 | CS2 | `FakeShellHost`'s session locks only through `lock_workstation` and never unlocks, and one count stands for both of its holds, so a test can neither show `session_locked` following the session nor tell a display hold from a system one | A `set_locked` on the fake, and the two holds counted apart |
 | CS3 | `MediaSessions::subscribe`'s doc, "calls `sink` with every change", says neither whether the sink first takes each session's state nor how a session that leaves reaches it. `LinuxMedia` sends both, the last state with `playing` false; `FakeMediaSessions` sends neither | The doc says which; the suite checks neither until it does |
 | CS4 | The suites' home is `eileen-platform`, beside the traits and their fakes, where every OS's implementation can run them | An amendment of BUILD.md section 3.4 and of `eileen-platform`: a `conformance` module behind a feature, holding `tests/conformance/` of `eileen-apps-linux` and `eileen-shell-linux` as they are, `verdict.rs` once, their `use eileen_platform::` lines becoming `use crate::` |
+| CS9 | `MediaSessions::sessions`' doc, "Every session the OS lists", gives the suite no rule for a session the OS lists that cannot be read within the call's deadline. `LinuxMedia` leaves out a player that never answers, or whose owner the bus never gives (`wp10/mpris-listing-bound`), so one stalled app hides no other | The doc says what a listing answers for such a session; the suite checks it once it does |
 
 The `Apps` and `RecentSources` suites (#452) found one more WP10 bug, fixed there: `LinuxApps`
 answered `Unavailable` for a launch of an app uninstalled since its last index, and for a path
@@ -1223,11 +1283,18 @@ one. Three more:
 
 ## Surprises
 
-- zbus 5.19 bounds no connect. `Builder::build` was still connecting after 3 s, with a 500 ms
-  method timeout, both against a socket that accepts and never answers and against a server that
-  finishes the SASL handshake and never answers `Hello` (#62). So a hung bus holds a bridge job to
-  its whole deadline, and the keep-awake holder bounds its connects itself (#85; the record "A
-  job may bound a bus connect" below). zbus 6.5 still bounds none.
+- zbus bounds no connect. With 5.19, `Builder::build` was still connecting after 3 s, with a
+  500 ms method timeout, both against a socket that accepts and never answers and against a
+  server that finishes the SASL handshake and never answers `Hello` (#62), so a hung bus held a
+  bridge job to its whole deadline, and the keep-awake holder bounds its connects itself (#85;
+  the record "A job may bound a bus connect" below). zbus 6.5 bounds none either: it sends its
+  handshake and `Hello` in one write and reads `Hello`'s answer inside the connect, where no
+  method timeout applies, so neither a bus that never answers the handshake
+  (`a_connect_to_a_silent_bus_never_finishes`) nor one that never answers `Hello`
+  (`zbus_alone_waits_for_hello_past_the_method_timeout`) ends it, and its socket's connect waits
+  for room in a full backlog with no end (its `runtime/tokio_rt.rs`, read on 2026-12-17). Since
+  `wp10/bus-connect-bound`, `eileen-dbus-linux` bounds every connect by its connection's method
+  timeout and drops it, its socket with it, past that.
 - zbus 6.0 reads an error reply whose name its `fdo` module defines as `Error::FDO`, no longer
   `Error::MethodError`, which changed three answers without a compile error, each caught by a
   test: `name_owner`'s `NameHasNoOwner`, the notifier's closed notification and the AT-SPI2 walk's
@@ -1246,6 +1313,13 @@ one. Three more:
 - GNOME's GlobalShortcuts portal is not a key's state: `Activated` repeats while a key is held,
   and no `Deactivated` comes for a key let go after one of its chord's modifiers (LINUX.md section
   3, from #93). Hold-to-talk on GNOME cannot rely on the release.
+- xdg-desktop-portal 1.18.4 to 1.21.2 keeps a session whose backend restarted, and its client
+  hears nothing: the session hears only the backend session's own `Closed` (`src/session.c`,
+  `src/xdp-session.c` from 1.20.0), and xdg-desktop-portal-gnome 48 to 50 and
+  xdg-desktop-portal-kde 5.27 and 6.3 send none as they exit; GNOME's quits its main loop on
+  losing its name, and KDE's sessions close only when asked. Read in the sources on
+  2026-12-17; the shortcuts holder follows the backends' names for it
+  (`wp10/shortcuts-backend-restart`).
 - On 2026-10-26 `cargo deny --locked check` failed on `main`'s lock, which was green on
   2026-10-25: four RustSec advisories had their ids assigned that day, RUSTSEC-2026-0391, -0398,
   -0403 and -0410, against `zstd` 0.13.3, `zstd-safe` 7.3.0 and `zstd-sys` 2.1.1, which `zip`
@@ -1362,6 +1436,20 @@ one. Three more:
   `MprisSessions::control` finds a player gone only from an error the bus can have sent in its
   place, after the bus confirms its unique name has no connection (#299). zbus 6 reads
   `ServiceUnknown` and `NoReply` without their sender, so those two count as the bus's.
+- tokio 1.53.3, the workspace's, deprecates `AsyncFd::new` as unsound (tokio#8587) for
+  `AsyncFd::register`, which is `unsafe`, so a crate that forbids `unsafe` cannot put a raw socket
+  on the reactor at all; `wp10/machine-displays` reads its netlink socket on a named thread that
+  waits in `poll`. And the kernel refuses an unprivileged process's send to a
+  `NETLINK_KOBJECT_UEVENT` socket, to a port id as well as to a group (`EPERM`, measured on
+  WSL2's 6.18 kernel), so only a process with `CAP_NET_ADMIN` or the kernel can reach it, and no
+  test without privilege can send to one. WSL2 opens the socket but lists no DRM connector, and
+  `/sys/class/drm` holds only `version` there.
+- In tokio's paused time a test's clock jumps to the next timer as soon as its task waits, while
+  a thread of its own still runs in real time: once each display count had a deadline, the unit
+  tests saw counts they had answered given up at it. Their helper now waits for an answer it has
+  given to come through before the clock may move (`wp10/machine-displays`,
+  `eileen-shell-linux/src/displays/tests.rs`); any test of a deadline on a thread's answer
+  under paused time needs the same.
 - std's `Path::starts_with` compares components as written, so `/home/sam/Documents/../.ssh`
   starts with `/home/sam/Documents`, and the empty path starts every path. `recently-used.xbel`
   is written by any process of the user and its paths keep their `..`, so the recent files'
@@ -1394,7 +1482,7 @@ one. Three more:
 
 ## Decisions to record
 
-Fifteen proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
+Sixteen proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
 whose last record on `main` is D94 (WP10's own D80 came from #114, accepted under the owner's
 standing rule); D87 and D88 are not on `main`, since the owner's open #169, which conflicts with
 `main`, numbers its two records so. They have no numbers here: a record of these takes the next
@@ -1466,7 +1554,8 @@ since #232.
   itself. Tests serve fake services on a private bus, one `dbus-daemon` per test with no service
   activation, so a fake never meets a real service and CI needs no desktop. One `DbusError`, in
   `eileen-dbus-linux`, has the variants of `eileen-platform`'s `PlatformError` and keeps D-Bus
-  error names and kinds, never a service's message text. Every method call is bounded by its
+  error names and kinds, never a service's message text, nor an error name an app chose that no
+  mapping knows (`DbusError::from_app`). Every method call is bounded by its
   connection's method timeout, 5 s; only a wait that a signal answers takes its own deadline.
 - Why: zbus is pure Rust under a licence `deny.toml` allows. 5.19.0 (2026-08-09) was the newest
   release outside the cooling-off window on 2026-10-21; 6.0.0 (2026-10-16) is inside it. Its
@@ -1631,17 +1720,26 @@ since #232.
   `DbusError::DeadlineExceeded` naming the bus, never `Unavailable`, which stays for a bus that is
   not there. The keep-awake holder in `eileen-shell-linux` bounds its two connects by half the
   call's deadline, and gives the portal's answers half of what is left. Method calls keep their
-  connection's method timeout, and a wait that a signal answers its explicit `Duration`.
+  connection's method timeout, and a wait that a signal answers its explicit `Duration`. Every
+  connect `eileen-dbus-linux` makes is bounded by its connection's method timeout as well, with
+  the same answer (`wp10/bus-connect-bound`), so a job's own budget is for a shorter bound or one
+  counted from the call's start, and a connect whose own bound passes first is late there too.
 - Why: BUILD.md section 2.1, rule 2: every call to another process has a deadline, and a connect
   starts the first call on a bus. The bridge's deadline bounds a job as a whole, but a job with a
   holder on each of two buses needs a hung bus to cost it part of the deadline only, so that the
-  other holder still answers in time.
-- Consequences: Once the record is accepted, `eileen-dbus-linux`'s crate doc and `src/bus.rs` name
-  the connect bound beside the other two, when the crate doc has room under its 80 lines. Other
-  jobs connect without a bound of their own, within the bridge's deadline, as `DEFAULT_DEADLINE`'s
-  doc says.
+  other holder still answers in time. A connect made once its call has answered, by a holder
+  task or a revert, has no deadline above it at all: only a bound of the connect's own ends it.
+- Consequences: `eileen-dbus-linux`'s crate doc and `src/bus.rs` name the connect bound beside
+  the other two (`wp10/bus-connect-bound`). Other jobs connect without a bound of their own: a
+  connect that hangs ends at the method timeout, half a second before `DEFAULT_DEADLINE`, as its
+  doc says, and one outside any call, a holder's or a revert's, ends there too.
+  `wp10/bus-connect-bound` makes this change ahead of the record's acceptance; striking the
+  record reverts `connect_within`'s bound in `eileen-dbus-linux`'s `src/bus.rs`, the crate docs
+  that name it, and the `DeadlineExceeded` arm of `within` in `eileen-shell-linux`'s `host.rs`.
 - Source: #85, on `main` as 2d5acb8; `DEFAULT_DEADLINE`'s doc in
-  `crates/eileen-dbus-linux/src/bridge.rs`; BUILD.md section 2.1; #64's "Left for later".
+  `crates/eileen-dbus-linux/src/bridge.rs`; BUILD.md section 2.1; #64's "Left for later";
+  `wp10/bus-connect-bound`'s tests in `crates/eileen-dbus-linux/tests/it/bus.rs`, and zbus
+  6.5.0's `connection/handshake/client.rs` and `runtime/tokio_rt.rs`, read on 2026-12-17.
 
 ### The desktop lane is a logind session on the hosted runner
 
@@ -1812,6 +1910,41 @@ since #232.
   does not repeat (`PlatformError::NotFound`, CS1) has its case, which cites that doc.
 - Source: #299 (`wp10/conformance-suites`), `wp10/conformance-machine` and #452
   (`wp10/conformance-apps-recent`); BUILD.md sections 3.4, 6.12 and 6.14; LINUX.md section 6.
+
+### Display changes from the kernel's DRM uevents, and the monitor count as connected connectors
+
+- Date: 2026-12-17
+- Status: proposed (by the assistant, for the owner to accept, change or strike)
+- Amends: LINUX.md section 4's monitor count, which counted a DRM connector only when it was
+  `connected` and not `disabled`, and its "Changes" line, which left `Displays` waiting for a
+  source: the DRM connectors' uevents or GNOME's `MonitorsChanged`
+- Decision: `MachineProbe::watch` reports `Displays` from the kernel's uevents: each watch opens a
+  `NETLINK_KOBJECT_UEVENT` socket bound to the kernel's multicast group 1, takes a message only
+  from port id 0 whose `SUBSYSTEM` is `drm`, and once a burst of them is quiet for 250 ms (at
+  most 2 s after its first) counts the connectors whose `status` reads `connected`, reporting
+  the change when the count differs. The facts' `monitors` is the same count, so a monitor the
+  user turned off in the display settings counts. Where the socket does not open, the watch has
+  no display half and logs why once; it is no error.
+- Why: The kernel sets a connector's `status` before it sends the uevent, while `enabled` follows
+  the compositor's mode set, which comes after the uevent and sends none: a count that waited for
+  `enabled` would miss each monitor plugged in, and facts that kept it could change with no
+  report. The uevent works on every desktop (GNOME, KDE, a wlroots compositor, a login with none),
+  needs no D-Bus service, and is what udev itself reads. `MonitorsChanged` on
+  `org.gnome.Mutter.DisplayConfig` is GNOME's alone, carries no count (the caller reads
+  `GetCurrentState` again, a call of its own), and is Mutter's view: it does see a monitor turned
+  off in the settings, which the kernel never announces, and it sees nothing outside a GNOME
+  session: Kubuntu's KDE, a wlroots desktop, a session with no compositor.
+- Consequences: The count differs from Windows' monitor count for a monitor turned off in the
+  settings, which Windows leaves out; a compositor's own outputs, their positions and the
+  monitors it drives are the desktop process's (L2), where `MonitorsChanged` or `wl_output`
+  belong. In a network namespace of its own (most containers, a Flatpak without network access)
+  the socket opens and hears nothing, since the kernel sends these uevents to the host's; under
+  a confinement that refuses netlink (a strict snap) it does not open. Each watch keeps a reader
+  thread, because tokio 1.53.3 puts a raw socket on its reactor only through the `unsafe`
+  `AsyncFd::register` and the crate forbids `unsafe` (Surprises). The message parser is the
+  `linux_uevent` fuzz target, whose row in BUILD.md section 4.7's table waits for an amendment.
+- Source: `wp10/machine-displays`; BUILD.md section 2.16; LINUX.md section 4;
+  `lib/kobject_uevent.c` and `drivers/gpu/drm/drm_sysfs.c` in Linux 6.8.
 
 ## Owner direction to record
 
