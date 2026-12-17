@@ -5,34 +5,40 @@
 //!
 //! A glob decides an extension only when it starts with `*`: it then matches every name that
 //! ends in the extension, where a literal (`Makefile`) or any other glob (`README*`) names some
-//! names and not others. Globs match without ASCII case, unless their `cs` flag says otherwise.
-//! The specification keeps the matches of the biggest weight, then those of the longest
-//! pattern, and one type left is the answer.
+//! names and not others. The specification matches globs without ASCII case, unless their `cs`
+//! flag says otherwise, and keeps the matches of the biggest weight, then those of the longest
+//! pattern. More than one type left is settled by the file's first bytes, which an extension
+//! does not have, so each is a type the file may have.
 //!
 //! # Traps
 //!
-//! - `GLib` 2.80 (its `xdgmime`) reads otherwise in two ways, measured on 2026-12-17: it takes
-//!   the longest suffix before the weight (`*.tar.bz` at 50 over `*.bz` at 60), and it ignores
-//!   a more important folder's `__NOGLOBS__` line for a less important folder's globs. Where
-//!   either would change the answer it is refused, as is an extension that two types claim,
-//!   which only the file's first bytes, never read here, could settle.
+//! - `GLib` 2.80 (its `xdgmime`) reads otherwise, measured on 2026-12-17: it matches a pattern
+//!   as written against the name as written and, unless `cs`, in lower case, so an unflagged
+//!   `*.Z` takes `x.Z` and not `x.z`; it takes the longest suffix before the weight (`*.tar.bz`
+//!   at 50 over `*.bz` at 60); and it ignores a more important folder's `__NOGLOBS__` line for
+//!   a less important folder's globs. Both readings' types are the file's possible types, so
+//!   `handler` answers only what all of them open with.
+//! - shared-mime-info 2.4 writes each case-sensitive glob twice, flagged and not
+//!   (`50:text/x-csrc:*.c:cs`, then `50:text/x-csrc:*.c`). A pattern written again for the same
+//!   type counts once, with its first line's weight and flag, as `xdgmime` keeps it, so `.c`
+//!   is C and `.C` is C++, as on Ubuntu 24.04.
 //! - A malformed line (no weight, no type, an empty pattern) is skipped, as `xdgmime` skips it;
 //!   POSIX classes in brackets (`[[:alpha:]]`) are read as their characters, which no glob that
 //!   shared-mime-info ships uses.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use eileen_platform::PlatformError;
-
 /// The pattern by which a `globs2` line deletes the globs of its type in less important folders.
 const NO_GLOBS: &str = "__NOGLOBS__";
 
-const UNDECIDED: &str = "an extension that more than one MIME type claims";
-const DELETED: &str = "an extension whose type GLib reads from deleted globs";
-
-/// A refusal of the extension, for `reason`.
-const fn refused(reason: &'static str) -> PlatformError {
-    PlatformError::Refused { what: "file type", reason }
+/// Whose rules a glob is read by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    /// The specification's: without ASCII case unless `cs`, the biggest weight first.
+    Specification,
+    /// `xdgmime`'s: the pattern as written, unless `cs` against the name in lower case too, the
+    /// longest pattern first.
+    Glib,
 }
 
 /// One glob of a `globs2` line.
@@ -45,15 +51,20 @@ struct Glob {
 }
 
 impl Glob {
-    /// Whether the glob matches every name that ends in `extension`.
-    fn decides(&self, extension: &str) -> bool {
+    /// Whether the glob, read by `reading`, matches every name that ends in `extension`.
+    fn decides(&self, extension: &str, reading: Reading) -> bool {
         if !self.pattern.starts_with('*') {
             return false;
         }
-        if self.case_sensitive {
-            matches(&self.pattern, extension)
-        } else {
-            matches(&self.pattern.to_ascii_lowercase(), &extension.to_ascii_lowercase())
+        let lower = || extension.to_ascii_lowercase();
+        match (reading, self.case_sensitive) {
+            (_, true) => matches(&self.pattern, extension),
+            (Reading::Specification, false) => {
+                matches(&self.pattern.to_ascii_lowercase(), &lower())
+            }
+            (Reading::Glib, false) => {
+                matches(&self.pattern, extension) || matches(&self.pattern, &lower())
+            }
         }
     }
 
@@ -105,6 +116,8 @@ pub(super) struct Database {
     globs: Vec<Glob>,
     /// Globs a more important folder's `__NOGLOBS__` deleted, which `GLib` still reads.
     deleted: Vec<Glob>,
+    /// Each pattern and type read so far, which a later line of both does not change.
+    known: BTreeSet<(String, String)>,
     /// The types whose globs the folders read so far delete in the folders after them.
     deleting: BTreeSet<String>,
     /// Each alias's canonical type, the most important folder's first.
@@ -124,10 +137,20 @@ impl Database {
     ) {
         let mut deletes = Vec::new();
         for line in globs2.unwrap_or_default().lines().filter_map(line) {
-            match line {
-                Line::DeleteAll(mime) => deletes.push(mime),
-                Line::Glob(glob) if self.deleting.contains(&glob.mime) => self.deleted.push(glob),
-                Line::Glob(glob) => self.globs.push(glob),
+            let glob = match line {
+                Line::DeleteAll(mime) => {
+                    deletes.push(mime);
+                    continue;
+                }
+                Line::Glob(glob) => glob,
+            };
+            if !self.known.insert((glob.pattern.clone(), glob.mime.clone())) {
+                continue;
+            }
+            if self.deleting.contains(&glob.mime) {
+                self.deleted.push(glob);
+            } else {
+                self.globs.push(glob);
             }
         }
         self.deleting.extend(deletes);
@@ -142,17 +165,20 @@ impl Database {
         }
     }
 
-    /// The type a file whose name ends in `extension` has by its name; `None` when no glob
-    /// decides it. Refused when more than one type is left, or when `GLib` reads it otherwise
-    /// (the module's Traps).
-    pub(super) fn type_of(&self, extension: &str) -> Result<Option<String>, PlatformError> {
-        let answer = decide(&self.globs, extension);
-        if self.deleted.iter().any(|glob| glob.decides(extension))
-            && decide(self.globs.iter().chain(&self.deleted), extension) != answer
-        {
-            return Err(refused(DELETED));
+    /// The types a file whose name ends in `extension` may have by its name, sorted: those the
+    /// specification's reading leaves and those `GLib`'s leaves, `None` for a reading no glob
+    /// matches (the module's Traps).
+    pub(super) fn types_of(&self, extension: &str) -> Vec<Option<String>> {
+        let specification = decide(&self.globs, extension, Reading::Specification);
+        let glib = decide(self.globs.iter().chain(&self.deleted), extension, Reading::Glib);
+        let mut types: BTreeSet<Option<&str>> = BTreeSet::new();
+        for left in [specification, glib] {
+            if left.is_empty() {
+                types.insert(None);
+            }
+            types.extend(left.into_iter().map(Some));
         }
-        answer
+        types.into_iter().map(|mime| mime.map(str::to_owned)).collect()
     }
 
     /// The canonical type of `mime`, which may be an alias.
@@ -178,22 +204,19 @@ impl Database {
     }
 }
 
-/// The one type the globs that decide `extension` leave by the specification's rule (the
-/// biggest weight, then the longest pattern), which taking the longest first must leave too;
-/// `None` when no glob decides it, and refused when more than one type is left either way.
+/// The types the globs that decide `extension` under `reading` leave, sorted: of the matches,
+/// those of the biggest weight and then the longest pattern for the specification, the other
+/// way round for `GLib`; none when no glob decides it.
 fn decide<'g>(
     globs: impl IntoIterator<Item = &'g Glob>,
     extension: &str,
-) -> Result<Option<String>, PlatformError> {
-    let found: Vec<&Glob> = globs.into_iter().filter(|glob| glob.decides(extension)).collect();
-    if found.is_empty() {
-        return Ok(None);
-    }
-    let by_weight = best(&found, |glob| (glob.weight, glob.length()));
-    let by_length = best(&found, |glob| (glob.length(), glob.weight));
-    match by_weight.as_slice() {
-        [mime] if by_weight == by_length => Ok(Some((*mime).to_owned())),
-        _ => Err(refused(UNDECIDED)),
+    reading: Reading,
+) -> Vec<&'g str> {
+    let found: Vec<&Glob> =
+        globs.into_iter().filter(|glob| glob.decides(extension, reading)).collect();
+    match reading {
+        Reading::Specification => best(&found, |glob| (glob.weight, glob.length())),
+        Reading::Glib => best(&found, |glob| (glob.length(), glob.weight)),
     }
 }
 
@@ -288,10 +311,9 @@ fn set(pattern: &[char], mut at: usize, wanted: char) -> Option<(bool, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use eileen_platform::PlatformError;
     use proptest::prelude::*;
 
-    use super::{DELETED, Database, UNDECIDED, line, matches};
+    use super::{Database, line, matches};
 
     fn database(folders: &[&str]) -> Database {
         let mut database = Database::default();
@@ -301,12 +323,10 @@ mod tests {
         database
     }
 
-    fn type_of(database: &Database, extension: &str) -> Option<String> {
-        database.type_of(extension).unwrap()
-    }
-
-    fn refused(reason: &'static str) -> Result<Option<String>, PlatformError> {
-        Err(PlatformError::Refused { what: "file type", reason })
+    /// The types `extension` may have, `-` for no type.
+    fn types(database: &Database, extension: &str) -> Vec<String> {
+        let types = database.types_of(extension).into_iter();
+        types.map(|mime| mime.unwrap_or_else(|| "-".to_owned())).collect()
     }
 
     #[test]
@@ -335,8 +355,8 @@ mod tests {
         assert!(line("50:text/plain:").is_none(), "no pattern");
         assert!(line("50:text/plain").is_none(), "no pattern field");
         let flagged = database(&["50:text/x-c++src:*.C:cs,newflag:newfeature:else\n"]);
-        assert_eq!(type_of(&flagged, ".C").as_deref(), Some("text/x-c++src"), "fields ignored");
-        assert_eq!(type_of(&flagged, ".c"), None, "and the flag kept");
+        assert_eq!(types(&flagged, ".C"), ["text/x-c++src"], "further fields ignored");
+        assert_eq!(types(&flagged, ".c"), ["-"], "and the flag kept");
     }
 
     #[test]
@@ -347,44 +367,60 @@ mod tests {
              60:a/two:*.foo\n50:a/one:*.foo\n50:text/x-makefile:Makefile\n\
              50:text/x-readme:README*\n50:text/troff:*.[1-9]\n",
         ]);
-        assert_eq!(type_of(&db, ".foo").as_deref(), Some("a/two"), "the biggest weight");
-        let tar = type_of(&db, ".tar.gz");
-        assert_eq!(tar.as_deref(), Some("application/x-compressed-tar"), "the longest");
-        assert_eq!(type_of(&db, ".gz").as_deref(), Some("application/gzip"), "only the shorter");
-        assert_eq!(type_of(&db, ".TAR.GZ"), tar, "without case");
-        assert_eq!(type_of(&db, ".GIF").as_deref(), Some("image/gif"), "IMAGE.GIF is a GIF");
-        assert_eq!(type_of(&db, ".C").as_deref(), Some("text/x-c++src"), "main.C is C++");
-        assert_eq!(type_of(&db, ".c").as_deref(), Some("text/x-csrc"), "main.c is C");
-        assert_eq!(type_of(&db, ".3").as_deref(), Some("text/troff"), "a set");
-        assert_eq!(type_of(&db, ".unknown"), None, "nothing registered");
-        assert_eq!(type_of(&db, "Makefile"), None, "a literal names a whole name");
-        assert_eq!(type_of(&db, "README.md"), None, "a glob not from a star names some");
+        assert_eq!(types(&db, ".foo"), ["a/two"], "the biggest weight");
+        assert_eq!(types(&db, ".tar.gz"), ["application/x-compressed-tar"], "the longest");
+        assert_eq!(types(&db, ".gz"), ["application/gzip"], "only the shorter");
+        assert_eq!(types(&db, ".TAR.GZ"), types(&db, ".tar.gz"), "without case");
+        assert_eq!(types(&db, ".GIF"), ["image/gif"], "IMAGE.GIF is a GIF");
+        assert_eq!(types(&db, ".C"), ["text/x-c++src"], "main.C is C++");
+        assert_eq!(types(&db, ".c"), ["text/x-csrc"], "main.c is C");
+        assert_eq!(types(&db, ".3"), ["text/troff"], "a set");
+        assert_eq!(types(&db, ".unknown"), ["-"], "nothing registered");
+        assert_eq!(types(&db, "Makefile"), ["-"], "a literal names a whole name");
+        assert_eq!(types(&db, "README.md"), ["-"], "a glob not from a star names some");
     }
 
     #[test]
-    fn an_extension_two_types_claim_or_glib_reads_otherwise_is_refused() {
+    fn each_type_two_patterns_or_the_readers_leave_is_a_type_the_file_may_have() {
         let twice = database(&["50:video/mp2t:*.ts\n50:text/vnd.trolltech.linguist:*.ts\n"]);
-        assert_eq!(twice.type_of(".ts"), refused(UNDECIDED), "two types, one pattern");
+        let both = ["text/vnd.trolltech.linguist", "video/mp2t"];
+        assert_eq!(types(&twice, ".ts"), both, "two types, one pattern");
         let folders = database(&["50:a/mine:*.gz\n", "50:application/gzip:*.gz\n"]);
-        assert_eq!(folders.type_of(".gz"), refused(UNDECIDED), "a user's type beside the system's");
+        assert_eq!(types(&folders, ".gz"), ["a/mine", "application/gzip"], "a user's beside");
         let weights = database(&["60:a/short:*.bz\n50:a/long:*.tar.bz\n"]);
-        assert_eq!(weights.type_of(".tar.bz"), refused(UNDECIDED), "GLib takes the longest first");
+        assert_eq!(types(&weights, ".tar.bz"), ["a/long", "a/short"], "GLib's longest first");
         let same = database(&["50:a/x:*.foo\n", "50:a/x:*.foo\n60:a/x:*oo\n"]);
-        assert_eq!(type_of(&same, ".foo").as_deref(), Some("a/x"), "one type, however found");
+        assert_eq!(types(&same, ".foo"), ["a/x"], "one type, however found");
+    }
+
+    #[test]
+    fn a_pattern_written_again_for_its_type_keeps_its_first_line_as_ubuntus_c_globs_need() {
+        let shipped =
+            database(&["50:text/x-c++src:*.C:cs\n50:text/x-c++src:*.C\n50:text/x-csrc:*.c:cs\n\
+             50:text/x-csrc:*.c\n"]);
+        assert_eq!(types(&shipped, ".c"), ["text/x-csrc"], "C, as GLib reads it");
+        assert_eq!(types(&shipped, ".C"), ["text/x-c++src"], "C++");
+        let both = database(&["50:a/flagged:*.C:cs\n", "50:a/plain:*.c\n"]);
+        assert_eq!(types(&both, ".C"), ["a/flagged", "a/plain"], "another type's plain glob");
+        let upper = database(&["50:a/upper:*.Z\n"]);
+        assert_eq!(types(&upper, ".Z"), ["a/upper"], "as written");
+        assert_eq!(types(&upper, ".z"), ["-", "a/upper"], "GLib's lower case misses it");
+        let weights = database(&["50:a/x:*.foo\n80:a/x:*.foo\n60:a/y:*oo\n"]);
+        assert_eq!(types(&weights, ".foo"), ["a/x", "a/y"], "the first weight kept");
     }
 
     #[test]
     fn a_more_important_folders_noglobs_deletes_the_types_globs_after_it() {
         let user = "0:image/gif:__NOGLOBS__\n50:image/gif:*.giff\n";
         let deleted = database(&[user, "50:image/gif:*.gif\n50:image/png:*.png\n"]);
-        assert_eq!(type_of(&deleted, ".giff").as_deref(), Some("image/gif"), "its own folder's");
-        assert_eq!(deleted.type_of(".gif"), refused(DELETED), "GLib still reads the system's");
-        assert_eq!(type_of(&deleted, ".png").as_deref(), Some("image/png"), "other types stay");
+        assert_eq!(types(&deleted, ".giff"), ["image/gif"], "its own folder's");
+        assert_eq!(types(&deleted, ".gif"), ["-", "image/gif"], "GLib still reads the system's");
+        assert_eq!(types(&deleted, ".png"), ["image/png"], "other types stay");
         let again =
             database(&["0:image/gif:__NOGLOBS__\n50:image/gif:*.gif\n", "50:image/gif:*.gif\n"]);
-        assert_eq!(type_of(&again, ".gif").as_deref(), Some("image/gif"), "GLib's answer too");
+        assert_eq!(types(&again, ".gif"), ["image/gif"], "GLib's answer too");
         let after = database(&["50:image/gif:*.gif\n", "0:image/gif:__NOGLOBS__\n"]);
-        assert_eq!(type_of(&after, ".gif").as_deref(), Some("image/gif"), "never a more important");
+        assert_eq!(types(&after, ".gif"), ["image/gif"], "never a more important folder's");
     }
 
     #[test]
@@ -423,7 +459,7 @@ mod tests {
         ) {
             let mut db = Database::default();
             db.add(Some(&globs2), Some(&listed), Some(&listed));
-            let _ignored = db.type_of(&extension);
+            let _ignored = db.types_of(&extension);
             let _ignored = db.lineage(&extension);
         }
 

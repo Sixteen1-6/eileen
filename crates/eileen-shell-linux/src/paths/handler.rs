@@ -15,6 +15,8 @@
 //! the `Removed Associations`, each folder's applying only to entries no earlier folder has. The
 //! default is the first installed application of a `Default Applications` line, else the first
 //! installed association; and the type's parents in `subclasses` are tried after it, in turn.
+//! An extension with more than one possible type (`mime`'s Traps) is answered only when each
+//! type opens with the same application.
 //!
 //! # Traps
 //!
@@ -65,6 +67,7 @@ const UNASSOCIATED: &str = "a default the type has no association with";
 const NOT_INSTALLED: &str = "an application whose program is not installed";
 const PASSED_OVER: &str = "an entry GLib passes over for another folder's";
 const TOO_MANY: &str = "more paths than one call walks";
+const UNDECIDED: &str = "an extension whose possible types open with different applications";
 
 /// A refusal of `what`, for `reason`.
 const fn refused(what: &'static str, reason: &'static str) -> PlatformError {
@@ -171,7 +174,10 @@ pub(super) fn handler(
         let subclasses = reader.text(&format!("{data}/mime/subclasses"), DATABASE)?;
         database.add(globs2.as_deref(), aliases.as_deref(), subclasses.as_deref());
     }
-    let Some(mime) = database.type_of(extension)? else { return Ok(None) };
+    let types = database.types_of(extension);
+    if types == [None] {
+        return Ok(None);
+    }
     let configs = (folders.config_home.iter().chain(&folders.config_dirs))
         .map(|folder| (folder.clone(), false));
     let datas = folders.data().map(|data| (format!("{data}/applications"), true));
@@ -179,10 +185,32 @@ pub(super) fn handler(
     for (folder, apps) in configs.chain(datas) {
         levels.push(reader.level(folder, apps, &folders.desktops)?);
     }
-    for mime in database.lineage(&mime) {
-        let lookup = Lookup { levels: &levels, database: &database, mime: &mime };
-        if let Some(app) = lookup.default(&mut reader)? {
-            return Ok(Some(FileHandler { program: app.program, command: app.command }));
+    let mut answers = Vec::new();
+    for mime in types {
+        let opens = match mime {
+            Some(mime) => opens_with(&mime, &levels, &database, &mut reader)?,
+            None => None,
+        };
+        answers.push(opens.map(|app| FileHandler { program: app.program, command: app.command }));
+    }
+    match answers.split_first() {
+        Some((first, rest)) if rest.iter().all(|other| other == first) => Ok(first.clone()),
+        _ => Err(refused("file type", UNDECIDED)),
+    }
+}
+
+/// The application a file of `mime` opens with: the type's default, else the first of its
+/// parents' in turn.
+fn opens_with(
+    mime: &str,
+    levels: &[Level],
+    database: &Database,
+    reader: &mut Reader<'_>,
+) -> Result<Option<Application>, PlatformError> {
+    for mime in database.lineage(mime) {
+        let lookup = Lookup { levels, database, mime: &mime };
+        if let Some(app) = lookup.default(reader)? {
+            return Ok(Some(app));
         }
     }
     Ok(None)

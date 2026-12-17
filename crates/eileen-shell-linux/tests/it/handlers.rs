@@ -213,6 +213,39 @@ fn a_type_with_no_application_of_its_own_takes_its_parents_and_aliases_count() {
 }
 
 #[test]
+fn an_extension_two_types_claim_is_answered_only_where_both_open_with_one_application() {
+    let session = Session::new("ties");
+    let globs2 = format!(
+        "{GLOBS2}50:application/json:*.json\n50:application/schema+json:*.json\n\
+         50:video/mp2t:*.ts\n50:text/vnd.trolltech.linguist:*.ts\n"
+    );
+    session.write("usr/share/mime/globs2", globs2);
+    session.write("usr/share/mime/subclasses", "application/schema+json application/json\n");
+    session.app("ed.desktop", "$BIN/ed %f", "application/json;").app(
+        "vi.desktop",
+        "$BIN/vi %f",
+        "video/mp2t;",
+    );
+    let cache = "[MIME Cache]\napplication/json=ed.desktop;\nvideo/mp2t=vi.desktop;\n\
+                 text/plain=ed.desktop\n";
+    session.write("usr/share/applications/mimeinfo.cache", cache);
+    assert_eq!(
+        session.handler(".json"),
+        session.runs("ed", "%f"),
+        "a subclass opens as its parent"
+    );
+    let reason = "an extension whose possible types open with different applications";
+    assert_eq!(session.handler(".ts"), refused("file type", reason), "a video or a translation");
+    let user = format!("{GLOBS2}50:application/x-mine:*.txt\n");
+    session.write("home/.local/share/mime/globs2", user);
+    assert_eq!(
+        session.handler(".txt"),
+        refused("file type", reason),
+        "the user's type opens with none"
+    );
+}
+
+#[test]
 fn where_glib_and_the_specification_read_otherwise_the_handler_is_refused() {
     let session = Session::new("readers");
     session.app("ed.desktop", "$BIN/ed %f", "text/plain;").app(
