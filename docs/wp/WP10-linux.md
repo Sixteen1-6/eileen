@@ -45,10 +45,9 @@ recorded here with its evidence when it holds:
   passed in #299's `Linux desktop` run 49053270839 (at 63249be), and those of `Apps` in #452's
   run 49992806175 (at 9894431), `OpenURI`'s handler case included; those of `SystemMemory` and
   `MachineProbe`, against the runner's machine and the lane's power daemons, are written and
-  pending. The lane
-  runs CI's `RecentSources` stage again, which does not count as the real service: that waits
-  for an app there that records openings through GTK's recent manager. `PathProbe` and
-  `SecretStore` (#111) have none yet.
+  pending. The lane runs CI's `RecentSources` stage again, which does not count as the real
+  service: that waits for an app there that records openings through GTK's recent manager.
+  `PathProbe` and `SecretStore` (#111) have none yet.
 - **L2.** S1-L on Ubuntu 26.04: the real microphone and speakers, mute and tray, one fast-path
   command, one barge-in, one brain answer and one Claude job, with latencies recorded.
 - **L3.** LINUX.md section 7 names its builds (`.deb`, then Flatpak; the Linux fleet; the Linux
