@@ -80,6 +80,9 @@ const PLAYER_CALL: &str = "media player";
 /// What the errors of the bus's name list name.
 const NAME_LIST: &str = "bus name list";
 
+/// A player that is not on the bus: an app that is gone or never existed.
+const GONE: DbusError = DbusError::NotFound { what: PLAYER_CALL };
+
 /// Why every action but `Status` is refused when `CanControl` is false.
 const NOT_CONTROLLABLE: &str = "the player cannot be controlled";
 
@@ -218,8 +221,14 @@ impl MprisSessions {
     ///   is a time that is not a finite number. Without a track id (and `SetPosition` never
     ///   takes the no-track path), it seeks by the distance from `Position`; with neither, it
     ///   is refused.
-    /// - A player that is not on the bus is [`DbusError::Unavailable`]; a session that is not
-    ///   an MPRIS player's bus name is [`DbusError::Invalid`].
+    /// - A player that is not on the bus, or leaves it before it answers, is
+    ///   [`DbusError::NotFound`], as `PlatformError::NotFound` is an app that is gone or never
+    ///   existed (the `MediaSessions` conformance suite's rule); a session that is not an MPRIS
+    ///   player's bus name is [`DbusError::Invalid`]. A player has left when the bus answers a
+    ///   call in its place and then confirms that its connection is gone: an error the player
+    ///   sends itself keeps its meaning whatever its name, but for a `ServiceUnknown` or
+    ///   `NoReply`, which zbus does not tell from the bus's, once the player has left too; a
+    ///   failure of the connection to the bus keeps its meaning.
     ///
     /// It returns once the player has answered. That the player acted shows in the next change
     /// a [`MprisWatch`] reports, as an action is confirmed on Windows (BUILD.md section 2.7).
@@ -230,19 +239,20 @@ impl MprisSessions {
                 detail: "not an MPRIS player's bus name".to_owned(),
             });
         }
-        let owner = name_owner(&self.conn, session)
-            .await?
-            .ok_or(DbusError::Unavailable { what: PLAYER_CALL })?;
-        let player = properties(&self.conn, &owner, PLAYER).await?;
+        let owner = name_owner(&self.conn, session).await?.ok_or(GONE)?;
+        let player = match get_all(&self.conn, &owner, PLAYER).await {
+            Ok(player) => player,
+            Err(error) => return Err(player_error(&self.conn, &owner, &error).await),
+        };
         let call = plan(action, &player)?;
         let failed = |error: zbus::Error| DbusError::from_zbus(PLAYER_CALL, &error);
         let proxy = PlayerProxy::builder(&self.conn)
-            .destination(owner)
+            .destination(&owner)
             .cache_properties(CacheProperties::No)
             .build()
             .await
             .map_err(failed)?;
-        match call {
+        let answer = match call {
             Call::Read => Ok(()),
             Call::Play => proxy.play().await,
             Call::Pause => proxy.pause().await,
@@ -251,8 +261,11 @@ impl MprisSessions {
             Call::Previous => proxy.previous().await,
             Call::Seek(offset) => proxy.seek(offset).await,
             Call::SetPosition(track, position) => proxy.set_position(&track, position).await,
+        };
+        match answer {
+            Ok(()) => Ok(()),
+            Err(error) => Err(player_error(&self.conn, &owner, &error).await),
         }
-        .map_err(failed)
     }
 
     /// Opens a [`MprisWatch`] on every player (`MediaSessions::subscribe`): each player's state,
@@ -260,6 +273,40 @@ impl MprisSessions {
     pub async fn subscribe(&self) -> Result<MprisWatch, DbusError> {
         MprisWatch::open(&self.conn).await
     }
+}
+
+/// What `error`, the failure of a call to the player `owner`, means. The bus answers a call in
+/// the player's place when the player has left: `ServiceUnknown` when it left before the call
+/// reached it, `NoReply` when it left with the call unanswered. Such an answer is [`GONE`] once
+/// the bus confirms that `owner`, a unique name and so never reused, has no connection; any
+/// other error keeps its meaning: the player's own, whatever its name (but those two, once it has
+/// left), a failure of the connection to the bus, and the bus's own errors for a player still
+/// there.
+async fn player_error(
+    conn: &Connection,
+    owner: &OwnedUniqueName,
+    error: &zbus::Error,
+) -> DbusError {
+    let meaning = DbusError::from_zbus(PLAYER_CALL, error);
+    if answered_in_its_place(error) && matches!(name_owner(conn, owner.as_str()).await, Ok(None)) {
+        GONE
+    } else {
+        meaning
+    }
+}
+
+/// Whether `error` can be the bus's answer in a player's place. zbus reads a reply whose name its
+/// `fdo` module defines, `ServiceUnknown` and `NoReply` among them, as `Error::FDO`, which keeps
+/// neither the reply nor its sender, so either of those two counts as the bus's; any other reply
+/// is `Error::MethodError`, whose sender says whether the bus sent it.
+fn answered_in_its_place(error: &zbus::Error) -> bool {
+    if let zbus::Error::FDO(fdo) = error {
+        return matches!(**fdo, zbus::fdo::Error::ServiceUnknown(_) | zbus::fdo::Error::NoReply(_));
+    }
+    let zbus::Error::MethodError(_, _, reply) = error else {
+        return false;
+    };
+    reply.header().sender().is_some_and(|sender| sender.as_str() == BUS)
 }
 
 /// The call `action` makes on a player whose `Player` properties are `player`, or why it is
@@ -348,7 +395,15 @@ async fn properties(
     owner: &OwnedUniqueName,
     interface: &str,
 ) -> Result<Properties, DbusError> {
-    let failed = |error: zbus::Error| DbusError::from_zbus(PLAYER_CALL, &error);
+    get_all(conn, owner, interface).await.map_err(|error| DbusError::from_zbus(PLAYER_CALL, &error))
+}
+
+/// One interface's properties on the player `owner`, failing as zbus reports it.
+async fn get_all(
+    conn: &Connection,
+    owner: &OwnedUniqueName,
+    interface: &str,
+) -> zbus::Result<Properties> {
     let reply = conn
         .call_method(
             Some(owner.as_str()),
@@ -357,9 +412,8 @@ async fn properties(
             "GetAll",
             &(interface,),
         )
-        .await
-        .map_err(failed)?;
-    reply.body().deserialize().map_err(failed)
+        .await?;
+    reply.body().deserialize()
 }
 
 /// The player `name`, read from its owner within [`READ_BOUND`] as a whole: its app's name and

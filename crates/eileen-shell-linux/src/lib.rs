@@ -60,8 +60,8 @@
 //!   three), live tests of this machine, and the autostart entry, the zone and the path probe (with
 //!   recorded `mountinfo`) over real trees a guard removes. D-Bus clients run on fakes on
 //!   `eileen-dbus-linux`'s private bus (feature `private-bus`, tests only) in paused time, and
-//!   [`LinuxShell`], [`component()`] and the probe's `watch` over `Bridge::on_private_bus`; the
-//!   desktop lane runs the shell and `watch` on real buses and times the facts against 200 ms.
+//!   [`LinuxShell`], its `ShellHost` suite (also on the fake), `watch` and [`component()`] on a
+//!   bridge to it; the desktop lane runs all but the last on real buses, the facts within 200 ms.
 //! - A bug here starts as a machine panel line or spoken hour the PC does not explain, a call the
 //!   desktop does not honour, or a path classified under a name the kernel does not give it.
 //!
