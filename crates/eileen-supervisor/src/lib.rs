@@ -48,10 +48,9 @@
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-supervisor`.
-//! - Layers: unit tests for the watch logic and the Linux `/proc` and `sock_diag` parsers
-//!   (property tests too); process tests that run the test binary again as a helper child (Job
-//!   Object semantics on Windows, sessions, process groups and parent death on Linux, stderr
-//!   forwarding on both, real pipes, Unix sockets and loopback clients for `ipc`).
+//! - Layers: unit and property tests for the watch logic and Linux's `/proc` parsers; process
+//!   tests that run the test binary again as a helper child (Job Objects on Windows, sessions,
+//!   groups and parent death on Linux, stderr on both, real pipes and sockets for `ipc`).
 //! - A bug here starts as an orphaned process after Eileen exits, or a restart storm.
 //!
 //! # Traps

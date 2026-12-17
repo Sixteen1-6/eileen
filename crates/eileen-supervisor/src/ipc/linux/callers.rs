@@ -147,8 +147,9 @@ fn filetime_of(ticks: u64, per_second: u64, boot: u64, wall: u64) -> u64 {
 
 /// Writes `bytes` to a new file of mode 0600 beside `path`, synced, and renames it over `path`.
 /// The file is made with `O_EXCL` and `O_NOFOLLOW`, so it is never an existing file or a link
-/// another process put there, and its mode is set after it is made, so the umask and a default
-/// ACL on the folder take nothing from it and add nothing to it. It also gets the sticky bit,
+/// another process put there, and its mode is set again once it is made, so the umask takes
+/// nothing from it, and an ACL it takes from the folder's default one grants nothing past the
+/// mode, whose group bits are that ACL's mask. It also gets the sticky bit,
 /// which the XDG Base Directory specification gives a file in the runtime folder that must not
 /// be cleaned up. The folder is not checked: a token belongs in a folder only the user can
 /// write, which the caller makes.
