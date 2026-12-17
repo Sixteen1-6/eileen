@@ -115,7 +115,7 @@
 //! deadline from the call's start; past either it answers `Unavailable` at once, the registration
 //! going on, and a late answer stands. When the watcher answers with an error, there but saying
 //! no, or does not answer within the connection's method timeout, the holder registers again
-//! after [`TraySettings::retry_after`]'s next wait, by default 30 s, doubling to 10 minutes; a
+//! after [`TraySettings::retry_after`]'s next wait, by default 30 s, doubling up to 10 minutes; a
 //! new owner of the name is asked at once and starts the waits over. One registration is under
 //! way at most. Meanwhile the item is on the bus with each call's state, which no host shows,
 //! and the calls answer `Unavailable`, as while there is no watcher. A menu item the
