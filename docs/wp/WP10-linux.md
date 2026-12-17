@@ -631,18 +631,11 @@ tests it on top of `main`, so it need not be up to date with `main`, only free o
 it: those below that conflict with `main` need `main` merged in first. D91 gives the owner's
 review time to WP12 first. Of the pull requests the list of 2026-12-13 named, #196, #198, #200,
 #202 and #203 have merged (their lines above), #201 closed on 2026-12-13 for #307, and
-Dependabot's #166 and #207 on 2026-12-16; #290, opened since, closed on 2026-12-17 for #456.
+Dependabot's #166 and #207 on 2026-12-16; #290, opened since, closed on 2026-12-17 for #456;
+and #460 (`wp10/path-probe-handler`), opened since, merged on 2026-12-17 as 55ed3fa (its line
+above).
 
 - WP10's own, not in the merge queue:
-  - #460 (`wp10/path-probe-handler`, draft, into `main` since #449 merged, which it conflicts
-    with): `LinuxPathProbe::handler`, the default application for a file's extension, from
-    shared-mime-info's `globs2`, `aliases` and `subclasses` and the `mimeapps.list` files in the
-    specification's order, refused where GLib and the specifications answer differently, which
-    turns on the `PathProbe` suite's four `handler` cases. It changes 1048 lines of non-test Rust,
-    about twice the guide of 500, and its description asks the owner to accept that or to take
-    `paths/mime.rs` ahead of it on its own, so it is not queued: the call is the owner's. Its
-    branch builds on #449's branch at 0475851, before #449's last merge of `main`, so it merges
-    `main` in first.
   - #457 (`wp10/cli-wire-shell-linux`, draft, into `main`, which it conflicts with in this file):
     the amendment that wires #455's shell component into `eileen run` on Linux, in WP2's
     `eileen-cli` (`wiring.rs`'s `platform_components` and the crate's Linux target table) and one
@@ -670,12 +663,12 @@ Dependabot's #166 and #207 on 2026-12-16; #290, opened since, closed on 2026-12-
     conflicts with) changes those signatures in `eileen-platform`, as BUILD.md section 3.4 says
     since #76; when the two merge is the owner's call.
 - WP10's amendments, each the owner's to review (AGENTS.md rule 8):
-  - #264 (`wp10/ci-ubuntu-2404`, ready, into `main`, which it conflicts with in this file):
-    section 4.6, with 4.7 and 4b.3: `ci.yml`'s `logic-linux` names `ubuntu-26.04`, and a new job,
-    `logic-linux-2404`, runs the same tests and doc tests on `ubuntu-24.04`, for acceptance 1's
-    both images at one head. Its last CI run, 49064588381 at 774cf80 (2026-12-13), passed,
-    `logic-linux-2404` among its jobs; none has run at its head, 62b1a05, which merges `main` at
-    0eb81fc.
+  - #264 (`wp10/ci-ubuntu-2404`, ready, into `main`, free of conflicts with it since it merged
+    `main` at 55ed3fa): section 4.6, with 4.7 and 4b.3: `ci.yml`'s `logic-linux` names
+    `ubuntu-26.04`, and a new job, `logic-linux-2404`, runs the same tests and doc tests on
+    `ubuntu-24.04`, for acceptance 1's both images at one head. Its CI runs 49064588381 at
+    774cf80 (2026-12-13) and 50117894911 at 727bb18 (2026-12-17, with `main` at 6abe75b merged
+    in) passed, `logic-linux-2404` among their jobs.
   - #205 (`wp10/tzif-fuzz-row`, draft, into `main`, which it conflicts with in `fuzz/Cargo.toml`):
     section 4.7's rows, and section 6.12's Owns list and acceptance 4, for WP10's five newer Linux
     fuzz targets, `linux_tzif`, `thumbnail_text`, `linux_uevent`, `linux_proc_stat` and
@@ -1110,7 +1103,8 @@ below).
     under 200 ms on a real Ubuntu desktop, which neither WSL2, where they take about 1 ms
     (Measured, below), nor the hosted runner is.
   - Advanced by: #264, the amendment that runs the Linux tests on `ubuntu-24.04` too in the pull
-    request lane, whose last run, 49064588381 at 774cf80 (2026-12-13), passed them on both images.
+    request lane, whose runs 49064588381 at 774cf80 (2026-12-13) and 50117894911 at 727bb18
+    (2026-12-17) passed them on both images.
 - Acceptance 2 (L1), partial.
   - Passes, against fake services in CI: every L1 backend but `SecretStore` runs its trait's
     conformance suite (LINUX.md section 6) in `logic-linux` (run 50107321285), over fake services
@@ -2572,10 +2566,10 @@ Not yet verified:
   `ubuntu-24.04`, so 24.04 is no longer checked on each pull request. Run 49039219751 at ad0201d
   (2026-12-12) ran on 26.04 too. `wp10/ci-ubuntu-2404`, an amendment of `ci.yml` (WP0's), runs
   both: `logic-linux` on `ubuntu-26.04` and the tests again in `logic-linux-2404` on
-  `ubuntu-24.04`. Its run 49064588381 at 774cf80 (2026-12-13) passed both jobs. Acceptance 1's two
-  images hold once it merges and a run of `main` shows both jobs green at one head, since an item
-  passes only when `main` shows it (Acceptance records); that run is its evidence, and this file
-  records it then.
+  `ubuntu-24.04`. Its runs 49064588381 at 774cf80 (2026-12-13) and 50117894911 at 727bb18
+  (2026-12-17) passed both jobs. Acceptance 1's two images hold once it merges and a run of
+  `main` shows both jobs green at one head, since an item passes only when `main` shows it
+  (Acceptance records); that run is its evidence, and this file records it then.
 - The L2 pieces on a real desktop. To verify on Ubuntu 26.04, attended: that GNOME's
   `AppIndicator` extension is on by default and honours `ItemIsMenu`, and that Breeze names the
   muted microphone icon as Adwaita does (#110); the shortcuts holder against GNOME 50's portal
