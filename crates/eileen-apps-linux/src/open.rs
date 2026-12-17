@@ -76,7 +76,8 @@
 //! A failed request or call is a [`DbusError`], and so is an address, a URI or a desktop file ID
 //! refused before it. The path and the file it names fail as the crate's other local files do,
 //! with a [`FileError`]; [`OpenError`] holds one or the other. None carries the address, the URI
-//! or the path, nor a service's message text.
+//! or the path, nor a service's message text, nor an error name an app chose in answer to
+//! `Activate` or `Open` ([`DbusError::from_app`]).
 //!
 //! [openuri]: https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.OpenURI.html
 //! [request]: https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Request.html
@@ -266,7 +267,7 @@ impl Opener {
                 &body,
             )
             .await
-            .map_err(|error| DbusError::from_zbus(OPEN_CALL, &error))?;
+            .map_err(|error| DbusError::from_app(OPEN_CALL, &error))?;
         Ok(())
     }
 
@@ -286,7 +287,7 @@ impl Opener {
                 &body,
             )
             .await
-            .map_err(|error| DbusError::from_zbus(ACTIVATE_CALL, &error))?;
+            .map_err(|error| DbusError::from_app(ACTIVATE_CALL, &error))?;
         self.process_id(&reply).await
     }
 
