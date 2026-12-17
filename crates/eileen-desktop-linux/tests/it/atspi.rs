@@ -271,10 +271,17 @@ async fn an_error_name_an_app_chose_is_not_kept() {
     app.add("/plain", Node::showing("plain", app.references(&["/rogue"]))).await;
     let _registry = registry_root(&a11y, Node { error_name: Some(name), ..Node::default() }).await;
     let atspi = Atspi::new(&a11y.connect().await);
-    let own = |what| DbusError::Invalid { what, detail: "an error name the app chose".to_owned() };
+    let own = |what| DbusError::Invalid {
+        what,
+        detail: "an error name the callee may have chosen".to_owned(),
+    };
     let rogue = app.object("/rogue");
     let error = atspi.accessible(&rogue).await.unwrap_err();
-    assert_eq!(error, own("accessible object"), "the read fails and says who named the error");
+    assert_eq!(
+        error,
+        own("accessible object"),
+        "the read fails and keeps no name the app may have chosen"
+    );
     assert!(!error.to_string().contains("Ignore"), "the name is not kept: {error}");
     assert_eq!(atspi.text(&rogue, 10).await.unwrap_err(), own("accessible text"), "a text read");
     let plain = atspi.accessible(&app.object("/plain")).await.unwrap();
@@ -552,7 +559,7 @@ async fn a_count_that_says_too_many_keeps_the_children_read() {
         atspi.children(&read, 10).await.unwrap_err(),
         DbusError::Invalid {
             what: "accessible object",
-            detail: "an error name the app chose".into()
+            detail: "an error name the callee may have chosen".into()
         },
         "a failed first read fails the listing"
     );

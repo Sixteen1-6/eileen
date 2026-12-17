@@ -29,7 +29,7 @@
 //! Players differ from the specification in small ways, and the reads take each difference
 //! they can use (the `value` module). A player's text, its app's name included, is untrusted:
 //! it stays `Untrusted` inside this crate, it is sanitized before it enters a `MediaState`, and
-//! errors never carry it.
+//! errors never carry it, nor an error name the player chose ([`DbusError::from_app`]).
 
 mod value;
 mod watch;
@@ -234,7 +234,10 @@ impl MprisSessions {
     ///   call in its place and then confirms that its connection is gone: an error the player
     ///   sends itself keeps its meaning whatever its name, but for a `ServiceUnknown` or
     ///   `NoReply`, which zbus does not tell from the bus's, once the player has left too; a
-    ///   failure of the connection to the bus keeps its meaning.
+    ///   failure of the connection to the bus keeps its meaning. A reply's name that
+    ///   [`DbusError::from_error_name`] does not know, which the player may have chosen, is not
+    ///   kept: the error is [`DbusError::Invalid`] with the detail "an error name the callee may
+    ///   have chosen".
     ///
     /// It returns once the player has answered. That the player acted shows in the next change
     /// a [`MprisWatch`] reports, as an action is confirmed on Windows (BUILD.md section 2.7).
@@ -295,7 +298,7 @@ async fn player_error(
     owner: &OwnedUniqueName,
     error: &zbus::Error,
 ) -> DbusError {
-    let meaning = DbusError::from_zbus(PLAYER_CALL, error);
+    let meaning = DbusError::from_app(PLAYER_CALL, error);
     if answered_in_its_place(error) && matches!(name_owner(conn, owner.as_str()).await, Ok(None)) {
         GONE
     } else {
@@ -444,7 +447,7 @@ async fn properties(
     owner: &OwnedUniqueName,
     interface: &str,
 ) -> Result<Properties, DbusError> {
-    get_all(conn, owner, interface).await.map_err(|error| DbusError::from_zbus(PLAYER_CALL, &error))
+    get_all(conn, owner, interface).await.map_err(|error| DbusError::from_app(PLAYER_CALL, &error))
 }
 
 /// One interface's properties on the player `owner`, failing as zbus reports it.
