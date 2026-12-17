@@ -107,6 +107,21 @@ impl GitRepo {
         &self.base
     }
 
+    /// The content of a file at the base commit, or `None` when it does not exist there.
+    pub(crate) fn read_base(&self, path: &str) -> Result<Option<String>, RepoError> {
+        self.read_at(&self.base, path)
+    }
+
+    fn read_at(&self, commit: &str, path: &str) -> Result<Option<String>, RepoError> {
+        let object = format!("{commit}:{path}");
+        let exists = self.git(&["cat-file", "-e", &object])?;
+        if !exists.status.success() {
+            return Ok(None);
+        }
+        let output = self.git_ok(&["cat-file", "blob", &object], &[0])?;
+        Ok(Some(stdout_text(&output).replace("\r\n", "\n")))
+    }
+
     fn resolve(&self, rev: &str, role: &str) -> Result<String, RepoError> {
         let spec = format!("{rev}^{{commit}}");
         let output = self.git(&["rev-parse", "--verify", "--quiet", spec.as_str()])?;
@@ -158,9 +173,15 @@ impl GitRepo {
     }
 }
 
-/// A patch can fill a pipe before git exits. Capture both streams in unlinked files so
-/// polling the child never blocks on a write or on a helper holding a pipe open.
 fn git_output(command: &mut Command) -> io::Result<Output> {
+    bounded_output(command, GIT_TIMEOUT_MS)
+}
+
+/// Run a command to its end within `timeout_ms`, killing it past that. A patch can fill a
+/// pipe before git exits, so both streams go to unlinked files: polling the child never
+/// blocks on a write or on a helper holding a pipe open. Portable where `timeout(1)` is not:
+/// the macOS runner has none.
+pub(crate) fn bounded_output(command: &mut Command, timeout_ms: u64) -> io::Result<Output> {
     let stdout = capture_file()?;
     let stderr = capture_file()?;
     let mut child = command
@@ -168,7 +189,7 @@ fn git_output(command: &mut Command) -> io::Result<Output> {
         .stdout(stdout.try_clone()?)
         .stderr(stderr.try_clone()?)
         .spawn()?;
-    let status = wait_for_git(&mut child, &RealClock)?;
+    let status = wait_for_git(&mut child, &RealClock, timeout_ms)?;
     Ok(Output { status, stdout: captured(stdout)?, stderr: captured(stderr)? })
 }
 
@@ -194,8 +215,8 @@ fn captured(mut file: File) -> io::Result<Vec<u8>> {
 }
 
 /// Even a local diff may have to fetch missing blobs in a partial clone.
-fn wait_for_git(child: &mut Child, clock: &dyn Clock) -> io::Result<ExitStatus> {
-    let result = poll_git(child, clock, GIT_TIMEOUT_MS);
+fn wait_for_git(child: &mut Child, clock: &dyn Clock, timeout_ms: u64) -> io::Result<ExitStatus> {
+    let result = poll_git(child, clock, timeout_ms);
     if result.is_err() {
         // Reap with a separate deadline even if git exited while we were killing it.
         let killed = child.kill();
@@ -225,13 +246,7 @@ fn poll_git(child: &mut Child, clock: &dyn Clock, timeout_ms: u64) -> io::Result
 
 impl Repo for GitRepo {
     fn read_head(&self, path: &str) -> Result<Option<String>, RepoError> {
-        let object = format!("{}:{path}", self.head);
-        let exists = self.git(&["cat-file", "-e", &object])?;
-        if !exists.status.success() {
-            return Ok(None);
-        }
-        let output = self.git_ok(&["cat-file", "blob", &object], &[0])?;
-        Ok(Some(stdout_text(&output).replace("\r\n", "\n")))
+        self.read_at(&self.head, path)
     }
 
     fn list_dirs_head(&self, dir: &str) -> Result<Vec<String>, RepoError> {
@@ -456,7 +471,8 @@ mod tests {
             .spawn()
             .expect("git starts");
         let clock = ManualClock::new(0);
-        let error = wait_for_git(&mut child, &clock).expect_err("the input never ends");
+        let error =
+            wait_for_git(&mut child, &clock, GIT_TIMEOUT_MS).expect_err("the input never ends");
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         assert_eq!(clock.mono_ms(), GIT_TIMEOUT_MS);
         let status = child.try_wait().expect("read exit status").expect("git has exited");

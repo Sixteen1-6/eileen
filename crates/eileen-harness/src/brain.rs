@@ -74,6 +74,7 @@ struct Turn {
     until: Instant,
     calls: BTreeMap<String, Instant>,
     awaiting_init: bool,
+    last_retry: u32,
     replacement: Replacement,
 }
 
@@ -91,6 +92,7 @@ impl Turn {
             until: Instant::now() + SILENCE,
             calls: BTreeMap::new(),
             awaiting_init: true,
+            last_retry: 0,
             replacement: Replacement::None,
         }
     }
@@ -104,6 +106,14 @@ impl Turn {
         match line {
             Line::Control(_) | Line::Unknown { .. } | Line::Malformed { .. } => return,
             Line::Init(_) => self.awaiting_init = false,
+            // A retry counts as work only while its attempt rises within the CLI's own limit,
+            // so the CLI's retries, not a repeated or replayed line, bound how long it lasts.
+            Line::ApiRetry(retry) => {
+                if retry.attempt <= self.last_retry || retry.attempt > retry.max_retries {
+                    return;
+                }
+                self.last_retry = retry.attempt;
+            }
             Line::Assistant(blocks) => {
                 for block in blocks {
                     if let Block::ToolUse(call) = block
@@ -276,7 +286,9 @@ impl BrainBackend for ClaudeBrain {
                     self.active = None;
                     return Some(BrainEvent::Exited { which, instance, code });
                 }
-                Output::Line { line, .. } => match active.on_line(line) {
+                // A brain gives only its exit for a failed check (section 3.3.8).
+                Output::Refused(_) => {}
+                Output::Line(line) => match active.on_line(line) {
                     Ok(Some(event)) => return Some(event),
                     Ok(None) => {}
                     Err(reason) => active.cli.refuse(reason).await,
@@ -534,5 +546,31 @@ mod tests {
         advance(Duration::from_secs(20)).await;
         turn.progress(&Line::Unknown { kind: "keep_alive".to_owned() }, tool_timeout);
         assert_eq!(turn.until, until, "unrelated output cannot keep the turn alive");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_retry_line_restarts_the_silence_interval() {
+        let mut turn = Turn::new(TurnId::from_parts(1, 1));
+        let line = parse(
+            br#"{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":2000,"error_status":429,"error":"rate_limit"}"#,
+            &Redactor::new(),
+        );
+        advance(Duration::from_secs(20)).await;
+        turn.progress(&line, Duration::from_secs(150));
+        assert_eq!(
+            turn.until,
+            Instant::now() + Duration::from_secs(30),
+            "the CLI is still at work"
+        );
+        let until = turn.until;
+        advance(Duration::from_secs(20)).await;
+        turn.progress(&line, Duration::from_secs(150));
+        assert_eq!(turn.until, until, "the same attempt again is no progress");
+        let over = parse(
+            br#"{"type":"system","subtype":"api_retry","attempt":11,"max_retries":10,"retry_delay_ms":2000,"error":"rate_limit"}"#,
+            &Redactor::new(),
+        );
+        turn.progress(&over, Duration::from_secs(150));
+        assert_eq!(turn.until, until, "nor an attempt past the CLI's own limit");
     }
 }

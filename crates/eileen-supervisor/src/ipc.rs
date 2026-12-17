@@ -1,0 +1,401 @@
+//! The pipes between Eileen's processes (BUILD.md sections 2.12 and 3.1, decision D86): a
+//! server that owns a pipe's name from its first instance, and one connection with the process
+//! id of each end; and the caller checks' facts: the other end's process opened once
+//! ([`Peer`]), the owner of a loopback connection ([`tcp_client_pid`]), and token files only
+//! the user can open ([`write_user_only`]). The module reports facts and decides nothing: which caller a role or an
+//! endpoint accepts is the runtime's decision over those facts.
+//!
+//! The types exist on every OS, so the runtime, the speech process and the shim call them with
+//! no `cfg`. Off Windows every constructor answers [`IpcError::Unsupported`], so no build
+//! accepts a caller it could not check; the Linux forms (LINUX.md section 5) come later behind
+//! the same names.
+//!
+//! A pipe is made as its first instance, with remote clients rejected and a DACL that grants
+//! only the current user. The DACL belongs to the pipe, so every later instance has it. That
+//! keeps another process from holding the name before the core starts, and nothing more: the
+//! user cannot be denied the right to add instances, so any process of the user can add one
+//! later and catch a client. Every client therefore reads [`PipeConn::server_pid`] and checks
+//! that process before it sends anything.
+//!
+//! # Invariants
+//!
+//! - A pipe is made only as its first instance, with a protected DACL whose one ACE allows the
+//!   current user (`tests::ipc::win::bind_refuses_a_name_that_exists`,
+//!   `tests::ipc::win::the_pipe_grants_only_the_current_user`), and with remote clients
+//!   rejected, which no test shows: only a client that reaches the pipe through the SMB
+//!   server would.
+//! - [`PipeServer::accept`] hands a connection over only once the instance that listens in its
+//!   place exists; when that instance cannot be made it says so and keeps the connection for
+//!   the next call (`tests::ipc::win::an_instance_listens_while_connections_are_open`,
+//!   `tests::ipc::win::a_next_instance_that_cannot_be_made_is_an_error_and_keeps_the_connection`).
+//! - A connection names the process at each end
+//!   (`tests::ipc::win::a_connection_names_the_process_at_each_end`).
+//! - A [`Peer`] is never a process created after its connection's moment, nor one that cannot
+//!   be opened (`tests::callers::win::a_process_created_after_the_connection_is_refused`,
+//!   `tests::callers::win::a_process_that_cannot_be_opened_is_refused`).
+//! - A loopback connection's owner is its client's process
+//!   (`tests::callers::win::the_owner_of_a_loopback_connection_is_named`), and a token file
+//!   is replaced whole by one only the user can open
+//!   (`tests::callers::win::a_token_file_is_replaced_by_one_only_the_user_can_open`).
+//! - Off Windows every constructor and check answers [`IpcError::Unsupported`]
+//!   (`tests::ipc::every_call_answers_unsupported_off_windows`,
+//!   `tests::callers::every_caller_check_answers_unsupported_off_windows`).
+//!
+//! # Traps
+//!
+//! - Between a client's connect and the `accept` that makes the next instance, no instance of
+//!   the server's listens, so a client can find the pipe busy, or reach another process's
+//!   instance. [`PipeConn::connect`] never waits: the caller retries under its own deadline.
+//! - A client that connects before `accept` is called is stamped when `accept` sees it, so a
+//!   server keeps a task in `accept` for as long as it lives.
+//! - [`PipeServer::bind`] and [`PipeConn::connect`] need a tokio runtime with I/O. Outside a
+//!   runtime they answer [`IpcError::NoRuntime`]; in a runtime without I/O tokio panics.
+//! - A client that leaves before `accept` runs is handed over as a connection that reads
+//!   nothing: tokio takes such a client for a connected one.
+//! - The module logs nothing. Its errors go to the caller, which logs them and raises the
+//!   incident for a pipe that cannot make its next instance.
+
+use std::io;
+use std::net::SocketAddrV4;
+use std::path::Path;
+use std::pin::Pin;
+use std::task::{Context, Poll};
+
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+
+mod jobs;
+#[cfg(not(windows))]
+mod other;
+#[cfg(windows)]
+mod win;
+
+#[cfg(not(windows))]
+use other as sys;
+#[cfg(windows)]
+use win as sys;
+
+pub(crate) use jobs::JobEntry;
+pub use jobs::{JobKey, Jobs, PeerFacts};
+
+/// The longest pipe name [`PipeServer::bind`] and [`PipeConn::connect`] take, in bytes. Windows
+/// allows 256 characters for the whole path; Eileen's names are a fixed word and an id.
+pub const MAX_PIPE_NAME: usize = 128;
+
+/// Why a pipe call failed.
+#[derive(Debug, thiserror::Error)]
+pub enum IpcError {
+    /// This OS has no pipes or caller checks yet, so nothing is served and nothing accepted.
+    #[error("pipes and caller checks are not built for this OS")]
+    Unsupported,
+    /// The call was made outside a tokio runtime, which a pipe joins to be read and written.
+    #[error("a pipe needs a tokio runtime with I/O, and none is entered")]
+    NoRuntime,
+    /// The name is empty, longer than [`MAX_PIPE_NAME`], or holds a character other than an
+    /// ASCII letter, a digit, `-` or `_`, so it could name something other than one pipe. A
+    /// dot is refused too: Windows drops trailing dots and resolves `.` and `..` before the
+    /// pipe file system sees the path.
+    #[error("not a pipe name")]
+    BadName,
+    /// A pipe of this name already exists, so another process holds the name.
+    #[error("the pipe {name} already exists")]
+    NameTaken {
+        /// The name asked for.
+        name: String,
+    },
+    /// A client is connected, but the instance that would listen in its place could not be
+    /// made. The server keeps the connection and hands it over once a later
+    /// [`PipeServer::accept`] makes that instance.
+    #[error("the pipe {name} could not make its next instance ({call}): {source}")]
+    NextInstance {
+        /// The pipe's name.
+        name: String,
+        /// The OS call that failed.
+        call: &'static str,
+        /// The OS's error.
+        source: io::Error,
+    },
+    /// No pipe of this name exists.
+    #[error("no pipe named {name} exists")]
+    NoServer {
+        /// The name asked for.
+        name: String,
+    },
+    /// The pipe exists, but every instance of it holds a connection.
+    #[error("every instance of the pipe {name} is busy")]
+    Busy {
+        /// The name asked for.
+        name: String,
+    },
+    /// The process at the other end could not be opened: it has exited, or it is not one the
+    /// user may query. Either way it cannot be checked, so it is refused.
+    #[error("the process {pid} at the other end could not be opened: {source}")]
+    PeerGone {
+        /// Its process id.
+        pid: u32,
+        /// The OS's error.
+        source: io::Error,
+    },
+    /// The process that holds the id now was created after the connection was made, so it
+    /// took over the id of the process that connected, which has exited.
+    #[error(
+        "the process {pid} was created after the connection, so it is not the one that made it"
+    )]
+    PeerTooNew {
+        /// Its process id.
+        pid: u32,
+    },
+    /// Any other failure of an OS call.
+    #[error("{call} failed: {source}")]
+    Os {
+        /// The OS call that failed.
+        call: &'static str,
+        /// The OS's error.
+        source: io::Error,
+    },
+}
+
+/// A moment on the system's clock, read when a connection was accepted or made. It exists to
+/// be compared with a process's creation time, which tells the process that connected from a
+/// later one that took over its process id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Moment(u64);
+
+impl Moment {
+    /// The system's clock now. A loopback server reads it when it accepts a connection, to
+    /// open the process behind it with [`Peer::open`].
+    #[must_use]
+    pub fn now() -> Self {
+        sys::now()
+    }
+
+    /// The moment `filetime`, for a test that compares it with a process's creation time.
+    #[cfg(all(windows, test))]
+    pub(crate) const fn from_filetime(filetime: u64) -> Self {
+        Self(filetime)
+    }
+
+    /// The moment as Windows counts file times: 100 ns steps since 1601-01-01 UTC, the unit
+    /// in which the OS reports when a process was created.
+    #[must_use]
+    pub const fn as_filetime(self) -> u64 {
+        self.0
+    }
+}
+
+/// The full path of the pipe `name`, or [`IpcError::BadName`]. A name with a separator, a
+/// wildcard or a device prefix never reaches the OS.
+#[cfg(any(windows, test))]
+pub(crate) fn pipe_path(name: &str) -> Result<String, IpcError> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+    if name.is_empty() || name.len() > MAX_PIPE_NAME || !name.chars().all(plain) {
+        return Err(IpcError::BadName);
+    }
+    Ok(format!(r"\\.\pipe\{name}"))
+}
+
+/// What each OS's connection gives [`PipeConn`]: one shape, checked by the compiler, whether
+/// or not the OS has pipes yet.
+trait Connection: AsyncRead + AsyncWrite + Unpin {
+    fn client_pid(&self) -> Result<u32, IpcError>;
+    fn server_pid(&self) -> Result<u32, IpcError>;
+    fn since(&self) -> Moment;
+}
+
+/// The serving side of one pipe. It owns the name from the pipe's first instance and, until it
+/// is dropped, hands no connection over before an instance exists for the next client.
+#[derive(Debug)]
+pub struct PipeServer {
+    inner: sys::Server,
+}
+
+impl PipeServer {
+    /// Makes `\\.\pipe\<name>` as the pipe's first instance, with remote clients rejected and
+    /// a DACL that grants only the current user. Fails with [`IpcError::NameTaken`] when a
+    /// pipe of that name exists. Call it inside a tokio runtime with I/O, which the pipe joins:
+    /// outside one it answers [`IpcError::NoRuntime`].
+    pub fn bind(name: &str) -> Result<Self, IpcError> {
+        sys::Server::bind(name, None).map(|inner| Self { inner })
+    }
+
+    /// [`PipeServer::bind`] with the pipe held to `max_instances`, the way a test brings about
+    /// a next instance that cannot be made.
+    #[cfg(all(windows, test))]
+    pub(crate) fn bind_limited(name: &str, max_instances: usize) -> Result<Self, IpcError> {
+        sys::Server::bind(name, Some(max_instances)).map(|inner| Self { inner })
+    }
+
+    /// Waits for the next client, makes the instance that listens in its place, with the same
+    /// DACL, and only then hands the connection over.
+    ///
+    /// When that instance cannot be made it returns [`IpcError::NextInstance`] and keeps the
+    /// connection: the caller reports the error, waits a little and calls `accept` again,
+    /// which tries the instance again before it does anything else. So a server whose caller
+    /// keeps calling never stops listening without saying so.
+    ///
+    /// A client that leaves before it is accepted is no error: it is handed over as a
+    /// connection that reads nothing and whose writes fail, so no bytes reach whichever
+    /// process now has its id.
+    ///
+    /// The wait for a client has no deadline of its own, because a server listens for as long
+    /// as it lives. The future is cancel safe: dropping it loses no connection.
+    pub async fn accept(&mut self) -> Result<PipeConn, IpcError> {
+        self.inner.accept().await.map(|inner| PipeConn { inner })
+    }
+
+    /// Whether the DACL of the instance that listens now grants only the current user.
+    #[cfg(all(windows, test))]
+    pub(crate) fn grants_only_user(&self) -> Result<bool, IpcError> {
+        self.inner.grants_only_user()
+    }
+}
+
+/// One connection of a pipe, from [`PipeServer::accept`] or [`PipeConn::connect`]. It reads and
+/// writes bytes; the protocol on them belongs to the crate that owns the pipe.
+#[derive(Debug)]
+pub struct PipeConn {
+    inner: sys::Conn,
+}
+
+impl PipeConn {
+    /// Connects to `\\.\pipe\<name>` without waiting: [`IpcError::NoServer`] when no such pipe
+    /// exists, [`IpcError::Busy`] when every instance holds a connection. The caller owns the
+    /// retry and its deadline. Call it inside a tokio runtime with I/O: outside one it answers
+    /// [`IpcError::NoRuntime`] before it opens anything.
+    ///
+    /// The other end is whichever process owns the instance that answered, which need not be
+    /// the one that made the pipe: check [`PipeConn::server_pid`] before sending anything.
+    pub fn connect(name: &str) -> Result<Self, IpcError> {
+        sys::Conn::connect(name).map(|inner| Self { inner })
+    }
+
+    /// The process id of the client end, as the OS recorded it when the client connected.
+    pub fn client_pid(&self) -> Result<u32, IpcError> {
+        self.inner.client_pid()
+    }
+
+    /// The process id of the server end: the process that made this instance of the pipe.
+    pub fn server_pid(&self) -> Result<u32, IpcError> {
+        self.inner.server_pid()
+    }
+
+    /// The moment this connection was accepted or made. A caller check refuses a process
+    /// created after it.
+    #[must_use]
+    pub fn since(&self) -> Moment {
+        self.inner.since()
+    }
+}
+
+impl AsyncRead for PipeConn {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for PipeConn {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.get_mut().inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
+    }
+}
+
+/// The process at the other end of a connection, opened once, so its id cannot pass to
+/// another process while the caller checks it.
+#[derive(Debug)]
+pub struct Peer {
+    pid: u32,
+    inner: sys::Peer,
+}
+
+impl Peer {
+    /// Opens process `pid` with query access, and refuses it with [`IpcError::PeerTooNew`]
+    /// when it was created after `since`, the moment its connection was accepted or made: such
+    /// a process took over the id of one that connected and has since exited. A process that
+    /// cannot be opened is [`IpcError::PeerGone`]. The check holds for as long as the [`Peer`]
+    /// lives, since an open process keeps its id.
+    ///
+    /// Windows stamps a process's creation with its coarse clock, which moves once a tick
+    /// (about 15.6 ms), so a process that took over the id within the tick before `since`
+    /// still passes. Both times are the wall clock: one set back between a caller's start and
+    /// `since` refuses that caller.
+    pub fn open(pid: u32, since: Moment) -> Result<Self, IpcError> {
+        sys::Peer::open(pid, since).map(|inner| Self { pid, inner })
+    }
+
+    /// Its process id.
+    #[must_use]
+    pub const fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    /// The full path of its executable, or `None` when the path is not valid Unicode, which
+    /// no Eileen binary's path is.
+    #[cfg_attr(
+        not(windows),
+        expect(
+            clippy::missing_const_for_fn,
+            reason = "it could be const only where it is not built"
+        )
+    )]
+    pub fn image(&self) -> Result<Option<String>, IpcError> {
+        self.inner.image()
+    }
+
+    /// Its image, the keys of the registry's jobs it is in, and whether it is in any of them
+    /// (`IsProcessInJob` against each job `jobs` holds now).
+    #[cfg_attr(
+        not(windows),
+        expect(
+            clippy::missing_const_for_fn,
+            reason = "it could be const only where it is not built"
+        )
+    )]
+    pub fn facts(&self, jobs: &Jobs) -> Result<PeerFacts, IpcError> {
+        self.inner.facts(jobs)
+    }
+}
+
+/// The process that owns the client end of a loopback TCP connection: `local` is the
+/// server's end and `peer` the client's, as the server's socket reports them. `None` when the
+/// OS lists no such connection, which a client that already closed leaves. Open the answer
+/// with [`Peer::open`] and the moment the connection was accepted.
+#[cfg_attr(
+    not(windows),
+    expect(clippy::missing_const_for_fn, reason = "it could be const only where it is not built")
+)]
+pub fn tcp_client_pid(local: SocketAddrV4, peer: SocketAddrV4) -> Result<Option<u32>, IpcError> {
+    sys::tcp_client_pid(local, peer)
+}
+
+/// Whether the file at `path` has a protected DACL that grants only the current user.
+#[cfg(all(windows, test))]
+pub(crate) fn file_grants_only_user(path: &Path) -> Result<bool, IpcError> {
+    sys::file_grants_only_user(path)
+}
+
+/// Writes `bytes` to `path` in a file whose protected DACL grants only the current user. The
+/// bytes go to a new file in the same folder, made with that DACL, which is then renamed over
+/// `path`, so a token never sits in a file with inherited access, and a reader sees the old
+/// file or the new one, never part of one.
+#[cfg_attr(
+    not(windows),
+    expect(clippy::missing_const_for_fn, reason = "it could be const only where it is not built")
+)]
+pub fn write_user_only(path: &Path, bytes: &[u8]) -> Result<(), IpcError> {
+    sys::write_user_only(path, bytes)
+}

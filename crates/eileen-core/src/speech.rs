@@ -281,6 +281,15 @@ impl Core {
         self.apply(cx, out);
     }
 
+    /// The first step after a restart from a snapshot that holds a mute: the new process's
+    /// audio component captures until told otherwise, so capture goes off again (invariant 9).
+    /// The mute itself did not change, so nothing announces it.
+    pub(crate) fn resume_mute(&mut self, cx: &mut Cx<'_>) {
+        if self.turns.muted() {
+            self.apply(cx, vec![Out::Audio(AudioCmd::SetCapture(false))]);
+        }
+    }
+
     /// Another app took or released the microphone. Taking it stops playback and synthesis
     /// without changing capture or the user's mute; the speech ring may now replay call audio.
     pub(crate) fn set_mic_in_use_elsewhere(&mut self, cx: &mut Cx<'_>, in_use: bool) {

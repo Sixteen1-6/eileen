@@ -18,7 +18,8 @@
 //!   heavy app that grows and closes; and [`SimResolver`], the scripted intent resolver beside
 //!   its own settings validator.
 //! - The world's fault points ([`faults`]), switched per run through `eileen_stdx::buggify`,
-//!   each fire recorded with its step, and fired exactly from those records in a replay.
+//!   each fire recorded with its step, and fired exactly from those records in a replay; one
+//!   restarts the core from its snapshot, with its children gone.
 //! - The profiles `default`, `barge-in-heavy`, `many-jobs`, `flaky-sidecars`, `media-playing`
 //!   and `low-memory` (`heavy-app` and `roomy` follow with the machine's facts).
 //! - The `eileen-sim` binary ([`cli`]) and the `sim` fuzz target's entry (`fuzz_entry`).
@@ -38,6 +39,10 @@
 //!   test builds fires none (`faults::tests::*`,
 //!   `run::tests::a_run_with_faults_replays_with_exactly_its_fault_records`).
 //! - Every run uses the large stack of [`run::SIM_STACK_BYTES`] ([`run::on_sim_thread`]).
+//! - Virtual time stops at the millisecond a timer, a part's answer or a memory reading is due,
+//!   between the device's callbacks too, so a deadline such as invariant 2's 600 ms is never
+//!   missed by a callback's grain
+//!   (`world::tests::a_timer_between_callbacks_fires_at_its_own_millisecond`).
 //! - Each invariant can fail: a hand-built violating trace per rule (`invariants::tests`);
 //!   WP1 acceptance 1 extends this to every invariant of section 4.7.
 //!
@@ -60,11 +65,12 @@
 //! - Fast command: `cargo xtask sim` (the pull request seed set, [`run::PR_SEEDS`], with
 //!   every profile; `--profile <name>` for one).
 //! - Layers: unit tests per module, one test per pull request seed and profile (`it::pr_seeds`),
-//!   every stored regression (`it::regressions`), the world's PC, fault points and stalling brain
-//!   through the real core (`it::world`), slice S1's flows through the minimal core, the speech
-//!   process's life among them (`it::slice`), many jobs and invariant 4's deadline (`it::jobs`),
-//!   barge-in's timing and heard prefix (`it::barge_in`), and `it::turn::exhaustive` to depth 6, or
-//!   to the depth in `EILEEN_EXHAUSTIVE_DEPTH` (8 nightly).
+//!   every stored regression (`it::regressions`), the fuzz corpus (`it::fuzz_corpus`), the PC,
+//!   fault points and stalling brain through the real core (`it::world`), slice S1's flows, the
+//!   speech process's life among them (`it::slice`), many jobs, invariant 4's deadline and a
+//!   core restart (`it::jobs`), barge-in's timing and heard prefix, and invariants 2, 3 and 9 in
+//!   the world's own check (`it::barge_in`), and
+//!   `it::turn::exhaustive` to depth 6, or to the depth in `EILEEN_EXHAUSTIVE_DEPTH` (8 nightly).
 //! - A bug here starts as a seed that fails only on one OS.
 //!
 //! # Traps
@@ -77,6 +83,13 @@
 //! - A fault site is named where it is written (`buggify!("store.write")`), never by file and
 //!   line, so a `SimRegression` written on one OS replays on the other.
 //! - Hash with [`hash::TraceHash`], never std's `DefaultHasher`, whose algorithm may change.
+//! - A playback report the device did not make (a drain it never reached) breaks invariant 3
+//!   by construction, so the generator injects only the faults the device cannot contradict,
+//!   a stall and a device change; the device makes its own reports. Barge-in windows are paced
+//!   at 32 ms, never drawn at random times ([`inputs`]), or invariant 2 fails on the input.
+//! - The device's callbacks run between steps, so a callback can break invariant 2, 3 or 9
+//!   after a test's last step: the next step reports it, and `World::pending_violation` shows
+//!   it before then.
 //!
 //! # Logs and tracing
 //!

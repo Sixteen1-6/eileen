@@ -1,13 +1,15 @@
 //! Two speeds (BUILD.md sections 2.3 and 6.3, acceptance 7). A worker can finish
 //! before the fast reply starts, during another turn or in a quiet moment, during a call
-//! (section 2.8) or while an interrupted reply still owes its stop report.
+//! (section 2.8) or while an interrupted reply still owes its stop report. The world checks
+//! invariant 11 after every step of each case, and a brain nobody scripted dispatches its own
+//! deep answer when the profile draws a dispatch for "tell me about".
 
 use eileen_contracts::bus::BusEvent;
 use eileen_contracts::core_io::{ActivityEvent, Effect, Input, PlaybackEvent, UserInput};
 use eileen_contracts::harness::{BrainEvent, WorkerCmd, WorkerEvent};
 use eileen_contracts::hud::{HudInput, HudPanel};
 use eileen_contracts::ids::{Personal, TurnId, Untrusted, WallTime, WorkerSessionId};
-use eileen_contracts::jobs::{Cost, PlanUsage};
+use eileen_contracts::jobs::{Cost, JobKind, PlanUsage};
 use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
 use eileen_core::CoreConfig;
 use eileen_sim::invariants::{heard_prefix_matches_playback, nothing_sounds_while_muted};
@@ -115,6 +117,35 @@ fn panel_since(world: &World, from: usize) -> Option<&str> {
 }
 
 #[test]
+fn a_question_the_profile_dispatches_gets_a_deep_answer_of_its_own() {
+    let mut profile = Profile::default_profile().unwrap();
+    profile.brain.dispatch_pct = 100;
+    let mut world = ready(World::new(profile, 1));
+    world.set_worker_ms(WORK_MS);
+    say(&mut world, 1, "Eileen, tell me about rivers");
+    settle(&mut world, WORK_MS + 5_000);
+    let all = events(&world);
+    let accepted = accepted_jobs(&all);
+    assert_eq!(accepted.len(), 1, "one job: {accepted:?}");
+    assert!(
+        all.iter().any(|e| matches!(e, BusEvent::JobAccepted { kind: JobKind::DeepAnswer, .. })),
+        "a deep answer"
+    );
+    let answer = "Rivers carry rain and melted snow downhill to the sea. The Nile and the Amazon \
+                  are the longest. Their deltas hold some of the richest farmland.";
+    let brief = "Better answer: Rivers carry rain and melted snow downhill to the sea. The Nile \
+                 and the Amazon are the longest.";
+    let spoken = spoken_since(&world, 0);
+    assert_eq!(spoken.last(), Some(&brief), "two of its three sentences, in quiet: {spoken:?}");
+    assert_eq!(spoken.iter().filter(|line| line.contains("Better answer")).count(), 1);
+    assert_eq!(panel_since(&world, 0), Some(answer), "the whole answer on the HUD");
+    assert!(
+        !world.inputs().iter().any(|record| matches!(record.input, Input::Hook(..))),
+        "a deep answer only reads, so its worker asks for no write"
+    );
+}
+
+#[test]
 fn talking_keeps_the_answer_on_the_hud() {
     let (mut world, session) = waiting(world());
     let turn = TurnId::from_parts(world.now_ms(), 2);
@@ -127,6 +158,25 @@ fn talking_keeps_the_answer_on_the_hud() {
     settle(&mut world, 10_000);
     assert!(spoken_since(&world, from).is_empty(), "no delayed announcement");
     assert_eq!(shown.as_deref(), Some(ANSWER), "all the detail was visible at arrival");
+}
+
+#[test]
+fn a_late_start_for_a_turn_heard_while_muted_leaves_the_user_quiet() {
+    // A start for a turn the core set aside while muted is not the user talking, so the
+    // brief is said. `regressions/deep-answer-muted-turn.toml` is the shortest trace of it.
+    let (mut world, session) = waiting(world());
+    let turn = TurnId::from_parts(world.now_ms(), 2);
+    let started = Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false });
+    step(&mut world, Input::User(UserInput::SetMute(true)));
+    step(&mut world, started.clone());
+    step(&mut world, Input::User(UserInput::SetMute(false)));
+    step(&mut world, Input::Voice(VoiceEvent::SpeechEnded { turn }));
+    step(&mut world, started);
+    let from = world.effects().len();
+    step(&mut world, answer(session));
+    settle(&mut world, 10_000);
+    assert_eq!(spoken_since(&world, from), [SPOKEN], "the core takes the user as quiet");
+    assert_eq!(panel_since(&world, from), Some(ANSWER));
 }
 
 const FAST_REPLY: [&str; 3] =
