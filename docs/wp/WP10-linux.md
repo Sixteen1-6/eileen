@@ -224,6 +224,13 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   unit and property tests of the clock and of the `stat` and `sock_diag` answer parsers, whose
   property tests feed them any bytes. It advances acceptance 3 by another of slice S1's
   preconditions (Acceptance records, below).
+- `wp10/rtkit-revert-policy` (fix): `register_audio_thread`'s revert reads the thread's policy
+  and nice level again, just before its call, and leaves a thread that something else changed
+  after its promotion as it is: one no longer `SCHED_RR` at the priority rtkit granted, or no
+  longer `SCHED_OTHER` at the fallback's nice level. It logs why at INFO and sends only the read
+  of `RTTimeUSecMax`, so that rtkit 0.14 forgets a grant the thread no longer holds; a read that
+  fails reverts as before. It advances no acceptance item: it corrects the registration that
+  slice S1's audio threads (acceptance 3) will rely on.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -568,8 +575,10 @@ the user's later changes, on 2026-12-13. Still open:
   record below); and whether its rule for an error name an app chose (`APPS_OWN_ERROR`) moves into
   `DbusError::from_error_name` for every service, MPRIS players being apps too, is
   `eileen-dbus-linux`'s next pull request's decision.
-- RealtimeKit (#90, #123, #198): a thread made real-time after it registered still leaves it
-  when its ticket reverts, since its policy is read once, before the request.
+- RealtimeKit (#90, #123, #198, `wp10/rtkit-revert-policy`): a ticket's revert reads the thread
+  just before its call, so a change between that read and rtkit's act is still undone; and the
+  revert of a real-time thread asks for the nice level it had at registration, so a level set
+  while it was real-time is not kept, since that revert would need `MinNiceLevel` again.
 - The supervisor (#106, #115, #118): the cgroup scope (Planned above), and idle I/O priority for
   Claude sessions and builds, which needs an `ioprio_set` call (LINUX.md section 5).
 - The `ipc` module on Linux (`wp10/ipc-linux-pipes`, `wp10/ipc-linux-callers`): `Peer` from
@@ -1665,7 +1674,8 @@ since #232.
   connection to the system bus after a failed one. A thread already under a real-time policy
   (`SCHED_FIFO`, `SCHED_RR` or `SCHED_DEADLINE`, read from procfs) is left as it is, whatever its
   priority, since rtkit has no call that puts a real-time policy back; one whose policy cannot be
-  read is asked for as before.
+  read is asked for as before. The ticket's revert reads the thread again, and leaves one that
+  something else changed after its promotion, with a log line saying why.
 - Why: rtkit grants real-time only to a process whose hard `RLIMIT_RTTIME` is at most its maximum,
   and Linux's default is unlimited; it needs no privilege and no group, and polkit lets the active
   local session use it. Priority 10 leaves PipeWire's threads, which get rtkit's maximum, 20,
@@ -1905,7 +1915,8 @@ Not yet verified:
   muted microphone icon as Adwaita does (#110); the shortcuts holder against GNOME 50's portal
   (#107); the AT-SPI2 client against real apps on a real accessibility bus (#87); and a thread
   registered with RealtimeKit, with `chrt -p` (#90), and one made `SCHED_FIFO` before it
-  registers, which keeps its policy and priority (`wp10/rtkit-realtime-threads`).
+  registers, which keeps its policy and priority (`wp10/rtkit-realtime-threads`), and one made
+  `SCHED_FIFO` after it registers, which its ticket leaves as it is (`wp10/rtkit-revert-policy`).
 - The points of LINUX.md section 5's `ipc` and `PathProbe` plan marked [inferred], which their
   pull requests test first, among them: that the kernel frees a PID number only when no task
   holds it as a PID, a process group or a session, on which the jobs-by-session check rests;
