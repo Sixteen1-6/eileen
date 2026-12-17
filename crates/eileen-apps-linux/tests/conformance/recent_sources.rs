@@ -83,12 +83,14 @@ const PORTRAIT: (&str, &str) = ("portrait.png", "Image Viewer");
 /// The edge a case asks a thumbnail to fit.
 const EDGE: u32 = 96;
 
-/// The other edges a case asks a thumbnail to fit: a pixel, and more than any the shell keeps.
+/// The edges a case asks a thumbnail to fit, from a pixel to more than any the shell keeps.
 const EDGES: [u32; 3] = [1, EDGE, 4096];
 
-/// The shapes of the pictures whose thumbnails a case asks the shell to keep, each larger than
-/// [`EDGE`] on its longer side: wider than tall, and taller than wide.
+/// The shape of a picture whose thumbnail a case asks the shell to keep, wider than tall and
+/// larger than [`EDGE`] on its longer side.
 const WIDE: (u32, u32) = (256, 144);
+
+/// The same, taller than wide.
 const TALL: (u32, u32) = (150, 200);
 
 /// How many items a case's sink keeps unread, at most: far more than any case causes.
