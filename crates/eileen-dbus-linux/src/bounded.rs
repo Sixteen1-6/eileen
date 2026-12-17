@@ -12,9 +12,9 @@
 //! [`OneRead`] caps those threads with no pool: it runs reads of one kind one at a time, so from
 //! the moment a read starts until it ends, any other call of that kind waits for it within its
 //! own deadline rather than start another, and a hang keeps one thread however often it is
-//! asked, and however the calls overlap. `eileen-shell-linux`'s machine probe reads its facts and
-//! its power files with it, and `eileen-apps-linux`'s `LinuxRecent` its list, its watch's start
-//! and its thumbnails.
+//! asked, and however the calls overlap. `eileen-shell-linux`'s machine probe reads its facts, its
+//! power files and its watches' first display counts with it, and `eileen-apps-linux`'s
+//! `LinuxRecent` its list, its watch's start and its thumbnails.
 //!
 //! # Traps
 //!
