@@ -64,8 +64,26 @@ fn the_claude_brain_needs_a_session_before_its_first_turn() {
 }
 
 #[test]
-fn the_stub_component_takes_the_brain_and_worker_families() {
-    let harness = component(&HarnessConfig::default());
-    assert_eq!(harness.name(), "harness", "its name");
-    assert_eq!(harness.accepts(), [EffectFamily::Brain, EffectFamily::Worker], "its families");
+fn the_component_and_its_unwired_stand_in_take_the_brain_and_worker_families() {
+    struct Closed;
+    impl crate::SessionEndpoints for Closed {
+        fn open(
+            &self,
+            _session: eileen_contracts::ids::WorkerSessionId,
+            _role: eileen_contracts::core_io::ShimRole,
+        ) -> Result<
+            (eileen_contracts::harness::HookEndpoint, eileen_contracts::harness::ShimEndpoint),
+            crate::EndpointError,
+        > {
+            Err(crate::EndpointError::Role)
+        }
+        fn close(&self, _session: eileen_contracts::ids::WorkerSessionId) {}
+    }
+    let redactor = Arc::new(Redactor::new());
+    let harness = component(&HarnessConfig::default(), Arc::new(Closed), redactor);
+    for harness in [harness, crate::unwired()] {
+        assert_eq!(harness.name(), "harness", "its name");
+        let families = [EffectFamily::Brain, EffectFamily::Worker];
+        assert_eq!(harness.accepts(), families, "its families");
+    }
 }

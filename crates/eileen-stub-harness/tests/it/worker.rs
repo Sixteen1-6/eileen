@@ -23,10 +23,10 @@ use std::time::Duration;
 
 use eileen_contracts::harness::{
     EnvPolicy, HookEndpoint, JobBinding, SessionSpec, SessionToken, ShimEndpoint, WorkerCmd,
-    WorkerEvent,
+    WorkerEvent, WorkerRefusal,
 };
 use eileen_contracts::ids::{JobId, TraceCtx, WorkerSessionId};
-use eileen_contracts::jobs::{JobKind, Route, Toolset};
+use eileen_contracts::jobs::{JobKind, PoolClass, Route, Toolset};
 use eileen_harness::session::{HostEnv, MCP_FILE, SETTINGS_FILE, is_denylisted};
 use eileen_harness::{ClaudeWorker, DriverError, HarnessConfig, WorkerDriver as _};
 use eileen_stub_harness::{ENV_FILE_ENV, SCRIPT_ENV};
@@ -37,7 +37,7 @@ use tokio::time::timeout;
 
 /// How long a call may take before the test calls the driver hung: a guard, far above anything
 /// a working stub needs, never a measurement.
-const HANG: Duration = Duration::from_secs(20);
+pub(super) const HANG: Duration = Duration::from_secs(20);
 
 /// The init deadline of the test whose stub never reports `eileen` connected: short, and in
 /// whole seconds, which the error names. It is a real wait. Paused tokio time cannot stand in
@@ -46,7 +46,7 @@ const HANG: Duration = Duration::from_secs(20);
 const SHORT_DEADLINE: Duration = Duration::from_secs(1);
 
 /// The vendor session id every script's `system/init` carries.
-const VENDOR_SESSION: &str = "a3b57c79-73b3-485d-8511-c5ae9b1cdac5";
+pub(super) const VENDOR_SESSION: &str = "a3b57c79-73b3-485d-8511-c5ae9b1cdac5";
 
 /// The shim token the test session carries, which `driver-token.ndjson` quotes.
 const SHIM_TOKEN: &str = "shim-token-for-the-stub";
@@ -69,10 +69,13 @@ const DENIED: [(&str, &str); 6] = [
 
 /// The variables Eileen sets in every session after the policy has run, whatever the user's
 /// environment held (`eileen_harness::session`).
-const SESSION_VARS: [&str; 8] = [
+const SESSION_VARS: [&str; 11] = [
     "ENABLE_CLAUDEAI_MCP_SERVERS",
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
     "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING",
+    "CLAUDE_CODE_DISABLE_WORKFLOWS",
+    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
+    "MAX_MCP_OUTPUT_TOKENS",
     "EILEEN_SESSION_ID",
     "EILEEN_HOOK_TOKEN",
     "EILEEN_SHIM_TOKEN",
@@ -125,12 +128,19 @@ fn worker(dir: &Path, name: &str) -> ClaudeWorker {
 
 /// [`worker`], with `init_deadline` as its readiness deadline.
 fn worker_within(dir: &Path, name: &str, init_deadline: Duration) -> ClaudeWorker {
+    ClaudeWorker::new(config(dir, name, init_deadline), Arc::new(Redactor::new()))
+}
+
+/// The harness config of [`worker_within`]: the stub as `claude`, playing `name`.
+pub(super) fn config(dir: &Path, name: &str, init_deadline: Duration) -> HarnessConfig {
     let mut vars: Vec<(String, String)> =
         DENIED.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
     vars.extend([
         ("HTTPS_PROXY".to_owned(), "http://127.0.0.1:3128".to_owned()),
         ("PATH".to_owned(), USER_PATH.to_owned()),
         ("CLAUDE_CODE_DISABLE_AUTO_MEMORY".to_owned(), "0".to_owned()),
+        ("claude_code_disable_workflows".to_owned(), "0".to_owned()),
+        ("MAX_MCP_OUTPUT_TOKENS".to_owned(), "5000".to_owned()),
         (SCRIPT_ENV.to_owned(), script(name).display().to_string()),
         (ENV_FILE_ENV.to_owned(), dir.join("env.ndjson").display().to_string()),
     ]);
@@ -138,15 +148,14 @@ fn worker_within(dir: &Path, name: &str, init_deadline: Duration) -> ClaudeWorke
     if let Some(root) = std::env::var_os("SystemRoot") {
         vars.push(("SystemRoot".to_owned(), root.to_string_lossy().into_owned()));
     }
-    let cfg = HarnessConfig {
+    HarnessConfig {
         data_dir: dir.join("data"),
         shim_exe: dir.join("eileen-shim"),
         claude_exe: PathBuf::from(env!("CARGO_BIN_EXE_eileen-stub-harness")),
         host: HostEnv { vars, names_ignore_case: cfg!(windows), ..HostEnv::default() },
         init_deadline,
         ..HarnessConfig::default()
-    };
-    ClaudeWorker::new(cfg, Arc::new(Redactor::new()))
+    }
 }
 
 fn session_id() -> WorkerSessionId {
@@ -192,7 +201,7 @@ pub(super) fn spec() -> SessionSpec {
     }
 }
 
-fn binding() -> JobBinding {
+pub(super) fn binding() -> JobBinding {
     JobBinding {
         job: JobId::from_parts(1_700_000_000_000, 9),
         kind: JobKind::Coding,
@@ -204,14 +213,18 @@ fn binding() -> JobBinding {
     }
 }
 
-/// Starts a session of `worker` and binds the job to it. The stub writes nothing before the
-/// first user line, so `start` answers on `initialize` and `mcp_status` alone.
+/// Starts a session of `worker` through `Start` and binds the job on its `Ready`; the CLI's
+/// process id. The stub writes nothing before the first user line, so readiness comes from
+/// `initialize` and `mcp_status` alone.
 async fn start_and_bind(worker: &mut ClaudeWorker) -> u32 {
-    let session = timeout(HANG, worker.start(spec())).await.unwrap().unwrap();
-    assert_eq!(session.session, session_id(), "Eileen's id for the session");
-    assert_ne!(session.pid, 0, "the CLI's process id");
-    timeout(HANG, worker.bind(binding())).await.unwrap().unwrap();
-    session.pid
+    let start = WorkerCmd::Start(Box::new(spec()));
+    timeout(HANG, worker.send(start)).await.unwrap().unwrap();
+    let Some(WorkerEvent::Ready { pid }) = next(worker).await else {
+        panic!("expected readiness before the first user line");
+    };
+    assert_ne!(pid, 0, "the CLI's process id");
+    timeout(HANG, worker.send(WorkerCmd::Bind(binding()))).await.unwrap().unwrap();
+    pid
 }
 
 /// A worker on `name` with its job bound.
@@ -251,7 +264,7 @@ async fn rest(worker: &mut ClaudeWorker) -> Vec<WorkerEvent> {
 }
 
 /// Each event written short: its kind and the fields a script sets.
-fn summary(event: &WorkerEvent) -> String {
+pub(super) fn summary(event: &WorkerEvent) -> String {
     match event {
         WorkerEvent::Init { session_id, mcp_servers, .. } => {
             format!("init {session_id} {}", mcp_servers.join(","))
@@ -292,7 +305,7 @@ async fn cancel(worker: &mut ClaudeWorker) -> Option<i32> {
 }
 
 /// The environments the stub recorded, one per process it ran as.
-fn recorded_envs(dir: &Path) -> Vec<BTreeMap<String, String>> {
+pub(super) fn recorded_envs(dir: &Path) -> Vec<BTreeMap<String, String>> {
     let text = fs::read_to_string(dir.join("env.ndjson")).unwrap_or_default();
     text.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
 }
@@ -321,7 +334,7 @@ pub(super) fn refusals(captured: &Captured) -> Vec<String> {
 }
 
 /// The `fault` of each `worker.fault` event captured.
-fn faults(captured: &Captured) -> Vec<String> {
+pub(super) fn faults(captured: &Captured) -> Vec<String> {
     captured
         .events_named(names::WORKER_FAULT)
         .iter()
@@ -376,10 +389,26 @@ async fn narration_lines_become_narration_and_other_text_stays_text() {
 }
 
 #[tokio::test]
-async fn a_skill_call_becomes_skill_invoked() {
+async fn a_pooled_worker_takes_its_job_on_ready_and_invokes_a_skill() {
     let dir = Scratch::new();
-    let mut worker = started(&dir, "worker-skill.ndjson").await;
+    let mut worker = worker(&dir, "worker-skill.ndjson");
+    let kind = JobKind::ComputerUse;
+    let session = SessionSpec {
+        kind,
+        pool: Some(PoolClass::ComputerUse),
+        builtin_tools: vec!["Skill".to_owned()],
+        allowed_tools: vec!["Skill".to_owned(), "mcp__eileen__*".to_owned()],
+        ..spec()
+    };
+    let start = WorkerCmd::Start(Box::new(session));
+    timeout(HANG, worker.send(start.clone())).await.unwrap().unwrap();
+    assert!(matches!(next(&mut worker).await, Some(WorkerEvent::Ready { pid }) if pid != 0));
+    assert_eq!(worker.send(start).await, Err(DriverError::AlreadyStarted));
+    let job = JobBinding { kind, task: "Move the playhead to 15:30".to_owned(), ..binding() };
+    worker.send(WorkerCmd::Bind(job)).await.unwrap();
     let events = events_until(&mut worker, |e| matches!(e, WorkerEvent::TurnDone { .. })).await;
+    assert!(matches!(events.first(), Some(WorkerEvent::Init { .. })));
+    assert!(matches!(events.last(), Some(WorkerEvent::TurnDone { is_error: false, .. })));
     let skills: Vec<String> = events
         .iter()
         .filter(|e| matches!(e, WorkerEvent::SkillInvoked { .. }))
@@ -472,6 +501,25 @@ async fn a_later_turn_and_an_interrupt_reach_the_session() {
     cancel(&mut worker).await;
 }
 
+#[tokio::test]
+async fn start_reports_a_failed_connection_but_a_deadline_only_exits() {
+    let dir = Scratch::new();
+    for (name, deadline, refused) in
+        [("driver-no-eileen.ndjson", HANG, true), ("driver-pending.ndjson", SHORT_DEADLINE, false)]
+    {
+        let mut worker = worker_within(&dir, name, deadline);
+        let start = WorkerCmd::Start(Box::new(spec()));
+        timeout(HANG, worker.send(start)).await.unwrap().unwrap();
+        let mut expected = Vec::new();
+        if refused {
+            expected.push(WorkerEvent::Refused { reason: WorkerRefusal::EileenNotConnected });
+        }
+        expected.push(WorkerEvent::Exited { code: None });
+        assert_eq!(rest(&mut worker).await, expected, "{name}");
+        assert_eq!(worker.bind(binding()).await, Err(DriverError::NoSession), "{name}");
+    }
+}
+
 #[test]
 fn a_session_without_eileen_connected_is_never_bound() {
     let dir = Scratch::new();
@@ -517,8 +565,7 @@ fn a_session_whose_first_init_reports_a_memory_path_is_killed_at_that_line() {
         assert_eq!(worker.send(prompt).await, Err(DriverError::NoSession), "no further turn");
         events
     });
-    assert_eq!(events.len(), 1, "no init, no narration, only the exit: {events:?}");
-    assert!(matches!(events[0], WorkerEvent::Exited { .. }), "{events:?}");
+    assert_refused(&events, WorkerRefusal::MemoryPathReported);
     assert_eq!(
         refusals(&logs),
         [DriverError::MemoryPathReported.to_string()],
@@ -547,14 +594,33 @@ fn a_later_init_that_reports_a_memory_path_kills_the_session() {
         assert_eq!(worker.send(prompt).await, Err(DriverError::NoSession), "no further turn");
         events
     });
-    assert_eq!(events.len(), 1, "nothing after the second init but the exit: {events:?}");
-    assert!(matches!(events[0], WorkerEvent::Exited { .. }), "{events:?}");
+    assert_refused(&events, WorkerRefusal::MemoryPathReported);
     assert_eq!(
         refusals(&logs),
         [DriverError::MemoryPathReported.to_string()],
         "the kill is logged with its reason"
     );
     assert!(!quotes_the_memory_folder(&logs), "no log quotes the folder the CLI reported");
+}
+
+fn assert_refused(events: &[WorkerEvent], expected: WorkerRefusal) {
+    let [WorkerEvent::Refused { reason }, WorkerEvent::Exited { .. }] = events else {
+        panic!("only the refusal and exit may reach the core: {events:?}");
+    };
+    assert_eq!(*reason, expected);
+}
+
+#[tokio::test]
+async fn a_lost_connection_at_the_second_init_refuses_before_narration() {
+    let dir = Scratch::new();
+    let turns = fs::read_to_string(script("driver-hold.ndjson")).unwrap();
+    let (first, second) = turns.rsplit_once(r#""status":"connected""#).unwrap();
+    let path = dir.join("disconnected.ndjson");
+    fs::write(&path, format!(r#"{first}"status":"failed"{second}"#)).unwrap();
+    let mut worker = started(&dir, path.to_str().unwrap()).await;
+    events_until(&mut worker, |e| matches!(e, WorkerEvent::Narration { .. })).await;
+    worker.send(WorkerCmd::Prompt { text: "Carry on".to_owned() }).await.unwrap();
+    assert_refused(&rest(&mut worker).await, WorkerRefusal::EileenNotConnected);
 }
 
 #[tokio::test]
@@ -604,6 +670,9 @@ async fn the_session_starts_in_its_folder_with_the_denylist_applied_and_memory_o
     let get = |name: &str| env.get(name).map(String::as_str);
     assert_eq!(get("CLAUDE_CODE_DISABLE_AUTO_MEMORY"), Some("1"), "vendor memory off (D77)");
     assert_eq!(get("CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING"), Some("1"), "checkpointing off");
+    assert_eq!(get("CLAUDE_CODE_DISABLE_WORKFLOWS"), Some("1"), "workflows off over the user's 0");
+    assert_eq!(get("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"), Some("1"), "background tasks off");
+    assert_eq!(get("MAX_MCP_OUTPUT_TOKENS"), Some("25000"), "the spill line over the user's 5000");
     assert_eq!(get("ENABLE_CLAUDEAI_MCP_SERVERS"), Some("false"), "connectors off");
     assert_eq!(get("HTTPS_PROXY"), Some("http://127.0.0.1:3128"), "the pass-through list");
     assert_eq!(get("PATH"), Some(USER_PATH), "the user's PATH, as it is");

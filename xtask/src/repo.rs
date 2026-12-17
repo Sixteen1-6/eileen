@@ -107,6 +107,21 @@ impl GitRepo {
         &self.base
     }
 
+    /// The content of a file at the base commit, or `None` when it does not exist there.
+    pub(crate) fn read_base(&self, path: &str) -> Result<Option<String>, RepoError> {
+        self.read_at(&self.base, path)
+    }
+
+    fn read_at(&self, commit: &str, path: &str) -> Result<Option<String>, RepoError> {
+        let object = format!("{commit}:{path}");
+        let exists = self.git(&["cat-file", "-e", &object])?;
+        if !exists.status.success() {
+            return Ok(None);
+        }
+        let output = self.git_ok(&["cat-file", "blob", &object], &[0])?;
+        Ok(Some(stdout_text(&output).replace("\r\n", "\n")))
+    }
+
     fn resolve(&self, rev: &str, role: &str) -> Result<String, RepoError> {
         let spec = format!("{rev}^{{commit}}");
         let output = self.git(&["rev-parse", "--verify", "--quiet", spec.as_str()])?;
@@ -231,13 +246,7 @@ fn poll_git(child: &mut Child, clock: &dyn Clock, timeout_ms: u64) -> io::Result
 
 impl Repo for GitRepo {
     fn read_head(&self, path: &str) -> Result<Option<String>, RepoError> {
-        let object = format!("{}:{path}", self.head);
-        let exists = self.git(&["cat-file", "-e", &object])?;
-        if !exists.status.success() {
-            return Ok(None);
-        }
-        let output = self.git_ok(&["cat-file", "blob", &object], &[0])?;
-        Ok(Some(stdout_text(&output).replace("\r\n", "\n")))
+        self.read_at(&self.head, path)
     }
 
     fn list_dirs_head(&self, dir: &str) -> Result<Vec<String>, RepoError> {

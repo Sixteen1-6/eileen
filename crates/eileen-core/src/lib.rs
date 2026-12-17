@@ -60,6 +60,10 @@
 //!   from its `Ready` or the latest `Heartbeat`) or no `Ready` within 120 s of a `Start` or
 //!   `Restart` gets `HangDumpThenKill`; every `Restart` waits a backoff step of 1 s doubling to
 //!   60 s, never more (simulator invariant 8).
+//! - A worker binds once on `Ready`; a `Refused` fails its job with the refusal's sentence,
+//!   and the `Exited` after it is ignored. Until the session's first checked `Init`, at most 64
+//!   `PreToolUse` requests across all workers wait for it, each denied on overflow, after 10 s
+//!   or once its session ends, and a steer sends its words alone, interrupting at that `Init`.
 //! - A worker's `PreToolUse` is never allowed: no decision only for its kind's file tools when
 //!   every path is in the job's folders and outside any git component, a deny with a
 //!   do-not-retry reason for everything else, until W2's permission gate replaces this.
@@ -177,7 +181,7 @@ pub mod turn;
 mod user_error;
 mod worker;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
 use eileen_contracts::bus::{BusEvent, CancelSource};
@@ -253,6 +257,8 @@ enum TimerKind {
     Window,
     /// An announcement's second of quiet.
     Announce,
+    /// The earliest deadline of a hook waiting for its session's first init.
+    WorkerHooks,
     /// The speech process: its load deadline, its heartbeat check, or its restart.
     Speech,
 }
@@ -277,6 +283,7 @@ impl Timers {
         cx.push(TraceCtx::default(), Effect::SetTimer { id, at });
     }
 
+    /// Cancels the live timer of this kind, if any. A late firing then does nothing.
     fn cancel(&mut self, cx: &mut Cx<'_>, kind: TimerKind) {
         if let Some((id, _)) = self.live.remove(&kind) {
             cx.push(TraceCtx::default(), Effect::CancelTimer(id));
@@ -382,6 +389,7 @@ pub struct Core {
     brain: Brain,
     jobs: Jobs,
     plan_usage: PlanUsage,
+    held_hooks: VecDeque<worker::HeldHook>,
     announcements: Queue,
     timers: Timers,
     spans: Spans,
@@ -432,6 +440,7 @@ impl Core {
             brain: Brain::default(),
             jobs: Jobs::resumed(resumed.jobs.clone()),
             plan_usage: resumed.plan_usage,
+            held_hooks: VecDeque::new(),
             announcements: Queue::default(),
             timers,
             spans: Spans::default(),
@@ -493,6 +502,7 @@ impl Core {
             | Input::Store(_)
             | Input::Machine(_) => {}
         }
+        self.answer_held_hooks(&mut cx);
         self.announce(&mut cx);
         self.refresh_hud(&mut cx);
         self.seq = cx.seq;
@@ -637,7 +647,7 @@ impl Core {
             }
             Some(TimerKind::Window) => self.window_deadline(cx),
             Some(TimerKind::Speech) => self.speech_timer(cx),
-            Some(TimerKind::Announce) | None => {}
+            Some(TimerKind::Announce | TimerKind::WorkerHooks) | None => {}
         }
     }
 }

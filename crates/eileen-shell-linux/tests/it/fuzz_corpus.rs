@@ -49,3 +49,8 @@ fn linux_proc_status_corpus_replays() {
 fn linux_tzif_corpus_replays() {
     replay("linux_tzif", fuzz_entry::linux_tzif);
 }
+
+#[test]
+fn linux_uevent_corpus_replays() {
+    replay("linux_uevent", fuzz_entry::linux_uevent);
+}

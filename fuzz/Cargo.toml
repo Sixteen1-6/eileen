@@ -3,9 +3,11 @@
 # Every target of section 4.7 is declared here, among them the three WP10 adds with its `-linux`
 # crates (`linux_mountinfo`, `linux_proc_status`, `desktop_entry`), `stub_script`, which WP3
 # adds for the stub harness's script and stdin parsers (section 3.3.16 asks a target of every
-# parser of its formats), `linux_tzif`, which WP10 adds for `/etc/localtime` (section 4.7's
-# table does not list it yet), `mesh_daemon_line`, which WP12 adds for the Mesh daemon's local
-# socket frames (section 6.13 names it; section 4.7's table does not list it yet), and
+# parser of its formats), `linux_tzif`, `linux_uevent` and `thumbnail_text`, which WP10 adds for
+# `/etc/localtime`, the kernel's uevent messages and the thumbnail cache's PNG text (section 4.7's
+# table lists none of them yet), `mesh_daemon_line` and `mesh_websocket`, which WP12 adds for the
+# Mesh daemon's local socket frames and the WebSocket under them (section 6.13 names the first;
+# section 4.7's table lists neither yet), and
 # `key_chord`, which WP5 adds for the chord text of `desktop_press_keys` (section 4.7's table
 # does not list it yet). Each target calls `fuzz_entry::<target>` in a crate that builds on
 # Linux, owned by the package section 4.7's table names (`speech_frame`'s is in `eileen-speech`,
@@ -171,6 +173,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "linux_uevent"
+path = "fuzz_targets/linux_uevent.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "mcp_client_message"
 path = "fuzz_targets/mcp_client_message.rs"
 test = false
@@ -194,6 +203,13 @@ bench = false
 [[bin]]
 name = "mesh_daemon_line"
 path = "fuzz_targets/mesh_daemon_line.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mesh_websocket"
+path = "fuzz_targets/mesh_websocket.rs"
 test = false
 doc = false
 bench = false
@@ -271,6 +287,13 @@ bench = false
 [[bin]]
 name = "stub_script"
 path = "fuzz_targets/stub_script.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "thumbnail_text"
+path = "fuzz_targets/thumbnail_text.rs"
 test = false
 doc = false
 bench = false

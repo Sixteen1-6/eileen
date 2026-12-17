@@ -3,14 +3,16 @@
 //! `DeepSeek` and local routes as designed slots. The stream-json parser, each session's spawn
 //! files, the CLI's location, `eileen doctor claude`, the single-session [`ClaudeWorker`] and
 //! [`ClaudeBrain`], the session endpoints' lifecycle ([`session::endpoints`]), the model
-//! aliases resolved per CLI version ([`models`]) and the event shape comparison ([`contract`])
-//! are built. The component, the pool and the benchmark are still to come.
+//! aliases resolved per CLI version ([`models`]), the event shape comparison ([`contract`]),
+//! coding jobs' worktrees and snapshots ([`git`]) and the component's worker sessions
+//! ([`component()`]) are built. The component's brain slots, the pool and the benchmark are
+//! still to come.
 //!
 //! # Owns
 //!
 //! - [`WorkerDriver`] and [`BrainBackend`] with their enum dispatch ([`AnyWorker`], [`AnyBrain`]),
 //!   [`worker_for`], [`brain_for`] and [`brain_benchmark`].
-//! - The harness [`component`] (the brain's Primary, Spare and Fallback slots, the workers) and
+//! - The harness [`component()`] (the brain's Primary, Spare and Fallback slots, the workers) and
 //!   `eileen bench brain`, `eileen claude` and `eileen doctor claude` ([`cli`]).
 //! - The typed stream-json parser and its mappings to `WorkerEvent` and `BrainEvent`
 //!   ([`stream`]), the stdio control protocol's lines with the interrupt Eileen writes
@@ -26,6 +28,8 @@
 //!   id each model alias names under that version, kept in `run/models.json` ([`models`]).
 //! - `eileen doctor claude` ([`cli::doctor`]): the CLI found, its version, `claude auth status`
 //!   by exit code, the running sessions' versions and the toolchains a worker sees.
+//! - Coding jobs' git ([`git`]): a fan-out child's worktree, and the snapshot ref under
+//!   `refs/eileen/` a job editing in place records and restores.
 //! - The `stream_json_line`, `control_message` and `cli_locate` targets in `fuzz_entry`.
 //!
 //! # Does not own
@@ -36,7 +40,7 @@
 //!
 //! # Invariants
 //!
-//! - Every vendor process starts through `eileen_supervisor`, in a Job Object
+//! - Every vendor process and `git` call starts through `eileen_supervisor`, in a Job Object
 //!   (`disallowed-methods` bans `Command::new`; check 14).
 //! - Only Claude has drivers. Other routes are `RouteUnavailable` (`tests`).
 //!   The brain gives one `Ready` after `initialize` and `mcp_status`, before any user line.
@@ -62,7 +66,12 @@
 //!   (`models::tests`, `eileen-stub-harness::it::models`).
 //! - A session's endpoints are opened before each spawn with the role `shim_role` gives, into
 //!   a copy of its spec; a refused `open` spawns and closes nothing, and `close` follows every
-//!   end of a process whose `open` succeeded (`session::endpoints` and its tests).
+//!   end of a process whose `open` succeeded (`session::endpoints` and its tests). The
+//!   component runs each worker session the core starts on a task of its own and gives the
+//!   core one `Exited` for each session it starts or refuses: a cancel ends a session still
+//!   starting at once, a command that finds its session's queue full cancels the session
+//!   rather than being lost, and shutdown ends every session
+//!   (`eileen-stub-harness::it::component`).
 //! - A stream-json line longer than `stream::MAX_LINE_BYTES` is malformed before it is parsed,
 //!   an unknown `type` is `Unknown`, and a tool's input is redacted by the `Redactor` string by
 //!   string before it is serialized and leaves the parser, at most 2 KB; the same line's shapes
@@ -75,13 +84,15 @@
 //!   (`stream::control::SettleError::NotOpen`; `stream::control::tests`, and the
 //!   `control_message` fuzz target).
 //! - Every session spawns with `--setting-sources ""`, `--strict-mcp-config`, `--permission-mode
-//!   dontAsk`, the `approve` permission-prompt tool, the subagent tools disallowed, vendor memory
-//!   and file checkpointing off, and its tokens only in its environment, never in a file or on
-//!   the command line; the brain gets no built-in tool and no third-party MCP server, the brain
-//!   and the librarian only the constructed allowlist, a worker the user's environment minus the
-//!   denylist (sections 2.3, 2.5 and 2.12; `session::tests`). Every path a session is given is
-//!   absolute and none lies under a `.claude` folder. A third-party MCP server reaches only the
-//!   job kinds its config entry names.
+//!   dontAsk`, the `approve` permission-prompt tool, the subagent tools disallowed, vendor memory,
+//!   file checkpointing, workflows and background tasks off, `MAX_MCP_OUTPUT_TOKENS` set, and
+//!   its tokens only in its environment, never in a file or on the command line; the brain also
+//!   turns auto-compaction off, loads its `eileen` tools up front (`alwaysLoad`), and gets no
+//!   built-in tool and no third-party MCP server; the brain and the librarian get only the
+//!   constructed allowlist, a worker the user's environment minus the denylist (sections 2.3,
+//!   2.5 and 2.12; `session::tests`). Every path a session is given is absolute and none lies
+//!   under a `.claude` folder. A third-party MCP server reaches only the job kinds its config
+//!   entry names.
 //! - The CLI found is npm's package binary or the native installer's, never the Claude desktop
 //!   app's bundled copy or another `claude` on `PATH`, and never lies under a `.claude` folder;
 //!   a `PATH` folder under one is refused before anything in it is looked at
@@ -123,8 +134,10 @@
 //!   against `eileen-stub-harness`, the CLI's location against fake npm and native layouts in a
 //!   temporary folder, `ClaudeWorker` against the stub in `eileen-stub-harness::it::worker`
 //!   (there because Cargo names the stub's binary only to its own package's tests), the
-//!   endpoints' lifecycle against a fake registry (`session::endpoints::tests`), the event
-//!   shapes against every harness script (`contract::tests`), the doctor
+//!   endpoints' lifecycle against a fake registry (`session::endpoints::tests`), the component
+//!   against the stub and a fake registry (`eileen-stub-harness::it::component`), the event
+//!   shapes against every harness script (`contract::tests`), worktrees and snapshots against
+//!   the real `git` in temporary repositories (`git::tests`), the doctor
 //!   against a scripted probe runner, its supervised runner against
 //!   this test binary run again as a chatty child
 //!   (`cli::doctor::tests::the_supervised_runner_reads_a_real_child_to_its_exit`: exit code,
@@ -164,9 +177,8 @@
 //!   arrives, so both drivers get readiness from the `initialize` and `mcp_status` control
 //!   requests, which it answers before any user line, and the D77 memory check runs at the
 //!   first turn's init (the amendment of 2026-11-01, #161). The core binds on
-//!   `WorkerEvent::Init` until the follow-up `wp3/worker-ready` sends `WorkerEvent::Ready` and
-//!   `WorkerEvent::Refused` and moves the core's bind to `Ready`, so a live job does not bind
-//!   until then (`FIXME(#5)` in `worker` and `worker::claude`).
+//!   `WorkerEvent::Ready` and holds hooks until `WorkerEvent::Init`. A worker's failed policy
+//!   check gives `WorkerEvent::Refused` before `Exited`, with no line from the refused turn.
 //! - The CLI's `initialize` reply carries the signed-in account, so the shared driver checks
 //!   only that it succeeded and drops it unread: it is never logged, traced, kept or written to
 //!   a script, and the stub answers `initialize` with an empty response.
@@ -213,9 +225,11 @@
 
 mod brain;
 pub mod cli;
+pub mod component;
 pub mod contract;
 #[doc(hidden)]
 pub mod fuzz_entry;
+pub mod git;
 pub mod locate;
 pub mod models;
 pub mod session;
@@ -223,6 +237,7 @@ pub mod stream;
 mod worker;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 pub use brain::{
@@ -233,15 +248,18 @@ use eileen_contracts::config::{ApprovalsConfig, McpConfig};
 use eileen_contracts::core_io::EffectFamily;
 use eileen_contracts::jobs::Route;
 use eileen_contracts::ports::{Component, IdleComponent};
+use eileen_trace::Redactor;
 pub use session::endpoints::{EndpointError, SessionEndpoints};
 pub use worker::{
     AcpWorker, AnyWorker, ClaudeWorker, CodexWorker, WorkerDriver, WorkerSession, worker_for,
 };
 
 /// The subagent tools, which no session gets in v0.1 (section 2.5): `--disallowedTools` names
-/// them and `--tools` never lists them. Both names, because `system/init` lists the tool as
-/// `Task` and the model calls it `Agent` (WP3's approval contract test, section 2.5).
-pub const SUBAGENT_TOOLS: [&str; 2] = ["Task", "Agent"];
+/// them and `--tools` never lists them. `Task` and `Agent` are one tool, because `system/init`
+/// lists it as `Task` and the model calls it `Agent` (WP3's approval contract test, section
+/// 2.5). `Workflow` runs a script that starts subagents of its own, so it is closed the same
+/// way, and every session also turns workflows off by the environment.
+pub const SUBAGENT_TOOLS: [&str; 3] = ["Task", "Agent", "Workflow"];
 
 /// How long a Claude session may take from its spawn to being ready for its job by default. A
 /// worker's cold start under load took 30 to 111 s (section 0).
@@ -400,10 +418,24 @@ pub enum DriverError {
     WriteDeadline,
 }
 
-/// The harness component: the brain's slots and the workers. The stub accepts the brain and
-/// worker families and does nothing.
+/// The harness component (section 3.3.15): the worker sessions the core starts, each opening
+/// its endpoints through `endpoints` before every spawn and registering its tokens with
+/// `redactor`, the process's own, while it lives. The brain's slots are not built yet. The
+/// core's `Jobs` joins the arguments with `wp2/supervisor-callers`, which adds the registry.
 #[must_use]
-pub fn component(_cfg: &HarnessConfig) -> Box<dyn Component> {
+pub fn component(
+    cfg: &HarnessConfig,
+    endpoints: Arc<dyn SessionEndpoints>,
+    redactor: Arc<Redactor>,
+) -> Box<dyn Component> {
+    Box::new(component::HarnessComponent::new(cfg.clone(), endpoints, redactor))
+}
+
+/// The harness for a runtime that has no session registry to give [`component()`] yet: it
+/// accepts the brain and worker families and does nothing. `eileen-cli` wires it until
+/// `wp2/s1-live` passes the registry and the process's redactor.
+#[must_use]
+pub fn unwired() -> Box<dyn Component> {
     Box::new(IdleComponent::new("harness", &[EffectFamily::Brain, EffectFamily::Worker]))
 }
 

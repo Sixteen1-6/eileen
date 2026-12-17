@@ -119,6 +119,7 @@ pub(super) fn texts(items: &[Item]) -> Vec<&str> {
             | Item::Stroke { .. }
             | Item::Icon { .. }
             | Item::Thumbnail { .. }
+            | Item::Image { .. }
             | Item::Hit { .. } => None,
         })
         .collect()

@@ -19,8 +19,8 @@ use crate::contract::{self, Shapes};
 use crate::locate::{self, ClaudeVersion, MAX_SMALL_FILE};
 use crate::stream::control::{self, INTERRUPT_CAPABILITY, MAX_REQUEST_ID_BYTES, Message, Requests};
 use crate::stream::{
-    self, Block, BrainAt, Init, Line, MAX_LINE_BYTES, MAX_SKILL_NAME_BYTES, MAX_TOOL_INPUT_BYTES,
-    NARRATION_PREFIX, PlanWindows,
+    self, Block, BrainAt, Init, Line, MAX_KIND_BYTES, MAX_LINE_BYTES, MAX_SKILL_NAME_BYTES,
+    MAX_TOOL_INPUT_BYTES, NARRATION_PREFIX, PlanWindows, RetryCause,
 };
 use crate::worker::claude::{Status, eileen_status, reply_to};
 
@@ -155,6 +155,12 @@ pub fn stream_json_line(data: &[u8]) -> Result<(), &'static str> {
         && line.denials(|_| true).len() > results.iter().filter(|result| result.is_error).count()
     {
         return Err("a tool result that is not an error was read as a denial");
+    }
+    if let Line::ApiRetry(retry) = &line
+        && let RetryCause::Other(cause) = &retry.cause
+        && cause.len() > MAX_KIND_BYTES
+    {
+        return Err("a retry cause longer than MAX_KIND_BYTES");
     }
     if let Line::RateLimit(limit) = &line {
         let usage = PlanWindows::default().update(*limit, WallTime(0));
