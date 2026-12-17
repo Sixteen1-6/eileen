@@ -245,7 +245,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `logic-linux`, and on the desktop lane's runner, those awaiting their first run.
   `LinuxPathProbe::short_path`, which answered `None` for any absolute path unread, walks it
   first under `final_path`'s rules within the caller's deadline, so it refuses what the other
-  methods that open a file refuse (Findings for other packages). It advances BUILD.md 6.12
+  methods that open a file refuse, and answers `NotFound` for a path with a missing part, as
+  `link_names` does (Findings for other packages). It advances BUILD.md 6.12
   acceptance 2, which stays partial (Acceptance records, below); #460 turns `handler`'s cases on.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
@@ -1172,13 +1173,17 @@ The `PathProbe` suite (`wp10/conformance-path-probe`) found one WP10 bug, fixed 
 `LinuxPathProbe::short_path` answered `None` for any absolute path without reading it, so
 `/dev/null`, a link into `/proc` and a file on a FUSE mount a user made were answered where the
 trait's doc has every method that opens a file refuse a path off the allow-list, and no deadline
-bounded it (`eileen-shell-linux::it::paths::short_path_refuses_what_the_walk_refuses_and_is_none_for_the_rest`).
-Two more are WP2's, whose trait and fake they are (BUILD.md section 6.4):
+bounded it (`eileen-shell-linux::it::paths::short_path_refuses_what_the_walk_refuses_and_is_none_for_the_rest`),
+and answered `None` for a path with a missing part, where the trait's doc speaks of "an existing
+path" and `link_names` and `shortcut_target` answer `NotFound`
+(`eileen-shell-linux::it::paths::short_path_of_a_path_with_a_missing_part_is_not_found`). Three
+more are WP2's, whose trait and fake they are (BUILD.md section 6.4):
 
 | Finding | What the suite found | Suggested |
 |---|---|---|
 | CS10 | `PathProbe::link_names` is "Every name of an existing file ... more than one when it has hard links", but Linux gives a file's link count and no call that lists its other names, which only a walk of the whole file system finds, so `LinuxPathProbe` refuses a file that is not a folder and has more than one link (LINUX.md section 5), which the caller takes as `Unknown` | The doc lets a probe refuse a file whose other names the OS cannot list, or the trait carries the link count (point 8 above), so the classifier can say why. Until then the hard link case asserts the break on both Linux stages, with `FIXME(CS10)` |
 | CS11 | `PathProbe::shortcut_target`'s doc says what a shortcut answers, not what a file that is not one does: `FakePathProbe` answers `None`, as for a shortcut that names no file, and `LinuxPathProbe` refuses it ("not a desktop entry"), which the caller takes as `Unknown` | The doc says which. Until then the case checks only that no target is answered |
+| CS12 | `PathProbe::final_path`'s doc says nothing of a `..` after a symbolic link, since `full_path` removes every `..` by name on Windows; on Linux `full_path` keeps it, and the kernel and Node's `path.resolve` read it differently where the link's target is in another folder than the link. `LinuxPathProbe` refuses every `..` that removes a link by name, where the two readings reach one file too (LINUX.md section 5), which the caller takes as `Unknown` | The doc says that a `..` after a link names no file other than one every program reaches, and lets a probe refuse it. Until then the case asks `Refused` where programs reach two files, and the file's final path or `Refused` where they reach one |
 
 On `FakePathProbe`, which reads no OS, the stage stands in for Windows and sets each answer, so a
 fake that gives back what it was set keeps those cases whatever the rules say; there they check

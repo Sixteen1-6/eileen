@@ -282,18 +282,18 @@ pub fn final_path_follows_a_chain_of_links_to_the_file<S: PathStage>(stage: &mut
     })
 }
 
-/// `final_path` of `full_path`'s answer, the classifier's order (section 2.12), never names a
-/// file other than one a program that opens the path reaches. After a link, a `..` applied by
-/// name, as `GetFullPathNameW` and Node's `path.resolve` apply it, and one the kernel applies in
-/// the link's target, as Linux's `open` does, reach two files where the link's target is in
-/// another folder than the link, and one where it is in the same (LINUX.md section 5, "Two
-/// readings of `..`"). The trait's docs say nothing of a `..` after a link, since `full_path`
-/// removes every `..` on Windows (finding CS12), so the case holds to what LINUX.md section 5
-/// gives: where programs reach two files the answer is `Refused`, since one name would class the
-/// other file under it; where they reach one it is that file's final path, or `Refused`, since a
-/// probe may refuse every `..` that removes a link by name without comparing the two readings,
-/// as `LinuxPathProbe` does, and a caller treats a refused path as one it cannot classify (the
-/// trait's doc). Never another file, and never another error.
+/// `final_path` of `full_path`'s answer, the classifier's order (section 2.12), never names a file
+/// other than one a program that opens the path reaches. After a link, a `..` applied by name, as
+/// `GetFullPathNameW` and Node's `path.resolve` apply it, and one the kernel applies in the link's
+/// target, as Linux's `open` does, reach two files where the link's target is in another folder
+/// than the link, and one where it is in the same (LINUX.md section 5, "Two readings of `..`"). The
+/// trait's docs say nothing of a `..` after a link, since `full_path` removes every `..` on Windows
+/// (CS12 in docs/wp/WP10-linux.md), so the case holds to what LINUX.md section 5 gives: where
+/// programs reach two files the answer is `Refused`, since one name would class the other file
+/// under it; where they reach one it is that file's final path, or `Refused`, since a probe may
+/// refuse every `..` that removes a link by name without comparing the two readings, as
+/// `LinuxPathProbe` does, and a caller treats a refused path as one it cannot classify (the trait's
+/// doc). Never another file, and never another error.
 pub fn final_path_after_dot_dot_names_the_file_every_program_reaches<S: PathStage>(
     stage: &mut S,
 ) -> Verdict {
