@@ -313,7 +313,11 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   and once the read in flight there outlives its own call's deadline, a read on the mount
   answers `DeadlineExceeded` at once until it returns: a hung NFS or FUSE mount keeps one
   thread, and the paths on other mounts keep the other places. A walk past its deadline reads
-  nothing more. The probe is asked for many paths at once, so it takes this over
+  nothing more, and a read waiting on a mount answers once the read in flight there outlives
+  its deadline. A lookup counts against the mount of its folder, so the walk refuses a
+  component the mount table lists as an `autofs` mount point before it opens it, mounted over
+  or not: crossing into one can wait for a mount another process started, which would hold `/`
+  and stall every walk. The probe is asked for many paths at once, so it takes this over
   `bounded::OneRead`'s one read at a time, where one hung walk would stall every path; it
   replaces `eileen-dbus-linux`'s `bounded`, a thread per call. It advances no acceptance item.
 
@@ -619,8 +623,11 @@ the user's later changes, on 2026-12-13. Still open:
   tests that never panic on any input; the cap on the threads hung walks keep (eight, and one
   for each hung mount: `wp10/path-probe-thread-cap`) is shown over held reads and a mount table
   that is a FIFO, not over a hung NFS or FUSE mount, and no test tells a link's read in its
-  mount's turn from the lookup before it, which waits on the same mount; what one read at a
-  time on each mount costs a burst of walks on a cold local disk is not measured; the probe is
+  mount's turn from the lookup before it, which waits on the same mount; a hang in crossing
+  into a mount is charged to the parent mount, `/` most often, and the one such crossing
+  known to wait, into an `autofs` mount point, is refused by the mount table before the open,
+  shown over a recorded `mountinfo` line, not a real automount; what one read at a time on each
+  mount costs a burst of walks on a cold local disk is not measured; the probe is
   not wired: nothing composes a `PathProbe`
   on Linux yet, and BUILD.md 3.4 has
   `eileen-cli` hand the runtime one that answers `Unavailable` until WP2's classifier and
