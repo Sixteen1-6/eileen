@@ -1,6 +1,7 @@
-//! Tests of each child's own Job Object and the registry it enters (decision D86). On Windows
-//! the helpers are this test binary run again; a helper that must stay alive blocks on
-//! `block.lock`, which the test holds. Every wait has a bound, and nothing sleeps.
+//! Tests of each child's own Job Object and the registry it enters (decision D86); on Linux, in
+//! `linux`, of the session each child leads in its place. The helpers are this test binary run
+//! again; a helper that must stay alive blocks on `block.lock`, which the test holds. Every
+//! wait has a bound, and nothing sleeps.
 
 use eileen_contracts::connectors::SidecarId;
 
@@ -49,6 +50,9 @@ fn a_dropped_child_leaves_the_registry_and_a_restarted_key_holds_both() {
     });
     drop(block);
 }
+
+#[cfg(target_os = "linux")]
+mod linux;
 
 #[cfg(windows)]
 pub(super) mod win {

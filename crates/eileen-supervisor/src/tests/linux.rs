@@ -72,16 +72,16 @@ fn pid(id: u32) -> Pid {
 
 /// A process watched through a pidfd and killed when the guard drops, so a failing test
 /// leaves nothing running. Sending to a process that has ended does nothing.
-struct Watched(OwnedFd);
+pub(in crate::tests) struct Watched(OwnedFd);
 
 impl Watched {
     /// Opens `id`, which must still be running (every watched helper blocks on `block.lock`).
-    fn open(id: u32) -> Self {
+    pub(in crate::tests) fn open(id: u32) -> Self {
         Self(pidfd_open(pid(id), PidfdFlags::empty()).unwrap())
     }
 
     /// Whether it ends within [`KILL_LANDS`]: a pidfd turns readable when its process exits.
-    async fn ends(&self) -> bool {
+    pub(in crate::tests) async fn ends(&self) -> bool {
         let pidfd = crate::ffi::watch_pidfd(self.0.try_clone().unwrap()).unwrap();
         tokio::time::timeout(KILL_LANDS, pidfd.readable()).await.is_ok()
     }
