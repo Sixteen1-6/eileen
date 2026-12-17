@@ -34,10 +34,10 @@ use reply::Outcome;
 
 /// The deadline of a trait method that takes none: [`METHOD_TIMEOUT`] plus half a second. A job
 /// that makes one call then fails on its connection's own timeout, whose error names the D-Bus
-/// call, before the bridge gives up on the job as a whole, provided connecting was quick.
-/// Connecting has no timeout: zbus 6.5, as 5.19 before it, bounds neither the SASL handshake nor
-/// the `Hello` reply it reads within it, so a bus that accepts and never answers holds the job to
-/// this deadline.
+/// call, before the bridge gives up on the job as a whole, provided connecting was quick. A
+/// connect is bounded by [`METHOD_TIMEOUT`] too ([`crate::session_bus`]), its SASL handshake and
+/// `Hello` included, which zbus does not bound, so a bus that accepts and never answers fails the
+/// job's connect half a second before this deadline, `DeadlineExceeded` naming the bus.
 pub const DEFAULT_DEADLINE: Deadline =
     Deadline::after(METHOD_TIMEOUT.saturating_add(Duration::from_millis(500)));
 
@@ -300,6 +300,31 @@ async fn until_stopped(stopped: oneshot::Receiver<Infallible>, work: impl Future
     }
 }
 
+tokio::task_local! {
+    /// Set while a job runs, as a local task of the bridge's `LocalSet`, where [`detach`] can
+    /// start another.
+    static JOB: ();
+}
+
+/// `job`, run as the bridge runs a job: [`detach`] starts local tasks from within it.
+pub(crate) fn as_job<F: Future>(job: F) -> impl Future<Output = F::Output> {
+    JOB.scope((), job)
+}
+
+/// Starts `task` as a local task beside the job that calls this, on the bridge's `LocalSet`,
+/// where it runs until it ends or the thread does. Called from anything but a job, as from
+/// another runtime, where tokio's `spawn_local` panics for want of a `LocalSet`, it gives `task`
+/// back unstarted. What it checks is the job's task-local, not the `LocalSet`, and a task-local
+/// does not pass to a task the job spawns: a local task that a job starts with `spawn_local`
+/// runs on the set but is not a job here, so it gets `task` back too.
+pub(crate) fn detach<F: Future<Output = ()> + 'static>(task: F) -> Result<(), F> {
+    if JOB.try_with(|()| ()).is_err() {
+        return Err(task);
+    }
+    drop(tokio::task::spawn_local(task));
+    Ok(())
+}
+
 /// The thread's work: runs the jobs until every handle has dropped, then drops what is left of
 /// them, and the connections, inside the runtime's context.
 fn run(runtime: &Runtime, mut queue: mpsc::Receiver<Job>, session: Source, system: Source) {
@@ -308,7 +333,7 @@ fn run(runtime: &Runtime, mut queue: mpsc::Receiver<Job>, session: Source, syste
     runtime.block_on(jobs.run_until(async {
         while let Some(job) = queue.recv().await {
             // Detached: the job answers through its reply and stops when its caller does.
-            drop(tokio::task::spawn_local(job(buses.clone())));
+            drop(tokio::task::spawn_local(as_job(job(buses.clone()))));
         }
     }));
     // A watch whose subscription has just dropped may not have run since, so its stream drops
@@ -368,7 +393,9 @@ impl Lazy {
     }
 
     /// The open connection, made now if there is none or it has closed. The lock is held while
-    /// connecting, so jobs that ask at once share one connection.
+    /// connecting, so jobs that ask at once share one connection, and a bus that never finishes
+    /// connecting holds it for at most the connect's bound, [`METHOD_TIMEOUT`], or until the job
+    /// that connects is cancelled: then the next job in line connects anew.
     async fn get(&self) -> Result<zbus::Connection, DbusError> {
         let mut connection = self.connection.lock().await;
         if let Some(open) = connection.as_ref().filter(|open| !open.is_closed()) {
@@ -392,7 +419,8 @@ enum Source {
 }
 
 impl Source {
-    /// A new connection to the bus, with [`METHOD_TIMEOUT`].
+    /// A new connection to the bus, connected within [`METHOD_TIMEOUT`] and with it as its
+    /// method timeout.
     async fn connect(&self) -> Result<zbus::Connection, DbusError> {
         match self {
             Self::Session => crate::session_bus().await,
