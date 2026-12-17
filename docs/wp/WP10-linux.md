@@ -126,6 +126,13 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   what it guarantees and does not, and its kernel floor on Ubuntu 24.04 and 26.04; `run/` under
   `$XDG_RUNTIME_DIR/eileen/`; and here the pull requests that build them, what WP2's interfaces
   can keep neutral for Linux, and the decision to record.
+- `wp10/linux-machine-probe`, #307 (feature), which replaces #201: `MachineProbe` for
+  `LinuxMachineProbe` on the machine contracts, the facts within the caller's deadline, the
+  load, and `watch`'s power changes; WP0's three fixture machines checked as shapes the Linux
+  probe expresses; the facts timed in the desktop lane against BUILD.md 2.16's 200 ms
+  (acceptance 1, below). #201 was written on the owner's #191 before #191 merged as one squash
+  commit, f85d33e, so its branch held #191's earlier commits; this pull request is the same
+  change built on `main`.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -136,10 +143,9 @@ plans:
   caller's `Deadline`, `load`, and `watch` with `MachineChange`), `FakeMachineProbe` and three
   fixture machines (`machine_probe.rs`, `machine_probe/fixtures.rs`). The trait's doc names
   `eileen-shell-linux`, "from `/proc` and sysfs", for Linux. WP10's wait for it is over:
-  `LinuxMachineProbe` still reads into mirrors of the contract shapes and serves no trait, and
-  #201 (open, below) implements the trait on #191's types. #191 also gives `AudioEndpoints`
-  `endpoints` and `watch_endpoints` with default bodies that answer `Unavailable`, which
-  `LinuxAudioEndpoints` keeps.
+  this pull request, which replaces #201 (open, below), implements the trait on #191's types.
+  #191 also gives `AudioEndpoints` `endpoints` and `watch_endpoints` with default bodies that
+  answer `Unavailable`, which `LinuxAudioEndpoints` keeps.
 - #211 (`wp2/path-probe-trait`, merged on 2026-12-12 as a87f54e): `eileen_platform::PathProbe`
   (`paths.rs`) with `FinalPath`, `ShareKind`, `FileHandler`, `FakePathProbe`, and the two rules
   of form every probe applies, `path_fully_qualified` and `path_allow_listed`. BUILD.md section
@@ -236,14 +242,16 @@ need `main` merged in first. D91 gives the owner's review time to WP12 first.
     child on Linux runs in the idle I/O class (`ioprio_set` before exec in
     `eileen-supervisor`), part of the supervisor's Still open point below. Its checks passed at
     1a92bec.
-  - #200 (`wp10/ipc-linux-plan`, into `main`): this pull request, the plan for the Linux forms
-    of the `ipc` module and `PathProbe`, docs only, retargeted to `main` once #196 merged. It
-    was written before #211, and its Findings points 9 and 11 asked for `PathProbe::handler` to
-    take a path or carry a MIME type and for a shortcut kind per OS; #211's trait has neither.
+  - #200 (`wp10/ipc-linux-plan`, into `main`): merged since, with its line above: the plan for
+    the Linux forms of the `ipc` module and `PathProbe`, docs only, retargeted to `main` once
+    #196 merged. It was written before #211, and its Findings points 9 and 11 asked for
+    `PathProbe::handler` to take a path or carry a MIME type and for a shortcut kind per OS;
+    #211's trait has neither.
   - #201 (`wp10/machine-probe-linux`, draft, into `main`, which it conflicts with):
     `LinuxMachineProbe` implements `MachineProbe` on #191's types, with `facts` bounded by the
     caller's deadline on a named thread and `watch` over the power daemons. It was written on
-    #191's branch before #191 merged; its checks passed at 77c096e.
+    #191's branch before #191 merged; its checks passed at 77c096e. This pull request
+    (`wp10/linux-machine-probe`) replaces it with the same change built on `main`.
 - Older, waiting for the owner:
   - The owner's #77 (`wp0/platform-file-deadlines`, into `main`, which it conflicts with) gives
     the file-reading trait methods the caller's `Deadline`, as BUILD.md section 3.4 says since
@@ -375,8 +383,23 @@ the user's later changes, on 2026-12-13. Still open:
   adapters to the caller's deadline; once both merge, which is the owner's call,
   `set_run_at_sign_in` takes the deadline and still writes on the caller's thread, and moves to
   a named helper thread, abandoned past the deadline. `open_url` and `open_uri` take no deadline
-  in the trait and keep `DEFAULT_DEADLINE`. `bounded::within` could move to `eileen-dbus-linux`
-  and serve both crates.
+  in the trait and keep `DEFAULT_DEADLINE`. `eileen-shell-linux` now has its own form,
+  `bounded::OneRead`, for the machine's facts and the load's power read, which runs one read of
+  a kind at a time in place of the pool; moved to `eileen-dbus-linux`, one would serve both
+  crates.
+- `MachineProbe` (this pull request): `watch` reports no `Displays` yet, which needs the DRM
+  connectors' uevents (a netlink reader) or GNOME's `MonitorsChanged` on
+  `org.gnome.Mutter.DisplayConfig`; `facts` and `load` read the power state from sysfs, which
+  does not see a program's hold on `power-saver`, though `watch` reports that hold as
+  `BatterySaver` (the facts could take `LinuxPower::read`, and the load the changes stream's
+  state, since `read` would restart a daemon the user stopped every 30 s); `watch`'s stream ends
+  with its system-bus connection and nothing starts it again; a read past its deadline keeps its
+  thread until it returns, at most one for the facts and one for the load's power files, however
+  the calls overlap; `load` reads within `DEFAULT_DEADLINE`, since the trait gives it none; the
+  composition root on Linux must give the probe a bridge, or `watch` is `Unavailable`; Intel's
+  integrated GPU and NPU report no memory in sysfs, so the owner's shape reads 0 MB for both
+  where Windows gives the fixture's figures (`tests/it/fixture_shapes.rs`); and timing the facts
+  on a real Ubuntu desktop.
 - `SecretStore`, which waits for the owner's answer on #111 (the SecretStore record below).
 - `lint-repo` check 14 for tests that start a process: the private bus's `dbus-daemon` in
   `crates/eileen-dbus-linux/src/testing.rs` (the 2 problems `main` reports) and #94's copy of its
@@ -456,9 +479,6 @@ the user's later changes, on 2026-12-13. Still open:
 
 Not started yet:
 
-- `MachineProbe` on Linux: #191 put the trait and the `machine` contracts on `main`, and
-  `LinuxMachineProbe`'s readers still fill mirrors of the contract shapes and serve no trait
-  until #201 (draft, above) merges;
 - the Linux forms of the `ipc` module, which wait for #213 and `wp2/supervisor-callers`;
   `PathProbe` on #211's trait; and wiring #202's zone reader into `CoreConfig.local_time`, after
   `wp2/shell-local-time` (Planned above);
@@ -503,13 +523,18 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
   - Missing: both images at one head, since `ci.yml` (WP0's) has no job pinned to
     `ubuntu-24.04` (#264, open, adds one); the fixture above is synthetic, in the kernel's
     formats, and the one recorded tree, `wsl-ryzen-5600x`, is read only for the machine
-    facts; and the machine facts in under 200 ms on a real Ubuntu desktop. `LinuxMachineProbe`
-    serves no trait on `main`, and its only timing is about 5 ms under WSL2, which is no
-    desktop (Measured, below).
+    facts; and the machine facts in under 200 ms on a real Ubuntu desktop. With this pull
+    request `LinuxMachineProbe` serves the trait; it reads the facts in about 1 ms under WSL2,
+    which is no desktop, and the desktop lane times them on the hosted runner (Measured, below).
   - Advanced by: #264, the amendment that runs the Linux tests on `ubuntu-24.04` too in the
-    pull request lane, whose own run 49044473515 at dbe552d passed them on both images; and #201
-    (draft), `MachineProbe` on #191's contracts with `facts` bounded by the caller's deadline.
-    The 200 ms measurement on a real Ubuntu 26.04 desktop follows it.
+    pull request lane, whose own run 49044473515 at dbe552d passed them on both images; and this
+    pull request, which replaces #201: `MachineProbe` on #191's contracts with `facts` bounded
+    by the caller's deadline, WP0's three fixture machines read as Linux trees
+    (`eileen-shell-linux::it::fixture_shapes::each_fixture_machine_is_a_shape_the_linux_probe_expresses`),
+    and the desktop lane's
+    `eileen-shell-linux::session::linux_session::machine::the_machine_facts_are_read_within_200_ms`,
+    which fails above 200 ms and has not run in CI yet. The 200 ms measurement on a real Ubuntu
+    26.04 desktop follows it.
 - Acceptance 2 (L1), open.
   - Passes: no conformance suite exists on `main`, so no backend passes one. What stands in its
     place: every L1 client and trait adapter is tested against fake services on
@@ -612,6 +637,17 @@ The guard's fix, #108, leaves three limits, documented in the guard: a process t
 (cargo nextest runs each test so) leaves cargo's group and runs to its end; the build is not in
 the terminal's foreground group; and a program `nice` cannot start exits 127 instead of failing
 the spawn.
+
+On 2026-11-10 WP10 built `MachineProbe` on Linux against the owner's draft #191, as #201, and
+#191 merged on 2026-12-12 as f85d33e with the trait and contracts as #201 found them. This pull
+request replaces #201 with the same change on `main`, and its "Suggested guidance changes" carry
+what they say only for Windows: the sources of `load` and `watch`, what the facts' deadline
+bounds, deadlines for `load` and `watch`, the adapters' driver field, how core classes are
+numbered, the OS build's form and what battery saver is. Two points concern WP1's plan: on Linux
+`commit_limit_mb` binds only under strict overcommit (the overcommit record below); and none of
+the three fixture machines runs Linux, though the Linux probe expresses each of them but the
+owner's shape's GPU and NPU memory, which it reads as 0 MB with a `degraded` entry that a plan
+reading adapter memory must take as unknown.
 
 For WP2, from reading #211's `PathProbe` on `main` for its Linux implementation (D86): the
 trait's module doc says "Paths are strings as Windows writes them", and both rules of form
@@ -1035,7 +1071,12 @@ since #232.
   reads of `LinuxApps::index` and `LinuxRecent::recent` run on a named thread within
   `DEFAULT_DEADLINE` (#66), and `set_run_at_sign_in` still writes unbounded; the list under
   Progress has the rest. The L1 critic's finding 7 is closed when the adapters take the caller's
-  deadline and `set_run_at_sign_in` writes within it.
+  deadline and `set_run_at_sign_in` writes within it. `MachineProbe::facts` takes the caller's
+  deadline and reads every fact on a named thread within it (this pull request): the data
+  folder's volume is the reason, and the `/proc` and `/sys` reads come along, since some sysfs
+  files ask a driver or the firmware (a battery's `status` runs ACPI methods) and a hung device
+  holds them. `MachineProbe::load`, which takes no deadline, reads the same power files within
+  `DEFAULT_DEADLINE`.
 - Source: the L1 critic of 2026-10-22, finding 7; `within` in `crates/eileen-apps-linux/src/open.rs`
   on `wp10/open-portal`; BUILD.md section 2.1.
 
@@ -1321,6 +1362,15 @@ Measured so far, each where it is recorded:
   Ubuntu 24.04's systemd leaves `DefaultLimitRTTIME` unset (#80).
 - Pull request #26's head, 132c11b: every lane passes under WSL2 with 229 of 229 tests, and every
   job of CI run 39700538734 passes on the hosted runners (the pull request's Evidence).
+- This pull request, under WSL2 (Ubuntu 24.04 on a Ryzen 5 5600X, no desktop), in a debug build
+  with other builds running: `MachineProbe::facts` through the trait, its thread included, the
+  first call in each process, read this machine in 0.89 to 1.21 ms over 20 local runs of the
+  desktop lane's `linux_session::machine::the_machine_facts_are_read_within_200_ms`. WSL2 lists
+  no GPU, power supply or display, so a desktop reads more files. For BUILD.md 6.12 acceptance 1
+  the machine facts are now read through the trait, and the desktop lane times them on the
+  hosted `ubuntu-26.04` runner, a virtual machine, failing above 200 ms and putting the time in
+  the run's summary; the real Ubuntu desktop the item names is still to measure, so the item
+  stays partial.
 - Under WSL2, in a release build, each live test reads the facts, the load and a memory sample in
   about 5 ms, against BUILD.md section 2.16's 200 ms budget, and the recorded WSL2 fixture matches
   a live reading field for field (the pull request's Evidence). The sampler's live sample matches
@@ -1354,7 +1404,8 @@ Not yet verified:
 
 - A real Ubuntu desktop. WSL2 has no GNOME, no portals and no PipeWire by default, and WSLg's
   compositor and audio are no measure of GNOME (LINUX.md section 6). L0's 200 ms budget has to
-  hold on a real Ubuntu desktop, and L1's backends have to pass against the real services.
+  hold on a real Ubuntu desktop (the desktop lane times it on the hosted runner since this pull
+  request), and L1's backends have to pass against the real services.
 - Ubuntu 26.04, the reference desktop. The desktop lane's `session` job (#83, on `main`)
   runs there on a headless session rather than GNOME, and since `ubuntu-latest` moved, so does
   `logic-linux` (below).
