@@ -454,8 +454,11 @@ the user's later changes, on 2026-12-13. Still open:
   load the changes stream's state, since `read` would restart a daemon the user stopped every
   30 s); `watch`'s power changes end with its system-bus connection and nothing starts them
   again; a read past its deadline keeps its thread until it returns, at most one for the facts
-  and one for the load's power files, however the calls overlap, and the first display count's;
-  `load` reads within `DEFAULT_DEADLINE`, since the trait gives it none; the composition root on
+  and one for the load's power files, however the calls overlap, one for the first display
+  count, and one for each watch's later counts, which the watch gives up at `DEFAULT_DEADLINE`
+  and logs, starting no other until it returns; `watch` waits at most twice `DEFAULT_DEADLINE`,
+  the first count's and the bus's; `load` reads within `DEFAULT_DEADLINE`, since the trait gives
+  it none; the composition root on
   Linux must give the probe a bridge, or `watch` is `Unavailable`; Intel's
   integrated GPU and NPU report no memory in sysfs, so the owner's shape reads 0 MB for both
   where Windows gives the fixture's figures (`tests/it/fixture_shapes.rs`); and timing the facts
@@ -1100,6 +1103,12 @@ every OS but Windows, so it is WP2's call, and `wp10/ipc-peers` follows whicheve
   WSL2's 6.18 kernel), so only a process with `CAP_NET_ADMIN` or the kernel can reach it, and no
   test without privilege can send to one. WSL2 opens the socket but lists no DRM connector, and
   `/sys/class/drm` holds only `version` there.
+- In tokio's paused time a test's clock jumps to the next timer as soon as its task waits, while
+  a thread of its own still runs in real time: once each display count had a deadline, the unit
+  tests saw counts they had answered given up at it. Their helper now waits for an answer it has
+  given to come through before the clock may move (`wp10/machine-displays`,
+  `eileen-shell-linux/src/displays/tests.rs`); any test of a deadline on a thread's answer
+  under paused time needs the same.
 
 ## Decisions to record
 
