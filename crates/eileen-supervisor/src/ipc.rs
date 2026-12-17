@@ -107,7 +107,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 mod jobs;
 #[cfg(target_os = "linux")]
-mod linux;
+pub(crate) mod linux;
 #[cfg(not(any(windows, target_os = "linux")))]
 mod other;
 #[cfg(windows)]
