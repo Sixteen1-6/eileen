@@ -1,7 +1,8 @@
 //! A client of the Secret Service (`org.freedesktop.secrets` on the session bus, as GNOME
 //! Keyring, `KWallet` and `KeePassXC` serve it), for [`crate::LinuxSecretStore`]
-//! ([the specification]; docs/LINUX.md section 4). It is written on zbus with its default
-//! features off, since the `secret-service` crate and the keyring store over it turn them on.
+//! ([the specification]; docs/LINUX.md section 4). It is written on the workspace's zbus 6, its
+//! default features off, since the `secret-service` crate and the keyring store over it ask for
+//! zbus 5 with its default features: beside zbus 6, a second zbus with its own async-io runtime.
 //!
 //! - An item is found by its lookup attributes, `service` (the settings' service, `eileen`) and
 //!   `username` (the secret's name), as keyring's Secret Service store writes them, so
