@@ -11,6 +11,9 @@
 //! `org.freedesktop.ScreenSaver` in the session, so the Inhibit portal's GTK backend takes the
 //! desktop's request and holds nothing (`keep_awake`'s doc); the private bus's GNOME session
 //! manager shows that hold in CI.
+//!
+//! The `SystemMemory` suite (`memory`) and the `MachineProbe` suite (`machine`) run here too, on
+//! the runner's own machine and, for the power facts, the session's real daemons.
 
 use std::collections::HashMap;
 
@@ -24,6 +27,9 @@ use super::keep_awake::locks_of_this_process;
 use super::{LOGIND, MANAGER, MANAGER_PATH, Session, shell};
 use suite::ShellStage;
 use verdict::{Lacks, Verdict};
+
+mod machine;
+mod memory;
 
 #[path = "../../conformance/verdict.rs"]
 #[expect(unreachable_pub, reason = "the suites' items are public in eileen-platform, their home")]
