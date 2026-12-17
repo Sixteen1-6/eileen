@@ -151,6 +151,13 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   over the private bus, with cases for the desktop lane's real services awaiting their first run;
   a control of a media player that is not on the bus answers `NotFound`. It advances BUILD.md 6.12
   acceptance 2 from open to partial (Acceptance records, below).
+- `wp10/mpris-listing-bound` (fix): `MprisSessions::sessions` ends within one method timeout as
+  a whole, the names, then every player's owner and read at the same time, so an owner the bus
+  never gives leaves out only that player and `LinuxMedia::sessions` answers within its deadline;
+  the watch's listing asks for the owners at once within the same bound, and the watch reports
+  each read as it finishes, so a player that never answers holds back no other player's change.
+  It advances no acceptance item: `LinuxMedia` still passes the `MediaSessions` suite (acceptance
+  2), and the new cases sit beside `MprisSessions`' other tests, since neither rule is the trait's.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -496,12 +503,10 @@ the user's later changes, on 2026-12-13. Still open:
   `Opener::checking_files_on` and the test helpers that hold blocking threads
   (`stall_file_checks`, `take_blocking_threads`, `hold_the_blocking_thread`). The answer #84's
   entries name is a thread from `eileen_stdx::thread::spawn_named`.
-- MPRIS (#65, #68, #124): each player's read is bounded as a whole (`READ_BOUND`, one method
-  timeout), and the listing and the watch read their players at once, but the bus itself can
-  still hold `LinuxMedia::sessions` past its deadline: connecting has no timeout, and the listing
-  asks for the players' names and owners one call at a time before it reads them (`LinuxMedia`'s
-  doc). The watch reports in the order its reads started, so a player that never answers holds
-  back the reports of the players behind it, whose reads go on, until its one bound.
+- MPRIS (#65, #68, #124, `wp10/mpris-listing-bound`): a listing ends within one method timeout
+  as a whole (`READ_BOUND`), its names, owners and reads together, and the watch reports each
+  read as it finishes, but connecting has no timeout, so the bus can still hold
+  `LinuxMedia::sessions` past its deadline while it connects (`LinuxMedia`'s doc).
 - The conformance suites (#299): they live in the `-linux` crates' tests until WP0 takes them into
   `eileen-platform` (CS4 below); `ShellHost`'s `register_hotkey`, `watch_input`, `set_tray` and
   `set_run_at_sign_in` have no cases yet, the first three needing a consent dialog or a tray
@@ -849,6 +854,7 @@ fixes to `NotFound`. The rest are WP0's:
 | CS2 | `FakeShellHost`'s session locks only through `lock_workstation` and never unlocks, and one count stands for both of its holds, so a test can neither show `session_locked` following the session nor tell a display hold from a system one | A `set_locked` on the fake, and the two holds counted apart |
 | CS3 | `MediaSessions::subscribe`'s doc, "calls `sink` with every change", says neither whether the sink first takes each session's state nor how a session that leaves reaches it. `LinuxMedia` sends both, the last state with `playing` false; `FakeMediaSessions` sends neither | The doc says which; the suite checks neither until it does |
 | CS4 | The suites' home is `eileen-platform`, beside the traits and their fakes, where every OS's implementation can run them | An amendment of BUILD.md section 3.4 and of `eileen-platform`: a `conformance` module behind a feature, holding `tests/conformance/` of `eileen-apps-linux` and `eileen-shell-linux` as they are, `verdict.rs` once, their `use eileen_platform::` lines becoming `use crate::` |
+| CS5 | `MediaSessions::sessions`' doc, "Every session the OS lists", gives the suite no rule for a session the OS lists that cannot be read within the call's deadline. `LinuxMedia` leaves out a player that never answers, or whose owner the bus never gives (`wp10/mpris-listing-bound`), so one stalled app hides no other | The doc says what a listing answers for such a session; the suite checks it once it does |
 
 ## Surprises
 

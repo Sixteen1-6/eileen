@@ -27,12 +27,12 @@ const SUBSCRIBE: &str = "media subscription";
 ///   [`DEFAULT_DEADLINE`], the connection's method timeout and half a second, unless
 ///   [`Self::new_within`] gives another; past it the call is `DeadlineExceeded`, naming
 ///   "media sessions" or "media control".
-/// - The listing reads the players at the same time, each player's read, its `Player`
-///   properties and then its root interface, within one method timeout as a whole, so players
-///   that never answer, or answer late and never name themselves, cost it one method timeout
-///   together: within [`DEFAULT_DEADLINE`], it answers without them with about half a second to
-///   spare. The bus itself can still hold it past its deadline: connecting has no timeout, and
-///   the listing asks for the players' names and owners one call at a time before it reads them.
+/// - The listing ends within one method timeout as a whole: the names, then for every player at
+///   the same time its owner and its read, its `Player` properties and then its root interface.
+///   So players that never answer, or answer late and never name themselves, and owners the bus
+///   never gives, cost it one method timeout together: within [`DEFAULT_DEADLINE`], it answers
+///   without them with about half a second to spare. Connecting can still hold it past its
+///   deadline, since connecting has no timeout.
 /// - `subscribe` runs a [`MprisWatch`](crate::MprisWatch) on the bridge, and calls the sink
 ///   with each player's state when it opens, then with each change. A player that arrives is
 ///   its state; one that leaves is its last state with `playing` false
@@ -102,8 +102,8 @@ mod tests {
     use super::LinuxMedia;
 
     // No fake can hold a listing past the default deadline without a timer, since the listing
-    // reads the players at once: what `new` gives is checked here, and the integration tests
-    // check that a listing waits the deadline it is given.
+    // ends within one method timeout as a whole: what `new` gives is checked here, and the
+    // integration tests check that a listing waits the deadline it is given.
     #[test]
     fn new_waits_the_default_deadline() {
         // The bridge connects nothing until a call needs a bus.
