@@ -1,6 +1,6 @@
 //! [`LinuxRecent`]: `eileen-platform`'s `RecentSources` over `recently-used.xbel`. `recent` is
 //! [`RecentlyUsed::recent`], whose doc gives the rules, read with std file reads on a thread of
-//! its own (the `bounded` module's rules): no bus, so no bridge. Its
+//! its own (`eileen_dbus_linux::bounded`'s rules): no bus, so no bridge. Its
 //! [`FileError`](crate::FileError) becomes its `PlatformError` twin, and each [`RecentItem`] the
 //! trait's.
 //!
@@ -14,9 +14,9 @@
 //! name left empty is no name.
 
 use eileen_contracts::desktop::sanitize;
+use eileen_dbus_linux::bounded;
 use eileen_platform::{self as platform, PlatformError, RecentSources, RgbaImage, Subscription};
 
-use crate::bounded;
 use crate::{RecentItem, RecentlyUsed};
 
 /// How many characters of an app's name are kept.
