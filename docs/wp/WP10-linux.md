@@ -237,6 +237,16 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `RecentSources` stages, CI's and the desktop lane's, give `LinuxRecent` an empty cache, so the
   thumbnail case judges `thumbnail`'s answer and is unchecked only from its last step, the
   thumbnail a stage keeps, which none writes yet.
+- `wp10/apps-name-clean` (fix): the index's app names, which reached the trait's `AppEntry` as
+  a desktop entry wrote them, are cleaned by `eileen-apps-linux`'s `app_name` rule: whitespace
+  one space between words, no control character (Cc), no format character (Cf, Unicode 16.0's
+  170, the bidirectional controls among them) but a zero width joiner or non-joiner between
+  two characters outside ASCII, and at most 256 characters, the most a Windows package's
+  display name holds, cut at a character with no joiner or space left at the end. An entry
+  whose `Name` nothing is left of is no application entry, so it does not decide its desktop
+  file ID. The `desktop_entry` fuzz target checks that a listed app's name is its `Name`
+  cleaned and is clean, with two seeds more. It advances acceptance 4 by those invariants and
+  closes no item.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -685,12 +695,14 @@ the user's later changes, on 2026-12-13. Still open:
   of its own as GTK does, which no input of the session's reaches: it checks `LinuxRecent`'s
   reading on the lane's image, not how a session's list is found, and does not count toward the
   real-service half of acceptance 2.
-- From #66: the index's app names are a desktop entry's text, unsanitized; the threads that hung
-  reads and checks keep are capped only where the caller gives a pool, which `LinuxRecent` and the
-  opener `LinuxApps` makes per call do not take; the opener's calls before its wait each keep the
-  method timeout, so a slow one can still let the bridge's deadline end the call with the portal's
-  request left open; and which process ID a Flatpak app's `Activate` reply carries is yet to be
-  measured on Ubuntu 26.04.
+- From #66: the threads that hung reads and checks keep are capped only where the caller gives a
+  pool, which `LinuxRecent` and the opener `LinuxApps` makes per call do not take; the opener's
+  calls before its wait each keep the method timeout, so a slow one can still let the bridge's
+  deadline end the call with the portal's request left open; and which process ID a Flatpak app's
+  `Activate` reply carries is yet to be measured on Ubuntu 26.04. The index's app names, which
+  #66 left as a desktop entry wrote them, are cleaned since `wp10/apps-name-clean`; its
+  `GenericName` and `Keywords`, which no trait carries, are still as written, bounded only by the
+  entry's 1 MiB, until a reader of them, such as the app-name scorer, needs them cleaned too.
 
 Not started yet:
 
@@ -869,6 +881,9 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     `wp10/recent-thumbnail` declares a fifth, `thumbnail_text`, for the thumbnails' PNG text
     reader, whose 17 seeds replay in
     `eileen-apps-linux::it::fuzz_corpus::thumbnail_text_corpus_replays`.
+    `wp10/apps-name-clean` extends `desktop_entry`'s invariants to the index's cleaned names (a
+    listed app's name is its `Name` cleaned, and clean) and adds the seeds `name-to-clean` and
+    `name-left-empty`, which replay in `desktop_entry_corpus_replays`.
   - Missing: 10 minutes clean for each in `long.yml`, which does not exist on `main` (its
     workflows are `ci.yml`, `linux-desktop.yml` and `pr-meta.yml`), and no workflow runs
     `cargo fuzz build`, so the targets have never been built in CI.
@@ -1206,6 +1221,26 @@ one. Three more:
     runtime's `run/` folder is checked when the runtime makes it: on Linux, the user's own with
     nothing for group or others, as the sockets' folder is, since a folder others can write lets
     them replace a token file with one of their own.
+
+For WP0, WP6 and WP5, from cleaning the Linux index's names (`wp10/apps-name-clean`):
+`AppEntry::name` is a plain `String`, "the name the Start menu shows", and neither its doc nor
+`Apps::index`'s says what a backend may put there, though on every OS it is another app's text:
+a desktop entry's `Name` on Linux, a package manifest's `DisplayName` or a shortcut's file name
+on Windows, each of which can hold bidirectional controls, zero width characters and, on Linux,
+line breaks. `eileen-desktop`'s `AppName::from_index` cleans a name again for the spoken line
+(`sanitize`, then whole words within 32 characters), but the HUD, a tool's result and the
+app-name scorer, which matches an utterance against the name, read the trait's string. Linux now
+gives clean names (`eileen-apps-linux`'s `app_name` rule: one line, no control character, no
+format character but a joiner that joins, at most 256 characters), as it already did for a
+recent file's app name, a plain `String` in `RecentItem` too.
+
+18. **One rule for an app's name on every OS.** `AppEntry::name`'s doc can say what a name
+    holds (Linux's rule, or another the owner prefers), so the Windows index (WP6) gives names
+    the HUD, speech and the scorer read alike on both OSes; or the field can become
+    `Untrusted<String>`, with the rule applied where the core reads it. Either changes
+    `eileen-platform`, WP0's, by amendment. Until then each backend decides, and Linux's choice
+    is in its module doc, bounded at 256 characters because a Windows package's display name
+    holds at most that many (the app manifest's `uap:VisualElements`).
 
 ## Surprises
 
