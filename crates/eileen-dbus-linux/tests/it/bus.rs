@@ -1,14 +1,20 @@
-//! The private bus, the silent bus, the method timeout (a private bus's, and a bus's at an
-//! address), the addresses a bus at an address refuses, and the round-trip barrier.
+//! The private bus, the silent bus and the one that never answers `Hello`, the method timeout (a
+//! private bus's, and a bus's at an address), the connect's bound, the addresses a bus at an
+//! address refuses, and the round-trip barrier.
 
 use std::future::Future;
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use eileen_dbus_linux::testing::{
-    PrivateBus, SilentBus, next_message, nothing_ready, ready_now, round_trip, serve,
+    NoHelloBus, PrivateBus, SilentBus, next_message, nothing_ready, ready_now, round_trip, serve,
 };
 use eileen_dbus_linux::{DbusError, METHOD_TIMEOUT, bus_at_within, next};
+use tokio::time::Instant;
+
+/// The timeout the connect tests give a bus at an address: short, since past a handshake the
+/// bound passes in real time (`a_connect_that_never_hears_hello_ends_at_its_timeout`).
+const CONNECT_TIMEOUT: Duration = Duration::from_millis(100);
 
 /// The fake service's name.
 const NAME: &str = "org.eileen.Test";
@@ -163,6 +169,55 @@ async fn a_connect_to_a_silent_bus_never_finishes() {
     // fires the timer at once.
     let connect = tokio::time::timeout(Duration::from_secs(60), builder.build()).await;
     assert!(connect.is_err(), "the handshake is still waiting a minute on: {connect:?}");
+}
+
+#[tokio::test]
+async fn zbus_alone_waits_for_hello_past_the_method_timeout() {
+    let no_hello = NoHelloBus::start();
+    let builder = zbus::connection::Builder::address(no_hello.address());
+    let connect = builder.method_timeout(CONNECT_TIMEOUT).build();
+    // In real time: zbus reads the handshake's answers only as the runtime turns, and paused
+    // time would pass the outer timeout before the client had read them.
+    let connect = no_hello.answering(tokio::time::timeout(CONNECT_TIMEOUT * 3, connect)).await;
+    assert!(connect.is_err(), "authenticated, it still waits for Hello's answer: {connect:?}");
+    assert_eq!(no_hello.hung_up(), [true], "the one client, dropped with the timeout");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_connect_to_a_silent_bus_ends_at_its_timeout_with_its_socket_closed() {
+    let silent = SilentBus::start();
+    let started = Instant::now();
+    assert_eq!(
+        bus_at_within(silent.address(), "the test bus", CONNECT_TIMEOUT).await.unwrap_err(),
+        DbusError::DeadlineExceeded { call: "the test bus" },
+        "a bus that is there and never answers its handshake is late, not absent"
+    );
+    // tokio rounds a timer up to its next millisecond, and fires it as soon as nothing else runs.
+    let waited = started.elapsed();
+    assert!(
+        waited >= CONNECT_TIMEOUT && waited < CONNECT_TIMEOUT * 2,
+        "the timeout given: {waited:?}"
+    );
+    assert_eq!(silent.hung_up(), [true], "the connect's socket closed by the time it answered");
+}
+
+#[tokio::test]
+async fn a_connect_that_never_hears_hello_ends_at_its_timeout_with_its_socket_closed() {
+    let no_hello = NoHelloBus::start();
+    let started = Instant::now();
+    let connect = bus_at_within(no_hello.address(), "the test bus", CONNECT_TIMEOUT);
+    let answer = no_hello.answering(connect).await;
+    let waited = started.elapsed();
+    assert_eq!(
+        answer.unwrap_err(),
+        DbusError::DeadlineExceeded { call: "the test bus" },
+        "authenticated, and Hello never answered"
+    );
+    assert!(
+        waited >= CONNECT_TIMEOUT && waited < METHOD_TIMEOUT,
+        "the timeout given, not the default: {waited:?}"
+    );
+    assert_eq!(no_hello.hung_up(), [true], "the connect's socket closed by the time it answered");
 }
 
 #[test]
