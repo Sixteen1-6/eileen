@@ -15,6 +15,7 @@
 //!   bus itself for its own signals, with `GetId`), every signal sent before it is in the stream.
 //! - [`next_message`] has no timer, so it works under tokio's paused time; nextest's slow-timeout
 //!   ends a test that waits for good.
+//! - [`Jobs`] runs a client as a bridge job, on a `LocalSet`, and then the tasks it started.
 //!
 //! These helpers panic with a clear message instead of returning errors: they are for tests.
 #![expect(clippy::expect_used, reason = "test support fails the test with a clear message")]
@@ -332,6 +333,31 @@ pub async fn serve<I: zbus::object_server::Interface>(
         .build()
         .await
         .expect("the fake service is on the bus, at a valid name and path")
+}
+
+/// A `LocalSet` whose futures run as the bridge's jobs do, so that a client's work past its
+/// caller's deadline, such as the close of a portal request whose call ran out of time
+/// ([`crate::Request::call`]), runs as a local task of the set rather than at once. The set's
+/// tasks run only while it is polled: in [`Self::run`], and in [`Self::finish`].
+#[derive(Debug, Default)]
+pub struct Jobs(tokio::task::LocalSet);
+
+impl Jobs {
+    /// A set with no jobs yet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Runs `job` as the bridge runs one, to its end.
+    pub async fn run<F: Future>(&self, job: F) -> F::Output {
+        self.0.run_until(crate::bridge::as_job(job)).await
+    }
+
+    /// Runs the tasks the jobs started until every one has ended.
+    pub async fn finish(self) {
+        self.0.await;
+    }
 }
 
 /// The next message `stream` brings. Panics when the stream ends or brings a read error.

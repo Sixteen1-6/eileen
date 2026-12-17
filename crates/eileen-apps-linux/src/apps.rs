@@ -31,12 +31,17 @@
 //! against the same deadline.
 //!
 //! An opening method's request gets [`REQUEST_BUDGET`] of the bridge's deadline, counted from the
-//! trait call's start: the opener's wait for the portal's `Response` gets what connecting and the
-//! calls before it leave, so it ends before the bridge's deadline and closes the request, which
-//! dismisses any dialog the portal shows. Past the bridge's deadline the call is cancelled and
-//! leaves the request open, as a call slower than what is left still does, since each call keeps
-//! the method timeout. An app chooser the portal shows, as when no default app is set, is
-//! dismissed when the wait ends: the trait leaves the user no longer to choose.
+//! trait call's start: each of the opener's calls, and then its wait for the portal's
+//! `Response`, gets what connecting and the steps before it leave, so the request ends before the
+//! bridge's deadline and is closed, which dismisses any dialog the portal shows. A request the
+//! portal names only after that is closed once it does, by a local task on the bridge. The
+//! request's own deadline ends first unless the bridge's thread is held past [`CLOSE_MARGIN`] as
+//! it ends. Then the bridge drops the job, and a request whose portal call has been sent is
+//! closed all the same, from a local task, as `eileen-dbus-linux`'s `Request::call` and
+//! `Request::answer` close one whose job drops them. A connect that runs past the bridge's
+//! deadline has the job dropped before any request. An app chooser the portal shows, as when no
+//! default app is set, is dismissed when the wait ends: the trait leaves the user no longer to
+//! choose.
 
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
