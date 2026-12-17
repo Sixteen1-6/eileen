@@ -75,7 +75,8 @@ pub fn recent_lists_the_files_opened_newest_first<S: RecentStage>(stage: &mut S)
     })
 }
 
-/// `recent`, the limit: the most recent `limit` items are the first `limit` of the whole list.
+/// `recent`, the limit: "The most recent `limit` items" are the first `limit` of the whole list,
+/// and no item it leaves out was opened later than one it keeps.
 pub fn recent_keeps_the_newest_limit_items<S: RecentStage>(stage: &mut S) -> Verdict {
     verdict(|| {
         let opened = opened_files(stage)?;
@@ -88,6 +89,13 @@ pub fn recent_keeps_the_newest_limit_items<S: RecentStage>(stage: &mut S) -> Ver
             let kept = stage.recent().recent(limit).map_err(failed("recent"))?;
             let newest = all.get(..limit).unwrap_or_default();
             check(kept == newest, || format!("a limit of {limit} kept {kept:?}, not {newest:?}"))?;
+            let oldest_kept = kept.iter().map(|item| item.opened_at).min();
+            let left_out = all.get(limit..).unwrap_or_default();
+            let later =
+                left_out.iter().find(|item| oldest_kept.is_some_and(|at| item.opened_at > at));
+            check(later.is_none(), || {
+                format!("a limit of {limit} left out {later:?}, opened after what it kept")
+            })?;
         }
         Ok(())
     })
