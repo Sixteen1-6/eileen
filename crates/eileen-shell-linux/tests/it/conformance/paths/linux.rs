@@ -10,16 +10,17 @@
 //! reached the FIFO (`release_the_file_system` says what it cannot end).
 //!
 //! What the stage lacks, Linux lacks: an administrative drive share. Linux's file systems keep no
-//! short names, so the short name case expects none. `handler` answers `Unavailable` until #460
-//! (`wp10/path-probe-handler`), which turns its cases on: the stage registers a file type in XDG
-//! folders of its own, for that probe to be given them.
+//! short names, so the short name case expects none. The probe's XDG folders for `handler` are
+//! the stage's own, under its folder, empty until `register` writes a file type there as a desktop
+//! installs one: shared-mime-info's `globs2`, the application's desktop entry, the association
+//! `GLib` reads from `mimeinfo.cache`, and the default in `mimeapps.list`.
 
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use eileen_platform::FileHandler;
-use eileen_shell_linux::{LinuxPathProbe, SysRoot};
+use eileen_shell_linux::{LinuxPathProbe, SysRoot, XdgFolders};
 use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, StatxFlags};
 
 use super::suite::{self, Mount, PathStage};
@@ -31,8 +32,6 @@ const HOSTNAME: &str = "proc/sys/kernel/hostname";
 const OWN_NAME: &str = "myhost";
 
 /// What the stage lacks, as the cases' verdicts name it.
-const UNSERVED: &str = "handler: LinuxPathProbe answers Unavailable until #460 \
-                        (wp10/path-probe-handler) reads the MIME database and mimeapps.list";
 const NO_ADMIN_SHARES: &str = "an administrative drive share: Linux shares no drive as Windows \
                                shares C$, and no Linux path names a share";
 
@@ -83,7 +82,13 @@ impl OnATree {
                 table.push(line.to_owned());
             }
         }
-        let probe = LinuxPathProbe::new(SysRoot::at(&root));
+        let folder = |rel: &str| Some(files.join(rel).to_str().unwrap().to_owned());
+        let folders = XdgFolders {
+            config_home: folder("xdg/config"),
+            data_home: folder("xdg/data"),
+            ..XdgFolders::NONE
+        };
+        let probe = LinuxPathProbe::new(SysRoot::at(&root)).with_folders(folders);
         let own = own.unwrap();
         let mut stage =
             Self { probe, dir, files, root, table, own, written: String::new(), held: false };
@@ -273,12 +278,16 @@ impl PathStage for OnATree {
     }
 
     fn register(&mut self, extension: &str) -> Result<FileHandler, Lacks> {
-        // shared-mime-info's globs, the MIME Applications Associations' default, and the app.
+        // shared-mime-info's globs, the MIME Applications Associations' default, and the app,
+        // with the association `update-desktop-database` writes from its `MimeType` line, where
+        // GLib reads it: with none, `handler` refuses the default (the `handler` module's Traps).
         let kind = "application/x-eileen-conformance";
         let program = self.write("bin/eileen-conformance", "#!/bin/sh\n");
         let executable = fs::Permissions::from_mode(0o755);
         fs::set_permissions(self.on_disk("bin/eileen-conformance"), executable).unwrap();
         self.write("xdg/data/mime/globs2", &format!("50:{kind}:*{extension}\n"));
+        let cache = format!("[MIME Cache]\n{kind}=eileen-conformance.desktop;\n");
+        self.write("xdg/data/applications/mimeinfo.cache", &cache);
         let default = format!("[Default Applications]\n{kind}=eileen-conformance.desktop\n");
         self.write("xdg/config/mimeapps.list", &default);
         let command = format!("{program} %f");
@@ -320,8 +329,8 @@ impl PathStage for OnATree {
         Ok(())
     }
 
-    fn unserved(&self, method: &str) -> Option<Lacks> {
-        (method == "handler").then_some(Lacks(UNSERVED))
+    fn unserved(&self, _method: &str) -> Option<Lacks> {
+        None
     }
 }
 
@@ -465,25 +474,25 @@ fn shortcut_target_of_a_file_that_is_not_a_shortcut_names_no_target() {
 fn handler_of_an_extension_nothing_handles_is_none() {
     let mut stage = OnATree::new("handler_none");
     let verdict = suite::handler_of_an_extension_nothing_handles_is_none(&mut stage);
-    assert_eq!(verdict, Verdict::Unchecked(UNSERVED), "until #460");
+    assert_eq!(verdict, Verdict::Kept, "nothing in the stage's folders");
 }
 
 #[test]
 fn handler_names_the_program_registered_for_an_extension() {
     let mut stage = OnATree::new("handler_registered");
     let verdict = suite::handler_names_the_program_registered_for_an_extension(&mut stage);
-    assert_eq!(verdict, Verdict::Unchecked(UNSERVED), "until #460");
+    assert_eq!(verdict, Verdict::Kept, "the desktop entry's Exec program and line, as stored");
 }
 
 #[test]
 fn every_call_answers_within_its_deadline() {
     let verdict = suite::every_call_answers_within_its_deadline(&mut OnATree::new("within"));
-    assert_eq!(verdict, Verdict::Unchecked(UNSERVED), "all five, then handler until #460");
+    assert_eq!(verdict, Verdict::Kept, "all five, then handler");
 }
 
 #[test]
 fn every_call_held_past_its_deadline_answers_deadline_exceeded() {
     let mut stage = OnATree::new("held");
     let verdict = suite::every_call_held_past_its_deadline_answers_deadline_exceeded(&mut stage);
-    assert_eq!(verdict, Verdict::Unchecked(UNSERVED), "all five held, then handler until #460");
+    assert_eq!(verdict, Verdict::Kept, "all five and handler held on the mount table, then not");
 }
