@@ -54,6 +54,17 @@ fn endpoints_on(bus: &PrivateBus, deadline: Deadline) -> LinuxAudioEndpoints {
     LinuxAudioEndpoints::new(Bridge::on_private_bus(bus).unwrap(), settings)
 }
 
+/// `endpoints`, reading each thread's policy and nice level as the kernel would set them had
+/// `fake`'s calls acted on it (`FakeRtkit::scheduling` and `FakeRtkit::nice`), at registration
+/// and at the revert. Without privilege they do not act on it, so the live reads would find a
+/// thread that rtkit made real-time back on `SCHED_OTHER`, and its revert would leave it.
+fn as_the_fake_schedules(endpoints: LinuxAudioEndpoints, fake: &FakeRtkit) -> LinuxAudioEndpoints {
+    let (policy, nice) = (fake.clone(), fake.clone());
+    endpoints
+        .reading_scheduling_with(move |thread| policy.scheduling(thread))
+        .reading_nice_with(move |thread| nice.nice(thread))
+}
+
 /// Lowers the calling thread's priority by one nice level, up to 19, which needs no privilege,
 /// so that a revert to nice 0 cannot pass for one to the level the thread had. Returns the
 /// level.
@@ -69,7 +80,7 @@ fn register_audio_thread_promotes_the_calling_thread_and_its_ticket_reverts_it()
     let bus = PrivateBus::start();
     let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
     let _fakes = Fakes::serve(&bus, fake.clone());
-    let endpoints = endpoints_on(&bus, DEFAULT_DEADLINE);
+    let endpoints = as_the_fake_schedules(endpoints_on(&bus, DEFAULT_DEADLINE), &fake);
     let (thread, nice) = (this_thread(), lower_priority());
     let ticket = endpoints.register_audio_thread().unwrap();
     assert_eq!(ticket.task(), "RealtimeKit real-time", "as the fake grants");
@@ -90,8 +101,8 @@ fn a_refused_registration_falls_back_to_high_priority_and_its_ticket_reverts_it(
     let bus = PrivateBus::start();
     let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
     fake.refuse_realtime.store(true, Ordering::SeqCst);
-    let _fakes = Fakes::serve(&bus, fake);
-    let endpoints = endpoints_on(&bus, DEFAULT_DEADLINE);
+    let _fakes = Fakes::serve(&bus, fake.clone());
+    let endpoints = as_the_fake_schedules(endpoints_on(&bus, DEFAULT_DEADLINE), &fake);
     let (thread, nice) = (this_thread(), lower_priority());
     let ticket = endpoints.register_audio_thread().unwrap();
     assert_eq!(ticket.task(), "RealtimeKit high priority", "as the fake grants");
@@ -103,6 +114,81 @@ fn a_refused_registration_falls_back_to_high_priority_and_its_ticket_reverts_it(
         Ok(Call::HighPriority(thread, nice)),
         "back to the nice level it had"
     );
+}
+
+#[test]
+fn a_ticket_leaves_a_thread_made_real_time_since_it_registered_as_it_is() {
+    let bus = PrivateBus::start();
+    let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
+    let _fakes = Fakes::serve(&bus, fake.clone());
+    let endpoints = as_the_fake_schedules(endpoints_on(&bus, DEFAULT_DEADLINE), &fake);
+    let thread = this_thread();
+    let ticket = endpoints.register_audio_thread().unwrap();
+    assert_eq!(calls.try_recv(), Ok(Call::Realtime(thread, 10)), "real-time at 10");
+    // Another library of the process has rtkit make the thread real-time at its own priority.
+    fake.grant(thread, 15);
+    fake.report_reads.store(true, Ordering::SeqCst);
+    // The drop returns once the promoter has its outcome, which comes after the read's report.
+    drop(ticket);
+    assert_eq!(
+        calls.try_recv(),
+        Ok(Call::Read("RTTimeUSecMax")),
+        "no revert, which would put it on SCHED_OTHER: only the read that follows one"
+    );
+    assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "and nothing after it");
+    assert_eq!(fake.resume(), [(thread, 15)], "still real-time at the other library's priority");
+}
+
+#[test]
+fn a_ticket_leaves_a_fallback_that_something_changed_since_as_it_is() {
+    // Made real-time since through rtkit, as another library may, or given another nice level.
+    let changes: [(&str, fn(&FakeRtkit, u64)); 2] = [
+        ("made real-time", |fake, thread| fake.grant(thread, 10)),
+        ("given nice -5", |fake, thread| fake.demote(thread, -5)),
+    ];
+    for (change, make) in changes {
+        let bus = PrivateBus::start();
+        let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
+        fake.refuse_realtime.store(true, Ordering::SeqCst);
+        let _fakes = Fakes::serve(&bus, fake.clone());
+        let endpoints = as_the_fake_schedules(endpoints_on(&bus, DEFAULT_DEADLINE), &fake);
+        let thread = this_thread();
+        let ticket = endpoints.register_audio_thread().unwrap();
+        assert_eq!(ticket.task(), "RealtimeKit high priority", "{change}");
+        assert_eq!(calls.try_recv(), Ok(Call::Realtime(thread, 10)), "{change}: refused");
+        assert_eq!(calls.try_recv(), Ok(Call::HighPriority(thread, -11)), "{change}: the fallback");
+        make(&fake, thread);
+        fake.report_reads.store(true, Ordering::SeqCst);
+        drop(ticket);
+        assert_eq!(
+            calls.try_recv(),
+            Ok(Call::Read("RTTimeUSecMax")),
+            "{change}: no revert, only the read that follows one"
+        );
+        assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "{change}: and nothing after it");
+    }
+}
+
+#[test]
+fn a_ticket_leaves_a_thread_taken_off_real_time_since_and_rtkit_forgets_it() {
+    let bus = PrivateBus::start();
+    let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
+    let _fakes = Fakes::serve(&bus, fake.clone());
+    let endpoints = as_the_fake_schedules(endpoints_on(&bus, DEFAULT_DEADLINE), &fake);
+    let (thread, nice) = (this_thread(), lower_priority());
+    let ticket = endpoints.register_audio_thread().unwrap();
+    assert_eq!(calls.try_recv(), Ok(Call::Realtime(thread, 10)), "real-time at 10");
+    // Something takes it off real-time at nice 0, as rtkit's canary may after a starved system.
+    fake.demote(thread, 0);
+    fake.report_reads.store(true, Ordering::SeqCst);
+    drop(ticket);
+    assert_eq!(
+        calls.try_recv(),
+        Ok(Call::Read("RTTimeUSecMax")),
+        "no revert to nice {nice}, which would undo the 0 it was given: only the read"
+    );
+    assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "and nothing after it");
+    assert_eq!(fake.resume(), [], "which lets rtkit forget the grant, so a resume leaves it alone");
 }
 
 #[test]
@@ -166,16 +252,22 @@ fn a_thread_already_real_time_registers_with_no_system_bus() {
 }
 
 #[test]
-fn a_thread_whose_policy_cannot_be_read_registers_as_before() {
+fn a_thread_whose_policy_cannot_be_read_registers_and_reverts_as_before() {
     let bus = PrivateBus::start();
     let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
     let _fakes = Fakes::serve(&bus, fake);
     let unreadable = |_thread| Err(PlatformError::Unavailable { what: "a policy" });
     let endpoints = endpoints_on(&bus, DEFAULT_DEADLINE).reading_scheduling_with(unreadable);
-    let thread = this_thread();
+    let (thread, nice) = (this_thread(), lower_priority());
     let ticket = endpoints.register_audio_thread().unwrap();
     assert_eq!(ticket.task(), "RealtimeKit real-time", "asked for as a thread not real-time");
     assert_eq!(calls.try_recv(), Ok(Call::Realtime(thread, 10)), "the request");
+    drop(ticket);
+    assert_eq!(
+        calls.try_recv(),
+        Ok(Call::HighPriority(thread, nice)),
+        "and its revert, which a read that fails again does not stop"
+    );
 }
 
 #[test]
@@ -196,7 +288,8 @@ fn a_ticket_reverts_a_thread_whose_nice_level_is_below_the_minimum_to_the_minimu
     assert!(nice < 19, "a nice level that a minimum can be above: {nice}");
     let (fake, mut calls) = FakeRtkit::new(Limits { min_nice_level: nice + 1, ..DEFAULTS }, None);
     let _fakes = Fakes::serve(&bus, fake.clone());
-    let ticket = endpoints_on(&bus, DEFAULT_DEADLINE).register_audio_thread().unwrap();
+    let endpoints = as_the_fake_schedules(endpoints_on(&bus, DEFAULT_DEADLINE), &fake);
+    let ticket = endpoints.register_audio_thread().unwrap();
     assert_eq!(calls.try_recv(), Ok(Call::Realtime(thread, 10)), "real-time");
     drop(ticket);
     assert_eq!(
@@ -212,8 +305,8 @@ fn a_promotion_answered_after_the_deadline_is_reverted() {
     let bus = PrivateBus::start();
     let gate = Arc::new(Notify::new());
     let (fake, mut calls) = FakeRtkit::new(DEFAULTS, Some(Gate::Realtime(Arc::clone(&gate))));
-    let _fakes = Fakes::serve(&bus, fake);
-    let endpoints = endpoints_on(&bus, SHORT);
+    let _fakes = Fakes::serve(&bus, fake.clone());
+    let endpoints = as_the_fake_schedules(endpoints_on(&bus, SHORT), &fake);
     let (thread, nice) = (this_thread(), this_nice());
     assert_eq!(
         endpoints.register_audio_thread().unwrap_err(),
@@ -234,8 +327,8 @@ fn a_late_promotion_is_reverted_after_the_endpoints_drop() {
     let bus = PrivateBus::start();
     let gate = Arc::new(Notify::new());
     let (fake, mut calls) = FakeRtkit::new(DEFAULTS, Some(Gate::Realtime(Arc::clone(&gate))));
-    let _fakes = Fakes::serve(&bus, fake);
-    let endpoints = endpoints_on(&bus, SHORT);
+    let _fakes = Fakes::serve(&bus, fake.clone());
+    let endpoints = as_the_fake_schedules(endpoints_on(&bus, SHORT), &fake);
     let (thread, nice) = (this_thread(), this_nice());
     assert_eq!(
         endpoints.register_audio_thread().unwrap_err(),
@@ -292,7 +385,7 @@ fn a_ticket_that_holds_the_bridges_last_handle_leaves_a_slow_revert_to_finish() 
     let gate = Arc::new(Notify::new());
     let (fake, mut calls) = FakeRtkit::new(DEFAULTS, Some(Gate::HighPriority(Arc::clone(&gate))));
     let _fakes = Fakes::serve(&bus, fake.clone());
-    let endpoints = endpoints_on(&bus, DEFAULT_DEADLINE);
+    let endpoints = as_the_fake_schedules(endpoints_on(&bus, DEFAULT_DEADLINE), &fake);
     let (thread, nice) = (this_thread(), lower_priority());
     let ticket = endpoints.register_audio_thread().unwrap();
     assert_eq!(calls.try_recv(), Ok(Call::Realtime(thread, 10)), "real-time");
