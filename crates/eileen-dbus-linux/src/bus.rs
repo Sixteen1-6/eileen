@@ -106,16 +106,22 @@ pub(crate) async fn build_within(
 
 /// The connection `builder` makes, given up on once `bound` has passed: then
 /// [`DbusError::DeadlineExceeded`] naming `what`, and the build's future, its socket with it,
-/// dropped before this returns.
+/// dropped before this returns. Outside a tokio runtime no timer can start, and none is needed:
+/// zbus refuses the build there at once (`Unsupported`), which is [`DbusError::Invalid`].
 pub(crate) async fn connect_within(
     builder: zbus::connection::Builder<'_>,
     what: &'static str,
     bound: Duration,
 ) -> Result<zbus::Connection, DbusError> {
-    match tokio::time::timeout(bound, builder.build()).await {
-        Ok(built) => built.map_err(|error| DbusError::from_zbus(what, &error)),
-        Err(_late) => Err(DbusError::DeadlineExceeded { call: what }),
-    }
+    let built = if tokio::runtime::Handle::try_current().is_ok() {
+        match tokio::time::timeout(bound, builder.build()).await {
+            Ok(built) => built,
+            Err(_late) => return Err(DbusError::DeadlineExceeded { call: what }),
+        }
+    } else {
+        builder.build().await
+    };
+    built.map_err(|error| DbusError::from_zbus(what, &error))
 }
 
 #[cfg(test)]

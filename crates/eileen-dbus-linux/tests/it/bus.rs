@@ -1,6 +1,6 @@
 //! The private bus, the silent bus and the one that never answers `Hello`, the method timeout (a
-//! private bus's, and a bus's at an address), the connect's bound, the addresses a bus at an
-//! address refuses, and the round-trip barrier.
+//! private bus's, and a bus's at an address), the connect's bound and a connect outside a
+//! runtime, the addresses a bus at an address refuses, and the round-trip barrier.
 
 use std::future::Future;
 use std::task::{Context, Poll, Waker};
@@ -230,6 +230,18 @@ fn a_connection_built_outside_a_tokio_runtime_is_unsupported() {
     assert!(
         matches!(built, Poll::Ready(Err(zbus::Error::Unsupported))),
         "refused at once, with no runtime to run on: {built:?}"
+    );
+}
+
+#[test]
+fn a_bounded_connect_outside_a_tokio_runtime_is_invalid_and_starts_no_timer() {
+    let bus = PrivateBus::start();
+    let connect = std::pin::pin!(bus_at_within(bus.address(), "the bus", METHOD_TIMEOUT));
+    // A tokio timer would panic here, with no runtime to run it; zbus's refusal needs none.
+    let built = connect.poll(&mut Context::from_waker(Waker::noop()));
+    assert!(
+        matches!(built, Poll::Ready(Err(DbusError::Invalid { what: "the bus", .. }))),
+        "zbus's Unsupported, named, at once: {built:?}"
     );
 }
 
