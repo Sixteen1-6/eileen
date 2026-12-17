@@ -139,10 +139,13 @@ fn a_ticket_leaves_a_thread_made_real_time_since_it_registered_as_it_is() {
     assert_eq!(fake.resume(), [(thread, 15)], "still real-time at the other library's priority");
 }
 
+/// What something else does to a thread after its registration, named, as the fake records it.
+type Change = (&'static str, fn(&FakeRtkit, u64));
+
 #[test]
 fn a_ticket_leaves_a_fallback_that_something_changed_since_as_it_is() {
     // Made real-time since through rtkit, as another library may, or given another nice level.
-    let changes: [(&str, fn(&FakeRtkit, u64)); 2] = [
+    let changes: [Change; 2] = [
         ("made real-time", |fake, thread| fake.grant(thread, 10)),
         ("given nice -5", |fake, thread| fake.demote(thread, -5)),
     ];
