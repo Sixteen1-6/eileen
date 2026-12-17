@@ -220,7 +220,8 @@ pub(super) async fn put(
 /// with; the next ask starts a new holder.
 async fn hold(buses: Buses, holder: Holder) {
     let Holder { asks, deadline, app_id, sink } = holder;
-    // zbus bounds no connect, so the holder bounds its own, as the keep-awake holder does.
+    // A connect gives up on its own only at its method timeout, so the holder bounds its own by
+    // the deadline, as the keep-awake holder does.
     let until = Instant::now().checked_add(deadline.budget());
     let conn = match super::within(until, super::SESSION_BUS, buses.unshared_session()).await {
         Ok(conn) => conn,

@@ -195,7 +195,8 @@ pub struct NoHelloBus {
     address: String,
     listener: UnixListener,
     clients: RefCell<Vec<UnixStream>>,
-    dir: TempDir,
+    /// Held for as long as the bus lives, and removed when it drops.
+    _dir: TempDir,
 }
 
 impl NoHelloBus {
@@ -203,7 +204,7 @@ impl NoHelloBus {
     #[must_use]
     pub fn start() -> Self {
         let (dir, address, listener) = listen("no-hello");
-        Self { address, listener, clients: RefCell::new(Vec::new()), dir }
+        Self { address, listener, clients: RefCell::new(Vec::new()), _dir: dir }
     }
 
     /// The bus's address, for `zbus::connection::Builder::address`.

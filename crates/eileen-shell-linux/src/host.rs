@@ -123,12 +123,12 @@
 //!
 //! # Traps
 //!
-//! - zbus bounds no connect, neither its handshake nor its `Hello` call, and the task's own
-//!   session connection costs one more connect per `keep_awake`. The task bounds both of its
-//!   connects from the call's start, not from the job's, and the portal's budget from what is
-//!   left once they are done, not from their half: a system bus that hangs spends the whole
-//!   half, which would leave the portal no time for its `Response` on a desktop without GNOME's
-//!   session manager.
+//! - `eileen-dbus-linux` bounds a connect, its handshake and `Hello` included, only by its
+//!   method timeout, 5 s, past half the default deadline, and the task's own session connection
+//!   costs one more connect per `keep_awake`. The task bounds both of its connects itself, from
+//!   the call's start, not from the job's, and the portal's budget from what is left once they
+//!   are done, not from their half: a system bus that hangs spends the whole half, which would
+//!   leave the portal no time for its `Response` on a desktop without GNOME's session manager.
 //! - `keep_awake` fails only when nothing holds. A holder that missed
 //!   ([`LinuxPowerRequest::missed`]), such as the desktop's on a desktop with neither GNOME's
 //!   session manager nor the portal, goes unreported: the trait's `PowerRequest` has no place
@@ -459,20 +459,23 @@ async fn hold(
 /// What `connect` answers by `until` (`None` for no bound), its errors naming `bus` as
 /// [`LinuxPowerRequest::keep_awake`] takes them: [`DbusError::Unavailable`] when it fails, as for
 /// a bus that is not there, and [`DbusError::DeadlineExceeded`] when it has not answered by
-/// then, as for a bus that is there and has hung. A connect cut short drops here, on the
-/// bridge's thread and inside its runtime, which closes its socket.
+/// then, or its own bound, the connection's method timeout, passed first, as for a bus that is
+/// there and has hung. A connect cut short drops here, on the bridge's thread and inside its
+/// runtime, which closes its socket.
 async fn within<T>(
     until: Option<Instant>,
     bus: &'static str,
     connect: impl Future<Output = Result<T, DbusError>>,
 ) -> Result<T, DbusError> {
+    let late = || DbusError::DeadlineExceeded { call: bus };
     let connected = match until {
-        Some(until) => tokio::time::timeout_at(until, connect)
-            .await
-            .map_err(|_late| DbusError::DeadlineExceeded { call: bus })?,
+        Some(until) => tokio::time::timeout_at(until, connect).await.map_err(|_late| late())?,
         None => connect.await,
     };
-    connected.map_err(|_failed| DbusError::Unavailable { what: bus })
+    connected.map_err(|failed| match failed {
+        DbusError::DeadlineExceeded { .. } => late(),
+        _absent => DbusError::Unavailable { what: bus },
+    })
 }
 
 /// The `PowerRequest` of a hold. Dropped, it asks the holder task to release through `release`
@@ -498,6 +501,37 @@ fn unavailable(what: &'static str) -> impl Fn(DbusError) -> PlatformError {
             PlatformError::Unavailable { what }
         } else {
             error.into()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SESSION_BUS, within};
+    use crate::DbusError;
+
+    /// A connect that has failed with `error`.
+    async fn failed(error: DbusError) -> Result<(), DbusError> {
+        Err(error)
+    }
+
+    #[tokio::test]
+    async fn a_connect_past_its_own_bound_is_late_and_any_other_failure_absent() {
+        let own_bound = DbusError::DeadlineExceeded { call: "the session bus" };
+        assert_eq!(
+            within(None, SESSION_BUS, failed(own_bound)).await,
+            Err(DbusError::DeadlineExceeded { call: SESSION_BUS }),
+            "the connection's method timeout passed before the holder's bound: there and hung"
+        );
+        for error in [
+            DbusError::Unavailable { what: "the session bus" },
+            DbusError::Io { what: "the session bus", detail: "handshake failed".to_owned() },
+        ] {
+            assert_eq!(
+                within(None, SESSION_BUS, failed(error.clone())).await,
+                Err(DbusError::Unavailable { what: SESSION_BUS }),
+                "{error}: not there"
+            );
         }
     }
 }
