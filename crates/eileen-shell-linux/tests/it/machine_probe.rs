@@ -354,12 +354,12 @@ fn a_profiles_daemon_that_stopped_is_not_started_again_by_the_facts_or_the_load(
     daemons.stop_profiles(&bus);
     let (saver, seen) = daemons.calls_during(&bus, || saver_of(&probe));
     assert_eq!(saver, (true, true), "with no daemon running, the files' answer");
-    let made: Vec<String> = calls(&seen).into_iter().map(described).collect();
-    let asked = made.iter().filter(|call| *call == "GetNameOwner to org.freedesktop.DBus").count();
-    assert!(asked >= 2, "the facts and the load asked who owns the name: {made:?}");
     let starting: Vec<String> =
         calls(&seen).into_iter().filter(|call| may_start_a_daemon(call)).map(described).collect();
     assert_eq!(starting, Vec::<String>::new(), "no call the bus could start the daemon for");
+    let made: Vec<String> = calls(&seen).into_iter().map(described).collect();
+    let asked = made.iter().filter(|call| *call == "GetNameOwner to org.freedesktop.DBus").count();
+    assert!(asked >= 2, "the facts and the load asked who owns the name: {made:?}");
 }
 
 #[test]
