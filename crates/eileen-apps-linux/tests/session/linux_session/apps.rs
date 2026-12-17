@@ -8,14 +8,19 @@
 //! own, the only one of the `Session` it gives `LinuxApps`, and a connection of the test's own
 //! serves its name with `org.freedesktop.Application`; uninstalling it removes both. The scheme's
 //! handler is such an entry, for its scheme alone, that the stage writes for the portal in a folder
-//! of its own under the session's `$XDG_DATA_HOME/applications`, the portal's first data folder:
-//! the portal's GIO finds it as the scheme's only app, launches it without asking, and, as it is
-//! D-Bus activatable, sends it `Open` over the bus. The URI case is the only one in a run that
+//! of its own under the session's `$XDG_DATA_HOME/applications`, the portal's first data folder.
+//! GIO, which the portal asks for the scheme's app, reads no `MimeType` key from an entry: it takes
+//! a folder's associations from the `mimeinfo.cache` that `update-desktop-database` writes there.
+//! So the stage writes that folder's cache too, naming the entry by its desktop ID (its subfolder
+//! joined to its name with `-`), and only where the folder has none, as on the lane, whose data
+//! folder starts empty: where it has one, the session's own, the case is unchecked. GIO then finds
+//! the entry as the scheme's only app, the portal launches it without asking, and, as it is D-Bus
+//! activatable, GIO sends it `Open` over the bus. The URI case is the only one in a run that
 //! reaches the portal's app lookup, so the portal reads its folders for the first time once the
 //! handler is there: a second such case would rest on GIO's monitor of the folder having seen a
 //! handler come and the first one's go before it asks. When the stage drops, a panicking test's
-//! included, its connections leave the bus and what it wrote is removed, the session's
-//! `applications` folder too if the stage made it.
+//! included, its connections leave the bus and what it wrote is removed, the cache and the
+//! session's `applications` folder too if the stage made them.
 //!
 //! What the stage lacks the session lacks: a window (its apps are connections, with none), a
 //! default browser that is the test's own (the runner image's browsers take web addresses, and the
@@ -49,6 +54,8 @@ const NO_FILE_TYPE: &str = "a file type only the test's app handles: the portal 
                             type from the shared MIME database, which a test cannot extend \
                             without changing the session's, and the runner image's apps handle \
                             the common types";
+const CACHE_HELD: &str = "a mimeinfo.cache of the stage's own in the session's applications \
+                          folder: the folder has the session's, which the stage leaves alone";
 
 /// What a test app took.
 #[derive(Debug)]
@@ -114,6 +121,8 @@ struct RealSession {
     handler: Option<Served>,
     /// The handler's folder under the session's `applications` folder.
     handler_folder: Option<Made>,
+    /// The `mimeinfo.cache` that registers the handler, which the stage wrote.
+    cache: Option<PathBuf>,
     /// The session's `applications` folder, when the stage made it.
     made_applications: Option<PathBuf>,
     count: usize,
@@ -141,6 +150,7 @@ impl RealSession {
             installed: BTreeMap::new(),
             handler: None,
             handler_folder: None,
+            cache: None,
             made_applications: None,
             count: 0,
         }
@@ -174,15 +184,21 @@ impl RealSession {
         }
     }
 
-    /// Writes the scheme's handler where the portal looks, in a folder of the stage's own, and
-    /// serves it.
-    fn register_handler(&mut self, scheme: &str) {
+    /// Writes the scheme's handler where the portal looks, in a folder of the stage's own, with the
+    /// `mimeinfo.cache` that registers it for the scheme, and serves it. Writes nothing where the
+    /// session's `applications` folder has a cache already.
+    fn register_handler(&mut self, scheme: &str) -> Result<(), Lacks> {
         let applications = Session::from_env().data_home.unwrap().join("applications");
+        let cache = applications.join("mimeinfo.cache");
+        if cache.exists() {
+            return Err(Lacks(CACHE_HELD));
+        }
         if !applications.exists() {
             fs::create_dir_all(&applications).unwrap();
             self.made_applications = Some(applications.clone());
         }
-        let folder = applications.join(format!("eileen-conformance-{}", std::process::id()));
+        let subfolder = format!("eileen-conformance-{}", std::process::id());
+        let folder = applications.join(&subfolder);
         fs::create_dir_all(&folder).unwrap();
         self.handler_folder = Some(Made(folder.clone()));
         let name = Self::bus_name("Scheme");
@@ -191,7 +207,12 @@ impl RealSession {
              MimeType=x-scheme-handler/{scheme};\nDBusActivatable=true\n"
         );
         fs::write(folder.join(format!("{name}.desktop")), entry).unwrap();
+        self.cache = Some(cache.clone());
+        let associations =
+            format!("[MIME Cache]\nx-scheme-handler/{scheme}={subfolder}-{name}.desktop;\n");
+        fs::write(&cache, associations).unwrap();
         self.handler = Some(self.serve(&name));
+        Ok(())
     }
 
     /// The desktop entry file of the app `id`.
@@ -216,6 +237,9 @@ impl Drop for RealSession {
             let _ignored = self.leave(served);
         }
         drop(self.handler_folder.take());
+        if let Some(cache) = self.cache.take() {
+            let _ignored = fs::remove_file(cache);
+        }
         if let Some(applications) = self.made_applications.take() {
             // Only while empty: what anything else wrote there since stays.
             let _ignored = fs::remove_dir(applications);
@@ -287,7 +311,7 @@ impl AppsStage for RealSession {
 
     fn handled_uri(&mut self) -> Result<String, Lacks> {
         let scheme = format!("x-eileen-conformance-{}", std::process::id());
-        self.register_handler(&scheme);
+        self.register_handler(&scheme)?;
         Ok(format!("{scheme}:item/1"))
     }
 
