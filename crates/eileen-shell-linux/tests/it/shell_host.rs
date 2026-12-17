@@ -22,7 +22,7 @@ use eileen_shell_linux::{
 };
 use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
-use zbus::fdo::RequestNameFlags;
+use zbus::fdo::{RequestNameFlags, RequestNameReply};
 
 use crate::autostart::Scratch;
 use crate::keep_awake::{
@@ -114,6 +114,24 @@ impl Fakes {
         let service = self.runtime.block_on(serve_portal_with(bus, fake, flag));
         self.services.push(service.clone());
         service
+    }
+
+    /// Takes `name` with `flag` on a connection of its own that serves nothing, as a portal
+    /// backend's process holds its name, until the fakes drop, and answers the connection.
+    pub(super) fn owner(
+        &mut self,
+        bus: &PrivateBus,
+        name: &str,
+        flag: RequestNameFlags,
+    ) -> zbus::Connection {
+        let owner = self.runtime.block_on(async {
+            let owner = bus.connect().await;
+            let reply = owner.request_name_with_flags(name, flag).await.unwrap();
+            assert_eq!(reply, RequestNameReply::PrimaryOwner, "the fake owns {name}");
+            owner
+        });
+        self.services.push(owner.clone());
+        owner
     }
 
     /// Serves logind: its `manager`, and `session` as the caller's.
