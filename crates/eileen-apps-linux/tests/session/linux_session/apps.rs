@@ -22,7 +22,8 @@
 //! included, its connections leave the bus and what it wrote is removed, the cache and the
 //! session's `applications` folder too if the stage made them.
 //!
-//! What the stage lacks the session lacks: a window (its apps are connections, with none), a
+//! What the stage lacks the session lacks: a window (its apps are connections, with none), an app
+//! in a process apart from the caller's (its apps are connections of the test's process), a
 //! default browser that is the test's own (the runner image's browsers take web addresses, and the
 //! portal would start one), and a file type that only the test's app handles. A case that needs
 //! one of these is unchecked from that step on, before anything is opened, and says so in the
@@ -54,6 +55,9 @@ const NO_FILE_TYPE: &str = "a file type only the test's app handles: the portal 
                             type from the shared MIME database, which a test cannot extend \
                             without changing the session's, and the runner image's apps handle \
                             the common types";
+const SAME_PROCESS: &str = "an app in a process of its own: the stage's apps are connections of \
+                            the test's process, the caller's, so no pid could tell the app's \
+                            from the caller's";
 const CACHE_HELD: &str = "a mimeinfo.cache of the stage's own in the session's applications \
                           folder: the folder has the session's, which the stage leaves alone";
 
@@ -284,7 +288,7 @@ impl AppsStage for RealSession {
     }
 
     fn process(&mut self, _id: &str) -> Result<u32, Lacks> {
-        Ok(std::process::id())
+        Err(Lacks(SAME_PROCESS))
     }
 
     fn shows_window(&mut self, _id: &str, _pid: u32) -> Result<WindowRef, Lacks> {
@@ -350,7 +354,7 @@ fn index_leaves_out_an_uninstalled_app() {
 #[test]
 fn launch_starts_the_app_and_answers_its_process_id() {
     let found = suite::launch_starts_the_app_and_answers_its_process_id(&mut RealSession::new());
-    judged(&found, &Verdict::Kept);
+    judged(&found, &Verdict::Unchecked(SAME_PROCESS));
 }
 
 #[test]

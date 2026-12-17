@@ -2,7 +2,8 @@
 //! through a bridge on the private bus. The stage installs each app as a desktop entry with
 //! `DBusActivatable=true` in a data folder of its own, the session's only one, and serves its name
 //! with the opener's fake app (`open`), in the test's own process; it uninstalls the app by
-//! removing both. The opener's fake `OpenURI` portal stands in for the desktop that hands each
+//! removing both. As that process is the caller's too, the stage cannot tell a pid `launch` finds
+//! for the app from its own, so the launch case is unchecked from that step. The opener's fake `OpenURI` portal stands in for the desktop that hands each
 //! target to its app, so what a browser, a scheme's handler or a file's default app received is
 //! what the portal was asked. The private bus starts no service, so an app runs while its fake
 //! serves it. The bridge drops before the fakes and the bus.
@@ -26,6 +27,9 @@ use crate::open::{Answer, AppCall, Behaviour, Event, PortalCall, Scratch, app, a
 const MAIN_WINDOW: &str = "main_window: LinuxApps answers Unavailable until phase L2 finds \
                            windows through AT-SPI2 and the compositor";
 const NO_WINDOW: &str = "a window: the private bus has no compositor";
+const SAME_PROCESS: &str = "an app in a process of its own: the stage's fake apps run in the \
+                            test's process, the caller's, so no pid could tell the app's from \
+                            the caller's, and the private bus starts no service";
 
 /// An installed app: the name its fake owns, the fake, and the calls the fake has taken.
 struct Installed {
@@ -172,7 +176,7 @@ impl AppsStage for OnFakeServices {
     }
 
     fn process(&mut self, _id: &str) -> Result<u32, Lacks> {
-        Ok(std::process::id())
+        Err(Lacks(SAME_PROCESS))
     }
 
     fn shows_window(&mut self, _id: &str, _pid: u32) -> Result<WindowRef, Lacks> {
@@ -220,7 +224,7 @@ fn index_leaves_out_an_uninstalled_app() {
 fn launch_starts_the_app_and_answers_its_process_id() {
     let verdict =
         suite::launch_starts_the_app_and_answers_its_process_id(&mut OnFakeServices::new());
-    assert_eq!(verdict, Verdict::Kept, "one Activate, and the process of the fake that answered");
+    assert_eq!(verdict, Verdict::Unchecked(SAME_PROCESS), "one Activate, then no process apart");
 }
 
 #[test]

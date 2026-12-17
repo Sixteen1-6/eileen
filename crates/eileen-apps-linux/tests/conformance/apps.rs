@@ -49,7 +49,8 @@ pub trait AppsStage {
     /// How many times the app `id` has been asked to start.
     fn starts(&mut self, id: &str) -> Result<usize, Lacks>;
 
-    /// The process the app `id` runs in, once started.
+    /// The process the app `id` runs in, once started. A stage whose app runs in the caller's own
+    /// process lacks this: no pid could tell an answer naming the app from one naming the caller.
     fn process(&mut self, id: &str) -> Result<u32, Lacks>;
 
     /// The app `id`, running in process `pid`, shows its main window; answers it.
