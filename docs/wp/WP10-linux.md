@@ -259,6 +259,13 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   bus, with its socket closed; the accessibility bus's within its call timeout. The holders that
   bound their connects themselves keep a bus whose own bound passed first late, not absent. It
   keeps acceptance 2's backends to BUILD.md section 2.1's rule 2 and closes no item.
+- `wp10/mpris-listing-bound` (fix): `MprisSessions::sessions` ends within one method timeout as
+  a whole, the names, then every player's owner and read at the same time, so an owner the bus
+  never gives leaves out only that player and `LinuxMedia::sessions` answers within its deadline;
+  the watch's listing asks for the owners at once within the same bound, and the watch reports
+  each read as it finishes, so a player that never answers holds back no other player's change.
+  It advances no acceptance item: `LinuxMedia` still passes the `MediaSessions` suite (acceptance
+  2), and the new cases sit beside `MprisSessions`' other tests, since neither rule is the trait's.
 - `wp10/bounded-one-read` (refactor): `OneRead`, which runs reads of one kind one at a time
   so that a hung read keeps one thread however many calls come, moves from
   `eileen-shell-linux` into `eileen-dbus-linux`'s `bounded` beside `within`, with its tests,
@@ -655,14 +662,12 @@ the user's later changes, on 2026-12-13. Still open:
   `Opener::checking_files_on` and the test helpers that hold blocking threads
   (`stall_file_checks`, `take_blocking_threads`, `hold_the_blocking_thread`). The answer #84's
   entries name is a thread from `eileen_stdx::thread::spawn_named`.
-- MPRIS (#65, #68, #124): each player's read is bounded as a whole (`READ_BOUND`, one method
-  timeout), and the listing and the watch read their players at once, but the bus itself can
-  still hold `LinuxMedia::sessions` past its deadline: a connect can take up to one method
-  timeout (one that never finishes answers `DeadlineExceeded` naming the session bus at it, since
-  `wp10/bus-connect-bound`), and the listing asks for the players' names and owners one call at a
-  time before it reads them (`LinuxMedia`'s doc). The watch reports in the order its reads
-  started, so a player that never answers holds back the reports of the players behind it, whose
-  reads go on, until its one bound.
+- MPRIS (#65, #68, #124, `wp10/mpris-listing-bound`): a listing ends within one method timeout
+  as a whole (`READ_BOUND`), its names, owners and reads together, and the watch reports each
+  read as it finishes, but the bus itself can still hold `LinuxMedia::sessions` past its
+  deadline while it connects: the connect before the listing can take up to one method timeout
+  too, and one that never finishes answers `DeadlineExceeded` naming the session bus at it, since
+  `wp10/bus-connect-bound` (`LinuxMedia`'s doc).
 - The conformance suites (#299): they live in the `-linux` crates' tests until WP0 takes them into
   `eileen-platform` (CS4 below); `ShellHost`'s `register_hotkey`, `watch_input`, `set_tray` and
   `set_run_at_sign_in` have no cases yet, the first three needing a consent dialog or a tray
@@ -1148,6 +1153,7 @@ fixes to `NotFound`. The rest are WP0's:
 | CS2 | `FakeShellHost`'s session locks only through `lock_workstation` and never unlocks, and one count stands for both of its holds, so a test can neither show `session_locked` following the session nor tell a display hold from a system one | A `set_locked` on the fake, and the two holds counted apart |
 | CS3 | `MediaSessions::subscribe`'s doc, "calls `sink` with every change", says neither whether the sink first takes each session's state nor how a session that leaves reaches it. `LinuxMedia` sends both, the last state with `playing` false; `FakeMediaSessions` sends neither | The doc says which; the suite checks neither until it does |
 | CS4 | The suites' home is `eileen-platform`, beside the traits and their fakes, where every OS's implementation can run them | An amendment of BUILD.md section 3.4 and of `eileen-platform`: a `conformance` module behind a feature, holding `tests/conformance/` of `eileen-apps-linux` and `eileen-shell-linux` as they are, `verdict.rs` once, their `use eileen_platform::` lines becoming `use crate::` |
+| CS9 | `MediaSessions::sessions`' doc, "Every session the OS lists", gives the suite no rule for a session the OS lists that cannot be read within the call's deadline. `LinuxMedia` leaves out a player that never answers, or whose owner the bus never gives (`wp10/mpris-listing-bound`), so one stalled app hides no other | The doc says what a listing answers for such a session; the suite checks it once it does |
 
 The `Apps` and `RecentSources` suites (#452) found one more WP10 bug, fixed there: `LinuxApps`
 answered `Unavailable` for a launch of an app uninstalled since its last index, and for a path
