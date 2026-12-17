@@ -865,10 +865,17 @@ async fn an_error_name_an_app_chose_is_not_kept() {
     let bus = PrivateBus::start();
     let (_service, _seen) = app(&bus, APP, APP_PATH, Behaviour::OwnError).await;
     let opener = Opener::new(&bus.connect().await);
-    let own = |what| DbusError::Invalid { what, detail: "an error name the app chose".to_owned() };
+    let own = |what| DbusError::Invalid {
+        what,
+        detail: "an error name the callee may have chosen".to_owned(),
+    };
     let app_entry = entry(APP_ID, true, AppKind::Desktop);
     let activate = opener.launch(&app_entry).await;
-    assert_eq!(activate, Err(own("app Activate call")), "Activate's error says who named it");
+    assert_eq!(
+        activate,
+        Err(own("app Activate call")),
+        "Activate's error keeps no name the app may have chosen"
+    );
     let scratch = Scratch::new();
     let file = scratch.file("notes.txt");
     let open = opener.open_path_with(&file, &app_entry).await;

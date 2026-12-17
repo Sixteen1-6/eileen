@@ -279,9 +279,9 @@ async fn an_error_name_a_player_chose_is_not_kept() {
     };
     let own = DbusError::Invalid {
         what: "media player",
-        detail: "an error name the app chose".to_owned(),
+        detail: "an error name the callee may have chosen".to_owned(),
     };
-    assert_eq!(play, Err(own), "the error says only who named it");
+    assert_eq!(play, Err(own), "the error keeps no name the player may have chosen");
 }
 
 #[tokio::test]

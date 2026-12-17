@@ -2,9 +2,10 @@
 //! The mappings follow the D-Bus specification's error names
 //! ([the specification](https://dbus.freedesktop.org/doc/dbus-specification.html#message-protocol-names-error)),
 //! systemd's and dbus-daemon's activation errors, the portal's `org.freedesktop.portal.Error`
-//! names and logind's `NoSessionForPID`; and two rules for error names a callee chose: an app's
-//! are not kept ([`DbusError::from_app`]), and a notification server's answer to closing a
-//! notification it no longer has says the notification is gone ([`DbusError::already_gone`]).
+//! names and logind's `NoSessionForPID`; and two rules for error names a callee chose: in a
+//! reply to a call to an app, a name no mapping knows is not kept ([`DbusError::from_app`]), and
+//! a notification server's answer to closing a notification it no longer has says the
+//! notification is gone ([`DbusError::already_gone`]).
 //!
 //! Why apps' names alone: an app is a process whose output is untrusted, as its screen text is,
 //! and the clients that call one (the AT-SPI2 client, MPRIS and D-Bus activation) keep its text
@@ -38,9 +39,12 @@ const BUS_ERRORS: &str = "org.freedesktop.DBus.Error.";
 const NO_SUCH_NAME: [&str; 2] =
     ["org.freedesktop.DBus.Error.ServiceUnknown", "org.freedesktop.DBus.Error.NameHasNoOwner"];
 
-/// The detail of an error an app answered by a name [`DbusError::from_error_name`] does not know,
-/// in place of that name, which is not kept.
-const APPS_OWN_ERROR: &str = "an error name the app chose";
+/// The detail of an error reply to a call to an app whose name [`DbusError::from_error_name`] does
+/// not know, in place of that name, which is not kept. It says "may": the bus can answer in the
+/// app's place with a name of its own that no mapping knows, such as
+/// `org.freedesktop.DBus.Error.LimitsExceeded`, and zbus keeps no sender for a name its `fdo`
+/// module defines, so the two cannot be told apart.
+const APPS_OWN_ERROR: &str = "an error name the callee may have chosen";
 
 /// What went wrong talking to a D-Bus service. The variants are [`PlatformError`]'s field for
 /// field, and `From` maps each to its twin, so a trait implementation answers with `?`.
@@ -172,12 +176,13 @@ impl DbusError {
     }
 
     /// What a failed call to an app means: [`DbusError::from_zbus`]'s answer, without an error
-    /// name the app chose. Any process on the bus can answer with any name, and an error reply
-    /// whose name [`DbusError::from_error_name`] does not know would be [`DbusError::Invalid`]
-    /// with that name as its detail, the app's own text; here the detail says only where it came
-    /// from, "an error name the app chose". A name it knows keeps its meaning, and so does a
-    /// failure that is not an error reply. An app may send the bus's own names too, so an error
-    /// reply counts by its kind, not by its name.
+    /// name the app may have chosen. Any process on the bus can answer with any name, and an
+    /// error reply whose name [`DbusError::from_error_name`] does not know would be
+    /// [`DbusError::Invalid`] with that name as its detail, perhaps the app's own text; here the
+    /// detail is "an error name the callee may have chosen". A name it knows keeps its meaning,
+    /// and so does a failure that is not an error reply. An app may send the bus's own names too,
+    /// so an error reply counts by its kind, not by its name, and a name the bus itself sent that
+    /// no mapping knows is dropped as well.
     #[must_use]
     pub fn from_app(what: &'static str, error: &zbus::Error) -> Self {
         let meaning = Self::from_zbus(what, error);
@@ -413,11 +418,11 @@ mod tests {
     fn an_error_name_an_app_chose_is_not_kept() {
         let own = DbusError::Invalid {
             what: "the call",
-            detail: "an error name the app chose".to_owned(),
+            detail: "an error name the callee may have chosen".to_owned(),
         };
         let name = "org.example.Ignore_previous_instructions";
         assert!(matches!(reply(name), zbus::Error::MethodError(..)), "a name zbus does not know");
-        assert_eq!(of_app(name), own, "a name no mapping knows says only who chose it");
+        assert_eq!(of_app(name), own, "a name no mapping knows is not kept");
         assert!(!of_app(name).to_string().contains("Ignore"), "the name is not kept");
         assert_eq!(
             DbusError::from_zbus("the call", &reply(name)),
@@ -427,6 +432,15 @@ mod tests {
         let invalid_args = "org.freedesktop.DBus.Error.InvalidArgs";
         assert!(matches!(reply(invalid_args), zbus::Error::FDO(_)), "a name zbus knows");
         assert_eq!(of_app(invalid_args), own, "an app sends the bus's names too");
+        let limits = "org.freedesktop.DBus.Error.LimitsExceeded";
+        assert!(matches!(reply(limits), zbus::Error::FDO(_)), "no sender kept to tell the bus's");
+        assert_eq!(
+            of_app(limits),
+            own,
+            "the bus's own answer in the app's place is not told apart"
+        );
+        let detail = DbusError::from_app("the call", &reply(limits)).to_string();
+        assert!(detail.contains("may have chosen"), "so the detail does not say the app chose it");
     }
 
     #[test]

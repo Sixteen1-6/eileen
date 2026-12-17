@@ -213,12 +213,14 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   (`eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`); it closes neither.
 - `wp10/dbus-error-names` (refactor): two rules for error names a callee chose move into
   `eileen-dbus-linux`'s `DbusError`, each tested there. `DbusError::from_app`, the AT-SPI2
-  client's rule, makes an app's error reply whose name no mapping knows `Invalid` with the detail
-  "an error name the app chose", for the AT-SPI2 client as before and now for MPRIS players and
-  the opener's `Activate` and `Open`, which kept the name although `mpris.rs` says errors never
-  carry a player's text. `DbusError::already_gone`, `notifications.rs`'s rule for a notification
-  already closed, moves unchanged. The desktop's services keep their names, which tell their
-  failures apart (`error.rs`'s doc). It advances no acceptance item.
+  client's rule, makes an error reply to a call to an app whose name no mapping knows `Invalid`
+  with the detail "an error name the callee may have chosen" (the bus can answer in the app's
+  place, and zbus keeps no sender for a name it defines), for the AT-SPI2 client as before and
+  now for MPRIS's `control` and the opener's `Activate` and `Open`, which kept the name although
+  `mpris.rs` says errors never carry a player's text. MPRIS's property reads use it too, though
+  no error of theirs leaves the crate. `DbusError::already_gone`, `notifications.rs`'s rule for
+  a notification already closed, moves unchanged. The desktop's services keep their names, which
+  tell their failures apart (`error.rs`'s doc). It advances no acceptance item.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or

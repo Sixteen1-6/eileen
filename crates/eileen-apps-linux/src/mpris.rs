@@ -228,9 +228,10 @@ impl MprisSessions {
     ///   call in its place and then confirms that its connection is gone: an error the player
     ///   sends itself keeps its meaning whatever its name, but for a `ServiceUnknown` or
     ///   `NoReply`, which zbus does not tell from the bus's, once the player has left too; a
-    ///   failure of the connection to the bus keeps its meaning. A name of the player's own that
-    ///   [`DbusError::from_error_name`] does not know is not kept: the error is
-    ///   [`DbusError::Invalid`] with the detail "an error name the app chose".
+    ///   failure of the connection to the bus keeps its meaning. A reply's name that
+    ///   [`DbusError::from_error_name`] does not know, which the player may have chosen, is not
+    ///   kept: the error is [`DbusError::Invalid`] with the detail "an error name the callee may
+    ///   have chosen".
     ///
     /// It returns once the player has answered. That the player acted shows in the next change
     /// a [`MprisWatch`] reports, as an action is confirmed on Windows (BUILD.md section 2.7).
@@ -391,7 +392,9 @@ async fn players(conn: &Connection) -> Result<Vec<(String, OwnedUniqueName)>, Db
     Ok(players)
 }
 
-/// One interface's properties on the player `owner`.
+/// One interface's properties on the player `owner`. Its errors map as `control`'s do
+/// ([`DbusError::from_app`]), though none leaves the crate: a player whose read fails is left
+/// out of the listing and of a watch's changes.
 async fn properties(
     conn: &Connection,
     owner: &OwnedUniqueName,
