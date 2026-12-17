@@ -434,7 +434,9 @@ fn a_silent_app_answers_deadline_exceeded_within_the_calls_deadline() {
     within("invoke", desktop.invoke(&silent, SHORT).map(drop), started);
     let started = Instant::now();
     within("set value", desktop.set_value(&silent, "x", SHORT).map(drop), started);
-    let quick = LinuxDesktopSettings { call_timeout: Duration::from_millis(50), ..settings() };
+    // A call timeout shorter than the deadline leaves the silent element out: 400 ms, room for
+    // the connect to the fake's bus daemon, which it bounds too, and far under the 5 s deadline.
+    let quick = LinuxDesktopSettings { call_timeout: Duration::from_millis(400), ..settings() };
     let tree = world.desktop(quick).tree(hwnd, TreeLimits::default(), Deadline::UIA).unwrap();
     assert!(tree.truncated, "with a short call timeout, the silent element is left out");
 }
