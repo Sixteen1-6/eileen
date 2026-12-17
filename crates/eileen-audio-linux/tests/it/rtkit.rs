@@ -15,10 +15,12 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use eileen_audio_linux::{
-    DbusError, Promoted, Promotion, RealtimeKit, RealtimePolicy, Scheduling, ThreadId,
+    Changed, DbusError, Promoted, Promotion, RealtimeKit, RealtimePolicy, Scheduling, ThreadId,
 };
 use eileen_dbus_linux::METHOD_TIMEOUT;
 use eileen_dbus_linux::testing::{PrivateBus, serve};
+use eileen_platform::PlatformError;
+use eileen_trace::test_support::capture;
 use rustix::process::{Resource, getrlimit};
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::{Notify, mpsc};
@@ -147,9 +149,37 @@ impl FakeRtkit {
         self.records.lock().unwrap().insert(thread, record);
     }
 
+    /// Puts `thread` on `SCHED_OTHER` at nice level `nice`, keeping the priority recorded, as
+    /// another client's `MakeThreadHighPriority` does, or a call that takes the thread off
+    /// real-time, such as rtkit's canary after a starved system.
+    pub(super) fn demote(&self, thread: u64, nice: i32) {
+        let fresh = Record { priority: None, now: Scheduled::Nice(0) };
+        self.records.lock().unwrap().entry(thread).or_insert(fresh).now = Scheduled::Nice(nice);
+    }
+
     /// How the fake has scheduled `thread`, if it records it.
     fn now(&self, thread: u64) -> Option<Scheduled> {
         self.records.lock().unwrap().get(&thread).map(|record| record.now)
+    }
+
+    /// The policy the kernel would give `thread` had the fake's calls acted on it, which they
+    /// cannot without privilege: `SCHED_RR` at a grant's priority, `SCHED_OTHER` after
+    /// `MakeThreadHighPriority`, and the thread's own while the fake records none.
+    pub(super) fn scheduling(&self, thread: ThreadId) -> Result<Scheduling, PlatformError> {
+        match self.now(thread.get()) {
+            Some(Scheduled::Realtime(priority)) => Ok(Scheduling::RoundRobin { priority }),
+            Some(Scheduled::Nice(_)) => Ok(Scheduling::Other),
+            None => thread.scheduling(),
+        }
+    }
+
+    /// The nice level the kernel would give `thread` had the fake's calls acted on it: the one
+    /// `MakeThreadHighPriority` set, else the thread's own, which a real-time policy keeps aside.
+    pub(super) fn nice(&self, thread: ThreadId) -> Result<i32, PlatformError> {
+        match self.now(thread.get()) {
+            Some(Scheduled::Nice(nice)) => Ok(nice),
+            Some(Scheduled::Realtime(_)) | None => thread.nice(),
+        }
     }
 
     /// rtkit 0.14's garbage collection, at the start of each call to its object: it forgets the
@@ -579,6 +609,45 @@ async fn a_reverted_thread_is_forgotten_so_a_resume_leaves_it_alone() {
     assert_eq!(calls.try_recv(), Ok(Call::Realtime(this_thread(), 10)), "the promotion");
     assert_eq!(calls.try_recv(), Ok(Call::HighPriority(this_thread(), NICE)), "the revert");
     assert_eq!(fake.resume(), [], "forgotten, so a resume after a suspend leaves it alone");
+}
+
+#[test]
+fn leaving_a_thread_logs_why_and_sends_only_the_read_that_lets_rtkit_forget_it() {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let thread = this_thread();
+    // The capture is this thread's, so the fake and the client run on it too.
+    let ((), captured) = capture(|| {
+        runtime.block_on(async {
+            let bus = PrivateBus::start();
+            let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
+            fake.report_reads.store(true, Ordering::SeqCst);
+            let _rtkit = serve(&bus, RTKIT, RTKIT_PATH, fake.clone()).await;
+            // Granted 10 by its promotion, then taken off real-time at nice 0 by something else.
+            fake.grant(thread, 10);
+            fake.demote(thread, 0);
+            let (promotion, changed) =
+                (Promotion::Realtime { priority: 10 }, Changed::Policy(Scheduling::Other));
+            let left = client(&bus).await.leave(ThreadId::current(), promotion, changed).await;
+            assert_eq!(left, Ok(()), "rtkit answered the read");
+            assert_eq!(calls.try_recv(), Ok(Call::Read("RTTimeUSecMax")), "the read");
+            assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "and no revert");
+            assert_eq!(fake.resume(), [], "so rtkit forgets a grant the thread no longer holds");
+        });
+    });
+    let lines: Vec<_> = captured
+        .events
+        .iter()
+        .filter(|event| event.target == "eileen_audio_linux::rtkit")
+        .collect();
+    assert_eq!(lines.len(), 1, "one line: {lines:?}");
+    let field = |name: &str| lines[0].fields.get(name).and_then(|value| value.as_str());
+    assert_eq!(lines[0].level, "INFO", "{lines:?}");
+    assert_eq!(
+        field("why"),
+        Some("something else took it off its promotion's policy since"),
+        "it says why: {lines:?}"
+    );
+    assert_eq!(field("promotion"), Some("RealtimeKit real-time"), "and what it left");
 }
 
 #[tokio::test]

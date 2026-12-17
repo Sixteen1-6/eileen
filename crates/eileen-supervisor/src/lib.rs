@@ -88,6 +88,9 @@ mod ffi;
 #[expect(unsafe_code, reason = "a Linux child's setup between fork and exec, and its pidfd")]
 #[path = "ffi/linux.rs"]
 mod ffi;
+#[cfg(target_os = "linux")]
+#[doc(hidden)]
+pub mod fuzz_entry;
 pub mod ipc;
 #[cfg(target_os = "linux")]
 mod linux;

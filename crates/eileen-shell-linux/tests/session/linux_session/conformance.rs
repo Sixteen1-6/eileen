@@ -13,7 +13,8 @@
 //! manager shows that hold in CI.
 //!
 //! The `SystemMemory` suite (`memory`) and the `MachineProbe` suite (`machine`) run here too, on
-//! the runner's own machine and, for the power facts, the session's real daemons.
+//! the runner's own machine and, for the power facts, the session's real daemons, and the
+//! `PathProbe` suite (`paths`) on its file systems.
 
 use std::collections::HashMap;
 
@@ -30,6 +31,7 @@ use verdict::{Lacks, Verdict};
 
 mod machine;
 mod memory;
+mod paths;
 
 #[path = "../../conformance/verdict.rs"]
 #[expect(unreachable_pub, reason = "the suites' items are public in eileen-platform, their home")]
