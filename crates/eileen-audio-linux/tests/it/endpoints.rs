@@ -195,6 +195,30 @@ fn a_ticket_leaves_a_thread_taken_off_real_time_since_and_rtkit_forgets_it() {
 }
 
 #[test]
+fn a_thread_its_ticket_leaves_at_a_negative_nice_level_keeps_its_grant_with_rtkit() {
+    let bus = PrivateBus::start();
+    let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
+    let _fakes = Fakes::serve(&bus, fake.clone());
+    let endpoints = as_the_fake_schedules(endpoints_on(&bus, DEFAULT_DEADLINE), &fake);
+    let thread = this_thread();
+    let ticket = endpoints.register_audio_thread().unwrap();
+    assert_eq!(calls.try_recv(), Ok(Call::Realtime(thread, 10)), "real-time at 10");
+    // Another library has rtkit take it off real-time at nice -5 (`MakeThreadHighPriority`).
+    fake.demote(thread, -5);
+    fake.report_reads.store(true, Ordering::SeqCst);
+    drop(ticket);
+    assert_eq!(
+        calls.try_recv(),
+        Ok(Call::Read("RTTimeUSecMax")),
+        "no revert, which would undo the other library's -5: only the read"
+    );
+    assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "and nothing after it");
+    // rtkit 0.14 keeps every thread at a negative nice level, and with it the ticket's grant: the
+    // crate doc's Traps.
+    assert_eq!(fake.resume(), [(thread, 10)], "so a resume makes it real-time at 10 again");
+}
+
+#[test]
 fn a_refused_registration_leaves_a_thread_that_already_runs_higher_alone() {
     let bus = PrivateBus::start();
     let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);

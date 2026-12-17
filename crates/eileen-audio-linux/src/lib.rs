@@ -59,9 +59,9 @@
 //!   it, and a real-time thread that runs `RTTimeUSecMax` without blocking kills the process.
 //! - rtkit refuses calls past its per-user limits (25 threads; 25 calls in 20 s), a revert
 //!   included, and so does rtkit 0.14 while a suspend is under way, after which it makes the
-//!   thread real-time again. So does a suspend that starts between a revert's two calls, and any
-//!   suspend once a thread whose nice level was negative is reverted to it. A thread that ends
-//!   with its ticket escapes all three: rtkit checks a thread's start time before it acts.
+//!   thread real-time again. So does a suspend between a revert's two calls, or once a ticket
+//!   leaves its thread at a negative nice level, the one it had or one set by whatever took it
+//!   off real-time. A thread that ends with its ticket escapes them all: rtkit checks start times.
 //! - A thread already real-time (registered twice, or made so by another library) is left as it
 //!   is: rtkit has no call that puts a real-time policy back. Its policy is read from procfs
 //!   before the request and the revert, and one that cannot be read is taken as before, which

@@ -228,9 +228,10 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   and nice level again, just before its call, and leaves a thread that something else changed
   after its promotion as it is: one no longer `SCHED_RR` at the priority rtkit granted, or no
   longer `SCHED_OTHER` at the fallback's nice level. It logs why at INFO and sends only the read
-  of `RTTimeUSecMax`, so that rtkit 0.14 forgets a grant the thread no longer holds; a read that
-  fails reverts as before. It advances no acceptance item: it corrects the registration that
-  slice S1's audio threads (acceptance 3) will rely on.
+  of `RTTimeUSecMax`, so that rtkit 0.14 forgets a grant the thread no longer holds when it is
+  left at a nice level of 0 or higher; a read that fails reverts as before. It advances no
+  acceptance item: it corrects the registration that slice S1's audio threads (acceptance 3) will
+  rely on.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -578,7 +579,11 @@ the user's later changes, on 2026-12-13. Still open:
 - RealtimeKit (#90, #123, #198, `wp10/rtkit-revert-policy`): a ticket's revert reads the thread
   just before its call, so a change between that read and rtkit's act is still undone; and the
   revert of a real-time thread asks for the nice level it had at registration, so a level set
-  while it was real-time is not kept, since that revert would need `MinNiceLevel` again.
+  while it was real-time is not kept, since that revert would need `MinNiceLevel` again; and a
+  real-time thread that something else takes off real-time at a negative nice level (another
+  library's `MakeThreadHighPriority(thread, -5)`, say) is left there, and rtkit 0.14, which keeps
+  any thread at a negative nice level, keeps the ticket's grant, so a resume after a suspend makes
+  it real-time again with no ticket: no rtkit call forgets it without setting its nice level.
 - The supervisor (#106, #115, #118): the cgroup scope (Planned above), and idle I/O priority for
   Claude sessions and builds, which needs an `ioprio_set` call (LINUX.md section 5).
 - The `ipc` module on Linux (`wp10/ipc-linux-pipes`, `wp10/ipc-linux-callers`): `Peer` from

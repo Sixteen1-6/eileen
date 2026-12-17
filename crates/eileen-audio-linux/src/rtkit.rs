@@ -53,10 +53,13 @@
 //! policy and nice level again first ([`Promotion::changed`]): a thread made real-time must still
 //! run `SCHED_RR` at the priority rtkit granted, and one made high priority `SCHED_OTHER` at the
 //! fallback's nice level. Any other is left as it is, with a log line saying why
-//! ([`RealtimeKit::leave`]), and gets only the read, which rtkit 0.14 needs to forget a grant the
-//! thread no longer holds. A read that fails reverts as before, as an unreadable policy asks as
-//! before at registration. The nice level a real-time thread keeps aside is not its promotion's,
-//! and its revert still asks for the one it had at registration.
+//! ([`RealtimeKit::leave`]), and gets only the read, which lets rtkit 0.14 forget a grant the
+//! thread no longer holds once it runs at a nice level of 0 or higher. One left at a negative
+//! level, as another client's `MakeThreadHighPriority` may leave it, keeps the grant, which a
+//! resume after a suspend restores (the crate doc's Traps). A read that fails reverts as before,
+//! as an unreadable policy asks as before at registration. The nice level a real-time thread
+//! keeps aside is not its promotion's, and its revert still asks for the one it had at
+//! registration.
 
 use zbus::proxy::CacheProperties;
 
@@ -381,7 +384,9 @@ impl RealtimeKit {
     /// Leaves `thread` as it is, since something `changed` it after its `promotion`
     /// ([`Promotion::changed`]), which a revert would undo, and logs why. It reads `RTTimeUSecMax`
     /// all the same, as [`Self::revert`] does after its call: rtkit 0.14 then forgets a grant the
-    /// thread no longer holds, which a resume after a suspend would otherwise make real-time again.
+    /// thread no longer holds, which a resume after a suspend would otherwise make real-time again,
+    /// but only when the thread is left at a nice level of 0 or higher, since rtkit keeps any
+    /// thread at a negative one, and its grant with it.
     pub async fn leave(
         &self,
         thread: ThreadId,
