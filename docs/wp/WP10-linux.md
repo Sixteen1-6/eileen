@@ -38,16 +38,19 @@ recorded here with its evidence when it holds:
   `logic-linux`, over a fixture machine and fake `UPower` and power-profiles-daemon services.
   #452 (`wp10/conformance-apps-recent`) adds the `Apps` and `RecentSources` suites, which
   `LinuxApps` and `LinuxRecent` pass there as far as they serve the traits, their methods that
-  answer `Unavailable` until L2 unchecked (Acceptance records, below). Against the desktop lane's
-  real services on Ubuntu 26.04, the cases of `MediaSessions` and `ShellHost` passed in #299's
-  `Linux desktop` run 49053270839 (at 63249be), and those of `Apps` in #452's run 49992806175
-  (at 9894431), `OpenURI`'s handler case included; those of `SystemMemory` and `MachineProbe`,
-  against the runner's machine and the lane's power daemons, are written and pending. The lane
-  runs CI's `RecentSources` stage again, which does not count as the real service: that waits
-  for an app there that records openings through GTK's recent manager. Since
-  `wp10/conformance-path-probe`, `LinuxPathProbe` runs the `PathProbe` suite in `logic-linux`
-  over real files and a recorded `mountinfo`, `handler`'s cases unchecked until #460, and the
-  desktop lane's cases of it are written and pending. `SecretStore` (#111) has none yet.
+  answer `Unavailable` until L2 unchecked (Acceptance records, below);
+  `wp10/conformance-recent-thumbnail` gives `RecentSources` six `thumbnail` cases, which
+  `LinuxRecent` keeps there over thumbnails its stage writes, all but the held one. Against the
+  desktop lane's real services on Ubuntu 26.04, the cases of `MediaSessions` and `ShellHost`
+  passed in #299's `Linux desktop` run 49053270839 (at 63249be), and those of `Apps` in #452's
+  run 49992806175 (at 9894431), `OpenURI`'s handler case included; those of `SystemMemory` and
+  `MachineProbe`, against the runner's machine and the lane's power daemons, are written and
+  pending. The lane runs CI's `RecentSources` stage again, which does not count as the real
+  service: that waits for an app there that records openings through GTK's recent manager.
+  Since `wp10/conformance-path-probe`, `LinuxPathProbe` runs the `PathProbe` suite in
+  `logic-linux` over real files and a recorded `mountinfo`, `handler`'s cases unchecked until
+  #460, and the desktop lane's cases of it are written and pending. `SecretStore` (#111) has
+  none yet.
 - **L2.** S1-L on Ubuntu 26.04: the real microphone and speakers, mute and tray, one fast-path
   command, one barge-in, one brain answer and one Claude job, with latencies recorded.
 - **L3.** LINUX.md section 7 names its builds (`.deb`, then Flatpak; the Linux fleet; the Linux
@@ -316,6 +319,68 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   methods that open a file refuse, and answers `NotFound` for a path with a missing part, as
   `link_names` does (Findings for other packages). It advances BUILD.md 6.12
   acceptance 2, which stays partial (Acceptance records, below); #460 turns `handler`'s cases on.
+- `wp10/apps-name-clean` (fix): the index's app names, which reached the trait's `AppEntry` as
+  a desktop entry wrote them, are cleaned by `eileen-apps-linux`'s `app_name` rule: whitespace
+  and the braille blank one space between words, no control character (Cc), no format
+  character (Cf, Unicode 16.0's 170, the bidirectional controls among them) or other default
+  ignorable one (the Hangul fillers among them), but a zero width joiner or non-joiner where
+  Unicode gives it a job (either after a virama, the non-joiner between letters of a script
+  whose letters join, the joiner in an emoji sequence, as RFC 5892 and UAX #29 have them) and
+  one variation selector after a character outside ASCII, and at most 256 characters, the
+  most a Windows package's display name holds, cut at a character with no joiner or space
+  left at the end. The cleaner resolves the `Name`'s escapes as it reads (`eileen-dbus-linux`'s
+  new `keyfile::unescaped`) and stops once the name is full. An entry whose `Name` nothing is
+  left of is no application entry, so it does not decide its desktop file ID. The
+  `desktop_entry` fuzz target checks that a listed app's name is its `Name` cleaned and is
+  clean, with three seeds more. It advances acceptance 4 by those invariants and closes no
+  item.
+- `wp10/ipc-linux-fuzz` (feature), for #463's caller checks: the fuzz targets
+  `linux_proc_stat` and `linux_sock_diag` of their two parsers of untrusted input, through a
+  hidden `fuzz_entry` module of `eileen-supervisor` built on Linux only (D86 gives WP10 the
+  Linux `ipc` forms; WP0's crate gains that module, its line in `lib.rs`, a `tests/it` binary
+  that replays the corpora, and `pub(crate)` on the Linux `ipc` module, the only change to
+  `ipc.rs`). `linux_proc_stat`: what a line gives depends only on what follows its last `)`,
+  and no name changes the session or start the rest gives. `linux_sock_diag`: the ends asked
+  change only whether a socket is named, one socket answers one pair of ends, a named socket's
+  ends, user and inode are in the answer, messages for another request change nothing, and no
+  message is read in part. Property tests hold both parsers to the same invariants, and five
+  tests run them over a parser broken on purpose, one way each, and see them fail. Seeds: this
+  machine's `/proc` lines (WSL2's `init(Ubuntu-24.` and `Relay(2426)` names hold parentheses,
+  and a process named itself `x) S 1 2 3 4 (y`) and five kernel answers a test captures with
+  `EILEEN_SV_SEEDS`; tests also run every process's `stat` and the kernel's live answers
+  through the entries. BUILD.md section 4.7's table lists neither target until an amendment
+  adds the rows. Advances acceptance 4 (Acceptance records).
+- `wp10/conformance-recent-thumbnail` (feature): the `RecentSources` suite's `thumbnail` cases,
+  six in place of one: the edge bounds the longer side, at each edge from a pixel to past the
+  shell's own thumbnail, and an edge of 0 holds no pixel; the shell's shape is kept to the
+  pixel; a file the shell keeps no thumbnail of has none; an item that names no file, a path
+  where none ever was or a file deleted since `recent` listed it whose thumbnail the cache still
+  keeps, has none or `NotFound`; and section 3.4's deadline, answered within and held past.
+  CI's stage writes each thumbnail a case asks for into its scratch cache as GNOME's thumbnail
+  factory saves one, and `LinuxRecent` keeps every case there but the held one, which no stage
+  can run yet (CS13); the desktop lane runs no program that writes the cache, so its cases that
+  need a thumbnail are unchecked there. It finds no WP10 bug, records CS13 and CS14, and
+  advances BUILD.md 6.12 acceptance 2, which stays partial (Acceptance records, below).
+- `wp10/bounded-one-read` (refactor): `OneRead`, which runs reads of one kind one at a time
+  so that a hung read keeps one thread however many calls come, moves from
+  `eileen-shell-linux` into `eileen-dbus-linux`'s `bounded` beside `within`, with its tests,
+  and a clone shares its one read; `LinuxMachineProbe`'s facts, power reads and the watches'
+  first display counts use the shared one. `LinuxRecent`'s list read, its watch's start and
+  its thumbnail lookups each run through one of their own, which its clones share: while a
+  read that a hung mount holds runs, each later call of its kind answers `DeadlineExceeded` at
+  its bound and starts none, and the first call after the read returns is served. Advances no
+  acceptance item.
+- `wp10/machine-saver-facts` (fix): `LinuxMachineProbe`'s `facts` and `load`, given a bridge,
+  take battery saver (`MachineFacts::power.battery_saver`, and `load`'s `PowerState`) from the
+  profiles daemon that runs, a program's hold on `power-saver` included, as `watch` reports it:
+  `LinuxPower::running_saver` asks at the unique name that owns the daemon's name, so the bus
+  starts none and a daemon the user stopped stays stopped, within half the call's deadline,
+  before the files, which get the rest. With no bridge, no system bus or no daemon running the
+  files answer as before; a daemon that runs and gives no answer leaves it to the files, with a
+  `degraded` entry in the facts. The `MachineProbe` suite gains the case that asks the facts and
+  the load to show a battery saver change `watch` reported, made by the user and then by the OS,
+  which the fixture machine's stage now makes as a program's hold that no file shows. It
+  advances acceptance 2, which stays partial (Acceptance records, below).
 - `wp10/path-probe-thread-cap` (fix): `LinuxPathProbe` caps the threads hung walks keep. Each
   call that reads the disk takes one of eight places for its walk's thread, from the thread's
   start to its end, and a call that finds none free answers `DeadlineExceeded` at its deadline,
@@ -329,8 +394,9 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   component the mount table lists as an `autofs` mount point before it opens it, mounted over
   or not: crossing into one can wait for a mount another process started, which would hold `/`
   and stall every walk. The probe is asked for many paths at once, so it takes this over
-  `bounded::OneRead`'s one read at a time, where one hung walk would stall every path; it
-  replaces `eileen-dbus-linux`'s `bounded`, a thread per call. It advances no acceptance item.
+  `eileen-dbus-linux`'s `bounded::OneRead` (the machine probe's, moved there by
+  `wp10/bounded-one-read`) and its one read at a time, where one hung walk would stall every
+  path; it replaces `bounded::within`, a thread per call. It advances no acceptance item.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -514,9 +580,10 @@ Planned, not yet opened:
       descriptor, `PeerFacts` with the image and the jobs by session, the `Jobs` registry's
       Linux entries, `write_user_only` and its tests' `file_grants_only_user`, and
       `tcp_client_pid` through `sock_diag` and a walk of `/proc/<pid>/fd`, with the parsers of
-      `/proc/<pid>/stat` and of the `sock_diag` answer under property tests. Still to come: their
-      fuzz targets, after an amendment of BUILD.md section 4.7's table (Findings for other
-      packages), `run/` under `$XDG_RUNTIME_DIR/eileen/`, which the runtime makes, and L1's
+      `/proc/<pid>/stat` and of the `sock_diag` answer under property tests. Still to come: the
+      rows of BUILD.md section 4.7's table for their fuzz targets `linux_proc_stat` and
+      `linux_sock_diag`, which `wp10/ipc-linux-fuzz` adds (Findings for other packages, point
+      15), `run/` under `$XDG_RUNTIME_DIR/eileen/`, which the runtime makes, and L1's
       measurement of the walk's cost;
     - an amendment of BUILD.md section 4.1 that pins `libc` for the one `getsockopt` of
       `SO_PEERPIDFD` in the supervisor's `ffi` module, unless a rustix release that wraps it
@@ -596,26 +663,32 @@ the user's later changes, on 2026-12-13. Still open:
   WP0 chose both a deadline parameter and a named helper thread: BUILD.md section 3.4 says so
   since #76, and the owner's #77 (open) changes the signatures. On `main`, `LinuxApps::index` and
   `LinuxRecent::recent` (and `thumbnail`, with `wp10/recent-thumbnail`) read on a named thread
-  within `DEFAULT_DEADLINE` (`bounded`, #66, in `eileen-dbus-linux` since #298), and
+  within `DEFAULT_DEADLINE` (`bounded`, #66, in `eileen-dbus-linux` since #298; `LinuxRecent`
+  one read of each kind at a time, through `bounded::OneRead`), and
   `set_run_at_sign_in` writes on the caller's thread with no bound. #116 (into #77) moves the
   adapters to the caller's deadline; once both merge, which is the owner's call,
   `set_run_at_sign_in` takes the deadline and still writes on the caller's thread, and moves to
   a named helper thread, abandoned past the deadline. `open_url` and `open_uri` take no deadline
-  in the trait and keep `DEFAULT_DEADLINE`. `eileen-shell-linux` also has its own form,
-  `bounded::OneRead` (#307), for the machine's facts and the load's power read, which runs one
-  read of a kind at a time in place of the pool; moved into `eileen-dbus-linux`'s `bounded`, it
-  would serve `eileen-apps-linux` too.
+  in the trait and keep `DEFAULT_DEADLINE`. `bounded::OneRead` (#307, moved from
+  `eileen-shell-linux` into `eileen-dbus-linux` by `wp10/bounded-one-read`) runs one read of a
+  kind at a time in place of a pool, for the machine's facts, the load's power read, the
+  watches' first display counts and `LinuxRecent`'s three reads; the opener's checks are the
+  next to be capped (the #66 point below).
 - `MachineProbe` (#307, `wp10/machine-displays`): `watch`'s `Displays` comes from the kernel's
   uevents, so it does not see a monitor turned on or off in the display settings, which changes
   no connector's status and which only the compositor announces (GNOME's `MonitorsChanged` on
   `org.gnome.Mutter.DisplayConfig`, the route not taken, Decisions to record), nor any change
   inside a network namespace of its own (most containers, a Flatpak without network access),
   where the socket opens and hears nothing; each watch keeps a reader thread for its life; the
-  desktop lane cannot plug a monitor in, so a real hotplug is untested there; `facts` and `load`
-  read the power state from sysfs, which does not see a program's hold on `power-saver`, though
-  `watch` reports that hold as `BatterySaver` (the facts could take `LinuxPower::read`, and the
-  load the changes stream's state, since `read` would restart a daemon the user stopped every
-  30 s); `watch`'s power changes end with its system-bus connection and nothing starts them
+  desktop lane cannot plug a monitor in, so a real hotplug is untested there; given a bridge,
+  `facts` and `load` take battery saver from the profiles daemon that runs
+  (`wp10/machine-saver-facts`), so with none running they read sysfs, which does not see a
+  program's hold, while `watch` keeps the last state the stopped daemon gave; `load` asks the
+  daemon again every 30 s rather than take the state a running `watch` keeps, and a daemon that
+  hangs costs each call half its deadline; their power source still comes from sysfs, which does
+  not count a UPS, while `watch` follows `UPower`'s `OnBattery`, which covers a discharging one,
+  so the facts read after its `PowerSource` still say mains power; `watch`'s power changes end
+  with its system-bus connection and nothing starts them
   again; a read past its deadline keeps its thread until it returns, at most one for the facts
   and one for the load's power files, however the calls overlap, one for the first display
   count, and one for each watch's later counts, which the watch gives up at `DEFAULT_DEADLINE`
@@ -700,17 +773,19 @@ the user's later changes, on 2026-12-13. Still open:
 - The `ipc` module on Linux (`wp10/ipc-linux-pipes`, `wp10/ipc-linux-callers`): `Peer` from
   the peer's pidfd (`SO_PEERPIDFD`), which waits for `libc` (Planned above), so until then a
   process that took the peer's number between its connect and `since`, or within the tick
-  after, passes; the fuzz targets of the `stat` and `sock_diag` parsers, which wait for an
-  amendment of BUILD.md section 4.7 (Findings for other packages, point 15); the sockets'
-  folder from the runtime's data directory, an error of its own for an unsafe folder, and the
-  clock a `Moment` counts on Linux, which wait for WP2's interface (points 2 to 4); the cost of
-  `tcp_client_pid`'s walk, which L1 measures; and the inotify watch on the folder that
-  LINUX.md section 5 proposes.
-- The Linux fuzz targets (#109, #202's `linux_tzif` and `wp10/machine-displays`' `linux_uevent`)
-  have never been built: no workflow runs `cargo fuzz build` yet. Until WP0 phase B's fuzz job,
-  the owner or CI builds them from `fuzz/` on Linux after copying the root `Cargo.lock` there.
-  BUILD.md section 4.7's table lists `linux_tzif` once its amendment, #205, merges, and
-  `linux_uevent` once an amendment of its own adds its row, which waits to be written.
+  after, passes; the rows of BUILD.md section 4.7's table for `linux_proc_stat` and
+  `linux_sock_diag`, the fuzz targets of the `stat` and `sock_diag` parsers that
+  `wp10/ipc-linux-fuzz` adds, which wait for an amendment (Findings for other packages, point
+  15); the sockets' folder from the runtime's data directory, an error of its own for an
+  unsafe folder, and the clock a `Moment` counts on Linux, which wait for WP2's interface
+  (points 2 to 4); the cost of `tcp_client_pid`'s walk, which L1 measures; and the inotify
+  watch on the folder that LINUX.md section 5 proposes.
+- The Linux fuzz targets (#109, #202's `linux_tzif`, `wp10/machine-displays`' `linux_uevent`,
+  and `wp10/ipc-linux-fuzz`'s `linux_proc_stat` and `linux_sock_diag`) have never been built: no
+  workflow runs `cargo fuzz build` yet. Until WP0 phase B's fuzz job, the owner or CI builds them
+  from `fuzz/` on Linux after copying the root `Cargo.lock` there. BUILD.md section 4.7's table
+  lists `linux_tzif` once its amendment, #205, merges, and `linux_uevent` once an amendment of
+  its own adds its row, which waits to be written.
 - The local time zone (#202): `eileen-cli` does not call `zone::local_offsets` yet, so Linux
   keeps UTC with the start-up warning. WP2's `wp2/shell-local-time` wires the Windows reader into
   `CoreConfig.local_time` and settles its signature, which the Linux reader then follows; on
@@ -755,8 +830,9 @@ the user's later changes, on 2026-12-13. Still open:
   display in; on the runner's own
   machine the cases that need a battery, a held read, a hidden fact, or a CPU load, hard faults or
   programs of the stage's making are unchecked, and so is the commit limit's case on a kernel that
-  overcommits; and since `facts` and `load` read battery saver from sysfs while `watch` follows the
-  daemons (`LinuxMachineProbe`'s traps), no case asks the facts to show a change `watch` reported.
+  overcommits; and the case that asks the facts to show a battery saver change `watch` reported
+  (`wp10/machine-saver-facts`) is unchecked on the runner's machine from the OS's switch on,
+  since that stage takes no program's hold on the session's power-profiles-daemon.
   The unsubscribe case reads the dropped watch's sink once the kept one has a second change,
   caused after it had the first, so a break shows whichever watch an implementation calls first,
   unless it calls a sink with a change only after a later change reached another. On the fakes
@@ -773,10 +849,15 @@ the user's later changes, on 2026-12-13. Still open:
 - The `Apps` and `RecentSources` suites (#452): `Apps::main_window` answers `Unavailable` on
   Linux until L2, so its case is unchecked there, the test asserting that; once it is served the
   case judges it, still unchecked where its stage shows no window (the private bus and the lane
-  both). `RecentSources::thumbnail` is served since `wp10/recent-thumbnail`, and both
-  `LinuxRecent` stages give it an empty cache, so its case judges the answer and is unchecked
-  from the step where the stage would name the thumbnail it keeps, until a stage writes one into
-  the cache. Both `Apps` stages' apps
+  both). `RecentSources::thumbnail` is served since `wp10/recent-thumbnail`, and since
+  `wp10/conformance-recent-thumbnail` CI's stage writes the thumbnails its cases ask for into its
+  cache, where `LinuxRecent` keeps them all but the held case: nothing in CI can hold a
+  thumbnail's reads, whose files open without waiting, so only a hung mount would, and the trait
+  gives `thumbnail` no deadline to pass (CS13). The desktop lane's stage cannot ask for a
+  thumbnail either, since the lane runs no program that writes the freedesktop cache (no file
+  manager or tumbler), and a thumbnailer alone, such as `gdk-pixbuf-thumbnailer`, writes no
+  `Thumb::URI` or `Thumb::MTime` (measured with gdk-pixbuf 2.42.10 on this machine), so there
+  the cases that need a thumbnail are unchecked. Both `Apps` stages' apps
   are connections of the test's own process, the caller's, so no pid tells `launch`'s answer for
   the app from one for the caller, and the launch case is unchecked at that step on both, until a
   stage serves an app from a process of its own, such as one the bus starts from a service file.
@@ -797,19 +878,28 @@ the user's later changes, on 2026-12-13. Still open:
   of its own as GTK does, which no input of the session's reaches: it checks `LinuxRecent`'s
   reading on the lane's image, not how a session's list is found, and does not count toward the
   real-service half of acceptance 2.
-- From #66: the index's app names are a desktop entry's text, unsanitized; the threads that hung
-  reads and checks keep are capped only where the caller gives a pool, which `LinuxRecent` and the
-  opener `LinuxApps` makes per call do not take; and which process ID a Flatpak app's `Activate`
-  reply carries is yet to be measured on Ubuntu 26.04. The opener's calls before its wait take
-  what is left of its deadline since `wp10/open-portal-close`, but `eileen-shell-linux`'s portal
-  clients (the keep-awake holder's `Inhibit`, the GlobalShortcuts session's `CreateSession` and
-  `BindShortcuts`) still give each call its whole method timeout until they move to
-  `Request::call`; each runs on a connection of its own, whose requests the portal ends once it
-  closes (`on_peer_disconnect`, Surprises). Those clients run as `spawn_local` tasks that a job
-  starts (`host.rs`, `host/shortcuts.rs`), and a tokio task-local does not pass to a spawned
-  task, so the late close, which checks the bridge's job marker and not the `LocalSet`, would
-  take its close-at-once fallback there: the move wraps each holder task in the job's scope (a
-  public `as_job`, or a `spawn_local` wrapper in `eileen-dbus-linux`).
+- From #66: the threads that hung checks keep are capped only where the caller gives a pool,
+  which the opener `LinuxApps` makes per call does not take (`LinuxRecent` keeps one per kind of
+  read since `wp10/bounded-one-read`); and which process ID a Flatpak app's `Activate` reply
+  carries is yet to be measured on Ubuntu 26.04. The opener is the next to be capped: its checks
+  are awaited inside bridge jobs, where `bounded::OneRead`'s blocking wait would stall the
+  bridge's thread, so it needs a form of `OneRead` that waits asynchronously, for a read's end
+  and for its answer. The opener's calls before its wait take what is left of its deadline since
+  `wp10/open-portal-close`, but `eileen-shell-linux`'s portal clients (the keep-awake holder's
+  `Inhibit`, the GlobalShortcuts session's `CreateSession` and `BindShortcuts`) still give each
+  call its whole method timeout until they move to `Request::call`; each runs on a connection of
+  its own, whose requests the portal ends once it closes (`on_peer_disconnect`, Surprises). Those
+  clients run as `spawn_local` tasks that a job starts (`host.rs`, `host/shortcuts.rs`), and a
+  tokio task-local does not pass to a spawned task, so the late close, which checks the bridge's
+  job marker and not the `LocalSet`, would take its close-at-once fallback there: the move wraps
+  each holder task in the job's scope (a public `as_job`, or a `spawn_local` wrapper in
+  `eileen-dbus-linux`). The index's app names, which #66 left as a desktop entry wrote them, are
+  cleaned since `wp10/apps-name-clean`; its `GenericName` and `Keywords`, which no trait carries,
+  are still as written, bounded only by the entry's 1 MiB, until a reader of them, such as the
+  app-name scorer, needs them cleaned too. A name of combining marks alone stays, since a
+  renderer shows them. A recent file's app name and a media player's text go through
+  `eileen_contracts::desktop::sanitize`, which keeps the Hangul fillers and runs of variation
+  selectors (finding 18).
 
 Not started yet:
 
@@ -919,8 +1009,9 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     of its own making; the suite of
     `SecretStore` (LINUX.md section 6, proposed); `SecretStore`, which nothing serves on Linux and
     which waits for the owner's answer on #111; the case of `Apps::main_window`, which answers
-    `Unavailable` until L2, unchecked on Linux until it is served; the thumbnail case's last
-    step, unchecked where the stage writes no thumbnail into its cache, as on both Linux stages;
+    `Unavailable` until L2, unchecked on Linux until it is served; the thumbnail cases that need
+    a thumbnail kept, in the desktop lane, which runs no program that writes the freedesktop
+    cache, and the thumbnail held past its deadline, on every stage (CS13);
     and `ShellHost`'s `register_hotkey`, `watch_input`, `set_tray` and `set_run_at_sign_in`, which
     have no cases yet.
   - Advanced by: #299, the suites of `MediaSessions` and of `ShellHost`'s toasts, keep-awake and
@@ -929,14 +1020,17 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     - the trait's fake, WP0's reference: `FakeMediaSessions` keeps 6 of its 7 cases and breaks
       one (CS1), `FakeShellHost` keeps all 6, `FakeApps` keeps 6 of 10, breaking 2 and leaving 2
       unchecked (CS5), and `FakeRecentSources` keeps 4 of 7, breaking 2 and leaving 1 unchecked
-      (CS6);
+      (CS6), and with `wp10/conformance-recent-thumbnail`'s six `thumbnail` cases in place of
+      one, 5 of 12, breaking 2 and leaving 5 unchecked (CS6 and CS13);
     - fake services on the private bus, in CI's `logic-linux`: `LinuxMedia` keeps all 7 cases
       and `LinuxShell` all 6 (#299's run 49053270870 at 63249be), `LinuxApps` 8 of 10, with
       `main_window` and the launched app's process unchecked, and `LinuxRecent` 3 of 7, with
       `watch`'s three and `thumbnail` unchecked (#452's run 49992806205 at 9894431), and 6 of 7,
       `thumbnail` alone unchecked, once `wp10/recent-watch` serves `watch`; once
       `wp10/recent-thumbnail` serves `thumbnail`, the thumbnail case judges its answer over the
-      stage's empty cache and stays unchecked from the step that needs a thumbnail kept;
+      stage's empty cache and stays unchecked from the step that needs a thumbnail kept; and with
+      `wp10/conformance-recent-thumbnail`, whose stage writes the thumbnails its cases ask for, 11
+      of 12, the thumbnail held past its deadline alone unchecked, since CI can hold no read;
     - the desktop lane's real services on Ubuntu 26.04: `LinuxMedia` against mpv (5 of 7 kept,
       a player that quits and the record of its calls unchecked) and `LinuxShell` against
       notification-daemon, logind and the Inhibit portal (5 of 6, the display hold unchecked),
@@ -945,9 +1039,11 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
       backend, in #452's run 49992806175 at 9894431 on Ubuntu 26.04.1 (6 of 10 kept, with
       `main_window`, the launched app's process, `open_url` and `open_path` without an app
       unchecked). The lane also runs CI's `LinuxRecent` stage again (3 of 7 in that run, as in
-      CI; its three watch cases now expect kept, and its thumbnail case unchecked at the
-      thumbnail kept, as CI's do, pending a lane run), which does not count here, since no input
-      of the session's reaches it.
+      CI; its three watch cases now expect kept, as CI's do, pending a lane run), which does not
+      count here, since no input of the session's reaches it; of its six `thumbnail` cases since
+      `wp10/conformance-recent-thumbnail` it expects one kept, the file without a thumbnail's,
+      and five unchecked: four at the thumbnail kept, which no program on the lane writes, and
+      the held one.
     Also `wp10/conformance-machine`, the suites of `SystemMemory` and `MachineProbe` (Passes,
     above); `wp10/recent-watch`, which builds `RecentSources::watch` on inotify, its start bounded
     as `recent` is, tested over real folders in `logic-linux`
@@ -963,8 +1059,16 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     systems, mount table and name, pending its first run (12 of 22 expected kept, the hard link
     case broken as in CI, and 9 unchecked: the five that need a held read or a mount of the
     stage's own, the administrative drive share, and the three others that reach `handler`); #460
-    (draft, `wp10/path-probe-handler`), which serves `handler` and turns its four cases on; and
-    #111 (draft) for `SecretStore`, which waits for the owner's answer.
+    (draft, `wp10/path-probe-handler`), which serves `handler` and turns its four cases on;
+    `wp10/conformance-recent-thumbnail`, the suite's six `thumbnail` cases, which `LinuxRecent`
+    keeps in `logic-linux` but the held one
+    (`eileen-apps-linux::it::recent_sources::conformance::thumbnail_keeps_the_shape_of_the_shells_thumbnail`
+    among them); and #111 (draft) for `SecretStore`, which waits for the owner's answer.
+    `wp10/machine-saver-facts` adds the `MachineProbe` case that asks the facts and the load to
+    show a battery saver change `watch` reported
+    (`eileen-shell-linux::it::conformance::machine::linux::the_facts_show_a_battery_saver_change_watch_reported`),
+    which `LinuxMachineProbe` keeps over the fixture machine and broke while the facts read
+    battery saver from the files alone, at the OS's switch, a program's hold.
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
   - Passes: nothing of the slice. On `main` are pieces of L2 it needs: `register_audio_thread`
     through RealtimeKit (#90, #123, #198), the tray and the mute hotkey's holder (#107, #110,
@@ -1012,6 +1116,15 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     `eileen-apps-linux::it::fuzz_corpus::thumbnail_text_corpus_replays`.
     `wp10/machine-displays` declares a sixth, `linux_uevent`, the display watch's uevent parser,
     whose 18 seeds replay in `eileen-shell-linux::it::fuzz_corpus::linux_uevent_corpus_replays`.
+    `wp10/apps-name-clean` extends `desktop_entry`'s invariants to the index's cleaned names (a
+    listed app's name is its `Name` cleaned, and clean) and adds the seeds `name-to-clean`,
+    `name-left-empty` and `name-joiners-and-blanks`, which replay in
+    `desktop_entry_corpus_replays`. `wp10/ipc-linux-fuzz` declares a seventh and an eighth,
+    `linux_proc_stat` and `linux_sock_diag`, for the caller checks' parsers in
+    `eileen-supervisor`, whose 9 and 5 seeds replay in
+    `eileen-supervisor::it::fuzz_corpus::linux_proc_stat_corpus_replays` and
+    `eileen-supervisor::it::fuzz_corpus::linux_sock_diag_corpus_replays` (Ubuntu 24.04 under
+    WSL2); BUILD.md section 4.7's table lists them once an amendment adds their rows.
   - Missing: 10 minutes clean for each in `long.yml`, which does not exist on `main` (its
     workflows are `ci.yml`, `linux-desktop.yml` and `pr-meta.yml`), and no workflow runs
     `cargo fuzz build`, so the targets have never been built in CI.
@@ -1302,6 +1415,15 @@ fake that gives back what it was set keeps those cases whatever the rules say; t
 the fake's two rules of form, its simulated time and its unset answers. It cannot run the mount
 cases, since it answers by the path alone and Windows reaches another host's files by a UNC path.
 
+The `RecentSources` suite's `thumbnail` cases (`wp10/conformance-recent-thumbnail`) found no WP10
+bug, and no case `FakeRecentSources` breaks beyond CS6: it keeps no thumbnail, so its cases that
+need one are unchecked. Two more are WP0's, what the trait leaves open:
+
+| Finding | What the suites found | Suggested |
+|---|---|---|
+| CS13 | `RecentSources::thumbnail` takes no deadline in `eileen-platform`, though BUILD.md section 3.4 gives it the caller's (`thumbnail(&self, item, edge_px, deadline)`, "Reads the file or the thumbnail cache, both possibly on another machine"), and `FakeRecentSources` keeps no simulated time, where section 3.4 has the fakes of these methods keep it on `eileen-stdx`'s `ManualClock` "so a test can answer within a deadline or pass one without sleeping". `LinuxRecent` bounds the reads at `eileen-dbus-linux`'s `DEFAULT_DEADLINE` itself. So the two deadline cases keep the implementation's own deadline, and the held one is unchecked on the fake, as it is on both Linux stages, which cannot hold a read | The trait takes the caller's `Deadline` as section 3.4 writes it (the owner's #77 changes the signatures), and `FakeRecentSources` keeps simulated time, so the held case passes a short deadline on the fake. Until then, `FIXME(CS13)` |
+| CS14 | `RecentSources::thumbnail`'s doc, "The shell's thumbnail of `item`", does not say what an item that names no file answers, a file deleted since `recent` listed it or a path where none ever was: none, as the `Option` gives an item without a thumbnail, or `NotFound`, as `PlatformError::NotFound` reads ("the window, element, app or file is gone or never existed"). Nor does it say whether an item `recent` did not list has a thumbnail. `LinuxRecent` answers none for the first, since the Thumbnail Managing Standard reads no thumbnail of a file its reader cannot read, and the cache's thumbnail of any path for the second; `FakeRecentSources` none for both | The doc says which for each, and that the thumbnail keeps the shell's shape, which the shape case reads from "on its longer side". Until then the case takes none or `NotFound` for an item that names no file, a path where no file ever was among them, which `recent` never listed and which is judged only as none or `NotFound`; no case asks for the thumbnail of an unlisted item that names an existing file whose thumbnail the cache keeps |
+
 For WP2, from building the Linux forms of the pipes on `main` (`wp10/ipc-linux-pipes`, D86),
 on the interface #213 and #438 merged with: what the code shows of the points above, and two
 more. Point 3 stands: `bind` and `connect` take a name only, so the Linux form reads
@@ -1357,10 +1479,13 @@ one. Three more:
 15. **Fuzz targets for the two parsers.** `Peer` parses `/proc/<pid>/stat`, whose second field
     the process names itself, and `tcp_client_pid` the kernel's `sock_diag` answer: both are
     untrusted-input parsers, so AGENTS.md asks a fuzz target, a `fuzz_entry` and a seed corpus
-    of each, and BUILD.md section 4.7's table lists every target. An amendment of 4.7 and of
-    `fuzz/` (WP0's) can add `linux_proc_stat` and `linux_sock_diag`, reached through a hidden
-    `fuzz_entry` module of `eileen-supervisor`, as `eileen-shell-linux` serves its
-    `linux_proc_status`; until then each has property tests that feed it any bytes.
+    of each, and BUILD.md section 4.7's table lists every target. `wp10/ipc-linux-fuzz` adds
+    `linux_proc_stat` and `linux_sock_diag` to `fuzz/`, reached through a hidden `fuzz_entry`
+    module of `eileen-supervisor` built on Linux only, as `eileen-shell-linux` serves its
+    `linux_proc_status`; an amendment of 4.7 can add their rows: `linux_proc_stat`,
+    `/proc/<pid>/stat` into the caller checks' parser (process names are user-controlled), and
+    `linux_sock_diag`, the kernel's `sock_diag` answer into `tcp_client_pid`'s parser, both
+    WP10 (`eileen-supervisor`, D86).
 16. **The caller checks block.** On Linux `tcp_client_pid` reads every descriptor of every
     process of the user's, and `Peer::image` and `Peer::facts` stat the executable on its own
     file system, which a stopped FUSE daemon holds without end. The loopback server on `main`
@@ -1371,6 +1496,31 @@ one. Three more:
     runtime's `run/` folder is checked when the runtime makes it: on Linux, the user's own with
     nothing for group or others, as the sockets' folder is, since a folder others can write lets
     them replace a token file with one of their own.
+
+For WP0, WP6 and WP5, from cleaning the Linux index's names (`wp10/apps-name-clean`):
+`AppEntry::name` is a plain `String`, "the name the Start menu shows", and neither its doc nor
+`Apps::index`'s says what a backend may put there, though on every OS it is another app's text:
+a desktop entry's `Name` on Linux, a package manifest's `DisplayName` or a shortcut's file name
+on Windows, each of which can hold bidirectional controls, zero width characters and, on Linux,
+line breaks. `eileen-desktop`'s `AppName::from_index` cleans a name again for the spoken line
+(`sanitize`, then whole words within 32 characters), but the HUD, a tool's result and the
+app-name scorer, which matches an utterance against the name, read the trait's string. Linux now
+gives clean names (`eileen-apps-linux`'s `app_name` rule: one line, no control character, no
+format or other default ignorable character but a joiner with a job and one variation selector
+after a character outside ASCII, at most 256 characters), as it already did for a recent file's
+app name, a plain `String` in `RecentItem` too. `sanitize`, which a recent file's app name and a
+player's text go through, keeps what shows nothing outside the bidirectional controls and its
+four invisible ranges: the Hangul fillers (U+115F, U+1160, U+3164, U+FFA0) and the variation
+selectors, so a run of U+E0100 to U+E01EF after one letter still carries text a reader does not
+see to a model, as the tag block it drops does.
+
+18. **One rule for an app's name on every OS.** `AppEntry::name`'s doc can say what a name
+    holds (Linux's rule, or another the owner prefers), so the Windows index (WP6) gives names
+    the HUD, speech and the scorer read alike on both OSes; or the field can become
+    `Untrusted<String>`, with the rule applied where the core reads it. Either changes
+    `eileen-platform`, WP0's, by amendment. Until then each backend decides, and Linux's choice
+    is in its module doc, bounded at 256 characters because a Windows package's display name
+    holds at most that many (the app manifest's `uap:VisualElements`).
 
 ## Surprises
 
@@ -2017,11 +2167,13 @@ since #232.
   fake or the trait's doc, not a case to bend.
 - Consequences: Until the move, the Windows and macOS implementations cannot run the suites, and
   the two `verdict.rs` copies stay equal by a test. A trait rule the docs leave open (CS3) has no
-  case until WP0 writes it down; a rule another doc of `eileen-platform` sets and the trait's doc
-  does not repeat (`PlatformError::NotFound`, CS1) has its case, which cites that doc.
+  case until WP0 writes it down, but where the docs allow more than one answer, its case takes each
+  (CS14: the thumbnail of an item that names no file, the path no file ever was included, is none
+  or `NotFound`); a rule another doc of `eileen-platform` sets and the trait's doc does not
+  repeat (`PlatformError::NotFound`, CS1) has its case, which cites that doc.
 - Source: #299 (`wp10/conformance-suites`), `wp10/conformance-machine`, #452
-  (`wp10/conformance-apps-recent`) and `wp10/conformance-path-probe`; BUILD.md sections 3.4,
-  6.12 and 6.14; LINUX.md section 6.
+  (`wp10/conformance-apps-recent`), `wp10/conformance-path-probe` and
+  `wp10/conformance-recent-thumbnail`; BUILD.md sections 3.4, 6.12 and 6.14; LINUX.md section 6.
 
 ### Display changes from the kernel's DRM uevents, and the monitor count as connected connectors
 

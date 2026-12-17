@@ -20,19 +20,31 @@ pub(super) struct ProfilesAnswer {
     pub(super) daemon: PowerDaemon,
     /// `ActiveProfile` is `power-saver`.
     pub(super) saver: bool,
-    /// A hold in `ActiveProfileHolds` is for `power-saver`.
+    /// A hold in `ActiveProfileHolds` is for `power-saver`; `false` when the reading skipped the
+    /// holds.
     pub(super) saver_held: bool,
 }
 
+/// Whether a reading reads `ActiveProfileHolds` too, or `ActiveProfile` alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Holds {
+    /// Read them: who holds a profile, for [`super::PowerReading::saver_held`].
+    Read,
+    /// Skip them, a round trip saved: [`super::LinuxPower::running_saver`] wants the profile
+    /// alone.
+    Skip,
+}
+
 /// The profiles daemon's facts, under the current name, else the legacy one, reached as
-/// `reach` says.
+/// `reach` says, its holds read as `holds` says.
 pub(super) async fn read_profiles(
     bus: &Connection,
     reach: Reach,
+    holds: Holds,
 ) -> Result<ProfilesAnswer, DbusError> {
-    match read_profiles_of(bus, PowerDaemon::PowerProfiles, reach).await {
+    match read_profiles_of(bus, PowerDaemon::PowerProfiles, reach, holds).await {
         Err(current) if tries_legacy(&current) => {
-            match read_profiles_of(bus, PowerDaemon::LegacyPowerProfiles, reach).await {
+            match read_profiles_of(bus, PowerDaemon::LegacyPowerProfiles, reach, holds).await {
                 // Neither name has a daemon, or only the current one has, without the object.
                 Err(DbusError::Unavailable { .. }) => Err(current),
                 legacy => legacy,
@@ -56,15 +68,21 @@ const fn tries_legacy(error: &DbusError) -> bool {
     }
 }
 
-/// `ActiveProfile` and `ActiveProfileHolds` of the profiles daemon under `daemon`'s name.
+/// `ActiveProfile` of the profiles daemon under `daemon`'s name, and its `ActiveProfileHolds`
+/// unless `holds` skips them.
 async fn read_profiles_of(
     bus: &Connection,
     daemon: PowerDaemon,
     reach: Reach,
+    holds: Holds,
 ) -> Result<ProfilesAnswer, DbusError> {
     let profiles = Callee::new(bus, daemon, reach).await?;
     let (path, interface) = (daemon.path(), daemon.name());
     let active: String = profiles.property(path, interface, "ActiveProfile").await?;
+    let saver = active == POWER_SAVER;
+    if holds == Holds::Skip {
+        return Ok(ProfilesAnswer { daemon, saver, saver_held: false });
+    }
     // The holds only say who chose the profile; a daemon without a readable list (one older
     // than holds, or a malformed one) leaves battery saver to `ActiveProfile`.
     let holds: Vec<HashMap<String, OwnedVariant>> =
@@ -73,7 +91,7 @@ async fn read_profiles_of(
         hold.get("Profile").and_then(|profile| profile.downcast_ref::<&str>().ok())
             == Some(POWER_SAVER)
     });
-    Ok(ProfilesAnswer { daemon, saver: active == POWER_SAVER, saver_held })
+    Ok(ProfilesAnswer { daemon, saver, saver_held })
 }
 
 #[cfg(test)]

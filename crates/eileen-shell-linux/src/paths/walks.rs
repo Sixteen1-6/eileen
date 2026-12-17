@@ -17,8 +17,9 @@
 //! - A walk past its call's deadline reads nothing more: its next read answers
 //!   `DeadlineExceeded`, so a walk let go by a hung mount ends there.
 //!
-//! The probe is asked for many paths, often at once, so it takes this over `bounded::OneRead`,
-//! which runs one read at a time: there one hung walk would stall every path.
+//! The probe is asked for many paths, often at once, so it takes this over `eileen-dbus-linux`'s
+//! [`OneRead`](eileen_dbus_linux::bounded::OneRead), which the machine probe reads with: it runs
+//! one read at a time, and there one hung walk would stall every path.
 //!
 //! # Traps
 //!
