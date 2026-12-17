@@ -1,6 +1,6 @@
-//! The seed corpus of this crate's fuzz target replays as an ordinary test (BUILD.md section
-//! 4.7), with `fuzz/regressions/desktop_entry/` when it exists. The crate builds only on Linux,
-//! so it replays only there.
+//! The seed corpora of this crate's fuzz targets replay as ordinary tests (BUILD.md section
+//! 4.7), each with `fuzz/regressions/<target>/` when it exists. The crate builds only on Linux,
+//! so they replay only there.
 
 use std::path::{Path, PathBuf};
 
@@ -38,4 +38,9 @@ fn replay(target: &str, entry: fn(&[u8]) -> Result<(), &'static str>) {
 #[test]
 fn desktop_entry_corpus_replays() {
     replay("desktop_entry", fuzz_entry::desktop_entry);
+}
+
+#[test]
+fn thumbnail_text_corpus_replays() {
+    replay("thumbnail_text", fuzz_entry::thumbnail_text);
 }

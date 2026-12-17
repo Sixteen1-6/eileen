@@ -211,7 +211,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   and the `paths::entry` unit and property tests) and keeps acceptance 4's `desktop_entry`
   replay passing over the moved parser
   (`eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`); it closes neither.
-- `wp10/ipc-linux-callers` (feature), this pull request, on #456's pipes: the Linux forms of
+- `wp10/ipc-linux-callers`, #463 (feature), on #456's pipes: the Linux forms of
   the `ipc` module's caller checks (D86, LINUX.md section 5), through rustix's safe calls with
   no unsafe code. `Peer` opens `/proc/<pid>` once and reads every fact through it, refusing a
   process that is another user's, not dumpable, without its main thread or started after
@@ -224,6 +224,19 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   unit and property tests of the clock and of the `stat` and `sock_diag` answer parsers, whose
   property tests feed them any bytes. It advances acceptance 3 by another of slice S1's
   preconditions (Acceptance records, below).
+- `wp10/recent-thumbnail` (feature): `LinuxRecent::thumbnail` serves `RecentSources::thumbnail`
+  from the freedesktop thumbnail cache (the Thumbnail Managing Standard 0.9.0) through
+  `ThumbnailCache`, which `with_thumbnails` gives it, in the session's new `cache_home`: the
+  smallest of `normal`, `large`, `x-large` and `xx-large` that reaches the edge asked for, else
+  the largest, valid while its `Thumb::URI`, `Thumb::MTime` and, when there, `Thumb::Size` agree
+  with the file, as `GLib`'s check has it, scaled down to the edge. The MD5, the URI as `GLib`
+  writes it and the reader of the PNG's text chunks, which checks every length and CRC, are the
+  crate's own; `image` (BUILD.md 4.1's pin, now in the lockfile) decodes within 1024 pixels a
+  side; all of it runs on a named thread within `DEFAULT_DEADLINE`. Without a cache it answers
+  `Unavailable`. The text reader has the fuzz target `thumbnail_text` and its corpus. #452's
+  `RecentSources` stages, CI's and the desktop lane's, give `LinuxRecent` an empty cache, so the
+  thumbnail case judges `thumbnail`'s answer and is unchecked only from its last step, the
+  thumbnail a stage keeps, which none writes yet.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -402,7 +415,7 @@ Planned, not yet opened:
       0700 folder under `$XDG_RUNTIME_DIR/eileen/`, the stale-socket rule with the name's lock,
       and both ends' process ids from `SO_PEERCRED`, with `since` on the wall clock #438 gives
       `Moment` on every OS rather than the boot clock (Findings for other packages, point 2);
-    - the caller checks, `wp10/ipc-linux-callers` (this pull request, above, which builds what
+    - the caller checks, `wp10/ipc-linux-callers` (#463, above, which builds what
       `wp10/ipc-peers` and `wp10/ipc-tcp-owner` were to): `Peer` on a `/proc/<pid>`
       descriptor, `PeerFacts` with the image and the jobs by session, the `Jobs` registry's
       Linux entries, `write_user_only` and its tests' `file_grants_only_user`, and
@@ -447,13 +460,12 @@ Planned, not yet opened:
 - Idle I/O priority for builds, an amendment to WP0's build guard, beside #197's for Claude
   sessions.
 - `TextInsertion` on the AT-SPI2 client, then input and capture through the portals.
-- `RecentSources::thumbnail` from the freedesktop thumbnail cache (the Thumbnail Managing
-  Standard): the smallest of `normal`, `large`, `x-large` and `xx-large` that reaches the edge
-  asked for, else the largest, valid while its `Thumb::URI` and `Thumb::MTime` match the file,
-  with MD5 of the crate's own, a reader of the PNG's text chunks, which is a parser of another
-  app's file and so needs a fuzz target and seed corpus, and `image` (BUILD.md 4.1 pins it, and
-  section 3.1's table and 4.1's native-library table leave it to any crate) to decode and scale.
-  `image` is not yet in the lockfile, so that pull request adds it and its dependencies.
+- An amendment of BUILD.md section 4.7 that adds `thumbnail_text` (`wp10/recent-thumbnail`) to
+  its table and to section 6.12's acceptance 4, as #205 does for `linux_tzif`, which #202
+  declared before its row.
+- Reading `zTXt` too, for thumbnails written through Qt (Surprises), which needs an inflater
+  that BUILD.md 4.1 pins, such as `miniz_oxide`, which the lockfile has only under `image`'s
+  `png`.
 
 Pull request #26 was one large change, 5,192 lines in 56 files, more than BUILD.md section 6.1's
 small pull requests allow. Since then each pull request has one purpose, and a plan change ships
@@ -489,8 +501,9 @@ the user's later changes, on 2026-12-13. Still open:
 - The callers' deadlines for the file reads and writes, under the file-deadline record below.
   WP0 chose both a deadline parameter and a named helper thread: BUILD.md section 3.4 says so
   since #76, and the owner's #77 (open) changes the signatures. On `main`, `LinuxApps::index` and
-  `LinuxRecent::recent` read on a named thread within `DEFAULT_DEADLINE` (`bounded`, #66, in
-  `eileen-dbus-linux` since #298, which `PathProbe` shares), and
+  `LinuxRecent::recent` (and `thumbnail`, with `wp10/recent-thumbnail`) read on a named thread
+  within `DEFAULT_DEADLINE` (`bounded`, #66, in `eileen-dbus-linux` since #298, which `PathProbe`
+  shares), and
   `set_run_at_sign_in` writes on the caller's thread with no bound. #116 (into #77) moves the
   adapters to the caller's deadline; once both merge, which is the owner's call,
   `set_run_at_sign_in` takes the deadline and still writes on the caller's thread, and moves to
@@ -645,10 +658,13 @@ the user's later changes, on 2026-12-13. Still open:
   subscription cannot end it; and a path through a symbolic link under a root is reported as
   written, though the file it names may be outside every root, since nothing is resolved on
   disk.
-- The `Apps` and `RecentSources` suites (#452): `Apps::main_window` and `RecentSources::thumbnail`
-  answer `Unavailable` on Linux until L2, so their cases are unchecked there, each test asserting
-  that; once those methods are served the cases judge them, the window case still unchecked where
-  its stage shows no window (the private bus and the lane both). Both stages' apps
+- The `Apps` and `RecentSources` suites (#452): `Apps::main_window` answers `Unavailable` on
+  Linux until L2, so its case is unchecked there, the test asserting that; once it is served the
+  case judges it, still unchecked where its stage shows no window (the private bus and the lane
+  both). `RecentSources::thumbnail` is served since `wp10/recent-thumbnail`, and both
+  `LinuxRecent` stages give it an empty cache, so its case judges the answer and is unchecked
+  from the step where the stage would name the thumbnail it keeps, until a stage writes one into
+  the cache. Both `Apps` stages' apps
   are connections of the test's own process, the caller's, so no pid tells `launch`'s answer for
   the app from one for the caller, and the launch case is unchecked at that step on both, until a
   stage serves an app from a process of its own, such as one the bus starts from a service file.
@@ -684,8 +700,8 @@ Not started yet:
 - launching apps without D-Bus activation, which waits for WP0's `eileen_supervisor::user_launch`,
   phase B, which is not on `main` (the Linux process model it starts children with is, #106;
   LINUX.md sections 5 and 7);
-- `RecentSources::thumbnail` and `Apps::main_window`, which answer `Unavailable` until L2
-  (`watch` is built, `wp10/recent-watch`; the thumbnail reader is planned above);
+- `Apps::main_window`, which answers `Unavailable` until L2 (`RecentSources::watch` and
+  `thumbnail` are built, `wp10/recent-watch` and `wp10/recent-thumbnail`);
 - the conformance suites of `PathProbe` (once its `handler` is built) and `SecretStore` (which
   waits for the owner's answer on #111), beside those of `MediaSessions`,
   `ShellHost`, `SystemMemory`, `MachineProbe`, `Apps` and `RecentSources` (LINUX.md section 6);
@@ -766,10 +782,11 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     step, unchecked where the stage's app runs in the caller's process, as on both Linux stages;
     the suites of `PathProbe`, once its `handler` is built, and of
     `SecretStore` (LINUX.md section 6, proposed); `SecretStore`, which nothing serves on Linux and
-    which waits for the owner's answer on #111; the cases of the methods that answer `Unavailable`
-    until L2 (`Apps::main_window` and `RecentSources::thumbnail`), unchecked on Linux until they
-    are served; and `ShellHost`'s `register_hotkey`, `watch_input`, `set_tray` and
-    `set_run_at_sign_in`, which have no cases yet.
+    which waits for the owner's answer on #111; the case of `Apps::main_window`, which answers
+    `Unavailable` until L2, unchecked on Linux until it is served; the thumbnail case's last
+    step, unchecked where the stage writes no thumbnail into its cache, as on both Linux stages;
+    and `ShellHost`'s `register_hotkey`, `watch_input`, `set_tray` and `set_run_at_sign_in`, which
+    have no cases yet.
   - Advanced by: #299, the suites of `MediaSessions` and of `ShellHost`'s toasts, keep-awake and
     lock state, and #452 those of `Apps` and `RecentSources` (LINUX.md section 6). With both, each
     suite runs on three stages:
@@ -781,7 +798,9 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
       and `LinuxShell` all 6 (#299's run 49053270870 at 63249be), `LinuxApps` 8 of 10, with
       `main_window` and the launched app's process unchecked, and `LinuxRecent` 3 of 7, with
       `watch`'s three and `thumbnail` unchecked (#452's run 49992806205 at 9894431), and 6 of 7,
-      `thumbnail` alone unchecked, once `wp10/recent-watch` serves `watch`;
+      `thumbnail` alone unchecked, once `wp10/recent-watch` serves `watch`; once
+      `wp10/recent-thumbnail` serves `thumbnail`, the thumbnail case judges its answer over the
+      stage's empty cache and stays unchecked from the step that needs a thumbnail kept;
     - the desktop lane's real services on Ubuntu 26.04: `LinuxMedia` against mpv (5 of 7 kept,
       a player that quits and the record of its calls unchecked) and `LinuxShell` against
       notification-daemon, logind and the Inhibit portal (5 of 6, the display hold unchecked),
@@ -790,15 +809,21 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
       backend, in #452's run 49992806175 at 9894431 on Ubuntu 26.04.1 (6 of 10 kept, with
       `main_window`, the launched app's process, `open_url` and `open_path` without an app
       unchecked). The lane also runs CI's `LinuxRecent` stage again (3 of 7 in that run, as in
-      CI; its three watch cases now expect kept, as CI's do, pending a lane run), which does not
-      count here, since no input of the session's reaches it.
+      CI; its three watch cases now expect kept, and its thumbnail case unchecked at the
+      thumbnail kept, as CI's do, pending a lane run), which does not count here, since no input
+      of the session's reaches it.
     Also `wp10/conformance-machine`, the suites of `SystemMemory` and `MachineProbe` (Passes,
     above); `wp10/recent-watch`, which builds `RecentSources::watch` on inotify, its start bounded
     as `recent` is, tested over real folders in `logic-linux`
     (`eileen-apps-linux::it::recent_watch::an_overflowed_queue_reads_the_list_again` among
-    them), so the `RecentSources` suite finds two of the trait's three methods served on Linux,
-    `thumbnail` still answering `Unavailable`; and #111 (draft) for `SecretStore`, which waits for
-    the owner's answer.
+    them), so the `RecentSources` suite finds two of the trait's three methods served on Linux;
+    `wp10/recent-thumbnail`, the third: `thumbnail` from the freedesktop cache, tested over
+    scratch caches in `logic-linux`
+    (`eileen-apps-linux::thumbnail::tests::a_stale_thumbnail_at_each_size_is_none` and
+    `eileen-apps-linux::thumbnail::tests::a_broken_or_hostile_thumbnail_is_passed_over` among
+    them) and checked against `GLib` 2.80's own verdict on the same files (Measured, below), so
+    the suite finds all three served; and #111 (draft) for `SecretStore`, which waits for the
+    owner's answer.
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
   - Passes: nothing of the slice. On `main` are pieces of L2 it needs: `register_audio_thread`
     through RealtimeKit (#90, #123, #198), the tray and the mute hotkey's holder (#107, #110,
@@ -841,6 +866,9 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     d5a9c5b). #298 extends `linux_mountinfo`'s invariants to the parser's new fields (each
     mount's id, device, root and super options) and adds the seed `fuse-and-network`, which
     replays in `linux_mountinfo_corpus_replays` (#298's run 49053253010 at 847a7f4).
+    `wp10/recent-thumbnail` declares a fifth, `thumbnail_text`, for the thumbnails' PNG text
+    reader, whose 17 seeds replay in
+    `eileen-apps-linux::it::fuzz_corpus::thumbnail_text_corpus_replays`.
   - Missing: 10 minutes clean for each in `long.yml`, which does not exist on `main` (its
     workflows are `ci.yml`, `linux-desktop.yml` and `pr-meta.yml`), and no workflow runs
     `cargo fuzz build`, so the targets have never been built in CI.
@@ -1148,7 +1176,7 @@ on any input but no target of its own, since a new target needs BUILD.md 4.7's t
 an amendment: a row `linux_desktop_target`, a desktop entry file into `shortcut_target`'s
 reading, WP10 (`eileen-shell-linux`), and rows for `globs2` lines and `mimeapps.list` once
 `wp10/path-probe-handler` reads them. And BUILD.md 3.1's note says `eileen-dbus-linux` holds the
-D-Bus helpers; since #298 it also holds `bounded`, and since this pull request
+D-Bus helpers; since #298 it also holds `bounded`, and since `wp10/path-probe-desktop-entries`
 the desktop entry parser (`keyfile`), which an amendment of the note can name.
 
 For WP2 and WP0, from building the caller checks on Linux (`wp10/ipc-linux-callers`, D86) on
@@ -1336,6 +1364,19 @@ one. Three more:
   program that starts with it, which runs from the entry's `Path` folder. Measured on
   2026-12-17; the parser trims what GLib trims, and `shortcut_target` refuses a value that
   starts with any other space and a relative program with a `/`.
+- Qt's PNG writer stores any text of 40 characters or more compressed, as `zTXt` or a compressed
+  `iTXt` (`set_text` in qtbase's `qpnghandler.cpp`), and nearly every `Thumb::URI` is that long.
+  `GLib`'s check of a thumbnail reads `tEXt` alone (`gio/thumbnail-verify.c`), so it finds no
+  URI in a thumbnail written through Qt and calls it invalid, and so does
+  `wp10/recent-thumbnail`'s reader, which reads uncompressed `iTXt` too. Whether KDE's
+  thumbnailer writes its keys through Qt's text API is to be measured on KDE.
+- `image` 0.25.10 with `png` and `jpeg`, BUILD.md 4.1's pin, brings four crates whose newest
+  releases were inside the 14-day cooling-off period on 2026-12-17, when `wp10/recent-thumbnail`
+  first locked it: moxcms 0.8.2 (2026-12-11), pxfm 0.2.2 (2026-12-14), zune-core 0.5.5
+  (2026-12-15) and zune-jpeg 0.5.17 (2026-12-16). Cargo takes the newest, which check 13
+  (`deps-age`) refuses, so the lock holds releases past the period, set with
+  `cargo update --precise`: moxcms 0.8.1, which takes pxfm 0.1.30, zune-core 0.5.4 and
+  zune-jpeg 0.5.15. The newer ones pass the check from 2026-12-30.
 
 ## Decisions to record
 
@@ -1882,6 +1923,14 @@ Measured so far, each where it is recorded:
   the same as `/`), where `/mnt/wslg/distro/home/ayham` has the device and inode of
   `/home/ayham`; `user@1000.service/cgroup.procs` and `app.slice/cgroup.procs` belong to the
   user (`ls -l`), cgroup2 is mounted `nsdelegate`, and `pid_max` is 4194304.
+- For `wp10/recent-thumbnail`, on this WSL2 machine on 2026-12-17: `GLib` 2.80.0's own check
+  (`gio info -a 'thumbnail::*'` with `XDG_CACHE_HOME` on a scratch cache) finds thumbnails
+  written as the crate's tests write them, one in each size folder for a file `beach #1.jpg`,
+  at the names the crate's MD5 and URI give (`.../beach%20%231.jpg`,
+  `47c37ec125b1749cc795eefc12ec987c.png` for that tree), and calls each valid; after `touch`
+  moves the file's modification time by one second it calls them invalid, as the crate does.
+  `gio info`'s `uri` of files with each of ASCII's reserved and unreserved marks in their names
+  gave `recent::uri`'s test vectors.
 
 Not yet verified:
 
