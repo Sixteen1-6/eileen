@@ -3,6 +3,7 @@
 //! `defaults.list` and `mimeinfo.cache`, desktop entries and the programs they name; where
 //! `GLib` and the specifications read otherwise; and hostile files.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
@@ -96,6 +97,15 @@ impl Drop for Session {
     fn drop(&mut self) {
         let _ignored = fs::remove_dir_all(&self.0);
     }
+}
+
+/// The IDs `missing0.desktop;` to `missing<count - 1>.desktop;`, of entries nowhere.
+fn missing(count: usize) -> String {
+    let mut ids = String::new();
+    for at in 0..count {
+        write!(ids, "missing{at}.desktop;").unwrap();
+    }
+    ids
 }
 
 fn refused(what: &'static str, reason: &'static str) -> Result<Option<FileHandler>, PlatformError> {
@@ -358,14 +368,14 @@ fn a_desktop_file_id_names_only_an_entry_glibs_scan_of_applications_finds() {
 #[test]
 fn a_lookup_of_more_paths_than_one_call_walks_is_refused() {
     let session = Session::new("walks");
-    let ids: String = (0..4100).map(|at| format!("missing{at}.desktop;")).collect();
+    let ids = missing(4100);
     session.write(
         "usr/share/applications/mimeinfo.cache",
         format!("[MIME Cache]\ntext/plain={ids}\n"),
     );
     let refusal = refused("path", "more paths than one call walks");
     assert_eq!(session.handler(".txt"), refusal, "4100 IDs, each walked");
-    let ids: String = (0..1000).map(|at| format!("missing{at}.desktop;")).collect();
+    let ids = missing(1000);
     session.app("ed.desktop", "$BIN/ed %f", "text/plain;");
     session.write(
         "usr/share/applications/mimeinfo.cache",
