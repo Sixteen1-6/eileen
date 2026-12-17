@@ -511,12 +511,14 @@ fn unavailable(what: &'static str) -> impl Fn(DbusError) -> PlatformError {
 
 #[cfg(test)]
 mod tests {
+    use std::future::Ready;
+
     use super::{SESSION_BUS, within};
     use crate::DbusError;
 
     /// A connect that has failed with `error`.
-    async fn failed(error: DbusError) -> Result<(), DbusError> {
-        Err(error)
+    fn failed(error: DbusError) -> Ready<Result<(), DbusError>> {
+        std::future::ready(Err(error))
     }
 
     #[tokio::test]

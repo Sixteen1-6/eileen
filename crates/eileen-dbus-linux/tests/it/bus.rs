@@ -96,7 +96,7 @@ async fn a_bus_at_an_address_bounds_each_call_by_its_timeout() {
     assert_eq!(text, "echo: hello", "the connection reached the bus at the address");
     // Paused only now, as in the test above: from here the only timer is the method timeout.
     tokio::time::pause();
-    let started = tokio::time::Instant::now();
+    let started = Instant::now();
     let error =
         client.call_method(Some(NAME), PATH, Some(INTERFACE), "Hang", &()).await.unwrap_err();
     assert_eq!(
