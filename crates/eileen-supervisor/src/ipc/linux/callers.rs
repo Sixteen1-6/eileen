@@ -36,10 +36,11 @@ pub(in crate::ipc) struct Peer {
 }
 
 impl Peer {
-    /// Opens `/proc/<pid>` and refuses the process when it is not the user's or not dumpable,
-    /// or when it started after `since`. The kernel gives the files in the folder of a process
-    /// that is not dumpable to root, though the folder itself stays its user's, so the owner of
-    /// its `stat` says both.
+    /// Opens `/proc/<pid>` and refuses the process when it is not the user's, not dumpable, or
+    /// its main thread has exited (a zombie among them), or when it started after `since`. The
+    /// kernel gives the files in the folder of a process that is not dumpable, or whose leader
+    /// has no memory map, to root, though the folder itself stays its user's, so the owner of
+    /// its `stat` says all three.
     pub(in crate::ipc) fn open(pid: u32, since: Moment) -> Result<Self, IpcError> {
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
         let folder = rustix::fs::open(format!("/proc/{pid}"), flags, Mode::empty())
@@ -51,7 +52,8 @@ impl Peer {
                 pid,
                 source: io::Error::new(
                     io::ErrorKind::PermissionDenied,
-                    "the process is another user's, or not dumpable, so it cannot be checked",
+                    "the process is another user's, not dumpable, or its main thread has \
+                     exited, so it cannot be checked",
                 ),
             });
         }
@@ -84,8 +86,10 @@ impl Peer {
 
     /// The path its `exe` link names, when that path still names the file the process runs:
     /// `None` for a process with no executable to name (a zombie, or one whose main thread has
-    /// exited), a path that is not UTF-8, and a file removed or replaced since it started,
-    /// whose link reads `<path> (deleted)` or names another file now.
+    /// exited since it was opened, which [`Peer::open`] refuses), a path that is not UTF-8, and
+    /// a file removed or replaced since it started, whose link reads `<path> (deleted)` or
+    /// names another file now. Both `statat` calls reach the executable's own file system, so
+    /// they block for as long as it does, as a FUSE mount whose daemon is stopped does.
     pub(in crate::ipc) fn image(&self) -> Result<Option<String>, IpcError> {
         let link = match rustix::fs::readlinkat(&self.folder, "exe", Vec::new()) {
             Ok(link) => link,

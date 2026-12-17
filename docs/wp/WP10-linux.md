@@ -163,15 +163,16 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
 - `wp10/ipc-linux-callers` (feature), this pull request, stacked on #456: the Linux forms of
   the `ipc` module's caller checks (D86, LINUX.md section 5), through rustix's safe calls with
   no unsafe code. `Peer` opens `/proc/<pid>` once and reads every fact through it, refusing a
-  process that is another user's, not dumpable or started after `since`; `PeerFacts` names the
-  image only while its path holds the file the process runs, and the jobs by session, each
-  registry entry holding its child's session and a pidfd, so a reaped leader's number matches
-  no job; `tcp_client_pid` asks `sock_diag` for the client's socket and walks the user's
-  `/proc/<pid>/fd`, naming no process when two hold it; `write_user_only` renames a synced
-  file of mode 1600 over the token. 21 tests: 9 on real processes and sockets, 2 on real
-  files, and 10 unit and property tests of the clock and of the `stat` and `sock_diag` answer
-  parsers, whose property tests feed them any bytes. It advances acceptance 3 by another of
-  slice S1's preconditions (Acceptance records, below).
+  process that is another user's, not dumpable, without its main thread or started after
+  `since`; `PeerFacts` names the image only while its path holds the file the process runs,
+  and the jobs by session, each registry entry holding its child's session and a pidfd, so a
+  reaped leader's number matches no job; `tcp_client_pid` asks `sock_diag` for the client's
+  socket, IPv4 or dual-stack, and walks the user's `/proc/<pid>/fd`, naming no process when
+  two whose descriptors it can read hold it; `write_user_only` renames a synced file of mode
+  1600 over the token. 26 tests: 12 on real processes and sockets, 2 on real files, and 12
+  unit and property tests of the clock and of the `stat` and `sock_diag` answer parsers, whose
+  property tests feed them any bytes. It advances acceptance 3 by another of slice S1's
+  preconditions (Acceptance records, below).
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -649,7 +650,7 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     tests in `eileen-supervisor` (`tests::ipc::linux` and `ipc::linux::tests`, passing on
     Ubuntu 24.04 under WSL2); and `wp10/ipc-linux-callers` (this pull request), the caller
     checks that the dispatcher's roles, the hooks' loopback endpoint and the speech transport
-    decide over on Linux, another precondition, shown by its 21 tests in `eileen-supervisor`
+    decide over on Linux, another precondition, shown by its 26 tests in `eileen-supervisor`
     (`tests::callers::linux`, `tests::jobs::linux` and `ipc::linux::{callers, diag, stat}::tests`,
     passing on Ubuntu 24.04 under WSL2). The audio and the rest of the slice remain, so the
     item stays open.
@@ -907,7 +908,8 @@ with `PermissionDenied`. Point 2 went the other way: #438 makes `Moment::now` co
 clock in Windows file time on every OS (`tests::callers::a_moment_counts_from_1601_in_100_ns_steps`),
 so on Linux `since` is that clock. A Linux process's start is in clock ticks since boot, so
 `wp10/ipc-linux-callers`' `Peer` bridges the two through the boot's wall time, which a step of
-the wall clock moves. A `Moment` that counts the boot clock on Linux (`CLOCK_BOOTTIME`, which no
+the wall clock between `since` and the check moves (forward refuses, back passes), where on
+Windows a step before `since` does. A `Moment` that counts the boot clock on Linux (`CLOCK_BOOTTIME`, which no
 one can set), as the plan and #290 had it, would compare without that; it changes #438's rule
 for every OS but Windows, so it is WP2's call, and the Linux `Peer` follows whichever it takes.
 
@@ -922,8 +924,11 @@ For WP2 and WP0, from building the caller checks on Linux (`wp10/ipc-linux-calle
 #438's interface. Point 1 stands: `Peer::open` takes a number, so without `SO_PEERPIDFD`, which
 needs `libc` (Planned), a process that took the number between the client's connect and
 `since`, or within the tick after, passes on Linux. Point 5 is built as it asks: two processes
-that hold one socket give `None`. Point 6 is in `PeerFacts.jobs`' doc: on Linux a member can
-leave its job's session, though none can join one. Three more:
+that hold one socket give `None` when the walk can read both, and a holder that is not
+dumpable, whose descriptors the kernel gives to root, is not counted
+(`tests::callers::linux::a_holder_that_is_not_dumpable_is_not_counted`). Point 6 is in
+`PeerFacts.jobs`' doc: on Linux a member can leave its job's session, though none can join
+one. Three more:
 
 15. **Fuzz targets for the two parsers.** `Peer` parses `/proc/<pid>/stat`, whose second field
     the process names itself, and `tcp_client_pid` the kernel's `sock_diag` answer: both are
@@ -932,9 +937,12 @@ leave its job's session, though none can join one. Three more:
     `fuzz/` (WP0's) can add `linux_proc_stat` and `linux_sock_diag`, reached through a hidden
     `fuzz_entry` module of `eileen-supervisor`, as `eileen-shell-linux` serves its
     `linux_proc_status`; until then each has property tests that feed it any bytes.
-16. **`tcp_client_pid` blocks.** On Linux it reads every descriptor of every process of the
-    user's, so the loopback server (`wp2/hook-endpoint`) calls it off the runtime's workers,
-    on its blocking pool, once per connection.
+16. **The caller checks block.** On Linux `tcp_client_pid` reads every descriptor of every
+    process of the user's, and `Peer::image` and `Peer::facts` stat the executable on its own
+    file system, which a stopped FUSE daemon holds without end. The loopback server on `main`
+    already runs its whole check on the blocking pool (`spawn_blocking("loopback.caller")`)
+    under a timeout; the speech process and the shim, when they check the server (BUILD.md
+    section 3.1), need the same.
 17. **`write_user_only` checks no folder.** On both OSes it writes where it is told, so the
     runtime's `run/` folder is checked when the runtime makes it: on Linux, the user's own with
     nothing for group or others, as the sockets' folder is, since a folder others can write lets
@@ -984,6 +992,11 @@ leave its job's session, though none can join one. Three more:
   only the files in it to root, keeping the owner of a folder anyone may read, so a check of
   the folder's owner would pass such a process. `Peer` reads the owner of its open `stat` file
   instead (`wp10/ipc-linux-callers`).
+- A `sock_diag` request for one socket, without `NLM_F_DUMP`, can answer another: the kernel's
+  lookup falls back to a listener bound at the asked socket's own end, and finds an IPv6 socket
+  that connected through IPv4-mapped addresses, answered as IPv6. `tcp_client_pid` reads a
+  socket of other ends as no connection, and names the dual-stack one
+  (`wp10/ipc-linux-callers`).
 - rustix's `Signal` is never 0, so `pidfd_send_signal(pidfd, 0)`, the plan's test that a job's
   leader still holds its session's number, has no safe form. The leader is the supervisor's own
   child, so `waitid(P_PIDFD, WEXITED | WNOHANG | WNOWAIT)` answers it without reaping

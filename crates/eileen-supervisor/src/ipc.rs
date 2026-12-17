@@ -90,7 +90,10 @@
 //! - On Linux [`Peer::open`] opens a process by its number, as `SO_PEERCRED` gives it at the
 //!   client's connect, so one that took the number between the connect and `since`, or in the
 //!   clock tick after, passes; and [`tcp_client_pid`] reads every descriptor of every process
-//!   of the user's, so it blocks for that walk: call it off the runtime's workers.
+//!   of the user's, so it blocks for that walk: call it off the runtime's workers. On Linux
+//!   [`Peer::image`] and [`Peer::facts`] stat the peer's executable on its own file system,
+//!   which can block without end on a FUSE mount whose daemon is stopped, so run them off the
+//!   runtime's workers within a bound too, as the loopback server runs the whole check.
 //! - The module logs nothing. Its errors go to the caller, which logs them and raises the
 //!   incident for a pipe that cannot make its next instance.
 
@@ -421,10 +424,13 @@ impl Peer {
     /// `since` refuses that caller.
     ///
     /// On Linux it opens `/proc/<pid>` and reads every fact through that descriptor, which
-    /// names that process for good, and also refuses a process that is another user's or not
-    /// dumpable as [`IpcError::PeerGone`]. A process's start counts clock ticks since boot
-    /// (10 ms each), read as a wall-clock moment through the boot clock now, so a step of the
-    /// wall clock since `since` moves the comparison as it does on Windows.
+    /// names that process for good, and also refuses as [`IpcError::PeerGone`] a process that
+    /// is another user's, is not dumpable, or whose main thread has exited (a zombie among
+    /// them), since the kernel gives the files of each to root. A process's start counts clock
+    /// ticks since boot (10 ms each), read as a wall-clock moment through the boot clock at the
+    /// check, so a step of the wall clock between `since` and the check moves the comparison:
+    /// forward refuses the caller, back passes it. Unlike Windows, a step before `since` does
+    /// not.
     pub fn open(pid: u32, since: Moment) -> Result<Self, IpcError> {
         sys::Peer::open(pid, since).map(|inner| Self { pid, inner })
     }
@@ -437,8 +443,12 @@ impl Peer {
 
     /// The full path of its executable, or `None` when the path is not valid Unicode, which
     /// no Eileen binary's path is. On Linux also `None` when the process has no executable to
-    /// name (a zombie) or its file was removed or replaced since it started, and
-    /// [`IpcError::PeerGone`] once it is reaped.
+    /// name (a zombie, or one whose main thread has exited since it was opened) or its file was
+    /// removed or replaced since it started, and [`IpcError::PeerGone`] once it is reaped. On
+    /// Linux it stats the executable through its link and at its path, on the executable's own
+    /// file system, so it blocks for as long as that file system does: a FUSE mount whose
+    /// daemon is stopped holds it without end. Call it, and [`Peer::facts`], off the runtime's
+    /// workers within a bound.
     #[cfg_attr(
         not(any(windows, target_os = "linux")),
         expect(
@@ -471,9 +481,12 @@ impl Peer {
 /// OS lists no such connection, which a client that already closed leaves. Open the answer
 /// with [`Peer::open`] and the moment the connection was accepted.
 ///
-/// On Linux one `sock_diag` request finds the client's socket, and a walk of the user's
-/// `/proc/<pid>/fd` folders finds the process that holds it. `None` also when the socket is
-/// another user's, and when more than one process holds it, as one does after a `fork`.
+/// On Linux one `sock_diag` request finds the client's socket, IPv4 or an IPv6 socket that
+/// connected through IPv4-mapped addresses, and a walk of the user's `/proc/<pid>/fd` folders
+/// finds the process that holds it. `None` also when the socket is another user's, and when
+/// more than one process holds it, as one does after a `fork`. The walk counts only processes
+/// whose descriptors it can read: a holder that is not dumpable is not counted, so with one
+/// beside it the other holder is named alone.
 #[cfg_attr(
     not(any(windows, target_os = "linux")),
     expect(clippy::missing_const_for_fn, reason = "it could be const only where it is not built")
