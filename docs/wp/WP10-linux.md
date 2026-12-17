@@ -1843,8 +1843,9 @@ since #232.
   the two `verdict.rs` copies stay equal by a test. A trait rule the docs leave open (CS3) has no
   case until WP0 writes it down; a rule another doc of `eileen-platform` sets and the trait's doc
   does not repeat (`PlatformError::NotFound`, CS1) has its case, which cites that doc.
-- Source: #299 (`wp10/conformance-suites`), `wp10/conformance-machine` and #452
-  (`wp10/conformance-apps-recent`); BUILD.md sections 3.4, 6.12 and 6.14; LINUX.md section 6.
+- Source: #299 (`wp10/conformance-suites`), `wp10/conformance-machine`, #452
+  (`wp10/conformance-apps-recent`) and `wp10/conformance-path-probe`; BUILD.md sections 3.4,
+  6.12 and 6.14; LINUX.md section 6.
 
 ## Owner direction to record
 
