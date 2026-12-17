@@ -14,19 +14,24 @@ use eileen_apps_linux::{
     index,
 };
 use eileen_contracts::ids::Personal;
-use eileen_dbus_linux::METHOD_TIMEOUT;
 use eileen_dbus_linux::testing::{Jobs, PrivateBus, round_trip, serve};
+use eileen_dbus_linux::{CLOSE_GRACE, METHOD_TIMEOUT, Request};
 use rustix::fs::{CWD, Mode as Permissions, OFlags, fcntl_getfl, mkfifoat};
 use tokio::runtime::Handle;
 use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
 use zbus::message::Header;
-use zbus::{OwnedFd, OwnedObjectPath, OwnedVariant};
+use zbus::{Message, OwnedFd, OwnedObjectPath, OwnedVariant, Variant};
 
 /// A deadline no answer on a private bus comes near.
 const DEADLINE: Duration = Duration::from_secs(30);
 /// A deadline in real time that the calls before a held one meet on a private bus.
 const SHORT: Duration = Duration::from_millis(500);
+/// How late past [`SHORT`] a call that its deadline ends may answer: the scheduling of a busy
+/// machine, well under the 5 s method timeout that would answer without the deadline.
+const MARGIN: Duration = Duration::from_millis(250);
+/// The `OpenURI` portal's interface.
+const OPEN_URI: &str = "org.freedesktop.portal.OpenURI";
 /// A web address to open.
 const URL: &str = "https://example.com";
 /// The portal's names.
@@ -52,6 +57,10 @@ pub(crate) enum Answer {
     HoldBefore,
     /// Makes the request, then holds its reply until the test releases it.
     HoldAfter,
+    /// Holds the call until the test releases it, then refuses it as [`Self::NotAllowed`] does.
+    /// The object it keeps at the predicted handle meanwhile is a witness, not a request: it
+    /// records a `Close` sent there, which a refused call must not bring.
+    HoldThenRefuse,
 }
 
 /// What the fake portal saw.
@@ -136,6 +145,10 @@ impl FakePortal {
             Answer::Now(code) => respond(connection, handle.as_str(), code).await,
             Answer::Slow(delay) => tokio::time::sleep(delay).await,
             Answer::HoldAfter => self.release.notified().await,
+            Answer::HoldThenRefuse => {
+                self.release.notified().await;
+                return Err(PortalError::NotAllowed("Application handlers disabled".to_owned()));
+            }
             Answer::Later | Answer::NotAllowed | Answer::HoldBefore => {}
         }
         Ok(handle)
@@ -627,7 +640,7 @@ async fn a_request_the_portal_makes_after_the_deadline_is_closed_once_it_names_i
         "the portal had not replied"
     );
     let took = started.elapsed();
-    assert!(took < METHOD_TIMEOUT, "the deadline ended the call, not its method timeout: {took:?}");
+    assert!(took < SHORT + MARGIN, "the deadline ended the call, not its method timeout: {took:?}");
     let call = call_seen(&mut seen).await;
     release.notify_one();
     jobs.finish().await;
@@ -672,7 +685,8 @@ async fn off_a_bridge_job_a_call_past_its_deadline_closes_the_predicted_request_
         "the portal never replied"
     );
     let took = started.elapsed();
-    assert!(took < METHOD_TIMEOUT, "the deadline ended the call, not its method timeout: {took:?}");
+    let bound = SHORT + CLOSE_GRACE + MARGIN;
+    assert!(took < bound, "the deadline ended the call, then a Close within its grace: {took:?}");
     let call = call_seen(&mut seen).await;
     assert_eq!(closed(next(&mut seen).await), call.handle, "where the portal holds it");
 }
@@ -689,6 +703,74 @@ async fn a_request_the_portal_answered_is_not_closed() {
     // A Close sent before this round trip's ping reaches the fake before it.
     round_trip(&client, Some(PORTAL)).await;
     assert!(seen.try_recv().is_err(), "no Close: the portal had answered");
+}
+
+#[tokio::test]
+async fn a_call_the_portal_refuses_after_the_deadline_has_nothing_closed() {
+    let bus = PrivateBus::start();
+    let (_service, mut seen, release) = held_portal(&bus, Answer::HoldThenRefuse).await;
+    let client = bus.connect_within(METHOD_TIMEOUT).await;
+    let jobs = Jobs::new();
+    assert_eq!(
+        jobs.run(Opener::new(&client).open_url(URL, SHORT)).await,
+        Err(DbusError::DeadlineExceeded { call: "OpenURI request" }),
+        "the portal had not replied"
+    );
+    let _call = call_seen(&mut seen).await;
+    release.notify_one();
+    // The late close has read the refusal and ended.
+    jobs.finish().await;
+    // A Close sent before this round trip's ping reaches the fake's witness before it.
+    round_trip(&client, Some(PORTAL)).await;
+    assert!(seen.try_recv().is_err(), "no Close: the portal refused, so it made no request");
+}
+
+#[tokio::test]
+async fn a_bridge_job_that_drops_a_sent_call_has_the_request_closed_once_it_is_named() {
+    let bus = PrivateBus::start();
+    let (_service, mut seen, release) = held_portal(&bus, Answer::HoldBefore).await;
+    let opener = Opener::new(&bus.connect_within(METHOD_TIMEOUT).await);
+    let jobs = Jobs::new();
+    // The job drops the call once the fake has it, as the bridge drops a job past its deadline.
+    let call = jobs
+        .run(async {
+            tokio::select! {
+                outcome = opener.open_url(URL, DEADLINE) => panic!("the fake holds it: {outcome:?}"),
+                call = call_seen(&mut seen) => call,
+            }
+        })
+        .await;
+    release.notify_one();
+    jobs.finish().await;
+    assert_eq!(closed(next(&mut seen).await), call.handle, "at the handle the reply named");
+}
+
+#[tokio::test]
+async fn a_bridge_job_that_drops_the_wait_for_the_response_has_the_request_closed() {
+    let bus = PrivateBus::start();
+    let (_service, mut seen) = portal(&bus, Answer::Later).await;
+    let client = bus.connect_within(METHOD_TIMEOUT).await;
+    let jobs = Jobs::new();
+    jobs.run(async {
+        let mut request = Request::new(&client).unwrap();
+        let options = HashMap::from([("handle_token", Variant::from(request.token()))]);
+        let call = Message::method_call(PORTAL_PATH, "OpenURI")
+            .destination(PORTAL)
+            .interface(OPEN_URI)
+            .build(&("", URL, &options))
+            .unwrap();
+        let portal = request.call("OpenURI request", call, DEADLINE).await.unwrap();
+        // The wait is polled once, then dropped, as the bridge drops a job past its deadline.
+        tokio::select! {
+            biased;
+            outcome = request.wait(&portal, DEADLINE) => panic!("the fake is silent: {outcome:?}"),
+            () = std::future::ready(()) => {}
+        }
+    })
+    .await;
+    jobs.finish().await;
+    let call = call_seen(&mut seen).await;
+    assert_eq!(closed(next(&mut seen).await), call.handle, "the request the wait was for");
 }
 
 #[tokio::test]

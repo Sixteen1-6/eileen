@@ -314,7 +314,9 @@ pub(crate) fn as_job<F: Future>(job: F) -> impl Future<Output = F::Output> {
 /// Starts `task` as a local task beside the job that calls this, on the bridge's `LocalSet`,
 /// where it runs until it ends or the thread does. Called from anything but a job, as from
 /// another runtime, where tokio's `spawn_local` panics for want of a `LocalSet`, it gives `task`
-/// back unstarted.
+/// back unstarted. What it checks is the job's task-local, not the `LocalSet`, and a task-local
+/// does not pass to a task the job spawns: a local task that a job starts with `spawn_local`
+/// runs on the set but is not a job here, so it gets `task` back too.
 pub(crate) fn detach<F: Future<Output = ()> + 'static>(task: F) -> Result<(), F> {
     if JOB.try_with(|()| ()).is_err() {
         return Err(task);

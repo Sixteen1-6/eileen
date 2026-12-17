@@ -24,11 +24,16 @@
 //! [`Request::call`] takes steps 2 to 4 within what is left of the caller's deadline, and
 //! closes the request when that runs out with one the portal may hold: at once when its handle
 //! is known, else once the portal's reply names it, by a local task beside the bridge's job
-//! that waits a method timeout more for it, so a portal that makes the request late does not
-//! show a chooser or open a target after the caller gave up. Off a bridge job, where no local
-//! task can start, it closes the handle the token predicts at once. xdg-desktop-portal makes a
-//! request before it replies, and a late `Close` dismisses a chooser it shows but cannot take
-//! back an app it has launched (docs/wp/WP10-linux.md, Surprises).
+//! that waits a method timeout more for it. A bridge job that drops the call once it is sent,
+//! or drops [`Request::answer`]'s wait, has the request closed the same way. Off a bridge job,
+//! where no local task can start, a call past its deadline closes the handle the token predicts
+//! at once, and a dropped one closes nothing. xdg-desktop-portal makes a request before it
+//! replies (docs/wp/WP10-linux.md, Surprises), so a late `Close` dismisses a chooser the portal
+//! shows and keeps its choice from opening. It cannot stop an app the portal launches without
+//! a chooser, as for a target with a default handler, which it does whether or not the caller
+//! still waits; nor reach a request the portal names more than a method timeout after the
+//! deadline, as the predicted handle closed then has no request yet; nor one whose `Close` the
+//! portal handles before its own thread takes the request's lock (Surprises).
 //!
 //! Only a `Response` from the connection that answered the call counts. The match rule names the
 //! portal, which keeps other connections' broadcasts out on the bus, but the bus delivers a
@@ -153,7 +158,8 @@ impl Request {
     /// ([`Self::follow`]), all within `deadline`, counted from now; errors name `what`. The wait
     /// for the reply keeps the connection's method timeout too, as every call's does. Past
     /// either, the answer is [`DbusError::DeadlineExceeded`] naming `what`, and a request the
-    /// portal may hold is closed, as the module's doc says.
+    /// portal may hold is closed, as the module's doc says. So is one whose call a bridge job
+    /// drops once it is sent.
     pub async fn call(
         &mut self,
         what: &'static str,
@@ -168,14 +174,17 @@ impl Request {
             self.responses().await?;
             Reply::to(&self.conn, &call, what).await
         };
-        let mut reply =
-            tokio::time::timeout(left(), subscribed).await.map_err(|_elapsed| late())??;
+        let reply = tokio::time::timeout(left(), subscribed).await.map_err(|_elapsed| late())??;
         let bound = left().min(self.conn.method_timeout().unwrap_or(Duration::MAX));
+        // From the send to the reply, a job that drops this has the request closed late.
+        let mut pending = Unfinished::new(&self.conn, &self.path, Some(reply));
         let answered = tokio::time::timeout(bound, async {
             self.conn.send(&call).await.map_err(|error| DbusError::from_zbus(what, &error))?;
-            reply.next(what).await
+            pending.armed = true;
+            pending.next(what).await
         })
         .await;
+        let reply = pending.disarm();
         let Ok(answered) = answered else {
             self.close_once_named(reply).await;
             return Err(late());
@@ -183,7 +192,12 @@ impl Request {
         // Its streams take every reply the connection gets: none is left unpolled from here.
         drop(reply);
         let message = answered?;
-        match tokio::time::timeout(left(), self.follow(&message)).await {
+        // Following a handle of the portal's own subscribes once more: a drop then closes it.
+        let named = message.body().deserialize().unwrap_or_else(|_invalid| self.path.clone());
+        let pending = Unfinished::armed(&self.conn, named);
+        let followed = tokio::time::timeout(left(), self.follow(&message)).await;
+        pending.disarm();
+        match followed {
             Ok(followed) => followed,
             Err(_elapsed) => {
                 self.close().await;
@@ -192,23 +206,11 @@ impl Request {
         }
     }
 
-    /// Closes the request whose call `reply` waits for, once its caller has stopped waiting: a
-    /// local task beside the bridge's job waits the connection's method timeout more
-    /// ([`METHOD_TIMEOUT`] on one without), then closes the handle the reply names, or the
-    /// predicted one when none came by then. An error reply means the portal made no request,
-    /// and nothing is closed. Off a bridge job the predicted handle is closed at once.
-    async fn close_once_named(&self, mut reply: Reply) {
-        let bound = self.conn.method_timeout().unwrap_or(METHOD_TIMEOUT);
-        let (conn, predicted) = (self.conn.clone(), self.path.clone());
-        let task = async move {
-            let handle = match tokio::time::timeout(bound, reply.next(WHAT)).await {
-                Ok(Ok(message)) => message.body().deserialize().unwrap_or(predicted),
-                Ok(Err(_refused_or_closed)) => return,
-                Err(_elapsed) => predicted,
-            };
-            send_close(&conn, &handle).await;
-        };
-        if crate::bridge::detach(task).is_err() {
+    /// Closes the request whose call `reply` waits for, once its caller has stopped waiting:
+    /// [`late_close`] in a local task beside the bridge's job. Off a bridge job the predicted
+    /// handle is closed at once.
+    async fn close_once_named(&self, reply: Option<Reply>) {
+        if crate::bridge::detach(late_close(self.conn.clone(), self.path.clone(), reply)).is_err() {
             self.close().await;
         }
     }
@@ -225,8 +227,8 @@ impl Request {
 
     /// The first `Response` that `portal`, the connection that answered the call, sends within
     /// `deadline`; a `Response` from anyone else is passed over. Past the deadline it closes the
-    /// request and answers [`DbusError::DeadlineExceeded`]. Without [`Self::responses`] first,
-    /// [`DbusError::Invalid`].
+    /// request and answers [`DbusError::DeadlineExceeded`], as a bridge job that drops the wait
+    /// has it closed too. Without [`Self::responses`] first, [`DbusError::Invalid`].
     pub async fn answer(
         &mut self,
         portal: &UniqueName<'_>,
@@ -238,7 +240,10 @@ impl Request {
                 detail: "waited without subscribing first".to_owned(),
             });
         };
-        let Ok(answer) = tokio::time::timeout(deadline, response(responses, portal)).await else {
+        let pending = Unfinished::armed(&self.conn, self.path.clone());
+        let answered = tokio::time::timeout(deadline, response(responses, portal)).await;
+        pending.disarm();
+        let Ok(answer) = answered else {
             self.close().await;
             return Err(DbusError::DeadlineExceeded { call: RESPONSE });
         };
@@ -250,6 +255,75 @@ impl Request {
     /// that has already ended is not there to close. [`close_request`] waits for the answer.
     pub async fn close(&self) {
         send_close(&self.conn, &self.path).await;
+    }
+}
+
+/// Closes a request whose caller has stopped waiting: the handle that the reply `reply` waits
+/// for names, once it comes within the connection's method timeout ([`METHOD_TIMEOUT`] on one
+/// without), else `predicted`, where a portal that made the request and hung holds it; with no
+/// reply to wait for, `predicted` at once. An error reply means the portal made no request, and
+/// nothing is closed.
+async fn late_close(conn: Connection, predicted: OwnedObjectPath, reply: Option<Reply>) {
+    let handle = match reply {
+        None => predicted,
+        Some(mut reply) => {
+            let bound = conn.method_timeout().unwrap_or(METHOD_TIMEOUT);
+            match tokio::time::timeout(bound, reply.next(WHAT)).await {
+                Ok(Ok(message)) => message.body().deserialize().unwrap_or(predicted),
+                Ok(Err(_refused_or_closed)) => return,
+                Err(_elapsed) => predicted,
+            }
+        }
+    };
+    send_close(&conn, &handle).await;
+}
+
+/// A request that its caller may drop while the portal holds it. Armed, its drop closes the
+/// request as [`late_close`] does, from a local task beside the bridge's job, since a future
+/// cannot send `Close` as it drops; a bridge job's drop, as when its caller's deadline ends
+/// first, runs inside the job's scope. Off a bridge job its drop closes nothing.
+#[derive(Debug)]
+struct Unfinished {
+    conn: Connection,
+    handle: OwnedObjectPath,
+    /// The reply the call waits for, if the call has not had it yet.
+    reply: Option<Reply>,
+    armed: bool,
+}
+
+impl Unfinished {
+    /// For the call that `reply` waits for, at the predicted `handle`: armed once it is sent.
+    fn new(conn: &Connection, handle: &OwnedObjectPath, reply: Option<Reply>) -> Self {
+        Self { conn: conn.clone(), handle: handle.clone(), reply, armed: false }
+    }
+
+    /// For the request at `handle`, armed now.
+    fn armed(conn: &Connection, handle: OwnedObjectPath) -> Self {
+        Self { conn: conn.clone(), handle, reply: None, armed: true }
+    }
+
+    /// The reply to the call ([`Reply::next`]).
+    async fn next(&mut self, what: &'static str) -> Result<Message, DbusError> {
+        let Some(reply) = self.reply.as_mut() else {
+            return Err(DbusError::Invalid { what, detail: "no call to wait for".to_owned() });
+        };
+        reply.next(what).await
+    }
+
+    /// Disarms it, and gives back the reply's streams.
+    fn disarm(mut self) -> Option<Reply> {
+        self.armed = false;
+        self.reply.take()
+    }
+}
+
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        if self.armed {
+            let handle = std::mem::take(&mut self.handle);
+            let task = late_close(self.conn.clone(), handle, self.reply.take());
+            let _ignored = crate::bridge::detach(task);
+        }
     }
 }
 
