@@ -9,23 +9,23 @@
 //!   ([`LinuxPower`]), whose changes ([`PowerChanges`]) `watch` reports as [`MachineChanges`]; the
 //!   zone's offsets from `/etc/localtime` ([`zone`]); `SystemMemory` for [`LinuxSystemMemory`]:
 //!   available memory, commit headroom, major faults and the largest process outside Eileen's tree.
-//! - `PathProbe` for [`LinuxPathProbe`]: paths as Linux writes them (absolute, from `/`), where
-//!   the trait's docs say Windows', walked from `/` one component at a time, with the mount rules
-//!   of `/proc/self/mountinfo` and a file's names across the mounts of its file system.
+//! - `PathProbe` for [`LinuxPathProbe`]: paths as Linux writes them, walked from `/` one component
+//!   at a time under the mount rules of `/proc/self/mountinfo`, a file's names across its mounts,
+//!   and a desktop entry's target (the trait's docs say Windows' paths and `.lnk` files).
 //! - `ShellHost` for [`LinuxShell`], whose D-Bus calls run on `eileen-dbus-linux`'s `Bridge`, and
 //!   the trait's clients: the XDG autostart entry ([`set_run_at_sign_in`]), the lock state over
 //!   logind ([`SessionLock`]), keeping the session awake ([`LinuxPowerRequest`]), toasts
 //!   ([`Notifier`], [`NotificationEvents`]), global shortcuts from the `GlobalShortcuts` portal
 //!   ([`ShortcutsSession`], [`ShortcutEvents`], [`trigger_of_chord`]) and the tray's item and
-//!   menu ([`TraySettings`]).
+//!   menu ([`TraySettings`]); and the shell's [`component()`] for `eileen run`, showing toasts.
 //!
 //! # Does not own
 //!
 //! - The traits (`eileen-platform`, WP0) and the facts' shapes (`eileen-contracts::machine`).
 //! - The plan that reads the facts (`eileen_core::fit`, WP1); the runtime's sampler and path
 //!   classifier (WP2); the build guard's memory readings (WP0); the audio endpoints.
-//! - D-Bus plumbing and the path probe's bounded reads: [`DbusError`] (re-exported), the buses, the
-//!   bridge, name owners, portal requests, stream helpers and `bounded` are `eileen-dbus-linux`'s.
+//! - `eileen-dbus-linux`'s D-Bus plumbing and the path probe's reads: [`DbusError`] (re-exported),
+//!   the buses, the bridge, name owners, portal requests, stream helpers, `bounded` and `keyfile`.
 //!
 //! # Invariants
 //!
@@ -36,7 +36,7 @@
 //!   [`LinuxPowerRequest`] and the connections it was given, shows a toast only in
 //!   [`Notifier::notify`], binds shortcuts only in [`ShortcutsSession::bind`] and shows the tray
 //!   only from `set_tray`. It starts no process itself (a call may let the bus start a service),
-//!   never needs elevation, and the path probe opens what it is asked about only with `O_PATH`.
+//!   never needs elevation, and the path probe walks with `O_PATH` and reads desktop entries alone.
 //! - An unreadable fact is named in `degraded`, left at its unknown value, never a real zero. No
 //!   entry or error holds a user's or a fixture's path, only the fixed system file it names.
 //! - It never reads a serial-number file, user names or accounts, and never keeps the machine's
@@ -46,11 +46,11 @@
 //!
 //! # Boundaries
 //!
-//! - May depend on `eileen-platform`, `eileen-contracts` (the facts, `Toast`, `WallTime`),
-//!   `eileen-dbus-linux` (D-Bus, the bridge, bounded reads), `eileen-stdx` (the clock), `zbus`,
-//!   `tokio` (the portal's deadline, the holder tasks), `rustix` (`statvfs`, open flags, `openat2`,
-//!   `statx`, `readlinkat`) and `thiserror`. Only Linux's composition root and the fuzz workspace
-//!   may use it. No wire types.
+//! - May depend on `eileen-platform`, `eileen-contracts` (the facts, `Toast`, `WallTime`, the
+//!   `Component` port), `eileen-dbus-linux` (D-Bus, `Bridge`, `bounded`, `keyfile`), `eileen-stdx`
+//!   (the clock, named threads), `zbus`, `tokio` (the portal's deadline, the holder tasks, the
+//!   component's channels), `rustix` (`statvfs`, open flags, `openat2`, `statx`, `readlinkat`) and
+//!   `thiserror`. Only Linux's composition root and the fuzz workspace may use it. No wire types.
 //!
 //! # Testing
 //!
@@ -60,8 +60,8 @@
 //!   three), live tests of this machine, and the autostart entry, the zone and the path probe (with
 //!   recorded `mountinfo`) over real trees a guard removes. D-Bus clients run on fakes on
 //!   `eileen-dbus-linux`'s private bus (feature `private-bus`, tests only) in paused time, and
-//!   [`LinuxShell`] and the probe's `watch` over `Bridge::on_private_bus`; the desktop lane runs
-//!   both on real buses and times the facts against 200 ms.
+//!   [`LinuxShell`], its `ShellHost` suite (also on the fake), `watch` and [`component()`] on a
+//!   bridge to it; the desktop lane runs all but the last on real buses, the facts within 200 ms.
 //! - A bug here starts as a machine panel line or spoken hour the PC does not explain, a call the
 //!   desktop does not honour, or a path classified under a name the kernel does not give it.
 //!
@@ -71,8 +71,8 @@
 //!
 //! # Logs and tracing
 //!
-//! - None yet. A keep-awake holder that missed and a refused path's reason are the first things a
-//!   span should carry.
+//! - None yet: neither the clients, the trait implementations nor the component log. A keep-awake
+//!   holder that missed and a refused path's reason are the first things a span should carry.
 //!
 //! # Do not change without a decision record
 //!
@@ -85,6 +85,7 @@
 mod adapters;
 mod autostart;
 mod bounded;
+mod component;
 mod cpu;
 mod disk;
 mod error;
@@ -111,6 +112,7 @@ mod upower;
 pub mod zone;
 
 pub use autostart::{default_autostart_dir, set_run_at_sign_in};
+pub use component::{COMPONENT_STOP_WAIT, ShellConfig, component};
 pub use disk::{Volume, read_volume};
 pub use eileen_dbus_linux::DbusError;
 pub use error::{AutostartError, ReadError};

@@ -5,9 +5,9 @@
 //!
 //! - `eileen-platform`'s `Apps` for [`LinuxApps`], a thin adapter like the other two trait
 //!   implementations, over the index of desktop entries (the XDG Desktop Entry Specification 1.5):
-//!   their format, which entries the menu shows, the data folders' precedence, desktop file IDs and
-//!   which apps are packaged; and over [`Opener`]: opening through the `OpenURI` portal, and D-Bus
-//!   activation for the entry that [`entry_for`] finds from the trait's `AppEntry`.
+//!   which entries the menu shows, the data folders' precedence, desktop file IDs and which apps
+//!   are packaged; and over [`Opener`]: opening through the `OpenURI` portal, and D-Bus activation
+//!   for the entry that [`entry_for`] finds from the trait's `AppEntry`.
 //! - `RecentSources` for [`LinuxRecent`], over `recently-used.xbel` (the Desktop Bookmark
 //!   Specification 0.8.5), watched with inotify, and the thumbnail cache ([`ThumbnailCache`], the
 //!   Thumbnail Managing Standard 0.9.0). [`RecentItem`] keeps app names `Untrusted`.
@@ -19,8 +19,8 @@
 //! # Does not own
 //!
 //! - The traits (`eileen-platform`, WP0), whose types [`AppEntry`], [`AppKind`], [`RecentItem`] and
-//!   [`FileError`] mirror, but for the app's name, for the adapters to convert; the D-Bus plumbing
-//!   and the bridge the adapters call through (`eileen-dbus-linux`'s, [`DbusError`] re-exported).
+//!   [`FileError`] mirror, but for the app's name, for the adapters to convert; the D-Bus plumbing,
+//!   the bridge and the desktop entry parser (`eileen-dbus-linux`'s, [`DbusError`] re-exported).
 //! - Launching apps that are not D-Bus activatable, and opening files with packaged apps: they need
 //!   `eileen_supervisor::user_launch` and its Linux process model (docs/LINUX.md section 5).
 //! - Ranking recent files, and the media history: the recent-work index (BUILD.md section 2.7).
@@ -32,7 +32,7 @@
 //! - It starts apps only through the desktop, never as its children: the portal starts the default
 //!   app, and D-Bus activation has the bus start the app (BUILD.md section 2.1). Clippy's
 //!   disallowed methods keep `Command` out. It calls a media player only through the unique name
-//!   that owns it, so no call starts one; a test pins a missing player as `Unavailable`.
+//!   that owns it, so no call starts one; a test pins a missing player as `NotFound`.
 //! - The first data folder holding a desktop file ID decides it, as the specification orders them:
 //!   `XDG_DATA_HOME`, read once into [`Session`] for the recent files too, then `XDG_DATA_DIRS`.
 //! - Another app's text is sanitized and kept to 512 characters: a media player's where the MPRIS
@@ -50,10 +50,10 @@
 //! # Testing
 //!
 //! - Fast command: `cargo nextest run -p eileen-apps-linux`.
-//! - Layers: unit tests for the formats and the MPRIS values and calls; property tests for the
-//!   desktop entry lists and locale keys; two fuzz targets ([`fuzz_entry`]), whose corpora run
-//!   as tests; integration tests over `tests/fixtures/` (see its README), the live session, and
-//!   fakes on `eileen-dbus-linux`'s private bus, the adapters' through `Bridge::on_private_bus`.
+//! - Layers: unit tests for the formats and MPRIS calls, a property test for file URIs; the two
+//!   fuzz targets' corpora ([`fuzz_entry`]; `desktop_entry`: the parser, then the index) as
+//!   tests; integration tests over `tests/fixtures/`, the live session, fakes on the private bus;
+//!   the three traits' suites (`tests/conformance/`) on fakes, fake services and `tests/session/`.
 //!
 //! # Traps
 //!
@@ -88,7 +88,6 @@ mod error;
 #[doc(hidden)]
 pub mod fuzz_entry;
 mod index;
-mod keyfile;
 mod media;
 mod mpris;
 mod open;

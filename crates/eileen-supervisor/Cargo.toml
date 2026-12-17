@@ -33,11 +33,16 @@ windows.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # rustix's process feature gives setsid, the parent-death signal, pidfds, waitid and killpg as
-# safe calls.
-rustix = { workspace = true, features = ["process"] }
+# safe calls; net gives the ipc module's Unix sockets and the sock_diag netlink socket; param
+# and time give the clock ticks and the boot clock that a process's start in /proc counts in.
+rustix = { workspace = true, features = ["process", "net", "param", "time"] }
 
 [dev-dependencies]
 eileen-trace = { workspace = true, features = ["testing"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# Property tests of the parsers of /proc/<pid>/stat and of the kernel's sock_diag answer.
+proptest.workspace = true
 
 [lints]
 workspace = true

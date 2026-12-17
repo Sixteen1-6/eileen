@@ -182,6 +182,17 @@ fn helper_entry() {
         // Commits more memory than its job allows.
         #[cfg(windows)]
         "allocate" => jobs::win::helper_allocate(),
+        // The Linux pipe tests' helpers: a client, a server and client found through
+        // `XDG_RUNTIME_DIR`, and a server whose accepts run out of descriptors.
+        #[cfg(target_os = "linux")]
+        name @ ("pipe-client" | "pipe-env" | "pipe-out-of-fds") => {
+            ipc::linux::helper_entry(name, &dir);
+        }
+        // The Linux caller checks' helpers: processes that leave their session or group, or are
+        // not dumpable, a job's child with such grandchildren, and a loopback client.
+        #[cfg(target_os = "linux")]
+        name @ ("peer-undumpable" | "peer-own-session" | "peer-own-group" | "peer-parent"
+        | "peer-parent-exits" | "tcp-client-linux") => callers::linux::helper_entry(name, &dir),
         other => panic!("unknown helper {other}"),
     }
 }

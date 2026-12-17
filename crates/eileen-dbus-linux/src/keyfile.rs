@@ -2,29 +2,32 @@
 //! `Key=Value` lines, keys with an optional `[locale]`, and the escapes of string values.
 //!
 //! Eileen reads the format itself: the `freedesktop-desktop-entry` crate is MPL-2.0, which
-//! `deny.toml` does not allow (docs/LINUX.md section 4).
+//! `deny.toml` does not allow (docs/LINUX.md section 4). `eileen-apps-linux` reads its app index
+//! with it and owns its fuzz target, `desktop_entry`; `eileen-shell-linux` reads a desktop
+//! entry's target with it.
 
 /// One `Key[locale]=value` line of a group.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Line {
+pub struct Line {
     /// The key, such as `Name`.
-    pub(crate) key: String,
+    pub key: String,
     /// The locale in brackets, such as `de_DE@euro`, for a localized key.
-    pub(crate) locale: Option<String>,
+    pub locale: Option<String>,
     /// The value as written, escapes unresolved.
-    pub(crate) raw: String,
+    pub raw: String,
 }
 
 /// A parsed file: its groups in order, each with its lines in order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct KeyFile {
+pub struct KeyFile {
     /// `(group name, lines)`.
-    pub(crate) groups: Vec<(String, Vec<Line>)>,
+    pub groups: Vec<(String, Vec<Line>)>,
 }
 
 impl KeyFile {
     /// The lines of the first group called `name`.
-    pub(crate) fn group(&self, name: &str) -> Option<&[Line]> {
+    #[must_use]
+    pub fn group(&self, name: &str) -> Option<&[Line]> {
         self.groups.iter().find(|(group, _)| group == name).map(|(_, lines)| lines.as_slice())
     }
 }
@@ -32,15 +35,23 @@ impl KeyFile {
 /// Parses a desktop entry file. `None` when a line before the first group, a group name the
 /// format does not allow, or a line that is neither a group header, a `Key=Value` line, a
 /// comment nor blank, makes it malformed.
-pub(crate) fn parse(text: &str) -> Option<KeyFile> {
+///
+/// Only the blanks `GLib`'s `KeyFile` trims are trimmed (measured on `GLib` 2.80): ASCII
+/// whitespace but the vertical tab at a line's start, before the `=` and after it, and a space,
+/// tab or carriage return after a group's `]`. Any other space, such as U+00A0 or U+2003, is
+/// part of what it is next to, as `GLib` keeps it, so a value never reads as one `GLib` reads
+/// otherwise.
+#[must_use]
+pub fn parse(text: &str) -> Option<KeyFile> {
     let mut file = KeyFile::default();
     for line in text.lines() {
-        let line = line.trim_start();
+        let line = line.trim_ascii_start();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        if let Some(name) =
-            line.strip_prefix('[').and_then(|rest| rest.trim_end().strip_suffix(']'))
+        if let Some(name) = line
+            .strip_prefix('[')
+            .and_then(|rest| rest.trim_end_matches([' ', '\t', '\r']).strip_suffix(']'))
         {
             if !is_group_name(name) {
                 return None;
@@ -50,7 +61,7 @@ pub(crate) fn parse(text: &str) -> Option<KeyFile> {
         }
         let (key, value) = line.split_once('=')?;
         let (_, lines) = file.groups.last_mut()?;
-        let key = key.trim_end();
+        let key = key.trim_ascii_end();
         let (key, locale) = match key.split_once('[') {
             Some((key, rest)) => (key, Some(rest.strip_suffix(']')?.to_owned())),
             None => (key, None),
@@ -58,7 +69,7 @@ pub(crate) fn parse(text: &str) -> Option<KeyFile> {
         if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
             return None;
         }
-        lines.push(Line { key: key.to_owned(), locale, raw: value.trim_start().to_owned() });
+        lines.push(Line { key: key.to_owned(), locale, raw: value.trim_ascii_start().to_owned() });
     }
     Some(file)
 }
@@ -71,7 +82,8 @@ fn is_group_name(name: &str) -> bool {
 
 /// Resolves a string value's escapes: `\s`, `\n`, `\t`, `\r` and `\\`. An unknown escape is
 /// kept as written.
-pub(crate) fn unescape(raw: &str) -> String {
+#[must_use]
+pub fn unescape(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut chars = raw.chars();
     while let Some(c) = chars.next() {
@@ -97,7 +109,8 @@ pub(crate) fn unescape(raw: &str) -> String {
 
 /// Splits a list value at its unescaped semicolons (`\;` is a semicolon inside an item),
 /// resolving each item's escapes and dropping empty items.
-pub(crate) fn list(raw: &str) -> Vec<String> {
+#[must_use]
+pub fn list(raw: &str) -> Vec<String> {
     let mut items = Vec::new();
     let mut item = String::new();
     let mut chars = raw.chars();
@@ -121,7 +134,8 @@ pub(crate) fn list(raw: &str) -> Vec<String> {
 
 /// The user's locale for messages, as the C library chooses it: `LC_ALL`, then `LC_MESSAGES`,
 /// then `LANG`; `None` for `C`, `POSIX` or nothing set.
-pub(crate) fn messages_locale(
+#[must_use]
+pub fn messages_locale(
     lc_all: Option<&str>,
     lc_messages: Option<&str>,
     lang: Option<&str>,
@@ -134,7 +148,8 @@ pub(crate) fn messages_locale(
 /// The keys to try for `locale` (`lang_COUNTRY.ENCODING@MODIFIER`), most specific first, as the
 /// specification orders them: `lang_COUNTRY@MODIFIER`, `lang_COUNTRY`, `lang@MODIFIER`,
 /// `lang`. The encoding is ignored.
-pub(crate) fn locale_keys(locale: &str) -> Vec<String> {
+#[must_use]
+pub fn locale_keys(locale: &str) -> Vec<String> {
     let (rest, modifier) = match locale.split_once('@') {
         Some((rest, modifier)) => (rest, Some(modifier)),
         None => (locale, None),
@@ -160,7 +175,8 @@ pub(crate) fn locale_keys(locale: &str) -> Vec<String> {
 
 /// The raw value of `key` in `lines` for the first matching locale key, else the unlocalized
 /// one.
-pub(crate) fn localized<'l>(lines: &'l [Line], key: &str, locales: &[String]) -> Option<&'l str> {
+#[must_use]
+pub fn localized<'l>(lines: &'l [Line], key: &str, locales: &[String]) -> Option<&'l str> {
     locales
         .iter()
         .find_map(|locale| {
@@ -202,6 +218,23 @@ mod tests {
         assert!(parse("[]\nName=x\n").is_none(), "an empty group name");
         assert!(parse("[Desktop\u{1}Entry]\n").is_none(), "a control character in a group name");
         assert!(parse("[Desktop Action \u{d6}ffnen]\n").is_some(), "beyond ASCII, as GLib allows");
+    }
+
+    #[test]
+    fn only_the_blanks_glib_trims_are_trimmed() {
+        let value = |text: &str| parse(text).and_then(|file| Some(file.group("A")?[0].raw.clone()));
+        assert_eq!(value("[A]\nExec=\u{a0}/usr/bin/x\n").as_deref(), Some("\u{a0}/usr/bin/x"));
+        assert_eq!(value("[A]\nURL=\u{2003}file:///x\n").as_deref(), Some("\u{2003}file:///x"));
+        assert_eq!(value("[A]\nExec=\u{b}/x\n").as_deref(), Some("\u{b}/x"), "a vertical tab");
+        assert_eq!(value("[A]\nExec= \t\u{c}\r/x\n").as_deref(), Some("/x"), "ASCII blanks");
+        assert_eq!(value("[A]\n \t\u{c}Exec \t\u{c}=/x\n").as_deref(), Some("/x"), "the key's");
+        for line in ["\u{a0}Exec=/x", "\u{b}Exec=/x", "Exec\u{a0}=/x", "Exec\u{2003}=/x"] {
+            assert!(parse(&format!("[A]\n{line}\n")).is_none(), "a key GLib reads as another");
+        }
+        assert!(parse("[A] \t\r\nK=v\n").is_some(), "a space, tab or CR after the group");
+        for after in ["\u{a0}", "\u{b}", "\u{c}"] {
+            assert!(parse(&format!("[A]{after}\nK=v\n")).is_none(), "GLib refuses {after:?}");
+        }
     }
 
     #[test]

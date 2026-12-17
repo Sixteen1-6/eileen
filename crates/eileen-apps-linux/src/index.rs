@@ -17,10 +17,10 @@ use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 
 use eileen_contracts::ids::Personal;
+use eileen_dbus_linux::keyfile::{locale_keys, messages_locale, parse};
 
 use crate::FileError;
 use crate::entry::{DesktopEntry, Meaning, interpret};
-use crate::keyfile::{locale_keys, messages_locale, parse};
 use crate::open::OPEN_FLAGS;
 
 /// How deep the index looks below an `applications/` folder (`kde4/kate.desktop` is one deep).

@@ -1,10 +1,11 @@
 //! Entry points for the fuzz targets this crate owns (BUILD.md section 4.7): `desktop_entry`, a
-//! desktop entry file through the parser and the index's reading of it, since apps and users
-//! write these files, and `thumbnail_text`, a thumbnail's PNG file through the reader of its
-//! text chunks, since any app of the user's writes the thumbnail cache. The seed corpora under
-//! `fuzz/corpus/<target>/` replay through them as ordinary tests (`it::fuzz_corpus`). Each
-//! returns `Ok` for every input that keeps the invariants it guards and `Err` naming the broken
-//! one; it never panics. The tests and the cargo-fuzz targets turn an `Err` into a failure.
+//! desktop entry file through `eileen-dbus-linux`'s parser and the index's reading of it, since
+//! apps and users write these files, and `thumbnail_text`, a thumbnail's PNG file through the
+//! reader of its text chunks, since any app of the user's writes the thumbnail cache. The seed
+//! corpora under `fuzz/corpus/<target>/` replay through them as ordinary tests
+//! (`it::fuzz_corpus`). Each returns `Ok` for every input that keeps the invariants it guards and
+//! `Err` naming the broken one; it never panics. The tests and the cargo-fuzz targets turn an
+//! `Err` into a failure.
 //!
 //! `desktop_entry` decodes bytes lossily, as `uia_text` decodes them, so every input reaches the
 //! parser. An absolute `TryExec` is looked up on the machine the target runs on, which can only
@@ -14,9 +15,10 @@
 
 use std::path::Path;
 
+use eileen_dbus_linux::keyfile::{KeyFile, Line, list, locale_keys, parse, unescape};
+
 use crate::Session;
 use crate::entry::{DesktopEntry, Meaning, interpret};
-use crate::keyfile::{KeyFile, Line, list, locale_keys, parse, unescape};
 use crate::thumbnail::png::{self, Text};
 
 /// The fewest bytes a PNG chunk takes: its length, type and CRC.
