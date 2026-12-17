@@ -240,10 +240,12 @@ mod tests {
         \\p{Sogdian}\\p{Old_Uyghur}\\p{Chorasmian}\\p{Adlam}]--[\\x{fb50}-\\x{feff}\
         \\x{1ee00}-\\x{1eeff}]]";
 
-    /// Letters of scripts that no joiner joins without a virama.
-    const OTHER_LETTERS: &str = "[\\p{L}&&[\\p{Latin}\\p{Greek}\\p{Cyrillic}\\p{Armenian}\
+    /// Letters of scripts that no joiner joins without a virama, but the default ignorable
+    /// ones (Hangul's fillers U+115F, U+1160, U+3164 and U+FFA0 are letters too), which the
+    /// rule drops wherever they stand.
+    const OTHER_LETTERS: &str = "[[\\p{L}&&[\\p{Latin}\\p{Greek}\\p{Cyrillic}\\p{Armenian}\
         \\p{Hebrew}\\p{Georgian}\\p{Han}\\p{Hangul}\\p{Hiragana}\\p{Katakana}\\p{Thai}\
-        \\p{Ethiopic}\\p{Devanagari}\\p{Tamil}]]";
+        \\p{Ethiopic}\\p{Devanagari}\\p{Tamil}]]--\\p{Default_Ignorable_Code_Point}]";
 
     /// The rule over a `&str`, as most cases write it.
     fn clean(raw: &str) -> Option<String> {
@@ -534,5 +536,12 @@ mod tests {
         ) {
             prop_assert_eq!(clean(&format!("{left}{joiner}{right}")), Some(format!("{left}{right}")));
         }
+    }
+
+    /// The draw that once failed the property above: a Hangul filler is a letter of Hangul but
+    /// default ignorable, so it goes with the joiner, and only the Greek letter is left.
+    #[test]
+    fn a_hangul_filler_beside_a_joiner_goes_with_it() {
+        assert_eq!(clean("\u{3a9}\u{200c}\u{ffa0}"), Some("\u{3a9}".to_owned()));
     }
 }
