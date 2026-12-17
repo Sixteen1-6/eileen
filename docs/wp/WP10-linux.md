@@ -121,6 +121,15 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   in the amendment #204 stacked on it. Advances no acceptance item to done: it keeps item 1's
   Linux checks and item 2's backends passing against their fakes on zbus 6.5.0 (Measured,
   below).
+- `wp10/ipc-linux-pipes` (feature), this pull request, which replaces #290: the Linux forms of
+  `eileen-supervisor`'s `PipeServer` and `PipeConn` (decision D86, LINUX.md section 5), a stream
+  Unix socket in a checked 0700 `$XDG_RUNTIME_DIR/eileen/`, the name held by a `flock` on
+  `<name>.lock` for the server's life, a stale socket replaced, a missing server told from a
+  busy one, and both ends' process ids from `SO_PEERCRED`, with 17 tests, 14 of them on real
+  sockets. The caller checks still answer `Unsupported` on Linux. It advances acceptance 3 by
+  one of slice S1's preconditions (Acceptance records, below). #290 was written on the owner's
+  #213 before #213 merged as one squash commit, 6c63bf0, so its branch held #213's earlier
+  commits; this pull request is the same change built on `main`, beside #438's caller checks.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -141,11 +150,14 @@ plans:
   3.4 and D86 give its Linux implementation, in `eileen-shell-linux`, to WP10, and #200's plan
   (open, below) designs it. The trait takes paths as Windows writes them, and neither rule
   passes a Linux path (Findings for other packages).
-- The owner's draft #213 (`wp2/supervisor-pipes`, into `main`, which it conflicts with) adds
+- The owner's #213 (`wp2/supervisor-pipes`, merged on 2026-12-14 as 6c63bf0) adds
   `eileen-supervisor`'s `ipc` module for Windows (`PipeServer`, `PipeConn`, `Moment` and
-  `IpcError`); off Windows `bind` and `connect` answer `IpcError::Unsupported`, which its test
-  `every_call_answers_unsupported_off_windows` checks on Linux. WP10's Linux forms of the module
-  build on its types once it merges (Planned below).
+  `IpcError`), and #438 (`wp2/supervisor-callers`, as 4cc148d) its caller checks (`Peer`,
+  `tcp_client_pid`, `write_user_only`), with `Moment::now` counting the wall clock in Windows
+  file time on every OS; off Windows each answered `IpcError::Unsupported`. On Linux the pipes
+  are now `wp10/ipc-linux-pipes`'s (above), so the test
+  `every_call_answers_unsupported_off_windows_and_linux` runs only on an OS other than Windows
+  and Linux, and the caller checks still answer `Unsupported` on Linux (Planned below).
 - Decisions D89 to D94 (D87 and D88 are the owner's open #169's, not on `main`).
   - D90 (#218): macOS is a v0.1 platform, built by WP13 (BUILD.md section 6.14) as `-mac`
     crates behind the same traits, from a plan modelled on LINUX.md (`docs/MACOS.md`, #224:
@@ -279,12 +291,12 @@ need `main` merged in first. D91 gives the owner's review time to WP12 first.
 Planned, not yet opened:
 
 - What decision D86 gives WP10, in BUILD.md section 6.4's W1 order:
-  - the Linux forms of `eileen-supervisor`'s `ipc` module, the pipes as Unix sockets and the
-    caller checks of LINUX.md section 5, on the types of `wp2/supervisor-pipes` (the owner's
-    draft #213) and `wp2/supervisor-callers` (not opened yet), items 3 and 4. Until they land
-    every `ipc` call on Linux answers `Unsupported`, so no Linux build accepts a caller it could
-    not check (BUILD.md section 2.12), and `wp2/dispatcher`'s tests through a real pipe are
-    Windows-only (item 10). #200 plans them;
+  - the Linux forms of `eileen-supervisor`'s `ipc` module of LINUX.md section 5, on the types
+    of #213 and #438 (items 3 and 4): the pipes as Unix sockets are `wp10/ipc-linux-pipes`
+    (above), and the caller checks follow it. Until they land every caller check on Linux
+    answers `Unsupported`, so no Linux build accepts a caller it could not check (BUILD.md
+    section 2.12), and `wp2/dispatcher`'s tests through a real pipe are Windows-only (item 10).
+    #200 plans them;
   - `PathProbe` in `eileen-shell-linux` (BUILD.md section 3.4), on the trait and fake that #211
     put on `main` (item 5), as #200 plans it; how it applies the trait's two rules of form,
     which pass no Linux path, is for that pull request to propose (Findings for other
@@ -377,6 +389,12 @@ the user's later changes, on 2026-12-13. Still open:
   when its ticket reverts, since its policy is read once, before the request.
 - The supervisor (#106, #115, #118): the cgroup scope (Planned above), and idle I/O priority for
   Claude sessions and builds, which needs an `ioprio_set` call (LINUX.md section 5).
+- The `ipc` module on Linux (`wp10/ipc-linux-pipes`): the caller checks (`Peer` with the peer's
+  pidfd from `SO_PEERPIDFD`, `PeerFacts` over the `Jobs` registry, `tcp_client_pid`,
+  `write_user_only`), which answer `Unsupported` until WP10 builds them; the sockets' folder
+  from the runtime's data directory, an error of its own for an unsafe folder, and the clock a
+  `Moment` counts on Linux, which wait for WP2's interface (Findings for other packages); and
+  the inotify watch on the folder that LINUX.md section 5 proposes.
 - The Linux fuzz targets (#109, and #202's `linux_tzif`) have never been built: no workflow runs
   `cargo fuzz build` yet. Until WP0 phase B's fuzz job, the owner or CI builds them from `fuzz/`
   on Linux after copying the root `Cargo.lock` there. BUILD.md section 4.7's table lists
@@ -426,9 +444,9 @@ Not started yet:
 - `MachineProbe` on Linux: #191 put the trait and the `machine` contracts on `main`, and
   `LinuxMachineProbe`'s readers still fill mirrors of the contract shapes and serve no trait
   until #201 (draft, above) merges;
-- the Linux forms of the `ipc` module, which wait for #213 and `wp2/supervisor-callers`;
-  `PathProbe` on #211's trait; and wiring #202's zone reader into `CoreConfig.local_time`, after
-  `wp2/shell-local-time` (Planned above);
+- the Linux forms of the `ipc` module's caller checks, on #438's types (the pipes are
+  `wp10/ipc-linux-pipes`'s); `PathProbe` on #211's trait; and wiring #202's zone reader into
+  `CoreConfig.local_time`, after `wp2/shell-local-time` (Planned above);
 - launching apps without D-Bus activation, which waits for WP0's `eileen_supervisor::user_launch`,
   phase B, which is not on `main` (the Linux process model it starts children with is, #106;
   LINUX.md sections 5 and 7);
@@ -497,7 +515,11 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     into their processes, a check of the tray and the shortcuts against GNOME 50, and slice S1
     itself, which has not passed on any OS (WP2's acceptance 1).
   - Advanced by: the drafts #94 and #112 (`Grounding` and `Automation` on AT-SPI2), neither of
-    which makes the slice pass.
+    which makes the slice pass; and `wp10/ipc-linux-pipes` (this pull request), the Linux
+    transport of the speech and dispatcher pipes, one of the slice's preconditions on Linux,
+    shown by its 17 tests in `eileen-supervisor` (`tests::ipc::linux` and `ipc::linux::tests`,
+    passing on Ubuntu 24.04 under WSL2). The caller checks on Linux, the audio and the rest of
+    the slice remain, so the item stays open.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: the three targets' corpora replay on Linux in `logic-linux`
     (`eileen-shell-linux::it::fuzz_corpus::linux_mountinfo_corpus_replays`,
@@ -593,6 +615,35 @@ a Linux form, or the trait states its paths per OS; either is an amendment to WP
 `PathProbe` on Linux to propose, with #200's plan (Planned, above), and for WP2 and the owner
 to decide.
 
+For WP2, from building the Linux forms of the `ipc` module's pipes on `main`
+(`wp10/ipc-linux-pipes`, D86), for its interface, which can stay neutral and take them:
+
+1. **The sockets' folder from the caller.** `PipeServer::bind` and `PipeConn::connect` take a
+   name only, so the Linux form reads `XDG_RUNTIME_DIR` itself, and `EILEEN_DATA_DIR` and
+   `eileen run --data-dir` (BUILD.md 2.15) do not move the sockets, which the runtime cannot
+   fix by exporting the flag (`std::env::set_var` is banned). #200's plan has the runtime hand
+   the folder to `bind`; that needs a folder argument the runtime makes once from its data
+   directory (unused on Windows), and an opaque address that `connect` takes as given (the
+   pipe's name on Windows, the socket's path on Linux), since the shim gets only `--pipe`. Both
+   change WP2's signatures, so they wait for WP2.
+2. **An error for an unsafe folder.** With no `IpcError` variant for it, an unset
+   `XDG_RUNTIME_DIR` is `Os { call: "getenv" }` and a folder that is not the user's alone is
+   `Os { call: "fstat" }` with `PermissionDenied`. A variant of its own keeps the incident plain.
+3. **`Moment` and a Linux process's start.** #438 makes `Moment::now` count the wall clock in
+   Windows file time on every OS (`tests::callers::a_moment_counts_from_1601_in_100_ns_steps`),
+   so on Linux `since` is that too. A Linux process's start, field 22 of `/proc/<pid>/stat`, is
+   in clock ticks since boot, so the Linux `Peer` must bridge the two through the boot's wall
+   time, which a step of the wall clock moves. A `Moment` that counts the boot clock on Linux
+   (`CLOCK_BOOTTIME`, which no one can set), as #200's plan and #290 had it, would compare
+   without that; it changes #438's rule for every OS but Windows, so it is WP2's call, and
+   WP10's caller checks follow whichever it takes.
+4. **One name length for both OSes.** A socket's address holds 108 bytes, so on Linux a name
+   over 85 bytes fails at `bind` with `ENAMETOOLONG`, where `MAX_PIPE_NAME` allows 128. At 80,
+   every valid name would be valid on both, and a longer one `BadName`.
+5. **The name rule apart from the Windows path.** The check lives in `pipe_path`, which also
+   builds `\\.\pipe\<name>`; the Linux form calls it and drops the path. A neutral check would
+   serve both.
+
 ## Surprises
 
 - zbus 5.19 bounds no connect. `Builder::build` was still connecting after 3 s, with a 500 ms
@@ -633,6 +684,16 @@ to decide.
 - `setsid` gives every child a new autogroup, which defeats nice-based ordering against the core
   in the root CPU cgroup on Ubuntu's default kernels (#115).
 - tokio reaps only the children it spawned, so nothing reaped the detached guard on Unix (#117).
+- A connect to a file that is not a socket is refused with `ECONNREFUSED`, as one to a socket
+  nothing listens on is, so a stale-socket check that trusted the refusal alone would delete
+  any file at the name; the `ipc` module's `bind` reads the file's type first
+  (`wp10/ipc-linux-pipes`).
+- A socket between its `bind` and its `listen` refuses a connect as a stale one does, so two
+  servers that start at once could both pass the stale check and both bind, one at a name with
+  no file; the `ipc` module's server holds its name with a `flock` on `<name>.lock` for its
+  whole life, on a descriptor that closes on exec, since the supervisor's spawn closes no other
+  descriptor in the child and every child would otherwise keep the name
+  (`wp10/ipc-linux-pipes`).
 - The build guard's slot lock lives on `cargo xtask`'s close-on-exec descriptor, so a killed
   `cargo xtask` freed the slot at once while cargo kept building (#108).
 - RealtimeKit refuses every client that speaks only D-Bus on a default Ubuntu desktop: Linux's

@@ -68,9 +68,9 @@
 //!   runtime they answer [`IpcError::NoRuntime`]; in a runtime without I/O tokio panics.
 //! - A client that leaves before `accept` runs is handed over as a connection that reads
 //!   nothing: tokio takes such a client for a connected one.
-//! - On Linux the folder comes from `XDG_RUNTIME_DIR`, with no fallback, and a socket's address
-//!   holds 108 bytes, so a name longer than 85 bytes can fail at `bind` with `ENAMETOOLONG`.
-//!   `since` is read at the accept: the server cannot see a client that waits in the backlog.
+//! - On Linux the folder comes from `XDG_RUNTIME_DIR`, with no fallback, so `EILEEN_DATA_DIR`
+//!   does not move the sockets; and a socket's address holds 108 bytes, so a name longer than
+//!   85 bytes can fail at `bind` with `ENAMETOOLONG`.
 //! - The module logs nothing. Its errors go to the caller, which logs them and raises the
 //!   incident for a pipe that cannot make its next instance.
 
