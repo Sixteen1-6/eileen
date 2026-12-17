@@ -28,7 +28,12 @@
 //! reported. A list that cannot be read or holds nothing changes nothing, so a folder that
 //! vanishes and comes back reports only what changed meanwhile. A root holds a path whose
 //! components start with its own (`Path::starts_with`): `/home/sam/Doc` does not hold
-//! `/home/sam/Documents/a.txt`. With no roots nothing is reported.
+//! `/home/sam/Documents/a.txt`. The components are compared as written, so only plain paths
+//! count: absolute, with no `..` (which the text alone cannot resolve past a symbolic link). A
+//! root that is not plain, the empty one included, holds nothing, and an item that is not plain
+//! is never reported, as a list that another process of the user writes may name
+//! `/home/sam/Documents/../.ssh/id_ed25519`, which leaves its root. With no plain root nothing
+//! is reported.
 //!
 //! # The thread
 //!
@@ -45,7 +50,7 @@ use std::ffi::CStr;
 use std::mem::MaybeUninit;
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt as _;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use eileen_contracts::ids::WallTime;
@@ -246,7 +251,7 @@ impl Watcher {
         let mut fresh = Vec::new();
         // The list is newest first.
         for item in items.into_iter().rev() {
-            if !self.roots.iter().any(|root| Path::new(item.path.get()).starts_with(root)) {
+            if !holds(&self.roots, Path::new(item.path.get())) {
                 continue;
             }
             let path = item.path.get().clone();
@@ -258,6 +263,18 @@ impl Watcher {
         self.known = known;
         fresh
     }
+}
+
+/// Whether `path` is absolute and holds no `..`, so that its components, compared as written,
+/// say where it is.
+fn plain(path: &Path) -> bool {
+    path.is_absolute() && !path.components().any(|part| part == Component::ParentDir)
+}
+
+/// Whether one of `roots` holds `path`: both are plain, and the path's components start with the
+/// root's.
+fn holds(roots: &[PathBuf], path: &Path) -> bool {
+    plain(path) && roots.iter().any(|root| plain(root) && path.starts_with(root))
 }
 
 /// Notes in `batch` what one event asks for: the overflow and a watch taken off the path set
@@ -345,9 +362,13 @@ fn error(errno: Errno) -> FileError {
 
 #[cfg(test)]
 mod tests {
-    use rustix::fs::inotify::ReadFlags;
+    use std::path::{Path, PathBuf};
 
-    use super::{Batch, Role, note};
+    use rustix::fs::inotify::ReadFlags;
+    use rustix::io::Errno;
+
+    use super::{Batch, Role, WATCHING, error, holds, note};
+    use crate::FileError;
 
     /// The list's folder is watch 1, the folder above it watch 2, waiting for `share`.
     fn watches() -> Vec<(i32, Role)> {
@@ -395,5 +416,36 @@ mod tests {
         assert_eq!(asks(7, ReadFlags::IGNORED, None), NOTHING, "a removed watch's last event");
         let list = Some("recently-used.xbel");
         assert_eq!(asks(7, ReadFlags::MOVED_TO, list), NOTHING, "a moved folder's event");
+    }
+
+    #[test]
+    fn a_root_holds_the_plain_paths_whose_components_start_with_its_own() {
+        let documents = [PathBuf::from("/home/sam/Documents/")];
+        let held = |path| holds(&documents, Path::new(path));
+        assert!(held("/home/sam/Documents/a.txt"), "a file under it");
+        assert!(held("/home/sam/Documents/./old//a.txt"), "`.` and `//` change no component");
+        assert!(!held("/home/sam/Documents2/a.txt"), "a folder whose name only starts with it");
+        assert!(!held("/home/sam/Documents/../.ssh/id_ed25519"), "`..` leaves it");
+        assert!(!held("/home/sam/Documents/x/../a.txt"), "nor resolved where it stays");
+        assert!(!held("home/sam/Documents/a.txt"), "a relative path");
+        // The empty root's components, none, start every path's.
+        let unplain = ["", "home/sam", "/home/sam/Music/.."].map(PathBuf::from);
+        for path in ["/home/sam/.ssh/id_ed25519", "/home/sam/Music/a.flac", "/home/sam/a.txt"] {
+            assert!(!holds(&unplain, Path::new(path)), "a root that is not plain holds nothing");
+        }
+    }
+
+    #[test]
+    fn a_folder_that_may_not_be_read_is_refused_and_any_other_failure_is_io() {
+        assert_eq!(
+            error(Errno::ACCESS),
+            FileError::Refused { what: WATCHING, reason: "not readable" },
+            "no folder on the list's path may be read"
+        );
+        assert_eq!(
+            error(Errno::NOSPC),
+            FileError::Io { what: WATCHING, detail: Errno::NOSPC.to_string() },
+            "the user's inotify watches used up, with the system's text"
+        );
     }
 }

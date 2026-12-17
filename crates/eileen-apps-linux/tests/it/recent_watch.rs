@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use eileen_apps_linux::{LinuxRecent, RecentlyUsed};
 use eileen_platform::{RecentItem, RecentSources, Subscription};
+use tokio::time::Instant;
 
 use crate::open::Scratch;
 
@@ -82,9 +83,15 @@ impl Home {
 
     /// A watch of this home's list under [`DOCUMENTS`], and the paths it reports, in order.
     fn watch(&self) -> (Subscription, Receiver<String>) {
+        self.watch_under(&[DOCUMENTS])
+    }
+
+    /// A watch of this home's list under `roots`, and the paths it reports, in order.
+    fn watch_under(&self, roots: &[&str]) -> (Subscription, Receiver<String>) {
         let (seen, reports) = mpsc::sync_channel(64);
         let sink = Box::new(move |item: RecentItem| seen.send(item.path.get().clone()).unwrap());
-        (self.recent().watch(&[DOCUMENTS.to_owned()], sink).unwrap(), reports)
+        let roots: Vec<String> = roots.iter().map(|root| (*root).to_owned()).collect();
+        (self.recent().watch(&roots, sink).unwrap(), reports)
     }
 }
 
@@ -99,13 +106,17 @@ fn each_file_the_list_gains_under_the_roots_is_reported_once_from_the_list_as_it
     let share = home.share();
     let old = ("/home/sam/Documents/old.txt", "2026-12-01T10:00:00Z");
     replace(&share, &[old, ("/home/sam/Downloads/x.zip", "2026-12-01T10:00:00Z")]);
-    let (_watch, reports) = home.watch();
+    // The empty root holds nothing, though its components, none, start every path's, and a
+    // relative one names no folder.
+    let (_watch, reports) = home.watch_under(&[DOCUMENTS, "", "sam/Downloads"]);
+    // Each file but b.txt is older, so a root that held one would report it first.
     replace(
         &share,
         &[
             old,
-            ("/home/sam/Downloads/y.zip", "2026-12-02T10:00:00Z"),
-            ("/home/sam/Documents2/c.txt", "2026-12-02T10:00:00Z"),
+            ("/home/sam/Downloads/y.zip", "2026-12-02T07:00:00Z"),
+            ("/home/sam/Documents2/c.txt", "2026-12-02T08:00:00Z"),
+            ("/home/sam/Documents/../.ssh/id_ed25519", "2026-12-02T09:00:00Z"),
             ("/home/sam/Documents/b.txt", "2026-12-02T10:00:00Z"),
         ],
     );
@@ -113,7 +124,8 @@ fn each_file_the_list_gains_under_the_roots_is_reported_once_from_the_list_as_it
         next(&reports),
         "/home/sam/Documents/b.txt",
         "the new file under the root, not the list as the watch started, nor files beside the \
-         root, nor a folder whose name only starts with the root's"
+         root, nor a folder whose name only starts with the root's, nor a path whose `..` \
+         leaves the root"
     );
     let b = ("/home/sam/Documents/b.txt", "2026-12-02T10:00:00Z");
     replace(&share, &[old, b, ("/home/sam/Documents/d.txt", "2026-12-03T10:00:00Z")]);
@@ -197,11 +209,14 @@ fn a_list_whose_folders_are_not_made_yet_is_watched_from_the_nearest_folder_abov
     assert_eq!(next(&reports), "/home/sam/Documents/first.txt", "the first list GTK writes");
 }
 
-/// Waits, without a clock, until the watch's thread sleeps, which outside its sink it does only
-/// in its read of the inotify descriptor. Each test runs in a process of its own, so the thread
-/// is the only one of its name.
+/// Waits until the watch's thread sleeps, which outside its sink it does only in its read of the
+/// inotify descriptor, and fails past [`WAIT`], as a thread that has ended or never reaches its
+/// read would leave it. Each test runs in a process of its own, so the thread is the only one of
+/// its name.
 fn until_the_watch_waits_for_events() {
+    let deadline = Instant::now() + WAIT;
     loop {
+        assert!(Instant::now() < deadline, "the watch's thread never waited for events");
         for task in fs::read_dir("/proc/self/task").unwrap() {
             let task = task.unwrap().path();
             let named = fs::read_to_string(task.join("comm"))
