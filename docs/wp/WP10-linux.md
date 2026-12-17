@@ -252,6 +252,16 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   is asked again after `TraySettings::retry_after`'s waits (30 s, doubling up to 10 minutes),
   and a new owner of its name at once, which starts the waits over; one registration is under
   way at most, and a call no longer registers again itself.
+- `wp10/conformance-shell-tray-autostart` (feature): the `ShellHost` suite's nine cases of
+  `set_tray`, `register_hotkey`, `watch_input` and `set_run_at_sign_in`, 15 cases in all: on
+  `FakeShellHost`; on `LinuxShell` over the private bus's `GlobalShortcuts` portal fake, which
+  grants every request, and tray watcher fake, with an autostart folder of the stage's own; and
+  in the desktop lane's session, on its real autostart folder, which the stage puts back as it
+  found it. In `logic-linux` `LinuxShell` keeps 13 and leaves 2 unchecked, a chord another app
+  owns (CS14) and physical activity, which it has no source of; each of the seven new cases it
+  keeps reported `Broken` with `LinuxShell` broken in place for it. It finds no WP10 bug; CS13
+  and CS14 are what `FakeShellHost` and the trait's docs lack. It advances BUILD.md 6.12
+  acceptance 2, which stays partial (Acceptance records, below).
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -651,12 +661,16 @@ the user's later changes, on 2026-12-13. Still open:
   doc). The watch reports in the order its reads started, so a player that never answers holds
   back the reports of the players behind it, whose reads go on, until its one bound.
 - The conformance suites (#299): they live in the `-linux` crates' tests until WP0 takes them into
-  `eileen-platform` (CS4 below); `ShellHost`'s `register_hotkey`, `watch_input`, `set_tray` and
-  `set_run_at_sign_in` have no cases yet, the first three needing a consent dialog or a tray
-  watcher the lane's session lacks; the lane checks no display hold, since nothing in its session
-  owns `org.freedesktop.ScreenSaver`; and the unsubscribe case judges what a dropped
-  subscription's sink took by the time a second subscriber had the change, so a break shows unless
-  the dropped watch lags the kept one.
+  `eileen-platform` (CS4 below); `ShellHost`'s case of a chord another app owns is unchecked on
+  every stage (CS13, CS14), and physical activity on both Linux stages, since `LinuxShell` has no
+  source of it; the lane's session runs no tray host and its portal backend no `GlobalShortcuts`,
+  so `set_tray`, `register_hotkey` and `watch_input` are checked against the private bus's fakes
+  alone (`wp10/conformance-shell-tray-autostart`), and a real desktop's check waits for the
+  attended Linux desktop scenarios (LINUX.md section 6); the lane checks no display hold, since
+  nothing in its session owns `org.freedesktop.ScreenSaver`; and the media unsubscribe case
+  judges what a dropped subscription's sink took by the time a second subscriber had the change,
+  so a break shows unless the dropped watch lags the kept one, while the input watch's reads the
+  dropped sink once the kept one has a second edge, caused after it had the first.
 - The `SystemMemory` and `MachineProbe` suites (`wp10/conformance-machine`): `MachineProbe`'s
   display case is unchecked on every Linux stage, since `MachineChanges` reports no display change
   yet and neither a fixture tree nor the lane's runner can plug a display in; on the runner's own
@@ -795,6 +809,15 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     work, its sample queue, deadline, two empty fields and watchers, and the rules themselves are
     checked on the backend stages; the degraded case is unchecked there, since `FakeMachineProbe`
     has no fact to fail to read. What the two traits' docs leave open is CS7 and CS8.
+  - Passes since `wp10/conformance-shell-tray-autostart`: `LinuxShell` runs the whole
+    `ShellHost` suite in `logic-linux` (`eileen-shell-linux::it::conformance::linux`), its tray,
+    hotkey, input watch and sign-in cases over the private bus's `GlobalShortcuts` portal and tray
+    watcher fakes and a scratch autostart folder: 13 of 15 cases kept, a chord another app owns
+    (CS14) and physical activity unchecked, none broken. `FakeShellHost` keeps 12, with the hung
+    tray host, a hotkey's press and another app's chord unchecked (the last two CS13). In the
+    lane's session the sign-in case runs on the session's own autostart folder, written and
+    pending its first run, and the tray, hotkey and input watch cases are unchecked, the session
+    having no tray host and no `GlobalShortcuts`.
   - Missing: the real-service half of `SystemMemory` and `MachineProbe`, whose `linux_session`
     cases are written and pending (L1 under Done when), and of `RecentSources`, which waits for an
     app on the lane that records openings through GTK's recent manager; the launch case's pid
@@ -804,8 +827,10 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     which waits for the owner's answer on #111; the case of `Apps::main_window`, which answers
     `Unavailable` until L2, unchecked on Linux until it is served; the thumbnail case's last
     step, unchecked where the stage writes no thumbnail into its cache, as on both Linux stages;
-    and `ShellHost`'s `register_hotkey`, `watch_input`, `set_tray` and `set_run_at_sign_in`, which
-    have no cases yet.
+    and, of `ShellHost`'s suite, the case of a chord another app owns on every stage (CS13,
+    CS14), physical activity on Linux until `LinuxShell` has a source of it, and the tray, the
+    hotkeys and the input watch against a real desktop, which wait for the attended Linux desktop
+    scenarios.
   - Advanced by: #299, the suites of `MediaSessions` and of `ShellHost`'s toasts, keep-awake and
     lock state, and #452 those of `Apps` and `RecentSources` (LINUX.md section 6). With both, each
     suite runs on three stages:
@@ -832,6 +857,7 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
       thumbnail kept, as CI's do, pending a lane run), which does not count here, since no input
       of the session's reaches it.
     Also `wp10/conformance-machine`, the suites of `SystemMemory` and `MachineProbe` (Passes,
+    above); `wp10/conformance-shell-tray-autostart`, the rest of the `ShellHost` suite (Passes,
     above); `wp10/recent-watch`, which builds `RecentSources::watch` on inotify, its start bounded
     as `recent` is, tested over real folders in `logic-linux`
     (`eileen-apps-linux::it::recent_watch::an_overflowed_queue_reads_the_list_again` among
@@ -1155,6 +1181,16 @@ and queues the sample its state gives, and on `FakeMachineProbe` it sets the loa
 and each change, so a fake that gives back what it was given keeps those cases whatever the rules
 say: there they check the fakes' queue, deadline and watchers. `FakeMachineProbe` cannot run the
 degraded case, since it gives the facts a test sets whole.
+
+The rest of the `ShellHost` suite (`wp10/conformance-shell-tray-autostart`): the tray, the
+hotkeys, the input watch and the sign-in entry found no case that `LinuxShell` or the fake breaks.
+CS13 and CS14 are what the fake and the trait's docs leave the cases to step around; they follow
+CS9 (#466) and CS10 to CS12 (#479).
+
+| Finding | What the suite found | Suggested |
+|---|---|---|
+| CS13 | `FakeShellHost` records each hotkey and gives a test no way to read one or to press its chord, and refuses only a chord registered through itself, so on the fake no case can show a hotkey heard, nor one refused for a chord another app owns. `ShellHost` itself hands no press to anyone: no method takes a sink for it (Still open, above), so a stage reads a press where its implementation reports it, `LinuxShell::with_events` on Linux | The fake takes a press of a chord from a test and reports the hotkey's id to a sink the test reads, and takes a chord as another app's; the trait says where a press goes. Until then both hotkey cases are unchecked on the fake, with `FIXME(CS13)` |
+| CS14 | `register_hotkey` "fails if another app owns the chord", which no Linux desktop lets it do: the `GlobalShortcuts` portal settles a clash in its dialog and tells the app nothing, so `LinuxShell` answers `Ok` (LINUX.md section 4) | The doc says that a desktop which settles a clash itself answers `Ok`, the user's choice reaching the implementation's own report of what is bound (`LinuxShellEvent::ShortcutsBound` on Linux). Until then the case is unchecked on both Linux stages, with `FIXME(CS14)` |
 
 For WP2, from building the Linux forms of the pipes on `main` (`wp10/ipc-linux-pipes`, D86),
 on the interface #213 and #438 merged with: what the code shows of the points above, and two
