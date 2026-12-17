@@ -282,42 +282,54 @@ pub fn final_path_follows_a_chain_of_links_to_the_file<S: PathStage>(stage: &mut
     })
 }
 
-/// `final_path` of `full_path`'s answer, the classifier's order (section 2.12), is the final path
-/// of the file the path names. After a link, a `..` applied by name, as `GetFullPathNameW` and
-/// Node's `path.resolve` apply it, and one the kernel applies in the link's target, as Linux's
-/// `open` does, can reach two files (LINUX.md section 5, "Two readings of `..`"). Where every
-/// program reaches one file the answer is its final path; where they reach two it is no final
-/// path, since one name would class the other file under it.
+/// `final_path` of `full_path`'s answer, the classifier's order (section 2.12), never names a
+/// file other than one a program that opens the path reaches. After a link, a `..` applied by
+/// name, as `GetFullPathNameW` and Node's `path.resolve` apply it, and one the kernel applies in
+/// the link's target, as Linux's `open` does, reach two files where the link's target is in
+/// another folder than the link, and one where it is in the same (LINUX.md section 5, "Two
+/// readings of `..`"). The trait's docs say nothing of a `..` after a link, since `full_path`
+/// removes every `..` on Windows (finding CS12), so the case holds to what LINUX.md section 5
+/// gives: where programs reach two files the answer is `Refused`, since one name would class the
+/// other file under it; where they reach one it is that file's final path, or `Refused`, since a
+/// probe may refuse every `..` that removes a link by name without comparing the two readings,
+/// as `LinuxPathProbe` does, and a caller treats a refused path as one it cannot classify (the
+/// trait's doc). Never another file, and never another error.
 pub fn final_path_after_dot_dot_names_the_file_every_program_reaches<S: PathStage>(
     stage: &mut S,
 ) -> Verdict {
     verdict(|| {
-        let inner = stage.folder("dotdot/far/inner")?;
-        stage.file("dotdot/notes.txt")?;
-        stage.file("dotdot/far/notes.txt")?;
-        stage.link("dotdot/link", &inner)?;
-        let path = stage.path("dotdot/link/../notes.txt");
-        let reached = stage.reached_by(&path)?;
-        let full = stage.probe().full_path(&path).map_err(failed("full_path"))?;
-        let answer = stage.probe().final_path(&full, WITHIN);
-        match reached.as_slice() {
-            [one] => check(answer == Ok(found(one, &[])), || {
-                format!("final_path of {path} answered {answer:?}, where programs reach {one}")
-            }),
-            _ => check(answer.is_err(), || {
-                format!(
-                    "final_path of {path} answered {answer:?}, where programs reach {reached:?}"
-                )
-            }),
+        // The link's target beside the link, so both readings reach `same/notes.txt`; and in a
+        // folder below, so the kernel reaches `split/far/notes.txt` and Node `split/notes.txt`.
+        for (folder, target) in [("dotdot/same", "inner"), ("dotdot/split", "far/inner")] {
+            let inner = stage.folder(&format!("{folder}/{target}"))?;
+            stage.file(&format!("{folder}/notes.txt"))?;
+            stage.file(&format!("{folder}/far/notes.txt"))?;
+            stage.link(&format!("{folder}/link"), &inner)?;
+            let path = stage.path(&format!("{folder}/link/../notes.txt"));
+            let reached = stage.reached_by(&path)?;
+            let full = stage.probe().full_path(&path).map_err(failed("full_path"))?;
+            let answer = stage.probe().final_path(&full, WITHIN);
+            match reached.as_slice() {
+                [one] => check(answer == Ok(found(one, &[])) || refused(&answer), || {
+                    format!("final_path of {path} answered {answer:?}, where programs reach {one}")
+                })?,
+                _ => check(refused(&answer), || {
+                    format!(
+                        "final_path of {path} answered {answer:?}, where programs reach {reached:?}"
+                    )
+                })?,
+            }
         }
+        Ok(())
     })
 }
 
 /// `final_path`: "the parts after it that do not" exist, which `FinalPath::missing` holds "as
 /// written, outermost first". Two missing parts under a folder, written so and through a link to
 /// the folder, answer the folder's final path and the two names. There, `link_names` ("every name
-/// of an existing file") and `shortcut_target` find no file, which is `PlatformError::NotFound`:
-/// "the window, element, app or file is gone or never existed".
+/// of an existing file"), `short_path` ("the short (8.3) form of an existing path") and
+/// `shortcut_target` find no file, which is `PlatformError::NotFound`: "the window, element, app
+/// or file is gone or never existed".
 pub fn final_path_of_a_missing_file_names_its_deepest_existing_part_and_the_rest<S: PathStage>(
     stage: &mut S,
 ) -> Verdict {
@@ -333,6 +345,8 @@ pub fn final_path_of_a_missing_file_names_its_deepest_existing_part_and_the_rest
             })?;
             let answer = stage.probe().link_names(&path, WITHIN);
             check(not_found(&answer), || format!("link_names of {path} answered {answer:?}"))?;
+            let answer = stage.probe().short_path(&path, WITHIN);
+            check(not_found(&answer), || format!("short_path of {path} answered {answer:?}"))?;
             let answer = stage.probe().shortcut_target(&path, WITHIN);
             check(not_found(&answer), || format!("shortcut_target of {path} answered {answer:?}"))?;
         }

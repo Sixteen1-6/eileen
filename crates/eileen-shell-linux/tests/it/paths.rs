@@ -498,7 +498,6 @@ fn short_path_refuses_what_the_walk_refuses_and_is_none_for_the_rest() {
     let short = |path: &str| probe.short_path(path, SOON);
     assert_eq!(short(&tree.at("a/f")), Ok(None), "a file");
     assert_eq!(short(&tree.at("a")), Ok(None), "a folder");
-    assert_eq!(short(&tree.at("a/none/x")), Ok(None), "a missing part");
     assert_eq!(short("/proc/self/environ"), Ok(None), "a process's folder, unopened");
     let kernel = Err(PlatformError::Refused { what: "path", reason: "in /proc, /sys or /dev" });
     assert_eq!(short("/dev/null"), kernel, "a device");
@@ -510,6 +509,24 @@ fn short_path_refuses_what_the_walk_refuses_and_is_none_for_the_rest() {
     assert_eq!(answer, Err(PlatformError::Refused { what: "path", reason }), "a user's mount");
     let relative = Err(PlatformError::Refused { what: "path", reason: "not an absolute path" });
     assert_eq!(short("a/f"), relative, "a relative path");
+}
+
+/// The trait's `short_path` is "The short (8.3) form of an existing path", so a path with a
+/// missing part is `NotFound`, as `link_names` and `shortcut_target` answer it and as Windows'
+/// `GetShortPathNameW` fails for it; through a link too.
+#[test]
+fn short_path_of_a_path_with_a_missing_part_is_not_found() {
+    let tree = Tree::new("short_missing");
+    tree.folder("a").file("a/f");
+    tree.link("l", &tree.at("a"));
+    let probe = LinuxPathProbe::system();
+    let gone = Err(PlatformError::NotFound { what: "path" });
+    for (rel, what) in [("a/none", "a missing file"), ("a/none/x", "a missing folder's file")] {
+        assert_eq!(probe.short_path(&tree.at(rel), SOON), gone, "{what}");
+    }
+    assert_eq!(probe.short_path(&tree.at("a/f/x"), SOON), gone, "a part under a file");
+    assert_eq!(probe.short_path(&tree.at("l/none"), SOON), gone, "through a link");
+    assert_eq!(probe.short_path(&tree.at("l/f"), SOON), Ok(None), "and what is there, through it");
 }
 
 #[test]

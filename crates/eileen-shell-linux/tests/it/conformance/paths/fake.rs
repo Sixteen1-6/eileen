@@ -128,6 +128,7 @@ impl PathStage for OnTheFake {
         if !missing.is_empty() {
             let gone = PlatformError::NotFound { what: "path" };
             self.probe.set_link_names(&full, Err(gone.clone()));
+            self.probe.set_short_path(&full, Err(gone.clone()));
             self.probe.set_shortcut_target(&full, Err(gone));
         }
         if existing != full {

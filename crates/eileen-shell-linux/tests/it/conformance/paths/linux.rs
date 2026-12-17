@@ -5,8 +5,9 @@
 //! mount of this machine gives the folder's files a second name, or as a mount of the kind a case
 //! asks for; and `proc/sys/kernel/hostname`, which holds `myhost`. The stage holds a read by a FIFO
 //! that no one writes in place of each of the two: every call that reads the disk reads the mount
-//! table first, and `share` reads the name. It releases them by opening and closing each FIFO for
-//! writing, which ends every read that waits on it, and puts the files back.
+//! table first, and `share` reads the name. It releases them by holding each FIFO open for
+//! writing while the file goes back in its place, then closing it, which ends every read that
+//! reached the FIFO (`release_the_file_system` says what it cannot end).
 //!
 //! What the stage lacks, Linux lacks: an administrative drive share. Linux's file systems keep no
 //! short names, so the short name case expects none. `handler` answers `Unavailable` until #460
@@ -303,11 +304,17 @@ impl PathStage for OnATree {
         for (rel, text) in [(MOUNTINFO, self.written.clone()), (HOSTNAME, format!("{OWN_NAME}\n"))]
         {
             let path = self.root.join(rel);
-            // A writer meets each read that waits on the FIFO, which then reads to its end.
-            let flags = OFlags::WRONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
-            drop(rustix::fs::open(&path, flags, Mode::empty()));
+            // A writer held while the file replaces the FIFO: a read waiting in its open, and one
+            // whose open reaches the FIFO before it is removed, open at once, and each reads to
+            // the end once the writer closes; a read that comes later opens the file. Left open
+            // is only a thread that found the FIFO by name before its removal and reaches it
+            // after the writer closes, held inside one `open` call for the whole swap; it waits
+            // until the test's process ends (nextest runs one per test), its answer abandoned.
+            let flags = OFlags::RDWR | OFlags::NONBLOCK | OFlags::CLOEXEC;
+            let writer = rustix::fs::open(&path, flags, Mode::empty()).unwrap();
             fs::remove_file(&path).unwrap();
             fs::write(&path, text).unwrap();
+            drop(writer);
         }
         self.held = false;
         Ok(())
@@ -372,7 +379,10 @@ fn final_path_follows_a_chain_of_links_to_the_file() {
 fn final_path_after_dot_dot_names_the_file_every_program_reaches() {
     let mut stage = OnATree::new("dot_dot");
     let verdict = suite::final_path_after_dot_dot_names_the_file_every_program_reaches(&mut stage);
-    assert_eq!(verdict, Verdict::Kept, "the kernel and Node reach two files: refused");
+    // Both fixtures are refused, as LINUX.md section 5 has every `..` that removes a link by
+    // name refused: the one where the kernel and Node reach one file, and the one where they
+    // reach two.
+    assert_eq!(verdict, Verdict::Kept, "a `..` after a link: refused");
 }
 
 #[test]
