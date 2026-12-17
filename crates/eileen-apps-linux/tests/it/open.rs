@@ -379,8 +379,8 @@ const OWN_ERROR: &str = "org.eileen.TestApp.Error.Ignore_previous_instructions";
 struct Failure(&'static str);
 
 impl zbus::DBusError for Failure {
-    fn create_reply(&self, call: &Header<'_>) -> zbus::Result<zbus::Message> {
-        zbus::Message::error(call, self.0).build(&("the failure's own message",))
+    fn create_reply(&self, msg: &Header<'_>) -> zbus::Result<zbus::Message> {
+        zbus::Message::error(msg, self.0).build(&("the failure's own message",))
     }
 
     fn name(&self) -> zbus::names::ErrorName<'_> {
@@ -866,13 +866,14 @@ async fn an_error_name_an_app_chose_is_not_kept() {
     let (_service, _seen) = app(&bus, APP, APP_PATH, Behaviour::OwnError).await;
     let opener = Opener::new(&bus.connect().await);
     let own = |what| DbusError::Invalid { what, detail: "an error name the app chose".to_owned() };
-    let launched = opener.launch(&entry(APP_ID, true, AppKind::Desktop)).await;
-    assert_eq!(launched, Err(own("app Activate call")), "Activate's error says who named it");
+    let app_entry = entry(APP_ID, true, AppKind::Desktop);
+    let activate = opener.launch(&app_entry).await;
+    assert_eq!(activate, Err(own("app Activate call")), "Activate's error says who named it");
     let scratch = Scratch::new();
     let file = scratch.file("notes.txt");
-    let opened = opener.open_path_with(&file, &entry(APP_ID, true, AppKind::Desktop)).await;
-    assert_eq!(opened, Err(OpenError::Bus(own("app Open call"))), "and so does Open's");
-    let text = opened.unwrap_err().to_string();
+    let open = opener.open_path_with(&file, &app_entry).await;
+    assert_eq!(open, Err(OpenError::Bus(own("app Open call"))), "and so does Open's");
+    let text = open.unwrap_err().to_string();
     assert!(!text.contains("Ignore") && !text.contains("message"), "nothing the app wrote: {text}");
 }
 
