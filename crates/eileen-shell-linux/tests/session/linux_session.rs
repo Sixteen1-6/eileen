@@ -1,8 +1,8 @@
 //! The shell crate on the session's real services: `ShellHost` through `LinuxShell`, the
-//! conformance suites of `ShellHost`, `SystemMemory` and `MachineProbe` (`conformance`), the
-//! clients behind `LinuxShell` where the trait does not show what they did, and `MachineProbe`
-//! through `LinuxMachineProbe`. On the system bus: logind, `UPower`
-//! and power-profiles-daemon; on the session bus: the notification server and the Inhibit portal;
+//! conformance suites of `ShellHost`, `SystemMemory`, `MachineProbe` and `PathProbe`
+//! (`conformance`), the clients behind `LinuxShell` where the trait does not show what they did,
+//! and `MachineProbe` through `LinuxMachineProbe`. On the system bus: logind, `UPower` and
+//! power-profiles-daemon; on the session bus: the notification server and the Inhibit portal;
 //! and the session's autostart folder, where the conformance stage puts back the entry it found.
 //! What the tests share: the shell they test, a runtime of the test's own with a connection to the
 //! system bus, to see what logind did, and a guard that sets the power profile back.

@@ -5,7 +5,8 @@
 //! test's own connection, and switches battery saver as a desktop's power menu does, with
 //! power-profiles-daemon's `ActiveProfile`; it sets back the profile it found when it drops, a
 //! panicking test's included (best effort, as `ProfileBack`). What it lacks the runner lacks: a
-//! read it can hold, a fact it can hide, a CPU load of its own, a battery, and a display.
+//! read it can hold, a fact it can hide, a CPU load of its own, a battery, and a display; and it
+//! takes no program's hold on the daemon, which the OS's switch of battery saver would be.
 
 use std::path::Path;
 
@@ -35,6 +36,8 @@ const NO_LOAD: &str = "a CPU load of the stage's making: the runner's CPU runs w
 const ON_MAINS: &str = "a move between mains and battery power: the runner is a virtual machine on \
                         mains power";
 const NO_DISPLAY: &str = "a display to plug in: the lane's weston runs headless";
+const NO_OS_SWITCH: &str = "a switch of battery saver without its user: the stage takes no hold on \
+                            the session's power-profiles-daemon";
 
 /// `LinuxMachineProbe` on the runner's machine, and the test's own connection to the system bus.
 struct ThisMachine {
@@ -114,6 +117,10 @@ impl MachineStage for ThisMachine {
         Ok(())
     }
 
+    fn battery_saver_by_the_os(&mut self, _on: bool) -> Result<(), Lacks> {
+        Err(Lacks(NO_OS_SWITCH))
+    }
+
     fn plug_a_display(&mut self) -> Result<(), Lacks> {
         Err(Lacks(NO_DISPLAY))
     }
@@ -173,6 +180,13 @@ fn watch_reports_a_power_source_change_once() {
 fn watch_reports_a_battery_saver_change_once() {
     let found = suite::watch_reports_a_battery_saver_change_once(&mut ThisMachine::new());
     judged(&found, &Verdict::Unchecked(ON_MAINS));
+}
+
+#[test]
+fn the_facts_show_a_battery_saver_change_watch_reported() {
+    let mut stage = ThisMachine::new();
+    let found = suite::the_facts_show_a_battery_saver_change_watch_reported(&mut stage);
+    judged(&found, &Verdict::Unchecked(NO_OS_SWITCH));
 }
 
 #[test]

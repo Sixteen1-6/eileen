@@ -11,7 +11,7 @@
 //! was asked for that offers the key's trigger, which it names itself, and it reads a tray item's
 //! menu ids by clicking each item. What `LinuxShell` hears of a press or a click reaches the
 //! shell's events, where the stage reads it, since no `ShellHost` method returns it. What the stage
-//! lacks: another app that owns a chord, since the portal settles a clash in its dialog (CS14 in
+//! lacks: another app that owns a chord, since the portal settles a clash in its dialog (CS16 in
 //! docs/wp/WP10-linux.md), and physical activity, which `LinuxShell` has no source of yet.
 
 use std::fs;
@@ -385,7 +385,7 @@ fn register_hotkey_hears_a_press_of_its_chord() {
 fn register_hotkey_fails_for_a_chord_another_app_owns() {
     let mut stage = OnFakeServices::new();
     let verdict = suite::register_hotkey_fails_for_a_chord_another_app_owns(&mut stage);
-    // FIXME(CS14): LinuxShell answers `Ok` for such a chord, since the desktop settles the clash.
+    // FIXME(CS16): LinuxShell answers `Ok` for such a chord, since the desktop settles the clash.
     assert_eq!(verdict, Verdict::Unchecked(NO_OTHER_APP), "the portal grants every shortcut");
 }
 

@@ -2,7 +2,7 @@
 //! session locks only through `lock_workstation` and never unlocks (finding CS2 in
 //! docs/wp/WP10-linux.md), so the stage locks it that way. It shows its tray to no other
 //! process, and records its hotkeys with no way to press one or to give another app a chord
-//! (CS13), so the cases that need those are unchecked; the stage hands the input watchers the
+//! (CS15), so the cases that need those are unchecked; the stage hands the input watchers the
 //! user's input through the fake's own `send_input`.
 
 use std::time::Duration;
@@ -17,7 +17,7 @@ use super::verdict::{Lacks, Verdict};
 const NEVER_UNLOCKS: &str = "an unlock: FakeShellHost's session never unlocks once locked";
 /// What the fake lacks for the tray's deadline.
 const NO_TRAY_HOST: &str = "a tray host to hang: FakeShellHost shows its tray to no other process";
-/// What the fake lacks for its hotkeys (CS13).
+/// What the fake lacks for its hotkeys (CS15).
 const NO_PRESS: &str = "a press: FakeShellHost records its hotkeys and cannot be pressed";
 const NO_OTHER_APP: &str =
     "another app's chord: FakeShellHost refuses only a chord registered through itself";
@@ -160,7 +160,7 @@ fn set_tray_answers_within_its_deadline_while_the_host_hangs() {
 #[test]
 fn register_hotkey_hears_a_press_of_its_chord() {
     let verdict = suite::register_hotkey_hears_a_press_of_its_chord(&mut OnTheFake::default());
-    // FIXME(CS13): checked once the fake can be pressed.
+    // FIXME(CS15): checked once the fake can be pressed.
     assert_eq!(verdict, Verdict::Unchecked(NO_PRESS), "the chord is registered, and unpressed");
 }
 
@@ -168,7 +168,7 @@ fn register_hotkey_hears_a_press_of_its_chord() {
 fn register_hotkey_fails_for_a_chord_another_app_owns() {
     let mut stage = OnTheFake::default();
     let verdict = suite::register_hotkey_fails_for_a_chord_another_app_owns(&mut stage);
-    // FIXME(CS13): checked once the fake can be given another app's chord.
+    // FIXME(CS15): checked once the fake can be given another app's chord.
     assert_eq!(verdict, Verdict::Unchecked(NO_OTHER_APP), "no other app to take the chord");
 }
 
@@ -188,7 +188,7 @@ fn watch_input_takes_physical_activity() {
 fn watch_input_takes_nothing_but_the_dictation_key_and_activity() {
     let mut stage = OnTheFake::default();
     let verdict = suite::watch_input_takes_nothing_but_the_dictation_key_and_activity(&mut stage);
-    // FIXME(CS13): checked once the fake can be pressed.
+    // FIXME(CS15): checked once the fake can be pressed.
     assert_eq!(verdict, Verdict::Unchecked(NO_PRESS), "the key's Down taken, the chord unpressed");
 }
 
