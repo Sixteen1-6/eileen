@@ -98,6 +98,8 @@ use other as sys;
 use win as sys;
 
 pub(crate) use jobs::JobEntry;
+#[cfg(target_os = "linux")]
+pub(crate) use jobs::Leader;
 pub use jobs::{JobKey, Jobs, PeerFacts};
 
 /// The longest pipe name [`PipeServer::bind`] and [`PipeConn::connect`] take, in bytes. Windows
@@ -198,7 +200,7 @@ impl Moment {
     }
 
     /// The moment `filetime`, for a test that compares it with a process's creation time.
-    #[cfg(all(windows, test))]
+    #[cfg(all(any(windows, target_os = "linux"), test))]
     pub(crate) const fn from_filetime(filetime: u64) -> Self {
         Self(filetime)
     }
@@ -410,7 +412,7 @@ impl Peer {
     /// The full path of its executable, or `None` when the path is not valid Unicode, which
     /// no Eileen binary's path is.
     #[cfg_attr(
-        not(windows),
+        not(any(windows, target_os = "linux")),
         expect(
             clippy::missing_const_for_fn,
             reason = "it could be const only where it is not built"
@@ -423,7 +425,7 @@ impl Peer {
     /// Its image, the keys of the registry's jobs it is in, and whether it is in any of them
     /// (`IsProcessInJob` against each job `jobs` holds now).
     #[cfg_attr(
-        not(windows),
+        not(any(windows, target_os = "linux")),
         expect(
             clippy::missing_const_for_fn,
             reason = "it could be const only where it is not built"
@@ -439,15 +441,16 @@ impl Peer {
 /// OS lists no such connection, which a client that already closed leaves. Open the answer
 /// with [`Peer::open`] and the moment the connection was accepted.
 #[cfg_attr(
-    not(windows),
+    not(any(windows, target_os = "linux")),
     expect(clippy::missing_const_for_fn, reason = "it could be const only where it is not built")
 )]
 pub fn tcp_client_pid(local: SocketAddrV4, peer: SocketAddrV4) -> Result<Option<u32>, IpcError> {
     sys::tcp_client_pid(local, peer)
 }
 
-/// Whether the file at `path` has a protected DACL that grants only the current user.
-#[cfg(all(windows, test))]
+/// Whether the file at `path` has a protected DACL that grants only the current user. On Linux:
+/// whether it is the user's, with nothing for group or others and no access ACL.
+#[cfg(all(any(windows, target_os = "linux"), test))]
 pub(crate) fn file_grants_only_user(path: &Path) -> Result<bool, IpcError> {
     sys::file_grants_only_user(path)
 }
@@ -457,7 +460,7 @@ pub(crate) fn file_grants_only_user(path: &Path) -> Result<bool, IpcError> {
 /// `path`, so a token never sits in a file with inherited access, and a reader sees the old
 /// file or the new one, never part of one.
 #[cfg_attr(
-    not(windows),
+    not(any(windows, target_os = "linux")),
     expect(clippy::missing_const_for_fn, reason = "it could be const only where it is not built")
 )]
 pub fn write_user_only(path: &Path, bytes: &[u8]) -> Result<(), IpcError> {
