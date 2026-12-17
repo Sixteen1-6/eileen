@@ -122,7 +122,7 @@ pub use notifications::{
     NotificationCapabilities, NotificationCloseReason, NotificationEvent, NotificationEvents,
     NotificationId, NotificationServer, NotificationServerInfo, Notifier, NotifierSettings,
 };
-pub use paths::LinuxPathProbe;
+pub use paths::{LinuxPathProbe, XdgFolders};
 pub use pressure::{LinuxSystemMemory, MIN_RATE_INTERVAL_MS};
 pub use probe::{LinuxMachineProbe, default_data_dir};
 pub use root::SysRoot;

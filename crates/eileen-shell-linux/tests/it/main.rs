@@ -7,8 +7,8 @@
 //! fake daemons there too; the `GlobalShortcuts` client against a fake portal; the tray as a host
 //! reads it, with a fake watcher; `ShellHost` through `LinuxShell` on a bridge to that bus,
 //! against the same fakes; the local time zone under a root of each test's own; and the path probe
-//! over real trees in folders a guard removes. Linux only, as the crate is. Each module is
-//! `cfg(test)`, so clippy holds it to the test rules
+//! and its handlers over real trees and fixture XDG folders in folders a guard removes. Linux
+//! only, as the crate is. Each module is `cfg(test)`, so clippy holds it to the test rules
 //! (`clippy.toml`'s test allowances and `tests_outside_test_module`).
 
 #![cfg(target_os = "linux")]
@@ -19,6 +19,8 @@ mod autostart;
 mod codeowners;
 #[cfg(test)]
 mod fuzz_corpus;
+#[cfg(test)]
+mod handlers;
 #[cfg(test)]
 mod keep_awake;
 #[cfg(test)]

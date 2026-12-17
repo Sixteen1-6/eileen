@@ -17,8 +17,8 @@
 //!   buses, or a session connection of the job's own), within a `Deadline` ([`Bridge::call`]) or
 //!   behind a `Subscription` ([`Bridge::watch`]); [`DEFAULT_DEADLINE`] for a call with none;
 //!   [`bounded`], file reads that a mount can hold, on a thread of their own within a deadline;
-//!   [`keyfile`], the desktop entry format; and, behind the `private-bus` feature, `testing`: the
-//!   private and silent buses, and fakes.
+//!   [`keyfile`], the desktop entry format, with MIME types for keys in `mimeapps.list`; and,
+//!   behind the `private-bus` feature, `testing`: the private and silent buses, and fakes.
 //!
 //! # Does not own
 //!

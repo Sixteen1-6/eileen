@@ -4,7 +4,8 @@
 //! Eileen reads the format itself: the `freedesktop-desktop-entry` crate is MPL-2.0, which
 //! `deny.toml` does not allow (docs/LINUX.md section 4). `eileen-apps-linux` reads its app index
 //! with it and owns its fuzz target, `desktop_entry`; `eileen-shell-linux` reads a desktop
-//! entry's target with it.
+//! entry's target with it, and `mimeapps.list` and `mimeinfo.cache`, whose keys are MIME types
+//! ([`Keys::MimeTypes`]).
 
 /// One `Key[locale]=value` line of a group.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +33,27 @@ impl KeyFile {
     }
 }
 
+/// Which keys a file's lines may have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keys {
+    /// A desktop entry's, as the specification allows them: ASCII letters, digits and `-`.
+    Entry,
+    /// MIME types, as `mimeapps.list` and `mimeinfo.cache` key their lines (`image/svg+xml`,
+    /// `x-scheme-handler/https`): a desktop entry's characters, `/`, and the rest of RFC 6838's
+    /// name characters, `!#$&^_.+`.
+    MimeTypes,
+}
+
+impl Keys {
+    /// Whether `byte` may be part of a key.
+    const fn allows(self, byte: u8) -> bool {
+        byte.is_ascii_alphanumeric()
+            || byte == b'-'
+            || (matches!(self, Self::MimeTypes)
+                && matches!(byte, b'/' | b'!' | b'#' | b'$' | b'&' | b'^' | b'_' | b'.' | b'+'))
+    }
+}
+
 /// Parses a desktop entry file. `None` when a line before the first group, a group name the
 /// format does not allow, or a line that is neither a group header, a `Key=Value` line, a
 /// comment nor blank, makes it malformed.
@@ -43,6 +65,13 @@ impl KeyFile {
 /// otherwise.
 #[must_use]
 pub fn parse(text: &str) -> Option<KeyFile> {
+    parse_keys(text, Keys::Entry)
+}
+
+/// [`parse`] for a file whose keys are of the kind `keys` names: a key with any other character
+/// makes the file malformed.
+#[must_use]
+pub fn parse_keys(text: &str, keys: Keys) -> Option<KeyFile> {
     let mut file = KeyFile::default();
     for line in text.lines() {
         let line = line.trim_ascii_start();
@@ -66,7 +95,7 @@ pub fn parse(text: &str) -> Option<KeyFile> {
             Some((key, rest)) => (key, Some(rest.strip_suffix(']')?.to_owned())),
             None => (key, None),
         };
-        if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        if key.is_empty() || !key.bytes().all(|byte| keys.allows(byte)) {
             return None;
         }
         lines.push(Line { key: key.to_owned(), locale, raw: value.trim_ascii_start().to_owned() });
@@ -190,7 +219,7 @@ pub fn localized<'l>(lines: &'l [Line], key: &str, locales: &[String]) -> Option
 mod tests {
     use proptest::prelude::*;
 
-    use super::{list, locale_keys, localized, messages_locale, parse, unescape};
+    use super::{Keys, list, locale_keys, localized, messages_locale, parse, parse_keys, unescape};
 
     const FILE: &str = "# A comment\n[Desktop Entry]\nType=Application\nName=Calculator\n\
                         Name[de]=Taschenrechner\nName[pt_BR]=Calculadora\n  Exec = gnome-calculator\n\
@@ -218,6 +247,30 @@ mod tests {
         assert!(parse("[]\nName=x\n").is_none(), "an empty group name");
         assert!(parse("[Desktop\u{1}Entry]\n").is_none(), "a control character in a group name");
         assert!(parse("[Desktop Action \u{d6}ffnen]\n").is_some(), "beyond ASCII, as GLib allows");
+    }
+
+    #[test]
+    fn mime_type_keys_parse_only_in_their_own_mode() {
+        let text = "[Default Applications]\nimage/svg+xml=a.desktop;\n\
+                    application/vnd.ms-excel.sheet.macroEnabled.12=b.desktop\n\
+                    x-scheme-handler/https=c.desktop\napplication/x-zip_compressed=d.desktop\n";
+        let file = parse_keys(text, Keys::MimeTypes).unwrap();
+        let keys: Vec<&str> =
+            file.group("Default Applications").unwrap().iter().map(|l| l.key.as_str()).collect();
+        let expected = [
+            "image/svg+xml",
+            "application/vnd.ms-excel.sheet.macroEnabled.12",
+            "x-scheme-handler/https",
+            "application/x-zip_compressed",
+        ];
+        assert_eq!(keys, expected, "every MIME type, in order");
+        assert!(parse(text).is_none(), "a desktop entry's keys take none of them");
+        for key in ["text/pl ain", "text/plain;x", "text/pl\u{e4}in", "text\\plain", "a/b@c"] {
+            let line = format!("[Added Associations]\n{key}=a.desktop\n");
+            assert!(parse_keys(&line, Keys::MimeTypes).is_none(), "{key:?} is no MIME type");
+        }
+        let entry = parse_keys("[Desktop Entry]\nName[de]=x\n", Keys::MimeTypes).unwrap();
+        assert_eq!(entry.groups[0].1[0].locale.as_deref(), Some("de"), "a locale still parses");
     }
 
     #[test]
@@ -275,6 +328,14 @@ mod tests {
     }
 
     proptest! {
+        #[test]
+        fn parsing_any_text_in_either_mode_never_panics(text in any::<String>()) {
+            let entry = parse(&text);
+            let mime = parse_keys(&text, Keys::MimeTypes);
+            // Every key a desktop entry may have is a MIME type key too.
+            prop_assert!(entry.is_none() || mime.is_some());
+        }
+
         #[test]
         fn a_list_splits_what_an_escaping_join_wrote(
             items in prop::collection::vec(item(), 0..6),
