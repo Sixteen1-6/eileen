@@ -124,7 +124,9 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
 - `wp10/recent-watch` (feature): `LinuxRecent::watch` serves `RecentSources::watch`, reporting
   each file `recently-used.xbel` gains under the roots, or holds at a newer time, once, from
   inotify watches (through `rustix`) on the list's folder and the nearest folder above it, on a
-  named thread that ends when the subscription drops. `thumbnail` still answers `Unavailable`.
+  named thread that ends when the subscription drops. Only absolute paths with no `..` count, as
+  roots and in the list, so the list cannot name a file outside the roots. `thumbnail` still
+  answers `Unavailable`.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -506,8 +508,8 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     which nothing serves on Linux; and `MediaSessions`, `Apps` and `RecentSources` against the
     real services, which no `linux_session` test checks.
   - Advanced by: #111 (draft) for `SecretStore`, which waits for the owner's answer; and
-    `wp10/recent-watch`, which builds `RecentSources::watch` on inotify, tested over real
-    folders in `logic-linux`
+    `wp10/recent-watch`, which builds `RecentSources::watch` on inotify, its start bounded as
+    `recent` is, tested over real folders in `logic-linux`
     (`eileen-apps-linux::it::recent_watch::an_overflowed_queue_reads_the_list_again` among
     them), so a `RecentSources` suite would find two of the trait's three methods served on
     Linux; `thumbnail` still answers `Unavailable`.
@@ -714,6 +716,10 @@ to decide.
   all-year daylight saving rule (`XXX3EDT4,0/0,J365/23`) as standard time for the first hours of
   each year; no zone of 2026c has such a rule, and `zone` keeps daylight saving time all year, as
   tzcode does (#202).
+- std's `Path::starts_with` compares components as written, so `/home/sam/Documents/../.ssh`
+  starts with `/home/sam/Documents`, and the empty path starts every path. `recently-used.xbel`
+  is written by any process of the user and its paths keep their `..`, so the recent files'
+  watch counts only absolute paths with no `..`, as roots and in the list (`wp10/recent-watch`).
 
 ## Decisions to record
 
