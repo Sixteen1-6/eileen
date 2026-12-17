@@ -52,8 +52,8 @@
 //! - Fast command: `cargo nextest run -p eileen-apps-linux`.
 //! - Layers: unit tests for the formats and the MPRIS calls; property tests for the entry lists
 //!   and locale keys; the `desktop_entry` seed corpus as a test; integration tests over
-//!   `tests/fixtures/`, the live session and fakes on the private bus; and the `MediaSessions`
-//!   suite of `tests/conformance/` on the fake, fake players and the lane's mpv (`tests/session/`).
+//!   `tests/fixtures/`, the live session and fakes on the private bus; and the three traits'
+//!   suites (`tests/conformance/`) on their fakes, on fake services and in `tests/session/`.
 //!
 //! # Traps
 //!
