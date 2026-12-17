@@ -17,21 +17,21 @@ const POLYNOMIAL: u32 = 0xedb8_8320;
 
 /// One text chunk: its keyword and its text, as bytes, in Latin-1 for `tEXt`, UTF-8 for `iTXt`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Text<'a> {
+pub(crate) struct Text<'a> {
     /// The keyword, such as `Thumb::URI`.
-    pub(super) keyword: &'a [u8],
+    pub(crate) keyword: &'a [u8],
     /// The text.
-    pub(super) text: &'a [u8],
+    pub(crate) text: &'a [u8],
 }
 
 /// Why a file is not a PNG file whose text can be read.
-pub(super) type Broken = &'static str;
+pub(crate) type Broken = &'static str;
 
 /// The file's `tEXt` chunks and uncompressed `iTXt` chunks, in the file's order, up to its
 /// `IEND`. An item is `Err` and the last when the file is not a PNG file, a chunk claims more
 /// bytes than PNG allows or than the file has left, a chunk's CRC does not match, a text
 /// chunk's layout is broken, or the file ends before `IEND`.
-pub(super) fn texts(file: &[u8]) -> impl Iterator<Item = Result<Text<'_>, Broken>> {
+pub(crate) fn texts(file: &[u8]) -> impl Iterator<Item = Result<Text<'_>, Broken>> {
     // The chunks left, or why there are none; `None` once the walk has ended.
     let mut walk = Some(file.strip_prefix(SIGNATURE).ok_or("not a PNG file"));
     std::iter::from_fn(move || {
@@ -113,7 +113,7 @@ fn until_nul(bytes: &[u8]) -> Result<(&[u8], &[u8]), Broken> {
 }
 
 /// The CRC of a chunk's type and data, as PNG computes it (its section 5.5).
-pub(super) fn crc32(kind: [u8; 4], data: &[u8]) -> u32 {
+pub(crate) fn crc32(kind: [u8; 4], data: &[u8]) -> u32 {
     let mut crc = u32::MAX;
     for &byte in kind.iter().chain(data) {
         crc ^= u32::from(byte);

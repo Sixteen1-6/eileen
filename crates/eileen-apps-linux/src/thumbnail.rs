@@ -37,7 +37,7 @@
 //! and image data beyond what the header claims does not make the picture bigger.
 
 mod md5;
-mod png;
+pub(crate) mod png;
 
 use std::fs::{self, File};
 use std::io::{Cursor, Read as _};
