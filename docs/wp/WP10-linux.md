@@ -243,6 +243,29 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   loses its owner, the holder closes the dead session and binds the set again in a new one,
   once per restart, reporting the answer as `ShortcutsBound`, or waits for the portal's next
   owner when the portal went with its backend. Advances no acceptance item.
+- `wp10/tray-watcher-retry` (fix): the tray holder keeps `set_tray` quick while the watcher
+  stalls, and asks a watcher that turned the item down again (#110's and #122's). A call waits
+  for a registration under way only until it stalls, half a second after it started, then
+  answers `Unavailable` as soon as its state is shown, as while no watcher has the item
+  (`ShellHost::set_tray`'s doc, "Shows the tray state.", names no other answer for that state);
+  the registration goes on, and a late answer stands. A watcher that refused or did not answer
+  is asked again after `TraySettings::retry_after`'s waits (30 s, doubling up to 10 minutes),
+  and a new owner of its name at once, which starts the waits over; one registration is under
+  way at most, and a call no longer registers again itself.
+- `wp10/bus-connect-bound` (fix): every bus connect the `-linux` crates make, through
+  `eileen-dbus-linux`'s `session_bus`, `system_bus`, their `_within` forms, `bus_at_within` and
+  the bridge's `Buses`, ends within its connection's method timeout, the socket's connect, the
+  SASL handshake and `Hello` included, which zbus bounds not, as `DeadlineExceeded` naming the
+  bus, with its socket closed; the accessibility bus's within its call timeout. The holders that
+  bound their connects themselves keep a bus whose own bound passed first late, not absent. It
+  keeps acceptance 2's backends to BUILD.md section 2.1's rule 2 and closes no item.
+- `wp10/mpris-listing-bound` (fix): `MprisSessions::sessions` ends within one method timeout as
+  a whole, the names, then every player's owner and read at the same time, so an owner the bus
+  never gives leaves out only that player and `LinuxMedia::sessions` answers within its deadline;
+  the watch's listing asks for the owners at once within the same bound, and the watch reports
+  each read as it finishes, so a player that never answers holds back no other player's change.
+  It advances no acceptance item: `LinuxMedia` still passes the `MediaSessions` suite (acceptance
+  2), and the new cases sit beside `MprisSessions`' other tests, since neither rule is the trait's.
 - `wp10/ipc-linux-fuzz` (feature), for #463's caller checks: the fuzz targets
   `linux_proc_stat` and `linux_sock_diag` of their two parsers of untrusted input, through a
   hidden `fuzz_entry` module of `eileen-supervisor` built on Linux only (D86 gives WP10 the
@@ -581,11 +604,12 @@ the user's later changes, on 2026-12-13. Still open:
   new session's call is to start a backend that has gone again (read in the sources; the
   private bus starts nothing); and `PhysicalActivity`, which `watch_input` never sends, since
   no source of it is chosen yet.
-- The tray (#110, #122): a watcher that never answers keeps the holder's registration under way
-  for its connection's method timeout, and each `set_tray` meanwhile spends half its deadline
-  before it answers `Unavailable`; and a watcher that never answered, or refused the first
-  registration and the three retries the next calls make (`RETRIES`), is not asked again until
-  its name gets a new owner, so until then no host shows the item (`host.rs`'s tray section and
+- The tray (#110, #122, `wp10/tray-watcher-retry`): the half second after which a registration
+  counts as stalled and the retry waits are chosen, not measured: how long GNOME's
+  `AppIndicator` extension takes to answer `RegisterStatusNotifierItem` at sign-in, and how
+  often it turns an item down, wait for a desktop with a tray watcher, which the desktop lane's
+  session lacks; and a watcher that never answers still holds each registration for the
+  connection's 5 s method timeout, before the next wait begins (`host.rs`'s tray section and
   Traps).
 - For the owner, from #107 and #110: a hotkey's press and a tray choice carry no device on Linux
   (any program on the session bus can send dbusmenu an `Event`), so they cannot meet BUILD.md
@@ -597,16 +621,11 @@ the user's later changes, on 2026-12-13. Still open:
   that comes up later waits for the next run; it reads the server's capabilities for every
   toast, as `LinuxShell::toast` does; and a toast that finds its queue of 16 full, while a
   server holds each toast to its deadline, is dropped unlogged.
-- The AT-SPI2 client (#87): its connect is unbounded. `accessibility_bus` connects through
-  `eileen_dbus_linux::bus_at_within(&address, BUS, call_timeout)`, which refuses an address that
-  is not a Unix socket's and gives the connection `call_timeout` as its method timeout, but
-  zbus bounds no connect (5.19, and 6.5 still), its handshake and `Hello` included (Surprises),
-  so a socket that accepts and never answers holds `accessibility_bus` until the caller's
-  deadline (the crate doc's Traps);
-  the first reads of a just-launched app get 800 ms where libatspi allows up to 15 s (the AT-SPI2
-  record below); and whether its rule for an error name an app chose (`APPS_OWN_ERROR`) moves into
-  `DbusError::from_error_name` for every service, MPRIS players being apps too, is
-  `eileen-dbus-linux`'s next pull request's decision.
+- The AT-SPI2 client (#87): the first reads of a just-launched app get 800 ms where libatspi
+  allows up to 15 s (the AT-SPI2 record below); and whether its rule for an error name an app
+  chose (`APPS_OWN_ERROR`) moves into `DbusError::from_error_name` for every service, MPRIS
+  players being apps too, is `eileen-dbus-linux`'s next pull request's decision. Its connect
+  ends within `call_timeout` since `wp10/bus-connect-bound`, its handshake and `Hello` included.
 - RealtimeKit (#90, #123, #198): a thread made real-time after it registered still leaves it
   when its ticket reverts, since its policy is read once, before the request.
 - The supervisor (#106, #115, #118): the cgroup scope (Planned above), and idle I/O priority for
@@ -653,12 +672,12 @@ the user's later changes, on 2026-12-13. Still open:
   `Opener::checking_files_on` and the test helpers that hold blocking threads
   (`stall_file_checks`, `take_blocking_threads`, `hold_the_blocking_thread`). The answer #84's
   entries name is a thread from `eileen_stdx::thread::spawn_named`.
-- MPRIS (#65, #68, #124): each player's read is bounded as a whole (`READ_BOUND`, one method
-  timeout), and the listing and the watch read their players at once, but the bus itself can
-  still hold `LinuxMedia::sessions` past its deadline: connecting has no timeout, and the listing
-  asks for the players' names and owners one call at a time before it reads them (`LinuxMedia`'s
-  doc). The watch reports in the order its reads started, so a player that never answers holds
-  back the reports of the players behind it, whose reads go on, until its one bound.
+- MPRIS (#65, #68, #124, `wp10/mpris-listing-bound`): a listing ends within one method timeout
+  as a whole (`READ_BOUND`), its names, owners and reads together, and the watch reports each
+  read as it finishes, but the bus itself can still hold `LinuxMedia::sessions` past its
+  deadline while it connects: the connect before the listing can take up to one method timeout
+  too, and one that never finishes answers `DeadlineExceeded` naming the session bus at it, since
+  `wp10/bus-connect-bound` (`LinuxMedia`'s doc).
 - The conformance suites (#299): they live in the `-linux` crates' tests until WP0 takes them into
   `eileen-platform` (CS4 below); `ShellHost`'s `register_hotkey`, `watch_input`, `set_tray` and
   `set_run_at_sign_in` have no cases yet, the first three needing a consent dialog or a tray
@@ -1145,6 +1164,7 @@ fixes to `NotFound`. The rest are WP0's:
 | CS2 | `FakeShellHost`'s session locks only through `lock_workstation` and never unlocks, and one count stands for both of its holds, so a test can neither show `session_locked` following the session nor tell a display hold from a system one | A `set_locked` on the fake, and the two holds counted apart |
 | CS3 | `MediaSessions::subscribe`'s doc, "calls `sink` with every change", says neither whether the sink first takes each session's state nor how a session that leaves reaches it. `LinuxMedia` sends both, the last state with `playing` false; `FakeMediaSessions` sends neither | The doc says which; the suite checks neither until it does |
 | CS4 | The suites' home is `eileen-platform`, beside the traits and their fakes, where every OS's implementation can run them | An amendment of BUILD.md section 3.4 and of `eileen-platform`: a `conformance` module behind a feature, holding `tests/conformance/` of `eileen-apps-linux` and `eileen-shell-linux` as they are, `verdict.rs` once, their `use eileen_platform::` lines becoming `use crate::` |
+| CS9 | `MediaSessions::sessions`' doc, "Every session the OS lists", gives the suite no rule for a session the OS lists that cannot be read within the call's deadline. `LinuxMedia` leaves out a player that never answers, or whose owner the bus never gives (`wp10/mpris-listing-bound`), so one stalled app hides no other | The doc says what a listing answers for such a session; the suite checks it once it does |
 
 The `Apps` and `RecentSources` suites (#452) found one more WP10 bug, fixed there: `LinuxApps`
 answered `Unavailable` for a launch of an app uninstalled since its last index, and for a path
@@ -1245,11 +1265,18 @@ one. Three more:
 
 ## Surprises
 
-- zbus 5.19 bounds no connect. `Builder::build` was still connecting after 3 s, with a 500 ms
-  method timeout, both against a socket that accepts and never answers and against a server that
-  finishes the SASL handshake and never answers `Hello` (#62). So a hung bus holds a bridge job to
-  its whole deadline, and the keep-awake holder bounds its connects itself (#85; the record "A
-  job may bound a bus connect" below). zbus 6.5 still bounds none.
+- zbus bounds no connect. With 5.19, `Builder::build` was still connecting after 3 s, with a
+  500 ms method timeout, both against a socket that accepts and never answers and against a
+  server that finishes the SASL handshake and never answers `Hello` (#62), so a hung bus held a
+  bridge job to its whole deadline, and the keep-awake holder bounds its connects itself (#85;
+  the record "A job may bound a bus connect" below). zbus 6.5 bounds none either: it sends its
+  handshake and `Hello` in one write and reads `Hello`'s answer inside the connect, where no
+  method timeout applies, so neither a bus that never answers the handshake
+  (`a_connect_to_a_silent_bus_never_finishes`) nor one that never answers `Hello`
+  (`zbus_alone_waits_for_hello_past_the_method_timeout`) ends it, and its socket's connect waits
+  for room in a full backlog with no end (its `runtime/tokio_rt.rs`, read on 2026-12-17). Since
+  `wp10/bus-connect-bound`, `eileen-dbus-linux` bounds every connect by its connection's method
+  timeout and drops it, its socket with it, past that.
 - zbus 6.0 reads an error reply whose name its `fdo` module defines as `Error::FDO`, no longer
   `Error::MethodError`, which changed three answers without a compile error, each caught by a
   test: `name_owner`'s `NameHasNoOwner`, the notifier's closed notification and the AT-SPI2 walk's
@@ -1660,17 +1687,26 @@ since #232.
   `DbusError::DeadlineExceeded` naming the bus, never `Unavailable`, which stays for a bus that is
   not there. The keep-awake holder in `eileen-shell-linux` bounds its two connects by half the
   call's deadline, and gives the portal's answers half of what is left. Method calls keep their
-  connection's method timeout, and a wait that a signal answers its explicit `Duration`.
+  connection's method timeout, and a wait that a signal answers its explicit `Duration`. Every
+  connect `eileen-dbus-linux` makes is bounded by its connection's method timeout as well, with
+  the same answer (`wp10/bus-connect-bound`), so a job's own budget is for a shorter bound or one
+  counted from the call's start, and a connect whose own bound passes first is late there too.
 - Why: BUILD.md section 2.1, rule 2: every call to another process has a deadline, and a connect
   starts the first call on a bus. The bridge's deadline bounds a job as a whole, but a job with a
   holder on each of two buses needs a hung bus to cost it part of the deadline only, so that the
-  other holder still answers in time.
-- Consequences: Once the record is accepted, `eileen-dbus-linux`'s crate doc and `src/bus.rs` name
-  the connect bound beside the other two, when the crate doc has room under its 80 lines. Other
-  jobs connect without a bound of their own, within the bridge's deadline, as `DEFAULT_DEADLINE`'s
-  doc says.
+  other holder still answers in time. A connect made once its call has answered, by a holder
+  task or a revert, has no deadline above it at all: only a bound of the connect's own ends it.
+- Consequences: `eileen-dbus-linux`'s crate doc and `src/bus.rs` name the connect bound beside
+  the other two (`wp10/bus-connect-bound`). Other jobs connect without a bound of their own: a
+  connect that hangs ends at the method timeout, half a second before `DEFAULT_DEADLINE`, as its
+  doc says, and one outside any call, a holder's or a revert's, ends there too.
+  `wp10/bus-connect-bound` makes this change ahead of the record's acceptance; striking the
+  record reverts `connect_within`'s bound in `eileen-dbus-linux`'s `src/bus.rs`, the crate docs
+  that name it, and the `DeadlineExceeded` arm of `within` in `eileen-shell-linux`'s `host.rs`.
 - Source: #85, on `main` as 2d5acb8; `DEFAULT_DEADLINE`'s doc in
-  `crates/eileen-dbus-linux/src/bridge.rs`; BUILD.md section 2.1; #64's "Left for later".
+  `crates/eileen-dbus-linux/src/bridge.rs`; BUILD.md section 2.1; #64's "Left for later";
+  `wp10/bus-connect-bound`'s tests in `crates/eileen-dbus-linux/tests/it/bus.rs`, and zbus
+  6.5.0's `connection/handshake/client.rs` and `runtime/tokio_rt.rs`, read on 2026-12-17.
 
 ### The desktop lane is a logind session on the hosted runner
 

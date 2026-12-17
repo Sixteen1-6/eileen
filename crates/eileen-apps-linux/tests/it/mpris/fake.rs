@@ -1,16 +1,18 @@
 //! Fake MPRIS players: a root interface and a `Player` interface that report what a test sets
-//! and record the calls they receive, three players in the shapes real ones send, and the
-//! helpers that put them on a private bus.
+//! and record the calls they receive, three players in the shapes real ones send, the helpers
+//! that put them on a private bus, and a jam that stops a connection reading.
 
 use std::collections::HashMap;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use eileen_contracts::desktop::MediaState;
 use eileen_contracts::ids::Untrusted;
-use eileen_dbus_linux::testing::PrivateBus;
+use eileen_dbus_linux::testing::{PrivateBus, round_trip};
 use tokio::sync::Notify;
+use zbus::message::Type;
 use zbus::object_server::{Interface, InterfaceRef, SignalEmitter};
-use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
+use zbus::{MatchRule, MessageStream, ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
 
 /// The object every player serves.
 pub(super) const OBJECT: &str = "/org/mpris/MediaPlayer2";
@@ -354,4 +356,27 @@ pub(super) async fn interface(service: &zbus::Connection) -> InterfaceRef<Player
 /// The calls the fake player has received.
 pub(super) async fn calls(service: &zbus::Connection) -> Vec<Call> {
     interface(service).await.get().await.calls.clone()
+}
+
+/// Jams `conn`: a stream that holds one signal and is never polled stops the connection reading
+/// at the second, so no call it makes from then on gets its answer, nor any call whose answer is
+/// still to come. Once the bus has answered the jammer, both signals are on their way, ahead of
+/// anything `conn` asks after this returns. Dropping the stream lets the connection read again.
+pub(super) async fn jam(bus: &PrivateBus, conn: &zbus::Connection) -> MessageStream {
+    let rule = MatchRule::builder()
+        .msg_type(Type::Signal)
+        .interface("org.eileen.Test")
+        .member("Jam")
+        .build()
+        .unwrap();
+    let jam = MessageStream::for_match_rule(rule, conn, Some(NonZeroUsize::MIN)).await.unwrap();
+    let jammer = bus.connect().await;
+    for _ in 0..2 {
+        jammer
+            .emit_signal(None::<&str>, "/org/eileen/Test", "org.eileen.Test", "Jam", &())
+            .await
+            .unwrap();
+    }
+    round_trip(&jammer, None).await;
+    jam
 }
