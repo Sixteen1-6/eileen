@@ -23,8 +23,10 @@
 //!   power state; with a daemon that runs and gives no answer, or a system bus that hangs, the
 //!   files give it too, and the facts' `degraded` says why.
 //! - `watch` follows the power daemons on the system bus of the bridge
-//!   [`LinuxMachineProbe::with_bridge`] gave, through [`MachineChanges`](crate::MachineChanges),
-//!   whose module says which changes Linux reports. Without a bridge it is `Unavailable`.
+//!   [`LinuxMachineProbe::with_bridge`] gave, and the kernel's DRM uevents on a netlink socket of
+//!   its own, counting the monitors as the facts do, through
+//!   [`MachineChanges`](crate::MachineChanges), whose module says which changes Linux reports.
+//!   Without a bridge it is `Unavailable`; without the socket it reports the power changes alone.
 //!
 //! # Traps
 //!
@@ -42,6 +44,7 @@
 use std::ffi::OsString;
 use std::fmt;
 use std::io;
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -57,9 +60,10 @@ use crate::adapters::read_adapters;
 use crate::bounded::OneRead;
 use crate::cpu::read_cpu;
 use crate::disk::{Volume, read_media, read_volume};
+use crate::displays::{Count, DisplayChanges, Uevents};
 use crate::load::{CpuTimes, busy_pct, parse_proc_stat};
 use crate::memory::{kb_to_mb, parse_meminfo};
-use crate::monitors::read_monitors;
+use crate::monitors::{count_monitors, read_monitors};
 use crate::os::{Guest, guest, read_os};
 use crate::power::{RunningSaver, read_power};
 use crate::upower::saver_unread;
@@ -91,6 +95,8 @@ pub struct LinuxMachineProbe {
     power: OneRead,
     /// The bridge `watch` follows the power daemons on.
     bridge: Option<Bridge>,
+    /// Where each `watch` hears the kernel's uevents of display changes.
+    uevents: Uevents,
 }
 
 impl LinuxMachineProbe {
@@ -107,6 +113,7 @@ impl LinuxMachineProbe {
             passes: OneRead::new("eileen-facts"),
             power: OneRead::new("eileen-power"),
             bridge: None,
+            uevents: Uevents::kernel(),
         }
     }
 
@@ -121,6 +128,19 @@ impl LinuxMachineProbe {
     #[must_use]
     pub fn with_bridge(mut self, bridge: Bridge) -> Self {
         self.bridge = Some(bridge);
+        self
+    }
+
+    /// The probe, with each `watch` hearing uevents on a socket that `open` gives in place of the
+    /// kernel's, each message on it counting as the kernel's: for tests, which cannot make the
+    /// kernel announce a monitor. A watch whose `open` fails reports its power changes alone, as
+    /// one whose kernel socket does not open does.
+    #[must_use]
+    pub fn hearing_uevents_from(
+        mut self,
+        open: impl Fn() -> io::Result<OwnedFd> + Send + Sync + 'static,
+    ) -> Self {
+        self.uevents = Uevents::given(Arc::new(open));
         self
     }
 
@@ -222,15 +242,24 @@ impl MachineProbe for LinuxMachineProbe {
 
     /// The power source's and battery saver's changes, from the power daemons on the bridge's
     /// system bus, waiting at most [`DEFAULT_DEADLINE`] for the subscriptions and the first
-    /// reading. `Unavailable` without a bridge.
+    /// reading; and the display count's, from the kernel's uevents on a socket that opens and is
+    /// counted from before this returns, the count within [`DEFAULT_DEADLINE`] too. The count
+    /// comes first, so a call waits at most twice [`DEFAULT_DEADLINE`] in all, and one made on
+    /// the bridge's own thread is refused only after it. A socket that does not open, or a count
+    /// past its deadline, is no error: the watch reports its power changes alone, and the first
+    /// such watch logs why. `Unavailable` without a bridge.
     fn watch(
         &self,
         sink: Box<dyn Fn(MachineChange) + Send + Sync>,
     ) -> Result<Subscription, PlatformError> {
         let bridge = self.bridge.as_ref().ok_or(PlatformError::Unavailable { what: WATCH })?;
+        let root = self.root.clone();
+        let count: Count = Arc::new(move || count_monitors(&root).unwrap_or(0));
+        let listening = self.uevents.listen(count);
         let open = |buses: Buses| async move {
             let power = LinuxPower::new(&buses.system().await?).changes().await?;
-            Ok::<_, PlatformError>(MachineChanges::new(power))
+            let displays = listening.map(DisplayChanges::new);
+            Ok::<_, PlatformError>(MachineChanges::new(power).with_displays(displays))
         };
         bridge.watch(WATCH, DEFAULT_DEADLINE, open, sink)
     }
