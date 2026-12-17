@@ -6,8 +6,8 @@
 //! the disk runs on a named thread within the caller's `Deadline`, and past it answers
 //! `DeadlineExceeded` and leaves the read to that thread, since a path on an NFS or FUSE mount
 //! can hang (`walks`): at most eight such threads at once, each read that reaches a mount's
-//! file system in its turn on that mount, so a hung mount keeps one thread and stalls no path
-//! on another.
+//! file system in its turn on that mount, so a hung mount keeps one thread and the paths on
+//! other mounts keep the rest.
 //!
 //! - `full_path` drops `.` and repeated slashes and keeps `..`, which POSIX applies after the
 //!   link before it: `final_path` applies it. It reads no disk.
