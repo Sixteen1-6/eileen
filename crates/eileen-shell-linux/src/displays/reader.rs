@@ -128,7 +128,7 @@ pub(crate) enum Read {
 }
 
 /// Reads one message of `socket` into `buffer`; [`Errno::AGAIN`] when none waits.
-pub(crate) fn receive(socket: &OwnedFd, buffer: &mut [u8], kernel: bool) -> io::Result<Read> {
+fn receive(socket: &OwnedFd, buffer: &mut [u8], kernel: bool) -> io::Result<Read> {
     let received = rustix::net::recvfrom(socket, &mut *buffer, RecvFlags::TRUNC);
     read_of(received, buffer, kernel)
 }
@@ -142,7 +142,7 @@ pub(crate) fn read_of(
     kernel: bool,
 ) -> io::Result<Read> {
     match received {
-        // A process can send an empty message to the kernel's socket, which has no end.
+        // A privileged process can send the kernel's socket an empty message; it has no end.
         Ok((_, 0, _)) if !kernel => Ok(Read::End),
         Ok((_, length, sender)) => {
             let taken = !kernel || from_kernel(sender);

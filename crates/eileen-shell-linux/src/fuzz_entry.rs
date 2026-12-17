@@ -3,8 +3,8 @@
 //! stick's label names its folder, and the path probe reads a FUSE mount's `user_id`),
 //! `linux_proc_status` (`/proc/<pid>/status`, whose process names users choose), `linux_tzif`
 //! (`/etc/localtime`, which timedated, a package or an administrator writes) and `linux_uevent`
-//! (a message from the kernel's uevent socket, which any process can also send to, and whose
-//! fields carry names a device chose). The seed corpora
+//! (a message from the kernel's uevent socket, which a privileged process can also send to,
+//! and whose fields carry names a device or its driver chose). The seed corpora
 //! under `fuzz/corpus/<target>/` replay through these functions as ordinary tests
 //! (`it::fuzz_corpus`). Each returns `Ok` for every input that keeps the invariants it guards and
 //! `Err` naming the broken one; it never panics. The test and the cargo-fuzz targets turn an `Err`

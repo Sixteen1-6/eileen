@@ -3,8 +3,9 @@
 # Every target of section 4.7 is declared here, among them the three WP10 adds with its `-linux`
 # crates (`linux_mountinfo`, `linux_proc_status`, `desktop_entry`), `stub_script`, which WP3
 # adds for the stub harness's script and stdin parsers (section 3.3.16 asks a target of every
-# parser of its formats), `linux_tzif`, which WP10 adds for `/etc/localtime` (section 4.7's
-# table does not list it yet), `mesh_daemon_line` and `mesh_websocket`, which WP12 adds for the
+# parser of its formats), `linux_tzif` and `linux_uevent`, which WP10 adds for `/etc/localtime`
+# and the kernel's uevent messages (section 4.7's table lists neither yet),
+# `mesh_daemon_line` and `mesh_websocket`, which WP12 adds for the
 # Mesh daemon's local socket frames and the WebSocket under them (section 6.13 names the first;
 # section 4.7's table lists neither yet), and
 # `key_chord`, which WP5 adds for the chord text of `desktop_press_keys` (section 4.7's table
@@ -167,6 +168,13 @@ bench = false
 [[bin]]
 name = "linux_tzif"
 path = "fuzz_targets/linux_tzif.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "linux_uevent"
+path = "fuzz_targets/linux_uevent.rs"
 test = false
 doc = false
 bench = false

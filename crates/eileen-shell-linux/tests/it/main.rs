@@ -9,7 +9,8 @@
 //! `LinuxShell` on a bridge to that bus, against the same fakes; the `ShellHost`, `SystemMemory`
 //! and `MachineProbe` suites of `tests/conformance/` on the fakes and the Linux backends
 //! (`conformance`); `MachineProbe` through `LinuxMachineProbe`, its facts within a deadline and its
-//! changes from the fake power daemons; the local time zone under a root of each test's own; and
+//! changes from the fake power daemons and, over a fixture tree, from uevents the test sends on
+//! sockets it gives the probe (`displays`); the local time zone under a root of each test's own; and
 //! the path probe over real trees in folders a guard removes. Linux only, as the crate is. Each
 //! module is `cfg(test)`, so clippy holds it to the test rules (`clippy.toml`'s test allowances and
 //! `tests_outside_test_module`).
@@ -22,6 +23,8 @@ mod autostart;
 mod codeowners;
 #[cfg(test)]
 mod conformance;
+#[cfg(test)]
+mod displays;
 #[cfg(test)]
 mod fixture_shapes;
 #[cfg(test)]

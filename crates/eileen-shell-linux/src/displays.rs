@@ -9,8 +9,9 @@
 //!   thread that waits on it (the `reader` module), counts once before `watch` returns, and is
 //!   compared with that count from then on, so no change falls between the two.
 //! - A message counts only when the kernel sent it, from port id 0, which no process's socket
-//!   has (any process can send to the socket's own port id, and one with `CAP_NET_ADMIN` to the
-//!   group), and only when the `uevent` module's parser reads it.
+//!   has, and only when the `uevent` module's parser reads it. Only a process with
+//!   `CAP_NET_ADMIN` may send to a uevent socket at all, by its port id or to the group (an
+//!   unprivileged send is `EPERM`), as udev's daemon does to its own group, 2.
 //! - A burst of uevents, as one plug or one dock brings, is one count: [`SETTLE`] after its last
 //!   uevent, or [`SETTLE_MAX`] after its first while they keep coming, and only a count that
 //!   differs from the one before is a change. A socket that overflowed (the kernel dropped

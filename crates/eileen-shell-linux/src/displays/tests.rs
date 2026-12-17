@@ -2,8 +2,8 @@
 //! the test, and the reader on one end of a socket pair whose other end the test sends on as the
 //! kernel would. Each count takes the next answer the test sends, waiting for it, so the test
 //! says what every count reads and when one may end; a count the test did not expect waits for
-//! good, which the state checks show. The kernel's own socket is checked for its one rule, the
-//! sender, over a socket of the test's own that the kernel never sends to.
+//! good, which the state checks show. The kernel's socket's one rule of its own, the sender, is
+//! checked on the addresses a read gives: no unprivileged test can send to a uevent socket.
 
 use std::os::fd::OwnedFd;
 use std::pin::Pin;
@@ -12,13 +12,13 @@ use std::sync::{Arc, Mutex};
 
 use eileen_dbus_linux::Stream as _;
 use rustix::io::Errno;
-use rustix::net::netlink::{self, SocketAddrNetlink};
+use rustix::net::netlink::SocketAddrNetlink;
 use rustix::net::{
     AddressFamily, SendFlags, SocketAddrAny, SocketAddrUnix, SocketFlags, SocketType,
 };
 use tokio::time::{Instant, timeout};
 
-use super::reader::{self, Read, Reader, from_kernel, read_of, receive};
+use super::reader::{self, Read, Reader, from_kernel, read_of};
 use super::{Count, DisplayChanges, Listening, SETTLE, SETTLE_MAX};
 use crate::uevent::{MAX_MESSAGE, write_uevent};
 
@@ -207,24 +207,4 @@ fn each_read_is_a_drm_uevent_or_not_and_an_overflow_counts_as_one() {
     let would_block = Err(std::io::ErrorKind::WouldBlock);
     assert_eq!(read(Err(Errno::AGAIN), true), would_block, "nothing waits");
     assert!(read(Err(Errno::BADF), true).is_err(), "the socket failed");
-}
-
-#[test]
-fn a_drm_uevent_a_process_sends_to_the_kernels_socket_is_not_taken() {
-    // A uevent socket on no group, so only the test's own message reaches it.
-    let flags = SocketFlags::CLOEXEC | SocketFlags::NONBLOCK;
-    let uevents = Some(netlink::KOBJECT_UEVENT);
-    let open = || rustix::net::socket_with(AddressFamily::NETLINK, SocketType::RAW, flags, uevents);
-    let socket = open().unwrap();
-    rustix::net::bind(&socket, &SocketAddrNetlink::new(0, 0)).unwrap();
-    let address = rustix::net::getsockname(&socket).unwrap();
-    let port = SocketAddrNetlink::try_from(address).unwrap().pid();
-    let process = open().unwrap();
-    let to = SocketAddrNetlink::new(port, 0);
-    rustix::net::sendto(&process, &hotplug(), SendFlags::empty(), &to).unwrap();
-    let mut buffer = vec![0; MAX_MESSAGE];
-    let read = receive(&socket, &mut buffer, true).map_err(|error| error.kind());
-    assert_eq!(read, Ok(Read::Other), "from the process's port id, not the kernel's");
-    let read = receive(&socket, &mut buffer, true).map_err(|error| error.kind());
-    assert_eq!(read, Err(std::io::ErrorKind::WouldBlock), "and nothing else");
 }
