@@ -86,9 +86,10 @@ pub struct TraySettings {
     /// The waits before each new registration with a watcher that refused the item or did not
     /// answer, in turn, counted from that answer; past the last, the last again. A new owner of
     /// the watcher's name is asked at once and starts them over. None: the item waits for a new
-    /// owner. By default 30 s, doubling up to 10 minutes: a watcher that says no is
-    /// most often one still starting, ready within a minute, and one that never will is asked
-    /// six times an hour.
+    /// owner. By default 30 s, doubling up to 10 minutes: a watcher that says no is most often
+    /// one still starting, ready within a minute, and one that never will is asked six times an
+    /// hour. Nothing raises a short wait: a zero one asks again as soon as each refusal comes,
+    /// for as long as the watcher refuses, so waits under a second are for tests.
     pub retry_after: Vec<Duration>,
 }
 
