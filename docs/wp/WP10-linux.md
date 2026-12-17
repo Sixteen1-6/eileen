@@ -408,6 +408,19 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   reaching the input watch's sink, which `watch_input`'s "nothing else" forbids. It finds no
   WP10 bug; CS15 and CS16 are what `FakeShellHost` and the trait's docs lack. It advances
   BUILD.md 6.12 acceptance 2, which stays partial (Acceptance records, below).
+- `wp10/open-check-cap` (fix): the opener's checks of paths and files hold at most four threads
+  at once, for an `Opener` and its clones and for every opener `LinuxApps` makes, one per
+  `open_path` call, which all take the adapter's one set of places. A check that a hung mount
+  holds keeps its place until it returns, so a call that finds all four held waits for one
+  within its bound and past it answers `OpenError::DeadlineExceeded` naming the file check
+  (`DeadlineExceeded` through the trait, as BUILD.md 3.4 has an abandoned file read answer, where
+  a check past its bound answered `Io` "timed out" before) without starting a thread; the first
+  call after a hung check returns is served. The cap is a tokio semaphore, awaited inside the
+  bridge's job, whose permits go with the checks to their named threads: `bounded::OneRead`
+  blocks its caller's thread while it waits, which on the bridge stalls every call, and a pool
+  `LinuxApps` owned would be a runtime whose drop waits for a hung check, and one more
+  blocking-pool spawn for #84's follow-up to settle. It advances none of BUILD.md 6.12's
+  acceptance items.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -683,8 +696,8 @@ the user's later changes, on 2026-12-13. Still open:
   in the trait and keep `DEFAULT_DEADLINE`. `bounded::OneRead` (#307, moved from
   `eileen-shell-linux` into `eileen-dbus-linux` by `wp10/bounded-one-read`) runs one read of a
   kind at a time in place of a pool, for the machine's facts, the load's power read, the
-  watches' first display counts and `LinuxRecent`'s three reads; the opener's checks are the
-  next to be capped (the #66 point below).
+  watches' first display counts and `LinuxRecent`'s three reads; the opener's checks have a cap
+  of their own since `wp10/open-check-cap`, four threads (the #66 point below).
 - `MachineProbe` (#307, `wp10/machine-displays`): `watch`'s `Displays` comes from the kernel's
   uevents, so it does not see a monitor turned on or off in the display settings, which changes
   no connector's status and which only the compositor announces (GNOME's `MonitorsChanged` on
@@ -893,13 +906,14 @@ the user's later changes, on 2026-12-13. Still open:
   of its own as GTK does, which no input of the session's reaches: it checks `LinuxRecent`'s
   reading on the lane's image, not how a session's list is found, and does not count toward the
   real-service half of acceptance 2.
-- From #66: the threads that hung checks keep are capped only where the caller gives a pool,
-  which the opener `LinuxApps` makes per call does not take (`LinuxRecent` keeps one per kind of
-  read since `wp10/bounded-one-read`); and which process ID a Flatpak app's `Activate` reply
-  carries is yet to be measured on Ubuntu 26.04. The opener is the next to be capped: its checks
-  are awaited inside bridge jobs, where `bounded::OneRead`'s blocking wait would stall the
-  bridge's thread, so it needs a form of `OneRead` that waits asynchronously, for a read's end
-  and for its answer. The opener's calls before its wait take what is left of its deadline since
+- From #66: `LinuxApps::index` caps the threads that hung reads keep only where the caller
+  gives it a pool (`reading_files_on`); `LinuxRecent` keeps one per kind of read since
+  `wp10/bounded-one-read`, and the opener's checks hold at most four threads since
+  `wp10/open-check-cap`, shared by every opener `LinuxApps` makes per call, through a
+  semaphore awaited inside the bridge's jobs, where `bounded::OneRead`'s blocking wait would
+  stall the bridge's thread; and which process ID a Flatpak app's `Activate` reply carries
+  is yet to be measured on Ubuntu 26.04. The opener's calls before its wait take what is
+  left of its deadline since
   `wp10/open-portal-close`, but `eileen-shell-linux`'s portal clients (the keep-awake holder's
   `Inhibit`, the GlobalShortcuts session's `CreateSession` and `BindShortcuts`) still give each
   call its whole method timeout until they move to `Request::call`; each runs on a connection of
