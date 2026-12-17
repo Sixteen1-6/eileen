@@ -474,7 +474,11 @@ async fn within<T>(
     };
     connected.map_err(|failed| match failed {
         DbusError::DeadlineExceeded { .. } => late(),
-        _absent => DbusError::Unavailable { what: bus },
+        DbusError::Unavailable { .. }
+        | DbusError::Refused { .. }
+        | DbusError::NotFound { .. }
+        | DbusError::Invalid { .. }
+        | DbusError::Io { .. } => DbusError::Unavailable { what: bus },
     })
 }
 
