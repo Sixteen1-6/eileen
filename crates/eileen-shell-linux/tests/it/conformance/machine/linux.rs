@@ -44,7 +44,10 @@ struct OnAFixture {
     kernel: Kernel,
     _bus: PrivateBus,
     root: PathBuf,
+    /// The power state the facts should show, an OS's hold on battery saver included.
     power: PowerState,
+    /// Battery saver as its user chose it, which the daemon's saved state, a file, keeps.
+    user_saver: bool,
     /// The text of `/proc/meminfo` while a FIFO holds its place.
     held: Option<String>,
     cpu: (u64, u64),
@@ -62,9 +65,10 @@ impl OnAFixture {
         let probe = LinuxMachineProbe::new(SysRoot::at(&root), data_dir(test))
             .with_bridge(bridge)
             .hearing_uevents_from(kernel.open());
-        let power = PowerState { has_battery: true, on_battery: true, battery_saver: true };
-        let (held, cpu) = (None, CPU_START);
-        let mut stage = Self { probe, daemons, kernel, _bus: bus, root, power, held, cpu };
+        let power = PowerState { has_battery: true, on_battery: true, battery_saver: false };
+        let (user_saver, held, cpu) = (false, None, CPU_START);
+        let mut stage =
+            Self { probe, daemons, kernel, _bus: bus, root, power, user_saver, held, cpu };
         stage.write_power(false, false);
         stage
     }
@@ -83,7 +87,7 @@ impl OnAFixture {
         let state = format!("[State]\nCpuDriver=intel_pstate\nProfile={profile}");
         self.write(Path::new("var/lib/power-profiles-daemon/state.ini"), &state);
         self.power.on_battery = on_battery;
-        self.power.battery_saver = saver;
+        self.user_saver = saver;
     }
 
     /// Writes `text` and a newline to the tree's file at `path`.
@@ -136,7 +140,7 @@ impl MachineStage for OnAFixture {
     }
 
     fn on_battery(&mut self, on_battery: bool) -> Result<(), Lacks> {
-        self.write_power(on_battery, self.power.battery_saver);
+        self.write_power(on_battery, self.user_saver);
         self.daemons.set_on_battery(on_battery);
         Ok(())
     }
@@ -144,6 +148,7 @@ impl MachineStage for OnAFixture {
     fn battery_saver(&mut self, on: bool) -> Result<(), Lacks> {
         self.write_power(self.power.on_battery, on);
         self.daemons.set_profile(if on { "power-saver" } else { "balanced" });
+        self.power.battery_saver = on;
         Ok(())
     }
 
