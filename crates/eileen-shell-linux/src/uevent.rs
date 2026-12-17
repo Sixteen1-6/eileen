@@ -162,18 +162,96 @@ mod tests {
         }
 
         #[test]
-        fn any_bytes_read_as_parts_of_themselves(
-            message in proptest::collection::vec(any::<u8>(), 0..300),
+        fn a_message_near_a_uevent_reads_as_the_format_says_and_as_parts_of_itself(
+            message in near_or_not(),
         ) {
-            if let Some(event) = Uevent::parse(&message) {
+            let parsed = Uevent::parse(&message);
+            prop_assert_eq!(parsed.is_some(), is_uevent(&message), "read when the format holds");
+            if let Some(event) = parsed {
                 let header = [event.action, &b"@"[..], event.devpath, &b"\0"[..]].concat();
                 prop_assert!(message.starts_with(&header), "the header is the message's");
                 prop_assert!(!event.action.contains(&b'@'), "the action ends at the first @");
+                let mut fields = 0;
                 for (key, value) in event.fields() {
                     prop_assert!(!key.is_empty() && !key.contains(&b'='), "a key, without =");
                     prop_assert!(!key.contains(&0) && !value.contains(&0), "no NUL in a field");
+                    fields += 1;
                 }
+                let with_key = |field: &&[u8]| field.iter().position(|&b| b == b'=') > Some(0);
+                let fields_after = &message[header.len()..];
+                let keyed = fields_after.split(|&byte| byte == 0).filter(with_key).count();
+                prop_assert_eq!(fields, keyed, "every field with a key and an =, and no other");
             }
         }
+    }
+
+    /// The bytes a uevent's syntax turns on, NUL, `=`, `@` and `/`, often, and a few others.
+    const SYNTAX: &[u8] = b"\0\0\0===@@//aZ_\xff";
+
+    /// A uevent as the kernel writes one, from the round trip's strategies.
+    fn well_formed() -> impl Strategy<Value = Vec<u8>> {
+        let action = proptest::collection::vec(prop::sample::select(b"acdeghn".to_vec()), 1..8);
+        let path = proptest::collection::vec(1_u8..=255, 0..60);
+        (action, path, proptest::collection::vec(field(), 0..8)).prop_map(
+            |(action, path, fields)| {
+                let devpath = [&b"/"[..], &path].concat();
+                let pairs: Vec<(&[u8], &[u8])> =
+                    fields.iter().map(|(key, value)| (&key[..], &value[..])).collect();
+                write_uevent(&action, &devpath, &pairs)
+            },
+        )
+    }
+
+    /// One change to a message: a byte of [`SYNTAX`] written over one, put before one, or one
+    /// taken out. Half of them fall within the header's first bytes, where the format turns.
+    fn edit() -> impl Strategy<Value = (bool, prop::sample::Index, u8, prop::sample::Index)> {
+        (any::<bool>(), any::<prop::sample::Index>(), 0_u8..3, any::<prop::sample::Index>())
+    }
+
+    /// A uevent with up to four edits made to it: some read, some do not.
+    fn near_uevent() -> impl Strategy<Value = Vec<u8>> {
+        (well_formed(), proptest::collection::vec(edit(), 0..5)).prop_map(|(mut message, edits)| {
+            for (in_header, at, kind, byte) in edits {
+                let within = if in_header { message.len().min(12) } else { message.len() };
+                let at = at.index(within + 1);
+                let byte = *byte.get(SYNTAX);
+                match kind {
+                    0 if at < message.len() => message[at] = byte,
+                    1 => message.insert(at, byte),
+                    _ if at < message.len() => {
+                        let _ignored = message.remove(at);
+                    }
+                    _ => message.push(byte),
+                }
+            }
+            message
+        })
+    }
+
+    /// Mostly messages near a uevent, and some bytes of any kind, which almost never read.
+    fn near_or_not() -> impl Strategy<Value = Vec<u8>> {
+        prop_oneof![3 => near_uevent(), 1 => proptest::collection::vec(any::<u8>(), 0..300)]
+    }
+
+    /// Whether `message` is a uevent by the format's words alone: within [`MAX_MESSAGE`], with
+    /// a NUL, and before the first one an action, an `@` and a path from `/`.
+    fn is_uevent(message: &[u8]) -> bool {
+        let Some(nul) = message.iter().position(|&byte| byte == 0) else { return false };
+        let header = &message[..nul];
+        let Some(at) = header.iter().position(|&byte| byte == b'@') else { return false };
+        message.len() <= MAX_MESSAGE && at > 0 && header.get(at + 1) == Some(&b'/')
+    }
+
+    /// The property test above reads both kinds often: of 1024 messages it draws, between a
+    /// quarter and three quarters read.
+    #[test]
+    fn the_messages_drawn_near_a_uevent_read_often_and_fail_often() {
+        use proptest::strategy::ValueTree as _;
+        let mut runner = proptest::test_runner::TestRunner::deterministic();
+        let strategy = near_or_not();
+        let read = (0..1024)
+            .filter(|_| Uevent::parse(&strategy.new_tree(&mut runner).unwrap().current()).is_some())
+            .count();
+        assert!((256..=768).contains(&read), "{read} of 1024 read");
     }
 }
