@@ -2,15 +2,19 @@
 //! the test, and the reader on one end of a socket pair whose other end the test sends on as the
 //! kernel would. Each count takes the next answer the test sends, waiting for it, so the test
 //! says what every count reads and when one may end; a count the test did not expect waits for
-//! good, which the state checks show. The kernel's socket's one rule of its own, the sender, is
-//! checked on the addresses a read gives: no unprivileged test can send to a uevent socket.
+//! good, which the state checks show. A count's thread runs in real time while tokio's paused
+//! clock jumps to the next timer whenever the test's task waits, the count's deadline among
+//! them, so the test waits for an answer it has given to come through before it lets the clock
+//! move ([`next`]). The kernel's socket's one rule of its own, the sender, is checked on the
+//! addresses a read gives: no unprivileged test can send to a uevent socket.
 
+use std::collections::VecDeque;
 use std::os::fd::OwnedFd;
 use std::pin::Pin;
-use std::sync::mpsc::{self, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Condvar, Mutex};
 
-use eileen_dbus_linux::Stream as _;
+use eileen_dbus_linux::{DEFAULT_DEADLINE, Stream as _};
 use rustix::io::Errno;
 use rustix::net::netlink::SocketAddrNetlink;
 use rustix::net::{
@@ -44,21 +48,85 @@ fn pair() -> (OwnedFd, OwnedFd) {
     rustix::net::socketpair(AddressFamily::UNIX, kind, flags, None).unwrap()
 }
 
+/// The answers the test gives the counts, one each, in order.
+#[derive(Default)]
+struct Answers {
+    queue: Mutex<Queue>,
+    sent: Condvar,
+}
+
+#[derive(Default)]
+struct Queue {
+    answers: VecDeque<u8>,
+    /// Whether a count waits for an answer.
+    waiting: bool,
+    /// Whether the test has ended, which a count waiting meanwhile answers `u8::MAX` to.
+    ended: bool,
+}
+
+impl Answers {
+    /// The next answer, once the test sends it.
+    fn take(&self) -> u8 {
+        let mut queue = self.queue.lock().unwrap();
+        queue.waiting = true;
+        while queue.answers.is_empty() && !queue.ended {
+            queue = self.sent.wait(queue).unwrap();
+        }
+        queue.waiting = false;
+        queue.answers.pop_front().unwrap_or(u8::MAX)
+    }
+
+    /// Whether a count waits for an answer the test has not sent.
+    fn held(&self) -> bool {
+        let queue = self.queue.lock().unwrap();
+        queue.waiting && queue.answers.is_empty()
+    }
+}
+
+/// The test's end of [`Answers`]: dropped, it releases every count still waiting.
+struct Answer(Arc<Answers>);
+
+impl Answer {
+    fn send(&self, count: u8) {
+        self.0.queue.lock().unwrap().answers.push_back(count);
+        self.0.sent.notify_all();
+    }
+}
+
+impl Drop for Answer {
+    fn drop(&mut self) {
+        self.0.queue.lock().unwrap().ended = true;
+        self.0.sent.notify_all();
+    }
+}
+
 /// The display half, counted from `first`, whose counts each take the next answer the test
 /// sends; where the test tells it of a uevent, as its reader would; and where the answers go.
-fn displays(first: u8) -> (DisplayChanges, tokio::sync::mpsc::Sender<()>, SyncSender<u8>) {
-    let (answer, answers) = mpsc::sync_channel(8);
-    let answers = Mutex::new(answers);
-    let count: Count = Arc::new(move || answers.lock().unwrap().recv().unwrap_or(u8::MAX));
+fn displays(first: u8) -> (DisplayChanges, tokio::sync::mpsc::Sender<()>, Answer) {
+    let answers = Arc::new(Answers::default());
+    let counting = Arc::clone(&answers);
+    let count: Count = Arc::new(move || counting.take());
     let (tell, heard) = tokio::sync::mpsc::channel(1);
     let reader = Reader { heard, _stop: pair().0 };
-    (DisplayChanges::new(Listening { reader, count, first }), tell, answer)
+    (DisplayChanges::new(Listening { reader, count, first }), tell, Answer(answers))
 }
 
 /// The next change, with no timer: a wait for one that never comes ends at nextest's
-/// slow-timeout.
-async fn next(displays: &mut DisplayChanges) -> Option<u8> {
-    std::future::poll_fn(|cx| Pin::new(&mut *displays).poll_next(cx)).await
+/// slow-timeout. While a count under way has an answer to give, or is yet to find whether it
+/// has one, the test waits for it before the clock may move.
+async fn next(displays: &mut DisplayChanges, answer: &Answer) -> Option<u8> {
+    std::future::poll_fn(|cx| {
+        loop {
+            let poll = Pin::new(&mut *displays).poll_next(cx);
+            let coming =
+                displays.counting.as_ref().is_some_and(|(answered, _)| answered.is_empty());
+            if poll.is_ready() || !coming || answer.0.held() {
+                return poll;
+            }
+            std::thread::yield_now();
+        }
+    })
+    .await
 }
 
 /// Whether the half waits for nothing: no burst, no count under way and none to come.
@@ -71,10 +139,13 @@ async fn a_burst_of_drm_uevents_is_one_count_once_it_is_quiet() {
     let (mut displays, heard, answer) = displays(1);
     let start = Instant::now();
     heard.try_send(()).unwrap();
-    assert!(timeout(SETTLE / 2, next(&mut displays)).await.is_err(), "not while the burst goes on");
+    assert!(
+        timeout(SETTLE / 2, next(&mut displays, &answer)).await.is_err(),
+        "not while the burst goes on"
+    );
     heard.try_send(()).unwrap();
-    answer.send(3).unwrap();
-    assert_eq!(next(&mut displays).await, Some(3), "one count, of the burst's end");
+    answer.send(3);
+    assert_eq!(next(&mut displays, &answer).await, Some(3), "one count, of the burst's end");
     assert_eq!(start.elapsed(), SETTLE / 2 + SETTLE, "SETTLE after the burst's last uevent");
     assert!(idle(&displays), "no second count");
 }
@@ -86,10 +157,10 @@ async fn uevents_that_keep_coming_are_counted_settle_max_after_the_first() {
     // The last comes SETTLE / 2 before SETTLE_MAX, which is earlier than SETTLE after it.
     while start.elapsed() < SETTLE_MAX {
         heard.try_send(()).unwrap();
-        assert!(timeout(SETTLE / 2, next(&mut displays)).await.is_err(), "no count yet");
+        assert!(timeout(SETTLE / 2, next(&mut displays, &answer)).await.is_err(), "no count yet");
     }
-    answer.send(2).unwrap();
-    assert_eq!(next(&mut displays).await, Some(2), "the count, at last");
+    answer.send(2);
+    assert_eq!(next(&mut displays, &answer).await, Some(2), "the count, at last");
     assert_eq!(start.elapsed(), SETTLE_MAX, "SETTLE_MAX after the first");
 }
 
@@ -97,12 +168,12 @@ async fn uevents_that_keep_coming_are_counted_settle_max_after_the_first() {
 async fn a_count_that_finds_the_same_number_is_no_change() {
     let (mut displays, heard, answer) = displays(1);
     heard.try_send(()).unwrap();
-    answer.send(1).unwrap();
+    answer.send(1);
     // The count runs and finds 1, which this poll or the next one takes.
-    assert!(timeout(SETTLE * 2, next(&mut displays)).await.is_err(), "no change");
+    assert!(timeout(SETTLE * 2, next(&mut displays, &answer)).await.is_err(), "no change");
     heard.try_send(()).unwrap();
-    answer.send(2).unwrap();
-    assert_eq!(next(&mut displays).await, Some(2), "the next change, not the count of 1");
+    answer.send(2);
+    assert_eq!(next(&mut displays, &answer).await, Some(2), "the next change, not the count of 1");
 }
 
 #[tokio::test(start_paused = true)]
@@ -110,15 +181,15 @@ async fn a_drm_uevent_during_a_count_starts_a_burst_after_it() {
     let (mut displays, heard, answer) = displays(1);
     heard.try_send(()).unwrap();
     // The burst's count starts at SETTLE and waits for its answer.
-    assert!(timeout(SETTLE * 2, next(&mut displays)).await.is_err(), "the count waits");
+    assert!(timeout(SETTLE * 2, next(&mut displays, &answer)).await.is_err(), "the count waits");
     heard.try_send(()).unwrap();
-    assert!(timeout(SETTLE, next(&mut displays)).await.is_err(), "heard during the count");
+    assert!(timeout(SETTLE, next(&mut displays, &answer)).await.is_err(), "heard during the count");
     assert!(displays.again && displays.burst.is_none(), "kept for after the count");
-    answer.send(2).unwrap();
-    assert_eq!(next(&mut displays).await, Some(2), "the count under way");
+    answer.send(2);
+    assert_eq!(next(&mut displays, &answer).await, Some(2), "the count under way");
     assert!(displays.burst.is_some(), "and a burst for the uevent heard during it");
-    answer.send(3).unwrap();
-    assert_eq!(next(&mut displays).await, Some(3), "whose count follows");
+    answer.send(3);
+    assert_eq!(next(&mut displays, &answer).await, Some(3), "whose count follows");
 }
 
 #[tokio::test(start_paused = true)]
@@ -126,9 +197,46 @@ async fn the_half_ends_with_its_reader_after_its_last_count() {
     let (mut displays, heard, answer) = displays(1);
     heard.try_send(()).unwrap();
     drop(heard);
-    answer.send(2).unwrap();
-    assert_eq!(next(&mut displays).await, Some(2), "the last burst's count");
-    assert_eq!(next(&mut displays).await, None, "then the end");
+    answer.send(2);
+    assert_eq!(next(&mut displays, &answer).await, Some(2), "the last burst's count");
+    assert_eq!(next(&mut displays, &answer).await, None, "then the end");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_count_past_its_deadline_is_given_up_and_the_half_ends_with_its_reader() {
+    // The count waits for an answer the test never sends, until `answer` drops at the end.
+    let (mut displays, heard, answer) = displays(1);
+    let start = Instant::now();
+    heard.try_send(()).unwrap();
+    drop(heard);
+    assert_eq!(next(&mut displays, &answer).await, None, "given up, then the end");
+    assert_eq!(start.elapsed(), SETTLE + DEFAULT_DEADLINE.budget(), "at the count's deadline");
+    assert!(displays.logged, "and logged");
+}
+
+#[tokio::test(start_paused = true)]
+async fn while_a_count_given_up_runs_no_other_starts_and_the_first_uevent_after_it_counts() {
+    let (mut displays, heard, answer) = displays(1);
+    heard.try_send(()).unwrap();
+    let given_up = SETTLE + DEFAULT_DEADLINE.budget();
+    assert!(timeout(given_up + SETTLE, next(&mut displays, &answer)).await.is_err(), "no answer");
+    assert!(displays.counting.is_none(), "given up at its deadline");
+    assert!(displays.busy.load(Ordering::Acquire), "while its thread still runs");
+    heard.try_send(()).unwrap();
+    assert!(timeout(SETTLE * 2, next(&mut displays, &answer)).await.is_err(), "no change");
+    assert!(idle(&displays), "and no count beside the one given up");
+    // The count given up returns, with an answer no one waits for.
+    answer.send(5);
+    while displays.busy.load(Ordering::Acquire) {
+        std::thread::yield_now();
+    }
+    heard.try_send(()).unwrap();
+    answer.send(2);
+    assert_eq!(
+        next(&mut displays, &answer).await,
+        Some(2),
+        "the first uevent after it counts anew"
+    );
 }
 
 /// The reader of one end of a socket pair, its messages counting as the kernel's, and the

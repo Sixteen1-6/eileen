@@ -17,7 +17,8 @@
 //!   differs from the one before is a change. A socket that overflowed (the kernel dropped
 //!   messages, `ENOBUFS`) counts again as a uevent does, since a drm one may be among those lost.
 //! - Each count reads sysfs on a named thread of its own (the bridge's rule for a job that reads
-//!   files), one at a time; a drm uevent heard meanwhile starts a burst once it answers.
+//!   files), one at a time, within [`DEFAULT_DEADLINE`]; a drm uevent heard meanwhile starts a
+//!   burst once it answers or is given up at its deadline.
 //! - The stream runs on the bridge's thread as the power half does, and its reader and its
 //!   socket close when it drops with the watch's `Subscription`.
 //!
@@ -32,8 +33,9 @@
 //!   socket opens and hears nothing: the kernel sends these uevents to the host's namespace.
 //!   WSL2's kernel lists no display connector at all.
 //! - Each watch keeps a thread, its reader, for as long as it lives. A count that a hung read
-//!   holds keeps its own thread and holds back the display half until it returns; the power half
-//!   goes on.
+//!   holds is given up at its deadline, which the first such count logs, and keeps its own
+//!   thread: until it returns no other count starts, so a uevent heard meanwhile changes nothing,
+//!   and the first after it counts again. The power half goes on.
 
 use std::fmt;
 use std::future::Future;
@@ -145,10 +147,23 @@ pub(crate) struct DisplayChanges {
     last: u8,
     /// The burst under way: when it began, and when its count starts.
     burst: Option<(Instant, Pin<Box<Sleep>>)>,
-    /// The count under way.
-    counting: Option<oneshot::Receiver<u8>>,
+    /// The count under way, and its deadline.
+    counting: Option<(oneshot::Receiver<u8>, Pin<Box<Sleep>>)>,
     /// Whether a drm uevent came during the count under way.
     again: bool,
+    /// Whether a count's thread runs, which it clears as it returns, a count given up included.
+    busy: Arc<AtomicBool>,
+    /// Whether a count given up at its deadline has been logged, which only the first is.
+    logged: bool,
+}
+
+/// Clears a count's busy flag when dropped: as the count returns, or panics.
+struct Returns(Arc<AtomicBool>);
+
+impl Drop for Returns {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 impl DisplayChanges {
@@ -161,6 +176,8 @@ impl DisplayChanges {
             burst: None,
             counting: None,
             again: false,
+            busy: Arc::new(AtomicBool::new(false)),
+            logged: false,
         }
     }
 
@@ -192,21 +209,59 @@ impl DisplayChanges {
         }
     }
 
-    /// Starts a count on a thread of its own. If none starts, the next uevent tries again.
+    /// Starts a count on a thread of its own, answered within [`DEFAULT_DEADLINE`]. None starts
+    /// while the thread of a count given up still runs, so a hung read keeps one thread; then,
+    /// or if the thread does not start, the next uevent tries again.
     fn start_count(&mut self) {
+        if self.busy.swap(true, Ordering::Acquire) {
+            tracing::debug!("a display count given up still runs: this uevent is not counted");
+            return;
+        }
         let (answer, answered) = oneshot::channel();
-        let count = Arc::clone(&self.count);
+        let (count, returns) = (Arc::clone(&self.count), Returns(Arc::clone(&self.busy)));
         let thread = eileen_stdx::thread::spawn_named(THREAD, move || {
-            let _ignored = answer.send(count());
+            let counted = count();
+            // Cleared before the answer, so the half that has it finds no count running.
+            drop(returns);
+            let _ignored = answer.send(counted);
         });
         match thread {
             // Detached: the count answers through `answered`, or no one waits for it.
             Ok(thread) => {
                 drop(thread);
-                self.counting = Some(answered);
+                let deadline = Box::pin(tokio::time::sleep(DEFAULT_DEADLINE.budget()));
+                self.counting = Some((answered, deadline));
             }
+            // The closure, and the flag's guard with it, dropped as the spawn failed.
             Err(error) => tracing::warn!(%error, "the display count's thread did not start"),
         }
+    }
+
+    /// The count under way's answer, pending while there is none; past its deadline it is given
+    /// up with `None`, which the first such count logs. Either way a uevent heard during it
+    /// starts a burst.
+    fn poll_count(&mut self, cx: &mut Context<'_>) -> Poll<Option<u8>> {
+        let Some((answered, deadline)) = self.counting.as_mut() else { return Poll::Pending };
+        let answer = match Pin::new(answered).poll(cx) {
+            // A count whose thread panicked gives none.
+            Poll::Ready(answer) => answer.ok(),
+            Poll::Pending if deadline.as_mut().poll(cx).is_ready() => {
+                if !std::mem::replace(&mut self.logged, true) {
+                    tracing::warn!(
+                        deadline = ?DEFAULT_DEADLINE.budget(),
+                        "a display count passed its deadline: no display change is reported \
+                         until it returns"
+                    );
+                }
+                None
+            }
+            Poll::Pending => return Poll::Pending,
+        };
+        self.counting = None;
+        if std::mem::take(&mut self.again) {
+            self.settle();
+        }
+        Poll::Ready(answer)
     }
 }
 
@@ -223,15 +278,8 @@ impl Stream for DisplayChanges {
                     this.settle();
                 }
             }
-            if let Some(counting) = this.counting.as_mut()
-                && let Poll::Ready(answer) = Pin::new(counting).poll(cx)
-            {
-                this.counting = None;
-                if std::mem::take(&mut this.again) {
-                    this.settle();
-                }
-                // A count whose thread panicked gives none.
-                if let Ok(count) = answer
+            if let Poll::Ready(answer) = this.poll_count(cx) {
+                if let Some(count) = answer
                     && std::mem::replace(&mut this.last, count) != count
                 {
                     return Poll::Ready(Some(count));
