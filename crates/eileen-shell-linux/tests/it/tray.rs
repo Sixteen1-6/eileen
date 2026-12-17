@@ -52,6 +52,9 @@ const LONG_DEADLINE: Deadline = Deadline::after(Duration::from_secs(60));
 /// A wait between retries short enough for a test, and one longer than any test runs.
 const SOON: Duration = Duration::from_millis(20);
 const AN_HOUR: Duration = Duration::from_secs(3600);
+/// A wait between retries well short of the half second after which the holder counts a
+/// registration as stalled, and longer than a test takes to act on a refusal.
+const BEFORE_A_STALL: Duration = Duration::from_millis(200);
 
 /// An icon as pixels, `a(iiay)`.
 type Pixmaps = Vec<(i32, i32, Vec<u8>)>;
@@ -685,6 +688,29 @@ fn a_new_owner_during_the_waits_is_asked_at_once_and_starts_them_over() {
     assert_eq!(rig.registered(&mut next).service, item, "asked at once");
     assert_eq!(rig.registered(&mut next).service, item, "and again after the first wait");
     assert_eq!(shell.set_tray(state()), Ok(()), "a watcher has it");
+}
+
+#[test]
+fn a_new_owner_takes_the_place_of_a_retry_that_is_due() {
+    let mut rig = Rig::new();
+    // The test's streams and its watcher drop inside the runtime's context, a panicking test's
+    // included.
+    let runtime = rig.runtime.handle().clone();
+    let _context = runtime.enter();
+    let mut refusing = rig.watcher_that(Takes::After(u32::MAX));
+    let (shell, _events) = rig.shell_with(retrying(DEFAULT_DEADLINE, &[BEFORE_A_STALL]));
+    let unavailable = Err(PlatformError::Unavailable { what: "tray" });
+    assert_eq!(shell.set_tray(state()), unavailable, "refused, so a retry is due");
+    let Registration { service: item, .. } = rig.registered(&mut refusing);
+    // The held watcher takes the name over from the refusing one (zbus's default flags allow
+    // it), so the owner changes from one to the other while the retry is due.
+    let mut held = rig.held_watcher();
+    let call = held.call(&rig);
+    assert_eq!(call.body().deserialize::<String>().unwrap(), item, "the new owner, at once");
+    // The call answers once the new owner's registration has stalled, half a second after it
+    // started, and so past the old owner's retry, which a timer never brings early.
+    assert_eq!(shell.set_tray(state()), unavailable, "stalled");
+    assert_eq!(held.more_calls(&rig, &item), 0, "the retry that was due went with its owner");
 }
 
 #[test]
