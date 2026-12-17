@@ -392,9 +392,7 @@ async fn players(conn: &Connection) -> Result<Vec<(String, OwnedUniqueName)>, Db
     Ok(players)
 }
 
-/// One interface's properties on the player `owner`. Its errors map as `control`'s do
-/// ([`DbusError::from_app`]), though none leaves the crate: a player whose read fails is left
-/// out of the listing and of a watch's changes.
+/// One interface's properties on the player `owner`.
 async fn properties(
     conn: &Connection,
     owner: &OwnedUniqueName,
