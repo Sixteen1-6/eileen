@@ -387,6 +387,8 @@ mod tests {
         assert_eq!(holds.started(), 1, "and starts none");
         holds.release();
         let next = listing(&clone, Deadline::after(WAIT), holds.hold());
-        assert_eq!(next, Ok(Vec::new()), "then reads anew");
+        assert_eq!(next, Ok(Vec::new()), "then the clone reads anew");
+        let first = listing(&reads, Deadline::after(WAIT), holds.hold());
+        assert_eq!(first, Ok(Vec::new()), "and so does the first");
     }
 }

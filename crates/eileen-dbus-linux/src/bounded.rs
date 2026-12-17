@@ -318,10 +318,11 @@ mod tests {
 
         impl Counted {
             /// Reads released by `release`, each saying it started to `from_read`.
-            fn new() -> (Self, mpsc::Sender<()>, mpsc::Receiver<()>) {
-                // Room for every read that could start, so none waits to report it.
+            fn new() -> (Self, mpsc::SyncSender<()>, mpsc::Receiver<()>) {
+                // Room for every read that could start, so none waits to report it, and for
+                // the two releases a test sends.
                 let (to_test, from_read) = mpsc::sync_channel(3);
-                let (release, released) = mpsc::channel::<()>();
+                let (release, released) = mpsc::sync_channel::<()>(2);
                 let released = Arc::new(Mutex::new(released));
                 (Self { started: Arc::default(), to_test, released }, release, from_read)
             }
@@ -376,7 +377,8 @@ mod tests {
 
             release.send(()).unwrap();
             release.send(()).unwrap();
-            assert_eq!(clone.within("a read", LONG, counted.read()), Ok(2), "once it ends, anew");
+            drop(clone);
+            assert_eq!(reads.within("a read", LONG, counted.read()), Ok(2), "once it ends, anew");
         }
 
         #[test]
@@ -440,7 +442,8 @@ mod tests {
             let release_other = Mutex::new(Some(release_other));
             let now = || {
                 let now = if done.load(Ordering::SeqCst) { WAITED } else { Duration::ZERO };
-                if let Some(release) = release_other.lock().unwrap().take() {
+                let release = release_other.lock().unwrap().take();
+                if let Some(release) = release {
                     let _ignored = release.send(());
                 }
                 now
