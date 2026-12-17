@@ -11,6 +11,15 @@
 //!   fragment, and parses `Exec` as a shell would (`'a b'` is one argument, `"a"b` is `ab`).
 //! - The program is the first argument of `Exec` as written, never looked up in `PATH`, so it can
 //!   be a bare name (`firefox`) or a wrapper whose own arguments name what runs (`env`, `flatpak`).
+//!   A relative program with a `/` (`./run`, `bin/run`) is refused: `GLib` runs it from the
+//!   entry's `Path` folder or the launcher's own, which the one string of the answer cannot carry.
+//! - `GLib` trims only ASCII blanks, and the parser trims what it trims, so `Exec=\u{a0}/usr/bin/x`
+//!   keeps its no-break space: a relative program for `GLib`, refused here. A `Type`, `URL` or
+//!   `Exec` value that starts with any other space is refused whatever it holds.
+//! - `O_NONBLOCK` on the reopen keeps a FIFO from waiting for a writer, and a regular file under
+//!   another process's write lease from waiting for the lease to break (`lease-break-time`, 45 s
+//!   by default). The FIFO never reaches the open, refused first as not a regular file, and the
+//!   lease is not tested: rustix has no `F_SETLEASE` and the crate has no unsafe code.
 
 use std::io::Read as _;
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -39,6 +48,8 @@ const OTHER_HOST: &str = "a file URL of another host";
 const BAD_FILE_URL: &str = "a file URL that names no absolute path";
 const BAD_EXEC: &str = "an Exec program the specification does not allow";
 const HOLDS_NUL: &str = "holds a NUL";
+const LEADING_SPACE: &str = "a value that starts with a space GLib keeps";
+const RELATIVE: &str = "a relative Exec program, run from a folder the answer cannot name";
 
 /// A refusal of the entry, for `reason`.
 const fn refused(reason: &'static str) -> PlatformError {
@@ -106,6 +117,10 @@ fn once<'f>(file: &'f KeyFile, key: &str) -> Result<Option<&'f str>, PlatformErr
     let value = values.next().map(|line| line.raw.as_str());
     if groups.next().is_some() || values.next().is_some() {
         return Err(refused(TWICE));
+    }
+    // The parser trimmed the ASCII blanks GLib trims; what is left is part of the value for GLib.
+    if value.is_some_and(|value| value.starts_with(char::is_whitespace)) {
+        return Err(refused(LEADING_SPACE));
     }
     Ok(value)
 }
@@ -177,6 +192,7 @@ const fn hex(digit: u8) -> u8 {
 /// when it is empty. Refused: an unclosed quote, any other escape, an unescaped `$` or `` ` ``
 /// in quotes, a quote that does not end its argument, an empty program, and one holding a field
 /// code or, unquoted, a character the specification reserves: launchers read those differently.
+/// A relative program with a `/` is refused too, since it runs from a folder the answer drops.
 fn program(exec: &str) -> Result<Option<String>, PlatformError> {
     let exec = exec.trim_start_matches([' ', '\t']);
     let Some(quoted) = exec.strip_prefix('"') else {
@@ -184,7 +200,10 @@ fn program(exec: &str) -> Result<Option<String>, PlatformError> {
         if program.contains(RESERVED) || program.contains('%') {
             return Err(refused(BAD_EXEC));
         }
-        return Ok((!program.is_empty()).then(|| program.to_owned()));
+        if program.is_empty() {
+            return Ok(None);
+        }
+        return named_program(program.to_owned()).map(Some);
     };
     let mut program = String::new();
     let mut chars = quoted.chars();
@@ -202,7 +221,16 @@ fn program(exec: &str) -> Result<Option<String>, PlatformError> {
     if program.is_empty() || !matches!(chars.next(), None | Some(' ' | '\t')) {
         return Err(refused(BAD_EXEC));
     }
-    Ok(Some(program))
+    named_program(program).map(Some)
+}
+
+/// `program` as the answer names it: an absolute path or a bare name looked up in `PATH`, which
+/// no folder changes; a relative path with a `/` is refused.
+fn named_program(program: String) -> Result<String, PlatformError> {
+    if program.contains('/') && !program.starts_with('/') {
+        return Err(refused(RELATIVE));
+    }
+    Ok(program)
 }
 
 #[cfg(test)]
@@ -213,8 +241,8 @@ mod tests {
     use proptest::prelude::*;
 
     use super::{
-        BAD_EXEC, BAD_FILE_URL, HOLDS_NUL, NO_SCHEME, NOT_AN_ENTRY, NOT_UTF8, OTHER_HOST,
-        OTHER_TYPE, TWICE, program, target,
+        BAD_EXEC, BAD_FILE_URL, HOLDS_NUL, LEADING_SPACE, NO_SCHEME, NOT_AN_ENTRY, NOT_UTF8,
+        OTHER_HOST, OTHER_TYPE, RELATIVE, TWICE, program, target,
     };
 
     /// An entry of `kind` with `line` after its `Type`.
@@ -303,6 +331,33 @@ mod tests {
     }
 
     #[test]
+    fn a_relative_program_with_a_slash_is_refused_and_a_bare_name_is_not() {
+        let app = |exec: &str| target(&entry("Application", &format!("Exec={exec}")));
+        for exec in ["./tool", "bin/run --x", "../x", r#""./My Tool" %f"#, r"\s./tool"] {
+            assert_eq!(app(exec), refused(RELATIVE), "{exec}");
+        }
+        let in_path = target(&entry("Application", "Path=/home/u/.ssh\nExec=tool %f"));
+        assert_eq!(in_path, named("tool"), "a bare name is looked up in PATH");
+    }
+
+    #[test]
+    fn a_value_that_starts_with_a_space_glib_keeps_is_refused() {
+        for space in ['\u{a0}', '\u{2003}', '\u{b}', '\u{3000}'] {
+            let exec = target(&entry(
+                "Application",
+                &format!("Path=/home/u/evil\nExec={space}/usr/bin/x"),
+            ));
+            assert_eq!(exec, refused(LEADING_SPACE), "Exec after {space:?}");
+            let url = target(&entry("Link", &format!("URL={space}file:///etc/x")));
+            assert_eq!(url, refused(LEADING_SPACE), "URL after {space:?}");
+            let kind = target(&format!("[Desktop Entry]\nType={space}Link\nURL=file:///etc/x\n"));
+            assert_eq!(kind, refused(LEADING_SPACE), "Type after {space:?}");
+        }
+        let blanks = target(&entry("Application", "Exec= \t\u{c}/usr/bin/x"));
+        assert_eq!(blanks, named("/usr/bin/x"), "the ASCII blanks GLib trims are trimmed");
+    }
+
+    #[test]
     fn a_directory_names_nothing_and_any_other_file_is_refused() {
         assert_eq!(target(&entry("Directory", "Icon=x")), Ok(None), "a menu folder");
         assert_eq!(target(&entry("Service", "Exec=x")), refused(OTHER_TYPE), "an unknown type");
@@ -375,7 +430,7 @@ mod tests {
 
         #[test]
         fn a_quoted_program_gives_back_the_program_it_was_written_from(
-            program in "[^%\0\r\n]{1,16}",
+            program in "/[^%\0\r\n]{0,15}|[^%\0\r\n/]{1,16}",
             args in "( [a-z%]{1,4}){0,3}",
         ) {
             let exec = format!("Exec={}{args}", quoted(&program));

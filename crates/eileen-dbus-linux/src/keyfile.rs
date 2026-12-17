@@ -35,16 +35,23 @@ impl KeyFile {
 /// Parses a desktop entry file. `None` when a line before the first group, a group name the
 /// format does not allow, or a line that is neither a group header, a `Key=Value` line, a
 /// comment nor blank, makes it malformed.
+///
+/// Only the blanks `GLib`'s `KeyFile` trims are trimmed (measured on `GLib` 2.80): ASCII
+/// whitespace but the vertical tab at a line's start, before the `=` and after it, and a space,
+/// tab or carriage return after a group's `]`. Any other space, such as U+00A0 or U+2003, is
+/// part of what it is next to, as `GLib` keeps it, so a value never reads as one `GLib` reads
+/// otherwise.
 #[must_use]
 pub fn parse(text: &str) -> Option<KeyFile> {
     let mut file = KeyFile::default();
     for line in text.lines() {
-        let line = line.trim_start();
+        let line = line.trim_ascii_start();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        if let Some(name) =
-            line.strip_prefix('[').and_then(|rest| rest.trim_end().strip_suffix(']'))
+        if let Some(name) = line
+            .strip_prefix('[')
+            .and_then(|rest| rest.trim_end_matches([' ', '\t', '\r']).strip_suffix(']'))
         {
             if !is_group_name(name) {
                 return None;
@@ -54,7 +61,7 @@ pub fn parse(text: &str) -> Option<KeyFile> {
         }
         let (key, value) = line.split_once('=')?;
         let (_, lines) = file.groups.last_mut()?;
-        let key = key.trim_end();
+        let key = key.trim_ascii_end();
         let (key, locale) = match key.split_once('[') {
             Some((key, rest)) => (key, Some(rest.strip_suffix(']')?.to_owned())),
             None => (key, None),
@@ -62,7 +69,7 @@ pub fn parse(text: &str) -> Option<KeyFile> {
         if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
             return None;
         }
-        lines.push(Line { key: key.to_owned(), locale, raw: value.trim_start().to_owned() });
+        lines.push(Line { key: key.to_owned(), locale, raw: value.trim_ascii_start().to_owned() });
     }
     Some(file)
 }
@@ -211,6 +218,23 @@ mod tests {
         assert!(parse("[]\nName=x\n").is_none(), "an empty group name");
         assert!(parse("[Desktop\u{1}Entry]\n").is_none(), "a control character in a group name");
         assert!(parse("[Desktop Action \u{d6}ffnen]\n").is_some(), "beyond ASCII, as GLib allows");
+    }
+
+    #[test]
+    fn only_the_blanks_glib_trims_are_trimmed() {
+        let value = |text: &str| parse(text).and_then(|file| Some(file.group("A")?[0].raw.clone()));
+        assert_eq!(value("[A]\nExec=\u{a0}/usr/bin/x\n").as_deref(), Some("\u{a0}/usr/bin/x"));
+        assert_eq!(value("[A]\nURL=\u{2003}file:///x\n").as_deref(), Some("\u{2003}file:///x"));
+        assert_eq!(value("[A]\nExec=\u{b}/x\n").as_deref(), Some("\u{b}/x"), "a vertical tab");
+        assert_eq!(value("[A]\nExec= \t\u{c}\r/x\n").as_deref(), Some("/x"), "ASCII blanks");
+        assert_eq!(value("[A]\n \t\u{c}Exec \t\u{c}=/x\n").as_deref(), Some("/x"), "the key's");
+        for line in ["\u{a0}Exec=/x", "\u{b}Exec=/x", "Exec\u{a0}=/x", "Exec\u{2003}=/x"] {
+            assert!(parse(&format!("[A]\n{line}\n")).is_none(), "a key GLib reads as another");
+        }
+        assert!(parse("[A] \t\r\nK=v\n").is_some(), "a space, tab or CR after the group");
+        for after in ["\u{a0}", "\u{b}", "\u{c}"] {
+            assert!(parse(&format!("[A]{after}\nK=v\n")).is_none(), "GLib refuses {after:?}");
+        }
     }
 
     #[test]
