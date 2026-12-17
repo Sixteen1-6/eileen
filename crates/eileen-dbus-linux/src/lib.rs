@@ -32,8 +32,8 @@
 //!   elsewhere, as the `-win` crates do off Windows.
 //! - One deadline model. Every method call is bounded by its connection's method timeout,
 //!   which [`DbusError::from_zbus`] maps to [`DbusError::DeadlineExceeded`]. Only a wait that a
-//!   signal answers takes an explicit `Duration`, enforced with `tokio::time::timeout`. A trait
-//!   call through the bridge waits at most its `Deadline`, past which its job is cancelled.
+//!   signal answers takes an explicit `Duration` (`tokio::time::timeout`), which bounds a portal
+//!   request's calls too ([`Request::call`]). A bridge call's job ends at its `Deadline`.
 //! - Errors keep only error names and kinds: never a service's message, a path or a user name.
 //! - Constructors and calls take `&zbus::Connection` and clone it to keep, here and in the
 //!   crates that use these helpers, so the caller (or a test, with a private bus) picks the bus.
