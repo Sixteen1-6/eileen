@@ -165,11 +165,27 @@ fn bind_refuses_a_name_that_exists() {
 
         let _plain = UnixListener::bind(folder(&runtime).join("plain")).unwrap();
         assert!(taken("plain"), "and so does a socket another process listens on");
+        assert!(!folder(&runtime).join("plain.lock").exists(), "and the refused bind's lock goes");
 
-        // A connect to a full backlog answers EAGAIN, which says something listens.
+        // Our own server whose backlog is full holds the name by its lock.
         let _full = PipeServer::bind_in(&runtime.0, "full", Some(0)).unwrap();
         let _waiting = PipeConn::connect_in(&runtime.0, "full").unwrap();
-        assert!(taken("full"), "and so does a listener whose backlog is full");
+        assert!(taken("full"), "and so does our listener whose backlog is full");
+
+        // A connect to a full backlog answers EAGAIN, which says something listens, though the
+        // program that listens takes no lock.
+        let crowded = folder(&runtime).join("crowded");
+        let socket = rustix::net::socket(AddressFamily::UNIX, SocketType::STREAM, None).unwrap();
+        rustix::net::bind(&socket, &SocketAddrUnix::new(crowded.as_path()).unwrap()).unwrap();
+        rustix::net::listen(&socket, 0).unwrap();
+        let _crowding = UnixStream::connect(&crowded).unwrap();
+        let bound = fs::symlink_metadata(&crowded).unwrap().ino();
+        assert!(taken("crowded"), "and so does another program's listener whose backlog is full");
+        assert_eq!(fs::symlink_metadata(&crowded).unwrap().ino(), bound, "whose socket is kept");
+        assert!(
+            !folder(&runtime).join("crowded.lock").exists(),
+            "and the refused bind's lock goes"
+        );
 
         // A connect to a file that is not a socket is refused as one to a stale socket is.
         let file = folder(&runtime).join("file");
@@ -178,6 +194,7 @@ fn bind_refuses_a_name_that_exists() {
         assert_eq!(refused, Some(Errno::CONNREFUSED.raw_os_error()), "refused like a stale socket");
         assert!(taken("file"), "but a plain file holds the name");
         assert_eq!(fs::read_to_string(&file).unwrap(), "kept", "and is left as it was");
+        assert!(!folder(&runtime).join("file.lock").exists(), "and the refused bind's lock goes");
     });
 }
 

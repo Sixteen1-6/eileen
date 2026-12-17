@@ -166,10 +166,22 @@ impl Folder {
     fn lock(&self, name: &str) -> Result<NameLock, IpcError> {
         let flags =
             OFlags::RDONLY | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
+        self.lock_with(name, || {
+            rustix::fs::openat(&self.0, lock_name(name), flags, Mode::RUSR | Mode::WUSR)
+                .map_err(os("openat"))
+        })
+    }
+
+    /// [`Folder::lock`] with `open` giving each descriptor of `<name>.lock`: it locks what
+    /// `open` gives, up to [`LOCK_TRIES`] times, until the file it locked is still the one at
+    /// the name, and answers [`IpcError::NameTaken`] after that.
+    fn lock_with(
+        &self,
+        name: &str,
+        mut open: impl FnMut() -> Result<OwnedFd, IpcError>,
+    ) -> Result<NameLock, IpcError> {
         for _ in 0..LOCK_TRIES {
-            let fd = rustix::fs::openat(&self.0, lock_name(name), flags, Mode::RUSR | Mode::WUSR)
-                .map_err(os("openat"))?;
-            if let Some(lock) = self.lock_opened(name, fd)? {
+            if let Some(lock) = self.lock_opened(name, open()?)? {
                 return Ok(lock);
             }
         }
@@ -503,7 +515,7 @@ pub(super) const fn write_user_only(_path: &Path, _bytes: &[u8]) -> Result<(), I
 mod tests {
     use std::path::PathBuf;
 
-    use rustix::fs::{Mode, OFlags};
+    use rustix::fs::{AtFlags, Mode, OFlags};
 
     use super::{Folder, IpcError, peer_pid, users_alone};
 
@@ -534,18 +546,54 @@ mod tests {
         // A second server opens the lock file while the first holds it, and the first goes.
         let flags = OFlags::RDONLY | OFlags::CLOEXEC;
         let late = rustix::fs::openat(&folder.0, "name.lock", flags, Mode::empty()).unwrap();
+        let removed = folder.file_id("name.lock");
+        // A copy keeps the removed file open, so its inode is not given to the next file.
+        let _kept = late.try_clone().unwrap();
         folder.unlock("name", &first);
         drop(first);
+        // Its first open gave `late`, whose file is gone from the name; every later one opens
+        // the name's file as `lock` does.
+        let mut late = Some(late);
+        let mut opens = 0;
+        let next = folder.lock_with("name", || {
+            opens += 1;
+            match late.take() {
+                Some(fd) => Ok(fd),
+                None => Ok(rustix::fs::openat(
+                    &folder.0,
+                    "name.lock",
+                    flags | OFlags::CREATE,
+                    Mode::RUSR | Mode::WUSR,
+                )
+                .unwrap()),
+            }
+        });
+        let next =
+            next.expect("the file it first locked is no longer the name's, so it tries again");
+        assert_eq!(opens, 2, "it opened the name's file a second time");
+        assert_ne!(Some(next.file), removed, "and holds the new file, not the removed one");
+        assert_eq!(folder.file_id("name.lock"), Some(next.file), "the one now at the name");
+    }
+
+    #[test]
+    fn a_lock_file_removed_after_every_open_is_name_taken_after_four_tries() {
+        let runtime = Runtime::new("ipc-relock-gives-up");
+        let folder = Folder::open(&runtime.0, true).unwrap();
+        // Each open gives a lock file that is removed from the name before its `flock`.
+        let mut opens = 0;
+        let gone = folder.lock_with("name", || {
+            opens += 1;
+            let flags = OFlags::RDONLY | OFlags::CREATE | OFlags::CLOEXEC;
+            let fd =
+                rustix::fs::openat(&folder.0, "name.lock", flags, Mode::RUSR | Mode::WUSR).unwrap();
+            rustix::fs::unlinkat(&folder.0, "name.lock", AtFlags::empty()).unwrap();
+            Ok(fd)
+        });
         assert!(
-            matches!(folder.lock_opened("name", late), Ok(None)),
-            "the file it then locks is no longer the name's, so it holds no name"
+            matches!(gone, Err(IpcError::NameTaken { .. })),
+            "a name whose file is never the one it locked is taken"
         );
-        let next = folder.lock("name").unwrap();
-        assert_eq!(
-            folder.file_id("name.lock"),
-            Some(next.file),
-            "so it locks the file now at the name"
-        );
+        assert_eq!(opens, 4, "after four tries");
     }
 
     #[test]
