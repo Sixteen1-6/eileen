@@ -10,8 +10,9 @@
 //! # Traps
 //!
 //! - The kernel reads `..` after the link before it, Node's `path.resolve` by name, and the two
-//!   differ only where a `..` of the path as written removes a symbolic link by name, which is
-//!   refused. A `..` inside a link's target is the kernel's alone.
+//!   can differ only where a `..` of the path as written removes a symbolic link by name, so each
+//!   such `..` is refused, whether or not the two reach one file. A `..` inside a link's target
+//!   is the kernel's alone.
 //! - `statx` runs with `AT_STATX_DONT_SYNC`, so a FUSE mount's root is refused without a request
 //!   to its daemon, and with `AT_NO_AUTOMOUNT`, so an automount point is refused unmounted.
 //! - A component the mount table lists as an `autofs` mount point is refused before it is

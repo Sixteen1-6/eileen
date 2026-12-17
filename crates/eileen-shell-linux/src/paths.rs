@@ -14,8 +14,11 @@
 //! - `final_path` is the walk (`walk`), and `link_names` every name its final path has across
 //!   the mounts of its file system (`mounts`): `Refused` for a file that is not a folder and has
 //!   more than one hard link, which no call can list.
-//! - `short_path` is `None`: Linux file systems keep no 8.3 names. `share` compares the host
-//!   with this machine's names, as text: no Linux path has a host and a share.
+//! - `short_path` is `None` for every path the walk reaches whole, since Linux file systems
+//!   keep no 8.3 names, `NotFound` for one with a missing part, and refuses what the walk
+//!   refuses, as each method that opens a file does.
+//!   `share` compares the host with this machine's names, as text: no Linux path has a host and
+//!   a share.
 //! - `shortcut_target` reads a desktop entry (`.desktop`), Linux's shortcut, where the trait's
 //!   docs say a `.lnk` file (`entry`): what a `Link` or an `Application` entry names, as stored.
 //!   The walk reaches it first, under the same rules, and only a regular file is read.
@@ -46,6 +49,8 @@ use walks::{Walking, Walks};
 const FINAL_PATH: &str = "final_path";
 /// What `link_names` names when it passes its deadline.
 const LINK_NAMES: &str = "link_names";
+/// What `short_path` names when it passes its deadline.
+const SHORT_PATH: &str = "short_path";
 /// What `share` names when it passes its deadline.
 const SHARE: &str = "share";
 /// What `shortcut_target` names when it passes its deadline.
@@ -159,10 +164,22 @@ impl PathProbe for LinuxPathProbe {
         })
     }
 
-    /// `None` for any absolute path: Linux file systems keep no short names. It reads no disk.
-    fn short_path(&self, path: &str, _deadline: Deadline) -> Result<Option<String>, PlatformError> {
+    /// `None` for a path the walk reaches whole, and for one in a process's folder of `/proc`,
+    /// answered unopened: Linux file systems keep no short names. `NotFound` when part of it does
+    /// not exist, as the trait asks of an existing path and as `link_names` answers. The walk
+    /// refuses what it refuses for `final_path`, so a path off the allow-list is `Refused` here
+    /// too, unopened.
+    fn short_path(&self, path: &str, deadline: Deadline) -> Result<Option<String>, PlatformError> {
         absolute(path)?;
-        Ok(None)
+        let path = path.to_owned();
+        self.on_disk(SHORT_PATH, deadline, move |root, walking| {
+            match walk::walk(&path, &Tables::read(root)?, walking)? {
+                Walked::Opened { missing, .. } if !missing.is_empty() => {
+                    Err(PlatformError::NotFound { what: "path" })
+                }
+                Walked::Opened { .. } | Walked::Process(_) => Ok(None),
+            }
+        })
     }
 
     /// [`ShareKind::OtherShare`] when `host` names this machine (a loopback address, `localhost`
@@ -357,8 +374,8 @@ mod tests {
         assert_eq!(probe.link_names(CRATE, SHORT), past("link_names"));
         assert_eq!(probe.shortcut_target(CRATE, SHORT), past("shortcut_target"));
         assert_eq!(probe.share("localhost", "x", SHORT), past("share"));
+        assert_eq!(probe.short_path(CRATE, SHORT), past("short_path"), "it walks the path");
         assert_eq!(probe.full_path("/a/./b"), Ok("/a/b".to_owned()), "it reads no disk");
-        assert_eq!(probe.short_path("/a", SHORT), Ok(None), "nor does it");
 
         for (release, call) in held {
             drop(release);
@@ -367,12 +384,14 @@ mod tests {
         assert_eq!(probe.share("localhost", "x", LONG), Ok(ShareKind::OtherShare), "a place anew");
     }
 
+    /// `short_path` of an absolute path walks the disk, so `it::paths` checks it over a tree of
+    /// its own; a relative one is refused before any read.
     #[test]
-    fn short_path_is_none_and_handlers_are_unavailable() {
+    fn short_path_refuses_a_relative_path_and_handlers_are_unavailable() {
         let probe = probe();
         let soon = Deadline::after(Duration::from_secs(5));
-        assert_eq!(probe.short_path("/home/u/.git", soon), Ok(None), "no 8.3 names");
-        assert!(probe.short_path("x", soon).is_err(), "a relative path is refused");
+        let relative = Err(PlatformError::Refused { what: "path", reason: "not an absolute path" });
+        assert_eq!(probe.short_path("x", soon), relative, "a relative path is refused");
         let handler = probe.handler(".txt", soon);
         assert!(matches!(handler, Err(PlatformError::Unavailable { .. })), "{handler:?}");
     }

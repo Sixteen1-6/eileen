@@ -44,8 +44,10 @@ recorded here with its evidence when it holds:
   (at 9894431), `OpenURI`'s handler case included; those of `SystemMemory` and `MachineProbe`,
   against the runner's machine and the lane's power daemons, are written and pending. The lane
   runs CI's `RecentSources` stage again, which does not count as the real service: that waits
-  for an app there that records openings through GTK's recent manager. `PathProbe` and
-  `SecretStore` (#111) have none yet.
+  for an app there that records openings through GTK's recent manager. Since
+  `wp10/conformance-path-probe`, `LinuxPathProbe` runs the `PathProbe` suite in `logic-linux`
+  over real files and a recorded `mountinfo`, `handler`'s cases unchecked until #460, and the
+  desktop lane's cases of it are written and pending. `SecretStore` (#111) has none yet.
 - **L2.** S1-L on Ubuntu 26.04: the real microphone and speakers, mute and tray, one fast-path
   command, one barge-in, one brain answer and one Claude job, with latencies recorded.
 - **L3.** LINUX.md section 7 names its builds (`.deb`, then Flatpak; the Linux fleet; the Linux
@@ -305,6 +307,15 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   deadline keeps, has the request closed the same way. A late `Close` cannot stop an app the
   portal launches without a chooser, nor reach a request the portal names more than a method
   timeout after the deadline (Surprises). It advances none of BUILD.md 6.12's acceptance items.
+- `wp10/conformance-path-probe` (feature): the conformance suite of `PathProbe`, 22 cases from
+  the trait's docs, its two rules of form and BUILD.md 3.4's deadline, on `FakePathProbe` with
+  Windows' paths, on `LinuxPathProbe` over real files and a recorded `mountinfo` in
+  `logic-linux`, and on the desktop lane's runner, those awaiting their first run.
+  `LinuxPathProbe::short_path`, which answered `None` for any absolute path unread, walks it
+  first under `final_path`'s rules within the caller's deadline, so it refuses what the other
+  methods that open a file refuse, and answers `NotFound` for a path with a missing part, as
+  `link_names` does (Findings for other packages). It advances BUILD.md 6.12
+  acceptance 2, which stays partial (Acceptance records, below); #460 turns `handler`'s cases on.
 - `wp10/path-probe-thread-cap` (fix): `LinuxPathProbe` caps the threads hung walks keep. Each
   call that reads the disk takes one of eight places for its walk's thread, from the thread's
   start to its end, and a call that finds none free answers `DeadlineExceeded` at its deadline,
@@ -618,16 +629,17 @@ the user's later changes, on 2026-12-13. Still open:
 - `PathProbe` (#298, `wp10/path-probe-desktop-entries`): `handler` answers
   `Unavailable` until `wp10/path-probe-handler` (shared-mime-info's `globs2` and the
   `mimeapps.list` files, the latter with the desktop entry parser given a mode for MIME-type
-  keys); neither those parsers nor `shortcut_target`'s reading of an entry gets a fuzz target
-  until BUILD.md 4.7's table is amended (Findings for other packages), so they have property
-  tests that never panic on any input; the cap on the threads hung walks keep (eight, and one
-  for each hung mount: `wp10/path-probe-thread-cap`) is shown over held reads and a mount table
-  that is a FIFO, not over a hung NFS or FUSE mount, and no test tells a link's read in its
-  mount's turn from the lookup before it, which waits on the same mount; a hang in crossing
-  into a mount is charged to the parent mount, `/` most often, and the one such crossing
-  known to wait, into an `autofs` mount point, is refused by the mount table before the open,
-  shown over a recorded `mountinfo` line, not a real automount; what one read at a time on each
-  mount costs a burst of walks on a cold local disk is not measured; the probe is
+  keys), and the `PathProbe` suite's four cases that reach it are unchecked until then
+  (`wp10/conformance-path-probe`); neither those parsers nor `shortcut_target`'s reading of an
+  entry gets a fuzz target until BUILD.md 4.7's table is amended (Findings for other packages),
+  so they have property tests that never panic on any input; the cap on the threads hung walks
+  keep (eight, and one for each hung mount: `wp10/path-probe-thread-cap`) is shown over held
+  reads and a mount table that is a FIFO, not over a hung NFS or FUSE mount, and no test tells a
+  link's read in its mount's turn from the lookup before it, which waits on the same mount; a
+  hang in crossing into a mount is charged to the parent mount, `/` most often, and the one such
+  crossing known to wait, into an `autofs` mount point, is refused by the mount table before the
+  open, shown over a recorded `mountinfo` line, not a real automount; what one read at a time on
+  each mount costs a burst of walks on a cold local disk is not measured; the probe is
   not wired: nothing composes a `PathProbe`
   on Linux yet, and BUILD.md 3.4 has
   `eileen-cli` hand the runtime one that answers `Unavailable` until WP2's classifier and
@@ -809,9 +821,10 @@ Not started yet:
   LINUX.md sections 5 and 7);
 - `Apps::main_window`, which answers `Unavailable` until L2 (`RecentSources::watch` and
   `thumbnail` are built, `wp10/recent-watch` and `wp10/recent-thumbnail`);
-- the conformance suites of `PathProbe` (once its `handler` is built) and `SecretStore` (which
-  waits for the owner's answer on #111), beside those of `MediaSessions`,
-  `ShellHost`, `SystemMemory`, `MachineProbe`, `Apps` and `RecentSources` (LINUX.md section 6);
+- the conformance suite of `SecretStore` (which waits for the owner's answer on #111), beside
+  those of `MediaSessions`, `ShellHost`, `SystemMemory`, `MachineProbe`, `Apps`, `RecentSources`
+  and `PathProbe` (LINUX.md section 6; `PathProbe`'s since `wp10/conformance-path-probe`, its
+  `handler` cases waiting for #460);
 - the default audio endpoints, which wait for L2's audio-server client (the owner's choice of
   crate), and `SystemVolume` in `eileen-desktop-linux`;
 - wiring `eileen-desktop-linux` and `eileen-audio-linux` into their processes, which waits for
@@ -886,11 +899,24 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     work, its sample queue, deadline, two empty fields and watchers, and the rules themselves are
     checked on the backend stages; the degraded case is unchecked there, since `FakeMachineProbe`
     has no fact to fail to read. What the two traits' docs leave open is CS7 and CS8.
+  - Passes since `wp10/conformance-path-probe`: `LinuxPathProbe` runs the `PathProbe` suite
+    (`eileen-shell-linux::it::conformance::paths::linux`) in `logic-linux`, over real files in a
+    folder of each test's own and a recorded copy of the runner's `mountinfo` whose line for that
+    folder's mount the stage rewrites as a local file system, a network mount of another host or
+    of this machine, or a FUSE mount a user made: 16 of its 22 cases kept, the hard link case
+    broken where the trait's doc asks what no Linux call can list (CS10), and 5 unchecked: the
+    administrative drive share, which Linux has none of, and the four that reach `handler`, two
+    of them only at their last step, until #460 serves it. On `FakePathProbe`, with Windows'
+    paths, the stage stands in for the OS and sets each answer, so a kept case there checks the
+    fake's two rules of form, its simulated time and its giving back what was set: 20 kept, and
+    the two mount cases unchecked, since the fake answers by the path alone.
   - Missing: the real-service half of `SystemMemory` and `MachineProbe`, whose `linux_session`
     cases are written and pending (L1 under Done when), and of `RecentSources`, which waits for an
     app on the lane that records openings through GTK's recent manager; the launch case's pid
     step, unchecked where the stage's app runs in the caller's process, as on both Linux stages;
-    the suites of `PathProbe`, once its `handler` is built, and of
+    `PathProbe`'s `handler` cases, until #460 serves it, its hard link case, broken on Linux until
+    WP2 settles CS10, and its desktop lane run, whose stage lacks a read it can hold and a mount
+    of its own making; the suite of
     `SecretStore` (LINUX.md section 6, proposed); `SecretStore`, which nothing serves on Linux and
     which waits for the owner's answer on #111; the case of `Apps::main_window`, which answers
     `Unavailable` until L2, unchecked on Linux until it is served; the thumbnail case's last
@@ -932,8 +958,13 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     (`eileen-apps-linux::thumbnail::tests::a_stale_thumbnail_at_each_size_is_none` and
     `eileen-apps-linux::thumbnail::tests::a_broken_or_hostile_thumbnail_is_passed_over` among
     them) and checked against `GLib` 2.80's own verdict on the same files (Measured, below), so
-    the suite finds all three served; and #111 (draft) for `SecretStore`, which waits for the
-    owner's answer.
+    the suite finds all three served; `wp10/conformance-path-probe`, the suite of `PathProbe`
+    (Passes, above), whose desktop lane stage runs `LinuxPathProbe` on the runner's own file
+    systems, mount table and name, pending its first run (12 of 22 expected kept, the hard link
+    case broken as in CI, and 9 unchecked: the five that need a held read or a mount of the
+    stage's own, the administrative drive share, and the three others that reach `handler`); #460
+    (draft, `wp10/path-probe-handler`), which serves `handler` and turns its four cases on; and
+    #111 (draft) for `SecretStore`, which waits for the owner's answer.
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
   - Passes: nothing of the slice. On `main` are pieces of L2 it needs: `register_audio_thread`
     through RealtimeKit (#90, #123, #198), the tray and the mute hotkey's holder (#107, #110,
@@ -1249,6 +1280,27 @@ and queues the sample its state gives, and on `FakeMachineProbe` it sets the loa
 and each change, so a fake that gives back what it was given keeps those cases whatever the rules
 say: there they check the fakes' queue, deadline and watchers. `FakeMachineProbe` cannot run the
 degraded case, since it gives the facts a test sets whole.
+
+The `PathProbe` suite (`wp10/conformance-path-probe`) found one WP10 bug, fixed there:
+`LinuxPathProbe::short_path` answered `None` for any absolute path without reading it, so
+`/dev/null`, a link into `/proc` and a file on a FUSE mount a user made were answered where the
+trait's doc has every method that opens a file refuse a path off the allow-list, and no deadline
+bounded it (`eileen-shell-linux::it::paths::short_path_refuses_what_the_walk_refuses_and_is_none_for_the_rest`),
+and answered `None` for a path with a missing part, where the trait's doc speaks of "an existing
+path" and `link_names` and `shortcut_target` answer `NotFound`
+(`eileen-shell-linux::it::paths::short_path_of_a_path_with_a_missing_part_is_not_found`). Three
+more are WP2's, whose trait and fake they are (BUILD.md section 6.4):
+
+| Finding | What the suite found | Suggested |
+|---|---|---|
+| CS10 | `PathProbe::link_names` is "Every name of an existing file ... more than one when it has hard links", but Linux gives a file's link count and no call that lists its other names, which only a walk of the whole file system finds, so `LinuxPathProbe` refuses a file that is not a folder and has more than one link (LINUX.md section 5), which the caller takes as `Unknown` | The doc lets a probe refuse a file whose other names the OS cannot list, or the trait carries the link count (point 8 above), so the classifier can say why. Until then the hard link case asserts the break on both Linux stages, with `FIXME(CS10)` |
+| CS11 | `PathProbe::shortcut_target`'s doc says what a shortcut answers, not what a file that is not one does: `FakePathProbe` answers `None`, as for a shortcut that names no file, and `LinuxPathProbe` refuses it ("not a desktop entry"), which the caller takes as `Unknown` | The doc says which. Until then the case checks only that no target is answered |
+| CS12 | `PathProbe::final_path`'s doc says nothing of a `..` after a symbolic link, since `full_path` removes every `..` by name on Windows; on Linux `full_path` keeps it, and the kernel and Node's `path.resolve` read it differently where the link's target is in another folder than the link. `LinuxPathProbe` refuses every `..` that removes a link by name, where the two readings reach one file too (LINUX.md section 5), which the caller takes as `Unknown` | The doc says that a `..` after a link names no file other than one every program reaches, and lets a probe refuse it. Until then the case asks `Refused` where programs reach two files, and the file's final path or `Refused` where they reach one |
+
+On `FakePathProbe`, which reads no OS, the stage stands in for Windows and sets each answer, so a
+fake that gives back what it was set keeps those cases whatever the rules say; there they check
+the fake's two rules of form, its simulated time and its unset answers. It cannot run the mount
+cases, since it answers by the path alone and Windows reaches another host's files by a UNC path.
 
 For WP2, from building the Linux forms of the pipes on `main` (`wp10/ipc-linux-pipes`, D86),
 on the interface #213 and #438 merged with: what the code shows of the points above, and two
@@ -1967,8 +2019,9 @@ since #232.
   the two `verdict.rs` copies stay equal by a test. A trait rule the docs leave open (CS3) has no
   case until WP0 writes it down; a rule another doc of `eileen-platform` sets and the trait's doc
   does not repeat (`PlatformError::NotFound`, CS1) has its case, which cites that doc.
-- Source: #299 (`wp10/conformance-suites`), `wp10/conformance-machine` and #452
-  (`wp10/conformance-apps-recent`); BUILD.md sections 3.4, 6.12 and 6.14; LINUX.md section 6.
+- Source: #299 (`wp10/conformance-suites`), `wp10/conformance-machine`, #452
+  (`wp10/conformance-apps-recent`) and `wp10/conformance-path-probe`; BUILD.md sections 3.4,
+  6.12 and 6.14; LINUX.md section 6.
 
 ### Display changes from the kernel's DRM uevents, and the monitor count as connected connectors
 
