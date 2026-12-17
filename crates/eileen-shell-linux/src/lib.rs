@@ -17,7 +17,7 @@
 //!   logind ([`SessionLock`]), keeping the session awake ([`LinuxPowerRequest`]), toasts
 //!   ([`Notifier`], [`NotificationEvents`]), global shortcuts from the `GlobalShortcuts` portal
 //!   ([`ShortcutsSession`], [`ShortcutEvents`], [`trigger_of_chord`]) and the tray's item and
-//!   menu ([`TraySettings`]); and the shell's [`component`] for `eileen run`, which shows toasts.
+//!   menu ([`TraySettings`]); and the shell's [`component()`] for `eileen run`, showing toasts.
 //!
 //! # Does not own
 //!
@@ -60,7 +60,7 @@
 //!   the fuzz targets of `fuzz_entry`, whose seed corpora replay as tests; six fixture machines in
 //!   `tests/fixtures/`, live tests of this machine, and files in folders a guard removes. D-Bus
 //!   clients run against fakes on `eileen-dbus-linux`'s private bus (feature `private-bus`, tests
-//!   only), their deadlines in tokio's paused time, and [`LinuxShell`] and [`component`] on them
+//!   only), their deadlines in tokio's paused time, and [`LinuxShell`] and [`component()`] there
 //!   over `Bridge::on_private_bus`, and the clients and the shell on real buses (`tests/session/`).
 //! - A bug here starts as a machine panel line or a spoken hour that does not match the PC, a plan
 //!   class its memory does not explain, or a call the desktop does not honour.
