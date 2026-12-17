@@ -12,8 +12,10 @@
 //! - `final_path` is the walk (`walk`), and `link_names` every name its final path has across
 //!   the mounts of its file system (`mounts`): `Refused` for a file that is not a folder and has
 //!   more than one hard link, which no call can list.
-//! - `short_path` is `None`: Linux file systems keep no 8.3 names. `share` compares the host
-//!   with this machine's names, as text: no Linux path has a host and a share.
+//! - `short_path` is `None` for every path the walk reaches, since Linux file systems keep no
+//!   8.3 names, and refuses what the walk refuses, as each method that opens a file does.
+//!   `share` compares the host with this machine's names, as text: no Linux path has a host and
+//!   a share.
 //! - `shortcut_target` reads a desktop entry (`.desktop`), Linux's shortcut, where the trait's
 //!   docs say a `.lnk` file (`entry`): what a `Link` or an `Application` entry names, as stored.
 //!   The walk reaches it first, under the same rules, and only a regular file is read.
@@ -42,6 +44,8 @@ use walk::{Tables, Walked, absolute, components, refused, rooted};
 const FINAL_PATH: &str = "final_path";
 /// What `link_names` names when it passes its deadline.
 const LINK_NAMES: &str = "link_names";
+/// What `short_path` names when it passes its deadline.
+const SHORT_PATH: &str = "short_path";
 /// What `share` names when it passes its deadline.
 const SHARE: &str = "share";
 /// What `shortcut_target` names when it passes its deadline.
@@ -135,10 +139,16 @@ impl PathProbe for LinuxPathProbe {
         })
     }
 
-    /// `None` for any absolute path: Linux file systems keep no short names. It reads no disk.
-    fn short_path(&self, path: &str, _deadline: Deadline) -> Result<Option<String>, PlatformError> {
+    /// `None` for any path the walk reaches, its missing parts and a process's folder of `/proc`
+    /// included: Linux file systems keep no short names. The walk refuses what it refuses for
+    /// `final_path`, so a path off the allow-list is `Refused` here too, unopened.
+    fn short_path(&self, path: &str, deadline: Deadline) -> Result<Option<String>, PlatformError> {
         absolute(path)?;
-        Ok(None)
+        let path = path.to_owned();
+        self.on_disk(SHORT_PATH, deadline, move |root| {
+            walk::walk(&path, &Tables::read(root)?)?;
+            Ok(None)
+        })
     }
 
     /// [`ShareKind::OtherShare`] when `host` names this machine (a loopback address, `localhost`

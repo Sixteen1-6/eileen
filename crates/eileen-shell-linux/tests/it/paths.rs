@@ -1,8 +1,8 @@
 //! `LinuxPathProbe` over real trees in a folder of each test's own: links absolute and relative,
 //! a loop, the 40-link limit, `..` through links, the missing tail, the `/proc` answers, the
 //! mount rules over recorded copies of this machine's `mountinfo` in which the tree's own mount,
-//! or another mount below the root, is rewritten as a mount of another kind, and the desktop
-//! entries `shortcut_target` reads.
+//! or another mount below the root, is rewritten as a mount of another kind, `short_path` under
+//! the walk's rules, and the desktop entries `shortcut_target` reads.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -491,6 +491,28 @@ fn share_compares_the_host_with_this_machines_names() {
 }
 
 #[test]
+fn short_path_refuses_what_the_walk_refuses_and_is_none_for_the_rest() {
+    let tree = Tree::new("short");
+    tree.folder("a").file("a/f").link("null", "/dev/null").link("up", "/proc/mounts");
+    let probe = LinuxPathProbe::system();
+    let short = |path: &str| probe.short_path(path, SOON);
+    assert_eq!(short(&tree.at("a/f")), Ok(None), "a file");
+    assert_eq!(short(&tree.at("a")), Ok(None), "a folder");
+    assert_eq!(short(&tree.at("a/none/x")), Ok(None), "a missing part");
+    assert_eq!(short("/proc/self/environ"), Ok(None), "a process's folder, unopened");
+    let kernel = Err(PlatformError::Refused { what: "path", reason: "in /proc, /sys or /dev" });
+    assert_eq!(short("/dev/null"), kernel, "a device");
+    assert_eq!(short(&tree.at("null")), kernel, "a link to a device");
+    assert_eq!(short(&tree.at("up")), kernel, "a link into /proc");
+    let fuse = recorded(&tree, as_mount("fuse.bindfs", "/home/u/.ssh", "rw,user_id=1000"), b"");
+    let answer = LinuxPathProbe::new(fuse).short_path(&tree.at("a/f"), SOON);
+    let reason = "on a FUSE mount a user made";
+    assert_eq!(answer, Err(PlatformError::Refused { what: "path", reason }), "a user's mount");
+    let relative = Err(PlatformError::Refused { what: "path", reason: "not an absolute path" });
+    assert_eq!(short("a/f"), relative, "a relative path");
+}
+
+#[test]
 fn a_mount_table_read_that_never_returns_passes_the_deadline() {
     let tree = Tree::new("hung");
     tree.file("f");
@@ -504,6 +526,8 @@ fn a_mount_table_read_that_never_returns_passes_the_deadline() {
     assert_eq!(held, Err(PlatformError::DeadlineExceeded { call: "final_path" }), "left to it");
     let entry = probe.shortcut_target(&tree.at("f"), short);
     assert_eq!(entry, Err(PlatformError::DeadlineExceeded { call: "shortcut_target" }), "too");
+    let name = probe.short_path(&tree.at("f"), short);
+    assert_eq!(name, Err(PlatformError::DeadlineExceeded { call: "short_path" }), "and that");
     // A writer that closes at once lets the reads on the walks' threads end at the file's end.
     drop(fs::OpenOptions::new().write(true).open(&fifo).unwrap());
 }
