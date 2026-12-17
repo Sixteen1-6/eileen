@@ -709,7 +709,12 @@ fn with_no_waits_a_refused_item_waits_for_a_new_owner() {
     let unavailable = Err(PlatformError::Unavailable { what: "tray" });
     assert_eq!(shell.set_tray(state()), unavailable, "refused");
     let Registration { service: item, .. } = rig.registered(&mut refusing);
-    assert_eq!(shell.set_tray(state()), unavailable, "though the watcher would take it now");
+    // Two calls, between which the bridge's thread has waited for work and run its timers: a
+    // retry due at once would have been made by the second, which waits for it.
+    for call in 1..=2 {
+        let answer = shell.set_tray(state());
+        assert_eq!(answer, unavailable, "call {call}, though the watcher would take it now");
+    }
     assert!(refusing.try_recv().is_err(), "no registration");
     rig.stop_watchers();
     let mut next = rig.watcher();
