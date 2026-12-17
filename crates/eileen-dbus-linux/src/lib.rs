@@ -46,9 +46,9 @@
 //! # Boundaries
 //!
 //! - May depend on `eileen-platform` (the error, `Deadline`, `Subscription`), `eileen-stdx`
-//!   (the named threads), `zbus` (on tokio only: its `default-rt` stays off), `tokio` (the bridge's
-//!   runtime, the timer of a signal-answered wait) and `thiserror`. The Linux crates depend on it.
-//!   Product code never turns on `private-bus`: only dev-dependencies do.
+//!   (the named threads, the clock), `zbus` (on tokio only: its `default-rt` stays off), `tokio`
+//!   (the bridge's runtime, the timer of a signal-answered wait) and `thiserror`. The Linux crates
+//!   depend on it. Product code never turns on `private-bus`: only dev-dependencies do.
 //!
 //! # Testing
 //!
