@@ -238,7 +238,7 @@ pub struct Child {
     /// job's last handle, which kills what is left in it.
     #[cfg(windows)]
     job: job::ChildJob,
-    /// The child's place in the registry where the OS has no Job Objects.
+    /// The child's place in the registry where the OS has no Job Objects: on Linux its session.
     #[cfg(not(windows))]
     _entry: Option<crate::ipc::JobEntry>,
 }
@@ -295,6 +295,13 @@ pub fn spawn(spec: &ChildSpec) -> Result<Child, SupervisorError> {
     // The child is still suspended: it is put in the job before any of its code runs.
     #[cfg(windows)]
     let (inner, job) = made.adopt(inner, spec).map_err(error)?;
+    // On Linux the child's job is the session it leads, entered with a pidfd of the child.
+    #[cfg(target_os = "linux")]
+    let mut inner = inner;
+    #[cfg(target_os = "linux")]
+    let entry = crate::linux::enter(spec, inner.as_mut()).map_err(error)?;
+    #[cfg(all(unix, not(target_os = "linux")))]
+    let entry = spec.jobs.as_ref().map(|jobs| jobs.enter(spec.job_key));
     let mut child = Child {
         name: spec.name,
         inner,
@@ -303,7 +310,7 @@ pub fn spawn(spec: &ChildSpec) -> Result<Child, SupervisorError> {
         #[cfg(windows)]
         job,
         #[cfg(not(windows))]
-        _entry: spec.jobs.as_ref().map(|jobs| jobs.enter(spec.job_key)),
+        _entry: entry,
     };
     tracing::info!(name: names::CHILD_SPAWNED, child = spec.name, pid = child.id(), class = spec.class.as_str());
     // A child that fills the stderr pipe blocks in write(2) and never exits, so the pipe is

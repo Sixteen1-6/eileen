@@ -1,8 +1,8 @@
 //! The `ipc` types on Linux (LINUX.md section 5). The pipes are a stream Unix socket in
 //! `$XDG_RUNTIME_DIR/eileen/`, over tokio's `UnixListener` and `UnixStream`, with the folder and
-//! the socket made through rustix's safe calls. No unsafe code. The caller checks ([`Peer`],
-//! [`tcp_client_pid`], [`write_user_only`]) are not built here yet and answer
-//! [`IpcError::Unsupported`], as on an OS that has no pipes.
+//! the socket made through rustix's safe calls. No unsafe code. The caller checks are in
+//! `callers` ([`Peer`] on a `/proc/<pid>` descriptor, [`write_user_only`]) and `diag`
+//! ([`tcp_client_pid`] through `sock_diag`), over the parser of `/proc/<pid>/stat` in `stat`.
 //!
 //! The folder is opened once per call, without following a link, and its owner and mode are
 //! checked on that descriptor; every later step names the socket through the same descriptor,
@@ -18,9 +18,7 @@
 //! `<name>.lock`, opening it again when it is not, so two servers never lock two different
 //! files. The lock's descriptor closes on exec, so no child holds the name after its server.
 
-use std::convert::Infallible;
 use std::io;
-use std::net::SocketAddrV4;
 use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -34,6 +32,15 @@ use tokio::net::{UnixListener, UnixStream};
 
 use super::{Connection, IpcError, Moment, pipe_path};
 
+mod callers;
+mod diag;
+mod stat;
+
+#[cfg(test)]
+pub(super) use callers::file_grants_only_user;
+pub(super) use callers::{Peer, write_user_only};
+pub(super) use diag::tcp_client_pid;
+
 /// The folder in `$XDG_RUNTIME_DIR` that holds Eileen's sockets.
 const FOLDER: &str = "eileen";
 
@@ -46,8 +53,8 @@ const LOCK_TRIES: usize = 4;
 
 /// The system's clock now, in Windows' file time units, as on every OS: `Moment::now` counts
 /// the wall clock in 100 ns steps since 1601 everywhere, as `other.rs` reads it. A Linux
-/// process's start is on the boot clock instead, which the Linux form of [`super::Peer::open`]
-/// will have to bridge (LINUX.md section 5).
+/// process's start is on the boot clock instead, which [`Peer::open`] bridges through the boot's
+/// wall time (LINUX.md section 5).
 pub(super) fn now() -> Moment {
     // 1601-01-01 to 1970-01-01, in 100 ns steps.
     const UNIX_EPOCH_AS_FILETIME: u64 = 116_444_736_000_000_000;
@@ -474,41 +481,6 @@ impl AsyncWrite for Conn {
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.get_mut().stream).poll_shutdown(cx)
     }
-}
-
-/// A process that cannot be opened here yet: the caller checks' Linux forms (LINUX.md section
-/// 5) are not built, so [`Peer::open`] answers [`IpcError::Unsupported`], as on an OS that has
-/// no pipes, and no caller passes a check that could not be made.
-#[derive(Debug)]
-pub(super) struct Peer {
-    never: Infallible,
-}
-
-impl Peer {
-    pub(super) const fn open(_pid: u32, _since: Moment) -> Result<Self, IpcError> {
-        Err(IpcError::Unsupported)
-    }
-
-    pub(super) const fn image(&self) -> Result<Option<String>, IpcError> {
-        match self.never {}
-    }
-
-    pub(super) const fn facts(&self, _jobs: &super::Jobs) -> Result<super::PeerFacts, IpcError> {
-        match self.never {}
-    }
-}
-
-/// No loopback connection's owner is named here yet, for the reason [`Peer`] gives.
-pub(super) const fn tcp_client_pid(
-    _local: SocketAddrV4,
-    _peer: SocketAddrV4,
-) -> Result<Option<u32>, IpcError> {
-    Err(IpcError::Unsupported)
-}
-
-/// No token file is written here yet, for the reason [`Peer`] gives.
-pub(super) const fn write_user_only(_path: &Path, _bytes: &[u8]) -> Result<(), IpcError> {
-    Err(IpcError::Unsupported)
 }
 
 #[cfg(test)]
