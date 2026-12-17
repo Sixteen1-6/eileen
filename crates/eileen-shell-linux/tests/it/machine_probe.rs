@@ -4,7 +4,8 @@
 //! module, first as the stream `MachineChanges`, then through a bridge on the private bus, called
 //! from the test's thread as the core calls it; and battery saver in the facts and the load
 //! through the same bridge: a program's hold on the profiles daemon, a daemon that stopped, which
-//! a monitor of the bus shows is not started again, one that does not answer, and no system bus.
+//! a monitor of the bus shows is not started again, one that does not answer, a system bus that
+//! hangs, and none.
 //!
 //! The stream's tests run in tokio's paused time and wait for each change with no timer of their
 //! own: the signals pass through the private bus's `dbus-daemon`, another process, so a timer
@@ -20,7 +21,7 @@ use std::time::Duration;
 use eileen_contracts::connectors::Platform;
 use eileen_contracts::ids::WallTime;
 use eileen_contracts::machine::{AudioFacts, MachineFacts, PowerState};
-use eileen_dbus_linux::testing::{PrivateBus, round_trip};
+use eileen_dbus_linux::testing::{PrivateBus, SilentBus, round_trip};
 use eileen_dbus_linux::{Bridge, Names, owner_changes};
 use eileen_platform::{Deadline, MachineChange, MachineProbe, PlatformError};
 use eileen_shell_linux::{LinuxMachineProbe, MachineChanges, SysRoot, read_volume};
@@ -393,4 +394,18 @@ fn without_a_system_bus_battery_saver_comes_from_the_files_as_without_a_bridge()
         alone.load_within(LONG).unwrap().1,
         "the same power state"
     );
+}
+
+#[test]
+fn a_system_bus_that_hangs_leaves_battery_saver_to_the_files() {
+    // A bus that takes the connect and never answers its handshake.
+    let silent = SilentBus::start();
+    let bridge = Bridge::on_addresses(silent.address(), silent.address()).unwrap();
+    let (probe, _root) = bridged("probe_saver_silent_bus", bridge);
+    let deadline = Deadline::after(Duration::from_secs(1));
+    let facts = probe.facts(deadline).unwrap();
+    assert!(facts.power.battery_saver, "the fixture's files: the low-power platform profile");
+    assert!(facts.degraded.contains(&SAVER_LATE.to_owned()), "named: {:?}", facts.degraded);
+    let (_, loaded) = probe.load_within(deadline).unwrap();
+    assert!(loaded.battery_saver, "the load's from the files too");
 }

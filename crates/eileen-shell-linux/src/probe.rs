@@ -174,9 +174,14 @@ impl LinuxMachineProbe {
         let start = clock.mono();
         let half = Deadline::after(deadline.budget() / 2);
         let answer = bridge.call(SAVER, half, |buses: Buses| async move {
-            // No system bus to connect to: the files answer, as without a bridge.
-            let Ok(bus) = buses.system().await else {
-                return Ok(None);
+            let bus = match buses.system().await {
+                Ok(bus) => bus,
+                // A bus that hangs past its connect's own bound, as past this call's.
+                Err(DbusError::DeadlineExceeded { .. }) => {
+                    return Err(PlatformError::DeadlineExceeded { call: SAVER });
+                }
+                // No system bus to connect to: the files answer, as without a bridge.
+                Err(_) => return Ok(None),
             };
             Ok(Some(LinuxPower::new(&bus).running_saver().await))
         });
