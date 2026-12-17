@@ -2495,7 +2495,8 @@ Not yet verified:
 - Ubuntu 26.04, the reference desktop. The desktop lane's `session` job (#83, on `main`)
   runs there on a headless session rather than GNOME, and since `ubuntu-latest` moved, so does
   `logic-linux` (below), but no test has run on a real GNOME desktop. The 24.04 half of L0's
-  acceptance waits for `wp10/ci-ubuntu-2404`'s run.
+  acceptance waits for `wp10/ci-ubuntu-2404` (#264) to merge and for `main`'s run of both jobs
+  (below).
 - The hosted runner's move to 26.04. GitHub moves `ubuntu-latest` to 26.04 between 2026-10-19
   and 2026-11-19 (LINUX.md section 3). Pull request #26 ran on 24.04, and so did `main`'s runs
   through 2026-11-02 (the last 41401194602 at 7209390); from run 42382710213 at ec2950e
@@ -2505,8 +2506,10 @@ Not yet verified:
   `ubuntu-24.04`, so 24.04 is no longer checked on each pull request. Run 49039219751 at ad0201d
   (2026-12-12) ran on 26.04 too. `wp10/ci-ubuntu-2404`, an amendment of `ci.yml` (WP0's), runs
   both: `logic-linux` on `ubuntu-26.04` and the tests again in `logic-linux-2404` on
-  `ubuntu-24.04`. Acceptance 1's two images hold once its CI run shows both jobs green and it
-  merges; that run is its evidence, and this file records it then.
+  `ubuntu-24.04`. Its run 49064588381 at 774cf80 (2026-12-13) passed both jobs. Acceptance 1's two
+  images hold once it merges and a run of `main` shows both jobs green at one head, since an item
+  passes only when `main` shows it (Acceptance records); that run is its evidence, and this file
+  records it then.
 - The L2 pieces on a real desktop. To verify on Ubuntu 26.04, attended: that GNOME's
   `AppIndicator` extension is on by default and honours `ItemIsMenu`, and that Breeze names the
   muted microphone icon as Adwaita does (#110); the shortcuts holder against GNOME 50's portal
