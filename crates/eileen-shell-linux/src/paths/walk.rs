@@ -4,7 +4,8 @@
 //! mount found by `statx`'s mount id and checked (`mounts`) before anything below it is opened;
 //! each symbolic link's target read raw with `readlinkat` and walked the same way, at most 40;
 //! `..` applied in the folder reached; and the part that does not exist read as a tool that
-//! creates folders reads it (docs/LINUX.md section 5).
+//! creates folders reads it (docs/LINUX.md section 5). Each open and each link's read runs in
+//! its turn on its mount (`walks`), the folder's for an open and the link's for its target.
 //!
 //! # Traps
 //!
@@ -27,6 +28,7 @@ use rustix::fs::{
 use rustix::io::Errno;
 
 use super::mounts;
+use super::walks::Walking;
 use crate::SysRoot;
 use crate::disk::{Mount, parse_mountinfo};
 
@@ -211,7 +213,11 @@ impl Folders {
 }
 
 /// Walks `path`, an absolute path, from `/`.
-pub(super) fn walk(path: &str, tables: &Tables) -> Result<Walked, PlatformError> {
+pub(super) fn walk(
+    path: &str,
+    tables: &Tables,
+    walking: &Walking,
+) -> Result<Walked, PlatformError> {
     absolute(path)?;
     let mut queue = written(path);
     let root = rustix::fs::openat(
@@ -242,7 +248,8 @@ pub(super) fn walk(path: &str, tables: &Tables) -> Result<Walked, PlatformError>
         if folders.below.is_empty() && KERNEL_FOLDERS.contains(&step.name.as_str()) {
             return in_kernel_folder(step.name, queue);
         }
-        let Some(fd) = open(&folders.top().fd, &step.name)? else {
+        let folder = folders.top();
+        let Some(fd) = walking.on(folder.mount, || open(&folder.fd, &step.name))? else {
             missing.push(step.name);
             continue;
         };
@@ -258,7 +265,7 @@ pub(super) fn walk(path: &str, tables: &Tables) -> Result<Walked, PlatformError>
             if links > MAX_LINKS {
                 return Err(refused(TOO_MANY_LINKS));
             }
-            follow(&fd, &mut queue, &mut folders)?;
+            walking.on(stat.stx_mnt_id, || follow(&fd, &mut queue, &mut folders))?;
             continue;
         }
         folders.below.push(Reached { name: step.name, fd, mount: stat.stx_mnt_id });

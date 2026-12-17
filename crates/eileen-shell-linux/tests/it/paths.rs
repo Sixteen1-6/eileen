@@ -1,8 +1,8 @@
 //! `LinuxPathProbe` over real trees in a folder of each test's own: links absolute and relative,
 //! a loop, the 40-link limit, `..` through links, the missing tail, the `/proc` answers, the
 //! mount rules over recorded copies of this machine's `mountinfo` in which the tree's own mount,
-//! or another mount below the root, is rewritten as a mount of another kind, and the desktop
-//! entries `shortcut_target` reads.
+//! or another mount below the root, is rewritten as a mount of another kind, the desktop entries
+//! `shortcut_target` reads, and the cap on the threads that reads of a hung mount table keep.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -506,6 +506,34 @@ fn a_mount_table_read_that_never_returns_passes_the_deadline() {
     assert_eq!(entry, Err(PlatformError::DeadlineExceeded { call: "shortcut_target" }), "too");
     // A writer that closes at once lets the reads on the walks' threads end at the file's end.
     drop(fs::OpenOptions::new().write(true).open(&fifo).unwrap());
+}
+
+#[test]
+fn hung_reads_keep_eight_threads_however_many_calls_and_the_probe_serves_again_once_they_end() {
+    let tree = Tree::new("hung-many");
+    tree.file("f")
+        .folder("root/proc/sys/kernel")
+        .write("root/proc/sys/kernel/hostname", "myhost\n");
+    let root = tree.0.join("root");
+    fs::create_dir_all(root.join("proc/self")).unwrap();
+    let fifo = root.join("proc/self/mountinfo");
+    rustix::fs::mknodat(CWD, &fifo, FileType::Fifo, Mode::RUSR | Mode::WUSR, 0).unwrap();
+    let probe = LinuxPathProbe::new(SysRoot::at(&root));
+    let short = Deadline::after(Duration::from_millis(20));
+    // Eight walks hang on the mount table, each on a thread it keeps: the probe's cap.
+    for _ in 0..8 {
+        let held = probe.final_path(&tree.at("f"), short);
+        assert_eq!(held, Err(PlatformError::DeadlineExceeded { call: "final_path" }), "left to it");
+    }
+    // `share` reads no mount table and answers at once given a thread, so each call here, whose
+    // answer is its deadline's, started none.
+    let past = Err(PlatformError::DeadlineExceeded { call: "share" });
+    for _ in 0..24 {
+        assert_eq!(probe.share("nas", "x", short), past, "past the cap");
+    }
+    drop(fs::OpenOptions::new().write(true).open(&fifo).unwrap());
+    let served = probe.share("nas", "x", SOON);
+    assert_eq!(served, Ok(ShareKind::NotThisMachine), "served once the hung reads end");
 }
 
 /// A desktop entry of `kind` with `line` after its `Type`.

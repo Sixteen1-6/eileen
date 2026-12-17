@@ -25,7 +25,7 @@
 //! - The plan that reads the facts (`eileen_core::fit`, WP1); the runtime's sampler and path
 //!   classifier (WP2); the build guard's memory readings (WP0); the audio endpoints.
 //! - `eileen-dbus-linux`'s D-Bus plumbing and the path probe's reads: [`DbusError`] (re-exported),
-//!   the buses, the bridge, name owners, portal requests, stream helpers, `bounded` and `keyfile`.
+//!   the buses, the bridge, name owners, portal requests, stream helpers and `keyfile`.
 //!
 //! # Invariants
 //!
@@ -47,7 +47,7 @@
 //! # Boundaries
 //!
 //! - May depend on `eileen-platform`, `eileen-contracts` (the facts, `Toast`, `WallTime`, the
-//!   `Component` port), `eileen-dbus-linux` (D-Bus, `Bridge`, `bounded`, `keyfile`), `eileen-stdx`
+//!   `Component` port), `eileen-dbus-linux` (D-Bus, `Bridge`, `keyfile`), `eileen-stdx`
 //!   (the clock, named threads), `zbus`, `tokio` (the portal's deadline, the holder tasks, the
 //!   component's channels), `rustix` (`statvfs`, open flags, `openat2`, `statx`, `readlinkat`) and
 //!   `thiserror`. Only Linux's composition root and the fuzz workspace may use it. No wire types.

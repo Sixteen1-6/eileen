@@ -6,8 +6,7 @@
 //! the read does, if ever. No read runs on a runtime's blocking pool, which a hung read would
 //! hold for good, unless its caller gives one to cap the threads that hung reads keep (as
 //! `eileen-apps-linux`'s `LinuxApps::reading_files_on` does): there a read's wait for a free
-//! thread counts against the same deadline. `eileen-apps-linux` reads its files with them, and
-//! `eileen-shell-linux` walks paths with them.
+//! thread counts against the same deadline. `eileen-apps-linux` reads its files with them.
 
 use std::sync::mpsc::{self, RecvTimeoutError};
 
