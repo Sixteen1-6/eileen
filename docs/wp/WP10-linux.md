@@ -432,7 +432,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   acceptance records and the day's measurements; and in LINUX.md one status line for L1's day,
   section 5's pipes and caller checks, section 6's fuzz targets and the Deadlines paragraph's
   users of `OneRead`.
-- `wp10/path-probe-handler` (feature):
+- `wp10/path-probe-handler`, #460 (feature, merged on 2026-12-17 as 55ed3fa):
   `LinuxPathProbe::handler` answers what the desktop opens a file of an extension with, the
   default application's `Exec` program and `Exec` line as stored: the extension's MIME type from
   shared-mime-info's `globs2`, `aliases` and `subclasses`, the type's default from the
@@ -636,23 +636,16 @@ tests it on top of `main`, so it need not be up to date with `main`, only free o
 it: those below that conflict with `main` need `main` merged in first. D91 gives the owner's
 review time to WP12 first. Of the pull requests the list of 2026-12-13 named, #196, #198, #200,
 #202 and #203 have merged (their lines above), #201 closed on 2026-12-13 for #307, and
-Dependabot's #166 and #207 on 2026-12-16; #290, opened since, closed on 2026-12-17 for #456.
+Dependabot's #166 and #207 on 2026-12-16; #290, opened since, closed on 2026-12-17 for #456, and
+#460 (`wp10/path-probe-handler`), opened since too, merged on 2026-12-17 as 55ed3fa (its line
+above).
 
 - WP10's own, not in the merge queue:
-  - #460 (`wp10/path-probe-handler`, draft, into `main` since #449 merged, which it conflicts
-    with): `LinuxPathProbe::handler`, the default application for a file's extension, from
-    shared-mime-info's `globs2`, `aliases` and `subclasses` and the `mimeapps.list` files in the
-    specification's order, refused where GLib and the specifications answer differently, which
-    turns on the `PathProbe` suite's four `handler` cases. It changes 1048 lines of non-test Rust,
-    about twice the guide of 500, and its description asks the owner to accept that or to take
-    `paths/mime.rs` ahead of it on its own, so it is not queued: the call is the owner's. Its
-    branch builds on #449's branch at 0475851, before #449's last merge of `main`, so it merges
-    `main` in first.
   - #457 (`wp10/cli-wire-shell-linux`, draft, into `main`): the amendment that wires #455's shell
     component into `eileen run` on Linux, in WP2's `eileen-cli` (`wiring.rs`'s
     `platform_components` and the crate's Linux target table) and one line of WP0's root
     manifest, with `eileen-cli::it::commands::eileen_run_wires_every_component`. It was stacked on
-    #455 and builds on `main`, merged in at 6abe75b, which leaves it free of conflicts with `main`.
+    #455 and builds on `main`, merged in at 55ed3fa, which leaves it free of conflicts with `main`.
     AGENTS.md rule 8 makes it the owner's to review; the runtime's `run` still says it is not
     built, so nothing starts the shell on any OS until WP2 builds it.
   - #94 (`wp10/desktop-grounding`, draft, into `main`) and #112 (`wp10/desktop-automation`, draft,
@@ -1204,8 +1197,8 @@ below).
     `Apps::main_window`, which answers `Unavailable` until L2; `PathProbe`'s hard link case,
     broken on Linux until WP2 settles CS10, and the lane's cases that need a held read or a mount
     of its own making; and the thumbnail held past its deadline, on every stage (CS13).
-  - Advanced by: `wp10/path-probe-handler`, which serves `handler` and turns its four
-    `PathProbe` cases on, kept on CI's stage and expected kept on the desktop lane's (Passes,
+  - Advanced by: `wp10/path-probe-handler` (#460, merged), which serves `handler` and turns its
+    four `PathProbe` cases on, kept on CI's stage and expected kept on the desktop lane's (Passes,
     above); and #111 (draft) for `SecretStore`, which waits for the owner's answer.
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
   - Passes: nothing of the slice. On `main` are pieces of it, each tested in `logic-linux` (run
@@ -1231,10 +1224,11 @@ below).
     (Findings for other packages), a check of the tray and the shortcuts against GNOME 50, and
     slice S1 itself, which has not passed on any OS (WP2's acceptance 1).
   - Advanced by: the drafts #94 and #112 (`Grounding` and `Automation` on AT-SPI2) and
-    `wp10/path-probe-handler` (`LinuxPathProbe::handler`, the default application of a file's
-    extension, on which `apps_open_path`'s `runs_code` rests, tested over fixture XDG folders,
-    `eileen-shell-linux::it::handlers`, ten tests, and by the `paths::mime`, `paths::handler` and
-    `paths::entry` unit and property tests), none of which makes the slice pass.
+    `wp10/path-probe-handler` (#460, merged: `LinuxPathProbe::handler`, the default application of
+    a file's extension, on which `apps_open_path`'s `runs_code` rests, tested over fixture XDG
+    folders, `eileen-shell-linux::it::handlers`, ten tests, and by the `paths::mime`,
+    `paths::handler` and `paths::entry` unit and property tests), none of which makes the slice
+    pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17 (#350), and
     replay their corpora on Linux in `logic-linux`, all in run 50107321285. The three the item names:
