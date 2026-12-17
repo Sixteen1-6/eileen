@@ -44,10 +44,11 @@ recorded here with its evidence when it holds:
   (at 9894431), `OpenURI`'s handler case included; those of `SystemMemory` and `MachineProbe`,
   against the runner's machine and the lane's power daemons, are written and pending. The lane
   runs CI's `RecentSources` stage again, which does not count as the real service: that waits
-  for an app there that records openings through GTK's recent manager. Since
-  `wp10/conformance-path-probe`, `LinuxPathProbe` runs the `PathProbe` suite in `logic-linux`
-  over real files and a recorded `mountinfo`, `handler`'s cases unchecked until #460, and the
-  desktop lane's cases of it are written and pending. `SecretStore` (#111) has none yet.
+  for an app there that records openings through GTK's recent manager. Since #479,
+  `LinuxPathProbe` runs the `PathProbe` suite in `logic-linux` over real files and a recorded
+  `mountinfo`, `handler`'s cases over XDG folders of the stage's own since
+  `wp10/path-probe-handler`, and the desktop lane's cases of it are written and pending.
+  `SecretStore` (#111) has none yet.
 - **L2.** S1-L on Ubuntu 26.04: the real microphone and speakers, mute and tray, one fast-path
   command, one barge-in, one brain answer and one Claude job, with latencies recorded.
 - **L3.** LINUX.md section 7 names its builds (`.deb`, then Flatpak; the Linux fleet; the Linux
@@ -324,14 +325,18 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `mimeinfo.cache`, and `Refused` wherever GLib and the specifications read the answer
   otherwise (LINUX.md section 5); every file is walked under `final_path`'s rules and read as a
   desktop entry is, within the caller's deadline. The desktop entry parser gains a mode for
-  MIME-type keys. It advances BUILD.md 6.12 acceptance 3 (slice S1's Claude job may open a file
-  with `apps_open_path`, whose `runs_code` rests on the handler, and on Linux every extension's
-  was `Unavailable`:
+  MIME-type keys. The four cases of #479's `PathProbe` suite that reach `handler` are kept on
+  CI's stage, over XDG folders of the stage's own in which it registers a file type, its
+  `mimeinfo.cache` line among them, and expected kept on the desktop lane's, whose stage puts
+  such folders before the session's. It advances BUILD.md 6.12 acceptance 3 (slice S1's Claude
+  job may open a file with `apps_open_path`, whose `runs_code` rests on the handler, and on
+  Linux every extension's was `Unavailable`:
   `eileen-shell-linux::it::handlers::a_types_default_comes_from_the_mimeapps_lists_in_the_specifications_order`
   and the nine other `it::handlers` tests, over fixture XDG folders, and the `paths::mime`,
-  `paths::handler` and `paths::entry` unit and property tests) and keeps acceptance 4's
-  `desktop_entry` replay passing over the parser with its new mode
-  (`eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`); it closes neither.
+  `paths::handler` and `paths::entry` unit and property tests) and acceptance 2 (those four
+  cases, `eileen-shell-linux::it::conformance::paths::linux::handler_names_the_program_registered_for_an_extension`
+  among them), and keeps acceptance 4's `desktop_entry` replay passing over the parser with its
+  new mode (`eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`); it closes none.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -628,15 +633,13 @@ the user's later changes, on 2026-12-13. Still open:
   integrated GPU and NPU report no memory in sysfs, so the owner's shape reads 0 MB for both
   where Windows gives the fixture's figures (`tests/it/fixture_shapes.rs`); and timing the facts
   on a real Ubuntu desktop.
-- `PathProbe` (#298, #449, `wp10/path-probe-handler`): the `PathProbe` suite's four cases that
-  reach `handler` are unchecked (#479) until its stages give the probe XDG folders; neither
-  `handler`'s parsers (the `globs2`, `aliases` and `subclasses` lines, `fnmatch`'s globs, the
-  MIME-type keys of `mimeapps.list`) nor `shortcut_target`'s reading of an entry gets a fuzz
-  target until BUILD.md 4.7's table is amended (Findings for other packages), so they have
-  property tests that never panic on any input; each call starts a thread that a hung walk keeps,
-  with no cap, where `LinuxApps` takes a pool; the probe is not wired: nothing composes a
-  `PathProbe` on Linux yet, and BUILD.md 3.4 has
-  `eileen-cli` hand the runtime one that answers `Unavailable` until WP2's classifier and
+- `PathProbe` (#298, #449, `wp10/path-probe-handler`): neither `handler`'s parsers (the
+  `globs2`, `aliases` and `subclasses` lines, `fnmatch`'s globs, the MIME-type keys of
+  `mimeapps.list`) nor `shortcut_target`'s reading of an entry gets a fuzz target until
+  BUILD.md 4.7's table is amended (Findings for other packages), so they have property tests
+  that never panic on any input; each call starts a thread that a hung walk keeps, with no cap,
+  where `LinuxApps` takes a pool; the probe is not wired: nothing composes a `PathProbe` on
+  Linux yet, and BUILD.md 3.4 has `eileen-cli` hand the runtime one that answers `Unavailable` until WP2's classifier and
   composition take this one; a real FUSE mount, an automount point and a network mount are tested
   only as recorded `mountinfo` lines; and two points stay inferred: that `fusermount3` sets
   `user_id` to its caller's id, and that the claude CLI's file tools read `..` by name.
@@ -825,8 +828,7 @@ Not started yet:
   `thumbnail` are built, `wp10/recent-watch` and `wp10/recent-thumbnail`);
 - the conformance suite of `SecretStore` (which waits for the owner's answer on #111), beside
   those of `MediaSessions`, `ShellHost`, `SystemMemory`, `MachineProbe`, `Apps`, `RecentSources`
-  and `PathProbe` (LINUX.md section 6; `PathProbe`'s since `wp10/conformance-path-probe`, its
-  `handler` cases waiting for #460);
+  and `PathProbe` (LINUX.md section 6; `PathProbe`'s since #479);
 - the default audio endpoints, which wait for L2's audio-server client (the owner's choice of
   crate), and `SystemVolume` in `eileen-desktop-linux`;
 - wiring `eileen-desktop-linux` and `eileen-audio-linux` into their processes, which waits for
@@ -901,14 +903,15 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     work, its sample queue, deadline, two empty fields and watchers, and the rules themselves are
     checked on the backend stages; the degraded case is unchecked there, since `FakeMachineProbe`
     has no fact to fail to read. What the two traits' docs leave open is CS7 and CS8.
-  - Passes since `wp10/conformance-path-probe`: `LinuxPathProbe` runs the `PathProbe` suite
+  - Passes since #479: `LinuxPathProbe` runs the `PathProbe` suite
     (`eileen-shell-linux::it::conformance::paths::linux`) in `logic-linux`, over real files in a
     folder of each test's own and a recorded copy of the runner's `mountinfo` whose line for that
     folder's mount the stage rewrites as a local file system, a network mount of another host or
-    of this machine, or a FUSE mount a user made: 16 of its 22 cases kept, the hard link case
-    broken where the trait's doc asks what no Linux call can list (CS10), and 5 unchecked: the
-    administrative drive share, which Linux has none of, and the four that reach `handler`, two
-    of them only at their last step, until #460 serves it. On `FakePathProbe`, with Windows'
+    of this machine, or a FUSE mount a user made: 20 of its 22 cases kept, the hard link case
+    broken where the trait's doc asks what no Linux call can list (CS10), and the administrative
+    drive share unchecked, which Linux has none of. The four cases that reach `handler` are kept
+    since `wp10/path-probe-handler` serves it, over XDG folders of the stage's own in which it
+    registers a file type as a desktop installs one. On `FakePathProbe`, with Windows'
     paths, the stage stands in for the OS and sets each answer, so a kept case there checks the
     fake's two rules of form, its simulated time and its giving back what was set: 20 kept, and
     the two mount cases unchecked, since the fake answers by the path alone.
@@ -916,9 +919,8 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     cases are written and pending (L1 under Done when), and of `RecentSources`, which waits for an
     app on the lane that records openings through GTK's recent manager; the launch case's pid
     step, unchecked where the stage's app runs in the caller's process, as on both Linux stages;
-    `PathProbe`'s `handler` cases, until #460 serves it, its hard link case, broken on Linux until
-    WP2 settles CS10, and its desktop lane run, whose stage lacks a read it can hold and a mount
-    of its own making; the suite of
+    `PathProbe`'s hard link case, broken on Linux until WP2 settles CS10, and its desktop lane
+    run, whose stage lacks a read it can hold and a mount of its own making; the suite of
     `SecretStore` (LINUX.md section 6, proposed); `SecretStore`, which nothing serves on Linux and
     which waits for the owner's answer on #111; the case of `Apps::main_window`, which answers
     `Unavailable` until L2, unchecked on Linux until it is served; the thumbnail case's last
@@ -960,12 +962,13 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     (`eileen-apps-linux::thumbnail::tests::a_stale_thumbnail_at_each_size_is_none` and
     `eileen-apps-linux::thumbnail::tests::a_broken_or_hostile_thumbnail_is_passed_over` among
     them) and checked against `GLib` 2.80's own verdict on the same files (Measured, below), so
-    the suite finds all three served; `wp10/conformance-path-probe`, the suite of `PathProbe`
-    (Passes, above), whose desktop lane stage runs `LinuxPathProbe` on the runner's own file
-    systems, mount table and name, pending its first run (12 of 22 expected kept, the hard link
-    case broken as in CI, and 9 unchecked: the five that need a held read or a mount of the
-    stage's own, the administrative drive share, and the three others that reach `handler`); #460
-    (draft, `wp10/path-probe-handler`), which serves `handler` and turns its four cases on; and
+    the suite finds all three served; #479, the suite of `PathProbe` (Passes, above), whose
+    desktop lane stage runs `LinuxPathProbe` on the runner's own file systems, mount table, name
+    and XDG folders, pending its first run (15 of 22 expected kept since
+    `wp10/path-probe-handler`, the hard link case broken as in CI, and 6 unchecked: the five that
+    need a held read or a mount of the stage's own, and the administrative drive share; its 22
+    tests passed on WSL2 Ubuntu 24.04 over that machine's own folders, which is not the lane's
+    session); `wp10/path-probe-handler`, which serves `handler` and turns its four cases on; and
     #111 (draft) for `SecretStore`, which waits for the owner's answer.
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
   - Passes: nothing of the slice. On `main` are pieces of L2 it needs: `register_audio_thread`
