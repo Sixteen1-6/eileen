@@ -39,8 +39,8 @@
 //! job, on the job's connection, so the adapter keeps the places and gives them to each. A check
 //! that a hung mount holds keeps its place until it returns. Once all four are held, a call waits
 //! for one within its bound, the request's budget without an app and the method timeout with
-//! one, and past it answers `Io` saying the check timed out, starting no thread; the first call
-//! after a hung check returns is served.
+//! one, and past it answers `DeadlineExceeded` naming the file check, as a check past its bound
+//! does, starting no thread; the first call after a hung check returns is served.
 //!
 //! An opening method's request gets [`REQUEST_BUDGET`] of the bridge's deadline, counted from the
 //! trait call's start: each of the opener's calls, and then its wait for the portal's
@@ -307,7 +307,7 @@ mod tests {
         let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
         assert_eq!(
             apps.open_path(file, None),
-            Err(PlatformError::Io { what: "file to open", detail: "timed out".to_owned() }),
+            Err(PlatformError::DeadlineExceeded { call: "file check" }),
             "every place held: the call's opener waited through its budget for one, which ended \
              inside the bridge's deadline, and started no check"
         );

@@ -4,9 +4,9 @@
 //! that a hung FUSE daemon or network file server holds keeps it past its caller's bound, and
 //! without a cap each call to a hung mount would keep one more thread for good. A call that finds
 //! every place taken waits for one within its bound, as it waits for its check's answer, and past
-//! the bound answers what a check past it answers, a [`FileError::Io`] that says it timed out, with
-//! its own check never started. `LinuxApps` gives one [`Checks`] to every opener it makes, one for
-//! each call.
+//! the bound answers what a check past it answers, [`OpenError::DeadlineExceeded`] naming the file
+//! check, with its own check never started. `LinuxApps` gives one [`Checks`] to every opener it
+//! makes, one for each call.
 //!
 //! The cap is a tokio semaphore, awaited, because the checks are awaited inside the D-Bus bridge's
 //! jobs, which share its one thread: `eileen-dbus-linux`'s `bounded` waits block their caller's
@@ -15,14 +15,13 @@
 //! goes with its check to the check's thread and is given back as the check returns, before the
 //! answer is sent, or as a job that never runs is dropped.
 
-use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::runtime::Handle;
 use tokio::sync::{Semaphore, oneshot};
 
-use super::FILE;
+use super::{FILE, OpenError};
 use crate::FileError;
 
 /// The most checks that hold a thread at once, for one [`Checks`] and its clones: enough that a
@@ -32,6 +31,8 @@ pub(crate) const CHECK_THREADS: usize = 4;
 
 /// The name of the threads the checks run on.
 const CHECK_THREAD: &str = "eileen-file-chk";
+/// What a call whose checks pass their bound names as past its deadline.
+const FILE_CHECK: &str = "file check";
 /// What a check that ended without answering says: it panicked, or the pool it was given had
 /// shut down and dropped it unrun.
 const CHECK_ENDED: &str = "the check ended without answering";
@@ -59,17 +60,17 @@ impl Checks {
     }
 
     /// Runs `check` on a thread of its own, or on the pool, once a place is free, and waits at
-    /// most `bound` for the place and the answer together. Past it, the answer is a
-    /// [`FileError::Io`] that says it timed out, and a check that started is left to finish,
-    /// keeping its place until it does.
+    /// most `bound` for the place and the answer together. Past it, the answer is
+    /// [`OpenError::DeadlineExceeded`] naming [`FILE_CHECK`], and a check that started is left to
+    /// finish, keeping its place until it does. Any other failure is the check's [`FileError`].
     pub(crate) async fn run<T: Send + 'static>(
         &self,
         bound: Duration,
         check: impl FnOnce() -> Result<T, FileError> + Send + 'static,
-    ) -> Result<T, FileError> {
+    ) -> Result<T, OpenError> {
         match tokio::time::timeout(bound, self.start(check)).await {
-            Ok(answer) => answer,
-            Err(_elapsed) => Err(FileError::io(FILE, &io::Error::from(io::ErrorKind::TimedOut))),
+            Ok(answer) => Ok(answer?),
+            Err(_elapsed) => Err(OpenError::DeadlineExceeded { call: FILE_CHECK }),
         }
     }
 
@@ -102,13 +103,14 @@ impl Checks {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::io;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::{self, SyncSender};
     use std::time::Duration;
 
-    use super::{CHECK_ENDED, CHECK_THREADS, Checks};
-    use crate::FileError;
+    use super::{CHECK_ENDED, CHECK_THREADS, Checks, FILE_CHECK};
+    use crate::{FileError, OpenError};
 
     /// The bound of a call whose check hangs, or that finds every place taken: it passes, whatever
     /// its length.
@@ -116,9 +118,9 @@ pub(crate) mod tests {
     /// A bound no check in these tests comes near, unless it is held.
     const LONG: Duration = Duration::from_secs(30);
 
-    /// What a call answers past its bound.
-    fn timed_out() -> Result<u32, FileError> {
-        Err(FileError::Io { what: "file to open", detail: "timed out".to_owned() })
+    /// What a call answers past its bound: its deadline passed, as the trait says it.
+    fn timed_out() -> Result<u32, OpenError> {
+        Err(OpenError::DeadlineExceeded { call: FILE_CHECK })
     }
 
     /// Checks that hang until [`Self::release`], as a stat does on a mount whose server hangs, and
@@ -211,7 +213,8 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_check_that_panics_gives_its_place_back() {
         let checks = Checks::new();
-        let ended = Err(FileError::Io { what: "file to open", detail: CHECK_ENDED.to_owned() });
+        let ended = FileError::Io { what: "file to open", detail: CHECK_ENDED.to_owned() };
+        let ended = Err(OpenError::File(ended));
         for call in 0..=CHECK_THREADS {
             let panicked = checks.run(LONG, || -> Result<u32, FileError> {
                 panic!("a check that fails a soft assertion")
@@ -219,5 +222,20 @@ pub(crate) mod tests {
             assert_eq!(panicked.await, ended, "call {call}: one more call than places");
         }
         assert_eq!(checks.run(LONG, || Ok(7)).await, Ok(7), "every place given back");
+    }
+
+    #[tokio::test]
+    async fn a_check_that_fails_in_time_answers_its_own_error_not_a_passed_deadline() {
+        let checks = Checks::new();
+        // A soft NFS mount that gives up answers ETIMEDOUT: the check failed, within its bound.
+        let failed = FileError::io("file to open", &io::Error::from(io::ErrorKind::TimedOut));
+        let answer = checks.run(LONG, {
+            let failed = failed.clone();
+            move || -> Result<u32, FileError> { Err(failed) }
+        });
+        assert_eq!(answer.await, Err(OpenError::File(failed)), "the check's own error");
+        let mut hangs = Hangs::default();
+        assert_eq!(checks.run(SHORT, hangs.check()).await, timed_out(), "its bound passed");
+        hangs.release();
     }
 }

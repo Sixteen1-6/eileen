@@ -48,14 +48,16 @@
 //! portal the open and a stat of the descriptor) wait on another process when a FUSE daemon or a
 //! network file server holds the file, and either can hang: BUILD.md section 2.1 (rule 2) gives
 //! every call to another process a deadline. Checks past their bound are left to their thread,
-//! and the answer is a [`FileError::Io`] that says they timed out. Each runs on a thread of its
+//! and the answer is [`OpenError::DeadlineExceeded`] naming the file check, which becomes
+//! `PlatformError::DeadlineExceeded`, as BUILD.md section 3.4 has a file method answer when it
+//! abandons its helper thread at the deadline. Each runs on a thread of its
 //! own, not on the runtime's blocking pool, which a hung check would hold for good: on
 //! `eileen-dbus-linux`'s bridge, whose two blocking threads are zbus's alone, two such checks
 //! would leave none for zbus. [`Opener::checking_files_on`] gives them a pool. Either way at most
 //! four checks hold a thread at once, for an opener and its clones and for every opener that
 //! [`LinuxApps`](crate::LinuxApps) makes: a hung check keeps its thread until it returns, so a call
 //! that finds all four held waits for one within its bound, and past it answers the same
-//! [`FileError::Io`] without starting its check (the `checks` module).
+//! [`OpenError::DeadlineExceeded`] without starting its check (the `checks` module).
 //!
 //! # D-Bus activation
 //!
@@ -81,7 +83,8 @@
 //!
 //! A failed request or call is a [`DbusError`], and so is an address, a URI or a desktop file ID
 //! refused before it. The path and the file it names fail as the crate's other local files do,
-//! with a [`FileError`]; [`OpenError`] holds one or the other. None carries the address, the URI
+//! with a [`FileError`]; [`OpenError`] holds one or the other, or says the checks passed their
+//! bound. None carries the address, the URI
 //! or the path, nor a service's message text, nor an error name an app chose in answer to
 //! `Activate` or `Open` ([`DbusError::from_app`]).
 //!
@@ -140,21 +143,29 @@ const FILE: &str = "file to open";
 pub(crate) const OPEN_FLAGS: i32 = OFlags::NONBLOCK.union(OFlags::NOCTTY).bits().cast_signed();
 
 /// Why a file or folder was not opened: the path or the file it names, or the request to open
-/// it. Each holds an error that maps one to one onto `eileen-platform`'s `PlatformError`.
+/// it, or the checks passing their bound. Each maps one to one onto `eileen-platform`'s
+/// `PlatformError`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenError {
     /// The path, or the file or folder it names.
     File(FileError),
     /// The request to open it.
     Bus(DbusError),
+    /// The checks of the path and the file passed their bound, their wait for a thread included,
+    /// and were left to their thread before the request: `PlatformError::DeadlineExceeded`.
+    DeadlineExceeded {
+        /// What passed its bound, the file check.
+        call: &'static str,
+    },
 }
 
-/// The text of the error it holds.
+/// The text of the error it holds, or `PlatformError`'s for a passed deadline.
 impl fmt::Display for OpenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::File(error) => error.fmt(f),
             Self::Bus(error) => error.fmt(f),
+            Self::DeadlineExceeded { call } => write!(f, "{call} passed its deadline"),
         }
     }
 }
@@ -173,12 +184,13 @@ impl From<DbusError> for OpenError {
     }
 }
 
-/// The `PlatformError` twin of the error it holds.
+/// The `PlatformError` twin of the error it holds, or `DeadlineExceeded`.
 impl From<OpenError> for PlatformError {
     fn from(error: OpenError) -> Self {
         match error {
             OpenError::File(error) => error.into(),
             OpenError::Bus(error) => error.into(),
+            OpenError::DeadlineExceeded { call } => Self::DeadlineExceeded { call },
         }
     }
 }
@@ -244,8 +256,8 @@ impl Opener {
     /// `deadline` for the checks of the path and the file, the request and the portal's answer
     /// together. A path that is not absolute, or that names neither a file nor a folder, is
     /// [`FileError::Invalid`], one that cannot be opened is the [`FileError`] its I/O error
-    /// gives, and checks past the deadline, their wait for a thread included, are a
-    /// [`FileError::Io`] that says they timed out, before the portal is asked.
+    /// gives, and checks past the deadline, their wait for a thread included, are
+    /// [`OpenError::DeadlineExceeded`] naming the file check, before the portal is asked.
     pub async fn open_path(&self, path: &Path, deadline: Duration) -> Result<(), OpenError> {
         let started = Instant::now();
         let path = path.to_owned();
@@ -259,8 +271,8 @@ impl Opener {
     /// [`DbusError::Unavailable`], as it needs `eileen_supervisor::user_launch`. The path is
     /// checked as [`Self::open_path`] checks it, but not opened: the app opens it. The check is
     /// bounded as the call is, by the connection's method timeout ([`METHOD_TIMEOUT`] when it
-    /// has none), its wait for a thread included; past it, a [`FileError::Io`] that says it
-    /// timed out.
+    /// has none), its wait for a thread included; past it, [`OpenError::DeadlineExceeded`]
+    /// naming the file check.
     pub async fn open_path_with(&self, path: &Path, app: &DesktopEntry) -> Result<(), OpenError> {
         let address = address(app, "opening files with apps that are not D-Bus activatable")?;
         if app.kind == AppKind::Packaged {
@@ -615,6 +627,9 @@ mod tests {
         assert_eq!(OpenError::from(file.clone()).to_string(), file.to_string(), "a file's");
         let bus = DbusError::Unavailable { what: "OpenFile request" };
         assert_eq!(OpenError::from(bus.clone()).to_string(), bus.to_string(), "a request's");
+        let late = PlatformError::DeadlineExceeded { call: "file check" };
+        let checks = OpenError::DeadlineExceeded { call: "file check" };
+        assert_eq!(checks.to_string(), late.to_string(), "checks past their bound, as the trait's");
     }
 
     #[test]
@@ -630,6 +645,11 @@ mod tests {
             PlatformError::from(OpenError::Bus(bus.clone())),
             PlatformError::from(bus),
             "a request's"
+        );
+        assert_eq!(
+            PlatformError::from(OpenError::DeadlineExceeded { call: "file check" }),
+            PlatformError::DeadlineExceeded { call: "file check" },
+            "checks past their bound: the trait's passed deadline, not an I/O failure"
         );
     }
 
