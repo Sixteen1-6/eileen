@@ -1569,12 +1569,12 @@ D-Bus helpers; since #298 it also holds `bounded`, and since #449 the desktop en
 (`keyfile`), which an amendment of the note can name.
 
 For WP2 and WP0, from building the caller checks on Linux (`wp10/ipc-linux-callers`, D86) on
-#438's interface. Point 1 stands: `Peer::open` takes a number, so without `SO_PEERPIDFD`, which
-needs `libc` (Planned), a process that took the number between the client's connect and
-`since`, or within the tick after, passes on Linux. Point 5 is built as it asks: two processes
-that hold one socket give `None` when the walk can read both, and a holder that is not
-dumpable, whose descriptors the kernel gives to root, is not counted
-(`tests::callers::linux::a_holder_that_is_not_dumpable_is_not_counted`). Point 6 is in
+#438's interface. Point 1 stands: `Peer::open` takes a number, so without `SO_PEERPIDFD`, whose
+`getsockopt` is not written yet (Planned; #197 pins the `libc` it needs), a process that took
+the number between the client's connect and `since`, or within the tick after, passes on Linux.
+Point 5 is built as it asks: two processes that hold one socket give `None` when the walk can
+read both, and a holder that is not dumpable, whose descriptors the kernel gives to root, is not
+counted (`tests::callers::linux::a_holder_that_is_not_dumpable_is_not_counted`). Point 6 is in
 `PeerFacts.jobs`' doc: on Linux a member can leave its job's session, though none can join
 one. Three more:
 
