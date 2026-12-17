@@ -2,7 +2,8 @@
 //! layout decision of its own (decision D36: layout is platform-neutral).
 //!
 //! The renderer's interface today, `eileen_platform::HudSurface::draw`, takes WP0's provisional
-//! `eileen_platform::DrawList`, which has no layers, strokes, icons, text boxes or hit areas.
+//! `eileen_platform::DrawList`, which has no layers, strokes, icons, text boxes, thumbnails or
+//! hit areas.
 //! The HUD process hands this list to the surface once an amendment gives that type this shape
 //! (docs/wp/WP8-hud.md, Surprises); until then the layout is pinned here by its snapshots.
 //!
@@ -16,13 +17,15 @@ use std::fmt;
 
 pub use eileen_contracts::desktop::Rect;
 use eileen_contracts::hud::HudInput;
+use eileen_contracts::record::BlobRef;
 
 /// One frame of the HUD: both windows' contents.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Frame {
     /// The click-through overlay window.
     pub overlay: Layer,
-    /// The strip window: the mic button and every other control a click can reach.
+    /// The strip window: the mic button, every other control a click can reach, and the live
+    /// thumbnail.
     pub strip: Layer,
 }
 
@@ -70,6 +73,22 @@ pub enum Item {
         icon: Icon,
         /// The colour.
         colour: Rgba,
+    },
+    /// An image from Eileen's blob store, which the renderer fits inside the box with its
+    /// aspect kept. Only panels on the strip hold these.
+    Image {
+        /// Where.
+        rect: Rect,
+        /// The image.
+        blob: BlobRef,
+    },
+    /// The live thumbnail of a window a job works in, which the renderer fills from DWM. Only
+    /// the strip holds one.
+    Thumbnail {
+        /// Where.
+        rect: Rect,
+        /// The window.
+        hwnd: i64,
     },
     /// A place on the strip that sends an input when clicked. Only the strip holds these, and
     /// the strip sends the input with the click's `physical` flag.
@@ -158,6 +177,8 @@ pub enum Icon {
     Voice,
     /// Desktop jobs are paused.
     Paused,
+    /// The machine chip: memory, a paused warm session or battery saver.
+    Machine,
 }
 
 /// A colour, red, green, blue and alpha, 8 bits each.
@@ -176,7 +197,12 @@ impl Layer {
     pub fn hits(&self) -> impl Iterator<Item = (&Rect, &HudInput)> {
         self.items.iter().filter_map(|item| match item {
             Item::Hit { rect, input } => Some((rect, input)),
-            Item::Fill { .. } | Item::Stroke { .. } | Item::Text(_) | Item::Icon { .. } => None,
+            Item::Fill { .. }
+            | Item::Stroke { .. }
+            | Item::Text(_)
+            | Item::Icon { .. }
+            | Item::Image { .. }
+            | Item::Thumbnail { .. } => None,
         })
     }
 }
@@ -189,6 +215,8 @@ impl Item {
             Self::Fill { rect, .. }
             | Self::Stroke { rect, .. }
             | Self::Icon { rect, .. }
+            | Self::Image { rect, .. }
+            | Self::Thumbnail { rect, .. }
             | Self::Hit { rect, .. }
             | Self::Text(Text { rect, .. }) => rect,
         }

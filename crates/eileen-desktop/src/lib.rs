@@ -6,12 +6,15 @@
 //!
 //! # Owns
 //!
-//! - The tool handlers and their `ToolSpec`s, the target-category tiers from
-//!   `app-categories.toml`, the key chords of `desktop_press_keys` with the blocked combos and
-//!   Eileen's own hotkeys ([`keys`]), typed-text redaction, the send-like word list, per-app
-//!   grants.
+//! - The tool handlers and their `ToolSpec`s, the target categories from
+//!   `app-categories.toml` ([`categories`]), the key chords of `desktop_press_keys` with the
+//!   blocked combos and Eileen's own hotkeys ([`keys`]), typed-text redaction, the send-like
+//!   word list with its localized forms ([`send_like`]), per-app grants, and the per-call tier
+//!   those rules set ([`tiers`]).
 //! - Element indexing and selector identity, evidence-based re-finding, set-of-mark drawing,
-//!   the app-name scorer, the insertion ladder's decisions.
+//!   the app-name scorer, the insertion ladder's decisions, the capture-to-screen mapping and its
+//!   line ([`mapping`]), and when `Show` may bring a window forward with the line Eileen says
+//!   ([`show`]).
 //! - The sidecar's command line, `eileen-desktop doctor` included ([`cli`]).
 //!
 //! # Does not own
@@ -52,6 +55,8 @@
 //!
 //! # Traps
 //!
+//! - A browser page's category comes from its address bar's host; its title counts only when
+//!   the host is unknown, because any page can put a site's name in its title.
 //! - Desktop tests touch only windows the test created (owned fixtures such as `testpad`).
 //! - A hotkey the chord grammar cannot read is not refused by chord
 //!   ([`keys::KeyPolicy::unreadable`] lists it). That is safe only while the settings check
@@ -68,7 +73,12 @@
 
 #![forbid(unsafe_code)]
 
+pub mod categories;
 pub mod cli;
 #[doc(hidden)]
 pub mod fuzz_entry;
 pub mod keys;
+pub mod mapping;
+pub mod send_like;
+pub mod show;
+pub mod tiers;

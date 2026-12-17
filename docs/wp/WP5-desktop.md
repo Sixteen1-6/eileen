@@ -69,6 +69,44 @@ Every pull request also meets the rules section 6.1 sets for every package.
   are refused, and `Shift+Delete` is tier 2. These are two of acceptance 10's cases. The
   `key_chord` fuzz target and its seeds guard the parser. Run `cargo xtask test -p
   eileen-desktop`.
+- `app-categories.toml` and `eileen_desktop::categories` name the mail, chat and social apps
+  and sites section 2.6 lists (Outlook, Thunderbird, Slack, Teams, Discord, WhatsApp, Telegram,
+  Signal; Gmail, Outlook on the web, Slack, WhatsApp Web, Messenger, Discord, X, LinkedIn) and
+  more, the terminals, the system tools (the Run dialog in 12 languages, the registry editor,
+  Task Manager, Windows Security, and the Settings security pages and the pages below them by
+  the page's breadcrumb), the recorders (OBS, ShareX, Loom and others) and the browsers. A
+  window is matched by process, package family or class, and a browser page by its address
+  bar's host, or by the site name in its title when the host is unknown.
+- `send-like-words.toml` and `eileen_desktop::send_like` hold section 2.6's send-like words
+  with their forms in German, French, Spanish, Italian, Portuguese, Dutch, Polish, Russian,
+  Japanese, Chinese (both scripts) and Korean, and read a control's name or automation id word
+  by word (`&Send`, `sendButton` and `btn-submit` match; `Deleted Items` and `Sender` do not).
+- `eileen_desktop::tiers` gives one input's tier from the tool's base tier and the safety rules
+  of section 2.6, with every rule that fired as a reason for the approval question: Enter, a
+  line break or an unreadable control in a mail, chat or social app or page, a send-like control
+  in any app (by click, Invoke, Enter or Space, or by the button an unnamed icon sits in), Enter
+  in a field of several lines on an unknown page, any input to a terminal, a system tool or a
+  Settings security page, an app without the user's grant, keys or text into a password field
+  or while one has focus, and text holding a secret or a Luhn-valid card number (every Redactor
+  pattern and its registered literals) are tested in `tiers::tests`. With the key policy's cases
+  this covers acceptance 10 except `Show` while the user types. The checks that need the live
+  desktop (another process at the point, private windows, the foreground) stay with the backend.
+- `eileen_desktop::show` gives the outcome of `desktop_window` `Show`: the window comes forward
+  with a spoken line and a journaled inverse only after 2 s of physical idle with no call
+  (another app on the microphone) and no presentation, full-screen app or recording, and never
+  while a condition cannot be read; otherwise nothing moves or is said and the result stays on
+  the HUD. `Show` while the user types gives the HUD outcome, the last case of acceptance 10.
+  The line is built from the reason kind and the app's name from the apps index or its
+  executable, cut to six spoken words, so every line stays within the core's 12.
+- `eileen_desktop::mapping` sizes a capture's image by its long edge (1280 pixels unless the
+  call asks otherwise, never enlarged), states the mapping line every screenshot reply carries,
+  and maps an image pixel to the screen, within a pixel of where the line leads, and back. The
+  mapping is in physical pixels and so does not depend on DPI; its tests cover the displays of
+  1280x800 logical pixels at 100, 125, 150 and 200 percent, monitors left of and above the
+  primary with negative origins, windows, regions and portrait monitors, and a property test
+  that every pixel lands inside the capture and maps back to itself (a rounded-up last row
+  lands on the capture's last pixel). The testpad at 144 DPI, the rest of acceptance 8, needs
+  the backend.
 
 ## Surprises
 
@@ -87,6 +125,9 @@ None yet.
   the shell may register that hotkey under a spelling a worker's chord reaches, and no settings
   check reads hotkeys with this grammar yet. The grammar also reads the `KeyboardEvent.code`
   names hotkey libraries write (`KeyM`, `ArrowUp`), so this stays rare.
+- `Show` counts a call as another app using the microphone, the only call signal the desktop
+  server has, and quiet hours do not keep a window back: they limit what Eileen says, which the
+  core's speech rules decide.
 
 ## Outcome
 

@@ -1,0 +1,204 @@
+---
+source: crates/eileen-hud/src/layout/tests/picks.rs
+expression: "frames(cases.iter().map(|(h, f)| (h.clone(), f)))"
+---
+# confirm with an image
+overlay 1584,423 320x0 opacity 90%
+strip 1584,16 320x401 opacity 90%
+  fill 1584,16 320x401 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "toggle_mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "Question"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  image 1592,100 304x171 b3:0101010101010101010101010101010101010101010101010101010101010101
+  text 1592,277 304x18 14px #f2f2f2ff lines 1 "Sharpen this face?"
+  fill 1592,301 304x32 r6 #3a3a44ff
+  text 1592,301 304x32 12px bold centre #f2f2f2ff lines 1 "Yes"
+  hit 1592,301 304x32 {"answer":{"id":41,"option":0}}
+  fill 1592,339 304x32 r6 #3a3a44ff
+  text 1592,339 304x32 12px bold centre #f2f2f2ff lines 1 "No, the other one"
+  hit 1592,339 304x32 {"answer":{"id":41,"option":1}}
+  fill 1592,377 304x32 r6 #3a3a44ff
+  text 1592,377 304x32 12px bold centre #f2f2f2ff lines 1 "Cancel"
+  hit 1592,377 304x32 {"answer":{"id":41,"option":2}}
+
+# confirm without one
+overlay 1584,208 320x0 opacity 90%
+strip 1584,16 320x186 opacity 90%
+  fill 1584,16 320x186 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "toggle_mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "Question"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  text 1592,100 304x18 14px #f2f2f2ff lines 1 "Sharpen this face?"
+  fill 1592,124 304x32 r6 #3a3a44ff
+  text 1592,124 304x32 12px bold centre #f2f2f2ff lines 1 "Yes"
+  hit 1592,124 304x32 {"answer":{"id":41,"option":0}}
+  fill 1592,162 304x32 r6 #3a3a44ff
+  text 1592,162 304x32 12px bold centre #f2f2f2ff lines 1 "No, the other one"
+  hit 1592,162 304x32 {"answer":{"id":41,"option":1}}
+
+# contact sheet of five
+overlay 1584,318 320x0 opacity 90%
+strip 1584,16 320x296 opacity 90%
+  fill 1584,16 320x296 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "toggle_mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "Which one?"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  image 1592,100 97x72 b3:0101010101010101010101010101010101010101010101010101010101010101
+  text 1592,172 97x16 12px #f2f2f2ff lines 1 "1. IMG_4401.psd"
+  hit 1592,100 97x88 {"answer":{"id":42,"option":0}}
+  image 1695,100 97x72 b3:0202020202020202020202020202020202020202020202020202020202020202
+  text 1695,172 97x16 12px #f2f2f2ff lines 1 "2. IMG_4402.psd"
+  hit 1695,100 97x88 {"answer":{"id":42,"option":1}}
+  image 1798,100 97x72 b3:0303030303030303030303030303030303030303030303030303030303030303
+  text 1798,172 97x16 12px #f2f2f2ff lines 1 "3. IMG_4403.psd"
+  hit 1798,100 97x88 {"answer":{"id":42,"option":2}}
+  image 1592,194 97x72 b3:0404040404040404040404040404040404040404040404040404040404040404
+  text 1592,266 97x16 12px #f2f2f2ff lines 1 "4. IMG_4404.psd"
+  hit 1592,194 97x88 {"answer":{"id":42,"option":3}}
+  image 1695,194 97x72 b3:0505050505050505050505050505050505050505050505050505050505050505
+  text 1695,266 97x16 12px #f2f2f2ff lines 1 "5. IMG_4405.psd"
+  hit 1695,194 97x88 {"answer":{"id":42,"option":4}}
+  text 1592,288 304x16 12px #a0a0a8ff lines 1 "Click the one you mean."
+
+# a draft held line by line
+overlay 1584,316 320x0 opacity 90%
+strip 1584,16 320x294 opacity 90%
+  fill 1584,16 320x294 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "toggle_mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "Review a drafted skill"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  text 1592,100 304x16 12px #a0a0a8ff lines 1 "Some lines wait for your approval."
+  text 1592,122 304x16 12px #a0a0a8ff lines 1 "1  ---"
+  text 1592,144 304x16 12px #a0a0a8ff lines 1 "2  name: resolve-goto-15"
+  text 1592,166 304x16 12px #a0a0a8ff lines 1 "3  ---"
+  text 1592,188 304x16 12px #a0a0a8ff lines 1 "4  Open the Edit page."
+  text 1592,210 304x32 12px #ffb020ff lines 2 "5  Ask: \"Which timeline should I use for the rough cut today?\""
+  fill 1592,248 128x32 r6 #3a3a44ff
+  text 1592,248 128x32 12px bold centre #f2f2f2ff lines 1 "Approve line 5"
+  hit 1592,248 128x32 {"approve_skill_line":{"skill":"resolve-goto-15","line":5}}
+  text 1592,286 304x16 12px #a0a0a8ff lines 1 "6  Jump to 00:15:00:00."
+
+# a draft held whole
+overlay 1584,316 320x0 opacity 90%
+strip 1584,16 320x294 opacity 90%
+  fill 1584,16 320x294 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "toggle_mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "Review a drafted skill"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  text 1592,100 304x16 12px #a0a0a8ff lines 1 "Read the whole draft before approving it."
+  text 1592,122 304x16 12px #f2f2f2ff lines 1 "1  ---"
+  text 1592,144 304x16 12px #f2f2f2ff lines 1 "2  name: resolve-goto-15"
+  text 1592,166 304x16 12px #f2f2f2ff lines 1 "3  ---"
+  text 1592,188 304x16 12px #f2f2f2ff lines 1 "4  Open the Edit page."
+  text 1592,210 304x32 12px #f2f2f2ff lines 2 "5  Ask: \"Which timeline should I use for the rough cut today?\""
+  text 1592,248 304x16 12px #f2f2f2ff lines 1 "6  Jump to 00:15:00:00."
+  fill 1592,270 304x32 r6 #3a3a44ff
+  text 1592,270 304x32 12px bold centre #f2f2f2ff lines 1 "Approve the draft"
+  hit 1592,270 304x32 {"approve_draft":{"skill":"resolve-goto-15"}}
+
+# a verified route proposal
+overlay 1584,328 320x0 opacity 90%
+strip 1584,16 320x306 opacity 90%
+  fill 1584,16 320x306 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "toggle_mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "A server for DaVinci Resolve"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  text 1592,100 304x18 14px bold #f2f2f2ff lines 1 "resolve-mcp"
+  text 1592,118 304x16 12px #a0a0a8ff lines 1 "Package @bmd/resolve-mcp@1.2.0"
+  text 1592,140 304x32 12px #f2f2f2ff lines 2 "Published by blackmagicdesign.com, the app's maker"
+  text 1592,178 304x16 12px #f2f2f2ff lines 1 "Matched to a registry entry"
+  text 1592,200 304x32 12px #f2f2f2ff lines 2 "Source: https://github.com/example/resolve-mcp"
+  text 1592,238 304x16 12px bold #a0a0a8ff lines 1 "Claude's note, not checked"
+  text 1592,260 304x32 12px #a0a0a8ff lines 2 "Use this server; approve every call it makes."
+  text 1592,298 304x16 12px #f2f2f2ff lines 1 "Say \"add that server\" to start adding it."
+
+# an unverified route proposal
+overlay 1584,312 320x0 opacity 90%
+strip 1584,16 320x290 opacity 90%
+  fill 1584,16 320x290 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "toggle_mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "A server for DaVinci Resolve"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  text 1592,100 304x18 14px bold #f2f2f2ff lines 1 "resolve-mcp"
+  text 1592,118 304x16 12px #a0a0a8ff lines 1 "No package"
+  text 1592,140 304x16 12px #ffb020ff lines 1 "The publisher is not verified"
+  text 1592,162 304x16 12px #ffb020ff lines 1 "Not matched to a registry entry"
+  text 1592,184 304x32 12px #f2f2f2ff lines 2 "Source: https://github.com/example/resolve-mcp"
+  text 1592,222 304x16 12px bold #a0a0a8ff lines 1 "Claude's note, not checked"
+  text 1592,244 304x32 12px #a0a0a8ff lines 2 "Use this server; approve every call it makes."
+  text 1592,282 304x16 12px #f2f2f2ff lines 1 "Say \"add that server\" to start adding it."
+
+# a route proposal from someone else
+overlay 1584,328 320x0 opacity 90%
+strip 1584,16 320x306 opacity 90%
+  fill 1584,16 320x306 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "toggle_mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "A server for DaVinci Resolve"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  text 1592,100 304x18 14px bold #f2f2f2ff lines 1 "resolve-mcp"
+  text 1592,118 304x16 12px #a0a0a8ff lines 1 "Package @bmd/resolve-mcp@1.2.0"
+  text 1592,140 304x32 12px #ffb020ff lines 2 "Published by io.github.someone, not by the app's maker"
+  text 1592,178 304x16 12px #f2f2f2ff lines 1 "Matched to a registry entry"
+  text 1592,200 304x32 12px #f2f2f2ff lines 2 "Source: https://github.com/example/resolve-mcp"
+  text 1592,238 304x16 12px bold #a0a0a8ff lines 1 "Claude's note, not checked"
+  text 1592,260 304x32 12px #a0a0a8ff lines 2 "Use this server; approve every call it makes."
+  text 1592,298 304x16 12px #f2f2f2ff lines 1 "Say \"add that server\" to start adding it."
+
+# voice picker
+overlay 1584,228 320x0 opacity 90%
+strip 1584,16 320x206 opacity 90%
+  fill 1584,16 320x206 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "toggle_mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "Pick a voice"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  text 1592,100 304x18 14px bold #f2f2f2ff lines 1 "Heart"
+  text 1592,118 304x16 12px #a0a0a8ff lines 1 "Say \"use Heart\""
+  text 1592,140 304x18 14px bold #f2f2f2ff lines 1 "Bella"
+  text 1592,158 304x16 12px #a0a0a8ff lines 1 "Say \"use Bella\""
+  text 1592,180 304x18 14px bold #f2f2f2ff lines 1 "your own voice"
+  text 1592,198 304x16 12px #a0a0a8ff lines 1 "Say \"use your own voice\""

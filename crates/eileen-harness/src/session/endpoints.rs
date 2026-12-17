@@ -27,7 +27,9 @@
 //!   3.3.8's readiness rule).
 
 use eileen_contracts::core_io::ShimRole;
-use eileen_contracts::harness::{HookEndpoint, SessionSpec, ShimEndpoint, WorkerCmd};
+use eileen_contracts::harness::{
+    HookEndpoint, SessionSpec, ShimEndpoint, WorkerCmd, WorkerEvent, WorkerRefusal,
+};
 use eileen_contracts::ids::WorkerSessionId;
 use eileen_trace::names;
 
@@ -91,6 +93,19 @@ impl StartError {
     #[must_use]
     pub const fn exit_code(self) -> Option<i32> {
         if let Self::Driver(DriverError::EndedBeforeReady { code }) = self { code } else { None }
+    }
+
+    /// The core's inputs for it (section 3.3.8): a failed connection gives `Refused` then
+    /// `Exited`, anything else only `Exited` with the code [`Self::exit_code`] gives.
+    #[must_use]
+    pub fn events(self) -> Vec<WorkerEvent> {
+        let exited = WorkerEvent::Exited { code: self.exit_code() };
+        if self == Self::Driver(DriverError::EileenNotConnected) {
+            let refused = WorkerEvent::Refused { reason: WorkerRefusal::EileenNotConnected };
+            vec![refused, exited]
+        } else {
+            vec![exited]
+        }
     }
 }
 

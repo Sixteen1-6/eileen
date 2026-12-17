@@ -29,21 +29,28 @@ const SHORT: Deadline = Deadline::after(Duration::from_millis(100));
 /// player and the odd one.
 const HUNG: [&str; 2] = ["org.mpris.MediaPlayer2.hung1", "org.mpris.MediaPlayer2.hung2"];
 
-/// Fake players by bus name, on a multi-thread runtime of their own.
-struct Fakes {
+/// Fake players by bus name, on a multi-thread runtime of their own; `conformance` runs the
+/// suite on them too.
+pub(super) struct Fakes {
     runtime: tokio::runtime::Runtime,
     players: BTreeMap<&'static str, zbus::Connection>,
 }
 
 impl Fakes {
-    fn start() -> Self {
+    pub(super) fn start() -> Self {
         let runtime =
             tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build();
         Self { runtime: runtime.unwrap(), players: BTreeMap::new() }
     }
 
     /// Serves a fake player called `name`.
-    fn serve(&mut self, bus: &PrivateBus, name: &'static str, root: Root, player: Player) {
+    pub(super) fn serve(
+        &mut self,
+        bus: &PrivateBus,
+        name: &'static str,
+        root: Root,
+        player: Player,
+    ) {
         let service = self.run(serve(bus, name, root, player));
         self.players.insert(name, service);
     }
@@ -54,17 +61,17 @@ impl Fakes {
     }
 
     /// The connection of the player `name`.
-    fn player(&self, name: &str) -> &zbus::Connection {
+    pub(super) fn player(&self, name: &str) -> &zbus::Connection {
         &self.players[name]
     }
 
     /// Runs `work` on the fakes' runtime.
-    fn run<T>(&self, work: impl Future<Output = T>) -> T {
+    pub(super) fn run<T>(&self, work: impl Future<Output = T>) -> T {
         self.runtime.block_on(work)
     }
 
     /// Sets the player `name`'s `PlaybackStatus` to `status`, and says so on the bus.
-    fn set_status(&self, name: &str, status: &'static str) {
+    pub(super) fn set_status(&self, name: &str, status: &'static str) {
         self.run(async {
             let player = interface(self.player(name)).await;
             player.get_mut().await.status = status;
@@ -111,7 +118,7 @@ fn control_reaches_the_player_and_answers_platform_errors() {
     assert_eq!(fakes.run(calls(fakes.player(FULL))), [Call::Pause], "the player's Pause");
     assert_eq!(
         media.control("org.mpris.MediaPlayer2.absent", &MediaAction::Pause),
-        Err(PlatformError::Unavailable { what: "media player" }),
+        Err(PlatformError::NotFound { what: "media player" }),
         "a DbusError, as its PlatformError twin"
     );
 }

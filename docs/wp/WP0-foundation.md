@@ -34,6 +34,11 @@ records when they exist.
 | 11 | `claude/project-thread-o80c2e` | Check 12 for acceptance 8, from 2026-12-13: `lint-repo` parses `docs/DECISIONS.md` against the grammar of its records, with a failing fixture for each rule in `lint_repo::decisions::tests`. Amendment #284 first moved D77's open parts inside its Status note, the one record of 92 outside the grammar |
 | 12 | `claude/project-thread-o80c2e` | `cargo xtask tidy denylist-add`, from 2026-12-13: names on standard input become salted hashes in `xtask/tidy/denylist.toml`, which check 6 then denies, with fixtures in `xtask::tidy::tests`. The list stays empty until the owner seeds it |
 | 13 | `claude/project-thread-o80c2e` | Check 29's `lint-repo` half for acceptance 8, from 2026-12-13: every numbered section of `docs/PLAYBOOK.md` without numbered subsections cites a research report, a decision record or a dated primary source, and every relative link resolves, with fixtures in `lint_repo::playbook::tests`. Amendment #325 first cited sources in the four sections that had none |
+| 14 | `claude/project-thread-o80c2e` | Check 17 for acceptance 8, from 2026-12-13: every fuzz target has its `[[bin]]`, calls its own entry in the crate that defines it, and, unless the entry is still a stub, has a capped seed corpus and a replay test; each simulator regression has the shape of a `SimRegression`. Fixtures in `lint_repo::fuzz::tests`. On `main` it finds `sim` with no corpus and no replay test |
+| 15 | `claude/project-thread-o80c2e` | Check 20's `lint-repo` half for acceptance 8, from 2026-12-13: every `uses:` in a workflow or composite action is a local path, an image by digest or a full commit SHA with its version in a comment, and every workflow's top-level token is read-only, with jobs naming the scopes they write and `write-all` refused. Fixtures in `lint_repo::actions::tests`. The delegated half, zizmor in CI, is row 16 |
+| 16 | `claude/project-thread-o80c2e` | Check 20's delegated half, from 2026-12-13: `hygiene` runs zizmor 1.31.1 through zizmor-action 0.7.1 over `.github` on every pull request, online audits included, with findings as annotations. Its config assertion, `workflows::tests::zizmor`, fails alone on each rule. Offline, zizmor finds nothing in today's workflows; the nightly end-to-end fixture waits for `nightly.yml` |
+| 17 | `claude/project-thread-o80c2e` | Check 21's `lint-repo` half for acceptance 8, from 2026-12-13: outside tests, every span macro and every event macro that gives `name:` passes a `names::` constant that `eileen_trace::names` declares with the macro's kind, and `#[instrument]` is refused. Fixtures in `lint_repo::spans::tests`. `main` passes it |
+| 18 | `claude/project-thread-o80c2e` | Check 13's cooling-off half for acceptance 8, from 2026-12-13: on a pull request that changes `Cargo.lock`, `hygiene` runs `cargo xtask deps-age`, which holds back a crates.io version the lock gains while it is under 14 days old or yanked, unless an advisory against the version it replaces lists it as the fix or decision D93 admits it. Fixtures in `xtask::deps_age::tests`; the config assertion is `workflows::tests::deps_age`. Over #219's lock change it passes `pin-project-lite` 0.2.19 under D93 |
 
 `wp0/ci-bootstrap` holds the workspace root with the pins of section 4.1, the configuration of
 section 4b, `ci.yml` (`plan`, `hygiene`, `logic-linux`, `windows-clippy`, `windows-test`,
@@ -284,6 +289,61 @@ is context, not a citation. Every relative link, citation or not, resolves to a 
 and, for a Markdown file, to a heading's anchor as GitHub forms it. A fence that never closes is
 reported, since nothing after it is read. External links wait for check 5's nightly link
 checker.
+
+Check 17 (`xtask/src/lint_repo/fuzz.rs`) matches `fuzz/fuzz_targets/` against the `[[bin]]`
+entries of `fuzz/Cargo.toml`, one to one, and follows each target's call of
+`<crate>::fuzz_entry::<target>`, in code and not comments, through the manifest's path
+dependencies to the function in that crate's `fuzz_entry` module. An entry whose input
+parameter starts with `_` reads nothing yet, the stubs WP0 declared for other packages to fill
+in; clippy's `used_underscore_binding` stops a real entry keeping that name. Any other entry
+needs seeds in `fuzz/corpus/<target>/` and a call of `fuzz_entry::<target>` in its crate's
+`tests/it/fuzz_corpus.rs`, declared in `tests/it/main.rs`. Every corpus stays under 16 KiB a
+seed and 128 KiB in all (the largest, `stream_json_line`'s, is about 28 KB); a local
+`cargo fuzz run` writes its new inputs there, so remove them before pushing. A corpus or
+regressions folder with no target is reported. The simulator's regressions are read in the
+form `eileen-sim` writes, stricter than what it decodes, since xtask does not link the
+contracts; `eileen-sim`'s own test decodes and replays them.
+
+Check 20's scan (`xtask/src/lint_repo/actions.rs`) reads the workflows in `.github/workflows/`
+(`.yml` and `.yaml`) and any composite action under `.github/` line by line, in the block style
+they are written in, and skips the lines of `run:` scripts and other block scalars. A step or a
+job written in flow style is reported rather than read. Every `uses:` is a local path, a
+`docker://` image by `@sha256:` digest, or `owner/repo@<40 hex digits>` with the version in the
+comment after it, the form Dependabot updates. Every workflow sets `permissions` at the top,
+read-only (`{}`, `read-all` or scopes of `read` and `none`), since every job without its own
+`permissions` gets that token; a job that writes names each scope, and `write-all` is refused at
+either level. zizmor, the delegated half, audits everything else in a workflow, such as
+template injection and checkout credentials. It runs as the first step of `hygiene`, before the
+Mesh-only skip, so every pull request gets it; it reports through annotations, because an upload
+to code scanning would need `security-events: write`.
+
+Check 21's scan (`xtask/src/lint_repo/spans.rs`) reads each crate's `src/` outside tests. A span
+macro's name argument (after `target:` and `parent:`, and after the level for `span!`) and an
+event macro's `name:` must be a path ending in `names::<CONST>`, where `<CONST>` is declared in
+`crates/eileen-trace/src/names.rs` as a span or an event to match the macro. A literal, even one
+equal to a declared name, is refused, because the names module keeps names as constants so that
+a search finds every place that emits one. An event without `name:` is a log line and is not
+checked. Test code is left out, as are a module declared under `#[cfg(test)]` and its folder.
+The table half is `eileen-trace`'s: the `names!` macro writes each constant and its row of
+`names::ALL` from one declaration, `names::tests` holds that every row has a parent rule and
+every named parent is a declared span, and the schema check that simulation runs rejects an
+undeclared span (`schema::tests::misplaced_undeclared_and_outliving_spans_fail`).
+
+`cargo xtask deps-age --base <rev>` (`xtask/src/deps_age.rs`) takes each crates.io version that
+`Cargo.lock` holds in the working tree and not at the base, and asks crates.io's API for the
+crate's releases through `curl`, a second apart. A version published at least 14 days ago and
+not yanked passes. A younger one passes under section 4.1's security-patch rule when it is on
+the minor line of the version it replaces and a RustSec advisory's OSV record against that
+version has it as a `fixed` event; GitHub's own records and withdrawn ones do not count. It
+passes under D93 when the version it replaces is yanked, it is the oldest unyanked release
+after that one, and no unyanked release past the period meets every requirement that the
+dependents of the new version state, which `cargo metadata --locked` lists. A lock can hold
+several versions of a crate, so the requirements on its other versions are left out. That last
+part is how the check reads D93's "no release past the cooling-off period is unyanked":
+`pin-project-lite` 0.1.12, 0.2.5 and 0.2.6 (2021) are still unyanked, and no dependent accepts
+them. A crate new to the lock has no version it replaces, so neither exception applies to it.
+CI runs the check in `hygiene`, after cargo-deny, only on pull requests whose `Cargo.lock`
+differs from the base, so only those depend on crates.io and OSV answering.
 
 `wp12/node-lane` amends WP0's workflow and xtask for [Mesh](../BUILD.md#613-wp12-mesh-agents-on-every-computer).
 The lane skips its checks until the subtree arrives. The import needs the retained package

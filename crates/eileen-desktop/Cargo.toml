@@ -22,7 +22,10 @@ doc = false
 clap.workspace = true
 eileen-contracts.workspace = true
 eileen-platform.workspace = true
+eileen-trace.workspace = true
+serde.workspace = true
 thiserror.workspace = true
+toml.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

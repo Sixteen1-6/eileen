@@ -33,21 +33,22 @@
 //! - The choice channel is bounded and a full one drops the click, so that the object server,
 //!   which serves the whole connection, never waits on the caller.
 //! - The watcher keeps the item only while the name has its owner, and a watcher that restarts
-//!   forgets it: the caller follows the watcher's owner and registers again, as it does a few
-//!   times after an error answer ([`super::host`]).
+//!   forgets it: the caller follows the watcher's owner and registers again, as it does on
+//!   [`TraySettings::retry_after`]'s waits after an error answer or none ([`super::host`]).
 //! - A watcher may have no host (KDE's without a panel): the item is registered, and unseen.
 
 mod menu;
 
 use std::future::Future;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 use eileen_platform::{TrayItem, TrayState};
 use tokio::sync::mpsc;
 use zbus::Connection;
 use zbus::fdo;
 use zbus::object_server::{InterfaceRef, SignalEmitter};
-use zbus::zvariant::{ObjectPath, OwnedValue, Value};
+use zbus::{ObjectPath, OwnedVariant, Variant};
 
 use crate::DbusError;
 use menu::{Layout, Menu, Properties, ROOT};
@@ -72,15 +73,24 @@ const TITLE: &str = "Eileen";
 /// The number in the next item's name, after the process's ID.
 static NEXT_ITEM: AtomicU32 = AtomicU32::new(1);
 
-/// The tray's icons, by name in the desktop's icon theme. Eileen installs no icon of its own
-/// before phase L3's packages, so the defaults are the Adwaita theme's symbolic microphones, which
-/// GNOME and most themes have.
+/// The tray's icons, by name in the desktop's icon theme, and how often the item is registered
+/// again with a watcher that turned it down. Eileen installs no icon of its own before phase L3's
+/// packages, so the default icons are the Adwaita theme's symbolic microphones, which GNOME and
+/// most themes have.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TraySettings {
     /// While the microphone is on: `audio-input-microphone-symbolic` by default.
     pub icon: String,
     /// While it is muted: `microphone-sensitivity-muted-symbolic` by default.
     pub muted_icon: String,
+    /// The waits before each new registration with a watcher that refused the item or did not
+    /// answer, in turn, counted from that answer; past the last, the last again. A new owner of
+    /// the watcher's name is asked at once and starts them over. None: the item waits for a new
+    /// owner. By default 30 s, doubling up to 10 minutes: a watcher that says no is most often
+    /// one still starting, ready within a minute, and one that never will is asked six times an
+    /// hour. Nothing raises a short wait: a zero one asks again as soon as each refusal comes,
+    /// for as long as the watcher refuses, so waits under a second are for tests.
+    pub retry_after: Vec<Duration>,
 }
 
 impl Default for TraySettings {
@@ -88,6 +98,7 @@ impl Default for TraySettings {
         Self {
             icon: "audio-input-microphone-symbolic".to_owned(),
             muted_icon: "microphone-sensitivity-muted-symbolic".to_owned(),
+            retry_after: [30, 60, 120, 240, 480, 600].map(Duration::from_secs).to_vec(),
         }
     }
 }
@@ -399,7 +410,7 @@ impl MenuServer {
     }
 
     /// One property of the node `id`.
-    fn get_property(&self, id: i32, name: String) -> fdo::Result<Value<'static>> {
+    fn get_property(&self, id: i32, name: String) -> fdo::Result<Variant<'static>> {
         let mut properties = self.menu.properties(id, &[]).ok_or_else(|| unknown(id))?;
         properties
             .remove(&name)
@@ -407,13 +418,19 @@ impl MenuServer {
     }
 
     /// An event of the host's, such as a click.
-    fn event(&self, id: i32, event_id: &str, data: OwnedValue, timestamp: u32) -> fdo::Result<()> {
+    fn event(
+        &self,
+        id: i32,
+        event_id: &str,
+        data: OwnedVariant,
+        timestamp: u32,
+    ) -> fdo::Result<()> {
         if self.take(id, event_id) { Ok(()) } else { Err(unknown(id)) }
     }
 
     /// Several events: the ids the menu does not know, or `InvalidArgs` when it knows none.
-    fn event_group(&self, events: Vec<(i32, String, OwnedValue, u32)>) -> fdo::Result<Vec<i32>> {
-        let taken = |(id, event, _, _): &(i32, String, OwnedValue, u32)| self.take(*id, event);
+    fn event_group(&self, events: Vec<(i32, String, OwnedVariant, u32)>) -> fdo::Result<Vec<i32>> {
+        let taken = |(id, event, _, _): &(i32, String, OwnedVariant, u32)| self.take(*id, event);
         let errors = events.iter().filter(|event| !taken(event)).map(|e| e.0).collect();
         id_errors(events.len(), errors)
     }

@@ -13,8 +13,8 @@ use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE, Names, owner_changes};
 use eileen_platform::{PlatformError, ShellHost, ShellInputEvent, VirtualKey};
 use eileen_shell_linux::{BoundHotkey, DbusError, LinuxShell, LinuxShellEvent, ShortcutId};
 use tokio::sync::mpsc;
+use zbus::OwnedObjectPath;
 use zbus::fdo::RequestNameFlags;
-use zbus::zvariant::OwnedObjectPath;
 
 use crate::keep_awake::left;
 use crate::shell_host::{DESKTOP_ENTRY, Fakes, settings, shell_on};
@@ -390,7 +390,7 @@ fn a_portal_replaced_in_place_gets_the_set_bound_again_without_the_shortcuts_goi
     let bus = PrivateBus::start();
     let mut fakes = Fakes::new();
     let (fake, mut reports) = FakeShortcuts::new(Modes::GRANT);
-    let first_portal = fakes.shortcuts_with(&bus, fake, RequestNameFlags::AllowReplacement);
+    let first_portal = fakes.shortcuts_with(&bus, fake, RequestNameFlags::ALLOW_REPLACEMENT);
     let (sink, mut events) = events_sink();
     let shell = shell_on(&bus, DEFAULT_DEADLINE).with_events(sink);
     shell.register_hotkey("ctrl+alt+m", 1).unwrap();
@@ -413,7 +413,7 @@ fn a_portal_replaced_in_place_gets_the_set_bound_again_without_the_shortcuts_goi
     // `xdg-desktop-portal --replace`: the name goes straight from the first portal to the second,
     // in one owner change, and never has no owner.
     let (fake, mut new_reports) = FakeShortcuts::new(Modes::GRANT);
-    let second_portal = fakes.shortcuts_with(&bus, fake, RequestNameFlags::ReplaceExisting);
+    let second_portal = fakes.shortcuts_with(&bus, fake, RequestNameFlags::REPLACE_EXISTING);
     let up = Some(ShellInputEvent::DictationKey(KeyEdge::Up));
     assert_eq!(input.blocking_recv(), up, "the held key is released as its portal goes");
     let again = bind_of(&mut new_reports, 2);
@@ -486,6 +486,126 @@ fn a_rebind_whose_session_cannot_open_reaches_the_sink_as_a_refusal() {
         LinuxShellEvent::ShortcutsRefused(refused),
         "the set is bound nowhere, and the sink hears why"
     );
+}
+
+/// The names the desktops' portal backends that serve `GlobalShortcuts` own.
+const GNOME_BACKEND: &str = "org.freedesktop.impl.portal.desktop.gnome";
+const KDE_BACKEND: &str = "org.freedesktop.impl.portal.desktop.kde";
+
+/// The next bind the fake reports, and whether it closed `session` before it.
+fn closed_then_bound(
+    reports: &mut mpsc::Receiver<Report>,
+    session: &OwnedObjectPath,
+) -> (bool, Bind) {
+    let mut closed = false;
+    loop {
+        match reports.blocking_recv().unwrap() {
+            Report::SessionClosed(path) => closed |= path == *session,
+            Report::Bound(bind) => return (closed, bind),
+            Report::Registered { .. } | Report::Created(_) | Report::RequestClosed(_) => {}
+        }
+    }
+}
+
+/// Sends `member` for the shortcut `id` of `bind`'s session from `portal`, as the desktop does.
+fn key(fakes: &Fakes, portal: &zbus::Connection, bind: &Bind, member: &str, id: &str) {
+    fakes.runtime.block_on(press(portal, &bind.caller, member, &bind.session, id));
+}
+
+#[test]
+fn a_backend_replaced_in_place_gets_its_dead_session_closed_and_the_set_bound_again() {
+    let bus = PrivateBus::start();
+    let mut fakes = Fakes::new();
+    // As xdg-desktop-portal-gnome asks for its name.
+    let _backend = fakes.owner(&bus, GNOME_BACKEND, RequestNameFlags::ALLOW_REPLACEMENT);
+    let (fake, mut reports) = FakeShortcuts::new(Modes::GRANT);
+    let portal = fakes.shortcuts(&bus, fake);
+    let (sink, mut events) = events_sink();
+    let shell = shell_on(&bus, DEFAULT_DEADLINE).with_events(sink);
+    shell.register_hotkey("ctrl+alt+m", 1).unwrap();
+    let (edges, mut input) = mpsc::channel(8);
+    let edge = move |event| {
+        let _ignored = edges.try_send(event);
+    };
+    let _watch = shell.watch_input(VirtualKey(0x14), Box::new(edge)).unwrap();
+    let first = bind_of(&mut reports, 2);
+    assert!(matches!(answer_of(&mut events), LinuxShellEvent::ShortcutsBound(_)), "bound");
+    key(&fakes, &portal, &first, "Activated", "dictation");
+    let down = Some(ShellInputEvent::DictationKey(KeyEdge::Down));
+    assert_eq!(input.blocking_recv(), down, "the dictation key is held");
+    // `xdg-desktop-portal-gnome --replace`: the backend's name goes straight to a new process,
+    // and the portal keeps its own name and the session, though no backend serves it now.
+    let _replacement = fakes.owner(&bus, GNOME_BACKEND, RequestNameFlags::REPLACE_EXISTING);
+    let up = Some(ShellInputEvent::DictationKey(KeyEdge::Up));
+    assert_eq!(input.blocking_recv(), up, "the held key is released as its backend goes");
+    let (closed, again) = closed_then_bound(&mut reports, &first.session);
+    assert!(closed, "the portal's dead session is closed before the next bind");
+    assert_ne!(again.session, first.session, "which is in a new session");
+    assert_eq!(again.shortcuts, first.shortcuts, "of the same set");
+    assert_eq!(again.caller, first.caller, "by the same holder");
+    assert!(
+        matches!(answer_of(&mut events), LinuxShellEvent::ShortcutsBound(_)),
+        "bound again, with no refusal before it"
+    );
+    key(&fakes, &portal, &again, "Activated", "hotkey-1");
+    assert_eq!(events.blocking_recv(), Some(LinuxShellEvent::Hotkey(1)), "a press in the new one");
+    key(&fakes, &portal, &again, "Activated", "dictation");
+    assert_eq!(input.blocking_recv(), down, "and the dictation key, to the same watch");
+}
+
+#[test]
+fn a_backend_that_exits_gets_its_dead_session_closed_and_the_set_bound_again() {
+    let bus = PrivateBus::start();
+    let mut fakes = Fakes::new();
+    let backend = fakes.owner(&bus, KDE_BACKEND, RequestNameFlags::empty());
+    let (fake, mut reports) = FakeShortcuts::new(Modes::GRANT);
+    let portal = fakes.shortcuts(&bus, fake);
+    let (sink, mut events) = events_sink();
+    let shell = shell_on(&bus, DEFAULT_DEADLINE).with_events(sink);
+    shell.register_hotkey("ctrl+alt+m", 1).unwrap();
+    let first = bind_of(&mut reports, 1);
+    assert!(matches!(answer_of(&mut events), LinuxShellEvent::ShortcutsBound(_)), "bound");
+    // The backend exits without closing its sessions, as GNOME's and KDE's do.
+    let released = fakes.runtime.block_on(backend.release_name(KDE_BACKEND)).unwrap();
+    assert!(released, "the backend has left the bus");
+    let (closed, again) = closed_then_bound(&mut reports, &first.session);
+    assert!(closed, "the portal's dead session is closed before the next bind");
+    assert_ne!(again.session, first.session, "which is in a new session");
+    assert_eq!(again.shortcuts, first.shortcuts, "of the same set");
+    assert!(
+        matches!(answer_of(&mut events), LinuxShellEvent::ShortcutsBound(_)),
+        "bound again, with no refusal before it"
+    );
+    // The rest of the restart: the name's next owner, which the bus starts for the new session
+    // on a desktop, and a fake here.
+    let _next = fakes.owner(&bus, KDE_BACKEND, RequestNameFlags::empty());
+    key(&fakes, &portal, &again, "Activated", "hotkey-1");
+    assert_eq!(events.blocking_recv(), Some(LinuxShellEvent::Hotkey(1)), "a press in the new one");
+}
+
+#[test]
+fn a_backend_that_goes_with_its_portal_leaves_the_holder_waiting_for_the_next_portal() {
+    let bus = PrivateBus::start();
+    let mut fakes = Fakes::new();
+    let backend = fakes.owner(&bus, GNOME_BACKEND, RequestNameFlags::empty());
+    // The portal goes as the dead session's `Close` comes in, after the holder has heard the
+    // backend go and before it opens the next session: the order of the two changes that a
+    // `systemctl --user stop` of both leaves to chance.
+    let (fake, mut reports) = FakeShortcuts::new(Modes { leaves: true, ..Modes::GRANT });
+    let _portal = fakes.shortcuts(&bus, fake);
+    let (sink, mut events) = events_sink();
+    let shell = shell_on(&bus, DEFAULT_DEADLINE).with_events(sink);
+    shell.register_hotkey("ctrl+alt+m", 1).unwrap();
+    let first = bind_of(&mut reports, 1);
+    assert!(matches!(answer_of(&mut events), LinuxShellEvent::ShortcutsBound(_)), "bound");
+    let released = fakes.runtime.block_on(backend.release_name(GNOME_BACKEND)).unwrap();
+    assert!(released, "the backend has left the bus");
+    assert_eq!(answer_of(&mut events), portal_gone(), "the shortcuts are off");
+    let (fake, mut new_reports) = FakeShortcuts::new(Modes::GRANT);
+    let _second = fakes.shortcuts(&bus, fake);
+    let again = bind_of(&mut new_reports, 1);
+    assert_eq!(again.shortcuts, first.shortcuts, "the next portal binds the set, with no call");
+    assert!(matches!(answer_of(&mut events), LinuxShellEvent::ShortcutsBound(_)), "bound again");
 }
 
 #[test]

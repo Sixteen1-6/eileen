@@ -12,7 +12,7 @@
 
 use std::collections::VecDeque;
 
-use eileen_contracts::bus::{BusEvent, SpeakCause, TurnRoute};
+use eileen_contracts::bus::{BusEvent, CancelSource, SpeakCause, TurnRoute};
 use eileen_contracts::ids::{MonoTime, Personal, TurnId};
 use eileen_contracts::intent::{
     CoreCommand, FollowUp, LastTurnRefs, Resolution, ResolveCtx, ToolSource,
@@ -21,6 +21,7 @@ use eileen_contracts::jobs::{Depth, TurnAuthority, TurnSource};
 use eileen_contracts::tools::brain::JobRef;
 
 use crate::addressee::{self, Decision, Facts};
+use crate::control::cancel_by;
 use crate::speech::{AfterStop, Owner};
 use crate::turn::Verdict;
 use crate::{Core, Cx, LastSpoken, clock, turn_ctx};
@@ -141,6 +142,9 @@ pub(crate) struct Routed<'t> {
     pub(crate) authority: TurnAuthority,
     /// Spoken while another app used the microphone. Never record its words.
     pub(crate) during_call: bool,
+    /// Who a cancel asked for in the turn is recorded as, from the turn's source; `None` when
+    /// the source cannot cancel.
+    pub(crate) by: Option<CancelSource>,
 }
 
 impl Core {
@@ -251,8 +255,9 @@ impl Core {
         } else {
             TurnAuthority::Addressed
         };
+        let by = cancel_by(&source);
         cx.emit(turn_ctx(turn), BusEvent::TurnStarted { source, authority });
-        self.route(cx, Routed { turn, text, authority, during_call }, &resolution);
+        self.route(cx, Routed { turn, text, authority, during_call, by }, &resolution);
         if self.after_stop.as_ref().is_none_or(|next| next.turn() != turn) {
             self.spans.close_turn_if_done(turn);
         }
@@ -272,23 +277,39 @@ impl Core {
         }
     }
 
+    /// A command the turn may not give is routed under its refusal's name and changes nothing,
+    /// not even the reply in flight: an ambient turn cannot unmute, and a turn whose source is
+    /// not the user cannot cancel.
     fn fast_path(&mut self, cx: &mut Cx<'_>, routed: Routed<'_>, fast: Fast) {
-        let refused = fast == Fast::Unmute && routed.authority == TurnAuthority::Ambient;
-        let name = if refused { "unmute_by_hand" } else { fast.name() };
+        let refused = match fast {
+            Fast::Unmute if routed.authority == TurnAuthority::Ambient => Some("unmute_by_hand"),
+            Fast::Cancel(_) if routed.by.is_none() => Some("cancel_by_user_only"),
+            Fast::Mute
+            | Fast::Unmute
+            | Fast::Stop
+            | Fast::Cancel(_)
+            | Fast::GoOn
+            | Fast::WhatTime => None,
+        };
+        let name = refused.unwrap_or_else(|| fast.name());
         emit_routed(cx, routed, TurnRoute::FastPath, name);
         self.spans.router(routed.turn, "fast_path", name);
         self.spans.fast_path(routed.turn, name);
+        if refused.is_some() {
+            return;
+        }
         if fast != Fast::Unmute {
             self.interrupt_reply(cx);
         }
         match fast {
             Fast::Mute => self.set_mute(cx, true, routed.during_call),
-            Fast::Unmute if refused => {}
             Fast::Unmute => self.set_mute(cx, false, routed.during_call),
             Fast::Stop => self.stop_speaking(cx, true),
             Fast::Cancel(job) => {
                 self.stop_speaking(cx, true);
-                self.cancel_spoken(cx, routed.turn, job.as_ref());
+                if let Some(by) = routed.by {
+                    self.cancel_spoken(cx, routed.turn, by, job.as_ref());
+                }
             }
             Fast::GoOn => self.go_on(cx, routed.turn, routed.during_call),
             Fast::WhatTime => {

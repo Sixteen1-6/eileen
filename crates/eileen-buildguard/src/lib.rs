@@ -42,7 +42,7 @@
 //! - Fast command: `cargo xtask test -p eileen-buildguard`.
 //! - Layers: unit tests of the rules with fake memory and a manual clock; integration tests
 //!   with child processes (the test binary re-run as a helper) for the cross-process files,
-//!   the stale holder, and the kill-on-close job or (on Linux) process group and nice value.
+//!   the stale holder, and the kill-on-close job or (on Unix) process group and nice value.
 //! - A bug here starts as a build that ran when it should have waited, or waited for ever.
 //!
 //! # Traps
