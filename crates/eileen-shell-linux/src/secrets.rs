@@ -37,9 +37,8 @@
 use std::collections::HashMap;
 
 use secrecy::{ExposeSecret, SecretString};
-use zbus::Connection;
 use zbus::export::serde::{Deserialize, Serialize};
-use zbus::zvariant::{DynamicType, ObjectPath, OwnedObjectPath, OwnedValue, Type, Value};
+use zbus::{Connection, DynamicType, ObjectPath, OwnedObjectPath, OwnedVariant, Type, Variant};
 
 use crate::DbusError;
 
@@ -154,8 +153,8 @@ impl<'a> SecretService<'a> {
 
     /// A new `plain` session.
     async fn open_session(&self) -> Result<OwnedObjectPath, DbusError> {
-        let (_output, session): (OwnedValue, OwnedObjectPath) =
-            self.service_call("OpenSession", &(PLAIN, Value::from(""))).await?;
+        let (_output, session): (OwnedVariant, OwnedObjectPath) =
+            self.service_call("OpenSession", &(PLAIN, Variant::from(""))).await?;
         Ok(session)
     }
 
@@ -184,8 +183,8 @@ impl<'a> SecretService<'a> {
     ) -> Result<(OwnedObjectPath, OwnedObjectPath), DbusError> {
         let label = format!("Eileen: {name}");
         let properties = HashMap::from([
-            (LABEL, Value::from(label.as_str())),
-            (ATTRIBUTES, Value::from(self.attributes(name))),
+            (LABEL, Variant::from(label.as_str())),
+            (ATTRIBUTES, Variant::from(self.attributes(name))),
         ]);
         let no_parameters: &[u8] = &[];
         let secret = (session, no_parameters, value.expose_secret().as_bytes(), CONTENT_TYPE);

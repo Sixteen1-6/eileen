@@ -15,7 +15,7 @@ use eileen_platform::{Deadline, PlatformError, SecretStore, SecretString};
 use eileen_shell_linux::{LinuxSecretStore, SecretSettings};
 use secrecy::ExposeSecret;
 use zbus::message::Header;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::{OwnedObjectPath, OwnedVariant};
 
 /// The service's name and objects.
 const NAME: &str = "org.freedesktop.secrets";
@@ -117,8 +117,8 @@ impl FakeService {
     fn open_session(
         &self,
         algorithm: &str,
-        input: OwnedValue,
-    ) -> Result<(OwnedValue, OwnedObjectPath), BusError> {
+        input: OwnedVariant,
+    ) -> Result<(OwnedVariant, OwnedObjectPath), BusError> {
         let plain = algorithm == "plain" && <&str>::try_from(&input) == Ok("");
         drop(input);
         let mut state = lock(&self.0);
@@ -130,7 +130,7 @@ impl FakeService {
         let session = format!("{SERVICE_PATH}/session/{}", state.next_session);
         state.open_sessions.insert(session.clone());
         drop(state);
-        Ok((OwnedValue::try_from(zbus::zvariant::Value::from("")).unwrap(), path(&session)))
+        Ok((OwnedVariant::try_from(zbus::Variant::from("")).unwrap(), path(&session)))
     }
 
     #[expect(clippy::needless_pass_by_value, reason = "zbus hands the arguments over by value")]
@@ -160,7 +160,7 @@ struct FakeCollection(Shared);
 impl FakeCollection {
     fn create_item(
         &self,
-        mut properties: HashMap<String, OwnedValue>,
+        mut properties: HashMap<String, OwnedVariant>,
         secret: SecretStruct,
         replace: bool,
     ) -> Result<(OwnedObjectPath, OwnedObjectPath), SecretError> {
