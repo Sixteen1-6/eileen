@@ -34,6 +34,14 @@
 //! which caps the threads that hung reads keep; a read's wait there for a free thread counts
 //! against the same deadline.
 //!
+//! `open_path`'s checks of the path run on threads that every call's opener shares, at most four
+//! at once, as [`Opener::new`] gives one opener and its clones: the opener is made in each bridge
+//! job, on the job's connection, so the adapter keeps the places and gives them to each. A check
+//! that a hung mount holds keeps its place until it returns. Once all four are held, a call waits
+//! for one within its bound, the request's budget without an app and the method timeout with
+//! one, and past it answers `Io` saying the check timed out, starting no thread; the first call
+//! after a hung check returns is served.
+//!
 //! An opening method's request gets [`REQUEST_BUDGET`] of the bridge's deadline, counted from the
 //! trait call's start: each of the opener's calls, and then its wait for the portal's
 //! `Response`, gets what connecting and the steps before it leave, so the request ends before the
@@ -57,6 +65,7 @@ use eileen_platform::{self as platform, Apps, Deadline, PlatformError};
 use tokio::runtime::Handle;
 use tokio::time::Instant;
 
+use crate::open::checks::Checks;
 use crate::{AppEntry, AppKind, DesktopEntry, Opener, Session, entry_for, index};
 
 /// How long an opening method's request may take, counted from the trait call's start: the
@@ -108,6 +117,9 @@ pub struct LinuxApps {
     session: Session,
     /// The runtime whose blocking pool reads the index, if not a thread for each read.
     pool: Option<Handle>,
+    /// The places on the threads that `open_path`'s checks run on, which every call's opener
+    /// shares.
+    checks: Checks,
     /// The entries of the last index, for `launch` and `open_path` with an app.
     indexed: Mutex<Vec<DesktopEntry>>,
 }
@@ -117,8 +129,9 @@ impl LinuxApps {
     /// `bridge`'s session bus, each read of the index on a thread of its own. It reads nothing
     /// yet.
     #[must_use]
-    pub const fn new(bridge: Bridge, session: Session) -> Self {
-        Self { bridge, session, pool: None, indexed: Mutex::new(Vec::new()) }
+    pub fn new(bridge: Bridge, session: Session) -> Self {
+        let checks = Checks::new();
+        Self { bridge, session, pool: None, checks, indexed: Mutex::new(Vec::new()) }
     }
 
     /// The same apps, each read of the index run on `pool`'s blocking pool instead, as
@@ -225,9 +238,9 @@ impl Apps for LinuxApps {
     ) -> Result<(), PlatformError> {
         let path = PathBuf::from(path);
         let app = with_app.map(|app| self.desktop_entry(app)).transpose()?;
-        let called = Instant::now();
+        let (checks, called) = (self.checks.clone(), Instant::now());
         let opened = self.bridge.call(OPEN_PATH, DEFAULT_DEADLINE, move |buses| async move {
-            let opener = Opener::new(&buses.session().await?);
+            let opener = Opener::new(&buses.session().await?).checking_files_with(&checks);
             match app {
                 Some(app) => opener.open_path_with(&path, &app).await?,
                 None => opener.open_path(&path, left(called)).await?,
@@ -262,4 +275,48 @@ fn from_platform(app: &platform::AppEntry) -> AppEntry {
         platform::AppKind::Desktop => AppKind::Desktop,
     };
     AppEntry { id: app.id.clone(), name: app.name.clone(), kind, path: app.path.clone() }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use eileen_dbus_linux::Bridge;
+    use eileen_dbus_linux::testing::PrivateBus;
+    use eileen_platform::{Apps, PlatformError};
+
+    use super::LinuxApps;
+    use crate::Session;
+    use crate::open::checks::CHECK_THREADS;
+    use crate::open::checks::tests::Hangs;
+
+    #[test]
+    fn the_calls_openers_share_one_cap_on_the_threads_hung_checks_hold() {
+        // A real wait: the call's bound is what the request's budget leaves, in real time, and
+        // with every place held the call waits all of it.
+        let bus = PrivateBus::start();
+        let session = Session::from_vars(|_| None);
+        let apps = LinuxApps::new(Bridge::on_private_bus(&bus).unwrap(), session);
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        let mut hangs = Hangs::default();
+        for _ in 0..CHECK_THREADS {
+            let held = runtime.block_on(apps.checks.run(Duration::from_millis(20), hangs.check()));
+            assert!(held.is_err(), "a hung check, left to its thread");
+        }
+        // A file, whose checks pass at once once they have a thread.
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+        assert_eq!(
+            apps.open_path(file, None),
+            Err(PlatformError::Io { what: "file to open", detail: "timed out".to_owned() }),
+            "every place held: the call's opener waited through its budget for one, which ended \
+             inside the bridge's deadline, and started no check"
+        );
+        hangs.release();
+        assert_eq!(
+            apps.open_path(file, None),
+            Err(PlatformError::Unavailable { what: "OpenFile request" }),
+            "served once the hung checks return: checked, then the portal asked, which the \
+             private bus lacks"
+        );
+    }
 }

@@ -51,7 +51,11 @@
 //! and the answer is a [`FileError::Io`] that says they timed out. Each runs on a thread of its
 //! own, not on the runtime's blocking pool, which a hung check would hold for good: on
 //! `eileen-dbus-linux`'s bridge, whose two blocking threads are zbus's alone, two such checks
-//! would leave none for zbus. [`Opener::checking_files_on`] gives them a pool.
+//! would leave none for zbus. [`Opener::checking_files_on`] gives them a pool. Either way at most
+//! four checks hold a thread at once, for an opener and its clones and for every opener that
+//! [`LinuxApps`](crate::LinuxApps) makes: a hung check keeps its thread until it returns, so a call
+//! that finds all four held waits for one within its bound, and past it answers the same
+//! [`FileError::Io`] without starting its check (the `checks` module).
 //!
 //! # D-Bus activation
 //!
@@ -85,10 +89,11 @@
 //! [request]: https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Request.html
 //! [activation]: https://specifications.freedesktop.org/desktop-entry/latest/dbus.html
 
+pub(crate) mod checks;
+
 use std::collections::HashMap;
 use std::fmt::{self, Write as _};
 use std::fs::File;
-use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
@@ -98,11 +103,11 @@ use eileen_dbus_linux::{DbusError, METHOD_TIMEOUT, Request};
 use eileen_platform::PlatformError;
 use rustix::fs::OFlags;
 use tokio::runtime::Handle;
-use tokio::sync::oneshot;
 use tokio::time::Instant;
 use zbus::names::WellKnownName;
 use zbus::{Fd, Message, OwnedObjectPath, Variant};
 
+use self::checks::Checks;
 use crate::{AppKind, DesktopEntry, FileError};
 
 /// The portal's bus name.
@@ -127,10 +132,6 @@ const OPEN_CALL: &str = "app Open call";
 const PROCESS_ID_LOOKUP: &str = "process ID lookup";
 /// The file or folder being opened, as errors name it.
 const FILE: &str = "file to open";
-/// The name of the threads the checks of paths and files run on.
-const CHECK_THREAD: &str = "eileen-file-chk";
-/// What a check that ended without answering (it panicked) says.
-const CHECK_ENDED: &str = "the check ended without answering";
 
 /// The flags the file to open, `recently-used.xbel` and the desktop entries are opened with
 /// beside read-only: `O_NONBLOCK`, so the open returns at once where it would wait for a FIFO's
@@ -187,28 +188,38 @@ impl From<OpenError> for PlatformError {
 #[derive(Debug, Clone)]
 pub struct Opener {
     conn: zbus::Connection,
-    /// The runtime whose blocking pool checks paths and files, if not a thread for each.
-    pool: Option<Handle>,
+    /// Where the checks of paths and files run, and the places on their threads, which the
+    /// opener's clones share.
+    checks: Checks,
 }
 
 impl Opener {
     /// An opener on `conn`, the user's session bus, whose checks of paths and files each run on
-    /// a thread of their own.
+    /// a thread of their own, at most four at once for it and its clones.
     #[must_use]
     pub fn new(conn: &zbus::Connection) -> Self {
-        Self { conn: conn.clone(), pool: None }
+        Self { conn: conn.clone(), checks: Checks::new() }
     }
 
-    /// The same opener, its checks of paths and files run on `pool`'s blocking pool instead: it
-    /// caps the threads that checks hung on a file system hold, at the cost of every later check
-    /// waiting once they hold them all, and tokio's paused time stands still while a check runs
-    /// there, as it does not for a thread of its own. Dropping that runtime, as `#[tokio::main]`
-    /// does on return, waits for each check it is running, a hung one included: end it with
-    /// `Runtime::shutdown_background` or `shutdown_timeout`. Never the D-Bus bridge's runtime,
-    /// whose blocking threads are zbus's alone.
+    /// The same opener, its checks of paths and files run on `pool`'s blocking pool instead, still
+    /// at most four at once: a pool of fewer blocking threads caps the threads that checks hung on
+    /// a file system hold further, at the cost of every later check waiting once they hold them
+    /// all, and tokio's paused time stands still while a check runs there, as it does not for a
+    /// thread of its own. Dropping that runtime, as `#[tokio::main]` does on return, waits for
+    /// each check it is running, a hung one included: end it with `Runtime::shutdown_background`
+    /// or `shutdown_timeout`. Never the D-Bus bridge's runtime, whose blocking threads are zbus's
+    /// alone.
     #[must_use]
     pub fn checking_files_on(mut self, pool: Handle) -> Self {
-        self.pool = Some(pool);
+        self.checks = self.checks.on(pool);
+        self
+    }
+
+    /// The same opener, its checks of paths and files run within `checks`' places, which every
+    /// opener given them shares, as `LinuxApps`' openers, one per call, do.
+    #[must_use]
+    pub(crate) fn checking_files_with(mut self, checks: &Checks) -> Self {
+        self.checks = checks.clone();
         self
     }
 
@@ -233,12 +244,12 @@ impl Opener {
     /// `deadline` for the checks of the path and the file, the request and the portal's answer
     /// together. A path that is not absolute, or that names neither a file nor a folder, is
     /// [`FileError::Invalid`], one that cannot be opened is the [`FileError`] its I/O error
-    /// gives, and checks past the deadline are a [`FileError::Io`] that says they timed out,
-    /// before the portal is asked.
+    /// gives, and checks past the deadline, their wait for a thread included, are a
+    /// [`FileError::Io`] that says they timed out, before the portal is asked.
     pub async fn open_path(&self, path: &Path, deadline: Duration) -> Result<(), OpenError> {
         let started = Instant::now();
         let path = path.to_owned();
-        let file = self.checked(deadline, move || open_read_only(&path)).await?;
+        let file = self.checks.run(deadline, move || open_read_only(&path)).await?;
         let left = deadline.saturating_sub(started.elapsed());
         Ok(self.ask_portal(Target::File(&file), left).await?)
     }
@@ -248,7 +259,8 @@ impl Opener {
     /// [`DbusError::Unavailable`], as it needs `eileen_supervisor::user_launch`. The path is
     /// checked as [`Self::open_path`] checks it, but not opened: the app opens it. The check is
     /// bounded as the call is, by the connection's method timeout ([`METHOD_TIMEOUT`] when it
-    /// has none); past it, a [`FileError::Io`] that says it timed out.
+    /// has none), its wait for a thread included; past it, a [`FileError::Io`] that says it
+    /// timed out.
     pub async fn open_path_with(&self, path: &Path, app: &DesktopEntry) -> Result<(), OpenError> {
         let address = address(app, "opening files with apps that are not D-Bus activatable")?;
         if app.kind == AppKind::Packaged {
@@ -257,7 +269,7 @@ impl Opener {
         }
         let bound = self.conn.method_timeout().unwrap_or(METHOD_TIMEOUT);
         let checked = path.to_owned();
-        self.checked(bound, move || check_path(&checked)).await?;
+        self.checks.run(bound, move || check_path(&checked)).await?;
         let uris = [file_uri(path)];
         let body = (uris.as_slice(), platform_data());
         self.conn
@@ -326,35 +338,6 @@ impl Opener {
         let portal = request.call(what, call, deadline).await?;
         let left = deadline.saturating_sub(started.elapsed());
         outcome(what, request.wait(&portal, left).await?)
-    }
-
-    /// Runs `check`, of a path and the file it names, on a thread of its own, or on the pool
-    /// that [`Self::checking_files_on`] gave, and waits at most `bound` for its answer. Past it
-    /// the check is left to finish there, and the answer is a [`FileError::Io`] that says it
-    /// timed out.
-    async fn checked<T: Send + 'static>(
-        &self,
-        bound: Duration,
-        check: impl FnOnce() -> Result<T, FileError> + Send + 'static,
-    ) -> Result<T, FileError> {
-        let (answer, answered) = oneshot::channel();
-        let job = move || {
-            let _ignored = answer.send(check());
-        };
-        // Detached either way: the check answers through `answered`, or no one waits for it.
-        match &self.pool {
-            Some(pool) => drop(pool.spawn_blocking(job)),
-            None => drop(
-                eileen_stdx::thread::spawn_named(CHECK_THREAD, job)
-                    .map_err(|error| FileError::io(FILE, &error))?,
-            ),
-        }
-        match tokio::time::timeout(bound, answered).await {
-            Ok(answer) => answer.unwrap_or_else(|_ended| {
-                Err(FileError::Io { what: FILE, detail: CHECK_ENDED.to_owned() })
-            }),
-            Err(_elapsed) => Err(FileError::io(FILE, &io::Error::from(io::ErrorKind::TimedOut))),
-        }
     }
 }
 
