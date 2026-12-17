@@ -20,8 +20,8 @@
 //!   ([`LinuxPower::running_saver`]), within half the call's deadline and before the files, which
 //!   get the rest. That call starts no daemon, so one the user stopped stays stopped. With no
 //!   bridge, no system bus or no daemon running, the files give it, as they give the rest of the
-//!   power state; with a daemon that runs and gives no answer, or a system bus that hangs, the
-//!   files give it too, and the facts' `degraded` says why.
+//!   power state; with a daemon that runs and gives no answer, or a system bus that hangs or
+//!   fails its connect, the files give it too, and the facts' `degraded` says why.
 //! - `watch` follows the power daemons on the system bus of the bridge
 //!   [`LinuxMachineProbe::with_bridge`] gave, and the kernel's DRM uevents on a netlink socket of
 //!   its own, counting the monitors as the facts do, through
