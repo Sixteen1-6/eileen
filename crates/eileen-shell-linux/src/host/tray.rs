@@ -232,8 +232,8 @@ impl Held {
         let status = match outcome {
             Ok(()) => Status::Registered,
             Err(_turned_down) => {
-                let wait = self.retry_after.get(self.tries).or_else(|| self.retry_after.last());
-                self.retry = wait.map(|wait| Box::pin(tokio::time::sleep(*wait)));
+                let wait = wait_after(&self.retry_after, self.tries);
+                self.retry = wait.map(|wait| Box::pin(tokio::time::sleep(wait)));
                 self.tries = self.tries.saturating_add(1);
                 Status::Unregistered
             }
@@ -242,11 +242,33 @@ impl Held {
     }
 }
 
+/// The wait before the registration that follows `tries` error answers from one owner of the
+/// watcher's name: `waits` in turn, then the last again; none when `waits` is empty.
+fn wait_after(waits: &[Duration], tries: usize) -> Option<Duration> {
+    waits.get(tries).or_else(|| waits.last()).copied()
+}
+
 /// The output of the future in `slot`, once it has one; with none, never. Cancel-safe: the
 /// future stays where it is.
 async fn ready<F: Future + Unpin>(slot: &mut Option<F>) -> F::Output {
     match slot.as_mut() {
         Some(under_way) => under_way.await,
         None => std::future::pending().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::wait_after;
+
+    #[test]
+    fn the_waits_come_in_turn_then_the_last_again_and_none_without_any() {
+        let (first, second) = (Duration::from_secs(1), Duration::from_secs(2));
+        assert_eq!(wait_after(&[first, second], 0), Some(first), "after the first error");
+        assert_eq!(wait_after(&[first, second], 1), Some(second), "after the second");
+        assert_eq!(wait_after(&[first, second], 7), Some(second), "the last, again");
+        assert_eq!(wait_after(&[], 0), None, "none: the item waits for a new owner");
     }
 }
