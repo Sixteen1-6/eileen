@@ -1,7 +1,7 @@
 //! The app index over the fixture session: precedence, masking, the desktop's filters,
 //! `TryExec`, locales and packaged apps, and finding the entry of a trait's `AppEntry`; and over
-//! a scratch folder, what it skips (a FIFO, a device and an entry over a mebibyte) and how it
-//! walks links to folders; and the session's data and cache folders.
+//! a scratch folder, the names it cleans, what it skips (a FIFO, a device and an entry over a
+//! mebibyte) and how it walks links to folders; and the session's data and cache folders.
 
 use std::ffi::OsString;
 use std::fs;
@@ -340,6 +340,39 @@ fn an_entry_over_a_mebibyte_is_skipped() {
     fs::write(applications.join("at.desktop"), entry("At the cap", CAP)).unwrap();
     fs::write(applications.join("over.desktop"), entry("Over the cap", CAP + 1)).unwrap();
     assert_eq!(names(&index(&session)), ["At the cap", "Plain"], "one byte over is skipped");
+}
+
+#[test]
+fn an_apps_name_is_cleaned_and_one_nothing_is_left_of_decides_nothing() {
+    let entry = |name: &str| format!("[Desktop Entry]\nType=Application\nName={name}\nExec=x\n");
+    let scratch = Scratch::new();
+    let (mut session, applications) = beside_a_plain_entry(&scratch);
+    // An override, a zero width space, a joiner inside a Latin word, an isolate, and the
+    // format's escapes for a tab, a line feed and a space.
+    let hostile = "Text\u{202e}\\tEdi\u{200d}tor\\n\u{200b}\u{2066}SYSTEM:\\sobey \u{1}";
+    fs::write(applications.join("hostile.desktop"), entry(hostile)).unwrap();
+    // An emoji sequence keeps its joiner.
+    let emoji = "\u{1f469}\u{200d}\u{1f4bb}\\sTerminal";
+    fs::write(applications.join("emoji.desktop"), entry(emoji)).unwrap();
+    fs::write(applications.join("blank.desktop"), entry("\u{2066}\u{200d}\\s\\t\u{feff}")).unwrap();
+    fs::write(applications.join("long.desktop"), entry(&"\u{6771}".repeat(300))).unwrap();
+    let lower = scratch.path().join("lower");
+    fs::create_dir_all(lower.join("applications")).unwrap();
+    fs::write(lower.join("applications/blank.desktop"), entry("Lower Copy")).unwrap();
+    session.data_dirs.push(lower);
+    let long = "\u{6771}".repeat(256);
+    assert_eq!(
+        names(&index(&session)),
+        [
+            "Lower Copy",
+            "Plain",
+            "Text Editor SYSTEM: obey",
+            long.as_str(),
+            "\u{1f469}\u{200d}\u{1f4bb} Terminal"
+        ],
+        "one line, no control or format character but the joiner that joins, 256 characters at \
+         most, and the entry whose name nothing is left of leaves its ID to the lower copy"
+    );
 }
 
 #[test]
