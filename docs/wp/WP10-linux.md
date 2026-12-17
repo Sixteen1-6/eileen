@@ -978,42 +978,44 @@ Not started yet:
 
 BUILD.md section 6.12's four acceptance items, each with what passes on `main` today and its
 evidence, what is still missing, and the open pull requests that advance it. An item counts as
-passing only when `main` shows it, and none does yet in full. `docs/progress/` reads this
-section (#255): its baseline, judged at 85b12f6, has items 1 and 4 partial and items 2 and 3
-open, which is where they still stand, but for item 2, partial since #299.
+passing only when `main` shows it, and none does yet in full. `docs/progress/` reads this section
+(#255): its baseline, judged at 85b12f6, has items 1 and 4 partial and items 2 and 3 open, which
+is where they still stand on 2026-12-17, but for item 2, partial since #299 merged that day.
 
-The CI evidence is `main`'s run 49039219751 at ad0201d (2026-12-12): `logic-linux` passed 1912
-of 1912 tests on the `ubuntu-26.04` image, version 20261129.15.1, 520 of them the `-linux`
-crates', with clippy over all targets and again over libraries and binaries alone (#174). The
-desktop lane's is its scheduled run 49012799674 at fff61ab (2026-12-12), which passed those 520
-inside its session and 9 of 9 `linux_session` tests (Measured, below).
+The CI evidence is `main`'s run 50085637689 at 8be9778 (2026-12-17): `logic-linux` passed 3207 of
+3207 tests on the `ubuntu-26.04` image, version 20261129.15.1, 931 of them the `-linux` crates'
+(477 in `eileen-shell-linux`, 285 in `eileen-apps-linux`, 93 in `eileen-dbus-linux`, 49 in
+`eileen-audio-linux` and 27 in `eileen-desktop-linux`) and 92 `eileen-supervisor`'s, the Linux
+`ipc` forms' among them, with clippy over all targets and again over libraries and binaries alone
+(#174). The desktop lane's is `main`'s scheduled run 50031964503 at 396ebbd (2026-12-17), which
+passed the `-linux` crates' 763 tests of that head inside its session and 56 of 56 `linux_session`
+tests; what merged after 396ebbd ran in its pull requests' own lane runs, named below (Measured,
+below).
 
 - Acceptance 1 (L0), partial.
-  - Passes: the pull request lane's Linux checks over the neutral and the `-linux` crates, on
-    each image at a different head: on `ubuntu-26.04` in run 49039219751, and on `ubuntu-24.04`
-    in run 41401194602 at 7209390 (2026-11-02, version 20261025.353.1, 1679 of 1679, the same
-    520 `-linux` tests among them), `main`'s last run on that image. A `SystemMemory` sample
-    equals the one a fixture tree gives, field for field
+  - Passes: the pull request lane's Linux checks over the neutral and the `-linux` crates, on each
+    image at a different head: on `ubuntu-26.04` in run 50085637689, and on `ubuntu-24.04` in run
+    41401194602 at 7209390 (2026-11-02, version 20261025.353.1, 1679 of 1679, the 520 `-linux`
+    tests of then among them), `main`'s last run on that image. A `SystemMemory` sample equals the
+    one a fixture tree gives, field for field
     (`eileen-shell-linux::it::memory::a_sample_reads_available_memory_headroom_paging_and_the_largest_other_process`,
     over the `intel-hybrid-laptop` tree; #26 and #64), and a live sample on the runner stays
     within 512 MB of the kernel's `MemAvailable` and below `MemTotal`
-    (`eileen-shell-linux::it::memory::this_machine_samples_within_the_kernels_own_figures`);
-    both pass in run 49039219751.
-  - Missing: both images at one head, since `ci.yml` (WP0's) has no job pinned to
-    `ubuntu-24.04` (#264, open, adds one); the fixture above is synthetic, in the kernel's
-    formats, and the one recorded tree, `wsl-ryzen-5600x`, is read only for the machine
-    facts; and the machine facts in under 200 ms on a real Ubuntu desktop. Since #307
-    `LinuxMachineProbe` serves the trait; it reads the facts in about 1 ms under WSL2,
-    which is no desktop, and the desktop lane times them on the hosted runner (Measured, below).
-  - Advanced by: #264, the amendment that runs the Linux tests on `ubuntu-24.04` too in the
-    pull request lane, whose own run 49044473515 at dbe552d passed them on both images; and #307,
-    merged since, which replaces #201: `MachineProbe` on #191's contracts with `facts` bounded
-    by the caller's deadline, WP0's three fixture machines read as Linux trees
-    (`eileen-shell-linux::it::fixture_shapes::each_fixture_machine_is_a_shape_the_linux_probe_expresses`),
-    and the desktop lane's
+    (`eileen-shell-linux::it::memory::this_machine_samples_within_the_kernels_own_figures`); both
+    pass in run 50085637689. Since #307 the machine facts are read through `MachineProbe`, WP0's three
+    fixture machines read as Linux trees
+    (`eileen-shell-linux::it::fixture_shapes::each_fixture_machine_is_a_shape_the_linux_probe_expresses`,
+    in run 50085637689), and the desktop lane's
     `eileen-shell-linux::session::linux_session::machine::the_machine_facts_are_read_within_200_ms`,
-    which fails above 200 ms and has not run in CI yet. The 200 ms measurement on a real Ubuntu
-    26.04 desktop follows it.
+    which fails above 200 ms, passed on the hosted `ubuntu-26.04` runner, a virtual machine with
+    no desktop (Ubuntu 26.04.1, kernel 7.0.0-1020-azure), in run 50031964503.
+  - Missing: both images at one head, since `ci.yml` (WP0's) has no job pinned to `ubuntu-24.04`
+    (#264, open, adds one); the fixture above is synthetic, in the kernel's formats, and the one
+    recorded tree, `wsl-ryzen-5600x`, is read only for the machine facts; and the machine facts in
+    under 200 ms on a real Ubuntu desktop, which neither WSL2, where they take about 1 ms
+    (Measured, below), nor the hosted runner is.
+  - Advanced by: #264, the amendment that runs the Linux tests on `ubuntu-24.04` too in the pull
+    request lane, whose last run, 49064588381 at 774cf80 (2026-12-13), passed them on both images.
 - Acceptance 2 (L1), partial.
   - Passes: since #299, the first two suites (LINUX.md section 6) against fake services in
     `logic-linux` (#299's run 49053270870 at 63249be): `LinuxMedia` passes the `MediaSessions`
@@ -1117,66 +1119,52 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     (`eileen-apps-linux::it::recent_sources::conformance::thumbnail_keeps_the_shape_of_the_shells_thumbnail`
     among them); and #111 (draft) for `SecretStore`, which waits for the owner's answer.
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
-  - Passes: nothing of the slice. On `main` are pieces of L2 it needs: `register_audio_thread`
-    through RealtimeKit (#90, #123, #198), the tray and the mute hotkey's holder (#107, #110,
-    #122, #199) and the AT-SPI2 client (#87), each tested against fakes on the private bus; and
-    `LinuxPathProbe` (#298), for the Claude job's path classes, tested over real trees and
-    recorded `mountinfo` lines (`eileen-shell-linux::it::paths`, #298's run 49053253010 at
-    847a7f4), which nothing composes yet.
+  - Passes: nothing of the slice. On `main` are pieces of it, each tested in `logic-linux` (run
+    50085637689) and none composed into a process yet: `register_audio_thread` through RealtimeKit (#90,
+    #123, #198, #477); the tray and the mute hotkey's holder (#107, #110, #122, #199, #474, #475);
+    the AT-SPI2 client (#87), each against fakes on the private bus; `LinuxPathProbe` (#298,
+    #449), for the Claude job's path classes, a shortcut's target among them, over real trees and
+    recorded `mountinfo` lines (`eileen-shell-linux::it::paths`, among them
+    `eileen-shell-linux::it::paths::a_desktop_entry_names_its_link_or_program_as_stored_and_is_read_through_links`);
+    the Linux transport of the speech and dispatcher pipes and the caller checks that the
+    dispatcher's roles, the hooks' loopback endpoint and the speech transport decide over (#456,
+    #463), over real sockets and processes in `eileen-supervisor` (`tests::ipc::linux`,
+    `tests::callers::linux`, `tests::jobs::linux` and the `ipc::linux` modules' unit tests); and
+    the shell's component for `eileen run`, which shows toasts only, tested as the runtime drives
+    it against a fake notification server (#455, `eileen-shell-linux::it::shell_component`, six
+    tests).
   - Missing: the default audio endpoints on PipeWire, `SystemVolume`, wiring the `-linux` crates
-    into their processes, `PathProbe`'s `handler`, a check of the tray and
-    the shortcuts against GNOME 50, and slice S1 itself, which has not passed on any OS (WP2's
-    acceptance 1).
-  - Advanced by: the drafts #94 and #112 (`Grounding` and `Automation` on AT-SPI2), neither of
-    which makes the slice pass; `wp10/ipc-linux-pipes` (#456), the Linux transport of the speech and
-    dispatcher pipes, one of the slice's preconditions on Linux, shown by its 18 tests in
-    `eileen-supervisor` (`tests::ipc::linux` and `ipc::linux::tests`, passing on Ubuntu 24.04 under
-    WSL2); `wp10/shell-linux-component`, the first step of the core process's wiring: the
-    shell's component that `eileen run` starts, showing toasts only, tested as the runtime drives it
-    against a fake notification server on the private bus
-    (`eileen-shell-linux::it::shell_component`, six tests: a toast shown, one refused, one past its
-    deadline, a full queue that drops toasts, no session bus, shutdown and a closed source);
-    `wp10/path-probe-desktop-entries`, `LinuxPathProbe::shortcut_target` over desktop entries, for
-    a shortcut's target among the Claude job's path classes, tested over real trees
-    (`eileen-shell-linux::it::paths::a_desktop_entry_names_its_link_or_program_as_stored_and_is_read_through_links`)
-    and by the `paths::entry` unit and property tests; and `wp10/ipc-linux-callers` (this pull
-    request), the caller checks that the dispatcher's roles, the hooks' loopback endpoint and the
-    speech transport decide over on Linux, another precondition, shown by its 26 tests in
-    `eileen-supervisor` (`tests::callers::linux`, `tests::jobs::linux` and
-    `ipc::linux::{callers, diag, stat}::tests`, passing on Ubuntu 24.04 under WSL2). The audio and
-    the rest of the slice remain, so the item stays open; `eileen-cli` does not start the shell
-    component yet, and the slice's tray and mute wait for the owner (Findings for other
-    packages).
+    into their processes (the shell's is #457, and `eileen run` itself is not built yet),
+    `PathProbe`'s `handler` (#460) and a Linux form of the runtime's path placement, which reads
+    Windows' grammar (#443, above), the tray and mute as inputs, which wait for the owner's answer
+    on the device rule (Findings for other packages), a check of the tray and the shortcuts
+    against GNOME 50, and slice S1 itself, which has not passed on any OS (WP2's acceptance 1).
+  - Advanced by: the drafts #94 and #112 (`Grounding` and `Automation` on AT-SPI2), #460
+    (`handler`) and the amendment #457 (the shell in `eileen run`), none of which makes the slice
+    pass.
 - Acceptance 4 (the fuzz targets), partial.
-  - Passes: the three targets' corpora replay on Linux in `logic-linux`
-    (`eileen-shell-linux::it::fuzz_corpus::linux_mountinfo_corpus_replays`,
-    `eileen-shell-linux::it::fuzz_corpus::linux_proc_status_corpus_replays` and
-    `eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`, all in run
-    49039219751), and the targets are declared in `fuzz/` (#32, #109). #202 declares a fourth,
-    `linux_tzif`, whose corpus replays in
-    `eileen-shell-linux::it::fuzz_corpus::linux_tzif_corpus_replays` (#202's run 42903855344 at
-    d5a9c5b). #298 extends `linux_mountinfo`'s invariants to the parser's new fields (each
-    mount's id, device, root and super options) and adds the seed `fuse-and-network`, which
-    replays in `linux_mountinfo_corpus_replays` (#298's run 49053253010 at 847a7f4).
-    `wp10/recent-thumbnail` declares a fifth, `thumbnail_text`, for the thumbnails' PNG text
-    reader, whose 17 seeds replay in
-    `eileen-apps-linux::it::fuzz_corpus::thumbnail_text_corpus_replays`.
-    `wp10/machine-displays` declares a sixth, `linux_uevent`, the display watch's uevent parser,
-    whose 18 seeds replay in `eileen-shell-linux::it::fuzz_corpus::linux_uevent_corpus_replays`.
-    `wp10/apps-name-clean` extends `desktop_entry`'s invariants to the index's cleaned names (a
-    listed app's name is its `Name` cleaned, and clean) and adds the seeds `name-to-clean`,
-    `name-left-empty` and `name-joiners-and-blanks`, which replay in
-    `desktop_entry_corpus_replays`. `wp10/ipc-linux-fuzz` declares a seventh and an eighth,
-    `linux_proc_stat` and `linux_sock_diag`, for the caller checks' parsers in
-    `eileen-supervisor`, whose 9 and 5 seeds replay in
+  - Passes: WP10's eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17 (#350), and
+    replay their corpora on Linux in `logic-linux`, all in run 50085637689. The three the item names:
+    `linux_mountinfo` (#32, #109; 11 seeds,
+    `eileen-shell-linux::it::fuzz_corpus::linux_mountinfo_corpus_replays`), whose invariants #298
+    extended to the mount parser's new fields with the seed `fuse-and-network`;
+    `linux_proc_status` (9,
+    `eileen-shell-linux::it::fuzz_corpus::linux_proc_status_corpus_replays`); and `desktop_entry`
+    (20, `eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`), whose
+    invariants #482 extended to the index's cleaned names, and which #449 keeps over the parser it
+    moved into `eileen-dbus-linux`. Five more: `linux_tzif` (#202, 25 seeds,
+    `eileen-shell-linux::it::fuzz_corpus::linux_tzif_corpus_replays`), `thumbnail_text` (#459,
+    17, `eileen-apps-linux::it::fuzz_corpus::thumbnail_text_corpus_replays`), `linux_uevent`
+    (#471, 18, `eileen-shell-linux::it::fuzz_corpus::linux_uevent_corpus_replays`), and
+    `linux_proc_stat` and `linux_sock_diag` (#486, 9 and 5,
     `eileen-supervisor::it::fuzz_corpus::linux_proc_stat_corpus_replays` and
-    `eileen-supervisor::it::fuzz_corpus::linux_sock_diag_corpus_replays` (Ubuntu 24.04 under
-    WSL2); BUILD.md section 4.7's table lists them once an amendment adds their rows.
+    `eileen-supervisor::it::fuzz_corpus::linux_sock_diag_corpus_replays`).
   - Missing: 10 minutes clean for each in `long.yml`, which does not exist on `main` (its
     workflows are `ci.yml`, `linux-desktop.yml` and `pr-meta.yml`), and no workflow runs
-    `cargo fuzz build`, so the targets have never been built in CI.
-  - Advanced by: nothing open builds or runs them. #205 (draft), #202's amendment of section
-    4.7, adds `linux_tzif` to this item; `linux_uevent` waits for an amendment of its own.
+    `cargo fuzz build`, so the targets have never been built in CI; and BUILD.md section 4.7's
+    table and this item name only the first three.
+  - Advanced by: #205 (draft), the amendment of section 4.7 and of this item that adds the five
+    newer targets. Nothing open builds or runs them.
 
 ## Findings for other packages
 
