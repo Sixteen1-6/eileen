@@ -180,6 +180,8 @@ impl Request {
             self.close_once_named(reply).await;
             return Err(late());
         };
+        // Its streams take every reply the connection gets: none is left unpolled from here.
+        drop(reply);
         let message = answered?;
         match tokio::time::timeout(left(), self.follow(&message)).await {
             Ok(followed) => followed,
@@ -267,7 +269,8 @@ async fn send_close(conn: &Connection, handle: &OwnedObjectPath) {
 
 /// The reply to one call sent with `Connection::send`, from streams of the replies the
 /// connection receives. zbus's `call_method` ends its wait with the method timeout, past which
-/// the reply is dropped; these streams still bring it to [`Request::call`]'s late close.
+/// the reply is dropped; these streams still bring it to [`Request::call`]'s late close. They
+/// take every reply, so each is polled until the one awaited comes, then dropped.
 #[derive(Debug)]
 struct Reply {
     serial: NonZeroU32,
