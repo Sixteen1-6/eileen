@@ -12,6 +12,7 @@ mod conformance;
 
 use std::future::Future;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use eileen_apps_linux::{LinuxApps, Session, index};
@@ -19,13 +20,13 @@ use eileen_contracts::ids::Personal;
 use eileen_dbus_linux::testing::PrivateBus;
 use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE};
 use eileen_platform::{AppEntry, AppKind, Apps, Deadline, PlatformError};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time::Instant;
 
 use crate::index::session;
 use crate::open::{
-    Answer, AppCall, Behaviour, Event, Scratch, app, app_seen, call_seen, next,
-    one_blocking_thread, portal,
+    Answer, AppCall, Behaviour, Event, Scratch, app, app_seen, call_seen, closed, held_portal,
+    next, one_blocking_thread, portal,
 };
 
 /// The fixture's D-Bus-activatable Text Editor: its well-known name and its object path.
@@ -62,6 +63,18 @@ impl Fakes {
         let (service, seen) = self.run(portal(bus, answer));
         self.services.push(service);
         seen
+    }
+
+    /// Serves the fake portal, which answers as `answer` says, and returns what it sees and what
+    /// ends its holds.
+    fn held_portal(
+        &mut self,
+        bus: &PrivateBus,
+        answer: Answer,
+    ) -> (mpsc::Receiver<Event>, Arc<Notify>) {
+        let (service, seen, release) = self.run(held_portal(bus, answer));
+        self.services.push(service);
+        (seen, release)
     }
 
     /// Serves the fake Text Editor, and returns the calls it sees.
@@ -351,6 +364,28 @@ fn a_portal_slow_to_reply_still_has_its_request_closed_inside_the_deadline() {
         Event::Closed(path) => assert_eq!(path, call.handle, "closed, which dismisses its dialog"),
         other @ Event::Call(_) => panic!("not a Close: {other:?}"),
     }
+}
+
+#[test]
+fn a_request_the_portal_makes_past_the_budget_is_closed_from_the_bridge() {
+    // A real wait, to the end of the request's budget: the bridge's deadline is real time too.
+    let bus = PrivateBus::start();
+    let mut fakes = Fakes::start();
+    let (mut seen, release) = fakes.held_portal(&bus, Answer::HoldBefore);
+    // Kept to the end: the bridge's thread, where the late close runs, ends with its last handle.
+    let apps = apps(&bus);
+    assert_eq!(
+        apps.open_url("https://example.com"),
+        Err(PlatformError::DeadlineExceeded { call: "OpenURI request" }),
+        "the request's budget ended the portal's call, not the bridge's deadline"
+    );
+    let call = fakes.run(call_seen(&mut seen));
+    release.notify_one();
+    assert_eq!(
+        closed(fakes.run(next(&mut seen))),
+        call.handle,
+        "closed from the bridge once the portal named it, after the call had answered"
+    );
 }
 
 #[test]

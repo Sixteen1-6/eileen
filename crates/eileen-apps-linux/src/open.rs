@@ -31,10 +31,10 @@
 //! `Response` before the call, its handle followed when an older portal names another, and its
 //! `Response` taken only from the connection that answered the call. The caller's `deadline` is
 //! one budget for the request and its `Response`, which may wait on the user's choice in a
-//! dialog: the wait gets what the calls before it leave, and past it the request is closed,
-//! which dismisses that dialog. Each call keeps the connection's method timeout, as
-//! `eileen-dbus-linux`'s deadline model has it, so a call slower than what is left runs past the
-//! budget, by up to that timeout. The `Response`'s codes ([the Request documentation][request]):
+//! dialog: each call before the wait gets what the steps before it leave ([`Request::call`]),
+//! the wait gets the rest, and a request the deadline ends is closed, which dismisses that
+//! dialog: one whose portal has not named it yet is closed once it does, from a local task when
+//! the opener runs as a bridge job. The `Response`'s codes ([the Request documentation][request]):
 //! 0 opened, 1 cancelled by the user, 2 not opened (no handler, an invalid target, or an app that
 //! failed to start). A call dropped before its answer leaves the request open, since a future
 //! cannot send `Close` as it drops: bound the wait with `deadline`, not by dropping the call.
@@ -98,7 +98,7 @@ use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 use zbus::names::WellKnownName;
-use zbus::{Fd, OwnedObjectPath, Variant};
+use zbus::{Fd, Message, OwnedObjectPath, Variant};
 
 use crate::{AppKind, DesktopEntry, FileError};
 
@@ -292,7 +292,7 @@ impl Opener {
 
     /// The process ID of the connection that sent `reply`, from the bus, which sets the sender
     /// of every message it routes, so a later change of the name's owner cannot race it.
-    async fn process_id(&self, reply: &zbus::Message) -> Result<u32, DbusError> {
+    async fn process_id(&self, reply: &Message) -> Result<u32, DbusError> {
         let fail = |error: zbus::Error| DbusError::from_zbus(PROCESS_ID_LOOKUP, &error);
         let header = reply.header();
         let sender = header.sender().ok_or_else(|| DbusError::Invalid {
@@ -309,26 +309,18 @@ impl Opener {
     }
 
     /// One portal request for `target`, and what its `Response` says, within `deadline` for
-    /// both: the wait for the `Response` gets what the calls before it leave.
+    /// both: each step gets what the steps before it leave ([`Request::call`], then the wait).
     async fn ask_portal(&self, target: Target<'_>, deadline: Duration) -> Result<(), DbusError> {
         let started = Instant::now();
         let what = target.what();
         let mut request = Request::new(&self.conn)?;
-        request.responses().await?;
         let options = HashMap::from([("handle_token", Variant::from(request.token()))]);
-        let (conn, portal, interface) = (&self.conn, Some(PORTAL), Some(OPEN_URI));
-        let reply = match target {
-            Target::Uri(uri) => {
-                let body = ("", uri, &options);
-                conn.call_method(portal, PORTAL_PATH, interface, "OpenURI", &body).await
-            }
-            Target::File(file) => {
-                let body = ("", Fd::from(file), &options);
-                conn.call_method(portal, PORTAL_PATH, interface, "OpenFile", &body).await
-            }
+        let call = match target {
+            Target::Uri(uri) => portal_call("OpenURI").build(&("", uri, &options)),
+            Target::File(file) => portal_call("OpenFile").build(&("", Fd::from(file), &options)),
         }
         .map_err(|error| DbusError::from_zbus(what, &error))?;
-        let portal = request.follow(&reply).await?;
+        let portal = request.call(what, call, deadline).await?;
         let left = deadline.saturating_sub(started.elapsed());
         outcome(what, request.wait(&portal, left).await?)
     }
@@ -380,6 +372,11 @@ impl Target<'_> {
             Self::File(_) => OPEN_FILE_REQUEST,
         }
     }
+}
+
+/// The `OpenURI` portal's method `member`, as a message to build with its body.
+fn portal_call(member: &'static str) -> zbus::message::Builder<'static> {
+    Message::method_call(PORTAL_PATH, member).destination(PORTAL).interface(OPEN_URI)
 }
 
 /// What a request's `Response` code means.

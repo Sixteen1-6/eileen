@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::os::fd::{AsFd, AsRawFd};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
@@ -13,16 +14,21 @@ use eileen_apps_linux::{
     index,
 };
 use eileen_contracts::ids::Personal;
-use eileen_dbus_linux::CLOSE_GRACE;
-use eileen_dbus_linux::testing::{PrivateBus, round_trip, serve};
+use eileen_dbus_linux::testing::{Jobs, PrivateBus, round_trip, serve};
+use eileen_dbus_linux::{CLOSE_GRACE, METHOD_TIMEOUT};
 use rustix::fs::{CWD, Mode as Permissions, OFlags, fcntl_getfl, mkfifoat};
 use tokio::runtime::Handle;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
+use tokio::time::Instant;
 use zbus::message::Header;
 use zbus::{OwnedFd, OwnedObjectPath, OwnedVariant};
 
 /// A deadline no answer on a private bus comes near.
 const DEADLINE: Duration = Duration::from_secs(30);
+/// A deadline in real time that the calls before a held one meet on a private bus.
+const SHORT: Duration = Duration::from_millis(500);
+/// A web address to open.
+const URL: &str = "https://example.com";
 /// The portal's names.
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
@@ -40,6 +46,12 @@ pub(crate) enum Answer {
     Slow(Duration),
     /// Refuses, as the portal does when the desktop's lockdown turns handlers off.
     NotAllowed,
+    /// Holds the call before it makes the request, as a portal busy elsewhere does, until the
+    /// test releases it; then makes it at a handle of its own, as xdg-desktop-portal does when
+    /// the token's is taken, and replies.
+    HoldBefore,
+    /// Makes the request, then holds its reply until the test releases it.
+    HoldAfter,
 }
 
 /// What the fake portal saw.
@@ -81,6 +93,8 @@ enum PortalError {
 struct FakePortal {
     answer: Answer,
     events: mpsc::Sender<Event>,
+    /// What the test notifies to end a hold.
+    release: Arc<Notify>,
 }
 
 impl FakePortal {
@@ -105,15 +119,24 @@ impl FakePortal {
             .map(str::to_owned);
         let sender = header.sender().unwrap().as_str().trim_start_matches(':').replace('.', "_");
         let token = call.token.clone().unwrap_or_default();
-        let handle =
-            OwnedObjectPath::try_from(format!("{PORTAL_PATH}/request/{sender}/{token}")).unwrap();
-        connection.object_server().at(&handle, FakeRequest { events: self.events.clone() }).await?;
+        let own = if self.answer == Answer::HoldBefore { "/1" } else { "" };
+        let handle = format!("{PORTAL_PATH}/request/{sender}/{token}{own}");
+        let handle = OwnedObjectPath::try_from(handle).unwrap();
+        let request = FakeRequest { events: self.events.clone() };
         call.handle = handle.clone();
+        if self.answer == Answer::HoldBefore {
+            self.events.send(Event::Call(call)).await.unwrap();
+            self.release.notified().await;
+            connection.object_server().at(&handle, request).await?;
+            return Ok(handle);
+        }
+        connection.object_server().at(&handle, request).await?;
         self.events.send(Event::Call(call)).await.unwrap();
         match self.answer {
             Answer::Now(code) => respond(connection, handle.as_str(), code).await,
             Answer::Slow(delay) => tokio::time::sleep(delay).await,
-            Answer::Later | Answer::NotAllowed => {}
+            Answer::HoldAfter => self.release.notified().await,
+            Answer::Later | Answer::NotAllowed | Answer::HoldBefore => {}
         }
         Ok(handle)
     }
@@ -238,8 +261,19 @@ pub(crate) async fn portal(
     bus: &PrivateBus,
     answer: Answer,
 ) -> (zbus::Connection, mpsc::Receiver<Event>) {
+    let (service, seen, _release) = held_portal(bus, answer).await;
+    (service, seen)
+}
+
+/// [`portal`], and what ends its holds: `notify_one`, once for each.
+pub(crate) async fn held_portal(
+    bus: &PrivateBus,
+    answer: Answer,
+) -> (zbus::Connection, mpsc::Receiver<Event>, Arc<Notify>) {
     let (events, seen) = mpsc::channel(16);
-    (serve(bus, PORTAL, PORTAL_PATH, FakePortal { answer, events }).await, seen)
+    let release = Arc::new(Notify::new());
+    let fake = FakePortal { answer, events, release: Arc::clone(&release) };
+    (serve(bus, PORTAL, PORTAL_PATH, fake).await, seen, release)
 }
 
 /// Emits the portal's `Response` with `code` on `handle` from `connection`, to every connection
@@ -275,6 +309,23 @@ pub(crate) async fn call_seen(seen: &mut mpsc::Receiver<Event>) -> PortalCall {
         Event::Call(call) => call,
         other @ Event::Closed(_) => panic!("not a call: {other:?}"),
     }
+}
+
+/// The request that `event`, a `Close`, closed.
+pub(crate) fn closed(event: Event) -> OwnedObjectPath {
+    match event {
+        Event::Closed(path) => path,
+        other @ Event::Call(_) => panic!("not a Close: {other:?}"),
+    }
+}
+
+/// Freezes tokio's clock once the fake portal's reply to the call it saw last has reached
+/// `client`: the fake replies before it answers this round trip's ping, and the bus keeps each
+/// sender's order. The calls through the bus daemon, another process, are then done, so only
+/// tokio's timers are left to move the clock, and none fires while the daemon routes a call.
+async fn pause_once_replied(client: &zbus::Connection) {
+    round_trip(client, Some(PORTAL)).await;
+    tokio::time::pause();
 }
 
 /// A fresh folder of the temporary directory, removed on drop. The recent files' tests and the
@@ -507,48 +558,137 @@ async fn a_reply_that_is_not_a_request_handle_is_invalid() {
     );
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_silent_portal_passes_the_deadline_and_the_request_is_closed() {
-    // Paused time: the deadline is the only timer, and tokio fires it once the runtime is idle.
+    // Real time until the reply is in, then paused: the deadline of the wait is the only timer
+    // left, and tokio fires it once the runtime is idle.
     let bus = PrivateBus::start();
     let (_service, mut seen) = portal(&bus, Answer::Later).await;
-    let opener = Opener::new(&bus.connect().await);
+    let client = bus.connect().await;
+    let opener = Opener::new(&client);
+    let (outcome, call) = tokio::join!(opener.open_url(URL, DEADLINE), async {
+        let call = call_seen(&mut seen).await;
+        pause_once_replied(&client).await;
+        call
+    });
     assert_eq!(
-        opener.open_url("https://example.com", DEADLINE).await,
+        outcome,
         Err(DbusError::DeadlineExceeded { call: "portal response" }),
         "no Response within the deadline"
     );
-    let call = call_seen(&mut seen).await;
-    match next(&mut seen).await {
-        Event::Closed(path) => assert_eq!(path, call.handle, "the pending request closed"),
-        other @ Event::Call(_) => panic!("not a Close: {other:?}"),
-    }
+    assert_eq!(closed(next(&mut seen).await), call.handle, "the pending request closed");
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn the_response_waits_only_for_what_a_slow_reply_leaves_of_the_deadline() {
-    // Paused time: the fake's delay and then the opener's wait are the only timers, and tokio
-    // fires each once the runtime is idle, so the clock moves by them alone.
+    // tokio's clock runs in real time while a call goes through the bus daemon, and is paused
+    // otherwise: frozen and moved on by a third of the deadline while the fake holds its reply,
+    // then frozen again once the reply is in, so that the wait is the only timer left.
     let bus = PrivateBus::start();
     let slow = DEADLINE / 3;
-    let (_service, mut seen) = portal(&bus, Answer::Slow(slow)).await;
-    let opener = Opener::new(&bus.connect().await);
-    let started = tokio::time::Instant::now();
+    let (_service, mut seen, release) = held_portal(&bus, Answer::HoldAfter).await;
+    let client = bus.connect().await;
+    let opener = Opener::new(&client);
+    let started = Instant::now();
+    let (outcome, call) = tokio::join!(opener.open_url(URL, DEADLINE), async {
+        let call = call_seen(&mut seen).await;
+        tokio::time::pause();
+        tokio::time::advance(slow).await;
+        tokio::time::resume();
+        release.notify_one();
+        pause_once_replied(&client).await;
+        call
+    });
     assert_eq!(
-        opener.open_url("https://example.com", DEADLINE).await,
+        outcome,
         Err(DbusError::DeadlineExceeded { call: "portal response" }),
         "the reply came late, and no Response after it"
     );
     let took = started.elapsed();
     assert!(
-        took >= DEADLINE && took <= DEADLINE + CLOSE_GRACE,
+        took >= DEADLINE && took < DEADLINE + slow,
         "one deadline for the reply and the wait together, not {slow:?} more: {took:?}"
     );
+    assert_eq!(closed(next(&mut seen).await), call.handle, "the pending request closed");
+}
+
+#[tokio::test]
+async fn a_request_the_portal_makes_after_the_deadline_is_closed_once_it_names_it() {
+    // Real time, as the calls go through the bus daemon. The fake holds the call until the
+    // opener has answered, so the outcome does not depend on how quickly the bus routes it.
+    let bus = PrivateBus::start();
+    let (_service, mut seen, release) = held_portal(&bus, Answer::HoldBefore).await;
+    let opener = Opener::new(&bus.connect_within(METHOD_TIMEOUT).await);
+    let jobs = Jobs::new();
+    let started = Instant::now();
+    assert_eq!(
+        jobs.run(opener.open_url(URL, SHORT)).await,
+        Err(DbusError::DeadlineExceeded { call: "OpenURI request" }),
+        "the portal had not replied"
+    );
+    let took = started.elapsed();
+    assert!(took < METHOD_TIMEOUT, "the deadline ended the call, not its method timeout: {took:?}");
     let call = call_seen(&mut seen).await;
-    match next(&mut seen).await {
-        Event::Closed(path) => assert_eq!(path, call.handle, "the pending request closed"),
-        other @ Event::Call(_) => panic!("not a Close: {other:?}"),
-    }
+    release.notify_one();
+    jobs.finish().await;
+    // A Close sent before the fake made the request would have found nothing there to close.
+    assert_eq!(closed(next(&mut seen).await), call.handle, "at the handle the reply named");
+}
+
+#[tokio::test]
+async fn a_portal_that_never_replies_has_the_predicted_request_closed_a_method_timeout_later() {
+    let bus = PrivateBus::start();
+    let (_service, mut seen, _release) = held_portal(&bus, Answer::HoldAfter).await;
+    // No method timeout on the connection, so the late close's own bound is METHOD_TIMEOUT.
+    let opener = Opener::new(&bus.connect().await);
+    let jobs = Jobs::new();
+    let started = Instant::now();
+    assert_eq!(
+        jobs.run(opener.open_url(URL, SHORT)).await,
+        Err(DbusError::DeadlineExceeded { call: "OpenURI request" }),
+        "the portal never replied"
+    );
+    let call = call_seen(&mut seen).await;
+    // Paused from here: no reply comes, so the late close's bound is the only timer.
+    tokio::time::pause();
+    jobs.finish().await;
+    let ended = started.elapsed();
+    assert!(
+        ended >= SHORT + METHOD_TIMEOUT && ended < SHORT + METHOD_TIMEOUT + SHORT,
+        "the late close waited one method timeout, and nothing ran past it: {ended:?}"
+    );
+    assert_eq!(closed(next(&mut seen).await), call.handle, "where the portal holds it");
+}
+
+#[tokio::test]
+async fn off_a_bridge_job_a_call_past_its_deadline_closes_the_predicted_request_at_once() {
+    let bus = PrivateBus::start();
+    let (_service, mut seen, _release) = held_portal(&bus, Answer::HoldAfter).await;
+    let opener = Opener::new(&bus.connect_within(METHOD_TIMEOUT).await);
+    let started = Instant::now();
+    assert_eq!(
+        opener.open_url(URL, SHORT).await,
+        Err(DbusError::DeadlineExceeded { call: "OpenURI request" }),
+        "the portal never replied"
+    );
+    let took = started.elapsed();
+    assert!(took < METHOD_TIMEOUT, "the deadline ended the call, not its method timeout: {took:?}");
+    let call = call_seen(&mut seen).await;
+    assert_eq!(closed(next(&mut seen).await), call.handle, "where the portal holds it");
+}
+
+#[tokio::test]
+async fn a_request_the_portal_answered_is_not_closed() {
+    let bus = PrivateBus::start();
+    let (_service, mut seen) = portal(&bus, Answer::Now(0)).await;
+    let client = bus.connect().await;
+    let jobs = Jobs::new();
+    assert_eq!(jobs.run(Opener::new(&client).open_url(URL, DEADLINE)).await, Ok(()), "opened");
+    jobs.finish().await;
+    let _call = call_seen(&mut seen).await;
+    // A Close sent before this round trip's ping reaches the fake before it.
+    round_trip(&client, Some(PORTAL)).await;
+    assert!(seen.try_recv().is_err(), "no Close: the portal had answered");
 }
 
 #[tokio::test]
