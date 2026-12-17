@@ -4,8 +4,8 @@
 //! title. A toast is shown, refused, or held past its deadline; without a session bus the
 //! component takes every toast and runs until shutdown; and at shutdown, or once the source
 //! closes, it ends with `Ok`, its bridge's connection leaving the bus. The component runs on the
-//! test's thread inside the fakes' runtime, in real time, since its own thread and the bridge's
-//! wait in real time.
+//! test's thread, inside the fakes' runtime or one of the test's own, in real time, since its own
+//! thread and the bridge's wait in real time.
 
 use std::collections::HashMap;
 use std::future::{Future, pending};
