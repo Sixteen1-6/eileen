@@ -296,7 +296,10 @@ impl Holding {
                 // After a backend's restart too: the portal keeps the dead session until closed.
                 Ok(Next::Again(rebind)) => {
                     let _ignored = session.close().await;
-                    Opening { opened: self.open().await, rebind, ask: None }
+                    match self.reopen(rebind).await {
+                        Ok(next) => next,
+                        Err(ended) => return refuse(self.asks, &ended),
+                    }
                 }
                 // The session went with its portal: a `Close` would only reach the new one.
                 Ok(Next::Moved(rebind)) => Opening { opened: self.open().await, rebind, ask: None },
@@ -323,6 +326,23 @@ impl Holding {
             ShortcutsSession::open(&self.conn, &self.app_id, self.deadline.budget()).await?;
         let events = session.events().await?;
         Ok((session, events))
+    }
+
+    /// A new session on the same portal, which binds `rebind`. When the portal's name has no
+    /// owner by then, as when the portal went at the same time as its backend and the holder
+    /// heard the backend's change first, it waits for the name's next owner as after `Lost`,
+    /// once the sink hears the shortcuts are off; so which change it heard first does not
+    /// decide whether the holder ends. `Err` ends the holder.
+    async fn reopen(&mut self, rebind: Option<Rebind>) -> Result<Opening, DbusError> {
+        match self.open().await {
+            Err(error @ DbusError::Unavailable { .. }) => {
+                if rebind.is_some() {
+                    self.report(LinuxShellEvent::ShortcutsRefused(error));
+                }
+                self.without_portal(rebind).await
+            }
+            opened => Ok(Opening { opened, rebind, ask: None }),
+        }
     }
 
     /// Passes `event` to the sink, if there is one.

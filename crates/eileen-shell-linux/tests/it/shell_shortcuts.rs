@@ -584,6 +584,31 @@ fn a_backend_that_exits_gets_its_dead_session_closed_and_the_set_bound_again() {
 }
 
 #[test]
+fn a_backend_that_goes_with_its_portal_leaves_the_holder_waiting_for_the_next_portal() {
+    let bus = PrivateBus::start();
+    let mut fakes = Fakes::new();
+    let backend = fakes.owner(&bus, GNOME_BACKEND, RequestNameFlags::empty());
+    // The portal goes as the dead session's `Close` comes in, after the holder has heard the
+    // backend go and before it opens the next session: the order of the two changes that a
+    // `systemctl --user stop` of both leaves to chance.
+    let (fake, mut reports) = FakeShortcuts::new(Modes { leaves: true, ..Modes::GRANT });
+    let _portal = fakes.shortcuts(&bus, fake);
+    let (sink, mut events) = events_sink();
+    let shell = shell_on(&bus, DEFAULT_DEADLINE).with_events(sink);
+    shell.register_hotkey("ctrl+alt+m", 1).unwrap();
+    let first = bind_of(&mut reports, 1);
+    assert!(matches!(answer_of(&mut events), LinuxShellEvent::ShortcutsBound(_)), "bound");
+    let released = fakes.runtime.block_on(backend.release_name(GNOME_BACKEND)).unwrap();
+    assert!(released, "the backend has left the bus");
+    assert_eq!(answer_of(&mut events), portal_gone(), "the shortcuts are off");
+    let (fake, mut new_reports) = FakeShortcuts::new(Modes::GRANT);
+    let _second = fakes.shortcuts(&bus, fake);
+    let again = bind_of(&mut new_reports, 1);
+    assert_eq!(again.shortcuts, first.shortcuts, "the next portal binds the set, with no call");
+    assert!(matches!(answer_of(&mut events), LinuxShellEvent::ShortcutsBound(_)), "bound again");
+}
+
+#[test]
 fn a_trigger_the_user_changes_reaches_the_sink_and_another_sessions_change_is_passed_over() {
     let bus = PrivateBus::start();
     let mut fakes = Fakes::new();
