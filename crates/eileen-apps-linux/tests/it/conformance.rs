@@ -1,9 +1,11 @@
-//! The `MediaSessions` conformance suite (`tests/conformance/`, docs/LINUX.md section 6) on
-//! `eileen-platform`'s `FakeMediaSessions`, the reference WP0 keeps beside the trait;
-//! `mpris::conformance` runs it on `LinuxMedia` over fake players, and the session tests on the
-//! desktop lane's real player. A case the fake breaks is a finding for WP0, never a case bent to
-//! pass: its test asserts the break, with a `FIXME` naming the finding in docs/wp/WP10-linux.md and
-//! the doc the rule comes from.
+//! The conformance suites (`tests/conformance/`, docs/LINUX.md section 6) on `eileen-platform`'s
+//! fakes, the reference WP0 keeps beside each trait: `MediaSessions` on `FakeMediaSessions` here,
+//! `Apps` on `FakeApps` (`apps`) and `RecentSources` on `FakeRecentSources` (`recent_sources`).
+//! `mpris::conformance`, `apps::conformance` and `recent_sources::conformance` run them on the Linux
+//! backends over fakes, and the session tests against the desktop lane's real services. A case the
+//! fake breaks or cannot run is a finding for WP0, never a case bent to pass: its test asserts the
+//! verdict, with a `FIXME` naming the finding in docs/wp/WP10-linux.md and the doc the rule comes
+//! from where the fake breaks it.
 
 use eileen_contracts::desktop::MediaState;
 use eileen_contracts::ids::Untrusted;
@@ -20,6 +22,27 @@ pub(crate) mod verdict;
 #[path = "../conformance/media_sessions.rs"]
 #[expect(unreachable_pub, reason = "the suites' items are public in eileen-platform, their home")]
 pub(crate) mod suite;
+
+#[path = "../conformance/apps.rs"]
+#[expect(unreachable_pub, reason = "the suites' items are public in eileen-platform, their home")]
+pub(crate) mod apps_suite;
+
+#[path = "../conformance/recent_sources.rs"]
+#[expect(unreachable_pub, reason = "the suites' items are public in eileen-platform, their home")]
+pub(crate) mod recent_suite;
+
+mod apps;
+mod recent_sources;
+
+/// Asserts that a case the fake breaks broke at its rule's own step: its verdict is `Broken` with
+/// the text that step gives, which starts with `rule`, so a break at an earlier step fails the
+/// test.
+fn broken_at(verdict: &Verdict, rule: &str) {
+    assert!(
+        matches!(verdict, Verdict::Broken(seen) if seen.starts_with(rule)),
+        "the fake breaks this rule, at its own step, until WP0 changes it: {verdict:?}"
+    );
+}
 
 /// The one session the fake's stage opens.
 const SESSION: &str = "fake-player";
