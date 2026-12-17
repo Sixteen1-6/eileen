@@ -202,6 +202,9 @@ mod tests {
     const WAIT: Duration = Duration::from_secs(10);
     /// The deadline of a held read: it passes whatever its length.
     const SHORT: Deadline = Deadline::after(Duration::from_millis(20));
+    /// The deadline of a call beside a held read: a call that waited for that read would pass it
+    /// before [`WAIT`] ends the hold.
+    const BESIDE: Deadline = Deadline::after(Duration::from_secs(5));
 
     #[test]
     fn a_start_held_past_its_deadline_answers_deadline_exceeded_and_its_late_watch_ends() {
@@ -376,13 +379,14 @@ mod tests {
         let held = Err(PlatformError::DeadlineExceeded { call: "recent files" });
         assert_eq!(listing(&reads, SHORT, holds.hold()), held, "the list's read, held");
         holds.until_one_starts();
-        let now = Deadline::after(WAIT);
-        assert!(reads.start(now, || Ok(Subscription::new(|| ()))).is_ok(), "a start, beside it");
-        assert_eq!(reads.find(now, || Ok(None)), Ok(None), "a thumbnail, beside it");
+        let started = reads.start(BESIDE, || Ok(Subscription::new(|| ())));
+        assert!(started.is_ok(), "a start, beside it: {:?}", started.err());
+        assert_eq!(reads.find(BESIDE, || Ok(None)), Ok(None), "a thumbnail, beside it");
         let clone = reads.clone();
         assert_eq!(listing(&clone, SHORT, holds.hold()), held, "a clone's read of the list waits");
         assert_eq!(holds.started(), 1, "and starts none");
         holds.release();
-        assert_eq!(listing(&clone, now, holds.hold()), Ok(Vec::new()), "then reads anew");
+        let next = listing(&clone, Deadline::after(WAIT), holds.hold());
+        assert_eq!(next, Ok(Vec::new()), "then reads anew");
     }
 }
