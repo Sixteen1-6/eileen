@@ -25,9 +25,8 @@ use crate::fake::{
     Reference, SHOWING, Session, count, registry, words,
 };
 
-mod processes;
-pub(crate) use processes::this_process;
-use processes::{OTHER_BUS, OTHER_EXE, OtherProcess, serve_until_killed};
+pub(crate) mod processes;
+use processes::{OTHER_BUS, OTHER_EXE, OtherProcess, serve_until_killed, this_process};
 
 /// AT-SPI2's role numbers the tests use, written out.
 const DIALOG: u32 = 16;
