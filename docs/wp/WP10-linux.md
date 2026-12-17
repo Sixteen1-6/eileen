@@ -305,8 +305,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   deadline keeps, has the request closed the same way. A late `Close` cannot stop an app the
   portal launches without a chooser, nor reach a request the portal names more than a method
   timeout after the deadline (Surprises). It advances none of BUILD.md 6.12's acceptance items.
-- `wp10/cli-wire-shell-linux` (amendment to WP2's `eileen-cli` and WP0's root manifest, stacked
-  on `wp10/shell-linux-component`): `wiring::components` hands `eileen run` the shell's
+- `wp10/cli-wire-shell-linux`, #457 (amendment to WP2's `eileen-cli` and WP0's root manifest,
+  on #455's component): `wiring::components` hands `eileen run` the shell's
   component on Linux, `eileen_shell_linux::component` with the default `ShellConfig` (a bridge
   of its own), as it hands it `eileen-shell-win`'s on Windows, and none on other OSes.
   `eileen-cli` depends on `eileen-shell-linux` under its Linux target table, as BUILD.md
@@ -950,8 +950,8 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     `wp10/path-probe-desktop-entries`, `LinuxPathProbe::shortcut_target` over desktop entries, for
     a shortcut's target among the Claude job's path classes, tested over real trees
     (`eileen-shell-linux::it::paths::a_desktop_entry_names_its_link_or_program_as_stored_and_is_read_through_links`)
-    and by the `paths::entry` unit and property tests; and `wp10/ipc-linux-callers` (this pull
-    request), the caller checks that the dispatcher's roles, the hooks' loopback endpoint and the
+    and by the `paths::entry` unit and property tests; and `wp10/ipc-linux-callers` (#463), the
+    caller checks that the dispatcher's roles, the hooks' loopback endpoint and the
     speech transport decide over on Linux, another precondition, shown by its 26 tests in
     `eileen-supervisor` (`tests::callers::linux`, `tests::jobs::linux` and
     `ipc::linux::{callers, diag, stat}::tests`, passing on Ubuntu 24.04 under WSL2). The audio and
