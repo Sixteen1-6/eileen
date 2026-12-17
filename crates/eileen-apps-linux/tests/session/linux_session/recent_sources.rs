@@ -14,17 +14,14 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use eileen_apps_linux::{LinuxRecent, RecentlyUsed, Session};
+use eileen_apps_linux::{LinuxRecent, RecentlyUsed, Session, ThumbnailCache};
 use eileen_contracts::ids::{Date, WallTime};
 
 use super::judged;
 use super::recent_suite::{self as suite, Opened, RecentStage};
 use super::verdict::{Lacks, Verdict};
 
-/// What `LinuxRecent` does not serve yet, and what the stage lacks, as the cases' verdicts name
-/// it.
-const THUMBNAIL: &str = "thumbnail: LinuxRecent answers Unavailable until phase L2 reads the \
-                         freedesktop thumbnail cache";
+/// What the stage lacks, as the cases' verdicts name it.
 const NO_CACHE: &str = "a thumbnail in the freedesktop cache: the stage writes none";
 
 /// One file's bookmark: its path, its app, and the openings it was added and last opened at.
@@ -36,7 +33,7 @@ struct Bookmark {
 }
 
 /// `LinuxRecent` over the list of the stage's data folder, which holds the two folders its files
-/// are opened in.
+/// are opened in, and over the empty thumbnail cache of its cache folder, inside the data folder.
 struct InTheSession {
     recent: LinuxRecent,
     home: PathBuf,
@@ -54,12 +51,14 @@ impl InTheSession {
         }
         let session = Session {
             data_home: Some(home.clone()),
+            cache_home: Some(home.join("cache")),
             data_dirs: vec![home.clone()],
             locales: Vec::new(),
             desktops: Vec::new(),
             path: Vec::new(),
         };
-        let recent = LinuxRecent::new(RecentlyUsed::for_session(&session).unwrap());
+        let recent = LinuxRecent::new(RecentlyUsed::for_session(&session).unwrap())
+            .with_thumbnails(ThumbnailCache::for_session(&session).unwrap());
         Self { recent, home, bookmarks: Vec::new(), openings: 0 }
     }
 
@@ -123,11 +122,8 @@ impl RecentStage for InTheSession {
         Err(Lacks(NO_CACHE))
     }
 
-    fn unserved(&self, method: &str) -> Option<Lacks> {
-        match method {
-            "thumbnail" => Some(Lacks(THUMBNAIL)),
-            _ => None,
-        }
+    fn unserved(&self, _method: &str) -> Option<Lacks> {
+        None
     }
 }
 
@@ -184,5 +180,5 @@ fn dropping_the_watch_ends_its_calls() {
 #[test]
 fn thumbnail_fits_edge_px_on_its_longer_side() {
     let found = suite::thumbnail_fits_edge_px_on_its_longer_side(&mut InTheSession::new());
-    judged(&found, &Verdict::Unchecked(THUMBNAIL));
+    judged(&found, &Verdict::Unchecked(NO_CACHE));
 }
