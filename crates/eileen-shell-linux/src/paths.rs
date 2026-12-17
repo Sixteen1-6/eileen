@@ -14,14 +14,22 @@
 //!   more than one hard link, which no call can list.
 //! - `short_path` is `None`: Linux file systems keep no 8.3 names. `share` compares the host
 //!   with this machine's names, as text: no Linux path has a host and a share.
-//! - `shortcut_target` and `handler` are `Unavailable` until the pull requests their docs name.
+//! - `shortcut_target` reads a desktop entry (`.desktop`), Linux's shortcut, where the trait's
+//!   docs say a `.lnk` file (`entry`): what a `Link` or an `Application` entry names, as stored.
+//!   The walk reaches it first, under the same rules, and only a regular file is read.
+//! - `handler` is to map an extension to its MIME type (shared-mime-info's `globs2` files), then
+//!   to the default application (`mimeapps.list`) and that app's desktop entry; until then it is
+//!   `Unavailable`.
 //!
 //! # Traps
 //!
 //! - A thread a hung walk holds is left to it, and nothing caps how many: each call starts one.
 
+mod entry;
 mod mounts;
 mod walk;
+
+use std::os::fd::OwnedFd;
 
 use eileen_dbus_linux::bounded;
 use eileen_platform::{Deadline, FileHandler, FinalPath, PathProbe, PlatformError, ShareKind};
@@ -36,6 +44,8 @@ const FINAL_PATH: &str = "final_path";
 const LINK_NAMES: &str = "link_names";
 /// What `share` names when it passes its deadline.
 const SHARE: &str = "share";
+/// What `shortcut_target` names when it passes its deadline.
+const SHORTCUT_TARGET: &str = "shortcut_target";
 /// A file that is not a folder and has more than one name.
 const HARD_LINKS: &str = "a file with hard links, whose other names no call lists";
 /// A path in a process's folder of `/proc`, which is never opened.
@@ -73,6 +83,17 @@ impl LinuxPathProbe {
     }
 }
 
+/// The walk of `path` to a part that exists, as its descriptor (`O_PATH`), final path and mount
+/// id: `NotFound` when part of it does not exist, `Refused` for a path in a process's folder of
+/// `/proc`.
+fn existing(path: &str, tables: &Tables) -> Result<(OwnedFd, String, u64), PlatformError> {
+    match walk::walk(path, tables)? {
+        Walked::Opened { fd, name, mount, missing } if missing.is_empty() => Ok((fd, name, mount)),
+        Walked::Opened { .. } => Err(PlatformError::NotFound { what: "path" }),
+        Walked::Process(_) => Err(refused(PROCESS_FOLDER)),
+    }
+}
+
 impl PathProbe for LinuxPathProbe {
     /// `path` with `.` and repeated slashes removed and `..` kept, as `/` and nothing else when
     /// nothing is left. Only an absolute path with no NUL is taken.
@@ -99,13 +120,7 @@ impl PathProbe for LinuxPathProbe {
         let path = path.to_owned();
         self.on_disk(LINK_NAMES, deadline, move |root| {
             let tables = Tables::read(root)?;
-            let (fd, name, mount) = match walk::walk(&path, &tables)? {
-                Walked::Opened { fd, name, mount, missing } if missing.is_empty() => {
-                    (fd, name, mount)
-                }
-                Walked::Opened { .. } => return Err(PlatformError::NotFound { what: "path" }),
-                Walked::Process(_) => return Err(refused(PROCESS_FOLDER)),
-            };
+            let (fd, name, mount) = existing(&path, &tables)?;
             let flags = AtFlags::EMPTY_PATH | AtFlags::SYMLINK_NOFOLLOW | AtFlags::NO_AUTOMOUNT;
             let stat = rustix::fs::statx(&fd, "", flags, StatxFlags::TYPE | StatxFlags::NLINK)
                 .map_err(|errno| PlatformError::Os {
@@ -148,18 +163,27 @@ impl PathProbe for LinuxPathProbe {
         })
     }
 
-    /// `Unavailable` until `wp10/path-probe-shortcuts` reads a desktop entry's target, which
-    /// needs `eileen-apps-linux`'s parser where this crate may use it (docs/LINUX.md section 5).
+    /// What the desktop entry at `path` names, read as stored and never launched or resolved: a
+    /// `Link` entry's `URL`, a `file:` URL as the path it names; an `Application` entry's
+    /// program, the first argument of `Exec`; `None` for an entry that names no file. The walk
+    /// reaches the file under `final_path`'s rules first: `NotFound` when part of `path` does not
+    /// exist, and `Refused` for a file that is not a regular one, is longer than 1 MiB, is not a
+    /// desktop entry, or names its file in a form a launcher could read otherwise.
     fn shortcut_target(
         &self,
-        _path: &str,
-        _deadline: Deadline,
+        path: &str,
+        deadline: Deadline,
     ) -> Result<Option<String>, PlatformError> {
-        Err(PlatformError::Unavailable { what: "a desktop entry's target" })
+        absolute(path)?;
+        let path = path.to_owned();
+        self.on_disk(SHORTCUT_TARGET, deadline, move |root| {
+            let (fd, _, _) = existing(&path, &Tables::read(root)?)?;
+            entry::target(&entry::read(&fd)?)
+        })
     }
 
-    /// `Unavailable` until `wp10/path-probe-handler` reads shared-mime-info's `globs2` and the
-    /// `mimeapps.list` files, each with a fuzz target (docs/LINUX.md section 5).
+    /// `Unavailable` until `wp10/path-probe-handler` reads shared-mime-info's `globs2` files and
+    /// the `mimeapps.list` files with the desktop entry parser (docs/LINUX.md section 5).
     fn handler(
         &self,
         _extension: &str,
@@ -216,13 +240,11 @@ mod tests {
     }
 
     #[test]
-    fn short_path_is_none_and_shortcuts_and_handlers_are_unavailable() {
+    fn short_path_is_none_and_handlers_are_unavailable() {
         let probe = probe();
         let soon = Deadline::after(Duration::from_secs(5));
         assert_eq!(probe.short_path("/home/u/.git", soon), Ok(None), "no 8.3 names");
         assert!(probe.short_path("x", soon).is_err(), "a relative path is refused");
-        let shortcut = probe.shortcut_target("/home/u/x.desktop", soon);
-        assert!(matches!(shortcut, Err(PlatformError::Unavailable { .. })), "{shortcut:?}");
         let handler = probe.handler(".txt", soon);
         assert!(matches!(handler, Err(PlatformError::Unavailable { .. })), "{handler:?}");
     }

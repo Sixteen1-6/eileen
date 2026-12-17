@@ -229,6 +229,7 @@ fn an_app_uninstalled_since_the_index_is_not_found_and_one_still_listed_is_unava
     .unwrap();
     let session = Session {
         data_home: None,
+        cache_home: None,
         data_dirs: vec![data.path().to_owned()],
         locales: Vec::new(),
         desktops: Vec::new(),
