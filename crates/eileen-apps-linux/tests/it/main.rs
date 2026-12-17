@@ -3,11 +3,12 @@
 //! corpus; the opener against a fake `OpenURI` portal and fake D-Bus-activatable apps, and media
 //! sessions against fake MPRIS players, on `eileen-dbus-linux`'s private bus; the recent files over
 //! the bookmark files in `tests/fixtures/recent/`; the `Apps` and `RecentSources` implementations
-//! over the same fixtures and fakes (`apps`, `recent_sources`); and the `MediaSessions` conformance
-//! suite of `tests/conformance/` on `eileen-platform`'s fake (`conformance`) and on `LinuxMedia`
-//! over fake players (`mpris::conformance`). `tests/fixtures/`'s README says how each fixture was
-//! made. Linux only, as the crate is. Each module is `cfg(test)`, so clippy holds it to the test
-//! rules (`clippy.toml`'s test allowances and `tests_outside_test_module`).
+//! over the same fixtures and fakes (`apps`, `recent_sources`); the recent files' watch over lists
+//! in scratch folders (`recent_watch`); and the `MediaSessions` conformance suite of
+//! `tests/conformance/` on `eileen-platform`'s fake (`conformance`) and on `LinuxMedia` over fake
+//! players (`mpris::conformance`). `tests/fixtures/`'s README says how each fixture was made. Linux
+//! only, as the crate is. Each module is `cfg(test)`, so clippy holds it to the test rules
+//! (`clippy.toml`'s test allowances and `tests_outside_test_module`).
 
 #![cfg(target_os = "linux")]
 
@@ -27,3 +28,5 @@ mod open;
 mod recent;
 #[cfg(test)]
 mod recent_sources;
+#[cfg(test)]
+mod recent_watch;

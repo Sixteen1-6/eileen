@@ -23,8 +23,6 @@ use super::verdict::{Lacks, Verdict};
 
 /// What `LinuxRecent` does not serve yet, and what the stage lacks, as the cases' verdicts name
 /// it.
-const WATCH: &str = "watch: LinuxRecent answers Unavailable until phase L2 watches the file with \
-                     inotify";
 const THUMBNAIL: &str = "thumbnail: LinuxRecent answers Unavailable until phase L2 reads the \
                          freedesktop thumbnail cache";
 const NO_CACHE: &str = "a thumbnail in the freedesktop cache: the stage writes none";
@@ -127,7 +125,6 @@ impl RecentStage for InTheSession {
 
     fn unserved(&self, method: &str) -> Option<Lacks> {
         match method {
-            "watch" => Some(Lacks(WATCH)),
             "thumbnail" => Some(Lacks(THUMBNAIL)),
             _ => None,
         }
@@ -169,19 +166,19 @@ fn recent_lists_a_file_opened_again_once_at_its_last_opening() {
 fn watch_calls_the_sink_for_a_file_opened_under_its_roots() {
     let found =
         suite::watch_calls_the_sink_for_a_file_opened_under_its_roots(&mut InTheSession::new());
-    judged(&found, &Verdict::Unchecked(WATCH));
+    judged(&found, &Verdict::Kept);
 }
 
 #[test]
 fn watch_leaves_out_a_file_opened_outside_its_roots() {
     let found = suite::watch_leaves_out_a_file_opened_outside_its_roots(&mut InTheSession::new());
-    judged(&found, &Verdict::Unchecked(WATCH));
+    judged(&found, &Verdict::Kept);
 }
 
 #[test]
 fn dropping_the_watch_ends_its_calls() {
     let found = suite::dropping_the_watch_ends_its_calls(&mut InTheSession::new());
-    judged(&found, &Verdict::Unchecked(WATCH));
+    judged(&found, &Verdict::Kept);
 }
 
 #[test]

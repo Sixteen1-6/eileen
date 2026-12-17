@@ -15,8 +15,6 @@ use crate::open::Scratch;
 
 /// What `LinuxRecent` does not serve yet, and what the stage lacks, as the cases' verdicts name
 /// it.
-const WATCH: &str = "watch: LinuxRecent answers Unavailable until phase L2 watches the file with \
-                     inotify";
 const THUMBNAIL: &str = "thumbnail: LinuxRecent answers Unavailable until phase L2 reads the \
                          freedesktop thumbnail cache";
 const NO_CACHE: &str = "a thumbnail in the freedesktop cache: the stage writes none";
@@ -105,7 +103,6 @@ impl RecentStage for OnBookmarkFile {
 
     fn unserved(&self, method: &str) -> Option<Lacks> {
         match method {
-            "watch" => Some(Lacks(WATCH)),
             "thumbnail" => Some(Lacks(THUMBNAIL)),
             _ => None,
         }
@@ -147,20 +144,20 @@ fn recent_lists_a_file_opened_again_once_at_its_last_opening() {
 fn watch_calls_the_sink_for_a_file_opened_under_its_roots() {
     let verdict =
         suite::watch_calls_the_sink_for_a_file_opened_under_its_roots(&mut OnBookmarkFile::new());
-    assert_eq!(verdict, Verdict::Unchecked(WATCH), "Unavailable until phase L2");
+    assert_eq!(verdict, Verdict::Kept, "the list's watch reports a file opened under its root");
 }
 
 #[test]
 fn watch_leaves_out_a_file_opened_outside_its_roots() {
     let verdict =
         suite::watch_leaves_out_a_file_opened_outside_its_roots(&mut OnBookmarkFile::new());
-    assert_eq!(verdict, Verdict::Unchecked(WATCH), "Unavailable until phase L2");
+    assert_eq!(verdict, Verdict::Kept, "the list's watch leaves out a file outside its roots");
 }
 
 #[test]
 fn dropping_the_watch_ends_its_calls() {
     let verdict = suite::dropping_the_watch_ends_its_calls(&mut OnBookmarkFile::new());
-    assert_eq!(verdict, Verdict::Unchecked(WATCH), "Unavailable until phase L2");
+    assert_eq!(verdict, Verdict::Kept, "the dropped watch takes no file opened after the drop");
 }
 
 #[test]

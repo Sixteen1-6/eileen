@@ -1,9 +1,13 @@
 //! Tests of the `ipc` module's pipes. The Windows tests make real pipes, named after this
 //! process so two runs never share one; the client of
 //! `a_connection_names_the_process_at_each_end` is this test binary run again as a helper.
-//! Every wait has a bound, and nothing sleeps.
+//! The Linux tests, in `linux`, make real Unix sockets in a folder of each test's own. Every
+//! wait has a bound, and nothing sleeps.
 
 use crate::ipc::{IpcError, MAX_PIPE_NAME, pipe_path};
+
+#[cfg(target_os = "linux")]
+pub(super) mod linux;
 
 #[test]
 fn a_pipe_name_is_one_plain_path_component() {
@@ -38,9 +42,9 @@ fn a_pipe_name_is_one_plain_path_component() {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 #[test]
-fn every_call_answers_unsupported_off_windows() {
+fn every_call_answers_unsupported_off_windows_and_linux() {
     use crate::ipc::{PipeConn, PipeServer};
 
     assert!(
