@@ -1780,14 +1780,15 @@ see to a model, as the tag block it drops does.
 ## Decisions to record
 
 Seventeen proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
-whose last record on `main` is D94 (WP10's own D80 came from #114, accepted under the owner's
-standing rule); D87 and D88 are not on `main`, since the owner's open #169, which conflicts with
-`main`, numbers its two records so. They have no numbers here: a record of these takes the next
-number that neither `main` nor an open pull request's record holds when the pull request that
-adds it to that log is published, D95 on 2026-12-12.
-The pull request that adds them changes `docs/DECISIONS.md`, so it also updates
-`docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30), which `pr-meta` checks
-since #232.
+whose last record on `main` is D96 (#433; WP10's own D80 came from #114, accepted under the
+owner's standing rule); D87 and D88 are not on `main`, since the owner's open #169, which
+conflicts with `main`, numbers its two records so, and `xtask/tidy/decisions.toml` holds both for
+it. They have no numbers here: a record of these takes the next number that neither `main` nor
+an open pull request's record holds when the pull request that adds it to that log is
+published, D97 on 2026-12-17. The pull request that adds them changes `docs/DECISIONS.md`, so it
+also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30), which
+`pr-meta` checks since #232, and keeps the log's grammar and numbering, which `lint-repo`'s check
+12 checks since #291.
 
 ### Linux support, Ubuntu first, as WP10
 
