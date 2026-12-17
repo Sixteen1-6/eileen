@@ -17,7 +17,7 @@
 //!   logind ([`SessionLock`]), keeping the session awake ([`LinuxPowerRequest`]), toasts
 //!   ([`Notifier`], [`NotificationEvents`]), global shortcuts from the `GlobalShortcuts` portal
 //!   ([`ShortcutsSession`], [`ShortcutEvents`], [`trigger_of_chord`]) and the tray's item and
-//!   menu ([`TraySettings`]).
+//!   menu ([`TraySettings`]); and the shell's [`component`] for `eileen run`, which shows toasts.
 //!
 //! # Does not own
 //!
@@ -46,10 +46,10 @@
 //!
 //! # Boundaries
 //!
-//! - May depend on `eileen-platform`, `eileen-contracts` (text wrappers, `Toast`, `WallTime`),
-//!   `eileen-dbus-linux` (the D-Bus helpers, the bridge), `eileen-stdx` (the clock), `zbus`,
-//!   `tokio` (the portal's deadline, the holder tasks), `rustix` (`statvfs`, open flags) and
-//!   `thiserror`. Only Linux's composition root and the fuzz workspace may use it. No wire types.
+//! - May depend on `eileen-platform`, `eileen-contracts` (text wrappers, `Toast`, `WallTime`, the
+//!   `Component` port), `eileen-dbus-linux` (the D-Bus helpers, the bridge), `eileen-stdx` (the
+//!   clock, named threads), `zbus`, `tokio`, `rustix` (`statvfs`, open flags) and `thiserror`.
+//!   Only Linux's composition root and the fuzz workspace may use it. No wire types.
 //!
 //! # Testing
 //!
@@ -60,8 +60,8 @@
 //!   the fuzz targets of `fuzz_entry`, whose seed corpora replay as tests; six fixture machines in
 //!   `tests/fixtures/`, live tests of this machine, and files in folders a guard removes. D-Bus
 //!   clients run against fakes on `eileen-dbus-linux`'s private bus (feature `private-bus`, tests
-//!   only), their deadlines in tokio's paused time, and [`LinuxShell`] on them over
-//!   `Bridge::on_private_bus`, and both on the desktop lane's real buses (`tests/session/`).
+//!   only), their deadlines in tokio's paused time, and [`LinuxShell`] and [`component`] on them
+//!   over `Bridge::on_private_bus`, and the clients and the shell on real buses (`tests/session/`).
 //! - A bug here starts as a machine panel line or a spoken hour that does not match the PC, a plan
 //!   class its memory does not explain, or a call the desktop does not honour.
 //!
@@ -71,8 +71,8 @@
 //!
 //! # Logs and tracing
 //!
-//! - None yet: the file reads are short, and neither the clients nor the trait implementations
-//!   log. A keep-awake holder that missed is the first thing a span should carry (`host`).
+//! - None yet: the file reads are short, and neither the clients, the trait implementations nor
+//!   the component log. A keep-awake holder that missed is the first thing for a span (`host`).
 //!
 //! # Do not change without a decision record
 //!
@@ -84,6 +84,7 @@
 
 mod adapters;
 mod autostart;
+mod component;
 mod cpu;
 mod disk;
 mod error;
@@ -109,6 +110,7 @@ mod upower;
 pub mod zone;
 
 pub use autostart::{default_autostart_dir, set_run_at_sign_in};
+pub use component::{COMPONENT_STOP_WAIT, ShellConfig, component};
 pub use disk::{Volume, read_volume};
 pub use eileen_dbus_linux::DbusError;
 pub use error::{AutostartError, ReadError};
