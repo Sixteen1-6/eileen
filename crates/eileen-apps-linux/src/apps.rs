@@ -37,12 +37,11 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use eileen_contracts::desktop::WindowRef;
-use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE};
+use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE, bounded};
 use eileen_platform::{self as platform, Apps, Deadline, PlatformError};
 use tokio::runtime::Handle;
 use tokio::time::Instant;
 
-use crate::bounded;
 use crate::{AppEntry, AppKind, DesktopEntry, Opener, Session, entry_for, index};
 
 /// How long an opening method's request may take, counted from the trait call's start: the
@@ -112,7 +111,7 @@ impl LinuxApps {
     /// its call's deadline. Once the runtime has shut down, a read answers `Io` at once, unrun.
     /// Dropping it, as `#[tokio::main]` does on return, waits for each read it is running, a
     /// hung one included: end it with `Runtime::shutdown_background` or `shutdown_timeout`.
-    /// Never the D-Bus bridge's runtime, whose blocking threads zbus needs to connect a bus.
+    /// Never the D-Bus bridge's runtime, whose blocking threads are zbus's alone.
     #[must_use]
     pub fn reading_files_on(mut self, pool: Handle) -> Self {
         self.pool = Some(pool);

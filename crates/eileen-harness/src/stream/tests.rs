@@ -12,9 +12,9 @@ use serde_json::{Value, json};
 
 use super::control::{self, CanUseTool, Message};
 use super::{
-    Block, BrainAt, Denial, DenialKind, HookOutcome, Line, MAX_KIND_BYTES, MAX_LINE_BYTES,
-    MAX_SKILL_NAME_BYTES, MAX_TOOL_INPUT_BYTES, PlanWindow, PlanWindows, RateLimit, ToolResult,
-    brain_events, parse, worker_events,
+    ApiRetry, Block, BrainAt, Denial, DenialKind, HookOutcome, Line, MAX_KIND_BYTES,
+    MAX_LINE_BYTES, MAX_SKILL_NAME_BYTES, MAX_TOOL_INPUT_BYTES, PlanWindow, PlanWindows, RateLimit,
+    RetryCause, ToolResult, brain_events, parse, worker_events,
 };
 
 const EVENTS: &str = include_str!("../../tests/fixtures/wp3-approval/stream-events.json");
@@ -22,9 +22,6 @@ const PT_ALLOW: &str = include_str!("../../tests/fixtures/wp3-approval/stream-pt
 const STEER: &str = include_str!("../../tests/fixtures/wp3-approval/stream-steer.json");
 const STDIO_ALLOW: &str = include_str!("../../tests/fixtures/wp3-approval/stream-stdio-allow.json");
 const STDIO_CONTROL: &str = include_str!("../../tests/fixtures/wp3-approval/stdio-control.json");
-
-/// The pid the worker mapping is given.
-const PID: u32 = 4242;
 
 /// For [`Line::denials`]: the guard asked about every call, as it did in the recorded runs.
 fn every_call_asked(_tool_use_id: &str) -> bool {
@@ -91,6 +88,7 @@ fn kind(line: &Line) -> &'static str {
             }
         }
         Line::PermissionDenied(_) => "permission denied",
+        Line::ApiRetry(_) => "api retry",
         Line::Result(_) => "result",
         Line::Control(_) => "control",
         Line::Unknown { .. } => "unknown",
@@ -141,13 +139,12 @@ fn the_pt_allow_run_parses_to_its_event_sequence() {
 fn the_pt_allow_run_maps_to_worker_events() {
     let events = run(PT_ALLOW);
     let mapped: Vec<WorkerEvent> =
-        events.iter().flat_map(|event| worker_events(parse_value(event), PID)).collect();
+        events.iter().flat_map(|event| worker_events(parse_value(event))).collect();
     let id = "toolu_01RoL4SGHmKKGragXFts7H5p";
     let answer = "1. `touch tier2-asked.txt` - ran (completed with no output).";
     let expected = vec![
         WorkerEvent::Init {
             session_id: "a3b57c79-73b3-485d-8511-c5ae9b1cdac5".to_owned(),
-            pid: PID,
             model: "claude-haiku-5-5".to_owned(),
             tools: vec!["Bash".to_owned()],
             mcp_servers: vec!["eileen:connected".to_owned()],
@@ -297,7 +294,7 @@ fn the_steer_run_s_second_turn_starts_with_init_again() {
 fn an_unknown_type_is_unknown() {
     let line = parse(br#"{"type":"surprise","detail":1}"#, &Redactor::new());
     assert_eq!(line, Line::Unknown { kind: "surprise".to_owned() }, "an unknown type");
-    assert!(worker_events(line, PID).is_empty(), "it gives no worker event");
+    assert!(worker_events(line).is_empty(), "it gives no worker event");
     let long = format!(r#"{{"type":"{}"}}"#, "x".repeat(500));
     let Line::Unknown { kind } = parse(long.as_bytes(), &Redactor::new()) else {
         panic!("a long unknown type is still unknown")
@@ -316,7 +313,7 @@ fn an_over_long_line_is_malformed_before_parsing() {
     let line = parse(over.as_bytes(), &Redactor::new());
     let line_len = u32::try_from(over.len()).unwrap();
     assert!(matches!(line, Line::Malformed { line_len: len, .. } if len == line_len), "{line:?}");
-    assert_eq!(worker_events(line, PID), [WorkerEvent::Malformed { line_len }], "one event");
+    assert_eq!(worker_events(line), [WorkerEvent::Malformed { line_len }], "one event");
 }
 
 #[test]
@@ -342,14 +339,14 @@ fn invalid_lines_are_malformed_with_their_length() {
 #[test]
 fn a_skill_call_becomes_skill_invoked() {
     let line = br#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"Skill","input":{"skill":"eileen-learned:resolve-goto-offset","args":"15:30"}}]}}"#;
-    let events = worker_events(parse(line, &Redactor::new()), PID);
+    let events = worker_events(parse(line, &Redactor::new()));
     let expected = WorkerEvent::SkillInvoked {
         name: "eileen-learned:resolve-goto-offset".to_owned(),
         args: untrusted("15:30"),
     };
     assert_eq!(events, [expected], "the Skill call, and no tool use beside it");
     let unnamed = br#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_2","name":"Skill","input":{}}]}}"#;
-    let events = worker_events(parse(unnamed, &Redactor::new()), PID);
+    let events = worker_events(parse(unnamed, &Redactor::new()));
     assert!(matches!(&events[..], [WorkerEvent::ToolUse { .. }]), "no skill named: {events:?}");
     let long = json!({ "type": "assistant", "message": { "content": [
         { "type": "tool_use", "id": "toolu_3", "name": "Skill",
@@ -377,7 +374,7 @@ fn narration_lines_are_split_from_text() {
         blocks, expected,
         "text and narration, in order; an empty narration line is dropped"
     );
-    let events = worker_events(Line::Assistant(blocks), PID);
+    let events = worker_events(Line::Assistant(blocks));
     assert!(
         matches!(events[1], WorkerEvent::Narration { .. }),
         "narration reaches the worker events"
@@ -522,7 +519,7 @@ fn an_auth_failure_in_the_result_becomes_auth_failed() {
         ("Not logged in \u{b7} Please run /login", None),
         ("API Error: something went wrong", Some(401)),
     ] {
-        let events = worker_events(parse_value(&failed(text, status)), PID);
+        let events = worker_events(parse_value(&failed(text, status)));
         let [WorkerEvent::AuthFailed { message }, WorkerEvent::TurnDone { is_error: true, .. }] =
             &events[..]
         else {
@@ -532,7 +529,7 @@ fn an_auth_failure_in_the_result_becomes_auth_failed() {
     }
     let answer = json!({ "type": "result", "subtype": "success", "is_error": false, "num_turns": 1,
                          "result": "Failed to authenticate with the registry, so I stopped." });
-    let events = worker_events(parse_value(&answer), PID);
+    let events = worker_events(parse_value(&answer));
     assert!(
         matches!(&events[..], [WorkerEvent::TurnDone { .. }]),
         "an answer is no failure: {events:?}"
@@ -570,7 +567,7 @@ fn rate_limit_events_become_one_window_each() {
     let long = event(json!({ "status": "allowed", "rateLimitType": "w".repeat(500) }));
     let Line::Unknown { kind } = parse_value(&long) else { panic!("an unknown window") };
     assert_eq!(kind.len(), "rate_limit_event/".len() + MAX_KIND_BYTES, "its name is cut");
-    assert!(worker_events(Line::RateLimit(five), PID).is_empty(), "the worker mapping waits");
+    assert!(worker_events(Line::RateLimit(five)).is_empty(), "the worker mapping waits");
     let at = BrainAt { which: BrainSlot::Primary, instance: 3, turn: None };
     assert!(brain_events(Line::RateLimit(five), at).is_empty(), "and so does the brain's");
 }
@@ -609,7 +606,7 @@ fn partial_text_reaches_the_brain_and_not_the_worker() {
         "event": { "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "Sure" } } });
     let line = parse_value(&delta);
     assert_eq!(line, Line::TextDelta(untrusted("Sure")), "a text delta");
-    assert!(worker_events(line.clone(), PID).is_empty(), "the worker waits for the whole message");
+    assert!(worker_events(line.clone()).is_empty(), "the worker waits for the whole message");
     let turn = TurnId::from_parts(1, 2);
     let at = BrainAt { which: BrainSlot::Spare, instance: 9, turn: Some(turn) };
     let spoken = BrainEvent::TextDelta { instance: 9, turn, text: untrusted("Sure") };
@@ -661,5 +658,98 @@ fn the_stdio_run_carries_a_can_use_tool_request() {
 fn the_subagent_constant_names_both_spellings() {
     // system/init lists the tool as Task, and the model calls it Agent (section 2.5 of the
     // approval contract report), so both are disallowed by name.
-    assert_eq!(crate::SUBAGENT_TOOLS, ["Task", "Agent"], "both spellings");
+    assert_eq!(crate::SUBAGENT_TOOLS[..2], ["Task", "Agent"], "both spellings");
+}
+
+/// The documented shape (headless documentation, "Handle API retries", read 2026-12-13), until
+/// a recorded run replaces it.
+#[test]
+fn an_api_retry_line_is_typed_and_gives_no_event_of_its_own() {
+    let line = br#"{"type":"system","subtype":"api_retry","attempt":2,"max_retries":10,"retry_delay_ms":4000,"error_status":529,"error":"overloaded","uuid":"u","session_id":"s"}"#;
+    let parsed = parse(line, &Redactor::new());
+    let expected = ApiRetry {
+        attempt: 2,
+        max_retries: 10,
+        retry_delay_ms: 4000,
+        error_status: Some(529),
+        cause: RetryCause::Overloaded,
+    };
+    assert_eq!(parsed, Line::ApiRetry(expected), "every field read");
+    assert!(worker_events(parsed.clone()).is_empty(), "no worker event until WP3 proposes one");
+    let at =
+        BrainAt { which: BrainSlot::Primary, instance: 1, turn: Some(TurnId::from_parts(1, 1)) };
+    assert!(brain_events(parsed, at).is_empty(), "nor a brain event");
+}
+
+#[test]
+fn every_documented_retry_cause_is_named_and_others_are_kept_short() {
+    let causes = [
+        ("authentication_failed", RetryCause::AuthenticationFailed),
+        ("oauth_org_not_allowed", RetryCause::OauthOrgNotAllowed),
+        ("account_on_hold", RetryCause::AccountOnHold),
+        ("billing_error", RetryCause::BillingError),
+        ("rate_limit", RetryCause::RateLimit),
+        ("overloaded", RetryCause::Overloaded),
+        ("invalid_request", RetryCause::InvalidRequest),
+        ("model_not_found", RetryCause::ModelNotFound),
+        ("server_error", RetryCause::ServerError),
+        ("max_output_tokens", RetryCause::MaxOutputTokens),
+        ("cloud_credential_error", RetryCause::CloudCredentialError),
+        ("unknown", RetryCause::Unknown),
+    ];
+    for (name, cause) in causes {
+        let line = json!({"type": "system", "subtype": "api_retry", "attempt": 1,
+            "max_retries": 3, "retry_delay_ms": 0, "error_status": null, "error": name});
+        let Line::ApiRetry(retry) = parse(line.to_string().as_bytes(), &Redactor::new()) else {
+            panic!("{name}: an api_retry line")
+        };
+        assert_eq!(retry.cause, cause, "{name}");
+        assert_eq!(retry.error_status, None, "{name}: no HTTP response");
+    }
+}
+
+#[test]
+fn a_new_retry_cause_is_kept_short_and_a_missing_one_is_unknown() {
+    let retry = |cause: Value| {
+        let line = json!({"type": "system", "subtype": "api_retry", "attempt": 1,
+            "max_retries": 3, "retry_delay_ms": 0, "error": cause});
+        let Line::ApiRetry(retry) = parse(line.to_string().as_bytes(), &Redactor::new()) else {
+            panic!("an api_retry line")
+        };
+        retry.cause
+    };
+    let long = "x".repeat(MAX_KIND_BYTES * 2);
+    assert_eq!(retry(json!(long)), RetryCause::Other("x".repeat(MAX_KIND_BYTES)), "cut");
+    let wide = "\u{e9}".repeat(MAX_KIND_BYTES);
+    let RetryCause::Other(cut) = retry(json!(wide)) else { panic!("a new cause") };
+    assert!(cut.len() <= MAX_KIND_BYTES && wide.starts_with(&cut), "cut on a character");
+    assert_eq!(retry(Value::Null), RetryCause::Unknown, "no category");
+    assert_eq!(retry(json!(7)), RetryCause::Unknown, "a category that is not text");
+}
+
+#[test]
+fn a_retry_without_each_count_is_malformed_and_large_numbers_saturate() {
+    let base = json!({"type": "system", "subtype": "api_retry", "attempt": 1,
+        "max_retries": 3, "retry_delay_ms": 0, "error": "overloaded"});
+    for (key, bad) in [
+        ("attempt", Value::Null),
+        ("max_retries", Value::Null),
+        ("retry_delay_ms", Value::Null),
+        ("attempt", json!(-1)),
+        ("attempt", json!(1.5)),
+        ("attempt", json!("two")),
+    ] {
+        let mut line = base.clone();
+        line[key] = bad.clone();
+        let parsed = parse(line.to_string().as_bytes(), &Redactor::new());
+        assert!(matches!(parsed, Line::Malformed { .. }), "{key} = {bad}");
+    }
+    let mut line = base;
+    line["attempt"] = json!(u64::MAX);
+    line["error_status"] = json!(70_000);
+    let Line::ApiRetry(retry) = parse(line.to_string().as_bytes(), &Redactor::new()) else {
+        panic!("an api_retry line with large numbers")
+    };
+    assert_eq!(retry.attempt, u32::MAX, "the attempt saturates");
+    assert_eq!(retry.error_status, None, "a status outside u16 is none");
 }

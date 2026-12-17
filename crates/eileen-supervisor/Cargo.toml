@@ -14,6 +14,8 @@ owns = "WP0"
 unsafe = "ffi"
 
 [dependencies]
+# The job registry's keys: a Claude session's id or a sidecar's.
+eileen-contracts.workspace = true
 eileen-rt.workspace = true
 # Named threads: the detached spawn's reaper on Unix, the fork thread on Linux, and the stderr
 # reader on Windows.

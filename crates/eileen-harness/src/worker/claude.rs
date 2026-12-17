@@ -38,7 +38,7 @@ use std::process::ExitStatus;
 use std::sync::Arc;
 use std::time::Duration;
 
-use eileen_contracts::harness::{SessionSpec, SessionToken};
+use eileen_contracts::harness::{SessionSpec, SessionToken, WorkerRefusal};
 use eileen_contracts::ids::WorkerSessionId;
 use eileen_supervisor::watch::with_deadline;
 use eileen_supervisor::{Child, ChildClass, ChildSpec, spawn};
@@ -71,9 +71,11 @@ const KEPT_LINE_CAPACITY: usize = 64 * 1024;
 /// How long `start` waits between two `mcp_status` requests while `eileen` is still pending.
 const STATUS_POLL: Duration = Duration::from_millis(250);
 
-/// The shared driver passes on checked lines and exactly one exit per started session.
+/// The shared driver passes on checked lines and exactly one exit per started session, with
+/// the refusal of an init it held back just before that exit.
 pub(crate) enum Output {
-    Line { line: Line, pid: u32 },
+    Line(Line),
+    Refused(WorkerRefusal),
     Exited { code: Option<i32> },
 }
 
@@ -87,12 +89,14 @@ pub(crate) struct ClaudeSession {
     session: Option<Session>,
     /// A dropped call must lose neither the process nor the deadline for its exit.
     ending: Option<Ending>,
+    /// Set before awaiting the kill so a dropped read cannot lose the reason for the exit.
+    refusal: Option<WorkerRefusal>,
     exit: Option<Exit>,
 }
 
 impl ClaudeSession {
     pub(crate) const fn new() -> Self {
-        Self { session: None, ending: None, exit: None }
+        Self { session: None, ending: None, refusal: None, exit: None }
     }
 
     pub(crate) const fn running(&self) -> bool {
@@ -102,6 +106,7 @@ impl ClaudeSession {
     /// Finish a stopped worker before discarding its exit with the worker's unread blocks.
     pub(super) async fn discard_exit(&mut self) {
         self.finish_ending().await;
+        self.refusal = None;
         self.exit = None;
     }
 
@@ -161,25 +166,23 @@ impl ClaudeSession {
         if let Some(session) = &self.session {
             tracing::warn!(name: names::WORKER_REFUSED, ws_id = %session.id, reason = %reason);
         }
-        // FIXME(#5): `wp3/worker-ready` queues `WorkerEvent::Refused` with the reason before the
-        // `Exited` (section 3.3.8), so the core fails the job with the refusal's sentence or
-        // starts it again with memory off (section 3.3.3).
         self.kill().await;
     }
 
     /// Handles control replies and validates every init before the driver sees the line.
     async fn on_line(&mut self, line: Line) -> Option<Output> {
         let session = self.session.as_mut()?;
-        let pid = session.process.pid;
         match line {
             Line::Init(init) => {
                 abandon_open(session);
-                if let Err(reason) = check_init(&init) {
-                    self.refuse(reason).await;
+                if let Err(refusal) = check_init(&init) {
+                    // Set before awaiting the kill so a dropped read cannot lose the reason.
+                    self.refusal = Some(refusal);
+                    self.refuse(super::refusal_error(refusal)).await;
                     return None;
                 }
                 session.init = Some((*init).clone());
-                Some(Output::Line { line: Line::Init(init), pid })
+                Some(Output::Line(Line::Init(init)))
             }
             Line::Control(Message::Response { request_id, error }) => {
                 let fault = match session.requests.settle(&request_id, error) {
@@ -204,9 +207,10 @@ impl ClaudeSession {
             | Line::HookStarted(_)
             | Line::HookResponse(..)
             | Line::PermissionDenied(_)
+            | Line::ApiRetry(_)
             | Line::Result(_)
             | Line::Unknown { .. }
-            | Line::Malformed { .. }) => Some(Output::Line { line, pid }),
+            | Line::Malformed { .. }) => Some(Output::Line(line)),
         }
     }
 
@@ -278,6 +282,9 @@ impl ClaudeSession {
     ) -> Option<Output> {
         loop {
             self.finish_ending().await;
+            if let Some(reason) = self.refusal.take() {
+                return Some(Output::Refused(reason));
+            }
             if let Some(Exit { code }) = self.exit.take() {
                 return Some(Output::Exited { code });
             }
@@ -730,12 +737,12 @@ fn register_tokens(
 
 /// Whether a session may run on: `eileen` connected (section 2.5) and no auto-memory folder
 /// reported (D77: every session runs with vendor memory off until the memory gate passes).
-fn check_init(init: &Init) -> Result<(), DriverError> {
+fn check_init(init: &Init) -> Result<(), WorkerRefusal> {
     if !init.connected(EILEEN_SERVER) {
-        return Err(DriverError::EileenNotConnected);
+        return Err(WorkerRefusal::EileenNotConnected);
     }
     if init.memory_path.is_some() {
-        return Err(DriverError::MemoryPathReported);
+        return Err(WorkerRefusal::MemoryPathReported);
     }
     Ok(())
 }

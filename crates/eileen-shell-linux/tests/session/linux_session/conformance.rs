@@ -18,8 +18,7 @@ use eileen_dbus_linux::session_bus;
 use eileen_dbus_linux::testing::{next_message, ready_now, round_trip};
 use eileen_shell_linux::LinuxShell;
 use zbus::message::Type;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue};
-use zbus::{MatchRule, MessageStream};
+use zbus::{MatchRule, MessageStream, OwnedObjectPath, OwnedVariant};
 
 use super::keep_awake::locks_of_this_process;
 use super::{LOGIND, MANAGER, MANAGER_PATH, Session, shell};
@@ -43,7 +42,8 @@ const NO_SCREENSAVER: &str = "a display hold: nothing owns org.freedesktop.Scree
 
 /// A `Notify` call's arguments: app name, replaced id, icon, summary, body, actions, hints and
 /// timeout.
-type Notify = (String, u32, String, String, String, Vec<String>, HashMap<String, OwnedValue>, i32);
+type Notify =
+    (String, u32, String, String, String, Vec<String>, HashMap<String, OwnedVariant>, i32);
 
 /// `LinuxShell` on the session's real buses, and what the test's own connections see.
 struct RealServices {
@@ -73,11 +73,11 @@ impl RealServices {
                 .await
                 .unwrap();
             let path: OwnedObjectPath = reply.body().deserialize().unwrap();
-            let lock = signal(path.as_str(), SESSION).member("Lock").unwrap().build();
+            let lock = signal(path.as_str(), SESSION).member("Lock").build().unwrap();
             let locks = MessageStream::for_match_rule(lock, system, None).await.unwrap();
             let changed = signal(MANAGER_PATH, "org.freedesktop.DBus.Properties");
-            let changed = changed.member("PropertiesChanged").unwrap().arg(0, MANAGER).unwrap();
-            let inhibitors = MessageStream::for_match_rule(changed.build(), system, None).await;
+            let changed = changed.member("PropertiesChanged").arg(0, MANAGER).build().unwrap();
+            let inhibitors = MessageStream::for_match_rule(changed, system, None).await;
             (path, monitor().await, locks, inhibitors.unwrap())
         });
         let (notifies, locks, inhibitors) = (Some(notifies), Some(locks), Some(inhibitors));
@@ -88,8 +88,7 @@ impl RealServices {
 
 /// A rule for logind's signals from `path` on `interface`.
 fn signal<'p>(path: &'p str, interface: &'static str) -> zbus::match_rule::Builder<'p> {
-    let rule = MatchRule::builder().msg_type(Type::Signal).sender(LOGIND).unwrap();
-    rule.path(path).unwrap().interface(interface).unwrap()
+    MatchRule::builder().msg_type(Type::Signal).sender(LOGIND).path(path).interface(interface)
 }
 
 /// Sets the locked hint of the logind session at `path`, as its screen locker does.
@@ -108,8 +107,8 @@ async fn locked_hint(
 /// monitor for them alone: the bus sends it a copy of each, and `last_toast` waits for the next.
 async fn monitor() -> MessageStream {
     let monitor = session_bus().await.unwrap();
-    let rule = MatchRule::builder().msg_type(Type::MethodCall).interface(NOTIFICATIONS).unwrap();
-    let rule = rule.member("Notify").unwrap().build();
+    let rule = MatchRule::builder().msg_type(Type::MethodCall).interface(NOTIFICATIONS);
+    let rule = rule.member("Notify").build().unwrap();
     let proxy = zbus::fdo::MonitoringProxy::new(&monitor).await.unwrap();
     proxy.become_monitor(&[rule], 0).await.unwrap();
     MessageStream::from(&monitor)

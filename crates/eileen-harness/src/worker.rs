@@ -7,13 +7,14 @@ use std::collections::VecDeque;
 use std::future::{Future, ready};
 use std::sync::Arc;
 
-use eileen_contracts::harness::{JobBinding, SessionSpec, WorkerCmd, WorkerEvent};
+use eileen_contracts::harness::{JobBinding, SessionSpec, WorkerCmd, WorkerEvent, WorkerRefusal};
 use eileen_contracts::ids::WorkerSessionId;
 use eileen_contracts::jobs::Route;
 use eileen_contracts::speech::LanguageSupport;
 use eileen_trace::Redactor;
 
 use self::claude::{ClaudeSession, Output};
+use crate::session::endpoints::StartError;
 use crate::stream::{self, Line};
 use crate::{DriverError, HarnessConfig};
 
@@ -31,7 +32,8 @@ pub trait WorkerDriver: Send {
     /// Gives a started session its job: the first user turn.
     fn bind(&mut self, binding: JobBinding)
     -> impl Future<Output = Result<(), DriverError>> + Send;
-    /// Sends a command to the session.
+    /// Sends a command to the session. For Claude, sending `Start` reports the start result
+    /// through `next_event`. Calling `start` directly returns the result instead.
     fn send(&mut self, cmd: WorkerCmd) -> impl Future<Output = Result<(), DriverError>> + Send;
     /// The next event; `None` once the session has ended and every event was delivered.
     /// Cancel-safe: a call dropped before it answers (in a `select!`, say) loses no event and
@@ -57,7 +59,8 @@ pub struct ClaudeWorker {
     cli: ClaudeSession,
     bound: bool,
     gave_init: bool,
-    /// At most one stdout line's blocks, drained before the next line is read.
+    /// One start result (at most two events) or one stdout line's blocks, drained before
+    /// the next line is read.
     pending: VecDeque<WorkerEvent>,
 }
 
@@ -96,7 +99,6 @@ impl WorkerDriver for ClaudeWorker {
         let pid = self.cli.start(&spec, &self.cfg, &self.redactor).await?;
         self.bound = false;
         self.gave_init = false;
-        // FIXME(#5) The core binds on Ready once wp3/worker-ready adds it (section 3.3.8).
         Ok(WorkerSession { session: spec.session, pid })
     }
 
@@ -114,7 +116,15 @@ impl WorkerDriver for ClaudeWorker {
 
     async fn send(&mut self, cmd: WorkerCmd) -> Result<(), DriverError> {
         match cmd {
-            WorkerCmd::Start(spec) => self.start(*spec).await.map(drop),
+            WorkerCmd::Start(spec) => {
+                // A duplicate command must not report the live worker as having exited.
+                match self.start(*spec).await {
+                    Ok(session) => self.pending.push_back(WorkerEvent::Ready { pid: session.pid }),
+                    Err(DriverError::AlreadyStarted) => return Err(DriverError::AlreadyStarted),
+                    Err(error) => self.pending.extend(StartError::Driver(error).events()),
+                }
+                Ok(())
+            }
             WorkerCmd::Bind(binding) => self.bind(binding).await,
             WorkerCmd::Prompt { text } => {
                 if !self.cli.running() {
@@ -147,14 +157,15 @@ impl WorkerDriver for ClaudeWorker {
             }
             match self.cli.next(&self.redactor, None).await? {
                 Output::Exited { code } => return Some(WorkerEvent::Exited { code }),
-                Output::Line { line, pid } => {
+                Output::Refused(reason) => return Some(WorkerEvent::Refused { reason }),
+                Output::Line(line) => {
                     if matches!(line, Line::Init(_)) {
                         if self.gave_init {
                             continue;
                         }
                         self.gave_init = true;
                     }
-                    self.pending.extend(stream::worker_events(line, pid));
+                    self.pending.extend(stream::worker_events(line));
                 }
             }
         }
@@ -188,6 +199,14 @@ fn first_turn(binding: &JobBinding) -> Result<String, DriverError> {
         }
     }
     Ok(text)
+}
+
+/// The error a worker's refusal is logged with.
+const fn refusal_error(refusal: WorkerRefusal) -> DriverError {
+    match refusal {
+        WorkerRefusal::EileenNotConnected => DriverError::EileenNotConnected,
+        WorkerRefusal::MemoryPathReported => DriverError::MemoryPathReported,
+    }
 }
 
 /// Declares a worker driver for a designed slot, whose every call answers `$error`

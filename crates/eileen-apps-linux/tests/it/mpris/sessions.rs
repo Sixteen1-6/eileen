@@ -14,7 +14,7 @@ use eileen_dbus_linux::{METHOD_TIMEOUT, next};
 use tokio::time::Instant;
 use zbus::MessageStream;
 use zbus::message::Type;
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::{OwnedObjectPath, Variant};
 
 use super::fake::{
     Call, FLOAT, FULL, Gate, OBJECT, ODD, Player, SilentRoot, TRACK, calls, float_player,
@@ -137,11 +137,11 @@ async fn a_reply_that_is_not_a_property_map_is_left_out() {
 }
 
 /// The `Player` properties of a paused player that can play.
-fn can_play() -> HashMap<&'static str, Value<'static>> {
+fn can_play() -> HashMap<&'static str, Variant<'static>> {
     HashMap::from([
-        ("PlaybackStatus", Value::from("Paused")),
-        ("CanControl", Value::from(true)),
-        ("CanPlay", Value::from(true)),
+        ("PlaybackStatus", Variant::from("Paused")),
+        ("CanControl", Variant::from(true)),
+        ("CanPlay", Variant::from(true)),
     ])
 }
 
@@ -150,7 +150,7 @@ fn can_play() -> HashMap<&'static str, Value<'static>> {
 /// answers `NoReply` for it. Runs until the player quits, then never returns.
 async fn serve_until_quit(
     player: &zbus::Connection,
-    mut answer: impl FnMut(&str) -> Option<HashMap<&'static str, Value<'static>>>,
+    mut answer: impl FnMut(&str) -> Option<HashMap<&'static str, Variant<'static>>>,
 ) {
     let mut calls = MessageStream::from(player);
     while let Some(call) = next(&mut calls).await {

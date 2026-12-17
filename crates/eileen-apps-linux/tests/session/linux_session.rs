@@ -17,7 +17,7 @@ use eileen_apps_linux::LinuxMedia;
 use eileen_contracts::desktop::sanitize;
 use eileen_contracts::tools::apps::MediaAction;
 use eileen_dbus_linux::{Bridge, session_bus};
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::{OwnedVariant, Variant};
 
 use suite::{MediaStage, Shown};
 use verdict::{Lacks, Verdict};
@@ -71,13 +71,13 @@ impl RealPlayer {
     }
 
     /// One of mpv's properties, read alone with `Get`.
-    fn property(&self, interface: &'static str, name: &'static str) -> OwnedValue {
+    fn property(&self, interface: &'static str, name: &'static str) -> OwnedVariant {
         self.run(|session| async move {
             let reply = session
                 .call_method(Some(MPV), OBJECT, Some(PROPERTIES), "Get", &(interface, name))
                 .await
                 .unwrap();
-            reply.body().deserialize::<OwnedValue>().unwrap()
+            reply.body().deserialize::<OwnedVariant>().unwrap()
         })
     }
 
@@ -115,7 +115,7 @@ impl MediaStage for RealPlayer {
         self.opened = true;
         let status = String::try_from(self.property(PLAYER, "PlaybackStatus")).unwrap();
         let metadata = self.property(PLAYER, "Metadata");
-        let metadata = HashMap::<String, OwnedValue>::try_from(metadata).unwrap();
+        let metadata = HashMap::<String, OwnedVariant>::try_from(metadata).unwrap();
         let title = metadata.get("xesam:title").and_then(|title| text(title)).unwrap_or_default();
         let app = String::try_from(self.property(ROOT, "Identity")).unwrap();
         Ok(Shown {
@@ -150,11 +150,11 @@ impl MediaStage for RealPlayer {
 }
 
 /// The text a metadata value holds, inside any variants around it; `None` for any other value.
-fn text(value: &Value<'_>) -> Option<String> {
-    if let Value::Value(inner) = value {
+fn text(value: &Variant<'_>) -> Option<String> {
+    if let Variant::Variant(inner) = value {
         return text(inner);
     }
-    if let Value::Str(text) = value { Some(text.as_str().to_owned()) } else { None }
+    if let Variant::Str(text) = value { Some(text.as_str().to_owned()) } else { None }
 }
 
 /// Asserts that a case found `expected`, and says in the run's log what the session lacked.

@@ -1,6 +1,7 @@
 //! The minimal core through `Core::step`, with a scripted resolver: the gate, the fast path,
 //! one brain turn and mute. Barge-in is in `barge_in`, one job in `jobs`, many jobs in
-//! `steering`, `fan_out`, `router`, `apps` and `refusals`, and the speech process in `life`.
+//! `steering`, `fan_out`, `router`, `apps` and `refusals`, who a cancel is recorded as in
+//! `cancels`, and the speech process in `life`.
 
 use eileen_contracts::bus::{BusEvent, TurnRoute};
 use eileen_contracts::connectors::{ConnectorManifest, Platform, RunsIn, SidecarEvent, SidecarId};
@@ -12,7 +13,7 @@ use eileen_contracts::hud::{HudState, MicState};
 use eileen_contracts::ids::{
     ConnectorId, Envelope, MonoTime, Personal, SpeakId, TraceCtx, TurnId, Untrusted, WallTime,
 };
-use eileen_contracts::jobs::{Cost, TurnAuthority};
+use eileen_contracts::jobs::{Cost, TurnAuthority, TurnSource};
 use eileen_contracts::record::CoreSnapshotV1;
 use eileen_contracts::speech::{SpeechCmd, TurnEndReason, VoiceEvent};
 use eileen_stdx::rng::CoreRng;
@@ -103,6 +104,22 @@ impl Harness {
 
     fn wait(&mut self, ms: u64) {
         self.now_ms += ms;
+    }
+
+    /// A turn of `text` from `source`, for the sources no input makes yet (a scenario, a job
+    /// event, the owner's Claude session): taken as `Core::step` takes typed text, without the
+    /// HUD's refresh.
+    fn turn_from(&mut self, source: TurnSource, text: &str) -> Vec<Effect> {
+        let now = MonoTime(self.now_ms * 1_000_000);
+        let at = WallTime(AFTERNOON_US + i64::try_from(self.now_ms).unwrap() * 1_000);
+        let mut effects = Vec::new();
+        let core = &mut self.core;
+        let (seq, minted_ms) = (core.seq, core.minted_ms);
+        let rng = &mut self.rng;
+        let mut cx = crate::Cx { now, at, rng, effects: &mut effects, seq, minted_ms };
+        core.typed(&mut cx, text, source);
+        (core.seq, core.minted_ms) = (cx.seq, cx.minted_ms);
+        effects.into_iter().map(|e| e.body).filter(|e| !matches!(e, Effect::Hud(_))).collect()
     }
 
     /// The user says `text` as a whole turn; returns the effects of its end of turn.
@@ -206,6 +223,11 @@ fn cli(text: &str) -> Input {
     Input::User(UserInput::Cli { text: Personal::new(text.to_owned()) })
 }
 
+/// Text typed in Eileen's own UI.
+fn typed(text: &str) -> Input {
+    Input::User(UserInput::Typed { text: Personal::new(text.to_owned()) })
+}
+
 /// Starts a brain turn for `text` and returns it.
 fn ask_brain(h: &mut Harness, text: &str) -> TurnId {
     let effects = h.say(text);
@@ -239,8 +261,9 @@ fn a_core_resumes_muted_with_its_counters() {
         effects.contains(&Effect::Audio(AudioCmd::SetCapture(true))),
         "unmuting starts capture"
     );
-    // The first step also starts speech: `Start`, its load deadline and the HUD's state.
-    assert_eq!(h.core.snapshot().counters.get("effect_seq"), Some(&46), "seq continues from 40");
+    // The first step also turns capture off, for the mute the snapshot held, and starts speech:
+    // `Start`, its load deadline and the HUD's state.
+    assert_eq!(h.core.snapshot().counters.get("effect_seq"), Some(&47), "seq continues from 40");
 }
 
 #[test]
@@ -412,6 +435,35 @@ fn mute_stops_capture_and_nothing_is_spoken_while_muted() {
 }
 
 #[test]
+fn a_core_restarted_muted_turns_capture_off_on_its_first_step() {
+    let mut h = Harness::new();
+    h.step(Input::User(UserInput::SetMute(true)));
+    let snapshot = h.core.snapshot();
+    assert!(snapshot.muted, "the snapshot holds the mute");
+    // A new process, whose audio component captures until the core turns capture off.
+    let mut h = Harness::booting(CoreConfig::default(), Vec::new());
+    h.core = Core::new(CoreConfig::default(), ports(Vec::new()), Some(snapshot));
+    let first = h.step(Input::Playback(PlaybackEvent::DeviceChanged));
+    assert!(first.contains(&Effect::Audio(AudioCmd::SetCapture(false))), "{first:?}");
+    assert!(
+        !first.iter().any(|effect| matches!(
+            effect,
+            Effect::Emit(BusEvent::MuteChanged { .. }) | Effect::Audio(AudioCmd::Earcon(_))
+        )),
+        "the mute did not change, so nothing announces it: {first:?}"
+    );
+    let later = h.step(Input::Playback(PlaybackEvent::DeviceChanged));
+    assert!(!later.contains(&Effect::Audio(AudioCmd::SetCapture(false))), "once: {later:?}");
+    assert!(h.core.turns().muted(), "still muted");
+
+    let (_, first) = Harness::resumed(Harness::new().core.snapshot());
+    assert!(
+        !first.contains(&Effect::Audio(AudioCmd::SetCapture(false))),
+        "a core restarted unmuted leaves capture on: {first:?}"
+    );
+}
+
+#[test]
 fn saying_mute_mutes() {
     let mut h = Harness::new();
     let effects = h.say("Eileen, mute");
@@ -554,6 +606,7 @@ fn safety_commands_not_built_yet_are_answered_and_never_reach_the_brain() {
 mod apps;
 mod barge_in;
 mod calls;
+mod cancels;
 mod fan_out;
 mod jobs;
 mod life;

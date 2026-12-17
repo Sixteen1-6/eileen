@@ -8,6 +8,7 @@
 //! - Every session gets `--setting-sources ""` with its own settings file and
 //!   `--strict-mcp-config` with its own MCP config, both under `<data_dir>/run/<session>/`, so
 //!   nothing of the user's own Claude settings, MCP servers or connectors loads.
+//! - `--model` carries only a full id, which [`crate::models`] resolves from the config's alias.
 //! - The brain's prompt replaces the CLI's default one (`--system-prompt`, section 2.3); a
 //!   worker's is appended to it (`--append-system-prompt`, section 2.5).
 //! - `--tools` names the kind's built-in tools (none for the brain), `--disallowedTools` names
@@ -37,10 +38,11 @@ use eileen_contracts::harness::{Effort, EnvPolicy, SessionSpec};
 use eileen_contracts::jobs::{JobKind, Toolset};
 use serde_json::{Map, Value, json};
 
-pub(crate) use self::env::worker_env;
 pub use self::env::{
     BRAIN_ALLOWLIST, HostEnv, PASS_THROUGH, SessionEnv, is_denylisted, mcp_tool_timeout_ms,
 };
+pub(crate) use self::env::{probe_env, worker_env};
+use crate::models::is_full_id;
 use crate::{HarnessConfig, SUBAGENT_TOOLS};
 
 /// Every flag Eileen passes to `claude` that `claude --help` lists. The nightly CLI drift job
@@ -185,6 +187,10 @@ pub enum SessionError {
     /// them from its own environment, which holds Eileen's tokens.
     #[error("an MCP server's command or arguments hold a $")]
     ExpandableMcpArg,
+    /// The spec's model is not a full id, so the command line would carry an alias or a name,
+    /// whose meaning can change between CLI builds (section 2.3, [`crate::models`]).
+    #[error("the session's model is not a resolved full id")]
+    ModelNotResolved,
 }
 
 /// Builds what the session in `spec` spawns with.
@@ -195,6 +201,9 @@ pub fn session_files(
 ) -> Result<SessionFiles, SessionError> {
     if !cfg.data_dir.is_absolute() {
         return Err(SessionError::RelativeDataDir);
+    }
+    if !is_full_id(&spec.model) {
+        return Err(SessionError::ModelNotResolved);
     }
     check_endpoints(spec)?;
     let brain = is_brain(spec);
@@ -441,16 +450,20 @@ fn mcp_config(
         ShimRole::Session => args.push("session".to_owned()),
         ShimRole::Dev => args.push("dev".to_owned()),
     }
-    let mut servers = Map::new();
-    servers.insert(
-        EILEEN_SERVER.to_owned(),
-        json!({
-            "type": "stdio",
-            "command": shim,
-            "args": args,
-            "env": { (env::SHIM_TOKEN): format!("${{{}}}", env::SHIM_TOKEN) },
-        }),
+    let mut eileen = Map::new();
+    eileen.insert("type".to_owned(), json!("stdio"));
+    eileen.insert("command".to_owned(), json!(shim));
+    eileen.insert("args".to_owned(), json!(args));
+    eileen.insert(
+        "env".to_owned(),
+        json!({ (env::SHIM_TOKEN): format!("${{{}}}", env::SHIM_TOKEN) }),
     );
+    if is_brain(spec) {
+        // Tool search must never hide the brain's tools behind a search step (section 3.3.8).
+        eileen.insert("alwaysLoad".to_owned(), Value::Bool(true));
+    }
+    let mut servers = Map::new();
+    servers.insert(EILEEN_SERVER.to_owned(), Value::Object(eileen));
     let mut rungs = BTreeMap::new();
     if is_brain(spec) && !spec.extra_mcp_servers.is_empty() {
         return Err(SessionError::BrainExtraServer);

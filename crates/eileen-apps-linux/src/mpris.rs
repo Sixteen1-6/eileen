@@ -46,7 +46,7 @@ use tokio::time::{Instant, timeout_at};
 use zbus::Connection;
 use zbus::names::{OwnedUniqueName, WellKnownName};
 use zbus::proxy::CacheProperties;
-use zbus::zvariant::{ObjectPath, OwnedObjectPath};
+use zbus::{ObjectPath, OwnedObjectPath};
 
 use self::value::{Playback, Properties, app_name, can, media_state, micros_of};
 pub use self::watch::{MprisEvent, MprisWatch};
@@ -98,8 +98,7 @@ const CANNOT_SEEK: &str = "the player cannot seek";
 /// The `Player` interface's methods that [`MprisSessions::control`] calls.
 #[zbus::proxy(
     interface = "org.mpris.MediaPlayer2.Player",
-    default_path = "/org/mpris/MediaPlayer2",
-    gen_blocking = false
+    default_path = "/org/mpris/MediaPlayer2"
 )]
 trait Player {
     /// Starts or resumes playback.
@@ -227,8 +226,9 @@ impl MprisSessions {
     ///   existed (the `MediaSessions` conformance suite's rule); a session that is not an MPRIS
     ///   player's bus name is [`DbusError::Invalid`]. A player has left when the bus answers a
     ///   call in its place and then confirms that its connection is gone: an error the player
-    ///   sends itself keeps its meaning whatever its name, and so does a failure of the
-    ///   connection to the bus.
+    ///   sends itself keeps its meaning whatever its name, but for a `ServiceUnknown` or
+    ///   `NoReply`, which zbus does not tell from the bus's, once the player has left too; a
+    ///   failure of the connection to the bus keeps its meaning.
     ///
     /// It returns once the player has answered. That the player acted shows in the next change
     /// a [`MprisWatch`] reports, as an action is confirmed on Windows (BUILD.md section 2.7).
@@ -248,7 +248,6 @@ impl MprisSessions {
         let failed = |error: zbus::Error| DbusError::from_zbus(PLAYER_CALL, &error);
         let proxy = PlayerProxy::builder(&self.conn)
             .destination(&owner)
-            .map_err(failed)?
             .cache_properties(CacheProperties::No)
             .build()
             .await
@@ -280,23 +279,34 @@ impl MprisSessions {
 /// the player's place when the player has left: `ServiceUnknown` when it left before the call
 /// reached it, `NoReply` when it left with the call unanswered. Such an answer is [`GONE`] once
 /// the bus confirms that `owner`, a unique name and so never reused, has no connection; any
-/// other error keeps its meaning: the player's own, whatever its name, a failure of the
-/// connection to the bus, and the bus's own errors for a player still there.
+/// other error keeps its meaning: the player's own, whatever its name (but those two, once it has
+/// left), a failure of the connection to the bus, and the bus's own errors for a player still
+/// there.
 async fn player_error(
     conn: &Connection,
     owner: &OwnedUniqueName,
     error: &zbus::Error,
 ) -> DbusError {
     let meaning = DbusError::from_zbus(PLAYER_CALL, error);
-    let zbus::Error::MethodError(_, _, reply) = error else {
-        return meaning;
-    };
-    let from_bus = reply.header().sender().is_some_and(|sender| sender.as_str() == BUS);
-    if from_bus && matches!(name_owner(conn, owner.as_str()).await, Ok(None)) {
+    if answered_in_its_place(error) && matches!(name_owner(conn, owner.as_str()).await, Ok(None)) {
         GONE
     } else {
         meaning
     }
+}
+
+/// Whether `error` can be the bus's answer in a player's place. zbus reads a reply whose name its
+/// `fdo` module defines, `ServiceUnknown` and `NoReply` among them, as `Error::FDO`, which keeps
+/// neither the reply nor its sender, so either of those two counts as the bus's; any other reply
+/// is `Error::MethodError`, whose sender says whether the bus sent it.
+fn answered_in_its_place(error: &zbus::Error) -> bool {
+    if let zbus::Error::FDO(fdo) = error {
+        return matches!(**fdo, zbus::fdo::Error::ServiceUnknown(_) | zbus::fdo::Error::NoReply(_));
+    }
+    let zbus::Error::MethodError(_, _, reply) = error else {
+        return false;
+    };
+    reply.header().sender().is_some_and(|sender| sender.as_str() == BUS)
 }
 
 /// The call `action` makes on a player whose `Player` properties are `player`, or why it is
@@ -483,32 +493,32 @@ mod tests {
     use eileen_contracts::tools::apps::MediaAction;
     use eileen_dbus_linux::DbusError;
     use tokio::time::{Instant, sleep};
-    use zbus::zvariant::{ObjectPath, OwnedObjectPath, Value};
+    use zbus::{ObjectPath, OwnedObjectPath, Variant};
 
     use super::value::Properties;
     use super::{Call, join_all, plan};
 
-    fn player(entries: Vec<(&str, Value<'static>)>) -> Properties {
+    fn player(entries: Vec<(&str, Variant<'static>)>) -> Properties {
         entries
             .into_iter()
             .map(|(key, value)| (key.to_owned(), value.try_into_owned().unwrap()))
             .collect()
     }
 
-    fn track(length_us: i64) -> Value<'static> {
-        Value::from(std::collections::HashMap::from([
+    fn track(length_us: i64) -> Variant<'static> {
+        Variant::from(std::collections::HashMap::from([
             (
                 "mpris:trackid",
-                Value::ObjectPath(ObjectPath::from_static_str("/org/eileen/Track/1").unwrap()),
+                Variant::ObjectPath(ObjectPath::from_static_str("/org/eileen/Track/1").unwrap()),
             ),
-            ("mpris:length", Value::I64(length_us)),
+            ("mpris:length", Variant::I64(length_us)),
         ]))
     }
 
     #[test]
     fn each_action_makes_its_call() {
         let full = player(vec![
-            ("PlaybackStatus", Value::from("Playing")),
+            ("PlaybackStatus", Variant::from("Playing")),
             ("Metadata", track(240_000_000)),
         ]);
         let id = OwnedObjectPath::try_from("/org/eileen/Track/1").unwrap();
@@ -530,13 +540,13 @@ mod tests {
     #[test]
     fn a_toggle_that_cannot_pause_plays() {
         let paused = player(vec![
-            ("PlaybackStatus", Value::from("Paused")),
-            ("CanPause", Value::Bool(false)),
+            ("PlaybackStatus", Variant::from("Paused")),
+            ("CanPause", Variant::Bool(false)),
         ]);
         assert_eq!(plan(&MediaAction::Toggle, &paused).unwrap(), Call::Play, "Play, not PlayPause");
         let playing = player(vec![
-            ("PlaybackStatus", Value::from("Playing")),
-            ("CanPause", Value::Bool(false)),
+            ("PlaybackStatus", Variant::from("Playing")),
+            ("CanPause", Variant::Bool(false)),
         ]);
         assert!(
             matches!(plan(&MediaAction::Toggle, &playing), Err(DbusError::Refused { .. })),
@@ -546,7 +556,7 @@ mod tests {
 
     #[test]
     fn a_seek_without_a_track_id_moves_from_the_position() {
-        let no_track = player(vec![("Position", Value::I64(20_000_000))]);
+        let no_track = player(vec![("Position", Variant::I64(20_000_000))]);
         assert_eq!(
             plan(&MediaAction::Seek { seconds: 50.0 }, &no_track).unwrap(),
             Call::Seek(30_000_000),

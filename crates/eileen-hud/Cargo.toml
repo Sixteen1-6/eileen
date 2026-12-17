@@ -20,7 +20,16 @@ doc = false
 
 [dependencies]
 clap.workspace = true
+# The HUD protocol's line types (`hud`).
+eileen-contracts.workspace = true
+serde.workspace = true
+# The protocol's lines are JSON.
+serde_json.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+# The layout's draw-list snapshots.
+insta.workspace = true
 
 [lints]
 workspace = true
