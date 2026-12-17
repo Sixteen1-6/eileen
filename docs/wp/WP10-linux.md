@@ -36,8 +36,9 @@ recorded here with its evidence when it holds:
   `SystemMemory` and `MachineProbe` with the power facts (#458), `Apps` and `RecentSources` (#452,
   #487), beside `PathProbe` (#479), whose `handler` cases are unchecked until #460. Against the
   desktop lane's real services the cases of `MediaSessions`, `ShellHost`'s toasts, keep-awake,
-  lock and sign-in entry, `Apps`, `SystemMemory`, `MachineProbe` and `PathProbe` pass (Acceptance
-  records, below, with their runs); the lane runs CI's `RecentSources` stage again, which does not
+  lock and sign-in entry, `Apps`, `SystemMemory`, `MachineProbe` and `PathProbe` give the
+  verdicts their tests expect, many unchecked where the lane lacks a step (Acceptance records,
+  below, with their runs); the lane runs CI's `RecentSources` stage again, which does not
   count as the real service: that waits for an app there that records openings through GTK's
   recent manager. `SecretStore` (#111) has none yet.
 - **L2.** S1-L on Ubuntu 26.04: the real microphone and speakers, mute and tray, one fast-path
@@ -615,7 +616,8 @@ Dependabot's #166 and #207 on 2026-12-16; #290, opened since, closed on 2026-12-
     turns on the `PathProbe` suite's four `handler` cases. It changes 1048 lines of non-test Rust,
     about twice the guide of 500, and its description asks the owner to accept that or to take
     `paths/mime.rs` ahead of it on its own, so it is not queued: the call is the owner's. Its
-    branch builds on #449's last head, 0475851, so it merges `main` in first.
+    branch builds on #449's branch at 0475851, before #449's last merge of `main`, so it merges
+    `main` in first.
   - #457 (`wp10/cli-wire-shell-linux`, draft, into `main`, which it conflicts with in this file):
     the amendment that wires #455's shell component into `eileen run` on Linux, in WP2's
     `eileen-cli` (`wiring.rs`'s `platform_components` and the crate's Linux target table) and one
@@ -773,7 +775,7 @@ the user's later changes, on 2026-12-13. Still open:
 - The callers' deadlines for the file reads and writes, under the file-deadline record below.
   WP0 chose both a deadline parameter and a named helper thread: BUILD.md section 3.4 says so
   since #76, and the owner's #77 (open) changes the signatures. On `main`, `LinuxApps::index` and
-  `LinuxRecent::recent` (and `thumbnail`, with `wp10/recent-thumbnail`) read on a named thread
+  `LinuxRecent::recent` (and `thumbnail`, since #459) read on a named thread
   within `DEFAULT_DEADLINE` (`bounded`, #66, in `eileen-dbus-linux` since #298; `LinuxRecent`
   one read of each kind at a time, through `bounded::OneRead`), and
   `set_run_at_sign_in` writes on the caller's thread with no bound. #116 (into #77) moves the
@@ -781,10 +783,10 @@ the user's later changes, on 2026-12-13. Still open:
   `set_run_at_sign_in` takes the deadline and still writes on the caller's thread, and moves to
   a named helper thread, abandoned past the deadline. `open_url` and `open_uri` take no deadline
   in the trait and keep `DEFAULT_DEADLINE`. `bounded::OneRead` (#307, moved from
-  `eileen-shell-linux` into `eileen-dbus-linux` by `wp10/bounded-one-read`) runs one read of a
+  `eileen-shell-linux` into `eileen-dbus-linux` by #485) runs one read of a
   kind at a time in place of a pool, for the machine's facts, the load's power read, the
   watches' first display counts and `LinuxRecent`'s three reads; the opener's checks have a cap
-  of their own since `wp10/open-check-cap`, four threads (the #66 point below).
+  of their own since #499, four threads (the #66 point below).
 - `MachineProbe` (#307, `wp10/machine-displays`): `watch`'s `Displays` comes from the kernel's
   uevents, so it does not see a monitor turned on or off in the display settings, which changes
   no connector's status and which only the compositor announces (GNOME's `MonitorsChanged` on
@@ -939,8 +941,8 @@ the user's later changes, on 2026-12-13. Still open:
   judges what a dropped subscription's sink took by the time a second subscriber had the change,
   so a break shows unless the dropped watch lags the kept one, while the input watch's reads the
   dropped sink once the kept one has a second edge, caused after it had the first.
-- The `SystemMemory` and `MachineProbe` suites (`wp10/conformance-machine`): `MachineProbe`'s
-  display case is kept on the fixture stage since `wp10/machine-displays`, through the uevent
+- The `SystemMemory` and `MachineProbe` suites (#458): `MachineProbe`'s
+  display case is kept on the fixture stage since #471, through the uevent
   sockets the stage gives the probe, and unchecked on the lane's runner, which cannot plug a
   display in; on the runner's own
   machine the cases that need a battery, a held read, a hidden fact, or a CPU load, hard faults or
@@ -961,21 +963,20 @@ the user's later changes, on 2026-12-13. Still open:
   subscription cannot end it; and a path through a symbolic link under a root is reported as
   written, though the file it names may be outside every root, since nothing is resolved on
   disk.
-- The `Apps` and `RecentSources` suites (#452): `Apps::main_window` answers `Unavailable` on
-  Linux until L2, so its case is unchecked there, the test asserting that; once it is served the
-  case judges it, still unchecked where its stage shows no window (the private bus and the lane
-  both). `RecentSources::thumbnail` is served since `wp10/recent-thumbnail`, and since
-  `wp10/conformance-recent-thumbnail` CI's stage writes the thumbnails its cases ask for into its
-  cache, where `LinuxRecent` keeps them all but the held case: nothing in CI can hold a
-  thumbnail's reads, whose files open without waiting, so only a hung mount would, and the trait
-  gives `thumbnail` no deadline to pass (CS13). The desktop lane's stage cannot ask for a
+- The `Apps` and `RecentSources` suites (#452): `Apps::main_window` answers `Unavailable` on Linux
+  until L2, so its case is unchecked there, the test asserting that; once it is served the case
+  judges it, still unchecked where its stage shows no window (the private bus and the lane both).
+  `RecentSources::thumbnail` is served since #459, and since #487 CI's stage writes the thumbnails
+  its cases ask for into its cache, where `LinuxRecent` keeps them all but the held case: nothing in
+  CI can hold a thumbnail's reads, whose files open without waiting, so only a hung mount would, and
+  the trait gives `thumbnail` no deadline to pass (CS13). The desktop lane's stage cannot ask for a
   thumbnail either, since the lane runs no program that writes the freedesktop cache (no file
   manager or tumbler), and a thumbnailer alone, such as `gdk-pixbuf-thumbnailer`, writes no
-  `Thumb::URI` or `Thumb::MTime` (measured with gdk-pixbuf 2.42.10 on this machine), so there
-  the cases that need a thumbnail are unchecked. Both `Apps` stages' apps
-  are connections of the test's own process, the caller's, so no pid tells `launch`'s answer for
-  the app from one for the caller, and the launch case is unchecked at that step on both, until a
-  stage serves an app from a process of its own, such as one the bus starts from a service file.
+  `Thumb::URI` or `Thumb::MTime` (measured with gdk-pixbuf 2.42.10 on this machine), so there the
+  cases that need a thumbnail are unchecked. Both `Apps` stages' apps are connections of the test's
+  own process, the caller's, so no pid tells `launch`'s answer for the app from one for the caller,
+  and the launch case is unchecked at that step on both, until a stage serves an app from a process
+  of its own, such as one the bus starts from a service file.
   In the desktop lane the URI case rests on xdg-desktop-portal launching the only app registered
   for a scheme without its chooser, as its `open-uri.c` does in 1.20.3 and in 1.21.1, the version
   the lane installs (1.21.1+ds-1ubuntu3.1 in run 49053270839), and on GIO sending a
@@ -1010,7 +1011,7 @@ the user's later changes, on 2026-12-13. Still open:
   job marker and not the `LocalSet`, would take its close-at-once fallback there: the move wraps
   each holder task in the job's scope (a public `as_job`, or a `spawn_local` wrapper in
   `eileen-dbus-linux`). The index's app names, which #66 left as a desktop entry wrote them, are
-  cleaned since `wp10/apps-name-clean`; its `GenericName` and `Keywords`, which no trait carries,
+  cleaned since #482; its `GenericName` and `Keywords`, which no trait carries,
   are still as written, bounded only by the entry's 1 MiB, until a reader of them, such as the
   app-name scorer, needs them cleaned too. A name of combining marks alone stays, since a
   renderer shows them. A recent file's app name and a media player's text go through
@@ -1028,7 +1029,7 @@ Not started yet:
   `thumbnail` are built, `wp10/recent-watch` and `wp10/recent-thumbnail`);
 - the conformance suite of `SecretStore` (which waits for the owner's answer on #111), beside
   those of `MediaSessions`, `ShellHost`, `SystemMemory`, `MachineProbe`, `Apps`, `RecentSources`
-  and `PathProbe` (LINUX.md section 6; `PathProbe`'s since `wp10/conformance-path-probe`, its
+  and `PathProbe` (LINUX.md section 6; `PathProbe`'s since #479, its
   `handler` cases waiting for #460);
 - the default audio endpoints, which wait for L2's audio-server client (the owner's choice of
   crate), and `SystemVolume` in `eileen-desktop-linux`;
@@ -1558,8 +1559,8 @@ on any input but no target of its own, since a new target needs BUILD.md 4.7's t
 an amendment: a row `linux_desktop_target`, a desktop entry file into `shortcut_target`'s
 reading, WP10 (`eileen-shell-linux`), and rows for `globs2` lines and `mimeapps.list` once
 `wp10/path-probe-handler` reads them. And BUILD.md 3.1's note says `eileen-dbus-linux` holds the
-D-Bus helpers; since #298 it also holds `bounded`, and since `wp10/path-probe-desktop-entries`
-the desktop entry parser (`keyfile`), which an amendment of the note can name.
+D-Bus helpers; since #298 it also holds `bounded`, and since #449 the desktop entry parser
+(`keyfile`), which an amendment of the note can name.
 
 For WP2 and WP0, from building the caller checks on Linux (`wp10/ipc-linux-callers`, D86) on
 #438's interface. Point 1 stands: `Peer::open` takes a number, so without `SO_PEERPIDFD`, which
@@ -2381,9 +2382,10 @@ Measured so far, each where it is recorded:
   the `ubuntu-26.04` image, version 20261129.15.1: 3262 of 3262 tests passed, 986 of them the
   `-linux` crates' (513 in `eileen-shell-linux`, 297 in `eileen-apps-linux`, 100 in
   `eileen-dbus-linux`, 49 in `eileen-audio-linux` and 27 in `eileen-desktop-linux`) and 92
-  `eileen-supervisor`'s, and the ci profile skipped 96. Every job of that run passed,
-  `windows-test` and `logic-macos` included. At 8be9778, before the last five of the day, run
-  50085637689 had passed 3207 of 3207, 931 of them the `-linux` crates'.
+  `eileen-supervisor`'s, and the ci profile skipped 96. Every job that ran passed (`mesh` was
+  skipped, since nothing under `mesh/` changed), `windows-test` and `logic-macos` included. At
+  8be9778, before the last five of the day, run 50085637689 had passed 3207 of 3207, 931 of them
+  the `-linux` crates'.
 - #83's `session` job, on the hosted `ubuntu-26.04` runner: its four session tests pass against
   the real services in the headless session, at e24cb4a and at its last head 8aca526 (run
   40404308881 of 2026-10-26, on the `ubuntu-26.04` image, version 20261012.163.1: Ubuntu 26.04.1
