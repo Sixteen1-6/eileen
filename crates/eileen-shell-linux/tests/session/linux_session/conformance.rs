@@ -398,6 +398,13 @@ fn watch_input_takes_physical_activity() {
 }
 
 #[test]
+fn watch_input_takes_nothing_but_the_dictation_key_and_activity() {
+    let mut stage = RealServices::new();
+    let found = suite::watch_input_takes_nothing_but_the_dictation_key_and_activity(&mut stage);
+    judged(&found, &Verdict::Unchecked(NO_SHORTCUTS));
+}
+
+#[test]
 fn dropping_the_input_watch_ends_its_calls() {
     let found = suite::dropping_the_input_watch_ends_its_calls(&mut RealServices::new());
     judged(&found, &Verdict::Unchecked(NO_SHORTCUTS));

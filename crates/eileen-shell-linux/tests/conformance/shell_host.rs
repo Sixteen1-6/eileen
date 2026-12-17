@@ -275,6 +275,37 @@ pub fn watch_input_takes_physical_activity<S: ShellStage>(stage: &mut S) -> Verd
     })
 }
 
+/// `watch_input`: its sink takes "edges of the configured dictation key and a timestamp of the
+/// last physical input, nothing else" (`ShellHost::watch_input`; `ShellInputEvent`'s "nothing
+/// else"). A registered hotkey's chord, pressed and let go while the dictation key is held,
+/// brings the sink no edge: it takes the dictation key's Down, its Up, and the next press's Down
+/// and Up, in that order and with none between, so a chord's edges that reach it show out of
+/// turn, both of them or either one. Activity may come between: it is the sink's.
+pub fn watch_input_takes_nothing_but_the_dictation_key_and_activity<S: ShellStage>(
+    stage: &mut S,
+) -> Verdict {
+    verdict(|| {
+        stage.shortcuts_granted()?;
+        stage.shell().register_hotkey(CHORD, HOTKEY).map_err(failed("register_hotkey"))?;
+        let (_watch, events) = watching(stage)?;
+        let mut chord_pressed = false;
+        for edge in [KeyEdge::Down, KeyEdge::Up, KeyEdge::Down, KeyEdge::Up] {
+            stage.dictation_key(DICTATION_KEY, edge)?;
+            let taken = next_edge(&events)?;
+            check(taken == edge, || {
+                let after = if chord_pressed { ", the chord pressed before" } else { "" };
+                format!("the sink took {taken:?} where the dictation key went {edge:?}{after}")
+            })?;
+            if !chord_pressed {
+                // While the key is held; what the stage heard is the hotkey case's to judge.
+                let _heard = stage.press_chord(CHORD)?;
+                chord_pressed = true;
+            }
+        }
+        Ok(())
+    })
+}
+
 /// `Subscription`: "dropping it unsubscribes". The dictation key's edges after the drop reach a
 /// watch still there, and the watch that dropped has taken none of them.
 pub fn dropping_the_input_watch_ends_its_calls<S: ShellStage>(stage: &mut S) -> Verdict {

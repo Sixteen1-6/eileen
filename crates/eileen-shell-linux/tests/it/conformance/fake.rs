@@ -185,6 +185,14 @@ fn watch_input_takes_physical_activity() {
 }
 
 #[test]
+fn watch_input_takes_nothing_but_the_dictation_key_and_activity() {
+    let mut stage = OnTheFake::default();
+    let verdict = suite::watch_input_takes_nothing_but_the_dictation_key_and_activity(&mut stage);
+    // FIXME(CS13): checked once the fake can be pressed.
+    assert_eq!(verdict, Verdict::Unchecked(NO_PRESS), "the key's Down taken, the chord unpressed");
+}
+
+#[test]
 fn dropping_the_input_watch_ends_its_calls() {
     let verdict = suite::dropping_the_input_watch_ends_its_calls(&mut OnTheFake::default());
     assert_eq!(verdict, Verdict::Kept, "a dropped watcher is taken out of the fake's sinks");

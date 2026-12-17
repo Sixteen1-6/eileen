@@ -402,6 +402,13 @@ fn watch_input_takes_physical_activity() {
 }
 
 #[test]
+fn watch_input_takes_nothing_but_the_dictation_key_and_activity() {
+    let mut stage = OnFakeServices::new();
+    let verdict = suite::watch_input_takes_nothing_but_the_dictation_key_and_activity(&mut stage);
+    assert_eq!(verdict, Verdict::Kept, "a hotkey's Activated and Deactivated reach no listener");
+}
+
+#[test]
 fn dropping_the_input_watch_ends_its_calls() {
     let verdict = suite::dropping_the_input_watch_ends_its_calls(&mut OnFakeServices::new());
     assert_eq!(verdict, Verdict::Kept, "the dropped watch's listener is let go");
