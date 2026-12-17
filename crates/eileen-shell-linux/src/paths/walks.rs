@@ -27,8 +27,13 @@
 //! - Walks on one local file system wait for each other's lookups, a few microseconds each while
 //!   the kernel has the names cached, a disk read each when it has not.
 //! - Until the read in flight outlives its call's deadline, the walks that wait for it hold their
-//!   places, so a burst of calls on a mount that has just hung can hold every place for one
-//!   deadline.
+//!   places, so a burst of calls on a mount that has just hung can hold every place until that
+//!   read's deadline, when each answers at once.
+//! - A lookup is charged to the mount of the folder it runs in, so a hang in crossing into a
+//!   mount below would be charged to the folder's mount, `/` most often, and stall every walk.
+//!   The one crossing known to wait is into an automount point while another process mounts it
+//!   (`autofs`'s `d_manage`), and the walk refuses a component the mount table lists as one
+//!   before it opens it (`walk`); a mount made after the walk read its table is not listed.
 //! - The reads outside [`Walking::on`] (the mount table, this machine's name, a descriptor's own
 //!   name in `/proc/self/fd`, and `statx` with `AT_STATX_DONT_SYNC`) ask no file server; one that
 //!   hangs anyway keeps its place, within the cap.
@@ -235,7 +240,10 @@ impl Walking {
             match state.reading.get(&mount) {
                 None => break,
                 Some(&other) if other <= now => return Err(self.past()),
-                Some(_) => state = self.shared.wait(state, self.shared.until(self.end)),
+                // Woken at the other's deadline too, past which the mount counts as hung.
+                Some(&other) => {
+                    state = self.shared.wait(state, self.shared.until(self.end.min(other)));
+                }
             }
         }
         state.reading.insert(mount, self.end);
@@ -442,6 +450,35 @@ mod tests {
         }
         let anew = walks.within("final_path", LONG, |walking| walking.on(HUNG, || Ok("read")));
         assert_eq!(anew, Ok("read"), "the mount is read again once its read returns");
+    }
+
+    #[test]
+    fn a_read_waiting_on_a_mount_answers_once_the_read_in_flight_outlives_its_deadline() {
+        let walks = Walks::default();
+        let mut held = Held::new();
+        let read = held.read();
+        let holder = {
+            let walks = walks.clone();
+            eileen_stdx::thread::spawn_named("held-call", move || {
+                walks.within("final_path", SHORT, move |walking| walking.on(HUNG, read))
+            })
+            .unwrap()
+        };
+        held.from_reads.recv().unwrap();
+        let system = eileen_stdx::clock::system();
+        let before = system.mono();
+        let read = held.read();
+        let waiter = walks.within("link_names", LONG, move |walking| walking.on(HUNG, read));
+        let took = Duration::from_nanos(system.mono().0 - before.0);
+        assert_eq!(waiter, past("link_names"), "the mount counts as hung");
+        // At the holder's 20 ms deadline, not its own 30 s one.
+        assert!(took < LONG.budget() / 2, "it answered at the holder's deadline, took {took:?}");
+        assert_eq!(held.started(), 1, "its read never ran");
+
+        held.release();
+        assert_eq!(holder.join().unwrap(), past("final_path"), "the holder's call had ended");
+        let anew = walks.within("final_path", LONG, |walking| walking.on(HUNG, || Ok(1)));
+        assert_eq!(anew, Ok(1), "the mount is read again once its read returns");
     }
 
     #[test]
