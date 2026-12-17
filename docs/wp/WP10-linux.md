@@ -38,16 +38,19 @@ recorded here with its evidence when it holds:
   `logic-linux`, over a fixture machine and fake `UPower` and power-profiles-daemon services.
   #452 (`wp10/conformance-apps-recent`) adds the `Apps` and `RecentSources` suites, which
   `LinuxApps` and `LinuxRecent` pass there as far as they serve the traits, their methods that
-  answer `Unavailable` until L2 unchecked (Acceptance records, below). Against the desktop lane's
-  real services on Ubuntu 26.04, the cases of `MediaSessions` and `ShellHost` passed in #299's
-  `Linux desktop` run 49053270839 (at 63249be), and those of `Apps` in #452's run 49992806175
-  (at 9894431), `OpenURI`'s handler case included; those of `SystemMemory` and `MachineProbe`,
-  against the runner's machine and the lane's power daemons, are written and pending. The lane
-  runs CI's `RecentSources` stage again, which does not count as the real service: that waits
-  for an app there that records openings through GTK's recent manager. Since
-  `wp10/conformance-path-probe`, `LinuxPathProbe` runs the `PathProbe` suite in `logic-linux`
-  over real files and a recorded `mountinfo`, `handler`'s cases unchecked until #460, and the
-  desktop lane's cases of it are written and pending. `SecretStore` (#111) has none yet.
+  answer `Unavailable` until L2 unchecked (Acceptance records, below);
+  `wp10/conformance-recent-thumbnail` gives `RecentSources` six `thumbnail` cases, which
+  `LinuxRecent` keeps there over thumbnails its stage writes, all but the held one. Against the
+  desktop lane's real services on Ubuntu 26.04, the cases of `MediaSessions` and `ShellHost`
+  passed in #299's `Linux desktop` run 49053270839 (at 63249be), and those of `Apps` in #452's
+  run 49992806175 (at 9894431), `OpenURI`'s handler case included; those of `SystemMemory` and
+  `MachineProbe`, against the runner's machine and the lane's power daemons, are written and
+  pending. The lane runs CI's `RecentSources` stage again, which does not count as the real
+  service: that waits for an app there that records openings through GTK's recent manager.
+  Since `wp10/conformance-path-probe`, `LinuxPathProbe` runs the `PathProbe` suite in
+  `logic-linux` over real files and a recorded `mountinfo`, `handler`'s cases unchecked until
+  #460, and the desktop lane's cases of it are written and pending. `SecretStore` (#111) has
+  none yet.
 - **L2.** S1-L on Ubuntu 26.04: the real microphone and speakers, mute and tray, one fast-path
   command, one barge-in, one brain answer and one Claude job, with latencies recorded.
 - **L3.** LINUX.md section 7 names its builds (`.deb`, then Flatpak; the Linux fleet; the Linux
@@ -347,6 +350,17 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `EILEEN_SV_SEEDS`; tests also run every process's `stat` and the kernel's live answers
   through the entries. BUILD.md section 4.7's table lists neither target until an amendment
   adds the rows. Advances acceptance 4 (Acceptance records).
+- `wp10/conformance-recent-thumbnail` (feature): the `RecentSources` suite's `thumbnail` cases,
+  six in place of one: the edge bounds the longer side, at each edge from a pixel to past the
+  shell's own thumbnail, and an edge of 0 holds no pixel; the shell's shape is kept to the
+  pixel; a file the shell keeps no thumbnail of has none; an item that names no file, a path
+  where none ever was or a file deleted since `recent` listed it whose thumbnail the cache still
+  keeps, has none or `NotFound`; and section 3.4's deadline, answered within and held past.
+  CI's stage writes each thumbnail a case asks for into its scratch cache as GNOME's thumbnail
+  factory saves one, and `LinuxRecent` keeps every case there but the held one, which no stage
+  can run yet (CS13); the desktop lane runs no program that writes the cache, so its cases that
+  need a thumbnail are unchecked there. It finds no WP10 bug, records CS13 and CS14, and
+  advances BUILD.md 6.12 acceptance 2, which stays partial (Acceptance records, below).
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -787,10 +801,15 @@ the user's later changes, on 2026-12-13. Still open:
 - The `Apps` and `RecentSources` suites (#452): `Apps::main_window` answers `Unavailable` on
   Linux until L2, so its case is unchecked there, the test asserting that; once it is served the
   case judges it, still unchecked where its stage shows no window (the private bus and the lane
-  both). `RecentSources::thumbnail` is served since `wp10/recent-thumbnail`, and both
-  `LinuxRecent` stages give it an empty cache, so its case judges the answer and is unchecked
-  from the step where the stage would name the thumbnail it keeps, until a stage writes one into
-  the cache. Both `Apps` stages' apps
+  both). `RecentSources::thumbnail` is served since `wp10/recent-thumbnail`, and since
+  `wp10/conformance-recent-thumbnail` CI's stage writes the thumbnails its cases ask for into its
+  cache, where `LinuxRecent` keeps them all but the held case: nothing in CI can hold a
+  thumbnail's reads, whose files open without waiting, so only a hung mount would, and the trait
+  gives `thumbnail` no deadline to pass (CS13). The desktop lane's stage cannot ask for a
+  thumbnail either, since the lane runs no program that writes the freedesktop cache (no file
+  manager or tumbler), and a thumbnailer alone, such as `gdk-pixbuf-thumbnailer`, writes no
+  `Thumb::URI` or `Thumb::MTime` (measured with gdk-pixbuf 2.42.10 on this machine), so there
+  the cases that need a thumbnail are unchecked. Both `Apps` stages' apps
   are connections of the test's own process, the caller's, so no pid tells `launch`'s answer for
   the app from one for the caller, and the launch case is unchecked at that step on both, until a
   stage serves an app from a process of its own, such as one the bus starts from a service file.
@@ -939,8 +958,9 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     of its own making; the suite of
     `SecretStore` (LINUX.md section 6, proposed); `SecretStore`, which nothing serves on Linux and
     which waits for the owner's answer on #111; the case of `Apps::main_window`, which answers
-    `Unavailable` until L2, unchecked on Linux until it is served; the thumbnail case's last
-    step, unchecked where the stage writes no thumbnail into its cache, as on both Linux stages;
+    `Unavailable` until L2, unchecked on Linux until it is served; the thumbnail cases that need
+    a thumbnail kept, in the desktop lane, which runs no program that writes the freedesktop
+    cache, and the thumbnail held past its deadline, on every stage (CS13);
     and `ShellHost`'s `register_hotkey`, `watch_input`, `set_tray` and `set_run_at_sign_in`, which
     have no cases yet.
   - Advanced by: #299, the suites of `MediaSessions` and of `ShellHost`'s toasts, keep-awake and
@@ -949,14 +969,17 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     - the trait's fake, WP0's reference: `FakeMediaSessions` keeps 6 of its 7 cases and breaks
       one (CS1), `FakeShellHost` keeps all 6, `FakeApps` keeps 6 of 10, breaking 2 and leaving 2
       unchecked (CS5), and `FakeRecentSources` keeps 4 of 7, breaking 2 and leaving 1 unchecked
-      (CS6);
+      (CS6), and with `wp10/conformance-recent-thumbnail`'s six `thumbnail` cases in place of
+      one, 5 of 12, breaking 2 and leaving 5 unchecked (CS6 and CS13);
     - fake services on the private bus, in CI's `logic-linux`: `LinuxMedia` keeps all 7 cases
       and `LinuxShell` all 6 (#299's run 49053270870 at 63249be), `LinuxApps` 8 of 10, with
       `main_window` and the launched app's process unchecked, and `LinuxRecent` 3 of 7, with
       `watch`'s three and `thumbnail` unchecked (#452's run 49992806205 at 9894431), and 6 of 7,
       `thumbnail` alone unchecked, once `wp10/recent-watch` serves `watch`; once
       `wp10/recent-thumbnail` serves `thumbnail`, the thumbnail case judges its answer over the
-      stage's empty cache and stays unchecked from the step that needs a thumbnail kept;
+      stage's empty cache and stays unchecked from the step that needs a thumbnail kept; and with
+      `wp10/conformance-recent-thumbnail`, whose stage writes the thumbnails its cases ask for, 11
+      of 12, the thumbnail held past its deadline alone unchecked, since CI can hold no read;
     - the desktop lane's real services on Ubuntu 26.04: `LinuxMedia` against mpv (5 of 7 kept,
       a player that quits and the record of its calls unchecked) and `LinuxShell` against
       notification-daemon, logind and the Inhibit portal (5 of 6, the display hold unchecked),
@@ -965,9 +988,11 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
       backend, in #452's run 49992806175 at 9894431 on Ubuntu 26.04.1 (6 of 10 kept, with
       `main_window`, the launched app's process, `open_url` and `open_path` without an app
       unchecked). The lane also runs CI's `LinuxRecent` stage again (3 of 7 in that run, as in
-      CI; its three watch cases now expect kept, and its thumbnail case unchecked at the
-      thumbnail kept, as CI's do, pending a lane run), which does not count here, since no input
-      of the session's reaches it.
+      CI; its three watch cases now expect kept, as CI's do, pending a lane run), which does not
+      count here, since no input of the session's reaches it; of its six `thumbnail` cases since
+      `wp10/conformance-recent-thumbnail` it expects one kept, the file without a thumbnail's,
+      and five unchecked: four at the thumbnail kept, which no program on the lane writes, and
+      the held one.
     Also `wp10/conformance-machine`, the suites of `SystemMemory` and `MachineProbe` (Passes,
     above); `wp10/recent-watch`, which builds `RecentSources::watch` on inotify, its start bounded
     as `recent` is, tested over real folders in `logic-linux`
@@ -983,8 +1008,11 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     systems, mount table and name, pending its first run (12 of 22 expected kept, the hard link
     case broken as in CI, and 9 unchecked: the five that need a held read or a mount of the
     stage's own, the administrative drive share, and the three others that reach `handler`); #460
-    (draft, `wp10/path-probe-handler`), which serves `handler` and turns its four cases on; and
-    #111 (draft) for `SecretStore`, which waits for the owner's answer.
+    (draft, `wp10/path-probe-handler`), which serves `handler` and turns its four cases on;
+    `wp10/conformance-recent-thumbnail`, the suite's six `thumbnail` cases, which `LinuxRecent`
+    keeps in `logic-linux` but the held one
+    (`eileen-apps-linux::it::recent_sources::conformance::thumbnail_keeps_the_shape_of_the_shells_thumbnail`
+    among them); and #111 (draft) for `SecretStore`, which waits for the owner's answer.
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
   - Passes: nothing of the slice. On `main` are pieces of L2 it needs: `register_audio_thread`
     through RealtimeKit (#90, #123, #198), the tray and the mute hotkey's holder (#107, #110,
@@ -1330,6 +1358,15 @@ On `FakePathProbe`, which reads no OS, the stage stands in for Windows and sets 
 fake that gives back what it was set keeps those cases whatever the rules say; there they check
 the fake's two rules of form, its simulated time and its unset answers. It cannot run the mount
 cases, since it answers by the path alone and Windows reaches another host's files by a UNC path.
+
+The `RecentSources` suite's `thumbnail` cases (`wp10/conformance-recent-thumbnail`) found no WP10
+bug, and no case `FakeRecentSources` breaks beyond CS6: it keeps no thumbnail, so its cases that
+need one are unchecked. Two more are WP0's, what the trait leaves open:
+
+| Finding | What the suites found | Suggested |
+|---|---|---|
+| CS13 | `RecentSources::thumbnail` takes no deadline in `eileen-platform`, though BUILD.md section 3.4 gives it the caller's (`thumbnail(&self, item, edge_px, deadline)`, "Reads the file or the thumbnail cache, both possibly on another machine"), and `FakeRecentSources` keeps no simulated time, where section 3.4 has the fakes of these methods keep it on `eileen-stdx`'s `ManualClock` "so a test can answer within a deadline or pass one without sleeping". `LinuxRecent` bounds the reads at `eileen-dbus-linux`'s `DEFAULT_DEADLINE` itself. So the two deadline cases keep the implementation's own deadline, and the held one is unchecked on the fake, as it is on both Linux stages, which cannot hold a read | The trait takes the caller's `Deadline` as section 3.4 writes it (the owner's #77 changes the signatures), and `FakeRecentSources` keeps simulated time, so the held case passes a short deadline on the fake. Until then, `FIXME(CS13)` |
+| CS14 | `RecentSources::thumbnail`'s doc, "The shell's thumbnail of `item`", does not say what an item that names no file answers, a file deleted since `recent` listed it or a path where none ever was: none, as the `Option` gives an item without a thumbnail, or `NotFound`, as `PlatformError::NotFound` reads ("the window, element, app or file is gone or never existed"). Nor does it say whether an item `recent` did not list has a thumbnail. `LinuxRecent` answers none for the first, since the Thumbnail Managing Standard reads no thumbnail of a file its reader cannot read, and the cache's thumbnail of any path for the second; `FakeRecentSources` none for both | The doc says which for each, and that the thumbnail keeps the shell's shape, which the shape case reads from "on its longer side". Until then the case takes none or `NotFound` for an item that names no file, a path where no file ever was among them, which `recent` never listed and which is judged only as none or `NotFound`; no case asks for the thumbnail of an unlisted item that names an existing file whose thumbnail the cache keeps |
 
 For WP2, from building the Linux forms of the pipes on `main` (`wp10/ipc-linux-pipes`, D86),
 on the interface #213 and #438 merged with: what the code shows of the points above, and two
@@ -2074,11 +2111,13 @@ since #232.
   fake or the trait's doc, not a case to bend.
 - Consequences: Until the move, the Windows and macOS implementations cannot run the suites, and
   the two `verdict.rs` copies stay equal by a test. A trait rule the docs leave open (CS3) has no
-  case until WP0 writes it down; a rule another doc of `eileen-platform` sets and the trait's doc
-  does not repeat (`PlatformError::NotFound`, CS1) has its case, which cites that doc.
+  case until WP0 writes it down, but where the docs allow more than one answer, its case takes each
+  (CS14: the thumbnail of an item that names no file, the path no file ever was included, is none
+  or `NotFound`); a rule another doc of `eileen-platform` sets and the trait's doc does not
+  repeat (`PlatformError::NotFound`, CS1) has its case, which cites that doc.
 - Source: #299 (`wp10/conformance-suites`), `wp10/conformance-machine`, #452
-  (`wp10/conformance-apps-recent`) and `wp10/conformance-path-probe`; BUILD.md sections 3.4,
-  6.12 and 6.14; LINUX.md section 6.
+  (`wp10/conformance-apps-recent`), `wp10/conformance-path-probe` and
+  `wp10/conformance-recent-thumbnail`; BUILD.md sections 3.4, 6.12 and 6.14; LINUX.md section 6.
 
 ### Display changes from the kernel's DRM uevents, and the monitor count as connected connectors
 
