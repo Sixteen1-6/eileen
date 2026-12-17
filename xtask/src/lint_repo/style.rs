@@ -5,7 +5,7 @@
 //! Eileen name, no film or trademark names) need a list, and the list must never appear in the
 //! repository, so they are the denylist's job: `xtask/tidy/denylist.toml` holds a salt and the
 //! salted SHA-256 of each normalised token and two- and three-word phrase
-//! (`entry_hash` in the tests), seeded by the owner in WP0 phase B through `cargo xtask tidy
+//! (`entry_hash`), seeded by the owner in WP0 phase B through `cargo xtask tidy
 //! denylist-add`. A failure quotes the matched text from the scanned file, never the list.
 //! Files that quote third-party text verbatim are exempt by name in `xtask/tidy/exempt.toml`.
 
@@ -19,15 +19,19 @@ use crate::sha256;
 /// The em dash.
 const EM_DASH: char = '\u{2014}';
 /// The longest phrase the denylist holds, in words.
-const MAX_PHRASE: usize = 3;
+pub(crate) const MAX_PHRASE: usize = 3;
 
 /// The salted hash of a denylist entry: SHA-256 over the salt, a newline and the phrase's
-/// words, lowercased and joined by single spaces, as lowercase hex. The tests seed fixture
-/// entries with it, and WP0 phase B's `tidy denylist-add` writes the real ones with it.
-#[cfg(test)]
+/// words, lowercased and joined by single spaces, as lowercase hex. `cargo xtask tidy
+/// denylist-add` writes the real entries with it, and the tests seed fixture entries.
 pub(crate) fn entry_hash(salt: &str, phrase: &str) -> String {
     let words: Vec<String> = words(phrase).into_iter().map(|(_, word)| word).collect();
     salted(salt, &words.join(" "))
+}
+
+/// How many words check 6 reads in `text`, as it normalises them for the denylist.
+pub(crate) fn word_count(text: &str) -> usize {
+    words(text).len()
 }
 
 /// The salted hash of a phrase already normalised (lowercased words joined by single spaces).

@@ -1,0 +1,14 @@
+profile = "default"
+seed = "18446744073709551614"
+found_at_commit = "cca93ca"
+inputs = [
+    '{"seq":1,"mono":60215000000,"at":1767225660215000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"cli":{"text":"mute"}}}}',
+    '{"seq":2,"mono":61494000000,"at":1767225661494000,"ctx":{"turn":null,"job":null,"call":null},"input":{"activity":{"mic_in_use_elsewhere":true}}}',
+    '{"seq":3,"mono":62318000000,"at":1767225662318000,"ctx":{"turn":"turn_0000001WDST50SGX812VWYS6FQ","job":null,"call":null},"input":{"voice":{"partial":{"turn":"turn_0000001WDST50SGX812VWYS6FQ","text":"what time is it","stable":true}}}}',
+    '{"seq":4,"mono":62548000000,"at":1767225662548000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"set_mute":false}}}',
+    '{"seq":5,"mono":62685000000,"at":1767225662685000,"ctx":{"turn":null,"job":null,"call":null},"input":{"activity":{"mic_in_use_elsewhere":false}}}',
+    '{"seq":6,"mono":62896000000,"at":1767225662896000,"ctx":{"turn":"turn_0000001WDST50SGX812VWYS6FQ","job":null,"call":null},"input":{"voice":{"speech_started":{"turn":"turn_0000001WDST50SGX812VWYS6FQ","source":0,"replayed":false}}}}',
+    '{"seq":7,"mono":62943000000,"at":1767225662943000,"ctx":{"turn":"turn_0000001WDST50SGX812VWYS6FQ","job":null,"call":null},"input":{"voice":{"end_of_turn":{"turn":"turn_0000001WDST50SGX812VWYS6FQ","text":"mute","smart_turn_pct":77,"silence_ms":1566,"asr_confidence_pct":33,"reason":"smart_turn","source":0,"level_db":-41}}}}',
+]
+faults = []
+invariant = "call_turns_require_a_leading_name"

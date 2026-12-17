@@ -1,0 +1,386 @@
+//! A finished utterance through the addressee gate and the router (BUILD.md section 2.2 steps 3
+//! to 6): the gate decides whether it was meant for Eileen, the resolver says what it means, and
+//! the core answers the safety and control commands and "what time is it" itself; every other
+//! resolution goes to the brain.
+//!
+//! Unmuting is for the user's hands (section 3.3.3, after `UserInput`): an `eileen say` turn,
+//! which is ambient (sections 2.3 and 2.12), may mute, stop and cancel but never unmute; the
+//! refusal is routed with the reason `unmute_by_hand`, since nothing is spoken while muted. The
+//! safety and control commands the minimal core does not run yet are answered with a sentence
+//! and never reach the brain, which could otherwise claim to have done them (section 2.4,
+//! precedence 1).
+
+use std::collections::VecDeque;
+
+use eileen_contracts::bus::{BusEvent, CancelSource, SpeakCause, TurnRoute};
+use eileen_contracts::ids::{MonoTime, Personal, TurnId};
+use eileen_contracts::intent::{
+    CoreCommand, FollowUp, LastTurnRefs, Resolution, ResolveCtx, ToolSource,
+};
+use eileen_contracts::jobs::{Depth, TurnAuthority, TurnSource};
+use eileen_contracts::tools::brain::JobRef;
+
+use crate::addressee::{self, Decision, Facts};
+use crate::control::cancel_by;
+use crate::speech::{AfterStop, Owner};
+use crate::turn::Verdict;
+use crate::{Core, Cx, LastSpoken, clock, turn_ctx};
+
+/// What Eileen says to a safety or control command the minimal core does not run yet.
+const NOT_BUILT: &str = "I can't do that yet.";
+
+/// How many ended speech turns the core remembers, so a repeated `EndOfTurn` is not routed
+/// again.
+const HANDLED_KEPT: usize = 8;
+
+/// The speech turns already routed or retired, newest last, at most
+/// `HANDLED_KEPT`.
+#[derive(Debug, Default)]
+pub(crate) struct Handled(VecDeque<TurnId>);
+
+impl Handled {
+    /// Whether `turn` was handled already.
+    pub(crate) fn contains(&self, turn: TurnId) -> bool {
+        self.0.contains(&turn)
+    }
+
+    /// Records `turn`; false when it was already handled.
+    pub(crate) fn first_time(&mut self, turn: TurnId) -> bool {
+        if self.0.contains(&turn) {
+            return false;
+        }
+        if self.0.len() >= HANDLED_KEPT {
+            self.0.pop_front();
+        }
+        self.0.push_back(turn);
+        true
+    }
+}
+
+/// Whether `resolution` is a safety or control command (section 2.4, precedence 1) that the
+/// minimal core does not run yet.
+const fn safety_not_built(resolution: &Resolution) -> bool {
+    let Resolution::Command { command, .. } = resolution else { return false };
+    matches!(
+        command,
+        CoreCommand::ThatWasForYou
+            | CoreCommand::Undo
+            | CoreCommand::UndoFact
+            | CoreCommand::Forget(_)
+            | CoreCommand::SomethingWentWrong
+            | CoreCommand::SaveScenario
+            | CoreCommand::StopRecording
+            | CoreCommand::OffTheRecord(_)
+            | CoreCommand::PauseAgents
+    )
+}
+
+/// The commands the minimal core answers itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Fast {
+    Mute,
+    Unmute,
+    Stop,
+    Cancel(Option<JobRef>),
+    GoOn,
+    WhatTime,
+}
+
+impl Fast {
+    /// The command a resolution names, when the minimal core answers it.
+    pub(crate) fn of(resolution: &Resolution) -> Option<Self> {
+        let Resolution::Command { command, .. } = resolution else { return None };
+        if let CoreCommand::Cancel { job } = command {
+            return Some(Self::Cancel(job.clone()));
+        }
+        let simple = [
+            (CoreCommand::Mute, Self::Mute),
+            (CoreCommand::Unmute, Self::Unmute),
+            (CoreCommand::Stop, Self::Stop),
+            (CoreCommand::GoOn, Self::GoOn),
+            (CoreCommand::WhatTime, Self::WhatTime),
+        ];
+        simple.into_iter().find(|(known, _)| known == command).map(|(_, fast)| fast)
+    }
+
+    /// The command's name, for the bus and the spans.
+    pub(crate) const fn name(&self) -> &'static str {
+        match self {
+            Self::Mute => "mute",
+            Self::Unmute => "unmute",
+            Self::Stop => "stop",
+            Self::Cancel(_) => "cancel",
+            Self::GoOn => "go_on",
+            Self::WhatTime => "what_time",
+        }
+    }
+}
+
+/// Whether a resolution is a full match of a built-in command (rule 4): a core command, or a
+/// grammar entry that is a plain tool call. Learned templates and phrasings are not.
+pub(crate) const fn is_full_command(resolution: &Resolution) -> bool {
+    matches!(
+        resolution,
+        Resolution::Command { .. } | Resolution::Tool { source: ToolSource::Grammar, .. }
+    )
+}
+
+/// Only routed turns reach the bus. Speech heard during a call stays out of the event log.
+fn emit_routed(cx: &mut Cx<'_>, routed: Routed<'_>, route: TurnRoute, reason: &str) {
+    let ctx = turn_ctx(routed.turn);
+    cx.emit(ctx, BusEvent::TurnRouted { route, reason: reason.to_owned() });
+    if !routed.during_call {
+        cx.emit(ctx, BusEvent::Heard { text: Personal::new(routed.text.to_owned()) });
+    }
+}
+
+/// An addressed turn on its way to the router.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Routed<'t> {
+    pub(crate) turn: TurnId,
+    pub(crate) text: &'t str,
+    pub(crate) authority: TurnAuthority,
+    /// Spoken while another app used the microphone. Never record its words.
+    pub(crate) during_call: bool,
+    /// Who a cancel asked for in the turn is recorded as, from the turn's source; `None` when
+    /// the source cannot cancel.
+    pub(crate) by: Option<CancelSource>,
+}
+
+impl Core {
+    /// An unmatched final has no reliable call or replay history. It must not close a
+    /// different turn that is still being heard.
+    pub(crate) fn end_of_turn(&mut self, cx: &mut Cx<'_>, turn: TurnId, text: &str) {
+        if !self.handled.first_time(turn) || self.turns.hearing() != Some(turn) {
+            return;
+        }
+        self.partial = None;
+        if !self.turns.heard_during_call(turn) {
+            // The ring replays in capture order. A confirmed live turn after release
+            // puts all the call audio behind the replay cursor.
+            self.replay_may_include_call = false;
+        }
+        self.utterance(cx, turn, text, TurnSource::Voice);
+        self.turns.end_of_turn();
+    }
+
+    /// Text typed in Eileen's own UI, or sent from the command line, as a turn of its own.
+    pub(crate) fn typed(&mut self, cx: &mut Cx<'_>, text: &str, source: TurnSource) {
+        let turn = TurnId::from_parts(cx.mint(), cx.random());
+        self.utterance(cx, turn, text, source);
+    }
+
+    /// The assistant's name and the calibration's aliases for it.
+    pub(crate) fn names(&self) -> Vec<String> {
+        let mut names = vec![self.config.config.assistant.name.clone()];
+        if let Some(calibration) = &self.config.calibration {
+            names.extend(calibration.name_aliases.iter().map(|alias| alias.get().clone()));
+        }
+        names
+    }
+
+    /// What the resolver is told: the name, and what Eileen's own last turn mentioned.
+    pub(crate) fn resolve_ctx(&self, now: MonoTime) -> ResolveCtx {
+        let stopping = self.turns.stopping_text().map(|text| LastSpoken {
+            at: now,
+            words: addressee::content_words(&text),
+            job: self.current.and_then(|current| current.job),
+        });
+        let last_turn = stopping.as_ref().or(self.last_spoken.as_ref()).map(|last| LastTurnRefs {
+            age_ms: u32::try_from(now.0.saturating_sub(last.at.0) / 1_000_000).unwrap_or(u32::MAX),
+            items: Vec::new(),
+            job: last.job.map(JobRef::Id),
+            apps: Vec::new(),
+            files: Vec::new(),
+            media: Vec::new(),
+            content_words: last.words.clone(),
+            topic: None,
+        });
+        ResolveCtx {
+            focused_app: None,
+            media_active: false,
+            dictation: false,
+            awaiting: None,
+            assistant_name: self.config.config.assistant.name.clone(),
+            monitors: 1,
+            media_history: Vec::new(),
+            last_turn,
+        }
+    }
+
+    /// One utterance through the gate; an addressed one goes on to the router.
+    fn utterance(&mut self, cx: &mut Cx<'_>, turn: TurnId, text: &str, source: TurnSource) {
+        let voice = matches!(source, TurnSource::Voice);
+        let during_call = voice && self.turns.heard_during_call(turn);
+        let named = addressee::strip_name(text, &self.names(), during_call);
+        if during_call && !named.named {
+            return;
+        }
+        let ctx = self.resolve_ctx(cx.now);
+        let resolution = self.ports.resolver.resolve(&named.rest, &ctx);
+        self.spans.open_turn(turn, &source);
+        if voice && self.turns.barge_in() && !named.named && addressee::is_backchannel(&named.rest)
+        {
+            self.spans.addressee(turn, Decision::Greyed.name(), "backchannel");
+            self.resolve_barge_in(cx, Verdict::Resume);
+            self.spans.close_turn_if_done(turn);
+            return;
+        }
+        let decision = if voice {
+            let facts = Facts {
+                named: named.named,
+                in_window: self.window.is_open(cx.now)
+                    || self.turns.speaking().is_some()
+                    || self.turns.waiting_for_stop(),
+                command: is_full_command(&resolution),
+            };
+            let resolver = &self.ports.resolver;
+            addressee::decide(facts, || {
+                !matches!(resolver.follow_up(&named.rest, &ctx), FollowUp::None)
+            })
+        } else {
+            Decision::Typed
+        };
+        self.spans.addressee(turn, decision.name(), decision.reason());
+        if !decision.addressed() {
+            if self.turns.barge_in() {
+                self.resolve_barge_in(cx, Verdict::Resume);
+            }
+            self.spans.close_turn_if_done(turn);
+            return;
+        }
+        self.window.addressed(cx.now);
+        let authority = if matches!(source, TurnSource::Cli) {
+            TurnAuthority::Ambient
+        } else {
+            TurnAuthority::Addressed
+        };
+        let by = cancel_by(&source);
+        cx.emit(turn_ctx(turn), BusEvent::TurnStarted { source, authority });
+        self.route(cx, Routed { turn, text, authority, during_call, by }, &resolution);
+        if self.after_stop.as_ref().is_none_or(|next| next.turn() != turn) {
+            self.spans.close_turn_if_done(turn);
+        }
+    }
+
+    /// The fast path for the commands the minimal core answers, a sentence for the safety
+    /// commands it does not run yet, and the brain for the rest.
+    fn route(&mut self, cx: &mut Cx<'_>, routed: Routed<'_>, resolution: &Resolution) {
+        if let Some(fast) = Fast::of(resolution) {
+            self.fast_path(cx, routed, fast);
+        } else if safety_not_built(resolution) {
+            self.not_built(cx, routed);
+        } else {
+            let depth =
+                if let Resolution::Brain { depth, .. } = resolution { *depth } else { None };
+            self.route_to_brain(cx, routed, depth);
+        }
+    }
+
+    /// A command the turn may not give is routed under its refusal's name and changes nothing,
+    /// not even the reply in flight: an ambient turn cannot unmute, and a turn whose source is
+    /// not the user cannot cancel.
+    fn fast_path(&mut self, cx: &mut Cx<'_>, routed: Routed<'_>, fast: Fast) {
+        let refused = match fast {
+            Fast::Unmute if routed.authority == TurnAuthority::Ambient => Some("unmute_by_hand"),
+            Fast::Cancel(_) if routed.by.is_none() => Some("cancel_by_user_only"),
+            Fast::Mute
+            | Fast::Unmute
+            | Fast::Stop
+            | Fast::Cancel(_)
+            | Fast::GoOn
+            | Fast::WhatTime => None,
+        };
+        let name = refused.unwrap_or_else(|| fast.name());
+        emit_routed(cx, routed, TurnRoute::FastPath, name);
+        self.spans.router(routed.turn, "fast_path", name);
+        self.spans.fast_path(routed.turn, name);
+        if refused.is_some() {
+            return;
+        }
+        if fast != Fast::Unmute {
+            self.interrupt_reply(cx);
+        }
+        match fast {
+            Fast::Mute => self.set_mute(cx, true, routed.during_call),
+            Fast::Unmute => self.set_mute(cx, false, routed.during_call),
+            Fast::Stop => self.stop_speaking(cx, true),
+            Fast::Cancel(job) => {
+                self.stop_speaking(cx, true);
+                if let Some(by) = routed.by {
+                    self.cancel_spoken(cx, routed.turn, by, job.as_ref());
+                }
+            }
+            Fast::GoOn => self.go_on(cx, routed.turn, routed.during_call),
+            Fast::WhatTime => {
+                self.stop_speaking(cx, true);
+                let line = clock::spoken_time(cx.at, &self.config.local_time);
+                self.say(cx, Owner::turn(routed.turn), SpeakCause::Reply, &line);
+            }
+        }
+    }
+
+    /// A safety or control command the minimal core does not run: said so, and the brain is
+    /// not asked.
+    fn not_built(&mut self, cx: &mut Cx<'_>, routed: Routed<'_>) {
+        emit_routed(cx, routed, TurnRoute::FastPath, "not_built");
+        self.spans.router(routed.turn, "fast_path", "not_built");
+        self.interrupt_reply(cx);
+        self.stop_speaking(cx, true);
+        self.say(cx, Owner::turn(routed.turn), SpeakCause::Reply, NOT_BUILT);
+    }
+
+    /// The brain, with the depth the user's words set (an L1 override), if any.
+    fn route_to_brain(&mut self, cx: &mut Cx<'_>, routed: Routed<'_>, depth: Option<Depth>) {
+        emit_routed(cx, routed, TurnRoute::Brain, "brain");
+        self.spans.router(routed.turn, "brain", "not a core command");
+        self.stop_speaking(cx, true);
+        self.send_brain_turn(cx, routed, depth);
+    }
+
+    /// "Go on": a paused barge-in resumes from the paused sample; after a stop, the part the
+    /// user did not hear is spoken again. Asked during a call, the part goes to the HUD even
+    /// when the stop report arrives after the call has ended.
+    pub(crate) fn go_on(&mut self, cx: &mut Cx<'_>, turn: TurnId, during_call: bool) {
+        if self.turns.barge_in() {
+            self.resolve_barge_in(cx, Verdict::Resume);
+        } else if self.turns.waiting_for_stop() {
+            self.after_stop = Some(AfterStop::GoOn { turn, during_call });
+        } else if let Some(rest) = self.turns.take_rest() {
+            if during_call {
+                self.hud.show(Owner::turn(turn), &rest);
+            } else {
+                self.say(cx, Owner::turn(turn), SpeakCause::Reply, &rest);
+            }
+        }
+    }
+
+    /// The barge-in timer fired: a pause is decided from the latest partial transcript.
+    pub(crate) fn barge_in_deadline(&mut self, cx: &mut Cx<'_>) {
+        let mut out = Vec::new();
+        if self.turns.barge_in_deadline(&mut out) {
+            let verdict = self.verdict_from_partial(cx.now);
+            self.turns.resolve_barge_in(verdict, &mut out);
+        }
+        self.apply(cx, out);
+    }
+
+    /// Within 600 ms of a pause: an addressed partial (the name, a full command, a follow-up)
+    /// stops Eileen, except "go on"; a backchannel, unaddressed speech or nothing heard resumes.
+    fn verdict_from_partial(&self, now: MonoTime) -> Verdict {
+        let Some((_, text)) = &self.partial else { return Verdict::Resume };
+        let named = addressee::strip_name(text, &self.names(), false);
+        if !named.named && addressee::is_backchannel(&named.rest) {
+            return Verdict::Resume;
+        }
+        let ctx = self.resolve_ctx(now);
+        let resolution = self.ports.resolver.resolve(&named.rest, &ctx);
+        if Fast::of(&resolution) == Some(Fast::GoOn) {
+            return Verdict::Resume;
+        }
+        let addressed = named.named
+            || is_full_command(&resolution)
+            || !matches!(self.ports.resolver.follow_up(&named.rest, &ctx), FollowUp::None);
+        if addressed { Verdict::Stop } else { Verdict::Resume }
+    }
+}

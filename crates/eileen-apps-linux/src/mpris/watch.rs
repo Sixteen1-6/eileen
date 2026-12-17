@@ -17,17 +17,17 @@ use eileen_contracts::ids::Untrusted;
 use eileen_dbus_linux::{
     DbusError, Names, OwnerChange, OwnerChanges, Signals, Stream, drain, owner_changes, subscribe,
 };
-use zbus::match_rule::Builder;
+use tokio::time::Instant;
 use zbus::message::Type;
 use zbus::names::OwnedUniqueName;
 use zbus::{Connection, MatchRule, Message};
 
-use super::{OBJECT, PLAYER, PREFIX, players, read};
+use super::{OBJECT, PLAYER, PREFIX, READ_BOUND, players, read};
 
 /// The namespace of every player's bus name.
 const NAMESPACE: &str = "org.mpris.MediaPlayer2";
 
-/// How many reads one poll starts or finishes before it yields.
+/// How many listings or reads one poll finishes before it yields.
 const MAX_STEPS: usize = 16;
 
 /// What the errors of opening the watch name.
@@ -67,19 +67,21 @@ struct Tracked {
     last: Option<MediaState>,
 }
 
-/// What the watch waits for.
-enum Op {
-    /// The players on the bus: each player's bus name and the unique name that owns it.
-    List(Waiting<Vec<(String, OwnedUniqueName)>>),
-    /// One player's state, read from `owner`.
-    Read {
-        /// The player's bus name.
-        name: String,
-        /// The owner the read went to.
-        owner: OwnedUniqueName,
-        /// The reply: the app's name and the state.
-        reply: Waiting<(Untrusted<String>, MediaState)>,
-    },
+/// The players on the bus, as a listing finds them: each player's bus name and the unique name
+/// that owns it.
+type Listing = Waiting<Vec<(String, OwnedUniqueName)>>;
+
+/// One player's read, from the time it starts until its change is reported.
+struct Reading {
+    /// The player's bus name.
+    name: String,
+    /// The owner the read went to.
+    owner: OwnedUniqueName,
+    /// The reply: the app's name and the state.
+    reply: Waiting<(Untrusted<String>, MediaState)>,
+    /// The reply once it came, kept until it is reported: replies that came at the same poll
+    /// are reported in the order their reads started.
+    result: Option<Result<(Untrusted<String>, MediaState), DbusError>>,
 }
 
 /// When the watch lists the players again.
@@ -90,13 +92,13 @@ enum Relist {
     No,
     /// At the next signal: the last listing failed.
     OnSignal,
-    /// As soon as no read runs.
+    /// As soon as no read runs; no read starts meanwhile.
     Due,
 }
 
 /// How one step of a poll ended.
 enum Step {
-    /// The pending read or listing has not answered yet.
+    /// Neither the listing nor any read has answered yet, or nothing runs.
     Waiting,
     /// A change to report.
     Event(MprisEvent),
@@ -205,36 +207,42 @@ impl Players {
     }
 }
 
-/// Each player's state, then each change: `MediaSessions::subscribe` over MPRIS, as a stream
-/// the caller drives through [`Self::next`] or `Stream`. It never spawns a task.
+/// Each player's state, then each of its changes: `MediaSessions::subscribe` over MPRIS, as a
+/// stream the caller drives through [`Self::next`] or `Stream`. It never spawns a task.
 ///
-/// - First, every player on the bus when it opened, one [`MprisEvent::Changed`] each, in bus
-///   name order. The signals are subscribed before the players are listed, so no change falls
-///   between the two: a player that `NameOwnerChanged` reports while the listing runs is
-///   taken as the signal has it, which is newer, whether it came or left.
-/// - Then a [`MprisEvent::Changed`] for each player that arrives, and each time a player's
+/// - Every player on the bus when it opened, one [`MprisEvent::Changed`] each, as its read
+///   finishes. The order holds per player: a player's first state comes before its own changes,
+///   but a player whose first read is slow can be reported after other players' changes. The
+///   signals are subscribed before the players are listed, so no change falls between the two:
+///   a player that `NameOwnerChanged` reports while the listing runs is taken as the signal has
+///   it, which is newer, whether it came or left.
+/// - A [`MprisEvent::Changed`] for each player that arrives, and each time a player's
 ///   state changes: `PropertiesChanged` on its `Player` interface and `Seeked` mark it to be
 ///   read again. A read that finds the state as last reported reports nothing, and signals
-///   faster than the reads fold into one read per player. Players are read in the order they
-///   were marked, so one marked again while it is read waits behind the others. A signal from
-///   a sender that owns no player's name is ignored, and so is a `NameOwnerChanged` that the
-///   bus did not send.
+///   faster than the reads fold into one read per player. Reads start in the order the players
+///   were marked, and a player has one read at a time: one marked again while it is read is
+///   read again once that read ends. A signal from a sender that owns no player's name is
+///   ignored, and so is a `NameOwnerChanged` that the bus did not send.
 /// - A [`MprisEvent::Gone`] when a player leaves the bus or another connection takes its name.
 /// - `None` once the bus connection has ended, and only then: a stream's read error is passed
 ///   over, and the stream's end follows it.
 ///
-/// A player that cannot be read is skipped until its next signal, and a listing that fails, as
-/// one past the connection's method timeout does, is made again after the next signal. Reads
-/// run one at a time, so a player that never answers holds back the others until the method
-/// timeout. `Position` sends no signal as it advances: a player's position is the one read
-/// with its last change.
+/// The players are read at the same time, each read within one method timeout as a whole (as
+/// [`MprisSessions::sessions`](super::MprisSessions::sessions) reads them), and each change is
+/// reported as its read finishes, so a player that never answers holds back no other player's
+/// change; reads that finish at the same poll are reported in the order they started.
+/// `MediaSessions` sets no order between sessions ("Calls `sink` with every change"). A player
+/// that cannot be read is skipped until its next signal. A listing, the names and then every
+/// owner at the same time, fails when the bus has not answered within one method timeout as a
+/// whole, and is made again after the next signal; no read runs beside a listing. `Position`
+/// sends no signal as it advances: a player's position is the one read with its last change.
 ///
 /// # Polling and dropping
 ///
 /// The watch holds signal streams, so the traps that `eileen-dbus-linux`'s stream module gives
 /// for them hold for it: keep polling it, since its full queues would stop the connection
-/// reading, method replies included, and drop it inside the tokio runtime's context. So a
-/// `subscribe` adapter polls the watch in a runtime task and releases it by ending the task.
+/// reading, method replies included, or drop it. So a `subscribe` adapter polls the watch in a
+/// runtime task and releases it by ending the task.
 #[must_use = "a watch reports nothing unless it is polled"]
 pub struct MprisWatch {
     /// The bus the reads go to.
@@ -247,8 +255,11 @@ pub struct MprisWatch {
     seeked: Signals,
     /// What the watch knows of the players.
     players: Players,
-    /// The listing or read the watch waits for.
-    op: Option<Op>,
+    /// The listing the watch waits for.
+    listing: Option<Listing>,
+    /// The reads that run or wait to be reported, in the order they started; at most one per
+    /// player.
+    reads: VecDeque<Reading>,
     /// The connection has ended.
     ended: bool,
 }
@@ -260,17 +271,17 @@ impl MprisWatch {
         let properties_changed = MatchRule::builder()
             .msg_type(Type::Signal)
             .interface("org.freedesktop.DBus.Properties")
-            .and_then(|rule| rule.member("PropertiesChanged"))
-            .and_then(|rule| rule.path(OBJECT))
-            .and_then(|rule| rule.add_arg(PLAYER))
-            .map(Builder::build);
+            .member("PropertiesChanged")
+            .path(OBJECT)
+            .add_arg(PLAYER)
+            .build();
         let properties_changed = subscribe(conn, properties_changed, SUBSCRIPTION).await?;
         let seeked = MatchRule::builder()
             .msg_type(Type::Signal)
             .interface(PLAYER)
-            .and_then(|rule| rule.member("Seeked"))
-            .and_then(|rule| rule.path(OBJECT))
-            .map(Builder::build);
+            .member("Seeked")
+            .path(OBJECT)
+            .build();
         let seeked = subscribe(conn, seeked, SUBSCRIPTION).await?;
         let mut watch = Self {
             conn: conn.clone(),
@@ -278,7 +289,8 @@ impl MprisWatch {
             properties_changed,
             seeked,
             players: Players::default(),
-            op: None,
+            listing: None,
+            reads: VecDeque::new(),
             ended: false,
         };
         watch.list();
@@ -315,57 +327,73 @@ impl MprisWatch {
     fn list(&mut self) {
         self.players.reported = Some(BTreeSet::new());
         let conn = self.conn.clone();
-        self.op = Some(Op::List(Box::pin(async move { players(&conn).await })));
+        self.listing =
+            Some(Box::pin(async move { players(&conn, Instant::now() + READ_BOUND).await }));
     }
 
-    /// Starts the next listing or read: a listing when one is due, else the read of the player
-    /// marked first, which every marked player is tracked for. False when there is nothing to
-    /// start.
-    fn start_next(&mut self) -> bool {
+    /// Starts what is due, unless a listing runs: a listing when one is due and no read runs
+    /// any more, else a read of every marked player that has none running, in the order they
+    /// were marked. Every marked player is tracked; one still being read stays marked.
+    fn start(&mut self) {
+        if self.listing.is_some() {
+            return;
+        }
         if self.players.relist == Relist::Due {
-            self.players.relist = Relist::No;
-            self.list();
-            return true;
+            if self.reads.is_empty() {
+                self.players.relist = Relist::No;
+                self.list();
+            }
+            return;
         }
-        let Some(name) = self.players.to_read.pop_front() else {
-            return false;
-        };
-        if let Some(player) = self.players.tracked.get(&name) {
-            let (owner, app) = (player.owner.clone(), player.app.clone());
-            let reply = Box::pin(read(self.conn.clone(), name.clone(), owner.clone(), app));
-            self.op = Some(Op::Read { name, owner, reply });
+        let mut still_read = VecDeque::new();
+        while let Some(name) = self.players.to_read.pop_front() {
+            if self.reads.iter().any(|reading| reading.name == name) {
+                still_read.push_back(name);
+            } else if let Some(player) = self.players.tracked.get(&name) {
+                let (owner, app) = (player.owner.clone(), player.app.clone());
+                let deadline = Instant::now() + READ_BOUND;
+                let read = read(self.conn.clone(), name.clone(), owner.clone(), app, deadline);
+                let reply = Box::pin(read);
+                self.reads.push_back(Reading { name, owner, reply, result: None });
+            }
         }
-        true
+        self.players.to_read = still_read;
     }
 
-    /// Polls the listing or read the watch waits for.
-    fn poll_op(&mut self, cx: &mut Context<'_>) -> Step {
-        match self.op.as_mut() {
-            None => Step::Done,
-            Some(Op::List(reply)) => {
-                let Poll::Ready(listed) = reply.as_mut().poll(cx) else {
-                    return Step::Waiting;
-                };
-                self.op = None;
-                let reported = self.players.reported.take().unwrap_or_default();
-                match listed {
-                    Ok(listed) => self.players.listed(listed, &reported),
-                    // The connection may be fine, as when a call ran past its method timeout:
-                    // its end shows in the signal streams instead.
-                    Err(_) => self.players.relist = Relist::OnSignal,
-                }
-                Step::Done
+    /// Polls the listing when one runs, else takes a read that has answered: one whose reply came
+    /// at an earlier poll, else, once it has polled every read that runs, the first to start of
+    /// those that answered then.
+    fn poll_work(&mut self, cx: &mut Context<'_>) -> Step {
+        if let Some(listing) = self.listing.as_mut() {
+            let Poll::Ready(listed) = listing.as_mut().poll(cx) else {
+                return Step::Waiting;
+            };
+            self.listing = None;
+            let reported = self.players.reported.take().unwrap_or_default();
+            match listed {
+                Ok(listed) => self.players.listed(listed, &reported),
+                // The connection may be fine, as when a call ran past its method timeout:
+                // its end shows in the signal streams instead.
+                Err(_) => self.players.relist = Relist::OnSignal,
             }
-            Some(Op::Read { reply, .. }) => {
-                let Poll::Ready(result) = reply.as_mut().poll(cx) else {
-                    return Step::Waiting;
-                };
-                let Some(Op::Read { name, owner, .. }) = self.op.take() else {
-                    return Step::Done;
-                };
-                self.players.read_done(&name, &owner, result).map_or(Step::Done, Step::Event)
+            return Step::Done;
+        }
+        // A reply from an earlier poll came before any this poll would find.
+        if self.reads.iter().all(|reading| reading.result.is_none()) {
+            for reading in &mut self.reads {
+                if let Poll::Ready(result) = reading.reply.as_mut().poll(cx) {
+                    reading.result = Some(result);
+                }
             }
         }
+        let Some(answered) = self.reads.iter().position(|reading| reading.result.is_some()) else {
+            return Step::Waiting;
+        };
+        let Some(Reading { name, owner, result: Some(result), .. }) = self.reads.remove(answered)
+        else {
+            return Step::Done;
+        };
+        self.players.read_done(&name, &owner, result).map_or(Step::Done, Step::Event)
     }
 }
 
@@ -382,13 +410,8 @@ impl Stream for MprisWatch {
             if this.ended {
                 return Poll::Ready(None);
             }
-            if this.op.is_none() {
-                if !this.start_next() {
-                    return Poll::Pending;
-                }
-                continue;
-            }
-            match this.poll_op(cx) {
+            this.start();
+            match this.poll_work(cx) {
                 Step::Waiting => return Poll::Pending,
                 Step::Event(event) => return Poll::Ready(Some(event)),
                 Step::Done => {}
@@ -406,7 +429,8 @@ impl fmt::Debug for MprisWatch {
             .field("players", &self.players.tracked.len())
             .field("to_read", &self.players.to_read.len())
             .field("gone", &self.players.gone.len())
-            .field("waiting", &self.op.is_some())
+            .field("listing", &self.listing.is_some())
+            .field("reads", &self.reads.len())
             .field("relist", &self.players.relist)
             .field("ended", &self.ended)
             .finish_non_exhaustive()

@@ -21,8 +21,8 @@ commands:
   ci         what the pull request lane runs, then the CI-only steps it skipped
   pre-push   fmt, clippy, the changed crates' tests and lint-repo (.githooks/pre-push)
   sim        the simulator's pull request seeds, or the eileen-sim arguments given
-  lint-repo  the fast repository checks (BUILD.md section 4b.3)
-  pr-meta    check a pull request's title, description and changed files (checks 7, 8, 19)
+  lint-repo  the fast repository checks, or --check mesh-hosts for Mesh alone
+  pr-meta    check a pull request's title, description and changed files (checks 7, 8, 19, 30)
   setup      the pinned toolchain, the prebuilt tools and the git hooks
   slots      list the build slots' holders; --kill-stale, --baseline [--hours <n>],
              --pressure <GB>
@@ -32,6 +32,11 @@ commands:
              fetch and verify the pinned native libraries (Windows); --print-env prints the
              variables cargo needs, one NAME=value per line
   lock       cargo update --workspace, failing if any third-party version changed
+  deps-age   fail on a crates.io version Cargo.lock gains that is under 14 days old or yanked,
+             unless it is the fix a RustSec advisory against the version it replaces lists, or
+             decision D93's way out of a yanked version (check 13)
+  tidy denylist-add
+             add names read from standard input, one per line, to check 6's hashed denylist
   help       print this text
 
 Options of the commands that take a slot:
@@ -50,6 +55,9 @@ cargo xtask pr-meta --body-file <file> [--title <title>] [--base <rev>] [--head 
 
 cargo xtask pre-push [--base <rev>]
   --base       what the changed crates are counted from (default origin/main)
+
+cargo xtask deps-age [--base <rev>]
+  --base       the commit whose Cargo.lock the working tree's is compared with (default origin/main)
 ";
 
 /// Every command BUILD.md section 4b.5 names, built or not. Check 4 of `lint-repo` reads this
@@ -97,9 +105,7 @@ const LATER: &[(&str, &str)] = &[
     ("codegen", "WP0 phase B"),
     ("scenarios", "WP0 phase B"),
     ("measure-idle", "WP0 phase B"),
-    ("deps-age", "WP0 phase B"),
     ("symbolicate", "WP0 phase B"),
-    ("tidy", "WP0 phase B"),
     ("contract-claude", "WP0 phase B, as a dispatcher to WP3's harness"),
     ("triage", "WP0 phase B, as a dispatcher to WP9's binary"),
     ("bench", "WP0 phase B, as a dispatcher to the harness and end-to-end binaries"),
@@ -119,8 +125,8 @@ pub(crate) enum Command {
     Help,
     /// Run the pull request checks.
     PrMeta(PrMetaOptions),
-    /// Run the fast repository checks.
-    LintRepo,
+    /// Run all fast repository checks, or just the named check.
+    LintRepo(Option<String>),
     /// One guarded cargo command.
     Cargo(CargoCommand),
     /// What the pull request lane runs, locally.
@@ -139,6 +145,13 @@ pub(crate) enum Command {
     FetchNative(FetchNativeOptions),
     /// Update the lockfile within the pins.
     Lock,
+    /// The cooling-off period of the crate versions the lock gains since `base`.
+    DepsAge {
+        /// The commit whose lock the working tree's is compared with.
+        base: String,
+    },
+    /// Add names from standard input to check 6's denylist.
+    TidyDenylistAdd,
     /// A command of section 4b.5 that later work builds.
     Later {
         /// The command.
@@ -269,11 +282,12 @@ pub(crate) fn parse<I>(args: I) -> Result<Command, String>
 where
     I: IntoIterator<Item = OsString>,
 {
+    // Counted, not shown: the argument may be a name that `tidy denylist-add` refuses to repeat.
     let args = args
         .into_iter()
-        .map(|arg| {
-            arg.into_string()
-                .map_err(|raw| format!("argument `{}` is not valid UTF-8", raw.display()))
+        .enumerate()
+        .map(|(index, arg)| {
+            arg.into_string().map_err(|_| format!("argument {} is not valid UTF-8", index + 1))
         })
         .collect::<Result<Vec<_>, _>>()?;
     let mut args = args.into_iter();
@@ -284,7 +298,7 @@ where
     match command.as_str() {
         "help" | "--help" | "-h" => no_options(&command, &rest).map(|()| Command::Help),
         "pr-meta" => parse_pr_meta(rest).map(Command::PrMeta),
-        "lint-repo" => no_options(&command, &rest).map(|()| Command::LintRepo),
+        "lint-repo" => parse_lint_repo(rest),
         "check" => parse_cargo(CargoTool::Check, rest).map(Command::Cargo),
         "test" => parse_cargo(CargoTool::Test { owner: false }, rest).map(Command::Cargo),
         "clippy" => parse_cargo(CargoTool::Clippy, rest).map(Command::Cargo),
@@ -301,6 +315,8 @@ where
         "desktop-lock" => parse_desktop_lock(rest).map(Command::DesktopLock),
         "fetch-native" => parse_fetch_native(&rest).map(Command::FetchNative),
         "lock" => no_options(&command, &rest).map(|()| Command::Lock),
+        "deps-age" => parse_base(&command, rest).map(|base| Command::DepsAge { base }),
+        "tidy" => parse_tidy(&rest),
         other => match LATER.iter().find(|(name, _)| *name == other) {
             Some(&(name, when)) => Ok(Command::Later { name, when }),
             None => Err(format!("unknown command `{other}`")),
@@ -313,6 +329,34 @@ fn no_options(command: &str, rest: &[String]) -> Result<(), String> {
         None => Ok(()),
         Some(arg) => Err(format!("{command} does not take `{arg}`")),
     }
+}
+
+/// `tidy denylist-add` takes no other argument: a name given on the command line would stay in
+/// shell history, so names come only from standard input.
+fn parse_tidy(rest: &[String]) -> Result<Command, String> {
+    match rest {
+        [sub] if sub == "denylist-add" => Ok(Command::TidyDenylistAdd),
+        // The extra argument may be a name, so the message never repeats it.
+        [sub, ..] if sub == "denylist-add" => Err("tidy denylist-add takes no arguments: give \
+             names on standard input, one per line, never on the command line"
+            .to_owned()),
+        [] => Err("tidy needs a subcommand: denylist-add".to_owned()),
+        [_, ..] => Err("tidy has one subcommand, denylist-add".to_owned()),
+    }
+}
+
+fn parse_lint_repo(rest: Vec<String>) -> Result<Command, String> {
+    let mut args = rest.into_iter();
+    let Some(first) = args.next() else { return Ok(Command::LintRepo(None)) };
+    let (flag, inline) = split_flag(first);
+    if flag != "--check" {
+        return Err(format!("lint-repo does not take `{flag}`"));
+    }
+    let check = value_of(&flag, inline, &mut args)?;
+    if let Some(extra) = args.next() {
+        return Err(format!("lint-repo does not take `{extra}` here"));
+    }
+    Ok(Command::LintRepo(Some(check)))
 }
 
 fn parse_pr_meta(rest: Vec<String>) -> Result<PrMetaOptions, String> {
@@ -412,19 +456,24 @@ fn parse_guard_only(command: &str, rest: Vec<String>) -> Result<GuardOptions, St
 
 fn parse_pre_push(rest: Vec<String>) -> Result<PrePushOptions, String> {
     let (guard, args) = split_guard(rest)?;
+    Ok(PrePushOptions { guard, base: parse_base("pre-push", args)? })
+}
+
+/// A command whose one option is `--base <rev>`, by default `origin/main`.
+fn parse_base(command: &str, args: Vec<String>) -> Result<String, String> {
     let mut base = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let (flag, inline) = split_flag(arg);
         if flag != "--base" {
-            return Err(format!("pre-push does not take `{flag}`"));
+            return Err(format!("{command} does not take `{flag}`"));
         }
         if base.is_some() {
             return Err("`--base` is given twice".to_owned());
         }
         base = Some(value_of(&flag, inline, &mut args)?);
     }
-    Ok(PrePushOptions { guard, base: base.unwrap_or_else(|| "origin/main".to_owned()) })
+    Ok(base.unwrap_or_else(|| "origin/main".to_owned()))
 }
 
 fn parse_slots(rest: &[String]) -> Result<SlotsCommand, String> {
@@ -657,6 +706,7 @@ mod tests {
             let parsed = match *name {
                 "pr-meta" => parse_strs(&[name, "--body-file", "b.md"]),
                 "desktop-lock" => parse_strs(&[name, "--hold"]),
+                "tidy" => parse_strs(&[name, "denylist-add"]),
                 _ => parse_strs(&[name]),
             };
             assert!(parsed.is_ok(), "`cargo xtask {name}` parses: {parsed:?}");
@@ -667,6 +717,24 @@ mod tests {
             Ok(Command::Later { name: "codegen", when: "WP0 phase B" }),
             "a later command says when it arrives"
         );
+    }
+
+    #[test]
+    fn tidy_takes_names_only_on_standard_input() {
+        assert_eq!(parse_strs(&["tidy", "denylist-add"]), Ok(Command::TidyDenylistAdd));
+        let named = parse_strs(&["tidy", "denylist-add", "Some Name"]).unwrap_err();
+        assert!(named.contains("standard input") && !named.contains("Some"), "{named}");
+        assert!(parse_strs(&["tidy"]).is_err(), "a subcommand is needed");
+        let other = parse_strs(&["tidy", "Zorblax"]).unwrap_err();
+        assert!(!other.contains("Zorblax"), "a mistyped name is not repeated either: {other}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            let raw =
+                vec!["tidy".into(), "denylist-add".into(), OsString::from_vec(b"Zo\xEB".to_vec())];
+            let named = parse(raw).unwrap_err();
+            assert!(!named.contains("Zo"), "nor one that is not UTF-8: {named}");
+        }
     }
 
     #[test]

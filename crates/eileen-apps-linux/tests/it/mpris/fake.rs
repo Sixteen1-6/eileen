@@ -1,16 +1,18 @@
 //! Fake MPRIS players: a root interface and a `Player` interface that report what a test sets
-//! and record the calls they receive, three players in the shapes real ones send, and the
-//! helpers that put them on a private bus.
+//! and record the calls they receive, three players in the shapes real ones send, the helpers
+//! that put them on a private bus, and a jam that stops a connection reading.
 
 use std::collections::HashMap;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use eileen_contracts::desktop::MediaState;
 use eileen_contracts::ids::Untrusted;
-use eileen_dbus_linux::testing::PrivateBus;
+use eileen_dbus_linux::testing::{PrivateBus, round_trip};
 use tokio::sync::Notify;
-use zbus::object_server::{InterfaceRef, SignalEmitter};
-use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
+use zbus::message::Type;
+use zbus::object_server::{Interface, InterfaceRef, SignalEmitter};
+use zbus::{MatchRule, MessageStream, ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
 
 /// The object every player serves.
 pub(super) const OBJECT: &str = "/org/mpris/MediaPlayer2";
@@ -64,6 +66,22 @@ impl Root {
     }
 }
 
+/// A root interface whose reads wait at `gate`, which no test opens: a player that never names
+/// itself.
+pub(super) struct SilentRoot {
+    pub(super) gate: Gate,
+}
+
+#[zbus::interface(name = "org.mpris.MediaPlayer2")]
+impl SilentRoot {
+    #[zbus(property)]
+    async fn identity(&self) -> String {
+        self.gate.entered.notify_one();
+        self.gate.open.notified().await;
+        "Silent Player".to_owned()
+    }
+}
+
 /// Where a fake player's reads wait: a read that reaches the gate notifies `entered`, then
 /// waits until `open` lets it through. No read reaches it unless a test sets it.
 #[derive(Debug, Clone, Default)]
@@ -78,7 +96,7 @@ pub(super) struct Gate {
 /// calls it receives.
 pub(super) struct Player {
     pub(super) status: &'static str,
-    pub(super) metadata: Vec<(&'static str, Value<'static>)>,
+    pub(super) metadata: Vec<(&'static str, Variant<'static>)>,
     pub(super) position: Option<i64>,
     pub(super) volume: f64,
     pub(super) can_control: Option<bool>,
@@ -96,7 +114,7 @@ impl Player {
     /// A player in `status` that says it can do everything.
     pub(super) fn new(
         status: &'static str,
-        metadata: Vec<(&'static str, Value<'static>)>,
+        metadata: Vec<(&'static str, Variant<'static>)>,
         position: Option<i64>,
     ) -> Self {
         Self {
@@ -159,7 +177,7 @@ impl Player {
     }
 
     #[zbus(property)]
-    fn metadata(&self) -> HashMap<String, OwnedValue> {
+    fn metadata(&self) -> HashMap<String, OwnedVariant> {
         self.metadata
             .iter()
             .map(|(key, value)| {
@@ -210,8 +228,8 @@ impl Player {
 }
 
 /// A track id, as the specification gives it: an object path.
-pub(super) fn track_path(path: &'static str) -> Value<'static> {
-    Value::ObjectPath(ObjectPath::from_static_str(path).unwrap())
+pub(super) fn track_path(path: &'static str) -> Variant<'static> {
+    Variant::ObjectPath(ObjectPath::from_static_str(path).unwrap())
 }
 
 /// Playing, with full metadata: the track id as an object path, the artists as a list and the
@@ -219,10 +237,10 @@ pub(super) fn track_path(path: &'static str) -> Value<'static> {
 pub(super) fn full_player() -> Player {
     let metadata = vec![
         ("mpris:trackid", track_path(TRACK)),
-        ("xesam:title", Value::from("Song One")),
-        ("xesam:artist", Value::from(vec!["Ada", "Grace"])),
-        ("xesam:album", Value::from("Album")),
-        ("mpris:length", Value::I64(240_000_000)),
+        ("xesam:title", Variant::from("Song One")),
+        ("xesam:artist", Variant::from(vec!["Ada", "Grace"])),
+        ("xesam:album", Variant::from("Album")),
+        ("mpris:length", Variant::I64(240_000_000)),
     ];
     Player::new("Playing", metadata, Some(42_500_000))
 }
@@ -247,7 +265,7 @@ pub(super) fn full_state() -> MediaState {
 /// as an unsigned number. It leaves out `Position`, every `Can` property and both names.
 pub(super) fn odd_player() -> Player {
     let metadata =
-        vec![("xesam:artist", Value::from("Solo")), ("mpris:length", Value::U64(90_000_000))];
+        vec![("xesam:artist", Variant::from("Solo")), ("mpris:length", Variant::U64(90_000_000))];
     Player {
         can_control: None,
         can_play: None,
@@ -279,9 +297,9 @@ pub(super) fn odd_state() -> MediaState {
 /// track id as a string; its only name is its desktop entry.
 pub(super) fn float_player() -> Player {
     let metadata = vec![
-        ("mpris:trackid", Value::from("/org/eileen/Track/9")),
-        ("xesam:title", Value::Value(Box::new(Value::from("Deep")))),
-        ("mpris:length", Value::F64(30_500_000.0)),
+        ("mpris:trackid", Variant::from("/org/eileen/Track/9")),
+        ("xesam:title", Variant::Variant(Box::new(Variant::from("Deep")))),
+        ("mpris:length", Variant::F64(30_500_000.0)),
     ];
     Player::new("Stopped", metadata, Some(0))
 }
@@ -302,11 +320,12 @@ pub(super) fn float_state() -> MediaState {
     }
 }
 
-/// Serves a fake player called `name`; it stays on the bus while the connection lives.
+/// Serves a fake player called `name`, with `root` as its root interface, usually a [`Root`]; it
+/// stays on the bus while the connection lives.
 pub(super) async fn serve(
     bus: &PrivateBus,
     name: &'static str,
-    root: Root,
+    root: impl Interface,
     player: Player,
 ) -> zbus::Connection {
     serve_with(bus, name, root, player, |builder| builder).await
@@ -316,30 +335,17 @@ pub(super) async fn serve(
 pub(super) async fn serve_with(
     bus: &PrivateBus,
     name: &'static str,
-    root: Root,
+    root: impl Interface,
     player: Player,
     name_flags: fn(zbus::connection::Builder<'static>) -> zbus::connection::Builder<'static>,
 ) -> zbus::Connection {
-    let builder = zbus::connection::Builder::address(bus.address()).unwrap().name(name).unwrap();
-    name_flags(builder)
-        .serve_at(OBJECT, root)
-        .unwrap()
-        .serve_at(OBJECT, player)
-        .unwrap()
-        .build()
-        .await
-        .unwrap()
+    let builder = zbus::connection::Builder::address(bus.address()).name(name);
+    name_flags(builder).serve_at(OBJECT, root).serve_at(OBJECT, player).build().await.unwrap()
 }
 
 /// A connection that owns `name` and serves nothing.
 pub(super) async fn named(bus: &PrivateBus, name: &'static str) -> zbus::Connection {
-    zbus::connection::Builder::address(bus.address())
-        .unwrap()
-        .name(name)
-        .unwrap()
-        .build()
-        .await
-        .unwrap()
+    zbus::connection::Builder::address(bus.address()).name(name).build().await.unwrap()
 }
 
 /// The fake player a connection serves.
@@ -350,4 +356,27 @@ pub(super) async fn interface(service: &zbus::Connection) -> InterfaceRef<Player
 /// The calls the fake player has received.
 pub(super) async fn calls(service: &zbus::Connection) -> Vec<Call> {
     interface(service).await.get().await.calls.clone()
+}
+
+/// Jams `conn`: a stream that holds one signal and is never polled stops the connection reading
+/// at the second, so no call it makes from then on gets its answer, nor any call whose answer is
+/// still to come. Once the bus has answered the jammer, both signals are on their way, ahead of
+/// anything `conn` asks after this returns. Dropping the stream lets the connection read again.
+pub(super) async fn jam(bus: &PrivateBus, conn: &zbus::Connection) -> MessageStream {
+    let rule = MatchRule::builder()
+        .msg_type(Type::Signal)
+        .interface("org.eileen.Test")
+        .member("Jam")
+        .build()
+        .unwrap();
+    let jam = MessageStream::for_match_rule(rule, conn, Some(NonZeroUsize::MIN)).await.unwrap();
+    let jammer = bus.connect().await;
+    for _ in 0..2 {
+        jammer
+            .emit_signal(None::<&str>, "/org/eileen/Test", "org.eileen.Test", "Jam", &())
+            .await
+            .unwrap();
+    }
+    round_trip(&jammer, None).await;
+    jam
 }

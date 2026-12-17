@@ -1,22 +1,25 @@
 //! Linux process tests: a child leads a session of its own, its whole process group dies when
 //! it is dropped, when it exits and when the process that spawned it dies, `try_wait` reaps
-//! through tokio, and children are forked on the supervisor's own thread. Processes the test
-//! did not start itself are watched through pidfds, which name one process for good, and
-//! killed by a guard when the test ends, however it ends.
+//! through tokio, children are forked on the supervisor's own thread, a Claude session runs
+//! nicer than a sidecar, and the detached spawn is reaped once it exits. Processes the test did
+//! not start itself are watched through pidfds, which name one process for good, and killed by
+//! a guard when the test ends, however it ends.
 
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd as _, OwnedFd};
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use rustix::io::Errno;
 use rustix::process::{
-    Pid, PidfdFlags, Signal, WaitId, WaitIdOptions, getpgrp, getsid, pidfd_open, pidfd_send_signal,
-    waitid,
+    Pid, PidfdFlags, Signal, WaitId, WaitIdOptions, getpgrp, getpriority_process, getsid,
+    pidfd_open, pidfd_send_signal, waitid,
 };
 use tokio::io::AsyncWriteExt as _;
 
 use super::{TempDir, current_thread, helper, hold_block, lock_file, read_ready, say_ready};
-use crate::{ChildSpec, spawn};
+use crate::child::CLAUDE_SESSION_NICER_BY;
+use crate::{ChildClass, ChildSpec, spawn};
 
 /// The longest a test waits for a kill to land.
 const KILL_LANDS: Duration = Duration::from_secs(10);
@@ -42,6 +45,7 @@ pub(super) fn helper_entry(mode: &str, dir: &Path) {
             lock_file(dir).lock().unwrap();
             drop(child);
         }),
+        "nice" => say_ready(&getpriority_process(None).unwrap().to_string()),
         // Answers one line from stdin.
         "echo" => {
             let mut line = String::new();
@@ -68,16 +72,16 @@ fn pid(id: u32) -> Pid {
 
 /// A process watched through a pidfd and killed when the guard drops, so a failing test
 /// leaves nothing running. Sending to a process that has ended does nothing.
-struct Watched(OwnedFd);
+pub(in crate::tests) struct Watched(OwnedFd);
 
 impl Watched {
     /// Opens `id`, which must still be running (every watched helper blocks on `block.lock`).
-    fn open(id: u32) -> Self {
+    pub(in crate::tests) fn open(id: u32) -> Self {
         Self(pidfd_open(pid(id), PidfdFlags::empty()).unwrap())
     }
 
     /// Whether it ends within [`KILL_LANDS`]: a pidfd turns readable when its process exits.
-    async fn ends(&self) -> bool {
+    pub(in crate::tests) async fn ends(&self) -> bool {
         let pidfd = crate::ffi::watch_pidfd(self.0.try_clone().unwrap()).unwrap();
         tokio::time::timeout(KILL_LANDS, pidfd.readable()).await.is_ok()
     }
@@ -185,7 +189,7 @@ fn a_child_outlives_the_thread_that_spawned_it() {
             let child = spawn(&helper("echo", &helper_dir)).unwrap();
             let mut command = crate::child::base_command(&helper("block", &helper_dir));
             command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-            crate::ffi::own_session_killed_with_parent(&mut command);
+            crate::ffi::own_session_killed_with_parent(&mut command, 0);
             (child, Watched::open(command.spawn().unwrap().id()))
         });
         let (mut child, witness) = thread.unwrap().join().unwrap();
@@ -199,4 +203,57 @@ fn a_child_outlives_the_thread_that_spawned_it() {
         assert!(child.wait().await.unwrap().success(), "and ends by itself");
     });
     drop(block);
+}
+
+/// The nice value a helper of `class` reports.
+async fn nice_of(class: ChildClass, dir: &Path) -> i32 {
+    let mut child = spawn(&helper("nice", dir).class(class)).unwrap();
+    let (said, _stdout) = read_ready(&mut child).await;
+    assert!(child.wait().await.unwrap().success(), "the helper ran to the end");
+    said.parse().unwrap()
+}
+
+#[test]
+fn a_claude_session_runs_nicer_than_a_sidecar() {
+    let dir = TempDir::new("nice");
+    current_thread().block_on(async {
+        // Children inherit the fork thread's nice value, not this thread's, so the sidecar's
+        // is the baseline.
+        let sidecar = nice_of(ChildClass::Sidecar, &dir.0).await;
+        assert!(sidecar < 19, "at nice {sidecar} a session cannot run nicer than a sidecar");
+        let tool = nice_of(ChildClass::Tool, &dir.0).await;
+        let session = nice_of(ChildClass::ClaudeSession, &dir.0).await;
+        assert_eq!(tool, sidecar, "a tool keeps a sidecar's priority");
+        assert_eq!(
+            session,
+            (sidecar + CLAUDE_SESSION_NICER_BY).min(19),
+            "a Claude session runs ten nice steps below a sidecar, at most at 19"
+        );
+    });
+}
+
+/// Covers `spawn_reaped`, not `spawn_detached` itself: the reap is asynchronous, and only the
+/// reaper's join handle lets the test wait for it without polling. On Unix `spawn_detached` is
+/// `spawn_reaped` with the handle dropped, and nothing else calls `spawn_reaped`, so a
+/// `spawn_detached` that bypassed it would leave it unused, which the `dead_code` lint (an
+/// error under clippy's `-D warnings`) reports.
+#[test]
+fn the_guard_spawn_is_reaped() {
+    let dir = TempDir::new("detached-reap");
+    current_thread().block_on(async {
+        let block = hold_block(&dir.0);
+        let (detached, reaper) = crate::detached::spawn_reaped(&helper("block", &dir.0)).unwrap();
+        let guard = Watched::open(detached.pid);
+        let pending = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        let left = || waitid(WaitId::PidFd(guard.0.as_fd()), pending);
+        assert!(left().unwrap().is_none(), "this process's child, running, blocked on the lock");
+        drop(block);
+        assert!(guard.ends().await, "it exited once released");
+        // The reaper's wait returns as soon as the child has exited, and its thread ends then.
+        reaper.join().unwrap();
+        assert!(
+            matches!(left(), Err(Errno::CHILD)),
+            "nothing is left to reap: no zombie keeps its pid looking alive"
+        );
+    });
 }

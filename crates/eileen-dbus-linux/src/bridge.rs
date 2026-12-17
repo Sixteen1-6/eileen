@@ -34,23 +34,29 @@ use reply::Outcome;
 
 /// The deadline of a trait method that takes none: [`METHOD_TIMEOUT`] plus half a second. A job
 /// that makes one call then fails on its connection's own timeout, whose error names the D-Bus
-/// call, before the bridge gives up on the job as a whole, provided connecting was quick.
-/// Connecting has no timeout: zbus 5.19 bounds neither the SASL handshake nor the `Hello` reply
-/// it reads within it, so a bus that accepts and never answers holds the job to this deadline.
+/// call, before the bridge gives up on the job as a whole, provided connecting was quick. A
+/// connect is bounded by [`METHOD_TIMEOUT`] too ([`crate::session_bus`]), its SASL handshake and
+/// `Hello` included, which zbus does not bound, so a bus that accepts and never answers fails the
+/// job's connect half a second before this deadline, `DeadlineExceeded` naming the bus.
 pub const DEFAULT_DEADLINE: Deadline =
     Deadline::after(METHOD_TIMEOUT.saturating_add(Duration::from_millis(500)));
 
 /// The thread's name, as logs and dumps show it.
 const THREAD: &str = "eileen-dbus";
-/// The name of the runtime's blocking threads, on which zbus connects a Unix socket.
+/// The name of the runtime's blocking threads, which zbus runs its blocking lookups on.
 const BLOCKING_THREAD: &str = "eileen-dbus-blk";
-/// At most this many blocking threads: one per bus being connected. They are zbus's alone, as
-/// `Bridge::call` tells jobs.
+/// At most this many blocking threads. They are zbus's alone, as `Bridge::call` tells jobs. zbus
+/// 6 connects a Unix socket on tokio's reactor and takes one only for a lookup that may block:
+/// a TCP host's name, a nonce file, a peer's groups (`Connection::peer_creds`) where the socket
+/// cannot tell them (Linux before 4.13). No job asks for a peer's credentials, and a bus at a
+/// Unix socket's address, as a desktop session's and the system's are, makes no lookup; a
+/// session bus at a `tcp:` or `nonce-tcp:` address takes one to resolve its host or read its
+/// nonce file, and later zbus releases may move more here.
 const BLOCKING_THREADS: usize = 2;
 /// How many posted jobs wait for the thread, at most. The thread takes each at once, so the
 /// queue is full only when the thread is stuck.
 const QUEUE: usize = 64;
-/// How long the thread's end waits for a blocking thread still connecting, at most.
+/// How long the thread's end waits for a blocking thread still busy, at most.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(1);
 /// What errors name the bridge itself.
 const BRIDGE: &str = "the D-Bus bridge";
@@ -151,19 +157,21 @@ impl Bridge {
     /// Runs `job` on the bridge and answers what it answers, waiting at most `deadline`. Past
     /// it, the answer is [`PlatformError::DeadlineExceeded`] naming `call`, and the job is
     /// cancelled: the bridge's thread drops it the next time it would run it, so a job still
-    /// queued then never begins. A job that ends without answering (it panicked) answers
+    /// queued then never begins. A job dropped in the middle of a send leaves the shared bus
+    /// whole: zbus writes the rest of the message ahead of the next one, so the bus never reads
+    /// a torn message. A job that ends without answering (it panicked) answers
     /// [`PlatformError::Io`] at once. Made on the bridge's own thread (in a job or a sink), a
     /// call answers [`PlatformError::Refused`] at once: its wait would stall the thread its job
     /// needs until the deadline.
     ///
     /// A job answers plain data, never a zbus connection, proxy or stream, which are `Send` but
-    /// belong to the bridge's runtime: dropped by the caller, a stream or a proxy that subscribed
-    /// panics (zbus finds no reactor), and a connection stops working once the bridge has ended.
+    /// belong to the bridge's runtime: their I/O runs there, so each stops working once the
+    /// bridge has ended.
     ///
-    /// A job leaves the runtime's blocking threads to zbus, which connects a Unix socket on one:
-    /// no `tokio::fs` and no `spawn_blocking`. There are two, so two jobs stuck on a hung file
-    /// system would keep every later connect from finishing. A job that must touch files does so
-    /// on a thread of its own (`eileen_stdx::thread::spawn_named`) and awaits its answer.
+    /// A job leaves the runtime's blocking threads to zbus: no `tokio::fs` and no
+    /// `spawn_blocking`. There are two, so two jobs stuck on a hung file system would keep
+    /// whatever zbus runs there from finishing. A job that must touch files does so on a thread of
+    /// its own (`eileen_stdx::thread::spawn_named`) and awaits its answer.
     pub fn call<T, F, Fut>(
         &self,
         call: &'static str,
@@ -292,6 +300,31 @@ async fn until_stopped(stopped: oneshot::Receiver<Infallible>, work: impl Future
     }
 }
 
+tokio::task_local! {
+    /// Set while a job runs, as a local task of the bridge's `LocalSet`, where [`detach`] can
+    /// start another.
+    static JOB: ();
+}
+
+/// `job`, run as the bridge runs a job: [`detach`] starts local tasks from within it.
+pub(crate) fn as_job<F: Future>(job: F) -> impl Future<Output = F::Output> {
+    JOB.scope((), job)
+}
+
+/// Starts `task` as a local task beside the job that calls this, on the bridge's `LocalSet`,
+/// where it runs until it ends or the thread does. Called from anything but a job, as from
+/// another runtime, where tokio's `spawn_local` panics for want of a `LocalSet`, it gives `task`
+/// back unstarted. What it checks is the job's task-local, not the `LocalSet`, and a task-local
+/// does not pass to a task the job spawns: a local task that a job starts with `spawn_local`
+/// runs on the set but is not a job here, so it gets `task` back too.
+pub(crate) fn detach<F: Future<Output = ()> + 'static>(task: F) -> Result<(), F> {
+    if JOB.try_with(|()| ()).is_err() {
+        return Err(task);
+    }
+    drop(tokio::task::spawn_local(task));
+    Ok(())
+}
+
 /// The thread's work: runs the jobs until every handle has dropped, then drops what is left of
 /// them, and the connections, inside the runtime's context.
 fn run(runtime: &Runtime, mut queue: mpsc::Receiver<Job>, session: Source, system: Source) {
@@ -300,13 +333,13 @@ fn run(runtime: &Runtime, mut queue: mpsc::Receiver<Job>, session: Source, syste
     runtime.block_on(jobs.run_until(async {
         while let Some(job) = queue.recv().await {
             // Detached: the job answers through its reply and stops when its caller does.
-            drop(tokio::task::spawn_local(job(buses.clone())));
+            drop(tokio::task::spawn_local(as_job(job(buses.clone()))));
         }
     }));
     // A watch whose subscription has just dropped may not have run since, so its stream drops
-    // with the set. zbus queues the removal of the stream's match rule on the runtime; outside
-    // its context it panics instead, and tokio, which drops a task's future under
-    // `catch_unwind`, would only print that panic: no test can see this line go missing.
+    // with the set, inside the runtime's context as every stream of the crate's does. zbus 6
+    // queues the removal of the stream's match rule through its connection's runtime handle from
+    // any thread, so this no longer guards a panic, as it did with zbus 5.
     let _context = runtime.enter();
     drop(jobs);
     drop(buses);
@@ -360,7 +393,9 @@ impl Lazy {
     }
 
     /// The open connection, made now if there is none or it has closed. The lock is held while
-    /// connecting, so jobs that ask at once share one connection.
+    /// connecting, so jobs that ask at once share one connection, and a bus that never finishes
+    /// connecting holds it for at most the connect's bound, [`METHOD_TIMEOUT`], or until the job
+    /// that connects is cancelled: then the next job in line connects anew.
     async fn get(&self) -> Result<zbus::Connection, DbusError> {
         let mut connection = self.connection.lock().await;
         if let Some(open) = connection.as_ref().filter(|open| !open.is_closed()) {
@@ -384,17 +419,16 @@ enum Source {
 }
 
 impl Source {
-    /// A new connection to the bus, with [`METHOD_TIMEOUT`].
+    /// A new connection to the bus, connected within [`METHOD_TIMEOUT`] and with it as its
+    /// method timeout.
     async fn connect(&self) -> Result<zbus::Connection, DbusError> {
         match self {
             Self::Session => crate::session_bus().await,
             Self::System => crate::system_bus().await,
             #[cfg(feature = "private-bus")]
             Self::Address(address) => {
-                const WHAT: &str = "the private bus";
-                let builder = zbus::connection::Builder::address(address.as_str())
-                    .map_err(|error| DbusError::from_zbus(WHAT, &error))?;
-                crate::bus::build_within(builder, WHAT, METHOD_TIMEOUT).await
+                let builder = zbus::connection::Builder::address(address.as_str());
+                crate::bus::build_within(builder, "the private bus", METHOD_TIMEOUT).await
             }
         }
     }

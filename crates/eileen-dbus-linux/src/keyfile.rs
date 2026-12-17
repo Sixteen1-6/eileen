@@ -1,0 +1,345 @@
+//! The desktop entry file format (the XDG Desktop Entry Specification, version 1.5): groups of
+//! `Key=Value` lines, keys with an optional `[locale]`, and the escapes of string values.
+//!
+//! Eileen reads the format itself: the `freedesktop-desktop-entry` crate is MPL-2.0, which
+//! `deny.toml` does not allow (docs/LINUX.md section 4). `eileen-apps-linux` reads its app index
+//! with it and owns its fuzz target, `desktop_entry`; `eileen-shell-linux` reads a desktop
+//! entry's target with it.
+
+/// One `Key[locale]=value` line of a group.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Line {
+    /// The key, such as `Name`.
+    pub key: String,
+    /// The locale in brackets, such as `de_DE@euro`, for a localized key.
+    pub locale: Option<String>,
+    /// The value as written, escapes unresolved.
+    pub raw: String,
+}
+
+/// A parsed file: its groups in order, each with its lines in order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KeyFile {
+    /// `(group name, lines)`.
+    pub groups: Vec<(String, Vec<Line>)>,
+}
+
+impl KeyFile {
+    /// The lines of the first group called `name`.
+    #[must_use]
+    pub fn group(&self, name: &str) -> Option<&[Line]> {
+        self.groups.iter().find(|(group, _)| group == name).map(|(_, lines)| lines.as_slice())
+    }
+}
+
+/// Parses a desktop entry file. `None` when a line before the first group, a group name the
+/// format does not allow, or a line that is neither a group header, a `Key=Value` line, a
+/// comment nor blank, makes it malformed.
+///
+/// Only the blanks `GLib`'s `KeyFile` trims are trimmed (measured on `GLib` 2.80): ASCII
+/// whitespace but the vertical tab at a line's start, before the `=` and after it, and a space,
+/// tab or carriage return after a group's `]`. Any other space, such as U+00A0 or U+2003, is
+/// part of what it is next to, as `GLib` keeps it, so a value never reads as one `GLib` reads
+/// otherwise.
+#[must_use]
+pub fn parse(text: &str) -> Option<KeyFile> {
+    let mut file = KeyFile::default();
+    for line in text.lines() {
+        let line = line.trim_ascii_start();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(name) = line
+            .strip_prefix('[')
+            .and_then(|rest| rest.trim_end_matches([' ', '\t', '\r']).strip_suffix(']'))
+        {
+            if !is_group_name(name) {
+                return None;
+            }
+            file.groups.push((name.to_owned(), Vec::new()));
+            continue;
+        }
+        let (key, value) = line.split_once('=')?;
+        let (_, lines) = file.groups.last_mut()?;
+        let key = key.trim_ascii_end();
+        let (key, locale) = match key.split_once('[') {
+            Some((key, rest)) => (key, Some(rest.strip_suffix(']')?.to_owned())),
+            None => (key, None),
+        };
+        if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+            return None;
+        }
+        lines.push(Line { key: key.to_owned(), locale, raw: value.trim_ascii_start().to_owned() });
+    }
+    Some(file)
+}
+
+/// Whether `name` may name a group: not empty, and none of the `[`, `]` and control characters
+/// the specification excludes. Characters beyond ASCII are allowed, as `GLib` allows them.
+fn is_group_name(name: &str) -> bool {
+    !name.is_empty() && !name.chars().any(|c| matches!(c, '[' | ']') || c.is_ascii_control())
+}
+
+/// Resolves a string value's escapes: `\s`, `\n`, `\t`, `\r` and `\\`. An unknown escape is
+/// kept as written.
+#[must_use]
+pub fn unescape(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('s') => out.push(' '),
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('r') => out.push('\r'),
+            // An escaped backslash, or a lone one at the end, is one backslash.
+            Some('\\') | None => out.push('\\'),
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+        }
+    }
+    out
+}
+
+/// Splits a list value at its unescaped semicolons (`\;` is a semicolon inside an item),
+/// resolving each item's escapes and dropping empty items.
+#[must_use]
+pub fn list(raw: &str) -> Vec<String> {
+    let mut items = Vec::new();
+    let mut item = String::new();
+    let mut chars = raw.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => match chars.next() {
+                Some(';') => item.push(';'),
+                Some(other) => {
+                    item.push('\\');
+                    item.push(other);
+                }
+                None => item.push('\\'),
+            },
+            ';' => items.push(std::mem::take(&mut item)),
+            other => item.push(other),
+        }
+    }
+    items.push(item);
+    items.into_iter().map(|item| unescape(&item)).filter(|item| !item.is_empty()).collect()
+}
+
+/// The user's locale for messages, as the C library chooses it: `LC_ALL`, then `LC_MESSAGES`,
+/// then `LANG`; `None` for `C`, `POSIX` or nothing set.
+#[must_use]
+pub fn messages_locale(
+    lc_all: Option<&str>,
+    lc_messages: Option<&str>,
+    lang: Option<&str>,
+) -> Option<String> {
+    let value =
+        [lc_all, lc_messages, lang].into_iter().flatten().find(|value| !value.is_empty())?;
+    (value != "C" && value != "POSIX" && !value.starts_with("C.")).then(|| value.to_owned())
+}
+
+/// The keys to try for `locale` (`lang_COUNTRY.ENCODING@MODIFIER`), most specific first, as the
+/// specification orders them: `lang_COUNTRY@MODIFIER`, `lang_COUNTRY`, `lang@MODIFIER`,
+/// `lang`. The encoding is ignored.
+#[must_use]
+pub fn locale_keys(locale: &str) -> Vec<String> {
+    let (rest, modifier) = match locale.split_once('@') {
+        Some((rest, modifier)) => (rest, Some(modifier)),
+        None => (locale, None),
+    };
+    let rest = rest.split_once('.').map_or(rest, |(before, _)| before);
+    let (lang, country) = match rest.split_once('_') {
+        Some((lang, country)) => (lang, Some(country)),
+        None => (rest, None),
+    };
+    let mut keys = Vec::new();
+    if let (Some(country), Some(modifier)) = (country, modifier) {
+        keys.push(format!("{lang}_{country}@{modifier}"));
+    }
+    if let Some(country) = country {
+        keys.push(format!("{lang}_{country}"));
+    }
+    if let Some(modifier) = modifier {
+        keys.push(format!("{lang}@{modifier}"));
+    }
+    keys.push(lang.to_owned());
+    keys
+}
+
+/// The raw value of `key` in `lines` for the first matching locale key, else the unlocalized
+/// one.
+#[must_use]
+pub fn localized<'l>(lines: &'l [Line], key: &str, locales: &[String]) -> Option<&'l str> {
+    locales
+        .iter()
+        .find_map(|locale| {
+            lines.iter().find(|line| line.key == key && line.locale.as_deref() == Some(locale))
+        })
+        .or_else(|| lines.iter().find(|line| line.key == key && line.locale.is_none()))
+        .map(|line| line.raw.as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::{list, locale_keys, localized, messages_locale, parse, unescape};
+
+    const FILE: &str = "# A comment\n[Desktop Entry]\nType=Application\nName=Calculator\n\
+                        Name[de]=Taschenrechner\nName[pt_BR]=Calculadora\n  Exec = gnome-calculator\n\
+                        \n[Desktop Action new]\nName=New\n";
+
+    #[test]
+    fn groups_keys_and_locales_parse() {
+        let file = parse(FILE).unwrap();
+        assert_eq!(file.groups.len(), 2, "two groups");
+        let entry = file.group("Desktop Entry").unwrap();
+        assert_eq!(entry.len(), 5, "five lines");
+        assert_eq!(entry[2].locale.as_deref(), Some("de"), "a localized key");
+        assert_eq!(entry[4].key, "Exec", "spaces around = are ignored");
+        assert_eq!(entry[4].raw, "gnome-calculator", "and so is the space after it");
+        assert!(file.group("Desktop Action new").is_some(), "an action group");
+    }
+
+    #[test]
+    fn malformed_files_are_refused() {
+        assert!(parse("Name=Orphan\n[Desktop Entry]\n").is_none(), "a key before any group");
+        assert!(parse("[Desktop Entry]\nnot a key line\n").is_none(), "no equals sign");
+        assert!(parse("[Desktop Entry]\nName[de=Broken\n").is_none(), "an unclosed locale");
+        assert!(parse("[Desktop Entry]\nBad Key=1\n").is_none(), "a space in a key");
+        assert!(parse("[Desktop]Entry]\nName=x\n").is_none(), "a bracket in a group name");
+        assert!(parse("[]\nName=x\n").is_none(), "an empty group name");
+        assert!(parse("[Desktop\u{1}Entry]\n").is_none(), "a control character in a group name");
+        assert!(parse("[Desktop Action \u{d6}ffnen]\n").is_some(), "beyond ASCII, as GLib allows");
+    }
+
+    #[test]
+    fn only_the_blanks_glib_trims_are_trimmed() {
+        let value = |text: &str| parse(text).and_then(|file| Some(file.group("A")?[0].raw.clone()));
+        assert_eq!(value("[A]\nExec=\u{a0}/usr/bin/x\n").as_deref(), Some("\u{a0}/usr/bin/x"));
+        assert_eq!(value("[A]\nURL=\u{2003}file:///x\n").as_deref(), Some("\u{2003}file:///x"));
+        assert_eq!(value("[A]\nExec=\u{b}/x\n").as_deref(), Some("\u{b}/x"), "a vertical tab");
+        assert_eq!(value("[A]\nExec= \t\u{c}\r/x\n").as_deref(), Some("/x"), "ASCII blanks");
+        assert_eq!(value("[A]\n \t\u{c}Exec \t\u{c}=/x\n").as_deref(), Some("/x"), "the key's");
+        for line in ["\u{a0}Exec=/x", "\u{b}Exec=/x", "Exec\u{a0}=/x", "Exec\u{2003}=/x"] {
+            assert!(parse(&format!("[A]\n{line}\n")).is_none(), "a key GLib reads as another");
+        }
+        assert!(parse("[A] \t\r\nK=v\n").is_some(), "a space, tab or CR after the group");
+        for after in ["\u{a0}", "\u{b}", "\u{c}"] {
+            assert!(parse(&format!("[A]{after}\nK=v\n")).is_none(), "GLib refuses {after:?}");
+        }
+    }
+
+    #[test]
+    fn escapes_and_lists_resolve() {
+        assert_eq!(unescape(r"Foo\sBar\\Baz\tTab"), "Foo Bar\\Baz\tTab", "escapes");
+        assert_eq!(unescape(r"keep\x"), r"keep\x", "an unknown escape is kept");
+        assert_eq!(
+            list(r"calc;math\;sums;;arithmetic;"),
+            ["calc", "math;sums", "arithmetic"],
+            "a list"
+        );
+        assert_eq!(list(""), Vec::<String>::new(), "an empty list");
+    }
+
+    /// One list item as a writer escapes it: a backslash, semicolon, newline, tab and carriage
+    /// return as `\\`, `\;`, `\n`, `\t` and `\r`.
+    fn escape_item(item: &str) -> String {
+        let mut out = String::with_capacity(item.len());
+        for c in item.chars() {
+            match c {
+                '\\' => out.push_str(r"\\"),
+                ';' => out.push_str(r"\;"),
+                '\n' => out.push_str(r"\n"),
+                '\t' => out.push_str(r"\t"),
+                '\r' => out.push_str(r"\r"),
+                _ => out.push(c),
+            }
+        }
+        out
+    }
+
+    /// A list item, never empty, often made of the characters a list escapes.
+    fn item() -> impl Strategy<Value = String> {
+        prop_oneof![
+            "[a-z;\\\\ \t\n\r]{1,8}",
+            any::<String>().prop_filter("an item is never empty", |item| !item.is_empty()),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn a_list_splits_what_an_escaping_join_wrote(
+            items in prop::collection::vec(item(), 0..6),
+            terminated in any::<bool>(),
+        ) {
+            let escaped: Vec<String> = items.iter().map(|item| escape_item(item)).collect();
+            let mut raw = escaped.join(";");
+            if terminated {
+                raw.push(';');
+            }
+            prop_assert_eq!(list(&raw), items);
+        }
+
+        #[test]
+        fn locale_keys_end_with_the_bare_language(
+            locale in prop_oneof!["[a-zA-Z_.@-]{0,16}", any::<String>()],
+        ) {
+            let keys = locale_keys(&locale);
+            let language = locale.split(['_', '.', '@']).next().unwrap_or_default();
+            prop_assert!(keys.len() <= 4, "{:?}", keys);
+            prop_assert_eq!(keys.last().map(String::as_str), Some(language));
+        }
+    }
+
+    #[test]
+    fn locales_are_tried_most_specific_first() {
+        assert_eq!(
+            locale_keys("sr_YU.UTF-8@Latn"),
+            ["sr_YU@Latn", "sr_YU", "sr@Latn", "sr"],
+            "the specification's order, encoding dropped"
+        );
+        assert_eq!(locale_keys("de"), ["de"], "a bare language");
+        let file = parse(FILE).unwrap();
+        let entry = file.group("Desktop Entry").unwrap();
+        assert_eq!(
+            localized(entry, "Name", &locale_keys("de_AT.UTF-8")),
+            Some("Taschenrechner"),
+            "de"
+        );
+        assert_eq!(localized(entry, "Name", &locale_keys("pt_BR")), Some("Calculadora"), "pt_BR");
+        assert_eq!(
+            localized(entry, "Name", &locale_keys("fr_FR")),
+            Some("Calculator"),
+            "the default"
+        );
+    }
+
+    #[test]
+    fn the_messages_locale_follows_the_c_library() {
+        assert_eq!(
+            messages_locale(None, None, Some("de_DE.UTF-8")).as_deref(),
+            Some("de_DE.UTF-8"),
+            "LANG"
+        );
+        assert_eq!(
+            messages_locale(Some("fr_FR"), None, Some("de_DE")).as_deref(),
+            Some("fr_FR"),
+            "LC_ALL wins"
+        );
+        assert_eq!(
+            messages_locale(Some(""), Some("es_ES"), None).as_deref(),
+            Some("es_ES"),
+            "empty is unset"
+        );
+        assert_eq!(messages_locale(None, None, Some("C.UTF-8")), None, "C");
+        assert_eq!(messages_locale(None, None, None), None, "nothing set");
+    }
+}
