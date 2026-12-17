@@ -280,7 +280,10 @@ fn unconnected(error: DbusError) -> Result<Option<Result<bool, DbusError>>, Plat
     match error {
         DbusError::Unavailable { .. } => Ok(None),
         DbusError::DeadlineExceeded { .. } => Err(PlatformError::DeadlineExceeded { call: SAVER }),
-        error => Ok(Some(Err(error))),
+        error @ (DbusError::Refused { .. }
+        | DbusError::NotFound { .. }
+        | DbusError::Invalid { .. }
+        | DbusError::Io { .. }) => Ok(Some(Err(error))),
     }
 }
 
