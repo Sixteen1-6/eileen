@@ -405,11 +405,10 @@ need `main` merged in first. D91 gives the owner's review time to WP12 first.
     #204 (`wp10/zbus-6-pin`, draft, into #203's branch) is the amendment of section 4.1 and the
     three `clippy.toml` files that records #203's pin; #203 has merged, so it retargets to
     `main`, and the amendment is the owner's to review (AGENTS.md rule 8).
-  - #197 (`wp10/idle-io-priority`, ready, into `main`, which it conflicts with): an amendment
-    of section 4.1 that adds `libc` 0.2.190 to the root manifest, so that a `ClaudeSession`
-    child on Linux runs in the idle I/O class (`ioprio_set` before exec in
-    `eileen-supervisor`), part of the supervisor's Still open point below. Its checks passed at
-    1a92bec.
+  - #197 (`wp10/idle-io-priority`, ready, into `main`): an amendment of section 4.1 that adds
+    `libc` 0.2.190 to the root manifest, so that a `ClaudeSession` child on Linux runs in the
+    idle I/O class (`ioprio_set` before exec in `eileen-supervisor`), part of the supervisor's
+    Still open point below. Its checks passed at 1a92bec.
   - #200 (`wp10/ipc-linux-plan`, into `main`): merged since, with its line above: the plan for
     the Linux forms of the `ipc` module and `PathProbe`, docs only, retargeted to `main` once
     #196 merged. It was written before #211, and its Findings points 9 and 11 asked for
@@ -484,11 +483,11 @@ Planned, not yet opened:
       fuzz targets, after an amendment of BUILD.md section 4.7's table (Findings for other
       packages), `run/` under `$XDG_RUNTIME_DIR/eileen/`, which the runtime makes, and L1's
       measurement of the walk's cost;
-    - an amendment of BUILD.md section 4.1 that pins `libc` for the one `getsockopt` of
-      `SO_PEERPIDFD` in the supervisor's `ffi` module, unless a rustix release that wraps it
-      comes first; until then `Peer` opens `/proc/<pid>` by `SO_PEERCRED`'s process id and
-      checks the start time, which leaves a window from the client's connect to the accept,
-      plus a clock tick;
+    - the one `getsockopt` of `SO_PEERPIDFD` in the supervisor's `ffi` module, with the `libc`
+      that BUILD.md section 4.1 pins since #197 (`wp10/idle-io-priority`), unless a rustix
+      release that wraps it comes first; until then `Peer` opens `/proc/<pid>` by
+      `SO_PEERCRED`'s process id and checks the start time, which leaves a window from the
+      client's connect to the accept, plus a clock tick;
   - the rest of `PathProbe` in `eileen-shell-linux` (BUILD.md section 3.4), on the trait and
     fake that #211 put on `main` (item 5), as LINUX.md section 5 plans it. #298 built
     `full_path`, `final_path`, `link_names`, `short_path` and `share` as `LinuxPathProbe`, which
@@ -659,9 +658,9 @@ the user's later changes, on 2026-12-13. Still open:
   build guard (#108) could run cargo through `ionice -c 3` beside `nice -n 10`, skipped where
   `ionice` is absent, with a test in xtask's style (LINUX.md section 5).
 - The `ipc` module on Linux (`wp10/ipc-linux-pipes`, `wp10/ipc-linux-callers`): `Peer` from
-  the peer's pidfd (`SO_PEERPIDFD`), which waits for `libc` (Planned above), so until then a
-  process that took the peer's number between its connect and `since`, or within the tick
-  after, passes; the fuzz targets of the `stat` and `sock_diag` parsers, which wait for an
+  the peer's pidfd (`SO_PEERPIDFD`), which waits for its `getsockopt` (Planned above), so until
+  then a process that took the peer's number between its connect and `since`, or within the
+  tick after, passes; the fuzz targets of the `stat` and `sock_diag` parsers, which wait for an
   amendment of BUILD.md section 4.7 (Findings for other packages, point 15); the sockets'
   folder from the runtime's data directory, an error of its own for an unsafe folder, and the
   clock a `Moment` counts on Linux, which wait for WP2's interface (points 2 to 4); the cost of
@@ -1429,7 +1428,8 @@ one. Three more:
   owner and mode and never rely on the parent's (LINUX.md section 5).
 - rustix 1.1.6, the workspace's since #214 (1.1.5 before), wraps `SO_PEERCRED` but not
   `SO_PEERPIDFD` (Linux 6.5), so the one call that gives a peer's pidfd from its socket needs
-  `libc`, which BUILD.md section 4.1 does not pin (Planned).
+  `libc`, which BUILD.md section 4.1 did not pin until #197 (`wp10/idle-io-priority`) took it
+  for `ioprio_set` (Planned).
 - WSLg mounts the distribution's own root file system a second time, read-only, at
   `/mnt/wslg/distro` (same device, root `/`), so every file under `/home` has a second name
   there. A bind-mount rule by mount root (field 4 of `mountinfo` other than `/`) misses it, and
