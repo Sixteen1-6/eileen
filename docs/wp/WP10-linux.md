@@ -161,7 +161,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   services for `watch`, and on the desktop lane's real machine and power daemons, those awaiting
   their first run. It finds no WP10 bug, and records what the two traits' docs leave open (CS7 and
   CS8); it advances BUILD.md 6.12 acceptance 2, which stays partial (Acceptance records, below).
-- `wp10/ipc-linux-pipes` (feature), this pull request, which replaces #290: the Linux forms of
+- `wp10/ipc-linux-pipes`, #456 (feature), which replaces #290: the Linux forms of
   `eileen-supervisor`'s `PipeServer` and `PipeConn` (decision D86, LINUX.md section 5), a stream
   Unix socket in a checked 0700 `$XDG_RUNTIME_DIR/eileen/`, the name held by a `flock` on
   `<name>.lock` for the server's life, a stale socket replaced, a missing server told from a
@@ -169,7 +169,13 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   sockets. The caller checks still answer `Unsupported` on Linux. It advances acceptance 3 by
   one of slice S1's preconditions (Acceptance records, below). #290 was written on the owner's
   #213 before #213 merged as one squash commit, 6c63bf0, so its branch held #213's earlier
-  commits; this pull request is the same change built on `main`, beside #438's caller checks.
+  commits; #456 is the same change built on `main`, beside #438's caller checks.
+- `wp10/recent-watch` (feature): `LinuxRecent::watch` serves `RecentSources::watch`, reporting
+  each file `recently-used.xbel` gains under the roots, or holds at a newer time, once, from
+  inotify watches (through `rustix`) on the list's folder and the nearest folder above it, on a
+  named thread that ends when the subscription drops. Only absolute paths with no `..` count, as
+  roots and in the list, so the list cannot leave a root through `..`; a symbolic link under a
+  root is followed as written. `thumbnail` still answers `Unavailable`.
 - `wp10/mpris-listing-bound` (fix): `MprisSessions::sessions` ends within one method timeout as
   a whole, the names, then every player's owner and read at the same time, so an owner the bus
   never gives leaves out only that player and `LinuxMedia::sessions` answers within its deadline;
@@ -349,7 +355,7 @@ Planned, not yet opened:
     accepts a caller it could not check (BUILD.md section 2.12), and `wp2/dispatcher`'s tests
     through a real pipe are Windows-only (item 10). They land in this order, each reviewed by
     WP2, whose module it is:
-    - the pipes, `wp10/ipc-linux-pipes` (this pull request, above, in place of
+    - the pipes, `wp10/ipc-linux-pipes` (#456, above, in place of
       `wp10/ipc-sockets` and #290): `PipeServer` and `PipeConn` over Unix sockets in a checked
       0700 folder under `$XDG_RUNTIME_DIR/eileen/`, the stale-socket rule with the name's lock,
       and both ends' process ids from `SO_PEERCRED`, with `since` on the wall clock #438 gives
@@ -395,6 +401,13 @@ Planned, not yet opened:
 - Idle I/O priority for builds, an amendment to WP0's build guard, beside #197's for Claude
   sessions.
 - `TextInsertion` on the AT-SPI2 client, then input and capture through the portals.
+- `RecentSources::thumbnail` from the freedesktop thumbnail cache (the Thumbnail Managing
+  Standard): the smallest of `normal`, `large`, `x-large` and `xx-large` that reaches the edge
+  asked for, else the largest, valid while its `Thumb::URI` and `Thumb::MTime` match the file,
+  with MD5 of the crate's own, a reader of the PNG's text chunks, which is a parser of another
+  app's file and so needs a fuzz target and seed corpus, and `image` (BUILD.md 4.1 pins it, and
+  section 3.1's table and 4.1's native-library table leave it to any crate) to decode and scale.
+  `image` is not yet in the lockfile, so that pull request adds it and its dependencies.
 
 Pull request #26 was one large change, 5,192 lines in 56 files, more than BUILD.md section 6.1's
 small pull requests allow. Since then each pull request has one purpose, and a plan change ships
@@ -557,6 +570,14 @@ the user's later changes, on 2026-12-13. Still open:
   unless it calls a sink with a change only after a later change reached another. On the fakes
   the stages set what the fake gives back, so their cases check the fake's own work, not the
   rules (Acceptance records, below).
+- The recent files' watch (`wp10/recent-watch`): a file that no app adds to
+  `recently-used.xbel` is not reported, since the roots' own folders are not watched (inotify
+  is not recursive, and its watches come from a limit every app of the user shares); a sink
+  that blocks holds the watch's thread, and past the kernel's queue limit the overflow reads the
+  whole list again; a data folder on a hung mount holds that thread for good, so a dropped
+  subscription cannot end it; and a path through a symbolic link under a root is reported as
+  written, though the file it names may be outside every root, since nothing is resolved on
+  disk.
 - From #66: the index's app names are a desktop entry's text, unsanitized; the threads that hung
   reads and checks keep are capped only where the caller gives a pool, which `LinuxRecent` and the
   opener `LinuxApps` makes per call do not take; the opener's calls before its wait each keep the
@@ -573,8 +594,8 @@ Not started yet:
 - launching apps without D-Bus activation, which waits for WP0's `eileen_supervisor::user_launch`,
   phase B, which is not on `main` (the Linux process model it starts children with is, #106;
   LINUX.md sections 5 and 7);
-- `RecentSources::watch` and `thumbnail`, and `Apps::main_window`, which answer `Unavailable`
-  until L2;
+- `RecentSources::thumbnail` and `Apps::main_window`, which answer `Unavailable` until L2
+  (`watch` is built, `wp10/recent-watch`; the thumbnail reader is planned above);
 - the conformance suites of `Apps`, `RecentSources`, `PathProbe` (once its `shortcut_target` and
   `handler` are built) and `SecretStore` (which waits for the owner's answer on #111), beside
   those of `MediaSessions`, `ShellHost`, `SystemMemory` and `MachineProbe` (LINUX.md section 6);
@@ -654,7 +675,12 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     proposed); `SecretStore`, which nothing serves on Linux and which waits for the owner's answer
     on #111; and `Apps` and `RecentSources` against the real services, which no `linux_session`
     test checks.
-  - Advanced by: #111 (draft) for `SecretStore`, which waits for the owner's answer.
+  - Advanced by: #111 (draft) for `SecretStore`, which waits for the owner's answer; and
+    `wp10/recent-watch`, which builds `RecentSources::watch` on inotify, its start bounded as
+    `recent` is, tested over real folders in `logic-linux`
+    (`eileen-apps-linux::it::recent_watch::an_overflowed_queue_reads_the_list_again` among
+    them), so a `RecentSources` suite would find two of the trait's three methods served on
+    Linux; `thumbnail` still answers `Unavailable`.
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
   - Passes: nothing of the slice. On `main` are pieces of L2 it needs: `register_audio_thread`
     through RealtimeKit (#90, #123, #198), the tray and the mute hotkey's holder (#107, #110,
@@ -667,7 +693,7 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     the shortcuts against GNOME 50, and slice S1 itself, which has not passed on any OS (WP2's
     acceptance 1).
   - Advanced by: the drafts #94 and #112 (`Grounding` and `Automation` on AT-SPI2), neither of
-    which makes the slice pass; and `wp10/ipc-linux-pipes` (this pull request), the Linux
+    which makes the slice pass; and `wp10/ipc-linux-pipes` (#456), the Linux
     transport of the speech and dispatcher pipes, one of the slice's preconditions on Linux,
     shown by its 18 tests in `eileen-supervisor` (`tests::ipc::linux` and `ipc::linux::tests`,
     passing on Ubuntu 24.04 under WSL2). The caller checks on Linux, the audio and the rest of
@@ -1077,6 +1103,10 @@ every OS but Windows, so it is WP2's call, and `wp10/ipc-peers` follows whicheve
   `MprisSessions::control` finds a player gone only from an error the bus can have sent in its
   place, after the bus confirms its unique name has no connection (#299). zbus 6 reads
   `ServiceUnknown` and `NoReply` without their sender, so those two count as the bus's.
+- std's `Path::starts_with` compares components as written, so `/home/sam/Documents/../.ssh`
+  starts with `/home/sam/Documents`, and the empty path starts every path. `recently-used.xbel`
+  is written by any process of the user and its paths keep their `..`, so the recent files'
+  watch counts only absolute paths with no `..`, as roots and in the list (`wp10/recent-watch`).
 
 ## Decisions to record
 
