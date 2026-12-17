@@ -1,6 +1,9 @@
 //! `LinuxRecent`, the `RecentSources` trait over `recently-used.xbel`: the fixture files of
 //! `tests/fixtures/recent/` through the trait, and the app's name as it leaves `Untrusted`. What
-//! the list holds is pinned by the `recent` tests: these pin the conversions.
+//! the list holds is pinned by the `recent` tests, and the watch by `recent_watch`: these pin the
+//! conversions. `conformance` runs the trait's conformance suite on it.
+
+mod conformance;
 
 use std::fmt::Write as _;
 use std::fs;
@@ -128,13 +131,8 @@ fn the_lists_errors_are_platform_errors() {
 }
 
 #[test]
-fn watching_and_thumbnails_are_unavailable() {
+fn thumbnails_are_unavailable() {
     let recent = LinuxRecent::new(gtk());
-    assert_eq!(
-        recent.watch(&["/home/sam".to_owned()], Box::new(|_item| {})).err(),
-        Some(PlatformError::Unavailable { what: "watching recent files" }),
-        "until phase L2 brings inotify"
-    );
     let item = recent.recent(1).unwrap().remove(0);
     assert_eq!(
         recent.thumbnail(&item, 256).err(),
