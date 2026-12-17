@@ -121,6 +121,11 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   in the amendment #204 stacked on it. Advances no acceptance item to done: it keeps item 1's
   Linux checks and item 2's backends passing against their fakes on zbus 6.5.0 (Measured,
   below).
+- `wp10/ipc-linux-plan`, #200 (docs): LINUX.md section 5's plan for the Linux forms of
+  decision D86's `ipc` module and `PathProbe`, with each Windows behaviour's Linux mechanism,
+  what it guarantees and does not, and its kernel floor on Ubuntu 24.04 and 26.04; `run/` under
+  `$XDG_RUNTIME_DIR/eileen/`; and here the pull requests that build them, what WP2's interfaces
+  can keep neutral for Linux, and the decision to record.
 - `wp10/ipc-linux-pipes` (feature), this pull request, which replaces #290: the Linux forms of
   `eileen-supervisor`'s `PipeServer` and `PipeConn` (decision D86, LINUX.md section 5), a stream
   Unix socket in a checked 0700 `$XDG_RUNTIME_DIR/eileen/`, the name held by a `flock` on
@@ -148,7 +153,7 @@ plans:
   (`paths.rs`) with `FinalPath`, `ShareKind`, `FileHandler`, `FakePathProbe`, and the two rules
   of form every probe applies, `path_fully_qualified` and `path_allow_listed`. BUILD.md section
   3.4 and D86 give its Linux implementation, in `eileen-shell-linux`, to WP10, and #200's plan
-  (open, below) designs it. The trait takes paths as Windows writes them, and neither rule
+  (LINUX.md section 5) designs it. The trait takes paths as Windows writes them, and neither rule
   passes a Linux path (Findings for other packages).
 - The owner's #213 (`wp2/supervisor-pipes`, merged on 2026-12-14 as 6c63bf0) adds
   `eileen-supervisor`'s `ipc` module for Windows (`PipeServer`, `PipeConn`, `Moment` and
@@ -222,27 +227,29 @@ need `main` merged in first. D91 gives the owner's review time to WP12 first.
 - WP10's own, opened on 2026-11-10 against `main` at 18f71fd:
   - #196 (`wp10/record-wave-6`, into `main`): merged since, with its line above.
   - #198 (`wp10/rtkit-realtime-threads`, into `main`): merged since, with its line above.
-  - #202 (`wp10/linux-local-time`, ready, into `main`): this pull request.
+  - #202 (`wp10/linux-local-time`, into `main`): merged since, with its line above.
     `eileen_shell_linux::zone`, the zone reader of D86, which reads `/etc/localtime` (TZif,
     RFC 9636) for the offsets of a year, with the fuzz target `linux_tzif` and its corpus. Its
     checks passed at d5a9c5b (run 42903855344), before `main` was merged in. #205
     (`wp10/tzif-fuzz-row`, draft, into #202's branch) is its amendment of section 4.7, which
-    adds `linux_tzif` to the table and to section 6.12's Owns list and acceptance 4; the
-    amendment is the owner's to review (AGENTS.md rule 8).
-  - #203 (`wp10/zbus-6`, ready, into `main`): the `-linux` crates on zbus 6.5.0, 6.1.0 until
-    2026-12-12, with #199's code ported. Its checks passed at d327eaa, on 6.1.0. It supersedes
-    Dependabot's #207 (`dependabot/cargo/zbus-6.1.0`, into `main`), whose title now bumps zbus
-    from 5.19.0 to 6.3.0 and whose last `logic-linux` (run 46556812498) fails to compile
-    `eileen-dbus-linux` (`cannot find object_server in zbus`). #204 (`wp10/zbus-6-pin`, draft,
-    into #203's branch) is the amendment of section 4.1 and the three `clippy.toml` files that
-    records #203's pin.
+    adds `linux_tzif` to the table and to section 6.12's Owns list and acceptance 4; #202 has
+    merged, so it retargets to `main`, and the amendment is the owner's to review (AGENTS.md
+    rule 8).
+  - #203 (`wp10/zbus-6`, into `main`): merged since, with its line above. The `-linux` crates
+    on zbus 6.5.0, 6.1.0 until 2026-12-12, with #199's code ported. Its checks passed at
+    d327eaa, on 6.1.0. It supersedes Dependabot's #207 (`dependabot/cargo/zbus-6.1.0`, into
+    `main`), whose title now bumps zbus from 5.19.0 to 6.3.0 and whose last `logic-linux` (run
+    46556812498) fails to compile `eileen-dbus-linux` (`cannot find object_server in zbus`).
+    #204 (`wp10/zbus-6-pin`, draft, into #203's branch) is the amendment of section 4.1 and the
+    three `clippy.toml` files that records #203's pin; #203 has merged, so it retargets to
+    `main`, and the amendment is the owner's to review (AGENTS.md rule 8).
   - #197 (`wp10/idle-io-priority`, ready, into `main`, which it conflicts with): an amendment
     of section 4.1 that adds `libc` 0.2.190 to the root manifest, so that a `ClaudeSession`
     child on Linux runs in the idle I/O class (`ioprio_set` before exec in
     `eileen-supervisor`), part of the supervisor's Still open point below. Its checks passed at
     1a92bec.
-  - #200 (`wp10/ipc-linux-plan`, draft, into #196's branch): the plan for the Linux forms of
-    the `ipc` module and `PathProbe`, docs only. #196 has merged, so it retargets to `main`. It
+  - #200 (`wp10/ipc-linux-plan`, into `main`): this pull request, the plan for the Linux forms
+    of the `ipc` module and `PathProbe`, docs only, retargeted to `main` once #196 merged. It
     was written before #211, and its Findings points 9 and 11 asked for `PathProbe::handler` to
     take a path or carry a MIME type and for a shortcut kind per OS; #211's trait has neither.
   - #201 (`wp10/machine-probe-linux`, draft, into `main`, which it conflicts with):
@@ -291,16 +298,38 @@ need `main` merged in first. D91 gives the owner's review time to WP12 first.
 Planned, not yet opened:
 
 - What decision D86 gives WP10, in BUILD.md section 6.4's W1 order:
-  - the Linux forms of `eileen-supervisor`'s `ipc` module of LINUX.md section 5, on the types
-    of #213 and #438 (items 3 and 4): the pipes as Unix sockets are `wp10/ipc-linux-pipes`
-    (above), and the caller checks follow it. Until they land every caller check on Linux
-    answers `Unsupported`, so no Linux build accepts a caller it could not check (BUILD.md
-    section 2.12), and `wp2/dispatcher`'s tests through a real pipe are Windows-only (item 10).
-    #200 plans them;
+  - the Linux forms of `eileen-supervisor`'s `ipc` module, the pipes as Unix sockets and the
+    caller checks that LINUX.md section 5 plans, on the types of #213 and #438
+    (`wp2/supervisor-pipes` and `wp2/supervisor-callers`, merged on 2026-12-14), items 3 and 4.
+    Until they land every caller check on Linux answers `Unsupported`, so no Linux build
+    accepts a caller it could not check (BUILD.md section 2.12), and `wp2/dispatcher`'s tests
+    through a real pipe are Windows-only (item 10). They land in this order, each reviewed by
+    WP2, whose module it is:
+    - the pipes, `wp10/ipc-linux-pipes` (this pull request, above, in place of
+      `wp10/ipc-sockets` and #290): `PipeServer` and `PipeConn` over Unix sockets in a checked
+      0700 folder under `$XDG_RUNTIME_DIR/eileen/`, the stale-socket rule with the name's lock,
+      and both ends' process ids from `SO_PEERCRED`, with `since` on the wall clock #438 gives
+      `Moment` on every OS rather than the boot clock (Findings for other packages, point 2);
+    - `wp10/ipc-peers`, after item 4: `Peer` on a `/proc/<pid>` descriptor and a pidfd,
+      `PeerFacts` with the image and the jobs by session, the `Jobs` registry's Linux entries,
+      `write_user_only` and `grants_only_user` with `run/` under `$XDG_RUNTIME_DIR/eileen/`, and
+      the `/proc/<pid>/stat` parser with a fuzz target of its own;
+    - `wp10/ipc-tcp-owner`, after item 4: `tcp_client_pid` through sock_diag and a walk of
+      `/proc/<pid>/fd`, with L1's measurement of the walk's cost;
+    - an amendment of BUILD.md section 4.1 that pins `libc` for the one `getsockopt` of
+      `SO_PEERPIDFD` in the supervisor's `ffi` module, unless a rustix release that wraps it
+      comes first; until then `Peer` opens `/proc/<pid>` by `SO_PEERCRED`'s process id and
+      checks the start time, which leaves a window from the client's connect to the accept,
+      plus a clock tick;
   - `PathProbe` in `eileen-shell-linux` (BUILD.md section 3.4), on the trait and fake that #211
-    put on `main` (item 5), as #200 plans it; how it applies the trait's two rules of form,
-    which pass no Linux path, is for that pull request to propose (Findings for other
-    packages). Until it lands a path that needs a probe is `Unknown` on Linux (D86);
+    put on `main` (item 5), as LINUX.md section 5 plans it; how it applies the trait's two
+    rules of form, which pass no Linux path, is for that pull request to propose (Findings for
+    other packages). It moves the desktop-entry parser into `eileen-dbus-linux`, which
+    `eileen-shell-linux` may use (or section 3.1's row amended), adds a mode of that parser for
+    `mimeapps.list`, whose keys are MIME types with `/`, `.` and `+` that the desktop-entry mode
+    refuses, with the `desktop_entry` fuzz target extended to it (or a target of its own), and a
+    new reader of shared-mime-info's `globs2` with a fuzz target. Until it lands a path that
+    needs a probe is `Unknown` on Linux (D86);
   - `LocalTime` from `/etc/localtime`: #202 (above) is the reader, and wiring it into
     `CoreConfig.local_time` follows `wp2/shell-local-time` (item 6, not opened yet), which
     wires Windows' reader. Until then Linux logs a warning at start and uses UTC (BUILD.md
@@ -310,7 +339,13 @@ Planned, not yet opened:
 - The rest of PL7, an amendment to WP0's `eileen-stdx`: `spawn_named` states Linux's 15-byte
   limit and checks it, and its test's thread gets a name that fits.
 - The cgroup scope of LINUX.md section 5, which kills what outlives a supervised child in a
-  crash or leaves its group, and sets a Claude session's CPU weight.
+  crash or leaves its group, and sets a Claude session's CPU weight. It also gives each `Jobs`
+  entry its scope: the job memory limit and `memory_limit_hit`, and `in_any_job` for a daemon
+  that left its session by accident and a member that outlived its leader. It does not hold a
+  process that leaves on purpose: a same-user process moves itself out of a user scope with one
+  write to a `cgroup.procs` under `user@<uid>.service`, which belongs to the user (measured on
+  Ubuntu 24.04), so the "outside every Eileen job" risk stays open on Linux until v0.2's
+  sandbox, with or without the scope.
 - Idle I/O priority for builds, an amendment to WP0's build guard, beside #197's for Claude
   sessions.
 - `TextInsertion` on the AT-SPI2 client, then input and capture through the portals.
@@ -393,7 +428,8 @@ the user's later changes, on 2026-12-13. Still open:
   pidfd from `SO_PEERPIDFD`, `PeerFacts` over the `Jobs` registry, `tcp_client_pid`,
   `write_user_only`), which answer `Unsupported` until WP10 builds them; the sockets' folder
   from the runtime's data directory, an error of its own for an unsafe folder, and the clock a
-  `Moment` counts on Linux, which wait for WP2's interface (Findings for other packages); and
+  `Moment` counts on Linux, which wait for WP2's interface (Findings for other packages, points
+  2 to 4); and
   the inotify watch on the folder that LINUX.md section 5 proposes.
 - The Linux fuzz targets (#109, and #202's `linux_tzif`) have never been built: no workflow runs
   `cargo fuzz build` yet. Until WP0 phase B's fuzz job, the owner or CI builds them from `fuzz/`
@@ -612,37 +648,144 @@ drive and volume paths alone, so every method that opens a file must refuse ever
 keeps the trait's contract as written can therefore classify nothing. Either the two rules get
 a Linux form, or the trait states its paths per OS; either is an amendment to WP2's
 `eileen-platform` (AGENTS.md rule 8), and which one is for the pull request that builds
-`PathProbe` on Linux to propose, with #200's plan (Planned, above), and for WP2 and the owner
-to decide.
+`PathProbe` on Linux to propose, with LINUX.md section 5's plan (Planned, above) and the points
+below, and for WP2 and the owner to decide.
 
-For WP2, from building the Linux forms of the `ipc` module's pipes on `main`
-(`wp10/ipc-linux-pipes`, D86), for its interface, which can stay neutral and take them:
+For WP2, from LINUX.md section 5's plan for the Linux forms of the `ipc` module and `PathProbe`
+(decision D86), written on 2026-11-10, before #211: suggestions for their interfaces, which can
+stay neutral and still take the Linux forms behind the same names. For the `ipc` module (points
+1 to 6) the owner's draft #213 is open and `wp2/supervisor-callers` is not; for `PathProbe`
+(points 7 to 12) #211's trait is on `main` with none of them, so they are for the amendment
+the paragraph above calls for:
 
-1. **The sockets' folder from the caller.** `PipeServer::bind` and `PipeConn::connect` take a
-   name only, so the Linux form reads `XDG_RUNTIME_DIR` itself, and `EILEEN_DATA_DIR` and
-   `eileen run --data-dir` (BUILD.md 2.15) do not move the sockets, which the runtime cannot
-   fix by exporting the flag (`std::env::set_var` is banned). #200's plan has the runtime hand
-   the folder to `bind`; that needs a folder argument the runtime makes once from its data
-   directory (unused on Windows), and an opaque address that `connect` takes as given (the
-   pipe's name on Windows, the socket's path on Linux), since the shim gets only `--pipe`. Both
-   change WP2's signatures, so they wait for WP2.
-2. **An error for an unsafe folder.** With no `IpcError` variant for it, an unset
-   `XDG_RUNTIME_DIR` is `Os { call: "getenv" }` and a folder that is not the user's alone is
-   `Os { call: "fstat" }` with `PermissionDenied`. A variant of its own keeps the incident plain.
-3. **`Moment` and a Linux process's start.** #438 makes `Moment::now` count the wall clock in
-   Windows file time on every OS (`tests::callers::a_moment_counts_from_1601_in_100_ns_steps`),
-   so on Linux `since` is that too. A Linux process's start, field 22 of `/proc/<pid>/stat`, is
-   in clock ticks since boot, so the Linux `Peer` must bridge the two through the boot's wall
-   time, which a step of the wall clock moves. A `Moment` that counts the boot clock on Linux
-   (`CLOCK_BOOTTIME`, which no one can set), as #200's plan and #290 had it, would compare
-   without that; it changes #438's rule for every OS but Windows, so it is WP2's call, and
-   WP10's caller checks follow whichever it takes.
-4. **One name length for both OSes.** A socket's address holds 108 bytes, so on Linux a name
-   over 85 bytes fails at `bind` with `ENAMETOOLONG`, where `MAX_PIPE_NAME` allows 128. At 80,
-   every valid name would be valid on both, and a longer one `BadName`.
-5. **The name rule apart from the Windows path.** The check lives in `pipe_path`, which also
-   builds `\\.\pipe\<name>`; the Linux form calls it and drops the path. A neutral check would
-   serve both.
+1. **`Peer` from a connection.** Let a `PipeConn` give its peer (`client_peer()`,
+   `server_peer()`) beside `Peer::open(pid, since)`. On Linux the connection carries the peer's
+   pidfd (`SO_PEERPIDFD`), which leaves no window for a reused process id; opening by number
+   leaves one from the client's `connect` to the accept, plus a clock tick, since
+   `SO_PEERCRED` names the process as it was at the connect, `since` is read at the accept, and
+   `/proc/<pid>/stat` counts a start in ticks.
+2. **`since` stays the module's own.** Keep it a value of the module that `Peer` compares, not a
+   wall-clock time in the interface: Linux compares a boot-clock start time with it, Windows a
+   `FILETIME` from `GetProcessTimes`.
+3. **Short names, and the folder from the caller.** `PipeServer::bind` takes a short name,
+   such as `eileen-dispatch-<session>`, never a `\\.\pipe\` prefix: a Unix socket's address
+   holds 108 bytes. A Windows pipe name is global, but a Linux socket needs a folder, which
+   follows the data directory, `EILEEN_DATA_DIR` or `eileen run --data-dir` (BUILD.md 2.15),
+   and the runtime cannot export the flag (`std::env::set_var` is banned), so a module that
+   read the environment itself would bind elsewhere than `run/` under `--data-dir`. So `bind`
+   and `write_user_only` can take the folder, an `IpcDir` the runtime makes once from its data
+   directory (empty on Windows), and what the runtime hands a child as the pipe (the shim's
+   `--pipe`, BUILD.md 2.5 and 3.3.9, and the speech process's) can be an opaque address that
+   `PipeConn::connect` takes as given: the pipe's name on Windows, the socket's full path on
+   Linux. Fixed now, before WP2's pull requests merge, it costs Windows nothing.
+4. **An error for an unsafe folder.** Linux refuses to bind or write a token when its folder is
+   not the user's with mode 0700, or when `XDG_RUNTIME_DIR` is unset. An `IpcError` variant for
+   that, apart from `NameTaken`, keeps the incident plain.
+5. **`tcp_client_pid` may name no process.** After a `fork` several processes hold one socket,
+   where Windows' table names one owner, so an `Option` lets the Linux form answer that no single
+   process owns it, which the endpoint refuses. Optionally it can answer the owner as a `Peer`,
+   or something `Peer` is built from, rather than a bare number: the Linux walk already holds
+   the owner's `/proc/<pid>` descriptor, itself a pidfd, which then leaves the TCP path no
+   window for a reused process id either.
+6. **What being in a job means.** On Linux a process can leave its job (its session, with
+   `setsid`) but cannot join another, so `PeerFacts.jobs`' doc and the role tests can say "in"
+   without assuming it cannot be left; the tests that a worker's process is refused hold on both
+   OSes. The cgroup scope does not change that: a same-user process can move itself out of a
+   user scope as well. `ChildSpec::job_memory_limit_mb` and `breakaway_ok` do nothing on Linux
+   until the cgroup scope, and `Child::memory_limit_hit` never resolves there, which their docs
+   can say.
+7. **`PathProbe`'s paths are the OS's.** BUILD.md section 3.4 says the trait's paths are strings
+   as Windows writes them, and the classifier's grammar (drives, UNC, `\\?\`) is Windows'; on
+   Linux a fully qualified path starts with `/`. `full_path` can apply `..` only where the OS
+   reads it lexically: POSIX resolves it after the link before it, so the Linux probe leaves it
+   to `final_path`. The claude CLI's file tools, Node code, may still read `..` by string
+   (`path.resolve`), so the Linux probe answers `Refused` for a path in which a `..`, read by
+   string, removes a component that is a symbolic link, where the two readings name different
+   files; `FakePathProbe` can answer so for such a row. `FinalPath`'s missing parts never hold
+   `.` or `..` on either OS (Windows' `GetFullPathNameW` removed them; Linux's `final_path`
+   applies them within the missing parts), which `FakePathProbe` can keep as an invariant, so
+   the classifier's tests never meet a missing part that climbs out of the folder it was found
+   under. But on Linux the missing parts are not always missing: a path in a process's folder of
+   `/proc` (`/proc/<pid>/`, `self`, `thread-self`) comes back unopened as existing `/` with its
+   components as the missing parts, which may exist, so that the classifier sees the path and
+   applies `Credential`. The classifier classes such an answer by the path alone and never
+   takes missing parts to mean "does not exist yet" (to allow a create or skip the link and
+   shortcut checks), and the fake keeps a row of that shape.
+8. **`link_names` with the count.** Linux cannot list a file's other names, so its probe
+   answers `Refused` for a file that is not a folder and has more than one link, and needs
+   nothing from WP2 for that. If `link_names` answered the link count beside the names found,
+   the classifier could take fewer names than the count as `Unknown` on any OS: an improvement,
+   not a dependency.
+9. **`runs_code` needs more than the extension's handler.** On Linux the program that opens a
+   file follows its MIME type, which GIO may take from the file's first bytes, and scripts are
+   often extensionless, so `runs_code` cannot rest on the extension's handler there: it needs
+   whether the file is executable (its mode bits) and its type. The neutral runtime reads the
+   OS only through `PathProbe`, and `handler(extension)` answers a program and a command, so
+   #211's trait needs one of: `handler` takes the path, so the Linux probe can read the mode
+   and the sniffed type; `FileHandler` gains the MIME type and a `runs_code` hint; or a small
+   `is_executable(path)` method. Until the trait carries one, `runs_code` on Linux rests on the
+   extension alone, and an extensionless executable script is not marked as running code
+   (LINUX.md section 5).
+10. **`share` needs no change, but `link_names` covers folders.** No Linux path has a host and
+    a share. A network mount whose source names this machine, and a FUSE mount a user made, are
+    `final_path`'s `Refused` on Linux, which the classifier already takes as `Unknown`; another
+    host's network mount is read within the deadline. A second mount of a local file system
+    (a bind mount, WSLg's `/mnt/wslg/distro`, an ostree `/sysroot`) gives a folder second names
+    as well as a file, and no one name is the one the path classes are written against, so the
+    Linux `link_names` answers every name, a folder's included. Two things follow for the
+    classifier: it asks `link_names` about the existing part of every final path, folder or
+    not, and joins the missing parts to each name; and its rule for combining names decides
+    what WSLg and ostree cost. There every file under the home has a second name that is
+    `Elsewhere` (tier 2), so BUILD.md section 2.12's rule, that a file with more than one name
+    takes the strictest class, asks about every job-folder call. A rule that would keep the
+    protection without that cost: a name takes another name's class only when that class is
+    tried before `JobFolder` in section 2.12's order or is `EileenData` (`Credential`,
+    `BrowserProfile`, `GitInternals`, `SkillSnapshot`, `Notes`, `EileenData`), and another name's
+    `Toolchain` or `Elsewhere` changes nothing. It also changes Windows' hard links: a job-folder
+    link to a file that is only `Elsewhere` would be read at tier 0 without `private_read`. So it
+    is not WP2's choice inside the classifier but an amendment of section 2.12 (AGENTS.md rule
+    8), for the owner to accept; until then the classifier keeps the strictest class across
+    names, the Linux probe still answers every name, and WSLg and ostree pay the questions.
+11. **`shortcut_target` by a per-OS shortcut kind, with a typed answer.** On Linux the shortcut
+    is a desktop entry (`.desktop`), both the `.lnk` form and the `.url` form: `Type=Link` names
+    a `URL`, and `Type=Application` an `Exec` command line with field codes. Section 2.12's
+    classifier asks `shortcut_target` by the `.lnk` and `.url` extensions, and section 3.4's
+    answer is one string, a `.lnk` file's target, so on Linux the target is never classified,
+    and if it were asked, `env FOO=1 /usr/bin/x %U` would be joined to the job folder as a
+    relative path. So the classifier can ask by a shortcut kind the probe or a per-OS table
+    gives (`.lnk` and `.url` on Windows, `.desktop` on Linux), and the answer can say whether it
+    is a path (a `.lnk`'s target, a `file://` URL decoded), a URL (taken as a `.url` is) or a
+    command line (an `Exec`, which sets `runs_code` and is never classified as a path). The
+    classifier never asks it about a symbolic link, which `final_path` already follows.
+12. **The null device as a redirection target.** On Linux every path in `/dev` is `Refused`,
+    so `Unknown`, and redirections are path positions, so `2>/dev/null` and `>/dev/null`, in a
+    large share of the CLI's Bash commands, make each such command tier 2, HUD only; Windows'
+    `NUL` is `Unknown` under section 2.12 as well. A fixed tier-0 rule for the null device by its
+    literal name as a redirection target on both OSes (`/dev/null`, `NUL`), applied before any
+    probe, would remove that cost; it changes section 2.12, so it is an amendment for the owner
+    to weigh, and until then Linux pays it knowingly.
+
+For WP2, from building the Linux forms of the pipes on `main` (`wp10/ipc-linux-pipes`, D86),
+on the interface #213 and #438 merged with: what the code shows of the points above, and two
+more. Point 3 stands: `bind` and `connect` take a name only, so the Linux form reads
+`XDG_RUNTIME_DIR` itself (absolute, with no fallback), and `EILEEN_DATA_DIR` and `eileen run
+--data-dir` do not move the sockets until the interface takes the folder and an opaque
+address, a change to WP2's signatures. Point 4 stands: an unset or relative `XDG_RUNTIME_DIR`
+is `Os { call: "getenv" }`, and a folder that is not the user's alone is `Os { call: "fstat" }`
+with `PermissionDenied`. Point 2 went the other way: #438 makes `Moment::now` count the wall
+clock in Windows file time on every OS (`tests::callers::a_moment_counts_from_1601_in_100_ns_steps`),
+so on Linux `since` is that clock. A Linux process's start is in clock ticks since boot, so
+`wp10/ipc-peers`' `Peer` must bridge the two through the boot's wall time, which a step of the
+wall clock moves. A `Moment` that counts the boot clock on Linux (`CLOCK_BOOTTIME`, which no one
+can set), as the plan and #290 had it, would compare without that; it changes #438's rule for
+every OS but Windows, so it is WP2's call, and `wp10/ipc-peers` follows whichever it takes.
+
+13. **One name length for both OSes.** A socket's address holds 108 bytes, so on Linux a name
+    over 85 bytes fails at `bind` with `ENAMETOOLONG`, where `MAX_PIPE_NAME` allows 128. At 80,
+    every valid name would be valid on both, and a longer one `BadName`.
+14. **The name rule apart from the Windows path.** The check lives in `pipe_path`, which also
+    builds `\\.\pipe\<name>`; the Linux form calls it and drops the path. A neutral check would
+    serve both.
 
 ## Surprises
 
@@ -754,9 +897,22 @@ For WP2, from building the Linux forms of the `ipc` module's pipes on `main`
   each year; no zone of 2026c has such a rule, and `zone` keeps daylight saving time all year, as
   tzcode does (#202).
 
+- Under WSLg, `XDG_RUNTIME_DIR` is `/mnt/wslg/runtime-dir`, a tmpfs of mode 0777 without the
+  sticky bit on this machine (2026-11-10), where the XDG Base Directory specification asks for
+  the user's own folder with mode 0700, so Eileen's socket and `run/` folders check their own
+  owner and mode and never rely on the parent's (LINUX.md section 5).
+- rustix 1.1.6, the workspace's since #214 (1.1.5 before), wraps `SO_PEERCRED` but not
+  `SO_PEERPIDFD` (Linux 6.5), so the one call that gives a peer's pidfd from its socket needs
+  `libc`, which BUILD.md section 4.1 does not pin (Planned).
+- WSLg mounts the distribution's own root file system a second time, read-only, at
+  `/mnt/wslg/distro` (same device, root `/`), so every file under `/home` has a second name
+  there. A bind-mount rule by mount root (field 4 of `mountinfo` other than `/`) misses it, and
+  would refuse every path on a btrfs install whose subvolumes mount with roots `/@` and
+  `/@home`, so `PathProbe` on Linux finds second names by device (LINUX.md section 5).
+
 ## Decisions to record
 
-Thirteen proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
+Fourteen proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
 whose last record on `main` is D94 (WP10's own D80 came from #114, accepted under the owner's
 standing rule); D87 and D88 are not on `main`, since the owner's open #169, which conflicts with
 `main`, numbers its two records so. They have no numbers here: a record of these takes the next
@@ -1031,8 +1187,11 @@ since #232.
   unwinding, or that leave the group, is the cgroup scope of LINUX.md section 5 (`cgroup.kill`),
   which a containment pull request of its own brings. Until then they run on.
 - Why: The kernel clears the parent-death signal on fork, so it never reaches grandchildren, and
-  a process that calls `setsid` or `setpgid` leaves the group a kill reaches. Only a cgroup holds
-  every descendant whatever it does.
+  a process that calls `setsid` or `setpgid` leaves the group a kill reaches. A cgroup holds
+  every descendant that does not move itself out, but a same-user process can, with one write
+  to a `cgroup.procs` under `user@<uid>.service`, which belongs to the user (measured on Ubuntu
+  24.04, 2026-11-10), so the scope catches daemons and processes that leave by accident, not
+  one that leaves on purpose.
 - Consequences: `child.rs`'s module doc names the gap. BUILD.md section 4.7's invariant 8 holds on
   Linux for descendants that stay in the group until the scope lands. The same scope sets a
   Claude session's CPU weight, which a nice value cannot under autogroup (LINUX.md section 5).
@@ -1089,6 +1248,50 @@ since #232.
 - Source: LINUX.md sections 4 and 5; rtkit 0.13's and 0.14's `rtkit-daemon.c`; PipeWire 1.0.5's
   `pipewire.conf`; #80, on `main` as d4945f2; #90, on `main` as aac5055; #123, on `main` as
   2fda2e9.
+
+### On Linux, the ipc sockets and run/ live under XDG_RUNTIME_DIR, and a job is a session until the cgroup scope
+
+- Date: 2026-11-10
+- Status: proposed (by the assistant, for the owner to accept, change or strike)
+- Decision: On Linux the `ipc` module's sockets live in `$XDG_RUNTIME_DIR/eileen/` and BUILD.md
+  section 2.15's `run/` in `$XDG_RUNTIME_DIR/eileen/run/`, each folder the user's own with mode
+  0700, checked for owner and mode before a socket is bound or a token written. With
+  `EILEEN_DATA_DIR` or `eileen run --data-dir` set both follow it, so the module takes its folder
+  from the runtime and never reads the environment for it (Findings for other packages, point
+  3); with no `XDG_RUNTIME_DIR` the `ipc` calls answer an error and fall back to no shared
+  folder. Until the cgroup scope of LINUX.md section 5 exists, a caller's job on Linux is the
+  session each child's `setsid` gives it: `PeerFacts.jobs` names the keys whose session the peer
+  is in. Once the scope exists, `in_any_job` also counts a process under any entry's scope, and
+  `jobs` stays by session. Neither closes the "outside every Eileen job" gap: a process can
+  leave its session, and a same-user process can leave a user scope too. A peer counts as in an
+  entry's session only while the entry's pidfd shows its leader running or a zombie
+  (`pidfd_send_signal(pidfd, 0)`), so a session number reused after the leader is reaped matches
+  no entry.
+- Why: The XDG runtime folder is the user's, per machine, local, mode 0700, and gone at the last
+  logout and at reboot, so a per-boot token never reaches a disk, a backup or a second machine
+  that shares an NFS home, as `~/.local/state/eileen/run/` would let it. A session can be left
+  but not joined (`setsid(2)`, `setpgid(2)`), and the leader's pidfd shows the session's number
+  still held, so membership by session cannot be forged, where a process of the user can write
+  itself into, or out of, a scope that the user's service manager made: moving a process needs
+  write access to the `cgroup.procs` of the common ancestor (the cgroup v2 documentation), and
+  `user@<uid>.service/cgroup.procs` and `app.slice/cgroup.procs` belong to the user (measured on
+  Ubuntu 24.04, 2026-11-10; L1 checks 26.04). Without the pidfd check, a same-user process could
+  wait for an emptied session's number and take it with `setsid`.
+- Consequences: LINUX.md section 5's data folder table gains the row and its path classes the
+  folder, as `EileenData`. The runtime folder sits in memory under logind's size limit, so the
+  sessions' folders under `run/` stay small. A process that leaves its session loses every role
+  and passes the "outside every Eileen job" checks, and so does a member that outlives its
+  leader in another process group once the leader is reaped, and, with the scope, a process that
+  moves itself out of it: BUILD.md section 7's open risk, cheaper on Linux, until v0.2's
+  sandbox, with or without the scope. Under WSLg the parent folder is 0777 (Surprises): the
+  folder's own check keeps tokens from other users, though another local user can still take or
+  move the folder and deny the service. The `ipc` pull requests under Planned build it. The
+  first, `wp10/ipc-linux-pipes`, reads `XDG_RUNTIME_DIR` in the module, since `bind` and
+  `connect` take a name only, so until WP2's interface takes the folder (Findings for other
+  packages, point 3) the sockets do not follow `EILEEN_DATA_DIR`.
+- Source: LINUX.md section 5; the XDG Base Directory specification; unix(7), setsid(2),
+  setpgid(2), proc_pid_stat(5) and the cgroup v2 documentation, read on 2026-11-10; BUILD.md
+  sections 2.12, 2.15 and 3.1; D86.
 
 ## Owner direction to record
 
@@ -1196,6 +1399,16 @@ Measured so far, each where it is recorded:
   has it only from 6.3, that test failed: the call after a send cut off midway passed its 5 s
   method timeout (`DeadlineExceeded` naming `GetId`), since the bus read it as the rest of the
   torn message.
+- For LINUX.md section 5's `ipc` plan, this WSL2 machine (Ubuntu 24.04.4, kernel
+  6.18.33.2-microsoft-standard-WSL2, glibc 2.39, `linux-libc-dev` 6.8.0) on 2026-11-10:
+  `XDG_RUNTIME_DIR` is `/mnt/wslg/runtime-dir`, a tmpfs of mode 0777; `getconf CLK_TCK` is 100;
+  Yama's `ptrace_scope` and `fs.protected_hardlinks` are 1; `/mnt/c` and `/mnt/d` are `9p`
+  mounts of `C:\` and `D:\`; the kernel headers define `SO_PEERPIDFD` and
+  `INET_DIAG_CGROUP_ID`; an owner can set a file's sticky bit (`chmod 1600`); and
+  `/mnt/wslg/distro` is a read-only second mount of the root file system (`8:64`, root `/`,
+  the same as `/`), where `/mnt/wslg/distro/home/ayham` has the device and inode of
+  `/home/ayham`; `user@1000.service/cgroup.procs` and `app.slice/cgroup.procs` belong to the
+  user (`ls -l`), cgroup2 is mounted `nsdelegate`, and `pid_max` is 4194304.
 
 Not yet verified:
 
@@ -1219,6 +1432,21 @@ Not yet verified:
   (#107); the AT-SPI2 client against real apps on a real accessibility bus (#87); and a thread
   registered with RealtimeKit, with `chrt -p` (#90), and one made `SCHED_FIFO` before it
   registers, which keeps its policy and priority (`wp10/rtkit-realtime-threads`).
+- The points of LINUX.md section 5's `ipc` and `PathProbe` plan marked [inferred], which their
+  pull requests test first, among them: that the kernel frees a PID number only when no task
+  holds it as a PID, a process group or a session, on which the jobs-by-session check rests;
+  that a `/proc/<pid>` descriptor fails once its process is gone; that the claude CLI keeps the
+  shim and its hooks' connections in its own session; whether the CLI's Read, Write and Edit
+  tools read `..` by string; that
+  `fusermount3` sets a mount's `user_id` to its caller's; the cost of the `/proc` walk behind
+  `tcp_client_pid`; the owner of a user scope's files on Ubuntu 26.04 (on 24.04 they are the
+  user's); that Ubuntu's AppArmor restriction of unprivileged user namespaces blocks a cgroup
+  namespace rooted at a scope; which types L1 lists as running code; how often cargo and git
+  make files with more than one link; logind's 10% size limit on the runtime folder; whether a
+  vfat or `9p` 8.3 alias still opens a file; the kernel of Ubuntu 26.04; and that the walk of
+  `final_path` mounts nothing. Binding a socket through `/proc/self/fd/<n>/<name>`, inferred
+  there too, is verified: `wp10/ipc-linux-pipes` binds and connects every socket so, and its 14
+  socket tests pass on Ubuntu 24.04 under WSL2 (kernel 6.18).
 
 ## Outcome
 
