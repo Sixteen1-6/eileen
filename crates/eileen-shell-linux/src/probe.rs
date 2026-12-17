@@ -193,9 +193,11 @@ impl MachineProbe for LinuxMachineProbe {
     /// The power source's and battery saver's changes, from the power daemons on the bridge's
     /// system bus, waiting at most [`DEFAULT_DEADLINE`] for the subscriptions and the first
     /// reading; and the display count's, from the kernel's uevents on a socket that opens and is
-    /// counted from before this returns, the count within [`DEFAULT_DEADLINE`] too. A socket that
-    /// does not open, or a count past its deadline, is no error: the watch reports its power
-    /// changes alone, and the first such watch logs why. `Unavailable` without a bridge.
+    /// counted from before this returns, the count within [`DEFAULT_DEADLINE`] too. The count
+    /// comes first, so a call waits at most twice [`DEFAULT_DEADLINE`] in all, and one made on
+    /// the bridge's own thread is refused only after it. A socket that does not open, or a count
+    /// past its deadline, is no error: the watch reports its power changes alone, and the first
+    /// such watch logs why. `Unavailable` without a bridge.
     fn watch(
         &self,
         sink: Box<dyn Fn(MachineChange) + Send + Sync>,
