@@ -34,6 +34,16 @@ pub(crate) mod recent_suite;
 mod apps;
 mod recent_sources;
 
+/// Asserts that a case the fake breaks broke at its rule's own step: its verdict is `Broken` with
+/// the text that step gives, which starts with `rule`, so a break at an earlier step fails the
+/// test.
+fn broken_at(verdict: &Verdict, rule: &str) {
+    assert!(
+        matches!(verdict, Verdict::Broken(seen) if seen.starts_with(rule)),
+        "the fake breaks this rule, at its own step, until WP0 changes it: {verdict:?}"
+    );
+}
+
 /// The one session the fake's stage opens.
 const SESSION: &str = "fake-player";
 

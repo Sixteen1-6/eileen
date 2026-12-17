@@ -174,7 +174,7 @@ fn judged(found: &Verdict, expected: &Verdict) {
     if let Verdict::Unchecked(lacks) = found {
         eprintln!("unchecked from the step that needs {lacks}");
     }
-    assert_eq!(found, expected, "the case's verdict against mpv");
+    assert_eq!(found, expected, "the case's verdict in the session");
 }
 
 #[test]

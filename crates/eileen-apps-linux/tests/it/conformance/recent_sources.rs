@@ -6,6 +6,7 @@
 use eileen_contracts::ids::{Personal, WallTime};
 use eileen_platform::{FakeRecentSources, RecentItem};
 
+use super::broken_at;
 use super::recent_suite::{self as suite, Opened, RecentStage};
 use super::verdict::{Lacks, Verdict};
 
@@ -78,10 +79,7 @@ fn recent_lists_a_file_opened_again_once_at_its_last_opening() {
     // twice, the second time at an opening that is not its last. The rule is
     // `RecentItem::opened_at`'s doc, "When it was last opened" (docs/wp/WP10-linux.md, Findings
     // for other packages).
-    assert!(
-        matches!(verdict, Verdict::Broken(_)),
-        "the fake breaks this rule until WP0 changes it: {verdict:?}"
-    );
+    broken_at(&verdict, "listed [");
 }
 
 #[test]
@@ -97,10 +95,7 @@ fn watch_leaves_out_a_file_opened_outside_its_roots() {
         suite::watch_leaves_out_a_file_opened_outside_its_roots(&mut OnTheFake::default());
     // FIXME(CS6): FakeRecentSources::watch ignores its roots and hands every file to the sink.
     // The rule is `RecentSources::watch`'s doc, "every file opened or saved under `roots`".
-    assert!(
-        matches!(verdict, Verdict::Broken(_)),
-        "the fake breaks this rule until WP0 changes it: {verdict:?}"
-    );
+    broken_at(&verdict, "the sink took ");
 }
 
 #[test]

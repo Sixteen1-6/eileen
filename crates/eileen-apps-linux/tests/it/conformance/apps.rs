@@ -7,6 +7,7 @@ use eileen_contracts::desktop::WindowRef;
 use eileen_platform::{AppEntry, AppKind, FakeApps};
 
 use super::apps_suite::{self as suite, AppsStage, Handler};
+use super::broken_at;
 use super::verdict::{Lacks, Verdict};
 
 /// What the fake lacks, as the cases' verdicts name it.
@@ -108,10 +109,7 @@ fn launch_of_an_uninstalled_app_is_not_found() {
     // FIXME(CS5): FakeApps launches an entry its index no longer lists and answers a process id.
     // The rule is `PlatformError::NotFound`'s doc, which `Apps::launch`'s doc does not repeat yet
     // (docs/wp/WP10-linux.md, Findings for other packages).
-    assert!(
-        matches!(verdict, Verdict::Broken(_)),
-        "the fake breaks this rule until WP0 changes it: {verdict:?}"
-    );
+    broken_at(&verdict, "a launch of an uninstalled app answered Ok(");
 }
 
 #[test]
@@ -156,8 +154,5 @@ fn open_path_of_a_file_that_is_gone_is_not_found() {
     // FIXME(CS5): FakeApps records any path and answers Ok, where nothing was there to open. The
     // rule is `PlatformError::NotFound`'s doc (docs/wp/WP10-linux.md, Findings for other
     // packages).
-    assert!(
-        matches!(verdict, Verdict::Broken(_)),
-        "the fake breaks this rule until WP0 changes it: {verdict:?}"
-    );
+    broken_at(&verdict, "opening a path that names no file answered Ok(");
 }
