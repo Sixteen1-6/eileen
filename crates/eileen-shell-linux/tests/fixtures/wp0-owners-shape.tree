@@ -1,0 +1,98 @@
+# Synthetic: WP0's fixture machine "owners-shape" (eileen_platform::FixtureMachine::owners_shape)
+# as a Linux PC shows it, so that a test can check that the Linux probe expresses each of its
+# facts. 16 GB, a hybrid Intel processor with 6 performance cores of two threads and 10
+# efficient cores of one, 22 threads, an integrated GPU at Intel's fixed slot and an NPU, an NVMe
+# disk, a battery on mains power with the balanced profile, and one display. The PCI ID database
+# names the vendor "Fixture", so the probe's "vendor device" names are the fixture's made-up ones.
+
+proc/sys/kernel/osrelease = 7.0.0-14-generic
+
+<<< etc/os-release
+NAME="Ubuntu"
+VERSION_ID="26.04"
+ID=ubuntu
+>>>
+
+<<< proc/meminfo
+MemTotal:       16076800 kB
+MemAvailable:    9862644 kB
+CommitLimit:    25600000 kB
+Committed_AS:   11203844 kB
+>>>
+
+<<< proc/cpuinfo
+processor	: 0
+vendor_id	: GenuineIntel
+model name	: Fixture mobile processor, 6 performance and 10 efficient cores
+flags		: fpu sse sse2 ssse3 sse4_1 sse4_2 avx avx2 fma avx_vnni
+
+processor	: 1
+processor	: 2
+processor	: 3
+processor	: 4
+processor	: 5
+processor	: 6
+processor	: 7
+processor	: 8
+processor	: 9
+processor	: 10
+processor	: 11
+processor	: 12
+processor	: 13
+processor	: 14
+processor	: 15
+processor	: 16
+processor	: 17
+processor	: 18
+processor	: 19
+processor	: 20
+processor	: 21
+>>>
+
+sys/devices/system/cpu/online = 0-21
+sys/devices/system/cpu/cpu{0,1}/topology/core_cpus_list = 0-1
+sys/devices/system/cpu/cpu{2,3}/topology/core_cpus_list = 2-3
+sys/devices/system/cpu/cpu{4,5}/topology/core_cpus_list = 4-5
+sys/devices/system/cpu/cpu{6,7}/topology/core_cpus_list = 6-7
+sys/devices/system/cpu/cpu{8,9}/topology/core_cpus_list = 8-9
+sys/devices/system/cpu/cpu{10,11}/topology/core_cpus_list = 10-11
+sys/devices/system/cpu/cpu{12-21}/topology/core_cpus_list = $n
+sys/bus/event_source/devices/cpu_core/cpus = 0-11
+sys/bus/event_source/devices/cpu_atom/cpus = 12-21
+
+<<< sys/class/drm/card1/device/uevent
+DRIVER=i915
+PCI_CLASS=30000
+PCI_ID=8086:7D55
+PCI_SLOT_NAME=0000:00:02.0
+>>>
+sys/class/drm/card1-eDP-1/status = connected
+sys/class/drm/card1-eDP-1/enabled = enabled
+sys/class/drm/card1-HDMI-A-1/status = disconnected
+<<< sys/class/accel/accel0/device/uevent
+DRIVER=intel_vpu
+PCI_CLASS=120000
+PCI_ID=8086:7D1D
+PCI_SLOT_NAME=0000:00:0b.0
+>>>
+
+<<< usr/share/misc/pci.ids
+8086  Fixture
+	7d1d  NPU
+	7d55  integrated GPU
+>>>
+
+sys/block/nvme0n1/dev = 259:0
+sys/block/nvme0n1/queue/rotational = 0
+sys/block/nvme0n1/nvme0n1p1/dev = 259:1
+sys/block/nvme0n1/nvme0n1p2/dev = 259:2
+
+sys/class/power_supply/AC/type = Mains
+sys/class/power_supply/AC/online = 1
+sys/class/power_supply/BAT0/type = Battery
+sys/class/power_supply/BAT0/present = 1
+sys/class/power_supply/BAT0/status = Charging
+<<< var/lib/power-profiles-daemon/state.ini
+[State]
+Profile=balanced
+>>>
