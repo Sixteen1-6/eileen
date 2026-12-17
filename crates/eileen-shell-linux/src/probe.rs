@@ -347,8 +347,9 @@ mod tests {
 
     use eileen_platform::{Deadline, MachineProbe, PlatformError};
 
-    use super::{LinuxMachineProbe, data_dir_from};
-    use crate::SysRoot;
+    use super::{LinuxMachineProbe, data_dir_from, saver_of};
+    use crate::power::RunningSaver;
+    use crate::{DbusError, SysRoot};
 
     /// A deadline no pass in these tests comes near, unless it is held.
     const LONG: Deadline = Deadline::after(Duration::from_secs(30));
@@ -398,6 +399,43 @@ mod tests {
         drop(release);
         assert!(ran(&probe.facts(LONG)), "once it ends, the next call measures and reads anew");
         assert_eq!(measuring.try_iter().count(), 1, "none for the second held call, one anew");
+    }
+
+    #[test]
+    fn the_bridges_answer_gives_the_daemons_saver_or_leaves_it_to_the_files() {
+        let what = "the power-profiles daemon";
+        let failed = |entry: &str| RunningSaver::Failed(entry.to_owned());
+        assert_eq!(saver_of(Ok(Some(Ok(true)))), RunningSaver::Answered(true), "the daemon's");
+        assert_eq!(saver_of(Ok(None)), RunningSaver::NotRunning, "no system bus");
+        let absent = DbusError::Unavailable { what };
+        assert_eq!(saver_of(Ok(Some(Err(absent)))), RunningSaver::NotRunning, "no daemon runs");
+        let refused = DbusError::Refused { what, reason: "not authorized" };
+        assert_eq!(
+            saver_of(Ok(Some(Err(refused)))),
+            failed(
+                "battery saver: the power-profiles daemon refused the reading (not authorized); \
+                 taken from the files"
+            ),
+            "one that runs and refused, in the power reading's words"
+        );
+        let late = PlatformError::DeadlineExceeded { call: "battery saver reading" };
+        assert_eq!(
+            saver_of(Err(late)),
+            failed(
+                "battery saver: the system bus or the power-profiles daemon did not answer in \
+                 time; taken from the files"
+            ),
+            "past its half of the deadline"
+        );
+        let ended = PlatformError::Unavailable { what: "the D-Bus bridge" };
+        assert_eq!(
+            saver_of(Err(ended)),
+            failed(
+                "battery saver: the D-Bus bridge failed (the D-Bus bridge is not available \
+                 here); taken from the files"
+            ),
+            "the bridge's thread has ended"
+        );
     }
 
     #[test]
