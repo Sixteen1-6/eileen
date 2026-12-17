@@ -314,7 +314,7 @@ mod tests {
         #[test]
         fn a_character_of_any_other_category_stays(c in kept(), space in "\\s") {
             let around = format!("a{c}b");
-            prop_assert_eq!(clean(&around), Some(around.clone()));
+            prop_assert_eq!(clean(&around), Some(around));
             let spaced = clean(&format!("a{space}b"));
             prop_assert_eq!(spaced.as_deref(), Some("a b"));
         }
