@@ -544,9 +544,12 @@ the user's later changes, on 2026-12-13. Still open:
   the profiles daemon that runs (`wp10/machine-saver-facts`), so with none running they read
   sysfs, which does not see a program's hold, while `watch` keeps the last state the stopped
   daemon gave; `load` asks the daemon again every 30 s rather than take the state a running
-  `watch` keeps, and a daemon that hangs costs each call half its deadline; `watch`'s stream ends
-  with its system-bus connection and nothing starts it again; a read past its deadline keeps its
-  thread until it returns, at most one for the facts and one for the load's power files, however
+  `watch` keeps, and a daemon that hangs costs each call half its deadline; their power source
+  still comes from sysfs, which does not count a UPS, while `watch` follows `UPower`'s
+  `OnBattery`, which covers a discharging one, so the facts read after its `PowerSource` still
+  say mains power; `watch`'s stream ends with its system-bus connection and nothing starts it
+  again; a read past its deadline keeps its thread until it returns, at most one for the facts
+  and one for the load's power files, however
   the calls overlap; `load` reads within `DEFAULT_DEADLINE`, since the trait gives it none; the
   composition root on Linux must give the probe a bridge, or `watch` is `Unavailable`; Intel's
   integrated GPU and NPU report no memory in sysfs, so the owner's shape reads 0 MB for both
