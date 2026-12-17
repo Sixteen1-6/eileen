@@ -188,6 +188,11 @@ fn helper_entry() {
         name @ ("pipe-client" | "pipe-env" | "pipe-out-of-fds") => {
             ipc::linux::helper_entry(name, &dir);
         }
+        // The Linux caller checks' helpers: processes that leave their session or group, or are
+        // not dumpable, a job's child with such grandchildren, and a loopback client.
+        #[cfg(target_os = "linux")]
+        name @ ("peer-undumpable" | "peer-own-session" | "peer-own-group" | "peer-parent"
+        | "peer-parent-exits" | "tcp-client-linux") => callers::linux::helper_entry(name, &dir),
         other => panic!("unknown helper {other}"),
     }
 }

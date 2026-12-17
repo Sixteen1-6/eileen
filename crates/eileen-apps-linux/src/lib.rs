@@ -5,12 +5,12 @@
 //!
 //! - `eileen-platform`'s `Apps` for [`LinuxApps`], a thin adapter like the other two trait
 //!   implementations, over the index of desktop entries (the XDG Desktop Entry Specification 1.5):
-//!   their format, which entries the menu shows, the data folders' precedence, desktop file IDs and
-//!   which apps are packaged; and over [`Opener`]: opening through the `OpenURI` portal, and D-Bus
-//!   activation for the entry that [`entry_for`] finds from the trait's `AppEntry`.
-//! - `RecentSources` for [`LinuxRecent`], over reading `recently-used.xbel` (the Desktop Bookmark
-//!   Specification 0.8.5): which bookmarks are local files, when each was last opened, by which
-//!   app, of what kind; and watching it with inotify. [`RecentItem`] keeps app names `Untrusted`.
+//!   which entries the menu shows, the data folders' precedence, desktop file IDs and which apps
+//!   are packaged; and over [`Opener`]: opening through the `OpenURI` portal, and D-Bus activation
+//!   for the entry that [`entry_for`] finds from the trait's `AppEntry`.
+//! - `RecentSources` for [`LinuxRecent`], over `recently-used.xbel` (the Desktop Bookmark
+//!   Specification 0.8.5), watched with inotify, and the thumbnail cache ([`ThumbnailCache`], the
+//!   Thumbnail Managing Standard 0.9.0). [`RecentItem`] keeps app names `Untrusted`.
 //! - `MediaSessions` for [`LinuxMedia`], over [`MprisSessions`] (which bus names are players, their
 //!   properties as `MediaState`s, each `MediaAction`'s call) and [`MprisWatch`]'s rules: which
 //!   signals read a player again, folded into one read per player, and `Gone` when a player loses
@@ -19,8 +19,8 @@
 //! # Does not own
 //!
 //! - The traits (`eileen-platform`, WP0), whose types [`AppEntry`], [`AppKind`], [`RecentItem`] and
-//!   [`FileError`] mirror, but for the app's name, for the adapters to convert; the D-Bus plumbing
-//!   and the bridge the adapters call through (`eileen-dbus-linux`'s, [`DbusError`] re-exported).
+//!   [`FileError`] mirror, but for the app's name, for the adapters to convert; the D-Bus plumbing,
+//!   the bridge and the desktop entry parser (`eileen-dbus-linux`'s, [`DbusError`] re-exported).
 //! - Launching apps that are not D-Bus activatable, and opening files with packaged apps: they need
 //!   `eileen_supervisor::user_launch` and its Linux process model (docs/LINUX.md section 5).
 //! - Ranking recent files, and the media history: the recent-work index (BUILD.md section 2.7).
@@ -44,16 +44,16 @@
 //!
 //! - May depend on `eileen-platform` (the traits), `eileen-contracts` (the `ids` types, `FileKind`
 //!   and the media types), `eileen-dbus-linux` (the D-Bus helpers and the bridge), `eileen-stdx`
-//!   (threads), `zbus`, `tokio`, `rustix` (open flags, inotify) and `quick-xml` (the bookmarks).
-//!   Nothing in the workspace may depend on it except the apps process's composition root on Linux.
+//!   (threads), `zbus`, `tokio`, `rustix` (open flags, inotify), `quick-xml` (the bookmarks) and
+//!   `image` (thumbnails). Only the apps process's composition root on Linux may depend on it.
 //!
 //! # Testing
 //!
 //! - Fast command: `cargo nextest run -p eileen-apps-linux`.
-//! - Layers: unit tests for the formats and the MPRIS calls; property tests for the entry lists
-//!   and locale keys; the `desktop_entry` seed corpus as a test; integration tests over
-//!   `tests/fixtures/`, the live session and fakes on the private bus; and the three traits'
-//!   suites (`tests/conformance/`) on their fakes, on fake services and in `tests/session/`.
+//! - Layers: unit tests for the formats and MPRIS calls, a property test for file URIs; the two
+//!   fuzz targets' corpora ([`fuzz_entry`]; `desktop_entry`: the parser, then the index) as
+//!   tests; integration tests over `tests/fixtures/`, the live session, fakes on the private bus;
+//!   the three traits' suites (`tests/conformance/`) on fakes, fake services and `tests/session/`.
 //!
 //! # Traps
 //!
@@ -88,12 +88,12 @@ mod error;
 #[doc(hidden)]
 pub mod fuzz_entry;
 mod index;
-mod keyfile;
 mod media;
 mod mpris;
 mod open;
 mod recent;
 mod recent_sources;
+mod thumbnail;
 
 pub use apps::LinuxApps;
 pub use eileen_dbus_linux::DbusError;
@@ -105,3 +105,4 @@ pub use mpris::{MprisEvent, MprisSessions, MprisWatch};
 pub use open::{OpenError, Opener};
 pub use recent::{RecentItem, RecentlyUsed};
 pub use recent_sources::LinuxRecent;
+pub use thumbnail::ThumbnailCache;

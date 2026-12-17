@@ -32,7 +32,8 @@ const SUBSCRIBE: &str = "media subscription";
 ///   So players that never answer, or answer late and never name themselves, and owners the bus
 ///   never gives, cost it one method timeout together: within [`DEFAULT_DEADLINE`], it answers
 ///   without them with about half a second to spare. Connecting can still hold it past its
-///   deadline, since connecting has no timeout.
+///   deadline: a connect can take up to one method timeout too (a bus that never finishes it
+///   answers `DeadlineExceeded` naming the session bus).
 /// - `subscribe` runs a [`MprisWatch`](crate::MprisWatch) on the bridge, and calls the sink
 ///   with each player's state when it opens, then with each of its changes. The order holds per
 ///   player: a player whose first read is slow can come after other players' changes. A player

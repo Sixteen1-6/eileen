@@ -2,21 +2,20 @@
 //! `LinuxRecent` over a `recently-used.xbel` the stage writes in a folder of its own. An opening
 //! is recorded as GTK's recent manager records one: the file's bookmark keeps its place in the
 //! file, is added the first time, and takes the opening's time and app each time, written whole.
+//! The thumbnail cache in the same folder stays empty, so the thumbnail case judges `thumbnail`'s
+//! answer, and is unchecked from the step where the stage would name the thumbnail it keeps.
 
 use std::fmt::Write as _;
 use std::fs;
 
-use eileen_apps_linux::{LinuxRecent, RecentlyUsed};
+use eileen_apps_linux::{LinuxRecent, RecentlyUsed, ThumbnailCache};
 use eileen_contracts::ids::{Date, WallTime};
 
 use crate::conformance::recent_suite::{self as suite, Opened, RecentStage};
 use crate::conformance::verdict::{Lacks, Verdict};
 use crate::open::Scratch;
 
-/// What `LinuxRecent` does not serve yet, and what the stage lacks, as the cases' verdicts name
-/// it.
-const THUMBNAIL: &str = "thumbnail: LinuxRecent answers Unavailable until phase L2 reads the \
-                         freedesktop thumbnail cache";
+/// What the stage lacks, as the cases' verdicts name it.
 const NO_CACHE: &str = "a thumbnail in the freedesktop cache: the stage writes none";
 
 /// One file's bookmark: its path, its app, and the openings it was added and last opened at.
@@ -28,7 +27,7 @@ struct Bookmark {
 }
 
 /// `LinuxRecent` over the bookmark file of a folder of the stage's own, which holds the two
-/// folders its files are opened in.
+/// folders its files are opened in, and over an empty thumbnail cache in that folder.
 struct OnBookmarkFile {
     recent: LinuxRecent,
     scratch: Scratch,
@@ -43,7 +42,9 @@ impl OnBookmarkFile {
             fs::create_dir_all(scratch.path().join(folder)).unwrap();
         }
         let list = RecentlyUsed::at(scratch.path().join("recently-used.xbel"));
-        Self { recent: LinuxRecent::new(list), scratch, bookmarks: Vec::new(), openings: 0 }
+        let cache = ThumbnailCache::at(scratch.path().join("thumbnails"));
+        let recent = LinuxRecent::new(list).with_thumbnails(cache);
+        Self { recent, scratch, bookmarks: Vec::new(), openings: 0 }
     }
 
     /// Writes every bookmark to the file, in their order.
@@ -101,11 +102,8 @@ impl RecentStage for OnBookmarkFile {
         Err(Lacks(NO_CACHE))
     }
 
-    fn unserved(&self, method: &str) -> Option<Lacks> {
-        match method {
-            "thumbnail" => Some(Lacks(THUMBNAIL)),
-            _ => None,
-        }
+    fn unserved(&self, _method: &str) -> Option<Lacks> {
+        None
     }
 }
 
@@ -163,5 +161,5 @@ fn dropping_the_watch_ends_its_calls() {
 #[test]
 fn thumbnail_fits_edge_px_on_its_longer_side() {
     let verdict = suite::thumbnail_fits_edge_px_on_its_longer_side(&mut OnBookmarkFile::new());
-    assert_eq!(verdict, Verdict::Unchecked(THUMBNAIL), "Unavailable until phase L2");
+    assert_eq!(verdict, Verdict::Unchecked(NO_CACHE), "judged up to the thumbnail it keeps");
 }
