@@ -35,8 +35,12 @@ recorded here with its evidence when it holds:
   and `LinuxShell` the `ShellHost` suite's toast, keep-awake and lock cases, against fake services
   in CI's `logic-linux`. Their cases against the desktop lane's real services on Ubuntu 26.04 are
   written and wait for that pull request's `Linux desktop` run; this line names the run once it
-  passes, and until then the real-service half is pending. `Apps`, `RecentSources`,
-  `SystemMemory`, `MachineProbe` and `SecretStore` have none yet.
+  passes, and until then the real-service half is pending. Since `wp10/conformance-machine`,
+  `LinuxSystemMemory` passes the `SystemMemory` suite and `LinuxMachineProbe` the `MachineProbe`
+  suite with the power facts in `logic-linux`, over a fixture machine and fake `UPower` and
+  power-profiles-daemon services, and their cases against the runner's machine and the lane's
+  power daemons are written and pending in the same way. `Apps`, `RecentSources`, `PathProbe`
+  and `SecretStore` have none yet.
 - **L2.** S1-L on Ubuntu 26.04: the real microphone and speakers, mute and tray, one fast-path
   command, one barge-in, one brain answer and one Claude job, with latencies recorded.
 - **L3.** LINUX.md section 7 names its builds (`.deb`, then Flatpak; the Linux fleet; the Linux
@@ -151,6 +155,12 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   over the private bus, with cases for the desktop lane's real services awaiting their first run;
   a control of a media player that is not on the bus answers `NotFound`. It advances BUILD.md 6.12
   acceptance 2 from open to partial (Acceptance records, below).
+- `wp10/conformance-machine` (feature): the conformance suites of `SystemMemory` and of
+  `MachineProbe` with the power facts, on each trait's fake, on `LinuxSystemMemory` and
+  `LinuxMachineProbe` over the laptop fixture machine with fake `UPower` and power-profiles-daemon
+  services for `watch`, and on the desktop lane's real machine and power daemons, those awaiting
+  their first run. It finds no WP10 bug, and records what the two traits' docs leave open (CS7 and
+  CS8); it advances BUILD.md 6.12 acceptance 2, which stays partial (Acceptance records, below).
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -509,6 +519,18 @@ the user's later changes, on 2026-12-13. Still open:
   owns `org.freedesktop.ScreenSaver`; and the unsubscribe case judges what a dropped
   subscription's sink took by the time a second subscriber had the change, so a break shows unless
   the dropped watch lags the kept one.
+- The `SystemMemory` and `MachineProbe` suites (`wp10/conformance-machine`): `MachineProbe`'s
+  display case is unchecked on every Linux stage, since `MachineChanges` reports no display change
+  yet and neither a fixture tree nor the lane's runner can plug a display in; on the runner's own
+  machine the cases that need a battery, a held read, a hidden fact, or a CPU load, hard faults or
+  programs of the stage's making are unchecked, and so is the commit limit's case on a kernel that
+  overcommits; and since `facts` and `load` read battery saver from sysfs while `watch` follows the
+  daemons (`LinuxMachineProbe`'s traps), no case asks the facts to show a change `watch` reported.
+  The unsubscribe case reads the dropped watch's sink once the kept one has a second change,
+  caused after it had the first, so a break shows whichever watch an implementation calls first,
+  unless it calls a sink with a change only after a later change reached another. On the fakes
+  the stages set what the fake gives back, so their cases check the fake's own work, not the
+  rules (Acceptance records, below).
 - From #66: the index's app names are a desktop entry's text, unsanitized; the threads that hung
   reads and checks keep are capped only where the caller gives a pool, which `LinuxRecent` and the
   opener `LinuxApps` makes per call do not take; the opener's calls before its wait each keep the
@@ -526,9 +548,9 @@ Not started yet:
   LINUX.md sections 5 and 7);
 - `RecentSources::watch` and `thumbnail`, and `Apps::main_window`, which answer `Unavailable`
   until L2;
-- the conformance suites of `Apps`, `RecentSources`, `SystemMemory`, `MachineProbe` (with the
-  power facts), `PathProbe` and `SecretStore`, beside those of `MediaSessions` and `ShellHost`
-  (LINUX.md section 6);
+- the conformance suites of `Apps`, `RecentSources`, `PathProbe` (once its `shortcut_target` and
+  `handler` are built) and `SecretStore` (which waits for the owner's answer on #111), beside
+  those of `MediaSessions`, `ShellHost`, `SystemMemory` and `MachineProbe` (LINUX.md section 6);
 - the default audio endpoints, which wait for L2's audio-server client (the owner's choice of
   crate), and `SystemVolume` in `eileen-desktop-linux`;
 - wiring `eileen-desktop-linux` and `eileen-audio-linux` into their processes, which waits for
@@ -588,11 +610,23 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     (run 49012799674): logind's lock state and `Lock()`, the keep-awake inhibitor through logind
     and the Inhibit portal's GTK backend, toasts and notifications with their `Closed` event, and
     the power facts with their stream (#83, #91).
-  - Missing: the two suites' real-service half, whose `linux_session` cases are written and
-    pending (L1 under Done when); the suites of `Apps`, `RecentSources`, `SystemMemory`,
-    `MachineProbe` and `SecretStore` (LINUX.md section 6, proposed); `SecretStore`, which nothing
-    serves on Linux; and `Apps` and `RecentSources` against the real services, which no
-    `linux_session` test checks.
+  - Passes since `wp10/conformance-machine`: `LinuxSystemMemory` passes the `SystemMemory` suite
+    (`eileen-shell-linux::it::conformance::memory::linux`) and `LinuxMachineProbe` the
+    `MachineProbe` suite with the power facts
+    (`eileen-shell-linux::it::conformance::machine::linux`) in `logic-linux`, over the laptop
+    fixture machine with fake `UPower` and power-profiles-daemon services: every case kept but the
+    display count's, which no Linux stage can cause. Both suites run on their fakes too, where
+    the stage sets what the fake gives back (each memory sample, worked out by the stage; the
+    load, the power state and each change), so a kept case there checks only the fake's own
+    work, its sample queue, deadline, two empty fields and watchers, and the rules themselves are
+    checked on the backend stages; the degraded case is unchecked there, since `FakeMachineProbe`
+    has no fact to fail to read. What the two traits' docs leave open is CS7 and CS8.
+  - Missing: the four suites' real-service half, whose `linux_session` cases are written and
+    pending (L1 under Done when); the suites of `Apps` and `RecentSources`, of `PathProbe` once
+    its `shortcut_target` and `handler` are built, and of `SecretStore` (LINUX.md section 6,
+    proposed); `SecretStore`, which nothing serves on Linux and which waits for the owner's answer
+    on #111; and `Apps` and `RecentSources` against the real services, which no `linux_session`
+    test checks.
   - Advanced by: #111 (draft) for `SecretStore`, which waits for the owner's answer.
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
   - Passes: nothing of the slice. On `main` are pieces of L2 it needs: `register_audio_thread`
@@ -849,6 +883,17 @@ fixes to `NotFound`. The rest are WP0's:
 | CS2 | `FakeShellHost`'s session locks only through `lock_workstation` and never unlocks, and one count stands for both of its holds, so a test can neither show `session_locked` following the session nor tell a display hold from a system one | A `set_locked` on the fake, and the two holds counted apart |
 | CS3 | `MediaSessions::subscribe`'s doc, "calls `sink` with every change", says neither whether the sink first takes each session's state nor how a session that leaves reaches it. `LinuxMedia` sends both, the last state with `playing` false; `FakeMediaSessions` sends neither | The doc says which; the suite checks neither until it does |
 | CS4 | The suites' home is `eileen-platform`, beside the traits and their fakes, where every OS's implementation can run them | An amendment of BUILD.md section 3.4 and of `eileen-platform`: a `conformance` module behind a feature, holding `tests/conformance/` of `eileen-apps-linux` and `eileen-shell-linux` as they are, `verdict.rs` once, their `use eileen_platform::` lines becoming `use crate::` |
+| CS7 | `MemoryPressure::paging_kb_s` is "the hard-fault paging rate over the last 30 s", but the runtime's sampler takes a sample every 5 s and averages its own 30 s windows from them (`eileen-runtime`'s `sampler`), and `LinuxSystemMemory` and `MacSystemMemory` give the rate since the sample before. And `paging_limit_kb_s`, "the effective `memory.max_paging_kb_s`", is the runtime's, which the sampler sets over whatever the implementation gave, though neither the field's doc nor `SystemMemory::sample`'s says so | `paging_kb_s`'s doc says what one sample covers, and `SystemMemory::sample`'s that `paging_limit_kb_s` is left to the runtime. Until then the paging case samples 30 s apart, where both readings agree, and no case checks the limit |
+| CS8 | `MachineFacts::degraded`, "The facts that could not be read: unknown, never reported as zero", sets no form for an entry and no value for the field it names: `LinuxMachineProbe` starts each entry with the fact's name ("commit limit: ...") and leaves the field 0. And `MachineProbe::load` takes no deadline, though its power state can wait on a battery's `status`, which runs the embedded controller's ACPI methods; `LinuxMachineProbe` bounds it at `eileen-dbus-linux`'s `DEFAULT_DEADLINE` itself | `degraded`'s doc says how an entry names its fact and what the field holds meanwhile; `load` takes the caller's `Deadline` as `facts` does, or its doc says the implementation bounds it. Until then the degraded case takes an entry to name a fact when it holds the fact's name, and no case holds `load` |
+
+The `SystemMemory` and `MachineProbe` suites (`wp10/conformance-machine`) found no case that a
+backend or a fake breaks: CS7 and CS8 are what the two traits' docs leave open, which the cases
+step around and cite. On `FakeSystemMemory`, which gives back the samples a test queues, the
+stage stands in for an OS and queues the sample its state gives, and on `FakeMachineProbe` it
+sets the load, the power state and each change, so a fake that gives back what it was given
+keeps those cases whatever the rules say: there they check the fakes' queue, deadline and
+watchers. `FakeMachineProbe` cannot run the degraded case, since it gives the facts a test sets
+whole.
 
 ## Surprises
 
@@ -1366,7 +1411,8 @@ since #232.
   implementing the suite's stage, which hands over the implementation, drives the world around it
   and reports what the services saw; each case answers kept, unchecked from a step the stage lacks
   (naming it), or broken. Each suite runs on the trait's fake, on the Linux backend over fake
-  services on the private bus in CI, and against the real services in the desktop lane. Its home
+  services on the private bus, or over the crate's fixture machines, in CI, and against the real
+  services and machine in the desktop lane. Its home
   is `eileen-platform` (CS4 above); until that amendment merges, it is a file under the `-linux`
   crate's `tests/conformance/`, included by each test binary with `#[path]`.
 - Why: BUILD.md section 6.12's acceptance 2 and section 6.14's acceptance 2 ask the same suites
@@ -1380,8 +1426,8 @@ since #232.
   the two `verdict.rs` copies stay equal by a test. A trait rule the docs leave open (CS3) has no
   case until WP0 writes it down; a rule another doc of `eileen-platform` sets and the trait's doc
   does not repeat (`PlatformError::NotFound`, CS1) has its case, which cites that doc.
-- Source: #299 (`wp10/conformance-suites`); BUILD.md sections 3.4, 6.12 and 6.14; LINUX.md
-  section 6.
+- Source: #299 (`wp10/conformance-suites`) and `wp10/conformance-machine`; BUILD.md sections 3.4,
+  6.12 and 6.14; LINUX.md section 6.
 
 ## Owner direction to record
 
