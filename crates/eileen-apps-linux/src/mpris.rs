@@ -188,7 +188,7 @@ impl MprisSessions {
     /// or `Player` properties have not come by then is left out, as is one that has no `Player`
     /// interface or sends something other than a property map, so one broken player never hides
     /// the others; one whose root interface has not come is named by its bus name.
-    /// `MediaSessions::sessions` says only "Every session the OS lists" (finding CS5 in
+    /// `MediaSessions::sessions` says only "Every session the OS lists" (finding CS9 in
     /// docs/wp/WP10-linux.md). Only a failure of the bus itself is an error, names that have not
     /// come by then included ([`DbusError::DeadlineExceeded`]).
     pub async fn sessions(&self) -> Result<Vec<MediaState>, DbusError> {
