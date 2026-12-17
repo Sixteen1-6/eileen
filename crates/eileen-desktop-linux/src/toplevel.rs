@@ -241,8 +241,8 @@ mod tests {
 
     use eileen_contracts::desktop::Rect;
     use eileen_contracts::ids::Untrusted;
+    use zbus::OwnedObjectPath;
     use zbus::names::OwnedUniqueName;
-    use zbus::zvariant::OwnedObjectPath;
 
     use super::{
         ObjectRef, ProcessName, Toplevel, comm_name, exe_name, plain, process_name, window_id,

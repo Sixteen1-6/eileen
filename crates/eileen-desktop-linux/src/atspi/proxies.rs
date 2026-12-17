@@ -78,7 +78,7 @@ pub(super) trait Text {
 }
 
 /// An object's `org.a11y.atspi.Component`.
-#[zbus::proxy(interface = "org.a11y.atspi.Component", gen_blocking = false)]
+#[zbus::proxy(interface = "org.a11y.atspi.Component")]
 pub(super) trait Component {
     /// Its box, `(x, y, width, height)`, in the coordinates `coord_type` names.
     fn get_extents(&self, coord_type: u32) -> zbus::Result<(i32, i32, i32, i32)>;

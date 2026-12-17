@@ -371,7 +371,8 @@ impl App {
     /// An app with no objects yet on the bus at `address`, as a child process reaches the
     /// test's bus.
     pub(crate) async fn at(address: &str) -> Self {
-        let builder = zbus::connection::Builder::address(address).unwrap();
+        // zbus 6's builder reports an address it cannot use from `build`.
+        let builder = zbus::connection::Builder::address(address);
         Self { conn: builder.build().await.unwrap() }
     }
 
@@ -419,7 +420,10 @@ impl App {
             node.interfaces.push("org.a11y.atspi.Text".to_owned());
         }
         if let Some(extents) = node.extents {
-            assert!(server.at(path, Component(extents)).await.unwrap(), "Component at {path}");
+            assert!(
+                server.at(path, Component(extents)).await.unwrap().is_none(),
+                "Component at {path}"
+            );
             node.interfaces.push("org.a11y.atspi.Component".to_owned());
         }
         assert!(server.at(path, Object(node)).await.unwrap().is_none(), "{path} is served");
