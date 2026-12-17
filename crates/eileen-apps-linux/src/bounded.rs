@@ -33,7 +33,7 @@ pub(crate) fn read<T: Send + 'static>(
 
 /// [`read`] with any deadline. The answer comes through a channel of one place, so the thread
 /// never waits to send it: tokio's channels give a thread outside a runtime no timed wait.
-fn within<T: Send + 'static>(
+pub(crate) fn within<T: Send + 'static>(
     call: &'static str,
     deadline: Deadline,
     pool: Option<&Handle>,

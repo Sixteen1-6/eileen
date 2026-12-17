@@ -17,11 +17,14 @@
 use std::path::PathBuf;
 
 use eileen_contracts::desktop::sanitize;
-use eileen_platform::{self as platform, PlatformError, RecentSources, RgbaImage, Subscription};
+use eileen_dbus_linux::DEFAULT_DEADLINE;
+use eileen_platform::{
+    self as platform, Deadline, PlatformError, RecentSources, RgbaImage, Subscription,
+};
 
 use crate::bounded;
 use crate::recent::WATCHING;
-use crate::{RecentItem, RecentlyUsed};
+use crate::{FileError, RecentItem, RecentlyUsed};
 
 /// How many characters of an app's name are kept.
 const APP_NAME_CHARS: usize = 512;
@@ -74,7 +77,7 @@ impl RecentSources for LinuxRecent {
         let list = self.list.clone();
         let roots = roots.iter().map(PathBuf::from).collect();
         let sink = move |item| sink(to_platform(item));
-        Ok(bounded::read(WATCHING, None, move || list.watch(roots, sink))??)
+        start(DEFAULT_DEADLINE, move || list.watch(roots, sink))
     }
 
     /// `Unavailable` until phase L2 reads the thumbnail cache.
@@ -85,6 +88,16 @@ impl RecentSources for LinuxRecent {
     ) -> Result<Option<RgbaImage>, PlatformError> {
         Err(PlatformError::Unavailable { what: THUMBNAIL })
     }
+}
+
+/// Runs `starting`, a watch's start, on a thread of its own and answers what it answers, waiting
+/// at most `deadline`: past it `DeadlineExceeded` naming the watch, and the subscription a start
+/// that ends later answers finds no one waiting, so it drops and ends its watch.
+fn start(
+    deadline: Deadline,
+    starting: impl FnOnce() -> Result<Subscription, FileError> + Send + 'static,
+) -> Result<Subscription, PlatformError> {
+    Ok(bounded::within(WATCHING, deadline, None, starting)??)
 }
 
 /// The trait's item, field for field, with the app's name sanitized, on one line and unwrapped.
@@ -98,4 +111,48 @@ fn to_platform(item: RecentItem) -> platform::RecentItem {
 fn one_line(name: &str) -> Option<String> {
     let line = name.split_whitespace().collect::<Vec<_>>().join(" ");
     (!line.is_empty()).then_some(line)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use eileen_platform::{Deadline, PlatformError, Subscription};
+
+    use super::start;
+    use crate::FileError;
+
+    /// How long a held start waits for its release, and a test for what a start does at once.
+    /// Only a broken start takes that long, so that it fails rather than hangs.
+    const WAIT: Duration = Duration::from_secs(10);
+
+    #[test]
+    fn a_start_held_past_its_deadline_answers_deadline_exceeded_and_its_late_watch_ends() {
+        let (release, released) = mpsc::sync_channel::<()>(0);
+        let (ended, end) = mpsc::sync_channel(1);
+        let held = start(Deadline::after(Duration::from_millis(20)), move || {
+            let _released = released.recv_timeout(WAIT);
+            Ok(Subscription::new(move || {
+                let _ignored = ended.send(());
+            }))
+        });
+        assert_eq!(
+            held.err(),
+            Some(PlatformError::DeadlineExceeded { call: "watching recent files" }),
+            "held, as on a data folder whose mount hangs"
+        );
+        drop(release);
+        assert_eq!(end.recv_timeout(WAIT), Ok(()), "the start went on, and its watch was ended");
+    }
+
+    #[test]
+    fn a_start_that_fails_answers_its_error() {
+        let refused = FileError::Refused { what: "watching recent files", reason: "not readable" };
+        assert_eq!(
+            start(Deadline::after(WAIT), move || Err(refused)).err(),
+            Some(PlatformError::Refused { what: "watching recent files", reason: "not readable" }),
+            "the start's own error, as the trait's"
+        );
+    }
 }
