@@ -9,8 +9,9 @@
 //! The trait's `AppEntry` is the crate's [`AppEntry`] field for field. `id` is the desktop file
 //! ID, which names an app to the desktop on Linux as the AUMID the trait's doc names does on
 //! Windows, for packaged and desktop apps alike; `name` is the menu's localized name, as the
-//! index cleans it: one line of at most 256 characters, with no control or format character
-//! but a joiner that joins; `kind` is the same [`AppKind`]; `path` is the desktop entry file,
+//! index cleans it: one line of at most 256 characters, with no control, format or default
+//! ignorable character but a joiner with a job or a variation selector after a character
+//! outside ASCII; `kind` is the same [`AppKind`]; `path` is the desktop entry file,
 //! still `Personal`, as a user's own entry lives under their home folder. The trait's `name` is
 //! a plain `String`, so no `Untrusted` mark can travel with another app's text there: the index
 //! cleans it instead. `launch` and `open_path` with an app find its

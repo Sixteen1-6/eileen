@@ -35,10 +35,10 @@
 //!   that owns it, so no call starts one; a test pins a missing player as `NotFound`.
 //! - The first data folder holding a desktop file ID decides it, as the specification orders them:
 //!   `XDG_DATA_HOME`, read once into [`Session`] for the recent files too, then `XDG_DATA_DIRS`.
-//! - Another app's text is sanitized: a media player's, `Untrusted`, and a recent file's app name
-//!   within 512 characters, and the index's app names within 256 (the `app_name` module's rule).
-//! - No error holds a path, a URI, a file's text or a service's message: only I/O kinds, error
-//!   names and fixed descriptions, which the tests check.
+//! - Another app's text is sanitized: a media player's, `Untrusted`, in the MPRIS readers, and a
+//!   recent file's app name where [`LinuxRecent`] unwraps it, each within 512 characters, and the
+//!   index's app names within 256 (the `app_name` module's rule).
+//! - An error holds only I/O kinds, error names and fixed descriptions, which the tests check.
 //!
 //! # Boundaries
 //!

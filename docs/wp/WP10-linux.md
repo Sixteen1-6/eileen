@@ -239,14 +239,19 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   thumbnail a stage keeps, which none writes yet.
 - `wp10/apps-name-clean` (fix): the index's app names, which reached the trait's `AppEntry` as
   a desktop entry wrote them, are cleaned by `eileen-apps-linux`'s `app_name` rule: whitespace
-  one space between words, no control character (Cc), no format character (Cf, Unicode 16.0's
-  170, the bidirectional controls among them) but a zero width joiner or non-joiner between
-  two characters outside ASCII, and at most 256 characters, the most a Windows package's
-  display name holds, cut at a character with no joiner or space left at the end. An entry
-  whose `Name` nothing is left of is no application entry, so it does not decide its desktop
-  file ID. The `desktop_entry` fuzz target checks that a listed app's name is its `Name`
-  cleaned and is clean, with two seeds more. It advances acceptance 4 by those invariants and
-  closes no item.
+  and the braille blank one space between words, no control character (Cc), no format
+  character (Cf, Unicode 16.0's 170, the bidirectional controls among them) or other default
+  ignorable one (the Hangul fillers among them), but a zero width joiner or non-joiner where
+  Unicode gives it a job (either after a virama, the non-joiner between letters of a script
+  whose letters join, the joiner in an emoji sequence, as RFC 5892 and UAX #29 have them) and
+  one variation selector after a character outside ASCII, and at most 256 characters, the
+  most a Windows package's display name holds, cut at a character with no joiner or space
+  left at the end. The cleaner resolves the `Name`'s escapes as it reads (`eileen-dbus-linux`'s
+  new `keyfile::unescaped`) and stops once the name is full. An entry whose `Name` nothing is
+  left of is no application entry, so it does not decide its desktop file ID. The
+  `desktop_entry` fuzz target checks that a listed app's name is its `Name` cleaned and is
+  clean, with three seeds more. It advances acceptance 4 by those invariants and closes no
+  item.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -702,7 +707,10 @@ the user's later changes, on 2026-12-13. Still open:
   `Activate` reply carries is yet to be measured on Ubuntu 26.04. The index's app names, which
   #66 left as a desktop entry wrote them, are cleaned since `wp10/apps-name-clean`; its
   `GenericName` and `Keywords`, which no trait carries, are still as written, bounded only by the
-  entry's 1 MiB, until a reader of them, such as the app-name scorer, needs them cleaned too.
+  entry's 1 MiB, until a reader of them, such as the app-name scorer, needs them cleaned too. A
+  name of combining marks alone stays, since a renderer shows them. A recent file's app name and
+  a media player's text go through `eileen_contracts::desktop::sanitize`, which keeps the Hangul
+  fillers and runs of variation selectors (finding 18).
 
 Not started yet:
 
@@ -882,8 +890,9 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     reader, whose 17 seeds replay in
     `eileen-apps-linux::it::fuzz_corpus::thumbnail_text_corpus_replays`.
     `wp10/apps-name-clean` extends `desktop_entry`'s invariants to the index's cleaned names (a
-    listed app's name is its `Name` cleaned, and clean) and adds the seeds `name-to-clean` and
-    `name-left-empty`, which replay in `desktop_entry_corpus_replays`.
+    listed app's name is its `Name` cleaned, and clean) and adds the seeds `name-to-clean`,
+    `name-left-empty` and `name-joiners-and-blanks`, which replay in
+    `desktop_entry_corpus_replays`.
   - Missing: 10 minutes clean for each in `long.yml`, which does not exist on `main` (its
     workflows are `ci.yml`, `linux-desktop.yml` and `pr-meta.yml`), and no workflow runs
     `cargo fuzz build`, so the targets have never been built in CI.
@@ -1231,8 +1240,13 @@ line breaks. `eileen-desktop`'s `AppName::from_index` cleans a name again for th
 (`sanitize`, then whole words within 32 characters), but the HUD, a tool's result and the
 app-name scorer, which matches an utterance against the name, read the trait's string. Linux now
 gives clean names (`eileen-apps-linux`'s `app_name` rule: one line, no control character, no
-format character but a joiner that joins, at most 256 characters), as it already did for a
-recent file's app name, a plain `String` in `RecentItem` too.
+format or other default ignorable character but a joiner with a job and one variation selector
+after a character outside ASCII, at most 256 characters), as it already did for a recent file's
+app name, a plain `String` in `RecentItem` too. `sanitize`, which a recent file's app name and a
+player's text go through, keeps what shows nothing outside the bidirectional controls and its
+four invisible ranges: the Hangul fillers (U+115F, U+1160, U+3164, U+FFA0) and the variation
+selectors, so a run of U+E0100 to U+E01EF after one letter still carries text a reader does not
+see to a model, as the tag block it drops does.
 
 18. **One rule for an app's name on every OS.** `AppEntry::name`'s doc can say what a name
     holds (Linux's rule, or another the owner prefers), so the Windows index (WP6) gives names

@@ -16,7 +16,8 @@ pub struct DesktopEntry {
     /// `org.gnome.Calculator.desktop` or `kde4-kate.desktop`.
     pub id: String,
     /// `Name`, localized and cleaned (the `app_name` module's rule): one line of at most 256
-    /// characters, with no control or format character but a joiner that joins.
+    /// characters, with no control, format or default ignorable character but a joiner with a
+    /// job or a variation selector after a character outside ASCII.
     pub name: String,
     /// `GenericName`, localized: what kind of app it is, such as "Web Browser".
     pub generic_name: Option<String>,

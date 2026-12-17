@@ -114,7 +114,8 @@ const STRING_ESCAPES: [&str; 4] = [r"\s", r"\n", r"\t", r"\r"];
 /// group names stay in the format's alphabet, its values resolve their escapes without growing,
 /// and written back it parses to the same file. Read by the index, an app it lists is what the
 /// file says: the ID it was found at, the `Name` line its locales pick, cleaned, and a clean name
-/// (one line of 1 to 256 characters, no control or format character but a joiner that joins),
+/// (one line of 1 to 256 characters, no control, format or default ignorable character but a
+/// joiner with a job or a variation selector after a character outside ASCII),
 /// `Type=Application`, not `Hidden`, and an `Exec` line or D-Bus activation to start it. An
 /// entry whose `Name` cleans to nothing is not listed.
 pub fn desktop_entry(data: &[u8]) -> Result<(), &'static str> {
@@ -295,7 +296,7 @@ fn check_app(file: &KeyFile, app: &DesktopEntry, locales: &[String]) -> Result<(
     }
     if !app_name::is_clean(&app.name) {
         return Err("an app's name is not one line of 1 to 256 characters without control or \
-                    format characters but joiners that join");
+                    format characters but joiners with a job");
     }
     // The first unlocalized line of a key decides, as the index reads every key.
     let says = |key: &str, value: &str| {
