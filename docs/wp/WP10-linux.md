@@ -30,27 +30,16 @@ recorded here with its evidence when it holds:
   fixtures exactly and a live reading within the kernel's own figures; machine facts read in
   under 200 ms, BUILD.md section 2.16's budget, on a real Ubuntu desktop.
 - **L1.** Each D-Bus backend passes its trait's conformance suite against a fake service in CI and
-  against the real service on Ubuntu 26.04. Partly met since #299 (`wp10/conformance-suites`),
-  which adds the first suites (LINUX.md section 6): `LinuxMedia` passes the `MediaSessions` suite,
-  and `LinuxShell` the `ShellHost` suite's toast, keep-awake and lock cases, against fake services
-  in CI's `logic-linux`. Since `wp10/conformance-machine`, `LinuxSystemMemory` passes the
-  `SystemMemory` suite and `LinuxMachineProbe` the `MachineProbe` suite with the power facts in
-  `logic-linux`, over a fixture machine and fake `UPower` and power-profiles-daemon services.
-  #452 (`wp10/conformance-apps-recent`) adds the `Apps` and `RecentSources` suites, which
-  `LinuxApps` and `LinuxRecent` pass there as far as they serve the traits, their methods that
-  answer `Unavailable` until L2 unchecked (Acceptance records, below);
-  `wp10/conformance-recent-thumbnail` gives `RecentSources` six `thumbnail` cases, which
-  `LinuxRecent` keeps there over thumbnails its stage writes, all but the held one. Against the
-  desktop lane's real services on Ubuntu 26.04, the cases of `MediaSessions` and `ShellHost`
-  passed in #299's `Linux desktop` run 49053270839 (at 63249be), and those of `Apps` in #452's
-  run 49992806175 (at 9894431), `OpenURI`'s handler case included; those of `SystemMemory` and
-  `MachineProbe`, against the runner's machine and the lane's power daemons, are written and
-  pending. The lane runs CI's `RecentSources` stage again, which does not count as the real
-  service: that waits for an app there that records openings through GTK's recent manager.
-  Since `wp10/conformance-path-probe`, `LinuxPathProbe` runs the `PathProbe` suite in
-  `logic-linux` over real files and a recorded `mountinfo`, `handler`'s cases unchecked until
-  #460, and the desktop lane's cases of it are written and pending. `SecretStore` (#111) has
-  none yet.
+  against the real service on Ubuntu 26.04. Partly met since 2026-12-17, when the suites merged
+  (LINUX.md section 6): every L1 backend but `SecretStore` passes its suite in CI's `logic-linux`
+  as far as it serves the trait, `MediaSessions` (#299), all of `ShellHost` (#299, #490),
+  `SystemMemory` and `MachineProbe` with the power facts (#458), `Apps` and `RecentSources` (#452,
+  #487), beside `PathProbe` (#479), whose `handler` cases are unchecked until #460. Against the
+  desktop lane's real services the cases of `MediaSessions`, `ShellHost`'s toasts, keep-awake,
+  lock and sign-in entry, `Apps`, `SystemMemory`, `MachineProbe` and `PathProbe` pass (Acceptance
+  records, below, with their runs); the lane runs CI's `RecentSources` stage again, which does not
+  count as the real service: that waits for an app there that records openings through GTK's
+  recent manager. `SecretStore` (#111) has none yet.
 - **L2.** S1-L on Ubuntu 26.04: the real microphone and speakers, mute and tray, one fast-path
   command, one barge-in, one brain answer and one Claude job, with latencies recorded.
 - **L3.** LINUX.md section 7 names its builds (`.deb`, then Flatpak; the Linux fleet; the Linux
@@ -1071,125 +1060,92 @@ below).
   - Advanced by: #264, the amendment that runs the Linux tests on `ubuntu-24.04` too in the pull
     request lane, whose last run, 49064588381 at 774cf80 (2026-12-13), passed them on both images.
 - Acceptance 2 (L1), partial.
-  - Passes: since #299, the first two suites (LINUX.md section 6) against fake services in
-    `logic-linux` (#299's run 49053270870 at 63249be): `LinuxMedia` passes the `MediaSessions`
-    suite (`eileen-apps-linux::it::mpris::conformance`), and `LinuxShell` the `ShellHost` suite's
-    toast, keep-awake and lock cases (`eileen-shell-linux::it::conformance::linux`); each suite
-    also runs on `eileen-platform`'s fake, where what the fakes and the trait's docs lack is WP0's
-    to settle (CS1 to CS3). #452 adds those of `Apps` and `RecentSources` (below). What stands
-    in place of the other suites: every L1 client and trait adapter is tested against fake
-    services on `eileen-dbus-linux`'s private bus in `logic-linux` (run 49039219751), and the
-    nightly lane checks some against the real services on Ubuntu 26.04 (run 49012799674):
-    logind's lock state and `Lock()`, the keep-awake inhibitor through logind and the Inhibit
-    portal's GTK backend, toasts and notifications with their `Closed` event, and the power facts
-    with their stream (#83, #91).
-  - Passes since `wp10/conformance-machine`: `LinuxSystemMemory` passes the `SystemMemory` suite
-    (`eileen-shell-linux::it::conformance::memory::linux`) and `LinuxMachineProbe` the
-    `MachineProbe` suite with the power facts
-    (`eileen-shell-linux::it::conformance::machine::linux`) in `logic-linux`, over the laptop
-    fixture machine with fake `UPower` and power-profiles-daemon services: every case kept, the
-    display count's since `wp10/machine-displays`, whose stage marks a connector connected and
-    sends the kernel's hotplug uevent on the socket it gave the probe
-    (`eileen-shell-linux::it::conformance::machine::linux::watch_reports_a_display_count_change_once`).
-    Both suites run on their fakes too, where
-    the stage sets what the fake gives back (each memory sample, worked out by the stage; the
-    load, the power state and each change), so a kept case there checks only the fake's own
-    work, its sample queue, deadline, two empty fields and watchers, and the rules themselves are
-    checked on the backend stages; the degraded case is unchecked there, since `FakeMachineProbe`
-    has no fact to fail to read. What the two traits' docs leave open is CS7 and CS8.
-  - Passes since `wp10/conformance-path-probe`: `LinuxPathProbe` runs the `PathProbe` suite
-    (`eileen-shell-linux::it::conformance::paths::linux`) in `logic-linux`, over real files in a
-    folder of each test's own and a recorded copy of the runner's `mountinfo` whose line for that
-    folder's mount the stage rewrites as a local file system, a network mount of another host or
-    of this machine, or a FUSE mount a user made: 16 of its 22 cases kept, the hard link case
-    broken where the trait's doc asks what no Linux call can list (CS10), and 5 unchecked: the
-    administrative drive share, which Linux has none of, and the four that reach `handler`, two
-    of them only at their last step, until #460 serves it. On `FakePathProbe`, with Windows'
-    paths, the stage stands in for the OS and sets each answer, so a kept case there checks the
-    fake's two rules of form, its simulated time and its giving back what was set: 20 kept, and
-    the two mount cases unchecked, since the fake answers by the path alone.
-  - Passes since `wp10/conformance-shell-tray-autostart`: `LinuxShell` runs the whole
-    `ShellHost` suite in `logic-linux` (`eileen-shell-linux::it::conformance::linux`), its tray,
-    hotkey, input watch and sign-in cases over the private bus's `GlobalShortcuts` portal and tray
-    watcher fakes and a scratch autostart folder: 14 of 16 cases kept, a chord another app owns
-    (CS16) and physical activity unchecked, none broken. `FakeShellHost` keeps 12, with the hung
-    tray host, another app's chord and the two cases that press a hotkey's chord, a press heard
-    and nothing but the dictation key reaching the input watch, unchecked (the last three CS15).
-    In the lane's session the sign-in case runs on the session's own autostart folder, written
-    and pending its first run, and the tray, hotkey and input watch cases are unchecked, the
-    session having no tray host and no `GlobalShortcuts`.
-  - Missing: the real-service half of `SystemMemory` and `MachineProbe`, whose `linux_session`
-    cases are written and pending (L1 under Done when), and of `RecentSources`, which waits for an
-    app on the lane that records openings through GTK's recent manager; the launch case's pid
-    step, unchecked where the stage's app runs in the caller's process, as on both Linux stages;
-    `PathProbe`'s `handler` cases, until #460 serves it, its hard link case, broken on Linux until
-    WP2 settles CS10, and its desktop lane run, whose stage lacks a read it can hold and a mount
-    of its own making; the suite of
-    `SecretStore` (LINUX.md section 6, proposed); `SecretStore`, which nothing serves on Linux and
-    which waits for the owner's answer on #111; the case of `Apps::main_window`, which answers
-    `Unavailable` until L2, unchecked on Linux until it is served; the thumbnail cases that need
-    a thumbnail kept, in the desktop lane, which runs no program that writes the freedesktop
-    cache, and the thumbnail held past its deadline, on every stage (CS13);
-    and, of `ShellHost`'s suite, the case of a chord another app owns on every stage (CS15,
-    CS16), physical activity on Linux until `LinuxShell` has a source of it, and the tray, the
-    hotkeys and the input watch against a real desktop, which wait for the attended Linux desktop
-    scenarios.
-  - Advanced by: #299, the suites of `MediaSessions` and of `ShellHost`'s toasts, keep-awake and
-    lock state, and #452 those of `Apps` and `RecentSources` (LINUX.md section 6). With both, each
-    suite runs on three stages:
-    - the trait's fake, WP0's reference: `FakeMediaSessions` keeps 6 of its 7 cases and breaks
-      one (CS1), `FakeShellHost` keeps all 6, `FakeApps` keeps 6 of 10, breaking 2 and leaving 2
-      unchecked (CS5), and `FakeRecentSources` keeps 4 of 7, breaking 2 and leaving 1 unchecked
-      (CS6), and with `wp10/conformance-recent-thumbnail`'s six `thumbnail` cases in place of
-      one, 5 of 12, breaking 2 and leaving 5 unchecked (CS6 and CS13);
-    - fake services on the private bus, in CI's `logic-linux`: `LinuxMedia` keeps all 7 cases
-      and `LinuxShell` all 6 (#299's run 49053270870 at 63249be), `LinuxApps` 8 of 10, with
-      `main_window` and the launched app's process unchecked, and `LinuxRecent` 3 of 7, with
-      `watch`'s three and `thumbnail` unchecked (#452's run 49992806205 at 9894431), and 6 of 7,
-      `thumbnail` alone unchecked, once `wp10/recent-watch` serves `watch`; once
-      `wp10/recent-thumbnail` serves `thumbnail`, the thumbnail case judges its answer over the
-      stage's empty cache and stays unchecked from the step that needs a thumbnail kept; and with
-      `wp10/conformance-recent-thumbnail`, whose stage writes the thumbnails its cases ask for, 11
-      of 12, the thumbnail held past its deadline alone unchecked, since CI can hold no read;
-    - the desktop lane's real services on Ubuntu 26.04: `LinuxMedia` against mpv (5 of 7 kept,
-      a player that quits and the record of its calls unchecked) and `LinuxShell` against
-      notification-daemon, logind and the Inhibit portal (5 of 6, the display hold unchecked),
-      both in #299's `Linux desktop` run 49053270839 at 63249be, on Ubuntu 26.04.1; and
-      `LinuxApps` against the session bus and xdg-desktop-portal 1.21.1's `OpenURI` with its GTK
-      backend, in #452's run 49992806175 at 9894431 on Ubuntu 26.04.1 (6 of 10 kept, with
-      `main_window`, the launched app's process, `open_url` and `open_path` without an app
-      unchecked). The lane also runs CI's `LinuxRecent` stage again (3 of 7 in that run, as in
-      CI; its three watch cases now expect kept, as CI's do, pending a lane run), which does not
-      count here, since no input of the session's reaches it; of its six `thumbnail` cases since
-      `wp10/conformance-recent-thumbnail` it expects one kept, the file without a thumbnail's,
-      and five unchecked: four at the thumbnail kept, which no program on the lane writes, and
-      the held one.
-    Also `wp10/conformance-machine`, the suites of `SystemMemory` and `MachineProbe` (Passes,
-    above); `wp10/conformance-shell-tray-autostart`, the rest of the `ShellHost` suite (Passes,
-    above); `wp10/recent-watch`, which builds `RecentSources::watch` on inotify, its start bounded
-    as `recent` is, tested over real folders in `logic-linux`
-    (`eileen-apps-linux::it::recent_watch::an_overflowed_queue_reads_the_list_again` among
-    them), so the `RecentSources` suite finds two of the trait's three methods served on Linux;
-    `wp10/recent-thumbnail`, the third: `thumbnail` from the freedesktop cache, tested over
-    scratch caches in `logic-linux`
-    (`eileen-apps-linux::thumbnail::tests::a_stale_thumbnail_at_each_size_is_none` and
-    `eileen-apps-linux::thumbnail::tests::a_broken_or_hostile_thumbnail_is_passed_over` among
-    them) and checked against `GLib` 2.80's own verdict on the same files (Measured, below), so
-    the suite finds all three served; `wp10/conformance-path-probe`, the suite of `PathProbe`
-    (Passes, above), whose desktop lane stage runs `LinuxPathProbe` on the runner's own file
-    systems, mount table and name, pending its first run (12 of 22 expected kept, the hard link
-    case broken as in CI, and 9 unchecked: the five that need a held read or a mount of the
-    stage's own, the administrative drive share, and the three others that reach `handler`); #460
-    (draft, `wp10/path-probe-handler`), which serves `handler` and turns its four cases on;
-    `wp10/conformance-recent-thumbnail`, the suite's six `thumbnail` cases, which `LinuxRecent`
-    keeps in `logic-linux` but the held one
-    (`eileen-apps-linux::it::recent_sources::conformance::thumbnail_keeps_the_shape_of_the_shells_thumbnail`
-    among them); and #111 (draft) for `SecretStore`, which waits for the owner's answer.
-    `wp10/machine-saver-facts` adds the `MachineProbe` case that asks the facts and the load to
-    show a battery saver change `watch` reported
-    (`eileen-shell-linux::it::conformance::machine::linux::the_facts_show_a_battery_saver_change_watch_reported`),
-    which `LinuxMachineProbe` keeps over the fixture machine and broke while the facts read
-    battery saver from the files alone, at the OS's switch, a program's hold.
+  - Passes, against fake services in CI: every L1 backend but `SecretStore` runs its trait's
+    conformance suite (LINUX.md section 6) in `logic-linux` (run 50085637689), over fake services
+    on `eileen-dbus-linux`'s private bus, the crate's fixture machines or folders of the test's
+    own, and each suite also runs on `eileen-platform`'s fake, where what the fakes and the
+    traits' docs lack is WP0's or WP2's to settle (CS1 to CS16, Findings for other packages):
+    - `MediaSessions` (#299, `eileen-apps-linux::it::mpris::conformance`): `LinuxMedia` keeps all
+      7 cases; `FakeMediaSessions` keeps 6 and breaks one (CS1).
+    - `ShellHost` (`eileen-shell-linux::it::conformance::linux`), its toasts, keep-awake and lock
+      state since #299, and its tray, hotkeys, input watch and sign-in entry since #490, over the
+      private bus's `GlobalShortcuts` portal and tray watcher fakes and a scratch autostart
+      folder: `LinuxShell` keeps 14 of 16 cases, a chord another app owns (CS16) and physical
+      activity unchecked, none broken; `FakeShellHost` keeps 12, the hung tray host, another app's
+      chord and the two cases that press a hotkey's chord unchecked (the last three CS15).
+    - `SystemMemory` and `MachineProbe` with the power facts (#458,
+      `eileen-shell-linux::it::conformance::memory::linux` and
+      `eileen-shell-linux::it::conformance::machine::linux`): `LinuxSystemMemory` and
+      `LinuxMachineProbe` keep every case over the laptop fixture machine with fake `UPower` and
+      power-profiles-daemon services, the display count's since #471, whose stage marks a
+      connector connected and sends the kernel's hotplug uevent on the socket it gave the probe
+      (`eileen-shell-linux::it::conformance::machine::linux::watch_reports_a_display_count_change_once`),
+      and since #491 the case that asks the facts and the load to show a battery saver change
+      `watch` reported
+      (`eileen-shell-linux::it::conformance::machine::linux::the_facts_show_a_battery_saver_change_watch_reported`),
+      which `LinuxMachineProbe` broke while the facts read battery saver from the files alone. On
+      their fakes the stage sets what the fake gives back (each memory sample, the load, the power
+      state and each change), so a kept case there checks only the fake's own work, and the
+      degraded case is unchecked, since `FakeMachineProbe` has no fact to fail to read; what the
+      two traits' docs leave open is CS7 and CS8.
+    - `Apps` and `RecentSources` (#452, `eileen-apps-linux::it::apps::conformance` and
+      `eileen-apps-linux::it::recent_sources::conformance`): `LinuxApps` keeps 8 of 10,
+      `main_window` and the launched app's process unchecked; `LinuxRecent` keeps 11 of 12 since
+      #487, over the `watch` and `thumbnail` that #453 and #459 built, the thumbnail held past its
+      deadline alone unchecked, since CI can hold no read (CS13). `FakeApps` keeps 6 of 10,
+      breaking 2 and leaving 2 unchecked (CS5), and `FakeRecentSources` 5 of 12, breaking 2 and
+      leaving 5 unchecked (CS6 and CS13).
+    - `PathProbe` (#479, `eileen-shell-linux::it::conformance::paths::linux`), over real files in
+      a folder of each test's own and a recorded copy of the runner's `mountinfo` whose line for
+      that folder's mount the stage rewrites as a local file system, a network mount of another
+      host or of this machine, or a FUSE mount a user made: `LinuxPathProbe` keeps 16 of 22 cases,
+      breaks the hard link case, where the trait's doc asks what no Linux call can list (CS10),
+      and leaves 5 unchecked: the administrative drive share, which Linux has none of, and the
+      four that reach `handler`, two of them only at their last step, until #460 serves it.
+      `FakePathProbe`, with Windows' paths, keeps 20, the two mount cases unchecked, since it
+      answers by the path alone.
+  - Passes, against the real services on Ubuntu 26.04.1, in the desktop lane:
+    - `LinuxMedia` against mpv (5 of 7 kept, a player that quits and the record of its calls
+      unchecked) and `LinuxShell`'s toasts, keep-awake and lock against notification-daemon,
+      logind and the Inhibit portal (5 of 6, the display hold unchecked), in #299's
+      `Linux desktop` run 49053270839 at 63249be;
+    - `LinuxApps` against the session bus and xdg-desktop-portal 1.21.1's `OpenURI` with its GTK
+      backend, in #452's run 49992806175 at 9894431 (6 of 10 kept, with `main_window`, the
+      launched app's process, `open_url` and `open_path` without an app unchecked);
+    - `LinuxSystemMemory` and `LinuxMachineProbe` against the runner's `/proc` and sysfs and the
+      session's `UPower` and power-profiles-daemon, which `main`'s scheduled run 50031964503 at
+      396ebbd was the first on `main` to run: the facts, the empty fields, the busy range and the
+      unsubscribe case kept, and the rest unchecked where the runner lacks a held read, a hidden
+      fact, a CPU load, a battery or a display, and #491's battery saver case unchecked there from
+      the OS's switch on;
+    - `LinuxPathProbe` on the runner's own file systems, mount table and name: 12 of 22 kept, the
+      hard link case broken as in CI, and 9 unchecked, the five that need a held read or a mount
+      of the stage's own, the administrative drive share, and the three others that reach
+      `handler`;
+    - `LinuxShell`'s sign-in entry on the session's own autostart folder, which the stage puts
+      back as it found it, its tray, hotkeys and input watch unchecked there, since the session
+      has no tray host and its portal backend no `GlobalShortcuts`.
+    Every one of these cases gave the verdict its test expects in #490's run 50098630735 at
+    3163ea5, which holds `main` at aa91a02 and #490: 95 of 95 `linux_session` tests passed. The
+    lane also runs CI's `LinuxRecent` stage again, whose six thumbnail cases give one kept and
+    five unchecked there, since no program on the lane writes the thumbnail cache; it does not
+    count here, since no input of the session's reaches it.
+  - Missing: the suite of `SecretStore` (LINUX.md section 6, proposed) and `SecretStore` itself,
+    which nothing serves on Linux and which waits for the owner's answer on #111; the real-service
+    half of `RecentSources`, which waits for an app on the lane that records openings through
+    GTK's recent manager and a program that writes the freedesktop thumbnail cache; `ShellHost`'s
+    tray, hotkeys and input watch against a real desktop, which wait for the attended Linux
+    desktop scenarios (LINUX.md section 6), its case of a chord another app owns on every stage
+    (CS15, CS16), and physical activity on Linux, which `LinuxShell` has no source of; the display
+    hold, which nothing in the lane's session owns; the launch case's pid step, unchecked where
+    the stage's app runs in the caller's process, as on both Linux stages; the case of
+    `Apps::main_window`, which answers `Unavailable` until L2; `PathProbe`'s `handler` cases until
+    #460, its hard link case, broken on Linux until WP2 settles CS10, and the lane's cases that
+    need a held read or a mount of its own making; and the thumbnail held past its deadline, on
+    every stage (CS13).
+  - Advanced by: #460 (draft, `wp10/path-probe-handler`), which serves `handler` and turns its
+    four `PathProbe` cases on; and #111 (draft) for `SecretStore`, which waits for the owner's
+    answer.
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
   - Passes: nothing of the slice. On `main` are pieces of it, each tested in `logic-linux` (run
     50085637689) and none composed into a process yet: `register_audio_thread` through RealtimeKit (#90,
