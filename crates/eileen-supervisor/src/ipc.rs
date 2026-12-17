@@ -6,16 +6,22 @@
 //! endpoint accepts is the runtime's decision over those facts.
 //!
 //! The types exist on every OS, so the runtime, the speech process and the shim call them with
-//! no `cfg`. Off Windows every constructor answers [`IpcError::Unsupported`], so no build
-//! accepts a caller it could not check; the Linux forms (LINUX.md section 5) come later behind
-//! the same names.
+//! no `cfg`. On Linux the pipes are stream Unix sockets in `$XDG_RUNTIME_DIR/eileen/` (LINUX.md
+//! section 5), and the caller checks answer [`IpcError::Unsupported`] until their Linux forms
+//! come behind the same names; on every other OS but Windows each constructor and check answers
+//! it. So no build accepts a caller it could not check.
 //!
-//! A pipe is made as its first instance, with remote clients rejected and a DACL that grants
-//! only the current user. The DACL belongs to the pipe, so every later instance has it. That
-//! keeps another process from holding the name before the core starts, and nothing more: the
-//! user cannot be denied the right to add instances, so any process of the user can add one
-//! later and catch a client. Every client therefore reads [`PipeConn::server_pid`] and checks
-//! that process before it sends anything.
+//! On Windows a pipe is made as its first instance, with remote clients rejected and a DACL
+//! that grants only the current user. The DACL belongs to the pipe, so every later instance has
+//! it. That keeps another process from holding the name before the core starts, and nothing
+//! more: the user cannot be denied the right to add instances, so any process of the user can
+//! add one later and catch a client. Every client therefore reads [`PipeConn::server_pid`] and
+//! checks that process before it sends anything.
+//!
+//! On Linux the folder is made with mode 0700, and its owner and mode are checked at every
+//! `bind` and `connect`, which keeps other users' processes from every socket and from a folder
+//! of their own in its place. A process of the user can still remove a socket's file and bind
+//! its own at the name, so there too every client checks the server first.
 //!
 //! # Invariants
 //!
@@ -29,7 +35,8 @@
 //!   the next call (`tests::ipc::win::an_instance_listens_while_connections_are_open`,
 //!   `tests::ipc::win::a_next_instance_that_cannot_be_made_is_an_error_and_keeps_the_connection`).
 //! - A connection names the process at each end
-//!   (`tests::ipc::win::a_connection_names_the_process_at_each_end`).
+//!   (`tests::ipc::win::a_connection_names_the_process_at_each_end`,
+//!   `tests::ipc::linux::a_connection_names_the_process_at_each_end`).
 //! - A [`Peer`] is never a process created after its connection's moment, nor one that cannot
 //!   be opened (`tests::callers::win::a_process_created_after_the_connection_is_refused`,
 //!   `tests::callers::win::a_process_that_cannot_be_opened_is_refused`).
@@ -37,9 +44,18 @@
 //!   (`tests::callers::win::the_owner_of_a_loopback_connection_is_named`), and a token file
 //!   is replaced whole by one only the user can open
 //!   (`tests::callers::win::a_token_file_is_replaced_by_one_only_the_user_can_open`).
-//! - Off Windows every constructor and check answers [`IpcError::Unsupported`]
-//!   (`tests::ipc::every_call_answers_unsupported_off_windows`,
-//!   `tests::callers::every_caller_check_answers_unsupported_off_windows`).
+//! - On Linux the folder is the user's alone (`tests::ipc::linux::the_folder_is_the_users_alone`),
+//!   a server holds its name's lock for its whole life
+//!   (`tests::ipc::linux::a_server_between_its_bind_and_its_listen_holds_the_name`) and no
+//!   longer, even with a child it started still running
+//!   (`tests::ipc::linux::a_child_started_while_a_server_lives_does_not_hold_its_name`), and
+//!   [`PipeServer::bind`] fails closed on a name that holds anything but a socket nothing
+//!   listens on, which it replaces (`tests::ipc::linux::bind_refuses_a_name_that_exists`,
+//!   `tests::ipc::linux::a_stale_socket_from_a_crash_is_replaced`).
+//! - Off Windows every caller check answers [`IpcError::Unsupported`]
+//!   (`tests::callers::every_caller_check_answers_unsupported_off_windows`), and on an OS other
+//!   than Windows and Linux every pipe call does too
+//!   (`tests::ipc::every_call_answers_unsupported_off_windows_and_linux`).
 //!
 //! # Traps
 //!
@@ -52,6 +68,9 @@
 //!   runtime they answer [`IpcError::NoRuntime`]; in a runtime without I/O tokio panics.
 //! - A client that leaves before `accept` runs is handed over as a connection that reads
 //!   nothing: tokio takes such a client for a connected one.
+//! - On Linux the folder comes from `XDG_RUNTIME_DIR`, with no fallback, and a socket's address
+//!   holds 108 bytes, so a name longer than 85 bytes can fail at `bind` with `ENAMETOOLONG`.
+//!   `since` is read at the accept: the server cannot see a client that waits in the backlog.
 //! - The module logs nothing. Its errors go to the caller, which logs them and raises the
 //!   incident for a pipe that cannot make its next instance.
 
@@ -64,12 +83,16 @@ use std::task::{Context, Poll};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 mod jobs;
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(not(any(windows, target_os = "linux")))]
 mod other;
 #[cfg(windows)]
 mod win;
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+use linux as sys;
+#[cfg(not(any(windows, target_os = "linux")))]
 use other as sys;
 #[cfg(windows)]
 use win as sys;
@@ -78,14 +101,16 @@ pub(crate) use jobs::JobEntry;
 pub use jobs::{JobKey, Jobs, PeerFacts};
 
 /// The longest pipe name [`PipeServer::bind`] and [`PipeConn::connect`] take, in bytes. Windows
-/// allows 256 characters for the whole path; Eileen's names are a fixed word and an id.
+/// allows 256 characters for the whole path; Eileen's names are a fixed word and an id. On Linux
+/// a socket's address holds 108 bytes, so a name longer than 85 bytes may not fit.
 pub const MAX_PIPE_NAME: usize = 128;
 
 /// Why a pipe call failed.
 #[derive(Debug, thiserror::Error)]
 pub enum IpcError {
-    /// This OS has no pipes or caller checks yet, so nothing is served and nothing accepted.
-    #[error("pipes and caller checks are not built for this OS")]
+    /// The call is not built for this OS yet, so nothing is served or accepted through it: on
+    /// Linux the caller checks, and on an OS other than Windows and Linux every call.
+    #[error("this call is not built for this OS yet")]
     Unsupported,
     /// The call was made outside a tokio runtime, which a pipe joins to be read and written.
     #[error("a pipe needs a tokio runtime with I/O, and none is entered")]
@@ -96,7 +121,9 @@ pub enum IpcError {
     /// pipe file system sees the path.
     #[error("not a pipe name")]
     BadName,
-    /// A pipe of this name already exists, so another process holds the name.
+    /// A pipe of this name already exists, so another process holds the name. On Linux: another
+    /// server holds the name's lock, or a file is at the name that is not a socket nothing
+    /// listens on.
     #[error("the pipe {name} already exists")]
     NameTaken {
         /// The name asked for.
@@ -104,7 +131,8 @@ pub enum IpcError {
     },
     /// A client is connected, but the instance that would listen in its place could not be
     /// made. The server keeps the connection and hands it over once a later
-    /// [`PipeServer::accept`] makes that instance.
+    /// [`PipeServer::accept`] makes that instance. On Linux: the accept ran out of descriptors
+    /// or kernel memory, and the client waits in the socket's backlog for a later accept.
     #[error("the pipe {name} could not make its next instance ({call}): {source}")]
     NextInstance {
         /// The pipe's name.
@@ -114,13 +142,14 @@ pub enum IpcError {
         /// The OS's error.
         source: io::Error,
     },
-    /// No pipe of this name exists.
+    /// No pipe of this name exists. On Linux: no socket file, or one nothing listens on.
     #[error("no pipe named {name} exists")]
     NoServer {
         /// The name asked for.
         name: String,
     },
-    /// The pipe exists, but every instance of it holds a connection.
+    /// The pipe exists, but every instance of it holds a connection. On Linux: the socket's
+    /// backlog is full.
     #[error("every instance of the pipe {name} is busy")]
     Busy {
         /// The name asked for.
@@ -184,7 +213,7 @@ impl Moment {
 
 /// The full path of the pipe `name`, or [`IpcError::BadName`]. A name with a separator, a
 /// wildcard or a device prefix never reaches the OS.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 pub(crate) fn pipe_path(name: &str) -> Result<String, IpcError> {
     let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
     if name.is_empty() || name.len() > MAX_PIPE_NAME || !name.chars().all(plain) {
@@ -213,6 +242,13 @@ impl PipeServer {
     /// a DACL that grants only the current user. Fails with [`IpcError::NameTaken`] when a
     /// pipe of that name exists. Call it inside a tokio runtime with I/O, which the pipe joins:
     /// outside one it answers [`IpcError::NoRuntime`].
+    ///
+    /// On Linux it binds `$XDG_RUNTIME_DIR/eileen/<name>`, a stream Unix socket, first making the
+    /// folder with mode 0700, and refuses a folder that is not the user's alone. The server
+    /// holds the name with an exclusive `flock` on `<name>.lock` beside the socket, so of two
+    /// servers that start at once one gets [`IpcError::NameTaken`]. With the lock held, a socket
+    /// file that a connect is refused at, as a server that crashed leaves it, is replaced; any
+    /// other file at the name is [`IpcError::NameTaken`].
     pub fn bind(name: &str) -> Result<Self, IpcError> {
         sys::Server::bind(name, None).map(|inner| Self { inner })
     }
@@ -222,6 +258,18 @@ impl PipeServer {
     #[cfg(all(windows, test))]
     pub(crate) fn bind_limited(name: &str, max_instances: usize) -> Result<Self, IpcError> {
         sys::Server::bind(name, Some(max_instances)).map(|inner| Self { inner })
+    }
+
+    /// [`PipeServer::bind`] with `runtime_dir` in place of `$XDG_RUNTIME_DIR` and the socket's
+    /// backlog held to `backlog`, the way a test serves from a folder of its own and brings
+    /// about a busy server.
+    #[cfg(all(target_os = "linux", test))]
+    pub(crate) fn bind_in(
+        runtime_dir: &Path,
+        name: &str,
+        backlog: Option<i32>,
+    ) -> Result<Self, IpcError> {
+        sys::Server::bind_in(runtime_dir, name, backlog).map(|inner| Self { inner })
     }
 
     /// Waits for the next client, makes the instance that listens in its place, with the same
@@ -235,6 +283,10 @@ impl PipeServer {
     /// A client that leaves before it is accepted is no error: it is handed over as a
     /// connection that reads nothing and whose writes fail, so no bytes reach whichever
     /// process now has its id.
+    ///
+    /// On Linux one socket takes every client, so there is no next instance to make: an accept
+    /// that runs out of descriptors returns [`IpcError::NextInstance`], and the client waits in
+    /// the backlog for the next call.
     ///
     /// The wait for a client has no deadline of its own, because a server listens for as long
     /// as it lives. The future is cancel safe: dropping it loses no connection.
@@ -264,16 +316,28 @@ impl PipeConn {
     ///
     /// The other end is whichever process owns the instance that answered, which need not be
     /// the one that made the pipe: check [`PipeConn::server_pid`] before sending anything.
+    ///
+    /// On Linux it connects to `$XDG_RUNTIME_DIR/eileen/<name>` and refuses a folder that is not
+    /// the user's alone; a socket file nothing listens on is [`IpcError::NoServer`], and a full
+    /// backlog is [`IpcError::Busy`].
     pub fn connect(name: &str) -> Result<Self, IpcError> {
         sys::Conn::connect(name).map(|inner| Self { inner })
     }
 
-    /// The process id of the client end, as the OS recorded it when the client connected.
+    /// [`PipeConn::connect`] with `runtime_dir` in place of `$XDG_RUNTIME_DIR`.
+    #[cfg(all(target_os = "linux", test))]
+    pub(crate) fn connect_in(runtime_dir: &Path, name: &str) -> Result<Self, IpcError> {
+        sys::Conn::connect_in(runtime_dir, name).map(|inner| Self { inner })
+    }
+
+    /// The process id of the client end, as the OS recorded it when the client connected. On
+    /// Linux the server reads it with `SO_PEERCRED`, and the client gives its own.
     pub fn client_pid(&self) -> Result<u32, IpcError> {
         self.inner.client_pid()
     }
 
-    /// The process id of the server end: the process that made this instance of the pipe.
+    /// The process id of the server end: the process that made this instance of the pipe. On
+    /// Linux the process that called `listen`, which the client reads with `SO_PEERCRED`.
     pub fn server_pid(&self) -> Result<u32, IpcError> {
         self.inner.server_pid()
     }
