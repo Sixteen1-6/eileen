@@ -1,18 +1,20 @@
-//! Reads of local files for a trait call that takes no `Deadline`, bounded all the same: each
-//! runs on a thread of its own, and the call waits for its answer at most [`DEFAULT_DEADLINE`],
-//! as it would for a D-Bus call. A FUSE daemon or a network file server can hold a read for as
-//! long as it likes, and BUILD.md section 2.1 (rule 2) gives every call to another process a
-//! deadline. Past it the call answers `DeadlineExceeded` and leaves the read to its thread,
-//! which ends when the read does, if ever. No read runs on a runtime's blocking pool, which a
-//! hung read would hold for good, unless its caller gives one through
-//! [`LinuxApps::reading_files_on`](crate::LinuxApps::reading_files_on) to cap the threads that
-//! hung reads keep: there a read's wait for a free thread counts against the same deadline.
+//! Bounded reads of local files: [`read`] and [`within`] run a read that another process can
+//! hold on a thread of their own, and the call waits for its answer at most its deadline, as it
+//! would for a D-Bus call. A FUSE daemon or a network file server can hold a read for as long as
+//! it likes, and BUILD.md section 2.1 (rule 2) gives every call to another process a deadline.
+//! Past it the call answers `DeadlineExceeded` and leaves the read to its thread, which ends when
+//! the read does, if ever. No read runs on a runtime's blocking pool, which a hung read would
+//! hold for good, unless its caller gives one to cap the threads that hung reads keep (as
+//! `eileen-apps-linux`'s `LinuxApps::reading_files_on` does): there a read's wait for a free
+//! thread counts against the same deadline. `eileen-apps-linux` reads its files with them, and
+//! `eileen-shell-linux` walks paths with them.
 
 use std::sync::mpsc::{self, RecvTimeoutError};
 
-use eileen_dbus_linux::DEFAULT_DEADLINE;
 use eileen_platform::{Deadline, PlatformError};
 use tokio::runtime::Handle;
+
+use crate::DEFAULT_DEADLINE;
 
 /// The name of the threads the reads run on.
 const THREAD: &str = "eileen-file-rd";
@@ -23,7 +25,11 @@ const ENDED: &str = "the read ended without answering";
 /// Runs `reading` on a thread of its own, or on `pool`'s blocking pool when one is given, and
 /// answers what it answers, waiting at most [`DEFAULT_DEADLINE`]: past it,
 /// [`PlatformError::DeadlineExceeded`] naming `call`.
-pub(crate) fn read<T: Send + 'static>(
+///
+/// # Errors
+///
+/// As [`within`].
+pub fn read<T: Send + 'static>(
     call: &'static str,
     pool: Option<&Handle>,
     reading: impl FnOnce() -> T + Send + 'static,
@@ -31,9 +37,15 @@ pub(crate) fn read<T: Send + 'static>(
     within(call, DEFAULT_DEADLINE, pool, reading)
 }
 
-/// [`read`] with any deadline. The answer comes through a channel of one place, so the thread
-/// never waits to send it: tokio's channels give a thread outside a runtime no timed wait.
-pub(crate) fn within<T: Send + 'static>(
+/// [`read`] with any deadline: past `deadline`, [`PlatformError::DeadlineExceeded`] naming
+/// `call`. The answer comes through a channel of one place, so the thread never waits to send it:
+/// tokio's channels give a thread outside a runtime no timed wait.
+///
+/// # Errors
+///
+/// [`PlatformError::DeadlineExceeded`] past the deadline; [`PlatformError::Io`] when the thread
+/// cannot start, or the read ends without answering (it panicked, or the pool dropped it unrun).
+pub fn within<T: Send + 'static>(
     call: &'static str,
     deadline: Deadline,
     pool: Option<&Handle>,

@@ -1,8 +1,8 @@
 //! [`LinuxRecent`]: `eileen-platform`'s `RecentSources` over `recently-used.xbel`. `recent` is
 //! [`RecentlyUsed::recent`], whose doc gives the rules, read with std file reads on a thread of
-//! its own (the `bounded` module's rules): no bus, so no bridge. `watch` is the `recent` module's
-//! watch, started on such a thread too, since it sets its inotify watches and reads the list
-//! before it answers. A [`FileError`](crate::FileError) becomes its `PlatformError` twin, and
+//! its own (`eileen_dbus_linux::bounded`'s rules): no bus, so no bridge. `watch` is the `recent`
+//! module's watch, started on such a thread too, since it sets its inotify watches and reads the
+//! list before it answers. A [`FileError`](crate::FileError) becomes its `PlatformError` twin, and
 //! each [`RecentItem`] the trait's.
 //!
 //! The trait's item keeps the app's name as a plain `String`, so the `Untrusted` mark the crate's
@@ -17,12 +17,11 @@
 use std::path::PathBuf;
 
 use eileen_contracts::desktop::sanitize;
-use eileen_dbus_linux::DEFAULT_DEADLINE;
+use eileen_dbus_linux::{DEFAULT_DEADLINE, bounded};
 use eileen_platform::{
     self as platform, Deadline, PlatformError, RecentSources, RgbaImage, Subscription,
 };
 
-use crate::bounded;
 use crate::recent::WATCHING;
 use crate::{FileError, RecentItem, RecentlyUsed};
 
