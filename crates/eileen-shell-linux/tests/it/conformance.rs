@@ -3,7 +3,8 @@
 //! suite on `FakeShellHost` (`fake`) and on `LinuxShell` through a bridge on the private bus,
 //! against the fake logind, GNOME session manager and notification server of the clients' own
 //! tests (`linux`); the `SystemMemory` suite (`memory`) and the `MachineProbe` suite with the
-//! power facts (`machine`), each on its fake and on the backend over fixture machines. The
+//! power facts (`machine`), each on its fake and on the backend over fixture machines; and the
+//! `PathProbe` suite (`paths`) on its fake and on `LinuxPathProbe` over real files. The
 //! session tests run them against the desktop lane's real machine and services. A case the fake
 //! breaks or cannot run is a finding for WP0, never a case bent to pass.
 
@@ -11,6 +12,7 @@ mod fake;
 mod linux;
 mod machine;
 mod memory;
+mod paths;
 
 #[path = "../conformance/verdict.rs"]
 #[expect(unreachable_pub, reason = "the suites' items are public in eileen-platform, their home")]

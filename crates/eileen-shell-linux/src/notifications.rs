@@ -37,7 +37,7 @@
 //!   specification's answer for it is an error with no set name, so `close` takes any error
 //!   outside the bus's own `org.freedesktop.DBus.Error` names to mean that; and the bus's
 //!   `ServiceUnknown` or `NameHasNoOwner` means the server itself is gone, and its
-//!   notifications with it.
+//!   notifications with it ([`DbusError::already_gone`], `eileen-dbus-linux`'s mapping).
 //! - No D-Bus string may hold U+0000, and the bus drops a connection that sends one, so it is
 //!   removed from every string first.
 //! - A notification's id is never zero: a server that answers zero gets
@@ -79,12 +79,6 @@ const NAME: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
 /// Its interface.
 const INTERFACE: &str = "org.freedesktop.Notifications";
-/// How the bus's own error names begin: they keep their meaning for `close`.
-const BUS_ERRORS: &str = "org.freedesktop.DBus.Error.";
-/// The bus's answers for a name no program has: a well-known name nothing owns, or the unique
-/// name of a connection that is gone.
-const NO_SUCH_NAME: [&str; 2] =
-    ["org.freedesktop.DBus.Error.ServiceUnknown", "org.freedesktop.DBus.Error.NameHasNoOwner"];
 
 /// Every notification's `app_name`.
 const APP_NAME: &str = "Eileen";
@@ -306,7 +300,7 @@ impl Notifier {
             .await;
         match reply {
             Ok(_) => Ok(()),
-            Err(error) if already_gone(&error) => Ok(()),
+            Err(error) if DbusError::already_gone(&error) => Ok(()),
             Err(error) => Err(DbusError::from_zbus(CLOSE.what, &error)),
         }
     }
@@ -379,22 +373,6 @@ where
         DbusError::Invalid { what: method.what, detail: "the reply named no sender".to_owned() }
     })?;
     Ok((server, body))
-}
-
-/// Whether `error` says the notification no longer exists: an error reply whose name is not
-/// one of the bus's own, which is the server's answer, or the bus's answer that the server
-/// itself is gone.
-fn already_gone(error: &zbus::Error) -> bool {
-    let gone = |name: &str| NO_SUCH_NAME.contains(&name) || !name.starts_with(BUS_ERRORS);
-    if let zbus::Error::MethodError(name, _, _) = error {
-        return gone(name.as_str());
-    }
-    // zbus reads an error reply whose name its `fdo` module defines, as it does both of the
-    // bus's here, as `Error::FDO`.
-    if let zbus::Error::FDO(fdo) = error {
-        return gone(zbus::DBusError::name(fdo.as_ref()).as_str());
-    }
-    false
 }
 
 /// `text` as a D-Bus string can carry it: without U+0000.
