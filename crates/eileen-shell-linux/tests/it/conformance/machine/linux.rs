@@ -3,8 +3,10 @@
 //! private bus, where the fake `UPower` and power-profiles-daemon of the `upower` module serve a
 //! laptop on mains power with the balanced profile. The stage puts the tree's power files in the
 //! same state and changes the two together, as the kernel and the daemons would: the facts and the
-//! load read the tree, and `watch` follows the daemons. A read is held as in `machine_probe`, by a
-//! FIFO that no one writes in place of `/proc/meminfo`.
+//! load read the tree, and `watch` follows the daemons. A display is plugged in as in `displays`:
+//! the stage marks a connector of the tree connected and sends the kernel's hotplug uevent on the
+//! socket it gave the probe. A read is held as in `machine_probe`, by a FIFO that no one writes in
+//! place of `/proc/meminfo`.
 //!
 //! The bridge runs in real time on its own thread, and the suite waits for each change it caused
 //! with no timer: nextest's slow-timeout ends a wait for one that never comes. The probe and its
@@ -19,16 +21,12 @@ use eileen_shell_linux::{LinuxMachineProbe, SysRoot};
 
 use super::suite::{self, MachineStage};
 use super::verdict::{Lacks, Verdict};
+use crate::displays::{Kernel, PORT, set_status};
 use crate::machine_probe::{Daemons, data_dir, hold, release};
 use crate::tree;
 
 /// The fixture's total memory, its `MemTotal` of 16,115,104 kB in whole MB.
 const MEMORY_TOTAL_MB: u32 = 15_737;
-
-/// What the stage lacks for the display case.
-const NO_HOTPLUG: &str = "a display change the probe hears: Linux announces one in the kernel's \
-                          DRM hotplug uevents, which a tree cannot send, and which \
-                          eileen-shell-linux does not read yet";
 
 /// The ticks of the tree's `cpu` line that the stage moves: user, then idle.
 const CPU_START: (u64, u64) = (4_705, 3_699);
@@ -37,10 +35,11 @@ const CPU_START: (u64, u64) = (4_705, 3_699);
 const TICKS: u64 = 1_000;
 
 /// `LinuxMachineProbe` over a fixture tree of the test's own, the daemons its `watch` follows,
-/// and what the stage keeps of the tree.
+/// the kernel it hears, and what the stage keeps of the tree.
 struct OnAFixture {
     probe: LinuxMachineProbe,
     daemons: Daemons,
+    kernel: Kernel,
     _bus: PrivateBus,
     root: PathBuf,
     power: PowerState,
@@ -57,9 +56,13 @@ impl OnAFixture {
         let bus = PrivateBus::start();
         let daemons = Daemons::start(&bus);
         let bridge = Bridge::on_private_bus(&bus).unwrap();
-        let probe = LinuxMachineProbe::new(SysRoot::at(&root), data_dir(test)).with_bridge(bridge);
+        let kernel = Kernel::default();
+        let probe = LinuxMachineProbe::new(SysRoot::at(&root), data_dir(test))
+            .with_bridge(bridge)
+            .hearing_uevents_from(kernel.open());
         let power = PowerState { has_battery: true, on_battery: true, battery_saver: true };
-        let mut stage = Self { probe, daemons, _bus: bus, root, power, held: None, cpu: CPU_START };
+        let (held, cpu) = (None, CPU_START);
+        let mut stage = Self { probe, daemons, kernel, _bus: bus, root, power, held, cpu };
         stage.write_power(false, false);
         stage
     }
@@ -143,7 +146,9 @@ impl MachineStage for OnAFixture {
     }
 
     fn plug_a_display(&mut self) -> Result<(), Lacks> {
-        Err(Lacks(NO_HOTPLUG))
+        set_status(&self.root, PORT, "connected");
+        self.kernel.hotplug();
+        Ok(())
     }
 }
 
@@ -214,7 +219,7 @@ fn watch_reports_a_battery_saver_change_once() {
 fn watch_reports_a_display_count_change_once() {
     let mut stage = OnAFixture::new("conformance_watch_displays");
     let verdict = suite::watch_reports_a_display_count_change_once(&mut stage);
-    assert_eq!(verdict, Verdict::Unchecked(NO_HOTPLUG), "Linux reports no display change yet");
+    assert_eq!(verdict, Verdict::Kept, "a connector plugged in, then the uevent that announces it");
 }
 
 #[test]

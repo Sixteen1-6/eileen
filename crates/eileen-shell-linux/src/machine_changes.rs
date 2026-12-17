@@ -7,10 +7,9 @@
 //!   module). A new state whose `has_battery` or `on_battery` differs from the one before is
 //!   `PowerSource`, one whose `battery_saver` differs is `BatterySaver`, and one that changes both
 //!   is both, the power source first.
-//! - `Displays` is not reported yet. The count comes from the kernel's DRM connectors, whose
-//!   changes the kernel announces as `drm` uevents with `HOTPLUG=1` on a netlink socket this crate
-//!   has no reader for; GNOME also signals `MonitorsChanged` on `org.gnome.Mutter.DisplayConfig`,
-//!   which only GNOME serves.
+//! - `Displays` comes from the display half, the kernel's `drm` uevents on its netlink socket
+//!   and a count of the connected DRM connectors after each burst of them, when the count
+//!   differs (the `displays` module). A watch whose socket did not open has no display half.
 //! - Memory pressure is no `MachineChange`: the 5 s memory sample serves it
 //!   ([`LinuxSystemMemory`](crate::LinuxSystemMemory)), and a trigger on `/proc/pressure/memory`
 //!   would add nothing the core reads.
@@ -19,7 +18,8 @@
 //!
 //! - It follows [`PowerChanges`]' rules and traps: poll it steadily or drop it, inside the tokio
 //!   runtime; its first reading may have the bus start a daemon, its later ones never do.
-//! - It ends when the system bus's connection closes, and nothing reports a change after that.
+//! - Its power changes end when the system bus's connection closes, and nothing reports one
+//!   after that; the display changes go on, so the stream ends only when both have.
 
 use std::pin::Pin;
 use std::task::{Context, Poll, ready};
@@ -29,10 +29,12 @@ use eileen_dbus_linux::Stream;
 use eileen_platform::MachineChange;
 
 use crate::PowerChanges;
+use crate::displays::DisplayChanges;
 
 /// The machine's changes as `MachineProbe::watch` reports them, from the power states that
-/// [`PowerChanges`] yields: a stream the caller drives, which spawns nothing. It ends when the
-/// power stream does.
+/// [`PowerChanges`] yields and the display count's changes: a stream the caller drives, which
+/// spawns nothing in its runtime. It ends when the power stream does, and the display half if it
+/// has one.
 #[derive(Debug)]
 pub struct MachineChanges {
     /// The power states.
@@ -41,16 +43,24 @@ pub struct MachineChanges {
     last: PowerState,
     /// A `BatterySaver` that came with a `PowerSource`, yielded next.
     saver_next: bool,
+    /// The display count's changes, until they end.
+    displays: Option<DisplayChanges>,
 }
 
 impl MachineChanges {
     /// The changes of `power`'s states, from the state it last yielded.
     #[must_use]
     pub const fn new(power: PowerChanges) -> Self {
-        Self { last: power.state(), power, saver_next: false }
+        Self { last: power.state(), power, saver_next: false, displays: None }
     }
 
-    /// The next change; `None` once the power stream has ended.
+    /// The changes, and the display count's from `displays`.
+    pub(crate) fn with_displays(mut self, displays: Option<DisplayChanges>) -> Self {
+        self.displays = displays;
+        self
+    }
+
+    /// The next change; `None` once the power stream, and the display half if any, have ended.
     pub async fn next(&mut self) -> Option<MachineChange> {
         std::future::poll_fn(|cx| Pin::new(&mut *self).poll_next(cx)).await
     }
@@ -61,12 +71,20 @@ impl Stream for MachineChanges {
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<MachineChange>> {
         let this = &mut *self;
+        if let Some(displays) = this.displays.as_mut() {
+            match Pin::new(displays).poll_next(cx) {
+                Poll::Ready(Some(_count)) => return Poll::Ready(Some(MachineChange::Displays)),
+                Poll::Ready(None) => this.displays = None,
+                Poll::Pending => {}
+            }
+        }
         loop {
             if std::mem::take(&mut this.saver_next) {
                 return Poll::Ready(Some(MachineChange::BatterySaver));
             }
             let Some(state) = ready!(Pin::new(&mut this.power).poll_next(cx)) else {
-                return Poll::Ready(None);
+                // The display half, polled above, wakes the task for its next change.
+                return if this.displays.is_none() { Poll::Ready(None) } else { Poll::Pending };
             };
             let before = std::mem::replace(&mut this.last, state);
             let (power, saver) = changed(before, state);
