@@ -26,8 +26,9 @@ const CHUNK_BYTES: usize = 12;
 /// per chunk the input could hold, answers nothing after its first `Err`, and ends cleanly only
 /// for a file that starts with PNG's signature and holds `IEND`. Each text lies inside the
 /// input, after the one before it, as the whole of a `tEXt` or `iTXt` chunk's data from its
-/// keyword on: the chunk's type and length come just before its keyword, the keyword holds no
-/// NUL, and the CRC after the text is the chunk's.
+/// keyword on: the chunk's type and length come just before its keyword, a NUL ends the
+/// keyword and another comes just before the text (in `tEXt` the same one), and the CRC after
+/// the text is the chunk's.
 pub fn thumbnail_text(data: &[u8]) -> Result<(), &'static str> {
     let mut texts = png::texts(data);
     let mut done = 0;
@@ -75,6 +76,15 @@ fn check_text(data: &[u8], text: Text<'_>, done: usize) -> Result<usize, &'stati
     let kind = [k0, k1, k2, k3];
     if &kind != b"tEXt" && &kind != b"iTXt" {
         return Err("a text came from a chunk that is not tEXt or iTXt");
+    }
+    // A NUL ends the keyword, and another comes just before the text: in `tEXt` the same one.
+    let nul = start + text.keyword.len();
+    let split = text_start > nul
+        && data.get(nul) == Some(&0)
+        && data.get(text_start - 1) == Some(&0)
+        && (&kind != b"tEXt" || text_start == nul + 1);
+    if !split {
+        return Err("a keyword and its text are not split where the chunk's NULs are");
     }
     let length = usize::try_from(u32::from_be_bytes([l0, l1, l2, l3])).map_err(|_| OUTSIDE)?;
     if start.checked_add(length) != Some(end) {
