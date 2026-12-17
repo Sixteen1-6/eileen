@@ -93,6 +93,16 @@
 //!   `Unavailable`, its shortcut not taken, and the holder waits on for the name's next owner.
 //!   Each new session registers the app again, the new portal's first call from the holder's
 //!   connection, since the registry lives in the portal's process.
+//! - It follows GNOME's and KDE's backend names too (`org.freedesktop.impl.portal.desktop`'s
+//!   `gnome` and `kde`). The portal keeps a session whose backend restarted, dead, and tells no
+//!   one, so when either name loses its owner, whether another takes it or none does, the
+//!   holder releases a dictation key still down and closes the dead session, and binds again
+//!   in a new session what the old one held or was binding, once per restart and within the
+//!   same bounds. The sink hears the bind's answer, with no `ShortcutsRefused` before it. The
+//!   new session's call lets the bus start a backend that has gone. When that call finds no
+//!   portal either, as when the portal went with its backend, the sink hears `ShortcutsRefused`
+//!   with `Unavailable` and the holder waits for the name's next owner, as when the portal
+//!   alone goes, whichever of the two changes it heard first.
 //! - The holder ends when the [`LinuxShell`] drops, which closes the session and the
 //!   connection and ends each `watch_input`'s events, or when the portal closes the session;
 //!   the next call then starts a new holder.
@@ -110,12 +120,15 @@
 //! stays on the bus and registers once a watcher comes.
 //!
 //! The holder registers beside its other work, so a call never waits for a registration in
-//! turn: once its state is shown, it waits for a registration under way until half the settings'
-//! deadline from its start, and past that answers `Unavailable`, the registration going on. When
-//! the watcher answers with an error, there but saying no, the holder registers again on each of
-//! the next three calls, after it has shown that call's state; past those, or once the watcher
-//! has not answered, it waits for the name's next owner. Meanwhile the item is on the bus with
-//! each call's state, which no host shows, and the calls answer `Unavailable`. A menu item the
+//! turn: once its state is shown, it waits for a registration under way until half a second
+//! after that registration started, when it counts as stalled, and never past half the settings'
+//! deadline from the call's start; past either it answers `Unavailable` at once, the registration
+//! going on, and a late answer stands. When the watcher answers with an error, there but saying
+//! no, or does not answer within the connection's method timeout, the holder registers again
+//! after [`TraySettings::retry_after`]'s next wait, by default 30 s, doubling up to 10 minutes; a
+//! new owner of the name is asked at once and starts the waits over. One registration is under
+//! way at most. Meanwhile the item is on the bus with each call's state, which no host shows,
+//! and the calls answer `Unavailable`, as while there is no watcher. A menu item the
 //! user chooses reaches the sink of [`LinuxShell::with_events`] as [`LinuxShellEvent::TrayChoice`],
 //! with its `TrayItem::id`. When the shell drops, the holder ends and drops its connection, so
 //! the item leaves the bus and the watcher forgets it. A holder whose connection closed has ended
@@ -147,12 +160,14 @@
 //!   A portal that restarts while a bind's dialog is up leaves that dialog to GNOME Settings,
 //!   which stores an accept there, and the new session's bind shows a dialog again for the
 //!   shortcuts not stored yet.
-//! - Only the portal's own name is followed: a restart of the desktop's backend alone
-//!   (`xdg-desktop-portal-gnome`), which keeps that name where it was, is not seen here.
+//! - Of the backends, only GNOME's and KDE's are followed: a restart of another that serves
+//!   `GlobalShortcuts`, such as Hyprland's, is not seen here. The portal names no session's
+//!   backend, so a restart of either just before a session opens binds the set once more.
 //! - A tray choice may not come from a person, as [`LinuxShellEvent::TrayChoice`] says.
 //! - A watcher that never answers keeps its registration under way for the holder connection's
-//!   method timeout, and each `set_tray` meanwhile spends half its deadline before it answers
-//!   `Unavailable`. Such a watcher is not asked again until its name gets a new owner.
+//!   method timeout (5 s), and the next one waits for that to end. Past its first half second,
+//!   the calls meanwhile answer `Unavailable` as soon as their state is shown, though a watcher
+//!   that took the item before it stalled may already show it.
 //!
 //! [`DEFAULT_DEADLINE`]: eileen_dbus_linux::DEFAULT_DEADLINE
 

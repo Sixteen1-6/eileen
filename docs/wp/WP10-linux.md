@@ -237,6 +237,21 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `RecentSources` stages, CI's and the desktop lane's, give `LinuxRecent` an empty cache, so the
   thumbnail case judges `thumbnail`'s answer and is unchecked only from its last step, the
   thumbnail a stage keeps, which none writes yet.
+- `wp10/shortcuts-backend-restart` (fix): the GlobalShortcuts holder follows the owners of
+  GNOME's and KDE's portal backend names too, since xdg-desktop-portal 1.18 to 1.21 keeps a
+  session whose backend restarted, dead, and sends its client no `Closed`; when either name
+  loses its owner, the holder closes the dead session and binds the set again in a new one,
+  once per restart, reporting the answer as `ShortcutsBound`, or waits for the portal's next
+  owner when the portal went with its backend. Advances no acceptance item.
+- `wp10/tray-watcher-retry` (fix): the tray holder keeps `set_tray` quick while the watcher
+  stalls, and asks a watcher that turned the item down again (#110's and #122's). A call waits
+  for a registration under way only until it stalls, half a second after it started, then
+  answers `Unavailable` as soon as its state is shown, as while no watcher has the item
+  (`ShellHost::set_tray`'s doc, "Shows the tray state.", names no other answer for that state);
+  the registration goes on, and a late answer stands. A watcher that refused or did not answer
+  is asked again after `TraySettings::retry_after`'s waits (30 s, doubling up to 10 minutes),
+  and a new owner of its name at once, which starts the waits over; one registration is under
+  way at most, and a call no longer registers again itself.
 - `wp10/apps-name-clean` (fix): the index's app names, which reached the trait's `AppEntry` as
   a desktop entry wrote them, are cleaned by `eileen-apps-linux`'s `app_name` rule: whitespace
   and the braille blank one space between words, no control character (Cc), no format
@@ -565,16 +580,20 @@ the user's later changes, on 2026-12-13. Still open:
 - `lint-repo` check 14 for tests that start a process: the private bus's `dbus-daemon` in
   `crates/eileen-dbus-linux/src/testing.rs` (the 2 problems `main` reports) and #94's copy of its
   test binary wait for the owner's answer on #113.
-- The GlobalShortcuts holder (#107, #199): section 3's fallback on Ubuntu 24.04 (GNOME custom
-  shortcuts that run `eileen ctl`); a restart of the desktop's portal backend alone
-  (`xdg-desktop-portal-gnome`), which the holder does not see, since it follows only
-  `org.freedesktop.portal.Desktop` (#199 follows that name and `ShortcutsChanged`); and
-  `PhysicalActivity`, which `watch_input` never sends, since no source of it is chosen yet.
-- The tray (#110, #122): a watcher that never answers keeps the holder's registration under way
-  for its connection's method timeout, and each `set_tray` meanwhile spends half its deadline
-  before it answers `Unavailable`; and a watcher that never answered, or refused the first
-  registration and the three retries the next calls make (`RETRIES`), is not asked again until
-  its name gets a new owner, so until then no host shows the item (`host.rs`'s tray section and
+- The GlobalShortcuts holder (#107, #199, `wp10/shortcuts-backend-restart`): section 3's
+  fallback on Ubuntu 24.04 (GNOME custom shortcuts that run `eileen ctl`); a restart of a
+  portal backend other than GNOME's or KDE's that serves GlobalShortcuts, such as Hyprland's,
+  which the holder does not see, since it follows only those two backends' names beside
+  `org.freedesktop.portal.Desktop`; a check of a backend's restart on a real desktop, where the
+  new session's call is to start a backend that has gone again (read in the sources; the
+  private bus starts nothing); and `PhysicalActivity`, which `watch_input` never sends, since
+  no source of it is chosen yet.
+- The tray (#110, #122, `wp10/tray-watcher-retry`): the half second after which a registration
+  counts as stalled and the retry waits are chosen, not measured: how long GNOME's
+  `AppIndicator` extension takes to answer `RegisterStatusNotifierItem` at sign-in, and how
+  often it turns an item down, wait for a desktop with a tray watcher, which the desktop lane's
+  session lacks; and a watcher that never answers still holds each registration for the
+  connection's 5 s method timeout, before the next wait begins (`host.rs`'s tray section and
   Traps).
 - For the owner, from #107 and #110: a hotkey's press and a tray choice carry no device on Linux
   (any program on the session bus can send dbusmenu an `Event`), so they cannot meet BUILD.md
@@ -1281,6 +1300,13 @@ see to a model, as the tag block it drops does.
 - GNOME's GlobalShortcuts portal is not a key's state: `Activated` repeats while a key is held,
   and no `Deactivated` comes for a key let go after one of its chord's modifiers (LINUX.md section
   3, from #93). Hold-to-talk on GNOME cannot rely on the release.
+- xdg-desktop-portal 1.18.4 to 1.21.2 keeps a session whose backend restarted, and its client
+  hears nothing: the session hears only the backend session's own `Closed` (`src/session.c`,
+  `src/xdp-session.c` from 1.20.0), and xdg-desktop-portal-gnome 48 to 50 and
+  xdg-desktop-portal-kde 5.27 and 6.3 send none as they exit; GNOME's quits its main loop on
+  losing its name, and KDE's sessions close only when asked. Read in the sources on
+  2026-12-17; the shortcuts holder follows the backends' names for it
+  (`wp10/shortcuts-backend-restart`).
 - On 2026-10-26 `cargo deny --locked check` failed on `main`'s lock, which was green on
   2026-10-25: four RustSec advisories had their ids assigned that day, RUSTSEC-2026-0391, -0398,
   -0403 and -0410, against `zstd` 0.13.3, `zstd-safe` 7.3.0 and `zstd-sys` 2.1.1, which `zip`
