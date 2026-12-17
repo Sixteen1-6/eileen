@@ -444,7 +444,12 @@ the user's later changes, on 2026-12-13. Still open:
 - From `wp10/path-probe-desktop-entries`: GLib reads the last of a key or group written twice
   (Surprises), and the app index (`eileen-apps-linux`'s `interpret`) the first, so an entry with
   two `Exec` lines is indexed with the one GLib does not run; `shortcut_target` refuses such an
-  entry.
+  entry. The moved parser now trims only the blanks GLib's `KeyFile` trims (ASCII whitespace but
+  the vertical tab), where it trimmed any Unicode space, so the app index changes too: a file
+  with a key that starts or ends with another space (U+00A0, U+2003, a vertical tab), which GLib
+  reads as another key, is malformed and skipped, and a value keeps such a space at its start.
+  `interpret`'s own `trim` of `Type`, the flags and `TryExec` still drops any Unicode space,
+  where GLib does not, so the index can list an entry GLib reads with another `Type`.
 
 Not started yet:
 
@@ -735,7 +740,13 @@ the desktop entry parser (`keyfile`), which an amendment of the note can name.
   query and fragment and answers another host's path with the host beside it; and its
   `g_shell_parse_argv`, which reads `Exec`, takes `'a b'` as one argument and `"a"b` as `ab`.
   Measured with GLib's own `KeyFile`, `filename_from_uri` and `shell_parse_argv` on 2026-12-13;
-  `shortcut_target` refuses each such entry (`wp10/path-probe-desktop-entries`).
+  `shortcut_target` refuses each such entry (`wp10/path-probe-desktop-entries`). And its
+  `KeyFile` trims only ASCII blanks, the vertical tab not among them, at a line's start, around
+  the `=` and (a space, tab or carriage return only) after a group's `]`: `Exec=` followed by a
+  no-break space and `/usr/bin/x` keeps the space, and `shell_parse_argv` gives the relative
+  program that starts with it, which runs from the entry's `Path` folder. Measured on
+  2026-12-17; the parser trims what GLib trims, and `shortcut_target` refuses a value that
+  starts with any other space and a relative program with a `/`.
 
 ## Decisions to record
 
