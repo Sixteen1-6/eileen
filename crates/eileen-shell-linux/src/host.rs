@@ -96,10 +96,13 @@
 //! - It follows GNOME's and KDE's backend names too (`org.freedesktop.impl.portal.desktop`'s
 //!   `gnome` and `kde`). The portal keeps a session whose backend restarted, dead, and tells no
 //!   one, so when either name loses its owner, whether another takes it or none does, the
-//!   holder closes the dead session, which releases a dictation key still down, and binds again
+//!   holder releases a dictation key still down and closes the dead session, and binds again
 //!   in a new session what the old one held or was binding, once per restart and within the
 //!   same bounds. The sink hears the bind's answer, with no `ShortcutsRefused` before it. The
-//!   new session's call lets the bus start a backend that has gone.
+//!   new session's call lets the bus start a backend that has gone. When that call finds no
+//!   portal either, as when the portal went with its backend, the sink hears `ShortcutsRefused`
+//!   with `Unavailable` and the holder waits for the name's next owner, as when the portal
+//!   alone goes, whichever of the two changes it heard first.
 //! - The holder ends when the [`LinuxShell`] drops, which closes the session and the
 //!   connection and ends each `watch_input`'s events, or when the portal closes the session;
 //!   the next call then starts a new holder.

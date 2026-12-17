@@ -228,7 +228,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   GNOME's and KDE's portal backend names too, since xdg-desktop-portal 1.18 to 1.21 keeps a
   session whose backend restarted, dead, and sends its client no `Closed`; when either name
   loses its owner, the holder closes the dead session and binds the set again in a new one,
-  once per restart, reporting the answer as `ShortcutsBound`. Advances no acceptance item.
+  once per restart, reporting the answer as `ShortcutsBound`, or waits for the portal's next
+  owner when the portal went with its backend. Advances no acceptance item.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or

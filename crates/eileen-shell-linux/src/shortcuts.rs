@@ -63,7 +63,8 @@
 //!   keeps its half of the session, dead: xdg-desktop-portal 1.18 to 1.21 hears only the
 //!   backend session's own `Closed` (`src/session.c` in 1.18.4, `src/xdp-session.c` in 1.20.0
 //!   to 1.21.2), which neither GNOME's (48 to 50) nor KDE's (5.27, 6.3) sends as it exits. A
-//!   caller follows the backends' names too (`BACKENDS`), as `host`'s holder does.
+//!   caller follows the backends' names too, `org.freedesktop.impl.portal.desktop.gnome` and
+//!   `org.freedesktop.impl.portal.desktop.kde`, as `host`'s holder does.
 
 mod trigger;
 
