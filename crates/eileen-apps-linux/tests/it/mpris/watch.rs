@@ -151,14 +151,18 @@ async fn a_player_that_never_answers_holds_back_no_other_players_report() {
     // taking what the watch reports meanwhile, while the first player by name, whose read
     // started first, waits at the gate.
     let mut reported = Vec::new();
-    let others = [&full, &odd];
-    let mut answered = pin!(first_reads_answered(&mut replies, &others));
-    loop {
-        tokio::select! {
-            () = &mut answered => break,
-            event = watch.next() => reported.push(event.expect("the watch stays open")),
+    {
+        let others = [&full, &odd];
+        let mut answered = pin!(first_reads_answered(&mut replies, &others));
+        loop {
+            tokio::select! {
+                () = &mut answered => break,
+                event = watch.next() => reported.push(event.expect("the watch stays open")),
+            }
         }
     }
+    // Unpolled, the stream would hold up the connection once its queue is full.
+    drop(replies);
     // Their reads need nothing more from the bus, so what is left of their reports is ready
     // now: reported in the order the reads started, it would wait behind the stalled read.
     while reported.len() < 2 {
