@@ -268,7 +268,7 @@ mod tests {
         let parts = "a-z\u{915}\u{94d}\u{937}\u{645}\u{6cc}\u{1f469}\u{1f4bb} \t\n\u{85}\u{a0}\
                      \u{2028}\u{200c}\u{200d}\u{202e}\u{2066}\\p{Cc}\\p{Cf}";
         let short = string_regex(&format!("[{parts}]{{0,24}}")).unwrap();
-        let long = string_regex("[a-z\u{6771}\u{1f469}\u{1f4bb} \u{a0}\u{200d}\u{202e}]{250,270}");
+        let long = string_regex("[a-z\u{6771}\u{1f469}\u{1f4bb} \u{a0}\u{200d}\u{202e}]{300,420}");
         let long = long.unwrap();
         prop_oneof![short, long, any::<String>()]
     }
