@@ -47,11 +47,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use eileen_dbus_linux::bounded::OneRead;
 use eileen_dbus_linux::{DEFAULT_DEADLINE, Stream};
 use tokio::sync::oneshot;
 use tokio::time::{Instant, Sleep};
 
-use crate::bounded::OneRead;
 use reader::{Reader, kernel_socket};
 
 mod reader;

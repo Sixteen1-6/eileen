@@ -41,6 +41,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
+use std::os::fd::OwnedFd;
 
 use eileen_dbus_linux::keyfile::{KeyFile, Keys, list, parse_keys};
 use eileen_platform::{FileHandler, PlatformError};
@@ -50,6 +51,7 @@ use super::entry::{self, Application};
 use super::existing;
 use super::mime::Database;
 use super::walk::Tables;
+use super::walks::Walking;
 
 /// The most paths one call walks: far more than a real desktop's lookups take (a few hundred),
 /// so files that list thousands of applications cannot keep its thread going for long.
@@ -172,8 +174,10 @@ pub(super) fn handler(
     extension: &str,
     folders: &XdgFolders,
     tables: &Tables,
+    walking: &Walking,
 ) -> Result<Option<FileHandler>, PlatformError> {
-    let mut reader = Reader { tables, path: &folders.path, walks: 0, entries: BTreeMap::new() };
+    let (path, entries) = (&folders.path, BTreeMap::new());
+    let mut reader = Reader { tables, walking, path, walks: 0, entries };
     let mut database = Database::default();
     for data in folders.data() {
         let globs2 = reader.text(&format!("{data}/mime/globs2"), DATABASE)?;
@@ -282,9 +286,37 @@ fn ids(lines: &[(String, Vec<String>)], database: &Database, mime: &str) -> Vec<
     matching.flat_map(|(_, ids)| ids.iter().cloned()).collect()
 }
 
+/// The text of the regular file the walk opened as `fd`, on the mount `mount`, read in its turn
+/// on that mount (`entry::read`), named `what` in its refusals.
+pub(super) fn file_text(
+    fd: &OwnedFd,
+    mount: u64,
+    walking: &Walking,
+    what: &'static str,
+) -> Result<String, PlatformError> {
+    walking.on(mount, || entry::read(fd, what))
+}
+
+/// The type and permission bits of the file the walk opened as `fd`, on the mount `mount`, read
+/// in its turn on that mount: read anew, so a network file system asks its server.
+pub(super) fn file_kind(
+    fd: &OwnedFd,
+    mount: u64,
+    walking: &Walking,
+) -> Result<(FileType, u32), PlatformError> {
+    let flags = AtFlags::EMPTY_PATH | AtFlags::SYMLINK_NOFOLLOW | AtFlags::NO_AUTOMOUNT;
+    let stat = walking.on(mount, || {
+        rustix::fs::statx(fd, "", flags, StatxFlags::TYPE | StatxFlags::MODE)
+            .map_err(|errno| entry::os("statx", errno))
+    })?;
+    let mode = u32::from(stat.stx_mode);
+    Ok((FileType::from_raw_mode(mode), mode & 0o7777))
+}
+
 /// The walks and reads of one call.
 struct Reader<'c> {
     tables: &'c Tables,
+    walking: &'c Walking,
     path: &'c [String],
     walks: usize,
     /// Each level's entry for a desktop file ID, by the level's place and the ID.
@@ -292,14 +324,15 @@ struct Reader<'c> {
 }
 
 impl Reader<'_> {
-    /// The descriptor of the file at `path`, walked; `None` when part of it does not exist.
-    fn open(&mut self, path: &str) -> Result<Option<std::os::fd::OwnedFd>, PlatformError> {
+    /// The descriptor of the file at `path`, walked, and its mount's id; `None` when part of it
+    /// does not exist.
+    fn open(&mut self, path: &str) -> Result<Option<(OwnedFd, u64)>, PlatformError> {
         self.walks += 1;
         if self.walks > MAX_WALKS {
             return Err(refused("path", TOO_MANY));
         }
-        match existing(path, self.tables) {
-            Ok((fd, _, _)) => Ok(Some(fd)),
+        match existing(path, self.tables, self.walking) {
+            Ok((fd, _, mount)) => Ok(Some((fd, mount))),
             Err(PlatformError::NotFound { .. }) => Ok(None),
             Err(error) => Err(error),
         }
@@ -308,17 +341,14 @@ impl Reader<'_> {
     /// The text of the regular file at `path`, named `what` in its refusals; `None` when part
     /// of it does not exist.
     fn text(&mut self, path: &str, what: &'static str) -> Result<Option<String>, PlatformError> {
-        self.open(path)?.map(|fd| entry::read(&fd, what)).transpose()
+        let Some((fd, mount)) = self.open(path)? else { return Ok(None) };
+        file_text(&fd, mount, self.walking, what).map(Some)
     }
 
     /// The type and permission bits of the file at `path`; `None` when it does not exist.
     fn kind(&mut self, path: &str) -> Result<Option<(FileType, u32)>, PlatformError> {
-        let Some(fd) = self.open(path)? else { return Ok(None) };
-        let flags = AtFlags::EMPTY_PATH | AtFlags::SYMLINK_NOFOLLOW | AtFlags::NO_AUTOMOUNT;
-        let stat = rustix::fs::statx(&fd, "", flags, StatxFlags::TYPE | StatxFlags::MODE)
-            .map_err(|errno| entry::os("statx", errno))?;
-        let mode = u32::from(stat.stx_mode);
-        Ok(Some((FileType::from_raw_mode(mode), mode & 0o7777)))
+        let Some((fd, mount)) = self.open(path)? else { return Ok(None) };
+        file_kind(&fd, mount, self.walking).map(Some)
     }
 
     /// The `mimeapps.list` files of `folder` that the specification and `GLib` read, the

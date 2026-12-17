@@ -3,9 +3,11 @@
 //!
 //! The trait's paths are strings as Linux writes them, not as Windows does: absolute paths that
 //! start with `/`, any other refused, with no drive, UNC or `\\?\` form. Each method that reads
-//! the disk runs on a named thread (`eileen_dbus_linux::bounded`) within the caller's
-//! `Deadline`, and past it answers `DeadlineExceeded` and leaves the read to that thread, since a
-//! path on an NFS or FUSE mount can hang.
+//! the disk runs on a named thread within the caller's `Deadline`, and past it answers
+//! `DeadlineExceeded` and leaves the read to that thread, since a path on an NFS or FUSE mount
+//! can hang (`walks`): at most eight such threads at once, each read that reaches a mount's
+//! file system in its turn on that mount, so a hung mount keeps one thread and the paths on
+//! other mounts keep the rest.
 //!
 //! - `full_path` drops `.` and repeated slashes and keeps `..`, which POSIX applies after the
 //!   link before it: `final_path` applies it. It reads no disk.
@@ -28,23 +30,25 @@
 //!
 //! # Traps
 //!
-//! - A thread a hung walk holds is left to it, and nothing caps how many: each call starts one.
+//! - A thread a hung walk holds is left to it, eight at most, and a hung mount keeps one; while
+//!   every thread is held, a call answers `DeadlineExceeded` at its deadline (`walks`' traps).
 
 mod entry;
 mod handler;
 mod mime;
 mod mounts;
 mod walk;
+mod walks;
 
 use std::os::fd::OwnedFd;
 
-use eileen_dbus_linux::bounded;
 use eileen_platform::{Deadline, FileHandler, FinalPath, PathProbe, PlatformError, ShareKind};
 use rustix::fs::{AtFlags, FileType, StatxFlags};
 
 use crate::SysRoot;
 pub use handler::XdgFolders;
 use walk::{Tables, Walked, absolute, components, refused, rooted};
+use walks::{Walking, Walks};
 
 /// What `final_path` names when it passes its deadline.
 const FINAL_PATH: &str = "final_path";
@@ -65,19 +69,20 @@ const PROCESS_FOLDER: &str = "a process's folder in /proc";
 
 /// `eileen-platform`'s `PathProbe` on Linux, reading the mount table and this machine's name
 /// under a [`SysRoot`], and file types' handlers under [`XdgFolders`]; every path it walks is a
-/// real one, from `/`.
+/// real one, from `/`. A clone shares the probe's threads.
 #[derive(Debug, Clone)]
 pub struct LinuxPathProbe {
     root: SysRoot,
     folders: XdgFolders,
+    walks: Walks,
 }
 
 impl LinuxPathProbe {
     /// A probe that reads `proc/self/mountinfo` and `proc/sys/kernel/hostname` under `root`,
     /// with no folders for handlers ([`XdgFolders::NONE`]).
     #[must_use]
-    pub const fn new(root: SysRoot) -> Self {
-        Self { root, folders: XdgFolders::NONE }
+    pub fn new(root: SysRoot) -> Self {
+        Self { root, folders: XdgFolders::NONE, walks: Walks::default() }
     }
 
     /// The probe with `folders` for handlers.
@@ -92,27 +97,52 @@ impl LinuxPathProbe {
         Self::new(SysRoot::system()).with_folders(XdgFolders::from_env())
     }
 
-    /// Runs `read` on a named thread within `deadline`, answering `call`'s deadline error past it.
+    /// Runs `read` on one of the probe's threads within `deadline` (`walks`), answering `call`'s
+    /// deadline error past it.
     fn on_disk<T: Send + 'static>(
         &self,
         call: &'static str,
         deadline: Deadline,
-        read: impl FnOnce(&SysRoot) -> Result<T, PlatformError> + Send + 'static,
+        read: impl FnOnce(&SysRoot, &Walking) -> Result<T, PlatformError> + Send + 'static,
     ) -> Result<T, PlatformError> {
         let root = self.root.clone();
-        bounded::within(call, deadline, None, move || read(&root))?
+        self.walks.within(call, deadline, move |walking| read(&root, walking))
     }
 }
 
 /// The walk of `path` to a part that exists, as its descriptor (`O_PATH`), final path and mount
 /// id: `NotFound` when part of it does not exist, `Refused` for a path in a process's folder of
 /// `/proc`.
-fn existing(path: &str, tables: &Tables) -> Result<(OwnedFd, String, u64), PlatformError> {
-    match walk::walk(path, tables)? {
+fn existing(
+    path: &str,
+    tables: &Tables,
+    walking: &Walking,
+) -> Result<(OwnedFd, String, u64), PlatformError> {
+    match walk::walk(path, tables, walking)? {
         Walked::Opened { fd, name, mount, missing } if missing.is_empty() => Ok((fd, name, mount)),
         Walked::Opened { .. } => Err(PlatformError::NotFound { what: "path" }),
         Walked::Process(_) => Err(refused(PROCESS_FOLDER)),
     }
+}
+
+/// Whether the file the walk opened as `fd`, on the mount `mount`, is not a folder and has more
+/// than one name, read in its turn on that mount: the link count is read anew, so a network
+/// file system asks its server.
+fn hard_linked(fd: &OwnedFd, mount: u64, walking: &Walking) -> Result<bool, PlatformError> {
+    let flags = AtFlags::EMPTY_PATH | AtFlags::SYMLINK_NOFOLLOW | AtFlags::NO_AUTOMOUNT;
+    let stat = walking.on(mount, || {
+        rustix::fs::statx(fd, "", flags, StatxFlags::TYPE | StatxFlags::NLINK).map_err(|errno| {
+            PlatformError::Os { call: "statx", code: i64::from(errno.raw_os_error()) }
+        })
+    })?;
+    let folder = FileType::from_raw_mode(stat.stx_mode.into()) == FileType::Directory;
+    Ok(!folder && stat.stx_nlink > 1)
+}
+
+/// The text of the desktop entry the walk opened as `fd`, on the mount `mount`, read in its
+/// turn on that mount (`entry::read`).
+fn entry_text(fd: &OwnedFd, mount: u64, walking: &Walking) -> Result<String, PlatformError> {
+    walking.on(mount, || entry::read(fd, "desktop entry"))
 }
 
 impl PathProbe for LinuxPathProbe {
@@ -126,8 +156,8 @@ impl PathProbe for LinuxPathProbe {
     fn final_path(&self, path: &str, deadline: Deadline) -> Result<FinalPath, PlatformError> {
         absolute(path)?;
         let path = path.to_owned();
-        self.on_disk(FINAL_PATH, deadline, move |root| {
-            Ok(match walk::walk(&path, &Tables::read(root)?)? {
+        self.on_disk(FINAL_PATH, deadline, move |root, walking| {
+            Ok(match walk::walk(&path, &Tables::read(root)?, walking)? {
                 Walked::Opened { name, missing, .. } => FinalPath { existing: name, missing },
                 Walked::Process(missing) => FinalPath { existing: "/".to_owned(), missing },
             })
@@ -139,17 +169,10 @@ impl PathProbe for LinuxPathProbe {
     fn link_names(&self, path: &str, deadline: Deadline) -> Result<Vec<String>, PlatformError> {
         absolute(path)?;
         let path = path.to_owned();
-        self.on_disk(LINK_NAMES, deadline, move |root| {
+        self.on_disk(LINK_NAMES, deadline, move |root, walking| {
             let tables = Tables::read(root)?;
-            let (fd, name, mount) = existing(&path, &tables)?;
-            let flags = AtFlags::EMPTY_PATH | AtFlags::SYMLINK_NOFOLLOW | AtFlags::NO_AUTOMOUNT;
-            let stat = rustix::fs::statx(&fd, "", flags, StatxFlags::TYPE | StatxFlags::NLINK)
-                .map_err(|errno| PlatformError::Os {
-                    call: "statx",
-                    code: i64::from(errno.raw_os_error()),
-                })?;
-            let folder = FileType::from_raw_mode(stat.stx_mode.into()) == FileType::Directory;
-            if !folder && stat.stx_nlink > 1 {
+            let (fd, name, mount) = existing(&path, &tables, walking)?;
+            if hard_linked(&fd, mount, walking)? {
                 return Err(refused(HARD_LINKS));
             }
             tables.names(mount, &name)
@@ -164,8 +187,8 @@ impl PathProbe for LinuxPathProbe {
     fn short_path(&self, path: &str, deadline: Deadline) -> Result<Option<String>, PlatformError> {
         absolute(path)?;
         let path = path.to_owned();
-        self.on_disk(SHORT_PATH, deadline, move |root| {
-            match walk::walk(&path, &Tables::read(root)?)? {
+        self.on_disk(SHORT_PATH, deadline, move |root, walking| {
+            match walk::walk(&path, &Tables::read(root)?, walking)? {
                 Walked::Opened { missing, .. } if !missing.is_empty() => {
                     Err(PlatformError::NotFound { what: "path" })
                 }
@@ -186,7 +209,7 @@ impl PathProbe for LinuxPathProbe {
         deadline: Deadline,
     ) -> Result<ShareKind, PlatformError> {
         let host = host.to_owned();
-        self.on_disk(SHARE, deadline, move |root| {
+        self.on_disk(SHARE, deadline, move |root, _| {
             let own = root.read_trimmed(walk::HOSTNAME).ok_or(refused(mounts::NO_OWN_NAME))?;
             Ok(if mounts::names_this_machine(&host, &own) {
                 ShareKind::OtherShare
@@ -209,9 +232,9 @@ impl PathProbe for LinuxPathProbe {
     ) -> Result<Option<String>, PlatformError> {
         absolute(path)?;
         let path = path.to_owned();
-        self.on_disk(SHORTCUT_TARGET, deadline, move |root| {
-            let (fd, _, _) = existing(&path, &Tables::read(root)?)?;
-            entry::target(&entry::read(&fd, "desktop entry")?)
+        self.on_disk(SHORTCUT_TARGET, deadline, move |root, walking| {
+            let (fd, _, mount) = existing(&path, &Tables::read(root)?, walking)?;
+            entry::target(&entry_text(&fd, mount, walking)?)
         })
     }
 
@@ -228,8 +251,8 @@ impl PathProbe for LinuxPathProbe {
     ) -> Result<Option<FileHandler>, PlatformError> {
         handler::extension(extension)?;
         let (extension, folders) = (extension.to_owned(), self.folders.clone());
-        self.on_disk(HANDLER, deadline, move |root| {
-            handler::handler(&extension, &folders, &Tables::read(root)?)
+        self.on_disk(HANDLER, deadline, move |root, walking| {
+            handler::handler(&extension, &folders, &Tables::read(root)?, walking)
         })
     }
 }
@@ -237,15 +260,19 @@ impl PathProbe for LinuxPathProbe {
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc;
+    use std::thread::JoinHandle;
     use std::time::Duration;
 
-    use eileen_platform::{Deadline, PathProbe, PlatformError};
+    use eileen_platform::{Deadline, PathProbe, PlatformError, ShareKind};
     use proptest::prelude::*;
+    use rustix::fs::{AtFlags, CWD, Mode, OFlags, StatxFlags};
 
-    use super::LinuxPathProbe;
+    use super::walks::MAX_WALKS;
+    use super::{LinuxPathProbe, entry_text, hard_linked};
     use crate::SysRoot;
 
-    /// A probe whose root no test reads.
+    /// The probe of this machine: the tests that read its disk read only what every test machine
+    /// has.
     fn probe() -> LinuxPathProbe {
         LinuxPathProbe::system()
     }
@@ -269,8 +296,8 @@ mod tests {
     fn a_read_held_past_the_deadline_answers_deadline_exceeded_and_is_left_to_its_thread() {
         let (release, released) = mpsc::sync_channel::<()>(0);
         let (ended, end) = mpsc::sync_channel(1);
-        let held = probe().on_disk("final_path", Deadline::after(Duration::from_millis(20)), {
-            move |_| {
+        let held = probe().on_disk("final_path", SHORT, {
+            move |_, _| {
                 let _released = released.recv();
                 let _ignored = ended.send(());
                 Ok(())
@@ -279,6 +306,106 @@ mod tests {
         assert_eq!(held, Err(PlatformError::DeadlineExceeded { call: "final_path" }));
         drop(release);
         assert_eq!(end.recv(), Ok(()), "the read went on, and ended once released");
+    }
+
+    /// A deadline no walk here comes near, unless it is held.
+    const LONG: Deadline = Deadline::after(Duration::from_secs(30));
+    /// The deadline of a call that waits: it passes whatever its length.
+    const SHORT: Deadline = Deadline::after(Duration::from_millis(20));
+    /// This crate's folder, a real one that every test machine can walk.
+    const CRATE: &str = env!("CARGO_MANIFEST_DIR");
+
+    /// The id of the mount that holds `path`.
+    fn mount_id(path: &str) -> u64 {
+        rustix::fs::statx(CWD, path, AtFlags::empty(), StatxFlags::MNT_ID).unwrap().stx_mnt_id
+    }
+
+    /// The answer past `call`'s deadline.
+    const fn past<T>(call: &'static str) -> Result<T, PlatformError> {
+        Err(PlatformError::DeadlineExceeded { call })
+    }
+
+    /// A read on the mount `mount`, held on one of `probe`'s threads until the release drops, by
+    /// a call with a deadline no thread's start comes near; it answers once the read has started.
+    fn hold(
+        probe: &LinuxPathProbe,
+        mount: u64,
+    ) -> (mpsc::SyncSender<()>, JoinHandle<Result<(), PlatformError>>) {
+        let (release, released) = mpsc::sync_channel::<()>(0);
+        let (to_test, started) = mpsc::sync_channel(1);
+        let probe = probe.clone();
+        let call = eileen_stdx::thread::spawn_named("held-call", move || {
+            probe.on_disk("final_path", LONG, move |_, walking| {
+                walking.on(mount, || {
+                    let _ignored = to_test.send(());
+                    let _released = released.recv();
+                    Ok(())
+                })
+            })
+        })
+        .unwrap();
+        started.recv().unwrap();
+        (release, call)
+    }
+
+    #[test]
+    fn a_walk_waits_in_its_turn_on_each_mount_it_reads_and_a_held_one_stalls_no_other() {
+        let probe = probe();
+        let walked = probe.final_path(CRATE, LONG);
+        assert!(matches!(&walked, Ok(found) if found.missing.is_empty()), "{walked:?}");
+        let (release, held) = hold(&probe, u64::MAX);
+        assert_eq!(probe.final_path(CRATE, LONG), walked, "a mount it does not read is no stall");
+        drop(release);
+        assert_eq!(held.join().unwrap(), Ok(()));
+
+        let (release, held) = hold(&probe, mount_id(CRATE));
+        assert_eq!(probe.final_path(CRATE, SHORT), past("final_path"), "its last lookup waits");
+        let process = probe.final_path("/proc/self/fd", LONG);
+        assert!(matches!(&process, Ok(found) if found.existing == "/"), "reads no mount");
+        drop(release);
+        assert_eq!(held.join().unwrap(), Ok(()));
+        assert_eq!(probe.final_path(CRATE, LONG), walked, "walked again once the read returns");
+    }
+
+    #[test]
+    fn the_reads_after_the_walk_wait_in_their_turn_on_the_files_mount() {
+        let probe = probe();
+        let mount = mount_id(CRATE);
+        let opened = || rustix::fs::open(CRATE, OFlags::PATH | OFlags::CLOEXEC, Mode::empty());
+        let (folder, file) = (opened().unwrap(), opened().unwrap());
+        let (release, held) = hold(&probe, mount);
+        let links = probe.on_disk("link_names", SHORT, move |_, w| hard_linked(&folder, mount, w));
+        assert_eq!(links, past("link_names"), "the link count waits for the mount");
+        let text = probe.on_disk("shortcut_target", SHORT, move |_, w| entry_text(&file, mount, w));
+        assert_eq!(text, past("shortcut_target"), "and the entry's text");
+        drop(release);
+        assert_eq!(held.join().unwrap(), Ok(()));
+
+        let folder = opened().unwrap();
+        let links = probe.on_disk("link_names", LONG, move |_, w| hard_linked(&folder, mount, w));
+        assert_eq!(links, Ok(false), "a folder's names are its own");
+        let file = opened().unwrap();
+        let text = probe.on_disk("shortcut_target", LONG, move |_, w| entry_text(&file, mount, w));
+        assert!(matches!(text, Err(PlatformError::Refused { .. })), "no entry: {text:?}");
+    }
+
+    #[test]
+    fn every_method_that_reads_the_disk_takes_a_place_under_the_cap_its_clones_share() {
+        let probe = probe();
+        // Each held read runs on a clone of the probe, which shares its places.
+        let held: Vec<_> = (0_u64..).take(MAX_WALKS).map(|mount| hold(&probe, mount)).collect();
+        assert_eq!(probe.final_path(CRATE, SHORT), past("final_path"), "no place left");
+        assert_eq!(probe.link_names(CRATE, SHORT), past("link_names"));
+        assert_eq!(probe.shortcut_target(CRATE, SHORT), past("shortcut_target"));
+        assert_eq!(probe.share("localhost", "x", SHORT), past("share"));
+        assert_eq!(probe.short_path(CRATE, SHORT), past("short_path"), "it walks the path");
+        assert_eq!(probe.full_path("/a/./b"), Ok("/a/b".to_owned()), "it reads no disk");
+
+        for (release, call) in held {
+            drop(release);
+            assert_eq!(call.join().unwrap(), Ok(()));
+        }
+        assert_eq!(probe.share("localhost", "x", LONG), Ok(ShareKind::OtherShare), "a place anew");
     }
 
     /// `short_path` of an absolute path walks the disk, so `it::paths` checks it over a tree of

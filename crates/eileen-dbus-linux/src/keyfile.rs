@@ -113,27 +113,36 @@ fn is_group_name(name: &str) -> bool {
 /// kept as written.
 #[must_use]
 pub fn unescape(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
+    unescaped(raw).collect()
+}
+
+/// [`unescape`]'s characters one at a time, so that a reader that needs only the first few, as
+/// the app index's name cleaner, stops there.
+pub fn unescaped(raw: &str) -> impl Iterator<Item = char> + '_ {
     let mut chars = raw.chars();
-    while let Some(c) = chars.next() {
+    // The character after a backslash whose escape is unknown, kept after the backslash.
+    let mut pending = None;
+    std::iter::from_fn(move || {
+        if let Some(c) = pending.take() {
+            return Some(c);
+        }
+        let c = chars.next()?;
         if c != '\\' {
-            out.push(c);
-            continue;
+            return Some(c);
         }
-        match chars.next() {
-            Some('s') => out.push(' '),
-            Some('n') => out.push('\n'),
-            Some('t') => out.push('\t'),
-            Some('r') => out.push('\r'),
+        Some(match chars.next() {
+            Some('s') => ' ',
+            Some('n') => '\n',
+            Some('t') => '\t',
+            Some('r') => '\r',
             // An escaped backslash, or a lone one at the end, is one backslash.
-            Some('\\') | None => out.push('\\'),
+            Some('\\') | None => '\\',
             Some(other) => {
-                out.push('\\');
-                out.push(other);
+                pending = Some(other);
+                '\\'
             }
-        }
-    }
-    out
+        })
+    })
 }
 
 /// Splits a list value at its unescaped semicolons (`\;` is a semicolon inside an item),
@@ -219,7 +228,9 @@ pub fn localized<'l>(lines: &'l [Line], key: &str, locales: &[String]) -> Option
 mod tests {
     use proptest::prelude::*;
 
-    use super::{Keys, list, locale_keys, localized, messages_locale, parse, parse_keys, unescape};
+    use super::{
+        Keys, list, locale_keys, localized, messages_locale, parse, parse_keys, unescape, unescaped,
+    };
 
     const FILE: &str = "# A comment\n[Desktop Entry]\nType=Application\nName=Calculator\n\
                         Name[de]=Taschenrechner\nName[pt_BR]=Calculadora\n  Exec = gnome-calculator\n\
@@ -294,6 +305,9 @@ mod tests {
     fn escapes_and_lists_resolve() {
         assert_eq!(unescape(r"Foo\sBar\\Baz\tTab"), "Foo Bar\\Baz\tTab", "escapes");
         assert_eq!(unescape(r"keep\x"), r"keep\x", "an unknown escape is kept");
+        assert_eq!(unescape(r"end\"), r"end\", "a lone backslash at the end is kept");
+        let first: String = unescaped(r"a\sb\qc").take(4).collect();
+        assert_eq!(first, r"a b\", "one character at a time");
         assert_eq!(
             list(r"calc;math\;sums;;arithmetic;"),
             ["calc", "math;sums", "arithmetic"],

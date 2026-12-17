@@ -24,7 +24,7 @@
 //! - The traits (`eileen-platform`, WP0) and the facts' shapes (`eileen-contracts::machine`).
 //! - The plan that reads the facts (`eileen_core::fit`, WP1); the runtime's sampler and path
 //!   classifier (WP2); the build guard's memory readings (WP0); the audio endpoints.
-//! - `eileen-dbus-linux`'s D-Bus plumbing and the path probe's reads: [`DbusError`] (re-exported),
+//! - `eileen-dbus-linux`'s D-Bus plumbing and the probes' file reads: [`DbusError`] (re-exported),
 //!   the buses, the bridge, name owners, portal requests, stream helpers, `bounded` and `keyfile`.
 //!
 //! # Invariants
@@ -84,7 +84,6 @@
 
 mod adapters;
 mod autostart;
-mod bounded;
 mod component;
 mod cpu;
 mod disk;
