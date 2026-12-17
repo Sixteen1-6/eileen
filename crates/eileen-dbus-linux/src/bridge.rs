@@ -34,10 +34,10 @@ use reply::Outcome;
 
 /// The deadline of a trait method that takes none: [`METHOD_TIMEOUT`] plus half a second. A job
 /// that makes one call then fails on its connection's own timeout, whose error names the D-Bus
-/// call, before the bridge gives up on the job as a whole, provided connecting was quick.
-/// Connecting has no timeout: zbus 6.5, as 5.19 before it, bounds neither the SASL handshake nor
-/// the `Hello` reply it reads within it, so a bus that accepts and never answers holds the job to
-/// this deadline.
+/// call, before the bridge gives up on the job as a whole, provided connecting was quick. A
+/// connect is bounded by [`METHOD_TIMEOUT`] too ([`crate::session_bus`]), its SASL handshake and
+/// `Hello` included, which zbus does not bound, so a bus that accepts and never answers fails the
+/// job's connect half a second before this deadline, `DeadlineExceeded` naming the bus.
 pub const DEFAULT_DEADLINE: Deadline =
     Deadline::after(METHOD_TIMEOUT.saturating_add(Duration::from_millis(500)));
 
@@ -393,7 +393,9 @@ impl Lazy {
     }
 
     /// The open connection, made now if there is none or it has closed. The lock is held while
-    /// connecting, so jobs that ask at once share one connection.
+    /// connecting, so jobs that ask at once share one connection, and a bus that never finishes
+    /// connecting holds it for at most the connect's bound, [`METHOD_TIMEOUT`], or until the job
+    /// that connects is cancelled: then the next job in line connects anew.
     async fn get(&self) -> Result<zbus::Connection, DbusError> {
         let mut connection = self.connection.lock().await;
         if let Some(open) = connection.as_ref().filter(|open| !open.is_closed()) {
@@ -417,7 +419,8 @@ enum Source {
 }
 
 impl Source {
-    /// A new connection to the bus, with [`METHOD_TIMEOUT`].
+    /// A new connection to the bus, connected within [`METHOD_TIMEOUT`] and with it as its
+    /// method timeout.
     async fn connect(&self) -> Result<zbus::Connection, DbusError> {
         match self {
             Self::Session => crate::session_bus().await,
