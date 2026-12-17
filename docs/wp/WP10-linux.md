@@ -224,6 +224,11 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   unit and property tests of the clock and of the `stat` and `sock_diag` answer parsers, whose
   property tests feed them any bytes. It advances acceptance 3 by another of slice S1's
   preconditions (Acceptance records, below).
+- `wp10/shortcuts-backend-restart` (fix): the GlobalShortcuts holder follows the owners of
+  GNOME's and KDE's portal backend names too, since xdg-desktop-portal 1.18 to 1.21 keeps a
+  session whose backend restarted, dead, and sends its client no `Closed`; when either name
+  loses its owner, the holder closes the dead session and binds the set again in a new one,
+  once per restart, reporting the answer as `ShortcutsBound`. Advances no acceptance item.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -537,11 +542,14 @@ the user's later changes, on 2026-12-13. Still open:
 - `lint-repo` check 14 for tests that start a process: the private bus's `dbus-daemon` in
   `crates/eileen-dbus-linux/src/testing.rs` (the 2 problems `main` reports) and #94's copy of its
   test binary wait for the owner's answer on #113.
-- The GlobalShortcuts holder (#107, #199): section 3's fallback on Ubuntu 24.04 (GNOME custom
-  shortcuts that run `eileen ctl`); a restart of the desktop's portal backend alone
-  (`xdg-desktop-portal-gnome`), which the holder does not see, since it follows only
-  `org.freedesktop.portal.Desktop` (#199 follows that name and `ShortcutsChanged`); and
-  `PhysicalActivity`, which `watch_input` never sends, since no source of it is chosen yet.
+- The GlobalShortcuts holder (#107, #199, `wp10/shortcuts-backend-restart`): section 3's
+  fallback on Ubuntu 24.04 (GNOME custom shortcuts that run `eileen ctl`); a restart of a
+  portal backend other than GNOME's or KDE's that serves GlobalShortcuts, such as Hyprland's,
+  which the holder does not see, since it follows only those two backends' names beside
+  `org.freedesktop.portal.Desktop`; a check of a backend's restart on a real desktop, where the
+  new session's call is to start a backend that has gone again (read in the sources; the
+  private bus starts nothing); and `PhysicalActivity`, which `watch_input` never sends, since
+  no source of it is chosen yet.
 - The tray (#110, #122): a watcher that never answers keeps the holder's registration under way
   for its connection's method timeout, and each `set_tray` meanwhile spends half its deadline
   before it answers `Unavailable`; and a watcher that never answered, or refused the first
@@ -1204,6 +1212,13 @@ one. Three more:
 - GNOME's GlobalShortcuts portal is not a key's state: `Activated` repeats while a key is held,
   and no `Deactivated` comes for a key let go after one of its chord's modifiers (LINUX.md section
   3, from #93). Hold-to-talk on GNOME cannot rely on the release.
+- xdg-desktop-portal 1.18.4 to 1.21.2 keeps a session whose backend restarted, and its client
+  hears nothing: the session hears only the backend session's own `Closed` (`src/session.c`,
+  `src/xdp-session.c` from 1.20.0), and xdg-desktop-portal-gnome 48 to 50 and
+  xdg-desktop-portal-kde 5.27 and 6.3 send none as they exit; GNOME's quits its main loop on
+  losing its name, and KDE's sessions close only when asked. Read in the sources on
+  2026-12-17; the shortcuts holder follows the backends' names for it
+  (`wp10/shortcuts-backend-restart`).
 - On 2026-10-26 `cargo deny --locked check` failed on `main`'s lock, which was green on
   2026-10-25: four RustSec advisories had their ids assigned that day, RUSTSEC-2026-0391, -0398,
   -0403 and -0410, against `zstd` 0.13.3, `zstd-safe` 7.3.0 and `zstd-sys` 2.1.1, which `zip`
