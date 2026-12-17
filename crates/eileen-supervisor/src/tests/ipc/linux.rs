@@ -225,6 +225,9 @@ fn a_server_between_its_bind_and_its_listen_holds_the_name() {
         let socket = rustix::net::socket(AddressFamily::UNIX, SocketType::STREAM, None).unwrap();
         rustix::net::bind(&socket, &SocketAddrUnix::new(path.as_path()).unwrap()).unwrap();
         let bound = fs::symlink_metadata(&path).unwrap().ino();
+        // A second name for the socket's file, outside the folder, keeps its inode in use once
+        // the file at the name is removed, so a new file at the name never gets its number.
+        fs::hard_link(&path, runtime.0.join("first-socket")).unwrap();
 
         assert!(
             matches!(PipeServer::bind_in(&runtime.0, NAME, None), Err(IpcError::NameTaken { .. })),
