@@ -187,6 +187,16 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   and its `OpenURI` portal (run 49992806175), where CI's `RecentSources` stage runs again;
   `LinuxApps` answers `NotFound` for an app uninstalled since its last index. On
   `wp10/recent-watch`'s `watch` the three watch cases judge `LinuxRecent`, which keeps them.
+- `wp10/shell-linux-component` (feature): `eileen_shell_linux::component` and `ShellConfig`,
+  the shell's component for `eileen run` (BUILD.md section 3.3.15), as `eileen-shell-win` has
+  one. It claims `EffectFamily::Notify` and shows each toast through `Notifier` on the bridge,
+  from a named thread of its own, each within the config's deadline; a toast the server refuses,
+  one past its deadline and one with no server are dropped, since `Effect::Notify` has no
+  answer. Without a session bus at start it runs on idle; at shutdown or the source's close it
+  stops the toast under way, drops its bridge handle and ends with `Ok`. It sends no input: the
+  tray, the hotkeys, notification actions and mute wait for the owner (Findings for other
+  packages). `eileen-cli` does not start it yet. Advances acceptance 3 by a step of the wiring,
+  none to done.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -498,7 +508,13 @@ the user's later changes, on 2026-12-13. Still open:
 - For the owner, from #107 and #110: a hotkey's press and a tray choice carry no device on Linux
   (any program on the session bus can send dbusmenu an `Event`), so they cannot meet BUILD.md
   sections 2.5 and 2.9's rule for approve, deny and unmute; and `ShellHost` has no way to return
-  a press or a tray click to the core on any OS (section 3.4).
+  a press or a tray click to the core on any OS (section 3.4). The shell component
+  (`wp10/shell-linux-component`) therefore sends no input at all (Findings for other packages).
+- The shell component (`wp10/shell-linux-component`): `eileen-cli` does not start it yet, which
+  an amendment to WP2's `wiring.rs` does; it asks for the session bus once, at start, so a bus
+  that comes up later waits for the next run; it reads the server's capabilities for every
+  toast, as `LinuxShell::toast` does; and a toast that finds its queue of 16 full, while a
+  server holds each toast to its deadline, is dropped unlogged.
 - The AT-SPI2 client (#87): its connect is unbounded. `accessibility_bus` connects through
   `eileen_dbus_linux::bus_at_within(&address, BUS, call_timeout)`, which refuses an address that
   is not a Unix socket's and gives the connection `call_timeout` as its method timeout, but
@@ -751,11 +767,17 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     the shortcuts against GNOME 50, and slice S1 itself, which has not passed on any OS (WP2's
     acceptance 1).
   - Advanced by: the drafts #94 and #112 (`Grounding` and `Automation` on AT-SPI2), neither of
-    which makes the slice pass; and `wp10/ipc-linux-pipes` (#456), the Linux
-    transport of the speech and dispatcher pipes, one of the slice's preconditions on Linux,
-    shown by its 18 tests in `eileen-supervisor` (`tests::ipc::linux` and `ipc::linux::tests`,
-    passing on Ubuntu 24.04 under WSL2). The caller checks on Linux, the audio and the rest of
-    the slice remain, so the item stays open.
+    which makes the slice pass; `wp10/ipc-linux-pipes` (#456), the Linux transport of the speech and
+    dispatcher pipes, one of the slice's preconditions on Linux, shown by its 18 tests in
+    `eileen-supervisor` (`tests::ipc::linux` and `ipc::linux::tests`, passing on Ubuntu 24.04 under
+    WSL2); and `wp10/shell-linux-component`, the first step of the core process's wiring: the
+    shell's component that `eileen run` starts, showing toasts only, tested as the runtime drives it
+    against a fake notification server on the private bus
+    (`eileen-shell-linux::it::shell_component`, six tests: a toast shown, one refused, one past its
+    deadline, a full queue that drops toasts, no session bus, shutdown and a closed source). The
+    caller checks on Linux, the audio and the rest of the slice remain, so the item stays open;
+    `eileen-cli` does not start the shell component yet, and the slice's tray and mute wait for the
+    owner (Findings for other packages).
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: the three targets' corpora replay on Linux in `logic-linux`
     (`eileen-shell-linux::it::fuzz_corpus::linux_mountinfo_corpus_replays`,
@@ -977,6 +999,18 @@ the paragraph above calls for:
     literal name as a redirection target on both OSes (`/dev/null`, `NUL`), applied before any
     probe, would remove that cost; it changes section 2.12, so it is an amendment for the owner
     to weigh, and until then Linux pays it knowingly.
+
+For the owner, from `wp10/shell-linux-component`, the shell's component for `eileen run` on
+Linux: it shows toasts, and leaves out the tray, the hotkeys, the dictation key, notification
+actions and mute. Each of them would reach the core as an input (`Input::User`: `SetMute`,
+`ToggleMute`, `Approve`, `Deny`, `DictationKey`), and BUILD.md sections 2.5 and 2.9 count
+approve, deny and unmute only when they came from a device, which nothing on Linux shows: any
+program on the session bus can call the tray menu's `Event` or the tray item's `Activate`, a
+`GlobalShortcuts` press names no device, and input injected through libei fires a shortcut as a
+keyboard does. So the component sends no input at all, and nothing on Linux is a way to unmute.
+What the rule's Linux form is, which of these inputs may then reach the core and from which
+source, is the owner's decision; `ShellHost` also has no way to hand a press or a click to the
+core on any OS yet (Still open, above).
 
 For WP2, from `LinuxPathProbe` (#298): `FakePathProbe` applies Windows' rules of form
 (`path_fully_qualified`, `path_allow_listed`) to every path, so it refuses `/home/u/job/x`, and

@@ -17,7 +17,7 @@
 //!   logind ([`SessionLock`]), keeping the session awake ([`LinuxPowerRequest`]), toasts
 //!   ([`Notifier`], [`NotificationEvents`]), global shortcuts from the `GlobalShortcuts` portal
 //!   ([`ShortcutsSession`], [`ShortcutEvents`], [`trigger_of_chord`]) and the tray's item and
-//!   menu ([`TraySettings`]).
+//!   menu ([`TraySettings`]); and the shell's [`component()`] for `eileen run`, showing toasts.
 //!
 //! # Does not own
 //!
@@ -46,11 +46,11 @@
 //!
 //! # Boundaries
 //!
-//! - May depend on `eileen-platform`, `eileen-contracts` (the facts, `Toast`, `WallTime`),
-//!   `eileen-dbus-linux` (D-Bus, the bridge, bounded reads), `eileen-stdx` (the clock), `zbus`,
-//!   `tokio` (the portal's deadline, the holder tasks), `rustix` (`statvfs`, open flags, `openat2`,
-//!   `statx`, `readlinkat`) and `thiserror`. Only Linux's composition root and the fuzz workspace
-//!   may use it. No wire types.
+//! - May depend on `eileen-platform`, `eileen-contracts` (the facts, `Toast`, `WallTime`, the
+//!   `Component` port), `eileen-dbus-linux` (D-Bus, the bridge, bounded reads), `eileen-stdx` (the
+//!   clock, named threads), `zbus`, `tokio` (the portal's deadline, the holder tasks, the
+//!   component's channels), `rustix` (`statvfs`, open flags, `openat2`, `statx`, `readlinkat`) and
+//!   `thiserror`. Only Linux's composition root and the fuzz workspace may use it. No wire types.
 //!
 //! # Testing
 //!
@@ -60,8 +60,8 @@
 //!   three), live tests of this machine, and the autostart entry, the zone and the path probe (with
 //!   recorded `mountinfo`) over real trees a guard removes. D-Bus clients run on fakes on
 //!   `eileen-dbus-linux`'s private bus (feature `private-bus`, tests only) in paused time, and
-//!   [`LinuxShell`], its `ShellHost` suite (also on the fake) and the probe's `watch` over
-//!   `Bridge::on_private_bus`; the desktop lane runs them on real buses, the facts within 200 ms.
+//!   [`LinuxShell`], its `ShellHost` suite (also on the fake), `watch` and [`component()`] on a
+//!   bridge to it; the desktop lane runs all but the last on real buses, the facts within 200 ms.
 //! - A bug here starts as a machine panel line or spoken hour the PC does not explain, a call the
 //!   desktop does not honour, or a path classified under a name the kernel does not give it.
 //!
@@ -71,8 +71,8 @@
 //!
 //! # Logs and tracing
 //!
-//! - None yet. A keep-awake holder that missed and a refused path's reason are the first things a
-//!   span should carry.
+//! - None yet: neither the clients, the trait implementations nor the component log. A keep-awake
+//!   holder that missed and a refused path's reason are the first things a span should carry.
 //!
 //! # Do not change without a decision record
 //!
@@ -85,6 +85,7 @@
 mod adapters;
 mod autostart;
 mod bounded;
+mod component;
 mod cpu;
 mod disk;
 mod error;
@@ -111,6 +112,7 @@ mod upower;
 pub mod zone;
 
 pub use autostart::{default_autostart_dir, set_run_at_sign_in};
+pub use component::{COMPONENT_STOP_WAIT, ShellConfig, component};
 pub use disk::{Volume, read_volume};
 pub use eileen_dbus_linux::DbusError;
 pub use error::{AutostartError, ReadError};
