@@ -3,69 +3,65 @@
 //! `String`, so that the name the HUD shows, a speech engine reads and the app-name scorer
 //! matches reads the same to each, on one line and within a bound.
 //!
-//! [`clean`] takes the `Name` value the locales pick, its escapes resolved, and:
+//! [`clean`] reads the `Name` value the locales pick, resolving its escapes as it goes, and:
 //!
 //! - turns whitespace (Unicode's `White_Space`, which `char::is_whitespace` reads: the ASCII
 //!   blanks, U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F and
-//!   U+3000) into spaces, each run one space and none at either end, so a name is one line;
+//!   U+3000) and the braille blank U+2800, which shows as one, into spaces, each run one space
+//!   and none at either end, so a name is one line;
 //! - drops every other control character (general category Cc: U+0000 to U+001F and U+007F to
 //!   U+009F);
-//! - drops every format character (general category Cf, [`FORMAT`] as of Unicode 16.0), each of
-//!   which changes how the text around it shows or reads, or hides text from a reader: the soft
-//!   hyphen U+00AD; the direction marks U+061C, U+200E and U+200F, the embeddings and overrides
-//!   U+202A to U+202E and the isolates U+2066 to U+2069; the zero width space U+200B, the word
-//!   joiner and invisible operators U+2060 to U+2064 and the byte order mark U+FEFF; the
-//!   deprecated shaping controls U+206A to U+206F; the signs that span the digits after them
-//!   (U+0600 to U+0605, U+06DD, U+070F, U+0890, U+0891, U+08E2, U+110BD and U+110CD); the
-//!   Mongolian vowel separator U+180E; the interlinear annotation marks U+FFF9 to U+FFFB; the
-//!   Egyptian hieroglyph, shorthand and musical format controls (U+13430 to U+1343F, U+1BCA0 to
+//! - drops every format character (general category Cf, [`FORMAT`]), each of which changes how
+//!   the text around it shows or reads, or hides text from a reader: the soft hyphen U+00AD;
+//!   the direction marks U+061C, U+200E and U+200F, the embeddings and overrides U+202A to
+//!   U+202E and the isolates U+2066 to U+2069; the zero width space U+200B, the word joiner
+//!   and invisible operators U+2060 to U+2064 and the byte order mark U+FEFF; the deprecated
+//!   shaping controls U+206A to U+206F; the signs that span the digits after them (U+0600 to
+//!   U+0605, U+06DD, U+070F, U+0890, U+0891, U+08E2, U+110BD and U+110CD); the Mongolian vowel
+//!   separator U+180E; the interlinear annotation marks U+FFF9 to U+FFFB; the Egyptian
+//!   hieroglyph, shorthand and musical format controls (U+13430 to U+1343F, U+1BCA0 to
 //!   U+1BCA3, U+1D173 to U+1D17A); and the tags U+E0001 and U+E0020 to U+E007F;
-//! - but keeps the zero width non-joiner U+200C and joiner U+200D, Cf too, where they join:
-//!   right between two characters that are neither ASCII, nor whitespace, nor a joiner, once the
-//!   characters above are dropped, as in an emoji sequence, Persian's non-joiner or an Indic
-//!   conjunct. No ASCII text needs one, so a joiner inside a Latin word, at an end, beside a
-//!   space or beside another joiner joins nothing, and is dropped;
+//! - drops every other default ignorable code point ([`IGNORABLE`]), which a renderer shows
+//!   nothing for: the Hangul fillers U+115F, U+1160, U+3164 and U+FFA0, the combining grapheme
+//!   joiner U+034F, the Khmer inherent vowels U+17B4 and U+17B5, and the unassigned ones;
+//! - but keeps a variation selector ([`VARIATION_SELECTORS`]) right after a character outside
+//!   ASCII that the name keeps, one at most, so an emoji keeps its colour form and an ideograph
+//!   its variant, and no run of them hides text in a name;
+//! - and keeps the zero width non-joiner U+200C and joiner U+200D, Cf too, only where Unicode
+//!   gives them a job, between two characters the name keeps, the second outside ASCII: either
+//!   joiner after a virama ([`VIRAMAS`]), for a conjunct's form, and the non-joiner between two
+//!   characters of a script whose letters join ([`JOINING_SCRIPTS`]), as RFC 5892's rules for
+//!   the joiners have them; and the joiner of an emoji sequence, after a pictograph
+//!   ([`PICTOGRAPHS`]), an emoji modifier or U+FE0F after a pictograph, and before a pictograph
+//!   (UAX #29's rule GB11). Anywhere else, as inside a Latin, Cyrillic or Chinese word, at an
+//!   end, beside a space or beside another joiner, a joiner joins nothing, and is dropped;
 //! - and keeps at most [`MAX_NAME_CHARS`], 256 characters, cut at a character boundary, and
 //!   drops the joiner or space a cut leaves at the end. A Windows app's display name holds 1 to
 //!   256 characters (the app manifest's `uap:VisualElements`), so the trait's names have one
-//!   bound on both OSes, and a name costs the index no more than that, however much of its
-//!   1 MiB an entry gives it. It reads the value only until the name is full.
+//!   bound on both OSes. [`clean`] stops reading once the name is full, so making a name costs
+//!   no more than that, however much of its 1 MiB an entry gives it, which the parsed entry
+//!   holds as written.
 //!
 //! A name nothing is left of is no name: its entry is not an application entry, so it does not
 //! decide its desktop file ID, as an entry without a `Name` does not. What stays is every
-//! letter, mark, number, punctuation mark and symbol, private-use characters, and those of other
-//! categories that show nothing, such as the Hangul fillers (Lo), the combining grapheme joiner
-//! U+034F and the variation selectors (Mn), which emoji need. The rule drops more than
-//! `eileen_contracts::desktop::sanitize`, which keeps line breaks, tabs, the zero width space
-//! and every joiner, for screen text.
+//! letter, mark, number, punctuation mark and symbol, and private-use characters; a name of
+//! combining marks alone stays, since a renderer shows them, on a dotted circle when nothing
+//! carries them. The rule drops more than `eileen_contracts::desktop::sanitize`, which keeps
+//! line breaks, tabs, the zero width space and every joiner, for screen text.
+
+mod tables;
+
+use tables::{FORMAT, IGNORABLE, JOINING_SCRIPTS, PICTOGRAPHS, VARIATION_SELECTORS, VIRAMAS};
 
 /// The most characters a name keeps; the module's doc says why 256.
 pub(crate) const MAX_NAME_CHARS: usize = 256;
 
-/// Unicode's general category Cf (format), as of Unicode 16.0: inclusive ranges, in order.
-const FORMAT: [(char, char); 21] = [
-    ('\u{ad}', '\u{ad}'),       // soft hyphen
-    ('\u{600}', '\u{605}'),     // Arabic signs that span the digits after them
-    ('\u{61c}', '\u{61c}'),     // Arabic letter mark
-    ('\u{6dd}', '\u{6dd}'),     // Arabic end of ayah
-    ('\u{70f}', '\u{70f}'),     // Syriac abbreviation mark
-    ('\u{890}', '\u{891}'),     // Arabic pound and piastre marks above
-    ('\u{8e2}', '\u{8e2}'),     // Arabic disputed end of ayah
-    ('\u{180e}', '\u{180e}'),   // Mongolian vowel separator
-    ('\u{200b}', '\u{200f}'),   // zero width space, non-joiner and joiner; LRM, RLM
-    ('\u{202a}', '\u{202e}'),   // embeddings, pop directional formatting, overrides
-    ('\u{2060}', '\u{2064}'),   // word joiner, invisible operators
-    ('\u{2066}', '\u{206f}'),   // isolates; deprecated shaping controls
-    ('\u{feff}', '\u{feff}'),   // byte order mark
-    ('\u{fff9}', '\u{fffb}'),   // interlinear annotation marks
-    ('\u{110bd}', '\u{110bd}'), // Kaithi number sign
-    ('\u{110cd}', '\u{110cd}'), // Kaithi number sign above
-    ('\u{13430}', '\u{1343f}'), // Egyptian hieroglyph format controls
-    ('\u{1bca0}', '\u{1bca3}'), // shorthand format controls
-    ('\u{1d173}', '\u{1d17a}'), // musical symbol format controls
-    ('\u{e0001}', '\u{e0001}'), // language tag
-    ('\u{e0020}', '\u{e007f}'), // tags
-];
+/// The zero width non-joiner.
+const ZWNJ: char = '\u{200c}';
+/// The zero width joiner.
+const ZWJ: char = '\u{200d}';
+/// The variation selector that asks for an emoji's colour form.
+const EMOJI_FORM: char = '\u{fe0f}';
 
 /// What comes between the last character a name kept and the next one.
 #[derive(Clone, Copy)]
@@ -74,92 +70,149 @@ enum Between {
     Nothing,
     /// A run of whitespace, which becomes one space.
     Space,
-    /// A joiner after a character that joins, kept if the next character joins too.
+    /// A joiner right after a kept character, kept if the next character gives it a job.
     Joiner(char),
 }
 
-/// `raw`, a `Name` value with its escapes resolved, cleaned by the module's rule; `None` when
-/// nothing is left of it.
-pub(crate) fn clean(raw: &str) -> Option<String> {
+/// `raw`, a `Name` value's characters with its escapes resolved, cleaned by the module's rule;
+/// `None` when nothing is left of it. It reads `raw` only until the name is full.
+pub(crate) fn clean(raw: impl IntoIterator<Item = char>) -> Option<String> {
     let mut name = String::new();
     let mut kept = 0_usize;
     let mut between = Between::Nothing;
-    // The character before, among those not dropped at once.
-    let mut before: Option<char> = None;
-    for c in raw.chars().filter(|&c| !dropped(c)) {
-        if c.is_whitespace() {
+    for c in raw.into_iter().filter(|&c| !dropped(c)) {
+        if is_blank(c) {
             if kept > 0 {
                 between = Between::Space;
             }
-        } else if is_joiner(c) {
+            continue;
+        }
+        if is_joiner(c) {
             between = match between {
-                Between::Nothing if before.is_some_and(joins) => Between::Joiner(c),
-                // A joiner after a joiner: neither joins anything. One after a character that does
-                // not join joins nothing either.
+                Between::Nothing if kept > 0 => Between::Joiner(c),
+                // A joiner at the start, or after a joiner: neither joins anything.
                 Between::Joiner(_) | Between::Nothing => Between::Nothing,
                 Between::Space => Between::Space,
             };
-        } else {
-            let lead = match between {
-                Between::Space => Some(' '),
-                Between::Joiner(joiner) if joins(c) => Some(joiner),
-                Between::Nothing | Between::Joiner(_) => None,
-            };
-            let needed = 1 + usize::from(lead.is_some());
-            // A cut between `lead` and `c` would leave `lead` at the end, so both go.
-            if kept + needed > MAX_NAME_CHARS {
-                break;
-            }
-            name.extend(lead);
-            name.push(c);
-            kept += needed;
-            between = Between::Nothing;
+            continue;
         }
-        before = Some(c);
+        if is_variation_selector(c) && !(matches!(between, Between::Nothing) && selects(&name)) {
+            continue;
+        }
+        let lead = match between {
+            Between::Space => Some(' '),
+            Between::Joiner(joiner) if joined(&name, joiner, c) => Some(joiner),
+            Between::Nothing | Between::Joiner(_) => None,
+        };
+        let needed = 1 + usize::from(lead.is_some());
+        // A cut between `lead` and `c` would leave `lead` at the end, so both go.
+        if kept + needed > MAX_NAME_CHARS {
+            break;
+        }
+        name.extend(lead);
+        name.push(c);
+        kept += needed;
+        between = Between::Nothing;
     }
     (kept > 0).then_some(name)
 }
 
 /// Whether `name` is what [`clean`] gives: not empty, at most [`MAX_NAME_CHARS`] characters,
-/// no control character, no whitespace but single spaces inside it, and no format character
-/// but a joiner between two characters that join.
+/// no control or default ignorable character, no whitespace but single spaces inside it, no
+/// variation selector but one right after a character outside ASCII, and no format character
+/// but a joiner with a job.
 pub(crate) fn is_clean(name: &str) -> bool {
-    let chars: Vec<char> = name.chars().collect();
+    let chars: Vec<(usize, char)> = name.char_indices().collect();
     let fits = !chars.is_empty() && chars.len() <= MAX_NAME_CHARS;
-    fits && chars.iter().enumerate().all(|(at, &c)| {
-        let before = at.checked_sub(1).and_then(|before| chars.get(before)).copied();
-        let after = chars.get(at + 1).copied();
-        if c.is_whitespace() {
+    fits && chars.iter().enumerate().all(|(at, &(offset, c))| {
+        let before = at.checked_sub(1).and_then(|before| chars.get(before)).map(|&(_, c)| c);
+        let after = chars.get(at + 1).map(|&(_, c)| c);
+        let kept = name.get(..offset).unwrap_or_default();
+        if is_blank(c) {
             let word = |side: Option<char>| side.is_some_and(|side| side != ' ');
             c == ' ' && word(before) && word(after)
-        } else if is_format(c) {
-            is_joiner(c) && before.is_some_and(joins) && after.is_some_and(joins)
+        } else if is_joiner(c) {
+            after.is_some_and(|after| joined(kept, c, after))
+        } else if is_variation_selector(c) {
+            selects(kept)
         } else {
-            !c.is_control()
+            !dropped(c)
         }
     })
 }
 
 /// Whether `c` is a format character, general category Cf ([`FORMAT`]).
 pub(crate) fn is_format(c: char) -> bool {
-    !c.is_ascii() && FORMAT.iter().any(|&(low, high)| (low..=high).contains(&c))
+    !c.is_ascii() && within(&FORMAT, c)
 }
 
-/// Whether [`clean`] drops `c` before it looks at whitespace and joiners: a control character
-/// that is not whitespace, or a format character that is not a joiner.
+/// Whether [`clean`] drops `c` wherever it stands: a control character that is not whitespace,
+/// or a format or default ignorable character that is neither a joiner nor a variation
+/// selector.
 fn dropped(c: char) -> bool {
-    (c.is_control() && !c.is_whitespace()) || (is_format(c) && !is_joiner(c))
+    let ignorable = is_format(c) || (!c.is_ascii() && within(&IGNORABLE, c));
+    (c.is_control() && !c.is_whitespace())
+        || (ignorable && !is_joiner(c) && !is_variation_selector(c))
+}
+
+/// Whitespace, and the braille blank, which shows as a space.
+const fn is_blank(c: char) -> bool {
+    c.is_whitespace() || c == '\u{2800}'
 }
 
 /// The zero width non-joiner and joiner.
 const fn is_joiner(c: char) -> bool {
-    matches!(c, '\u{200c}' | '\u{200d}')
+    matches!(c, ZWNJ | ZWJ)
 }
 
-/// Whether `c` may stand on either side of a joiner that stays: neither ASCII, nor whitespace,
-/// nor a joiner. Controls and the other format characters are dropped before it is asked.
-const fn joins(c: char) -> bool {
-    !c.is_ascii() && !c.is_whitespace() && !is_joiner(c)
+/// Whether `c` is a variation selector ([`VARIATION_SELECTORS`]).
+fn is_variation_selector(c: char) -> bool {
+    !c.is_ascii() && within(&VARIATION_SELECTORS, c)
+}
+
+/// Whether a variation selector may follow `kept`, what a name holds so far: it ends in a
+/// character outside ASCII that is no space, joiner or variation selector.
+fn selects(kept: &str) -> bool {
+    kept.chars().next_back().is_some_and(|last| {
+        !last.is_ascii() && !is_blank(last) && !is_joiner(last) && !is_variation_selector(last)
+    })
+}
+
+/// Whether `joiner`, after `kept`, what a name holds so far, and before `after`, has a job: the
+/// module's doc lists them.
+fn joined(kept: &str, joiner: char, after: char) -> bool {
+    let mut back = kept.chars().rev();
+    let Some(before) = back.next() else {
+        return false;
+    };
+    let shows = |c: char| !is_blank(c) && !is_joiner(c) && !is_variation_selector(c);
+    if after.is_ascii() || !shows(after) || is_blank(before) || is_joiner(before) {
+        return false;
+    }
+    let pictograph = |c: char| within(&PICTOGRAPHS, c);
+    let emoji = joiner == ZWJ
+        && pictograph(after)
+        && (pictograph(before)
+            || matches!(before, '\u{1f3fb}'..='\u{1f3ff}')
+            || (before == EMOJI_FORM && back.next().is_some_and(pictograph)));
+    let cursive =
+        joiner == ZWNJ && within(&JOINING_SCRIPTS, before) && within(&JOINING_SCRIPTS, after);
+    within(&VIRAMAS, before) || cursive || emoji
+}
+
+/// Whether `c` is in `table`, inclusive ranges in order.
+fn within(table: &[(char, char)], c: char) -> bool {
+    table
+        .binary_search_by(|&(low, high)| {
+            if high < c {
+                std::cmp::Ordering::Less
+            } else if low > c {
+                std::cmp::Ordering::Greater
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+        .is_ok()
 }
 
 #[cfg(test)]
@@ -168,10 +221,34 @@ mod tests {
     use proptest::sample::Index;
     use proptest::string::string_regex;
 
-    use super::{FORMAT, MAX_NAME_CHARS, clean, is_clean, is_format};
+    use super::{
+        FORMAT, IGNORABLE, JOINING_SCRIPTS, MAX_NAME_CHARS, PICTOGRAPHS, VARIATION_SELECTORS,
+        VIRAMAS, is_clean, is_format, within,
+    };
 
     /// A woman, the zero width joiner and a laptop: the emoji "woman technologist".
     const TECHNOLOGIST: &str = "\u{1f469}\u{200d}\u{1f4bb}";
+
+    /// Any character no rule changes, outside ASCII.
+    const OUTSIDE_ASCII: &str =
+        "[^\\x00-\\x7f\\p{Cc}\\p{Cf}\\p{Default_Ignorable_Code_Point}\\s\\x{2800}]";
+
+    /// The letters of the scripts whose letters join, but their presentation forms and the
+    /// Arabic mathematical letters, which stand outside the scripts' blocks.
+    const JOINING_LETTERS: &str = "[\\p{L}&&[\\p{Arabic}\\p{Syriac}\\p{Nko}\\p{Mandaic}\
+        \\p{Mongolian}\\p{Phags_Pa}\\p{Manichaean}\\p{Psalter_Pahlavi}\\p{Hanifi_Rohingya}\
+        \\p{Sogdian}\\p{Old_Uyghur}\\p{Chorasmian}\\p{Adlam}]--[\\x{fb50}-\\x{feff}\
+        \\x{1ee00}-\\x{1eeff}]]";
+
+    /// Letters of scripts that no joiner joins without a virama.
+    const OTHER_LETTERS: &str = "[\\p{L}&&[\\p{Latin}\\p{Greek}\\p{Cyrillic}\\p{Armenian}\
+        \\p{Hebrew}\\p{Georgian}\\p{Han}\\p{Hangul}\\p{Hiragana}\\p{Katakana}\\p{Thai}\
+        \\p{Ethiopic}\\p{Devanagari}\\p{Tamil}]]";
+
+    /// The rule over a `&str`, as most cases write it.
+    fn clean(raw: &str) -> Option<String> {
+        super::clean(raw.chars())
+    }
 
     #[test]
     fn bidirectional_controls_and_the_other_format_characters_are_dropped() {
@@ -203,7 +280,13 @@ mod tests {
             let beside = [u32::from(low) - 1, u32::from(high) + 1];
             for c in beside.into_iter().filter_map(char::from_u32) {
                 let around = format!("a{c}b");
-                let want = if c.is_whitespace() { "a b".to_owned() } else { around.clone() };
+                let want = if c.is_whitespace() {
+                    "a b".to_owned()
+                } else if within(&IGNORABLE, c) {
+                    "ab".to_owned()
+                } else {
+                    around.clone()
+                };
                 assert_eq!(clean(&around), Some(want), "U+{:04X}", u32::from(c));
             }
         }
@@ -211,36 +294,103 @@ mod tests {
     }
 
     #[test]
-    fn controls_are_dropped_and_whitespace_is_one_space_inside_the_name() {
-        let raw = " \tText\t\tEditor\n\r\u{85}\u{2028}x\u{7}\u{1b}[0m\u{9f}\u{a0}\u{3000}y ";
-        assert_eq!(clean(raw).as_deref(), Some("Text Editor x[0m y"), "one line");
+    fn the_other_tables_are_in_order_and_hold_unicode_16s_counts() {
+        // The counts of Unicode 16.0's DerivedCoreProperties.txt, PropList.txt, emoji-data.txt
+        // and DerivedCombiningClass.txt (class 9), and the joining scripts' blocks' sizes; the
+        // property tests below compare each of Unicode's tables with the property as
+        // regex-syntax has it.
+        let tables: [(&[(char, char)], u32); 5] = [
+            (&IGNORABLE, 4174),
+            (&VARIATION_SELECTORS, 260),
+            (&VIRAMAS, 69),
+            (&PICTOGRAPHS, 3537),
+            (&JOINING_SCRIPTS, 1392),
+        ];
+        for (table, want) in tables {
+            let ordered = table.windows(2).all(|pair| pair[0].1 < pair[1].0);
+            assert!(ordered && table.iter().all(|&(low, high)| low <= high), "{table:?}");
+            let count: u32 =
+                table.iter().map(|&(low, high)| u32::from(high) - u32::from(low) + 1).sum();
+            assert_eq!(count, want, "{table:?}");
+        }
     }
 
     #[test]
-    fn a_joiner_stays_only_where_it_joins() {
+    fn controls_are_dropped_and_whitespace_is_one_space_inside_the_name() {
+        let raw =
+            " \tText\t\tEditor\n\r\u{85}\u{2028}x\u{7}\u{1b}[0m\u{9f}\u{a0}\u{3000}y\u{2800} ";
+        assert_eq!(clean(raw).as_deref(), Some("Text Editor x[0m y"), "one line");
+        assert_eq!(clean("Files\u{2800}\u{2800}App").as_deref(), Some("Files App"), "braille");
+    }
+
+    #[test]
+    fn a_joiner_stays_only_where_unicode_gives_it_a_job() {
         let clean = |raw: &str| clean(raw).unwrap();
         let terminal = format!("{TECHNOLOGIST} Terminal");
         assert_eq!(clean(&terminal), terminal, "an emoji sequence");
+        let toned = "\u{1f469}\u{1f3fd}\u{200d}\u{1f4bb}";
+        assert_eq!(clean(toned), toned, "after an emoji modifier");
+        let fire = "\u{2764}\u{fe0f}\u{200d}\u{1f525}";
+        assert_eq!(clean(fire), fire, "after an emoji's colour form");
         let persian = "\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}";
         assert_eq!(clean(persian), persian, "Persian's non-joiner");
         let conjunct = "\u{915}\u{94d}\u{200d}\u{937}";
         assert_eq!(clean(conjunct), conjunct, "a joiner after a virama");
-        assert_eq!(clean("Fire\u{200d}fox\u{200c}"), "Firefox", "in a Latin word, at the end");
-        assert_eq!(clean("\u{200d}\u{1f469}"), "\u{1f469}", "at the start");
-        let apart = "\u{1f469}\u{200d} \u{1f4bb}";
-        assert_eq!(clean(apart), "\u{1f469} \u{1f4bb}", "beside a space");
-        let twice = "\u{1f469}\u{200d}\u{200c}\u{1f4bb}";
-        assert_eq!(clean(twice), "\u{1f469}\u{1f4bb}", "beside another joiner");
-        let hidden = "\u{1f469}\u{200d}\u{202e}\u{1f4bb}";
-        assert_eq!(clean(hidden), TECHNOLOGIST, "once the override between is dropped");
+        let half = "\u{915}\u{94d}\u{200c}\u{937}";
+        assert_eq!(clean(half), half, "a non-joiner after a virama");
+        for (raw, want, where_) in [
+            ("Fire\u{200d}fox\u{200c}", "Firefox", "in a Latin word, at the end"),
+            (
+                "\u{424}\u{430}\u{200d}\u{439}\u{43b}\u{44b}",
+                "\u{424}\u{430}\u{439}\u{43b}\u{44b}",
+                "Cyrillic",
+            ),
+            ("\u{6771}\u{200c}\u{4eac}", "\u{6771}\u{4eac}", "Chinese"),
+            ("\u{e9}\u{200d}\u{e8}", "\u{e9}\u{e8}", "accented Latin"),
+            ("\u{3b1}\u{200c}\u{3b2}", "\u{3b1}\u{3b2}", "Greek"),
+            ("\u{915}\u{200d}\u{937}", "\u{915}\u{937}", "Devanagari with no virama"),
+            ("\u{645}\u{6cc}\u{200d}\u{62e}", "\u{645}\u{6cc}\u{62e}", "a joiner in Persian"),
+            ("\u{1f469}\u{200c}\u{1f4bb}", "\u{1f469}\u{1f4bb}", "a non-joiner in an emoji"),
+            ("\u{645}\u{200c}\u{424}", "\u{645}\u{424}", "Arabic before Cyrillic"),
+            ("\u{94d}\u{200d}a", "\u{94d}a", "a virama before ASCII"),
+            ("\u{200d}\u{1f469}", "\u{1f469}", "at the start"),
+            ("\u{1f469}\u{200d} \u{1f4bb}", "\u{1f469} \u{1f4bb}", "beside a space"),
+            ("\u{1f469}\u{200d}\u{200c}\u{1f4bb}", "\u{1f469}\u{1f4bb}", "beside another joiner"),
+            ("\u{1f469}\u{200d}\u{202e}\u{1f4bb}", TECHNOLOGIST, "once the override is dropped"),
+        ] {
+            assert_eq!(clean(raw), want, "{where_}");
+        }
         assert!(is_format('\u{200c}') && is_format('\u{200d}'), "both are format characters");
-        assert!(!is_clean("Fire\u{200d}fox") && is_clean(TECHNOLOGIST), "as a clean name holds");
+        assert!(!is_clean("\u{6771}\u{200c}\u{4eac}") && is_clean(TECHNOLOGIST), "as is_clean");
+    }
+
+    #[test]
+    fn a_variation_selector_stays_once_after_a_character_outside_ascii() {
+        let clean = |raw: &str| clean(raw).unwrap();
+        assert_eq!(clean("\u{2764}\u{fe0f} Love"), "\u{2764}\u{fe0f} Love", "an emoji's form");
+        assert_eq!(clean("\u{8fbb}\u{e0100}"), "\u{8fbb}\u{e0100}", "an ideograph's variant");
+        let hidden: String = (0xe0100..0xe01c8).filter_map(char::from_u32).collect();
+        assert_eq!(clean(&format!("F{hidden}")), "F", "none after ASCII");
+        let east = format!("\u{6771}{hidden}");
+        assert_eq!(clean(&east), "\u{6771}\u{e0100}", "one, not a run that hides text");
+        assert_eq!(clean("\u{fe0f}x \u{fe0f}y"), "x y", "at the start, after a space");
+        assert!(!is_clean("F\u{fe0f}") && is_clean("\u{2764}\u{fe0f}"), "as is_clean has it");
     }
 
     #[test]
     fn a_name_nothing_is_left_of_is_no_name() {
-        for raw in ["", "   ", "\n\t", "\u{202e}\u{2066}\u{feff}", "\u{200d}", "\u{200c} \u{200d}"]
-        {
+        for raw in [
+            "",
+            "   ",
+            "\n\t",
+            "\u{202e}\u{2066}\u{feff}",
+            "\u{200d}",
+            "\u{200c} \u{200d}",
+            "\u{3164}\u{3164}",
+            "\u{115f}\u{1160}\u{ffa0}\u{34f}",
+            "\u{2800}",
+            "\u{fe0f}\u{e0100}",
+        ] {
             assert_eq!(clean(raw), None, "{raw:?}");
         }
     }
@@ -258,29 +408,34 @@ mod tests {
         assert_eq!(clean(&fits).as_deref(), Some(fits.as_str()), "a sequence that fits stays");
         let huge = "a".repeat(1 << 20);
         assert_eq!(clean(&huge).map(|name| name.len()), Some(MAX_NAME_CHARS), "a mebibyte's");
+        let endless = super::clean(std::iter::repeat('a')).map(|name| name.len());
+        assert_eq!(endless, Some(MAX_NAME_CHARS), "it stops reading once the name is full");
     }
 
-    /// A name, often made of what the rule changes: Latin, Devanagari and Persian letters, an
-    /// emoji pair, joiners, spaces and line breaks, an override and an isolate, and any control
-    /// or format character; sometimes mostly letters, spaces and joiners, long enough to be cut;
-    /// sometimes anything.
+    /// A name, often made of what the rule changes: Latin, Cyrillic, Devanagari and Persian
+    /// letters, an emoji pair, joiners, spaces and line breaks, an override and an isolate,
+    /// fillers, variation selectors, and any control, format or default ignorable character;
+    /// sometimes mostly letters, spaces and joiners, long enough to be cut; sometimes anything.
     fn name() -> impl Strategy<Value = String> {
-        let parts = "a-z\u{915}\u{94d}\u{937}\u{645}\u{6cc}\u{1f469}\u{1f4bb} \t\n\u{85}\u{a0}\
-                     \u{2028}\u{200c}\u{200d}\u{202e}\u{2066}\\p{Cc}\\p{Cf}";
+        let parts = "a-z\u{424}\u{430}\u{915}\u{94d}\u{937}\u{645}\u{6cc}\u{1f469}\u{1f4bb} \t\n\
+                     \u{85}\u{a0}\u{2028}\u{2800}\u{3164}\u{200c}\u{200d}\u{202e}\u{2066}\u{fe0f}\
+                     \u{e0100}\\p{Cc}\\p{Cf}\\p{Default_Ignorable_Code_Point}";
         let short = string_regex(&format!("[{parts}]{{0,24}}")).unwrap();
         let long = string_regex("[a-z\u{6771}\u{1f469}\u{1f4bb} \u{a0}\u{200d}\u{202e}]{300,420}");
         let long = long.unwrap();
         prop_oneof![short, long, any::<String>()]
     }
 
-    /// One character no rule changes: of no category but Cc and Cf, and not whitespace.
+    /// One character no rule changes: of no category but Cc and Cf, not default ignorable, and
+    /// not blank.
     fn kept() -> impl Strategy<Value = String> {
-        prop_oneof!["[a-z]", "[^\\p{Cc}\\p{Cf}\\s]"]
+        prop_oneof!["[a-z]", "[^\\p{Cc}\\p{Cf}\\p{Default_Ignorable_Code_Point}\\s\\x{2800}]"]
     }
 
-    /// A name's characters but spaces and joiners.
+    /// A name's characters but blanks, controls, format and default ignorable characters.
     fn shown(text: &str) -> String {
-        text.chars().filter(|&c| !c.is_whitespace() && !c.is_control() && !is_format(c)).collect()
+        let hidden = |c: char| c.is_control() || is_format(c) || within(&IGNORABLE, c);
+        text.chars().filter(|&c| !c.is_whitespace() && c != '\u{2800}' && !hidden(c)).collect()
     }
 
     proptest! {
@@ -301,7 +456,8 @@ mod tests {
         #[test]
         fn a_dropped_character_changes_nothing_wherever_it_stands(
             raw in name(),
-            dropped in "[[\\p{Cc}\\p{Cf}]--[\\s\\x{200c}\\x{200d}]]",
+            dropped in "[[\\p{Cc}\\p{Cf}\\p{Default_Ignorable_Code_Point}]--\
+                        [\\s\\p{Join_Control}\\p{Variation_Selector}]]",
             at in any::<Index>(),
         ) {
             let mut chars: Vec<char> = raw.chars().collect();
@@ -320,15 +476,63 @@ mod tests {
         }
 
         #[test]
-        fn a_joiner_stays_only_between_two_characters_outside_ascii(
-            left in kept(),
-            right in kept(),
-            joiner in "[\\x{200c}\\x{200d}]",
+        fn a_variation_selector_stays_once_right_after_a_kept_character_outside_ascii(
+            base in kept(),
+            first in "\\p{Variation_Selector}",
+            second in "\\p{Variation_Selector}",
         ) {
-            let joined = format!("{left}{joiner}{right}");
-            let joins = !left.is_ascii() && !right.is_ascii();
-            let want = if joins { joined.clone() } else { format!("{left}{right}") };
-            prop_assert_eq!(clean(&joined), Some(want));
+            let want = if base.is_ascii() { format!("a{base}") } else { format!("a{base}{first}") };
+            prop_assert_eq!(clean(&format!("a{base}{first}{second}")), Some(want));
+            prop_assert_eq!(clean(&format!("{first}{base}")), Some(base));
+        }
+
+        #[test]
+        fn either_joiner_stays_after_a_virama(
+            virama in "\\p{Grapheme_Link}",
+            joiner in "\\p{Join_Control}",
+            right in OUTSIDE_ASCII,
+        ) {
+            let joined = format!("{virama}{joiner}{right}");
+            prop_assert_eq!(clean(&joined), Some(joined));
+        }
+
+        #[test]
+        fn the_joiner_and_not_the_non_joiner_stays_between_pictographs(
+            left in "[\\p{Extended_Pictographic}\\p{Emoji_Modifier}]",
+            form in any::<bool>(),
+            right in "\\p{Extended_Pictographic}",
+        ) {
+            let modifier = left.chars().all(|c| matches!(c, '\u{1f3fb}'..='\u{1f3ff}'));
+            let left = if form && !modifier {
+                format!("{left}\u{fe0f}")
+            } else {
+                left
+            };
+            let joined = format!("{left}\u{200d}{right}");
+            prop_assert_eq!(clean(&joined), Some(joined));
+            prop_assert_eq!(clean(&format!("{left}\u{200c}{right}")), Some(format!("{left}{right}")));
+        }
+
+        #[test]
+        fn the_non_joiner_and_not_the_joiner_stays_between_letters_that_join(
+            left in JOINING_LETTERS,
+            right in JOINING_LETTERS,
+        ) {
+            let apart = format!("{left}\u{200c}{right}");
+            prop_assert_eq!(clean(&apart), Some(apart));
+            prop_assert_eq!(clean(&format!("{left}\u{200d}{right}")), Some(format!("{left}{right}")));
+        }
+
+        #[test]
+        fn a_joiner_between_letters_of_other_scripts_or_beside_ascii_is_dropped(
+            (left, right) in prop_oneof![
+                (OTHER_LETTERS, OTHER_LETTERS),
+                ("[!-~]", OUTSIDE_ASCII),
+                (OUTSIDE_ASCII, "[!-~]"),
+            ],
+            joiner in "\\p{Join_Control}",
+        ) {
+            prop_assert_eq!(clean(&format!("{left}{joiner}{right}")), Some(format!("{left}{right}")));
         }
     }
 }

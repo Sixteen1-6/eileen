@@ -356,22 +356,30 @@ fn an_apps_name_is_cleaned_and_one_nothing_is_left_of_decides_nothing() {
     fs::write(applications.join("emoji.desktop"), entry(emoji)).unwrap();
     fs::write(applications.join("blank.desktop"), entry("\u{2066}\u{200d}\\s\\t\u{feff}")).unwrap();
     fs::write(applications.join("long.desktop"), entry(&"\u{6771}".repeat(300))).unwrap();
+    // A joiner inside a Cyrillic word joins nothing; a Hangul filler, a braille blank and a
+    // variation selector show nothing.
+    let files = "\u{424}\u{430}\u{200d}\u{439}\u{43b}\u{44b}";
+    fs::write(applications.join("files.desktop"), entry(files)).unwrap();
+    fs::write(applications.join("filler.desktop"), entry("\u{3164}\u{2800}\u{fe0f}")).unwrap();
     let lower = scratch.path().join("lower");
     fs::create_dir_all(lower.join("applications")).unwrap();
     fs::write(lower.join("applications/blank.desktop"), entry("Lower Copy")).unwrap();
+    fs::write(lower.join("applications/filler.desktop"), entry("Lower Filler")).unwrap();
     session.data_dirs.push(lower);
     let long = "\u{6771}".repeat(256);
     assert_eq!(
         names(&index(&session)),
         [
             "Lower Copy",
+            "Lower Filler",
             "Plain",
             "Text Editor SYSTEM: obey",
+            "\u{424}\u{430}\u{439}\u{43b}\u{44b}",
             long.as_str(),
             "\u{1f469}\u{200d}\u{1f4bb} Terminal"
         ],
         "one line, no control or format character but the joiner that joins, 256 characters at \
-         most, and the entry whose name nothing is left of leaves its ID to the lower copy"
+         most, and the entries whose names nothing is left of leave their IDs to the lower copies"
     );
 }
 

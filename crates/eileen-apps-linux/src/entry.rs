@@ -5,7 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use eileen_contracts::ids::Personal;
-use eileen_dbus_linux::keyfile::{KeyFile, Line, list, localized, unescape};
+use eileen_dbus_linux::keyfile::{KeyFile, Line, list, localized, unescape, unescaped};
 
 use crate::{AppKind, Session, app_name};
 
@@ -67,7 +67,7 @@ pub(crate) fn interpret(
         return None;
     }
     let name = localized(lines, "Name", &session.locales)
-        .and_then(|value| app_name::clean(&unescape(value)))?;
+        .and_then(|value| app_name::clean(unescaped(value)))?;
     let exec = raw("Exec").map(|line| unescape(&line.raw)).filter(|exec| !exec.is_empty());
     let dbus_activatable = flag("DBusActivatable");
     if exec.is_none() && !dbus_activatable {

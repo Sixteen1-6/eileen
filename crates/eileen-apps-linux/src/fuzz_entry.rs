@@ -287,8 +287,9 @@ fn check_app(file: &KeyFile, app: &DesktopEntry, locales: &[String]) -> Result<(
     };
     let picked =
         locales.iter().find_map(|locale| name_line(Some(locale))).or_else(|| name_line(None));
-    // A `Name` that cleans to nothing cleans to `None`, which no listed app's name equals.
-    let cleaned = picked.and_then(|line| app_name::clean(&unescape(&line.raw)));
+    // A `Name` that cleans to nothing cleans to `None`, which no listed app's name equals. The
+    // whole value unescaped first, as the index does not, checks that its lazy reading agrees.
+    let cleaned = picked.and_then(|line| app_name::clean(unescape(&line.raw).chars()));
     if cleaned.as_ref() != Some(&app.name) {
         return Err("an app's name is not the Name line its locales pick, cleaned");
     }
