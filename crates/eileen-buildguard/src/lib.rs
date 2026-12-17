@@ -7,8 +7,8 @@
 //!
 //! - The two slot locks and `desktop.lock` with their holder records ([`slots`]), admission
 //!   by available memory, commit headroom and paging ([`admission`]), the wait and exit 75.
-//! - The machine-wide files: the memory samples, the 30 s paging windows and
-//!   `buildguard.toml`, with the baseline that writes it ([`samples`], [`baseline`]).
+//! - The machine-wide files: the memory samples, the 30 s paging windows, the hourly summaries
+//!   and `buildguard.toml`, with the baseline that writes it ([`samples`], [`baseline`]).
 //! - [`spawn_cargo`]: cargo in a kill-on-close Job Object at below-normal priority, or on Unix
 //!   in a process group its watchdog kills, at nice +10 ([`spawn`]).
 //!
@@ -20,8 +20,8 @@
 //! # Invariants
 //!
 //! - std and `windows-sys` only, so xtask compiles in seconds; unsafe code only in `ffi`.
-//! - The job count never falls as available memory rises (property test
-//!   `admission::tests::jobs_never_fall_as_memory_rises`).
+//! - The job count never falls as available memory rises, nor exceeds the logical core count
+//!   (`admission::tests::jobs_never_exceed_logical_cores_and_never_fall_as_memory_rises`).
 //! - A fake memory source never writes the machine-wide files (`guard::take_sample`).
 //! - The rule a build is admitted under depends on whether another build holds a slot, never
 //!   on which index is free, and a refused attempt takes no lock and writes no record
@@ -35,22 +35,22 @@
 //! - Called by `xtask`, `eileen-harness` (slots for coding jobs) and `eileen-runtime` (the
 //!   [`samples`] module only).
 //! - Must not depend on any other crate: no Eileen crate, no serde, no tokio.
-//! - Wire types: the two JSON-lines formats and `buildguard.toml` (see [`samples`]).
+//! - Wire types: the three JSON-lines formats and `buildguard.toml` (see [`samples`]).
 //!
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-buildguard`.
 //! - Layers: unit tests of the rules with fake memory and a manual clock; integration tests
 //!   with child processes (the test binary re-run as a helper) for the cross-process files,
-//!   the stale holder, and the kill-on-close job or (on Linux) process group and nice value.
+//!   the stale holder, and the kill-on-close job or (on Unix) process group and nice value.
 //! - A bug here starts as a build that ran when it should have waited, or waited for ever.
 //!
 //! # Traps
 //!
 //! - Windows file locks are mandatory: a holder's record lives beside its lock, never in it.
 //! - Point a test at a temporary root with [`samples::Store::at`]; the machine root comes from
-//!   `LOCALAPPDATA` (off Windows, when unset, the XDG state folder; on Windows nothing else),
-//!   never from `EILEEN_DATA_DIR`.
+//!   `LOCALAPPDATA`, never from `EILEEN_DATA_DIR`. When unset, macOS uses
+//!   `~/Library/Application Support`, Linux uses the XDG state folder and Windows returns an error.
 //! - Every wait runs on the caller's [`clock::Clock`] (admission, the re-check, a reading's
 //!   minimum interval, the samples lock), so a test on a `ManualClock` never waits for real.
 //! - The paging rate is judged as a 30 s average against limits measured on this PC; a
@@ -84,6 +84,10 @@ pub mod clock;
 pub mod disk;
 #[cfg(windows)]
 #[expect(unsafe_code, reason = "the Win32 calls for memory, paging, disk and the cargo Job Object")]
+mod ffi;
+#[cfg(target_os = "macos")]
+#[path = "ffi/macos.rs"]
+#[expect(unsafe_code, reason = "the Darwin calls for memory, paging and process liveness")]
 mod ffi;
 pub mod guard;
 mod json;

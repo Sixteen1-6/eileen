@@ -21,24 +21,28 @@
 //!   `system/permission_denied`, and counts an `approve` call that errored, timed out or lost its
 //!   server as a denial, though the CLI reports it as a tool error, for a call the guard asked
 //!   about.
+//! - `system/api_retry` is [`Line::ApiRetry`] (the `retry` module), with no event of its own yet.
 //! - A `rate_limit_event` reports one window of the plan; [`PlanWindows`] keeps both and gives
 //!   the contract's [`PlanUsage`], so the mappings give no event for it.
 //! - A failed sign-in is read from the `result` event, never from the exit code.
-//! - The CLI writes `system/init` again at the start of every user turn, so the mappings give an
-//!   `Init` or a `Ready` for each one; the driver passes on the first and checks the rest.
+//! - The drivers check every turn's `system/init`. Only the worker passes on its first `Init`.
+//!   The brain gets ready through the control protocol before the first turn.
 //! - The stdio control protocol's lines (`control_request`, `control_response`,
 //!   `control_cancel_request`) travel on the same stdout and are [`Line::Control`], parsed by
 //!   [`control`].
 
 pub mod control;
+mod retry;
 
 use std::borrow::Cow;
 
 use eileen_contracts::harness::{BrainEvent, BrainSlot, WorkerEvent};
 use eileen_contracts::ids::{Personal, TurnId, Untrusted, WallTime};
-use eileen_contracts::jobs::{Cost, PlanUsage, Route};
+use eileen_contracts::jobs::{Cost, PlanUsage};
 use eileen_trace::Redactor;
 use serde_json::Value;
+
+pub use retry::{ApiRetry, RetryCause};
 
 /// The longest line parsed. A longer one is [`Line::Malformed`] unread. It is large because a
 /// tool result can carry a screenshot as a base64 image block.
@@ -96,6 +100,8 @@ pub enum Line {
     HookResponse(Hook, HookOutcome),
     /// `system/permission_denied`: an ask that found no route, or the mode's refusal.
     PermissionDenied(Denial),
+    /// `system/api_retry`: the CLI is retrying a failed model call.
+    ApiRetry(ApiRetry),
     /// The `result` that ends a turn.
     Result(Box<TurnResult>),
     /// A line of the stdio control protocol.
@@ -362,6 +368,7 @@ impl Line {
             | Self::RateLimit(_)
             | Self::HookStarted(_)
             | Self::HookResponse(..)
+            | Self::ApiRetry(_)
             | Self::Control(_)
             | Self::Unknown { .. }
             | Self::Malformed { .. } => Vec::new(),
@@ -403,7 +410,7 @@ pub fn parse(line: &[u8], redactor: &Redactor) -> Line {
 /// [`Line::denials`]), and a rate-limit line goes through [`PlanWindows`] first.
 /// `ToolResult.observed` waits for WP1's table of observed reads.
 #[must_use]
-pub fn worker_events(line: Line, pid: u32) -> Vec<WorkerEvent> {
+pub fn worker_events(line: Line) -> Vec<WorkerEvent> {
     match line {
         Line::Init(init) => {
             let Init { session_id, model, tools, mcp_servers, plugins, capabilities, .. } = *init;
@@ -411,15 +418,7 @@ pub fn worker_events(line: Line, pid: u32) -> Vec<WorkerEvent> {
                 .into_iter()
                 .map(|server| format!("{}:{}", server.name, server.status))
                 .collect();
-            vec![WorkerEvent::Init {
-                session_id,
-                pid,
-                model,
-                tools,
-                mcp_servers,
-                plugins,
-                capabilities,
-            }]
+            vec![WorkerEvent::Init { session_id, model, tools, mcp_servers, plugins, capabilities }]
         }
         Line::Assistant(blocks) => blocks.into_iter().map(worker_event).collect(),
         Line::ToolResults(results) => results
@@ -446,6 +445,7 @@ pub fn worker_events(line: Line, pid: u32) -> Vec<WorkerEvent> {
         | Line::HookStarted(_)
         | Line::HookResponse(..)
         | Line::PermissionDenied(_)
+        | Line::ApiRetry(_)
         | Line::Control(_)
         | Line::Unknown { .. } => Vec::new(),
     }
@@ -479,12 +479,8 @@ pub struct BrainAt {
 /// rate-limit line goes through [`PlanWindows`] first.
 #[must_use]
 pub fn brain_events(line: Line, at: BrainAt) -> Vec<BrainEvent> {
-    let BrainAt { which, instance, turn } = at;
+    let BrainAt { instance, turn, .. } = at;
     match line {
-        Line::Init(init) => {
-            let Init { model, .. } = *init;
-            vec![BrainEvent::Ready { which, instance, route: Route::Claude, model }]
-        }
         Line::TextDelta(text) => {
             turn.map(|turn| BrainEvent::TextDelta { instance, turn, text }).into_iter().collect()
         }
@@ -498,13 +494,15 @@ pub fn brain_events(line: Line, at: BrainAt) -> Vec<BrainEvent> {
             })
             .into_iter()
             .collect(),
-        Line::Assistant(_)
+        Line::Init(_)
+        | Line::Assistant(_)
         | Line::RateLimit(_)
         | Line::ToolResults(_)
         | Line::Partial
         | Line::HookStarted(_)
         | Line::HookResponse(..)
         | Line::PermissionDenied(_)
+        | Line::ApiRetry(_)
         | Line::Control(_)
         | Line::Unknown { .. }
         | Line::Malformed { .. } => Vec::new(),
@@ -527,6 +525,7 @@ fn system(value: &Value) -> Result<Line, &'static str> {
             };
             Ok(Line::PermissionDenied(denial(value, kind)))
         }
+        "api_retry" => retry::api_retry(value),
         other => Ok(Line::Unknown { kind: format!("system/{}", cut(other, MAX_KIND_BYTES)) }),
     }
 }

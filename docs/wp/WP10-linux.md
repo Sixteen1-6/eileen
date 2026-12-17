@@ -49,11 +49,12 @@ what merged through 2026-10-27, in merge order, with each squash commit, and is 
 is added to it. Since then a pull request adds one line of its own to the list under the table,
 at its end, and edits no other pull request's line. The line gives the branch, the number once
 the pull request has one, its type, and what it brings, written as what `main` holds once it
-merges, so the line stays true when it merges and no later edit is needed; the merge date and
-commit are git's (`git log --first-parent origin/main`). When two pull requests add their lines
-at once, the second to merge keeps both in the conflict. A pull request that narrows or closes a
-bullet under "Still open", or adds to Surprises, Findings for other packages or Decisions to
-record, edits only those lines. A record pull request, such as `wp10/record-wave-6`, brings the
+merges, so the line stays true when it merges and no later edit is needed; the merge date is
+GitHub's merge time in UTC, as are the merge dates elsewhere in this file, and the commit is
+git's (`git log --first-parent origin/main`). When two pull requests add their lines at once,
+the second to merge keeps both in the conflict. A pull request that narrows or closes a bullet
+under "Still open", or adds to Surprises, Findings for other packages or Decisions to record,
+edits only those lines. A record pull request, such as `wp10/record-wave-6`, brings the
 rest of this file up to date with `main`: the open pull requests, the plans, the measurements.
 
 | Order | Pull request | Branch | State |
@@ -100,67 +101,198 @@ rest of this file up to date with `main`: the open pull requests, the plans, the
 
 Since 2026-10-28, one line per pull request, each added by the pull request itself:
 
-- `wp10/record-wave-6` (docs): this file and LINUX.md brought up to date with `main` at 18f71fd:
-  #91, #118 and #121 to #124 recorded, what decision D86 asks of WP10 planned, the open pull
-  requests' status, and this list in place of new table rows.
-- `wp10/ipc-linux-plan` (docs): LINUX.md section 5's plan for the Linux forms of decision D86's
-  `ipc` module and `PathProbe`, with each Windows behaviour's Linux mechanism, what it
-  guarantees and does not, and its kernel floor on Ubuntu 24.04 and 26.04; `run/` under
+- `wp10/shortcuts-portal-restart`, #199 (fix, merged on 2026-12-13 as 6b05933): the
+  GlobalShortcuts holder follows the owner of `org.freedesktop.portal.Desktop` and binds its set
+  again in a session on the name's new owner, and reports the user's later changes
+  (`ShortcutsChanged`, this session's only) as `ShortcutsBound`.
+- `wp10/record-wave-6`, #196 (docs): this file and LINUX.md brought up to date with `main` at
+  37c42dc: #91, #118 and #121 to #124 recorded, what decision D86 asks of WP10 planned, what
+  `main` gained around WP10 through 2026-12-13 recorded as other packages' work, the acceptance
+  records of BUILD.md section 6.12, the open pull requests' status, and this list in place of
+  new table rows.
+- `wp10/rtkit-realtime-threads`, #198 (fix): `register_audio_thread` reads the thread's policy
+  from procfs and leaves a thread already real-time as it is, with no bus call at all.
+- `wp10/linux-local-time`, #202 (feature): `zone::local_offsets` in `eileen-shell-linux`, the
+  local time zone's offsets from `/etc/localtime` (TZif versions 1 to 4, RFC 9636, the footer's
+  rule included) for `CoreConfig.local_time` (BUILD.md section 3.3.3, decision D86), which
+  `eileen-cli` does not call yet, and the `linux_tzif` fuzz target with its corpus.
+- `wp10/zbus-6`, #203 (refactor): the five `-linux` crates on zbus 6.5.0, superseding
+  Dependabot's #207 (6.3.0) and the closed #167; BUILD.md section 4.1's pin and comment follow
+  in the amendment #204 stacked on it. Advances no acceptance item to done: it keeps item 1's
+  Linux checks and item 2's backends passing against their fakes on zbus 6.5.0 (Measured,
+  below).
+- `wp10/ipc-linux-plan`, #200 (docs): LINUX.md section 5's plan for the Linux forms of
+  decision D86's `ipc` module and `PathProbe`, with each Windows behaviour's Linux mechanism,
+  what it guarantees and does not, and its kernel floor on Ubuntu 24.04 and 26.04; `run/` under
   `$XDG_RUNTIME_DIR/eileen/`; and here the pull requests that build them, what WP2's interfaces
   can keep neutral for Linux, and the decision to record.
 
-Open on 2026-11-10, with what each waits for:
+What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
+requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
+plans:
 
-- The owner's #144 (`amend/linux-desktop-toolchain`, draft, into `main`, which it now conflicts
-  with) amends WP10's `linux-desktop.yml`: the lane's `session` job gets the step
-  `ci.yml`'s `logic-linux` has, which keeps only the pinned toolchain before rust-cache so that
-  the cache key does not follow the runner image, and xtask's workflow tests lose their one
-  exception, `WITHOUT_THE_TOOLCHAIN_STEP` (the lane's `session` job, on `main`). It asks for
-  WP10's review, still pending. Meanwhile the lane's rust-cache step finds no cache in its
-  scheduled runs on `main` (42364908679 of 2026-11-07 to 42809906168 of 2026-11-10).
-- Dependabot's #167 (`dependabot/cargo/zbus-6.0.0`, into `main`) moves `zbus` from 5.19.0 to 6.x
-  in the root manifest. Its `logic-linux` fails to compile `eileen-dbus-linux` (run 42405365074:
-  `zbus::object_server` is not found from `testing.rs`, and `portal.rs` fails too). BUILD.md
-  section 4.1 pins 5.19.0, so a move to 6 needs that section's amendment and a port of the
-  `-linux` crates; whether and when is the owner's call.
-- The owner's #191 (`wp0/machine-contracts`, draft, into `main`): the `MachineProbe` trait
-  (`facts` with the caller's `Deadline`, `load` and `watch`), `FakeMachineProbe` and the
-  `machine` contracts, which WP10's Linux probe builds on ("Not started yet" below). It also
-  gives `AudioEndpoints` `endpoints` and `watch_endpoints` with default bodies that answer
-  `Unavailable`, so `eileen-audio-linux` needs no edit.
-- #94 (`wp10/desktop-grounding`, draft, into `main`): `Grounding` on the AT-SPI2 client, as
-  `LinuxDesktop`. It stays a draft for its own two `lint-repo` check 14 problems (its test starts
-  a copy of the test binary with `Command::new`), which wait for the owner's answer on #113.
-- #112 (`wp10/desktop-automation`, draft, on #94): `Automation` on the same client. It waits for
-  #94.
-- #111 (`wp10/shell-secret-service`, draft, into `main`, which it now conflicts with): WP10's
-  proposal for the owner, `SecretStore` over the Secret Service with a client of Eileen's own, a
-  `plain` session and no prompts. It waits for the owner's answer.
-- #113 (`wp10/private-bus-spawn-route`, draft, into `main`, which it now conflicts with): WP10's
-  proposal for the owner, an amendment of section 3.1 that lets `eileen-dbus-linux` depend on
-  `eileen-supervisor` under its `private-bus` feature, so the private test bus starts
-  `dbus-daemon` through `eileen_supervisor::spawn`. It waits for the owner's answer; a WP10 pull
-  request then clears the two check 14 problems at `crates/eileen-dbus-linux/src/testing.rs`.
-- The owner's #77 (`wp0/platform-file-deadlines`, into `main`, which it now conflicts with) gives
-  the file-reading trait methods the caller's `Deadline`, as BUILD.md section 3.4 says since #76,
-  and WP10's #116 (`wp10/platform-deadlines-linux`, ready, into #77) moves `LinuxApps`,
-  `LinuxRecent` and the Windows stubs to its signatures, so #77 compiles once merged with `main`.
-  When they merge is the owner's call.
-- The owner's #119 (`wp11/gaze-proposal`, draft, into `main`) proposes `docs/GAZE.md`, a work
-  package WP11 for gaze through a hardware eye tracker, and WP10's #120 (`wp10/gaze-webcam`,
-  ready, into #119) folds a webcam route into it, crediting Aaron's prototype. Both change only
-  `docs/GAZE.md`, and what becomes of them is the owner's call.
+- #191 (`wp0/machine-contracts`, merged on 2026-12-12 as f85d33e): the `machine` contracts in
+  `eileen-contracts`, and in `eileen-platform` the `MachineProbe` trait (`facts` with the
+  caller's `Deadline`, `load`, and `watch` with `MachineChange`), `FakeMachineProbe` and three
+  fixture machines (`machine_probe.rs`, `machine_probe/fixtures.rs`). The trait's doc names
+  `eileen-shell-linux`, "from `/proc` and sysfs", for Linux. WP10's wait for it is over:
+  `LinuxMachineProbe` still reads into mirrors of the contract shapes and serves no trait, and
+  #201 (open, below) implements the trait on #191's types. #191 also gives `AudioEndpoints`
+  `endpoints` and `watch_endpoints` with default bodies that answer `Unavailable`, which
+  `LinuxAudioEndpoints` keeps.
+- #211 (`wp2/path-probe-trait`, merged on 2026-12-12 as a87f54e): `eileen_platform::PathProbe`
+  (`paths.rs`) with `FinalPath`, `ShareKind`, `FileHandler`, `FakePathProbe`, and the two rules
+  of form every probe applies, `path_fully_qualified` and `path_allow_listed`. BUILD.md section
+  3.4 and D86 give its Linux implementation, in `eileen-shell-linux`, to WP10, and #200's plan
+  (LINUX.md section 5) designs it. The trait takes paths as Windows writes them, and neither rule
+  passes a Linux path (Findings for other packages).
+- The owner's draft #213 (`wp2/supervisor-pipes`, into `main`, which it conflicts with) adds
+  `eileen-supervisor`'s `ipc` module for Windows (`PipeServer`, `PipeConn`, `Moment` and
+  `IpcError`); off Windows `bind` and `connect` answer `IpcError::Unsupported`, which its test
+  `every_call_answers_unsupported_off_windows` checks on Linux. WP10's Linux forms of the module
+  build on its types once it merges (Planned below).
+- Decisions D89 to D94 (D87 and D88 are the owner's open #169's, not on `main`).
+  - D90 (#218): macOS is a v0.1 platform, built by WP13 (BUILD.md section 6.14) as `-mac`
+    crates behind the same traits, from a plan modelled on LINUX.md (`docs/MACOS.md`, #224:
+    "This plan follows the Linux plan"); BUILD.md section 6 says "Linux following as before".
+    WP13 also gives `eileen-supervisor` a macOS process model by amendment, beside WP10's Linux
+    one.
+  - D91 (#218): Mesh (WP12, BUILD.md section 6.13) is the first package started from
+    2026-12-12, and the owner's review time goes to WP12 first; packages with pull requests in
+    review, WP10 among them, continue. D92 (#218), Eileen's own relay between the owner's
+    machines, does not concern WP10.
+  - D93 (#219): a yanked lock entry moves back to the newest release past the 14-day
+    cooling-off period, else forward to the oldest unyanked one after it.
+  - D94 (#249): voice engines register by name behind `Synth`. An out-of-process engine starts
+    through `eileen_supervisor` (BUILD.md section 2.8), so on Linux under the process model of
+    LINUX.md section 5.
+  - D89 (#214) adds three build-time advisory ignores; none is against a crate the `-linux`
+    crates use.
+- #214 (amendment of sections 4.1 and 4b.3, merged on 2026-12-01 as 245da7a): `rustix` 1.1.6,
+  for RUSTSEC-2026-0486 in `rustix::fs`'s extended-attribute functions, which neither the
+  `-linux` crates nor `eileen-supervisor` call; it changed LINUX.md's two `rustix` versions.
+- #219 (amendment of section 4.1, merged on 2026-12-12 as fff61ab): `serde_json` 1.0.157, and
+  under D93 `serde` 1.0.228, which `zbus` takes, and `pin-project-lite` 0.2.19. The nightly
+  Linux desktop lane passed on that lock (run 49012799674 at fff61ab).
+- #174 (amendment of section 4.6, merged on 2026-12-01 as 5965325): `logic-linux` runs clippy a
+  second time over libraries and binaries alone, so the `-linux` crates are linted as they
+  ship, without the `private-bus` feature their dev-dependencies turn on in
+  `eileen-dbus-linux`. #177 (as 22742f8) keeps insta's pending snapshots from a failed run; the
+  `-linux` crates have no snapshot tests, and its rule 15 of section 6.1 is about the owner's
+  PC, which WP10 does not build on (section 6.12).
+- #222 and #223 (WP0's, as d524e4e and 3846419): a host check in `lint-repo` and a Node 24 lane
+  for `mesh/`; the Rust lanes skip a pull request that changes only `mesh/`.
+- #225 and #226 (as 0845aa2 and a33990f): the build guard keeps a day's samples once its file
+  passes 5 MiB, and admits builds by memory on macOS. Linux keeps its own reading of
+  `/proc/meminfo` and `/proc/vmstat` and the commit-headroom rule recorded below
+  (`cfg(not(any(windows, target_os = "macos")))` in `eileen-buildguard`'s `memory.rs`).
+- #232 (as af87232): `pr-meta` asks a pull request that changes `docs/DECISIONS.md` for a text
+  edit to `docs/PLAYBOOK.md` or a reason under `## Playbook`, which the pull request that adds
+  this file's proposed records must meet (Decisions to record).
+- `docs/progress/` (#255 and #256, as b918b73 and ad0201d): a report that scores each package
+  against BUILD.md section 6's acceptance items, judged from its `docs/wp/` file: an item is
+  done when that file records it as passing with the pull request or CI run that shows it. Its
+  baseline (`status.json`, judged at 85b12f6) has WP10's acceptance 1 and 4 partial and 2 and 3
+  open. The Acceptance records below are what it reads.
+- #258 (as f7a54c4, on 2026-12-13): pull requests merge into `main` through Mergify's merge
+  queue (`.mergify.yml`). One that is not a draft enters it once `all-green` and `pr-meta` pass
+  and it has the `automerge` label; the queue tests it on top of `main` and the pull requests
+  ahead of it, and squash-merges it with its own title and description. As `.mergify.yml` says,
+  branch protection does not ask a pull request to be up to date with `main`, so nobody brings
+  one up to date by hand; one that conflicts with `main` still needs `main` merged in.
+
+Open on 2026-12-13, with what each waits for. None has a review yet. Since #258 a pull request
+into `main` merges through Mergify's queue, which tests it on top of `main`, so it need not be
+up to date with `main`, only free of conflicts with it: those below that conflict with `main`
+need `main` merged in first. D91 gives the owner's review time to WP12 first.
+
+- WP10's own, opened on 2026-12-13 against `main` at af87232:
+  - #264 (`wp10/ci-ubuntu-2404`, ready, into `main`): an amendment of section 4.6 (with 4.7
+    and 4b.3) in which `ci.yml`'s `logic-linux` names `ubuntu-26.04` and a new job,
+    `logic-linux-2404`, runs the same tests and doc tests on `ubuntu-24.04`, for acceptance 1's
+    both images. `ci.yml` is WP0's, so the amendment is the owner's to review (AGENTS.md rule
+    8). Its checks passed at dbe552d (run 49044473515), `logic-linux-2404` among them.
+- WP10's own, opened on 2026-11-10 against `main` at 18f71fd:
+  - #196 (`wp10/record-wave-6`, into `main`): merged since, with its line above.
+  - #198 (`wp10/rtkit-realtime-threads`, into `main`): merged since, with its line above.
+  - #202 (`wp10/linux-local-time`, into `main`): merged since, with its line above.
+    `eileen_shell_linux::zone`, the zone reader of D86, which reads `/etc/localtime` (TZif,
+    RFC 9636) for the offsets of a year, with the fuzz target `linux_tzif` and its corpus. Its
+    checks passed at d5a9c5b (run 42903855344), before `main` was merged in. #205
+    (`wp10/tzif-fuzz-row`, draft, into #202's branch) is its amendment of section 4.7, which
+    adds `linux_tzif` to the table and to section 6.12's Owns list and acceptance 4; #202 has
+    merged, so it retargets to `main`, and the amendment is the owner's to review (AGENTS.md
+    rule 8).
+  - #203 (`wp10/zbus-6`, into `main`): merged since, with its line above. The `-linux` crates
+    on zbus 6.5.0, 6.1.0 until 2026-12-12, with #199's code ported. Its checks passed at
+    d327eaa, on 6.1.0. It supersedes Dependabot's #207 (`dependabot/cargo/zbus-6.1.0`, into
+    `main`), whose title now bumps zbus from 5.19.0 to 6.3.0 and whose last `logic-linux` (run
+    46556812498) fails to compile `eileen-dbus-linux` (`cannot find object_server in zbus`).
+    #204 (`wp10/zbus-6-pin`, draft, into #203's branch) is the amendment of section 4.1 and the
+    three `clippy.toml` files that records #203's pin; #203 has merged, so it retargets to
+    `main`, and the amendment is the owner's to review (AGENTS.md rule 8).
+  - #197 (`wp10/idle-io-priority`, ready, into `main`, which it conflicts with): an amendment
+    of section 4.1 that adds `libc` 0.2.190 to the root manifest, so that a `ClaudeSession`
+    child on Linux runs in the idle I/O class (`ioprio_set` before exec in
+    `eileen-supervisor`), part of the supervisor's Still open point below. Its checks passed at
+    1a92bec.
+  - #200 (`wp10/ipc-linux-plan`, into `main`): this pull request, the plan for the Linux forms
+    of the `ipc` module and `PathProbe`, docs only, retargeted to `main` once #196 merged. It
+    was written before #211, and its Findings points 9 and 11 asked for `PathProbe::handler` to
+    take a path or carry a MIME type and for a shortcut kind per OS; #211's trait has neither.
+  - #201 (`wp10/machine-probe-linux`, draft, into `main`, which it conflicts with):
+    `LinuxMachineProbe` implements `MachineProbe` on #191's types, with `facts` bounded by the
+    caller's deadline on a named thread and `watch` over the power daemons. It was written on
+    #191's branch before #191 merged; its checks passed at 77c096e.
+- Older, waiting for the owner:
+  - The owner's #77 (`wp0/platform-file-deadlines`, into `main`, which it conflicts with) gives
+    the file-reading trait methods the caller's `Deadline`, as BUILD.md section 3.4 says since
+    #76, and WP10's #116 (`wp10/platform-deadlines-linux`, ready, into #77) moves `LinuxApps`,
+    `LinuxRecent` and the Windows stubs to its signatures. When they merge is the owner's call.
+  - #111 (`wp10/shell-secret-service`, draft, into `main`, which it conflicts with): WP10's
+    proposal, `SecretStore` over the Secret Service with a client of Eileen's own, a `plain`
+    session and no prompts. It waits for the owner's answer.
+  - #113 (`wp10/private-bus-spawn-route`, draft, into `main`, which it conflicts with): WP10's
+    proposal, an amendment of section 3.1 that lets `eileen-dbus-linux` depend on
+    `eileen-supervisor` under its `private-bus` feature, so the private test bus starts
+    `dbus-daemon` through `eileen_supervisor::spawn`. It waits for the owner's answer; a WP10
+    pull request then clears the two check 14 problems at
+    `crates/eileen-dbus-linux/src/testing.rs`.
+  - #94 (`wp10/desktop-grounding`, draft, into `main`): `Grounding` on the AT-SPI2 client, as
+    `LinuxDesktop`. It stays a draft for its own two `lint-repo` check 14 problems (its test
+    starts a copy of the test binary with `Command::new`), which wait for the owner's answer on
+    #113. #112 (`wp10/desktop-automation`, draft, into #94's branch): `Automation` on the same
+    client, after #94.
+  - The owner's #119 (`wp11/gaze-proposal`, draft, into `main`) proposes `docs/GAZE.md`, and
+    WP10's #120 (`wp10/gaze-webcam`, ready, into #119) folds a webcam route into it, crediting
+    Aaron's prototype. Both change only `docs/GAZE.md`; BUILD.md section 6.13's amendment (#218)
+    leaves the number WP11 to #119's proposal. What becomes of them is the owner's call.
+- The owner's #144 (`amend/linux-desktop-toolchain`, draft, into `main`) amends WP10's
+  `linux-desktop.yml`: the lane's `session` job gets the step `ci.yml`'s `logic-linux` has,
+  which keeps only the pinned toolchain before rust-cache so that the cache key does not follow
+  the runner image; xtask's workflow tests lose their one exception,
+  `WITHOUT_THE_TOOLCHAIN_STEP`, and `ci.yml`'s `prune-caches` comment and WP0's record follow.
+  Its checks, the lane's own `session` run 46556717880 among them, passed at ba91965
+  (2026-12-01). It asks for WP10's review, which is written and not posted. Meanwhile the
+  lane's rust-cache step finds no build cache in its scheduled runs on `main`, the last
+  49012799674 of 2026-12-12.
+- Dependabot's #166 (`dependabot/github_actions/actions-minor-and-patch-54bf59fbd7`, ready,
+  into `main`, which it conflicts with, opened on 2026-11-04) moves `taiki-e/install-action`
+  from 2.87.29 to 2.90.5 in `ci.yml` and in the desktop lane's `linux-desktop.yml`, where the
+  `session` job installs `cargo-nextest` with it. Its checks, the lane's own `session` run
+  46564190759 among them, passed at 1e0a121 (2026-12-01). The change to `linux-desktop.yml` is
+  an amendment (#83), so it is the owner's to take.
 
 Planned, not yet opened:
 
-- What decision D86 gives WP10, each after the WP2 pull request it builds on, in BUILD.md section
-  6.4's W1 order, none of which is on `main` yet:
+- What decision D86 gives WP10, in BUILD.md section 6.4's W1 order:
   - the Linux forms of `eileen-supervisor`'s `ipc` module, the pipes as Unix sockets and the
-    caller checks that LINUX.md section 5 plans, after `wp2/supervisor-pipes` and
-    `wp2/supervisor-callers` (items 3 and 4) give the module its types. Until then every `ipc`
-    call on Linux answers `Unsupported`, so no Linux build accepts a caller it could not check
-    (BUILD.md section 2.12), and `wp2/dispatcher`'s tests through a real pipe are Windows-only
-    (item 10). They land in this order, each reviewed by WP2, whose module it is:
+    caller checks that LINUX.md section 5 plans, on the types of `wp2/supervisor-pipes` (the
+    owner's draft #213) and `wp2/supervisor-callers` (not opened yet), items 3 and 4. Until
+    they land every `ipc` call on Linux answers `Unsupported`, so no Linux build accepts a
+    caller it could not check (BUILD.md section 2.12), and `wp2/dispatcher`'s tests through a
+    real pipe are Windows-only (item 10). They land in this order, each reviewed by WP2, whose
+    module it is:
     - `wp10/ipc-sockets`, after item 3: `PipeServer` and `PipeConn` over Unix sockets in a
       checked 0700 folder under `$XDG_RUNTIME_DIR/eileen/`, the stale-socket rule, both ends'
       process ids from `SO_PEERCRED`, and `since` on the boot clock;
@@ -175,17 +307,19 @@ Planned, not yet opened:
       comes first; until then `Peer` opens `/proc/<pid>` by `SO_PEERCRED`'s process id and
       checks the start time, which leaves a window from the client's connect to the accept,
       plus a clock tick;
-  - `PathProbe` in `eileen-shell-linux` (BUILD.md section 3.4), after `wp2/path-probe-trait`
-    (item 5) adds the trait and its fake, as LINUX.md section 5 plans it, with the desktop-entry
-    parser moved into `eileen-dbus-linux`, which `eileen-shell-linux` may use (or section 3.1's
-    row amended), a mode of that parser for `mimeapps.list`, whose keys are MIME types with
-    `/`, `.` and `+` that the desktop-entry mode refuses, with the `desktop_entry` fuzz target
-    extended to it (or a target of its own), and a new reader of shared-mime-info's `globs2`
-    with a fuzz target. Until then a path that needs a probe is `Unknown` on Linux
-    (D86);
-  - `LocalTime` from `/etc/localtime`, after `wp2/shell-local-time` (item 6) wires Windows' zone
-    reader into `CoreConfig.local_time`. Until then Linux logs a warning at start and uses UTC
-    (BUILD.md section 3.3.3).
+  - `PathProbe` in `eileen-shell-linux` (BUILD.md section 3.4), on the trait and fake that #211
+    put on `main` (item 5), as LINUX.md section 5 plans it; how it applies the trait's two
+    rules of form, which pass no Linux path, is for that pull request to propose (Findings for
+    other packages). It moves the desktop-entry parser into `eileen-dbus-linux`, which
+    `eileen-shell-linux` may use (or section 3.1's row amended), adds a mode of that parser for
+    `mimeapps.list`, whose keys are MIME types with `/`, `.` and `+` that the desktop-entry mode
+    refuses, with the `desktop_entry` fuzz target extended to it (or a target of its own), and a
+    new reader of shared-mime-info's `globs2` with a fuzz target. Until it lands a path that
+    needs a probe is `Unknown` on Linux (D86);
+  - `LocalTime` from `/etc/localtime`: #202 (above) is the reader, and wiring it into
+    `CoreConfig.local_time` follows `wp2/shell-local-time` (item 6, not opened yet), which
+    wires Windows' reader. Until then Linux logs a warning at start and uses UTC (BUILD.md
+    section 3.3.3).
 - After the owner's answer on #113: `PrivateBus` starting its `dbus-daemon` through
   `eileen_supervisor::spawn`, with tests that the daemon dies on drop and on panic.
 - The rest of PL7, an amendment to WP0's `eileen-stdx`: `spawn_named` states Linux's 15-byte
@@ -198,6 +332,8 @@ Planned, not yet opened:
   write to a `cgroup.procs` under `user@<uid>.service`, which belongs to the user (measured on
   Ubuntu 24.04), so the "outside every Eileen job" risk stays open on Linux until v0.2's
   sandbox, with or without the scope.
+- Idle I/O priority for builds, an amendment to WP0's build guard, beside #197's for Claude
+  sessions.
 - `TextInsertion` on the AT-SPI2 client, then input and capture through the portals.
 
 Pull request #26 was one large change, 5,192 lines in 56 files, more than BUILD.md section 6.1's
@@ -207,7 +343,9 @@ branch that needs an unmerged pull request sits on its head. Through 2026-10-25,
 request below it merged, the branch moved with `git rebase --onto origin/main <old parent>`. Now
 a branch is kept current by merging `main` in, as AGENTS.md asks, never by rebasing a branch that
 is already pushed, and a branch built on a pull request that merged merges `main` in and then
-builds on `main`.
+builds on `main`. Since #258 (2026-12-13) pull requests merge through Mergify's queue, which
+tests each on top of `main`, so a branch no longer has to be up to date with `main` to merge,
+only free of conflicts with it.
 
 The D-Bus work was first built as one branch per backend on `Ubuntu-Compatible-L1` (5559c92 and
 92191c8, offered as #29). A critic of the six backends found the same helpers written several
@@ -225,8 +363,9 @@ against the tested one, and pushed with `--force-with-lease`.
 
 The follow-ups after the chains merged as #55 to #57, and the trait implementations' own (#64 to
 #66, #68 and #84) since, and the L2 pull requests' (#87, #90, #107, #110); #118 finished SU5,
-and #122, #123 and #124 fixed what this list named for the tray, RealtimeKit and MPRIS on
-2026-10-26. Still open:
+#122, #123 and #124 fixed what this list named for the tray, RealtimeKit and MPRIS on
+2026-10-27, and #199 what it named for the GlobalShortcuts holder, a portal that restarts and
+the user's later changes, on 2026-12-13. Still open:
 
 - The callers' deadlines for the file reads and writes, under the file-deadline record below.
   WP0 chose both a deadline parameter and a named helper thread: BUILD.md section 3.4 says so
@@ -242,11 +381,11 @@ and #122, #123 and #124 fixed what this list named for the tray, RealtimeKit and
 - `lint-repo` check 14 for tests that start a process: the private bus's `dbus-daemon` in
   `crates/eileen-dbus-linux/src/testing.rs` (the 2 problems `main` reports) and #94's copy of its
   test binary wait for the owner's answer on #113.
-- The GlobalShortcuts holder (#107): section 3's fallback on Ubuntu 24.04 (GNOME custom shortcuts
-  that run `eileen ctl`); following a portal that restarts, which loses the session without a
-  word, so the shortcuts stay dead until a changed set is bound and `watch_input` hears nothing
-  more; a change the user makes later in the desktop's settings, which does not reach the sink;
-  and `PhysicalActivity`, which `watch_input` never sends, since no source of it is chosen yet.
+- The GlobalShortcuts holder (#107, #199): section 3's fallback on Ubuntu 24.04 (GNOME custom
+  shortcuts that run `eileen ctl`); a restart of the desktop's portal backend alone
+  (`xdg-desktop-portal-gnome`), which the holder does not see, since it follows only
+  `org.freedesktop.portal.Desktop` (#199 follows that name and `ShortcutsChanged`); and
+  `PhysicalActivity`, which `watch_input` never sends, since no source of it is chosen yet.
 - The tray (#110, #122): a watcher that never answers keeps the holder's registration under way
   for its connection's method timeout, and each `set_tray` meanwhile spends half its deadline
   before it answers `Unavailable`; and a watcher that never answered, or refused the first
@@ -260,23 +399,25 @@ and #122, #123 and #124 fixed what this list named for the tray, RealtimeKit and
 - The AT-SPI2 client (#87): its connect is unbounded. `accessibility_bus` connects through
   `eileen_dbus_linux::bus_at_within(&address, BUS, call_timeout)`, which refuses an address that
   is not a Unix socket's and gives the connection `call_timeout` as its method timeout, but
-  zbus 5.19 bounds no connect, its handshake and `Hello` included (Surprises), so a socket that
-  accepts and never answers holds `accessibility_bus` until the caller's deadline (the crate
-  doc's Traps);
+  zbus bounds no connect (5.19, and 6.5 still), its handshake and `Hello` included (Surprises),
+  so a socket that accepts and never answers holds `accessibility_bus` until the caller's
+  deadline (the crate doc's Traps);
   the first reads of a just-launched app get 800 ms where libatspi allows up to 15 s (the AT-SPI2
   record below); and whether its rule for an error name an app chose (`APPS_OWN_ERROR`) moves into
   `DbusError::from_error_name` for every service, MPRIS players being apps too, is
   `eileen-dbus-linux`'s next pull request's decision.
-- RealtimeKit (#90, #123): a thread that is already real-time when it registers (registered a
-  second time, or made so by another library through rtkit) is taken off real-time. The
-  fallback compares nice levels only, so when rtkit refuses, it moves such a thread to
-  `SCHED_OTHER`, and so does the revert of a grant, since rtkit has no call that puts a
-  real-time policy back (`eileen-audio-linux`'s crate doc, Invariants and Traps).
+- RealtimeKit (#90, #123, #198): a thread made real-time after it registered still leaves it
+  when its ticket reverts, since its policy is read once, before the request.
 - The supervisor (#106, #115, #118): the cgroup scope (Planned above), and idle I/O priority for
   Claude sessions and builds, which needs an `ioprio_set` call (LINUX.md section 5).
-- The three Linux fuzz targets (#109) have never been built: no workflow runs `cargo fuzz build`
-  yet. Until WP0 phase B's fuzz job, the owner or CI builds them from `fuzz/` on Linux after
-  copying the root `Cargo.lock` there.
+- The Linux fuzz targets (#109, and #202's `linux_tzif`) have never been built: no workflow runs
+  `cargo fuzz build` yet. Until WP0 phase B's fuzz job, the owner or CI builds them from `fuzz/`
+  on Linux after copying the root `Cargo.lock` there. BUILD.md section 4.7's table lists
+  `linux_tzif` once its amendment, #205, merges.
+- The local time zone (#202): `eileen-cli` does not call `zone::local_offsets` yet, so Linux
+  keeps UTC with the start-up warning. WP2's `wp2/shell-local-time` wires the Windows reader into
+  `CoreConfig.local_time` and settles its signature, which the Linux reader then follows; on
+  Linux the same wiring calls it.
 - The desktop lane (#83): tests that need input or a clipboard need a compositor with a seat; and
   the owner profile's `all()` filter takes the `linux_session` tests, so it must not run on a
   Linux desktop (it is harmless on the owner's Windows PC, where that binary is empty). Since
@@ -287,6 +428,12 @@ and #122, #123 and #124 fixed what this list named for the tray, RealtimeKit and
   `main` (the open #144 above amends that step's key).
 - `notifications.rs`'s own mapping of the server's error names (`already_gone`) moves into
   `DbusError`'s mappings.
+- zbus 6.5.0 (#203): BUILD.md section 4.1's `zbus` pin and comment, and the
+  `zbus::Executor::spawn` ban in the three `clippy.toml` files (root, `xtask/`,
+  `crates/eileen-core/`) and section 4b.2, which names a type zbus 6 no longer has (clippy warns
+  that the path does not resolve), change in the amendment #204 stacked on it. The ban moves to `zbus::Connection::spawn`, public though `#[doc(hidden)]`,
+  which on the tokio backend is a bare `Handle::spawn` with the same reason. The drafts #94,
+  #111, #112 and #116 move to zbus 6 when they next merge `main`.
 - A read-only file system (`EROFS`) is `Io` in both `FileError` and `AutostartError`; if it should
   be `Refused`, both crates change together.
 - The blocking-pool spawn forms: #84's follow-up is an amendment that bans them too, once it
@@ -309,10 +456,12 @@ and #122, #123 and #124 fixed what this list named for the tray, RealtimeKit and
 
 Not started yet:
 
-- `MachineProbe` on Linux, which waits for WP0 phase B's `wp0/machine-contracts`, the owner's
-  draft #191; until then `LinuxMachineProbe`'s readers mirror the contract shapes;
-- the Linux forms of the `ipc` module, `PathProbe` and `LocalTime` from `/etc/localtime`, which
-  wait for WP2's pull requests (Planned above);
+- `MachineProbe` on Linux: #191 put the trait and the `machine` contracts on `main`, and
+  `LinuxMachineProbe`'s readers still fill mirrors of the contract shapes and serve no trait
+  until #201 (draft, above) merges;
+- the Linux forms of the `ipc` module, which wait for #213 and `wp2/supervisor-callers`;
+  `PathProbe` on #211's trait; and wiring #202's zone reader into `CoreConfig.local_time`, after
+  `wp2/shell-local-time` (Planned above);
 - launching apps without D-Bus activation, which waits for WP0's `eileen_supervisor::user_launch`,
   phase B, which is not on `main` (the Linux process model it starts children with is, #106;
   LINUX.md sections 5 and 7);
@@ -325,6 +474,77 @@ Not started yet:
   WP5's and WP4's composition;
 - the rest of L2 (`TextInsertion`, input and capture through the portals, the HUD, slice S1 on
   Linux) and L3.
+
+## Acceptance records
+
+BUILD.md section 6.12's four acceptance items, each with what passes on `main` today and its
+evidence, what is still missing, and the open pull requests that advance it. An item counts as
+passing only when `main` shows it, and none does yet in full. `docs/progress/` reads this
+section (#255): its baseline, judged at 85b12f6, has items 1 and 4 partial and items 2 and 3
+open, which is where they still stand.
+
+The CI evidence is `main`'s run 49039219751 at ad0201d (2026-12-12): `logic-linux` passed 1912
+of 1912 tests on the `ubuntu-26.04` image, version 20261129.15.1, 520 of them the `-linux`
+crates', with clippy over all targets and again over libraries and binaries alone (#174). The
+desktop lane's is its scheduled run 49012799674 at fff61ab (2026-12-12), which passed those 520
+inside its session and 9 of 9 `linux_session` tests (Measured, below).
+
+- Acceptance 1 (L0), partial.
+  - Passes: the pull request lane's Linux checks over the neutral and the `-linux` crates, on
+    each image at a different head: on `ubuntu-26.04` in run 49039219751, and on `ubuntu-24.04`
+    in run 41401194602 at 7209390 (2026-11-02, version 20261025.353.1, 1679 of 1679, the same
+    520 `-linux` tests among them), `main`'s last run on that image. A `SystemMemory` sample
+    equals the one a fixture tree gives, field for field
+    (`eileen-shell-linux::it::memory::a_sample_reads_available_memory_headroom_paging_and_the_largest_other_process`,
+    over the `intel-hybrid-laptop` tree; #26 and #64), and a live sample on the runner stays
+    within 512 MB of the kernel's `MemAvailable` and below `MemTotal`
+    (`eileen-shell-linux::it::memory::this_machine_samples_within_the_kernels_own_figures`);
+    both pass in run 49039219751.
+  - Missing: both images at one head, since `ci.yml` (WP0's) has no job pinned to
+    `ubuntu-24.04` (#264, open, adds one); the fixture above is synthetic, in the kernel's
+    formats, and the one recorded tree, `wsl-ryzen-5600x`, is read only for the machine
+    facts; and the machine facts in under 200 ms on a real Ubuntu desktop. `LinuxMachineProbe`
+    serves no trait on `main`, and its only timing is about 5 ms under WSL2, which is no
+    desktop (Measured, below).
+  - Advanced by: #264, the amendment that runs the Linux tests on `ubuntu-24.04` too in the
+    pull request lane, whose own run 49044473515 at dbe552d passed them on both images; and #201
+    (draft), `MachineProbe` on #191's contracts with `facts` bounded by the caller's deadline.
+    The 200 ms measurement on a real Ubuntu 26.04 desktop follows it.
+- Acceptance 2 (L1), open.
+  - Passes: no conformance suite exists on `main`, so no backend passes one. What stands in its
+    place: every L1 client and trait adapter is tested against fake services on
+    `eileen-dbus-linux`'s private bus in `logic-linux` (run 49039219751), and the nightly lane
+    checks some against the real services on Ubuntu 26.04 (run 49012799674): logind's lock
+    state and `Lock()`, the keep-awake inhibitor through logind and the Inhibit portal's GTK
+    backend, toasts and notifications with their `Closed` event, and the power facts with their
+    stream (#83, #91).
+  - Missing: the suites themselves, one per trait (LINUX.md section 6, proposed); `SecretStore`,
+    which nothing serves on Linux; and `MediaSessions`, `Apps` and `RecentSources` against the
+    real services, which no `linux_session` test checks.
+  - Advanced by: #111 (draft) for `SecretStore`, which waits for the owner's answer.
+- Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
+  - Passes: nothing of the slice. On `main` are pieces of L2 it needs: `register_audio_thread`
+    through RealtimeKit (#90, #123, #198), the tray and the mute hotkey's holder (#107, #110,
+    #122, #199) and the AT-SPI2 client (#87), each tested against fakes on the private bus.
+  - Missing: the default audio endpoints on PipeWire, `SystemVolume`, wiring the `-linux` crates
+    into their processes, a check of the tray and the shortcuts against GNOME 50, and slice S1
+    itself, which has not passed on any OS (WP2's acceptance 1).
+  - Advanced by: the drafts #94 and #112 (`Grounding` and `Automation` on AT-SPI2), neither of
+    which makes the slice pass.
+- Acceptance 4 (the fuzz targets), partial.
+  - Passes: the three targets' corpora replay on Linux in `logic-linux`
+    (`eileen-shell-linux::it::fuzz_corpus::linux_mountinfo_corpus_replays`,
+    `eileen-shell-linux::it::fuzz_corpus::linux_proc_status_corpus_replays` and
+    `eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`, all in run
+    49039219751), and the targets are declared in `fuzz/` (#32, #109). #202 declares a fourth,
+    `linux_tzif`, whose corpus replays in
+    `eileen-shell-linux::it::fuzz_corpus::linux_tzif_corpus_replays` (#202's run 42903855344 at
+    d5a9c5b).
+  - Missing: 10 minutes clean for each in `long.yml`, which does not exist on `main` (its
+    workflows are `ci.yml`, `linux-desktop.yml` and `pr-meta.yml`), and no workflow runs
+    `cargo fuzz build`, so the targets have never been built in CI.
+  - Advanced by: nothing open builds or runs them. #205 (draft), #202's amendment of section
+    4.7, adds `linux_tzif` to this item.
 
 ## Findings for other packages
 
@@ -393,9 +613,25 @@ The guard's fix, #108, leaves three limits, documented in the guard: a process t
 the terminal's foreground group; and a program `nice` cannot start exits 127 instead of failing
 the spawn.
 
+For WP2, from reading #211's `PathProbe` on `main` for its Linux implementation (D86): the
+trait's module doc says "Paths are strings as Windows writes them", and both rules of form
+every probe applies pass Windows paths alone. `path_fully_qualified` passes a drive and root, a
+UNC share or a path under `\\?\`, `\??\` or `\\.\`, so a Linux path such as `/home/<user>/x`
+is `Refused` (`not fully qualified`) and `full_path` must refuse it; `path_allow_listed` passes
+drive and volume paths alone, so every method that opens a file must refuse every Linux path.
+`handler` takes an extension, and `shortcut_target` reads a `.lnk` file. A Linux probe that
+keeps the trait's contract as written can therefore classify nothing. Either the two rules get
+a Linux form, or the trait states its paths per OS; either is an amendment to WP2's
+`eileen-platform` (AGENTS.md rule 8), and which one is for the pull request that builds
+`PathProbe` on Linux to propose, with LINUX.md section 5's plan (Planned, above) and the points
+below, and for WP2 and the owner to decide.
+
 For WP2, from LINUX.md section 5's plan for the Linux forms of the `ipc` module and `PathProbe`
-(decision D86). None of WP2's pull requests for them is open yet, so these are suggestions for
-their interfaces, which can stay neutral and still take the Linux forms behind the same names:
+(decision D86), written on 2026-11-10, before #211: suggestions for their interfaces, which can
+stay neutral and still take the Linux forms behind the same names. For the `ipc` module (points
+1 to 6) the owner's draft #213 is open and `wp2/supervisor-callers` is not; for `PathProbe`
+(points 7 to 12) #211's trait is on `main` with none of them, so they are for the amendment
+the paragraph above calls for:
 
 1. **`Peer` from a connection.** Let a `PipeConn` give its peer (`client_peer()`,
    `server_peer()`) beside `Peer::open(pid, since)`. On Linux the connection carries the peer's
@@ -460,11 +696,11 @@ their interfaces, which can stay neutral and still take the Linux forms behind t
    often extensionless, so `runs_code` cannot rest on the extension's handler there: it needs
    whether the file is executable (its mode bits) and its type. The neutral runtime reads the
    OS only through `PathProbe`, and `handler(extension)` answers a program and a command, so
-   before `wp2/path-probe-trait` fixes the trait's shape, one of: `handler` takes the path, so
-   the Linux probe can read the mode and the sniffed type; `FileHandler` gains the MIME type
-   and a `runs_code` hint; or a small `is_executable(path)` method. Until the trait carries one,
-   `runs_code` on Linux rests on the extension alone, and an extensionless executable script is
-   not marked as running code (LINUX.md section 5).
+   #211's trait needs one of: `handler` takes the path, so the Linux probe can read the mode
+   and the sniffed type; `FileHandler` gains the MIME type and a `runs_code` hint; or a small
+   `is_executable(path)` method. Until the trait carries one, `runs_code` on Linux rests on the
+   extension alone, and an extensionless executable script is not marked as running code
+   (LINUX.md section 5).
 10. **`share` needs no change, but `link_names` covers folders.** No Linux path has a host and
     a share. A network mount whose source names this machine, and a FUSE mount a user made, are
     `final_path`'s `Refused` on Linux, which the classifier already takes as `Unknown`; another
@@ -510,7 +746,22 @@ their interfaces, which can stay neutral and still take the Linux forms behind t
   method timeout, both against a socket that accepts and never answers and against a server that
   finishes the SASL handshake and never answers `Hello` (#62). So a hung bus holds a bridge job to
   its whole deadline, and the keep-awake holder bounds its connects itself (#85; the record "A
-  job may bound a bus connect" below).
+  job may bound a bus connect" below). zbus 6.5 still bounds none.
+- zbus 6.0 reads an error reply whose name its `fdo` module defines as `Error::FDO`, no longer
+  `Error::MethodError`, which changed three answers without a compile error, each caught by a
+  test: `name_owner`'s `NameHasNoOwner`, the notifier's closed notification and the AT-SPI2 walk's
+  `UnknownMethod` fallback (#203). zbus 6 also puts its client and server APIs behind the
+  `proxy` and `service` features, connects a Unix socket on tokio's reactor rather than a blocking
+  thread, removes a dropped stream's match rule through its connection's own runtime handle, so a
+  stream dropped outside the runtime's context no longer panics, and builds no connection outside
+  a tokio runtime while its own, `default-rt`, is off. Up to 6.2, a send dropped midway left
+  part of its message on the socket, so a bridge job cancelled at its deadline in the middle of a
+  send tore the shared connection: the bus read the next call as the rest of the message, and
+  that call passed its method timeout. zbus 6.3 writes the rest ahead of the next send
+  (`a_job_cut_off_in_the_middle_of_a_send_leaves_the_kept_bus_whole`). The Secret Service
+  keyring store asks for zbus 5, so beside 6.5.0 it would bring a second zbus with its own
+  async-io runtime rather than turn on the workspace's zbus's default features; `SecretStore`
+  still waits.
 - GNOME's GlobalShortcuts portal is not a key's state: `Activated` repeats while a key is held,
   and no `Deactivated` comes for a key let go after one of its chord's modifiers (LINUX.md section
   3, from #93). Hold-to-talk on GNOME cannot rely on the release.
@@ -537,6 +788,12 @@ their interfaces, which can stay neutral and still take the Linux forms behind t
   record of each thread's priority, which `MakeThreadHighPriority` leaves, and makes recorded
   threads real-time again after a suspend; rtkit 0.13 answers `Get` but not `GetAll`, so zbus's
   property cache cannot be used (#80, #90).
+- Neither std nor rustix 1.1.6 has `sched_getscheduler` or `sched_getparam`, so a crate with no
+  unsafe code reads a thread's policy from procfs: fields 40 (`rt_priority`) and 41 (`policy`) of
+  `/proc/self/task/<tid>/stat`, counted after the last `)`, since a thread's name may hold spaces
+  and parentheses. A join returns once the kernel clears the thread's id, a little before procfs
+  unlists the thread, so the test that an ended thread reads as an error tries again within a bound
+  (`wp10/rtkit-realtime-threads`).
 - notification-daemon crashes on Wayland, so the desktop lane runs it on an Xvfb display of its
   own; WirePlumber exits if it starts before PipeWire's sockets; logind refuses a VT number on a
   seat without VTs and one another session holds; and xdg-desktop-portal exports `Inhibit`
@@ -576,13 +833,20 @@ their interfaces, which can stay neutral and still take the Linux forms behind t
 - On Windows tokio reads a child's pipe as a blocking file, each pending read holding a thread
   of the blocking pool, so forwarding every child's stderr that way would fill the pool's 16
   threads; #118 reads it on a named thread of its own (`supervisor.err`).
+- Ubuntu's tzdata (2026c on 24.04) ships fat zone files, each transition written out to 2037
+  (New York's is 3552 bytes, the slim one 1744, and the last of its 64-bit block is in November
+  2037), so its footer rules matter only after 2037. glibc 2.39 reads RFC 9636 section 3.3.1's
+  all-year daylight saving rule (`XXX3EDT4,0/0,J365/23`) as standard time for the first hours of
+  each year; no zone of 2026c has such a rule, and `zone` keeps daylight saving time all year, as
+  tzcode does (#202).
+
 - Under WSLg, `XDG_RUNTIME_DIR` is `/mnt/wslg/runtime-dir`, a tmpfs of mode 0777 without the
   sticky bit on this machine (2026-11-10), where the XDG Base Directory specification asks for
   the user's own folder with mode 0700, so Eileen's socket and `run/` folders check their own
   owner and mode and never rely on the parent's (LINUX.md section 5).
-- rustix 1.1.5, the workspace's, wraps `SO_PEERCRED` but not `SO_PEERPIDFD` (Linux 6.5), so the
-  one call that gives a peer's pidfd from its socket needs `libc`, which BUILD.md section 4.1
-  does not pin (Planned).
+- rustix 1.1.6, the workspace's since #214 (1.1.5 before), wraps `SO_PEERCRED` but not
+  `SO_PEERPIDFD` (Linux 6.5), so the one call that gives a peer's pidfd from its socket needs
+  `libc`, which BUILD.md section 4.1 does not pin (Planned).
 - WSLg mounts the distribution's own root file system a second time, read-only, at
   `/mnt/wslg/distro` (same device, root `/`), so every file under `/home` has a second name
   there. A bind-mount rule by mount root (field 4 of `mountinfo` other than `/`) misses it, and
@@ -592,13 +856,14 @@ their interfaces, which can stay neutral and still take the Linux forms behind t
 ## Decisions to record
 
 Fourteen proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
-whose last record on `main` is D86 (WP10's own D80 came from #114, accepted under the owner's
-standing rule); the owner's open #169 adds two more, numbered D86 and D87 on its branch, which
-conflicts with `main`. They have no numbers here: a record of these takes the next number that
-neither `main` nor an open pull request's record holds when the pull request that adds it to
-that log is published.
+whose last record on `main` is D94 (WP10's own D80 came from #114, accepted under the owner's
+standing rule); D87 and D88 are not on `main`, since the owner's open #169, which conflicts with
+`main`, numbers its two records so. They have no numbers here: a record of these takes the next
+number that neither `main` nor an open pull request's record holds when the pull request that
+adds it to that log is published, D95 on 2026-12-12.
 The pull request that adds them changes `docs/DECISIONS.md`, so it also updates
-`docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30).
+`docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30), which `pr-meta` checks
+since #232.
 
 ### Linux support, Ubuntu first, as WP10
 
@@ -654,9 +919,11 @@ The pull request that adds them changes `docs/DECISIONS.md`, so it also updates
 
 - Date: 2026-10-22
 - Status: proposed (by the assistant, for the owner to accept, change or strike)
-- Decision: The Linux crates reach the desktop's D-Bus services through `zbus` 5.19.0 (MIT) with
-  its default features off and only `tokio` on, so zbus spawns its tasks on Eileen's tokio
-  runtime. Every client takes its `zbus::Connection` from the caller and never connects by
+- Decision: The Linux crates reach the desktop's D-Bus services through `zbus` (MIT), 5.19.0,
+  then 6.5.0 since #203, with its default features off and only `tokio` on in the workspace's
+  entry, so zbus spawns its tasks on Eileen's tokio runtime; zbus 6's client and server APIs
+  (`proxy`, `service`) are on in the crates that use them, and its `tracing` in
+  `eileen-dbus-linux`. Every client takes its `zbus::Connection` from the caller and never connects by
   itself. Tests serve fake services on a private bus, one `dbus-daemon` per test with no service
   activation, so a fake never meets a real service and CI needs no desktop. One `DbusError`, in
   `eileen-dbus-linux`, has the variants of `eileen-platform`'s `PlatformError` and keeps D-Bus
@@ -790,8 +1057,10 @@ The pull request that adds them changes `docs/DECISIONS.md`, so it also updates
   client of Eileen's own keeps the deadlines, the sender checks and the error rules of the other
   clients, on the zbus build the workspace has, tokio only.
 - Consequences: The clients are Eileen's to keep current with the specifications. For
-  GlobalShortcuts, following a portal that restarts (the host registry asks an app to register
-  again on `NameOwnerChanged`) and the user's later changes (`ShortcutsChanged`) are follow-ups.
+  GlobalShortcuts, #199 follows a portal that restarts (the owner of
+  `org.freedesktop.portal.Desktop`, whose new owner gets a new session, the app registered
+  again and the set bound again) and the user's later changes (`ShortcutsChanged`, reported as
+  `ShortcutsBound`).
   The client passes GNOME's signals on as they come, repeats and missing releases included, and
   its caller decides what they count as: #107's holder counts a press only when the shortcut was
   up. The holder's session lives on a connection of its own, whose registry call is its first; a
@@ -800,7 +1069,10 @@ The pull request that adds them changes `docs/DECISIONS.md`, so it also updates
 - Source: #93's description; the GlobalShortcuts and host Registry documentation;
   xdg-desktop-portal's `global-shortcuts.c` and `registry.c` and its NEWS for 1.19.4 and 1.21.0,
   xdg-desktop-portal-gnome's `globalshortcuts.c`, GNOME Settings' global shortcuts provider and
-  mutter's `src/core/keybindings.c`, read on 2026-10-25; BUILD.md section 4.1; LINUX.md section 4.
+  mutter's `src/core/keybindings.c`, read on 2026-10-25; GNOME Settings'
+  `global-shortcuts-provider/cc-global-shortcut-dialog.c` (no dialog when every ID asked for is
+  stored, and a stored trigger kept over the one offered), read on 2026-11-10; BUILD.md section
+  4.1; LINUX.md section 4.
 
 ### A job may bound a bus connect
 
@@ -810,8 +1082,8 @@ The pull request that adds them changes `docs/DECISIONS.md`, so it also updates
   `src/bus.rs`), and the record "D-Bus through zbus on Eileen's tokio runtime" above, which bounds
   method calls and signal-answered waits only
 - Decision: A bridge job may bound a bus connect, the SASL handshake and the `Hello` call
-  included, by a budget of its own counted from the trait call's start, since zbus 5.19 bounds
-  neither. A connect not done by then is a bus that is there and has not answered:
+  included, by a budget of its own counted from the trait call's start, since zbus bounds
+  neither (5.19, and 6.5 still). A connect not done by then is a bus that is there and has not answered:
   `DbusError::DeadlineExceeded` naming the bus, never `Unavailable`, which stays for a bus that is
   not there. The keep-awake holder in `eileen-shell-linux` bounds its two connects by half the
   call's deadline, and gives the portal's answers half of what is left. Method calls keep their
@@ -897,12 +1169,14 @@ The pull request that adds them changes `docs/DECISIONS.md`, so it also updates
   rtkit's `RTTimeUSecMax` (200 ms by default) and keeps its soft limit within it, never raising
   either. It asks for priority 10, capped at rtkit's maximum, and falls back to nice -11, floored
   at rtkit's minimum, when rtkit refuses, unless the thread's nice level is already that level or
-  lower, which it then leaves alone with nothing to revert (nice levels only: a thread already
-  real-time still falls back). The ticket reverts the thread to the nice level it had, floored
-  at rtkit's minimum, and then makes one more call, so that rtkit 0.14 forgets the thread's
-  priority. A request whose answer never came, which rtkit may still grant, is reverted the same
-  way at once: over the same connection after a method timeout, and over a new connection to the
-  system bus after a failed one.
+  lower, which it then leaves alone with nothing to revert. The ticket reverts the thread to the
+  nice level it had, floored at rtkit's minimum, and then makes one more call, so that rtkit 0.14
+  forgets the thread's priority. A request whose answer never came, which rtkit may still grant, is
+  reverted the same way at once: over the same connection after a method timeout, and over a new
+  connection to the system bus after a failed one. A thread already under a real-time policy
+  (`SCHED_FIFO`, `SCHED_RR` or `SCHED_DEADLINE`, read from procfs) is left as it is, whatever its
+  priority, since rtkit has no call that puts a real-time policy back; one whose policy cannot be
+  read is asked for as before.
 - Why: rtkit grants real-time only to a process whose hard `RLIMIT_RTTIME` is at most its maximum,
   and Linux's default is unlimited; it needs no privilege and no group, and polkit lets the active
   local session use it. Priority 10 leaves PipeWire's threads, which get rtkit's maximum, 20,
@@ -992,10 +1266,16 @@ Measured so far, each where it is recorded:
   `logic-linux` with 1078 of 1078 tests and the 9 `linux_session` tests skipped, on the
   `ubuntu-24.04` image, version 20261012.334.1.
 - `main` at 18f71fd, after WP0 to WP4's 57 commits: CI run 42405160476 (2026-11-07) ran
-  `logic-linux` on the `ubuntu-26.04` image, version 20261101.186.1, where `main`'s run of
-  2026-11-02 (41375489424) still ran on `ubuntu-24.04`: 1807 of 1807 tests passed, and the ci
-  profile skipped 10, the 9 `linux_session` tests among them. Its `windows-test` failed one test,
-  WP1's `eileen-core::it::job_model::the_registry_agrees_with_the_reference_model`.
+  `logic-linux` on the `ubuntu-26.04` image, version 20261101.186.1: 1807 of 1807 tests passed,
+  and the ci profile skipped 10, the 9 `linux_session` tests among them. `main`'s last run of
+  2026-11-02 (41401194602 at 7209390) still ran on `ubuntu-24.04`. Its `windows-test` failed one
+  test, WP1's `eileen-core::it::job_model::the_registry_agrees_with_the_reference_model`.
+- `main` at ad0201d, 22 merges after 18f71fd, #191 and #211 among them: CI run 49039219751
+  (2026-12-12) ran `logic-linux` on the `ubuntu-26.04` image, version 20261129.15.1: 1912 of
+  1912 tests passed, 520 of them the `-linux` crates' (241 in `eileen-shell-linux`, 156 in
+  `eileen-apps-linux`, 66 in `eileen-dbus-linux`, 32 in `eileen-audio-linux` and 25 in
+  `eileen-desktop-linux`), and the ci profile skipped 10, the 9 `linux_session` tests among
+  them. Every job of that run passed, `windows-test` included.
 - #83's `session` job, on the hosted `ubuntu-26.04` runner: its four session tests pass against
   the real services in the headless session, at e24cb4a and at its last head 8aca526 (run
   40404308881 of 2026-10-26, on the `ubuntu-26.04` image, version 20261012.163.1: Ubuntu 26.04.1
@@ -1017,6 +1297,11 @@ Measured so far, each where it is recorded:
   42614231101 (2026-11-09) and 42809906168 (2026-11-10) restored the packages from the cache
   and passed 520 of 520 integration tests and 9 of 9 `linux_session` tests; the last took 4.5
   minutes, with no build cache found.
+  Every scheduled run on `main` from 2026-11-11 to 2026-12-12 passed, 31 runs (none ran on
+  2026-12-02): 20 at 18f71fd, 10 at 5965325 and run 49012799674 at fff61ab (2026-12-12), which
+  restored the packages from the cache key of image 20261129.15.1 and passed 520 of 520
+  integration tests and 9 of 9 `linux_session` tests in about 4 minutes; its rust-cache step
+  still found no build cache.
 - #121's runs on `wp10/desktop-lane-apt` at 3ca7c67: a cold install from the mirror took 59 s
   and 63 s, and a warm one from the cache, with no download, 42 s (run 40526956903); one manual
   run on a slow mirror ended at the install step's 10 minutes (40524629042).
@@ -1046,6 +1331,14 @@ Measured so far, each where it is recorded:
   patches, every lane passes with 306 of 306 (the findings above).
 - The hosted runner: pull request #26's `logic-linux` job asked for `ubuntu-latest` and ran on the
   `ubuntu-24.04` image, version 20261012.334.1 (Ubuntu 24.04.5 LTS), as its log's header says.
+- #203 on zbus 6.5.0, under WSL2 (Ubuntu 24.04): the five `-linux` crates' 544 tests pass, the
+  526 that passed on 6.1.0, the new bridge test, the six #199 added, ported to zbus 6, and the
+  eleven #198 added, which build on zbus 6 unchanged. That keeps acceptance items 1 and 2's
+  Linux checks and fakes green on the new zbus. With the lock put back to 6.1.0 in the
+  worktree, and the bridge test's two reads of `Connection::unwritten_len` left out, since zbus
+  has it only from 6.3, that test failed: the call after a send cut off midway passed its 5 s
+  method timeout (`DeadlineExceeded` naming `GetId`), since the bus read it as the rest of the
+  torn message.
 - For LINUX.md section 5's `ipc` plan, this WSL2 machine (Ubuntu 24.04.4, kernel
   6.18.33.2-microsoft-standard-WSL2, glibc 2.39, `linux-libc-dev` 6.8.0) on 2026-11-10:
   `XDG_RUNTIME_DIR` is `/mnt/wslg/runtime-dir`, a tmpfs of mode 0777; `getconf CLK_TCK` is 100;
@@ -1067,15 +1360,18 @@ Not yet verified:
   `logic-linux` (below).
 - The hosted runner's move to 26.04. GitHub moves `ubuntu-latest` to 26.04 between 2026-10-19
   and 2026-11-19 (LINUX.md section 3). Pull request #26 ran on 24.04, and so did `main`'s runs
-  through 2026-11-02 (41375489424); run 42405160476 at 18f71fd (2026-11-07) ran `logic-linux` on
-  26.04 and passed. L0's acceptance needs the pull request lanes green on both images: each has
+  through 2026-11-02 (the last 41401194602 at 7209390); from run 42382710213 at ec2950e
+  (2026-11-07) they run on 26.04, and run 42405160476 at 18f71fd ran `logic-linux` there and
+  passed. L0's acceptance needs the pull request lanes green on both images: each has
   passed on `main`, at different heads, and `ci.yml`, WP0's, has no job pinned to
-  `ubuntu-24.04`, so 24.04 is no longer checked on each pull request.
+  `ubuntu-24.04`, so 24.04 is no longer checked on each pull request. Run 49039219751 at ad0201d
+  (2026-12-12) ran on 26.04 too.
 - The L2 pieces on a real desktop. To verify on Ubuntu 26.04, attended: that GNOME's
   `AppIndicator` extension is on by default and honours `ItemIsMenu`, and that Breeze names the
   muted microphone icon as Adwaita does (#110); the shortcuts holder against GNOME 50's portal
   (#107); the AT-SPI2 client against real apps on a real accessibility bus (#87); and a thread
-  registered with RealtimeKit, with `chrt -p` (#90).
+  registered with RealtimeKit, with `chrt -p` (#90), and one made `SCHED_FIFO` before it
+  registers, which keeps its policy and priority (`wp10/rtkit-realtime-threads`).
 - The points of LINUX.md section 5's `ipc` and `PathProbe` plan marked [inferred], which their
   pull requests test first, among them: that the kernel frees a PID number only when no task
   holds it as a PID, a process group or a session, on which the jobs-by-session check rests;

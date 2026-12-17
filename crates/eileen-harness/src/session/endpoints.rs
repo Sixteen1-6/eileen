@@ -1,0 +1,221 @@
+//! Where every Claude session the harness starts gets its hook and shim endpoints (BUILD.md
+//! section 3.3.8, the paragraphs "Session endpoints" to "Hooks by role"): the
+//! [`SessionEndpoints`] trait, which `eileen-cli` implements over the runtime's session
+//! registry, and the lifecycle around each process of one session, [`run_worker`] for a worker
+//! or the librarian and [`run_brain`] for a brain instance.
+//!
+//! - The core reads no randomness, so a worker's `SessionSpec` reaches the harness with its
+//!   endpoints empty, and a brain instance's spec is the harness's own. Both are only borrowed
+//!   here: the endpoints `open` returns go into a copy made for that one spawn, so no token
+//!   reaches the core, a recording or the next process of the session.
+//! - `open` runs before each spawn with the role [`shim_role`] gives the spec, the role the
+//!   shim's hello names, and only once the spec is checked to be for that kind of process: a
+//!   brain spec never opens as a worker, nor a worker's spec as a brain instance.
+//! - A refused `open` spawns nothing and closes nothing, since the `ws_` id may belong to a live
+//!   process whose endpoints the registry holds ([`EndpointError::AlreadyOpen`]).
+//! - After a successful `open`, `close` runs once that process has ended, on every path: a
+//!   failed start or readiness check, an exit, a recycle, or the future dropped by a kill or a
+//!   cancel. The driver (or the brain's process) is dropped first, which kills its Job Object if
+//!   it still runs, so the endpoints stay open while the harness drives the process and close
+//!   once it has ended or its kill has begun.
+//! - A worker's recycle ends the old process with `WorkerCmd::Cancel`, drops its driver and
+//!   closes its endpoints, then opens fresh ones under the same `ws_` id and role before the
+//!   new spawn.
+//! - A start that ends before any spawn is logged here as `worker.fault`, under the session's
+//!   `ws_` id. A driver's start error goes back to the caller unlogged, since the driver logs
+//!   its own readiness failures, and the caller turns it into the core's events (section
+//!   3.3.8's readiness rule).
+
+use eileen_contracts::core_io::ShimRole;
+use eileen_contracts::harness::{
+    HookEndpoint, SessionSpec, ShimEndpoint, WorkerCmd, WorkerEvent, WorkerRefusal,
+};
+use eileen_contracts::ids::WorkerSessionId;
+use eileen_trace::names;
+
+use super::shim_role;
+use crate::{DriverError, WorkerDriver, WorkerSession};
+
+/// Where every Claude session the harness starts gets its endpoints: a worker's, whose core
+/// `SessionSpec` leaves them empty, and each brain instance's, which has no core spec.
+/// `eileen-cli` implements it over the runtime's session registry, since only the composition
+/// root sees both crates (sections 3.1 and 3.3.15).
+pub trait SessionEndpoints: Send + Sync {
+    /// Before each spawn, with the role [`shim_role`] gives the session's spec: mints its hook
+    /// and shim tokens and registers them, with its `ws_` id and role, with the loopback
+    /// endpoint and the dispatcher, all or nothing. Returns the hook endpoint (the loopback
+    /// port, the path `v1/hooks/claude/<ws_id>`, the hook token) and the shim endpoint (the
+    /// runtime's one dispatcher pipe, the shim token). Opens no pipe.
+    fn open(
+        &self,
+        session: WorkerSessionId,
+        role: ShimRole,
+    ) -> Result<(HookEndpoint, ShimEndpoint), EndpointError>;
+
+    /// After every end of a process whose `open` succeeded: a failed spawn or readiness check,
+    /// a refusal, a kill or an exit. Its tokens open nothing from then on; closing a session
+    /// that holds nothing does nothing.
+    fn close(&self, session: WorkerSessionId);
+}
+
+/// Why `open` registered nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum EndpointError {
+    /// A role no `SessionSpec` gives: `Session`, `Dev` (until W2's dev toolset registers it),
+    /// or `Worker` naming another `ws_` id.
+    #[error("no session spec gives that role")]
+    Role,
+    /// The `ws_` id already holds open endpoints.
+    #[error("the session already holds open endpoints")]
+    AlreadyOpen,
+    /// The OS's random generator failed, so no token was minted.
+    #[error("the OS's random generator failed, so no token was minted")]
+    Random,
+}
+
+/// Why a session's last start ended without a process to drive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum StartError {
+    /// The spec is for another kind of process: the brain's run as a worker, or a worker's or
+    /// the librarian's run as a brain instance. Nothing was opened.
+    #[error("the session spec is for another kind of process")]
+    SpecKind,
+    /// `open` registered nothing, so nothing was spawned.
+    #[error(transparent)]
+    Endpoints(#[from] EndpointError),
+    /// The driver's start failed: the spawn or the readiness check. The endpoints were closed.
+    #[error(transparent)]
+    Driver(#[from] DriverError),
+}
+
+impl StartError {
+    /// The exit code the core sees for it: only an exit before readiness carries one.
+    #[must_use]
+    pub const fn exit_code(self) -> Option<i32> {
+        if let Self::Driver(DriverError::EndedBeforeReady { code }) = self { code } else { None }
+    }
+
+    /// The core's inputs for it (section 3.3.8): a failed connection gives `Refused` then
+    /// `Exited`, anything else only `Exited` with the code [`Self::exit_code`] gives.
+    #[must_use]
+    pub fn events(self) -> Vec<WorkerEvent> {
+        let exited = WorkerEvent::Exited { code: self.exit_code() };
+        if self == Self::Driver(DriverError::EileenNotConnected) {
+            let refused = WorkerEvent::Refused { reason: WorkerRefusal::EileenNotConnected };
+            vec![refused, exited]
+        } else {
+            vec![exited]
+        }
+    }
+}
+
+/// How one process of a worker session ended, as the code driving it saw it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkerEnd {
+    /// The core asked for a fresh process in this one's place (`WorkerCmd::Recycle`): the old
+    /// one is cancelled, and a new one starts under the same `ws_` id with fresh endpoints.
+    Recycle,
+    /// The process ended (it exited, or a cancel killed it), with its exit code when it had
+    /// one.
+    Exited {
+        /// Its exit code.
+        code: Option<i32>,
+    },
+}
+
+/// Runs the worker session in `spec`, a worker's or the librarian's, from its first start to
+/// its last end. For each process it opens the session's endpoints, starts a driver from
+/// `new_driver` with them filled into a copy of `spec`, and hands the started session to
+/// `run`, which drives it until it ends or the core recycles it. The driver is dropped and the
+/// endpoints closed after every end, and when this future is dropped.
+///
+/// Gives the last process's exit code, or why the last start had no process to drive.
+pub async fn run_worker<E, D>(
+    endpoints: &E,
+    spec: &SessionSpec,
+    mut new_driver: impl FnMut() -> D,
+    mut run: impl AsyncFnMut(&mut D, WorkerSession) -> WorkerEnd,
+) -> Result<Option<i32>, StartError>
+where
+    E: SessionEndpoints + ?Sized,
+    D: WorkerDriver,
+{
+    let session = spec.session;
+    let role = shim_role(spec);
+    if role == ShimRole::Brain {
+        return Err(not_opened(session, StartError::SpecKind));
+    }
+    loop {
+        let launch = open(endpoints, spec, role)?;
+        // Declared before the driver, so the driver is dropped first on every path.
+        let _opened = Opened { endpoints, session };
+        let mut driver = new_driver();
+        let started = driver.start(launch).await?;
+        match run(&mut driver, started).await {
+            WorkerEnd::Exited { code } => return Ok(code),
+            WorkerEnd::Recycle => {
+                // A failed cancel leaves the process to the driver's drop, which kills it.
+                if let Err(fault) = driver.send(WorkerCmd::Cancel).await {
+                    tracing::warn!(name: names::WORKER_FAULT, ws_id = %session, fault = %fault);
+                }
+            }
+        }
+    }
+}
+
+/// Runs one brain instance, whose session the harness built in `spec` with a `ws_` id of its
+/// own. It opens the session's endpoints, then `spawn` starts the process with them filled
+/// into a copy of `spec` and drives it until it ends, giving its exit code. The endpoints are
+/// closed after the process ends, and when this future is dropped, after the process is.
+///
+/// Gives the process's exit code, or why it had no process to drive.
+pub async fn run_brain<E>(
+    endpoints: &E,
+    spec: &SessionSpec,
+    spawn: impl AsyncFnOnce(SessionSpec) -> Result<Option<i32>, DriverError>,
+) -> Result<Option<i32>, StartError>
+where
+    E: SessionEndpoints + ?Sized,
+{
+    let session = spec.session;
+    let role = shim_role(spec);
+    if role != ShimRole::Brain {
+        return Err(not_opened(session, StartError::SpecKind));
+    }
+    let launch = open(endpoints, spec, role)?;
+    let _opened = Opened { endpoints, session };
+    Ok(spawn(launch).await?)
+}
+
+/// Opens the session's endpoints and fills them into a copy of `spec` for one spawn. A refusal
+/// is logged.
+fn open<E>(endpoints: &E, spec: &SessionSpec, role: ShimRole) -> Result<SessionSpec, StartError>
+where
+    E: SessionEndpoints + ?Sized,
+{
+    match endpoints.open(spec.session, role) {
+        Ok((hook_endpoint, shim)) => Ok(SessionSpec { hook_endpoint, shim, ..spec.clone() }),
+        Err(error) => Err(not_opened(spec.session, error.into())),
+    }
+}
+
+/// Logs a start that ended before any spawn, and gives its error back.
+fn not_opened(session: WorkerSessionId, error: StartError) -> StartError {
+    tracing::warn!(name: names::WORKER_FAULT, ws_id = %session, fault = %error);
+    error
+}
+
+/// A session whose `open` succeeded: dropping it closes the session's endpoints.
+struct Opened<'a, E: SessionEndpoints + ?Sized> {
+    endpoints: &'a E,
+    session: WorkerSessionId,
+}
+
+impl<E: SessionEndpoints + ?Sized> Drop for Opened<'_, E> {
+    fn drop(&mut self) {
+        self.endpoints.close(self.session);
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,296 @@
+//! Tests of the categories file and the window matcher.
+
+use eileen_contracts::desktop::{Rect, WindowInfo};
+use eileen_contracts::ids::{Personal, Untrusted};
+use proptest::prelude::*;
+
+use super::{AppCategories, CategoriesError, Category, WindowFacts, segments};
+
+fn builtin() -> AppCategories {
+    AppCategories::builtin().unwrap()
+}
+
+fn app(process: &str) -> WindowFacts<'_> {
+    WindowFacts { process, ..WindowFacts::default() }
+}
+
+fn page<'a>(title: &'a str, url_host: Option<&'a str>) -> WindowFacts<'a> {
+    WindowFacts { process: "chrome.exe", title, url_host, ..WindowFacts::default() }
+}
+
+#[test]
+fn names_every_app_section_2_6_lists() {
+    let categories = builtin();
+    let cases = [
+        ("OUTLOOK.EXE", Category::Mail),
+        ("olk.exe", Category::Mail),
+        ("thunderbird", Category::Mail),
+        ("slack.exe", Category::Chat),
+        ("ms-teams.exe", Category::Chat),
+        ("Discord.exe", Category::Chat),
+        ("WhatsApp.exe", Category::Chat),
+        ("Telegram.exe", Category::Chat),
+        ("Signal.exe", Category::Chat),
+        ("regedit.exe", Category::System),
+        ("Taskmgr.exe", Category::System),
+        ("WindowsTerminal.exe", Category::Terminal),
+        ("pwsh.exe", Category::Terminal),
+        ("obs64.exe", Category::Recorder),
+        ("msedge.exe", Category::Browser),
+    ];
+    for (process, category) in cases {
+        assert_eq!(categories.classify(&app(process)), Some(category), "{process}");
+    }
+    for process in ["notepad.exe", "resolve.exe", "explorer.exe", "", "C:\\Windows\\regedit.exe"] {
+        assert_eq!(categories.classify(&app(process)), None, "{process:?} is not listed");
+    }
+}
+
+#[test]
+fn names_every_site_section_2_6_lists_by_host() {
+    let categories = builtin();
+    let cases = [
+        ("mail.google.com", Category::Mail),
+        ("outlook.live.com", Category::Mail),
+        ("outlook.office.com", Category::Mail),
+        ("app.slack.com", Category::Chat),
+        ("acme.slack.com", Category::Chat),
+        ("web.whatsapp.com", Category::Chat),
+        ("www.messenger.com", Category::Chat),
+        ("discord.com", Category::Chat),
+        ("x.com", Category::Social),
+        ("www.linkedin.com", Category::Social),
+        ("MAIL.GOOGLE.COM.", Category::Mail),
+    ];
+    for (host, category) in cases {
+        let window = page("Home - Google Chrome", Some(host));
+        assert_eq!(categories.classify(&window), Some(category), "{host}");
+    }
+}
+
+#[test]
+fn matches_hosts_only_at_a_label_boundary() {
+    let categories = builtin();
+    for host in ["evilslack.com", "slack.com.evil.example", "www.google.com", "x.co"] {
+        let window = page("Slack - Google Chrome", Some(host));
+        assert_eq!(categories.classify(&window), Some(Category::Browser), "{host:?}");
+    }
+}
+
+#[test]
+fn reads_the_title_only_when_the_host_is_unknown() {
+    let categories = builtin();
+    let cases = [
+        ("Inbox (3) - me@gmail.com - Gmail - Google Chrome", Category::Mail),
+        ("Discord - me@gmail.com - Gmail - Google Chrome", Category::Mail),
+        ("(2) Home / X - Google Chrome", Category::Social),
+        ("(12) WhatsApp", Category::Chat),
+        ("general (Channel) - Acme - Slack - Personal - Microsoft\u{200b} Edge", Category::Chat),
+        ("(5) Feed | LinkedIn \u{2014} Mozilla Firefox", Category::Social),
+        ("Mail - Ada Lovelace - Outlook - Work - Microsoft Edge", Category::Mail),
+        ("Slack and 3 more pages - Personal - Microsoft\u{200b} Edge", Category::Chat),
+        ("WhatsApp and 1 more page - Microsoft Edge", Category::Chat),
+        ("(20+) Facebook - Google Chrome", Category::Social),
+        ("\u{2022} Discord | #general | Acme - Google Chrome", Category::Chat),
+        ("Tom and 3 more pages - Microsoft Edge", Category::Browser),
+        ("Home - Google Chrome", Category::Browser),
+        ("Product X - Shop - Google Chrome", Category::Browser),
+        ("", Category::Browser),
+    ];
+    for (title, category) in cases {
+        assert_eq!(categories.classify(&page(title, None)), Some(category), "{title:?}");
+    }
+    let spoofed = page("Inbox - Gmail - Google Chrome", Some("example.com"));
+    assert_eq!(categories.classify(&spoofed), Some(Category::Browser), "the host decides");
+    for host in ["", " ", "."] {
+        let window = page("Inbox - Gmail - Google Chrome", Some(host));
+        assert_eq!(categories.classify(&window), Some(Category::Mail), "{host:?} is no host");
+    }
+}
+
+#[test]
+fn classifies_packaged_apps_by_family_and_terminals_by_class() {
+    let categories = builtin();
+    let packaged = WindowFacts {
+        process: "ApplicationFrameHost.exe",
+        aumid: Some("5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"),
+        ..WindowFacts::default()
+    };
+    assert_eq!(categories.classify(&packaged), Some(Category::Chat), "WhatsApp by package");
+    let terminal = WindowFacts {
+        process: "someshell.exe",
+        class: "consolewindowclass",
+        ..WindowFacts::default()
+    };
+    assert_eq!(categories.classify(&terminal), Some(Category::Terminal), "a console by class");
+    let cascadia = WindowFacts { class: "CASCADIA_HOSTING_WINDOW_CLASS", ..WindowFacts::default() };
+    assert_eq!(categories.classify(&cascadia), Some(Category::Terminal), "Windows Terminal");
+}
+
+#[test]
+fn finds_the_run_dialog_by_its_title_among_explorer_windows() {
+    let categories = builtin();
+    for title in ["Run", "Ausführen", "ファイル名を指定して実行"] {
+        let run = WindowFacts { process: "explorer.exe", title, ..WindowFacts::default() };
+        assert_eq!(categories.classify(&run), Some(Category::System), "{title}");
+    }
+    let folder =
+        WindowFacts { process: "explorer.exe", title: "Downloads", ..WindowFacts::default() };
+    assert_eq!(categories.classify(&folder), None, "a folder window");
+    let lower = WindowFacts { process: "explorer.exe", title: "run", ..WindowFacts::default() };
+    assert_eq!(categories.classify(&lower), None, "the whole title, as Windows writes it");
+}
+
+#[test]
+fn reads_the_facts_of_a_desktop_state_window() {
+    let window = WindowInfo {
+        hwnd: 7,
+        pid: 42,
+        process: "chrome.exe".to_owned(),
+        exe_version: None,
+        title: Untrusted::new("Inbox - Gmail - Google Chrome".to_owned()),
+        class: "Chrome_WidgetWin_1".to_owned(),
+        monitor_ordinal: Some(1),
+        frame_rect: Rect::default(),
+        z_order: 0,
+        is_minimized: false,
+        is_cloaked: false,
+        is_foreground: true,
+        is_eileen: false,
+        is_private: false,
+        url_host: Some(Personal::new("discord.com".to_owned())),
+    };
+    let facts = WindowFacts::of(&window, None);
+    assert_eq!(facts.url_host, Some("discord.com"), "the host");
+    assert_eq!(builtin().classify(&facts), Some(Category::Chat), "by host, not title");
+}
+
+#[test]
+fn knows_recorders_and_the_settings_security_pages() {
+    let categories = builtin();
+    assert!(categories.is_recorder("OBS64.EXE"), "OBS");
+    assert!(!categories.is_recorder("chrome.exe"), "not a recorder");
+    assert!(categories.is_settings(&app("SystemSettings.exe")), "Settings by process");
+    let framed = WindowFacts {
+        process: "ApplicationFrameHost.exe",
+        aumid: Some(
+            "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel",
+        ),
+        title: "Settings",
+        ..WindowFacts::default()
+    };
+    assert!(categories.is_settings(&framed), "Settings by package, in its frame");
+    assert!(!categories.is_settings(&app("ApplicationFrameHost.exe")), "another framed app");
+    let pages =
+        |breadcrumb: &[&str]| categories.is_security_settings_page(breadcrumb.iter().copied());
+    assert!(pages(&[" Privacy & security "]), "a security page");
+    assert!(pages(&["windows security"]), "any case");
+    assert!(pages(&["Privacy & security", "Camera"]), "a page below one");
+    assert!(pages(&["Datenschutz und Sicherheit", "Kamera"]), "in German");
+    assert!(pages(&["Accounts", "サインイン オプション"]), "in Japanese");
+    assert!(!pages(&["System", "Display"]), "an ordinary page");
+    assert!(!pages(&[]), "no heading read");
+}
+
+#[test]
+fn only_mail_chat_and_social_send_messages() {
+    let senders = [Category::Mail, Category::Chat, Category::Social];
+    for category in [
+        Category::Mail,
+        Category::Chat,
+        Category::Social,
+        Category::Terminal,
+        Category::System,
+        Category::Recorder,
+        Category::Browser,
+    ] {
+        assert_eq!(category.sends_messages(), senders.contains(&category), "{category:?}");
+    }
+}
+
+#[test]
+fn refuses_a_file_that_breaks_the_format() {
+    let settings = "[settings]\nprocesses = []\nsecurity_pages = []\n";
+    let cases = [
+        ("[[app]]\nname = \"a\"\ncategory = \"mail\"\n", "names no process, package or class"),
+        (
+            "[[app]]\nname = \"a\"\ncategory = \"mail\"\nprocesses = [\"C:/x.exe\"]\n",
+            "a process name is a path or empty",
+        ),
+        (
+            "[[site]]\nname = \"s\"\ncategory = \"terminal\"\nhosts = [\"a.com\"]\n",
+            "a site is mail, chat or social",
+        ),
+        (
+            "[[site]]\nname = \"s\"\ncategory = \"chat\"\nhosts = [\"https://a.com\"]\n",
+            "a host is not a bare host name",
+        ),
+        (
+            "[[site]]\nname = \"s\"\ncategory = \"chat\"\nhosts = [\"a..com\"]\n",
+            "a host is not a bare host name",
+        ),
+        ("[[site]]\nname = \"s\"\ncategory = \"chat\"\ntitles = [\"S\"]\n", "a site names no host"),
+    ];
+    let more = [
+        (
+            "[[app]]\nname = \"a\"\ncategory = \"mail\"\nprocesses = [\"a\"]\ntitles = [\" \"]\n",
+            "a package, class or title is empty",
+        ),
+        (
+            "[[site]]\nname = \"s\"\ncategory = \"chat\"\nhosts = [\"a.com\"]\ntitles = [\"\"]\n",
+            "a title is empty",
+        ),
+    ];
+    for (text, reason) in cases.into_iter().chain(more) {
+        match AppCategories::from_toml(&format!("{text}{settings}")) {
+            Err(CategoriesError::Invalid { reason: got, .. }) => assert_eq!(got, reason, "{text}"),
+            other => panic!("{text}: {other:?}"),
+        }
+    }
+    for text in [
+        "[[app]]\nname = \"a\"\ncategory = \"games\"\nprocesses = [\"a\"]\n",
+        "[[app]]\nname = \"a\"\ncategory = \"mail\"\nprocess = [\"a\"]\n",
+    ] {
+        let parsed = AppCategories::from_toml(&format!("{text}{settings}"));
+        assert!(matches!(parsed, Err(CategoriesError::Parse(_))), "{text}: {parsed:?}");
+    }
+    assert!(
+        matches!(AppCategories::from_toml(""), Err(CategoriesError::Parse(_))),
+        "[settings] is required"
+    );
+}
+
+#[test]
+fn splits_titles_at_every_separator() {
+    assert_eq!(
+        segments("a - b | c / d \u{b7} e \u{2022} f \u{2013} g \u{2014} h"),
+        ["a", "b", "c", "d", "e", "f", "g", "h"],
+        "every separator"
+    );
+    assert_eq!(segments("well-known a-b"), ["well-known a-b"], "a hyphen inside a word");
+    assert_eq!(segments(" - "), ["", ""], "a separator alone");
+}
+
+proptest! {
+    #[test]
+    fn no_window_makes_the_matcher_panic(
+        process in any::<String>(),
+        aumid in proptest::option::of(any::<String>()),
+        class in any::<String>(),
+        title in any::<String>(),
+        host in proptest::option::of(any::<String>()),
+    ) {
+        let categories = builtin();
+        let window = WindowFacts {
+            process: &process,
+            aumid: aumid.as_deref(),
+            class: &class,
+            title: &title,
+            url_host: host.as_deref(),
+        };
+        let category = categories.classify(&window);
+        if host.is_none() && process == "chrome.exe" {
+            prop_assert!(category.is_some(), "a browser window always has a category");
+        }
+    }
+}

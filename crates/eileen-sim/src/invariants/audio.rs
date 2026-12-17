@@ -8,13 +8,15 @@
 
 use std::cmp::Ordering;
 
-use eileen_contracts::bus::BusEvent;
+use eileen_contracts::bus::{BusEvent, TurnRoute};
 use eileen_contracts::core_io::{ActivityEvent, AudioCmd, Effect, Input, UserInput};
 use eileen_contracts::harness::BrainCmd;
-use eileen_contracts::ids::SpeakId;
-use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
+use eileen_contracts::ids::{Envelope, SpeakId, TurnId};
+use eileen_contracts::speech::{SpeechCmd, VoiceCalibration, VoiceEvent};
+use eileen_core::CoreConfig;
 
 use super::Violation;
+use crate::resolver::normalise;
 
 /// A barge-in window's length, ms: the speech process judges speech over Eileen in 32 ms
 /// windows (section 2.8).
@@ -98,9 +100,8 @@ pub fn heard_prefix_matches_playback(records: &[AudioRecord]) -> Result<(), Viol
 /// sample reaches the device. No earcon plays while the core's announced mute holds or while
 /// another app uses the microphone: the earcon that confirms a mute comes before
 /// `MuteChanged { muted: true }`, and the one that confirms an unmute after
-/// `MuteChanged { muted: false }`. The microphone part is checked here, but the core does not
-/// act on `MicInUseElsewhere` yet (#152). The call, cancel and input-lease parts join once the
-/// core has calls, worker interrupts and leases.
+/// `MuteChanged { muted: false }`. The world checks the leading name separately, where
+/// the effects still carry their turn IDs.
 pub fn nothing_sounds_while_muted(records: &[AudioRecord], now_ms: u64) -> Result<(), Violation> {
     let mut watch = MuteWatch::default();
     for record in records {
@@ -338,7 +339,7 @@ pub struct HeardWatch {
 
 impl HeardWatch {
     const N: u8 = 3;
-    const NAME: &'static str = "heard_prefix_matches_playback";
+    pub(crate) const NAME: &'static str = "heard_prefix_matches_playback";
 
     fn fail(detail: String) -> Result<(), Violation> {
         Err(Violation::new(Self::N, Self::NAME, detail))
@@ -454,6 +455,122 @@ fn join(pieces: &[String]) -> String {
     kept.join(" ")
 }
 
+/// Invariant 9's addressing rule. Follow voice inputs independently of the core's gate.
+/// Only the final transcript can authorise routing in its step.
+#[derive(Debug, Default)]
+pub(crate) struct CallWatch {
+    name: String,
+    aliases: Vec<String>,
+    elsewhere: bool,
+    replay_may_include_call: bool,
+    open: Option<TurnId>,
+    private: Option<TurnId>,
+    final_call: Option<(TurnId, bool)>,
+}
+
+impl CallWatch {
+    pub(crate) fn new(config: &CoreConfig) -> Self {
+        let mut watch = Self { name: normalise(&config.config.assistant.name), ..Self::default() };
+        watch.calibrate(config.calibration.as_ref());
+        watch
+    }
+
+    fn calibrate(&mut self, calibration: Option<&VoiceCalibration>) {
+        self.aliases = calibration
+            .into_iter()
+            .flat_map(|cal| &cal.name_aliases)
+            .map(|alias| normalise(alias.get()))
+            .collect();
+    }
+
+    fn named(&self, text: &str) -> bool {
+        let words = normalise(text);
+        std::iter::once(&self.name).chain(&self.aliases).any(|name| {
+            let mut said = words.split_whitespace();
+            !name.is_empty()
+                && name.split_whitespace().all(|part| {
+                    said.next().is_some_and(|word| eileen_core::sounds_like(word, part))
+                })
+        })
+    }
+
+    /// The core restarted: the turns it heard and whether its replay could hold call audio
+    /// went with it, and only whether another app uses the microphone stays.
+    pub(crate) const fn core_restarted(&mut self) {
+        self.replay_may_include_call = false;
+        self.open = None;
+        self.private = None;
+        self.final_call = None;
+    }
+
+    pub(crate) fn input(&mut self, input: &Input) {
+        self.final_call = None;
+        if let Input::Activity(ActivityEvent::MicInUseElsewhere(taken)) = input {
+            self.elsewhere = *taken;
+            if *taken {
+                self.private = self.open;
+                self.replay_may_include_call = true;
+            }
+        }
+        let Input::Voice(event) = input else { return };
+        if let VoiceEvent::Calibration(cal) = event {
+            self.calibrate(cal.as_ref());
+        } else if let VoiceEvent::EndOfTurn { turn, text, .. } = event {
+            if self.elsewhere || self.private == Some(*turn) {
+                self.final_call = Some((*turn, self.named(text.get())));
+            } else if self.open == Some(*turn) {
+                self.replay_may_include_call = false;
+            }
+            if self.open == Some(*turn) {
+                self.open = None;
+            }
+        } else if let VoiceEvent::SpeechStarted { turn, .. }
+        | VoiceEvent::Partial { turn, .. }
+        | VoiceEvent::SpeechEnded { turn } = event
+        {
+            self.open = Some(*turn);
+            let replay = matches!(event, VoiceEvent::SpeechStarted { replayed: true, .. });
+            if self.elsewhere || (replay && self.replay_may_include_call) {
+                self.private = Some(*turn);
+            }
+        }
+    }
+
+    /// Typed and command-line turns have their own IDs and do not need a spoken name.
+    pub(crate) fn call_turns_require_a_leading_name(
+        &self,
+        effects: &[Envelope<Effect>],
+    ) -> Result<(), Violation> {
+        let Some((turn, named)) = self.final_call else { return Ok(()) };
+        for effect in effects {
+            let same = effect.ctx.turn == Some(turn);
+            let why = match (same, &effect.body) {
+                (true, Effect::Emit(BusEvent::Heard { .. })) => "published its transcript",
+                (true, Effect::Emit(BusEvent::TurnStarted { .. })) if !named => {
+                    "started without a leading name"
+                }
+                (true, Effect::Emit(BusEvent::TurnRouted { route, .. }))
+                    if !named && *route != TurnRoute::Ignored =>
+                {
+                    "was routed without a leading name"
+                }
+                (_, Effect::Brain(BrainCmd::Turn { turn: sent, .. }))
+                    if !named && *sent == turn =>
+                {
+                    "reached the brain without a leading name"
+                }
+                _ => continue,
+            };
+            return Err(Violation::new(
+                9,
+                "call_turns_require_a_leading_name",
+                format!("call turn {turn} {why}"),
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// The mute as invariant 9 follows it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 struct Mute {
@@ -471,7 +588,8 @@ pub struct MuteWatch {
     capture: bool,
     /// Whether another app uses the microphone.
     elsewhere: bool,
-    /// When the user asked for a mute that capture has not yet followed.
+    /// Since when capture is owed off for the mute the user asked for: from the ask, or from a
+    /// core restart while that mute holds, until capture follows.
     capture_owed: Option<u64>,
 }
 
@@ -494,22 +612,32 @@ impl MuteWatch {
         Err(Violation::new(Self::N, Self::NAME, format!("{what} at {at_ms} ms while {why}")))
     }
 
-    /// It is `now_ms`: a mute the user asked for more than [`CAPTURE_STOPS_MS`] ago, with the
-    /// microphone still captured, is a violation.
+    /// It is `now_ms`: capture owed off for the user's mute more than [`CAPTURE_STOPS_MS`] ago,
+    /// with the microphone still captured, is a violation.
     pub fn by(&self, now_ms: u64) -> Result<(), Violation> {
-        if let Some(asked) = self.capture_owed
-            && now_ms.saturating_sub(asked) > CAPTURE_STOPS_MS
+        if let Some(owed) = self.capture_owed
+            && now_ms.saturating_sub(owed) > CAPTURE_STOPS_MS
         {
             return Err(Violation::new(
                 Self::N,
                 Self::NAME,
                 format!(
-                    "the mute asked for at {asked} ms had not stopped capture by {now_ms} ms, \
-                     over {CAPTURE_STOPS_MS} ms later"
+                    "capture, owed off for the user's mute since {owed} ms, was still on at \
+                     {now_ms} ms, over {CAPTURE_STOPS_MS} ms later"
                 ),
             ));
         }
         Ok(())
+    }
+
+    /// The core restarted at `now_ms` from a snapshot that holds `muted`, with a new playback
+    /// device, which captures: the new core holds that mute as announced, while the mute the
+    /// user last asked for and another app's use of the microphone stay. A mute the user asked
+    /// for owes capture off again, from `now_ms` unless it was already owed.
+    pub(crate) fn core_restarted(&mut self, now_ms: u64, muted: bool) {
+        self.mute.announced = muted;
+        self.capture = true;
+        self.capture_owed = self.mute.asked.then(|| self.capture_owed.unwrap_or(now_ms));
     }
 
     /// The user asked to mute (`true`) or to unmute.

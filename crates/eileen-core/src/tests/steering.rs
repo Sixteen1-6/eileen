@@ -5,14 +5,15 @@
 //! the helpers here serve them all.
 
 use eileen_contracts::bus::{BusEvent, CancelSource, SpeakCause};
-use eileen_contracts::core_io::{Effect, Input, ToolCallRequest};
+use eileen_contracts::core_io::{Effect, Input, PlaybackEvent, ToolCallRequest};
 use eileen_contracts::harness::{SessionSpec, WorkerCmd, WorkerEvent};
 use eileen_contracts::ids::{JobId, ToolName, TurnId, Untrusted, WorkerSessionId};
 use eileen_contracts::jobs::{Job, JobStatus, Taint};
+use eileen_contracts::speech::VoiceEvent;
 use serde_json::{Value, json};
 
-use super::jobs::{BRAIN, addressed, dispatch_from, finished, init, tool_reply};
-use super::{Harness, ask_brain, done, events};
+use super::jobs::{BRAIN, addressed, dispatch_from, finished, init, tool_reply, worker_ready};
+use super::{Harness, ask_brain, brain_turn, done, events, spoken};
 
 /// A `jobs_control` call from the brain's shim, for `turn`.
 pub(super) fn control(turn: TurnId, args: Value) -> Input {
@@ -129,12 +130,56 @@ fn the_focus_moves_to_a_new_job_to_a_job_named_and_off_a_finished_one() {
         h.step(control(turn, json!({ "job": { "name": "the report" }, "action": "focus" })));
     assert_eq!(tool_reply(&effects).map(|(e, _)| e), Some(false), "{effects:?}");
     assert!(row(&h, first).focus && !row(&h, second).focus, "focus on the job named");
-    h.step(Input::Worker(first_session, init()));
+    h.step(Input::Worker(first_session, worker_ready()));
     h.step(Input::Worker(first_session, finished()));
     assert!(!row(&h, first).focus, "a finished job gives the focus up");
     assert!(row(&h, second).focus, "to the newest unfinished job");
     let focused: Vec<bool> = h.core.snapshot().jobs.iter().map(|job| job.focus).collect();
     assert_eq!(focused.iter().filter(|f| **f).count(), 1, "one focus job: {focused:?}");
+}
+
+#[test]
+fn cancel_it_keeps_the_job_announced_when_the_user_spoke() {
+    check_delayed_cancel(None);
+}
+
+#[test]
+fn a_continuation_after_the_window_keeps_the_announced_job() {
+    check_delayed_cancel(Some("Eileen, please"));
+}
+
+fn check_delayed_cancel(continuation: Option<&str>) {
+    let mut h = Harness::with(crate::CoreConfig::default(), vec!["cancel it"]);
+    let (report, session) = start(&mut h, "general", "the report");
+    let (search, _) = start(&mut h, "research", "the hotel search");
+    h.core.queue_test_announcement(report, "The report is running.");
+    h.wait(1_000);
+    let effects = h.step(Input::Worker(session, worker_ready()));
+    let speak = spoken(&effects)[0].0;
+    h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause: 0, chars: 22, samples: 100 }));
+    h.step(Input::Playback(PlaybackEvent::Drained { speak }));
+    let end = h.now_ms;
+    assert!(row(&h, search).focus, "the search holds the focus during the announcement");
+
+    h.wait(2_600); // say takes 400 ms, so the turn reaches the brain at end + 3 s.
+    let mut turn = ask_brain(&mut h, "cancel it");
+    assert_eq!(h.now_ms, end + 3_000, "heard inside the follow-up window");
+    if let Some(words) = continuation {
+        h.wait(5_600);
+        let (next, message) = brain_turn(&h.say(words)).expect("replacement turn");
+        assert_eq!(h.now_ms, end + 9_000, "continued after the window closed");
+        assert!(message.contains(&format!("[heard] cancel it {words}")), "{message}");
+        turn = next;
+    }
+    h.wait(end + 12_000 - h.now_ms);
+    assert_eq!(h.now_ms, end + 12_000, "the tool call arrives after the window closes");
+    let effects = h.step(control(turn, json!({ "job": { "name": "it" }, "action": "cancel" })));
+    assert_eq!(
+        events(&effects),
+        [&BusEvent::JobCancelled { job: report, by: CancelSource::Voice }],
+        "only the job announced when the user spoke"
+    );
+    assert!(row(&h, search).focus, "the search keeps running");
 }
 
 #[test]
@@ -148,12 +193,13 @@ fn a_steer_interrupts_the_bound_session_and_gives_it_the_words_as_a_new_turn() {
     });
     let effects = h.step(control(turn, early));
     assert!(commands(&effects).is_empty(), "not bound yet: nothing to interrupt");
-    let effects = h.step(Input::Worker(session, init()));
+    let effects = h.step(Input::Worker(session, worker_ready()));
     assert_eq!(
         bound_task(&effects).as_deref(),
         Some("do the test agent\n\nThe user added: only look at the parser"),
         "the words go with the task"
     );
+    assert!(commands(&h.step(Input::Worker(session, init()))).is_empty(), "no steer waits");
     let turn = ask_brain(&mut h, "Eileen, tell it to skip the slow tests");
     let late = json!({
         "job": { "name": "it" },
@@ -186,6 +232,41 @@ fn a_steer_interrupts_the_bound_session_and_gives_it_the_words_as_a_new_turn() {
 }
 
 #[test]
+fn a_steer_before_the_first_init_sends_its_words_and_interrupts_at_that_init() {
+    let mut h = Harness::new();
+    let (job, session) = start(&mut h, "coding", "the test agent");
+    h.step(Input::Worker(session, worker_ready()));
+    let turn = ask_brain(&mut h, "Eileen, tell the test agent to skip the slow tests");
+    let steer = json!({
+        "job": { "name": "the test agent" },
+        "action": { "steer": { "text": "skip the slow tests" } }
+    });
+    let effects = h.step(control(turn, steer));
+    assert_eq!(tool_reply(&effects), Some((false, "Told the test agent.".to_owned())), "said");
+    assert_eq!(
+        commands(&effects),
+        [(session, WorkerCmd::Prompt { text: "skip the slow tests".to_owned() })],
+        "the driver offers no interrupt before the first init, so only the words go"
+    );
+    let effects = h.step(Input::Worker(session, init()));
+    assert_eq!(commands(&effects), [(session, WorkerCmd::Interrupt)], "the interrupt follows");
+    assert!(commands(&h.step(Input::Worker(session, init()))).is_empty(), "only at the first");
+    let interrupted = WorkerEvent::TurnDone {
+        cost: eileen_contracts::jobs::Cost::default(),
+        is_error: true,
+        summary: Untrusted::new(String::new()),
+    };
+    assert!(events(&h.step(Input::Worker(session, interrupted))).is_empty(), "still running");
+    let effects = h.step(Input::Worker(session, finished()));
+    assert!(
+        events(&effects)
+            .iter()
+            .any(|e| matches!(e, BusEvent::JobCompleted { job: j, .. } if *j == job)),
+        "the steered turn ends the job: {effects:?}"
+    );
+}
+
+#[test]
 fn a_steer_waiting_for_the_bind_cuts_a_long_task_and_never_the_words() {
     let mut h = Harness::new();
     let turn = ask_brain(&mut h, "Eileen, sort out the long list");
@@ -200,7 +281,7 @@ fn a_steer_waiting_for_the_bind_cuts_a_long_task_and_never_the_words() {
         "action": { "steer": { "text": "skip the first row" } }
     });
     h.step(control(turn, steer));
-    let task = bound_task(&h.step(Input::Worker(session, init()))).expect("bound");
+    let task = bound_task(&h.step(Input::Worker(session, worker_ready()))).expect("bound");
     assert!(task.ends_with("\n\nThe user added: skip the first row"), "the words whole: {task}");
     assert!(task.starts_with("xxx"), "after as much of the task as fits");
     assert_eq!(task.chars().count(), 8_000, "the whole within the task limit");
@@ -210,6 +291,7 @@ fn a_steer_waiting_for_the_bind_cuts_a_long_task_and_never_the_words() {
 fn a_steer_to_a_worker_eight_turns_behind_is_refused_with_a_sentence() {
     let mut h = Harness::new();
     let (_, session) = start(&mut h, "coding", "the test agent");
+    h.step(Input::Worker(session, worker_ready()));
     h.step(Input::Worker(session, init()));
     let args = json!({
         "job": { "name": "the test agent" },
@@ -243,7 +325,7 @@ fn a_reroute_starts_the_same_task_on_a_stronger_model_in_the_same_folder_and_can
     let (old, _, _) = accepted_all(&effects)[0].clone();
     let (old_session, old_spec) = starts(&effects)[0].clone();
     assert_eq!(row(&h, old).model, "mid", "considered depth by default");
-    h.step(Input::Worker(old_session, init()));
+    h.step(Input::Worker(old_session, worker_ready()));
     let words = "Eileen, send this one to a stronger model instead";
     let turn = ask_brain(&mut h, words);
     let args =
@@ -306,16 +388,17 @@ fn a_reroute_gives_the_new_worker_what_the_user_told_the_old_one() {
     let effects = reroute_to_deep(&mut h, "the test agent");
     let (new_session, _) = starts(&effects).first().cloned().expect("a new session");
     assert_ne!(new_session, session, "a session of its own");
-    let task = bound_task(&h.step(Input::Worker(new_session, init()))).expect("bound");
+    let task = bound_task(&h.step(Input::Worker(new_session, worker_ready()))).expect("bound");
     assert_eq!(
         task, "do the test agent\n\nThe user added: only look at the parser",
         "a word given before the old session was ready goes with the task"
     );
+    h.step(Input::Worker(new_session, init()));
     let sent = tell(&mut h, "skip the slow tests");
     assert_eq!(commands(&sent).len(), 2, "this one reaches the bound session: {sent:?}");
     let effects = reroute_to_deep(&mut h, "the test agent");
     let (third, _) = starts(&effects).first().cloned().expect("a third session");
-    let task = bound_task(&h.step(Input::Worker(third, init()))).expect("bound");
+    let task = bound_task(&h.step(Input::Worker(third, worker_ready()))).expect("bound");
     assert_eq!(
         task, "do the test agent\n\nThe user added: only look at the parser\nskip the slow tests",
         "words already sent to a bound worker are given again, oldest first"
@@ -326,7 +409,7 @@ fn a_reroute_gives_the_new_worker_what_the_user_told_the_old_one() {
 fn a_reroute_carries_the_old_jobs_taint_into_its_folder() {
     let mut h = Harness::new();
     let (old, session) = start(&mut h, "research", "the price check");
-    h.step(Input::Worker(session, init()));
+    h.step(Input::Worker(session, worker_ready()));
     let taint = Taint { private_read: true, ..Taint::default() };
     h.core.jobs.registry.get_mut(old).expect("kept").taint = taint.clone();
     let effects = reroute_to_deep(&mut h, "the price check");

@@ -7,10 +7,11 @@
 //! - The command line, its exit codes (0 pass, 1 findings, 2 usage or IO, 75 no build slot) and
 //!   the guard's use: one slot per command, the re-check, the waiting report and the guard's
 //!   log (`guard`, over `eileen-buildguard`).
-//! - `lint-repo` (checks 1, 2, 4, 6, 10, 14 and 16 with `xtask/tidy/*.toml`) and `pr-meta`
-//!   (checks 7, 8 and the fix half of 19), with the path classes of section 4.6.
+//! - `lint-repo` (checks 1, 2, 4, 6, 10, 12, 14, 16, 17, 20, 21 and 29 with
+//!   `xtask/tidy/*.toml`, and `mesh-hosts` with `xtask/data/mesh-denied-hosts.txt`) and
+//!   `pr-meta` (checks 7, 8, 30 and the fix half of 19), with the path classes of section 4.6.
 //! - `check`, `test`, `clippy`, `build`, `insta`, `ci`, `pre-push`, `sim`, `setup`, `slots`,
-//!   `desktop-lock`, `fetch-native` (the native table) and `lock`.
+//!   `desktop-lock`, `fetch-native` (the native table), `lock`, `deps-age` and `tidy denylist-add`.
 //!
 //! # Does not own
 //!
@@ -29,10 +30,19 @@
 //!   `cargo_run::tests::the_desktop_filter_is_nextests`).
 //! - `ci.yml`'s cache-saving jobs keep only the pinned toolchain and date their artifacts before
 //!   `main` saves, and only `main` prunes superseded caches (tests in `workflows::tests`).
-//! - Every `ci.yml` job that runs tests sets `INSTA_UPDATE=new` and `INSTA_PENDING_DIR` for all
+//! - Every `ci.yml` job that runs Rust tests sets `INSTA_UPDATE=new` and `INSTA_PENDING_DIR` for all
 //!   its steps and, after its tests, keeps the pending snapshots a failure leaves under `target/`;
 //!   nextest's `ci` profile runs on after a failure; `hygiene` rejects a pending file committed
 //!   to the tree (tests in `workflows::tests::pending`, each rule also shown failing on a fixture).
+//! - Mesh runs its package, license and host checks once imported. At the PR file limit,
+//!   CI runs both Mesh and Rust (tests in `workflows::tests::mesh` and
+//!   `pr_meta::classes::tests::ci_routes_mesh_and_rust_on_both_events`).
+//! - `logic-linux` and `windows-clippy` run clippy over every target and then over libraries and
+//!   binaries alone, which lints the configuration that ships, without the features only
+//!   dev-dependencies turn on (test
+//!   `workflows::tests::clippy_lints_the_shipped_configuration_as_well_as_every_target`).
+//! - Check 11 stays on: every member inherits `missing_docs`, and CI's doc step denies warnings
+//!   (tests in `workflows::tests::public_docs`, each rule also shown failing on a fixture).
 //! - Every failure names its check or step, where it is, the fix and the command to rerun.
 //!
 //! # Boundaries
@@ -48,6 +58,9 @@
 //!   itself compiles before the guard can run).
 //! - Layers: unit tests over in-memory trees and repositories for every check, the guard with
 //!   fake memory and a manual clock, and scratch git repositories (they need `git` on `PATH`).
+//!   On Unix, the Mesh workflow fixtures run the shell steps with `timeout`, Bash and `jq`.
+//! - `it::fuzz_corpus` replays the Mesh host parser's seeds through `fuzz_entry::mesh_hosts`.
+//! - `it::public_docs` runs rustdoc over a scratch crate with the workspace's lints (check 11).
 //! - A bug here starts as a fixture test: a tree, description or memory reading misjudged.
 //!
 //! # Traps
@@ -73,13 +86,24 @@
 
 mod cargo_run;
 mod cli;
+mod deps_age;
 mod guard;
 mod lint_repo;
 mod machine;
 mod pr_meta;
 mod repo;
 mod sha256;
+mod tidy;
 mod workflows;
+
+/// Entry points shared by the Linux fuzz targets and corpus replay on every OS.
+#[doc(hidden)]
+pub mod fuzz_entry {
+    /// Check the Mesh host scanner's handling of arbitrary bytes and literal authorities.
+    pub fn mesh_hosts(data: &[u8]) -> Result<(), &'static str> {
+        crate::lint_repo::mesh_hosts::fuzz(data)
+    }
+}
 
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -132,7 +156,7 @@ where
             Ok(ExitCode::SUCCESS)
         }
         Ok(cli::Command::PrMeta(options)) => pr_meta::main(&options, out),
-        Ok(cli::Command::LintRepo) => lint_repo::main(&repo_root(), out),
+        Ok(cli::Command::LintRepo(check)) => lint_repo::main(&repo_root(), check.as_deref(), out),
         Ok(cli::Command::Cargo(command)) => cargo_run::cargo(&command, out),
         Ok(cli::Command::Ci(guard)) => cargo_run::ci(guard, out),
         Ok(cli::Command::PrePush(options)) => cargo_run::pre_push(&options, out),
@@ -142,6 +166,10 @@ where
         Ok(cli::Command::DesktopLock(options)) => machine::desktop_lock(options, out),
         Ok(cli::Command::FetchNative(options)) => machine::fetch_native(options, out),
         Ok(cli::Command::Lock) => machine::lock(out),
+        Ok(cli::Command::DepsAge { base }) => deps_age::main(&repo_root(), &base, out),
+        Ok(cli::Command::TidyDenylistAdd) => {
+            tidy::denylist_add(&repo_root(), &mut io::stdin().lock(), tidy::interactive(), out)
+        }
         Ok(cli::Command::Later { name, when }) => {
             writeln!(
                 out,
