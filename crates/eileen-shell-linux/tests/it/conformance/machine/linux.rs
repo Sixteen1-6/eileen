@@ -3,10 +3,12 @@
 //! private bus, where the fake `UPower` and power-profiles-daemon of the `upower` module serve a
 //! laptop on mains power with the balanced profile. The stage puts the tree's power files in the
 //! same state and changes the two together, as the kernel and the daemons would: the facts and the
-//! load read the tree, and `watch` follows the daemons. A display is plugged in as in `displays`:
-//! the stage marks a connector of the tree connected and sends the kernel's hotplug uevent on the
-//! socket it gave the probe. A read is held as in `machine_probe`, by a FIFO that no one writes in
-//! place of `/proc/meminfo`.
+//! load read the tree, battery saver from the profiles daemon, and `watch` follows the daemons. The
+//! OS's switch of battery saver is a program's hold on the daemon, which no file shows, since the
+//! laptop has no ACPI platform profile. A display is plugged in as in `displays`: the stage marks a
+//! connector of the tree connected and sends the kernel's hotplug uevent on the socket it gave the
+//! probe. A read is held as in `machine_probe`, by a FIFO that no one writes in place of
+//! `/proc/meminfo`.
 //!
 //! The bridge runs in real time on its own thread, and the suite waits for each change it caused
 //! with no timer: nextest's slow-timeout ends a wait for one that never comes. The probe and its
@@ -42,7 +44,10 @@ struct OnAFixture {
     kernel: Kernel,
     _bus: PrivateBus,
     root: PathBuf,
+    /// The power state the facts should show, an OS's hold on battery saver included.
     power: PowerState,
+    /// Battery saver as its user chose it, which the daemon's saved state, a file, keeps.
+    user_saver: bool,
     /// The text of `/proc/meminfo` while a FIFO holds its place.
     held: Option<String>,
     cpu: (u64, u64),
@@ -60,28 +65,29 @@ impl OnAFixture {
         let probe = LinuxMachineProbe::new(SysRoot::at(&root), data_dir(test))
             .with_bridge(bridge)
             .hearing_uevents_from(kernel.open());
-        let power = PowerState { has_battery: true, on_battery: true, battery_saver: true };
-        let (held, cpu) = (None, CPU_START);
-        let mut stage = Self { probe, daemons, kernel, _bus: bus, root, power, held, cpu };
+        let power = PowerState { has_battery: true, on_battery: true, battery_saver: false };
+        let (user_saver, held, cpu) = (false, None, CPU_START);
+        let mut stage =
+            Self { probe, daemons, kernel, _bus: bus, root, power, user_saver, held, cpu };
         stage.write_power(false, false);
         stage
     }
 
     /// Writes the tree's power files for a laptop on battery or mains power, with battery saver
-    /// on or off: the AC adapter and the battery, the ACPI platform profile, and the profiles
-    /// daemon's saved state.
+    /// on or off as its user chose: the AC adapter and the battery, and the profiles daemon's
+    /// saved state. The laptop's firmware has no ACPI platform profile, as many have none, so the
+    /// tree has none, and a program's hold on the daemon reaches no file the probe reads.
     fn write_power(&mut self, on_battery: bool, saver: bool) {
         let supply = Path::new("sys/class/power_supply");
         self.write(&supply.join("AC/online"), if on_battery { "0" } else { "1" });
         let status = if on_battery { "Discharging" } else { "Charging" };
         self.write(&supply.join("BAT0/status"), status);
-        let (platform, profile) =
-            if saver { ("low-power", "power-saver") } else { ("balanced", "balanced") };
-        self.write(Path::new("sys/firmware/acpi/platform_profile"), platform);
+        let _ignored = std::fs::remove_file(self.root.join("sys/firmware/acpi/platform_profile"));
+        let profile = if saver { "power-saver" } else { "balanced" };
         let state = format!("[State]\nCpuDriver=intel_pstate\nProfile={profile}");
         self.write(Path::new("var/lib/power-profiles-daemon/state.ini"), &state);
         self.power.on_battery = on_battery;
-        self.power.battery_saver = saver;
+        self.user_saver = saver;
     }
 
     /// Writes `text` and a newline to the tree's file at `path`.
@@ -134,7 +140,7 @@ impl MachineStage for OnAFixture {
     }
 
     fn on_battery(&mut self, on_battery: bool) -> Result<(), Lacks> {
-        self.write_power(on_battery, self.power.battery_saver);
+        self.write_power(on_battery, self.user_saver);
         self.daemons.set_on_battery(on_battery);
         Ok(())
     }
@@ -142,6 +148,15 @@ impl MachineStage for OnAFixture {
     fn battery_saver(&mut self, on: bool) -> Result<(), Lacks> {
         self.write_power(self.power.on_battery, on);
         self.daemons.set_profile(if on { "power-saver" } else { "balanced" });
+        self.power.battery_saver = on;
+        Ok(())
+    }
+
+    fn battery_saver_by_the_os(&mut self, on: bool) -> Result<(), Lacks> {
+        // GNOME's hold at low battery, released back to the balanced profile the stage's user
+        // keeps; the daemon's saved state, and so the files, keep the user's choice.
+        self.daemons.hold_saver(on);
+        self.power.battery_saver = on;
         Ok(())
     }
 
@@ -198,7 +213,11 @@ fn load_gives_the_cpu_busy_percent_since_the_last_call() {
 fn load_gives_the_power_state_the_os_reports() {
     let mut stage = OnAFixture::new("conformance_load_power");
     let verdict = suite::load_gives_the_power_state_the_os_reports(&mut stage);
-    assert_eq!(verdict, Verdict::Kept, "the power supplies and the platform profile in sysfs");
+    assert_eq!(
+        verdict,
+        Verdict::Kept,
+        "the power supplies in sysfs, battery saver from the daemon"
+    );
 }
 
 #[test]
@@ -213,6 +232,13 @@ fn watch_reports_a_battery_saver_change_once() {
     let mut stage = OnAFixture::new("conformance_watch_saver");
     let verdict = suite::watch_reports_a_battery_saver_change_once(&mut stage);
     assert_eq!(verdict, Verdict::Kept, "the profile, then UPower's OnBattery");
+}
+
+#[test]
+fn the_facts_show_a_battery_saver_change_watch_reported() {
+    let mut stage = OnAFixture::new("conformance_facts_saver");
+    let verdict = suite::the_facts_show_a_battery_saver_change_watch_reported(&mut stage);
+    assert_eq!(verdict, Verdict::Kept, "the profile, then the hold, from the daemon the facts ask");
 }
 
 #[test]

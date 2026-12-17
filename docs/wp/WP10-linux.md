@@ -383,6 +383,17 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   read that a hung mount holds runs, each later call of its kind answers `DeadlineExceeded` at its
   bound and starts none, and the first call after the read returns is served. Advances no
   acceptance item.
+- `wp10/machine-saver-facts` (fix): `LinuxMachineProbe`'s `facts` and `load`, given a bridge,
+  take battery saver (`MachineFacts::power.battery_saver`, and `load`'s `PowerState`) from the
+  profiles daemon that runs, a program's hold on `power-saver` included, as `watch` reports it:
+  `LinuxPower::running_saver` asks at the unique name that owns the daemon's name, so the bus
+  starts none and a daemon the user stopped stays stopped, within half the call's deadline,
+  before the files, which get the rest. With no bridge, no system bus or no daemon running the
+  files answer as before; a daemon that runs and gives no answer leaves it to the files, with a
+  `degraded` entry in the facts. The `MachineProbe` suite gains the case that asks the facts and
+  the load to show a battery saver change `watch` reported, made by the user and then by the OS,
+  which the fixture machine's stage now makes as a program's hold that no file shows. It
+  advances acceptance 2, which stays partial (Acceptance records, below).
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -743,11 +754,15 @@ the user's later changes, on 2026-12-13. Still open:
   `org.gnome.Mutter.DisplayConfig`, the route not taken, Decisions to record), nor any change
   inside a network namespace of its own (most containers, a Flatpak without network access),
   where the socket opens and hears nothing; each watch keeps a reader thread for its life; the
-  desktop lane cannot plug a monitor in, so a real hotplug is untested there; `facts` and `load`
-  read the power state from sysfs, which does not see a program's hold on `power-saver`, though
-  `watch` reports that hold as `BatterySaver` (the facts could take `LinuxPower::read`, and the
-  load the changes stream's state, since `read` would restart a daemon the user stopped every
-  30 s); `watch`'s power changes end with its system-bus connection and nothing starts them
+  desktop lane cannot plug a monitor in, so a real hotplug is untested there; given a bridge,
+  `facts` and `load` take battery saver from the profiles daemon that runs
+  (`wp10/machine-saver-facts`), so with none running they read sysfs, which does not see a
+  program's hold, while `watch` keeps the last state the stopped daemon gave; `load` asks the
+  daemon again every 30 s rather than take the state a running `watch` keeps, and a daemon that
+  hangs costs each call half its deadline; their power source still comes from sysfs, which does
+  not count a UPS, while `watch` follows `UPower`'s `OnBattery`, which covers a discharging one,
+  so the facts read after its `PowerSource` still say mains power; `watch`'s power changes end
+  with its system-bus connection and nothing starts them
   again; a read past its deadline keeps its thread until it returns, at most one for the facts
   and one for the load's power files, however the calls overlap, one for the first display
   count, and one for each watch's later counts, which the watch gives up at `DEFAULT_DEADLINE`
@@ -884,8 +899,9 @@ the user's later changes, on 2026-12-13. Still open:
   display in; on the runner's own
   machine the cases that need a battery, a held read, a hidden fact, or a CPU load, hard faults or
   programs of the stage's making are unchecked, and so is the commit limit's case on a kernel that
-  overcommits; and since `facts` and `load` read battery saver from sysfs while `watch` follows the
-  daemons (`LinuxMachineProbe`'s traps), no case asks the facts to show a change `watch` reported.
+  overcommits; and the case that asks the facts to show a battery saver change `watch` reported
+  (`wp10/machine-saver-facts`) is unchecked on the runner's machine from the OS's switch on,
+  since that stage takes no program's hold on the session's power-profiles-daemon.
   The unsubscribe case reads the dropped watch's sink once the kept one has a second change,
   caused after it had the first, so a break shows whichever watch an implementation calls first,
   unless it calls a sink with a change only after a later change reached another. On the fakes
@@ -1118,6 +1134,11 @@ below).
     keeps in `logic-linux` but the held one
     (`eileen-apps-linux::it::recent_sources::conformance::thumbnail_keeps_the_shape_of_the_shells_thumbnail`
     among them); and #111 (draft) for `SecretStore`, which waits for the owner's answer.
+    `wp10/machine-saver-facts` adds the `MachineProbe` case that asks the facts and the load to
+    show a battery saver change `watch` reported
+    (`eileen-shell-linux::it::conformance::machine::linux::the_facts_show_a_battery_saver_change_watch_reported`),
+    which `LinuxMachineProbe` keeps over the fixture machine and broke while the facts read
+    battery saver from the files alone, at the OS's switch, a program's hold.
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
   - Passes: nothing of the slice. On `main` are pieces of it, each tested in `logic-linux` (run
     50085637689) and none composed into a process yet: `register_audio_thread` through RealtimeKit (#90,
