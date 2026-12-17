@@ -22,9 +22,11 @@
 //! - `shortcut_target` reads a desktop entry (`.desktop`), Linux's shortcut, where the trait's
 //!   docs say a `.lnk` file (`entry`): what a `Link` or an `Application` entry names, as stored.
 //!   The walk reaches it first, under the same rules, and only a regular file is read.
-//! - `handler` is to map an extension to its MIME type (shared-mime-info's `globs2` files), then
-//!   to the default application (`mimeapps.list`) and that app's desktop entry; until then it is
-//!   `Unavailable`.
+//! - `handler` takes an extension (`.py`) where the trait's docs say Windows' file associations:
+//!   its MIME type from shared-mime-info's `globs2` files (`mime`), then the type's default
+//!   application from the `mimeapps.list` files and that application's desktop entry
+//!   (`handler`), as the desktop finds them; the program and the command line are `Exec`'s as
+//!   stored. Each file is walked under the same rules, and only a regular one is read.
 //!
 //! # Traps
 //!
@@ -32,6 +34,8 @@
 //!   every thread is held, a call answers `DeadlineExceeded` at its deadline (`walks`' traps).
 
 mod entry;
+mod handler;
+mod mime;
 mod mounts;
 mod walk;
 mod walks;
@@ -42,6 +46,7 @@ use eileen_platform::{Deadline, FileHandler, FinalPath, PathProbe, PlatformError
 use rustix::fs::{AtFlags, FileType, StatxFlags};
 
 use crate::SysRoot;
+pub use handler::XdgFolders;
 use walk::{Tables, Walked, absolute, components, refused, rooted};
 use walks::{Walking, Walks};
 
@@ -55,31 +60,41 @@ const SHORT_PATH: &str = "short_path";
 const SHARE: &str = "share";
 /// What `shortcut_target` names when it passes its deadline.
 const SHORTCUT_TARGET: &str = "shortcut_target";
+/// What `handler` names when it passes its deadline.
+const HANDLER: &str = "handler";
 /// A file that is not a folder and has more than one name.
 const HARD_LINKS: &str = "a file with hard links, whose other names no call lists";
 /// A path in a process's folder of `/proc`, which is never opened.
 const PROCESS_FOLDER: &str = "a process's folder in /proc";
 
 /// `eileen-platform`'s `PathProbe` on Linux, reading the mount table and this machine's name
-/// under a [`SysRoot`]; every path it walks is a real one, from `/`. A clone shares the probe's
-/// threads.
+/// under a [`SysRoot`], and file types' handlers under [`XdgFolders`]; every path it walks is a
+/// real one, from `/`. A clone shares the probe's threads.
 #[derive(Debug, Clone)]
 pub struct LinuxPathProbe {
     root: SysRoot,
+    folders: XdgFolders,
     walks: Walks,
 }
 
 impl LinuxPathProbe {
-    /// A probe that reads `proc/self/mountinfo` and `proc/sys/kernel/hostname` under `root`.
+    /// A probe that reads `proc/self/mountinfo` and `proc/sys/kernel/hostname` under `root`,
+    /// with no folders for handlers ([`XdgFolders::NONE`]).
     #[must_use]
     pub fn new(root: SysRoot) -> Self {
-        Self { root, walks: Walks::default() }
+        Self { root, folders: XdgFolders::NONE, walks: Walks::default() }
     }
 
-    /// The probe of this machine.
+    /// The probe with `folders` for handlers.
+    #[must_use]
+    pub fn with_folders(self, folders: XdgFolders) -> Self {
+        Self { folders, ..self }
+    }
+
+    /// The probe of this machine and this process's session ([`XdgFolders::from_env`]).
     #[must_use]
     pub fn system() -> Self {
-        Self::new(SysRoot::system())
+        Self::new(SysRoot::system()).with_folders(XdgFolders::from_env())
     }
 
     /// Runs `read` on one of the probe's threads within `deadline` (`walks`), answering `call`'s
@@ -127,7 +142,7 @@ fn hard_linked(fd: &OwnedFd, mount: u64, walking: &Walking) -> Result<bool, Plat
 /// The text of the desktop entry the walk opened as `fd`, on the mount `mount`, read in its
 /// turn on that mount (`entry::read`).
 fn entry_text(fd: &OwnedFd, mount: u64, walking: &Walking) -> Result<String, PlatformError> {
-    walking.on(mount, || entry::read(fd))
+    walking.on(mount, || entry::read(fd, "desktop entry"))
 }
 
 impl PathProbe for LinuxPathProbe {
@@ -223,14 +238,22 @@ impl PathProbe for LinuxPathProbe {
         })
     }
 
-    /// `Unavailable` until `wp10/path-probe-handler` reads shared-mime-info's `globs2` files and
-    /// the `mimeapps.list` files with the desktop entry parser (docs/LINUX.md section 5).
+    /// The default application of the MIME type a file whose name ends in `extension` (a `.`
+    /// and a name, such as `.py` or `.tar.gz`) has by its name: its desktop entry's `Exec`
+    /// program and `Exec` line, as stored, field codes and all (`/usr/bin/gedit`,
+    /// `/usr/bin/gedit %U`). `None` when nothing is registered for the type or the types it is
+    /// a subclass of; `Refused` for any other extension, and where the readers of the
+    /// specifications read the answer otherwise (the `handler` and `mime` modules' Traps).
     fn handler(
         &self,
-        _extension: &str,
-        _deadline: Deadline,
+        extension: &str,
+        deadline: Deadline,
     ) -> Result<Option<FileHandler>, PlatformError> {
-        Err(PlatformError::Unavailable { what: "a file type's handler" })
+        handler::extension(extension)?;
+        let (extension, folders) = (extension.to_owned(), self.folders.clone());
+        self.on_disk(HANDLER, deadline, move |root, walking| {
+            handler::handler(&extension, &folders, &Tables::read(root)?, walking)
+        })
     }
 }
 
@@ -242,10 +265,12 @@ mod tests {
 
     use eileen_platform::{Deadline, PathProbe, PlatformError, ShareKind};
     use proptest::prelude::*;
-    use rustix::fs::{AtFlags, CWD, Mode, OFlags, StatxFlags};
+    use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, StatxFlags};
 
+    use super::handler::{file_kind, file_text};
     use super::walks::MAX_WALKS;
-    use super::{LinuxPathProbe, entry_text, hard_linked};
+    use super::{LinuxPathProbe, XdgFolders, entry_text, hard_linked};
+    use crate::SysRoot;
 
     /// The probe of this machine: the tests that read its disk read only what every test machine
     /// has.
@@ -338,9 +363,14 @@ mod tests {
         assert_eq!(probe.final_path(CRATE, SHORT), past("final_path"), "its last lookup waits");
         let process = probe.final_path("/proc/self/fd", LONG);
         assert!(matches!(&process, Ok(found) if found.existing == "/"), "reads no mount");
+        // A clone with other folders shares the probe's threads and mounts.
+        let data = XdgFolders { data_dirs: vec![CRATE.to_owned()], ..XdgFolders::NONE };
+        let session = probe.clone().with_folders(data);
+        assert_eq!(session.handler(".txt", SHORT), past("handler"), "so do handler's walks");
         drop(release);
         assert_eq!(held.join().unwrap(), Ok(()));
         assert_eq!(probe.final_path(CRATE, LONG), walked, "walked again once the read returns");
+        assert_eq!(session.handler(".txt", LONG), Ok(None), "no MIME database in the crate");
     }
 
     #[test]
@@ -354,6 +384,11 @@ mod tests {
         assert_eq!(links, past("link_names"), "the link count waits for the mount");
         let text = probe.on_disk("shortcut_target", SHORT, move |_, w| entry_text(&file, mount, w));
         assert_eq!(text, past("shortcut_target"), "and the entry's text");
+        let (listed, kind) = (opened().unwrap(), opened().unwrap());
+        let text = probe.on_disk("handler", SHORT, move |_, w| file_text(&listed, mount, w, "x"));
+        assert_eq!(text, past("handler"), "and the text of a handler's file");
+        let kind = probe.on_disk("handler", SHORT, move |_, w| file_kind(&kind, mount, w));
+        assert_eq!(kind, past("handler"), "and its type and permissions");
         drop(release);
         assert_eq!(held.join().unwrap(), Ok(()));
 
@@ -363,6 +398,12 @@ mod tests {
         let file = opened().unwrap();
         let text = probe.on_disk("shortcut_target", LONG, move |_, w| entry_text(&file, mount, w));
         assert!(matches!(text, Err(PlatformError::Refused { .. })), "no entry: {text:?}");
+        let listed = opened().unwrap();
+        let text = probe.on_disk("handler", LONG, move |_, w| file_text(&listed, mount, w, "x"));
+        assert!(matches!(text, Err(PlatformError::Refused { what: "x", .. })), "{text:?}");
+        let kind = opened().unwrap();
+        let kind = probe.on_disk("handler", LONG, move |_, w| file_kind(&kind, mount, w));
+        assert!(matches!(kind, Ok((FileType::Directory, _))), "a folder: {kind:?}");
     }
 
     #[test]
@@ -375,6 +416,10 @@ mod tests {
         assert_eq!(probe.shortcut_target(CRATE, SHORT), past("shortcut_target"));
         assert_eq!(probe.share("localhost", "x", SHORT), past("share"));
         assert_eq!(probe.short_path(CRATE, SHORT), past("short_path"), "it walks the path");
+        assert_eq!(probe.handler(".txt", SHORT), past("handler"), "it walks the session's files");
+        let refused =
+            Err(PlatformError::Refused { what: "file type", reason: "not a `.` and a name" });
+        assert_eq!(probe.handler("txt", SHORT), refused, "refused before it takes a place");
         assert_eq!(probe.full_path("/a/./b"), Ok("/a/b".to_owned()), "it reads no disk");
 
         for (release, call) in held {
@@ -385,15 +430,23 @@ mod tests {
     }
 
     /// `short_path` of an absolute path walks the disk, so `it::paths` checks it over a tree of
-    /// its own; a relative one is refused before any read.
+    /// its own; a relative one is refused before any read, as an extension that is not a `.`
+    /// and a name is by `handler`.
     #[test]
-    fn short_path_refuses_a_relative_path_and_handlers_are_unavailable() {
+    fn short_path_refuses_a_relative_path_and_a_probe_with_no_folders_has_no_handlers() {
         let probe = probe();
         let soon = Deadline::after(Duration::from_secs(5));
         let relative = Err(PlatformError::Refused { what: "path", reason: "not an absolute path" });
         assert_eq!(probe.short_path("x", soon), relative, "a relative path is refused");
-        let handler = probe.handler(".txt", soon);
-        assert!(matches!(handler, Err(PlatformError::Unavailable { .. })), "{handler:?}");
+        let bare = LinuxPathProbe::new(SysRoot::system());
+        assert_eq!(bare.handler(".txt", soon), Ok(None), "nothing registered");
+        let reason = "not a `.` and a name";
+        for extension in ["txt", ".", "", "./x", ".a/b", ".a\0b"] {
+            let refused = Err(PlatformError::Refused { what: "file type", reason });
+            assert_eq!(probe.handler(extension, soon), refused, "{extension:?}");
+        }
+        let long = format!(".{}", "x".repeat(255));
+        assert!(probe.handler(&long, soon).is_err(), "longer than a file name");
     }
 
     /// An absolute path of names, `.`, `..` and empty components.
