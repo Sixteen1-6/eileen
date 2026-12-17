@@ -272,7 +272,7 @@ fn a_component_the_table_lists_as_an_automount_point_is_refused_before_it_is_ope
     let line = format!("9999 {parent} 0:998 / {escaped} rw - autofs systemd-1 rw,fd=54,direct\n");
     let kept = |fields: &[&str]| Some(fields.join(" ").into_bytes());
     let probe = LinuxPathProbe::new(recorded(&tree, kept, line.as_bytes()));
-    for path in [point.clone(), tree.at("share/sub/x"), tree.at("l/sub")] {
+    for path in [point, tree.at("share/sub/x"), tree.at("l/sub")] {
         assert_eq!(probe.final_path(&path, SOON), refused("an automount point"), "{path}");
     }
     let names = probe.link_names(&tree.at("share/sub"), SOON);
