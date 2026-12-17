@@ -1,7 +1,7 @@
 //! The app index over the fixture session: precedence, masking, the desktop's filters,
 //! `TryExec`, locales and packaged apps, and finding the entry of a trait's `AppEntry`; and over
 //! a scratch folder, what it skips (a FIFO, a device and an entry over a mebibyte) and how it
-//! walks links to folders.
+//! walks links to folders; and the session's data and cache folders.
 
 use std::ffi::OsString;
 use std::fs;
@@ -9,7 +9,9 @@ use std::io::Write as _;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
-use eileen_apps_linux::{AppEntry, AppKind, DesktopEntry, FileError, Session, entry_for, index};
+use eileen_apps_linux::{
+    AppEntry, AppKind, DesktopEntry, FileError, Session, ThumbnailCache, entry_for, index,
+};
 
 use crate::open::Scratch;
 
@@ -195,6 +197,41 @@ fn the_data_home_leads_the_data_folders() {
         neither.data_dirs.first().map(PathBuf::as_path),
         Some(Path::new("/usr/local/share")),
         "only the system's folders"
+    );
+}
+
+#[test]
+fn the_cache_home_is_xdg_cache_homes_else_homes() {
+    let cache = |pairs: &[(&str, &str)]| {
+        let pairs: Vec<(String, OsString)> =
+            pairs.iter().map(|(key, value)| ((*key).to_owned(), (*value).into())).collect();
+        Session::from_vars(|name| pairs.iter().find(|(key, _)| key == name).map(|(_, v)| v.clone()))
+            .cache_home
+    };
+    let home = Path::new("/home/sam/.cache");
+    assert_eq!(cache(&[("HOME", "/home/sam")]).as_deref(), Some(home), "HOME's");
+    assert_eq!(
+        cache(&[("HOME", "/home/sam"), ("XDG_CACHE_HOME", "/cache/sam")]).as_deref(),
+        Some(Path::new("/cache/sam")),
+        "XDG_CACHE_HOME first"
+    );
+    assert_eq!(
+        cache(&[("HOME", "/home/sam"), ("XDG_CACHE_HOME", "")]).as_deref(),
+        Some(home),
+        "an empty XDG_CACHE_HOME is unset"
+    );
+    assert_eq!(
+        cache(&[("HOME", "/home/sam"), ("XDG_CACHE_HOME", "cache")]).as_deref(),
+        Some(home),
+        "and so is a relative one, as the Base Directory Specification says"
+    );
+    assert_eq!(cache(&[("HOME", "home/sam")]), None, "a relative HOME and no XDG_CACHE_HOME");
+    assert_eq!(
+        ThumbnailCache::for_session(&Session::from_vars(|name| {
+            (name == "XDG_CACHE_HOME").then(|| "/cache/sam".into())
+        })),
+        Some(ThumbnailCache::at("/cache/sam/thumbnails")),
+        "the thumbnails are in the cache home"
     );
 }
 
