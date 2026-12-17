@@ -1,11 +1,11 @@
 //! The strip's rows: the controls the user can click (the mic, the open approvals with Allow and
-//! Deny, Continue after the user took over, "start it anyway" for each queued job, and a greyed
-//! heard line), a count of approvals that did not fit, the lease's countdown, what was heard,
-//! and the live thumbnail of a window a job works in (a DWM thumbnail, which BUILD.md section
-//! 2.9 places in the strip). The rows that change most often come last, so streaming words never
-//! move a button under the pointer. The strip sends what a click hits with the click's
-//! `physical` flag; the core ignores an approval, a mute change or "start it anyway" that was
-//! not physical.
+//! Deny, Continue after the user took over, "start it anyway" for each queued job, the open
+//! panel and a greyed heard line), a count of approvals that did not fit, the lease's countdown,
+//! what was heard, and the live thumbnail of a window a job works in (a DWM thumbnail, which
+//! BUILD.md section 2.9 places in the strip). The rows that change most often come last, so
+//! streaming words never move a button under the pointer. The strip sends what a click hits
+//! with the click's `physical` flag; the core ignores an approval, a mute change or "start it
+//! anyway" that was not physical.
 
 use eileen_contracts::bus::{HudOnlyReason, VoiceApproval};
 use eileen_contracts::hud::{
@@ -14,6 +14,7 @@ use eileen_contracts::hud::{
 use eileen_contracts::ids::{JobId, Personal, TurnId, WallTime};
 use eileen_contracts::jobs::{JobStatus, Tier};
 
+use super::panel::{self as hud_panel, Panel};
 use super::{
     BUTTON, Ctx, GAP, INNER, LINE, PAD, SMALL, SMALL_LINE, Stack, TEXT, WIDTH, bold, centred,
     lines_for, offset, panel, portion, right, signed, span, tail, text,
@@ -29,9 +30,9 @@ const ICON: u32 = 20;
 /// The mic level meter's height.
 const METER: u32 = 4;
 /// A small button's height, the height of a queued job's row, and two lines of small text.
-const CONTROL: u32 = 2 * SMALL_LINE;
+pub(super) const CONTROL: u32 = 2 * SMALL_LINE;
 /// Allow and Deny's width.
-const CONTROL_WIDTH: u32 = 64;
+pub(super) const CONTROL_WIDTH: u32 = 64;
 /// "Start anyway"'s width.
 const START_WIDTH: u32 = 104;
 /// A small button's corner radius.
@@ -54,16 +55,18 @@ const WATCH: u32 = SMALL_LINE + GAP + THUMBNAIL;
 pub(super) enum Row<'a> {
     /// The mic button and the mic's state, and whether the conversation window is open.
     Mic(&'a MicState, bool),
-    /// What was heard.
-    Heard(Heard),
-    /// A job holds the foreground, or the user took it back.
-    Lease(Lease<'a>),
     /// An open approval.
     Approval(&'a HudApproval),
     /// How many approvals did not fit.
     More(usize),
+    /// A job holds the foreground, or the user took it back.
+    Lease(Lease<'a>),
     /// A queued job, with "start it anyway".
     Queued(&'a HudJob),
+    /// The open panel.
+    Panel(Panel),
+    /// What was heard.
+    Heard(Heard),
     /// The window a job works in.
     Watch(&'a HudWatch),
 }
@@ -101,16 +104,19 @@ impl Row<'_> {
             Self::Lease(_) | Self::Queued(_) => CONTROL,
             Self::Approval(_) => APPROVAL,
             Self::More(_) => SMALL_LINE,
+            Self::Panel(panel) => panel.height(),
             Self::Watch(_) => WATCH,
         }
     }
 }
 
 /// The rows that fit in `room` pixels: the mic always, then up to [`MAX_APPROVALS`] approvals
-/// and a count of the rest, the lease, one row per queued job, what was heard (unless the user
-/// turned the transcript off), and the watched window. Controls come first, so they keep the
-/// room when it is short, and words that change as they stream come after them. The caller
-/// leaves out of `room` what the overlay must keep, such as the indicators.
+/// and a count of the rest, the lease, one row per queued job, the open panel (cut to the room
+/// left), what was heard (unless the user turned the transcript off), and the watched window.
+/// Controls come first, so they keep the room when it is short, and words that change as they
+/// stream come after them; an open panel takes the room it needs before the heard words and the
+/// thumbnail, which show only in what it leaves. The caller leaves out of `room` what the
+/// overlay must keep, such as the indicators.
 pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<'a>> {
     let mut rows = vec![Row::Mic(&state.mic, state.conversation.is_some())];
     let mut used = height(&rows, ctx);
@@ -146,6 +152,12 @@ pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<
     }
     for job in state.jobs.iter().filter(|job| job.status == JobStatus::Queued) {
         push(&mut rows, Row::Queued(job));
+    }
+    if let Some(open) = &state.panel {
+        let left = room.saturating_sub(height(&rows, ctx)).saturating_sub(ctx.px(GAP));
+        if let Some(panel) = hud_panel::build(open, &state.jobs, ctx.dips(left), ctx) {
+            push(&mut rows, Row::Panel(panel));
+        }
     }
     if let Some(heard) = state.heard.as_ref().filter(|_| state.layout.show_transcript) {
         // Live words keep their newest part; a final line keeps its start, so the user sees
@@ -194,6 +206,7 @@ pub(super) fn draw(items: &mut Vec<Item>, rows: &[Row<'_>], strip: Rect, up: boo
                 items.push(text(rect, line, ctx.px(SMALL), ctx.theme.dim, 1));
             }
             Row::Queued(job) => queued(items, job, rect, ctx),
+            Row::Panel(panel) => hud_panel::draw(items, panel, rect, ctx),
             Row::Watch(watch) => self::watch(items, watch, rect, ctx),
         }
     }
@@ -404,7 +417,7 @@ fn queued(items: &mut Vec<Item>, job: &HudJob, row: Rect, ctx: Ctx<'_>) {
 }
 
 /// A small button: its fill, a border in high contrast, its centred label and its hit area.
-fn button(
+pub(super) fn button(
     items: &mut Vec<Item>,
     rect: Rect,
     label: &str,

@@ -9,9 +9,12 @@
 //! - The tool handlers and their `ToolSpec`s, the target categories from
 //!   `app-categories.toml` ([`categories`]), the key chords of `desktop_press_keys` with the
 //!   blocked combos and Eileen's own hotkeys ([`keys`]), typed-text redaction, the send-like
-//!   word list, per-app grants.
+//!   word list with its localized forms ([`send_like`]), per-app grants, and the per-call tier
+//!   those rules set ([`tiers`]).
 //! - Element indexing and selector identity, evidence-based re-finding, set-of-mark drawing,
-//!   the app-name scorer, the insertion ladder's decisions.
+//!   the app-name scorer, the insertion ladder's decisions, the capture-to-screen mapping and its
+//!   line ([`mapping`]), and when `Show` may bring a window forward with the line Eileen says
+//!   ([`show`]).
 //! - The sidecar's command line, `eileen-desktop doctor` included ([`cli`]).
 //!
 //! # Does not own
@@ -75,3 +78,7 @@ pub mod cli;
 #[doc(hidden)]
 pub mod fuzz_entry;
 pub mod keys;
+pub mod mapping;
+pub mod send_like;
+pub mod show;
+pub mod tiers;

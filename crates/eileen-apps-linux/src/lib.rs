@@ -67,7 +67,7 @@
 //!   A `private` bookmark is hidden from every app that did not register it, Eileen included.
 //! - A hung mount may keep for good the thread a file read, check or watch runs on, its own or a
 //!   pool's. The recent files' watch calls its sink on its thread: one that blocks holds its reads.
-//! - The D-Bus traps (unpolled streams, streams dropped off the runtime) are `eileen-dbus-linux`'s.
+//! - The D-Bus traps (unpolled streams, signals sent before subscribing) are `eileen-dbus-linux`'s.
 //!   An [`MprisWatch`] has them; [`LinuxMedia`] runs it as a task on the bridge, which keeps them.
 //!   Its `subscribe` sink runs on the bridge's one thread: a sink that blocks stalls every call.
 //!

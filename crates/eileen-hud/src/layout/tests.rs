@@ -2,8 +2,8 @@ use std::fmt::Write as _;
 
 use eileen_contracts::bus::{HudOnlyReason, VoiceApproval};
 use eileen_contracts::hud::{
-    Corner, HeardLine, HudApproval, HudInput, HudJob, HudLayout, HudLease, HudState, HudWatch,
-    Indicators, MicState,
+    Corner, HeardLine, HudApproval, HudInput, HudJob, HudLayout, HudLease, HudPanel, HudState,
+    HudWatch, Indicators, MicState,
 };
 use eileen_contracts::ids::{Personal, TurnId, Untrusted, WallTime};
 use eileen_contracts::jobs::{JobStatus, Tier};
@@ -12,7 +12,10 @@ use super::{OPACITY_RANGE, SCALE_RANGE, Screen, layout};
 use crate::draw::snapshot::render;
 use crate::draw::{Frame, Item, Rect, Text, Weight};
 
+mod machine;
+mod panels;
 mod parts;
+mod picks;
 mod speech;
 
 /// The HUD's clock in every test.
@@ -77,7 +80,7 @@ fn watched() -> HudWatch {
 
 /// Everything at once: eight jobs, two of them queued, four approvals (more than the strip
 /// shows), a greyed heard line, an open conversation window, a long reply, the user's takeover,
-/// the input lock, a watched window and three suggestions.
+/// the input lock, a watched window, three suggestions, the machine panel and the chip.
 fn crowded(corner: Corner) -> HudState {
     let mut state = state(corner);
     state.conversation = Some(30);
@@ -98,6 +101,8 @@ fn crowded(corner: Corner) -> HudState {
         })
         .collect();
     state.lease = Some(HudLease::TookOver { job: state.jobs[0].id });
+    state.panel = Some(HudPanel::Machine(machine::owners_shape()));
+    state.indicators.machine = Some(machine::chip());
     state
 }
 
@@ -240,7 +245,8 @@ fn everything_stays_on_its_window_and_the_screen() {
                     state.layout.scale_pct = scale_pct;
                     state.layout.high_contrast = high_contrast;
                     state.mic = mic;
-                    state.indicators = all_on();
+                    state.indicators =
+                        Indicators { machine: state.indicators.machine.take(), ..all_on() };
                     let frame = lay(&state, &screen);
                     let case = format!("{corner:?} {scale_pct}% {high_contrast} on {screen:?}");
                     for layer in [&frame.overlay, &frame.strip] {
@@ -282,6 +288,7 @@ fn with_nothing_to_answer_only_the_mic_button_takes_a_click() {
             | Item::Text(_)
             | Item::Icon { .. }
             | Item::Thumbnail { .. }
+            | Item::Image { .. }
             | Item::Hit { .. } => None,
         });
         assert_eq!(Some(*rect), button, "the hit covers the round button");
@@ -360,4 +367,16 @@ fn a_narrow_work_area_gets_a_smaller_hud_with_everything_on_it() {
     let icons = frame.overlay.items.iter().filter(|item| matches!(item, Item::Icon { .. })).count();
     assert_eq!(icons, 7, "every indicator still fits");
     assert!(frame.overlay.items.iter().any(|item| matches!(item, Item::Text(_))), "plan usage");
+}
+
+#[test]
+fn dips_are_the_most_that_fit_in_the_pixels() {
+    for scale in [5_000, 10_000, 12_500, 15_000, 26_250, 150_000] {
+        let scale = super::Scale(scale);
+        for px in 0..400 {
+            let dips = scale.dips(px);
+            assert!(scale.px(dips) <= px, "{scale:?} {px}");
+            assert!(scale.px(dips + 1) > px, "{scale:?} {px}");
+        }
+    }
 }

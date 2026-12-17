@@ -12,7 +12,7 @@
 //! `eileen say` request never rides on a later spoken turn's authority (section 2.12). Words
 //! heard on a call go to the brain once and are never carried forward (section 2.8).
 
-use eileen_contracts::bus::SpeakCause;
+use eileen_contracts::bus::{CancelSource, SpeakCause};
 use eileen_contracts::config::{Humor, Verbosity};
 use eileen_contracts::core_io::{AudioCmd, Earcon, Effect};
 use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot};
@@ -51,6 +51,8 @@ pub(crate) struct Live {
     instance: Option<u32>,
     /// The authority the core sent the turn with.
     authority: TurnAuthority,
+    /// Who a cancel or reroute the turn asks for is recorded as; `None` refuses it.
+    by: Option<CancelSource>,
     transcript: Transcript,
     /// The depth the user's words set, an L1 override such as "think hard about this".
     depth: Option<Depth>,
@@ -69,6 +71,12 @@ impl Brain {
     /// The turn in flight and the authority the core sent it with.
     pub(crate) fn live_turn(&self) -> Option<(TurnId, TurnAuthority)> {
         self.live.as_ref().map(|live| (live.turn, live.authority))
+    }
+
+    /// Who a cancel asked for by the turn in flight is recorded as, from its source; `None` when
+    /// no turn is in flight or its source cannot cancel.
+    pub(crate) fn live_cancel_by(&self) -> Option<CancelSource> {
+        self.live.as_ref().and_then(|live| live.by)
     }
 
     /// Only the dispatching turn's fast reply can be replaced, before its first clause.
@@ -115,28 +123,30 @@ impl Core {
 
     /// Sends `turn` to the primary brain, with the depth the user's words set, if any. A turn
     /// still in flight is interrupted, and when it had not answered yet and kept its transcript
-    /// the new turn holds both utterances, with the weaker authority, either one's depth and
-    /// the job the first utterance referred to.
+    /// the new turn holds both utterances, with the weaker authority, either one's depth, the
+    /// job the first utterance referred to, and the newer one's cancel source if both had one.
     pub(crate) fn send_brain_turn(
         &mut self,
         cx: &mut Cx<'_>,
         routed: Routed<'_>,
         depth: Option<Depth>,
     ) {
-        let Routed { turn, text, authority, during_call } = routed;
+        let Routed { turn, text, authority, during_call, by } = routed;
         let unanswered = self.interrupt_reply(cx).filter(|old| old.speak.is_none() && !old.on_hud);
-        // `Ambient` orders after `Addressed`, so the larger is the weaker.
-        let (words, authority, depth, announced) = if let Some(old) = unanswered
+        // `Ambient` orders after `Addressed`, so the larger is the weaker. A part whose source
+        // cannot cancel keeps the merged turn from cancelling, as the weaker authority wins.
+        let (words, authority, by, depth, announced) = if let Some(old) = unanswered
             && let Transcript::Words(first) = old.transcript
         {
             (
                 format!("{first} {text}"),
                 old.authority.max(authority),
+                old.by.and(by),
                 depth.or(old.depth),
                 old.announced,
             )
         } else {
-            (text.to_owned(), authority, depth, self.announced(cx.now))
+            (text.to_owned(), authority, by, depth, self.announced(cx.now))
         };
         if during_call || self.turns.mic_in_use_elsewhere() {
             self.hud.clear();
@@ -148,6 +158,7 @@ impl Core {
             turn,
             instance: None,
             authority,
+            by,
             transcript: if during_call {
                 Transcript::DuringCall { unsent: Some(words) }
             } else {

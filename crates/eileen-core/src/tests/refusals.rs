@@ -7,7 +7,7 @@ use eileen_contracts::ids::{ToolName, TurnId, Untrusted, WorkerSessionId};
 use eileen_contracts::jobs::CallOrigin;
 use serde_json::{Value, json};
 
-use super::jobs::{BRAIN, addressed, dispatch_from, hello, init, tool_reply};
+use super::jobs::{BRAIN, addressed, dispatch_from, hello, tool_reply, worker_ready};
 use super::steering::{control, job_args, start};
 use super::{Harness, ask_brain, brain_turn, cli, done};
 
@@ -139,7 +139,7 @@ fn a_fan_out_that_does_not_fit_beside_the_open_jobs_is_refused_as_full() {
 fn each_control_refusal_has_its_sentence() {
     let mut h = Harness::new();
     let (_, session) = start(&mut h, "coding", "the test agent");
-    h.step(Input::Worker(session, init()));
+    h.step(Input::Worker(session, worker_ready()));
     h.step(render_started("r1".to_owned()));
     let agent = json!({ "name": "the test agent" });
     let render = json!({ "name": "the render" });
@@ -171,7 +171,7 @@ fn each_control_refusal_has_its_sentence() {
 fn jobs_control_from_an_ambient_turn_or_a_worker_is_refused() {
     let mut h = Harness::new();
     let (_, session) = start(&mut h, "coding", "the test agent");
-    h.step(Input::Worker(session, init()));
+    h.step(Input::Worker(session, worker_ready()));
     let cancel = json!({ "job": { "name": "the test agent" }, "action": "cancel" });
     let (ambient, _) = brain_turn(&h.step(cli("cancel the test agent"))).expect("an ambient turn");
     let effects = h.step(control(ambient, cancel.clone()));

@@ -1,7 +1,7 @@
-//! The overlay's boxes, which take no clicks: the indicators row, who holds the input lock, what
-//! Eileen is saying, the live jobs and the suggestions.
+//! The overlay's boxes, which take no clicks: the indicators row and the machine chip, who holds
+//! the input lock, what Eileen is saying, the live jobs and the suggestions.
 
-use eileen_contracts::hud::{HudJob, Indicators};
+use eileen_contracts::hud::{HudJob, Indicators, MachineChip};
 use eileen_contracts::jobs::JobStatus;
 
 use super::{
@@ -25,11 +25,14 @@ const PROGRESS: u32 = 2;
 /// The most lines of what Eileen is saying.
 const SPEAKING_LINES: u8 = 3;
 
-/// The height the indicators row takes on the overlay with the gap before it, or zero when no
-/// indicator is on. The strip leaves this much of the column free, so approvals and queued
-/// jobs never push the recording and off-the-record icons off the screen.
+/// The height the indicators row and the machine chip take on the overlay with the gap before
+/// each, or zero when neither shows. The strip leaves this much of the column free, so
+/// approvals, queued jobs and panels never push the recording and off-the-record icons or the
+/// chip off the screen.
 pub(super) fn indicators_room(indicators: &Indicators, ctx: Ctx<'_>) -> u32 {
-    if any_on(indicators) { ctx.px(GAP).saturating_add(row_height(ctx)) } else { 0 }
+    let row = ctx.px(GAP).saturating_add(row_height(ctx));
+    let rows = u32::from(any_on(indicators)) + u32::from(indicators.machine.is_some());
+    row.saturating_mul(rows)
 }
 
 /// Whether any indicator shows.
@@ -98,6 +101,29 @@ pub(super) fn indicators(
         let figure = Rect { x: offset(x, icon + gap / 2), y, w: usage_width, h: icon };
         items.push(text(figure, format!("{pct}%"), ctx.px(SMALL), theme.text, 1));
     }
+}
+
+/// The machine chip: what the live re-check let go and why, tight memory or battery saver, in
+/// the chip's own words, which never name an audio endpoint. In the warning colour while
+/// something is paused or battery saver holds idle work back.
+pub(super) fn machine_chip(
+    items: &mut Vec<Item>,
+    stack: &mut Stack,
+    chip: &MachineChip,
+    ctx: Ctx<'_>,
+) {
+    let theme = ctx.theme;
+    let Some(row) = stack.take(row_height(ctx)) else { return };
+    panel(items, row, ctx);
+    let colour = if chip.paused.is_empty() && !chip.battery_saver { theme.dim } else { theme.warn };
+    let icon = ctx.px(INDICATOR);
+    let x = offset(row.x, ctx.px(PAD));
+    let y = offset(row.y, ctx.px(PAD / 2));
+    items.push(Item::Icon { rect: Rect { x, y, w: icon, h: icon }, icon: Icon::Machine, colour });
+    let line_x = offset(x, icon + ctx.px(GAP));
+    let end = right(&row).saturating_sub(signed(ctx.px(PAD)));
+    let line = Rect { x: line_x, y, w: span(line_x, end), h: icon };
+    items.push(text(line, chip.line.get().clone(), ctx.px(SMALL), theme.text, 1));
 }
 
 /// What Eileen is saying, in up to three lines.

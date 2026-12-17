@@ -203,6 +203,111 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `-32600` with a null id. `eileen-mcp` tests every byte prefix of each seed and
   replays the seeds and regressions. A follow-up amendment to BUILD.md sections 4.7 and 6.4
   needs to assign `mcp_handshake` to WP2. `mcp_client_message` is for replies from sidecars.
+- `wp2/supervisor-pipes` (feature, W1 order item 3): `eileen_supervisor::ipc` with
+  `PipeServer`, `PipeConn`, `Moment` and `IpcError`, on every OS. On Windows `bind` makes the
+  pipe as its first instance over tokio's named pipes, with remote clients rejected and a
+  protected DACL whose one ACE allows the current user (built with `Win32_Security`'s own
+  calls in `ffi/pipe.rs`), and answers `NameTaken` when the name exists. `accept` waits for a
+  client, makes the instance that listens in its place and only then hands the connection
+  over; when that instance cannot be made it returns `NextInstance` and keeps the connected
+  client, and the next `accept` tries the instance again first, so the runtime can raise its
+  incident, wait and call again without losing a client. `PipeConn` reads and writes, and
+  gives `client_pid`, `server_pid` and `since`. Off Windows `bind` and `connect` answer
+  `Unsupported`, and neither type can hold a value; on Windows, outside a tokio runtime, they
+  answer `NoRuntime` where tokio would panic. The tests make real pipes: a helper
+  child is the client whose process id the server reads, and a second instance made the
+  plain way fills a pipe held to two instances to bring about the failed next instance. The
+  incident itself is the runtime's, with the pipes' first users (`wp2/speech-transport`,
+  `wp2/dispatcher`); the module logs nothing. No new dependency. The crate doc
+  names the module; its invariants, traps and tests are in the module doc, because the crate
+  doc is at check 1's 80 lines.
+- `wp2/driver-loop` (feature, the second half of W1 order item 8): the bus and the console
+  view. `eileen_runtime::bus::bounded` gives the `Bus`, a component that claims `Emit` under
+  the name `bus`, and a `BusHandle` to subscribe through. Each `Subscriber` gets every event
+  published after it subscribed, in the core's order and in the effect's own envelope.
+  Publishing never waits, so a subscriber that reads slowly holds neither the driver nor the
+  others; one that fell further behind than the bus keeps gets `BusEvent::Lagged` with the
+  number it missed, then the oldest event still kept (simulator invariant 6). The bus
+  publishes every effect routed to it and stops when its queue closes, after shutdown,
+  and each subscriber gets what was kept for it, then `None`. `eileen_runtime::console` is
+  the view `eileen run --console` prints: one line for `Heard`, for `Speaking`, for each
+  `Job*` event (the job by the name its `JobAccepted` gave it, by its id otherwise) and for a
+  lag notice, nothing for the rest. Every text it prints is escaped and cut, since a
+  transcript, a narration or a summary can hold terminal control sequences. Unit tests on
+  paused tokio time, one through the driver with a subscriber that never reads, and an insta
+  snapshot of the lines. `eileen run` still says it is not built: `wp2/s1-live` gives the
+  console its subscriber and the terminal's output, and wires `Bus` beside the other
+  components. The decisions it took are under Decisions; acceptance 9's shuttle test of the
+  fan-out and acceptance 7's canary over a subscriber are still open.
+- `wp2/supervisor-callers`, first half (feature, W1 order item 4): the caller checks' facts
+  that need no Job Object registry. `ipc::Peer::open(pid, since)` opens a process once with
+  query access, refuses one created after `since` (`PeerTooNew`) or one that cannot be opened
+  (`PeerGone`), and gives its `pid` and its executable's full path (`image`). `Moment::now` is
+  public for the loopback server, and counts in Windows file time on every OS.
+  `tcp_client_pid(local, peer)` reads the IPv4 TCP table with owners and returns the process
+  whose row has the client's end as local and the server's as remote. `write_user_only` makes
+  a new file with the user-only protected DACL beside the target (`CREATE_NEW`, since a DACL
+  given to an existing file is ignored), writes and syncs it, and renames it over the target,
+  so the target keeps that DACL. The Windows tests open this process and a helper child, name
+  the helper as the owner of a loopback connection to this process, and read a token file's
+  DACL back; off Windows every call answers `Unsupported`. The second half, the `Jobs`
+  registry, `PeerFacts` and the changes to `spawn`, `ChildSpec` and `Child` that WP0 reviews,
+  is its own pull request, which keeps each under the size rule.
+- `wp2/supervisor-jobs`, the second half of W1 order item 4 (feature, with WP0 reviewing the
+  changes to `spawn`, `ChildSpec` and `Child`): `ipc::Jobs`, `JobKey` and `PeerFacts`, and
+  `Peer::facts(&jobs)` (`IsProcessInJob` against each job the registry holds). On Windows
+  `spawn` makes each child's Job Object itself, kill-on-close, with
+  `JOB_OBJECT_LIMIT_BREAKAWAY_OK` when `breakaway_ok` and `JOB_OBJECT_LIMIT_JOB_MEMORY` when
+  `job_memory_limit_mb` is set, before the child, so a job that cannot be made starts
+  nothing; starts the child with `CREATE_SUSPENDED`, assigns it, enters the registry and only
+  then resumes its threads through a ToolHelp32 snapshot. A named thread per child reads the
+  job's completion port: `Child::wait` waits for `JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO`, and
+  `Child::memory_limit_hit` resolves on `JOB_OBJECT_MSG_JOB_MEMORY_LIMIT`. `start_kill`
+  terminates the job. A dropped `Child` removes its own entry, stops the reader and closes the
+  job's handle. `spawn` refuses a key with no registry. Off Windows a child still enters the
+  registry under its key, so the counts follow the children, and the memory limit is not
+  applied yet. process-wrap's `job-object` feature is no longer used; dropping it from the
+  root manifest's feature list is a separate amendment.
+- `wp2/hook-endpoint`, first part (feature, W1 order item 9): `eileen_runtime::sessions`, the
+  session registry. `Sessions::open` mints a session's hook and shim tokens (32 bytes from
+  `getrandom` through a `TokenSource`, as 64 lowercase hex digits) and registers them under its
+  `ws_` id with the role its spec gives (`brain`, `librarian`, or `worker` with its own `ws_` id;
+  `session`, `dev` and a worker naming another id are refused), all or nothing, returning the
+  `HookEndpoint` (`v1/hooks/claude/<ws_id>` on the loopback port) and the `ShimEndpoint` (the one
+  dispatcher pipe). `close` forgets them. `hook_role` and `shim_token_matches` compare tokens in
+  constant time. `hook_caller` and `other_caller` are the pure caller decisions over `PeerFacts`:
+  a hook only from inside that session's own job, every other endpoint only from outside every
+  Eileen job. `OpenError` mirrors the harness's `EndpointError`, which `eileen-cli` maps in
+  `wp2/s1-live`. The HTTP parser and hook bodies, then the server with its routes, follow.
+- `wp2/hook-endpoint`, the parser part (feature, W1 order item 9, with the `http_request` and
+  `worker_hook_payload` fuzz targets of section 4.7): `eileen_runtime::loopback::http`, an
+  HTTP/1.1 head parser that refuses anything outside a narrow grammar (only `GET` and `POST`,
+  only `HTTP/1.1`, a plain path with no query or percent sign, CR LF line ends, no folding,
+  `Content-Length` as the only framing and `Transfer-Encoding` refused, `Authorization`,
+  `X-Eileen-Session`, `Host` and the length each at most once, an 8 KiB head and an 8 MiB
+  body), and `loopback::hooks`: the route `/v1/hooks/claude/<ws_id>/<event>` as the registry
+  writes it, each event's body into the core's `HookRequest` (checked against the bodies the
+  CLI sent in WP3's approval contract test), and the replies, where a `PreToolUse` reply can
+  be no decision, `ask` or `deny` and the `PermissionRequest` tripwire only `deny`. The server
+  that uses them follows.
+- `wp2/hook-endpoint`, the server part (feature, W1 order item 9): `loopback::server::Loopback`,
+  the component that claims `Hook` effects. `bind` takes 127.0.0.1 on a port the OS picks, so
+  the composition root makes the session registry with that port. One request per connection,
+  its head within 2 s and the whole of it within 5 s of the accept; past 64 connections a new
+  one is answered 503 at once. Before the body it checks the `Host` against its own address, the hook
+  route and `POST`, the `X-Eileen-Session` header against the path, the session's hook token
+  (which gives the role) and, through `Callers` (`OsCallers` over `tcp_client_pid`,
+  `Peer::open` and `facts`, on the blocking pool), that the caller is inside the session's own
+  job. A worker's and the librarian's hooks reach the core; a `PreToolUse` is answered within
+  9 s of the accept with the core's decision for that session and request, and is denied when
+  none comes, when the input queue is full or when 256 already wait. A brain's `PreToolUse` gets no decision for `mcp__eileen__*` and `deny` otherwise; a
+  `PermissionRequest` from any session gets the tripwire's `deny`; both drifts are logged. At
+  the end every open connection is aborted, so a waiting hook blocks its call. Still to come:
+  the path, git and URL facts of a `PreToolUse` (W1 order item 11, `paths::classify` over each
+  tool's arguments); until then the core gets none and denies every worker tool call. With the
+  status and control endpoints: `run\bus.json`, whose file needs a contracts type
+  (rule 10), and its token. Off Windows every caller check is `Unsupported`, so no hook is
+  taken there until WP10.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (#178, merged).
@@ -380,6 +485,177 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `Providers` into `MachineEvent`s over the machine link, reading the latest result per kind, the
   facts and the plan into `MachineStart`, an uncached read, `eileen doctor machine`, and the
   composition root's wiring in `eileen-cli`.
+- `wp2/doctor-machine` (feature, W2, toward acceptance 14): `eileen doctor machine` prints the
+  facts (the processor with its maker, core classes and instruction sets, the adapters, memory,
+  the data volume, power, the audio endpoints by form and connection, the monitors), the plan
+  with its class, summary, usual memory, budget and each row's value, source and reason, the
+  staged and paused items, and the newest benchmark of each kind in the order of section 2.16's
+  table, from `machine/facts.toml`, `machine/plan.toml` and `machine/bench.jsonl` under the
+  machine root, with no connection to Eileen. A missing file gives a sentence saying when Eileen
+  writes it; a file that is not a regular file, cannot be read, is past 1 MB, is not text or does
+  not parse is named with what is wrong, never quoting it, and a plan in another format says
+  which. Strings from the files go through `eileen_contracts::desktop::sanitize`, with line
+  breaks made spaces, and stop at 120 characters; the `Personal` names (audio endpoints, the
+  largest other program) are left out, since a report is often pasted into a bug report, where
+  the HUD's machine panel shows them. `--bench` says it is not built yet, because it runs
+  `eileen-speech.exe bench`. `DoctorCheck` is now `Copy`, and `CliError` gains `NoMachineRoot`
+  and `DoctorOutput`. Tests:
+  `cli::machine::tests::a_machine_root_with_no_files_says_what_is_missing`,
+  `the_report_gives_the_facts_the_plan_with_its_reasons_and_the_newest_benchmarks`,
+  `damaged_files_are_named_without_quoting_them`, `text_from_every_file_is_cleaned_and_bounded`
+  and `numbers_and_times_read_plainly`, with `eileen-cli`'s `it::commands` moving `doctor machine`
+  to the built forms. Still open: `--bench`; the report with Eileen running, which needs
+  `eileen run` to wire the machine profile (the composition root in `eileen-cli`) and the core to
+  send `MachineCmd::WritePlan` with each plan (WP1).
+- `wp2/store` (feature, W2, toward acceptance 7): `eileen_runtime::store::Store`, the component
+  that claims `EffectFamily::Persist`, opens `eileen.db` in the data directory with WAL,
+  `synchronous = NORMAL`, `secure_delete` and a 2 s busy deadline, refuses a file from a newer
+  Eileen before writing anything to it, runs the migrations it lacks by `user_version`, each in
+  an immediate transaction, sends `StoreEvent::Loaded` with every job and the newest settings
+  version, and writes each `Record`: `jobs`, `events` (with the run's session, `seq`, time and
+  `TraceCtx` columns), `approvals`, `journal`, `settings_versions` and the one `plan_usage` row,
+  each row whole as JSON beside the columns a query or purge selects on, with every string of
+  it through the runtime's `Redactor` and its numbers kept, since Eileen's own times pass the
+  card rule. `Record::PurgeJobs` removes the jobs' rows from `jobs`, `events`, `approvals` and
+  `journal` and every event of the turns in one transaction, checkpoints the WAL with
+  `TRUNCATE` and sends `StoreEvent::Purged` with the rows removed; when another connection
+  holds the checkpoint back, the report waits and the checkpoint is tried again every second.
+  An event that names a job only in its body is found by the purge too. SQLite runs on the
+  blocking pool, one batch of up to 256 records at a time in one transaction that takes the
+  write lock first, while the component keeps taking effects into a queue of at most 4,096
+  records (bus events dropped first past it, never a purge); a batch that does not commit goes
+  back whole and is tried again within a second, a record that fails alone is logged once and
+  dropped (a purge goes back), a database that does not open stores nothing for the run while
+  the effects are still taken, a refused input goes again within a second, at most 8 waiting,
+  never dropping `Loaded`, and at shutdown it takes the effects until they close, writes every
+  record it holds and closes the database within 4 s (a report still owed then is lost with the
+  run). `eileen-runtime` now depends on `rusqlite` (bundled SQLite, which section 3.1 and
+  check 24 allow only in this module). Tests:
+  `store::db::tests::a_new_database_is_wal_with_secure_delete_and_every_table`,
+  `each_record_lands_in_its_table_and_an_upsert_replaces_its_row`,
+  `the_jobs_and_the_newest_settings_version_load_after_a_restart`,
+  `a_newer_eileens_database_is_left_untouched`, `no_secret_reaches_any_row`,
+  `eileen_s_own_times_stay_while_the_text_around_them_is_redacted`,
+  `a_purge_removes_the_jobs_and_turns_rows_from_the_file_and_its_wal`,
+  `a_purge_whose_checkpoint_a_reader_holds_back_is_reported_once_it_lets_go`, and
+  `store::tests::the_store_loads_at_start_then_writes_each_record_and_reports_a_purge`,
+  `records_sent_while_sqlite_waits_on_a_lock_are_taken_and_all_land`,
+  `shutdown_writes_every_record_still_queued`,
+  `a_purge_a_reader_holds_back_is_reported_once_the_reader_lets_go`,
+  `records_and_a_purge_another_writer_keeps_out_land_once_it_lets_go`,
+  `a_refused_loaded_goes_again_a_second_later`,
+  `a_database_that_does_not_open_stores_nothing_and_keeps_taking_effects` and
+  `past_their_limits_the_queues_drop_bus_events_and_reports_before_jobs_purges_and_loaded`.
+  Still open: retention (30 days of events and approvals, `wp2/store-retention` below), the
+  memory samples table, rewriting the log files after a purge when `logging.include_personal`
+  is on, a purge report owed across a restart, and the composition root's wiring.
+- `wp2/store-retention` (feature, W2, toward acceptance 7): the store keeps events and
+  approvals 30 days (section 2.15). `Store.clock` is the wall clock it measures by. Once the
+  database has opened and then every hour, `Database::prune` removes events older than 30 days
+  by `at` and approvals by `asked`, at most 1,000 of each per transaction, oldest first, and
+  only while no record waits, so writes come first; a call that reaches its limit is followed
+  by the next as soon as the records allow. Once none is left it empties the WAL with
+  `TRUNCATE`, and when a reader holds that back the next prune tries again, so the old rows
+  leave the file too, as after a purge. Jobs, the journal, settings versions and plan usage
+  are kept. A refused input now waits for the resend's second however often the component
+  wakes meanwhile, since the prune wakes it right after the open. The age is by the wall
+  clock, so a forward jump of the PC's clock removes what it skips over. Tests:
+  `store::db::tests::a_prune_removes_old_events_and_approvals_a_limit_at_a_time_from_the_file_and_its_wal`,
+  `old_rows_a_reader_holds_in_the_wal_leave_it_at_the_next_prune_once_it_lets_go`,
+  `store::tests::events_and_approvals_past_30_days_go_once_the_store_opens_and_then_every_hour`
+  and `past_a_thousand_old_events_the_next_prune_follows_at_once`.
+- `wp2/path-classes` (feature, first part, toward acceptance 10): `eileen_runtime::paths::classify`,
+  the pure class step of section 2.12 for one path, given the path as Windows reads it and its
+  final path, against a `PathScope` of the job's folders, temporary folders, git and common
+  directories, snapshot, data folder, toolchains, credentials and browser profiles. The classes
+  go in the section's order on the final path; `GitInternals` is a flagged path inside the
+  job's folders or any path inside the job's git directories, and a flagged path elsewhere keeps
+  its class with `git_component`. `paths::is_dotgit` is git's `core.protectNTFS` rule plus both
+  NTFS short names, over every component of both strings, and an ancestor the caller found to
+  hold a git directory flags the path too. Every doubtful match errs strict. The classes that
+  can give a lower tier than `Elsewhere` (job folders, temporary folders, git directories, the
+  snapshot, toolchains) match only a drive path by component ignoring ASCII case, never a
+  share, and a path that matches a git directory or the snapshot only broadly is `Unknown` or
+  `EileenData`, never the job folder around it. Credentials, browser profiles and the data
+  folder match drive or share paths with each component cut at its colon, trailing dots and
+  spaces dropped and case folded by Unicode's simple mapping, as NTFS does. A final path with a
+  `.` or `..` component or an odd root is `Unknown`, and so is every path while a scope entry
+  is not a full drive or share path (`PathScope::problem`), but tier 3 is tried first in both
+  cases: a path in a credential, browser-profile or data folder, with its dots applied or up to
+  the first of them, keeps that class, and a broken entry in one of those lists gives every
+  path its class. The tables are the research note's rows (case, trailing dots and spaces,
+  short names, stream suffixes, the junction rows r58, r60, r62 and r63, look-alikes), the
+  class order, the doubtful spellings and overlapping folders. The `windows_path` fuzz entry
+  now also checks that ASCII case never changes a class, a dot component never gives a class
+  below tier 3 other than `Unknown`, a share never takes a drive-only class, and a trailing
+  dot, space or stream on the last name never clears `git_component`, leaves tier 3 or gives a
+  lower class; five class seeds go with it. Tests:
+  `paths::tests::every_spelling_that_reaches_dotgit_is_one_and_lookalikes_are_not`,
+  `the_research_rows_take_the_class_the_note_gives_them`,
+  `the_classes_go_in_section_2_12s_order_on_the_final_path`,
+  `folders_compare_by_whole_component_ignoring_ascii_case_and_prefixes`,
+  `a_doubtful_spelling_takes_the_stricter_class`,
+  `overlapping_folders_take_the_first_class_in_the_order`,
+  `a_git_directory_found_above_the_final_path_counts_as_a_dotgit_component`,
+  `a_scope_entry_that_is_not_a_full_path_makes_every_path_unknown_below_tier_3` and
+  `fuzz_entry::tests::each_class_seed_takes_the_class_it_was_written_for`. Still open: making
+  the two strings through `PathProbe` (variables, the working folder, `full_path`, the
+  allow-list, mapping this machine's shares to their drive, `final_path`, hard links with the
+  strictest class, the git-directory test), `runs_code` and `opens_web`, the `Notes` class
+  after WP7's amendment of D77's shapes, the `PathFact`s of each `PreToolUse`
+  request once `wp2/hook-endpoint` lands, and `WinPathProbe`'s tests over real files. By the
+  section's order a job folder that holds Eileen's data folder (an in-place job in the user's
+  profile) would make that data the job's folder; whether such a job may start is not decided.
+- `wp2/path-classes`, the second part (feature): `paths::place` makes the two strings through
+  `PathProbe`. A path argument is placed as written and, when it names `%VAR%`, `$env:VAR`,
+  `${VAR}`, `$VAR` or starts with `~`, expanded against the worker's environment too, an
+  unknown variable giving `Unknown`. A relative path joins the tracked working folder, a rooted
+  one takes its drive, and a drive-relative or empty one is `Unknown` unprobed. `full_path`
+  runs on all but a `\\?\` or `\??\` path; a UNC path in any spelling goes to `share` and is
+  `Elsewhere` for another machine, `Unknown` for another share of this one, and the local path
+  for an administrative drive share, never opened as a share. Anything off the allow-list is
+  `Unknown` unopened, and so is a spelling `full_path` and the opening tool could read as two
+  files: a component ending in a dot or a space (which `full_path` drops and Node keeps), and
+  under `\\?\` or `\??\` a slash, an empty component, `.` or `..` (which Node normalises
+  before adding the prefix, while Windows takes them as written). `final_path` follows, then the
+  git-directory test on the final path's existing part and every folder above it (one that
+  holds `HEAD`, `objects` and `refs`; more than 64 components is `Unknown`). An existing file's
+  other hard-link names (more than 8 is `Unknown`) and a `.lnk` file's stored target are placed
+  too, one level deep, each as its own name, so a call passes only when every name does. Any
+  probe error or passed deadline is `Unknown`, and so is every call past 512 for one argument,
+  which with each call's deadline bounds the whole placement. A relative or driveless path is
+  placed against the tracked working folder, so that folder must be the one the session's tools
+  resolve against, and Grep over a folder is placed at the folder only. `place::tool_facts` turns a built-in tool's
+  call into its `PathFact`s: `file_path` for Read, Write, Edit and MultiEdit, `notebook_path`
+  for NotebookEdit, and `path` for Grep and Glob, the working folder when absent. The
+  `windows_path` fuzz entry now also places its bytes over a probe in which every allowed
+  path exists, and checks that a path is always placed somewhere and nothing off the
+  allow-list is opened; five placement seeds go with it. `WinPathProbe` must answer a
+  directory's `link_names` with its one name, or every Grep of a folder is `Unknown`. Tests:
+  `paths::place::tests::a_relative_or_rooted_path_is_placed_from_the_working_folder` and the
+  sixteen others in that module. Still open: attaching the facts to each worker `PreToolUse` in the
+  loopback server, with each session's scope, working folder and environment kept beside its
+  tokens; `runs_code`, `opens_web` and the `Notes` class.
+- `wp2/path-classes`, the third part (feature): the facts reach the core. `Sessions::open`
+  takes the session's `paths::place::Grounds` (its working folder, its environment and its
+  job's `PathScope`) and keeps them beside its tokens until `close`; `Sessions::hook_session`
+  reads the role and grounds together with the token check, so a session closed and opened
+  again cannot change the grounds a request is placed against. `Loopback::new` takes the
+  `PathProbe` it places through. A worker's or the librarian's `PreToolUse` for a tool with a
+  path argument has its `PathFact`s placed on the blocking pool (`place::tool_facts`, one second
+  for each probe call) and sent in place of any the body carried. At most eight placements run
+  at once (`Limits::placing`), a call past that is denied as busy, and one not ended by the
+  answer's deadline is denied before the core sees it and fails its next probe call, so none
+  outlives its request by more than one call. The caller check on the blocking pool now ends
+  within the read deadline too. A tool with no path argument, such as Bash, is sent with none
+  and is never probed. Tests:
+  `loopback::server::tests::a_worker_s_read_reaches_the_core_with_its_path_placed` (its class
+  is `JobFolder`), `a_call_whose_paths_are_not_placed_in_time_is_denied_before_the_core`,
+  `a_call_past_the_placing_limit_is_denied_unprobed`,
+  `a_tool_with_no_path_argument_reaches_the_core_unprobed` and
+  `sessions::tests::a_closed_session_s_tokens_open_nothing_and_it_can_open_again`. Still open:
+  building each session's `Grounds` from its spec in `eileen-cli` (with `wp2/s1-live`), and
+  `WinPathProbe` (W1 order item 5b), without which no Windows build can place a path.
 
 ## Surprises
 
@@ -394,6 +670,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - WP3's generated MCP config holds no token: it names `${EILEEN_SHIM_TOKEN}`, and the tokens
   travel in the session's environment, so the token files are only `bus.json` and
   `session.json`.
+- Redacting a stored row's JSON text as one line would turn Eileen's own times into `0`: a
+  `MonoTime` passes the card rule about one time in ten after two days of uptime, and a
+  `WallTime` in microseconds will from 2033. The store redacts each string of the row instead,
+  as the trace ring dump redacts only its records' `fields`.
 - `Cargo.lock` holds three `getrandom` versions. 0.3.4 arrives only as a build dependency of
   `zip` 2.6.1 on Windows, while 0.4.3 is already in every binary through `ulid`'s `rand`, so
   the token pin is 0.4.3.
@@ -424,6 +704,25 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - Section 3.4 does not say whether `PathProbe::handler`'s `extension` carries its dot.
   `AssocQueryStringW` takes `.txt`; the trait's doc leaves it open and the fake matches what a
   test set, so `wp2/path-probe-win` settles it with the classifier's first use.
+- A named pipe's instance limit is set by its first instance, and tokio's default is no
+  limit, which is what `PipeServer::bind` keeps. So "a worker filling the instance limit"
+  (section 2.12) cannot happen by count on a core pipe: a next instance fails only when the
+  OS itself refuses one. The test holds a pipe to two instances through a test-only
+  constructor to reach that path.
+- A client can connect to a listening instance before the server calls `accept`; the OS
+  then reports the connection at once. `since()` on the server's end is read when `accept`
+  sees the connection, not when the client connected, so a server that stops calling
+  `accept` for a while stamps late. The process id is the one the OS recorded at the
+  connect either way.
+- A client that closes before `accept` runs is handed over as a connection that reads
+  nothing, on every Windows version: mio 1.2, under tokio's `connect`, takes `ERROR_NO_DATA`
+  from `ConnectNamedPipe` for success. So no process of the user can make `accept` fail at
+  will, and `accept` returns whatever error its connect does report. The connection's
+  `client_pid` may name a process that has exited, and its `since()` is read after the
+  client left, but it carries no bytes either way.
+- Every instance is made with remote clients rejected, and no test shows it: only a client
+  that reaches the pipe through the SMB server (`\\localhost\pipe\...`) would, so such a test
+  would depend on that service running wherever the tests run.
 
 ## Decisions
 
@@ -454,6 +753,83 @@ Every pull request also meets the rules section 6.1 sets for every package.
   but the sampler sends it (`wp2/memory-hours`), since it is the one that closes each hour and
   appends its summary; "at start and after each hourly summary" then needs no message between
   the two components.
+- `wp2/supervisor-pipes`, where section 3.1 leaves the shape open, each the narrowest reading:
+  - `since()` returns `ipc::Moment`, an opaque, ordered moment whose `as_filetime` gives
+    100 ns steps since 1601, the unit of a process's creation time. Section 3.1 names the
+    clock (`GetSystemTimePreciseAsFileTime`) but no type; `Peer::open(pid, since)` takes it in
+    `wp2/supervisor-callers`, which also makes `Moment::now` public for the loopback server.
+  - `bind` and `connect` are plain functions that must run inside a tokio runtime (outside
+    one they answer `NoRuntime`; in one without I/O tokio panics, as with `spawn`), and
+    `accept` takes `&mut self` and is cancel safe. `connect` never waits: `NoServer` and
+    `Busy` are errors, and the client owns the retry and its deadline (the shim and the speech
+    process already connect again after a refused server).
+  - "Returns the error" for a next instance that cannot be made: the connected client stays
+    inside the server, at most one, and is handed over by the `accept` that makes the
+    instance. Handing it over without a listening instance would break "before it hands a
+    connection over"; dropping it would lose a client to another process's instances.
+  - The DACL's one ACE grants `FILE_GENERIC_READ | FILE_GENERIC_WRITE`, not all access: it is
+    what a client's open and the server's next instance need.
+  - A pipe name is at most 128 bytes of ASCII letters, digits, `-` and `_`, else `BadName`,
+    so no caller can pass a separator, a device path or a dot, which Windows resolves or
+    drops before the pipe file system sees the path. Eileen's names (a fixed
+    word and a `sess_` id, or `owner`) fit.
+  - `grants_only_user` is test-only here, reading a pipe handle's DACL back in the
+    supervisor's own tests. Its public form, for a pipe or a file (acceptance 15), arrives
+    with `write_user_only` in `wp2/supervisor-callers`, which item 4 names.
+  - No trace event: the module returns `IpcError` and the runtime logs and raises the
+    incident, so `eileen-trace` gains no name here.
+- The bus (`wp2/driver-loop`), where BUILD.md leaves the shape open:
+  - It is tokio's broadcast channel through `eileen_rt::channel::broadcast`, which WP0 built
+    for it. `bus::CAPACITY` is 1,024 events, the input queue's number, since the plan names
+    none; tokio keeps the next power of two.
+  - `Lagged` is made at the subscriber's end and never published, so it reaches only the
+    subscriber that lagged. It has no place of its own in the core's order, so its envelope
+    carries the `seq` and times of the event that follows it, where that subscriber's view
+    resumes, and an empty `TraceCtx`.
+  - The count of missed events is kept in the subscriber until it has been given, so a `recv`
+    dropped while it waits loses none, and the event after a notice is held with it, so a
+    second overrun cannot take it. tokio gives the event after a lag at once unless the task
+    has run out of its cooperative budget, so the test that drops a `recv` between the two
+    spends the budget down to one operation first. tokio always gives the oldest event it
+    kept after a lag, so a count is never left at the end without one; a soft assertion
+    says so rather than a notice with no event to be stamped as.
+  - The bus ends when its effect queue closes, not at the shutdown trigger. The driver
+    triggers shutdown and then drops its senders, so the queue closes once the driver has
+    stopped routing. Stopping at the trigger would lose an effect whose send was still in
+    progress on another thread, since tokio's queue looks empty while a send has claimed its
+    slot but not written it (`bus::tests::an_effect_sent_after_the_bus_saw_shutdown_still_goes_out`).
+    The driver's abort deadline bounds the wait. `bounded` keeps at most 65,536 events,
+    since tokio's broadcast channel panics on a capacity above half the address space.
+  - A publish that nobody is subscribed to is dropped, and the bus goes on.
+  - A subscriber never keeps the bus running: the handle holds a weak reference, and a
+    subscriber made after the bus stopped is at its end from the start.
+  - The bus writes no log line of its own. Who lagged, and by how much, is known only to that
+    subscriber; a `bus.lagged` name in `eileen_trace::names` is a question for the pull
+    request that adds the first long-lived subscriber (the hook endpoint).
+- The console view (`wp2/driver-loop`), by the narrowest reading of section 3.5's "what is
+  heard, what Eileen says and the jobs, one line each":
+  - It lives in `eileen_runtime::console`, beside `run`, which the runtime implements;
+    `eileen-cli` keeps the flag and the wiring, and gains no dependency. Its writes block,
+    and a terminal can stall for as long as it likes, so `wp2/s1-live` runs `follow` on a
+    thread of its own, never on a runtime worker.
+  - `Heard`, `Speaking` and the ten `Job*` events give a line, and so does a lag notice,
+    since a view that drops lines without saying so would break invariant 6 at the last
+    step. Approvals, `SpeakingStopped`, `UserError` and the rest give none; the match names
+    every event, so a new one fails to build until someone decides.
+  - No time on a line: an envelope's `at` is UTC and the view has no local offset until
+    `wp2/shell-local-time`.
+  - Control characters, the bidirectional controls and the line and paragraph separators
+    are written as escapes, and the view keeps at most 256 unfinished jobs' names, the oldest
+    going first. Joiners and other invisible characters that scripts and emoji need pass, and
+    a backslash is not doubled.
+  - A line is cut at 80 columns (`console::MAX_COLUMNS`), each character outside ASCII
+    counted as two, since the crate has no width table and a wide character takes two. An
+    escape alone cannot stop a forged line: a text padded with spaces or wide characters
+    past the terminal's width makes the terminal wrap it, and the next row then starts with
+    whatever the text chose, such as `heard  ` or `says   `. A line no wider than the
+    terminal is never wrapped, so on one of 80 columns or more every row starts with the
+    view's own label. The cost is that a long summary or narration shows only its start;
+    the store keeps the whole text.
 
 ## Outcome
 
