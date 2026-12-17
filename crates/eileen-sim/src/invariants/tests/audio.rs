@@ -280,7 +280,10 @@ fn invariant_9_fails_when_a_mute_asked_for_leaves_capture_on_past_one_frame() {
     late.push(callback(20, 0, 0));
     let error = quiet(&late).unwrap_err();
     assert_eq!(error.number, 9, "{error}");
-    assert!(error.detail.contains("asked for at 0 ms had not stopped capture by 20 ms"), "{error}");
+    assert!(
+        error.detail.contains("for the user's mute since 0 ms, was still on at 20 ms"),
+        "{error}"
+    );
 }
 
 #[test]

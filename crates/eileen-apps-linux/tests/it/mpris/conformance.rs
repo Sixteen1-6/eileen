@@ -8,7 +8,7 @@ use eileen_apps_linux::LinuxMedia;
 use eileen_contracts::tools::apps::MediaAction;
 use eileen_dbus_linux::Bridge;
 use eileen_dbus_linux::testing::PrivateBus;
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 use super::fake::{Call, Player, Root, calls, interface, track_path};
 use super::media::Fakes;
@@ -57,9 +57,9 @@ impl MediaStage for OnFakePlayers {
         self.opened = true;
         let metadata = vec![
             ("mpris:trackid", track_path(TRACK)),
-            ("xesam:title", Value::from("Song One")),
-            ("xesam:artist", Value::from(vec!["Ada"])),
-            ("mpris:length", Value::I64(240_000_000)),
+            ("xesam:title", Variant::from("Song One")),
+            ("xesam:artist", Variant::from(vec!["Ada"])),
+            ("mpris:length", Variant::I64(240_000_000)),
         ];
         let root = Root { identity: Some(IDENTITY), desktop_entry: None };
         self.fakes.serve(&self.bus, PLAYER, root, Player::new("Paused", metadata, Some(0)));

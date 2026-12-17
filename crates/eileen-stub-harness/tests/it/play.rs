@@ -21,9 +21,6 @@ use tokio::time::timeout;
 /// hang, far above anything a working stub needs, never a measurement.
 const HANG: Duration = Duration::from_secs(20);
 
-/// The pid the worker mapping is given; the events compared leave it out.
-const PID: u32 = 7;
-
 /// The first user line `ClaudeWorker` writes, in the shape the contract test recorded
 /// (`worker-command.json`'s `first_user_line`).
 const USER_LINE: &str = concat!(
@@ -134,12 +131,12 @@ fn parsed(line: &str) -> Line {
 
 /// The worker events of `lines`, each written short: its kind and the fields a script sets.
 fn worker(lines: &[String]) -> Vec<String> {
-    lines.iter().flat_map(|line| worker_events(parsed(line), PID)).map(worker_summary).collect()
+    lines.iter().flat_map(|line| worker_events(parsed(line))).map(worker_summary).collect()
 }
 
 fn worker_summary(event: WorkerEvent) -> String {
     match event {
-        WorkerEvent::Init { session_id, pid, .. } => format!("init {session_id} pid={pid}"),
+        WorkerEvent::Init { session_id, .. } => format!("init {session_id}"),
         WorkerEvent::Narration { line } => format!("narration {}", line.get()),
         WorkerEvent::Text { delta } => format!("text {}", delta.get()),
         WorkerEvent::ToolUse { tool_use_id, name, input } => {
@@ -153,7 +150,9 @@ fn worker_summary(event: WorkerEvent) -> String {
             format!("turn_done is_error={is_error} {}", summary.get())
         }
         WorkerEvent::Malformed { line_len } => format!("malformed {line_len}"),
-        other @ (WorkerEvent::MemoryLimit { .. }
+        other @ (WorkerEvent::Ready { .. }
+        | WorkerEvent::Refused { .. }
+        | WorkerEvent::MemoryLimit { .. }
         | WorkerEvent::RateLimit(_)
         | WorkerEvent::AuthFailed { .. }
         | WorkerEvent::Exited { .. }) => format!("{other:?}"),
@@ -176,7 +175,7 @@ fn brain_summary(event: BrainEvent) -> String {
     }
 }
 
-const SESSION: &str = "init a3b57c79-73b3-485d-8511-c5ae9b1cdac5 pid=7";
+const SESSION: &str = "init a3b57c79-73b3-485d-8511-c5ae9b1cdac5";
 
 #[tokio::test]
 async fn the_hello_job_narrates_writes_and_finishes() {

@@ -462,29 +462,124 @@ Every pull request also meets the rules section 6.1 sets for every package.
   wait after `HangDumpThenKill`, since the core never kills a worker. Still open from item 2: the
   simulator's checks of invariants 5 and 12, and, once a simulated job waits on an approval, a
   deadline that counts from the approval's own.
+- Invariants 5 and 12 in the world's check after every step, from item 2 of Next, with a core
+  restart in the world (`eileen-sim::invariants::rows`). `World::restart_core` builds a new core
+  from the running core's snapshot, and `World::restart_core_from` from one a test took earlier;
+  every child of the old core goes with it, as its kill-on-close Job Objects have them (the
+  speech process, the brain's processes and every worker session, with everything they had not
+  sent, the device's utterances and the core's timers). The new core's random numbers start
+  again from the seed, so only the snapshot keeps its IDs apart from the old core's, and the
+  runtime starts a fresh primary brain for it and tells it about other audio and a call still
+  going on. The fault point `sim.core.restart`, reached at each 5 s memory reading, restarts the
+  core in seeded runs: 17 of the 72 pull request seed runs restart it at least once, 45 times in
+  flaky-sidecars' twelve. Invariant 5 checks every saved job row against the job graph
+  (`lifecycle::legal`): a job is first saved `queued`, and each later row keeps its state or
+  takes one edge from its last row's, across restarts too. Invariant 12 wants the new core's
+  first step to interrupt every job whose last row was unfinished, with its `JobInterrupted` and
+  an `interrupted` row, no other step to interrupt a job, and no ID a core mints (a job, a worker
+  session, an utterance or a timer) to repeat one an earlier core minted. Invariants 3 and 10
+  follow the running core only, since what the old core was told the user heard and the
+  utterance it was speaking end with it, and invariant 9's call watch keeps only whether the
+  microphone is taken. Tests:
+  `eileen-sim::invariants::tests::rows::*` (hand-built rows off the graph, a restart that leaves
+  a job unfinished, gives an event without its row or interrupts an ended job, an interruption
+  with no restart, and IDs minted again) and `eileen-sim::it::jobs::restart::*`: three running
+  jobs interrupted on the new core's first step and a job after it on new IDs, a snapshot older
+  than the last job and one without its counters each breaking invariant 12 through the real
+  core, a restart during a call, a restart after a stop that owes the new core no heard prefix,
+  and a seeded run that restarts and replays. The core's registry
+  refuses every illegal step, so no fake part can make it save one, and invariant 5 is shown on
+  hand-built rows. A turn the core mints for typed text and a call ID it fills in are not told
+  apart from IDs that reach it, so invariant 12 does not count them yet.
+- Invariants 2, 3 and 9 in the world's check after every step, from item 3 of Next. The world
+  feeds the watches of `eileen-sim::invariants::audio` every input, effect and playback callback
+  as it comes (`invariants::audio_watch`), so a seeded run checks them with no trace kept; a core
+  restart starts the watches of 2 and 3 afresh and gives invariant 9's mute watch the snapshot's
+  mute and the new device's capture. The generator no longer draws barge-in windows at random
+  times: once the user starts speaking over Eileen, the speech process's windows come every
+  32 ms, numbered by their place among the 32 ms windows of virtual time, for one to eight
+  windows or until the user or Eileen stops (`inputs::Generator::window`). The 72 pull request
+  seed runs send 1,084 windows in 308 runs, 179 of them long enough to pause her. The check
+  found three things on its way in. The generator's injected early `Drained` was a report the
+  device never made, which breaks invariant 3 by construction, so the generator injects only a
+  stall and a device change. The world moved time in 10 ms callback steps, so a timer between
+  callbacks fired up to 9 ms late, past invariant 2's 600 ms for a pause; time now stops at the
+  millisecond anything is due. And a core restarted from a snapshot that held a mute left the
+  new process's microphone captured (invariant 9), so the core's first step turns capture off
+  when its snapshot holds a mute. That turn-off waits for the resumed core's first step, and
+  `eileen-runtime`'s driver steps the core only when an input arrives, so until one does the
+  microphone stays captured: the runtime should step a resumed core at once, or the audio
+  component start with capture off (WP2 and WP4). Every replay runs the device's callbacks
+  between its inputs, as the run did, so it judges 2, 3 and 9 as the run judged them. Tests:
+  `eileen-sim::it::barge_in::every_step::*` (windows slower than the speech process sends
+  them, reported at the next step and again by a replay, a stop report ahead of the device and
+  a restart from a checkpoint older than the user's mute each breaking their invariant, a core
+  restarted muted, and a seeded run's windows 32 ms apart), `eileen-sim::inputs::tests::*`,
+  `eileen-sim::world::tests::a_timer_between_callbacks_fires_at_its_own_millisecond` and
+  `eileen-core::tests::a_core_restarted_muted_turns_capture_off_on_its_first_step`.
+- Cancels recorded by the turn's source, from item 4 of Next (section 3.3.4), on the `Typed`
+  cancel source #338 added to the pinned `bus` module. A "cancel" on the fast path, a
+  `jobs_control` cancel and the cancel that ends a rerouted job took `Voice` whatever the turn.
+  The turn's `TurnSource` now maps to its cancel source in `control::cancel_by`, an exhaustive
+  match with no catch-all arm, carried on the routed turn (`route::Routed.by`) and on the
+  brain's turn in flight (`brain::Live.by`). A turn whose source is not the user
+  (`ClaudeSession`, `JobEvent`, `Connector`) cannot cancel or reroute: on the fast path its
+  "cancel" is routed as `cancel_by_user_only` and changes nothing, not even the reply in flight,
+  and `jobs_control` refuses it before the words name a job, so such a turn learns nothing about
+  the user's jobs. A brain turn merged from an unanswered one cancels only if both parts could,
+  as the weaker authority wins, and is recorded by the newer part's source, the one its
+  `TurnStarted` carries. No input makes a turn from those sources, a scenario or the first run
+  yet, so the tests take one through `Core::typed`. Section 3.3.4's sentence that a typed or CLI
+  turn's cancel is recorded as `Voice` until this lands now describes the past. Tests:
+  `eileen-core::tests::cancels::*` (`eileen say` "cancel the render" gives `Cli`, typed text
+  `Typed`, a scenario's turn `Voice`, a `jobs_control` cancel or reroute from a typed turn
+  `Typed`, the refusals and the merge) and the job model, whose reroutes come from typed turns.
+- The `sim` fuzz target's seed corpus (section 4.7, check 17), which it lacked. Three 512-byte
+  seeds in `fuzz/corpus/sim/`, each the input buffer of a seeded 256-step run (`CoreRng` from the
+  seed, two jumps on, as `run_seed_here` fills it), chosen from the first 300 seeds so that
+  together they draw all 33 kinds of input the generator makes; 512 bytes is the most the entry
+  reads, at two bytes a step. `eileen-sim::it::fuzz_corpus::sim_corpus_replays` replays them,
+  with `fuzz/regressions/sim/` once it exists, on every OS.
+- Invariant 11, two speeds, in the world's check after every step, from acceptance 1
+  (`invariants::speeds`). It follows each deep answer the user asked for, from its first saved row
+  (queued, no parent, not anticipated) to its `JobCompleted`. When it lands with text, the HUD's
+  panel shows that text, or its head cut with " ...", by the end of the step; a fast reply of the
+  dispatching turn that had not started by then never starts, while one already playing goes on;
+  no utterance holds more than two of its sentences, counting clauses added later, and its text is
+  said in at most one utterance; and if it lands while the user talks, its text is never said.
+  The user talks while the core has a turn open, as the core counts it: a `SpeechStarted`, or
+  during a call any speech event, opens its turn and closes the one before; the turn's
+  `EndOfTurn`, a mute or the speech process going down closes it; a pause or another turn's final
+  does not. Like the core, the watch remembers the turns it closed and those whose events came
+  while muted, and a late start for one is not the user talking: a fresh seed found that case,
+  kept as `regressions/deep-answer-muted-turn.toml`. A core restart forgets the old core's
+  answers and turns, as the new core keeps none. The simulated brain now dispatches its own deep
+  answer when the profile draws a dispatch for "tell me about", and a deep worker answers in
+  three sentences with no write hook. The pull request seeds land 40 deep answers, none of them
+  spoken, since the profiles that dispatch keep the user talking, muting or asking something new;
+  the scripted cases of `it::jobs::deep_answer` cover the spoken brief, the replaced reply and
+  the answer held on the panel under the same check. Tests:
+  `eileen-sim::invariants::tests::speeds::*` (a hand-built step that breaks each rule, and the
+  steps that keep it),
+  `eileen-sim::it::jobs::deep_answer::a_question_the_profile_dispatches_gets_a_deep_answer_of_its_own`
+  and
+  `eileen-sim::it::jobs::deep_answer::a_late_start_for_a_turn_heard_while_muted_leaves_the_user_quiet`.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
      of a named command spoken while the speech process restarts and acted on once from the
      replay; WP4's first part added `SpeechStarted.replayed` (#136).
-  2. The simulator's checks of invariants 5 and 12 with a core restart in the world and every
-     persisted row checked against the job graph (`wp1/job-deadlines` checks invariant 4).
-  3. Invariants 2, 3 and 9 in the world's check after every step, with the generator pacing
-     barge-in windows at 32 ms (acceptance 1). The world already checks invariant 9's call
-     rule by turn ID, and the enumeration has its microphone step; nothing waits on #151 or
-     #152 now.
+  2. Done for invariants 4, 5 and 12 (above). What remains is a deadline that counts from an
+     approval's own, once a simulated job waits on an approval.
+  3. Done for invariants 2 and 3 and for invariant 9's mute, microphone and call parts
+     (above). Invariant 9's bound on "cancel" reaching the worker and the lease's physical
+     input follow with those parts of item 4.
   4. The rest of the full `Core::step` in section 6.3's order: the addressee gate of section
      2.8, intent dispatch, the fact path, `Act` jobs, the brain turn (with narration for the
      focus job), sessions and the warm pool, memory admission (with the worker cap in place of
      `job::MAX_LIVE`), the permission gate, approvals, announcements as data, the input lock,
      the journal, the settings flow, the regret window, forget, route proposals and the
-     first-run state machine; `CancelSource::Typed` in the pinned `bus` module, with a cancel
-     asked for in a turn, on the fast path or through `jobs_control`, recorded by the turn's
-     source (section 3.3.4): the turn's `TurnSource` threaded to both cancel sites (on `Routed`
-     for `cancel_spoken`, on the brain's `Live` for `control` and `reroute`) and mapped in an
-     exhaustive match with no catch-all arm, tested so that `UserInput::Cli` "cancel the
-     render" gives `JobCancelled { by: Cli }`, `UserInput::Typed` gives `Typed`, a scenario's
-     turn gives `Voice`, and a `jobs_control` cancel or reroute from a typed turn gives `Typed`;
+     first-run state machine (the source of a cancel is done, above);
      `jobs_control`'s `show_changes`, `keep` and `undo` once `FIXME(#5)`'s worktree and
      snapshot wiring lands, naming jobs that include finished ones (section 2.5), with a test
      that "undo that" right after a coding job's completion is announced, while another job
@@ -774,12 +869,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   what the old job read) and no grants, and is given what the user told the old worker
   (`Live.told`, sent or still waiting) with the task. The old transcript is not attached
   (`FIXME(#3)`): sessions run with no session persistence and the harness keeps no
-  transcript. A cancel through `jobs_control` is recorded as `Voice`:
-  `CancelSource` has no source for a typed brain turn, and a "cancel" from a typed or CLI turn
-  on the fast path is recorded as `Voice` too, though `Cli` exists, since neither cancel site
-  sees the turn's `TurnSource` (`Routed` and the brain's `Live` carry only its authority).
-  Section 3.3.4 plans `Typed` since #190 and maps every source since its follow-up (item 4 of
-  Next). The new session's `cwd` is the old
+  transcript. The old job's cancel is recorded by the source of the turn that asked for the
+  reroute, as every cancel asked for in a turn is (section 3.3.4, Progress). The new session's
+  `cwd` is the old
   session's `run/<session>/cwd`, as section 2.5 asks ("the same working directory"); section
   2.12's path classes name a session's own `run\<session>\cwd` its `JobFolder` and "another
   session's folder" `EileenData`, so the runtime's classifier must take the job folder from

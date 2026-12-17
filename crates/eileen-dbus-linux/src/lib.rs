@@ -1,7 +1,6 @@
-//! The D-Bus helpers every Linux crate shares (docs/LINUX.md section 4): what a failed call
-//! means, the buses with a method timeout, who owns a name, the portal request client, the
-//! signal streams' helpers and conventions, and the bridge from the synchronous platform traits
-//! to the async clients. The other Linux crates use them and never re-implement them.
+//! The D-Bus helpers every Linux crate shares (docs/LINUX.md section 4): failed calls, buses with
+//! a method timeout, name owners, portal requests, signal streams, the bridge from the synchronous
+//! traits to the async clients, and bounded file reads. No other Linux crate re-implements them.
 //!
 //! # Owns
 //!
@@ -16,8 +15,9 @@
 //!   of `src/stream.rs` ([`QUEUE_SIZE`], [`DRAIN_CAP`], [`next`], [`Stream`]).
 //! - [`Bridge`]: the one thread where trait calls run their async jobs on [`Buses`] (the shared
 //!   buses, or a session connection of the job's own), within a `Deadline` ([`Bridge::call`]) or
-//!   behind a `Subscription` ([`Bridge::watch`]); [`DEFAULT_DEADLINE`] for a call with none; and,
-//!   behind the `private-bus` feature, `testing`: the private and silent buses, and fake services.
+//!   behind a `Subscription` ([`Bridge::watch`]); [`DEFAULT_DEADLINE`] for a call with none;
+//!   [`bounded`], file reads that a mount can hold, on a thread of their own within a deadline;
+//!   and, behind the `private-bus` feature, `testing`: the private and silent buses, and fakes.
 //!
 //! # Does not own
 //!
@@ -47,8 +47,8 @@
 //! # Boundaries
 //!
 //! - May depend on `eileen-platform` (the error, `Deadline`, `Subscription`), `eileen-stdx`
-//!   (the named thread), `zbus` (tokio only, no async-io), `tokio` (the bridge's runtime, the
-//!   timer of a signal-answered wait) and `thiserror`. The Linux crates depend on it.
+//!   (the named threads), `zbus` (on tokio only: its `default-rt` stays off), `tokio` (the bridge's
+//!   runtime, the timer of a signal-answered wait) and `thiserror`. The Linux crates depend on it.
 //! - Product code never turns on `private-bus`: only dev-dependencies do.
 //!
 //! # Testing
@@ -63,8 +63,8 @@
 //! # Traps
 //!
 //! - Every signal stream, the ones zbus's proxies make included, has the same traps: one
-//!   that is not polled stalls its whole connection, and one dropped outside the tokio runtime's
-//!   context panics. They are written once, in the doc of `src/stream.rs`.
+//!   that is not polled stalls its whole connection, and a signal sent before it exists never
+//!   reaches it. They are written once, in the doc of `src/stream.rs`.
 //! - The bus delivers a signal addressed to a connection whatever its match rules say: check
 //!   the sender of every signal that must come from a service.
 //! - A bridge job and a watch's sink run on the bridge's one thread: one that blocks it stalls
@@ -82,6 +82,7 @@
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
 
+pub mod bounded;
 mod bridge;
 mod bus;
 mod error;

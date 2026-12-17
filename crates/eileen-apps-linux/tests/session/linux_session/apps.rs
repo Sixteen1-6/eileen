@@ -38,7 +38,7 @@ use eileen_apps_linux::{LinuxApps, Session};
 use eileen_contracts::desktop::WindowRef;
 use eileen_dbus_linux::{Bridge, session_bus};
 use tokio::sync::mpsc;
-use zbus::zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
 use super::apps_suite::{self as suite, AppsStage, Handler};
 use super::judged;
@@ -76,12 +76,12 @@ struct TestApp {
 
 #[zbus::interface(name = "org.freedesktop.Application")]
 impl TestApp {
-    async fn activate(&self, platform_data: HashMap<String, OwnedValue>) {
+    async fn activate(&self, platform_data: HashMap<String, OwnedVariant>) {
         drop(platform_data);
         self.calls.send(Call::Activate).await.unwrap();
     }
 
-    async fn open(&self, uris: Vec<String>, platform_data: HashMap<String, OwnedValue>) {
+    async fn open(&self, uris: Vec<String>, platform_data: HashMap<String, OwnedVariant>) {
         drop(platform_data);
         self.calls.send(Call::Open(uris)).await.unwrap();
     }
