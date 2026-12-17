@@ -25,7 +25,8 @@ eileen-stdx.workspace = true
 rustix = { workspace = true, features = ["event", "net"] }
 thiserror.workspace = true
 tokio.workspace = true
-# Why a watch reports no display changes, the one thing the crate logs.
+# Why a watch reports no display changes, or none until a count past its deadline returns: what
+# the crate logs.
 tracing.workspace = true
 # zbus 6 puts its client API behind `proxy` and its object server, which the tray serves on,
 # behind `service`; the workspace entry turns its default features off.
