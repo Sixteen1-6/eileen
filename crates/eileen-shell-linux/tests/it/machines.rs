@@ -186,7 +186,8 @@ fn an_amd_desktop_tells_its_apu_from_its_discrete_gpu_and_finds_btrfs_on_nvme() 
         ],
         disk: disk(DiskMedia::Ssd),
         power: PowerState::default(),
-        monitors: 2,
+        // The one the user turned off is connected, which is what the kernel announces.
+        monitors: 3,
         degraded: vec![],
     };
     assert_eq!(facts, expected, "the facts; the mouse's battery is not the PC's");

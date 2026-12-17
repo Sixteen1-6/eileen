@@ -8,7 +8,9 @@
 //!   real desktop is still to measure. The time goes to the test's output and, in CI, to the
 //!   run's summary.
 //! - `watch` follows `UPower` and power-profiles-daemon through a bridge to the real system bus,
-//!   as the core will, while the test switches the profile to `power-saver` and back.
+//!   as the core will, while the test switches the profile to `power-saver` and back; and it
+//!   opens the kernel's uevent socket, whose display changes count the connectors that
+//!   `/sys/class/drm` says are connected, as the facts do. The lane cannot plug a monitor in.
 
 use std::io::Write as _;
 use std::path::Path;
@@ -85,5 +87,41 @@ fn watch_reports_battery_saver_as_the_profile_switches() {
     session.block_on(set_profile(system, &found)).unwrap();
     back.disarm();
     assert_eq!(hear.recv(), Ok(MachineChange::BatterySaver), "and off again");
+    drop(watch);
+}
+
+/// How many of the DRM connectors under `/sys/class/drm` (`card<N>-<port>`) read `connected`,
+/// as the test reads them itself.
+fn connected_connectors() -> usize {
+    let Ok(entries) = std::fs::read_dir("/sys/class/drm") else { return 0 };
+    entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_str().is_some_and(|name| name.contains('-')))
+        .filter(|entry| {
+            let status = std::fs::read_to_string(entry.path().join("status"));
+            status.is_ok_and(|status| status.trim() == "connected")
+        })
+        .count()
+}
+
+#[test]
+fn watch_opens_the_kernels_uevent_socket_and_counts_the_connected_connectors() {
+    let probe = probe().with_bridge(Bridge::start().unwrap());
+    let (watch, captured) =
+        eileen_trace::test_support::capture(|| probe.watch(Box::new(|_change| {})));
+    let watch = watch.unwrap();
+    let refused: Vec<_> = captured
+        .events
+        .iter()
+        .filter(|event| event.fields["message"].as_str().is_some_and(|m| m.contains("display")))
+        .collect();
+    assert!(refused.is_empty(), "the kernel's uevent socket opened: {refused:?}");
+    let monitors = probe.facts(DEADLINE).unwrap().monitors;
+    let line = format!(
+        "{monitors} monitors counted; /sys/class/drm lists {} connected",
+        connected_connectors()
+    );
+    println!("{line}");
+    assert_eq!(usize::from(monitors), connected_connectors(), "{line}");
     drop(watch);
 }
