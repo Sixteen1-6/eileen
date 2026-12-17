@@ -1045,9 +1045,9 @@ passing only when `main` shows it, and none does yet in full. `docs/progress/` r
 (#255): its baseline, judged at 85b12f6, has items 1 and 4 partial and items 2 and 3 open, which
 is where they still stand on 2026-12-17, but for item 2, partial since #299 merged that day.
 
-The CI evidence is `main`'s run 50085637689 at 8be9778 (2026-12-17): `logic-linux` passed 3207 of
-3207 tests on the `ubuntu-26.04` image, version 20261129.15.1, 931 of them the `-linux` crates'
-(477 in `eileen-shell-linux`, 285 in `eileen-apps-linux`, 93 in `eileen-dbus-linux`, 49 in
+The CI evidence is `main`'s run 50107321285 at 973a0b2 (2026-12-17): `logic-linux` passed 3262 of
+3262 tests on the `ubuntu-26.04` image, version 20261129.15.1, 986 of them the `-linux` crates'
+(513 in `eileen-shell-linux`, 297 in `eileen-apps-linux`, 100 in `eileen-dbus-linux`, 49 in
 `eileen-audio-linux` and 27 in `eileen-desktop-linux`) and 92 `eileen-supervisor`'s, the Linux
 `ipc` forms' among them, with clippy over all targets and again over libraries and binaries alone
 (#174). The desktop lane's is `main`'s scheduled run 50031964503 at 396ebbd (2026-12-17), which
@@ -1057,7 +1057,7 @@ below).
 
 - Acceptance 1 (L0), partial.
   - Passes: the pull request lane's Linux checks over the neutral and the `-linux` crates, on each
-    image at a different head: on `ubuntu-26.04` in run 50085637689, and on `ubuntu-24.04` in run
+    image at a different head: on `ubuntu-26.04` in run 50107321285, and on `ubuntu-24.04` in run
     41401194602 at 7209390 (2026-11-02, version 20261025.353.1, 1679 of 1679, the 520 `-linux`
     tests of then among them), `main`'s last run on that image. A `SystemMemory` sample equals the
     one a fixture tree gives, field for field
@@ -1065,10 +1065,10 @@ below).
     over the `intel-hybrid-laptop` tree; #26 and #64), and a live sample on the runner stays
     within 512 MB of the kernel's `MemAvailable` and below `MemTotal`
     (`eileen-shell-linux::it::memory::this_machine_samples_within_the_kernels_own_figures`); both
-    pass in run 50085637689. Since #307 the machine facts are read through `MachineProbe`, WP0's three
+    pass in run 50107321285. Since #307 the machine facts are read through `MachineProbe`, WP0's three
     fixture machines read as Linux trees
     (`eileen-shell-linux::it::fixture_shapes::each_fixture_machine_is_a_shape_the_linux_probe_expresses`,
-    in run 50085637689), and the desktop lane's
+    in run 50107321285), and the desktop lane's
     `eileen-shell-linux::session::linux_session::machine::the_machine_facts_are_read_within_200_ms`,
     which fails above 200 ms, passed on the hosted `ubuntu-26.04` runner, a virtual machine with
     no desktop (Ubuntu 26.04.1, kernel 7.0.0-1020-azure), in run 50031964503.
@@ -1081,7 +1081,7 @@ below).
     request lane, whose last run, 49064588381 at 774cf80 (2026-12-13), passed them on both images.
 - Acceptance 2 (L1), partial.
   - Passes, against fake services in CI: every L1 backend but `SecretStore` runs its trait's
-    conformance suite (LINUX.md section 6) in `logic-linux` (run 50085637689), over fake services
+    conformance suite (LINUX.md section 6) in `logic-linux` (run 50107321285), over fake services
     on `eileen-dbus-linux`'s private bus, the crate's fixture machines or folders of the test's
     own, and each suite also runs on `eileen-platform`'s fake, where what the fakes and the
     traits' docs lack is WP0's or WP2's to settle (CS1 to CS16, Findings for other packages):
@@ -1168,7 +1168,7 @@ below).
     answer.
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
   - Passes: nothing of the slice. On `main` are pieces of it, each tested in `logic-linux` (run
-    50085637689) and none composed into a process yet: `register_audio_thread` through RealtimeKit (#90,
+    50107321285) and none composed into a process yet: `register_audio_thread` through RealtimeKit (#90,
     #123, #198, #477); the tray and the mute hotkey's holder (#107, #110, #122, #199, #474, #475);
     the AT-SPI2 client (#87), each against fakes on the private bus; `LinuxPathProbe` (#298,
     #449), for the Claude job's path classes, a shortcut's target among them, over real trees and
@@ -1192,7 +1192,7 @@ below).
     pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17 (#350), and
-    replay their corpora on Linux in `logic-linux`, all in run 50085637689. The three the item names:
+    replay their corpora on Linux in `logic-linux`, all in run 50107321285. The three the item names:
     `linux_mountinfo` (#32, #109; 11 seeds,
     `eileen-shell-linux::it::fuzz_corpus::linux_mountinfo_corpus_replays`), whose invariants #298
     extended to the mount parser's new fields with the seed `fuse-and-network`;
@@ -2377,12 +2377,13 @@ Measured so far, each where it is recorded:
   `eileen-apps-linux`, 66 in `eileen-dbus-linux`, 32 in `eileen-audio-linux` and 25 in
   `eileen-desktop-linux`), and the ci profile skipped 10, the 9 `linux_session` tests among
   them. Every job of that run passed, `windows-test` included.
-- `main` at 8be9778, after WP10's merges of 2026-12-17: CI run 50085637689 ran `logic-linux` on
-  the `ubuntu-26.04` image, version 20261129.15.1: 3207 of 3207 tests passed, 931 of them the
-  `-linux` crates' (477 in `eileen-shell-linux`, 285 in `eileen-apps-linux`, 93 in
+- `main` at 973a0b2, after WP10's merges of 2026-12-17: CI run 50107321285 ran `logic-linux` on
+  the `ubuntu-26.04` image, version 20261129.15.1: 3262 of 3262 tests passed, 986 of them the
+  `-linux` crates' (513 in `eileen-shell-linux`, 297 in `eileen-apps-linux`, 100 in
   `eileen-dbus-linux`, 49 in `eileen-audio-linux` and 27 in `eileen-desktop-linux`) and 92
-  `eileen-supervisor`'s, and the ci profile skipped 85. Every job of that run passed,
-  `windows-test` and `logic-macos` included.
+  `eileen-supervisor`'s, and the ci profile skipped 96. Every job of that run passed,
+  `windows-test` and `logic-macos` included. At 8be9778, before the last five of the day, run
+  50085637689 had passed 3207 of 3207, 931 of them the `-linux` crates'.
 - #83's `session` job, on the hosted `ubuntu-26.04` runner: its four session tests pass against
   the real services in the headless session, at e24cb4a and at its last head 8aca526 (run
   40404308881 of 2026-10-26, on the `ubuntu-26.04` image, version 20261012.163.1: Ubuntu 26.04.1
