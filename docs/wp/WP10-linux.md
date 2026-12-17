@@ -243,6 +243,15 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   loses its owner, the holder closes the dead session and binds the set again in a new one,
   once per restart, reporting the answer as `ShortcutsBound`, or waits for the portal's next
   owner when the portal went with its backend. Advances no acceptance item.
+- `wp10/tray-watcher-retry` (fix): the tray holder keeps `set_tray` quick while the watcher
+  stalls, and asks a watcher that turned the item down again (#110's and #122's). A call waits
+  for a registration under way only until it stalls, half a second after it started, then
+  answers `Unavailable` as soon as its state is shown, as while no watcher has the item
+  (`ShellHost::set_tray`'s doc, "Shows the tray state.", names no other answer for that state);
+  the registration goes on, and a late answer stands. A watcher that refused or did not answer
+  is asked again after `TraySettings::retry_after`'s waits (30 s, doubling up to 10 minutes),
+  and a new owner of its name at once, which starts the waits over; one registration is under
+  way at most, and a call no longer registers again itself.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -564,11 +573,12 @@ the user's later changes, on 2026-12-13. Still open:
   new session's call is to start a backend that has gone again (read in the sources; the
   private bus starts nothing); and `PhysicalActivity`, which `watch_input` never sends, since
   no source of it is chosen yet.
-- The tray (#110, #122): a watcher that never answers keeps the holder's registration under way
-  for its connection's method timeout, and each `set_tray` meanwhile spends half its deadline
-  before it answers `Unavailable`; and a watcher that never answered, or refused the first
-  registration and the three retries the next calls make (`RETRIES`), is not asked again until
-  its name gets a new owner, so until then no host shows the item (`host.rs`'s tray section and
+- The tray (#110, #122, `wp10/tray-watcher-retry`): the half second after which a registration
+  counts as stalled and the retry waits are chosen, not measured: how long GNOME's
+  `AppIndicator` extension takes to answer `RegisterStatusNotifierItem` at sign-in, and how
+  often it turns an item down, wait for a desktop with a tray watcher, which the desktop lane's
+  session lacks; and a watcher that never answers still holds each registration for the
+  connection's 5 s method timeout, before the next wait begins (`host.rs`'s tray section and
   Traps).
 - For the owner, from #107 and #110: a hotkey's press and a tray choice carry no device on Linux
   (any program on the session bus can send dbusmenu an `Event`), so they cannot meet BUILD.md
