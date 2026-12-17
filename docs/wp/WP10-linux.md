@@ -294,6 +294,17 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   left at a nice level of 0 or higher; a read that fails reverts as before. It advances no
   acceptance item: it corrects the registration that slice S1's audio threads (acceptance 3) will
   rely on.
+- `wp10/open-portal-close` (fix): `eileen-dbus-linux`'s `Request::call` subscribes, sends a
+  portal call and reads its reply within what is left of the caller's deadline, each call keeping
+  its method timeout too, and the opener makes its `OpenURI` and `OpenFile` requests with it. A
+  request the deadline ends is closed: at once when the portal has named its handle, else by a
+  local task beside the bridge's job that waits a method timeout more for the reply and closes
+  the handle it names, which dismisses a chooser the portal shows and keeps its choice from
+  opening; off a bridge job, the predicted handle at once. A bridge job dropped once the call is
+  sent, or in `Request::answer`'s wait, as when the bridge's thread is held past the margin its
+  deadline keeps, has the request closed the same way. A late `Close` cannot stop an app the
+  portal launches without a chooser, nor reach a request the portal names more than a method
+  timeout after the deadline (Surprises). It advances none of BUILD.md 6.12's acceptance items.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -755,10 +766,17 @@ the user's later changes, on 2026-12-13. Still open:
   real-service half of acceptance 2.
 - From #66: the index's app names are a desktop entry's text, unsanitized; the threads that hung
   reads and checks keep are capped only where the caller gives a pool, which `LinuxRecent` and the
-  opener `LinuxApps` makes per call do not take; the opener's calls before its wait each keep the
-  method timeout, so a slow one can still let the bridge's deadline end the call with the portal's
-  request left open; and which process ID a Flatpak app's `Activate` reply carries is yet to be
-  measured on Ubuntu 26.04.
+  opener `LinuxApps` makes per call do not take; and which process ID a Flatpak app's `Activate`
+  reply carries is yet to be measured on Ubuntu 26.04. The opener's calls before its wait take
+  what is left of its deadline since `wp10/open-portal-close`, but `eileen-shell-linux`'s portal
+  clients (the keep-awake holder's `Inhibit`, the GlobalShortcuts session's `CreateSession` and
+  `BindShortcuts`) still give each call its whole method timeout until they move to
+  `Request::call`; each runs on a connection of its own, whose requests the portal ends once it
+  closes (`on_peer_disconnect`, Surprises). Those clients run as `spawn_local` tasks that a job
+  starts (`host.rs`, `host/shortcuts.rs`), and a tokio task-local does not pass to a spawned
+  task, so the late close, which checks the bridge's job marker and not the `LocalSet`, would
+  take its close-at-once fallback there: the move wraps each holder task in the job's scope (a
+  public `as_job`, or a `spawn_local` wrapper in `eileen-dbus-linux`).
 
 Not started yet:
 
@@ -1479,10 +1497,30 @@ one. Three more:
   (`deps-age`) refuses, so the lock holds releases past the period, set with
   `cargo update --precise`: moxcms 0.8.1, which takes pxfm 0.1.30, zune-core 0.5.4 and
   zune-jpeg 0.5.15. The newer ones pass the check from 2026-12-30.
+- xdg-desktop-portal makes a request before it replies to the call that asks for it, and a late
+  `Close` dismisses a chooser but cannot take back a launch (read on 2026-12-17 at tag 1.21.1,
+  the desktop lane's version: `src/open-uri.c` and `src/xdp-request.c`; the same code at 1.18.4,
+  Ubuntu 24.04's, in `src/open-uri.c` and `src/request.c`). `handle_open_uri` calls
+  `xdp_request_export`, then `xdp_dbus_open_uri_complete_open_uri` with the handle, then
+  `g_task_run_in_thread (task, handle_open_in_thread_func)` (lines 993, 994 and 998 at 1.21.1;
+  965, 966 and 970 at 1.18.4). That function holds the request's lock while it either calls
+  `launch_application_with_uri` (line 871) or sets the backend's request and asks the backend to
+  show the chooser (908 and 916); `if (request->exported)` guards only the `Response` it sends.
+  `xdp_request_handle_close` (line 74) takes the same lock and, for a request still exported,
+  closes the backend's request (`xdp_dbus_impl_request_call_close_sync`), which dismisses the
+  chooser, and unexports it; `send_response_in_thread_func` launches the chosen app only on a
+  response of 0 (lines 364 and 384). So a `Close` that comes after the reply dismisses a chooser
+  shown and keeps its choice from opening, and does nothing to an app launched without one; a
+  `Close` sent before the portal has made the request finds no object there; and one the portal
+  handles before the thread takes the lock unexports the request, after which the thread still
+  launches the app, or shows a chooser that no later `Close` reaches. The portal also ends a
+  sender's requests when its connection closes (`on_peer_disconnect`, line 203; at 1.18.4
+  `close_requests_for_sender`). `Request::call`'s late close therefore waits for the reply, and
+  closes the handle the reply names (`wp10/open-portal-close`).
 
 ## Decisions to record
 
-Sixteen proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
+Seventeen proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
 whose last record on `main` is D94 (WP10's own D80 came from #114, accepted under the owner's
 standing rule); D87 and D88 are not on `main`, since the owner's open #169, which conflicts with
 `main`, numbers its two records so. They have no numbers here: a record of these takes the next
@@ -1945,6 +1983,34 @@ since #232.
   `linux_uevent` fuzz target, whose row in BUILD.md section 4.7's table waits for an amendment.
 - Source: `wp10/machine-displays`; BUILD.md section 2.16; LINUX.md section 4;
   `lib/kobject_uevent.c` and `drivers/gpu/drm/drm_sysfs.c` in Linux 6.8.
+
+### A portal request's deadline bounds the calls that make it
+
+- Date: 2026-12-17
+- Status: proposed (by the assistant, for the owner to accept, change or strike)
+- Amends: the deadline model of `eileen-dbus-linux` (its crate doc's Invariants), and the record
+  "D-Bus through zbus on Eileen's tokio runtime" above, in which only a wait that a signal
+  answers takes its own deadline
+- Decision: A portal request is one wait that a signal answers, and the caller's deadline bounds
+  the calls that make it as well as its `Response`: `Request::call` subscribes, sends the portal
+  call and reads its reply within what is left of it, the call keeping its method timeout too. A
+  request the deadline ends is closed: at once when its handle is known, else by a local task
+  beside the bridge's job, which waits the connection's method timeout more for the reply and
+  closes the handle the reply names. The call goes out with `Connection::send`, its reply read
+  from streams of the connection's replies, since zbus's `call_method` drops a reply that comes
+  after its method timeout.
+- Why: BUILD.md section 2.1, rule 2. With a whole method timeout for each call, a slow one ran
+  past the caller's deadline, and a request the bridge's deadline cut off stayed open, so the
+  portal could show a chooser or open a target after Eileen gave up (#66's point, Still open).
+  xdg-desktop-portal makes a request before it replies (Surprises), so the reply is the first
+  moment a `Close` can reach it.
+- Consequences: The opener uses it; `eileen-shell-linux`'s portal clients keep a method timeout
+  for each call until they move to it. The late close starts a local task only within a bridge
+  job, which the bridge marks; elsewhere it closes the predicted handle at once. It lives at most
+  a method timeout past the caller's answer, and the bridge's end drops it. A bridge job dropped
+  once the call is sent, or in `Request::answer`'s wait, starts the same close as it drops.
+- Source: `wp10/open-portal-close`; `crates/eileen-dbus-linux/src/portal.rs`; xdg-desktop-portal
+  1.21.1 and 1.18.4 (Surprises).
 
 ## Owner direction to record
 
