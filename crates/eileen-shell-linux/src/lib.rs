@@ -9,9 +9,9 @@
 //!   [`PowerChanges`]); the zone's offsets from `/etc/localtime` ([`zone`]); and `SystemMemory`
 //!   for [`LinuxSystemMemory`]: available memory, commit headroom under Linux's overcommit policy,
 //!   the major-fault paging rate and the largest process outside Eileen's tree.
-//! - `PathProbe` for [`LinuxPathProbe`]: paths as Linux writes them, walked from `/` one component
-//!   at a time under the mount rules of `/proc/self/mountinfo`, a file's names across its mounts,
-//!   and a desktop entry's target (the trait's docs say Windows' paths and `.lnk` files).
+//! - `PathProbe` for [`LinuxPathProbe`]: paths as Linux writes them, walked from `/` under the
+//!   mount rules of `mountinfo`, a file's names, a desktop entry's target and a file type's
+//!   default application under [`XdgFolders`] (the trait's docs say Windows' forms of each).
 //! - `ShellHost` for [`LinuxShell`], whose D-Bus calls run on `eileen-dbus-linux`'s `Bridge`, and
 //!   the trait's clients: the XDG autostart entry ([`set_run_at_sign_in`]), the lock state over
 //!   logind ([`SessionLock`]), keeping the session awake ([`LinuxPowerRequest`]), toasts
@@ -37,7 +37,7 @@
 //!   [`LinuxPowerRequest`] and the connections it was given, shows a toast only in
 //!   [`Notifier::notify`], binds shortcuts only in [`ShortcutsSession::bind`] and shows the tray
 //!   only from `set_tray`. It starts no process itself (a call may let the bus start a service),
-//!   never needs elevation, and the path probe walks with `O_PATH` and reads desktop entries alone.
+//!   never needs elevation, and the path probe walks with `O_PATH` and reads regular files alone.
 //! - An unreadable fact is named in `degraded`, left at its unknown value, never a real zero. No
 //!   entry or error holds a user's or a fixture's path, only the fixed system file it names.
 //! - It never reads a serial-number file, user names or accounts, and never keeps the machine's
@@ -58,8 +58,8 @@
 //! - Fast command: `cargo nextest run -p eileen-shell-linux`.
 //! - Layers: unit and property tests of each parser and rule (zone files in `tests/fixtures/`);
 //!   the fuzz targets of `fuzz_entry`, whose seed corpora replay as tests; six fixture machines,
-//!   live tests of this machine, and the autostart entry, the zone and the path probe (with
-//!   recorded `mountinfo`) over real trees a guard removes. D-Bus clients run against fakes on
+//!   live tests of this machine, and the autostart entry, the zone and the path probe (recorded
+//!   `mountinfo`, XDG folders) over real trees a guard removes. D-Bus clients run against fakes on
 //!   `eileen-dbus-linux`'s private bus (feature `private-bus`, tests only) in tokio's paused time,
 //!   and [`LinuxShell`] over `Bridge::on_private_bus` and the desktop lane's real buses.
 //! - A bug here starts as a machine panel line or spoken hour the PC does not explain, a call the

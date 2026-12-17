@@ -137,6 +137,22 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   and the `paths::entry` unit and property tests) and keeps acceptance 4's `desktop_entry`
   replay passing over the moved parser
   (`eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`); it closes neither.
+- `wp10/path-probe-handler` (feature, stacked on `wp10/path-probe-desktop-entries`):
+  `LinuxPathProbe::handler` answers what the desktop opens a file of an extension with, the
+  default application's `Exec` program and `Exec` line as stored: the extension's MIME type from
+  shared-mime-info's `globs2`, `aliases` and `subclasses`, the type's default from the
+  `mimeapps.list` files in the specification's order with GLib's `defaults.list` and
+  `mimeinfo.cache`, and `Refused` wherever GLib and the specifications read the answer
+  otherwise (LINUX.md section 5); every file is walked under `final_path`'s rules and read as a
+  desktop entry is, within the caller's deadline. The desktop entry parser gains a mode for
+  MIME-type keys. It advances BUILD.md 6.12 acceptance 3 (slice S1's Claude job may open a file
+  with `apps_open_path`, whose `runs_code` rests on the handler, and on Linux every extension's
+  was `Unavailable`:
+  `eileen-shell-linux::it::handlers::a_types_default_comes_from_the_mimeapps_lists_in_the_specifications_order`
+  and the five other `it::handlers` tests, over fixture XDG folders, and the `paths::mime`,
+  `paths::handler` and `paths::entry` unit and property tests) and keeps acceptance 4's
+  `desktop_entry` replay passing over the parser with its new mode
+  (`eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`); it closes neither.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -429,12 +445,12 @@ the user's later changes, on 2026-12-13. Still open:
   method timeout, so a slow one can still let the bridge's deadline end the call with the portal's
   request left open; and which process ID a Flatpak app's `Activate` reply carries is yet to be
   measured on Ubuntu 26.04.
-- `PathProbe` (`wp10/path-probe-linux`, `wp10/path-probe-desktop-entries`): `handler` answers
-  `Unavailable` until `wp10/path-probe-handler` (shared-mime-info's `globs2` and the
-  `mimeapps.list` files, the latter with the desktop entry parser given a mode for MIME-type
-  keys); neither those parsers nor `shortcut_target`'s reading of an entry gets a fuzz target
-  until BUILD.md 4.7's table is amended (Findings for other packages), so they have property
-  tests that never panic on any input; each call starts a thread that a hung walk keeps, with
+- `PathProbe` (`wp10/path-probe-linux`, `wp10/path-probe-desktop-entries`,
+  `wp10/path-probe-handler`): neither `handler`'s parsers (the `globs2`, `aliases` and
+  `subclasses` lines, `fnmatch`'s globs, the MIME-type keys of `mimeapps.list`) nor
+  `shortcut_target`'s reading of an entry gets a fuzz target until BUILD.md 4.7's table is
+  amended (Findings for other packages), so they have property tests that never panic on any
+  input; each call starts a thread that a hung walk keeps, with
   no cap, where `LinuxApps` takes a pool; the probe is not wired: nothing composes a `PathProbe`
   on Linux yet, and BUILD.md 3.4 has
   `eileen-cli` hand the runtime one that answers `Unavailable` until WP2's classifier and
@@ -448,6 +464,14 @@ the user's later changes, on 2026-12-13. Still open:
   the vertical tab), where it trimmed any Unicode space, so the app index changes too: a file
   with a key that starts or ends with another space (U+00A0, U+2003, a vertical tab), which GLib
   reads as another key, is malformed and skipped, and a value keeps such a space at its start.
+- From `wp10/path-probe-handler`: the folders and `PATH` are the core's own environment's at
+  `LinuxPathProbe::system`, so a core started outside the login session reads the default
+  folders; GLib's associations come from each data folder's `mimeinfo.cache`, so a desktop
+  entry installed without `update-desktop-database` is no association for it or the probe; an
+  extension whose possible types open differently (`.ts`) is `Refused`, which the classifier
+  takes as `Unknown`; and each call reads the whole `globs2` again, about 45 ms a call on this
+  machine's 1243 lines with the walks, where a cache keyed by the files' change times would
+  read it once.
   `interpret`'s own `trim` of `Type`, the flags and `TryExec` still drops any Unicode space,
   where GLib does not, so the index can list an entry GLib reads with another `Type`.
 
@@ -646,10 +670,26 @@ fuzz target, and the reading of a desktop entry's target (a `file:` URL's decodi
 program's unquoting, the rule against a key written twice) has property tests that never panic
 on any input but no target of its own, since a new target needs BUILD.md 4.7's table changed by
 an amendment: a row `linux_desktop_target`, a desktop entry file into `shortcut_target`'s
-reading, WP10 (`eileen-shell-linux`), and rows for `globs2` lines and `mimeapps.list` once
-`wp10/path-probe-handler` reads them. And BUILD.md 3.1's note says `eileen-dbus-linux` holds the
-D-Bus helpers; since `wp10/path-probe-linux` it also holds `bounded`, and since this pull request
-the desktop entry parser (`keyfile`), which an amendment of the note can name.
+reading, WP10 (`eileen-shell-linux`), and, since `wp10/path-probe-handler` reads them, a row
+`linux_mime_database` (a `globs2`, `aliases` or `subclasses` file and an extension into the
+MIME database's reading, `fnmatch`'s globs among it) and the `desktop_entry` target extended to
+the parser's MIME-type mode (or a row `linux_mimeapps`, a `mimeapps.list` file into
+`keyfile::parse_keys` and the groups `handler` reads), both WP10's. And BUILD.md 3.1's note
+says `eileen-dbus-linux` holds the D-Bus helpers; since `wp10/path-probe-linux` it also holds
+`bounded`, and since this pull request the desktop entry parser (`keyfile`), which an amendment
+of the note can name.
+
+For WP2, from `LinuxPathProbe::handler` (`wp10/path-probe-handler`): on Linux the method takes
+an extension as a `.` and a name (`.py`, `.tar.gz`), as `AssocQueryStringW` takes `.py`, and
+answers the default application's `Exec` program and `Exec` line with its field codes as
+stored (`vim`, `vim %F`), where Windows answers a full path and a command with `%1`. The
+program may be a bare name looked up in `PATH` or a wrapper whose own arguments name what runs
+(`env`, `flatpak run ...`), as `shortcut_target`'s may, so the classifier reads the command
+line, not the program alone, for `runs_code`. GIO takes a file's type from its whole name and,
+where that is ambiguous, from its first bytes, so one file can open otherwise than its
+extension says; the probe refuses an extension whose possible types open differently. BUILD.md
+3.4's doc comment names Windows' calls alone, and a sentence per OS, or a pointer to LINUX.md
+section 5, would state both.
 
 ## Surprises
 
@@ -747,6 +787,20 @@ the desktop entry parser (`keyfile`), which an amendment of the note can name.
   program that starts with it, which runs from the entry's `Path` folder. Measured on
   2026-12-17; the parser trims what GLib trims, and `shortcut_target` refuses a value that
   starts with any other space and a relative program with a `/`.
+- GLib 2.80 reads file types otherwise than the specifications in seven ways, each measured with
+  `gio mime` and `gio info` over fixture XDG folders on 2026-12-17 (`wp10/path-probe-handler`).
+  It takes a type's associations from `mimeinfo.cache`, never from the desktop entries'
+  `MimeType` lines (with no cache, `gio mime text/plain` finds nothing); it runs a default the
+  type has no association with, even one a `Removed Associations` line in the same file
+  removes; it passes over an entry whose `TryExec` or `Exec` program is missing for another
+  folder's entry of the same ID, and does the same for a `Hidden` entry and one that is not an
+  application; it reads the deprecated `defaults.list` after `mimeapps.list` in each data
+  folder; `xdgmime` takes the longest suffix before the weight and ignores a more important
+  folder's `__NOGLOBS__`; and it matches an unflagged pattern as written, against the name and
+  its lower case. And shared-mime-info 2.4 writes each case-sensitive glob twice in `globs2`,
+  flagged and not, which a reader that keeps both, as the specification's merge rule allows,
+  reads as `.c` being C or C++ alike. `handler` follows GLib where the specification is silent
+  and refuses where the two disagree.
 
 ## Decisions to record
 

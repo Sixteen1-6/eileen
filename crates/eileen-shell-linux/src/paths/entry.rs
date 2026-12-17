@@ -1,6 +1,7 @@
 //! What a desktop entry (`.desktop`) names, for `shortcut_target`: Linux's shortcut, which takes
 //! both Windows forms, a `.lnk` file's target (`Type=Link` with a `file:` URL, or
-//! `Type=Application`'s `Exec`) and a `.url` file's (`Type=Link` with any other URL). The entry is
+//! `Type=Application`'s `Exec`) and a `.url` file's (`Type=Link` with any other URL); and, for
+//! `handler`, a default application's program and `Exec` line ([`application`]). The entry is
 //! read as stored, with `eileen-dbus-linux`'s parser, and never launched or resolved.
 //!
 //! # Traps
