@@ -218,6 +218,11 @@ fn notify(title: &str) -> Envelope<Effect> {
     }
 }
 
+/// How many threads the process has now.
+fn threads() -> usize {
+    std::fs::read_dir("/proc/self/task").unwrap().count()
+}
+
 #[test]
 fn a_toast_is_shown_and_a_closed_source_ends_the_component_and_its_connection() {
     let bus = PrivateBus::start();
@@ -311,18 +316,29 @@ fn a_toast_past_its_deadline_is_dropped_and_the_next_is_shown() {
     assert_eq!(inputs.count(), 0, "nor tells the core");
 }
 
+/// Without a session bus at start the component's thread ends at once, and the bridge's with
+/// it, since the component held the bridge's last handle; the component then takes every toast
+/// and drops it until shutdown. The test counts the process's threads to see both end: on a
+/// runtime of the test thread's own, nothing else starts one meanwhile. It yields between counts,
+/// with no timer; nextest ends a test whose threads never end.
 #[test]
 fn without_a_session_bus_the_component_takes_every_toast_and_runs_until_shutdown() {
+    let before = threads();
     // A folder with no bus in it: the session bus is not there at start.
     let silent = SilentBus::start();
     let nowhere = format!("unix:path={}", silent.dir().join("no-bus-here").display());
     let bridge = Bridge::on_addresses(&nowhere, &nowhere).unwrap();
     let Started { mut run, effects, shutdown, inputs } =
         start(ShellConfig { bridge: Some(bridge), ..ShellConfig::default() });
-    let fakes = Fakes::new();
-    let outcome = fakes.runtime.block_on(async {
-        // More toasts than the component's queue holds, each sent once the one before is taken.
-        let toasts = async {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let outcome = runtime.block_on(async {
+        let idle_then_toasts = async {
+            // The component's first poll, before this, started its thread.
+            while threads() > before {
+                tokio::task::yield_now().await;
+            }
+            // More toasts than the component's queue holds, each sent once the one before is
+            // taken.
             for _ in 0..40 {
                 effects.send(notify(SHOWN)).await.unwrap();
             }
@@ -330,7 +346,7 @@ fn without_a_session_bus_the_component_takes_every_toast_and_runs_until_shutdown
         tokio::select! {
             biased;
             outcome = &mut run => panic!("the component ended before shutdown: {outcome:?}"),
-            () = toasts => {}
+            () = idle_then_toasts => {}
         }
         shutdown.send(true).unwrap();
         run.await
