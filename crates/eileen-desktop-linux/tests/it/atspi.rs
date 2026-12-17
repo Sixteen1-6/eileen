@@ -1,13 +1,13 @@
-//! The AT-SPI2 client against fake services: the accessibility bus the launcher names and the
-//! addresses it refuses, the registry's applications, each object's reads, a gone app and an
-//! app's own error names, the walk's order, limits, budget and failures, children read by index
-//! and wrong counts, the password rule, the call timeout, the toolkit switch and the proxies'
-//! property caches.
+//! The AT-SPI2 client against fake services: the accessibility bus the launcher names, the
+//! addresses it refuses and the connect's bound, the registry's applications, each object's
+//! reads, a gone app and an app's own error names, the walk's order, limits, budget and failures,
+//! children read by index and wrong counts, the password rule, the call timeout, the toolkit switch
+//! and the proxies' property caches.
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use eileen_dbus_linux::testing::{PrivateBus, ready_now, round_trip};
+use eileen_dbus_linux::testing::{NoHelloBus, PrivateBus, SilentBus, ready_now, round_trip};
 use eileen_dbus_linux::{Names, owner_changes};
 use eileen_desktop_linux::{
     Accessible, Atspi, CALL_TIMEOUT, DbusError, Interfaces, Role, State, Walk, accessibility_bus,
@@ -121,6 +121,47 @@ async fn an_address_that_is_not_a_unix_socket_is_refused() {
             "{address} is refused before any connect"
         );
     }
+}
+
+#[tokio::test]
+async fn an_accessibility_bus_that_never_answers_its_handshake_costs_one_call_timeout() {
+    let silent = SilentBus::start();
+    let session = Session::start(silent.address()).await;
+    pause_clock();
+    let started = Instant::now();
+    assert_eq!(
+        accessibility_bus(&session.conn, CALL_TIMEOUT).await.unwrap_err(),
+        DbusError::DeadlineExceeded { call: "accessibility bus" },
+        "a socket that accepts and never answers: a bus there and hung, not an absent one"
+    );
+    let waited = started.elapsed();
+    assert!(
+        waited >= CALL_TIMEOUT && waited < CALL_TIMEOUT * 2,
+        "one call timeout, the connect's bound: {waited:?}"
+    );
+    assert_eq!(silent.hung_up(), [true], "its socket closed by the time the call answered");
+}
+
+#[tokio::test]
+async fn an_accessibility_bus_that_never_answers_hello_costs_one_call_timeout() {
+    let no_hello = NoHelloBus::start();
+    let session = Session::start(no_hello.address()).await;
+    // In real time: zbus reads the handshake's answers only as the runtime turns, so paused time
+    // would pass the bound before the client had read them.
+    let timeout = Duration::from_millis(100);
+    let started = Instant::now();
+    let answer = no_hello.answering(accessibility_bus(&session.conn, timeout)).await;
+    let waited = started.elapsed();
+    assert_eq!(
+        answer.unwrap_err(),
+        DbusError::DeadlineExceeded { call: "accessibility bus" },
+        "authenticated, and Hello never answered"
+    );
+    assert!(
+        waited >= timeout && waited < CALL_TIMEOUT,
+        "the call timeout given, not CALL_TIMEOUT: {waited:?}"
+    );
+    assert_eq!(no_hello.hung_up(), [true], "its socket closed by the time the call answered");
 }
 
 #[tokio::test]
@@ -616,7 +657,9 @@ async fn each_call_is_bounded_by_the_call_timeout() {
     let app = App::start(&a11y).await;
     app.add("/silent", Node { silent: true, ..Node::default() }).await;
     let session = Session::start(a11y.address()).await;
-    let timeout = Duration::from_millis(100);
+    // 400 ms: the connect to the fake's bus daemon, another process, must finish within it, so it
+    // gets room on a loaded runner; still half of CALL_TIMEOUT, the upper bound checked below.
+    let timeout = Duration::from_millis(400);
     let atspi = accessibility_bus(&session.conn, timeout).await.unwrap();
     let started = Instant::now();
     assert_eq!(
