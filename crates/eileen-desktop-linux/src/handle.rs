@@ -8,7 +8,7 @@
 //! part of it before it names an object.
 
 use eileen_platform::{ElementHandle, PlatformError};
-use zbus::zvariant::ObjectPath;
+use zbus::ObjectPath;
 
 use crate::atspi::ObjectRef;
 
@@ -64,8 +64,8 @@ pub(crate) fn object_of(handle: &ElementHandle) -> Result<ObjectRef, PlatformErr
 mod tests {
     use eileen_platform::{ElementHandle, PlatformError};
     use proptest::prelude::*;
+    use zbus::OwnedObjectPath;
     use zbus::names::OwnedUniqueName;
-    use zbus::zvariant::OwnedObjectPath;
 
     use super::{ObjectRef, handle_of, object_of};
 

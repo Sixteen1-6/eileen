@@ -129,8 +129,8 @@ pub(crate) fn rank(
 mod tests {
     use eileen_contracts::desktop::{Selector, SelectorStep};
     use eileen_contracts::ids::Untrusted;
+    use zbus::OwnedObjectPath;
     use zbus::names::OwnedUniqueName;
-    use zbus::zvariant::OwnedObjectPath;
 
     use super::{MOST_CANDIDATES, needs_ids, rank};
     use crate::atspi::{Accessible, Interfaces, ObjectRef, Role, StateSet, Walk, WalkNode};

@@ -516,7 +516,10 @@ impl App {
             if node.editable {
                 let writes = Arc::clone(&calls.text_writes);
                 let editable = EditableText { content, refuses: node.refuses_text, writes };
-                assert!(server.at(path, editable).await.unwrap(), "EditableText at {path}");
+                assert!(
+                    server.at(path, editable).await.unwrap().is_none(),
+                    "EditableText at {path}"
+                );
                 node.interfaces.push("org.a11y.atspi.EditableText".to_owned());
             }
         }
@@ -525,7 +528,7 @@ impl App {
             let done = Arc::clone(&calls.actions_done);
             let action =
                 Action { names: node.actions.clone(), refuses: node.refuses_actions, done };
-            assert!(server.at(path, action).await.unwrap(), "Action is served at {path}");
+            assert!(server.at(path, action).await.unwrap().is_none(), "Action is served at {path}");
             if !named {
                 node.interfaces.push("org.a11y.atspi.Action".to_owned());
             }
@@ -533,7 +536,7 @@ impl App {
         if let Some((number, low, high)) = node.number {
             let writes = Arc::clone(&calls.value_writes);
             let value = Value { number: Arc::new(Mutex::new(number)), range: (low, high), writes };
-            assert!(server.at(path, value).await.unwrap(), "Value is served at {path}");
+            assert!(server.at(path, value).await.unwrap().is_none(), "Value is served at {path}");
             node.interfaces.push("org.a11y.atspi.Value".to_owned());
         }
         if let Some(extents) = node.extents {

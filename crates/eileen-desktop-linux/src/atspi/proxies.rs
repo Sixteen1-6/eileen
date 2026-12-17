@@ -87,7 +87,7 @@ pub(super) trait Component {
 }
 
 /// An object's `org.a11y.atspi.Action`.
-#[zbus::proxy(interface = "org.a11y.atspi.Action", gen_blocking = false)]
+#[zbus::proxy(interface = "org.a11y.atspi.Action")]
 pub(super) trait Action {
     /// How many actions it has.
     #[zbus(property)]
@@ -99,14 +99,14 @@ pub(super) trait Action {
 }
 
 /// An object's `org.a11y.atspi.EditableText`.
-#[zbus::proxy(interface = "org.a11y.atspi.EditableText", gen_blocking = false)]
+#[zbus::proxy(interface = "org.a11y.atspi.EditableText")]
 pub(super) trait EditableText {
     /// Replaces its whole text with `new_contents`: whether the app took it.
     fn set_text_contents(&self, new_contents: &str) -> zbus::Result<bool>;
 }
 
 /// An object's `org.a11y.atspi.Value`.
-#[zbus::proxy(interface = "org.a11y.atspi.Value", gen_blocking = false)]
+#[zbus::proxy(interface = "org.a11y.atspi.Value")]
 pub(super) trait Value {
     /// Its number.
     #[zbus(property)]
