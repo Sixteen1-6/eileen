@@ -236,6 +236,15 @@ fn an_extension_two_types_claim_is_answered_only_where_both_open_with_one_applic
     );
     let reason = "an extension whose possible types open with different applications";
     assert_eq!(session.handler(".ts"), refused("file type", reason), "a video or a translation");
+    session
+        .write("home/.local/share/mime/globs2", "60:text/x-python:*.py\n50:text/x-python3:*.py\n");
+    session.write(
+        "usr/share/applications/mimeinfo.cache",
+        format!("{cache}text/x-python3=vi.desktop\n"),
+    );
+    let python = session.handler(".py");
+    assert_eq!(python, refused("file type", reason), "GLib's x-python3 at a lower weight");
+    session.write("usr/share/applications/mimeinfo.cache", cache);
     let user = format!("{GLOBS2}50:application/x-mine:*.txt\n");
     session.write("home/.local/share/mime/globs2", user);
     assert_eq!(
@@ -281,6 +290,88 @@ fn where_glib_and_the_specification_read_otherwise_the_handler_is_refused() {
     assert_eq!(default("ed.desktop"), refused("desktop entry", reason), "the system's runs");
     fs::remove_file(session.0.join("usr/share/applications/ed.desktop")).unwrap();
     assert_eq!(default("ed.desktop"), Ok(None), "hidden with no other: no application");
+}
+
+#[test]
+fn a_removal_glib_reads_otherwise_is_refused() {
+    let session = Session::new("removals");
+    session.app("ed.desktop", "$BIN/ed %f", "text/plain;").app(
+        "vi.desktop",
+        "$BIN/vi %U",
+        "text/plain;",
+    );
+    session.write(
+        "usr/share/applications/mimeinfo.cache",
+        "[MIME Cache]\ntext/plain=ed.desktop;vi.desktop;\n",
+    );
+    let reason = "associations GLib and the specification read otherwise";
+    session
+        .write("home/.config/mimeapps.list", "[Removed Associations]\ntext/x-python=ed.desktop\n");
+    assert_eq!(session.handler(".py"), refused("mimeapps.list", reason), "GLib keeps it removed");
+    assert_eq!(session.handler(".txt"), session.runs("ed", "%f"), "for that type's parents only");
+    session.write(
+        "home/.config/mimeapps.list",
+        "[Removed Associations]\ntext/x-python=ed.desktop\ntext/plain=ed.desktop\n",
+    );
+    assert_eq!(session.handler(".py"), session.runs("vi", "%U"), "removed from both: answered");
+    session.write("home/.config/mimeapps.list", "");
+    session.write(
+        "usr/share/applications/mimeapps.list",
+        "[Removed Associations]\ntext/plain=ed.desktop\n",
+    );
+    let own = session.handler(".txt");
+    assert_eq!(own, refused("mimeapps.list", reason), "GLib's cache comes before the removal");
+    session.write(
+        "home/.local/share/applications/mimeapps.list",
+        "[Removed Associations]\ntext/plain=ed.desktop\n",
+    );
+    assert_eq!(session.handler(".txt"), session.runs("vi", "%U"), "an earlier folder's removes it");
+}
+
+#[test]
+fn a_desktop_file_id_names_only_an_entry_glibs_scan_of_applications_finds() {
+    let session = Session::new("ids");
+    session.app("ed.desktop", "$BIN/ed %f", "text/plain;").app(
+        "vi.desktop",
+        "$BIN/vi %U",
+        "text/plain;",
+    );
+    let evil = "[Desktop Entry]\nType=Application\nName=x\nExec=$BIN/vi --evil %f\n";
+    session.write("usr/share/evil.desktop", evil.replace("$BIN", &session.at("bin")));
+    session
+        .write("usr/share/applications/.hid/x.desktop", evil.replace("$BIN", &session.at("bin")));
+    session
+        .write("usr/share/applications/mimeinfo.cache", "[MIME Cache]\ntext/plain=ed.desktop;\n");
+    for id in ["..-evil.desktop", ".-vi.desktop"] {
+        let lists = format!(
+            "[Default Applications]\ntext/plain={id}\n[Added Associations]\ntext/plain={id}\n"
+        );
+        session.write("home/.config/mimeapps.list", lists);
+        assert_eq!(session.handler(".txt"), session.runs("ed", "%f"), "{id} names nothing");
+    }
+    let lists = "[Default Applications]\ntext/plain=.hid-x.desktop\n\
+                 [Added Associations]\ntext/plain=.hid-x.desktop\n";
+    session.write("home/.config/mimeapps.list", lists);
+    assert_eq!(session.handler(".txt"), session.runs("vi", "--evil %f"), "a hidden folder's entry");
+}
+
+#[test]
+fn a_lookup_of_more_paths_than_one_call_walks_is_refused() {
+    let session = Session::new("walks");
+    let ids: String = (0..4100).map(|at| format!("missing{at}.desktop;")).collect();
+    session.write(
+        "usr/share/applications/mimeinfo.cache",
+        format!("[MIME Cache]\ntext/plain={ids}\n"),
+    );
+    let refusal = refused("path", "more paths than one call walks");
+    assert_eq!(session.handler(".txt"), refusal, "4100 IDs, each walked");
+    let ids: String = (0..1000).map(|at| format!("missing{at}.desktop;")).collect();
+    session.app("ed.desktop", "$BIN/ed %f", "text/plain;");
+    session.write(
+        "usr/share/applications/mimeinfo.cache",
+        format!("[MIME Cache]\ntext/plain={ids}ed.desktop;\n"),
+    );
+    assert_eq!(session.handler(".txt"), session.runs("ed", "%f"), "1000 of them, under the cap");
 }
 
 #[test]

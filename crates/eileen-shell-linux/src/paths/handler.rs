@@ -25,6 +25,12 @@
 //!   `PATH`, for a bare name), or that is not an application or `Hidden`, for another folder's
 //!   entry of the same ID, where the specification takes the first entry as it is. Each such
 //!   case is refused, so the answer is the one both read.
+//! - `GLib` reads a data folder's `mimeinfo.cache` as that folder's additions, before its
+//!   `Removed Associations`, so a data folder's `mimeapps.list` cannot remove its own cache's
+//!   lines; and the IDs a type removes stay removed while it falls back to the type's parents.
+//!   The specification reads a folder's removals before its desktop entries' `MimeType` lines,
+//!   and each type's lines for that type. The associations are read both ways, and a type whose
+//!   first installed association differs between them is refused.
 //! - The folders and `PATH` are the core's own environment's ([`XdgFolders::from_env`]): a core
 //!   started outside the login session, which sets `XDG_CURRENT_DESKTOP` and the data folders of
 //!   Snap and Flatpak, reads the defaults the specifications give.
@@ -67,6 +73,7 @@ const UNASSOCIATED: &str = "a default the type has no association with";
 const NOT_INSTALLED: &str = "an application whose program is not installed";
 const PASSED_OVER: &str = "an entry GLib passes over for another folder's";
 const TOO_MANY: &str = "more paths than one call walks";
+const READ_OTHERWISE: &str = "associations GLib and the specification read otherwise";
 const UNDECIDED: &str = "an extension whose possible types open with different applications";
 
 /// A refusal of `what`, for `reason`.
@@ -207,13 +214,34 @@ fn opens_with(
     database: &Database,
     reader: &mut Reader<'_>,
 ) -> Result<Option<Application>, PlatformError> {
+    let mut blocked = BTreeSet::new();
     for mime in database.lineage(mime) {
         let lookup = Lookup { levels, database, mime: &mime };
-        if let Some(app) = lookup.default(reader)? {
+        let associated = lookup.associated(reader, Reading::Specification, &mut BTreeSet::new())?;
+        let glib = lookup.associated(reader, Reading::Glib, &mut blocked)?;
+        if let Some(app) = lookup.default(reader, &associated)? {
             return Ok(Some(app));
+        }
+        let first = lookup.first_installed(reader, &associated)?;
+        if first != lookup.first_installed(reader, &glib)? {
+            return Err(refused(LISTS, READ_OTHERWISE));
+        }
+        if first.is_some() {
+            return Ok(first);
         }
     }
     Ok(None)
+}
+
+/// Whose rules a type's associations are read by (the module's Traps).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    /// The specification's: a data folder's removals apply to its own cached lines, and each
+    /// type's removals to that type alone.
+    Specification,
+    /// `GLib`'s: a folder's cached lines are its additions, before its removals, and the IDs a
+    /// type removes stay removed for the types it is a subclass of.
+    Glib,
 }
 
 /// The lines of one folder's `mimeapps.list` files, each a MIME type (or an alias) and the
@@ -353,7 +381,8 @@ impl Reader<'_> {
 
     /// The path of `id` under `folder`: `folder/id`, else, at a `-` whose start names a folder,
     /// the rest of the ID in it (`kde-k.desktop` as `kde/k.desktop`), as the specification
-    /// makes an ID of a path below `applications/`.
+    /// makes an ID of a path below `applications/`. A folder `GLib`'s scan never enters, `.` or
+    /// `..`, makes no ID, so `..-x.desktop` names nothing above `applications/`.
     fn resolve(&mut self, folder: &str, id: &str) -> Result<Option<String>, PlatformError> {
         let path = format!("{folder}/{id}");
         if matches!(self.kind(&path)?, Some((FileType::RegularFile, _))) {
@@ -362,7 +391,8 @@ impl Reader<'_> {
         for (at, _) in id.match_indices('-') {
             let (Some(sub), Some(rest)) = (id.get(..at), id.get(at + 1..)) else { continue };
             let below = format!("{folder}/{sub}");
-            if sub.is_empty() || !matches!(self.kind(&below)?, Some((FileType::Directory, _))) {
+            let scanned = !matches!(sub, "" | "." | "..");
+            if !scanned || !matches!(self.kind(&below)?, Some((FileType::Directory, _))) {
                 continue;
             }
             if let Some(found) = self.resolve(&below, rest)? {
@@ -443,9 +473,12 @@ struct Lookup<'l> {
 
 impl Lookup<'_> {
     /// The default application: the first installed one a `Default Applications` line lists,
-    /// which must be associated with the type, else the first installed association.
-    fn default(&self, reader: &mut Reader<'_>) -> Result<Option<Application>, PlatformError> {
-        let associated = self.associated(reader)?;
+    /// which must be among the type's `associated` IDs, as the specification reads them.
+    fn default(
+        &self,
+        reader: &mut Reader<'_>,
+        associated: &[String],
+    ) -> Result<Option<Application>, PlatformError> {
         let defaults =
             self.levels.iter().flat_map(|level| ids(&level.defaults, self.database, self.mime));
         for id in defaults {
@@ -457,7 +490,16 @@ impl Lookup<'_> {
                 };
             }
         }
-        for id in &associated {
+        Ok(None)
+    }
+
+    /// The first installed application of `ids`.
+    fn first_installed(
+        &self,
+        reader: &mut Reader<'_>,
+        ids: &[String],
+    ) -> Result<Option<Application>, PlatformError> {
+        for id in ids {
             if let Some(app) = reader.installed(self.levels, id)? {
                 return Ok(Some(app));
             }
@@ -465,19 +507,27 @@ impl Lookup<'_> {
         Ok(None)
     }
 
-    /// The IDs associated with the type, most preferred first: each level's added ones and its
-    /// cached ones, less the ones a level removed, none of them an ID whose entry an earlier
-    /// level has.
-    fn associated(&self, reader: &mut Reader<'_>) -> Result<Vec<String>, PlatformError> {
-        let (mut hits, mut seen, mut blocked) = (Vec::new(), BTreeSet::new(), BTreeSet::new());
+    /// The IDs associated with the type under `reading`, most preferred first: each level's
+    /// added ones and its cached ones, less the ones in `blocked` and the ones a level removes
+    /// (which join `blocked`), none of them an ID whose entry an earlier level has.
+    fn associated(
+        &self,
+        reader: &mut Reader<'_>,
+        reading: Reading,
+        blocked: &mut BTreeSet<String>,
+    ) -> Result<Vec<String>, PlatformError> {
+        let (mut hits, mut seen) = (Vec::new(), BTreeSet::new());
         for (at, level) in self.levels.iter().enumerate() {
             let lines = |lines, adds| {
                 let found = ids(lines, self.database, self.mime);
                 found.into_iter().map(move |id| (id, adds))
             };
-            let all = lines(&level.added, true)
-                .chain(lines(&level.removed, false))
-                .chain(lines(&level.cached, true));
+            let (added, removed) = (lines(&level.added, true), lines(&level.removed, false));
+            let all: Vec<(String, bool)> = match reading {
+                Reading::Specification => added.chain(removed).chain(lines(&level.cached, true)),
+                Reading::Glib => added.chain(lines(&level.cached, true)).chain(removed),
+            }
+            .collect();
             for (id, adds) in all {
                 if seen.contains(&id) || (adds && blocked.contains(&id)) {
                     continue;

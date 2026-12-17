@@ -12,12 +12,17 @@
 //!
 //! # Traps
 //!
-//! - `GLib` 2.80 (its `xdgmime`) reads otherwise, measured on 2026-12-17: it matches a pattern
-//!   as written against the name as written and, unless `cs`, in lower case, so an unflagged
-//!   `*.Z` takes `x.Z` and not `x.z`; it takes the longest suffix before the weight (`*.tar.bz`
-//!   at 50 over `*.bz` at 60); and it ignores a more important folder's `__NOGLOBS__` line for
-//!   a less important folder's globs. Both readings' types are the file's possible types, so
-//!   `handler` answers only what all of them open with.
+//! - `GLib` 2.80 (its `xdgmime`) reads otherwise, measured on 2026-12-17. It keeps a simple
+//!   glob (a `*` and plain text) in a suffix tree and gives every type of the longest suffix
+//!   that matches, whatever its weight (`*.py` at 60 and at 50 alike; `*.tar.bz` at 50 over
+//!   `*.bz` at 60), for `g_content_type_guess` to choose among by the file's bytes. It matches
+//!   the name in lower case against the unflagged globs as written, then, when that found fewer
+//!   than two, the name as written against them all (a glob both find counts twice), so an
+//!   unflagged `*.Z` takes `x.Z` and not `x.z`. Only when the two found fewer than two does it
+//!   try the other globs (`*.[1-9]`), as written. And it ignores a more important folder's
+//!   `__NOGLOBS__` line for a less important folder's globs. The file's possible types are the
+//!   ones the specification's reading leaves and every one `xdgmime` gives, so `handler`
+//!   answers only what all of them open with.
 //! - shared-mime-info 2.4 writes each case-sensitive glob twice, flagged and not
 //!   (`50:text/x-csrc:*.c:cs`, then `50:text/x-csrc:*.c`). A pattern written again for the same
 //!   type counts once, with its first line's weight and flag, as `xdgmime` keeps it, so `.c`
@@ -31,16 +36,6 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The pattern by which a `globs2` line deletes the globs of its type in less important folders.
 const NO_GLOBS: &str = "__NOGLOBS__";
 
-/// Whose rules a glob is read by.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Reading {
-    /// The specification's: without ASCII case unless `cs`, the biggest weight first.
-    Specification,
-    /// `xdgmime`'s: the pattern as written, unless `cs` against the name in lower case too, the
-    /// longest pattern first.
-    Glib,
-}
-
 /// One glob of a `globs2` line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Glob {
@@ -51,26 +46,30 @@ struct Glob {
 }
 
 impl Glob {
-    /// Whether the glob, read by `reading`, matches every name that ends in `extension`.
-    fn decides(&self, extension: &str, reading: Reading) -> bool {
+    /// Whether the glob, read as the specification reads it (without ASCII case unless `cs`),
+    /// matches every name that ends in `extension`.
+    fn decides(&self, extension: &str) -> bool {
         if !self.pattern.starts_with('*') {
             return false;
         }
-        let lower = || extension.to_ascii_lowercase();
-        match (reading, self.case_sensitive) {
-            (_, true) => matches(&self.pattern, extension),
-            (Reading::Specification, false) => {
-                matches(&self.pattern.to_ascii_lowercase(), &lower())
-            }
-            (Reading::Glib, false) => {
-                matches(&self.pattern, extension) || matches(&self.pattern, &lower())
-            }
+        if self.case_sensitive {
+            matches(&self.pattern, extension)
+        } else {
+            matches(&self.pattern.to_ascii_lowercase(), &extension.to_ascii_lowercase())
         }
     }
 
     /// The pattern's length, by which the longest match wins.
     fn length(&self) -> usize {
         self.pattern.chars().count()
+    }
+
+    /// The text after the `*` of a glob `xdgmime` reads as simple, a `*` and then text with no
+    /// `\`, `[`, `?` or `*`; `None` for any other glob. `*` alone is simple, with no text, and its
+    /// suffix tree never finds it.
+    fn suffix(&self) -> Option<&str> {
+        let rest = self.pattern.strip_prefix('*')?;
+        (!rest.contains(['\\', '[', '?', '*'])).then_some(rest)
     }
 }
 
@@ -169,8 +168,9 @@ impl Database {
     /// specification's reading leaves and those `GLib`'s leaves, `None` for a reading no glob
     /// matches (the module's Traps).
     pub(super) fn types_of(&self, extension: &str) -> Vec<Option<String>> {
-        let specification = decide(&self.globs, extension, Reading::Specification);
-        let glib = decide(self.globs.iter().chain(&self.deleted), extension, Reading::Glib);
+        let specification = specification(&self.globs, extension);
+        let all: Vec<&Glob> = self.globs.iter().chain(&self.deleted).collect();
+        let glib = glib(&all, extension);
         let mut types: BTreeSet<Option<&str>> = BTreeSet::new();
         for left in [specification, glib] {
             if left.is_empty() {
@@ -204,28 +204,50 @@ impl Database {
     }
 }
 
-/// The types the globs that decide `extension` under `reading` leave, sorted: of the matches,
-/// those of the biggest weight and then the longest pattern for the specification, the other
-/// way round for `GLib`; none when no glob decides it.
-fn decide<'g>(
-    globs: impl IntoIterator<Item = &'g Glob>,
-    extension: &str,
-    reading: Reading,
-) -> Vec<&'g str> {
-    let found: Vec<&Glob> =
-        globs.into_iter().filter(|glob| glob.decides(extension, reading)).collect();
-    match reading {
-        Reading::Specification => best(&found, |glob| (glob.weight, glob.length())),
-        Reading::Glib => best(&found, |glob| (glob.length(), glob.weight)),
-    }
+/// The types the specification's reading of `globs` leaves for `extension`, sorted: of the
+/// globs that decide it, those of the biggest weight and then the longest pattern; none when no
+/// glob decides it.
+fn specification<'g>(globs: &'g [Glob], extension: &str) -> Vec<&'g str> {
+    let found: Vec<&Glob> = globs.iter().filter(|glob| glob.decides(extension)).collect();
+    let Some(top) = found.iter().map(|glob| (glob.weight, glob.length())).max() else {
+        return Vec::new();
+    };
+    let best = found.iter().filter(|glob| (glob.weight, glob.length()) == top);
+    let types: BTreeSet<&str> = best.map(|glob| glob.mime.as_str()).collect();
+    types.into_iter().collect()
 }
 
-/// The types of the globs in `found` with the biggest `key`, sorted.
-fn best<'g, K: Ord>(found: &[&'g Glob], key: impl Fn(&Glob) -> K) -> Vec<&'g str> {
-    let Some(top) = found.iter().map(|glob| key(glob)).max() else { return Vec::new() };
-    let types: BTreeSet<&str> =
-        found.iter().filter(|glob| key(glob) == top).map(|glob| glob.mime.as_str()).collect();
+/// The types `xdgmime` gives for a name that ends in `extension`, whatever their weights,
+/// sorted (the module's Traps): the simple globs of the longest suffix of the name in lower
+/// case, unflagged ones only; when that found fewer than two, those of the name as written;
+/// and when both found fewer than two, the other globs that decide it as written.
+fn glib<'g>(globs: &[&'g Glob], extension: &str) -> Vec<&'g str> {
+    let lower = extension.to_ascii_lowercase();
+    let unflagged = globs.iter().copied().filter(|glob| !glob.case_sensitive);
+    let mut found = longest_suffix(unflagged, &lower);
+    if found.len() < 2 {
+        found.extend(longest_suffix(globs.iter().copied(), extension));
+    }
+    if found.len() < 2 {
+        let full = globs.iter().copied().filter(|glob| glob.suffix().is_none());
+        let starred = full.filter(|glob| glob.pattern.starts_with('*'));
+        found.extend(starred.filter(|glob| matches(&glob.pattern, extension)));
+    }
+    let types: BTreeSet<&str> = found.into_iter().map(|glob| glob.mime.as_str()).collect();
     types.into_iter().collect()
+}
+
+/// The simple globs of `globs` whose text is the longest that `name` ends in.
+fn longest_suffix<'g>(globs: impl Iterator<Item = &'g Glob>, name: &str) -> Vec<&'g Glob> {
+    let ending: Vec<(&Glob, usize)> = globs
+        .filter_map(|glob| {
+            glob.suffix()
+                .filter(|text| !text.is_empty() && name.ends_with(text))
+                .map(|text| (glob, text.len()))
+        })
+        .collect();
+    let Some(longest) = ending.iter().map(|(_, length)| *length).max() else { return Vec::new() };
+    ending.into_iter().filter(|(_, length)| *length == longest).map(|(glob, _)| glob).collect()
 }
 
 /// The `first second` lines of an `aliases` or `subclasses` file, both MIME types; any other
@@ -313,7 +335,7 @@ fn set(pattern: &[char], mut at: usize, wanted: char) -> Option<(bool, usize)> {
 mod tests {
     use proptest::prelude::*;
 
-    use super::{Database, line, matches};
+    use super::{Database, Glob, glib, line, matches, specification};
 
     fn database(folders: &[&str]) -> Database {
         let mut database = Database::default();
@@ -367,7 +389,8 @@ mod tests {
              60:a/two:*.foo\n50:a/one:*.foo\n50:text/x-makefile:Makefile\n\
              50:text/x-readme:README*\n50:text/troff:*.[1-9]\n",
         ]);
-        assert_eq!(types(&db, ".foo"), ["a/two"], "the biggest weight");
+        assert_eq!(specification(&db.globs, ".foo"), ["a/two"], "the biggest weight");
+        assert_eq!(types(&db, ".foo"), ["a/one", "a/two"], "GLib's reading keeps both");
         assert_eq!(types(&db, ".tar.gz"), ["application/x-compressed-tar"], "the longest");
         assert_eq!(types(&db, ".gz"), ["application/gzip"], "only the shorter");
         assert_eq!(types(&db, ".TAR.GZ"), types(&db, ".tar.gz"), "without case");
@@ -391,6 +414,31 @@ mod tests {
         assert_eq!(types(&weights, ".tar.bz"), ["a/long", "a/short"], "GLib's longest first");
         let same = database(&["50:a/x:*.foo\n", "50:a/x:*.foo\n60:a/x:*oo\n"]);
         assert_eq!(types(&same, ".foo"), ["a/x"], "one type, however found");
+    }
+
+    #[test]
+    fn glibs_reading_keeps_every_weight_of_the_longest_suffix_and_tries_other_globs_last() {
+        let read = |globs2: &str, extension: &str| {
+            let db = database(&[globs2]);
+            let all: Vec<&Glob> = db.globs.iter().collect();
+            let types: Vec<String> = glib(&all, extension).into_iter().map(str::to_owned).collect();
+            types
+        };
+        let python = "60:text/x-python:*.py\n50:text/x-python3:*.py\n";
+        assert_eq!(read(python, ".py"), ["text/x-python", "text/x-python3"], "every weight");
+        assert_eq!(types(&database(&[python]), ".py"), ["text/x-python", "text/x-python3"]);
+        let html = "80:text/html:*.html\n50:application/xhtml+xml:*.html\n50:a/l:*l\n";
+        assert_eq!(read(html, ".html"), ["application/xhtml+xml", "text/html"], "Ubuntu's .html");
+        let full = "50:a/x:*.foo\n90:a/z:*.[f]oo\n";
+        assert_eq!(read(full, ".foo"), ["a/x"], "found by both cases: no full glob");
+        assert_eq!(types(&database(&[full]), ".foo"), ["a/x", "a/z"], "the specification's a/z");
+        let upper = "50:a/x:*.foo\n90:a/z:*.[F]OO\n";
+        assert_eq!(read(upper, ".FOO"), ["a/x", "a/z"], "found by one case: the full globs too");
+        assert_eq!(read(full, ".FOO"), ["a/x"], "a full glob as written");
+        let flagged = "50:a/x:*.foo:cs\n90:a/z:*.[f]oo\n";
+        assert_eq!(read(flagged, ".foo"), ["a/x", "a/z"], "a flagged one counts once");
+        assert_eq!(read("50:text/troff:*.[1-9]\n50:a/any:*\n", ".3"), ["text/troff"], "no simple");
+        assert_eq!(read("50:a/x:*.c:cs\n", ".C"), Vec::<String>::new(), "cs as written");
     }
 
     #[test]
