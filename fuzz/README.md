@@ -6,20 +6,28 @@ it.
 
 ## How a target is put together
 
-- `fuzz_targets/<target>.rs` calls `fuzz_entry::<target>` in the neutral crate that owns the
-  parser, and fails when that function returns `Err` naming a broken invariant. The entry
-  never panics itself, because every Eileen binary links the crate.
+- `fuzz_targets/<target>.rs` calls `fuzz_entry::<target>` in a crate that builds on Linux (a
+  neutral crate, or for WP10's targets its `-linux` crate, or `eileen-supervisor` for the Linux
+  caller checks that decision D86 gives WP10) owned by the package BUILD.md section 4.7's table
+  names, even when the parser lives in another crate (`speech_frame`'s entry is in
+  `eileen-speech`, its parser in `eileen-contracts`), and fails when that function returns `Err`
+  naming a broken invariant. The entry never panics itself, because every Eileen binary links
+  the crate.
 - `corpus/<target>/` holds a small, size-capped seed corpus, committed. The owning crate's
   `tests/it/fuzz_corpus.rs` replays it through the same `fuzz_entry` function as an ordinary
-  test on every OS (on Linux only for the `-linux` crates' targets).
+  test on every OS (on Linux only for WP10's Linux targets).
 - `regressions/<target>/` holds minimised crashes. A crash counts as fixed only once its input
   is here and a focused regression test sits beside the fix.
 
 Most targets start as stubs that accept every input: WP0 declared them so each owning package
 fills in its parser, its invariants and its corpus. `uia_text` and `desktop_state`
-(`eileen-contracts`) are real from the start, and so are the three WP10 added with its `-linux`
-crates: `linux_mountinfo` and `linux_proc_status` (`eileen-shell-linux`) and `desktop_entry`
-(`eileen-apps-linux`).
+(`eileen-contracts`) are real from the start, and so are the six WP10 added with its `-linux`
+crates, `linux_mountinfo`, `linux_proc_status`, `linux_tzif` and `linux_uevent`
+(`eileen-shell-linux`) and `desktop_entry` and `thumbnail_text` (`eileen-apps-linux`), and the
+two of the Linux caller checks, `linux_proc_stat` and `linux_sock_diag` (`eileen-supervisor`,
+Linux only). BUILD.md section 4.7's table does not list `linux_tzif`, `linux_uevent`,
+`thumbnail_text`, `linux_proc_stat` or `linux_sock_diag` yet: each waits for an amendment of the
+table.
 
 ## Running
 

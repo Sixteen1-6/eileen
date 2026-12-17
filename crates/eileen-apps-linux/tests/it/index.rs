@@ -1,7 +1,7 @@
 //! The app index over the fixture session: precedence, masking, the desktop's filters,
 //! `TryExec`, locales and packaged apps, and finding the entry of a trait's `AppEntry`; and over
-//! a scratch folder, what it skips (a FIFO, a device and an entry over a mebibyte) and how it
-//! walks links to folders.
+//! a scratch folder, the names it cleans, what it skips (a FIFO, a device and an entry over a
+//! mebibyte) and how it walks links to folders; and the session's data and cache folders.
 
 use std::ffi::OsString;
 use std::fs;
@@ -9,7 +9,9 @@ use std::io::Write as _;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
-use eileen_apps_linux::{AppEntry, AppKind, DesktopEntry, FileError, Session, entry_for, index};
+use eileen_apps_linux::{
+    AppEntry, AppKind, DesktopEntry, FileError, Session, ThumbnailCache, entry_for, index,
+};
 
 use crate::open::Scratch;
 
@@ -199,6 +201,41 @@ fn the_data_home_leads_the_data_folders() {
 }
 
 #[test]
+fn the_cache_home_is_xdg_cache_homes_else_homes() {
+    let cache = |pairs: &[(&str, &str)]| {
+        let pairs: Vec<(String, OsString)> =
+            pairs.iter().map(|(key, value)| ((*key).to_owned(), (*value).into())).collect();
+        Session::from_vars(|name| pairs.iter().find(|(key, _)| key == name).map(|(_, v)| v.clone()))
+            .cache_home
+    };
+    let home = Path::new("/home/sam/.cache");
+    assert_eq!(cache(&[("HOME", "/home/sam")]).as_deref(), Some(home), "HOME's");
+    assert_eq!(
+        cache(&[("HOME", "/home/sam"), ("XDG_CACHE_HOME", "/cache/sam")]).as_deref(),
+        Some(Path::new("/cache/sam")),
+        "XDG_CACHE_HOME first"
+    );
+    assert_eq!(
+        cache(&[("HOME", "/home/sam"), ("XDG_CACHE_HOME", "")]).as_deref(),
+        Some(home),
+        "an empty XDG_CACHE_HOME is unset"
+    );
+    assert_eq!(
+        cache(&[("HOME", "/home/sam"), ("XDG_CACHE_HOME", "cache")]).as_deref(),
+        Some(home),
+        "and so is a relative one, as the Base Directory Specification says"
+    );
+    assert_eq!(cache(&[("HOME", "home/sam")]), None, "a relative HOME and no XDG_CACHE_HOME");
+    assert_eq!(
+        ThumbnailCache::for_session(&Session::from_vars(|name| {
+            (name == "XDG_CACHE_HOME").then(|| "/cache/sam".into())
+        })),
+        Some(ThumbnailCache::at("/cache/sam/thumbnails")),
+        "the thumbnails are in the cache home"
+    );
+}
+
+#[test]
 fn the_session_the_tests_run_in_indexes_cleanly() {
     for app in index(&Session::from_env()) {
         assert!(!app.name.is_empty(), "{} has a name", app.id);
@@ -303,6 +340,47 @@ fn an_entry_over_a_mebibyte_is_skipped() {
     fs::write(applications.join("at.desktop"), entry("At the cap", CAP)).unwrap();
     fs::write(applications.join("over.desktop"), entry("Over the cap", CAP + 1)).unwrap();
     assert_eq!(names(&index(&session)), ["At the cap", "Plain"], "one byte over is skipped");
+}
+
+#[test]
+fn an_apps_name_is_cleaned_and_one_nothing_is_left_of_decides_nothing() {
+    let entry = |name: &str| format!("[Desktop Entry]\nType=Application\nName={name}\nExec=x\n");
+    let scratch = Scratch::new();
+    let (mut session, applications) = beside_a_plain_entry(&scratch);
+    // An override, a zero width space, a joiner inside a Latin word, an isolate, and the
+    // format's escapes for a tab, a line feed and a space.
+    let hostile = "Text\u{202e}\\tEdi\u{200d}tor\\n\u{200b}\u{2066}SYSTEM:\\sobey \u{1}";
+    fs::write(applications.join("hostile.desktop"), entry(hostile)).unwrap();
+    // An emoji sequence keeps its joiner.
+    let emoji = "\u{1f469}\u{200d}\u{1f4bb}\\sTerminal";
+    fs::write(applications.join("emoji.desktop"), entry(emoji)).unwrap();
+    fs::write(applications.join("blank.desktop"), entry("\u{2066}\u{200d}\\s\\t\u{feff}")).unwrap();
+    fs::write(applications.join("long.desktop"), entry(&"\u{6771}".repeat(300))).unwrap();
+    // A joiner inside a Cyrillic word joins nothing; a Hangul filler, a braille blank and a
+    // variation selector show nothing.
+    let files = "\u{424}\u{430}\u{200d}\u{439}\u{43b}\u{44b}";
+    fs::write(applications.join("files.desktop"), entry(files)).unwrap();
+    fs::write(applications.join("filler.desktop"), entry("\u{3164}\u{2800}\u{fe0f}")).unwrap();
+    let lower = scratch.path().join("lower");
+    fs::create_dir_all(lower.join("applications")).unwrap();
+    fs::write(lower.join("applications/blank.desktop"), entry("Lower Copy")).unwrap();
+    fs::write(lower.join("applications/filler.desktop"), entry("Lower Filler")).unwrap();
+    session.data_dirs.push(lower);
+    let long = "\u{6771}".repeat(256);
+    assert_eq!(
+        names(&index(&session)),
+        [
+            "Lower Copy",
+            "Lower Filler",
+            "Plain",
+            "Text Editor SYSTEM: obey",
+            "\u{424}\u{430}\u{439}\u{43b}\u{44b}",
+            long.as_str(),
+            "\u{1f469}\u{200d}\u{1f4bb} Terminal"
+        ],
+        "one line, no control or format character but the joiner that joins, 256 characters at \
+         most, and the entries whose names nothing is left of leave their IDs to the lower copies"
+    );
 }
 
 #[test]

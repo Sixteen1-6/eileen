@@ -1,0 +1,11 @@
+POST /v1/hooks/claude/ws_01M3250V000000000000000007/pre-tool-use HTTP/1.1
+Accept: application/json, text/plain, */*
+Content-Type: application/json
+Authorization: Bearer 0011223344556677889900112233445566778899001122334455667788990011
+X-Eileen-Session: ws_01M3250V000000000000000007
+User-Agent: axios/1.15.2
+Content-Length: 489
+Host: 127.0.0.1:47615
+Connection: keep-alive
+
+{"session_id":"a3b57c79-73b3-485d-8511-c5ae9b1cdac5","transcript_path":"<home>\\.claude\\projects\\<encoded cwd>\\a3b57c79-73b3-485d-8511-c5ae9b1cdac5.jsonl","cwd":"<runs>\\pt-allow\\proj","prompt_id":"5361e38f-1a85-4137-b989-dd39764c3d14","permission_mode":"dontAsk","effort":{"level":"low"},"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"touch tier2-asked.txt","description":"Create empty file tier2-asked.txt"},"tool_use_id":"toolu_01RoL4SGHmKKGragXFts7H5p"}

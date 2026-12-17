@@ -67,9 +67,10 @@
 //!   set it had again in another session, which GNOME answers without a dialog, and the new
 //!   shortcut waits for the next call, which shows the dialog again.
 //! - A bind waits [`CONSENT_WAIT`] for the desktop's dialog, which GNOME leaves up past it: a
-//!   late accept binds at the next call. Its answer and each hotkey's press reach the sink of
-//!   [`LinuxShell::with_events`] as [`LinuxShellEvent`]s; a change the user makes later in the
-//!   desktop's settings does not yet. The dictation key's press and release reach each
+//!   late accept binds at the next call. Its answer, each change of the triggers that the
+//!   portal's `ShortcutsChanged` brings later, as when the user changes one in the desktop's
+//!   settings, and each hotkey's press reach the sink of [`LinuxShell::with_events`] as
+//!   [`LinuxShellEvent`]s. The dictation key's press and release reach each
 //!   `watch_input` sink as `DictationKey(Down)` and `DictationKey(Up)`; `PhysicalActivity` never
 //!   does, since no source of it is chosen yet. Each press counts once, though GNOME repeats
 //!   `Activated` while a key is held, and a dictation key still down when its session ends is
@@ -81,6 +82,27 @@
 //!   a follow-up.
 //! - GNOME keeps the trigger the user chose for an ID over a changed chord, and shows its
 //!   dialog only for shortcuts it has not stored.
+//! - The holder follows the owner of the portal's name, `org.freedesktop.portal.Desktop`. A
+//!   session lives in the portal's process, so when the name gets a new owner, as when the
+//!   portal restarts, the holder opens a session there and binds again what the old one held
+//!   or was binding, within [`CONSENT_WAIT`] as any bind; GNOME answers a set it has stored
+//!   without a dialog. While no portal owns the name, the shortcuts are off: the sink hears
+//!   `ShortcutsRefused` with `Unavailable`, a dictation key still down is released, and each
+//!   call opens a session at once, which lets the bus start the portal where it can, to bind
+//!   the whole set with the call's shortcut. A call that still finds no portal is
+//!   `Unavailable`, its shortcut not taken, and the holder waits on for the name's next owner.
+//!   Each new session registers the app again, the new portal's first call from the holder's
+//!   connection, since the registry lives in the portal's process.
+//! - It follows GNOME's and KDE's backend names too (`org.freedesktop.impl.portal.desktop`'s
+//!   `gnome` and `kde`). The portal keeps a session whose backend restarted, dead, and tells no
+//!   one, so when either name loses its owner, whether another takes it or none does, the
+//!   holder releases a dictation key still down and closes the dead session, and binds again
+//!   in a new session what the old one held or was binding, once per restart and within the
+//!   same bounds. The sink hears the bind's answer, with no `ShortcutsRefused` before it. The
+//!   new session's call lets the bus start a backend that has gone. When that call finds no
+//!   portal either, as when the portal went with its backend, the sink hears `ShortcutsRefused`
+//!   with `Unavailable` and the holder waits for the name's next owner, as when the portal
+//!   alone goes, whichever of the two changes it heard first.
 //! - The holder ends when the [`LinuxShell`] drops, which closes the session and the
 //!   connection and ends each `watch_input`'s events, or when the portal closes the session;
 //!   the next call then starts a new holder.
@@ -92,24 +114,34 @@
 //! call's state before it registers the item with the watcher, so that a host's first read has
 //! it, and registers whenever the watcher's name has an owner: at once, and again each time the
 //! name gets a new one, as when the watcher restarts. Each later `set_tray` asks the holder to
-//! show its state, and every call waits for the holder's answer within the settings' deadline.
-//! The mute state picks [`TraySettings`]' icon, the tooltip fills the item's, and the menu
-//! becomes the dbusmenu items. The answer is `Ok` while a watcher has the item, and `Unavailable`
-//! while none does, as on GNOME without its `AppIndicator` extension; the item stays on the bus
-//! and registers once a watcher comes. A menu item the user
-//! chooses reaches the sink of [`LinuxShell::with_events`] as [`LinuxShellEvent::TrayChoice`],
+//! show its state. The mute state picks [`TraySettings`]' icon, the tooltip fills the item's, and
+//! the menu becomes the dbusmenu items. The answer is `Ok` while a watcher has the item, and
+//! `Unavailable` while none does, as on GNOME without its `AppIndicator` extension; the item
+//! stays on the bus and registers once a watcher comes.
+//!
+//! The holder registers beside its other work, so a call never waits for a registration in
+//! turn: once its state is shown, it waits for a registration under way until half a second
+//! after that registration started, when it counts as stalled, and never past half the settings'
+//! deadline from the call's start; past either it answers `Unavailable` at once, the registration
+//! going on, and a late answer stands. When the watcher answers with an error, there but saying
+//! no, or does not answer within the connection's method timeout, the holder registers again
+//! after [`TraySettings::retry_after`]'s next wait, by default 30 s, doubling up to 10 minutes; a
+//! new owner of the name is asked at once and starts the waits over. One registration is under
+//! way at most. Meanwhile the item is on the bus with each call's state, which no host shows,
+//! and the calls answer `Unavailable`, as while there is no watcher. A menu item the
+//! user chooses reaches the sink of [`LinuxShell::with_events`] as [`LinuxShellEvent::TrayChoice`],
 //! with its `TrayItem::id`. When the shell drops, the holder ends and drops its connection, so
 //! the item leaves the bus and the watcher forgets it. A holder whose connection closed has ended
 //! too, and the next `set_tray` starts another, under a new name.
 //!
 //! # Traps
 //!
-//! - zbus bounds no connect, neither its handshake nor its `Hello` call, and the task's own
-//!   session connection costs one more connect per `keep_awake`. The task bounds both of its
-//!   connects from the call's start, not from the job's, and the portal's budget from what is
-//!   left once they are done, not from their half: a system bus that hangs spends the whole
-//!   half, which would leave the portal no time for its `Response` on a desktop without GNOME's
-//!   session manager.
+//! - `eileen-dbus-linux` bounds a connect, its handshake and `Hello` included, only by its
+//!   method timeout, 5 s, past half the default deadline, and the task's own session connection
+//!   costs one more connect per `keep_awake`. The task bounds both of its connects itself, from
+//!   the call's start, not from the job's, and the portal's budget from what is left once they
+//!   are done, not from their half: a system bus that hangs spends the whole half, which would
+//!   leave the portal no time for its `Response` on a desktop without GNOME's session manager.
 //! - `keep_awake` fails only when nothing holds. A holder that missed
 //!   ([`LinuxPowerRequest::missed`]), such as the desktop's on a desktop with neither GNOME's
 //!   session manager nor the portal, goes unreported: the trait's `PowerRequest` has no place
@@ -123,15 +155,19 @@
 //!   portal) fires it as a keyboard does, so it cannot meet the rule that the approve, deny and
 //!   unmute hotkeys count only when a keyboard sent them (BUILD.md sections 2.5 and 2.9):
 //!   [`LinuxShellEvent::Hotkey`] says what a root must not map it to, until the owner decides.
-//! - A portal that restarts loses the session without a word, so the shortcuts stay dead until
-//!   a changed set is bound in a new session, and a dictation key held then never reports its
-//!   release; one that closes the session ends the holder, and the next call starts one that
-//!   binds that call's shortcut alone. Either way `watch_input` hears nothing more, which
-//!   nothing reports yet. Following the portal is a follow-up.
+//! - A portal that closes the session ends the holder, and the next call starts one that binds
+//!   that call's shortcut alone; `watch_input` hears nothing more, which nothing reports yet.
+//!   A portal that restarts while a bind's dialog is up leaves that dialog to GNOME Settings,
+//!   which stores an accept there, and the new session's bind shows a dialog again for the
+//!   shortcuts not stored yet.
+//! - Of the backends, only GNOME's and KDE's are followed: a restart of another that serves
+//!   `GlobalShortcuts`, such as Hyprland's, is not seen here. The portal names no session's
+//!   backend, so a restart of either just before a session opens binds the set once more.
 //! - A tray choice may not come from a person, as [`LinuxShellEvent::TrayChoice`] says.
-//! - The tray holder registers in turn with its other work, so a watcher that never answers
-//!   holds it for its connection's method timeout, and a `set_tray` made meanwhile can pass its
-//!   deadline. A watcher that answers with an error leaves the item unregistered, as none would.
+//! - A watcher that never answers keeps its registration under way for the holder connection's
+//!   method timeout (5 s), and the next one waits for that to end. Past its first half second,
+//!   the calls meanwhile answer `Unavailable` as soon as their state is shown, though a watcher
+//!   that took the item before it stalled may already show it.
 //!
 //! [`DEFAULT_DEADLINE`]: eileen_dbus_linux::DEFAULT_DEADLINE
 
@@ -298,9 +334,12 @@ impl ShellHost for LinuxShell {
     /// Shows `state` as Eileen's `StatusNotifierItem`, through the tray holder; the module's doc
     /// says how. `Unavailable` while no watcher has the item.
     fn set_tray(&self, state: TrayState) -> Result<(), PlatformError> {
+        // The call starts here, on the caller's thread, as `keep_awake`'s does.
+        let by = tray::answer_by(Instant::now(), self.settings.deadline);
         let (asks, holder) = self.tray();
-        self.bridge
-            .call(TRAY, self.settings.deadline, move |buses| tray::show(buses, asks, holder, state))
+        self.bridge.call(TRAY, self.settings.deadline, move |buses| {
+            tray::show(buses, asks, holder, state, by)
+        })
     }
 
     /// [`Notifier::notify`] on the session bus. The notification's id is dropped: no trait
@@ -376,9 +415,9 @@ impl ShellHost for LinuxShell {
     }
 }
 
-/// How long the holder's connects may take, which zbus bounds by no timeout: half the call's
-/// deadline, counted from its start, so that a bus that never finishes connecting is a missed
-/// holder and the call still answers in time with the other holder.
+/// How long the holder's connects may take, which `eileen-dbus-linux` bounds only by the method
+/// timeout: half the call's deadline, counted from its start, so that a bus that never finishes
+/// connecting is a missed holder and the call still answers in time with the other holder.
 fn connect_budget(deadline: Deadline) -> Duration {
     deadline.budget() / 2
 }
@@ -435,20 +474,27 @@ async fn hold(
 /// What `connect` answers by `until` (`None` for no bound), its errors naming `bus` as
 /// [`LinuxPowerRequest::keep_awake`] takes them: [`DbusError::Unavailable`] when it fails, as for
 /// a bus that is not there, and [`DbusError::DeadlineExceeded`] when it has not answered by
-/// then, as for a bus that is there and has hung. A connect cut short drops here, on the
-/// bridge's thread and inside its runtime, which closes its socket.
+/// then, or its own bound, the connection's method timeout, passed first, as for a bus that is
+/// there and has hung. A connect cut short drops here, on the bridge's thread and inside its
+/// runtime, which closes its socket.
 async fn within<T>(
     until: Option<Instant>,
     bus: &'static str,
     connect: impl Future<Output = Result<T, DbusError>>,
 ) -> Result<T, DbusError> {
+    let late = || DbusError::DeadlineExceeded { call: bus };
     let connected = match until {
-        Some(until) => tokio::time::timeout_at(until, connect)
-            .await
-            .map_err(|_late| DbusError::DeadlineExceeded { call: bus })?,
+        Some(until) => tokio::time::timeout_at(until, connect).await.map_err(|_late| late())?,
         None => connect.await,
     };
-    connected.map_err(|_failed| DbusError::Unavailable { what: bus })
+    connected.map_err(|failed| match failed {
+        DbusError::DeadlineExceeded { .. } => late(),
+        DbusError::Unavailable { .. }
+        | DbusError::Refused { .. }
+        | DbusError::NotFound { .. }
+        | DbusError::Invalid { .. }
+        | DbusError::Io { .. } => DbusError::Unavailable { what: bus },
+    })
 }
 
 /// The `PowerRequest` of a hold. Dropped, it asks the holder task to release through `release`
@@ -474,6 +520,39 @@ fn unavailable(what: &'static str) -> impl Fn(DbusError) -> PlatformError {
             PlatformError::Unavailable { what }
         } else {
             error.into()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::future::Ready;
+
+    use super::{SESSION_BUS, within};
+    use crate::DbusError;
+
+    /// A connect that has failed with `error`.
+    fn failed(error: DbusError) -> Ready<Result<(), DbusError>> {
+        std::future::ready(Err(error))
+    }
+
+    #[tokio::test]
+    async fn a_connect_past_its_own_bound_is_late_and_any_other_failure_absent() {
+        let own_bound = DbusError::DeadlineExceeded { call: "the session bus" };
+        assert_eq!(
+            within(None, SESSION_BUS, failed(own_bound)).await,
+            Err(DbusError::DeadlineExceeded { call: SESSION_BUS }),
+            "the connection's method timeout passed before the holder's bound: there and hung"
+        );
+        for error in [
+            DbusError::Unavailable { what: "the session bus" },
+            DbusError::Io { what: "the session bus", detail: "handshake failed".to_owned() },
+        ] {
+            assert_eq!(
+                within(None, SESSION_BUS, failed(error.clone())).await,
+                Err(DbusError::Unavailable { what: SESSION_BUS }),
+                "{error}: not there"
+            );
         }
     }
 }

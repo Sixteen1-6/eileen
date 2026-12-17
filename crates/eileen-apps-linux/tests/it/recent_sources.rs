@@ -1,11 +1,17 @@
 //! `LinuxRecent`, the `RecentSources` trait over `recently-used.xbel`: the fixture files of
 //! `tests/fixtures/recent/` through the trait, and the app's name as it leaves `Untrusted`. What
-//! the list holds is pinned by the `recent` tests: these pin the conversions.
+//! the list holds is pinned by the `recent` tests, the watch by `recent_watch`, and which
+//! thumbnails the cache serves by the crate's `thumbnail` unit tests: these pin the conversions.
+//! `conformance` runs the trait's conformance suite on it, over thumbnails that `thumbnails`
+//! writes as GNOME's thumbnail factory does.
+
+mod conformance;
+mod thumbnails;
 
 use std::fmt::Write as _;
 use std::fs;
 
-use eileen_apps_linux::{LinuxRecent, RecentlyUsed};
+use eileen_apps_linux::{LinuxRecent, RecentlyUsed, ThumbnailCache};
 use eileen_contracts::ids::{Personal, Untrusted};
 use eileen_contracts::tools::apps::FileKind;
 use eileen_platform::{PlatformError, RecentItem, RecentSources};
@@ -128,17 +134,24 @@ fn the_lists_errors_are_platform_errors() {
 }
 
 #[test]
-fn watching_and_thumbnails_are_unavailable() {
+fn thumbnails_come_from_the_cache_it_is_given() {
     let recent = LinuxRecent::new(gtk());
-    assert_eq!(
-        recent.watch(&["/home/sam".to_owned()], Box::new(|_item| {})).err(),
-        Some(PlatformError::Unavailable { what: "watching recent files" }),
-        "until phase L2 brings inotify"
-    );
     let item = recent.recent(1).unwrap().remove(0);
+    let what = "a recent file's thumbnail";
     assert_eq!(
-        recent.thumbnail(&item, 256).err(),
-        Some(PlatformError::Unavailable { what: "a recent file's thumbnail" }),
-        "until phase L2 reads the thumbnail cache"
+        recent.thumbnail(&item, 256),
+        Err(PlatformError::Unavailable { what }),
+        "no cache, as in a session with no cache folder"
+    );
+    let scratch = Scratch::new();
+    let photo = scratch.file("beach.jpg").into_os_string().into_string().unwrap();
+    let recent = recent.with_thumbnails(ThumbnailCache::at(scratch.path().join("thumbnails")));
+    let item = RecentItem { path: Personal::new(photo), ..item };
+    assert_eq!(recent.thumbnail(&item, 256), Ok(None), "an empty cache holds none");
+    let relative = RecentItem { path: Personal::new("Pictures/beach.jpg".to_owned()), ..item };
+    assert_eq!(
+        recent.thumbnail(&relative, 256),
+        Err(PlatformError::Invalid { what, detail: "not an absolute path".to_owned() }),
+        "a path a thumbnail cannot be named after"
     );
 }

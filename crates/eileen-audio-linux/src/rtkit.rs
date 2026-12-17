@@ -6,12 +6,21 @@
 //!
 //! # Promoting a thread
 //!
-//! [`RealtimeKit::promote`] reads the three limits, each property alone, since rtkit 0.13 answers
+//! [`RealtimeKit::promote`] first leaves a thread that is already real-time as it is, asking rtkit
+//! nothing ([`Promotion::Unchanged`]), whatever its priority, the asked one's included: rtkit
+//! grants only `SCHED_RR`, so a refusal's fallback and the revert of a grant could each only end
+//! with it on `SCHED_OTHER`, and raising a lower priority would also take its own policy, which
+//! no call of rtkit's puts back; whatever made it real-time chose its priority. A thread whose
+//! policy could not be read is asked for as before: the crate doc's Traps say why.
+//!
+//! Otherwise it reads the three limits, each property alone, since rtkit 0.13 answers
 //! `Get` but not `GetAll`, which zbus's default property cache calls. It then asks for real-time
 //! (`SCHED_RR`) at the policy's priority capped at `MaxRealtimePriority`, after bounding the
 //! process's `RLIMIT_RTTIME` to `RTTimeUSecMax`, which rtkit checks before and after it changes
 //! the thread. A refusal falls back to high priority (`SCHED_OTHER` at a negative nice level,
-//! floored at `MinNiceLevel`), and so does a bound that failed. rtkit refuses with
+//! floored at `MinNiceLevel`), and so does a bound that failed, unless the thread's nice level
+//! is already that level or lower: then nothing is asked, since the fallback would only lower
+//! its priority ([`Promotion::Unchanged`]). rtkit refuses with
 //! `org.freedesktop.DBus.Error.AccessDenied` for every reason it has: a priority past its
 //! maximum, an unbounded `RLIMIT_RTTIME`, polkit (whose actions refuse a session that is not
 //! local, as over SSH), its rate limit (25 calls in 20 s per user, across all of that user's
@@ -21,24 +30,41 @@
 //! rtkit asks polkit inside the call, with libdbus's default reply timeout, and acts once polkit
 //! agrees, so a request whose call passed the connection's method timeout, or whose connection
 //! failed, may still be granted. `promote` then reverts the thread before it answers the error:
-//! rtkit serves its calls one at a time, in order, so the revert comes after the request. After
-//! a failed connection the revert fails as well, since it goes over the same connection.
+//! rtkit serves its calls one at a time, in order, so the revert comes after the request. Past
+//! the method timeout the connection still works, and the revert goes over it. A failed one
+//! fails every later call too, so that revert goes over a fresh connection, which the caller
+//! makes (the system bus once more, bounded as every connect is), and which reaches rtkit after
+//! the request, if the request reached it at all.
 //!
 //! # Reverting
 //!
 //! [`RealtimeKit::revert`] asks rtkit for `SCHED_OTHER`, since neither std nor rustix has a safe
 //! `sched_setscheduler`, at the nice level the thread had, floored at `MinNiceLevel`
-//! ([`Promoted::restore`]), below which rtkit refuses any. rtkit 0.14 records the real-time
-//! priority it last granted a thread, which `MakeThreadHighPriority` leaves, and after a suspend
-//! makes every thread it still records real-time again. It forgets a thread only in the garbage
+//! ([`Promoted::restore`]), below which rtkit refuses any; a thread that was under `SCHED_BATCH`
+//! or `SCHED_IDLE` comes back on `SCHED_OTHER`. rtkit 0.14 records the real-time priority it
+//! last granted a thread, which `MakeThreadHighPriority` leaves, and after a suspend makes every
+//! thread it still records real-time again. It forgets a thread only in the garbage
 //! collection it runs at the start of each call to its object, once the thread is neither
 //! real-time nor at a negative nice level, so the revert reads `RTTimeUSecMax` once more to start
 //! one, even when the revert failed: one whose answer never came still comes before the read.
+//!
+//! The revert sets both the policy and the nice level, so it would also undo what something else
+//! did to the thread after its promotion. A registration's revert therefore reads the thread's
+//! policy and nice level again first ([`Promotion::changed`]): a thread made real-time must still
+//! run `SCHED_RR` at the priority rtkit granted, and one made high priority `SCHED_OTHER` at the
+//! fallback's nice level. Any other is left as it is, with a log line saying why
+//! ([`RealtimeKit::leave`]), and gets only the read, which lets rtkit 0.14 forget a grant the
+//! thread no longer holds once it runs at a nice level of 0 or higher. One left at a negative
+//! level, as another client's `MakeThreadHighPriority` may leave it, keeps the grant, which a
+//! resume after a suspend restores (the crate doc's Traps). A read that fails reverts as before,
+//! as an unreadable policy asks as before at registration. The nice level a real-time thread
+//! keeps aside is not its promotion's, and its revert still asks for the one it had at
+//! registration.
 
 use zbus::proxy::CacheProperties;
 
 use crate::DbusError;
-use crate::thread::{ThreadId, bound_rttime};
+use crate::thread::{Scheduling, ThreadId, bound_rttime};
 
 /// What the errors name: the service, and each method and property by its D-Bus name.
 const RTKIT: &str = "org.freedesktop.RealtimeKit1";
@@ -111,6 +137,15 @@ pub enum Promotion {
         /// Its nice level.
         nice: i32,
     },
+    /// Nothing: the thread was already real-time, which [`RealtimeKit::promote`] leaves without
+    /// asking rtkit anything, or real-time was refused or could not be asked for, and the thread
+    /// already ran at the fallback's nice level or a lower one (a higher priority), which the
+    /// fallback would only have raised. There is nothing to revert.
+    Unchanged {
+        /// The nice level it keeps, which a real-time policy sets aside until the thread leaves
+        /// it.
+        nice: i32,
+    },
 }
 
 impl Promotion {
@@ -120,6 +155,57 @@ impl Promotion {
         match self {
             Self::Realtime { .. } => "RealtimeKit real-time",
             Self::HighPriority { .. } => "RealtimeKit high priority",
+            Self::Unchanged { .. } => "RealtimeKit unchanged",
+        }
+    }
+
+    /// Whether the thread needs a revert: it does unless nothing changed.
+    #[must_use]
+    pub const fn reverts(self) -> bool {
+        !matches!(self, Self::Unchanged { .. })
+    }
+
+    /// What changed the thread since this promotion, by how its revert reads it: `scheduling`, its
+    /// policy, and `nice`, its nice level, each `None` when the read failed. `None` when it still
+    /// runs as the promotion left it (`SCHED_RR` at the granted priority, or `SCHED_OTHER` at the
+    /// fallback's level), when a failed read leaves that open, and for a promotion that changed
+    /// nothing: the revert then goes ahead, if it reverts at all. The module's doc says why.
+    #[must_use]
+    pub fn changed(self, scheduling: Option<Scheduling>, nice: Option<i32>) -> Option<Changed> {
+        let (left, raised) = match self {
+            Self::Realtime { priority } => (Scheduling::RoundRobin { priority }, None),
+            Self::HighPriority { nice } => (Scheduling::Other, Some(nice)),
+            Self::Unchanged { .. } => return None,
+        };
+        if let Some(now) = scheduling.filter(|&now| now != left) {
+            return Some(Changed::Policy(now));
+        }
+        let changed_nice = raised.zip(nice).filter(|&(raised, now)| now != raised);
+        changed_nice.map(|(_raised, now)| Changed::Nice(now))
+    }
+}
+
+/// What changed a thread after its promotion, as [`Promotion::changed`] reads it, which its revert
+/// leaves as it is ([`RealtimeKit::leave`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Changed {
+    /// It runs under a policy other than the one its promotion left: a real-time policy or
+    /// priority that something else gave it, or none, once something took it off real-time.
+    Policy(Scheduling),
+    /// Its nice level is no longer the one the fallback raised it to.
+    Nice(i32),
+}
+
+impl Changed {
+    /// Why the revert leaves the thread as it is, as its log line says.
+    #[must_use]
+    pub const fn why(self) -> &'static str {
+        match self {
+            Self::Policy(now) if now.is_realtime() => {
+                "something else made it real-time since its promotion"
+            }
+            Self::Policy(_) => "something else took it off its promotion's policy since",
+            Self::Nice(_) => "something else set its nice level since its promotion",
         }
     }
 }
@@ -131,7 +217,8 @@ pub struct Promoted {
     pub promotion: Promotion,
     /// The nice level [`RealtimeKit::revert`] asks for: the one the thread had, floored at
     /// `MinNiceLevel`, below which rtkit refuses any level, so the revert asks for a level rtkit
-    /// accepts.
+    /// accepts. A thread whose promotion [does not revert](Promotion::reverts) is left alone; for
+    /// one already real-time, whose promotion reads no limit, it is the level the thread had.
     pub restore: i32,
 }
 
@@ -242,24 +329,42 @@ impl RealtimeKit {
             .map_err(|error| failed(MAKE_HIGH_PRIORITY, &error))
     }
 
-    /// Makes `thread`, whose nice level is `nice`, real-time as `policy` asks, or high priority
-    /// when rtkit refuses or the bound fails; the module's doc says how. A request whose answer
-    /// never came is reverted before the error returns, since rtkit may still grant it; any
-    /// other error leaves the thread as it was.
-    pub async fn promote(
+    /// Makes `thread`, whose nice level is `nice` and whose policy is `scheduling` (`None` when it
+    /// could not be read), real-time as `policy` asks, or high priority when rtkit refuses or the
+    /// bound fails, never at a nice level above `nice`, and leaves it as it is, with no call at
+    /// all, when it is already real-time; the module's doc says how. A request whose answer never
+    /// came is reverted before the error returns, since rtkit may still grant it: over this
+    /// client's connection after a method timeout, and after a failed connection over the one
+    /// `fresh` makes, a new connection to the same bus. Any other error leaves the thread as it
+    /// was.
+    pub async fn promote<F>(
         &self,
         thread: ThreadId,
         nice: i32,
+        scheduling: Option<Scheduling>,
         policy: RealtimePolicy,
-    ) -> Result<Promoted, DbusError> {
+        fresh: F,
+    ) -> Result<Promoted, DbusError>
+    where
+        F: AsyncFnOnce() -> Result<zbus::Connection, DbusError>,
+    {
+        if scheduling.is_some_and(Scheduling::is_realtime) {
+            return Ok(Promoted { promotion: Promotion::Unchanged { nice }, restore: nice });
+        }
         let limits = self.limits().await?;
         let restore = limits.nice_level(nice);
-        let requested = self.request(thread, policy, limits).await;
-        if let Err(error) = &requested
-            && unsettled(error)
-        {
-            // The request's error is the one to answer, whatever the revert's.
-            let _ignored = self.revert(thread, restore).await;
+        let requested = self.request(thread, nice, policy, limits).await;
+        // The request's error is the one to answer, whatever the revert's.
+        match requested.as_ref().err().and_then(unsettled) {
+            Some(Unsettled::Late) => {
+                let _ignored = self.revert(thread, restore).await;
+            }
+            Some(Unsettled::Lost) => {
+                if let Ok(fresh) = fresh().await {
+                    let _ignored = Self::new(&fresh).revert(thread, restore).await;
+                }
+            }
+            None => {}
         }
         Ok(Promoted { promotion: requested?, restore })
     }
@@ -276,17 +381,42 @@ impl RealtimeKit {
         Ok(())
     }
 
+    /// Leaves `thread` as it is, since something `changed` it after its `promotion`
+    /// ([`Promotion::changed`]), which a revert would undo, and logs why. It reads `RTTimeUSecMax`
+    /// all the same, as [`Self::revert`] does after its call: rtkit 0.14 then forgets a grant the
+    /// thread no longer holds, which a resume after a suspend would otherwise make real-time again,
+    /// but only when the thread is left at a nice level of 0 or higher, since rtkit keeps any
+    /// thread at a negative one, and its grant with it.
+    pub async fn leave(
+        &self,
+        thread: ThreadId,
+        promotion: Promotion,
+        changed: Changed,
+    ) -> Result<(), DbusError> {
+        tracing::info!(
+            thread = thread.get(),
+            promotion = promotion.task(),
+            now = ?changed,
+            why = changed.why(),
+            "the revert of an audio thread left it as it is"
+        );
+        self.read_rttime_usec_max().await?;
+        Ok(())
+    }
+
     /// `RTTimeUSecMax`, read alone.
     async fn read_rttime_usec_max(&self) -> Result<i64, DbusError> {
         let rtkit = self.proxy().await?;
         rtkit.rttime_usec_max().await.map_err(|error| failed(RTTIME_USEC_MAX, &error))
     }
 
-    /// Real-time for `thread` as `policy` asks within `limits`, or high priority when rtkit
-    /// refuses or the bound fails: the requests of [`Self::promote`].
+    /// Real-time for `thread`, whose nice level is `nice`, as `policy` asks within `limits`, or
+    /// high priority when rtkit refuses or the bound fails, unless `nice` is already that level
+    /// or higher: the requests of [`Self::promote`].
     async fn request(
         &self,
         thread: ThreadId,
+        nice: i32,
         policy: RealtimePolicy,
         limits: RtLimits,
     ) -> Result<Promotion, DbusError> {
@@ -299,9 +429,12 @@ impl RealtimeKit {
                 Err(error) => return Err(error),
             }
         }
-        let nice = limits.nice_level(policy.fallback_nice);
-        self.make_high_priority(thread, nice).await?;
-        Ok(Promotion::HighPriority { nice })
+        let fallback = limits.nice_level(policy.fallback_nice);
+        if nice <= fallback {
+            return Ok(Promotion::Unchanged { nice });
+        }
+        self.make_high_priority(thread, fallback).await?;
+        Ok(Promotion::HighPriority { nice: fallback })
     }
 
     /// rtkit's object on the system bus, with no property cache.
@@ -319,32 +452,100 @@ fn failed(what: &'static str, error: &zbus::Error) -> DbusError {
     DbusError::from_zbus(what, error)
 }
 
-/// Whether rtkit may still act on a request that failed with `error`: its answer never came,
-/// since its call passed the connection's method timeout (or the bus's), or the connection
-/// failed.
-const fn unsettled(error: &DbusError) -> bool {
-    matches!(error, DbusError::DeadlineExceeded { .. } | DbusError::Io { .. })
+/// A request that rtkit may still act on, since its answer never came, by where its revert goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unsettled {
+    /// Its call passed the connection's method timeout (or the bus's): over the same connection,
+    /// which still works.
+    Late,
+    /// The connection failed, and fails every later call: over a fresh one.
+    Lost,
+}
+
+/// Whether rtkit may still act on a request that failed with `error`, and how so.
+const fn unsettled(error: &DbusError) -> Option<Unsettled> {
+    match error {
+        DbusError::DeadlineExceeded { .. } => Some(Unsettled::Late),
+        DbusError::Io { .. } => Some(Unsettled::Lost),
+        DbusError::Unavailable { .. }
+        | DbusError::Refused { .. }
+        | DbusError::NotFound { .. }
+        | DbusError::Invalid { .. } => None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
 
-    use super::{NICE_LEVELS, RtLimits, unsettled};
-    use crate::DbusError;
+    use super::{Changed, NICE_LEVELS, Promotion, RtLimits, Unsettled, unsettled};
+    use crate::{DbusError, Scheduling};
+
+    #[test]
+    fn a_revert_leaves_only_a_thread_that_runs_otherwise_than_its_promotion_left_it() {
+        let realtime = Promotion::Realtime { priority: 10 };
+        let high = Promotion::HighPriority { nice: -11 };
+        let rr = |priority| Scheduling::RoundRobin { priority };
+        let (other, batch) = (Scheduling::Other, Scheduling::Another { policy: 3 });
+        let fifo = Scheduling::Fifo { priority: 10 };
+        let cases = [
+            // As the promotion left it, or reads that cannot tell: reverted.
+            (realtime, Some(rr(10)), Some(3), None),
+            (realtime, Some(rr(10)), Some(-5), None),
+            (realtime, None, Some(3), None),
+            (high, Some(other), Some(-11), None),
+            (high, None, Some(-11), None),
+            (high, Some(other), None, None),
+            (high, None, None, None),
+            // Changed since: left as it is.
+            (realtime, Some(rr(15)), Some(3), Some(Changed::Policy(rr(15)))),
+            (realtime, Some(fifo), Some(3), Some(Changed::Policy(fifo))),
+            (
+                realtime,
+                Some(Scheduling::Deadline),
+                None,
+                Some(Changed::Policy(Scheduling::Deadline)),
+            ),
+            (realtime, Some(other), Some(0), Some(Changed::Policy(other))),
+            (high, Some(rr(10)), Some(-11), Some(Changed::Policy(rr(10)))),
+            (high, Some(batch), Some(-11), Some(Changed::Policy(batch))),
+            (high, Some(other), Some(-5), Some(Changed::Nice(-5))),
+            (high, None, Some(0), Some(Changed::Nice(0))),
+            // Nothing to revert.
+            (Promotion::Unchanged { nice: 3 }, Some(rr(15)), Some(-5), None),
+        ];
+        for (promotion, scheduling, nice, changed) in cases {
+            assert_eq!(
+                promotion.changed(scheduling, nice),
+                changed,
+                "{promotion:?} under {scheduling:?} at nice {nice:?}"
+            );
+        }
+        let whys =
+            [Changed::Policy(fifo), Changed::Policy(other), Changed::Nice(-5)].map(Changed::why);
+        assert_eq!(
+            whys,
+            [
+                "something else made it real-time since its promotion",
+                "something else took it off its promotion's policy since",
+                "something else set its nice level since its promotion",
+            ],
+            "each says which"
+        );
+    }
 
     #[test]
     fn only_a_request_whose_answer_never_came_is_unsettled() {
         let what = "the call";
         let cases = [
-            (DbusError::DeadlineExceeded { call: what }, true),
-            (DbusError::Io { what, detail: "connection reset".to_owned() }, true),
-            (DbusError::Refused { what, reason: "not authorized" }, false),
-            (DbusError::Unavailable { what }, false),
-            (DbusError::NotFound { what }, false),
+            (DbusError::DeadlineExceeded { call: what }, Some(Unsettled::Late)),
+            (DbusError::Io { what, detail: "connection reset".to_owned() }, Some(Unsettled::Lost)),
+            (DbusError::Refused { what, reason: "not authorized" }, None),
+            (DbusError::Unavailable { what }, None),
+            (DbusError::NotFound { what }, None),
             (
                 DbusError::Invalid { what, detail: "org.freedesktop.DBus.Error.Failed".to_owned() },
-                false,
+                None,
             ),
         ];
         for (error, may_still_act) in cases {

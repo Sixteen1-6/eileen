@@ -8,41 +8,64 @@
 //!
 //! The trait's `AppEntry` is the crate's [`AppEntry`] field for field. `id` is the desktop file
 //! ID, which names an app to the desktop on Linux as the AUMID the trait's doc names does on
-//! Windows, for packaged and desktop apps alike; `name` is the menu's localized name; `kind` is
-//! the same [`AppKind`]; `path` is the desktop entry file, still `Personal`, as a user's own
-//! entry lives under their home folder. `launch` and `open_path` with an app find its
+//! Windows, for packaged and desktop apps alike; `name` is the menu's localized name, as the
+//! index cleans it: one line of at most 256 characters, with no control, format or default
+//! ignorable character but a joiner with a job or a variation selector after a character
+//! outside ASCII; `kind` is the same [`AppKind`]; `path` is the desktop entry file,
+//! still `Personal`, as a user's own entry lives under their home folder. The trait's `name` is
+//! a plain `String`, so no `Untrusted` mark can travel with another app's text there: the index
+//! cleans it instead. `launch` and `open_path` with an app find its
 //! [`DesktopEntry`] by that ID with [`entry_for`] among the entries of the last `index`, which
 //! the adapter keeps for this. An app not among them, as before the first `index` or one
-//! installed since, takes a new index, and one not in that either is `NotFound`.
+//! installed since, takes a new index, and one not in that either is `NotFound`. So is an app
+//! uninstalled since the index that kept it: when starting it, or opening a path with it, answers
+//! `Unavailable`, as when nothing owns its name or can start it, a new index looks for it, and an
+//! app no longer listed is gone (`PlatformError::NotFound`'s doc), where one still listed keeps
+//! that answer.
 //!
 //! # The deadlines
 //!
 //! No method takes a `Deadline`, so each bridge call waits at most [`DEFAULT_DEADLINE`], the
 //! connection's method timeout and half a second. So does each read of the index, which a hung
 //! network mount can hold: past it the read is left to its thread, and the call answers
-//! `DeadlineExceeded` naming the app index. [`LinuxApps::reading_files_on`] runs the reads on a
-//! runtime's blocking pool instead, which caps the threads that hung reads keep; a read's wait
-//! there for a free thread counts against the same deadline.
+//! `DeadlineExceeded` naming the app index; `launch` or `open_path` with an app that answers
+//! `Unavailable` reads it once more after the bridge call, with a bound of its own of the same
+//! length. [`LinuxApps::reading_files_on`] runs the reads on a runtime's blocking pool instead,
+//! which caps the threads that hung reads keep; a read's wait there for a free thread counts
+//! against the same deadline.
+//!
+//! `open_path`'s checks of the path run on threads that every call's opener shares, at most four
+//! at once, as [`Opener::new`] gives one opener and its clones: the opener is made in each bridge
+//! job, on the job's connection, so the adapter keeps the places and gives them to each. A check
+//! that a hung mount holds keeps its place until it returns. Once all four are held, a call waits
+//! for one within its bound, the request's budget without an app and the method timeout with
+//! one, and past it answers `DeadlineExceeded` naming the file check, as a check past its bound
+//! does, starting no thread; the first call after a hung check returns is served.
 //!
 //! An opening method's request gets [`REQUEST_BUDGET`] of the bridge's deadline, counted from the
-//! trait call's start: the opener's wait for the portal's `Response` gets what connecting and the
-//! calls before it leave, so it ends before the bridge's deadline and closes the request, which
-//! dismisses any dialog the portal shows. Past the bridge's deadline the call is cancelled and
-//! leaves the request open, as a call slower than what is left still does, since each call keeps
-//! the method timeout. An app chooser the portal shows, as when no default app is set, is
-//! dismissed when the wait ends: the trait leaves the user no longer to choose.
+//! trait call's start: each of the opener's calls, and then its wait for the portal's
+//! `Response`, gets what connecting and the steps before it leave, so the request ends before the
+//! bridge's deadline and is closed, which dismisses any dialog the portal shows. A request the
+//! portal names only after that is closed once it does, by a local task on the bridge. The
+//! request's own deadline ends first unless the bridge's thread is held past [`CLOSE_MARGIN`] as
+//! it ends. Then the bridge drops the job, and a request whose portal call has been sent is
+//! closed all the same, from a local task, as `eileen-dbus-linux`'s `Request::call` and
+//! `Request::answer` close one whose job drops them. A connect that runs past the bridge's
+//! deadline has the job dropped before any request. An app chooser the portal shows, as when no
+//! default app is set, is dismissed when the wait ends: the trait leaves the user no longer to
+//! choose.
 
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use eileen_contracts::desktop::WindowRef;
-use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE};
+use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE, bounded};
 use eileen_platform::{self as platform, Apps, Deadline, PlatformError};
 use tokio::runtime::Handle;
 use tokio::time::Instant;
 
-use crate::bounded;
+use crate::open::checks::Checks;
 use crate::{AppEntry, AppKind, DesktopEntry, Opener, Session, entry_for, index};
 
 /// How long an opening method's request may take, counted from the trait call's start: the
@@ -80,7 +103,8 @@ const MAIN_WINDOW: &str = "an app's main window";
 ///   through `xdg-dbus-proxy`, whose ID it then probably is (yet to be measured on Ubuntu
 ///   26.04): no closer value is on the bus. An app that is not D-Bus activatable is
 ///   `Unavailable`: starting it from its `Exec` line waits for `eileen_supervisor::user_launch`
-///   and the supervisor's Linux process model (docs/LINUX.md sections 5 and 7).
+///   and the supervisor's Linux process model (docs/LINUX.md sections 5 and 7). An app
+///   uninstalled since the last index is `NotFound`, here and for `open_path` with an app.
 /// - `main_window` is `Unavailable` until phase L2 finds windows through AT-SPI and the
 ///   compositor (docs/LINUX.md section 4).
 /// - `open_url`, `open_uri` and `open_path` without an app are [`Opener::open_url`],
@@ -93,6 +117,9 @@ pub struct LinuxApps {
     session: Session,
     /// The runtime whose blocking pool reads the index, if not a thread for each read.
     pool: Option<Handle>,
+    /// The places on the threads that `open_path`'s checks run on, which every call's opener
+    /// shares.
+    checks: Checks,
     /// The entries of the last index, for `launch` and `open_path` with an app.
     indexed: Mutex<Vec<DesktopEntry>>,
 }
@@ -102,8 +129,9 @@ impl LinuxApps {
     /// `bridge`'s session bus, each read of the index on a thread of its own. It reads nothing
     /// yet.
     #[must_use]
-    pub const fn new(bridge: Bridge, session: Session) -> Self {
-        Self { bridge, session, pool: None, indexed: Mutex::new(Vec::new()) }
+    pub fn new(bridge: Bridge, session: Session) -> Self {
+        let checks = Checks::new();
+        Self { bridge, session, pool: None, checks, indexed: Mutex::new(Vec::new()) }
     }
 
     /// The same apps, each read of the index run on `pool`'s blocking pool instead, as
@@ -112,7 +140,7 @@ impl LinuxApps {
     /// its call's deadline. Once the runtime has shut down, a read answers `Io` at once, unrun.
     /// Dropping it, as `#[tokio::main]` does on return, waits for each read it is running, a
     /// hung one included: end it with `Runtime::shutdown_background` or `shutdown_timeout`.
-    /// Never the D-Bus bridge's runtime, whose blocking threads zbus needs to connect a bus.
+    /// Never the D-Bus bridge's runtime, whose blocking threads are zbus's alone.
     #[must_use]
     pub fn reading_files_on(mut self, pool: Handle) -> Self {
         self.pool = Some(pool);
@@ -139,6 +167,22 @@ impl LinuxApps {
         bounded::read(INDEX, self.pool.as_ref(), move || index(&session))
     }
 
+    /// What `error`, from starting `app` or opening a path with it, means: when it is
+    /// `Unavailable` and a new index no longer lists the app, the app was uninstalled since the
+    /// index that gave its entry, and is `NotFound`; otherwise `error`. The new index is kept, and
+    /// one that cannot be read leaves `error` as it is.
+    fn unless_gone(&self, app: &platform::AppEntry, error: PlatformError) -> PlatformError {
+        if !matches!(error, PlatformError::Unavailable { .. }) {
+            return error;
+        }
+        let Ok(entries) = self.read_index() else {
+            return error;
+        };
+        let gone = entry_for(&entries, &from_platform(app)).err();
+        *self.indexed() = entries;
+        gone.map_or(error, PlatformError::from)
+    }
+
     /// The kept entries. A thread that panicked while holding them left a whole list, so a
     /// poisoned lock is taken all the same.
     fn indexed(&self) -> std::sync::MutexGuard<'_, Vec<DesktopEntry>> {
@@ -156,9 +200,10 @@ impl Apps for LinuxApps {
 
     fn launch(&self, app: &platform::AppEntry) -> Result<u32, PlatformError> {
         let entry = self.desktop_entry(app)?;
-        self.bridge.call(LAUNCH, DEFAULT_DEADLINE, move |buses| async move {
+        let launched = self.bridge.call(LAUNCH, DEFAULT_DEADLINE, move |buses| async move {
             Ok(Opener::new(&buses.session().await?).launch(&entry).await?)
-        })
+        });
+        launched.map_err(|error| self.unless_gone(app, error))
     }
 
     /// `Unavailable` until phase L2: AT-SPI's frames and the compositor.
@@ -193,15 +238,19 @@ impl Apps for LinuxApps {
     ) -> Result<(), PlatformError> {
         let path = PathBuf::from(path);
         let app = with_app.map(|app| self.desktop_entry(app)).transpose()?;
-        let called = Instant::now();
-        self.bridge.call(OPEN_PATH, DEFAULT_DEADLINE, move |buses| async move {
-            let opener = Opener::new(&buses.session().await?);
+        let (checks, called) = (self.checks.clone(), Instant::now());
+        let opened = self.bridge.call(OPEN_PATH, DEFAULT_DEADLINE, move |buses| async move {
+            let opener = Opener::new(&buses.session().await?).checking_files_with(&checks);
             match app {
                 Some(app) => opener.open_path_with(&path, &app).await?,
                 None => opener.open_path(&path, left(called)).await?,
             }
             Ok(())
-        })
+        });
+        match with_app {
+            Some(app) => opened.map_err(|error| self.unless_gone(app, error)),
+            None => opened,
+        }
     }
 }
 
@@ -226,4 +275,48 @@ fn from_platform(app: &platform::AppEntry) -> AppEntry {
         platform::AppKind::Desktop => AppKind::Desktop,
     };
     AppEntry { id: app.id.clone(), name: app.name.clone(), kind, path: app.path.clone() }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use eileen_dbus_linux::Bridge;
+    use eileen_dbus_linux::testing::PrivateBus;
+    use eileen_platform::{Apps, PlatformError};
+
+    use super::LinuxApps;
+    use crate::Session;
+    use crate::open::checks::CHECK_THREADS;
+    use crate::open::checks::tests::Hangs;
+
+    #[test]
+    fn the_calls_openers_share_one_cap_on_the_threads_hung_checks_hold() {
+        // A real wait: the call's bound is what the request's budget leaves, in real time, and
+        // with every place held the call waits all of it.
+        let bus = PrivateBus::start();
+        let session = Session::from_vars(|_| None);
+        let apps = LinuxApps::new(Bridge::on_private_bus(&bus).unwrap(), session);
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        let mut hangs = Hangs::default();
+        for _ in 0..CHECK_THREADS {
+            let held = runtime.block_on(apps.checks.run(Duration::from_millis(20), hangs.check()));
+            assert!(held.is_err(), "a hung check, left to its thread");
+        }
+        // A file, whose checks pass at once once they have a thread.
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+        assert_eq!(
+            apps.open_path(file, None),
+            Err(PlatformError::DeadlineExceeded { call: "file check" }),
+            "every place held: the call's opener waited through its budget for one, which ended \
+             inside the bridge's deadline, and started no check"
+        );
+        hangs.release();
+        assert_eq!(
+            apps.open_path(file, None),
+            Err(PlatformError::Unavailable { what: "OpenFile request" }),
+            "served once the hung checks return: checked, then the portal asked, which the \
+             private bus lacks"
+        );
+    }
 }

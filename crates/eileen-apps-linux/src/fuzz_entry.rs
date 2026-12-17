@@ -1,21 +1,104 @@
-//! Entry point for the fuzz target this crate owns (BUILD.md section 4.7): `desktop_entry`, a
-//! desktop entry file through the parser and the index's reading of it, since apps and users
-//! write these files. The seed corpus under `fuzz/corpus/desktop_entry/` replays through it as
-//! an ordinary test (`it::fuzz_corpus`). It returns `Ok` for every input that keeps the
-//! invariants it guards and `Err` naming the broken one; it never panics. The test and the
-//! cargo-fuzz target turn an `Err` into a failure.
+//! Entry points for the fuzz targets this crate owns (BUILD.md section 4.7): `desktop_entry`, a
+//! desktop entry file through `eileen-dbus-linux`'s parser and the index's reading of it, since
+//! apps and users write these files, and `thumbnail_text`, a thumbnail's PNG file through the
+//! reader of its text chunks, since any app of the user's writes the thumbnail cache. The seed
+//! corpora under `fuzz/corpus/<target>/` replay through them as ordinary tests
+//! (`it::fuzz_corpus`). Each returns `Ok` for every input that keeps the invariants it guards and
+//! `Err` naming the broken one; it never panics. The tests and the cargo-fuzz targets turn an
+//! `Err` into a failure.
 //!
-//! Bytes are decoded lossily, as `uia_text` decodes them, so every input reaches the parser. An
-//! absolute `TryExec` is looked up on the machine the target runs on, which can only move an
-//! entry between listed and hidden. The cargo-fuzz target itself is
-//! `fuzz/fuzz_targets/desktop_entry.rs`. This crate builds only on Linux, so the corpus replays
-//! only there, which is where fuzzing runs.
+//! `desktop_entry` decodes bytes lossily, as `uia_text` decodes them, so every input reaches the
+//! parser. An absolute `TryExec` is looked up on the machine the target runs on, which can only
+//! move an entry between listed and hidden. The cargo-fuzz targets themselves are
+//! `fuzz/fuzz_targets/desktop_entry.rs` and `fuzz/fuzz_targets/thumbnail_text.rs`. This crate
+//! builds only on Linux, so the corpora replay only there, which is where fuzzing runs.
 
 use std::path::Path;
 
-use crate::Session;
+use eileen_dbus_linux::keyfile::{KeyFile, Line, list, locale_keys, parse, unescape};
+
 use crate::entry::{DesktopEntry, Meaning, interpret};
-use crate::keyfile::{KeyFile, Line, list, locale_keys, parse, unescape};
+use crate::thumbnail::png::{self, Text};
+use crate::{Session, app_name};
+
+/// The fewest bytes a PNG chunk takes: its length, type and CRC.
+const CHUNK_BYTES: usize = 12;
+
+/// A thumbnail's PNG file, through the reader of its text chunks. The walk ends within one item
+/// per chunk the input could hold, answers nothing after its first `Err`, and ends cleanly only
+/// for a file that starts with PNG's signature and holds `IEND`. Each text lies inside the
+/// input, after the one before it, as the whole of a `tEXt` or `iTXt` chunk's data from its
+/// keyword on: the chunk's type and length come just before its keyword, a NUL ends the
+/// keyword and another comes just before the text (in `tEXt` the same one), and the CRC after
+/// the text is the chunk's.
+pub fn thumbnail_text(data: &[u8]) -> Result<(), &'static str> {
+    let mut texts = png::texts(data);
+    let mut done = 0;
+    for _ in 0..=data.len() / CHUNK_BYTES {
+        match texts.next() {
+            None => {
+                let png = data.starts_with(b"\x89PNG\r\n\x1a\n");
+                return if png && data.windows(4).any(|kind| kind == b"IEND") {
+                    Ok(())
+                } else {
+                    Err("a file without PNG's signature or an IEND ended its text cleanly")
+                };
+            }
+            Some(Err(_)) => {
+                return if texts.next().is_none() && texts.next().is_none() {
+                    Ok(())
+                } else {
+                    Err("the text went on after an error")
+                };
+            }
+            Some(Ok(text)) => done = check_text(data, text, done)?,
+        }
+    }
+    Err("the text has more items than the file has chunks")
+}
+
+/// `text` is the whole of a text chunk's data in `data` from its keyword on, and starts at or
+/// after `done`, where the text before it ended: the offset where it ends.
+fn check_text(data: &[u8], text: Text<'_>, done: usize) -> Result<usize, &'static str> {
+    const OUTSIDE: &str = "a text is not inside the input";
+    let at = |part: &[u8]| part.as_ptr().addr().checked_sub(data.as_ptr().addr());
+    let start = at(text.keyword).ok_or(OUTSIDE)?;
+    let text_start = at(text.text).ok_or(OUTSIDE)?;
+    let end = text_start.checked_add(text.text.len()).ok_or(OUTSIDE)?;
+    if start < done || text_start < start + text.keyword.len() || end > data.len() {
+        return Err("a text is out of order or not inside the input");
+    }
+    if text.keyword.contains(&0) {
+        return Err("a keyword holds a NUL");
+    }
+    let header = start.checked_sub(8).and_then(|from| data.get(from..start));
+    let Some(&[l0, l1, l2, l3, k0, k1, k2, k3]) = header else {
+        return Err("a text has no chunk header before its keyword");
+    };
+    let kind = [k0, k1, k2, k3];
+    if &kind != b"tEXt" && &kind != b"iTXt" {
+        return Err("a text came from a chunk that is not tEXt or iTXt");
+    }
+    // A NUL ends the keyword, and another comes just before the text: in `tEXt` the same one.
+    let nul = start + text.keyword.len();
+    let split = text_start > nul
+        && data.get(nul) == Some(&0)
+        && data.get(text_start - 1) == Some(&0)
+        && (&kind != b"tEXt" || text_start == nul + 1);
+    if !split {
+        return Err("a keyword and its text are not split where the chunk's NULs are");
+    }
+    let length = usize::try_from(u32::from_be_bytes([l0, l1, l2, l3])).map_err(|_| OUTSIDE)?;
+    if start.checked_add(length) != Some(end) {
+        return Err("a text does not run to its chunk's end");
+    }
+    let crc = data.get(end..end + 4).ok_or("a text's chunk has no CRC")?;
+    let chunk = data.get(start..end).ok_or(OUTSIDE)?;
+    if crc != png::crc32(kind, chunk).to_be_bytes() {
+        return Err("a text came from a chunk whose CRC does not match");
+    }
+    Ok(end + 4)
+}
 
 /// The desktop file ID the target reads its file as.
 const ID: &str = "org.example.Fuzzed.desktop";
@@ -30,8 +113,11 @@ const STRING_ESCAPES: [&str; 4] = [r"\s", r"\n", r"\t", r"\r"];
 /// format's escapes, read back as written. Parsed, it is bounded by the input, its keys and
 /// group names stay in the format's alphabet, its values resolve their escapes without growing,
 /// and written back it parses to the same file. Read by the index, an app it lists is what the
-/// file says: the ID it was found at, the name of the `Name` line its locales pick,
-/// `Type=Application`, not `Hidden`, and an `Exec` line or D-Bus activation to start it.
+/// file says: the ID it was found at, the `Name` line its locales pick, cleaned, and a clean name
+/// (one line of 1 to 256 characters, no control, format or default ignorable character but a
+/// joiner with a job or a variation selector after a character outside ASCII),
+/// `Type=Application`, not `Hidden`, and an `Exec` line or D-Bus activation to start it. An
+/// entry whose `Name` cleans to nothing is not listed.
 pub fn desktop_entry(data: &[u8]) -> Result<(), &'static str> {
     let text = String::from_utf8_lossy(data).into_owned();
     round_trips(&text)?;
@@ -42,6 +128,7 @@ pub fn desktop_entry(data: &[u8]) -> Result<(), &'static str> {
     reads_back(&file)?;
     let session = Session {
         data_home: None,
+        cache_home: None,
         data_dirs: Vec::new(),
         locales: locale_keys("de_DE.UTF-8@euro"),
         desktops: vec!["GNOME".to_owned()],
@@ -201,8 +288,15 @@ fn check_app(file: &KeyFile, app: &DesktopEntry, locales: &[String]) -> Result<(
     };
     let picked =
         locales.iter().find_map(|locale| name_line(Some(locale))).or_else(|| name_line(None));
-    if picked.is_none_or(|line| unescape(&line.raw) != app.name) {
-        return Err("an app's name is not the Name line its locales pick");
+    // A `Name` that cleans to nothing cleans to `None`, which no listed app's name equals. The
+    // whole value unescaped first, as the index does not, checks that its lazy reading agrees.
+    let cleaned = picked.and_then(|line| app_name::clean(unescape(&line.raw).chars()));
+    if cleaned.as_ref() != Some(&app.name) {
+        return Err("an app's name is not the Name line its locales pick, cleaned");
+    }
+    if !app_name::is_clean(&app.name) {
+        return Err("an app's name is not one line of 1 to 256 characters without control or \
+                    format characters but joiners with a job");
     }
     // The first unlocalized line of a key decides, as the index reads every key.
     let says = |key: &str, value: &str| {

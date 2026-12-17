@@ -3,7 +3,6 @@
 //! components that accept their effects and do nothing.
 
 use eileen_audio::AudioConfig;
-use eileen_harness::HarnessConfig;
 use eileen_learn::LearnConfig;
 use eileen_runtime::Component;
 use eileen_runtime::cli::RunArgs;
@@ -13,10 +12,14 @@ use eileen_runtime::cli::RunArgs;
 pub fn components(args: &RunArgs) -> Vec<Box<dyn Component>> {
     let models = match &args.replay_models {
         Some(dir) => eileen_replay::responder(dir),
-        None => eileen_harness::component(&HarnessConfig),
+        // `eileen_harness::component` once `wp2/s1-live` has the session registry to give it.
+        None => eileen_harness::unwired(),
     };
-    let mut components =
-        vec![models, eileen_audio::component(&AudioConfig), eileen_learn::component(&LearnConfig)];
+    let mut components = vec![
+        models,
+        eileen_audio::component(&AudioConfig::default()),
+        eileen_learn::component(&LearnConfig),
+    ];
     components.extend(platform_components());
     components
 }

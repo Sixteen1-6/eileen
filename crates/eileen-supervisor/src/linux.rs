@@ -10,6 +10,9 @@
 //! kill what is left of the group first and only then let tokio reap the leader. After the reap
 //! nothing here signals anything: tokio's `id()` is `None` from then on, and `start_kill` does
 //! nothing.
+//!
+//! A child spawned with a registry enters it with its session ([`enter`]): its own pid, and a
+//! second pidfd of it, through which a caller check tells an unreaped leader from a reaped one.
 
 use std::future::Future;
 use std::io;
@@ -26,11 +29,31 @@ use rustix::process::{
 };
 use tokio::io::unix::AsyncFd;
 
+use crate::ipc::{JobEntry, Leader};
+
 /// Spawns `wrap` on the fork thread, inside the caller's tokio runtime, and wraps the child so
 /// its whole group dies with it.
 pub(crate) fn spawn(wrap: CommandWrap) -> io::Result<Box<dyn ChildWrapper>> {
     let inner = fork(wrap)?;
     Ok(Box::new(GroupChild::new(inner)?))
+}
+
+/// Enters `inner`, just spawned, in `spec`'s registry when it names one, under `spec`'s key,
+/// with the session it leads: its pid, which is the session's id, and a pidfd of it. When the
+/// pidfd cannot be opened the whole group is killed, as [`GroupChild::new`] does.
+pub(crate) fn enter(
+    spec: &crate::ChildSpec,
+    inner: &mut dyn ChildWrapper,
+) -> io::Result<Option<JobEntry>> {
+    let Some(jobs) = &spec.jobs else { return Ok(None) };
+    let id = inner.id().ok_or_else(|| io::Error::other("the child was reaped at once"))?;
+    match pid(id).and_then(|pid| Ok(pidfd_open(pid, PidfdFlags::empty())?)) {
+        Ok(pidfd) => Ok(Some(jobs.enter(spec.job_key, Leader::new(id, pidfd)))),
+        Err(error) => {
+            let _ignored = inner.start_kill();
+            Err(error)
+        }
+    }
 }
 
 type Job = Box<dyn FnOnce() + Send>;
