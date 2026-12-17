@@ -27,16 +27,17 @@ const SUBSCRIBE: &str = "media subscription";
 ///   [`DEFAULT_DEADLINE`], the connection's method timeout and half a second, unless
 ///   [`Self::new_within`] gives another; past it the call is `DeadlineExceeded`, naming
 ///   "media sessions" or "media control".
-/// - The listing reads the players at the same time, so players that never answer cost it one
-///   method timeout together: within [`DEFAULT_DEADLINE`], it answers without them with about
-///   half a second to spare. It can still pass its deadline, as one player's reads come one
-///   after the other, its `Player` properties and then its root interface, each within the
-///   method timeout: a player that answers the first late and never answers the second holds
-///   the listing for up to two timeouts. So can the bus itself: connecting has no timeout, and
-///   the listing asks for the players' names and owners one call at a time before it reads them.
+/// - The listing ends within one method timeout as a whole: the names, then for every player at
+///   the same time its owner and its read, its `Player` properties and then its root interface.
+///   So players that never answer, or answer late and never name themselves, and owners the bus
+///   never gives, cost it one method timeout together: within [`DEFAULT_DEADLINE`], it answers
+///   without them with about half a second to spare. Connecting can still hold it past its
+///   deadline: a connect can take up to one method timeout too (a bus that never finishes it
+///   answers `DeadlineExceeded` naming the session bus).
 /// - `subscribe` runs a [`MprisWatch`](crate::MprisWatch) on the bridge, and calls the sink
-///   with each player's state when it opens, then with each change. A player that arrives is
-///   its state; one that leaves is its last state with `playing` false
+///   with each player's state when it opens, then with each of its changes. The order holds per
+///   player: a player whose first read is slow can come after other players' changes. A player
+///   that arrives is its state; one that leaves is its last state with `playing` false
 ///   ([`MprisEvent::into_state`]). The watch ends, and the sink with it, when the
 ///   [`Subscription`] drops or the session bus connection ends.
 ///
@@ -103,8 +104,8 @@ mod tests {
     use super::LinuxMedia;
 
     // No fake can hold a listing past the default deadline without a timer, since the listing
-    // reads the players at once: what `new` gives is checked here, and the integration tests
-    // check that a listing waits the deadline it is given.
+    // ends within one method timeout as a whole: what `new` gives is checked here, and the
+    // integration tests check that a listing waits the deadline it is given.
     #[test]
     fn new_waits_the_default_deadline() {
         // The bridge connects nothing until a call needs a bus.

@@ -28,8 +28,10 @@ slice.
 - Branch: `wp3/<topic>`; the slice's pull request is `wp3/worker-brain`.
 - Depends on: WP0 phase A. Wave: W1. Desktop: no.
 - Owns: `crates/eileen-harness`, `crates/eileen-stub-harness`, `tests/harness-scripts/`,
-  `scenarios/claude/`, the fuzz targets `stream_json_line` and `control_message` with their
-  corpora and regressions, and this file.
+  `scenarios/claude/`, the fuzz targets `stream_json_line`, `control_message` and
+  `stub_script` with their corpora and regressions, and this file.
+- WP3 implements `cli_locate` in the harness. An owner-reviewed amendment is still needed
+  to list it in the fuzz table and WP3's files in BUILD.md sections 4.7 and 6.5.
 
 ## Done when
 
@@ -41,7 +43,10 @@ evidence when it holds. The lines below are reminders; the full text in BUILD.md
 2. Against `eileen-stub-harness` in CI: a pooled worker job completes, and narration, permission
    requests, `Skill` calls, crashes and cancel behave as specified.
 3. On the owner's PC (`real_claude::`): brain and worker init, warm-turn and cold-start timings,
-   pool fit, interrupt and learning-loop row 7; the admission record is a W2 item.
+   pool fit, interrupt and learning-loop row 7; the admission record is a W2 item. The interrupt
+   check also confirms which `system/init` capability gates the interrupt (Eileen assumes
+   `interrupt_receipt_v1`) and that the CLI answers it with a `control_response`, before
+   `wp3/worker-brain` relies on either.
 4. The worker and brain environments follow their lists, no code opens the user's `.claude`
    folder, and real coding workers run `cargo test` and `npm test` green.
 5. `eileen doctor claude` reports a signed-out CLI and suggests `claude auth login` without
@@ -57,16 +62,750 @@ Every pull request also meets the rules section 6.1 sets for every package.
 ## Progress
 
 The approval contract test's first pass ran on the owner's PC on 2026-10-21 and settled the
-permission route, which section 6.5's amendment of that date records (see Goal). No WP3 branch
-has started.
+permission route, which section 6.5's amendment of that date records (see Goal).
+
+- `wp3/worker-tools` (#126, merged as d2e1281): pins the provisional `tools/worker` module of
+  `eileen-contracts` (section 3.3, `modules.toml`), the worker toolset row of section 3.3.9.
+  `Approve` now documents route 2 of section 2.5 and gains `matches_ask` (the same tool, the
+  same `tool_use_id` and an equal input as the pending ask). `PendingAsk`, built only from the
+  guard's `PreToolUse` request, holds the ask until the user decides, and `ApproveReply::allow`
+  consumes it, so an allow carries the guard's stored input and never the call's.
+  `ApproveReply` holds the two shapes the CLI accepted,
+  `{"behavior":"allow","updatedInput":<input>}` and `{"behavior":"deny","message":...}`, with
+  `text()` and `content()` for the one text block. The same pull request makes
+  `HookRequest::PermissionRequest.tool_use_id` optional, as section 6.5 directs, because the
+  CLI's `PermissionRequest` body carries none. Tests in `eileen-contracts::it::wire` check the
+  call and both replies against copies of `mcp-approve.json` and `hooks.json` from
+  `docs/research/fixtures/wp3-approval/` (under `tests/it/fixtures/wp3-approval/`, so a change
+  to them runs the Rust lanes), a property test shows `allow` carries any stored value
+  unchanged, and compile-fail doc tests show the call's input cannot become an allow. None of
+  the acceptance items above closes with it; it is the contract the dispatcher (WP2) and
+  `wp3/worker-brain` build on.
+- For WP2's dispatcher: hold each ask as the `PendingAsk` the guard's request made, keyed by
+  session and `tool_use_id`, and test an `approve` call whose input differs from the stored one
+  (refused and logged as a security event, never answered `allow`). The weekly contract test's
+  case of an `updatedInput` that differs from the stored input (section 2.5) is the CLI's side
+  of the same rule.
+- `wp3/approval-amendment` (#131, draft, `type: amendment`, for the owner's review): brings
+  BUILD.md in line with #126 and the contract report. Section 3.3.3 writes
+  `HookRequest::PermissionRequest.tool_use_id` as `Option<String>`, as the crate already has
+  it, and section 6.5's "when WP3 next changes the contracts" clause is marked done. Section
+  3.3.16's `StubScriptLine::PermissionRequest`, and its doc comment in `record.rs`, say the stub
+  plays it the way the CLI behaves under `dontAsk`: a tool use posted to the `PreToolUse` guard,
+  with an `ask` routed to the permission-prompt tool, never the `PermissionRequest` hook.
+  Section 4.7 says how the stub reaches both: the guard over loopback HTTP, and `approve` by
+  spawning the shim from the MCP config and writing the JSON-RPC itself, without rmcp. A
+  `PermissionRequest` with no id is keyed in scenario replay by its ordinal among the job's
+  permission requests. Tests in `eileen-contracts::it::wire` check that the recorded
+  `PermissionRequest` body has no `tool_use_id` and that the core's request built from it,
+  written without the field, parses as `None` and writes back as null, and they round-trip one
+  with an id. No crate produces `HookRequest` yet, so it never blocks slice S1.
+- For `eileen-stub-harness`: a `PermissionRequest` script line carries a tool and its input and
+  no id, so the stub mints the `tool_use_id` and posts the `PreToolUse` body to the guard's URL
+  from the session's settings file, with the bearer and session headers the settings file
+  fills in from the environment through `allowedEnvVars`. On no decision it plays the tool use
+  as allowed, and on `deny` it plays a refusal. On `ask` it calls `approve` through the
+  session's MCP config with the same id and input. It plays the tool use as allowed on `allow`,
+  a refusal listed in `permission_denials` on `deny` or a reply in neither shape, and a tool
+  error left out of `permission_denials` on a call that errors, outlives `MCP_TOOL_TIMEOUT` or
+  loses its server, as the CLI did in section 2.2 of the contract report (the harness counts
+  that tool error as a denial itself). With no approve server in the MCP config it ends the
+  session with exit code 1 at the first ask, as the CLI did. Like the CLI under
+  `onFailure: "block"`, it treats a dead endpoint, a timeout, an HTTP error, a body that is not
+  JSON or an invalid decision from the guard as a block. A tool use played as allowed is the
+  script's next lines, which hold the recorded result: the stub never executes a script's
+  input, and it never posts to the `PermissionRequest` hook, which the CLI never calls on the
+  approval route.
+
+- `wp3/stream-json` (#135, merged): the typed stream-json parser of section 6.5, in a new
+  `eileen_harness::stream` module. `parse` caps the line before parsing (`MAX_LINE_BYTES`,
+  16 MB, since a tool result can carry a screenshot), gives `Unknown` for an unknown `type` or
+  `system` subtype, keeps what `system/init` reports for feature detection (session id, model,
+  tools, MCP servers with status, plugins, capabilities, `permissionMode`, `memory_paths.auto`
+  as `Personal`, the CLI version), splits assistant text into text and `> ` narration, redacts a
+  tool input with the `Redactor` and caps it at 2 KB as JSON text (a cut input is a JSON string
+  whose quotes and escapes count), turns a `Skill` call into `SkillInvoked` with its name
+  redacted and capped at 256 bytes,
+  and types tool results, partial text deltas, rate-limit events, hook events,
+  `system/permission_denied` and `result` (cost, context tokens, `permission_denials`, a failed
+  sign-in). `Line::denials` reads the three denial sources of section 2.5 and counts a failed
+  `approve` call as a denial. `worker_events` and `brain_events` map a line into the contracts'
+  events. `SUBAGENT_TOOLS` names `Task` and `Agent`. Unit tests in `stream::tests` run against
+  copies of the contract test's runs (`crates/eileen-harness/tests/fixtures/wp3-approval/`);
+  `fuzz_entry::stream_json_line` checks the caps, the narration split and that a literal
+  registered with the `Redactor` never survives in a tool input or skill call, and its 51 seeds
+  (from those runs, plus hand-written lines for the shapes they leave out) replay in
+  `eileen-harness::it::fuzz_corpus` on Windows and Linux, which is acceptance 7's Windows
+  replay. Its 10-minute `long.yml` run waits for WP0 phase B's `long.yml`.
+- `wp3/control-message`: the stdio control half of stream-json, in `stream::control`. The
+  stream parser gives `Line::Control` for `control_request`, `control_response` and
+  `control_cancel_request`, so the stdio run's `can_use_tool` line is typed (tool, input
+  redacted and capped as a tool input is, `tool_use_id`, the guard's reason) and no longer
+  `Unknown`; it is parsed, not answered, since that route is the recorded fallback (section 2.5
+  item 10 of the contract report). `control::Requests` writes the interrupt as
+  `eileen_<n>`, only when `system/init` lists `interrupt_receipt_v1`, keeps at most four open,
+  and matches a `control_response` (`success` or `error`) to an open request by `request_id`;
+  a response with no id or an id over 128 bytes is malformed, one to an id that is not open
+  settles nothing (`SettleError::NotOpen`), and `abandon` closes a request at the driver's
+  deadline. Only `Requests` writes an interrupt; the line builder is private to the crate. The
+  `control_message` fuzz entry checks the id cap, the tool input invariants, that a registered
+  secret never survives in a reason or an error, that the stream parser agrees, that an
+  interrupt round-trips with the same id and that, with `eileen_1` open, only a response to
+  `eileen_1` settles it; its 14 seeds (the stdio run's requests and replies from
+  `stdio-control.json`, plus hand-written lines, among them a reason and an error holding the
+  registered secret and a reply to `eileen_1`) replay in `eileen-harness::it::fuzz_corpus`. The interrupt against the
+  real CLI mid-turn is acceptance 3's owner-run check, still open; whether the CLI answers
+  every interrupt with a `control_response` is part of it.
+- `wp3/stream-fixes`: review fixes to the parser. A tool input and a `Skill` call's object
+  arguments are redacted string by string, keys and numbers included, before they are
+  serialized and cut (`stream::tests::a_token_at_the_start_of_a_line_in_an_input_is_redacted`),
+  each until the redactor finds nothing more in it
+  (`stream::tests::a_token_right_after_another_match_is_redacted`).
+  A rate-limit line is a `RateLimit` for the `five_hour` or the `seven_day` window, any other
+  window is `Unknown`, and `stream::PlanWindows` merges them into the contract's `PlanUsage`.
+  `Line::denials` takes which calls the guard asked about and counts `ApproveFailed` only for
+  those. The fuzz entry now also fails when a tool input that kept its shape holds anything the
+  redactor would still replace, or a cut input or skill call holds a GitHub, API or Slack token.
+
+- `wp3/session-files`: what each Claude session spawns with, in a new `eileen_harness::session`
+  module. `session_files` turns a `SessionSpec` and the `HarnessConfig` (which gains
+  `data_dir`, `hook_hold_s`, `shim_exe` and `mcp`) into the command line of section 2.5, the
+  settings file and the MCP config under `<data_dir>/run/<session>/`, and the environment of
+  section 2.12. The settings file holds `disableSkillShellExecution: true`,
+  `fileCheckpointingEnabled: false`, the `PreToolUse` guard with `onFailure: "block"` and a
+  10 s timeout, the `PermissionRequest` tripwire, and the seven bus hooks at 5 s each, every
+  one sending `Bearer $EILEEN_HOOK_TOKEN` and `$EILEEN_SESSION_ID` through `allowedEnvVars`.
+  The MCP config starts `eileen-shim` with the session's pipe and role and names its token as
+  `${EILEEN_SHIM_TOKEN}`; approved third-party servers follow with Eileen's tokens blanked,
+  and each one's rung comes back beside the files from `mcp.servers.<app>.rung`. A server
+  whose app has no entry there, or whose entry does not list the session's job kind, is
+  refused, and so is any third-party server on the brain. Every session gets
+  `ENABLE_CLAUDEAI_MCP_SERVERS=false`,
+  `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1`, its id,
+  both tokens, `TRACEPARENT` and `MCP_TOOL_TIMEOUT=(hook_hold_s + 30) * 1000`.
+  `CLAUDE_FLAGS` and `CLAUDE_UNLISTED_FLAGS` are the constants the nightly drift job reads.
+  Insta snapshots in `session::tests` hold the three files for a coding worker, a
+  computer-use worker and the brain, and the other tests check the denylist and the
+  pass-through list, the brain's allowlist, the timeout, that no token reaches a file or the
+  command line, memory and checkpointing off everywhere, `Task,Agent` in `--disallowedTools`,
+  and that no path lies under a `.claude` folder. This is the environment half of acceptance 4
+  and the CI half of acceptance 8 ("every session spawns with vendor memory off").
+
+- `wp3/claude-locate`: the CLI's location and `eileen doctor claude`. `eileen_harness::locate`
+  walks the worker's `PATH` in order, then npm's folder under `%APPDATA%` and the native
+  installer's `~/.local/bin`. It accepts only the two layouts section 2.5 names: npm's package
+  binary, reached through a shim (`claude.cmd`, `claude.ps1`, or npm's link on Unix) read for
+  the package's `bin\claude.exe`, and the native installer's `~/.local/bin` executable or one
+  of its releases. The locator skips a package with only a Node script and no binary,
+  the Claude desktop app's bundled copy (its `Claude-Data`, `AnthropicClaude` and MSIX
+  folders, or any `claude-code\<version>` folder), a folder under `.claude`, and any other
+  `claude` on `PATH` ("not an npm or native-installer copy"). Links and junctions are followed
+  by reading each one, with every target refused by name (desktop app, `.claude`) before
+  anything there is looked at. The version comes from the layout where it is exact: the
+  package's `package.json`, or the release a Unix link leads to. The native installer's
+  `claude.exe` on Windows is a copy of some release, not always the newest in its versions
+  folder, so its version comes from `claude --version`.
+  `cli::doctor_claude` builds a coding worker's environment with the same code a worker's
+  session uses (`session::worker_env`) and looks for the CLI and the toolchains on its `PATH`.
+  Until WP2's runtime reads the registry's `PATH` and the toolchain folders, that `PATH` is the
+  shell's, and the report says so. Every probe is a short tool run through `eileen_supervisor`
+  with a deadline. `claude auth status` (20 s) is read by its exit code only: 0 is signed in,
+  and any other code is signed out, because only 0 is recorded (D4, the subscription harness
+  report); the report names the code. Signed out, it prints the `claude auth login` suggestion
+  and starts nothing else; signed in, it asks `claude --version` when the layout gave no
+  version and looks for `cargo` and `node` on the worker's `PATH` and the MSVC tools through
+  vswhere. It reports the version against the floor (`MIN_CLI`, 2.1.284) and the tested
+  release (`TESTED_CLI`, 2.1.304), names the npm shim or the native installer and the
+  executable, and compares the running sessions' versions with the installed one once WP2's
+  status endpoint can report them (until then it says it did not check). The tests run against
+  fake npm and native layouts in a temporary folder, a scripted probe runner, and the real
+  supervised runner against this test binary run again as a chatty child. This is acceptance 5
+  and the doctor half of the D77 floor. The owner's PC has the native installer (2.1.316 when
+  this was written), so its run should report the native installer, the `.localin`
+  executable, a version newer than the tested one, and signed in. Still to do there: that run,
+  and recording here the exit code `claude auth status` gives when signed out.
+
+- `wp3/stub-play`: `eileen-stub-harness` plays `StubScriptLine` scripts (section 6.5's item
+  for it). The script is named by `--stub-script <path>` or, when no argument names one, by
+  `EILEEN_STUB_SCRIPT`; every other argument is ignored, so `ClaudeWorker` can start the stub
+  with the claude CLI's own argv. The whole script loads before anything plays, and a line
+  that does not parse, a `crash` code outside 0 to 255, or a line that would write a line
+  break inside its one stdout line, is a typed error naming the line. `event` lines are
+  written as the script's own `json` text, byte for byte, found by a small scan of the line
+  (a re-serialised value would sort its keys, and serde_json's `raw_value` feature would
+  change how every crate built beside the stub parses an object holding its private marker
+  key), `malformed` bytes as one line, a `narration` as an
+  assistant text message whose lines start with `> `, `delay` waits, `crash` exits with its
+  code, and `await_user` holds until the next stream-json user line; after the last line the
+  stub waits for stdin to close, and a user line then (a turn the script lacks) is an error.
+  A named thread reads stdin into a bounded queue, lines capped at 16 MB as the harness caps
+  the CLI's, and a stdin line that is not the protocol ends the run with a typed
+  `InputError`. An interrupt `control_request` gets a success `control_response` with its id
+  whenever it arrives, during a delay included, in a shape `Requests::settle` accepts; any
+  other request gets an error reply. That reply copies the `control_response` envelope Eileen
+  sends the CLI (`stdio-control.json`, `sent_to_cli`) without its inner `response` object: no
+  reply the CLI wrote to an interrupt is recorded yet, and acceptance 3's owner-run check
+  records one to replace it. The stub answers and plays on: what the real CLI
+  does to the turn after an interrupt is acceptance 3's owner-run check, and a script can
+  then carry it. A `permission_request` line ends the run with `RunError::NotPlayed` and
+  plays nothing after it, never a silent allow, until `wp3/approval-contract` plays the
+  guard and `approve` (above). The first five scripts in `tests/harness-scripts/` (a worker
+  job that writes `hello.txt` and narrates, a `Skill` call, a crash mid-turn, a malformed line
+  and a two-turn brain conversation with text deltas) are derived from the approval contract
+  test's recorded runs, and the folder's README names each one's source. Their `system/init`
+  lines drop the fixtures' `$omitted` annotation and put back `cwd`, `slash_commands`,
+  `skills`, `plugins` and `output_style` with placeholder values; the README lists the fields
+  still left out. The brain script's
+  `stream_event` lines are not recorded, since those runs did not ask for partial messages;
+  the owner-run recordings replace them. Integration tests start the binary through
+  `eileen_supervisor` and read its stdout back through `eileen_harness::stream`: each script's
+  worker or brain events, the crash's exit code, the hold at `await_user` with interrupts
+  answered before and between turns and during a ten-minute delay, the script from the
+  environment under claude's argv, the typed errors, and a crash and a `permission_request`
+  that stop the stub while its stdin is still open and still exit with their codes; a corpus
+  test checks every script loads, passes the `Redactor` unchanged, holds no `$` annotation key
+  and is named in the README. The `stub_script` fuzz target (section 3.3.16 asks one of every
+  parser of its formats) runs scripts and stdin lines through `load` and the stdin reader;
+  its seeds are the harness scripts cut to 4 KB and hand-written lines, replayed by
+  `it::fuzz_corpus`. Part of acceptance 2; the pooled job and cancel come
+  with `ClaudeWorker` running against the stub.
+- `wp3/claude-worker` (#159, merged): `ClaudeWorker` as a `WorkerDriver` without the pool
+  (sections 3.3.8 and 6.5, as #161 and #172 amend them). `start` refuses a spec that asks for
+  a plugin snapshot check, a snapshot restore, a worktree, a build slot or a job memory limit,
+  which come later, rather than starting without them; registers the session's hook and shim
+  tokens with the process's `Redactor` (`worker_for` takes it) until the session's exit is
+  seen; writes the run folder (`run/<session>/cwd`, the settings file and `mcp.json` from
+  `wp3/session-files`); spawns `HarnessConfig::claude_exe` through `eileen_supervisor` in the
+  Claude class (Job Object, below-normal priority) with exactly the session's environment;
+  and, within `HarnessConfig::init_deadline` (120 s by default), asks `initialize`, then
+  `mcp_status` until `eileen` is connected. The `initialize` reply carries the signed-in
+  account, so only its success is checked and it is dropped unread. A `failed` server refuses
+  the session, which is never bound, with a `worker.refused` log; a server still `pending` at
+  the deadline, an exit before readiness or an error reply ends the start with a
+  `worker.fault` log. `bind` writes the first user line (the task, `Follow skill
+  eileen-learned:<id>` with any inline skill text, and the facts block) in the shape the
+  contract test wrote; `send` writes later turns, the interrupt through
+  `stream::control::Requests` once the first turn's init offers it, and cancels by killing
+  the Job Object and waiting for the job to empty. A write that fails or passes its deadline
+  ends the session, since part of a line may have reached the CLI. `next_event` gives the
+  first turn's `Init`, each line's worker events, settles control replies, and ends with
+  `Exited` and the exit code, so a crash before `TurnDone` fails the job in the core. Every
+  init is checked: one without `eileen` connected or with an auto-memory folder kills the
+  session at that line, before the model's first message, with no `Init` and no other event
+  from that turn, and logs `worker.refused` with the reason alone (no text the CLI wrote, no
+  path). Control requests still open when the next turn's init arrives are abandoned, so a
+  dropped reply never fills the four the session may hold, while a reply written after its
+  turn's `result` still settles. `next_event` is cancel-safe: a partly read line stays
+  buffered, and a session being ended stays in the driver until its exit is seen. Its stdout
+  read has no deadline, since a tool call can run for minutes in silence; the core's cancel
+  ends a stalled session. `worker.fault` also logs failed writes, unmatched or failed control
+  replies, abandoned requests and a kill whose exit was not seen. `worker_for(Route::Claude)`
+  returns it; other routes stay `RouteUnavailable`; `languages()` is `Any`. The stub answers
+  `initialize` (with an empty response) and `mcp_status` (with its script's first init's
+  servers). Its runs against the stub are in `eileen-stub-harness::it::worker`, because Cargo
+  names the stub's binary only to its own package's tests: a job to completion with its events
+  in order, narration, a `Skill` call, a crash's exit code, cancel with the stub held at
+  `await_user` (the exit code is the kill's; on Linux the process is gone from `/proc`), a new
+  session after a cancel that gives none of the old one's events, a later turn with its second
+  init and an interrupt, `eileen` failed at `mcp_status`, `eileen` pending past a 1 s init
+  deadline, a memory folder in the first turn's init and in a later turn's init, a tool input
+  quoting the session's hook and shim tokens, and the environment the stub records
+  (`EILEEN_STUB_ENV_FILE`):
+  no denylisted variable, the pass-through list, the user's `PATH`, and
+  `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` though the user's own environment set it to 0. Each
+  test's folder is removed when it ends. A unit test runs the readiness exchange over an
+  in-memory pipe with tracing captured: an `initialize` reply, and an error reply, holding an
+  email-shaped string leave nothing in the logs. The `control_message` fuzz entry checks the
+  readiness reader against the control parser on every line, and four `hand-ready-` seeds
+  reach it. `eileen-harness::it::real_claude` runs
+  `start` against the signed-in CLI on the owner's PC, with the default config's fast model,
+  and expects `mcp_status` to report the missing shim before any user line; the owner-run
+  pull request runs it. Acceptance 2 except the pooled bind and the approval path;
+  acceptance 4's denylist and pass-through part (the `cargo --version` run in a coding
+  worker's shell and the file-access check for `.claude` paths are left); acceptance 8's init
+  checks. Left for later:
+  `wp3/worker-ready`, the contract pull request of section 6.5 (`WorkerEvent::Ready`,
+  `WorkerEvent::Refused` and `WorkerRefusal`, `pid` out of `Init`, the core's bind on `Ready`
+  and its `PreToolUse` hold; until it merges a live job does not bind, and `FIXME(#5)` marks
+  both places in `worker` and `worker::claude`); the pool, recycle, worktrees, the snapshot check and
+  restore, build slots, `JOB_OBJECT_LIMIT_JOB_MEMORY`, rate-limit events, a stub grandchild
+  to show the kill takes the whole Job Object, and `session_files` reading the host from
+  `HarnessConfig::host` instead of a third argument.
+- `wp3/claude-worker-review`: fixes from a review of #159. `bind` carries the text of a skill
+  the session's snapshot lacks instead of `Follow skill eileen-learned:<id>`, under a heading
+  that names the skill only to say where the steps came from, so the model is not sent to call
+  a skill outside the manifest (section 2.10, which marks such a call `snapshot_tampered`); a
+  skill's text without its skill is refused (`DriverError::UnnamedInlineSkill`). `start`
+  creates the working folder only when it is the session's scratch folder under its run folder
+  (a `..` disqualifies it), and refuses any other that is not an existing folder before writing
+  anything, so a mistyped repository is never made empty in the user's tree. A session being
+  ended keeps the deadline of the wait it is in, so a `next_event` dropped again and again
+  still kills it at its deadline, and a cancel kills a session that a dropped call left waiting
+  for its own exit. Its tokens stay registered until its stderr forwarding has ended, within
+  the same deadline, since the log sinks redact a line when it is logged. The stdout reader
+  gives a line cut at the cap as it was kept, one byte past the cap, so a line whose byte past
+  the cap is `\r` is no longer taken for one at the cap; it keeps a line of exactly the cap
+  ending in `\r\n` whole, and gives its buffer back to 64 KiB after each line. `driver-job`, `driver-skill` and `driver-crash`
+  were copies of the `worker-` scripts, which the tests now play. Unit tests cover the
+  readiness poll from not listed through pending to connected on a paused clock, the CLI's
+  error-reply shape in the privacy check, the line cap, the working folder, and the three
+  ending cases against a real quiet process (the stub cannot close its stdout and live on,
+  since it forbids unsafe code and on Windows a child would inherit its stdout). The
+  `real_claude` probe keeps the default init deadline. Left for later, before
+  `wp3/worker-brain` wires workers: `eileen_harness::component` is built from
+  `&HarnessConfig` alone (section 3.3.15), `ComponentCtx` carries no redactor and
+  `HarnessConfig` derives `Eq`, so it cannot reach the process's `Redactor` that
+  `TraceGuard::redactor()` hands the log sinks. Workers built there would register session
+  tokens with a private redactor, and the tokens would reach the log files unredacted. It needs
+  an amendment to section 3.3.15 (`component(cfg, redactor: Arc<Redactor>)`) agreed with WP2,
+  whose `eileen-cli` wiring passes the guard's redactor. `amend/harness-component-redactor`
+  (`type: amendment`) makes it: the constructor takes the core's `Jobs`, the
+  `SessionEndpoints` and the process's `Arc<Redactor>`, and `wp2/s1-live` passes the one
+  `TraceGuard::redactor()` returns.
+- `amend/stub-script-fuzz` (#156, `type: amendment`): puts the `stub_script` fuzz target that
+  `wp3/stub-play` (#154) built into the plan. Section 3.3.16 asks a fuzz target of each parser
+  of its shared formats, `StubScriptLine` among them, but section 4.7's table had no row for
+  the stub harness. The table now has `stub_script` (stub harness scripts and the stdin lines a
+  driver writes to the stub, WP3), and section 6.5's Owns list, like the list above, names it.
+  The comment at the top of `fuzz/Cargo.toml`, WP0's file, no longer says the table lacks the
+  target; only that comment changes. No new tests: `it::fuzz_corpus` already replays the seeds.
+- `amend/serde-json-float-roundtrip` (#194, `type: amendment`): closes WP1's issue #185 from
+  this lane. `crates/eileen-record/Cargo.toml`, WP1's file, takes `serde_json` from the
+  workspace entry, which carries `float_roundtrip` since #157, and its comment promising the
+  change goes; WP1's and WP0's files record it, and `Cargo.lock` is unchanged. No new tests:
+  `eileen-record::it::round_trip::stubs_resolve_to_exactly_the_value_written_through_the_disk_store`
+  and `eileen-contracts::it::wire::a_written_float_reads_back_exactly` pass in CI with the
+  feature reaching every crate through the root entry alone.
+- `wp3/stub-roundtrip-exact` (#186) makes the `stub_script` fuzz target compare each line's
+  JSON value exactly after printing and parsing it. Since #157, the workspace enables
+  `float_roundtrip` in every build. Unit tests in `eileen-stub-harness::fuzz_entry::tests`
+  cover the float that exposed the rounding error in #157 and reject a change in an event's
+  cost from `0.30000000000000004` to `0.3`, which the old tolerance accepted.
+- `wp3/session-endpoints`: `SessionEndpoints` and `EndpointError` in `eileen-harness`, as
+  section 3.3.8 proposes them, re-exported at the crate root for `eileen-cli`, and the lifecycle
+  the harness component drives each Claude session through: `session::endpoints::run_worker`
+  for a worker or the librarian, `session::endpoints::run_brain` for a brain instance. Each
+  checks that the spec is for that kind of process, opens the session's endpoints with the role
+  `shim_role` gives, fills them into a copy of the spec made for that one spawn, so the
+  borrowed core spec keeps none, and closes them after every end of a process whose `open`
+  succeeded (a failed start or readiness check, an exit, a recycle, the future dropped by a
+  kill), with the driver or the brain's process dropped first. A refused `open` spawns nothing
+  and closes nothing, since the `ws_` id may be a live session's; a worker's recycle cancels
+  the old process and closes its endpoints before it opens fresh ones under the same `ws_` id.
+  Both give the last exit code or a `StartError`: the spec's kind, the refused `open`, or the
+  driver's own start error, kept whole so the component can give `Refused` for
+  `EileenNotConnected` (`StartError::events`, since `wp3/worker-ready`), and
+  `StartError::exit_code` gives the code an exit before readiness carries. A start that ends
+  before any spawn logs
+  `worker.fault` under the session's `ws_` id, a brain instance's included, since
+  `eileen-trace` declares no brain event. Unit tests in `session::endpoints::tests` run both
+  against a fake `SessionEndpoints`; the run through the component against the stub that
+  acceptance item 2 asks for comes with `wp3/worker-brain`, which also builds the component
+  with the trait and the core's `Jobs` (section 3.3.15, a change to `eileen-cli`'s wiring) and
+  each brain instance's spec with a `ws_` id of its own.
+- `wp3/brain-ready` covers the brain readiness part of acceptance 2 (section 3.3.8).
+  `ClaudeBrain` shares the worker's supervised session and control exchange. It gives one
+  `Ready` with the slot, instance and model passed to `--model` after `initialize` succeeds
+  and `mcp_status` reports `eileen` connected. Every brain turn needs its own init listing
+  only `eileen` connected and no memory path. It supplies interrupt capabilities and gives
+  no event. A successful interrupt lets one new prompt go out at once. Deltas through the
+  old result keep the old turn id. The replacement then needs a fresh init.
+  `eileen-stub-harness::it::brain` runs `brain-two-turns.ndjson` from the session's scratch
+  folder so the brain keeps its environment allowlist. The script waits for a user line
+  while the test waits for `Ready`. Both answers then stream on the same instance with
+  their own turn ids. A failed start, a missing init, an extra server, a reported memory
+  path and a lost connection each give `Exited` before any text from the affected turn.
+  Paused-time tests cover the 30 s of silence that end a turn's process, even across dropped
+  reads. The driver tracks calls to Eileen's brain and act tools from `tool_use` to a matching
+  result or denial. Each call pauses the timer for at most `MCP_TOOL_TIMEOUT`. A worker
+  restart clears unread blocks and the old exit together even if the new spec is refused.
+  The caller still supplies the session spec and endpoints. The worker's bind on `Ready`, the pool,
+  approval routing and the component's `SessionEndpoints` lifecycle remain open for item 2.
+- `wp3/fuzz-cli-locate` adds `cli_locate` for the version output, npm shims and `package.json`
+  that identify the installed CLI. `eileen-harness::it::fuzz_corpus` replays the seeds and
+  regressions and exercises the 64 KiB file limit in memory. The fuzz check compares every
+  quoted executable in file order, including PowerShell's `$basedir` paths. Only a legacy
+  shim naming the package's `cli.js` can fall back to `bin\claude.exe`. With that binary
+  present, the doctor still makes no probe for the truncated shim. Invalid UTF-8 in
+  `package.json` leaves the version unknown, so the doctor asks the CLI. As in #109 and
+  #154, WP0's `fuzz/Cargo.toml` registers the binary alongside its target. The plan
+  amendment follows the example of #156 for `stub_script`.
+- `wp3/model-aliases` covers the alias half of acceptance 6 (section 2.3, D53), on the contract type
+  `ResolvedModels` that #286 added. `eileen_harness::models` keeps, per claude CLI version, the full
+  id each alias in `routing.models` names, in `run/models.json`: `resolve` reads the file for the
+  installed version, probes only the aliases it lacks, one at a time, drops those the config no
+  longer names and writes it back through a file renamed over it. It gives every alias it resolved
+  together with the first failed probe or the failed write, so a sharing violation on the file or
+  one bad alias does not cost the others at that start. A file that is missing, over 64 KiB,
+  malformed or from another version counts as no cache, so a new CLI probes every alias again. A
+  full id starts with `claude-`, so a config value that starts with it is passed as written and
+  never probed; an alias or id with any character outside ASCII letters, digits, `-`, `.`, `_` and
+  brackets, or a leading `-` (which the CLI would read as a flag), is refused. `full_id` gives a
+  session's model as a full id from a full id or a `routing.models` name, and `session_files` now
+  refuses a spec whose model is anything else (`SessionError::ModelNotResolved`), so every command
+  line carries a full id. `probe` starts the CLI through the supervisor in the Claude class with
+  `--tools ""`, `--strict-mcp-config` and no config, `--setting-sources ""`, no settings file,
+  `--no-session-persistence`, the subagent tools disallowed, the brain's environment allowlist and
+  vendor memory, checkpointing and connectors off; it writes one user line, reads stdout to that
+  turn's `system/init` within the init deadline, kills the process there with its stdin still open
+  and waits up to 10 s for it to go. Tests: `models::tests` (the id rules, the lookup, which aliases
+  are probed, the file per version and its caps, the refused data folders, a failed write that keeps
+  the resolved aliases, the probe's command line and environment, the session refusal) and
+  `eileen-stub-harness::it::models` (the first of two inits taken and a stub that would wait ten
+  minutes killed within 5 s, one probe per version with the answer kept, and an init without a full
+  id, a crash before the init and a silent stub each failing). `it::real_claude` now resolves the
+  fast alias with the probe before its worker starts. Left for acceptance 6: the harness component
+  calling `resolve` at start and `full_id` for each spec, the resolved id beside every recorded
+  timing, `eileen bench brain`, and the job memory limit.
+- `wp3/contract-shapes`: the comparison half of `cargo xtask contract-claude`.
+  `eileen_harness::contract` gathers the shapes of stream-json lines, from a harness script's
+  `event` lines or from a live run's stdout: each kind of line (its `type` with its subtype, a
+  `stream_event`'s `event.type` or a control line's subtype), and every field's path with the JSON
+  types it was seen with (integers, negative integers and floats apart), how many values it held and
+  how many were objects. An object with a string `type` puts its other fields under that variant
+  (`message<message>.content[]<tool_use>.id`), so a text answer and a tool call do not mix, and its
+  `type` stays at its own path, so a union whose `type` is dropped, renamed or retyped drifts there.
+  `compare` lists the drift between a script and its replay. Breaking, to check against `stream`: a
+  field every recorded object that could hold it had and the replay left out, a field sent with a
+  type the recordings never had, a recorded kind the replay never sent, a line that is not an event,
+  and a cap. For review: a field recorded only as `null` that now has a value, new fields, variants
+  and kinds. Presence is counted per object, so the `is_error` of one tool result among several is
+  optional; a whole number in a float field is not drift; tool inputs and `tool_use_result` are
+  recorded by type only, and `wire_tool_inputs` and `modelUsage` are keyed by data. Nothing is
+  reported under an empty array, a variant one side never sent, a retyped value or an object that
+  gained a `type`. A live run's output is untrusted: lines over `stream::MAX_LINE_BYTES` are not
+  read, keys and variants are cut at 64 bytes, nesting at 16 levels, and a side keeps 256 kinds,
+  1024 paths per kind and 8192 in all; a line, name or value that met a cap or had to change marks
+  its side, which the comparison reports. The `stream_json_line` fuzz entry checks those bounds and
+  that a side merged with itself shows no field drift. `contract::tests`: every script reads and the
+  scripts agree on each shared field's type; they hold ten kinds of line, so `rate_limit_event`, the
+  control lines, the hook and denial `system` lines and error results are not yet recorded; each
+  kind of drift, unions, optional fields, merging, the opaque and data-keyed values, the caps and
+  each drift's one-line text. Left: the runner that replays the scripts' prompts through the real
+  CLI on the owner's PC, re-runs the approval cases and the skill-listing probe, and the harness
+  binary that WP0's `contract-claude` dispatcher will call.
+- `amend/worker-readiness-contracts` (`type: amendment`): the contracts half of section 6.5's
+  worker readiness change, in a pull request of its own so the pinned `harness` module changes in
+  its own reviewed diff, as #281 and #286 did. `WorkerEvent` gains `Ready { pid }` and
+  `Refused { reason }`; `WorkerRefusal` names the two policy refusals, `EileenNotConnected` and
+  `MemoryPathReported`, and carries no vendor text or path; `Init` loses `pid`, as section 3.3.3
+  has said since #172. The other crates change only to compile: `stream::worker_events` takes no
+  pid, the shared driver's `Output::Line` carries only the line, the simulator's and the tests'
+  inits drop it, and the stub worker test takes the process id from `start`. No driver sends
+  `Ready` or `Refused` yet, and the core still binds on `Init` and ignores both (`FIXME(#5)`):
+  `wp3/worker-ready` moves the bind, answers refusals and holds hooks until `Init`. Tests:
+  `eileen-contracts::it::wire` (both new variants and the init without a pid, on the wire) and the
+  regenerated `contracts-harness` snapshot.
+- `wp3/worker-ready` covers the worker readiness and refusal parts of acceptance 2 and the
+  guard hold and memory-off cases of acceptance 8 (sections 3.3.3 and 3.3.8). The worker
+  command `Start` gives one `Ready { pid }` before the first user line. A failed connection
+  gives `Refused { reason: EileenNotConnected }` then `Exited`. A deadline gives only
+  `Exited`; `StartError::events` maps a failed start for both that command and
+  `session::endpoints::run_worker`, so the two give the same inputs. The direct `start` call
+  still returns its result without queuing a second copy.
+  Only the first checked init reaches the core. A failed init on any turn gives the
+  refusal and exit alone, even if the caller drops a read while the process is ending; a
+  brain's failed check still gives only its exit. The types came first, in
+  `amend/worker-readiness-contracts`. `eileen-stub-harness::it::worker`
+  binds a session marked for the computer-use pool on readiness and runs the recorded
+  skill call to completion. It also checks both startup failures, a lost connection on
+  the second turn and a reported notes folder on either turn.
+  The core binds once on `Ready` and gives a refused job its reason once, ignoring the
+  exit that follows. Up to 64 `PreToolUse` requests across workers can wait for their
+  own session's first init. The core keeps only the request and job and session ids, the
+  file check's result and the deadline. It denies a call on overflow, after 10 s or when
+  the session ends. `eileen-core::tests::jobs` checks these cases with a manual clock. A
+  steer told after the bind but before that init sends its words alone and interrupts at the
+  init, since the driver offers interrupts only from then on (`tests::steering` and the
+  reference job model).
+  `eileen-sim::it::world` checks the bind before init and the refusal before a bind. The
+  core's other tests and its reference job model now bind on `Ready` too.
+  The warm pool's lifecycle and backoff, approval routing and the harness component's
+  endpoint wiring remain open. Every session still has memory off. The one retry with
+  writes off for a native session and the notes version on `Ready` need WP7's amendment
+  for `SessionSpec.memory`, `NoteWrites` and `NotesVersion` (section 3.3.13, D77).
+- `wp3/git-snapshots`: section 6.5's git worktrees through the supervisor and in-place snapshot
+  refs with restore, in `eileen_harness::git`. `Git` runs the user's `git` through
+  `eileen_supervisor` with a deadline (30 s, or 300 s for a call over the whole index or
+  working tree), from the environment the caller gives less its `GIT_` variables, with hooks
+  pointed at an empty folder under the data directory, the file system monitor and submodule
+  recursion off, and Eileen's name on its commits; the user's own clean and smudge filters
+  still run. A snapshot is the one ref the core names (`refs/eileen/<job>`), created once: a
+  commit whose first parent is `HEAD`, whose second, when there were uncommitted changes, is
+  `git stash create`'s commit, and whose tree holds a manifest of the branch and the untracked
+  files' names; the ref is written last, so it is whole or absent, and its parents keep both
+  commits. Both calls refuse what `git stash create` would not record or a restore could not
+  put back: a folder below the top of its working tree, a merge, rebase, cherry-pick or revert
+  under way, a file marked assume-unchanged or a present one marked skip-worktree, and a
+  folder or untracked file where the index tracks a file; `snapshot` also refuses a file
+  staged for deletion but kept. `restore` refuses on another branch or when a file whose
+  content no commit holds sits where it would write one (a staged new file the job left
+  untracked, or an untracked change where `HEAD` has a file), keeps what it replaces as
+  `<name>-replaced-<n>`, takes out of the index the files only the job's commits and index
+  track so the reset deletes none of them, resets and applies the stash with its index, and
+  names the untracked files that appeared since. `add_worktree` adds `WorktreeSpec`'s branch
+  from its base; `remove_worktree` refuses a worktree with changes or untracked files and
+  deletes its ignored files. Refs, branches and bases are checked before they reach a command
+  line, paths must be absolute, standard output is capped at 4 MiB and standard error dropped.
+  `git::tests` run the real `git` in temporary repositories: a clean snapshot and a second one
+  of the same name, a restore of files, index and commit with the undo of that undo and a
+  second restore, a moved branch, a detached checkout, a linked worktree, the refused
+  subfolder, assume-unchanged and skip-worktree files, merge, file and folder swaps and kept
+  staged deletion, a committed ignored file that stays, a staged new file, a deleted file,
+  work inside a submodule with `submodule.recurse` set, `GIT_DIR` in the caller's environment,
+  the refused names and paths, a worktree whose `post-checkout` hook does not run (and does for
+  the user's own git), the hooks folder check and a `git` that never answers. Left: the
+  harness component running these for a worker's `SessionSpec.worktree` and `snapshot_ref` and
+  for `RemoveWorktree` and `RestoreSnapshot` (the shared driver still refuses a spec with
+  either), the environment it gives `git`, and an absolute worktree path from the core, which
+  builds a relative one today. A restore that fails between taking files out of the index and
+  the reset (a lock held by another git, say) leaves the checkout half done, with
+  `<name>-replaced-<n>` holding what was there.
+- `wp3/component-workers`: the worker half of `wp3/worker-brain`. `eileen_harness::component`
+  now runs the worker sessions the core starts (section 3.3.15's constructor, with the session
+  registry and the process's `Redactor`; the core's `Jobs` joins it with
+  `wp2/supervisor-callers`, which adds the registry). Each `WorkerCmd::Start` runs on a task of
+  its own through `session::endpoints::run_worker`, so the endpoints open before every spawn and
+  close after every end, and the core gets `Ready` with the new process's id, then the driver's
+  events, with the trace context of the effect that started the session; a start with no process
+  to drive gives `StartError::events`. `Cancel` sets the session's flag rather than queueing: a
+  ready process is cancelled through its driver, and a session still starting (a cold start can
+  take 30 to 111 s, and a recycle's restart counts) is dropped at once, which kills its process
+  and closes its endpoints before `Exited` is sent; a ready process ignores the commands queued
+  behind its cancel, so a recycle sent with it starts nothing. A cancel for a session that
+  already ended is the core's clean-up after an exit and logs nothing. Other commands go through
+  a channel of 16 that the component never waits on: a command that finds it full cancels the
+  session, so the core sees an exit instead of a lost command, and a `Bind` the driver refuses
+  cancels it too. At most 64 sessions run; a refusal's `Exited` is sent from a task of its own;
+  a duplicate start or a command for no session is logged as `worker.fault`. Inputs the core's
+  queue refuses are offered again every 20 ms until taken, never dropped, which the component's
+  loop can afford because it never waits itself. At shutdown every task is aborted first, then
+  all are awaited for up to 5 s in all. Brain effects are dropped until the brain half.
+  `eileen-cli` wires `eileen_harness::unwired()`, the idle stand-in, until `wp2/s1-live` has the
+  registry to give `component`. `eileen-stub-harness::it::component` runs it against the stub: a
+  job from `Start` through `Bind` to its turn's end and a cancel, a refused `open` and another
+  route, a failed connection followed by the core's cancel, a refused bind, a cancel during a
+  start, a command past a full queue, a recycle followed by a shutdown, a cancel sent with a
+  recycle, and a cancel during a recycle's restart, each with the fake registry's `open` and
+  `close` calls checked in order, `close` checked as soon as the process has ended, and no input
+  after the last one expected, so no session gives a second `Exited`. Brain effects are logged
+  as unserved once, as the runtime does.
+- `wp3/block-workflow-tool`: Claude Code 2.1.346 has a `Workflow` tool whose script starts
+  subagents of its own, which v0.1 gives no session. `SUBAGENT_TOOLS` now names `Workflow` beside
+  `Task` and `Agent`, so `--disallowedTools` denies it (the CLI's deny rules apply to a workflow
+  call, per its workflows page, read 2026-12-13), `--tools` and `--allowedTools` never list it,
+  and every session and the model probe set `CLAUDE_CODE_DISABLE_WORKFLOWS=1`, which the CLI
+  reads at start. `session::tests::off_switches::no_session_gets_a_subagent_tool_or_a_workflow`
+  checks all three for every session kind, and the stub's real spawn checks that a user's own `0`, in any
+  spelling, is replaced.
+- `wp3/cli-2-1-346-session-env`: the session settings of BUILD.md section 3.3.8, "Claude CLI
+  2.1.346". Every session and the model probe set `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, so
+  a `result` stays the end of the work the core counts it as, and `MAX_MCP_OUTPUT_TOKENS=25000`,
+  so a user's lower value cannot push the CLI's spill line under the result budgets. The brain
+  alone sets `DISABLE_AUTO_COMPACT=1`, leaving the core's recycle as the only thing that
+  shortens its context, and its `eileen` server entry carries `"alwaysLoad": true`. The tests
+  moved with the workflow test into `session::tests::off_switches`, which also checks that the
+  librarian gets none of the brain's settings; a user's own copy of each variable, in another
+  letter case, is replaced, and the stub's real spawn checks a user's `MAX_MCP_OUTPUT_TOKENS=5000`. The spawn test through
+  `get_context_usage` waits for a recorded run against the real CLI.
+- `wp3/parse-api-retry`: `system/api_retry` is now `Line::ApiRetry` (`stream::retry`), with the
+  attempt, the retry limit, the delay, the HTTP status and the documented category, any other
+  category kept and cut to `MAX_KIND_BYTES`; a line without its counts is malformed. The shape
+  is the headless documentation's until a recorded run confirms it. It gives no worker or brain
+  event yet, since BUILD.md section 3.3.8 leaves that event for WP3 to propose with a recorded
+  line, but the brain counts it as the CLI being at work: a retry whose attempt rises within the
+  CLI's own limit restarts the turn's 30-second silence interval, so the CLI's retry limit, not
+  a repeated or replayed line, bounds how long retries keep a turn alive. The interval restarts
+  when the line arrives, before the CLI waits `retry_delay_ms`, so a delay over about 25 seconds
+  lets the stall fire before the next attempt, which is the fallback the plan wants for a slow
+  brain. The other half of that rule, falling back to `routing.fallback_brain` rather than a
+  spare on the same account after a `rate_limit` or `overloaded` retry, waits for the event or
+  a stall reason that carries the cause to the core. Two seeds join the `stream_json_line`
+  corpus, and the fuzz entry checks that a new cause is cut.
 
 ## Surprises
 
-None yet.
+- CLI 2.1.316 writes nothing on stdout, not even `system/init`, until the first user line
+  arrives (a probe on the owner's PC on 2026-11-01: `claude -p` with stream-json in and out,
+  `--setting-sources ""`, an empty strict MCP config and no tools, stdin held open for 12 s
+  with nothing written: no output, exit 0 when stdin closed). The approval runs wrote their
+  first user line at once, so they never showed it, and section 3.3.8's Start row ("wait for
+  `system/init`") and the core's bind on `WorkerEvent::Init` both assume init comes first.
+  Against the real CLI, `ClaudeWorker::start` would pass its init deadline. The same probe
+  found that the CLI answers two control requests before any user line, with no model turn:
+  `initialize` (a `control_response` whose response holds `capabilities`, `pid`,
+  `claude_code_version`, `current_permission_mode`, the models and the account, which must
+  never be logged; on this run `capabilities` was `ui_surface_v1` and
+  `mcp_call_result_not_for_model_v1`, not the list `system/init` gives) and `mcp_status`
+  (`{"mcpServers": [...]}`). The amendment of 2026-11-01 (#161) builds readiness on them and
+  moves the memory check to the first turn's init.
+
+- `it::modules::exactly_the_slice_modules_are_pinned` failed for any module a package pinned,
+  though section 3.3 has each package's first pull request pin its own. `wp3/worker-tools`
+  replaces it with `wp0_pinned_exactly_the_slice_modules`: the modules with no `pinned_by` are
+  exactly slice S1's, and a module a package pinned keeps its `pinned_by`.
+
+- The CLI writes `system/init` again at the start of every user turn in a stream-json
+  session (the steer run's second turn), so a driver that treats init as "started" must take
+  the first and check the rest. A `system` subtype the plan never named, `thinking_tokens`,
+  arrives while the model thinks; the parser gives it `Unknown`.
+- The contract test's fixtures leave the rate-limit event out (it describes the account's plan
+  usage), so its shape comes from the Agent SDK's parser until a recorded script confirms it.
+- Redacting a tool input's serialized text missed a token at the start of a line: serialized,
+  the newline before it is the `n` of `\n`, and the `Redactor`'s token rules find no word start
+  after a letter (only its card rule treats an escape's letter as a word break). The trace's log
+  writer was never affected, because it redacts each string raw. The same rule also misses a
+  token after a literal backslash and letter in raw text, such as `printf 'a\nghp_...'`;
+  teaching `word_start` the card rule's escape case is an `eileen-trace` change, suggested in
+  the pull request.
+- One pass of the `Redactor` is not always enough: a token glued to another match, such as a
+  registered secret followed by an AWS key and a GitHub token, has no word start until the
+  match before it becomes a `]`-ended mark. The parser redacts each string until it settles,
+  at most 8 times, and a string still changing then becomes `[redacted:unsettled]`. The
+  trace's log writer redacts once, so a log can keep such a token.
+
+- npm's shim names the real binary relative to its own folder (`"%dp0%\node_modules\..."`
+  in the `.cmd`, `"$basedir/node_modules/..."` in the `.ps1`), so reading the shim finds the
+  binary without running node. The desktop app keeps each bundled CLI in a
+  `claude-code\<version>` folder, which no npm or native layout uses.
 
 ## Decisions
 
-None yet.
+- An allow is built only from a `PendingAsk`, and a `PendingAsk` only from the guard's
+  `PreToolUse` request (`PendingAsk::from_guard_ask`), which section 2.5's echo rule needs
+  (finding 7 of the contract report: the CLI runs `updatedInput` without calling the guard
+  again). The first design took any `Untrusted<Value>`, which did not hold the rule: the
+  shim's `CallLine.args`, a `PermissionRequest`'s input and `Untrusted::new(call.input)` all
+  have that type. Now `PendingAsk`'s fields are private, the `Allow` variant's field is an
+  `AskedInput` whose field is private, `ApproveReply` is not deserializable, and `PendingAsk`
+  is not `Clone`, so `allow` consuming it allows each ask once. Compile-fail doc tests show
+  that `allow(Untrusted::new(call.input))`, the variant written out with that input, an
+  `AskedInput` made from it and a parsed reply do not compile. The one way around it is to
+  write a `HookRequest::PreToolUse` out by hand from the call, which review catches; the
+  dispatcher's own tests still check the input comes from the stored ask.
+- `Approve::matches_ask` also compares the tool's name, which section 2.5 does not ask for: the
+  CLI sends it and the stored ask has it, and a mismatch can only be an error or an attack.
+- `ApproveReply::text()` cannot fail; if `serde_json` ever failed to write a reply, the text
+  would be a denial, never an allow.
+- An approve result is never an error, a denial included: the CLI reads an errored `approve`
+  call as a failed tool, not a denial (the contract report's tool-error rows).
+- `HookRequest::PermissionRequest.tool_use_id` stays a plain `Option<String>` with no
+  `#[serde(default)]`: serde's derive already reads a missing `Option` field as `None`, and
+  schemars would add a default to the pinned `harness` schema for no change in behaviour. The
+  one `Option` field in the crate that carries the attribute, `SimRegression::seed`, needs it
+  only because `with = "seed_text"` turns off serde's missing-field rule for `Option`. That rule
+  is also why `a_permission_request_without_a_tool_use_id_parses` holds the behaviour instead:
+  a later `with =` or `deserialize_with` on the field that made it required would fail there.
+
+- Denials are read from a tool result's text only when it is an error, by the prefixes CLI
+  2.1.304 wrote: `PreToolUse:<tool> hook error:` is the guard, `<tool_use_error>Error calling
+  tool (` a failed `approve` call, "The permission prompt tool returned an invalid permission
+  result" a malformed reply, and "Permission to use ... has been denied" the mode. An `approve`
+  deny's text is Eileen's own sentence, so it is counted from `result.permission_denials`
+  instead. The wrapper names the called tool, so it is the CLI's text for any tool that
+  failed, not one for `approve`: `Line::denials` takes a predicate for the calls the guard
+  answered `ask` for (the driver knows them from `HookRequest::PreToolUse.tool_use_id`) and
+  counts `ApproveFailed` only for those. A call that was asked about and then failed on its
+  own, after an allow, still reads as a denial; `contract-claude` should record what the CLI
+  writes for an Eileen MCP tool's own error, with and without an ask, to tell the two apart.
+- A tool input is redacted whole, then cut: cutting first could leave half a key or a private
+  key block without its end marker, which the `Redactor` would no longer match. Each string,
+  key and number is redacted raw, as the trace's log writer does, and only then is the value
+  serialized. An input whose text is over 2 KB becomes the first 2 KB of that text as a JSON
+  string.
+- A `rate_limit_event` reports one window, and `PlanUsage.resets_at` is the nearer window's
+  reset, so the mappings give no `RateLimit` event; the driver (`wp3/worker-brain`) keeps one
+  `PlanWindows` for the account, passes each `RateLimit` line and the current time to
+  `PlanWindows::update`, and sends the merged `PlanUsage`. A window past its reset is left out
+  until an event reports it again. The per-model windows (`seven_day_opus`,
+  `seven_day_sonnet`) and any other window are `Unknown`, since `PlanUsage` has no field for
+  them; a field would be an amendment to the pinned contract.
+- Worker text and narration come from the whole assistant message, because narration needs
+  whole lines; the brain speaks from partial deltas, so its text comes only from them and the
+  whole message gives it nothing, and nothing is spoken twice.
+- The context after a turn is the last request's input, cache and output tokens from
+  `usage.iterations`, not the turn's totals, which count the cached prefix once per request
+  (5,192 against 10,318 in the pt-allow run). `Cost.tokens_in` counts cache writes with plain
+  input, and `tokens_cache_read` the reads.
+- `WorkerEvent::Init.mcp_servers` holds `name:status` strings, since the pinned contract has
+  `Vec<String>` for "the MCP servers and their status".
+- A `Skill` call without a skill name stays a `ToolUse`, so it is never a `SkillInvoked` with an
+  empty name.
+- A failed sign-in is an errored `result` with HTTP status 401 or one of the texts the
+  subscription-harnesses report recorded ("Not logged in", "Failed to authenticate",
+  "Please run /login", and the API's `authentication_error`); it gives `AuthFailed` and then
+  `TurnDone`, so the turn still ends.
+- `serde` is not a dependency: the parser walks `serde_json::Value`, which tolerates the fields
+  a CLI release adds, and an unused `serde` would fail cargo-machete.
+
+- The session files leave out what waits on WP3's owner-run probes or on later pull requests:
+  `--restricted`, `--add-dir` with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`, the notes
+  hub's `--append-system-prompt-file`, `--fallback-model` (it needs the resolved alias of the
+  next model down), the brain settings file's `alwaysThinkingEnabled` (WP3 measures which
+  way of turning thinking off works first), the D77 receipt hooks (`PostToolUse` on the memory
+  folders and `InstructionsLoaded`, moot while `MemorySpec` is off) and the `dev` toolset's
+  shim. Each is one more flag or entry beside the ones built.
+- The brain is the session whose toolsets hold `brain`: `SessionSpec` has no brain kind. It
+  gets `--tools ""` and `--allowedTools mcp__eileen__*` whatever the spec lists, and its
+  prompt through `--system-prompt`, which replaces the CLI's default prompt (section 2.3); a
+  worker's goes through `--append-system-prompt`. A brain or librarian spec with the worker
+  denylist is refused, so neither sees the user's environment. Section 2.12 gives the scribe
+  the allowlist too, but `JobKind` has no scribe kind yet; it joins `needs_allowlist` when it
+  gets one.
+- The brain's command line keeps four things section 2.3's brain block does not list, on
+  purpose: `--permission-mode dontAsk` with `--permission-prompt-tool mcp__eileen__approve`,
+  so a tier-2 `act` tool the guard asks about reaches the same approval route as a worker's;
+  the hooks in its settings file, so the `PreToolUse` guard fails closed for the brain too;
+  `--include-hook-events`; and `--disallowedTools Task,Agent`, which section 2.5 gives every
+  session. Its files sit under `run/<ws_id>/`, not `run\brain\`, because the hot spare runs
+  beside the primary and each needs its own. The pull request lists these for an amendment of
+  section 2.3.
+- Every path a session is given is absolute: the data folder (`is_absolute`, so a Windows path
+  with a root and no drive is refused), the shim, each third-party server's command and each
+  plugin folder. A relative one would resolve from the worker's folder, a repository Eileen
+  does not trust, and a bare command name would be searched for there and on `PATH`.
+  `HarnessConfig::default()` has an empty data folder and shim, so a session never starts
+  from it. The spec's `cwd` becomes `SessionFiles.cwd`, under the data folder when relative
+  (core sends `run/<session>/cwd`), and is held to the same `.claude` rule.
+- The CLI expands `${VAR}` in every MCP server's command, arguments and `env` from its own
+  environment, which holds both tokens, so a third-party server with a `$` in its command or
+  an argument is refused (`SessionError::ExpandableMcpArg`): blanking the tokens in its `env`
+  does not stop an expansion in its arguments.
+- Each hook posts to `http://127.0.0.1:<port>/<path>/<event>`, with `HookEndpoint.path` as the
+  session's prefix and the event in kebab case (`pre-tool-use`, `stop-failure`), the layout the
+  contract test used. WP2's endpoint serves these paths.
+- The shim's token reaches it through `${EILEEN_SHIM_TOKEN}` in the MCP config's `env`, which
+  the CLI expands from its own environment, and its pipe and role through `--pipe`, `--role`
+  and, for a worker, `--session`; WP2's shim reads them. The drift job checks that the CLI
+  accepts the generated config.
+- The session's span in `TRACEPARENT` is the low 64 bits of its `ws_` ULID, so it is stable and
+  needs no randomness.
+- Whether two environment names are one variable is the host's rule,
+  `HostEnv::names_ignore_case`, which the runtime sets to `cfg!(windows)`: on Windows `Path`
+  is `PATH` and a session variable replaces every spelling of its name, while on Linux
+  `http_proxy` and `HTTP_PROXY` both survive, as curl needs. The denylist matches any case on
+  every host, so `github_token` goes on both.
+- A subagent tool in a spec's `builtin_tools` or `allowed_tools` is dropped, not refused: the
+  session still starts, without it.
+- A Claude session, worker or brain, is ready when it answers `initialize` and `mcp_status`
+  reports `eileen` connected, not when it writes `system/init`, which CLI 2.1.316 writes only
+  after the first user line (`amend/worker-readiness`, #161 and its follow-up of 2026-11-07,
+  `type: amendment`). The harness component turns a worker's `start` into
+  `WorkerEvent::Ready { pid }`, or into `Refused` then `Exited` when `eileen` is not
+  connected, and the core binds on `Ready`; the brain's backend gives `BrainEvent::Ready` from
+  the same check, so `brain_events` stops mapping `Line::Init` to `Ready`. Every init is
+  checked for `eileen` connected and for a memory path other than the session's own folder
+  (any path while its writes are not `Native`); a failure kills the session at that line and
+  gives `Refused` then `Exited`, with no `Init` from that turn. The core starts a `Native`
+  session's job again once with memory off, fails any other refused job with the variant's
+  sentence, and holds a worker's `PreToolUse` until its session's `Init`. The `initialize`
+  reply carries the signed-in account, so it is checked and dropped, never logged or
+  recorded. One later WP3 pull request adds `Ready`, `Refused` and `WorkerRefusal` to
+  `eileen-contracts`, drops `pid` from `Init`, and changes the core's `worker_event` and the
+  simulator's worker sessions (`Ready` on `Start`, `Init` after the `Bind`) with their tests;
+  until it merges, a live job does not bind. The replayer (section 3.3.16, WP1) serves `Ready`
+  after a `Start`, `Init` after the `Bind` and a `Refused` with its `Exited` in place, and
+  D77's `NotesVersion` rides on `Ready`.
 
 ## Outcome
 

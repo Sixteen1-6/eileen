@@ -147,7 +147,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "Start or stop sending microphone audio to the speech process.",
+          "description": "The mute control: start or stop capturing the microphone. `false` stops the capture\nstream and empties the ring, so nothing captured before a mute is written to the speech\nprocess or replayed after it (invariant 9); the first audio frame after capture resumes\ncarries the break flag (decision D81).",
           "properties": {
             "set_capture": {
               "type": "boolean"
@@ -160,7 +160,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
-          "description": "Duck other audio by this many decibels (negative).",
+          "description": "Lower Eileen's own playback by this many decibels (negative), by the next output\ncallback (invariant 2). It never lowers other apps' audio: Windows' communications\nducking of them is opted out, and an approval pauses their media through SMTC instead.",
           "properties": {
             "duck": {
               "properties": {
@@ -762,6 +762,19 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "notify"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "To the machine profile's drivers (section 2.16).",
+          "properties": {
+            "machine": {
+              "$ref": "#/$defs/MachineCmd"
+            }
+          },
+          "required": [
+            "machine"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -847,6 +860,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "const": "notify",
           "description": "`Effect::Notify`.",
           "type": "string"
+        },
+        {
+          "const": "machine",
+          "description": "`Effect::Machine`.",
+          "type": "string"
         }
       ]
     },
@@ -855,7 +873,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "properties": {
         "at": {
           "$ref": "#/$defs/WallTime",
-          "description": "Wall-clock time when it was made."
+          "description": "Wall-clock time when it was made; on an input, when the input queue handed it to the core."
         },
         "body": {
           "$ref": "#/$defs/BusEvent",
@@ -867,10 +885,10 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         "mono": {
           "$ref": "#/$defs/MonoTime",
-          "description": "Monotonic time when it was made."
+          "description": "Monotonic time when it was made; on an input, when the input queue handed it to the core."
         },
         "seq": {
-          "description": "The core-wide replay order.",
+          "description": "The core-wide replay order; on an input, the runtime's input queue stamps it.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -890,7 +908,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "properties": {
         "at": {
           "$ref": "#/$defs/WallTime",
-          "description": "Wall-clock time when it was made."
+          "description": "Wall-clock time when it was made; on an input, when the input queue handed it to the core."
         },
         "body": {
           "$ref": "#/$defs/Effect",
@@ -902,10 +920,10 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         "mono": {
           "$ref": "#/$defs/MonoTime",
-          "description": "Monotonic time when it was made."
+          "description": "Monotonic time when it was made; on an input, when the input queue handed it to the core."
         },
         "seq": {
-          "description": "The core-wide replay order.",
+          "description": "The core-wide replay order; on an input, the runtime's input queue stamps it.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -925,7 +943,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "properties": {
         "at": {
           "$ref": "#/$defs/WallTime",
-          "description": "Wall-clock time when it was made."
+          "description": "Wall-clock time when it was made; on an input, when the input queue handed it to the core."
         },
         "body": {
           "$ref": "#/$defs/Input",
@@ -937,10 +955,10 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         "mono": {
           "$ref": "#/$defs/MonoTime",
-          "description": "Monotonic time when it was made."
+          "description": "Monotonic time when it was made; on an input, when the input queue handed it to the core."
         },
         "seq": {
-          "description": "The core-wide replay order.",
+          "description": "The core-wide replay order; on an input, the runtime's input queue stamps it.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -1264,6 +1282,19 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "timer"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "From the machine profile's drivers (section 2.16).",
+          "properties": {
+            "machine": {
+              "$ref": "#/$defs/MachineEvent"
+            }
+          },
+          "required": [
+            "machine"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -1325,6 +1356,128 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "const": "up",
           "description": "Released.",
           "type": "string"
+        }
+      ]
+    },
+    "MachineCmd": {
+      "description": "To the machine profile's drivers (section 2.16).",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Run these benchmarks: the runtime runs `DiskRead` and sends the other kinds to the\nspeech process.",
+          "properties": {
+            "bench": {
+              "properties": {
+                "kinds": {
+                  "description": "The kinds to run.",
+                  "items": {
+                    "$ref": "#/$defs/BenchKind"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "kinds"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "bench"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Write `machine\\plan.toml`, which `eileen doctor machine` reads with Eileen stopped.",
+          "properties": {
+            "write_plan": {
+              "$ref": "#/$defs/MachinePlan"
+            }
+          },
+          "required": [
+            "write_plan"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "MachineEvent": {
+      "description": "From the machine profile's drivers (section 2.16): the runtime, through `MachineProbe`, the\nhourly summaries and the speech process.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "The facts, at start before the brain starts, and after each change the OS reports.",
+          "properties": {
+            "facts": {
+              "$ref": "#/$defs/MachineFacts"
+            }
+          },
+          "required": [
+            "facts"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The usual memory, at start and after each hourly summary.",
+          "properties": {
+            "usual": {
+              "$ref": "#/$defs/UsualMemory"
+            }
+          },
+          "required": [
+            "usual"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Every 30 s.",
+          "properties": {
+            "load": {
+              "properties": {
+                "build_slot_held": {
+                  "description": "Whether a build slot lock is held.",
+                  "type": "boolean"
+                },
+                "cpu_busy_pct": {
+                  "description": "CPU busy since the last reading, percent.",
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "power": {
+                  "$ref": "#/$defs/PowerState",
+                  "description": "The power source and battery saver."
+                }
+              },
+              "required": [
+                "cpu_busy_pct",
+                "power",
+                "build_slot_held"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "load"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "After each benchmark, the runtime's own or the speech process's.",
+          "properties": {
+            "bench": {
+              "$ref": "#/$defs/MachineBench"
+            }
+          },
+          "required": [
+            "bench"
+          ],
+          "type": "object"
         }
       ]
     },

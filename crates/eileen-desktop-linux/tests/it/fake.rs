@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use eileen_dbus_linux::testing::{PrivateBus, serve};
 use eileen_desktop_linux::ObjectRef;
+use zbus::OwnedObjectPath;
 use zbus::fdo;
-use zbus::zvariant::OwnedObjectPath;
 
 /// The launcher's object on the session bus.
 const LAUNCHER: &str = "/org/a11y/bus";
@@ -64,7 +64,7 @@ struct Failure(&'static str);
 
 impl zbus::DBusError for Failure {
     fn create_reply(&self, msg: &zbus::message::Header<'_>) -> zbus::Result<zbus::Message> {
-        zbus::Message::error(msg, self.0)?.build(&())
+        zbus::Message::error(msg, self.0).build(&())
     }
 
     fn name(&self) -> zbus::names::ErrorName<'_> {
@@ -154,7 +154,9 @@ impl Session {
         let launcher = serve(&bus, "org.a11y.Bus", LAUNCHER, launcher).await;
         let (enabled, writes) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicU32::new(0)));
         let status = Status { enabled: Arc::clone(&enabled), writes: Arc::clone(&writes) };
-        assert!(launcher.object_server().at(LAUNCHER, status).await.unwrap(), "Status is served");
+        let added = launcher.object_server().at(LAUNCHER, status).await.unwrap();
+        // zbus hands an interface back when the path already has one of its name.
+        assert!(added.is_none(), "Status is served");
         let conn = bus.connect().await;
         Self { conn, address, enabled, writes, launcher, bus }
     }
@@ -461,7 +463,8 @@ impl App {
     /// An app with no objects yet on the bus at `address`, as a child process reaches the
     /// test's bus.
     pub(crate) async fn at(address: &str) -> Self {
-        let builder = zbus::connection::Builder::address(address).unwrap();
+        // zbus 6's builder reports an address it cannot use from `build`.
+        let builder = zbus::connection::Builder::address(address);
         Self { conn: builder.build().await.unwrap() }
     }
 
@@ -508,7 +511,7 @@ impl App {
             let selections = node.selections.clone();
             let content = Arc::new(Mutex::new(text));
             let text = Text { content: Arc::clone(&content), selections, reads, calls: text_uses };
-            assert!(server.at(path, text).await.unwrap(), "Text is served at {path}");
+            assert!(server.at(path, text).await.unwrap().is_none(), "Text is served at {path}");
             node.interfaces.push("org.a11y.atspi.Text".to_owned());
             if node.editable {
                 let writes = Arc::clone(&calls.text_writes);
@@ -534,10 +537,13 @@ impl App {
             node.interfaces.push("org.a11y.atspi.Value".to_owned());
         }
         if let Some(extents) = node.extents {
-            assert!(server.at(path, Component(extents)).await.unwrap(), "Component at {path}");
+            assert!(
+                server.at(path, Component(extents)).await.unwrap().is_none(),
+                "Component at {path}"
+            );
             node.interfaces.push("org.a11y.atspi.Component".to_owned());
         }
-        assert!(server.at(path, Object(node)).await.unwrap(), "{path} is served");
+        assert!(server.at(path, Object(node)).await.unwrap().is_none(), "{path} is served");
         calls
     }
 

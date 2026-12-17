@@ -1,0 +1,1 @@
+{"type":"agent_create_result","payload":{"requestId":"eileen-2","creationId":"eileen-00112233445566778899aabbccddeeff","state":"created","level":"native","agent":{"id":"a-9","name":"auth","engine":"codex","status":"active","sessionId":"","createdAt":"2026-12-13T02:00:00.000Z","starting":true}}}

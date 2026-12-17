@@ -17,8 +17,10 @@
 //! - Each app's process, as the bus's daemon knows it ([`Atspi::pid`]).
 //!
 //! An app's text is untrusted: it is sanitized and bounded before it leaves this module, and
-//! errors never carry it, not even an error name the app chose. Every call waits at most the
-//! connection's call timeout; past it, the call is [`DbusError::DeadlineExceeded`].
+//! errors never carry it, not even an error name the app chose ([`DbusError::from_app`], which
+//! the registry's answers go through too, since any process on the bus can take its name). Every
+//! call waits at most the connection's call timeout; past it, the call is
+//! [`DbusError::DeadlineExceeded`].
 
 mod act;
 mod bus;
@@ -36,7 +38,7 @@ use zbus::Connection;
 use zbus::fdo::DBusProxy;
 use zbus::names::OwnedUniqueName;
 use zbus::proxy::CacheProperties;
-use zbus::zvariant::{ObjectPath, OwnedObjectPath};
+use zbus::{ObjectPath, OwnedObjectPath};
 
 pub use self::bus::{accessibility_bus, toolkit_accessibility};
 pub use self::kinds::{Interfaces, Role, State, StateSet};
@@ -59,8 +61,6 @@ const REGISTRY: &str = "org.a11y.atspi.Registry";
 const ROOT: &str = "/org/a11y/atspi/accessible/root";
 /// The null reference's path, which names no object.
 const NULL: &str = "/org/a11y/atspi/null";
-/// The error an object answers for a method it does not have.
-const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
 /// The most characters of a name or an automation id kept.
 const NAME_CHARS: usize = 1_000;
 /// `ATSPI_COORD_TYPE_WINDOW`: coordinates from the top left of the object's window, the one
@@ -77,9 +77,6 @@ const TEXT: &str = "accessible text";
 const EXTENTS: &str = "accessible extents";
 /// What errors of a process id's read name.
 const PROCESS: &str = "app process";
-/// The detail of an error the callee answered by a name this client does not know, which is not
-/// kept.
-const APPS_OWN_ERROR: &str = "an error name the app chose";
 
 /// An accessible object: the unique name of its app's connection on the accessibility bus and
 /// its path there.
@@ -148,11 +145,10 @@ impl Atspi {
     /// reference [`ObjectRef::new`] refuses is left out. No registry on the bus is
     /// [`DbusError::Unavailable`]: nothing serves the desktop's tree.
     pub async fn applications(&self) -> Result<Vec<ObjectRef>, DbusError> {
-        let failed = |error: zbus::Error| failure(REGISTRY_CALL, &error);
+        let failed = |error: zbus::Error| DbusError::from_app(REGISTRY_CALL, &error);
         let registry = AccessibleProxy::builder(&self.conn)
             .destination(REGISTRY)
-            .and_then(|builder| builder.path(ROOT))
-            .map_err(failed)?
+            .path(ROOT)
             .cache_properties(CacheProperties::No)
             .build()
             .await
@@ -338,31 +334,21 @@ fn references(children: &[Reference]) -> Vec<ObjectRef> {
     children.iter().filter_map(|(bus, path)| ObjectRef::new(bus, path)).collect()
 }
 
-/// Whether `error` is an object's answer for a method it does not have.
+/// Whether `error` is an object's answer for a method it does not have,
+/// `org.freedesktop.DBus.Error.UnknownMethod`. zbus reads a reply whose name its `fdo` module
+/// defines, as this one, as `Error::FDO`.
 fn unknown_method(error: &zbus::Error) -> bool {
-    matches!(error, zbus::Error::MethodError(name, ..) if name.as_str() == UNKNOWN_METHOD)
+    matches!(error, zbus::Error::FDO(fdo) if matches!(**fdo, zbus::fdo::Error::UnknownMethod(_)))
 }
 
-/// What a failed call on the accessibility bus means: [`DbusError::from_zbus`]'s answer, without
-/// an error name the callee chose. Any process on the bus can answer with any name, and one
-/// [`DbusError::from_error_name`] does not know would be [`DbusError::Invalid`]'s detail, that
-/// process's own text; the detail says only where it came from.
-fn failure(what: &'static str, error: &zbus::Error) -> DbusError {
-    let failure = DbusError::from_zbus(what, error);
-    let named_by_callee = matches!(error, zbus::Error::MethodError(..));
-    if named_by_callee && matches!(failure, DbusError::Invalid { .. }) {
-        return DbusError::Invalid { what, detail: APPS_OWN_ERROR.to_owned() };
-    }
-    failure
-}
-
-/// What a failed call at an app's object means, as [`failure`] says. The bus answers a call to a
-/// unique name that nothing holds with `ServiceUnknown`, which [`DbusError::from_zbus`] makes
-/// [`DbusError::Unavailable`]; here that is the app gone, so the object is
-/// [`DbusError::NotFound`], as one the app does not serve is. `Unavailable` is kept for what is
-/// not there at all: no launcher, no accessibility bus, no registry.
+/// What a failed call at an app's object means, as [`DbusError::from_app`] says, which keeps no
+/// error name the app chose. The bus answers a call to a unique name that nothing holds with
+/// `ServiceUnknown`, which [`DbusError::from_zbus`] makes [`DbusError::Unavailable`]; here that
+/// is the app gone, so the object is [`DbusError::NotFound`], as one the app does not serve is.
+/// `Unavailable` is kept for what is not there at all: no launcher, no accessibility bus, no
+/// registry.
 fn object_failure(what: &'static str, error: &zbus::Error) -> DbusError {
-    let failure = failure(what, error);
+    let failure = DbusError::from_app(what, error);
     if let DbusError::Unavailable { what } = failure {
         return DbusError::NotFound { what };
     }

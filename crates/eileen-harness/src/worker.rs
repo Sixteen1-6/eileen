@@ -1,12 +1,21 @@
 //! Worker drivers (section 3.3.8): one session of a vendor CLI that runs one job at a time.
+//! Claude's is built ([`ClaudeWorker`]); Codex and ACP are designed slots.
 
+pub(crate) mod claude;
+
+use std::collections::VecDeque;
 use std::future::{Future, ready};
+use std::sync::Arc;
 
-use eileen_contracts::harness::{JobBinding, SessionSpec, WorkerCmd, WorkerEvent};
+use eileen_contracts::harness::{JobBinding, SessionSpec, WorkerCmd, WorkerEvent, WorkerRefusal};
 use eileen_contracts::ids::WorkerSessionId;
 use eileen_contracts::jobs::Route;
 use eileen_contracts::speech::LanguageSupport;
+use eileen_trace::Redactor;
 
+use self::claude::{ClaudeSession, Output};
+use crate::session::endpoints::StartError;
+use crate::stream::{self, Line};
 use crate::{DriverError, HarnessConfig};
 
 /// A vendor CLI that runs worker sessions.
@@ -15,7 +24,7 @@ pub trait WorkerDriver: Send {
     fn route(&self) -> Route;
     /// The languages its resolved model handles.
     fn languages(&self) -> LanguageSupport;
-    /// Spawns a session (pooled, or for one job) and waits for its init event.
+    /// Spawns a session (pooled, or for one job) and waits until it is ready for its job.
     fn start(
         &mut self,
         spec: SessionSpec,
@@ -23,25 +32,185 @@ pub trait WorkerDriver: Send {
     /// Gives a started session its job: the first user turn.
     fn bind(&mut self, binding: JobBinding)
     -> impl Future<Output = Result<(), DriverError>> + Send;
-    /// Sends a command to the session.
+    /// Sends a command to the session. For Claude, sending `Start` reports the start result
+    /// through `next_event`. Calling `start` directly returns the result instead.
     fn send(&mut self, cmd: WorkerCmd) -> impl Future<Output = Result<(), DriverError>> + Send;
     /// The next event; `None` once the session has ended and every event was delivered.
+    /// Cancel-safe: a call dropped before it answers (in a `select!`, say) loses no event and
+    /// no part of a line.
     fn next_event(&mut self) -> impl Future<Output = Option<WorkerEvent>> + Send;
 }
 
-/// A started session, as its init event described it.
+/// A session ready for its job. The vendor's id for it and the model it resolved come with
+/// its first turn's `WorkerEvent::Init`, which the CLI writes only after the first user line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerSession {
     /// Eileen's id for the session.
     pub session: WorkerSessionId,
-    /// The vendor's own id for it.
-    pub vendor_session: String,
-    /// The resolved model id it runs.
-    pub model: String,
+    /// The process id of the CLI.
+    pub pid: u32,
 }
 
-/// Declares a worker driver whose every call answers `$error`: `NotBuilt` for the route v0.1
-/// builds, until WP3 builds it, and `RouteUnavailable` for a designed slot.
+/// The Claude worker driver, one session at a time.
+#[derive(Debug)]
+pub struct ClaudeWorker {
+    cfg: HarnessConfig,
+    redactor: Arc<Redactor>,
+    cli: ClaudeSession,
+    bound: bool,
+    gave_init: bool,
+    /// One start result (at most two events) or one stdout line's blocks, drained before
+    /// the next line is read.
+    pending: VecDeque<WorkerEvent>,
+}
+
+impl ClaudeWorker {
+    /// A driver with no session yet. Each session registers its tokens with the shared
+    /// redactor until its last stderr line is logged.
+    #[must_use]
+    pub const fn new(cfg: HarnessConfig, redactor: Arc<Redactor>) -> Self {
+        Self {
+            cfg,
+            redactor,
+            cli: ClaudeSession::new(),
+            bound: false,
+            gave_init: false,
+            pending: VecDeque::new(),
+        }
+    }
+}
+
+impl WorkerDriver for ClaudeWorker {
+    fn route(&self) -> Route {
+        Route::Claude
+    }
+
+    fn languages(&self) -> LanguageSupport {
+        LanguageSupport::Any
+    }
+
+    async fn start(&mut self, spec: SessionSpec) -> Result<WorkerSession, DriverError> {
+        // Clear both stores together before validation. A duplicate start against a running
+        // session leaves that session untouched.
+        if !self.cli.running() {
+            self.cli.discard_exit().await;
+            self.pending.clear();
+        }
+        let pid = self.cli.start(&spec, &self.cfg, &self.redactor).await?;
+        self.bound = false;
+        self.gave_init = false;
+        Ok(WorkerSession { session: spec.session, pid })
+    }
+
+    async fn bind(&mut self, binding: JobBinding) -> Result<(), DriverError> {
+        if !self.cli.running() {
+            return Err(DriverError::NoSession);
+        }
+        if self.bound {
+            return Err(DriverError::AlreadyBound);
+        }
+        self.cli.prompt(&first_turn(&binding)?).await?;
+        self.bound = true;
+        Ok(())
+    }
+
+    async fn send(&mut self, cmd: WorkerCmd) -> Result<(), DriverError> {
+        match cmd {
+            WorkerCmd::Start(spec) => {
+                // A duplicate command must not report the live worker as having exited.
+                match self.start(*spec).await {
+                    Ok(session) => self.pending.push_back(WorkerEvent::Ready { pid: session.pid }),
+                    Err(DriverError::AlreadyStarted) => return Err(DriverError::AlreadyStarted),
+                    Err(error) => self.pending.extend(StartError::Driver(error).events()),
+                }
+                Ok(())
+            }
+            WorkerCmd::Bind(binding) => self.bind(binding).await,
+            WorkerCmd::Prompt { text } => {
+                if !self.cli.running() {
+                    return Err(DriverError::NoSession);
+                }
+                if !self.bound {
+                    return Err(DriverError::NotBound);
+                }
+                self.cli.prompt(&text).await
+            }
+            WorkerCmd::Interrupt => self.cli.interrupt().await,
+            WorkerCmd::Cancel => {
+                self.cli.kill().await;
+                Ok(())
+            }
+            WorkerCmd::Recycle => Err(DriverError::Unsupported { command: "recycle" }),
+            WorkerCmd::RemoveWorktree => {
+                Err(DriverError::Unsupported { command: "remove_worktree" })
+            }
+            WorkerCmd::RestoreSnapshot { .. } => {
+                Err(DriverError::Unsupported { command: "restore_snapshot" })
+            }
+        }
+    }
+
+    async fn next_event(&mut self) -> Option<WorkerEvent> {
+        loop {
+            if let Some(event) = self.pending.pop_front() {
+                return Some(event);
+            }
+            match self.cli.next(&self.redactor, None).await? {
+                Output::Exited { code } => return Some(WorkerEvent::Exited { code }),
+                Output::Refused(reason) => return Some(WorkerEvent::Refused { reason }),
+                Output::Line(line) => {
+                    if matches!(line, Line::Init(_)) {
+                        if self.gave_init {
+                            continue;
+                        }
+                        self.gave_init = true;
+                    }
+                    self.pending.extend(stream::worker_events(line));
+                }
+            }
+        }
+    }
+}
+
+/// The first turn gives the task, any skill and the facts block (sections 2.10 and 3.3.8).
+/// Calling a skill outside the snapshot would mark the trajectory `snapshot_tampered`.
+/// In that case the turn carries the steps inline and names the skill as their source.
+fn first_turn(binding: &JobBinding) -> Result<String, DriverError> {
+    let mut text = binding.task.clone();
+    match (&binding.skill, &binding.inline_skill) {
+        (Some(skill), None) => {
+            text.push_str("\n\nFollow skill eileen-learned:");
+            text.push_str(skill.id.as_str());
+        }
+        (Some(skill), Some(inline)) => {
+            text.push_str("\n\nFollow these steps (Eileen skill ");
+            text.push_str(skill.id.as_str());
+            text.push_str("):\n\n");
+            text.push_str(inline);
+        }
+        (None, Some(_)) => return Err(DriverError::UnnamedInlineSkill),
+        (None, None) => {}
+    }
+    if !binding.facts.is_empty() {
+        text.push_str("\n\nFacts:");
+        for fact in &binding.facts {
+            text.push_str("\n- ");
+            text.push_str(fact);
+        }
+    }
+    Ok(text)
+}
+
+/// The error a worker's refusal is logged with.
+const fn refusal_error(refusal: WorkerRefusal) -> DriverError {
+    match refusal {
+        WorkerRefusal::EileenNotConnected => DriverError::EileenNotConnected,
+        WorkerRefusal::MemoryPathReported => DriverError::MemoryPathReported,
+    }
+}
+
+/// Declares a worker driver for a designed slot, whose every call answers `$error`
+/// (`RouteUnavailable`).
 macro_rules! stub_worker {
     ($(#[$doc:meta])* $name:ident, $route:expr, $languages:expr, $error:expr) => {
         $(#[$doc])*
@@ -86,14 +255,6 @@ macro_rules! stub_worker {
 }
 
 stub_worker!(
-    /// The Claude worker: `claude -p` in stream-json. A stub until WP3 builds it.
-    ClaudeWorker,
-    Route::Claude,
-    LanguageSupport::Any,
-    DriverError::NotBuilt { route: Route::Claude }
-);
-
-stub_worker!(
     /// The Codex app-server worker, a designed slot.
     CodexWorker,
     Route::Codex,
@@ -112,8 +273,8 @@ stub_worker!(
 /// Every worker driver, dispatched by variant.
 #[derive(Debug)]
 pub enum AnyWorker {
-    /// Claude.
-    Claude(ClaudeWorker),
+    /// Claude, boxed: its session and config make it far larger than the designed slots.
+    Claude(Box<ClaudeWorker>),
     /// The Codex app server.
     Codex(CodexWorker),
     /// An ACP agent.
@@ -171,15 +332,16 @@ impl WorkerDriver for AnyWorker {
 }
 
 /// The worker driver for `route`; `RouteUnavailable` unless v0.1 builds it, which is Claude
-/// alone.
-#[expect(
-    clippy::missing_const_for_fn,
-    clippy::trivially_copy_pass_by_ref,
-    reason = "the stub's body and section 3.3.8's signature; WP3 locates the CLI here"
-)]
-pub fn worker_for(route: Route, _cfg: &HarnessConfig) -> Result<AnyWorker, DriverError> {
+/// alone. Claude's runs `cfg.claude_exe` and redacts with `redactor`, the process's own.
+pub fn worker_for(
+    route: Route,
+    cfg: &HarnessConfig,
+    redactor: &Arc<Redactor>,
+) -> Result<AnyWorker, DriverError> {
     match route {
-        Route::Claude => Ok(AnyWorker::Claude(ClaudeWorker)),
+        Route::Claude => {
+            Ok(AnyWorker::Claude(Box::new(ClaudeWorker::new(cfg.clone(), Arc::clone(redactor)))))
+        }
         Route::Codex | Route::Grok | Route::DeepSeek | Route::Local => {
             Err(DriverError::RouteUnavailable { route })
         }

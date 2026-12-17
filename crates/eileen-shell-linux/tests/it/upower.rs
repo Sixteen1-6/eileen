@@ -10,14 +10,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use eileen_contracts::machine::PowerState;
 use eileen_dbus_linux::testing::{PrivateBus, next_message, nothing_ready, round_trip, serve};
 use eileen_dbus_linux::{Names, owner_changes};
-use eileen_shell_linux::facts::PowerState;
 use eileen_shell_linux::{LinuxPower, PowerChanges, PowerDaemon, PowerReading};
 use zbus::message::{Flags, Type as MessageType};
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Str};
 use zbus::{Message, MessageStream};
+use zbus::{OwnedObjectPath, OwnedVariant, Str};
 
 const ROOT: &str = "/org/freedesktop/UPower";
 const AC: &str = "/org/freedesktop/UPower/devices/line_power_AC";
@@ -28,8 +28,8 @@ const PROFILES: &str = "/org/freedesktop/UPower/PowerProfiles";
 const LEGACY: &str = "/net/hadess/PowerProfiles";
 
 // The daemons' bus names.
-const UPOWER_NAME: &str = "org.freedesktop.UPower";
-const PROFILES_NAME: &str = "org.freedesktop.UPower.PowerProfiles";
+pub(super) const UPOWER_NAME: &str = "org.freedesktop.UPower";
+pub(super) const PROFILES_NAME: &str = "org.freedesktop.UPower.PowerProfiles";
 const LEGACY_NAME: &str = "net.hadess.PowerProfiles";
 
 // UPower's device types and states, as its documentation numbers them.
@@ -126,18 +126,18 @@ fn device(kind: u32, power_supply: bool, is_present: bool, serials: &Arc<AtomicU
 
 /// A profiles daemon's object: the active profile and each hold's profile and program.
 #[derive(Clone)]
-struct Profiles {
+pub(super) struct Profiles {
     active: &'static str,
     holds: Vec<(&'static str, &'static str)>,
 }
 
 impl Profiles {
-    fn active(active: &'static str) -> Self {
+    pub(super) fn active(active: &'static str) -> Self {
         Self { active, holds: Vec::new() }
     }
 
-    fn holds(&self) -> Vec<HashMap<String, OwnedValue>> {
-        let text = |text: &str| OwnedValue::from(Str::from(text.to_owned()));
+    fn holds(&self) -> Vec<HashMap<String, OwnedVariant>> {
+        let text = |text: &str| OwnedVariant::from(Str::from(text.to_owned()));
         self.holds
             .iter()
             .map(|(profile, program)| {
@@ -162,7 +162,7 @@ impl CurrentProfiles {
     }
 
     #[zbus(property)]
-    fn active_profile_holds(&self) -> Vec<HashMap<String, OwnedValue>> {
+    fn active_profile_holds(&self) -> Vec<HashMap<String, OwnedVariant>> {
         self.0.holds()
     }
 }
@@ -178,7 +178,7 @@ impl LegacyProfiles {
     }
 
     #[zbus(property)]
-    fn active_profile_holds(&self) -> Vec<HashMap<String, OwnedValue>> {
+    fn active_profile_holds(&self) -> Vec<HashMap<String, OwnedVariant>> {
         self.0.holds()
     }
 }
@@ -210,7 +210,10 @@ async fn upower(
 
 /// A laptop's `UPower`: line power, its battery and a wireless mouse's battery, which `UPower`
 /// types as a battery but not a power supply. The counter counts reads of any `Serial`.
-async fn laptop(bus: &PrivateBus, on_battery: bool) -> (zbus::Connection, Arc<AtomicU32>) {
+pub(super) async fn laptop(
+    bus: &PrivateBus,
+    on_battery: bool,
+) -> (zbus::Connection, Arc<AtomicU32>) {
     let serials = Arc::new(AtomicU32::new(0));
     let mut battery = device(BATTERY, true, true, &serials);
     if !on_battery {
@@ -225,13 +228,27 @@ async fn laptop(bus: &PrivateBus, on_battery: bool) -> (zbus::Connection, Arc<At
 }
 
 /// The profiles daemon under its current name.
-async fn current(bus: &PrivateBus, profiles: Profiles) -> zbus::Connection {
+pub(super) async fn current(bus: &PrivateBus, profiles: Profiles) -> zbus::Connection {
     serve(bus, PROFILES_NAME, PROFILES, CurrentProfiles(profiles)).await
 }
 
 /// The profiles daemon under its legacy name only, as before power-profiles-daemon 0.20.
 async fn legacy(bus: &PrivateBus, profiles: Profiles) -> zbus::Connection {
     serve(bus, LEGACY_NAME, LEGACY, LegacyProfiles(profiles)).await
+}
+
+/// Sets `OnBattery` on `service`, a fake `UPower` from [`laptop`], and signals the change.
+pub(super) async fn set_on_battery(service: &zbus::Connection, on_battery: bool) {
+    let root = service.object_server().interface::<_, FakeUPower>(ROOT).await.unwrap();
+    root.get_mut().await.on_battery = on_battery;
+    root.get().await.on_battery_changed(root.signal_emitter()).await.unwrap();
+}
+
+/// Sets the active profile of `service`, a fake from [`current`], and signals the change.
+pub(super) async fn set_profile(service: &zbus::Connection, active: &'static str) {
+    let object = service.object_server().interface::<_, CurrentProfiles>(PROFILES).await.unwrap();
+    object.get_mut().await.0.active = active;
+    object.get().await.active_profile_changed(object.signal_emitter()).await.unwrap();
 }
 
 /// A reading of `bus` through a new connection.
@@ -607,7 +624,6 @@ impl Unstartable {
         while let Some(message) = eileen_dbus_linux::next(&mut self.calls).await {
             if message.message_type() == MessageType::MethodCall {
                 let reply = Message::error(&message.header(), self.error)
-                    .unwrap()
                     .build(&("the unit or program, in the bus's own words",))
                     .unwrap();
                 self.connection.send(&reply).await.unwrap();
@@ -618,13 +634,7 @@ impl Unstartable {
 
 /// A connection on `bus` that owns `name` and serves nothing, so it answers no call.
 async fn owner(bus: &PrivateBus, name: &'static str) -> zbus::Connection {
-    zbus::connection::Builder::address(bus.address())
-        .unwrap()
-        .name(name)
-        .unwrap()
-        .build()
-        .await
-        .unwrap()
+    zbus::connection::Builder::address(bus.address()).name(name).build().await.unwrap()
 }
 
 // What the bus answers when it could not start a daemon: systemd's errors for a masked unit and
@@ -727,7 +737,7 @@ async fn a_daemon_that_does_not_answer_in_time_is_named_so() {
 }
 
 /// The stream of the power facts on `client`'s bus.
-async fn follow(client: &zbus::Connection) -> PowerChanges {
+pub(super) async fn follow(client: &zbus::Connection) -> PowerChanges {
     LinuxPower::new(client).changes().await.unwrap()
 }
 
@@ -999,7 +1009,7 @@ fn made(seen: &[Message]) -> Vec<String> {
 fn may_start_a_daemon(call: &Message) -> bool {
     let header = call.header();
     let to = header.destination().map(|name| name.as_str().to_owned()).unwrap_or_default();
-    let flagged = header.primary().flags().contains(Flags::NoAutoStart);
+    let flagged = header.primary().flags().contains(Flags::NO_AUTO_START);
     !flagged && !to.starts_with(':') && to != "org.freedesktop.DBus"
 }
 
