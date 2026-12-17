@@ -9,9 +9,9 @@
 //!   from the power facts over D-Bus ([`LinuxPower`], [`PowerChanges`]) and the kernel's uevents;
 //!   the zone's offsets from `/etc/localtime` ([`zone`]); `SystemMemory` for [`LinuxSystemMemory`]:
 //!   available memory, commit headroom, major faults and the largest process outside Eileen's tree.
-//! - `PathProbe` for [`LinuxPathProbe`]: paths as Linux writes them, walked from `/` one component
-//!   at a time under the mount rules of `/proc/self/mountinfo`, a file's names across its mounts,
-//!   and a desktop entry's target (the trait's docs say Windows' paths and `.lnk` files).
+//! - `PathProbe` for [`LinuxPathProbe`]: paths as Linux writes them, walked from `/` under the
+//!   mount rules of `mountinfo`, a file's names, a desktop entry's target and a file type's
+//!   default application under [`XdgFolders`] (the trait's docs say Windows' forms of each).
 //! - `ShellHost` for [`LinuxShell`] and `SecretStore` for [`LinuxSecretStore`], whose D-Bus calls
 //!   run on `eileen-dbus-linux`'s `Bridge`, and their clients: the XDG autostart entry
 //!   ([`set_run_at_sign_in`]), the lock state over logind ([`SessionLock`]), keeping the session
@@ -36,7 +36,7 @@
 //!   [`Notifier::notify`], binds shortcuts only in [`ShortcutsSession::bind`], shows the tray only
 //!   from `set_tray` and changes secrets only in `LinuxSecretStore`'s `set` and `delete`. It starts
 //!   no process itself (a call may let the bus start a service), never needs elevation, and the
-//!   path probe walks with `O_PATH` and reads desktop entries alone.
+//!   path probe walks with `O_PATH` and reads regular files alone.
 //! - An unreadable fact is named in `degraded`, left at its unknown value, never a real zero. No
 //!   entry or error holds a user's or a fixture's path, only the fixed system file it names.
 //! - It never reads a serial-number file, user names or accounts, and never keeps the machine's
@@ -57,8 +57,8 @@
 //! - Fast command: `cargo nextest run -p eileen-shell-linux`.
 //! - Layers: unit and property tests of each parser and rule (zone files in `tests/fixtures/`); the
 //!   fuzz targets of `fuzz_entry`, whose seed corpora replay as tests; nine fixture machines (WP0's
-//!   three), live tests of this machine, and the autostart entry, the zone and the path probe (with
-//!   recorded `mountinfo`) over real trees a guard removes. D-Bus clients run in paused time on
+//!   three), live tests of this machine, and the autostart entry, zone and path probe (recorded
+//!   `mountinfo`, XDG folders) over real trees a guard removes. D-Bus clients run in paused time on
 //!   fakes on `eileen-dbus-linux`'s private bus (`private-bus`, tests only), and [`LinuxShell`],
 //!   its `ShellHost` suite (also on the fake), `watch`, [`LinuxSecretStore`] and [`component()`] on
 //!   a bridge to it; the desktop lane runs the first three on real buses, the facts within 200 ms.
@@ -129,7 +129,7 @@ pub use notifications::{
     NotificationCapabilities, NotificationCloseReason, NotificationEvent, NotificationEvents,
     NotificationId, NotificationServer, NotificationServerInfo, Notifier, NotifierSettings,
 };
-pub use paths::LinuxPathProbe;
+pub use paths::{LinuxPathProbe, XdgFolders};
 pub use pressure::{LinuxSystemMemory, MIN_RATE_INTERVAL_MS};
 pub use probe::{LinuxMachineProbe, default_data_dir};
 pub use root::SysRoot;
