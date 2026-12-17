@@ -534,7 +534,8 @@ the user's later changes, on 2026-12-13. Still open:
   in the trait and keep `DEFAULT_DEADLINE`. `bounded::OneRead` (#307, moved from
   `eileen-shell-linux` into `eileen-dbus-linux` by `wp10/bounded-one-read`) runs one read of a
   kind at a time in place of a pool, for the machine's facts, the load's power read and
-  `LinuxRecent`'s three reads; the opener's checks are the next to take it (the #66 point below).
+  `LinuxRecent`'s three reads; the opener's checks are the next to be capped (the #66 point
+  below).
 - `MachineProbe` (#307): `watch` reports no `Displays` yet, which needs the DRM
   connectors' uevents (a netlink reader) or GNOME's `MonitorsChanged` on
   `org.gnome.Mutter.DisplayConfig`; `facts` and `load` read the power state from sysfs, which
@@ -715,8 +716,10 @@ the user's later changes, on 2026-12-13. Still open:
 - From #66: the index's app names are a desktop entry's text, unsanitized; the threads that hung
   checks keep are capped only where the caller gives a pool, which the opener `LinuxApps` makes
   per call does not take (`LinuxRecent` keeps one per kind of read since
-  `wp10/bounded-one-read`; the opener is the next, through `bounded::OneRead`, once
-  `wp10/open-portal-close`, which changes `open.rs`, merges); the opener's calls before its wait
+  `wp10/bounded-one-read`). The opener is the next, once `wp10/open-portal-close`, which changes
+  `open.rs`, merges: its checks are awaited inside bridge jobs, where `bounded::OneRead`'s
+  blocking wait would stall the bridge's thread, so it needs a form of `OneRead` that waits
+  asynchronously, for a read's end and for its answer. The opener's calls before its wait
   each keep the method timeout, so a slow one can still let the bridge's deadline end the call
   with the portal's request left open; and which process ID a Flatpak app's `Activate` reply
   carries is yet to be measured on Ubuntu 26.04.

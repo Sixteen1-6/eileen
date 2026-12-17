@@ -23,6 +23,8 @@
 //!   it ends reads anew.
 //! - Calls of one kind wait for each other even when no read hangs: a slow read delays the next
 //!   call of its kind, out of that call's deadline.
+//! - Every call here blocks its caller's thread until the answer or the deadline, so none is for
+//!   a bridge job or other async code: on the bridge's one thread it would stall every call.
 
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
