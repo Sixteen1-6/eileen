@@ -1179,7 +1179,7 @@ need one are unchecked. Two more are WP0's, what the trait leaves open:
 | Finding | What the suites found | Suggested |
 |---|---|---|
 | CS13 | `RecentSources::thumbnail` takes no deadline in `eileen-platform`, though BUILD.md section 3.4 gives it the caller's (`thumbnail(&self, item, edge_px, deadline)`, "Reads the file or the thumbnail cache, both possibly on another machine"), and `FakeRecentSources` keeps no simulated time, where section 3.4 has the fakes of these methods keep it on `eileen-stdx`'s `ManualClock` "so a test can answer within a deadline or pass one without sleeping". `LinuxRecent` bounds the reads at `eileen-dbus-linux`'s `DEFAULT_DEADLINE` itself. So the two deadline cases keep the implementation's own deadline, and the held one is unchecked on the fake, as it is on both Linux stages, which cannot hold a read | The trait takes the caller's `Deadline` as section 3.4 writes it (the owner's #77 changes the signatures), and `FakeRecentSources` keeps simulated time, so the held case passes a short deadline on the fake. Until then, `FIXME(CS13)` |
-| CS14 | `RecentSources::thumbnail`'s doc, "The shell's thumbnail of `item`", does not say what an item that names no file answers, a file deleted since `recent` listed it or a path where none ever was: none, as the `Option` gives an item without a thumbnail, or `NotFound`, as `PlatformError::NotFound` reads ("the window, element, app or file is gone or never existed"). Nor does it say whether an item `recent` did not list has a thumbnail. `LinuxRecent` answers none for the first, since the Thumbnail Managing Standard reads no thumbnail of a file its reader cannot read, and the cache's thumbnail of any path for the second; `FakeRecentSources` none for both | The doc says which for each, and that the thumbnail keeps the shell's shape, which the shape case reads from "on its longer side". Until then the case takes none or `NotFound` for an item that names no file, and no case asks for the thumbnail of an item `recent` did not list |
+| CS14 | `RecentSources::thumbnail`'s doc, "The shell's thumbnail of `item`", does not say what an item that names no file answers, a file deleted since `recent` listed it or a path where none ever was: none, as the `Option` gives an item without a thumbnail, or `NotFound`, as `PlatformError::NotFound` reads ("the window, element, app or file is gone or never existed"). Nor does it say whether an item `recent` did not list has a thumbnail. `LinuxRecent` answers none for the first, since the Thumbnail Managing Standard reads no thumbnail of a file its reader cannot read, and the cache's thumbnail of any path for the second; `FakeRecentSources` none for both | The doc says which for each, and that the thumbnail keeps the shell's shape, which the shape case reads from "on its longer side". Until then the case takes none or `NotFound` for an item that names no file, a path where no file ever was among them, which `recent` never listed and which is judged only as none or `NotFound`; no case asks for the thumbnail of an unlisted item that names an existing file whose thumbnail the cache keeps |
 
 For WP2, from building the Linux forms of the pipes on `main` (`wp10/ipc-linux-pipes`, D86),
 on the interface #213 and #438 merged with: what the code shows of the points above, and two
@@ -1844,8 +1844,10 @@ since #232.
   fake or the trait's doc, not a case to bend.
 - Consequences: Until the move, the Windows and macOS implementations cannot run the suites, and
   the two `verdict.rs` copies stay equal by a test. A trait rule the docs leave open (CS3) has no
-  case until WP0 writes it down; a rule another doc of `eileen-platform` sets and the trait's doc
-  does not repeat (`PlatformError::NotFound`, CS1) has its case, which cites that doc.
+  case until WP0 writes it down, but where the docs allow more than one answer, its case takes each
+  (CS14: the thumbnail of an item that names no file, the path no file ever was included, is none
+  or `NotFound`); a rule another doc of `eileen-platform` sets and the trait's doc does not
+  repeat (`PlatformError::NotFound`, CS1) has its case, which cites that doc.
 - Source: #299 (`wp10/conformance-suites`), `wp10/conformance-machine`, #452
   (`wp10/conformance-apps-recent`) and `wp10/conformance-recent-thumbnail`; BUILD.md sections
   3.4, 6.12 and 6.14; LINUX.md section 6.
