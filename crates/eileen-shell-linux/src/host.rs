@@ -93,6 +93,16 @@
 //!   `Unavailable`, its shortcut not taken, and the holder waits on for the name's next owner.
 //!   Each new session registers the app again, the new portal's first call from the holder's
 //!   connection, since the registry lives in the portal's process.
+//! - It follows GNOME's and KDE's backend names too (`org.freedesktop.impl.portal.desktop`'s
+//!   `gnome` and `kde`). The portal keeps a session whose backend restarted, dead, and tells no
+//!   one, so when either name loses its owner, whether another takes it or none does, the
+//!   holder releases a dictation key still down and closes the dead session, and binds again
+//!   in a new session what the old one held or was binding, once per restart and within the
+//!   same bounds. The sink hears the bind's answer, with no `ShortcutsRefused` before it. The
+//!   new session's call lets the bus start a backend that has gone. When that call finds no
+//!   portal either, as when the portal went with its backend, the sink hears `ShortcutsRefused`
+//!   with `Unavailable` and the holder waits for the name's next owner, as when the portal
+//!   alone goes, whichever of the two changes it heard first.
 //! - The holder ends when the [`LinuxShell`] drops, which closes the session and the
 //!   connection and ends each `watch_input`'s events, or when the portal closes the session;
 //!   the next call then starts a new holder.
@@ -147,8 +157,9 @@
 //!   A portal that restarts while a bind's dialog is up leaves that dialog to GNOME Settings,
 //!   which stores an accept there, and the new session's bind shows a dialog again for the
 //!   shortcuts not stored yet.
-//! - Only the portal's own name is followed: a restart of the desktop's backend alone
-//!   (`xdg-desktop-portal-gnome`), which keeps that name where it was, is not seen here.
+//! - Of the backends, only GNOME's and KDE's are followed: a restart of another that serves
+//!   `GlobalShortcuts`, such as Hyprland's, is not seen here. The portal names no session's
+//!   backend, so a restart of either just before a session opens binds the set once more.
 //! - A tray choice may not come from a person, as [`LinuxShellEvent::TrayChoice`] says.
 //! - A watcher that never answers keeps its registration under way for the holder connection's
 //!   method timeout, and each `set_tray` meanwhile spends half its deadline before it answers
