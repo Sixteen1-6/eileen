@@ -29,9 +29,14 @@ recorded here with its evidence when it holds:
   `ubuntu-24.04` and `ubuntu-26.04`; a `SystemMemory` sample that matches recorded `/proc`
   fixtures exactly and a live reading within the kernel's own figures; machine facts read in
   under 200 ms, BUILD.md section 2.16's budget, on a real Ubuntu desktop.
-- **L1.** Each D-Bus backend passes its trait's conformance suite against a fake service in CI
-  and against the real service on Ubuntu 26.04. No conformance suite exists yet; LINUX.md section
-  6 proposes one per trait.
+- **L1.** Each D-Bus backend passes its trait's conformance suite against a fake service in CI and
+  against the real service on Ubuntu 26.04. Partly met since #299 (`wp10/conformance-suites`),
+  which adds the first suites (LINUX.md section 6): `LinuxMedia` passes the `MediaSessions` suite,
+  and `LinuxShell` the `ShellHost` suite's toast, keep-awake and lock cases, against fake services
+  in CI's `logic-linux`. Their cases against the desktop lane's real services on Ubuntu 26.04 are
+  written and wait for that pull request's `Linux desktop` run; this line names the run once it
+  passes, and until then the real-service half is pending. `Apps`, `RecentSources`,
+  `SystemMemory`, `MachineProbe` and `SecretStore` have none yet.
 - **L2.** S1-L on Ubuntu 26.04: the real microphone and speakers, mute and tray, one fast-path
   command, one barge-in, one brain answer and one Claude job, with latencies recorded.
 - **L3.** LINUX.md section 7 names its builds (`.deb`, then Flatpak; the Linux fleet; the Linux
@@ -141,6 +146,11 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   where every path that needs a probe is `Unknown` until a probe is wired) and 4 (the
   `linux_mountinfo` invariants cover the parser's new fields, and a new seed replays in
   `it::fuzz_corpus`), and closes neither.
+- `wp10/conformance-suites`, #299 (feature): the conformance suites of `MediaSessions` and of
+  `ShellHost`'s toasts, keep-awake and lock state, on each trait's fake and on the Linux backends
+  over the private bus, with cases for the desktop lane's real services awaiting their first run;
+  a control of a media player that is not on the bus answers `NotFound`. It advances BUILD.md 6.12
+  acceptance 2 from open to partial (Acceptance records, below).
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -492,6 +502,13 @@ the user's later changes, on 2026-12-13. Still open:
   asks for the players' names and owners one call at a time before it reads them (`LinuxMedia`'s
   doc). The watch reports in the order its reads started, so a player that never answers holds
   back the reports of the players behind it, whose reads go on, until its one bound.
+- The conformance suites (#299): they live in the `-linux` crates' tests until WP0 takes them into
+  `eileen-platform` (CS4 below); `ShellHost`'s `register_hotkey`, `watch_input`, `set_tray` and
+  `set_run_at_sign_in` have no cases yet, the first three needing a consent dialog or a tray
+  watcher the lane's session lacks; the lane checks no display hold, since nothing in its session
+  owns `org.freedesktop.ScreenSaver`; and the unsubscribe case judges what a dropped
+  subscription's sink took by the time a second subscriber had the change, so a break shows unless
+  the dropped watch lags the kept one.
 - From #66: the index's app names are a desktop entry's text, unsanitized; the threads that hung
   reads and checks keep are capped only where the caller gives a pool, which `LinuxRecent` and the
   opener `LinuxApps` makes per call do not take; the opener's calls before its wait each keep the
@@ -509,7 +526,9 @@ Not started yet:
   LINUX.md sections 5 and 7);
 - `RecentSources::watch` and `thumbnail`, and `Apps::main_window`, which answer `Unavailable`
   until L2;
-- the conformance suites of LINUX.md section 6;
+- the conformance suites of `Apps`, `RecentSources`, `SystemMemory`, `MachineProbe` (with the
+  power facts), `PathProbe` and `SecretStore`, beside those of `MediaSessions` and `ShellHost`
+  (LINUX.md section 6);
 - the default audio endpoints, which wait for L2's audio-server client (the owner's choice of
   crate), and `SystemVolume` in `eileen-desktop-linux`;
 - wiring `eileen-desktop-linux` and `eileen-audio-linux` into their processes, which waits for
@@ -523,7 +542,7 @@ BUILD.md section 6.12's four acceptance items, each with what passes on `main` t
 evidence, what is still missing, and the open pull requests that advance it. An item counts as
 passing only when `main` shows it, and none does yet in full. `docs/progress/` reads this
 section (#255): its baseline, judged at 85b12f6, has items 1 and 4 partial and items 2 and 3
-open, which is where they still stand.
+open, which is where they still stand, but for item 2, partial since #299.
 
 The CI evidence is `main`'s run 49039219751 at ad0201d (2026-12-12): `logic-linux` passed 1912
 of 1912 tests on the `ubuntu-26.04` image, version 20261129.15.1, 520 of them the `-linux`
@@ -557,17 +576,23 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     `eileen-shell-linux::session::linux_session::machine::the_machine_facts_are_read_within_200_ms`,
     which fails above 200 ms and has not run in CI yet. The 200 ms measurement on a real Ubuntu
     26.04 desktop follows it.
-- Acceptance 2 (L1), open.
-  - Passes: no conformance suite exists on `main`, so no backend passes one. What stands in its
-    place: every L1 client and trait adapter is tested against fake services on
-    `eileen-dbus-linux`'s private bus in `logic-linux` (run 49039219751), and the nightly lane
-    checks some against the real services on Ubuntu 26.04 (run 49012799674): logind's lock
-    state and `Lock()`, the keep-awake inhibitor through logind and the Inhibit portal's GTK
-    backend, toasts and notifications with their `Closed` event, and the power facts with their
-    stream (#83, #91).
-  - Missing: the suites themselves, one per trait (LINUX.md section 6, proposed); `SecretStore`,
-    which nothing serves on Linux; and `MediaSessions`, `Apps` and `RecentSources` against the
-    real services, which no `linux_session` test checks.
+- Acceptance 2 (L1), partial.
+  - Passes: since #299, the first two suites (LINUX.md section 6) against fake services in
+    `logic-linux` (#299's run 49053270870 at 63249be): `LinuxMedia` passes the `MediaSessions`
+    suite (`eileen-apps-linux::it::mpris::conformance`), and `LinuxShell` the `ShellHost` suite's
+    toast, keep-awake and lock cases (`eileen-shell-linux::it::conformance::linux`); each suite
+    also runs on `eileen-platform`'s fake, where what the fakes and the trait's docs lack is WP0's
+    to settle (CS1 to CS3). What stands in place of the other suites: every L1 client and trait
+    adapter is tested against fake services on `eileen-dbus-linux`'s private bus in `logic-linux`
+    (run 49039219751), and the nightly lane checks some against the real services on Ubuntu 26.04
+    (run 49012799674): logind's lock state and `Lock()`, the keep-awake inhibitor through logind
+    and the Inhibit portal's GTK backend, toasts and notifications with their `Closed` event, and
+    the power facts with their stream (#83, #91).
+  - Missing: the two suites' real-service half, whose `linux_session` cases are written and
+    pending (L1 under Done when); the suites of `Apps`, `RecentSources`, `SystemMemory`,
+    `MachineProbe` and `SecretStore` (LINUX.md section 6, proposed); `SecretStore`, which nothing
+    serves on Linux; and `Apps` and `RecentSources` against the real services, which no
+    `linux_session` test checks.
   - Advanced by: #111 (draft) for `SecretStore`, which waits for the owner's answer.
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
   - Passes: nothing of the slice. On `main` are pieces of L2 it needs: `register_audio_thread`
@@ -813,6 +838,18 @@ applied by `final_path`. And `final_path`'s answer for a process's folder of `/p
 with its components missing, which may exist, so the classifier classes that answer by the path
 alone.
 
+The first conformance suites (#299, LINUX.md section 6) ran on `eileen-platform`'s fakes and
+the Linux backends, and found where the fakes, the backends and the docs disagree. `LinuxMedia`
+answered `Unavailable` for a control of a player that is not on the bus, which that pull request
+fixes to `NotFound`. The rest are WP0's:
+
+| Finding | What the suites found | Suggested |
+|---|---|---|
+| CS1 | `FakeMediaSessions::control` records a control of a session it does not list and answers `Ok`, where the action reached nothing. `PlatformError::NotFound` is "the window, element, app or file is gone or never existed", the doc the suite's case cites, since `MediaSessions::control`'s doc ("Sends `action` to `session`") says nothing of it | The fake answers `NotFound` for a session it does not list, and `MediaSessions::control`'s doc says so. Its case asserts the break until then, with `FIXME(CS1)` |
+| CS2 | `FakeShellHost`'s session locks only through `lock_workstation` and never unlocks, and one count stands for both of its holds, so a test can neither show `session_locked` following the session nor tell a display hold from a system one | A `set_locked` on the fake, and the two holds counted apart |
+| CS3 | `MediaSessions::subscribe`'s doc, "calls `sink` with every change", says neither whether the sink first takes each session's state nor how a session that leaves reaches it. `LinuxMedia` sends both, the last state with `playing` false; `FakeMediaSessions` sends neither | The doc says which; the suite checks neither until it does |
+| CS4 | The suites' home is `eileen-platform`, beside the traits and their fakes, where every OS's implementation can run them | An amendment of BUILD.md section 3.4 and of `eileen-platform`: a `conformance` module behind a feature, holding `tests/conformance/` of `eileen-apps-linux` and `eileen-shell-linux` as they are, `verdict.rs` once, their `use eileen_platform::` lines becoming `use crate::` |
+
 ## Surprises
 
 - zbus 5.19 bounds no connect. `Builder::build` was still connecting after 3 s, with a 500 ms
@@ -925,10 +962,16 @@ alone.
   there. A bind-mount rule by mount root (field 4 of `mountinfo` other than `/`) misses it, and
   would refuse every path on a btrfs install whose subvolumes mount with roots `/@` and
   `/@home`, so `PathProbe` on Linux finds second names by device (LINUX.md section 5).
+- A D-Bus service that quits with a call unanswered leaves its caller dbus-daemon's
+  `org.freedesktop.DBus.Error.NoReply`, not `ServiceUnknown`, which comes only for a call sent
+  after it left; and a service may answer any error name itself, the bus's own included. So
+  `MprisSessions::control` finds a player gone only from an error the bus can have sent in its
+  place, after the bus confirms its unique name has no connection (#299). zbus 6 reads
+  `ServiceUnknown` and `NoReply` without their sender, so those two count as the bus's.
 
 ## Decisions to record
 
-Fourteen proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
+Fifteen proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
 whose last record on `main` is D94 (WP10's own D80 came from #114, accepted under the owner's
 standing rule); D87 and D88 are not on `main`, since the owner's open #169, which conflicts with
 `main`, numbers its two records so. They have no numbers here: a record of these takes the next
@@ -1310,6 +1353,35 @@ since #232.
 - Source: LINUX.md section 5; the XDG Base Directory specification; unix(7), setsid(2),
   setpgid(2), proc_pid_stat(5) and the cgroup v2 documentation, read on 2026-11-10; BUILD.md
   sections 2.12, 2.15 and 3.1; D86.
+
+### Conformance suites in eileen-platform, and in the backends' tests until then
+
+- Date: 2026-12-13
+- Status: proposed (by the assistant, for the owner to accept, change or strike)
+- Amends: LINUX.md section 6's "one conformance suite per trait", marked proposed, which said
+  neither where a suite lives nor how a backend runs it
+- Decision: A trait's conformance suite is one module, generic over the trait, naming no type of
+  any OS, with plain data in and out and one function per documented rule (the trait's docs,
+  `PlatformError`'s, BUILD.md), named after the rule and citing its source. A backend runs it by
+  implementing the suite's stage, which hands over the implementation, drives the world around it
+  and reports what the services saw; each case answers kept, unchecked from a step the stage lacks
+  (naming it), or broken. Each suite runs on the trait's fake, on the Linux backend over fake
+  services on the private bus in CI, and against the real services in the desktop lane. Its home
+  is `eileen-platform` (CS4 above); until that amendment merges, it is a file under the `-linux`
+  crate's `tests/conformance/`, included by each test binary with `#[path]`.
+- Why: BUILD.md section 6.12's acceptance 2 and section 6.14's acceptance 2 ask the same suites
+  of Linux and macOS, and the Windows implementations must keep to them too, so a suite belongs
+  where all of them, and the fakes, already depend. A crate of its own, or a home in
+  `eileen-dbus-linux`, adds a crate or a dependency and is Linux only; each backend's own tests
+  would be copied per OS and drift. Each case cites the doc its rule comes from, and the fake's
+  run checks the suite against WP0's reference, so a case the fake breaks is a finding against the
+  fake or the trait's doc, not a case to bend.
+- Consequences: Until the move, the Windows and macOS implementations cannot run the suites, and
+  the two `verdict.rs` copies stay equal by a test. A trait rule the docs leave open (CS3) has no
+  case until WP0 writes it down; a rule another doc of `eileen-platform` sets and the trait's doc
+  does not repeat (`PlatformError::NotFound`, CS1) has its case, which cites that doc.
+- Source: #299 (`wp10/conformance-suites`); BUILD.md sections 3.4, 6.12 and 6.14; LINUX.md
+  section 6.
 
 ## Owner direction to record
 
