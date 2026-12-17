@@ -168,7 +168,7 @@ mod tests {
     use proptest::sample::Index;
     use proptest::string::string_regex;
 
-    use super::{MAX_NAME_CHARS, clean, is_clean, is_format};
+    use super::{FORMAT, MAX_NAME_CHARS, clean, is_clean, is_format};
 
     /// A woman, the zero width joiner and a laptop: the emoji "woman technologist".
     const TECHNOLOGIST: &str = "\u{1f469}\u{200d}\u{1f4bb}";
@@ -181,6 +181,33 @@ mod tests {
         assert_eq!(clean("Fire\u{200b}fox\u{feff}\u{ad}"), "Firefox", "ZWSP, BOM, soft hyphen");
         assert_eq!(clean("ok\u{e0001}\u{e0041}\u{e007f}!"), "ok!", "the tags");
         assert_eq!(clean("a\u{2060}b\u{2064}c\u{206a}d\u{fff9}e"), "abcde", "invisible controls");
+    }
+
+    #[test]
+    fn the_format_ranges_hold_unicode_16s_170_format_characters_and_nothing_beside_them() {
+        // Unicode 16.0's DerivedGeneralCategory.txt counts 170 code points in Cf: a range one too
+        // long or too short changes the count, and one moved drops a character beside it, none
+        // of which is a control or a format character. The property tests below also compare
+        // the ranges with Cf as regex-syntax, which proptest's patterns use, has it.
+        let mut count = 0;
+        for (low, high) in FORMAT {
+            for c in (low..=high).filter(|&c| !matches!(c, '\u{200c}' | '\u{200d}')) {
+                assert_eq!(
+                    clean(&format!("a{c}b")).as_deref(),
+                    Some("ab"),
+                    "U+{:04X}",
+                    u32::from(c)
+                );
+            }
+            count += u32::from(high) - u32::from(low) + 1;
+            let beside = [u32::from(low) - 1, u32::from(high) + 1];
+            for c in beside.into_iter().filter_map(char::from_u32) {
+                let around = format!("a{c}b");
+                let want = if c.is_whitespace() { "a b".to_owned() } else { around.clone() };
+                assert_eq!(clean(&around), Some(want), "U+{:04X}", u32::from(c));
+            }
+        }
+        assert_eq!(count, 170, "Cf, as of Unicode 16.0");
     }
 
     #[test]
