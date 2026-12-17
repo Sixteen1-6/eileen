@@ -1,0 +1,225 @@
+//! The suite on `LinuxMachineProbe` over the `intel-hybrid-laptop` fixture's tree, measuring a data
+//! folder of the test's own on the volume the tests run on, with its `watch` on a bridge to the
+//! private bus, where the fake `UPower` and power-profiles-daemon of the `upower` module serve a
+//! laptop on mains power with the balanced profile. The stage puts the tree's power files in the
+//! same state and changes the two together, as the kernel and the daemons would: the facts and the
+//! load read the tree, and `watch` follows the daemons. A read is held as in `machine_probe`, by a
+//! FIFO that no one writes in place of `/proc/meminfo`.
+//!
+//! The bridge runs in real time on its own thread, and the suite waits for each change it caused
+//! with no timer: nextest's slow-timeout ends a wait for one that never comes. The probe and its
+//! bridge drop before the daemons and the bus.
+
+use std::path::{Path, PathBuf};
+
+use eileen_contracts::machine::PowerState;
+use eileen_dbus_linux::Bridge;
+use eileen_dbus_linux::testing::PrivateBus;
+use eileen_shell_linux::{LinuxMachineProbe, SysRoot};
+
+use super::suite::{self, MachineStage};
+use super::verdict::{Lacks, Verdict};
+use crate::machine_probe::{Daemons, data_dir, hold, release};
+use crate::tree;
+
+/// The fixture's total memory, its `MemTotal` of 16,115,104 kB in whole MB.
+const MEMORY_TOTAL_MB: u32 = 15_737;
+
+/// What the stage lacks for the display case.
+const NO_HOTPLUG: &str = "a display change the probe hears: Linux announces one in the kernel's \
+                          DRM hotplug uevents, which a tree cannot send, and which \
+                          eileen-shell-linux does not read yet";
+
+/// The ticks of the tree's `cpu` line that the stage moves: user, then idle.
+const CPU_START: (u64, u64) = (4_705, 3_699);
+
+/// How many clock ticks pass between two loads the stage sets.
+const TICKS: u64 = 1_000;
+
+/// `LinuxMachineProbe` over a fixture tree of the test's own, the daemons its `watch` follows,
+/// and what the stage keeps of the tree.
+struct OnAFixture {
+    probe: LinuxMachineProbe,
+    daemons: Daemons,
+    _bus: PrivateBus,
+    root: PathBuf,
+    power: PowerState,
+    /// The text of `/proc/meminfo` while a FIFO holds its place.
+    held: Option<String>,
+    cpu: (u64, u64),
+}
+
+impl OnAFixture {
+    /// The laptop fixture, built afresh for the test `test`, on mains power with the balanced
+    /// profile, as the daemons start.
+    fn new(test: &str) -> Self {
+        let root = tree::build("intel-hybrid-laptop", test);
+        let bus = PrivateBus::start();
+        let daemons = Daemons::start(&bus);
+        let bridge = Bridge::on_private_bus(&bus).unwrap();
+        let probe = LinuxMachineProbe::new(SysRoot::at(&root), data_dir(test)).with_bridge(bridge);
+        let power = PowerState { has_battery: true, on_battery: true, battery_saver: true };
+        let mut stage = Self { probe, daemons, _bus: bus, root, power, held: None, cpu: CPU_START };
+        stage.write_power(false, false);
+        stage
+    }
+
+    /// Writes the tree's power files for a laptop on battery or mains power, with battery saver
+    /// on or off: the AC adapter and the battery, the ACPI platform profile, and the profiles
+    /// daemon's saved state.
+    fn write_power(&mut self, on_battery: bool, saver: bool) {
+        let supply = Path::new("sys/class/power_supply");
+        self.write(&supply.join("AC/online"), if on_battery { "0" } else { "1" });
+        let status = if on_battery { "Discharging" } else { "Charging" };
+        self.write(&supply.join("BAT0/status"), status);
+        let (platform, profile) =
+            if saver { ("low-power", "power-saver") } else { ("balanced", "balanced") };
+        self.write(Path::new("sys/firmware/acpi/platform_profile"), platform);
+        let state = format!("[State]\nCpuDriver=intel_pstate\nProfile={profile}");
+        self.write(Path::new("var/lib/power-profiles-daemon/state.ini"), &state);
+        self.power.on_battery = on_battery;
+        self.power.battery_saver = saver;
+    }
+
+    /// Writes `text` and a newline to the tree's file at `path`.
+    fn write(&self, path: &Path, text: &str) {
+        std::fs::write(self.root.join(path), format!("{text}\n")).unwrap();
+    }
+}
+
+impl MachineStage for OnAFixture {
+    type Probe = LinuxMachineProbe;
+
+    fn probe(&self) -> &LinuxMachineProbe {
+        &self.probe
+    }
+
+    fn memory_total_mb(&mut self) -> Result<u32, Lacks> {
+        Ok(MEMORY_TOTAL_MB)
+    }
+
+    fn hold_a_read(&mut self) -> Result<(), Lacks> {
+        self.held = Some(hold(&self.root.join("proc/meminfo")));
+        Ok(())
+    }
+
+    fn release_the_read(&mut self) -> Result<(), Lacks> {
+        let text = self.held.take().unwrap();
+        release(&self.root.join("proc/meminfo"), &text);
+        Ok(())
+    }
+
+    fn hide_the_commit_limit(&mut self) -> Result<(), Lacks> {
+        let path = self.root.join("proc/meminfo");
+        let meminfo = std::fs::read_to_string(&path).unwrap();
+        let kept: Vec<&str> =
+            meminfo.lines().filter(|line| !line.starts_with("CommitLimit:")).collect();
+        std::fs::write(path, kept.join("\n") + "\n").unwrap();
+        Ok(())
+    }
+
+    fn cpu_busy(&mut self, busy_pct: u8) -> Result<(), Lacks> {
+        let busy = TICKS * u64::from(busy_pct) / 100;
+        self.cpu = (self.cpu.0 + busy, self.cpu.1 + TICKS - busy);
+        let (user, idle) = self.cpu;
+        self.write(Path::new("proc/stat"), &format!("cpu  {user} 356 584 {idle} 23 0 23 0 0 0"));
+        Ok(())
+    }
+
+    fn power(&mut self) -> Result<PowerState, Lacks> {
+        Ok(self.power)
+    }
+
+    fn on_battery(&mut self, on_battery: bool) -> Result<(), Lacks> {
+        self.write_power(on_battery, self.power.battery_saver);
+        self.daemons.set_on_battery(on_battery);
+        Ok(())
+    }
+
+    fn battery_saver(&mut self, on: bool) -> Result<(), Lacks> {
+        self.write_power(self.power.on_battery, on);
+        self.daemons.set_profile(if on { "power-saver" } else { "balanced" });
+        Ok(())
+    }
+
+    fn plug_a_display(&mut self) -> Result<(), Lacks> {
+        Err(Lacks(NO_HOTPLUG))
+    }
+}
+
+#[test]
+fn facts_answer_within_their_deadline() {
+    let mut stage = OnAFixture::new("conformance_facts_within");
+    let verdict = suite::facts_answer_within_their_deadline(&mut stage);
+    assert_eq!(verdict, Verdict::Kept, "the tree's facts, the volume measured, within 30 s");
+}
+
+#[test]
+fn facts_past_their_deadline_are_deadline_exceeded() {
+    let mut stage = OnAFixture::new("conformance_facts_past");
+    let verdict = suite::facts_past_their_deadline_are_deadline_exceeded(&mut stage);
+    assert_eq!(verdict, Verdict::Kept, "a held /proc/meminfo, left to its thread at 100 ms");
+}
+
+#[test]
+fn facts_leave_the_audio_endpoints_and_execution_providers_empty() {
+    let mut stage = OnAFixture::new("conformance_facts_empty");
+    let verdict = suite::facts_leave_the_audio_endpoints_and_execution_providers_empty(&mut stage);
+    assert_eq!(verdict, Verdict::Kept, "neither is read on Linux");
+}
+
+#[test]
+fn an_unreadable_fact_is_named_in_degraded_never_a_real_zero() {
+    let mut stage = OnAFixture::new("conformance_facts_degraded");
+    let verdict = suite::an_unreadable_fact_is_named_in_degraded_never_a_real_zero(&mut stage);
+    assert_eq!(verdict, Verdict::Kept, "\"commit limit: /proc/meminfo has no CommitLimit line\"");
+}
+
+#[test]
+fn load_gives_a_busy_percent_within_0_to_100() {
+    let mut stage = OnAFixture::new("conformance_load_range");
+    let verdict = suite::load_gives_a_busy_percent_within_0_to_100(&mut stage);
+    assert_eq!(verdict, Verdict::Kept, "the share since boot, then the same again");
+}
+
+#[test]
+fn load_gives_the_cpu_busy_percent_since_the_last_call() {
+    let mut stage = OnAFixture::new("conformance_load_busy");
+    let verdict = suite::load_gives_the_cpu_busy_percent_since_the_last_call(&mut stage);
+    assert_eq!(verdict, Verdict::Kept, "/proc/stat's deltas");
+}
+
+#[test]
+fn load_gives_the_power_state_the_os_reports() {
+    let mut stage = OnAFixture::new("conformance_load_power");
+    let verdict = suite::load_gives_the_power_state_the_os_reports(&mut stage);
+    assert_eq!(verdict, Verdict::Kept, "the power supplies and the platform profile in sysfs");
+}
+
+#[test]
+fn watch_reports_a_power_source_change_once() {
+    let mut stage = OnAFixture::new("conformance_watch_source");
+    let verdict = suite::watch_reports_a_power_source_change_once(&mut stage);
+    assert_eq!(verdict, Verdict::Kept, "UPower's OnBattery, then the profile");
+}
+
+#[test]
+fn watch_reports_a_battery_saver_change_once() {
+    let mut stage = OnAFixture::new("conformance_watch_saver");
+    let verdict = suite::watch_reports_a_battery_saver_change_once(&mut stage);
+    assert_eq!(verdict, Verdict::Kept, "the profile, then UPower's OnBattery");
+}
+
+#[test]
+fn watch_reports_a_display_count_change_once() {
+    let mut stage = OnAFixture::new("conformance_watch_displays");
+    let verdict = suite::watch_reports_a_display_count_change_once(&mut stage);
+    assert_eq!(verdict, Verdict::Unchecked(NO_HOTPLUG), "Linux reports no display change yet");
+}
+
+#[test]
+fn dropping_the_subscription_ends_its_calls() {
+    let mut stage = OnAFixture::new("conformance_watch_drop");
+    let verdict = suite::dropping_the_subscription_ends_its_calls(&mut stage);
+    assert_eq!(verdict, Verdict::Kept, "the bridge ends the dropped watch's calls");
+}
