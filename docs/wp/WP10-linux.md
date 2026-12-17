@@ -243,6 +243,17 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   loses its owner, the holder closes the dead session and binds the set again in a new one,
   once per restart, reporting the answer as `ShortcutsBound`, or waits for the portal's next
   owner when the portal went with its backend. Advances no acceptance item.
+- `wp10/machine-saver-facts` (fix): `LinuxMachineProbe`'s `facts` and `load`, given a bridge,
+  take battery saver (`MachineFacts::power.battery_saver`, and `load`'s `PowerState`) from the
+  profiles daemon that runs, a program's hold on `power-saver` included, as `watch` reports it:
+  `LinuxPower::running_saver` asks at the unique name that owns the daemon's name, so the bus
+  starts none and a daemon the user stopped stays stopped, within half the call's deadline,
+  before the files, which get the rest. With no bridge, no system bus or no daemon running the
+  files answer as before; a daemon that runs and gives no answer leaves it to the files, with a
+  `degraded` entry in the facts. The `MachineProbe` suite gains the case that asks the facts and
+  the load to show a battery saver change `watch` reported, made by the user and then by the OS,
+  which the fixture machine's stage now makes as a program's hold that no file shows. It
+  advances acceptance 2, which stays partial (Acceptance records, below).
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -520,10 +531,11 @@ the user's later changes, on 2026-12-13. Still open:
   would serve `eileen-apps-linux` too.
 - `MachineProbe` (#307): `watch` reports no `Displays` yet, which needs the DRM
   connectors' uevents (a netlink reader) or GNOME's `MonitorsChanged` on
-  `org.gnome.Mutter.DisplayConfig`; `facts` and `load` read the power state from sysfs, which
-  does not see a program's hold on `power-saver`, though `watch` reports that hold as
-  `BatterySaver` (the facts could take `LinuxPower::read`, and the load the changes stream's
-  state, since `read` would restart a daemon the user stopped every 30 s); `watch`'s stream ends
+  `org.gnome.Mutter.DisplayConfig`; given a bridge, `facts` and `load` take battery saver from
+  the profiles daemon that runs (`wp10/machine-saver-facts`), so with none running they read
+  sysfs, which does not see a program's hold, while `watch` keeps the last state the stopped
+  daemon gave; `load` asks the daemon again every 30 s rather than take the state a running
+  `watch` keeps, and a daemon that hangs costs each call half its deadline; `watch`'s stream ends
   with its system-bus connection and nothing starts it again; a read past its deadline keeps its
   thread until it returns, at most one for the facts and one for the load's power files, however
   the calls overlap; `load` reads within `DEFAULT_DEADLINE`, since the trait gives it none; the
@@ -652,8 +664,9 @@ the user's later changes, on 2026-12-13. Still open:
   yet and neither a fixture tree nor the lane's runner can plug a display in; on the runner's own
   machine the cases that need a battery, a held read, a hidden fact, or a CPU load, hard faults or
   programs of the stage's making are unchecked, and so is the commit limit's case on a kernel that
-  overcommits; and since `facts` and `load` read battery saver from sysfs while `watch` follows the
-  daemons (`LinuxMachineProbe`'s traps), no case asks the facts to show a change `watch` reported.
+  overcommits; and the case that asks the facts to show a battery saver change `watch` reported
+  (`wp10/machine-saver-facts`) is unchecked on the runner's machine from the OS's switch on,
+  since that stage takes no program's hold on the session's power-profiles-daemon.
   The unsubscribe case reads the dropped watch's sink once the kept one has a second change,
   caused after it had the first, so a break shows whichever watch an implementation calls first,
   unless it calls a sink with a change only after a later change reached another. On the fakes
@@ -832,7 +845,11 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     `eileen-apps-linux::thumbnail::tests::a_broken_or_hostile_thumbnail_is_passed_over` among
     them) and checked against `GLib` 2.80's own verdict on the same files (Measured, below), so
     the suite finds all three served; and #111 (draft) for `SecretStore`, which waits for the
-    owner's answer.
+    owner's answer. `wp10/machine-saver-facts` adds the `MachineProbe` case that asks the facts
+    and the load to show a battery saver change `watch` reported
+    (`eileen-shell-linux::it::conformance::machine::linux::the_facts_show_a_battery_saver_change_watch_reported`),
+    which `LinuxMachineProbe` keeps over the fixture machine and broke while the facts read
+    battery saver from the files alone, at the OS's switch, a program's hold.
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
   - Passes: nothing of the slice. On `main` are pieces of L2 it needs: `register_audio_thread`
     through RealtimeKit (#90, #123, #198), the tray and the mute hotkey's holder (#107, #110,
