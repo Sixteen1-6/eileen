@@ -542,90 +542,101 @@ is WP10's work; each item says what it changes for WP10's files or plans:
   `-linux` crates' tests until CS4's amendment moves them into `eileen-platform` (Decisions to
   record).
 
-Open on 2026-12-13, with what each waits for. None has a review yet. Since #258 a pull request
-into `main` merges through Mergify's queue, which tests it on top of `main`, so it need not be
-up to date with `main`, only free of conflicts with it: those below that conflict with `main`
-need `main` merged in first. D91 gives the owner's review time to WP12 first.
+Open on 2026-12-17, as GitHub lists them that day, with what each waits for and whose call it is.
+None has a review yet. Since #258 a pull request into `main` merges through Mergify's queue, which
+tests it on top of `main`, so it need not be up to date with `main`, only free of conflicts with
+it: those below that conflict with `main` need `main` merged in first. D91 gives the owner's
+review time to WP12 first. Of the pull requests the list of 2026-12-13 named, #196, #198, #200,
+#202 and #203 have merged (their lines above), #201 closed on 2026-12-13 for #307, and
+Dependabot's #166 and #207 on 2026-12-16; #290, opened since, closed on 2026-12-17 for #456.
 
-- WP10's own, opened on 2026-12-13 against `main` at af87232:
-  - #264 (`wp10/ci-ubuntu-2404`, ready, into `main`): an amendment of section 4.6 (with 4.7
-    and 4b.3) in which `ci.yml`'s `logic-linux` names `ubuntu-26.04` and a new job,
-    `logic-linux-2404`, runs the same tests and doc tests on `ubuntu-24.04`, for acceptance 1's
-    both images. `ci.yml` is WP0's, so the amendment is the owner's to review (AGENTS.md rule
-    8). Its checks passed at dbe552d (run 49044473515), `logic-linux-2404` among them.
-- WP10's own, opened on 2026-11-10 against `main` at 18f71fd:
-  - #196 (`wp10/record-wave-6`, into `main`): merged since, with its line above.
-  - #198 (`wp10/rtkit-realtime-threads`, into `main`): merged since, with its line above.
-  - #202 (`wp10/linux-local-time`, into `main`): merged since, with its line above.
-    `eileen_shell_linux::zone`, the zone reader of D86, which reads `/etc/localtime` (TZif,
-    RFC 9636) for the offsets of a year, with the fuzz target `linux_tzif` and its corpus. Its
-    checks passed at d5a9c5b (run 42903855344), before `main` was merged in. #205
-    (`wp10/tzif-fuzz-row`, draft, into #202's branch) is its amendment of section 4.7, which
-    adds `linux_tzif` to the table and to section 6.12's Owns list and acceptance 4; #202 has
-    merged, so it retargets to `main`, and the amendment is the owner's to review (AGENTS.md
-    rule 8).
-  - #203 (`wp10/zbus-6`, into `main`): merged since, with its line above. The `-linux` crates
-    on zbus 6.5.0, 6.1.0 until 2026-12-12, with #199's code ported. Its checks passed at
-    d327eaa, on 6.1.0. It supersedes Dependabot's #207 (`dependabot/cargo/zbus-6.1.0`, into
-    `main`), whose title now bumps zbus from 5.19.0 to 6.3.0 and whose last `logic-linux` (run
-    46556812498) fails to compile `eileen-dbus-linux` (`cannot find object_server in zbus`).
-    #204 (`wp10/zbus-6-pin`, draft, into #203's branch) is the amendment of section 4.1 and the
-    three `clippy.toml` files that records #203's pin; #203 has merged, so it retargets to
-    `main`, and the amendment is the owner's to review (AGENTS.md rule 8).
-  - #197 (`wp10/idle-io-priority`, ready, into `main`, which it conflicts with): an amendment
-    of section 4.1 that adds `libc` 0.2.190 to the root manifest, so that a `ClaudeSession`
-    child on Linux runs in the idle I/O class (`ioprio_set` before exec in
-    `eileen-supervisor`), part of the supervisor's Still open point below. Its checks passed at
-    1a92bec.
-  - #200 (`wp10/ipc-linux-plan`, into `main`): merged since, with its line above: the plan for
-    the Linux forms of the `ipc` module and `PathProbe`, docs only, retargeted to `main` once
-    #196 merged. It was written before #211, and its Findings points 9 and 11 asked for
-    `PathProbe::handler` to take a path or carry a MIME type and for a shortcut kind per OS;
-    #211's trait has neither.
-  - #201 (`wp10/machine-probe-linux`, draft, into `main`, which it conflicts with):
-    `LinuxMachineProbe` implements `MachineProbe` on #191's types, with `facts` bounded by the
-    caller's deadline on a named thread and `watch` over the power daemons. It was written on
-    #191's branch before #191 merged; its checks passed at 77c096e. #307
-    (`wp10/linux-machine-probe`), merged since with its line above, replaces it with the same
-    change built on `main`.
-- Older, waiting for the owner:
-  - The owner's #77 (`wp0/platform-file-deadlines`, into `main`, which it conflicts with) gives
-    the file-reading trait methods the caller's `Deadline`, as BUILD.md section 3.4 says since
-    #76, and WP10's #116 (`wp10/platform-deadlines-linux`, ready, into #77) moves `LinuxApps`,
-    `LinuxRecent` and the Windows stubs to its signatures. When they merge is the owner's call.
+- WP10's own, not in the merge queue:
+  - #460 (`wp10/path-probe-handler`, draft, into `main` since #449 merged, which it conflicts
+    with): `LinuxPathProbe::handler`, the default application for a file's extension, from
+    shared-mime-info's `globs2`, `aliases` and `subclasses` and the `mimeapps.list` files in the
+    specification's order, refused where GLib and the specifications answer differently, which
+    turns on the `PathProbe` suite's four `handler` cases. It changes 1048 lines of non-test Rust,
+    about twice the guide of 500, and its description asks the owner to accept that or to take
+    `paths/mime.rs` ahead of it on its own, so it is not queued: the call is the owner's. Its
+    branch builds on #449's last head, 0475851, so it merges `main` in first.
+  - #457 (`wp10/cli-wire-shell-linux`, draft, into `main`, which it conflicts with in this file):
+    the amendment that wires #455's shell component into `eileen run` on Linux, in WP2's
+    `eileen-cli` (`wiring.rs`'s `platform_components` and the crate's Linux target table) and one
+    line of WP0's root manifest, with
+    `eileen-cli::it::commands::eileen_run_wires_every_component`. It was stacked on #455 and
+    builds on `main`, merged in at df8c9a7 (head 00097ce). AGENTS.md rule 8 makes it the owner's
+    to review; the runtime's `run` still says it is not built, so nothing starts the shell on any
+    OS until WP2 builds it.
+  - #94 (`wp10/desktop-grounding`, draft, into `main`) and #112 (`wp10/desktop-automation`, draft,
+    into #94's branch): `Grounding` and `Automation` on the AT-SPI2 client. Both came onto `main`
+    and zbus 6.5.0 on 2026-12-17: #94 merged `main` at 2b764a1 and moved its own code to zbus 6
+    (head 7bef753), free of conflicts with `main`, and #112 took that head and did the same (head
+    613eca4). Each stays a draft for the two `lint-repo` check 14 problems of #94's test, which
+    starts a copy of the test binary with `Command::new` (`tests/it/grounding/processes.rs`); they
+    wait for the owner's answer on the amendment #113, and #112 retargets to `main` once #94
+    merges.
   - #111 (`wp10/shell-secret-service`, draft, into `main`, which it conflicts with): WP10's
-    proposal, `SecretStore` over the Secret Service with a client of Eileen's own, a `plain`
-    session and no prompts. It waits for the owner's answer.
-  - #113 (`wp10/private-bus-spawn-route`, draft, into `main`, which it conflicts with): WP10's
-    proposal, an amendment of section 3.1 that lets `eileen-dbus-linux` depend on
-    `eileen-supervisor` under its `private-bus` feature, so the private test bus starts
-    `dbus-daemon` through `eileen_supervisor::spawn`. It waits for the owner's answer; a WP10
-    pull request then clears the two check 14 problems at
-    `crates/eileen-dbus-linux/src/testing.rs`.
-  - #94 (`wp10/desktop-grounding`, draft, into `main`): `Grounding` on the AT-SPI2 client, as
-    `LinuxDesktop`. It stays a draft for its own two `lint-repo` check 14 problems (its test
-    starts a copy of the test binary with `Command::new`), which wait for the owner's answer on
-    #113. #112 (`wp10/desktop-automation`, draft, into #94's branch): `Automation` on the same
-    client, after #94.
+    proposal, `SecretStore` over the Secret Service with a client of Eileen's own, at c6b74f1
+    (2026-10-26), still on zbus 5.19. Three choices in it are the owner's: the `plain` session,
+    never prompting, and keyring's attributes for the items (the SecretStore record below). It
+    moves to zbus 6 when it next merges `main`.
+  - #116 (`wp10/platform-deadlines-linux`, ready, into the owner's #77): `LinuxApps`,
+    `LinuxRecent` and the Windows stubs moved to #77's signatures, which give the file reads the
+    caller's `Deadline`. The owner's #77 (`wp0/platform-file-deadlines`, into `main`, which it
+    conflicts with) changes those signatures in `eileen-platform`, as BUILD.md section 3.4 says
+    since #76; when the two merge is the owner's call.
+- WP10's amendments, each the owner's to review (AGENTS.md rule 8):
+  - #264 (`wp10/ci-ubuntu-2404`, ready, into `main`, which it conflicts with in this file):
+    section 4.6, with 4.7 and 4b.3: `ci.yml`'s `logic-linux` names `ubuntu-26.04`, and a new job,
+    `logic-linux-2404`, runs the same tests and doc tests on `ubuntu-24.04`, for acceptance 1's
+    both images at one head. Its last CI run, 49064588381 at 774cf80 (2026-12-13), passed,
+    `logic-linux-2404` among its jobs; none has run at its head, 62b1a05, which merges `main` at
+    0eb81fc.
+  - #205 (`wp10/tzif-fuzz-row`, draft, into `main`, which it conflicts with in `fuzz/Cargo.toml`):
+    section 4.7's rows, and section 6.12's Owns list and acceptance 4, for WP10's five newer Linux
+    fuzz targets, `linux_tzif`, `thumbnail_text`, `linux_uevent`, `linux_proc_stat` and
+    `linux_sock_diag`, all on `main` since #486, with their lines in `fuzz/AGENTS.md`,
+    `fuzz/Cargo.toml` and `.github/CODEOWNERS`; it retargeted to `main` once #202 merged.
+  - #204 (`wp10/zbus-6-pin`, draft, into `main`, free of conflicts with it): section 4.1's zbus
+    6.5.0 pin and comment, and the `zbus::Executor::spawn` ban, which names a type zbus 6 no
+    longer has, moved to `zbus::Connection::spawn` in the three `clippy.toml` files; stacked on
+    #203 until #203 merged, it builds on `main` at 7937215.
+  - #197 (`wp10/idle-io-priority`, ready, into `main`, which it conflicts with in this file):
+    section 4.1 with `libc` 0.2.190 in the root manifest, so that a `ClaudeSession` child on Linux
+    runs in the idle I/O class (`ioprio_set` before exec in `eileen-supervisor`), part of the
+    supervisor's Still open point below; its gate merged `main` at 4aa03b3, with #456's and #463's
+    Linux `ipc` forms.
+  - #113 (`wp10/private-bus-spawn-route`, draft, into `main`, free of conflicts with it): section
+    3.1 lets `eileen-dbus-linux` depend on `eileen-supervisor` under its `private-bus` feature, so
+    the private test bus starts `dbus-daemon` through `eileen_supervisor::spawn`; it builds on
+    `main` at df8c9a7. A WP10 pull request then clears the two check 14 problems at
+    `crates/eileen-dbus-linux/src/testing.rs`, and #94's two take the same answer.
+- The owner's and Dependabot's that touch WP10's files or plans:
+  - The owner's #445 (`wp2/path-probe-win`, draft, into `main`): `PathProbe` on Windows in
+    `eileen-shell-win`, paths read for classification through a link walk. The trait in
+    `eileen-platform`'s `paths.rs` is as #211 left it.
   - The owner's #119 (`wp11/gaze-proposal`, draft, into `main`) proposes `docs/GAZE.md`, and
     WP10's #120 (`wp10/gaze-webcam`, ready, into #119) folds a webcam route into it, crediting
     Aaron's prototype. Both change only `docs/GAZE.md`; BUILD.md section 6.13's amendment (#218)
     leaves the number WP11 to #119's proposal. What becomes of them is the owner's call.
-- The owner's #144 (`amend/linux-desktop-toolchain`, draft, into `main`) amends WP10's
-  `linux-desktop.yml`: the lane's `session` job gets the step `ci.yml`'s `logic-linux` has,
-  which keeps only the pinned toolchain before rust-cache so that the cache key does not follow
-  the runner image; xtask's workflow tests lose their one exception,
-  `WITHOUT_THE_TOOLCHAIN_STEP`, and `ci.yml`'s `prune-caches` comment and WP0's record follow.
-  Its checks, the lane's own `session` run 46556717880 among them, passed at ba91965
-  (2026-12-01). It asks for WP10's review, which is written and not posted. Meanwhile the
-  lane's rust-cache step finds no build cache in its scheduled runs on `main`, the last
-  49012799674 of 2026-12-12.
-- Dependabot's #166 (`dependabot/github_actions/actions-minor-and-patch-54bf59fbd7`, ready,
-  into `main`, which it conflicts with, opened on 2026-11-04) moves `taiki-e/install-action`
-  from 2.87.29 to 2.90.5 in `ci.yml` and in the desktop lane's `linux-desktop.yml`, where the
-  `session` job installs `cargo-nextest` with it. Its checks, the lane's own `session` run
-  46564190759 among them, passed at 1e0a121 (2026-12-01). The change to `linux-desktop.yml` is
-  an amendment (#83), so it is the owner's to take.
+  - The owner's #144 (`amend/linux-desktop-toolchain`, draft, into `main`) amends WP10's
+    `linux-desktop.yml`: the lane's `session` job gets the step `ci.yml`'s `logic-linux` has,
+    which keeps only the pinned toolchain before rust-cache so that the cache key does not follow
+    the runner image; xtask's workflow tests lose their one exception,
+    `WITHOUT_THE_TOOLCHAIN_STEP`, and `ci.yml`'s `prune-caches` comment and WP0's record follow.
+    Its checks, the lane's own `session` run 46556717880 among them, passed at ba91965
+    (2026-12-01). It asks for WP10's review, which is written and not posted. Meanwhile the
+    lane's rust-cache step finds no build cache in its scheduled runs on `main`, the last
+    50031964503 of 2026-12-17.
+  - Dependabot closed its #166 and #207 on 2026-12-16 ("updatable in another way", "Superseded by
+    #447"). Its #446 (`dependabot/github_actions/actions-minor-and-patch-af8979be28`, ready, into
+    `main`, opened on 2026-12-16) moves `taiki-e/install-action` from 2.87.29 to 2.90.12 and
+    `zizmorcore/zizmor-action` from 0.7.1 to 0.9.2, in `ci.yml` and in the desktop lane's
+    `linux-desktop.yml`, whose change is an amendment (#83), so the owner's to take; and its #447
+    (`dependabot/cargo/cargo-minor-and-patch-496a3cfe6c`, ready, into `main`, opened on
+    2026-12-16), a group of 12 updates, moves zbus from 6.5.0 to 6.6.0 and tokio from 1.53.3 to
+    1.54.1 among them, past the root manifest's `=6.5.0` pin of zbus and section 4.1's tokio
+    1.53.3, so it is the owner's call too.
 
 Planned, not yet opened:
 
@@ -785,10 +796,10 @@ the user's later changes, on 2026-12-13. Still open:
   a press or a tray click to the core on any OS (section 3.4). The shell component
   (`wp10/shell-linux-component`) therefore sends no input at all (Findings for other packages).
 - The shell component (`wp10/shell-linux-component`): `eileen-cli` does not start it yet, which
-  an amendment to WP2's `wiring.rs` does; it asks for the session bus once, at start, so a bus
-  that comes up later waits for the next run; it reads the server's capabilities for every
-  toast, as `LinuxShell::toast` does; and a toast that finds its queue of 16 full, while a
-  server holds each toast to its deadline, is dropped unlogged.
+  the amendment #457 to WP2's `wiring.rs` does, once the owner takes it (open, above); it asks for
+  the session bus once, at start, so a bus that comes up later waits for the next run; it reads
+  the server's capabilities for every toast, as `LinuxShell::toast` does; and a toast that finds
+  its queue of 16 full, while a server holds each toast to its deadline, is dropped unlogged.
 - The AT-SPI2 client (#87): the first reads of a just-launched app get 800 ms where libatspi
   allows up to 15 s (the AT-SPI2 record below). Its connect ends within `call_timeout` since
   `wp10/bus-connect-bound`, its handshake and `Hello` included.
@@ -801,23 +812,22 @@ the user's later changes, on 2026-12-13. Still open:
   any thread at a negative nice level, keeps the ticket's grant, so a resume after a suspend makes
   it real-time again with no ticket: no rtkit call forgets it without setting its nice level.
 - The supervisor (#106, #115, #118): the cgroup scope (Planned above), and idle I/O priority for
-  Claude sessions and builds, which needs an `ioprio_set` call (LINUX.md section 5).
-- The `ipc` module on Linux (`wp10/ipc-linux-pipes`, `wp10/ipc-linux-callers`): `Peer` from
-  the peer's pidfd (`SO_PEERPIDFD`), which waits for `libc` (Planned above), so until then a
-  process that took the peer's number between its connect and `since`, or within the tick
-  after, passes; the rows of BUILD.md section 4.7's table for `linux_proc_stat` and
-  `linux_sock_diag`, the fuzz targets of the `stat` and `sock_diag` parsers that
-  `wp10/ipc-linux-fuzz` adds, which wait for an amendment (Findings for other packages, point
-  15); the sockets' folder from the runtime's data directory, an error of its own for an
-  unsafe folder, and the clock a `Moment` counts on Linux, which wait for WP2's interface
-  (points 2 to 4); the cost of `tcp_client_pid`'s walk, which L1 measures; and the inotify
-  watch on the folder that LINUX.md section 5 proposes.
-- The Linux fuzz targets (#109, #202's `linux_tzif`, `wp10/machine-displays`' `linux_uevent`,
-  and `wp10/ipc-linux-fuzz`'s `linux_proc_stat` and `linux_sock_diag`) have never been built: no
-  workflow runs `cargo fuzz build` yet. Until WP0 phase B's fuzz job, the owner or CI builds them
-  from `fuzz/` on Linux after copying the root `Cargo.lock` there. BUILD.md section 4.7's table
-  lists `linux_tzif` once its amendment, #205, merges, and `linux_uevent` once an amendment of
-  its own adds its row, which waits to be written.
+  Claude sessions and builds, which needs an `ioprio_set` call (LINUX.md section 5): the
+  amendment #197 for Claude sessions (open, above), and one for builds (Planned above).
+- The `ipc` module on Linux (`wp10/ipc-linux-pipes`, `wp10/ipc-linux-callers`): `Peer` from the
+  peer's pidfd (`SO_PEERPIDFD`), which waits for `libc` (Planned above), so until then a process
+  that took the peer's number between its connect and `since`, or within the tick after, passes;
+  the rows of BUILD.md section 4.7's table for `linux_proc_stat` and `linux_sock_diag`, the fuzz
+  targets of the `stat` and `sock_diag` parsers that #486 added, which the amendment #205 adds
+  (Findings for other packages, point 15); the sockets' folder from the runtime's data directory,
+  an error of its own for an unsafe folder, and the clock a `Moment` counts on Linux, which wait
+  for WP2's interface (points 2 to 4); the cost of `tcp_client_pid`'s walk, which L1 measures; and
+  the inotify watch on the folder that LINUX.md section 5 proposes.
+- The eight Linux fuzz targets (#109's three, #202's `linux_tzif`, #459's `thumbnail_text`,
+  #471's `linux_uevent`, and #486's `linux_proc_stat` and `linux_sock_diag`) have never been
+  built: no workflow runs `cargo fuzz build` yet. Until WP0 phase B's fuzz job, the owner or CI
+  builds them from `fuzz/` on Linux after copying the root `Cargo.lock` there. BUILD.md section
+  4.7's table lists the five newer ones once their amendment, #205, merges.
 - The local time zone (#202): `eileen-cli` does not call `zone::local_offsets` yet, so Linux
   keeps UTC with the start-up warning. WP2's `wp2/shell-local-time` wires the Windows reader into
   `CoreConfig.local_time` and settles its signature, which the Linux reader then follows; on
@@ -833,9 +843,11 @@ the user's later changes, on 2026-12-13. Still open:
 - zbus 6.5.0 (#203): BUILD.md section 4.1's `zbus` pin and comment, and the
   `zbus::Executor::spawn` ban in the three `clippy.toml` files (root, `xtask/`,
   `crates/eileen-core/`) and section 4b.2, which names a type zbus 6 no longer has (clippy warns
-  that the path does not resolve), change in the amendment #204 stacked on it. The ban moves to `zbus::Connection::spawn`, public though `#[doc(hidden)]`,
-  which on the tokio backend is a bare `Handle::spawn` with the same reason. The drafts #94,
-  #111, #112 and #116 move to zbus 6 when they next merge `main`.
+  that the path does not resolve), change in the amendment #204 (open, above). The ban moves to
+  `zbus::Connection::spawn`, public though `#[doc(hidden)]`, which on the tokio backend is a bare
+  `Handle::spawn` with the same reason. #94 and #112 moved to zbus 6 on 2026-12-17; #111 and
+  #116 move when they next merge `main` or #77. Dependabot's #447 moves zbus to 6.6.0 (open,
+  above).
 - A read-only file system (`EROFS`) is `Io` in both `FileError` and `AutostartError`; if it should
   be `Refused`, both crates change together.
 - The blocking-pool spawn forms: #84's follow-up is an amendment that bans them too, once it
@@ -931,9 +943,8 @@ the user's later changes, on 2026-12-13. Still open:
 
 Not started yet:
 
-- `PathProbe`'s `handler` (#298 and `wp10/path-probe-desktop-entries` built the rest); and
-  wiring #202's zone reader into `CoreConfig.local_time`, after
-  `wp2/shell-local-time` (Planned above);
+- wiring #202's zone reader into `CoreConfig.local_time`, after `wp2/shell-local-time` (Planned
+  above); `PathProbe`'s last method, `handler`, is #460 (open, above);
 - launching apps without D-Bus activation, which waits for WP0's `eileen_supervisor::user_launch`,
   phase B, which is not on `main` (the Linux process model it starts children with is, #106;
   LINUX.md sections 5 and 7);
