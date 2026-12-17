@@ -31,8 +31,10 @@ const SUBSCRIBE: &str = "media subscription";
 ///   properties and then its root interface, within one method timeout as a whole, so players
 ///   that never answer, or answer late and never name themselves, cost it one method timeout
 ///   together: within [`DEFAULT_DEADLINE`], it answers without them with about half a second to
-///   spare. The bus itself can still hold it past its deadline: connecting has no timeout, and
-///   the listing asks for the players' names and owners one call at a time before it reads them.
+///   spare. The bus itself can still hold it past its deadline: a connect can take up to one
+///   method timeout too (a bus that never finishes it answers `DeadlineExceeded` naming the
+///   session bus), and the listing asks for the players' names and owners one call at a time
+///   before it reads them.
 /// - `subscribe` runs a [`MprisWatch`](crate::MprisWatch) on the bridge, and calls the sink
 ///   with each player's state when it opens, then with each change. A player that arrives is
 ///   its state; one that leaves is its last state with `playing` false
