@@ -5,9 +5,10 @@
 //!
 //! [`LinuxPower::changes`] serves `MachineProbe::watch`'s `MachineChange::PowerSource` and
 //! `MachineChange::BatterySaver` for [`LinuxMachineProbe`](crate::LinuxMachineProbe); module
-//! `changes` gives the stream's own rules. [`LinuxPower::read`] is not used by the probe yet:
-//! `MachineProbe::facts` and `load` read the power state from sysfs (the `power` module), which
-//! does not see a program's hold.
+//! `changes` gives the stream's own rules. [`LinuxPower::running_saver`] gives the probe's
+//! `facts` and `load` the battery saver `watch` follows, while a profiles daemon runs; they read
+//! the rest of the power state from sysfs (the `power` module). [`LinuxPower::read`] is not used
+//! by the probe.
 //!
 //! # Sources
 //!
@@ -48,7 +49,7 @@
 //!   failing), [`DbusError`] maps the bus's answer to `Unavailable`: the daemon is named as not
 //!   on the bus, and the legacy profiles name is tried next.
 //! - The first reading of [`LinuxPower::changes`] calls them by name too; its later readings
-//!   never have the bus start a daemon.
+//!   never have the bus start a daemon, nor does [`LinuxPower::running_saver`].
 //!
 //! # Traps
 //!
@@ -57,7 +58,7 @@
 //!   past it is worded "did not answer in time".
 //! - [`LinuxPower::read`] lets the bus start a daemon that is not running, so calling it on a
 //!   timer restarts a daemon the user stopped: between readings, take the state from
-//!   [`LinuxPower::changes`].
+//!   [`LinuxPower::changes`], and battery saver from [`LinuxPower::running_saver`].
 
 mod changes;
 mod profiles;
@@ -155,6 +156,15 @@ impl LinuxPower {
         reading_of(upower.as_ref(), profiles.as_ref())
     }
 
+    /// Whether battery saver is on, as the profiles daemon that runs now has it: its
+    /// `ActiveProfile` is `power-saver`, a program's hold included, the fact the stream of
+    /// [`Self::changes`] follows. It calls the unique name that owns the daemon's name, as the
+    /// stream's later readings do, so the bus starts no daemon: while none runs under either
+    /// name, the answer is [`DbusError::Unavailable`].
+    pub async fn running_saver(&self) -> Result<bool, DbusError> {
+        read_profiles(&self.bus, Reach::Running).await.map(|answer| answer.saver)
+    }
+
     /// Starts following the power facts: the stream yields each new [`PowerState`], starting
     /// from [`PowerChanges::state`]. It fails only when the bus refuses the subscriptions; a
     /// daemon that is absent now is read when it starts.
@@ -233,6 +243,12 @@ fn state_of(upower: Option<&UPowerAnswer>, profiles: Option<&ProfilesAnswer>) ->
         on_battery: upower.is_some_and(|answer| answer.on_battery),
         battery_saver: profiles.is_some_and(|answer| answer.saver),
     }
+}
+
+/// The `degraded` entry of a profiles daemon that runs and gave no battery saver, which the
+/// files then give.
+pub(crate) fn saver_unread(error: &DbusError) -> String {
+    format!("battery saver: {}; taken from the files", failure(PowerDaemon::PowerProfiles, error))
 }
 
 /// Why `daemon` gave no facts, in a few words that never carry the service's own text.

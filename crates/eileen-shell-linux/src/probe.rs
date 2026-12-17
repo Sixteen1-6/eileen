@@ -15,6 +15,13 @@
 //! - `load` is [`LinuxMachineProbe::load_within`] at `eileen-dbus-linux`'s [`DEFAULT_DEADLINE`],
 //!   since the trait gives it none: `/proc/stat` on the caller's thread, and the power files,
 //!   which the battery's `status` among them can hold, on a named thread within the deadline.
+//! - Given a bridge, `facts` and `load` take battery saver from the profiles daemon that runs on
+//!   its system bus, the fact `watch` follows, a program's hold on `power-saver` included
+//!   ([`LinuxPower::running_saver`]), within half the call's deadline and before the files, which
+//!   get the rest. That call starts no daemon, so one the user stopped stays stopped. With no
+//!   bridge, no system bus or no daemon running, the files give it, as they give the rest of the
+//!   power state; with a daemon that runs and does not answer in time, the files give it too, and
+//!   the facts' `degraded` says why.
 //! - `watch` follows the power daemons on the system bus of the bridge
 //!   [`LinuxMachineProbe::with_bridge`] gave, through [`MachineChanges`](crate::MachineChanges),
 //!   whose module says which changes Linux reports. Without a bridge it is `Unavailable`.
@@ -24,23 +31,27 @@
 //! - A read held past its deadline keeps its thread until it returns, if ever. The facts' pass
 //!   and the power read each run one at a time, so a hang keeps at most one thread of each,
 //!   however the calls overlap: a call made while one runs waits for it within its own deadline.
-//! - `facts` and `load` read the power state from sysfs (the `power` module), which does not see
-//!   a program's hold on power-profiles-daemon's `power-saver`, while `watch` reports the hold's
-//!   `BatterySaver`: until the facts read the daemons over D-Bus, the facts read after that change
-//!   can still say battery saver is off.
-//! - `watch`'s sink runs on the bridge's thread, so it must not block, nor call the bridge.
+//! - Without a profiles daemon on the bus, `facts` and `load` read battery saver from sysfs (the
+//!   `power` module), which does not see a program's hold on `power-saver`. `watch` keeps the
+//!   last state it read from a daemon that stopped, so after the daemon stops the facts can
+//!   differ from what it last reported.
+//! - A profiles daemon that hangs costs `facts` and `load` half their deadline, on each call.
+//! - `watch`'s sink runs on the bridge's thread, so it must not block, nor call the bridge, nor
+//!   call `facts` or `load`, which call it.
 
 use std::ffi::OsString;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use eileen_contracts::connectors::Platform;
 use eileen_contracts::ids::WallTime;
 use eileen_contracts::machine::{AudioFacts, DiskFacts, DiskMedia, MachineFacts, PowerState};
 use eileen_dbus_linux::{Bridge, Buses, DEFAULT_DEADLINE};
 use eileen_platform::{Deadline, MachineChange, MachineProbe, PlatformError, Subscription};
+use eileen_stdx::clock::Clock as _;
 
 use crate::adapters::read_adapters;
 use crate::bounded::OneRead;
@@ -50,8 +61,9 @@ use crate::load::{CpuTimes, busy_pct, parse_proc_stat};
 use crate::memory::{kb_to_mb, parse_meminfo};
 use crate::monitors::read_monitors;
 use crate::os::{Guest, guest, read_os};
-use crate::power::read_power;
-use crate::{LinuxPower, MachineChanges, ReadError, SysRoot};
+use crate::power::{RunningSaver, read_power};
+use crate::upower::saver_unread;
+use crate::{DbusError, LinuxPower, MachineChanges, ReadError, SysRoot};
 
 /// What `facts` past its deadline names, as the fake probe names it.
 const FACTS: &str = "MachineProbe::facts";
@@ -59,6 +71,8 @@ const FACTS: &str = "MachineProbe::facts";
 const LOAD: &str = "MachineProbe::load";
 /// What `watch`'s errors name.
 const WATCH: &str = "machine-change watch";
+/// What the battery saver reading names past its deadline.
+const SAVER: &str = "battery saver reading";
 
 /// Reads the machine's facts on Linux (BUILD.md section 2.16), its load, and, given a bridge,
 /// its changes.
@@ -81,7 +95,8 @@ pub struct LinuxMachineProbe {
 
 impl LinuxMachineProbe {
     /// A probe that reads under `root` and measures the volume of `data_dir`. Its `watch` is
-    /// `Unavailable` until [`Self::with_bridge`] gives it a bridge.
+    /// `Unavailable`, and its battery saver the files', until [`Self::with_bridge`] gives it a
+    /// bridge.
     #[must_use]
     pub fn new(root: SysRoot, data_dir: impl Into<PathBuf>) -> Self {
         Self {
@@ -101,7 +116,8 @@ impl LinuxMachineProbe {
         Self::new(SysRoot::system(), data_dir)
     }
 
-    /// The probe, with `watch` following the power daemons on `bridge`'s system bus.
+    /// The probe, with `watch` following the power daemons on `bridge`'s system bus, and `facts`
+    /// and `load` taking battery saver from the profiles daemon that runs there.
     #[must_use]
     pub fn with_bridge(mut self, bridge: Bridge) -> Self {
         self.bridge = Some(bridge);
@@ -109,16 +125,19 @@ impl LinuxMachineProbe {
     }
 
     /// The CPU's busy share since the previous call, in percent, and the power state: what
-    /// `MachineProbe::load` gives every 30 s, at [`DEFAULT_DEADLINE`]. The power files are read
-    /// first, on a named thread within `deadline` (past it, `DeadlineExceeded` naming
-    /// `MachineProbe::load`, and the share is left for the next call); then `/proc/stat` on the
-    /// caller's thread. The first share covers the time since boot; a call before another clock
-    /// tick has passed repeats the previous share. Unreadable power facts are not reported here:
-    /// the facts' `degraded` list names them.
+    /// `MachineProbe::load` gives every 30 s, at [`DEFAULT_DEADLINE`]. Battery saver is asked of
+    /// the profiles daemon that runs, given a bridge, within half of `deadline`; the power files
+    /// are read next, on a named thread within what is left of it (past it, `DeadlineExceeded`
+    /// naming `MachineProbe::load`, and the share is left for the next call); then `/proc/stat`
+    /// on the caller's thread. The first share covers the time since boot; a call before another
+    /// clock tick has passed repeats the previous share. Unreadable power facts are not reported
+    /// here: the facts' `degraded` list names them.
     pub fn load_within(&self, deadline: Deadline) -> Result<(u8, PowerState), PlatformError> {
+        let (running, left) = self.running_saver(deadline);
         let root = self.root.clone();
-        let power =
-            self.power.within(LOAD, deadline, move || read_power(&root, false, &mut Vec::new()))?;
+        let power = self
+            .power
+            .within(LOAD, left, move || read_power(&root, false, running, &mut Vec::new()))?;
         let text = self.root.read("proc/stat").map_err(ReadError::io("/proc/stat"))?;
         let now = parse_proc_stat(&text)
             .ok_or(ReadError::Missing { what: "/proc/stat", field: "cpu" })?;
@@ -138,9 +157,31 @@ impl LinuxMachineProbe {
 
     /// Reads every fact under the root on the caller's thread, with the data folder's volume as
     /// given: a fixture tree has no volume of its own to measure. The fields `MachineProbe::facts`
-    /// leaves to others are left empty, and `read_at` and `probe_ms` 0, as there.
+    /// leaves to others are left empty, and `read_at` and `probe_ms` 0, as there. Battery saver
+    /// comes from the files alone: no daemon is asked.
     pub fn facts_on(&self, volume: io::Result<Volume>) -> Result<MachineFacts, ReadError> {
-        read_facts(&self.root, volume)
+        read_facts(&self.root, volume, RunningSaver::NotRunning)
+    }
+
+    /// Battery saver from the profiles daemon that runs on the bridge's system bus, asked within
+    /// half of `deadline`, so a daemon that hangs leaves the files the other half; and what is
+    /// left of `deadline` once it answered. Without a bridge, nothing is asked.
+    fn running_saver(&self, deadline: Deadline) -> (RunningSaver, Deadline) {
+        let Some(bridge) = self.bridge.as_ref() else {
+            return (RunningSaver::NotRunning, deadline);
+        };
+        let clock = eileen_stdx::clock::system();
+        let start = clock.mono();
+        let half = Deadline::after(deadline.budget() / 2);
+        let answer = bridge.call(SAVER, half, |buses: Buses| async move {
+            // No system bus to connect to: the files answer, as without a bridge.
+            let Ok(bus) = buses.system().await else {
+                return Ok(None);
+            };
+            Ok(Some(LinuxPower::new(&bus).running_saver().await))
+        });
+        let spent = Duration::from_nanos(clock.mono().0.saturating_sub(start.0));
+        (saver_of(answer), Deadline::after(deadline.budget().saturating_sub(spent)))
     }
 
     /// The probe, measuring the data folder's volume with `measure` instead of [`read_volume`].
@@ -156,12 +197,16 @@ impl LinuxMachineProbe {
 
 impl MachineProbe for LinuxMachineProbe {
     /// Every fact, the data folder's volume measured on the real file system, read on a thread
-    /// of its own within `deadline`. A file every kernel provides that is unreadable is
-    /// `PlatformError::Io`, naming it; past the deadline, `DeadlineExceeded`.
+    /// of its own within `deadline`, once battery saver has been asked of the profiles daemon
+    /// that runs, given a bridge, within half of it. A file every kernel provides that is
+    /// unreadable is `PlatformError::Io`, naming it; past the deadline, `DeadlineExceeded`. A
+    /// daemon past its half is no error: the files give battery saver, and `degraded` says why.
     fn facts(&self, deadline: Deadline) -> Result<MachineFacts, PlatformError> {
+        let (running, left) = self.running_saver(deadline);
         let (root, data_dir) = (self.root.clone(), self.data_dir.clone());
         let measure = Arc::clone(&self.measure.0);
-        Ok(self.passes.within(FACTS, deadline, move || read_facts(&root, measure(&data_dir)))??)
+        let pass = move || read_facts(&root, measure(&data_dir), running);
+        Ok(self.passes.within(FACTS, left, pass)??)
     }
 
     /// [`LinuxMachineProbe::load_within`] at [`DEFAULT_DEADLINE`], since the trait gives `load`
@@ -198,8 +243,34 @@ impl fmt::Debug for Measure {
     }
 }
 
-/// Reads every fact under `root`, with the data folder's volume as given.
-fn read_facts(root: &SysRoot, volume: io::Result<Volume>) -> Result<MachineFacts, ReadError> {
+/// What the bridge's answer to the battery saver reading says: the daemon's answer, none to
+/// ask (no system bus, or no daemon under either name), or why one that runs gave none.
+fn saver_of(answer: Result<Option<Result<bool, DbusError>>, PlatformError>) -> RunningSaver {
+    match answer {
+        Ok(Some(Ok(on))) => RunningSaver::Answered(on),
+        Ok(None | Some(Err(DbusError::Unavailable { .. }))) => RunningSaver::NotRunning,
+        Ok(Some(Err(error))) => RunningSaver::Failed(saver_unread(&error)),
+        // Connecting to the bus is part of the job, so a bus that hangs ends here too.
+        Err(PlatformError::DeadlineExceeded { .. }) => RunningSaver::Failed(
+            "battery saver: the system bus or the power-profiles daemon did not answer in time; \
+             taken from the files"
+                .to_owned(),
+        ),
+        // The bridge's own: its thread has ended, the job ended without answering, or the call
+        // came from the bridge's thread, a sink's.
+        Err(error) => RunningSaver::Failed(format!(
+            "battery saver: the D-Bus bridge failed ({error}); taken from the files"
+        )),
+    }
+}
+
+/// Reads every fact under `root`, with the data folder's volume as given and battery saver
+/// from `running` when it answered.
+fn read_facts(
+    root: &SysRoot,
+    volume: io::Result<Volume>,
+    running: RunningSaver,
+) -> Result<MachineFacts, ReadError> {
     let meminfo = root.read("proc/meminfo").map_err(ReadError::io("/proc/meminfo"))?;
     let cpuinfo = root.read("proc/cpuinfo").map_err(ReadError::io("/proc/cpuinfo"))?;
     let totals = parse_meminfo(&meminfo);
@@ -229,7 +300,7 @@ fn read_facts(root: &SysRoot, volume: io::Result<Volume>) -> Result<MachineFacts
             DiskFacts { data_free_mb: 0, data_total_mb: 0, media: DiskMedia::Unknown }
         }
     };
-    let power = read_power(root, wsl, &mut degraded);
+    let power = read_power(root, wsl, running, &mut degraded);
     let monitors = read_monitors(root, wsl, &mut degraded);
     Ok(MachineFacts {
         read_at: WallTime(0),
