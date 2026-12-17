@@ -91,6 +91,9 @@ mod ffi;
 )]
 #[path = "ffi/linux.rs"]
 mod ffi;
+#[cfg(target_os = "linux")]
+#[doc(hidden)]
+pub mod fuzz_entry;
 pub mod ipc;
 #[cfg(target_os = "linux")]
 mod linux;
