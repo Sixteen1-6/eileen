@@ -574,9 +574,10 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     which makes the slice pass; and `wp10/shell-linux-component`, the first step of the core
     process's wiring: the shell's component that `eileen run` starts, showing toasts only, tested
     as the runtime drives it against a fake notification server on the private bus
-    (`eileen-shell-linux::it::shell_component`, five tests: a toast shown, one refused, one past
-    its deadline, no session bus, shutdown and a closed source). `eileen-cli` does not start it
-    yet, and the slice's tray and mute wait for the owner (Findings for other packages).
+    (`eileen-shell-linux::it::shell_component`, six tests: a toast shown, one refused, one past
+    its deadline, a full queue that drops toasts, no session bus, shutdown and a closed
+    source). `eileen-cli` does not start it yet, and the slice's tray and mute wait for the
+    owner (Findings for other packages).
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: the three targets' corpora replay on Linux in `logic-linux`
     (`eileen-shell-linux::it::fuzz_corpus::linux_mountinfo_corpus_replays`,

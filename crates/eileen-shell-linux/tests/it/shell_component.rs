@@ -1,8 +1,9 @@
 //! The shell component as `eileen run` starts it: `component` on a bridge to the private bus,
 //! driven through a `ComponentCtx` of the test's own (effects it sends, a shutdown it triggers,
 //! an input sink that counts), against a notification server that answers each toast by its
-//! title. A toast is shown, refused, or held past its deadline; without a session bus the
-//! component takes every toast and runs until shutdown; and at shutdown, or once the source
+//! title. A toast is shown, refused, or held past its deadline; while one is held, a full queue
+//! drops toasts without holding the component; without a session bus the component takes every
+//! toast and runs until shutdown; and at shutdown, or once the source
 //! closes, it ends with `Ok`, its bridge's connection leaving the bus. The component runs on the
 //! test's thread, inside the fakes' runtime or one of the test's own, in real time, since its own
 //! thread and the bridge's wait in real time.
@@ -337,8 +338,9 @@ fn without_a_session_bus_the_component_takes_every_toast_and_runs_until_shutdown
             while threads() > before {
                 tokio::task::yield_now().await;
             }
-            // More toasts than the component's queue holds, each sent once the one before is
-            // taken.
+            // Each sent once the one before is taken. The thread has ended, so the queue is
+            // closed, not full: `a_full_queue_drops_toasts_and_shutdown_still_ends_the_component`
+            // shows a full one.
             for _ in 0..40 {
                 effects.send(notify(SHOWN)).await.unwrap();
             }
@@ -382,5 +384,47 @@ fn shutdown_stops_the_toast_under_way_and_ends_the_component_and_its_connection(
     );
     assert!(left_the_bus, "the bridge, whose last handle the component held, left the bus");
     assert_eq!(inputs.count(), 0, "a toast has no answer, so the core hears nothing");
+    drop(effects);
+}
+
+/// While the server holds a toast, the component keeps taking effects and drops what its full
+/// queue cannot hold, rather than waiting for room. Every send goes through the effects channel
+/// of one, so the sends past the queue's room finish only if the component goes on taking
+/// effects; one that waited for room would hold them, and nextest would end the test, with no
+/// timer of the test's own.
+#[test]
+fn a_full_queue_drops_toasts_and_shutdown_still_ends_the_component() {
+    /// More than the component's queue of 16 holds, with room for the one the effects channel
+    /// buffers and the one a component that waited would be stuck on.
+    const MORE: usize = 40;
+    let bus = PrivateBus::start();
+    let mut fakes = Fakes::new();
+    let mut asked = desktop_on(&bus, &mut fakes);
+    let Started { run, effects, shutdown, inputs } = start(config_on(&bus, NEVER));
+    let (outcome, ending, notified) = fakes.runtime.block_on(async {
+        let script = async {
+            effects.send(notify(SILENT)).await.unwrap();
+            // The thread is held by the silent toast from here on.
+            let silent = asked.recv().await.unwrap();
+            for _ in 0..MORE {
+                effects.send(notify(SHOWN)).await.unwrap();
+            }
+            shutdown.send(true).unwrap();
+            (Instant::now(), silent.summary)
+        };
+        let (outcome, (shut_down, silent)) = tokio::join!(run, script);
+        (outcome, shut_down.elapsed(), silent)
+    });
+    assert_eq!(notified, SILENT, "the held toast reached the server");
+    assert_eq!(outcome, Ok(()), "shutdown ends the component well");
+    assert!(
+        ending < COMPONENT_STOP_WAIT,
+        "the component was taking effects, not waiting for room, when shutdown came: {ending:?}"
+    );
+    assert!(
+        asked.try_recv().is_err(),
+        "the server was asked for the held toast alone: the queued toasts were dropped at the end"
+    );
+    assert_eq!(inputs.count(), 0, "dropped toasts tell the core nothing");
     drop(effects);
 }
