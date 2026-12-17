@@ -526,6 +526,11 @@ the user's later changes, on 2026-12-13. Still open:
   programs of the stage's making are unchecked, and so is the commit limit's case on a kernel that
   overcommits; and since `facts` and `load` read battery saver from sysfs while `watch` follows the
   daemons (`LinuxMachineProbe`'s traps), no case asks the facts to show a change `watch` reported.
+  The unsubscribe case reads the dropped watch's sink once the kept one has a second change,
+  caused after it had the first, so a break shows whichever watch an implementation calls first,
+  unless it calls a sink with a change only after a later change reached another. On the fakes
+  the stages set what the fake gives back, so their cases check the fake's own work, not the
+  rules (Acceptance records, below).
 - From #66: the index's app names are a desktop entry's text, unsanitized; the threads that hung
   reads and checks keep are capped only where the caller gives a pool, which `LinuxRecent` and the
   opener `LinuxApps` makes per call do not take; the opener's calls before its wait each keep the
@@ -610,8 +615,12 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     `MachineProbe` suite with the power facts
     (`eileen-shell-linux::it::conformance::machine::linux`) in `logic-linux`, over the laptop
     fixture machine with fake `UPower` and power-profiles-daemon services: every case kept but the
-    display count's, which no Linux stage can cause. Both suites run on their fakes too, which keep
-    every case they can run; what the two traits' docs leave open is CS7 and CS8.
+    display count's, which no Linux stage can cause. Both suites run on their fakes too, where
+    the stage sets what the fake gives back (each memory sample, worked out by the stage; the
+    load, the power state and each change), so a kept case there checks only the fake's own
+    work, its sample queue, deadline, two empty fields and watchers, and the rules themselves are
+    checked on the backend stages; the degraded case is unchecked there, since `FakeMachineProbe`
+    has no fact to fail to read. What the two traits' docs leave open is CS7 and CS8.
   - Missing: the four suites' real-service half, whose `linux_session` cases are written and
     pending (L1 under Done when); the suites of `Apps` and `RecentSources`, of `PathProbe` once
     its `shortcut_target` and `handler` are built, and of `SecretStore` (LINUX.md section 6,
@@ -880,8 +889,11 @@ fixes to `NotFound`. The rest are WP0's:
 The `SystemMemory` and `MachineProbe` suites (`wp10/conformance-machine`) found no case that a
 backend or a fake breaks: CS7 and CS8 are what the two traits' docs leave open, which the cases
 step around and cite. On `FakeSystemMemory`, which gives back the samples a test queues, the
-stage stands in for an OS and queues the sample its state gives; `FakeMachineProbe` cannot run
-the degraded case, since it gives the facts a test sets whole.
+stage stands in for an OS and queues the sample its state gives, and on `FakeMachineProbe` it
+sets the load, the power state and each change, so a fake that gives back what it was given
+keeps those cases whatever the rules say: there they check the fakes' queue, deadline and
+watchers. `FakeMachineProbe` cannot run the degraded case, since it gives the facts a test sets
+whole.
 
 ## Surprises
 

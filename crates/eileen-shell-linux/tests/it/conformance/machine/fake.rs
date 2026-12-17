@@ -3,8 +3,10 @@
 //! The fake reads no OS, so the stage stands in for one: it sets what the OS shows (`set_facts`,
 //! `set_load`), reports what it reports (`change`), and times each reading on a manual clock
 //! (`set_probe_time`). What a case here checks is what the fake does itself: the two fields left
-//! empty, the deadline, and its watchers. An unreadable fact it cannot have, since it gives the
-//! facts a test sets whole.
+//! empty, the deadline, and its watchers. The load, the power state and each change are the
+//! stage's, which the fake gives back, so those cases keep whatever the rules say: the rules'
+//! own substance is the backend's run (`linux`). An unreadable fact it cannot have, since it
+//! gives the facts a test sets whole.
 
 use std::sync::Arc;
 use std::time::Duration;
