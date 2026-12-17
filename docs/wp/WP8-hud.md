@@ -98,8 +98,42 @@ is still open. The platform-neutral parts that need no window are built ahead of
   thumbnail slot (`Item::Thumbnail`). The overlay adds who holds the input lock, what Eileen is
   saying in up to three lines, and up to three suggestions under "Try saying". The sweep's
   crowded state carries all of them.
-  Toward acceptance 1; the intent outline, the Back button, the machine chip, panels and the
-  first run follow.
+- The machine panel and chip (toward acceptance 11): panels sit on the strip after the other
+  controls, because each has Close (`DismissPanel`), as a title row and blocks read top to
+  bottom; on a short work area the blocks that fit stay and a line counts the rest. The machine
+  panel shows the summary, what the live re-check let go and why, every plan row with its value,
+  reason and whether it is automatic or the user's (an override over the budget in the warning
+  colour, and "Back to automatic", which sends `SetSetting` with `"auto"`), the optional
+  features, the facts, the audio endpoints and the last measurements. The chip is its own
+  overlay row after the indicators, in the chip's words, and the strip leaves room for it.
+  Snapshots cover views shaped like WP0's three fixture machines and a paused spare; tests
+  check that every control goes back to automatic or closes, and that endpoint names appear
+  only on the panel. The accessibility half of acceptance 11 waits for WP7's grammar.
+- The text panels: the brain's `---hud---` part (headings, bullets, numbered items, fenced
+  lines and paragraphs, at most 64 blocks, then "The rest was cut."), what Eileen learned and
+  knows, a scenario share's preview with its redaction count, a job's changes, a settings
+  proposal, an error with its fix, the about panel with each credit's licence and attribution,
+  and a question from the user's own Claude session. Their only control is Close; each says how
+  to answer by voice where it asks something. Acceptance 10 stays open: the about panel is cut
+  like any panel on a short work area, so listing every credit of `NOTICE` and `models.toml`
+  needs a way to page through it, and the test against `NOTICE` comes with the credits'
+  generator.
+- The pick panels: a confirm panel with its image and options, a contact sheet of up to nine
+  numbered images in rows of three, a drafted skill's review, a route proposal and the voice
+  picker. Options and images answer with `Answer` and their place; a question's options and a
+  sheet's images are kept or cut together, and a confirm panel drops its image before its
+  answers, so a short work area never shows some answers without the rest. A draft held line
+  by line shows each held line in the warning colour with "Approve line <n>" under it; a draft
+  held whole has "Approve the draft" after its last line, so the button shows only when the
+  whole draft fits, never past 200 lines and never when one line needs more than 12 rows. A
+  line too long to show whole says it cannot be approved there. Untrusted text goes through
+  `eileen_contracts::desktop::sanitize` first, so bidirectional and invisible characters
+  cannot change what the user approves. A route proposal shows the registry's fields, a
+  publisher that is not the app's maker in the warning colour, and Claude's note apart, marked
+  as not checked, and says to answer "add that server"; the voice picker says what to say for
+  each voice. Images are a new draw item, `Item::Image`, by blob reference. The text estimate
+  now counts East Asian wide characters and emoji as two.
+  Toward acceptance 1; the intent outline, the Back button and the first run follow.
 
 ## Surprises
 
@@ -118,6 +152,29 @@ is still open. The platform-neutral parts that need no window are built ahead of
   The HUD sends the `physical` flag with every input either way; whether the core should
   require it for those two is for the owner.
 
+- `HudPanel::Error` carries no error id, so its Fix button cannot send `HudInput::Fix { error }`
+  (acceptance 9: "an error's Fix button runs its fix"). Until an amendment adds the id, the
+  panel says `Say "fix it" to <label>`. The same holds for a settings proposal: `HudInput` has no
+  way to answer a `ProposalId` by click, so the panel says "Say yes to apply it.", and a Claude
+  session's question has no option to click, so it says "Answer by voice."
+
+- `HudInput::Answer` says it answers route proposals too, but its id is a `u64` and
+  `HudPanel::RouteProposal` carries a `RouteProposalId`, so the panel says to answer
+  "add that server" by voice. `HudPanel::VoicePicker` carries a sample per voice, but no
+  `HudInput` plays one and the picker has no id to answer, so each voice says its "use <voice>"
+  phrase. `DraftReview.held_lines` does not say where line numbers start or how lines are
+  split; the HUD counts from 1 over `str::lines` (a lone carriage return or U+2028 does not
+  start a line), as `ApproveSkillLine` does, and the core and `eileen-learn` must count the
+  same way. It also gives no flag for a draft held whole, so the HUD reads an empty
+  `held_lines` that way.
+
+- A draft held whole that is taller than the work area, or has a line longer than 12 rows,
+  cannot be approved from its panel, because panels have no paging yet (the about panel has the
+  same gap, acceptance 10). Acceptance 9 needs draft review to work from its panel, so paging
+  comes before it. "The whole draft shows" also rests on the layout's generous text estimate;
+  the renderer should report a text it had to trim in a draft panel, so the HUD can hold the
+  button back even when the estimate was wrong.
+
 ## Decisions
 
 - Text is placed in a box with a line limit, and the renderer fits it there with an ellipsis, so
@@ -127,12 +184,19 @@ is still open. The platform-neutral parts that need no window are built ahead of
   per character (`CHAR_EM` in the layout), worked out in device-independent pixels so it does
   not change with the scale; the renderer still fits and cuts. Live heard words drop their
   start, not their end, past two estimated lines; a final line keeps its start, so a greyed
-  line shows what a click would run. Text wider than the estimate (CJK, emoji) is cut at the
-  end by the renderer.
+  line shows what a click would run. East Asian wide characters and emoji count as two, so
+  their lines are not estimated at half their width.
 - On the strip, the rows that change most often come last: controls first (the mic, approvals,
   the lease, queued jobs), then the heard words, which change as they stream, then the
   thumbnail. Streaming words therefore never move a button under the pointer, and controls
   keep the room when it is short.
+- An open panel takes the room it needs on the strip before the heard words and the
+  thumbnail, which show only in what it leaves: the panel is what the user asked to see, and
+  placing it after them would let streaming words move its buttons. A panel cut short counts
+  the rows left out (headings are not rows) and keeps its title and Close while they and that
+  line fit.
+- The machine chip gets its own overlay row rather than a place in the indicators row: its
+  words ("spare paused: Resolve, 6 GB") need most of the column's width.
 - With `hud.show_transcript` off the heard line is not drawn at all, greyed lines included;
   "that was for you" still runs a greyed line by voice.
 - The live thumbnail sits in the strip, where BUILD.md puts the DWM thumbnail, at the strip's

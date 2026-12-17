@@ -24,11 +24,13 @@
 //!   nothing for the stall, then its whole answer; its process hears no interrupt until then,
 //!   and a later turn to the same slot waits for it, as a stuck process would, while the other
 //!   slots answer at once. A failed turn ends in an error with no text.
+//!   A reply nobody scripted dispatches a job when the user asked for a file or the profile
+//!   draws a dispatch: a deep answer for "tell me about", and the general hello file otherwise.
 //! - A worker session answers `Start` with `Ready`, `Bind` with the first turn's `Init`, one
-//!   `PreToolUse` for a write in its job folder and then `TurnDone` (later when slow, or
-//!   `Exited` when it crashes), `Prompt` with a `TurnDone` after the same work, `Interrupt`
-//!   with an errored `TurnDone` in place of the turn in progress, if one is, and `Cancel` with
-//!   `Exited`. A
+//!   `PreToolUse` for a write in its job folder (none for a deep answer, which only reads) and
+//!   then `TurnDone` (three sentences for a deep answer; later when slow, or `Exited` when it
+//!   crashes), `Prompt` with a `TurnDone` after the same work, `Interrupt` with an errored
+//!   `TurnDone` in place of the turn in progress, if one is, and `Cancel` with `Exited`. A
 //!   test can make every turn's work take longer ([`Workers::set_work_ms`]), so jobs overlap.
 
 use std::collections::{BTreeMap, VecDeque};
@@ -46,7 +48,7 @@ use eileen_contracts::harness::{
 use eileen_contracts::ids::{
     ConnectorId, Personal, SpeakId, ToolName, TurnId, Untrusted, WorkerSessionId,
 };
-use eileen_contracts::jobs::{CallOrigin, Cost, Route, TurnAuthority};
+use eileen_contracts::jobs::{CallOrigin, Cost, JobKind, Route, TurnAuthority};
 use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
 use serde_json::{Value, json};
 
@@ -87,6 +89,11 @@ const WORKER_START_MS: u64 = 500;
 const WORKER_INIT_MS: u64 = 100;
 const WORKER_HOOK_MS: u64 = 300;
 const WORKER_DONE_MS: u64 = 1_200;
+/// What a worker's bound turn ends with: the file it wrote, or for a deep answer three
+/// sentences, one more than the brief the core may speak (section 2.3).
+const WRITTEN: &str = "Created hello.txt with hi.";
+const DEEP_ANSWER: &str = "Rivers carry rain and melted snow downhill to the sea. The Nile and the \
+                           Amazon are the longest. Their deltas hold some of the richest farmland.";
 /// How long after an `Interrupt` the interrupted turn's `TurnDone` comes, ms.
 const WORKER_INTERRUPT_MS: u64 = 50;
 /// When a crashing worker session exits after its `Bind`, ms: after its hook, before its end.
@@ -696,9 +703,16 @@ impl Brain {
     }
 
     /// The reply to a turn nobody scripted: a short answer, and a job when the user asked
-    /// for a file or `dispatch` says so.
+    /// for a file or `dispatch` says so. That job is a deep answer when the user asked to be
+    /// told about something (section 2.3's two speeds), and the general hello file otherwise.
     fn default_reply(message: &str, dispatch: bool) -> BrainReply {
-        if dispatch || message.contains("file") {
+        if dispatch && message.contains("tell me about") && !message.contains("file") {
+            BrainReply::text(&["Rivers carry rain to the sea. ", "I'm checking for more."])
+                .dispatching_args(json!({
+                    "kind": "deep_answer", "task": "Find out more about rivers", "depth": "deep",
+                    "title_hint": "the rivers question", "topic": "rivers"
+                }))
+        } else if dispatch || message.contains("file") {
             BrainReply::text(&["Sure, I will start that. ", "It takes a moment."])
                 .dispatching("the hello file", "create hello.txt containing hi")
         } else {
@@ -953,7 +967,8 @@ impl Workers {
                 let ready = WorkerEvent::Ready { pid: 4_000 };
                 due.schedule(now_ms.saturating_add(WORKER_START_MS), Input::Worker(session, ready));
             }
-            WorkerCmd::Bind(_) => {
+            WorkerCmd::Bind(binding) => {
+                let deep = binding.kind == JobKind::DeepAnswer;
                 let init = WorkerEvent::Init {
                     session_id: format!("sim-{session}"),
                     model: "sim-model".to_owned(),
@@ -962,12 +977,14 @@ impl Workers {
                     plugins: Vec::new(),
                     capabilities: Vec::new(),
                 };
-                self.hooks = self.hooks.saturating_add(1);
-                let hook = write_hook(self.hooks);
                 let late = if fault == WorkerFault::Slow { SLOW_WORKER_MS } else { 0 };
                 let at = |ms: u64| now_ms.saturating_add(ms).saturating_add(late);
                 due.schedule(at(WORKER_INIT_MS.min(self.work())), Input::Worker(session, init));
-                due.schedule(at(WORKER_HOOK_MS), Input::Hook(session, hook));
+                if !deep {
+                    self.hooks = self.hooks.saturating_add(1);
+                    let hook = write_hook(self.hooks);
+                    due.schedule(at(WORKER_HOOK_MS), Input::Hook(session, hook));
+                }
                 if fault == WorkerFault::Crash {
                     let exited = WorkerEvent::Exited { code: Some(WORKER_CRASH_CODE) };
                     due.schedule(at(WORKER_CRASH_MS), Input::Worker(session, exited));
@@ -976,7 +993,7 @@ impl Workers {
                 let done = WorkerEvent::TurnDone {
                     cost: Cost::default(),
                     is_error: false,
-                    summary: Untrusted::new("Created hello.txt with hi.".to_owned()),
+                    summary: Untrusted::new(if deep { DEEP_ANSWER } else { WRITTEN }.to_owned()),
                 };
                 due.schedule(at(self.work()), Input::Worker(session, done));
             }

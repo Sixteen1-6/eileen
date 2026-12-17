@@ -1,11 +1,14 @@
 //! Entry points for the fuzz targets this crate owns (BUILD.md section 4.7): `linux_mountinfo`
-//! (`/proc/self/mountinfo`, whose mount points and FUSE sources users choose: a USB stick's
-//! label names its folder), `linux_proc_status` (`/proc/<pid>/status`, whose process names
-//! users choose) and `linux_tzif` (`/etc/localtime`, which timedated, a package or an
-//! administrator writes). The seed corpora under `fuzz/corpus/<target>/` replay through these
-//! functions as ordinary tests (`it::fuzz_corpus`). Each returns `Ok` for every input that
-//! keeps the invariants it guards and `Err` naming the broken one; it never panics. The test and
-//! the cargo-fuzz targets turn an `Err` into a failure.
+//! (`/proc/self/mountinfo`, whose mount points, roots, FUSE sources and options users choose: a USB
+//! stick's label names its folder, and the path probe reads a FUSE mount's `user_id`),
+//! `linux_proc_status` (`/proc/<pid>/status`, whose process names users choose), `linux_tzif`
+//! (`/etc/localtime`, which timedated, a package or an administrator writes) and `linux_uevent`
+//! (a message from the kernel's uevent socket, which a privileged process can also send to,
+//! and whose fields carry names a device or its driver chose). The seed corpora
+//! under `fuzz/corpus/<target>/` replay through these functions as ordinary tests
+//! (`it::fuzz_corpus`). Each returns `Ok` for every input that keeps the invariants it guards and
+//! `Err` naming the broken one; it never panics. The test and the cargo-fuzz targets turn an `Err`
+//! into a failure.
 //!
 //! Bytes are decoded lossily, as `uia_text` decodes them, so every input reaches the parser.
 //! The cargo-fuzz targets themselves are `fuzz/fuzz_targets/<target>.rs`. This crate builds only
@@ -15,6 +18,7 @@ use eileen_contracts::ids::WallTime;
 
 use crate::disk::{Mount, parse_mountinfo, unescape};
 use crate::pressure::{Status, parse_status};
+use crate::uevent::{MAX_MESSAGE, Uevent, write_uevent};
 use crate::zone::{ZoneOffsets, offsets_of, window, write_tzif};
 
 /// The years each `linux_tzif` input is read from: the calendar's first, the year before the
@@ -34,12 +38,15 @@ const POINT_ESCAPES: &[(char, &str)] =
 const MANGLE_ESCAPES: &[(char, &str)] =
     &[(' ', r"\040"), ('\t', r"\011"), ('\n', r"\012"), ('\\', r"\134"), ('#', r"\043")];
 
+/// The device the `linux_uevent` input names a field of: a USB device, as the kernel names one.
+const USB_DEVICE: &[u8] = b"/devices/pci0000:00/0000:00:14.0/usb1/1-1";
+
 /// `/proc/self/mountinfo` text. Its mounts are bounded by the input: no more of them than it
 /// has lines, and no more text than it holds. Resolving a field's escapes never makes it longer,
 /// and only a backslash and three octal digits make an escape. And the kernel's escaping
-/// round-trips: each mount read, and the input itself as a mount point, a type and a source,
-/// written back as the kernel writes them, reads back unchanged, so no escape is left
-/// unresolved or resolved twice.
+/// round-trips: each mount read, and the input itself as a root, a mount point, a type, a source
+/// and super options, written back as the kernel writes them, reads back unchanged, so no escape
+/// is left unresolved or resolved twice.
 pub fn linux_mountinfo(data: &[u8]) -> Result<(), &'static str> {
     let text = String::from_utf8_lossy(data).into_owned();
     let mounts = parse_mountinfo(&text);
@@ -48,7 +55,12 @@ pub fn linux_mountinfo(data: &[u8]) -> Result<(), &'static str> {
     }
     let kept: usize = mounts
         .iter()
-        .map(|mount| mount.point.len() + mount.fstype.len() + mount.source.len())
+        .map(|mount| {
+            [&mount.device, &mount.root, &mount.point, &mount.fstype, &mount.source, &mount.options]
+                .iter()
+                .map(|field| field.len())
+                .sum::<usize>()
+        })
         .sum();
     if kept > text.len() {
         return Err("mountinfo's mounts hold more text than the input");
@@ -66,9 +78,13 @@ pub fn linux_mountinfo(data: &[u8]) -> Result<(), &'static str> {
         reads_back(mount)?;
     }
     reads_back(&Mount {
+        id: 36,
+        device: "0:50".to_owned(),
+        root: text.clone(),
         point: text.clone(),
         fstype: escape(&text, MANGLE_ESCAPES),
         source: text.clone(),
+        options: escape(&text, MANGLE_ESCAPES),
     })
 }
 
@@ -173,10 +189,14 @@ fn tzif_read_holds(read: &ZoneOffsets, year: u16, length: usize) -> Result<(), &
 /// must come back as the one mount it was.
 fn reads_back(mount: &Mount) -> Result<(), &'static str> {
     let line = format!(
-        "36 25 0:50 / {} rw,nosuid shared:7 master:2 - {} {} rw,size=1024k\n",
+        "{} 25 {} {} {} rw,nosuid shared:7 master:2 - {} {} {}\n",
+        mount.id,
+        mount.device,
+        escape(&mount.root, POINT_ESCAPES),
         escape(&mount.point, POINT_ESCAPES),
         mount.fstype,
         escape(&mount.source, MANGLE_ESCAPES),
+        mount.options,
     );
     match parse_mountinfo(&line).as_slice() {
         [again] if again == mount => Ok(()),
@@ -208,4 +228,53 @@ fn has_octal_escape(text: &str) -> bool {
 /// backslash as `\\`, the rest as it is.
 fn kernel_name(name: &str) -> String {
     name.replace('\\', r"\\").replace('\n', r"\n")
+}
+
+/// A message from the kernel's uevent socket. A message that reads is no longer than the kernel
+/// sends and starts with its header; no field holds a NUL, and no key holds `=`; and written
+/// back as the kernel writes it, it reads back the same. And a field cannot change what the
+/// rest of its message says: the input as a field's value (its NULs left out) beside a
+/// `SUBSYSTEM` reads back as written, the subsystem unchanged.
+pub fn linux_uevent(data: &[u8]) -> Result<(), &'static str> {
+    if let Some(event) = Uevent::parse(data) {
+        uevent_reads_back(data, event)?;
+    }
+    let mut value: Vec<u8> = data.iter().copied().filter(|&byte| byte != 0).collect();
+    value.truncate(MAX_MESSAGE / 2);
+    let fields: [(&[u8], &[u8]); 2] = [(b"SUBSYSTEM", b"usb"), (b"NAME", &value)];
+    let forged = write_uevent(b"add", USB_DEVICE, &fields);
+    match Uevent::parse(&forged) {
+        Some(read) if read.fields().eq(fields) && !read.is_drm() => Ok(()),
+        _ => Err("a uevent field's value changed what the rest of its message says"),
+    }
+}
+
+/// The checks of `event`, read from `data`.
+fn uevent_reads_back(data: &[u8], event: Uevent<'_>) -> Result<(), &'static str> {
+    let header = [event.action, &b"@"[..], event.devpath, &b"\0"[..]].concat();
+    if data.len() > MAX_MESSAGE || !data.starts_with(&header) {
+        return Err("a uevent read from more than the kernel sends, or not from its header");
+    }
+    let fields: Vec<(&[u8], &[u8])> = event.fields().collect();
+    let broken = |&(key, value): &(&[u8], &[u8])| {
+        key.contains(&b'=') || key.contains(&0) || value.contains(&0)
+    };
+    if fields.iter().any(broken) {
+        return Err("a uevent field holds a NUL, or its key an equals sign");
+    }
+    let again = write_uevent(event.action, event.devpath, &fields);
+    // A last field without its NUL gains one, which can take a message at the bound past it.
+    if again.len() > MAX_MESSAGE {
+        return Ok(());
+    }
+    match Uevent::parse(&again) {
+        Some(read)
+            if read.action == event.action
+                && read.devpath == event.devpath
+                && read.fields().eq(fields) =>
+        {
+            Ok(())
+        }
+        _ => Err("a uevent written as the kernel writes it read back different"),
+    }
 }

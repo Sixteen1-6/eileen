@@ -17,6 +17,7 @@ use std::fmt;
 
 pub use eileen_contracts::desktop::Rect;
 use eileen_contracts::hud::HudInput;
+use eileen_contracts::record::BlobRef;
 
 /// One frame of the HUD: both windows' contents.
 #[derive(Debug, Clone, PartialEq)]
@@ -72,6 +73,14 @@ pub enum Item {
         icon: Icon,
         /// The colour.
         colour: Rgba,
+    },
+    /// An image from Eileen's blob store, which the renderer fits inside the box with its
+    /// aspect kept. Only panels on the strip hold these.
+    Image {
+        /// Where.
+        rect: Rect,
+        /// The image.
+        blob: BlobRef,
     },
     /// The live thumbnail of a window a job works in, which the renderer fills from DWM. Only
     /// the strip holds one.
@@ -168,6 +177,8 @@ pub enum Icon {
     Voice,
     /// Desktop jobs are paused.
     Paused,
+    /// The machine chip: memory, a paused warm session or battery saver.
+    Machine,
 }
 
 /// A colour, red, green, blue and alpha, 8 bits each.
@@ -190,6 +201,7 @@ impl Layer {
             | Item::Stroke { .. }
             | Item::Text(_)
             | Item::Icon { .. }
+            | Item::Image { .. }
             | Item::Thumbnail { .. } => None,
         })
     }
@@ -203,6 +215,7 @@ impl Item {
             Self::Fill { rect, .. }
             | Self::Stroke { rect, .. }
             | Self::Icon { rect, .. }
+            | Self::Image { rect, .. }
             | Self::Thumbnail { rect, .. }
             | Self::Hit { rect, .. }
             | Self::Text(Text { rect, .. }) => rect,

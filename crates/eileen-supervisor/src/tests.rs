@@ -17,6 +17,9 @@ use tokio::time::timeout;
 
 use crate::{ChildSpec, MAX_STDERR_LINE, spawn};
 
+mod callers;
+mod ipc;
+mod jobs;
 #[cfg(target_os = "linux")]
 mod linux;
 
@@ -170,6 +173,26 @@ fn helper_entry() {
             lock_file(&dir).lock().unwrap();
             crate::ffi::process::exit_now(259)
         }
+        // A client of the pipe its environment names, for the test of both ends' process ids.
+        #[cfg(windows)]
+        "pipe-client" => ipc::win::helper_client(),
+        // A client of the loopback port its environment names, for the test of its owner.
+        #[cfg(windows)]
+        "tcp-client" => callers::win::helper_tcp_client(),
+        // Commits more memory than its job allows.
+        #[cfg(windows)]
+        "allocate" => jobs::win::helper_allocate(),
+        // The Linux pipe tests' helpers: a client, a server and client found through
+        // `XDG_RUNTIME_DIR`, and a server whose accepts run out of descriptors.
+        #[cfg(target_os = "linux")]
+        name @ ("pipe-client" | "pipe-env" | "pipe-out-of-fds") => {
+            ipc::linux::helper_entry(name, &dir);
+        }
+        // The Linux caller checks' helpers: processes that leave their session or group, or are
+        // not dumpable, a job's child with such grandchildren, and a loopback client.
+        #[cfg(target_os = "linux")]
+        name @ ("peer-undumpable" | "peer-own-session" | "peer-own-group" | "peer-parent"
+        | "peer-parent-exits" | "tcp-client-linux") => callers::linux::helper_entry(name, &dir),
         other => panic!("unknown helper {other}"),
     }
 }

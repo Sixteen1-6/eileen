@@ -6,6 +6,12 @@
 //! makes it unusable. A path that is not UTF-8 is skipped rather than altered, because the trait
 //! holds a `String`. Other schemes (`sftp:`, `smb:`, `trash:`) are remote, and so is a host
 //! naming this machine: knowing it is this one would mean reading the machine's name.
+//!
+//! [`file_uri`] goes the other way, as `g_filename_to_uri` does, for the thumbnail cache, which
+//! names a thumbnail after its file's URI: one spelling differs from the writer's, and the
+//! thumbnail is not found.
+
+use std::fmt::Write as _;
 
 /// The local path a `file:` URI names, read as `GLib`'s `g_filename_from_uri` reads it: without
 /// its query or fragment, and percent-decoded. `None` for another scheme, a host other than
@@ -51,6 +57,27 @@ pub(super) fn local_path(uri: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
+/// The `file:` URI of an absolute path, as `GLib`'s `g_filename_to_uri` writes it with no host:
+/// `file://`, then the path with every byte percent-encoded, in uppercase hexadecimal, but
+/// ASCII letters and digits and `!$&'()*+,-./:=@_~`, the bytes `GLib`'s table lets a path keep.
+/// `None` for a path that is not absolute, which `GLib` refuses too.
+pub(crate) fn file_uri(path: &str) -> Option<String> {
+    if !path.starts_with('/') {
+        return None;
+    }
+    let mut uri = String::with_capacity(path.len() + 7);
+    uri.push_str("file://");
+    for &byte in path.as_bytes() {
+        if byte.is_ascii_alphanumeric() || b"!$&'()*+,-./:=@_~".contains(&byte) {
+            uri.push(char::from(byte));
+        } else {
+            // Writing to a `String` cannot fail.
+            let _ignored = write!(uri, "%{byte:02X}");
+        }
+    }
+    Some(uri)
+}
+
 /// The value of a hexadecimal digit.
 const fn hex(digit: u8) -> Option<u8> {
     match digit {
@@ -63,7 +90,9 @@ const fn hex(digit: u8) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::local_path;
+    use proptest::prelude::*;
+
+    use super::{file_uri, local_path};
 
     #[test]
     fn file_uris_decode_to_local_paths() {
@@ -118,6 +147,34 @@ mod tests {
             "no scheme",
         ] {
             assert_eq!(path(uri), None, "{uri:?} names no local path");
+        }
+    }
+
+    #[test]
+    fn paths_encode_to_the_uris_glib_writes() {
+        // Each as `gio info` (GLib 2.80.0, Ubuntu 24.04) gives the `uri` of a file of that name.
+        let uris = [
+            ("/home/sam/a b", "file:///home/sam/a%20b"),
+            ("/home/sam/!$&'()*+,-.:=@_~", "file:///home/sam/!$&'()*+,-.:=@_~"),
+            ("/home/sam/\"#%;<>?", "file:///home/sam/%22%23%25%3B%3C%3E%3F"),
+            ("/home/sam/[\\]^`{|}", "file:///home/sam/%5B%5C%5D%5E%60%7B%7C%7D"),
+            ("/home/sam/Résumé.pdf", "file:///home/sam/R%C3%A9sum%C3%A9.pdf"),
+            ("/home/sam/tab\there", "file:///home/sam/tab%09here"),
+            ("/home/sam/del\u{7f}x", "file:///home/sam/del%7Fx"),
+            ("/", "file:///"),
+        ];
+        for (path, uri) in uris {
+            assert_eq!(file_uri(path).as_deref(), Some(uri), "{path:?}");
+        }
+        for relative in ["", "home/sam/x", "./x", "~/x"] {
+            assert_eq!(file_uri(relative), None, "{relative:?} is not absolute");
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn a_paths_uri_reads_back_as_the_path(path in "/[^\\x00]{0,40}") {
+            prop_assert_eq!(local_path(&file_uri(&path).unwrap()), Some(path));
         }
     }
 }

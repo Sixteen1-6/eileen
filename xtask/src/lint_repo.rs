@@ -15,6 +15,10 @@
 //!   reason ([`code`]);
 //! - check 17, every fuzz target's bin, entry, seed corpus and replay test, and the simulator
 //!   regressions' shape ([`fuzz`]);
+//! - check 20, actions pinned to a commit SHA and a read-only token in every workflow, with
+//!   jobs naming the scopes they write ([`actions`]);
+//! - check 21, every span and named event in code takes a constant `eileen_trace::names`
+//!   declares with its kind ([`spans`]);
 //! - check 29, the playbook's sections each cite a source and its relative links resolve
 //!   ([`playbook`]);
 //! - `mesh-hosts`, the host inventory and company domains under `mesh/` ([`mesh_hosts`]).
@@ -22,6 +26,7 @@
 //! The numbered checks read `xtask/tidy/` through the same [`Tree`] as the code. The Mesh
 //! lane can run just `--check mesh-hosts`, without loading the rest of the tree.
 
+mod actions;
 mod code;
 mod crate_docs;
 mod decisions;
@@ -32,6 +37,7 @@ mod lexer;
 pub(crate) mod mem;
 pub(crate) mod mesh_hosts;
 mod playbook;
+mod spans;
 mod style;
 mod tidy;
 
@@ -71,6 +77,10 @@ pub(crate) enum Check {
     Tests,
     /// Check 17: fuzz targets and simulator regressions.
     Fuzz,
+    /// Check 20: pinned actions and read-only workflow permissions.
+    Actions,
+    /// Check 21: span and event names come from `eileen_trace::names`.
+    Spans,
     /// Check 29: the playbook cites its sources.
     Playbook,
     /// Section 6.13, M0: no company hosts under `mesh/`.
@@ -90,6 +100,8 @@ impl Check {
             Self::CredentialBoundary => "14",
             Self::Tests => "16",
             Self::Fuzz => "17",
+            Self::Actions => "20",
+            Self::Spans => "21",
             Self::Playbook => "29",
             Self::MeshHosts => "mesh-hosts",
         }
@@ -252,6 +264,8 @@ fn inspect<T: Tree>(mesh: &T, numbered: Option<&T>) -> Result<Report, TreeError>
         code::check(tree, &tidy, &mut findings)?;
         decisions::check(tree, &tidy, &mut findings)?;
         fuzz::check(tree, &mut findings)?;
+        actions::check(tree, &mut findings)?;
+        spans::check(tree, &mut findings)?;
         playbook::check(tree, &mut findings)?;
         Scope::All
     } else {
@@ -298,7 +312,7 @@ pub(crate) fn main(root: &Path, only: Option<&str>, out: &mut dyn Write) -> io::
 /// reproduces it. On GitHub Actions each finding is also an error annotation on its line.
 fn render(report: &Report, annotate: bool, out: &mut dyn Write) -> io::Result<()> {
     let checks = match report.scope {
-        Scope::All => "checks 1, 2, 4, 6, 10, 12, 14, 16, 17, 29 and mesh-hosts",
+        Scope::All => "checks 1, 2, 4, 6, 10, 12, 14, 16, 17, 20, 21, 29 and mesh-hosts",
         Scope::MeshHosts => "check mesh-hosts",
     };
     writeln!(out, "lint-repo: {checks} over {}", crate::count(report.files, "file", "files"))?;

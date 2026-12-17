@@ -175,6 +175,81 @@ libfuzzer-sys = \"0.4\"
 demo = { path = \"../crates/demo\" }
 ";
 
+/// A workflow with pinned actions and a read-only token, whose scripts print what would fail.
+pub(crate) const GOOD_WORKFLOW: &str = "\
+# The fixture workflow.
+name: ci
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          echo \"uses: org/unpinned@main\"
+
+          echo \"permissions: write-all\"
+      - run: >-
+          echo uses: org/folded@main
+      - name: after the script
+        run: echo done
+  prune:
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write # deletes caches
+    steps:
+      - uses: ./.github/actions/local
+      - uses: docker://a@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  call:
+    uses: ./.github/workflows/reusable.yml
+";
+
+/// The names table, cut to one span and one event.
+pub(crate) const GOOD_NAMES: &str = "\
+//! Every span and event name Eileen emits.
+
+names! {
+    /// A user turn, its kind on the next line.
+    TURN = \"turn\",
+        Span, \"core\", parents: [Root], outlives: false, fields: [\"turn_id\"];
+    /// A child process started.
+    CHILD_SPAWNED = \"child.spawned\", Event, \"supervisor\",
+        parents: [Any], outlives: false, fields: [];
+}
+";
+
+/// A module that opens spans and emits a named event and a plain line; its test emits a name
+/// the table does not declare.
+pub(crate) const GOOD_TRACE: &str = "\
+//! The demo's spans.
+
+use eileen_trace::names;
+
+/// Opens the demo's spans.
+pub fn trace() {
+    let _turn = tracing::info_span!(parent: None, names::TURN, turn_id = \"turn_1\");
+    let _span = tracing::span!(tracing::Level::INFO, names::TURN);
+    tracing::info!(name: names::CHILD_SPAWNED, pid = 1);
+    tracing::warn!(\"a plain line, {}\", 1);
+    tracing::event!(name: names::CHILD_SPAWNED, target: \"demo\", parent: None, Level::INFO);
+    let _c = tracing::span!(target: \"demo\", parent: f::<u8, u16>(), Level::INFO, names::TURN);
+    let _ = futures::future::ready(()).instrument(_span);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn made_up_names_are_fine_here() {
+        let _span = tracing::info_span!(\"made.up\");
+        assert_eq!(1, 1, \"one\");
+    }
+}
+";
+
 impl MemTree {
     /// A small repository that passes every check: a workspace of one crate, the root
     /// guidance pair and the tidy files.
@@ -204,6 +279,9 @@ impl MemTree {
         tree.set("docs/DECISIONS.md", GOOD_DECISIONS);
         tree.set("docs/PLAYBOOK.md", GOOD_PLAYBOOK);
         tree.set("fuzz/Cargo.toml", GOOD_FUZZ_CARGO);
+        tree.set(".github/workflows/ci.yml", GOOD_WORKFLOW);
+        tree.set("crates/eileen-trace/src/names.rs", GOOD_NAMES);
+        tree.set("crates/demo/src/trace.rs", GOOD_TRACE);
         tree.set(
             "fuzz/fuzz_targets/demo_real.rs",
             "//! The demo's real target.\n\nfn main() {\n    \

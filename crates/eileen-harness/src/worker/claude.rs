@@ -207,6 +207,7 @@ impl ClaudeSession {
             | Line::HookStarted(_)
             | Line::HookResponse(..)
             | Line::PermissionDenied(_)
+            | Line::ApiRetry(_)
             | Line::Result(_)
             | Line::Unknown { .. }
             | Line::Malformed { .. }) => Some(Output::Line(line)),

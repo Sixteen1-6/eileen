@@ -524,6 +524,104 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   endpoint wiring remain open. Every session still has memory off. The one retry with
   writes off for a native session and the notes version on `Ready` need WP7's amendment
   for `SessionSpec.memory`, `NoteWrites` and `NotesVersion` (section 3.3.13, D77).
+- `wp3/git-snapshots`: section 6.5's git worktrees through the supervisor and in-place snapshot
+  refs with restore, in `eileen_harness::git`. `Git` runs the user's `git` through
+  `eileen_supervisor` with a deadline (30 s, or 300 s for a call over the whole index or
+  working tree), from the environment the caller gives less its `GIT_` variables, with hooks
+  pointed at an empty folder under the data directory, the file system monitor and submodule
+  recursion off, and Eileen's name on its commits; the user's own clean and smudge filters
+  still run. A snapshot is the one ref the core names (`refs/eileen/<job>`), created once: a
+  commit whose first parent is `HEAD`, whose second, when there were uncommitted changes, is
+  `git stash create`'s commit, and whose tree holds a manifest of the branch and the untracked
+  files' names; the ref is written last, so it is whole or absent, and its parents keep both
+  commits. Both calls refuse what `git stash create` would not record or a restore could not
+  put back: a folder below the top of its working tree, a merge, rebase, cherry-pick or revert
+  under way, a file marked assume-unchanged or a present one marked skip-worktree, and a
+  folder or untracked file where the index tracks a file; `snapshot` also refuses a file
+  staged for deletion but kept. `restore` refuses on another branch or when a file whose
+  content no commit holds sits where it would write one (a staged new file the job left
+  untracked, or an untracked change where `HEAD` has a file), keeps what it replaces as
+  `<name>-replaced-<n>`, takes out of the index the files only the job's commits and index
+  track so the reset deletes none of them, resets and applies the stash with its index, and
+  names the untracked files that appeared since. `add_worktree` adds `WorktreeSpec`'s branch
+  from its base; `remove_worktree` refuses a worktree with changes or untracked files and
+  deletes its ignored files. Refs, branches and bases are checked before they reach a command
+  line, paths must be absolute, standard output is capped at 4 MiB and standard error dropped.
+  `git::tests` run the real `git` in temporary repositories: a clean snapshot and a second one
+  of the same name, a restore of files, index and commit with the undo of that undo and a
+  second restore, a moved branch, a detached checkout, a linked worktree, the refused
+  subfolder, assume-unchanged and skip-worktree files, merge, file and folder swaps and kept
+  staged deletion, a committed ignored file that stays, a staged new file, a deleted file,
+  work inside a submodule with `submodule.recurse` set, `GIT_DIR` in the caller's environment,
+  the refused names and paths, a worktree whose `post-checkout` hook does not run (and does for
+  the user's own git), the hooks folder check and a `git` that never answers. Left: the
+  harness component running these for a worker's `SessionSpec.worktree` and `snapshot_ref` and
+  for `RemoveWorktree` and `RestoreSnapshot` (the shared driver still refuses a spec with
+  either), the environment it gives `git`, and an absolute worktree path from the core, which
+  builds a relative one today. A restore that fails between taking files out of the index and
+  the reset (a lock held by another git, say) leaves the checkout half done, with
+  `<name>-replaced-<n>` holding what was there.
+- `wp3/component-workers`: the worker half of `wp3/worker-brain`. `eileen_harness::component`
+  now runs the worker sessions the core starts (section 3.3.15's constructor, with the session
+  registry and the process's `Redactor`; the core's `Jobs` joins it with
+  `wp2/supervisor-callers`, which adds the registry). Each `WorkerCmd::Start` runs on a task of
+  its own through `session::endpoints::run_worker`, so the endpoints open before every spawn and
+  close after every end, and the core gets `Ready` with the new process's id, then the driver's
+  events, with the trace context of the effect that started the session; a start with no process
+  to drive gives `StartError::events`. `Cancel` sets the session's flag rather than queueing: a
+  ready process is cancelled through its driver, and a session still starting (a cold start can
+  take 30 to 111 s, and a recycle's restart counts) is dropped at once, which kills its process
+  and closes its endpoints before `Exited` is sent; a ready process ignores the commands queued
+  behind its cancel, so a recycle sent with it starts nothing. A cancel for a session that
+  already ended is the core's clean-up after an exit and logs nothing. Other commands go through
+  a channel of 16 that the component never waits on: a command that finds it full cancels the
+  session, so the core sees an exit instead of a lost command, and a `Bind` the driver refuses
+  cancels it too. At most 64 sessions run; a refusal's `Exited` is sent from a task of its own;
+  a duplicate start or a command for no session is logged as `worker.fault`. Inputs the core's
+  queue refuses are offered again every 20 ms until taken, never dropped, which the component's
+  loop can afford because it never waits itself. At shutdown every task is aborted first, then
+  all are awaited for up to 5 s in all. Brain effects are dropped until the brain half.
+  `eileen-cli` wires `eileen_harness::unwired()`, the idle stand-in, until `wp2/s1-live` has the
+  registry to give `component`. `eileen-stub-harness::it::component` runs it against the stub: a
+  job from `Start` through `Bind` to its turn's end and a cancel, a refused `open` and another
+  route, a failed connection followed by the core's cancel, a refused bind, a cancel during a
+  start, a command past a full queue, a recycle followed by a shutdown, a cancel sent with a
+  recycle, and a cancel during a recycle's restart, each with the fake registry's `open` and
+  `close` calls checked in order, `close` checked as soon as the process has ended, and no input
+  after the last one expected, so no session gives a second `Exited`. Brain effects are logged
+  as unserved once, as the runtime does.
+- `wp3/block-workflow-tool`: Claude Code 2.1.346 has a `Workflow` tool whose script starts
+  subagents of its own, which v0.1 gives no session. `SUBAGENT_TOOLS` now names `Workflow` beside
+  `Task` and `Agent`, so `--disallowedTools` denies it (the CLI's deny rules apply to a workflow
+  call, per its workflows page, read 2026-12-13), `--tools` and `--allowedTools` never list it,
+  and every session and the model probe set `CLAUDE_CODE_DISABLE_WORKFLOWS=1`, which the CLI
+  reads at start. `session::tests::off_switches::no_session_gets_a_subagent_tool_or_a_workflow`
+  checks all three for every session kind, and the stub's real spawn checks that a user's own `0`, in any
+  spelling, is replaced.
+- `wp3/cli-2-1-346-session-env`: the session settings of BUILD.md section 3.3.8, "Claude CLI
+  2.1.346". Every session and the model probe set `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, so
+  a `result` stays the end of the work the core counts it as, and `MAX_MCP_OUTPUT_TOKENS=25000`,
+  so a user's lower value cannot push the CLI's spill line under the result budgets. The brain
+  alone sets `DISABLE_AUTO_COMPACT=1`, leaving the core's recycle as the only thing that
+  shortens its context, and its `eileen` server entry carries `"alwaysLoad": true`. The tests
+  moved with the workflow test into `session::tests::off_switches`, which also checks that the
+  librarian gets none of the brain's settings; a user's own copy of each variable, in another
+  letter case, is replaced, and the stub's real spawn checks a user's `MAX_MCP_OUTPUT_TOKENS=5000`. The spawn test through
+  `get_context_usage` waits for a recorded run against the real CLI.
+- `wp3/parse-api-retry`: `system/api_retry` is now `Line::ApiRetry` (`stream::retry`), with the
+  attempt, the retry limit, the delay, the HTTP status and the documented category, any other
+  category kept and cut to `MAX_KIND_BYTES`; a line without its counts is malformed. The shape
+  is the headless documentation's until a recorded run confirms it. It gives no worker or brain
+  event yet, since BUILD.md section 3.3.8 leaves that event for WP3 to propose with a recorded
+  line, but the brain counts it as the CLI being at work: a retry whose attempt rises within the
+  CLI's own limit restarts the turn's 30-second silence interval, so the CLI's retry limit, not
+  a repeated or replayed line, bounds how long retries keep a turn alive. The interval restarts
+  when the line arrives, before the CLI waits `retry_delay_ms`, so a delay over about 25 seconds
+  lets the stall fire before the next attempt, which is the fallback the plan wants for a slow
+  brain. The other half of that rule, falling back to `routing.fallback_brain` rather than a
+  spare on the same account after a `rate_limit` or `overloaded` retry, waits for the event or
+  a stall reason that carries the cause to the core. Two seeds join the `stream_json_line`
+  corpus, and the fuzz entry checks that a new cause is cut.
 
 ## Surprises
 

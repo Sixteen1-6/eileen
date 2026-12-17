@@ -80,6 +80,26 @@ Every pull request also meets the rules section 6.1 sets for every package.
   similar size within one box side, and a face missing from more than two stills in a row ends
   it with `lost_at`. The frames between stills are interpolated in integer arithmetic. YuNet on
   the committed synthetic image, the crop file and the sharpness check are still open.
+- 2026-12-13: recent-work ranking. `eileen_apps::recent` ranks candidates from the index and
+  the media history by name match against the request's content words, then by use (recency
+  halving every three days and the ledger's focus time). A telling name that matches no word is
+  dropped; a name that says nothing (`IMG_4412.psd`) stays a candidate on its use alone and is
+  never confident, nor is a best match within 0.15 of the next, so the HUD shows a contact sheet.
+  Thumbnails and the index's sources are still open.
+- 2026-12-13: install plans for approved MCP servers (acceptance 8, in part).
+  `eileen_apps::install` picks an active entry's npm package, else its PyPI package, checks the
+  name (no leading `-`, no URL or path forms) and one exact version (semantic for npm, PEP 440
+  for PyPI), and builds the command: `npm install --ignore-scripts` from npmjs.org, or
+  `uv pip install --only-binary :all:` from pypi.org, into the app's folder. Remote-only
+  entries, OCI images and other registries are refused with a sentence. Running the install,
+  the digest, the check for packages that need their scripts and the generated config are
+  still open.
+- 2026-12-13: the render watch (acceptance 7, in part). `eileen_apps::render::RenderWatch`
+  asks `is_rendering` every 5 s while the bridge is up and at once when a turn mentions a
+  render, and `render_status` every 2 s while one runs. A render found in Resolve's own window
+  is announced once with `RenderStarted`; one started through `render_start` is tracked without
+  it. Progress is announced only when it rises, and `RenderDone` once, `ok` only for a complete
+  render. Wiring it to the bridge and the scenarios are still open.
 
 ## Surprises
 
@@ -100,6 +120,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   plus the Windows package and launcher types), and treats a script named as `with_app` like an
   interpreter. Some URI schemes (`http`, `file`, `ms-msdt`, `search-ms` and others) can never be
   approved through `permissions.uri_schemes`, and `mailto:` links with an attachment are refused.
+- PyPI installs take wheels only (`--only-binary :all:`), since building a source distribution
+  runs the package's own code; this is the PyPI form of npm's `--ignore-scripts`. Both installs
+  name the public registry the MCP registry checks packages against.
 - A track stops at the last still where the face was found once it is missing from more than
   two stills in a row, and says where (`lost_at`), rather than guessing across the gap.
 - A domain namespace under a listed one (`com.adobe.photoshop` under `com.adobe`) counts as the
