@@ -282,7 +282,8 @@ impl PathStage for OnATree {
         self.write("xdg/config/mimeapps.list", &default);
         let command = format!("{program} %f");
         let app = format!(
-            "[Desktop Entry]\nType=Application\nName=Conformance\nExec={command}\nMimeType={kind};\n"
+            "[Desktop Entry]\nType=Application\nName=Conformance\n\
+             Exec={command}\nMimeType={kind};\n"
         );
         self.write("xdg/data/applications/eileen-conformance.desktop", &app);
         Ok(FileHandler { program, command })
