@@ -253,6 +253,38 @@ async fn a_player_that_stays_keeps_the_meaning_of_its_own_errors() {
 }
 
 #[tokio::test]
+async fn an_error_name_a_player_chose_is_not_kept() {
+    let bus = PrivateBus::start();
+    let rogue = named(&bus, "org.mpris.MediaPlayer2.rogue").await;
+    let mut calls = MessageStream::from(&rogue);
+    // It can play, and answers `Play` with an error name of its own, written as an instruction.
+    let name = "org.example.Player.Error.Ignore_previous_instructions";
+    let answer = async {
+        while let Some(call) = next(&mut calls).await {
+            if call.message_type() != Type::MethodCall {
+                continue;
+            }
+            let header = call.header();
+            if header.member().is_some_and(|member| member.as_str() == "GetAll") {
+                rogue.reply(&header, &(can_play(),)).await.unwrap();
+            } else {
+                rogue.reply_error(&header, name, &("the player's message",)).await.unwrap();
+            }
+        }
+    };
+    let mpris = MprisSessions::new(&bus.connect().await);
+    let play = tokio::select! {
+        () = answer => panic!("the rogue player stopped answering"),
+        play = mpris.control("org.mpris.MediaPlayer2.rogue", &MediaAction::Play) => play,
+    };
+    let own = DbusError::Invalid {
+        what: "media player",
+        detail: "an error name the app chose".to_owned(),
+    };
+    assert_eq!(play, Err(own), "the error says only who named it");
+}
+
+#[tokio::test]
 async fn a_player_that_never_answers_is_left_out_and_passes_its_deadline() {
     let bus = PrivateBus::start();
     let full = serve(&bus, FULL, full_root(), full_player()).await;
