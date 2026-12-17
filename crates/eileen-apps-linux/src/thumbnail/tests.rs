@@ -313,6 +313,7 @@ fn a_broken_or_hostile_thumbnail_is_passed_over() {
     broken.push(("not a PNG file", b"\xff\xd8\xff\xe0 a JPEG's start".to_vec()));
     broken.push(("empty", Vec::new()));
     broken.push(("wider than 1024 pixels", thumbnail(1025, 1, SIZES[0].2, &home.text())));
+    broken.push(("taller than 1024 pixels", thumbnail(1, 1025, SIZES[0].2, &home.text())));
     broken.push(("a decompression bomb", bomb(&home)));
     home.put("normal", &valid);
     assert_eq!(home.found(128), Some(((128, 128), SIZES[0].2)), "whole, each is valid");
