@@ -197,6 +197,20 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   tray, the hotkeys, notification actions and mute wait for the owner (Findings for other
   packages). `eileen-cli` does not start it yet. Advances acceptance 3 by a step of the wiring,
   none to done.
+- `wp10/path-probe-desktop-entries` (feature):
+  `LinuxPathProbe::shortcut_target` reads a desktop entry (`.desktop`), Linux's shortcut, as
+  stored: a `Link`'s `URL`, a `file:` URL as its path, an `Application`'s program from `Exec`,
+  `None` for an entry that names no file, and `Refused` for a file that is not a desktop entry or
+  that names its file in a form a launcher reads otherwise; the walk reaches the file under
+  `final_path`'s rules, within the caller's deadline. The desktop entry parser moves from
+  `eileen-apps-linux` into `eileen-dbus-linux` for both crates, with its tests, and the
+  `desktop_entry` fuzz target and its corpus replay keep calling it. `handler` still answers
+  `Unavailable`. It advances BUILD.md 6.12 acceptance 3 (slice S1's Claude job needs a
+  shortcut's target classified, and on Linux every `.desktop` file's was `Unavailable`:
+  `eileen-shell-linux::it::paths::a_desktop_entry_names_its_link_or_program_as_stored_and_is_read_through_links`
+  and the `paths::entry` unit and property tests) and keeps acceptance 4's `desktop_entry`
+  replay passing over the moved parser
+  (`eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`); it closes neither.
 - `wp10/machine-displays` (feature): `LinuxMachineProbe::watch` reports `Displays` (BUILD.md
   section 2.16) from the kernel's DRM uevents: each watch opens a `NETLINK_KOBJECT_UEVENT` socket
   on the kernel's group, read by a named thread of its own, takes a message only from port id 0
@@ -399,12 +413,13 @@ Planned, not yet opened:
     fake that #211 put on `main` (item 5), as LINUX.md section 5 plans it. #298 built
     `full_path`, `final_path`, `link_names`, `short_path` and `share` as `LinuxPathProbe`, which
     applies Linux's form where the trait's two rules of form pass no Linux path (Findings for
-    other packages). `shortcut_target` (`wp10/path-probe-shortcuts`) and `handler`
-    (`wp10/path-probe-handler`) remain: they move the desktop-entry parser into
-    `eileen-dbus-linux`, which `eileen-shell-linux` may use (or section 3.1's row amended), add a
-    mode of that parser for `mimeapps.list`, whose keys are MIME types with `/`, `.` and `+`
-    that the desktop-entry mode refuses, with the `desktop_entry` fuzz target extended to it (or
-    a target of its own), and a new reader of shared-mime-info's `globs2` with a fuzz target.
+    other packages). `wp10/path-probe-desktop-entries` built `shortcut_target` and moved the
+    desktop-entry parser into `eileen-dbus-linux`, which `eileen-shell-linux` may use. `handler`
+    (`wp10/path-probe-handler`) remains: it adds a mode of that parser for `mimeapps.list`, whose
+    keys are MIME types with `/`, `.` and `+` that the desktop-entry mode refuses, with the
+    `desktop_entry` fuzz target extended to it (or a target of its own), and a new reader of
+    shared-mime-info's `globs2`, whose fuzz target waits for an amendment of BUILD.md 4.7's
+    table (Findings for other packages).
     Until the probe is wired a path that needs one is `Unknown` on Linux (D86);
   - `LocalTime` from `/etc/localtime`: #202 (above) is the reader, and wiring it into
     `CoreConfig.local_time` follows `wp2/shell-local-time` (item 6, not opened yet), which
@@ -498,16 +513,27 @@ the user's later changes, on 2026-12-13. Still open:
   integrated GPU and NPU report no memory in sysfs, so the owner's shape reads 0 MB for both
   where Windows gives the fixture's figures (`tests/it/fixture_shapes.rs`); and timing the facts
   on a real Ubuntu desktop.
-- `PathProbe` (#298): `shortcut_target` and `handler` answer `Unavailable` until
-  `wp10/path-probe-shortcuts` (a desktop entry's target, with `eileen-apps-linux`'s parser moved
-  where this crate may use it, or BUILD.md 3.1's row amended) and `wp10/path-probe-handler`
-  (shared-mime-info's `globs2` and the `mimeapps.list` files, each parser with a fuzz target); each
-  call starts a thread that a hung walk keeps, with no cap, where `LinuxApps` takes a pool; the
-  probe is not wired: nothing composes a `PathProbe` on Linux yet, and BUILD.md 3.4 has
+- `PathProbe` (#298, `wp10/path-probe-desktop-entries`): `handler` answers
+  `Unavailable` until `wp10/path-probe-handler` (shared-mime-info's `globs2` and the
+  `mimeapps.list` files, the latter with the desktop entry parser given a mode for MIME-type
+  keys); neither those parsers nor `shortcut_target`'s reading of an entry gets a fuzz target
+  until BUILD.md 4.7's table is amended (Findings for other packages), so they have property
+  tests that never panic on any input; each call starts a thread that a hung walk keeps, with
+  no cap, where `LinuxApps` takes a pool; the probe is not wired: nothing composes a `PathProbe`
+  on Linux yet, and BUILD.md 3.4 has
   `eileen-cli` hand the runtime one that answers `Unavailable` until WP2's classifier and
   composition take this one; a real FUSE mount, an automount point and a network mount are tested
   only as recorded `mountinfo` lines; and two points stay inferred: that `fusermount3` sets
   `user_id` to its caller's id, and that the claude CLI's file tools read `..` by name.
+- From `wp10/path-probe-desktop-entries`: GLib reads the last of a key or group written twice
+  (Surprises), and the app index (`eileen-apps-linux`'s `interpret`) the first, so an entry with
+  two `Exec` lines is indexed with the one GLib does not run; `shortcut_target` refuses such an
+  entry. The moved parser now trims only the blanks GLib's `KeyFile` trims (ASCII whitespace but
+  the vertical tab), where it trimmed any Unicode space, so the app index changes too: a file
+  with a key that starts or ends with another space (U+00A0, U+2003, a vertical tab), which GLib
+  reads as another key, is malformed and skipped, and a value keeps such a space at its start.
+  `interpret`'s own `trim` of `Type`, the flags and `TryExec` still drops any Unicode space,
+  where GLib does not, so the index can list an entry GLib reads with another `Type`.
 - `SecretStore`, which waits for the owner's answer on #111 (the SecretStore record below).
 - `lint-repo` check 14 for tests that start a process: the private bus's `dbus-daemon` in
   `crates/eileen-dbus-linux/src/testing.rs` (the 2 problems `main` reports) and #94's copy of its
@@ -654,16 +680,16 @@ the user's later changes, on 2026-12-13. Still open:
 Not started yet:
 
 - the Linux forms of the `ipc` module's caller checks, on #438's types (the pipes are
-  `wp10/ipc-linux-pipes`'s); `PathProbe`'s `shortcut_target` and `handler` (#298 built the
-  rest); and wiring #202's zone reader into `CoreConfig.local_time`, after
+  `wp10/ipc-linux-pipes`'s); `PathProbe`'s `handler` (#298 and `wp10/path-probe-desktop-entries`
+  built the rest); and wiring #202's zone reader into `CoreConfig.local_time`, after
   `wp2/shell-local-time` (Planned above);
 - launching apps without D-Bus activation, which waits for WP0's `eileen_supervisor::user_launch`,
   phase B, which is not on `main` (the Linux process model it starts children with is, #106;
   LINUX.md sections 5 and 7);
 - `RecentSources::thumbnail` and `Apps::main_window`, which answer `Unavailable` until L2
   (`watch` is built, `wp10/recent-watch`; the thumbnail reader is planned above);
-- the conformance suites of `PathProbe` (once its `shortcut_target` and `handler` are built) and
-  `SecretStore` (which waits for the owner's answer on #111), beside those of `MediaSessions`,
+- the conformance suites of `PathProbe` (once its `handler` is built) and `SecretStore` (which
+  waits for the owner's answer on #111), beside those of `MediaSessions`,
   `ShellHost`, `SystemMemory`, `MachineProbe`, `Apps` and `RecentSources` (LINUX.md section 6);
 - the default audio endpoints, which wait for L2's audio-server client (the owner's choice of
   crate), and `SystemVolume` in `eileen-desktop-linux`;
@@ -743,7 +769,7 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     cases are written and pending (L1 under Done when), and of `RecentSources`, which waits for an
     app on the lane that records openings through GTK's recent manager; the launch case's pid
     step, unchecked where the stage's app runs in the caller's process, as on both Linux stages;
-    the suites of `PathProbe`, once its `shortcut_target` and `handler` are built, and of
+    the suites of `PathProbe`, once its `handler` is built, and of
     `SecretStore` (LINUX.md section 6, proposed); `SecretStore`, which nothing serves on Linux and
     which waits for the owner's answer on #111; the cases of the methods that answer `Unavailable`
     until L2 (`Apps::main_window` and `RecentSources::thumbnail`), unchecked on Linux until they
@@ -786,21 +812,25 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     recorded `mountinfo` lines (`eileen-shell-linux::it::paths`, #298's run 49053253010 at
     847a7f4), which nothing composes yet.
   - Missing: the default audio endpoints on PipeWire, `SystemVolume`, wiring the `-linux` crates
-    into their processes, `PathProbe`'s `shortcut_target` and `handler`, a check of the tray and
+    into their processes, `PathProbe`'s `handler`, a check of the tray and
     the shortcuts against GNOME 50, and slice S1 itself, which has not passed on any OS (WP2's
     acceptance 1).
   - Advanced by: the drafts #94 and #112 (`Grounding` and `Automation` on AT-SPI2), neither of
     which makes the slice pass; `wp10/ipc-linux-pipes` (#456), the Linux transport of the speech and
     dispatcher pipes, one of the slice's preconditions on Linux, shown by its 18 tests in
     `eileen-supervisor` (`tests::ipc::linux` and `ipc::linux::tests`, passing on Ubuntu 24.04 under
-    WSL2); and `wp10/shell-linux-component`, the first step of the core process's wiring: the
+    WSL2); `wp10/shell-linux-component`, the first step of the core process's wiring: the
     shell's component that `eileen run` starts, showing toasts only, tested as the runtime drives it
     against a fake notification server on the private bus
     (`eileen-shell-linux::it::shell_component`, six tests: a toast shown, one refused, one past its
-    deadline, a full queue that drops toasts, no session bus, shutdown and a closed source). The
-    caller checks on Linux, the audio and the rest of the slice remain, so the item stays open;
-    `eileen-cli` does not start the shell component yet, and the slice's tray and mute wait for the
-    owner (Findings for other packages).
+    deadline, a full queue that drops toasts, no session bus, shutdown and a closed source); and
+    `wp10/path-probe-desktop-entries`, `LinuxPathProbe::shortcut_target` over desktop entries, for
+    a shortcut's target among the Claude job's path classes, tested over real trees
+    (`eileen-shell-linux::it::paths::a_desktop_entry_names_its_link_or_program_as_stored_and_is_read_through_links`)
+    and by the `paths::entry` unit and property tests. The caller checks on Linux, the audio and
+    the rest of the slice remain, so the item stays open; `eileen-cli` does not start the shell
+    component yet, and the slice's tray and mute wait for the owner (Findings for other
+    packages).
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: the three targets' corpora replay on Linux in `logic-linux`
     (`eileen-shell-linux::it::fuzz_corpus::linux_mountinfo_corpus_replays`,
@@ -1104,6 +1134,25 @@ every OS but Windows, so it is WP2's call, and `wp10/ipc-peers` follows whicheve
     builds `\\.\pipe\<name>`; the Linux form calls it and drops the path. A neutral check would
     serve both.
 
+For WP2, from `LinuxPathProbe::shortcut_target` (`wp10/path-probe-desktop-entries`): on Linux the
+method reads a desktop entry where the trait's docs say a `.lnk` file, and its one string carries
+three kinds: a path (a `Link`'s `file:` URL, decoded), a URL (any other `Link`) and a program (an
+`Application`'s first `Exec` argument, never looked up in `PATH`), whose own arguments may name
+what runs (`env FOO=1 /usr/bin/x`, `flatpak run org.example.App`, `sh -c ...`). Point 11
+above (#200's plan) asks for a shortcut kind per OS and an answer that says which kind it
+is; for an `Application` that answer can carry the arguments too, so the classifier sets
+`runs_code` and never takes the program alone for what runs.
+
+For the owner, from the same pull request: AGENTS.md gives every parser of untrusted input a
+fuzz target, and the reading of a desktop entry's target (a `file:` URL's decoding, the `Exec`
+program's unquoting, the rule against a key written twice) has property tests that never panic
+on any input but no target of its own, since a new target needs BUILD.md 4.7's table changed by
+an amendment: a row `linux_desktop_target`, a desktop entry file into `shortcut_target`'s
+reading, WP10 (`eileen-shell-linux`), and rows for `globs2` lines and `mimeapps.list` once
+`wp10/path-probe-handler` reads them. And BUILD.md 3.1's note says `eileen-dbus-linux` holds the
+D-Bus helpers; since #298 it also holds `bounded`, and since this pull request
+the desktop entry parser (`keyfile`), which an amendment of the note can name.
+
 ## Surprises
 
 - zbus 5.19 bounds no connect. `Builder::build` was still connecting after 3 s, with a 500 ms
@@ -1250,6 +1299,18 @@ every OS but Windows, so it is WP2's call, and `wp10/ipc-peers` follows whicheve
   starts with `/home/sam/Documents`, and the empty path starts every path. `recently-used.xbel`
   is written by any process of the user and its paths keep their `..`, so the recent files'
   watch counts only absolute paths with no `..`, as roots and in the list (`wp10/recent-watch`).
+- GLib 2.80 (Ubuntu 24.04) reads the last of a key or a group written twice in a key file, where
+  Eileen's desktop entry parser keeps the first; its `g_filename_from_uri` drops a `file:` URL's
+  query and fragment and answers another host's path with the host beside it; and its
+  `g_shell_parse_argv`, which reads `Exec`, takes `'a b'` as one argument and `"a"b` as `ab`.
+  Measured with GLib's own `KeyFile`, `filename_from_uri` and `shell_parse_argv` on 2026-12-13;
+  `shortcut_target` refuses each such entry (`wp10/path-probe-desktop-entries`). And its
+  `KeyFile` trims only ASCII blanks, the vertical tab not among them, at a line's start, around
+  the `=` and (a space, tab or carriage return only) after a group's `]`: `Exec=` followed by a
+  no-break space and `/usr/bin/x` keeps the space, and `shell_parse_argv` gives the relative
+  program that starts with it, which runs from the entry's `Path` folder. Measured on
+  2026-12-17; the parser trims what GLib trims, and `shortcut_target` refuses a value that
+  starts with any other space and a relative program with a `/`.
 
 ## Decisions to record
 
