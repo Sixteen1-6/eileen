@@ -32,7 +32,7 @@
 //!
 //! # Not here
 //!
-//! - `RecentSources::thumbnail`: it reads the freedesktop thumbnail cache.
+//! - `RecentSources::thumbnail`: the `thumbnail` module reads the freedesktop thumbnail cache.
 //! - KDE's `RecentDocuments` folder: KDE Frameworks 6's KIO writes only `recently-used.xbel`,
 //!   and the last KDE Frameworks 5 releases write it beside the folder.
 
@@ -51,6 +51,7 @@ use std::path::PathBuf;
 use eileen_contracts::ids::{Personal, Untrusted, WallTime};
 use eileen_contracts::tools::apps::FileKind;
 
+pub(crate) use uri::file_uri;
 pub(crate) use watch::WATCHING;
 
 use crate::open::OPEN_FLAGS;

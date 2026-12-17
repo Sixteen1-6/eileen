@@ -75,6 +75,7 @@ impl OnFakeServices {
         fs::create_dir_all(data.path().join("applications")).unwrap();
         let session = Session {
             data_home: None,
+            cache_home: None,
             data_dirs: vec![data.path().to_owned()],
             locales: Vec::new(),
             desktops: Vec::new(),
