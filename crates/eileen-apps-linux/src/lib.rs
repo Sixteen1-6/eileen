@@ -32,7 +32,7 @@
 //! - It starts apps only through the desktop, never as its children: the portal starts the default
 //!   app, and D-Bus activation has the bus start the app (BUILD.md section 2.1). Clippy's
 //!   disallowed methods keep `Command` out. It calls a media player only through the unique name
-//!   that owns it, so no call starts one; a test pins a missing player as `Unavailable`.
+//!   that owns it, so no call starts one; a test pins a missing player as `NotFound`.
 //! - The first data folder holding a desktop file ID decides it, as the specification orders them:
 //!   `XDG_DATA_HOME`, read once into [`Session`] for the recent files too, then `XDG_DATA_DIRS`.
 //! - Another app's text is sanitized and kept to 512 characters: a media player's where the MPRIS
@@ -50,10 +50,10 @@
 //! # Testing
 //!
 //! - Fast command: `cargo nextest run -p eileen-apps-linux`.
-//! - Layers: unit tests for the formats and the MPRIS values and calls; property tests for the
-//!   desktop entry lists and locale keys; the fuzz target `desktop_entry`, whose seed corpus runs
-//!   as a test; integration tests over `tests/fixtures/` (see its README), the live session, and
-//!   fakes on `eileen-dbus-linux`'s private bus, the adapters' through `Bridge::on_private_bus`.
+//! - Layers: unit tests for the formats and the MPRIS calls; property tests for the entry lists
+//!   and locale keys; the `desktop_entry` seed corpus as a test; integration tests over
+//!   `tests/fixtures/`, the live session and fakes on the private bus; and the `MediaSessions`
+//!   suite of `tests/conformance/` on the fake, fake players and the lane's mpv (`tests/session/`).
 //!
 //! # Traps
 //!
