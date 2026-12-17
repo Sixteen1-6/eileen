@@ -10,7 +10,8 @@
 //! A case ends at the first step that breaks its rule or that its stage lacks. A stage whose
 //! services answer in their own time waits for the state a step expects, with no timer of its
 //! own: a state that never comes holds the case until the test harness's timeout. The one case
-//! that reads the clock times a call against the deadline its stage names.
+//! that reads the clock times a call against the deadline its stage names, give or take
+//! [`ANSWER_SLACK`].
 
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::Duration;
@@ -54,7 +55,7 @@ pub trait ShellStage {
     fn trays(&mut self) -> Result<Vec<(String, TrayState)>, Lacks>;
 
     /// The desktop's tray host stops answering, as one that has hung, before the implementation
-    /// has shown it anything; answers how long a call may take meanwhile, at most.
+    /// has shown it anything; answers the deadline the implementation gives a call meanwhile.
     fn tray_host_hangs(&mut self) -> Result<Duration, Lacks>;
 
     /// The desktop grants every global shortcut and input watch the implementation asks for, as
@@ -95,6 +96,11 @@ const SINK_BOUND: usize = 16;
 
 /// What a case finds when the input sink's channel ends: the implementation dropped the sink.
 const ENDED: &str = "the input watch ended its sink while it was subscribed";
+
+/// How long past its deadline a call may answer: one that gives up at its deadline, as BUILD.md
+/// section 2.1 rule 2 lets it, answers a moment later, the time a loaded runner takes to wake the
+/// caller's thread. Far less than any deadline a stage names.
+const ANSWER_SLACK: Duration = Duration::from_millis(200);
 
 /// `toast`: "Shows a toast." The desktop's notification surface takes it, with its title and its
 /// body.
@@ -200,8 +206,9 @@ pub fn set_tray_again_shows_the_new_state_in_the_same_tray<S: ShellStage>(
 }
 
 /// BUILD.md section 2.1 rule 2: "Every call to another process has a deadline", and `set_tray`,
-/// which takes none, calls the desktop's tray host. While the host hangs, the call answers within
-/// the deadline the stage names, whatever it answers.
+/// which takes none, calls the desktop's tray host. While the host hangs, the call answers by the
+/// deadline the stage names, give or take [`ANSWER_SLACK`], whatever it answers: one that gives
+/// up at the deadline with `DeadlineExceeded` keeps the rule.
 pub fn set_tray_answers_within_its_deadline_while_the_host_hangs<S: ShellStage>(
     stage: &mut S,
 ) -> Verdict {
@@ -211,9 +218,10 @@ pub fn set_tray_answers_within_its_deadline_while_the_host_hangs<S: ShellStage>(
         let start = clock.mono();
         let answer = stage.shell().set_tray(listening());
         let took = Duration::from_nanos(clock.mono().0.saturating_sub(start.0));
-        check(took <= deadline, || {
+        check(took <= deadline.saturating_add(ANSWER_SLACK), || {
             format!(
-                "set_tray answered {answer:?} after {took:?}, past its deadline of {deadline:?}"
+                "set_tray answered {answer:?} after {took:?}, past its deadline of {deadline:?} \
+                 and the suite's slack of {ANSWER_SLACK:?}"
             )
         })
     })
