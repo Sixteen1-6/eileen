@@ -335,8 +335,10 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   at once, for an `Opener` and its clones and for every opener `LinuxApps` makes, one per
   `open_path` call, which all take the adapter's one set of places. A check that a hung mount
   holds keeps its place until it returns, so a call that finds all four held waits for one
-  within its bound and past it answers the timed-out `FileError::Io` (`Io` through the trait)
-  without starting a thread; the first call after a hung check returns is served. The cap is a
+  within its bound and past it answers `OpenError::DeadlineExceeded` naming the file check
+  (`DeadlineExceeded` through the trait, as BUILD.md 3.4 has an abandoned file read answer, where
+  a check past its bound answered `Io` "timed out" before) without starting a thread; the first
+  call after a hung check returns is served. The cap is a
   tokio semaphore, awaited inside the bridge's job, whose permits go with the checks to their
   named threads: `bounded::OneRead` blocks its caller's thread while it waits, which on the
   bridge stalls every call, and a pool `LinuxApps` owned would be a runtime whose drop waits for
