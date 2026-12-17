@@ -570,7 +570,8 @@ fn run_at_sign_in_maps_its_errors_and_needs_a_folder() {
 fn set_tray_shows_the_mute_state_and_menu_and_reports_choices() {
     let mut rig = Rig::new();
     let mut registrations = rig.watcher();
-    let tray = TraySettings { icon: "eileen-on".to_owned(), muted_icon: "eileen-muted".to_owned() };
+    let (icon, muted_icon) = ("eileen-on".to_owned(), "eileen-muted".to_owned());
+    let tray = TraySettings { icon, muted_icon, ..TraySettings::default() };
     let (shell, mut events) =
         rig.shell_with(LinuxShellSettings { tray, ..settings(DEFAULT_DEADLINE, None) });
     // No D-Bus string may hold U+0000, and the bus would drop the tray's connection for one.
