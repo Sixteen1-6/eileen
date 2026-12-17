@@ -149,7 +149,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   with `apps_open_path`, whose `runs_code` rests on the handler, and on Linux every extension's
   was `Unavailable`:
   `eileen-shell-linux::it::handlers::a_types_default_comes_from_the_mimeapps_lists_in_the_specifications_order`
-  and the five other `it::handlers` tests, over fixture XDG folders, and the `paths::mime`,
+  and the nine other `it::handlers` tests, over fixture XDG folders, and the `paths::mime`,
   `paths::handler` and `paths::entry` unit and property tests) and keeps acceptance 4's
   `desktop_entry` replay passing over the parser with its new mode
   (`eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`); it closes neither.
@@ -787,7 +787,7 @@ section 5, would state both.
   program that starts with it, which runs from the entry's `Path` folder. Measured on
   2026-12-17; the parser trims what GLib trims, and `shortcut_target` refuses a value that
   starts with any other space and a relative program with a `/`.
-- GLib 2.80 reads file types otherwise than the specifications in seven ways, each measured with
+- GLib 2.80 reads file types otherwise than the specifications in nine ways, each measured with
   `gio mime` and `gio info` over fixture XDG folders on 2026-12-17 (`wp10/path-probe-handler`).
   It takes a type's associations from `mimeinfo.cache`, never from the desktop entries'
   `MimeType` lines (with no cache, `gio mime text/plain` finds nothing); it runs a default the
@@ -796,11 +796,15 @@ section 5, would state both.
   folder's entry of the same ID, and does the same for a `Hidden` entry and one that is not an
   application; it reads the deprecated `defaults.list` after `mimeapps.list` in each data
   folder; `xdgmime` takes the longest suffix before the weight and ignores a more important
-  folder's `__NOGLOBS__`; and it matches an unflagged pattern as written, against the name and
-  its lower case. And shared-mime-info 2.4 writes each case-sensitive glob twice in `globs2`,
-  flagged and not, which a reader that keeps both, as the specification's merge rule allows,
-  reads as `.c` being C or C++ alike. `handler` follows GLib where the specification is silent
-  and refuses where the two disagree.
+  folder's `__NOGLOBS__` (and it gives every type of that suffix whatever its weight, trying
+  `*.[1-9]` and other such globs only when the simple ones found fewer than two); it matches an
+  unflagged pattern as written, against the name and its lower case; it reads a data folder's
+  `mimeinfo.cache` as that folder's additions, before its `Removed Associations`; and it keeps a
+  type's removed associations removed while it falls back to the type's parents. And
+  shared-mime-info 2.4 writes each case-sensitive glob twice in `globs2`, flagged and not, which
+  a reader that keeps both, as the specification's merge rule allows, reads as `.c` being C or
+  C++ alike. `handler` follows GLib where the specification is silent and refuses where the two
+  disagree.
 
 ## Decisions to record
 
