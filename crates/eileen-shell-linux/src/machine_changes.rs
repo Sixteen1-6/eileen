@@ -33,8 +33,8 @@ use crate::displays::DisplayChanges;
 
 /// The machine's changes as `MachineProbe::watch` reports them, from the power states that
 /// [`PowerChanges`] yields and the display count's changes: a stream the caller drives, which
-/// spawns nothing in its runtime. It ends when the power stream does, and the display half if
-/// it has one.
+/// spawns nothing in its runtime. It ends when the power stream does, and the display half if it
+/// has one.
 #[derive(Debug)]
 pub struct MachineChanges {
     /// The power states.
@@ -64,27 +64,6 @@ impl MachineChanges {
     pub async fn next(&mut self) -> Option<MachineChange> {
         std::future::poll_fn(|cx| Pin::new(&mut *self).poll_next(cx)).await
     }
-
-    /// The next change of the power states; `None` once they have ended.
-    fn poll_power(&mut self, cx: &mut Context<'_>) -> Poll<Option<MachineChange>> {
-        loop {
-            if std::mem::take(&mut self.saver_next) {
-                return Poll::Ready(Some(MachineChange::BatterySaver));
-            }
-            let Some(state) = ready!(Pin::new(&mut self.power).poll_next(cx)) else {
-                return Poll::Ready(None);
-            };
-            let before = std::mem::replace(&mut self.last, state);
-            let (power, saver) = changed(before, state);
-            if power {
-                self.saver_next = saver;
-                return Poll::Ready(Some(MachineChange::PowerSource));
-            }
-            if saver {
-                return Poll::Ready(Some(MachineChange::BatterySaver));
-            }
-        }
-    }
 }
 
 impl Stream for MachineChanges {
@@ -92,10 +71,6 @@ impl Stream for MachineChanges {
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<MachineChange>> {
         let this = &mut *self;
-        let power = this.poll_power(cx);
-        if let Poll::Ready(Some(change)) = power {
-            return Poll::Ready(Some(change));
-        }
         if let Some(displays) = this.displays.as_mut() {
             match Pin::new(displays).poll_next(cx) {
                 Poll::Ready(Some(_count)) => return Poll::Ready(Some(MachineChange::Displays)),
@@ -103,7 +78,24 @@ impl Stream for MachineChanges {
                 Poll::Pending => {}
             }
         }
-        if power.is_ready() && this.displays.is_none() { Poll::Ready(None) } else { Poll::Pending }
+        loop {
+            if std::mem::take(&mut this.saver_next) {
+                return Poll::Ready(Some(MachineChange::BatterySaver));
+            }
+            let Some(state) = ready!(Pin::new(&mut this.power).poll_next(cx)) else {
+                // The display half, polled above, wakes the task for its next change.
+                return if this.displays.is_none() { Poll::Ready(None) } else { Poll::Pending };
+            };
+            let before = std::mem::replace(&mut this.last, state);
+            let (power, saver) = changed(before, state);
+            if power {
+                this.saver_next = saver;
+                return Poll::Ready(Some(MachineChange::PowerSource));
+            }
+            if saver {
+                return Poll::Ready(Some(MachineChange::BatterySaver));
+            }
+        }
     }
 }
 
