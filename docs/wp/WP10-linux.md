@@ -168,9 +168,10 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   registry entry holding its child's session and a pidfd, so a reaped leader's number matches
   no job; `tcp_client_pid` asks `sock_diag` for the client's socket and walks the user's
   `/proc/<pid>/fd`, naming no process when two hold it; `write_user_only` renames a synced
-  file of mode 1600 over the token. 20 tests, 10 of them on real processes and sockets, and
-  the parsers of `stat` and of the `sock_diag` answer under property tests. It advances
-  acceptance 3 by another of slice S1's preconditions (Acceptance records, below).
+  file of mode 1600 over the token. 21 tests: 9 on real processes and sockets, 2 on real
+  files, and 10 unit and property tests of the clock and of the `stat` and `sock_diag` answer
+  parsers, whose property tests feed them any bytes. It advances acceptance 3 by another of
+  slice S1's preconditions (Acceptance records, below).
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -648,7 +649,7 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     tests in `eileen-supervisor` (`tests::ipc::linux` and `ipc::linux::tests`, passing on
     Ubuntu 24.04 under WSL2); and `wp10/ipc-linux-callers` (this pull request), the caller
     checks that the dispatcher's roles, the hooks' loopback endpoint and the speech transport
-    decide over on Linux, another precondition, shown by its 20 tests in `eileen-supervisor`
+    decide over on Linux, another precondition, shown by its 21 tests in `eileen-supervisor`
     (`tests::callers::linux`, `tests::jobs::linux` and `ipc::linux::{callers, diag, stat}::tests`,
     passing on Ubuntu 24.04 under WSL2). The audio and the rest of the slice remain, so the
     item stays open.
