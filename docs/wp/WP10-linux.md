@@ -442,9 +442,10 @@ Planned, not yet opened:
       descriptor, `PeerFacts` with the image and the jobs by session, the `Jobs` registry's
       Linux entries, `write_user_only` and its tests' `file_grants_only_user`, and
       `tcp_client_pid` through `sock_diag` and a walk of `/proc/<pid>/fd`, with the parsers of
-      `/proc/<pid>/stat` and of the `sock_diag` answer under property tests. Still to come: their
-      fuzz targets, after an amendment of BUILD.md section 4.7's table (Findings for other
-      packages), `run/` under `$XDG_RUNTIME_DIR/eileen/`, which the runtime makes, and L1's
+      `/proc/<pid>/stat` and of the `sock_diag` answer under property tests. Still to come: the
+      rows of BUILD.md section 4.7's table for their fuzz targets `linux_proc_stat` and
+      `linux_sock_diag`, which `wp10/ipc-linux-fuzz` adds (Findings for other packages, point
+      15), `run/` under `$XDG_RUNTIME_DIR/eileen/`, which the runtime makes, and L1's
       measurement of the walk's cost;
     - an amendment of BUILD.md section 4.1 that pins `libc` for the one `getsockopt` of
       `SO_PEERPIDFD` in the supervisor's `ffi` module, unless a rustix release that wraps it
