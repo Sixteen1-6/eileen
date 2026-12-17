@@ -6,9 +6,10 @@
 //! - `MachineProbe` for [`LinuxMachineProbe`]: the processor and its core classes, memory totals,
 //!   GPUs and NPUs, the data folder's volume ([`default_data_dir`]), the OS, power and monitors,
 //!   read under a [`SysRoot`] within the caller's deadline; the load; the power facts over D-Bus
-//!   ([`LinuxPower`]), whose changes ([`PowerChanges`]) `watch` reports as [`MachineChanges`]; the
-//!   zone's offsets from `/etc/localtime` ([`zone`]); `SystemMemory` for [`LinuxSystemMemory`]:
-//!   available memory, commit headroom, major faults and the largest process outside Eileen's tree.
+//!   ([`LinuxPower`]), whose changes ([`PowerChanges`]) `watch` reports as [`MachineChanges`], with
+//!   the monitor count's after the kernel's DRM uevents (a parser of their own); the zone's
+//!   offsets from `/etc/localtime` ([`zone`]); `SystemMemory` for [`LinuxSystemMemory`]: available
+//!   memory, commit headroom, major faults and the largest process outside Eileen's tree.
 //! - `PathProbe` for [`LinuxPathProbe`]: paths as Linux writes them (absolute, from `/`), where
 //!   the trait's docs say Windows', walked from `/` one component at a time, with the mount rules
 //!   of `/proc/self/mountinfo` and a file's names across the mounts of its file system.
@@ -49,8 +50,8 @@
 //! - May depend on `eileen-platform`, `eileen-contracts` (the facts, `Toast`, `WallTime`),
 //!   `eileen-dbus-linux` (D-Bus, the bridge, bounded reads), `eileen-stdx` (the clock), `zbus`,
 //!   `tokio` (the portal's deadline, the holder tasks), `rustix` (`statvfs`, open flags, `openat2`,
-//!   `statx`, `readlinkat`) and `thiserror`. Only Linux's composition root and the fuzz workspace
-//!   may use it. No wire types.
+//!   `statx`, `readlinkat`, the uevent socket), `thiserror` and `tracing`. Only Linux's composition
+//!   root and the fuzz workspace may use it. No wire types.
 //!
 //! # Testing
 //!
@@ -71,8 +72,9 @@
 //!
 //! # Logs and tracing
 //!
-//! - None yet. A keep-awake holder that missed and a refused path's reason are the first things a
-//!   span should carry.
+//! - Warnings, each saying why `watch` reports no display changes (logged by the first watch whose
+//!   uevent socket did not open) or no more. A keep-awake holder that missed and a refused path's
+//!   reason are the first things a span should carry.
 //!
 //! # Do not change without a decision record
 //!
@@ -87,6 +89,7 @@ mod autostart;
 mod bounded;
 mod cpu;
 mod disk;
+mod displays;
 mod error;
 #[doc(hidden)]
 pub mod fuzz_entry;
@@ -107,6 +110,7 @@ mod root;
 mod session_lock;
 mod shortcuts;
 mod tray;
+mod uevent;
 mod upower;
 pub mod zone;
 
