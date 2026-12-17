@@ -14,6 +14,9 @@
 //!   refused. A `..` inside a link's target is the kernel's alone.
 //! - `statx` runs with `AT_STATX_DONT_SYNC`, so a FUSE mount's root is refused without a request
 //!   to its daemon, and with `AT_NO_AUTOMOUNT`, so an automount point is refused unmounted.
+//! - A component the mount table lists as an `autofs` mount point is refused before it is
+//!   opened, mounted over or not: the open that crosses into it can wait for a mount another
+//!   process started, and that wait would hold the folder's mount, `/` most often (`walks`).
 //! - A path in a process's folder of `/proc` is answered unopened, as the root and its components
 //!   all missing, though they may exist: the classifier classes it by the path alone.
 
@@ -161,6 +164,17 @@ impl Tables {
         mounts::names(&self.mounts, mount, path).ok_or(refused(CHANGED))
     }
 
+    /// Refuses the component at `path`, before it is opened, when the table lists an automount
+    /// point there: crossing into one waits for a mount another process started (`autofs`'s
+    /// `d_manage`), and that wait would be charged to the folder's mount (`walks`' traps).
+    fn unopened(&self, path: &str) -> Result<(), PlatformError> {
+        let mut mounts = self.mounts.iter().chain(&self.unnamed);
+        if mounts.any(|mount| mount.fstype == "autofs" && mount.point == path) {
+            return Err(refused(mounts::AUTOMOUNT));
+        }
+        Ok(())
+    }
+
     /// Refuses a component whose `statx` shows an automount point or whose mount is refused.
     fn check(&self, stat: &Statx) -> Result<(), PlatformError> {
         if stat.stx_attributes.contains(StatxAttributes::AUTOMOUNT) {
@@ -207,6 +221,11 @@ impl Folders {
         rooted(self.below.iter().map(|folder| folder.name.as_str()))
     }
 
+    /// The walk's own name for `name` in the folder where it is.
+    fn child(&self, name: &str) -> String {
+        rooted(self.below.iter().map(|folder| folder.name.as_str()).chain([name]))
+    }
+
     fn into_top(mut self) -> Reached {
         self.below.pop().unwrap_or(self.root)
     }
@@ -248,6 +267,7 @@ pub(super) fn walk(
         if folders.below.is_empty() && KERNEL_FOLDERS.contains(&step.name.as_str()) {
             return in_kernel_folder(step.name, queue);
         }
+        tables.unopened(&folders.child(&step.name))?;
         let folder = folders.top();
         let Some(fd) = walking.on(folder.mount, || open(&folder.fd, &step.name))? else {
             missing.push(step.name);

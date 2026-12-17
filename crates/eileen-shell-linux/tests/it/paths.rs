@@ -1,8 +1,9 @@
 //! `LinuxPathProbe` over real trees in a folder of each test's own: links absolute and relative,
 //! a loop, the 40-link limit, `..` through links, the missing tail, the `/proc` answers, the
 //! mount rules over recorded copies of this machine's `mountinfo` in which the tree's own mount,
-//! or another mount below the root, is rewritten as a mount of another kind, the desktop entries
-//! `shortcut_target` reads, and the cap on the threads that reads of a hung mount table keep.
+//! or another mount below the root, is rewritten as a mount of another kind or an automount point
+//! is added, the desktop entries `shortcut_target` reads, and the cap on the threads that reads
+//! of a hung mount table keep.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -257,6 +258,31 @@ fn a_path_on_a_users_fuse_mount_or_an_automounter_or_a_kernel_file_system_is_ref
     // Refused where the walk enters the tree's mount, `/` itself on most machines, before the
     // link is reached: the next test reaches a refused mount through a link.
     assert_eq!(through_a_link, refused("on a FUSE mount a user made"), "through a link");
+}
+
+#[test]
+fn a_component_the_table_lists_as_an_automount_point_is_refused_before_it_is_opened() {
+    let tree = Tree::new("automount-point");
+    tree.folder("share/sub").link("l", "share");
+    let point = tree.at("share");
+    // A direct automount at `share`, mounted or not: the folder itself stays on the tree's
+    // mount, so only the table can tell the walk, before its open crosses into it.
+    let escaped = point.replace('\\', "\\134").replace(' ', "\\040");
+    let parent = mount_id(&tree.0);
+    let line = format!("9999 {parent} 0:998 / {escaped} rw - autofs systemd-1 rw,fd=54,direct\n");
+    let kept = |fields: &[&str]| Some(fields.join(" ").into_bytes());
+    let probe = LinuxPathProbe::new(recorded(&tree, kept, line.as_bytes()));
+    for path in [point.clone(), tree.at("share/sub/x"), tree.at("l/sub")] {
+        assert_eq!(probe.final_path(&path, SOON), refused("an automount point"), "{path}");
+    }
+    let names = probe.link_names(&tree.at("share/sub"), SOON);
+    let automount = PlatformError::Refused { what: "path", reason: "an automount point" };
+    assert_eq!(names, Err(automount), "link_names walks the same way");
+    let beside = probe.final_path(&tree.at("shared"), SOON);
+    assert_eq!(beside, Ok(found(&tree.root(), &["shared"])), "a name beside it is walked");
+    let unlisted = LinuxPathProbe::new(recorded(&tree, kept, b""));
+    let sub = tree.at("share/sub");
+    assert_eq!(unlisted.final_path(&sub, SOON), Ok(found(&sub, &[])), "unlisted, it is walked");
 }
 
 /// The mounts of this machine other than the root's, outside `/proc`, `/sys` and `/dev`, whose
