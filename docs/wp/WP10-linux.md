@@ -156,7 +156,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   the URI as `GLib` writes it and the reader of the PNG's text chunks, which checks every length
   and CRC, are the crate's own; `image` (BUILD.md 4.1's pin, now in the lockfile) decodes within
   1024 pixels a side; all of it runs on a named thread within `DEFAULT_DEADLINE`. Without a cache
-  it answers `Unavailable`.
+  it answers `Unavailable`. The text reader has the fuzz target `thumbnail_text` and its corpus.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -370,13 +370,12 @@ Planned, not yet opened:
 - Idle I/O priority for builds, an amendment to WP0's build guard, beside #197's for Claude
   sessions.
 - `TextInsertion` on the AT-SPI2 client, then input and capture through the portals.
-- A fuzz target for the thumbnails' PNG text reader (`wp10/recent-thumbnail`), a parser of
-  another app's file, with its seed corpus. BUILD.md section 4.7's table names each target and
-  its owner, so an amendment adds this one to it first, as #205 does for `linux_tzif`; until
-  then the reader's unit tests cover a flipped CRC, lengths past the file and past PNG's limit,
-  cut chunks and a missing `IEND`. Reading `zTXt` too, for thumbnails written through Qt
-  (Surprises), would need an inflater that BUILD.md 4.1 pins, such as `miniz_oxide`, which the
-  lockfile has only under `image`'s `png`.
+- An amendment of BUILD.md section 4.7 that adds `thumbnail_text` (`wp10/recent-thumbnail`) to
+  its table and to section 6.12's acceptance 4, as #205 does for `linux_tzif`, which #202
+  declared before its row.
+- Reading `zTXt` too, for thumbnails written through Qt (Surprises), which needs an inflater
+  that BUILD.md 4.1 pins, such as `miniz_oxide`, which the lockfile has only under `image`'s
+  `png`.
 
 Pull request #26 was one large change, 5,192 lines in 56 files, more than BUILD.md section 6.1's
 small pull requests allow. Since then each pull request has one purpose, and a plan change ships
@@ -634,11 +633,12 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     d5a9c5b). #298 extends `linux_mountinfo`'s invariants to the parser's new fields (each
     mount's id, device, root and super options) and adds the seed `fuse-and-network`, which
     replays in `linux_mountinfo_corpus_replays` (#298's run 49053253010 at 847a7f4).
+    `wp10/recent-thumbnail` declares a fifth, `thumbnail_text`, for the thumbnails' PNG text
+    reader, whose 17 seeds replay in
+    `eileen-apps-linux::it::fuzz_corpus::thumbnail_text_corpus_replays`.
   - Missing: 10 minutes clean for each in `long.yml`, which does not exist on `main` (its
     workflows are `ci.yml`, `linux-desktop.yml` and `pr-meta.yml`), and no workflow runs
-    `cargo fuzz build`, so the targets have never been built in CI; and a target for the
-    thumbnails' PNG text reader (`wp10/recent-thumbnail`), which section 4.7's table must name
-    first (Planned).
+    `cargo fuzz build`, so the targets have never been built in CI.
   - Advanced by: nothing open builds or runs them. #205 (draft), #202's amendment of section
     4.7, adds `linux_tzif` to this item.
 
