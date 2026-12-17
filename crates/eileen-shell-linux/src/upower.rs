@@ -70,7 +70,7 @@ use zbus::{OwnedObjectPath, OwnedVariant};
 
 use crate::DbusError;
 pub use changes::PowerChanges;
-use profiles::{ProfilesAnswer, read_profiles};
+use profiles::{Holds, ProfilesAnswer, read_profiles};
 
 /// `UPower`'s bus name, which is also its root object's interface.
 const UPOWER: &str = "org.freedesktop.UPower";
@@ -152,7 +152,7 @@ impl LinuxPower {
     /// that does not answer is named in [`PowerReading::degraded`].
     pub async fn read(&self) -> PowerReading {
         let upower = read_upower(&self.bus, Reach::Start).await;
-        let profiles = read_profiles(&self.bus, Reach::Start).await;
+        let profiles = read_profiles(&self.bus, Reach::Start, Holds::Read).await;
         reading_of(upower.as_ref(), profiles.as_ref())
     }
 
@@ -160,9 +160,10 @@ impl LinuxPower {
     /// `ActiveProfile` is `power-saver`, a program's hold included, the fact the stream of
     /// [`Self::changes`] follows. It calls the unique name that owns the daemon's name, as the
     /// stream's later readings do, so the bus starts no daemon: while none runs under either
-    /// name, the answer is [`DbusError::Unavailable`].
+    /// name, the answer is [`DbusError::Unavailable`]. It reads `ActiveProfile` alone, not who
+    /// holds it.
     pub async fn running_saver(&self) -> Result<bool, DbusError> {
-        read_profiles(&self.bus, Reach::Running).await.map(|answer| answer.saver)
+        read_profiles(&self.bus, Reach::Running, Holds::Skip).await.map(|answer| answer.saver)
     }
 
     /// Starts following the power facts: the stream yields each new [`PowerState`], starting

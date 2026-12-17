@@ -4,8 +4,8 @@
 //! module, first as the stream `MachineChanges`, then through a bridge on the private bus, called
 //! from the test's thread as the core calls it; and battery saver in the facts and the load
 //! through the same bridge: a program's hold on the profiles daemon, a daemon that stopped, which
-//! a monitor of the bus shows is not started again, one that does not answer, a system bus that
-//! hangs, and none.
+//! a monitor of the bus shows is not started again, one asked for its profile alone, one that
+//! does not answer, a system bus that hangs, and none.
 //!
 //! The stream's tests run in tokio's paused time and wait for each change with no timer of their
 //! own: the signals pass through the private bus's `dbus-daemon`, another process, so a timer
@@ -361,6 +361,25 @@ fn a_profiles_daemon_that_stopped_is_not_started_again_by_the_facts_or_the_load(
     let made: Vec<String> = calls(&seen).into_iter().map(described).collect();
     let asked = made.iter().filter(|call| *call == "GetNameOwner to org.freedesktop.DBus").count();
     assert!(asked >= 2, "the facts and the load asked who owns the name: {made:?}");
+}
+
+#[test]
+fn the_facts_and_the_load_read_the_running_daemons_profile_alone() {
+    let bus = PrivateBus::start();
+    let daemons = Daemons::start(&bus);
+    let (probe, _root) = bridged("probe_saver_profile", Bridge::on_private_bus(&bus).unwrap());
+    let (saver, seen) = daemons.calls_during(&bus, || saver_of(&probe));
+    assert_eq!(saver, (false, false), "the running daemon's balanced profile");
+    let read: Vec<String> = calls(&seen).into_iter().filter_map(profile_property).collect();
+    assert_eq!(read, ["ActiveProfile", "ActiveProfile"], "one each, not who holds it: {read:?}");
+}
+
+/// The profiles daemon's property that `call` gets, if it gets one of them.
+fn profile_property(call: &Message) -> Option<String> {
+    call.header().member().filter(|member| *member == "Get")?;
+    let body = call.body();
+    let (_, property) = body.deserialize::<(&str, &str)>().ok()?;
+    property.starts_with("ActiveProfile").then(|| property.to_owned())
 }
 
 #[test]
