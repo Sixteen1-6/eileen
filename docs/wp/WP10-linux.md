@@ -151,6 +151,15 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   tray, the hotkeys, notification actions and mute wait for the owner (Findings for other
   packages). `eileen-cli` does not start it yet. Advances acceptance 3 by a step of the wiring,
   none to done.
+- `wp10/cli-wire-shell-linux` (amendment to WP2's `eileen-cli` and WP0's root manifest, stacked
+  on `wp10/shell-linux-component`): `wiring::components` hands `eileen run` the shell's
+  component on Linux, `eileen_shell_linux::component` with the default `ShellConfig` (a bridge
+  of its own), as it hands it `eileen-shell-win`'s on Windows, and none on other OSes.
+  `eileen-cli` depends on `eileen-shell-linux` under its Linux target table, as BUILD.md
+  section 3.1's row allows, and the root manifest gains the crate's workspace dependency line;
+  `eileen-cli::it::commands::eileen_run_wires_every_component` expects the shell on Linux. The
+  runtime's `run` (WP2's) still says it is not built yet, so nothing starts the component until
+  it is. Advances acceptance 3 by the shell's step of the wiring, none to done.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -452,8 +461,10 @@ the user's later changes, on 2026-12-13. Still open:
   sections 2.5 and 2.9's rule for approve, deny and unmute; and `ShellHost` has no way to return
   a press or a tray click to the core on any OS (section 3.4). The shell component
   (`wp10/shell-linux-component`) therefore sends no input at all (Findings for other packages).
-- The shell component (`wp10/shell-linux-component`): `eileen-cli` does not start it yet, which
-  an amendment to WP2's `wiring.rs` does; it asks for the session bus once, at start, so a bus
+- The shell component (`wp10/shell-linux-component`): `eileen-cli` hands it to `eileen run` on
+  Linux (`wp10/cli-wire-shell-linux`), but nothing starts it until the runtime's `run`, WP2's,
+  is built, and it runs on a bridge of its own until the core process holds one bridge for
+  every Linux client; it asks for the session bus once, at start, so a bus
   that comes up later waits for the next run; it reads the server's capabilities for every
   toast, as `LinuxShell::toast` does; and a toast that finds its queue of 16 full, while a
   server holds each toast to its deadline, is dropped unlogged.
@@ -602,8 +613,10 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     as the runtime drives it against a fake notification server on the private bus
     (`eileen-shell-linux::it::shell_component`, six tests: a toast shown, one refused, one past
     its deadline, a full queue that drops toasts, no session bus, shutdown and a closed
-    source). `eileen-cli` does not start it yet, and the slice's tray and mute wait for the
-    owner (Findings for other packages).
+    source); and `wp10/cli-wire-shell-linux`, which has `eileen-cli` hand that component to
+    `eileen run` on Linux (`eileen-cli::it::commands::eileen_run_wires_every_component`), which
+    starts it once WP2 builds the runtime's `run`. The slice's tray and mute wait for the owner
+    (Findings for other packages).
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: the three targets' corpora replay on Linux in `logic-linux`
     (`eileen-shell-linux::it::fuzz_corpus::linux_mountinfo_corpus_replays`,
