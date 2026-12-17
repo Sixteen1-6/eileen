@@ -140,6 +140,7 @@ impl RealSession {
         fs::create_dir_all(dir.join("applications")).unwrap();
         let session = Session {
             data_home: None,
+            cache_home: None,
             data_dirs: vec![dir.clone()],
             locales: Vec::new(),
             desktops: Vec::new(),
