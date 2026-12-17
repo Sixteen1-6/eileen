@@ -10,7 +10,7 @@
 //!   for the entry that [`entry_for`] finds from the trait's `AppEntry`.
 //! - `RecentSources` for [`LinuxRecent`], over reading `recently-used.xbel` (the Desktop Bookmark
 //!   Specification 0.8.5): which bookmarks are local files, when each was last opened, by which
-//!   app, of what kind. [`RecentItem`] keeps the app's name `Untrusted`, as another app wrote it.
+//!   app, of what kind; and watching it with inotify. [`RecentItem`] keeps app names `Untrusted`.
 //! - `MediaSessions` for [`LinuxMedia`], over [`MprisSessions`] (which bus names are players, their
 //!   properties as `MediaState`s, each `MediaAction`'s call) and [`MprisWatch`]'s rules: which
 //!   signals read a player again, folded into one read per player, and `Gone` when a player loses
@@ -28,12 +28,11 @@
 //!
 //! # Invariants
 //!
-//! - Linux only: the crate is `cfg(target_os = "linux")` and compiles to an empty library
-//!   elsewhere, as the `-win` crates do off Windows.
+//! - Linux only: `cfg(target_os = "linux")`, an empty library elsewhere, as `-win` crates are.
 //! - It starts apps only through the desktop, never as its children: the portal starts the default
 //!   app, and D-Bus activation has the bus start the app (BUILD.md section 2.1). Clippy's
 //!   disallowed methods keep `Command` out. It calls a media player only through the unique name
-//!   that owns it, so no call starts one; a test pins a missing player as `Unavailable`.
+//!   that owns it, so no call starts one; a test pins a missing player as `NotFound`.
 //! - The first data folder holding a desktop file ID decides it, as the specification orders them:
 //!   `XDG_DATA_HOME`, read once into [`Session`] for the recent files too, then `XDG_DATA_DIRS`.
 //! - Another app's text is sanitized and kept to 512 characters: a media player's where the MPRIS
@@ -45,16 +44,16 @@
 //!
 //! - May depend on `eileen-platform` (the traits), `eileen-contracts` (the `ids` types, `FileKind`
 //!   and the media types), `eileen-dbus-linux` (the D-Bus helpers and the bridge), `eileen-stdx`
-//!   (file work's threads), `zbus`, `tokio`, `rustix` (open flags) and `quick-xml` (the bookmarks).
+//!   (threads), `zbus`, `tokio`, `rustix` (open flags, inotify) and `quick-xml` (the bookmarks).
 //!   Nothing in the workspace may depend on it except the apps process's composition root on Linux.
 //!
 //! # Testing
 //!
 //! - Fast command: `cargo nextest run -p eileen-apps-linux`.
-//! - Layers: unit tests for the formats and the MPRIS values and calls; the fuzz target
-//!   `desktop_entry` (the parser, then the index), whose seed corpus runs as a test; integration
-//!   tests over `tests/fixtures/` (see its README), the live session, and fakes on
-//!   `eileen-dbus-linux`'s private bus, the adapters' through `Bridge::on_private_bus`.
+//! - Layers: unit tests for the formats and the MPRIS calls; the `desktop_entry` seed corpus (the
+//!   parser, then the index) as a test; integration tests over `tests/fixtures/`, the live session
+//!   and fakes on the private bus; and the three traits' suites (`tests/conformance/`) on their
+//!   fakes, on fake services and in `tests/session/`.
 //!
 //! # Traps
 //!
@@ -66,8 +65,9 @@
 //! - `GLib` refuses a whole bookmark file over a bad date or a repeated `href`; the reader skips
 //!   that bookmark, and lists a path once at its newest time, as it does when two URIs name it.
 //!   A `private` bookmark is hidden from every app that did not register it, Eileen included.
-//! - A hung mount may keep for good the thread a file read or check runs on, its own or a pool's.
-//! - The D-Bus traps (unpolled streams, streams dropped off the runtime) are `eileen-dbus-linux`'s.
+//! - A hung mount may keep for good the thread a file read, check or watch runs on, its own or a
+//!   pool's. The recent files' watch calls its sink on its thread: one that blocks holds its reads.
+//! - The D-Bus traps (unpolled streams, signals sent before subscribing) are `eileen-dbus-linux`'s.
 //!   An [`MprisWatch`] has them; [`LinuxMedia`] runs it as a task on the bridge, which keeps them.
 //!   Its `subscribe` sink runs on the bridge's one thread: a sink that blocks stalls every call.
 //!

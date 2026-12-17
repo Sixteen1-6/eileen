@@ -17,6 +17,9 @@ use tokio::time::timeout;
 
 use crate::{ChildSpec, MAX_STDERR_LINE, spawn};
 
+mod callers;
+mod ipc;
+mod jobs;
 #[cfg(target_os = "linux")]
 mod linux;
 
@@ -170,6 +173,21 @@ fn helper_entry() {
             lock_file(&dir).lock().unwrap();
             crate::ffi::process::exit_now(259)
         }
+        // A client of the pipe its environment names, for the test of both ends' process ids.
+        #[cfg(windows)]
+        "pipe-client" => ipc::win::helper_client(),
+        // A client of the loopback port its environment names, for the test of its owner.
+        #[cfg(windows)]
+        "tcp-client" => callers::win::helper_tcp_client(),
+        // Commits more memory than its job allows.
+        #[cfg(windows)]
+        "allocate" => jobs::win::helper_allocate(),
+        // The Linux pipe tests' helpers: a client, a server and client found through
+        // `XDG_RUNTIME_DIR`, and a server whose accepts run out of descriptors.
+        #[cfg(target_os = "linux")]
+        name @ ("pipe-client" | "pipe-env" | "pipe-out-of-fds") => {
+            ipc::linux::helper_entry(name, &dir);
+        }
         other => panic!("unknown helper {other}"),
     }
 }
@@ -290,6 +308,34 @@ fn a_chatty_child_exits_when_its_caller_only_polls_try_wait() {
         });
     });
     assert_hostile_lines_forwarded(&captured);
+}
+
+/// Once `try_wait` has seen the exit nothing signals the child again: its id, and once its
+/// group is empty the group's id, may belong to another process by then. With nothing left in
+/// the group a `killpg` would fail with `ESRCH`, so an `Ok` shows none was sent.
+#[cfg(unix)]
+#[test]
+fn killing_a_child_after_try_wait_saw_it_exit_signals_nothing() {
+    let dir = TempDir::new("kill-after-reap");
+    let ((), _captured) = test_support::capture(|| {
+        current_thread().block_on(async {
+            let mut child = spawn(&ChildSpec { piped: false, ..helper("stderr", &dir.0) }).unwrap();
+            let polling = async {
+                loop {
+                    if let Some(status) = child.try_wait().unwrap() {
+                        return status;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            };
+            let status = timeout(EXITS_WITHIN, polling).await.expect("the helper exits");
+            assert_eq!(status.code(), Some(101), "the helper's failure comes back");
+            assert_eq!(child.id(), None, "the freed id is forgotten");
+            child.start_kill().expect("a reaped child is not signalled");
+            assert_eq!(child.try_wait().unwrap(), Some(status), "the same status again");
+            forwarded(child.forward_stderr().unwrap()).await;
+        });
+    });
 }
 
 #[test]

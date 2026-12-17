@@ -14,6 +14,8 @@ owns = "WP0"
 unsafe = "ffi"
 
 [dependencies]
+# The job registry's keys: a Claude session's id or a sidecar's.
+eileen-contracts.workspace = true
 eileen-rt.workspace = true
 # Named threads: the detached spawn's reaper on Unix, the fork thread on Linux, and the stderr
 # reader on Windows.
@@ -31,8 +33,8 @@ windows.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # rustix's process feature gives setsid, the parent-death signal, pidfds, waitid and killpg as
-# safe calls.
-rustix = { workspace = true, features = ["process"] }
+# safe calls; net gives the ipc module's Unix sockets.
+rustix = { workspace = true, features = ["process", "net"] }
 
 [dev-dependencies]
 eileen-trace = { workspace = true, features = ["testing"] }

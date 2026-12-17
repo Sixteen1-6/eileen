@@ -3,8 +3,12 @@
 # Every target of section 4.7 is declared here, among them the three WP10 adds with its `-linux`
 # crates (`linux_mountinfo`, `linux_proc_status`, `desktop_entry`), `stub_script`, which WP3
 # adds for the stub harness's script and stdin parsers (section 3.3.16 asks a target of every
-# parser of its formats), and `linux_tzif`, which WP10 adds for `/etc/localtime` (section 4.7's
-# table does not list it yet). Each target calls `fuzz_entry::<target>` in a crate that builds on
+# parser of its formats), `linux_tzif`, which WP10 adds for `/etc/localtime` (section 4.7's
+# table does not list it yet), `mesh_daemon_line` and `mesh_websocket`, which WP12 adds for the
+# Mesh daemon's local socket frames and the WebSocket under them (section 6.13 names the first;
+# section 4.7's table lists neither yet), and
+# `key_chord`, which WP5 adds for the chord text of `desktop_press_keys` (section 4.7's table
+# does not list it yet). Each target calls `fuzz_entry::<target>` in a crate that builds on
 # Linux, owned by the package section 4.7's table names (`speech_frame`'s is in `eileen-speech`,
 # its parser in `eileen-contracts`); that crate's corpus replay test runs the same function on
 # every OS (on Linux only for the `-linux` crates' targets).
@@ -29,12 +33,14 @@ eileen-apps-linux = { path = "../crates/eileen-apps-linux" }
 eileen-config = { path = "../crates/eileen-config" }
 eileen-contracts = { path = "../crates/eileen-contracts" }
 eileen-core = { path = "../crates/eileen-core" }
+eileen-desktop = { path = "../crates/eileen-desktop" }
 eileen-dictation = { path = "../crates/eileen-dictation" }
 eileen-fleet = { path = "../crates/eileen-fleet" }
 eileen-harness = { path = "../crates/eileen-harness" }
 eileen-hud = { path = "../crates/eileen-hud" }
 eileen-intent = { path = "../crates/eileen-intent" }
 eileen-mcp = { path = "../crates/eileen-mcp" }
+eileen-mesh = { path = "../crates/eileen-mesh" }
 eileen-record = { path = "../crates/eileen-record" }
 eileen-replay = { path = "../crates/eileen-replay" }
 eileen-runtime = { path = "../crates/eileen-runtime" }
@@ -138,6 +144,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "key_chord"
+path = "fuzz_targets/key_chord.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "linux_mountinfo"
 path = "fuzz_targets/linux_mountinfo.rs"
 test = false
@@ -175,6 +188,20 @@ bench = false
 [[bin]]
 name = "mcp_tool_arguments"
 path = "fuzz_targets/mcp_tool_arguments.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mesh_daemon_line"
+path = "fuzz_targets/mesh_daemon_line.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mesh_websocket"
+path = "fuzz_targets/mesh_websocket.rs"
 test = false
 doc = false
 bench = false

@@ -86,7 +86,6 @@ impl VmStatistics64 {
             purgeable: self.purgeable,
             speculative: self.speculative,
             external: self.external_page_count,
-            pageins: self.pageins,
             swapins: self.swapins,
         }
     }
@@ -180,5 +179,20 @@ mod tests {
             .unwrap();
         assert_eq!(s.paging_kb_s, 6_400, "only swapins changed");
         assert_eq!(s.avail_mb, 4, "only purgeable and file-backed pages add to free");
+    }
+
+    /// #254: on the owner's Mac a build's own file reads moved `pageins` by 6 to 90 MB/s with
+    /// memory to spare, and the guard refused every slot. Those reads are not paging.
+    #[test]
+    fn file_page_ins_alone_are_not_paging() {
+        let mut vm = VmStatistics64 { free: 131_072, ..VmStatistics64::default() };
+        let previous = vm.pages();
+        // 90 MB/s of 16 KiB pages for five seconds.
+        vm.pageins += 90 * 64 * 5;
+        let s = vm
+            .pages()
+            .sample(&previous, Duration::from_secs(5), 16_384, 64 << 30, Ok([0; 4]))
+            .unwrap();
+        assert_eq!(s.paging_kb_s, 0, "file page-ins are left out of the paging rate");
     }
 }

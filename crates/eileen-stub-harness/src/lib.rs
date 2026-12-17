@@ -73,8 +73,9 @@
 //! - Layers: unit tests of the player on in-memory stdio; integration tests that start the
 //!   binary through the supervisor and read its stdout with `eileen_harness::stream`; a corpus
 //!   test over `tests/harness-scripts/`; the `stub_script` corpus replay (`it::fuzz_corpus`);
-//!   the Claude drivers running against it (`it::worker` and `it::brain`, WP3 acceptance 2),
-//!   which live here because Cargo names this package's binary only to its own tests.
+//!   the Claude drivers running against it (`it::worker` and `it::brain`, WP3 acceptance 2)
+//!   and the model-alias probe (`it::models`, acceptance 6), which live here because Cargo
+//!   names this package's binary only to its own tests.
 //! - A bug here starts as a harness test that passes against the stub and fails against the
 //!   real CLI.
 //!

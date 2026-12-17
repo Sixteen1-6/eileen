@@ -11,7 +11,7 @@ use eileen_stdx::rng::CoreRng;
 
 use crate::faults::{FaultError, Faults};
 use crate::inputs::Generator;
-use crate::invariants::{HeardWatch, Violation};
+use crate::invariants::Violation;
 use crate::profile::{Profile, ProfileError};
 use crate::world::World;
 
@@ -181,7 +181,8 @@ pub fn run_bytes(profile: &Profile, seed: u64, data: &[u8], steps: u32) -> RunRe
     while world.steps() < steps {
         let elapsed = bytes.int_in_range(1..=max_step_ms).unwrap_or(1);
         let input = world
-            .advance(elapsed)
+            .advance(paced(&generator, &world, elapsed))
+            .or_else(|| window(&mut generator, &world))
             .unwrap_or_else(|| draw(&mut world, &mut generator, &mut bytes, profile));
         let outcome = world.step(input);
         if let Some(violation) = outcome.violation {
@@ -192,9 +193,20 @@ pub fn run_bytes(profile: &Profile, seed: u64, data: &[u8], steps: u32) -> RunRe
     report_of(&world, None, failure)
 }
 
+/// Up to `ms` of virtual time, or less while the user speaks over Eileen: time stops at the
+/// next barge-in window, which the speech process sends every 32 ms.
+fn paced(generator: &Generator, world: &World, ms: u64) -> u64 {
+    generator.until_window(world.now_ms()).map_or(ms, |wait| ms.min(wait))
+}
+
+/// The barge-in window due now, while the user speaks over an utterance the device holds.
+fn window(generator: &mut Generator, world: &World) -> Option<Input> {
+    generator.window(world.now_ms(), &world.device().speaking())
+}
+
 /// The generator's next input. A draw of time passing goes to the core's next timer, or to
-/// whatever the world's parts answer before it; with no timer set, or when the bytes cannot
-/// draw, the device reports a change, which the core ignores.
+/// whatever the world's parts answer or the speech process sends before it; with no timer set,
+/// or when the bytes cannot draw, the device reports a change, which the core ignores.
 fn draw(
     world: &mut World,
     generator: &mut Generator,
@@ -202,31 +214,28 @@ fn draw(
     profile: &Profile,
 ) -> Input {
     let now_ms = world.now_ms();
-    let speaking = world.speaking().to_vec();
+    let speaking = world.device().speaking();
     let drawn = generator.next(bytes, &profile.input_mix, now_ms, world.id_rng(), &speaking);
     match drawn {
         Ok((_, Some(input))) => input,
-        Ok((_, None)) => world
-            .until_next_timer()
-            .and_then(|wait| world.advance(wait.max(1)))
-            .unwrap_or(Input::Playback(PlaybackEvent::DeviceChanged)),
+        Ok((_, None)) => {
+            let wait = world.until_next_timer().map(|wait| paced(generator, world, wait.max(1)));
+            wait.and_then(|wait| world.advance(wait))
+                .or_else(|| window(generator, world))
+                .unwrap_or(Input::Playback(PlaybackEvent::DeviceChanged))
+        }
         Err(_) => Input::Playback(PlaybackEvent::DeviceChanged),
     }
 }
 
 /// Replays a stored regression: its inputs at their recorded times, against the current core,
-/// with exactly the faults it records fired at their steps. A regression that names a fault
-/// site the world cannot fire does not replay.
+/// with the device's callbacks running between them and exactly the faults it records fired at
+/// their steps. A regression that names a fault site the world cannot fire does not replay.
 pub fn replay_here(regression: &SimRegression) -> Result<RunReport, RunError> {
     let profile = Profile::load(&regression.profile)?;
     let faults = Faults::scripted(&regression.faults)?;
     let mut world = World::new(profile, regression.seed.unwrap_or(0));
     world.set_faults(faults);
-    // Only the heard-prefix invariant needs the device's callbacks. Other recordings
-    // include injected early drains, which deliberately disagree with the device.
-    if matches!(regression.invariant.as_str(), "3" | HeardWatch::NAME) {
-        world.record_audio();
-    }
     let mut failure = None;
     for record in &regression.inputs {
         world.set_time(record.mono);

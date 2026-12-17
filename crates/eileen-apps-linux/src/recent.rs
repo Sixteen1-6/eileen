@@ -25,9 +25,13 @@
 //! session's data home, [`Session::data_home`], the folder the index searches first, so
 //! `XDG_DATA_HOME` is read once.
 //!
+//! # The watch
+//!
+//! `RecentlyUsed::watch` serves `RecentSources::watch`: the `watch` submodule watches the
+//! file's folder with inotify and reports each item the list gains under the caller's roots.
+//!
 //! # Not here
 //!
-//! - `RecentSources::watch`: it needs `inotify` (docs/LINUX.md section 4), a new dependency.
 //! - `RecentSources::thumbnail`: it reads the freedesktop thumbnail cache.
 //! - KDE's `RecentDocuments` folder: KDE Frameworks 6's KIO writes only `recently-used.xbel`,
 //!   and the last KDE Frameworks 5 releases write it beside the folder.
@@ -35,6 +39,7 @@
 mod kind;
 mod time;
 mod uri;
+mod watch;
 mod xbel;
 
 use std::collections::HashSet;
@@ -45,6 +50,8 @@ use std::path::PathBuf;
 
 use eileen_contracts::ids::{Personal, Untrusted, WallTime};
 use eileen_contracts::tools::apps::FileKind;
+
+pub(crate) use watch::WATCHING;
 
 use crate::open::OPEN_FLAGS;
 use crate::{FileError, Session};

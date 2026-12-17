@@ -5,13 +5,16 @@
 //! caller does. What the index lists and how each target opens is pinned by the `index` and
 //! `open` tests: these pin that the trait reaches them, and what it adds, the conversions, the
 //! kept index, the index's deadline, the portal's wait inside the bridge's deadline, and the
-//! checks of paths off the bridge's blocking threads.
+//! checks of paths off the bridge's blocking threads. `conformance` runs the trait's conformance
+//! suite on it.
+
+mod conformance;
 
 use std::future::Future;
 use std::path::Path;
 use std::time::Duration;
 
-use eileen_apps_linux::{LinuxApps, index};
+use eileen_apps_linux::{LinuxApps, Session, index};
 use eileen_contracts::ids::Personal;
 use eileen_dbus_linux::testing::PrivateBus;
 use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE};
@@ -211,6 +214,51 @@ fn an_app_that_is_not_activatable_or_not_indexed_is_refused_before_any_call() {
 }
 
 #[test]
+fn an_app_uninstalled_since_the_index_is_not_found_and_one_still_listed_is_unavailable() {
+    // The private bus starts no service, so it answers a call to a name nothing owns with
+    // ServiceUnknown, as a session bus does once an app and its service file are gone.
+    let bus = PrivateBus::start();
+    let data = Scratch::new();
+    let entry = data.path().join("applications").join("org.eileen.Uninstalled.desktop");
+    std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+    std::fs::write(
+        &entry,
+        "[Desktop Entry]\nType=Application\nName=Uninstalled\nExec=uninstalled %U\n\
+         DBusActivatable=true\n",
+    )
+    .unwrap();
+    let session = Session {
+        data_home: None,
+        data_dirs: vec![data.path().to_owned()],
+        locales: Vec::new(),
+        desktops: Vec::new(),
+        path: Vec::new(),
+    };
+    let (launching, opening) = (
+        LinuxApps::new(Bridge::on_private_bus(&bus).unwrap(), session.clone()),
+        LinuxApps::new(Bridge::on_private_bus(&bus).unwrap(), session),
+    );
+    let app = listed(&launching, "Uninstalled");
+    assert_eq!(listed(&opening, "Uninstalled"), app, "both keep the app's entry");
+    let file = data.file("notes.txt");
+    let path = file.to_str().unwrap();
+    assert_eq!(
+        launching.launch(&app),
+        Err(PlatformError::Unavailable { what: "app Activate call" }),
+        "still listed, so the bus's answer stands: nothing serves the app"
+    );
+    assert_eq!(
+        opening.open_path(path, Some(&app)),
+        Err(PlatformError::Unavailable { what: "app Open call" }),
+        "so for opening a file with it"
+    );
+    std::fs::remove_file(&entry).unwrap();
+    let gone = PlatformError::NotFound { what: "desktop entry" };
+    assert_eq!(launching.launch(&app), Err(gone.clone()), "uninstalled since its entry was kept");
+    assert_eq!(opening.open_path(path, Some(&app)), Err(gone), "so for opening a file with it");
+}
+
+#[test]
 fn main_window_is_unavailable() {
     let bus = PrivateBus::start();
     assert_eq!(
@@ -333,7 +381,7 @@ fn paths_are_checked_while_the_bridges_blocking_threads_are_taken() {
     let mut seen = fakes.editor(&bus);
     let bridge = Bridge::on_private_bus(&bus).unwrap();
     let apps = LinuxApps::new(bridge.clone(), session("en_US.UTF-8", "ubuntu:GNOME", None));
-    // The session bus first: zbus connects on a blocking thread, so none could connect after.
+    // The session bus first, so that only the checks below could wait for a blocking thread.
     assert_eq!(apps.open_url("https://example.com"), Ok(()), "connected");
     assert_eq!(fakes.run(call_seen(&mut opened)).method, "OpenURI", "the web address");
     let editor = listed(&apps, "Text Editor");
