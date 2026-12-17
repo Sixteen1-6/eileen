@@ -3,7 +3,7 @@
 //! `/var/lib`, plus the data folder's volume, into `eileen-contracts::machine`'s shapes.
 //!
 //! - `facts` runs the pass on a named thread of its own and waits at most the caller's deadline
-//!   (the `bounded` module); past it the answer is `DeadlineExceeded` and the pass is left to its
+//!   (`bounded::OneRead`); past it the answer is `DeadlineExceeded` and the pass is left to its
 //!   thread. Two kinds of read can hold it. Measuring the data folder's volume (its `stat`, the
 //!   `statvfs` and resolving its path) waits on whoever serves the home folder, an NFS server or
 //!   a FUSE daemon on some PCs, and a hard NFS mount whose server is gone waits for good. Some
@@ -42,11 +42,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use eileen_contracts::connectors::Platform;
 use eileen_contracts::ids::WallTime;
 use eileen_contracts::machine::{AudioFacts, DiskFacts, DiskMedia, MachineFacts, PowerState};
+use eileen_dbus_linux::bounded::OneRead;
 use eileen_dbus_linux::{Bridge, Buses, DEFAULT_DEADLINE};
 use eileen_platform::{Deadline, MachineChange, MachineProbe, PlatformError, Subscription};
 
 use crate::adapters::read_adapters;
-use crate::bounded::OneRead;
 use crate::cpu::read_cpu;
 use crate::disk::{Volume, read_media, read_volume};
 use crate::displays::{Count, DisplayChanges, Uevents};
