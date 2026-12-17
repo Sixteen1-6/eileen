@@ -5,11 +5,10 @@
 //!
 //! - `MachineProbe` for [`LinuxMachineProbe`]: the processor and its core classes, memory totals,
 //!   GPUs and NPUs, the data folder's volume ([`default_data_dir`]), the OS, power and monitors,
-//!   read under a [`SysRoot`] within the caller's deadline; the load; the power facts over D-Bus
-//!   ([`LinuxPower`]), whose changes ([`PowerChanges`]) `watch` reports as [`MachineChanges`], with
-//!   the monitor count's after the kernel's DRM uevents (a parser of their own); the zone's
-//!   offsets from `/etc/localtime` ([`zone`]); `SystemMemory` for [`LinuxSystemMemory`]: available
-//!   memory, commit headroom, major faults and the largest process outside Eileen's tree.
+//!   read under a [`SysRoot`] within the caller's deadline; the load; changes ([`MachineChanges`])
+//!   from the power facts over D-Bus ([`LinuxPower`], [`PowerChanges`]) and the kernel's uevents;
+//!   the zone's offsets from `/etc/localtime` ([`zone`]); `SystemMemory` for [`LinuxSystemMemory`]:
+//!   available memory, commit headroom, major faults and the largest process outside Eileen's tree.
 //! - `PathProbe` for [`LinuxPathProbe`]: paths as Linux writes them (absolute, from `/`), where
 //!   the trait's docs say Windows', walked from `/` one component at a time, with the mount rules
 //!   of `/proc/self/mountinfo` and a file's names across the mounts of its file system.
@@ -72,9 +71,8 @@
 //!
 //! # Logs and tracing
 //!
-//! - Warnings, each saying why `watch` reports no display changes (logged by the first watch whose
-//!   uevent socket did not open) or no more. A keep-awake holder that missed and a refused path's
-//!   reason are the first things a span should carry.
+//! - Warnings only: why `watch` reports no display changes, or no more. A keep-awake holder that
+//!   missed and a refused path's reason are the first things a span should carry.
 //!
 //! # Do not change without a decision record
 //!

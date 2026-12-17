@@ -162,7 +162,9 @@ mod tests {
         }
 
         #[test]
-        fn any_bytes_read_as_parts_of_themselves(message in proptest::collection::vec(any::<u8>(), 0..300)) {
+        fn any_bytes_read_as_parts_of_themselves(
+            message in proptest::collection::vec(any::<u8>(), 0..300),
+        ) {
             if let Some(event) = Uevent::parse(&message) {
                 let header = [event.action, &b"@"[..], event.devpath, &b"\0"[..]].concat();
                 prop_assert!(message.starts_with(&header), "the header is the message's");

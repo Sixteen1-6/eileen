@@ -1,6 +1,6 @@
 //! The reader: a named thread of its own for each watch, which waits on the watch's uevent socket
-//! and tells the display half of each drm uevent the kernel sent. tokio 1.53.3, the workspace's, puts
-//! a raw socket on its reactor only through `AsyncFd::register`, which is `unsafe` (its safe
+//! and tells the display half of each drm uevent the kernel sent. tokio 1.53.3, the workspace's,
+//! puts a raw socket on its reactor only through `AsyncFd::register`, which is `unsafe` (its safe
 //! `AsyncFd::new` is deprecated as unsound, tokio#8587), and the crate forbids `unsafe`; so the
 //! socket waits in a blocking `poll` here and never touches the runtime.
 //!
