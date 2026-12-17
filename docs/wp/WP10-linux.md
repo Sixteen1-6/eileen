@@ -383,17 +383,17 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   read that a hung mount holds runs, each later call of its kind answers `DeadlineExceeded` at its
   bound and starts none, and the first call after the read returns is served. Advances no
   acceptance item.
-- `wp10/machine-saver-facts` (fix): `LinuxMachineProbe`'s `facts` and `load`, given a bridge,
-  take battery saver (`MachineFacts::power.battery_saver`, and `load`'s `PowerState`) from the
-  profiles daemon that runs, a program's hold on `power-saver` included, as `watch` reports it:
-  `LinuxPower::running_saver` asks at the unique name that owns the daemon's name, so the bus
-  starts none and a daemon the user stopped stays stopped, within half the call's deadline,
-  before the files, which get the rest. With no bridge, no system bus or no daemon running the
-  files answer as before; a daemon that runs and gives no answer leaves it to the files, with a
-  `degraded` entry in the facts. The `MachineProbe` suite gains the case that asks the facts and
-  the load to show a battery saver change `watch` reported, made by the user and then by the OS,
-  which the fixture machine's stage now makes as a program's hold that no file shows. It
-  advances acceptance 2, which stays partial (Acceptance records, below).
+- `wp10/machine-saver-facts`, #491 (fix, merged on 2026-12-17 as c1a0c8d): `LinuxMachineProbe`'s
+  `facts` and `load`, given a bridge, take battery saver (`MachineFacts::power.battery_saver`, and
+  `load`'s `PowerState`) from the profiles daemon that runs, a program's hold on `power-saver`
+  included, as `watch` reports it: `LinuxPower::running_saver` asks at the unique name that owns
+  the daemon's name, so the bus starts none and a daemon the user stopped stays stopped, within
+  half the call's deadline, before the files, which get the rest. With no bridge, no system bus or
+  no daemon running the files answer as before; a daemon that runs and gives no answer leaves it
+  to the files, with a `degraded` entry in the facts. The `MachineProbe` suite gains the case that
+  asks the facts and the load to show a battery saver change `watch` reported, made by the user
+  and then by the OS, which the fixture machine's stage now makes as a program's hold that no file
+  shows. It advances acceptance 2, which stays partial (Acceptance records, below).
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
