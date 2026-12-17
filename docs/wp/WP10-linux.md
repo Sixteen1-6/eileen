@@ -156,11 +156,11 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   over the private bus, with cases for the desktop lane's real services awaiting their first run;
   a control of a media player that is not on the bus answers `NotFound`. It advances BUILD.md 6.12
   acceptance 2 from open to partial (Acceptance records, below).
-- `wp10/conformance-apps-recent`, #452 (feature, stacked on #299): the conformance suites of
-  `Apps` and `RecentSources`, on each trait's fake, on `LinuxApps` and `LinuxRecent` over folders
-  of their own and the opener's fakes on the private bus, and `Apps` against the desktop lane's
-  session bus and its `OpenURI` portal (run 49992806175), where CI's `RecentSources` stage runs
-  again; `LinuxApps` answers `NotFound` for an app uninstalled since its last index.
+- `wp10/conformance-apps-recent`, #452 (feature): the conformance suites of `Apps` and
+  `RecentSources`, on each trait's fake, on `LinuxApps` and `LinuxRecent` over folders of their
+  own and the opener's fakes on the private bus, and `Apps` against the desktop lane's session bus
+  and its `OpenURI` portal (run 49992806175), where CI's `RecentSources` stage runs again;
+  `LinuxApps` answers `NotFound` for an app uninstalled since its last index.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -617,24 +617,24 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     toast, keep-awake and lock cases (`eileen-shell-linux::it::conformance::linux`); each suite
     also runs on `eileen-platform`'s fake, where what the fakes and the trait's docs lack is WP0's
     to settle (CS1 to CS3). #452 adds those of `Apps` and `RecentSources` (below). What stands
-    in place of the other suites: every L1 client and trait
-    adapter is tested against fake services on `eileen-dbus-linux`'s private bus in `logic-linux`
-    (run 49039219751), and the nightly lane checks some against the real services on Ubuntu 26.04
-    (run 49012799674): logind's lock state and `Lock()`, the keep-awake inhibitor through logind
-    and the Inhibit portal's GTK backend, toasts and notifications with their `Closed` event, and
-    the power facts with their stream (#83, #91).
-  - Missing: the suites on `main` past #299; the real-service half of `RecentSources`, which
-    waits for an app on the lane that records openings through GTK's recent manager; the launch
-    case's pid step, unchecked where the stage's app runs in the caller's process, as on both
-    Linux stages; the suites of `SystemMemory`, `MachineProbe` with the power facts, which
-    `LinuxMachineProbe` serves since #307, and `PathProbe`; `SecretStore`, which nothing serves on
-    Linux and whose client waits for the owner's choice on #111; the cases of the methods that
-    answer `Unavailable` until L2 (`Apps::main_window`, `RecentSources::watch` and `thumbnail`),
-    unchecked on Linux until they are served; and `ShellHost`'s `register_hotkey`,
-    `watch_input`, `set_tray` and `set_run_at_sign_in`, which have no cases yet.
+    in place of the other suites: every L1 client and trait adapter is tested against fake
+    services on `eileen-dbus-linux`'s private bus in `logic-linux` (run 49039219751), and the
+    nightly lane checks some against the real services on Ubuntu 26.04 (run 49012799674):
+    logind's lock state and `Lock()`, the keep-awake inhibitor through logind and the Inhibit
+    portal's GTK backend, toasts and notifications with their `Closed` event, and the power facts
+    with their stream (#83, #91).
+  - Missing: the real-service half of `RecentSources`, which waits for an app on the lane that
+    records openings through GTK's recent manager; the launch case's pid step, unchecked where the
+    stage's app runs in the caller's process, as on both Linux stages; the suites of
+    `SystemMemory`, `MachineProbe` with the power facts, which `LinuxMachineProbe` serves since
+    #307, and `PathProbe`; `SecretStore`, which nothing serves on Linux and whose client waits for
+    the owner's choice on #111; the cases of the methods that answer `Unavailable` until L2
+    (`Apps::main_window`, `RecentSources::watch` and `thumbnail`), unchecked on Linux until they
+    are served; and `ShellHost`'s `register_hotkey`, `watch_input`, `set_tray` and
+    `set_run_at_sign_in`, which have no cases yet.
   - Advanced by: #299, the suites of `MediaSessions` and of `ShellHost`'s toasts, keep-awake and
-    lock state, and #452, stacked on it, those of `Apps` and `RecentSources` (LINUX.md section
-    6). With both, each suite runs on three stages:
+    lock state, and #452 those of `Apps` and `RecentSources` (LINUX.md section 6). With both, each
+    suite runs on three stages:
     - the trait's fake, WP0's reference: `FakeMediaSessions` keeps 6 of its 7 cases and breaks
       one (CS1), `FakeShellHost` keeps all 6, `FakeApps` keeps 6 of 10, breaking 2 and leaving 2
       unchecked (CS5), and `FakeRecentSources` keeps 4 of 7, breaking 2 and leaving 1 unchecked
