@@ -65,6 +65,8 @@ pub struct LinuxRecent {
     list: RecentlyUsed,
     thumbnails: Option<ThumbnailCache>,
     reads: Reads,
+    /// Each call's bound, [`DEFAULT_DEADLINE`]: the module's tests shorten it.
+    deadline: Deadline,
 }
 
 impl LinuxRecent {
@@ -72,7 +74,7 @@ impl LinuxRecent {
     /// [`RecentlyUsed::for_session`].
     #[must_use]
     pub fn new(list: RecentlyUsed) -> Self {
-        Self { list, thumbnails: None, reads: Reads::new() }
+        Self { list, thumbnails: None, reads: Reads::new(), deadline: DEFAULT_DEADLINE }
     }
 
     /// The same, with the thumbnails in `cache`: in the apps process, the session's,
@@ -86,7 +88,7 @@ impl LinuxRecent {
 impl RecentSources for LinuxRecent {
     fn recent(&self, limit: usize) -> Result<Vec<platform::RecentItem>, PlatformError> {
         let list = self.list.clone();
-        let items = self.reads.list(DEFAULT_DEADLINE, move || list.recent(limit))?;
+        let items = self.reads.list(self.deadline, move || list.recent(limit))?;
         Ok(items.into_iter().map(to_platform).collect())
     }
 
@@ -98,7 +100,7 @@ impl RecentSources for LinuxRecent {
         let list = self.list.clone();
         let roots = roots.iter().map(PathBuf::from).collect();
         let sink = move |item| sink(to_platform(item));
-        self.reads.start(DEFAULT_DEADLINE, move || list.watch(roots, sink))
+        self.reads.start(self.deadline, move || list.watch(roots, sink))
     }
 
     /// `Unavailable` without a thumbnail cache.
@@ -110,7 +112,7 @@ impl RecentSources for LinuxRecent {
         let cache =
             self.thumbnails.clone().ok_or(PlatformError::Unavailable { what: THUMBNAIL })?;
         let path = item.path.get().clone();
-        let found = self.reads.find(DEFAULT_DEADLINE, move || cache.find(&path, edge_px))?;
+        let found = self.reads.find(self.deadline, move || cache.find(&path, edge_px))?;
         found
             .map(|image| RgbaImage::new(image.width(), image.height(), image.into_raw()))
             .transpose()
@@ -188,14 +190,20 @@ fn one_line(name: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::Duration;
 
-    use eileen_platform::{Deadline, PlatformError, Subscription};
+    use eileen_contracts::ids::{Personal, WallTime};
+    use eileen_dbus_linux::bounded::OneRead;
+    use eileen_platform::{
+        self as platform, Deadline, PlatformError, RecentSources as _, Subscription,
+    };
 
-    use super::Reads;
-    use crate::FileError;
+    use super::{LinuxRecent, Reads};
+    use crate::{FileError, RecentlyUsed, ThumbnailCache};
 
     /// How long a held read waits for its release, and a test for what a read does at once.
     /// Only a broken read takes that long, so that it fails rather than hangs.
@@ -390,5 +398,103 @@ mod tests {
         assert_eq!(next, Ok(Vec::new()), "then the clone reads anew");
         let first = listing(&reads, Deadline::after(WAIT), holds.hold());
         assert_eq!(first, Ok(Vec::new()), "and so does the first");
+    }
+
+    /// A scratch folder for a [`LinuxRecent`]'s list and thumbnail cache, removed when it drops,
+    /// a failed test included. Neither is made, so a read of either answers at once: a missing
+    /// list holds no file, a missing cache no thumbnail.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new() -> Self {
+            static NEXT: AtomicU32 = AtomicU32::new(0);
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("eileen-rc-{}-{n}", std::process::id()));
+            let _ignored = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        /// The recent files of the folder, with its thumbnails, each call bound by `deadline`.
+        fn recent(&self, deadline: Deadline) -> LinuxRecent {
+            let list = RecentlyUsed::at(self.0.join("recently-used.xbel"));
+            let cache = ThumbnailCache::at(self.0.join("thumbnails"));
+            LinuxRecent { deadline, ..LinuxRecent::new(list).with_thumbnails(cache) }
+        }
+
+        /// An item for `thumbnail`, a file the folder does not hold.
+        fn item(&self) -> platform::RecentItem {
+            let path = self.0.join("gone.png").into_os_string().into_string().unwrap();
+            platform::RecentItem {
+                path: Personal::new(path),
+                app: None,
+                kind: None,
+                opened_at: WallTime(0),
+            }
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ignored = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Holds a read of the kind that `kind` picks from a [`LinuxRecent`]'s reads, then makes four
+    /// calls of that kind through `calling`, the trait's method, two on the `LinuxRecent` and two
+    /// on a clone: each answers `DeadlineExceeded` naming `call`, so none started a read of its
+    /// own, which over the scratch folder would answer at once. Once the held read is released,
+    /// the next call, on a clone with a longer bound, is served.
+    fn one_thread_through_the_trait<T>(
+        call: &'static str,
+        kind: fn(&Reads) -> &OneRead,
+        calling: impl Fn(&LinuxRecent) -> Result<T, PlatformError>,
+    ) {
+        let scratch = Scratch::new();
+        let recent = scratch.recent(SHORT);
+        let mut holds = Holds::new();
+        let held = kind(&recent.reads).within("a held read", SHORT, holds.hold());
+        let late = PlatformError::DeadlineExceeded { call: "a held read" };
+        assert_eq!(held, Err(late), "held, as on a folder whose mount hangs");
+        holds.until_one_starts();
+        let clone = recent.clone();
+        for (n, on) in [&recent, &clone, &recent, &clone].into_iter().enumerate() {
+            let answer = calling(on).err();
+            assert_eq!(answer, Some(PlatformError::DeadlineExceeded { call }), "call {n}, held");
+        }
+        assert_eq!(holds.started(), 1, "one thread, the held read's, which the calls waited on");
+        holds.release();
+        let served = LinuxRecent { deadline: Deadline::after(WAIT), ..clone };
+        let next = calling(&served);
+        assert!(next.is_ok(), "the next call, served: {:?}", next.err());
+    }
+
+    #[test]
+    fn a_held_read_of_the_list_keeps_recent_on_one_thread() {
+        one_thread_through_the_trait(
+            "recent files",
+            |reads| &reads.list,
+            |recent| recent.recent(5),
+        );
+    }
+
+    #[test]
+    fn a_held_start_keeps_watch_on_one_thread() {
+        one_thread_through_the_trait(
+            "watching recent files",
+            |reads| &reads.starts,
+            |recent| recent.watch(&[], Box::new(|_item| ())),
+        );
+    }
+
+    #[test]
+    fn a_held_lookup_keeps_thumbnail_on_one_thread() {
+        let scratch = Scratch::new();
+        let item = scratch.item();
+        one_thread_through_the_trait(
+            "a recent file's thumbnail",
+            |reads| &reads.thumbnails,
+            |recent| recent.thumbnail(&item, 128),
+        );
     }
 }
