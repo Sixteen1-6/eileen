@@ -30,6 +30,9 @@ const STATUS: &str = "accessibility status";
 ///   any connect: `eileen_dbus_linux::bus_at_within` refuses it.
 /// - A socket where no bus listens, as a launcher whose bus has gone gives, is
 ///   [`DbusError::Unavailable`].
+/// - A bus that has not finished the connect within `call_timeout`, its handshake and `Hello`
+///   included, is [`DbusError::DeadlineExceeded`]: `bus_at_within` bounds the connect by the
+///   timeout it gives the connection, which zbus would not.
 pub async fn accessibility_bus(
     session: &Connection,
     call_timeout: Duration,

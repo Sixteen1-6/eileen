@@ -1,7 +1,8 @@
 //! `LinuxPathProbe` over real trees in a folder of each test's own: links absolute and relative,
-//! a loop, the 40-link limit, `..` through links, the missing tail, the `/proc` answers, and the
+//! a loop, the 40-link limit, `..` through links, the missing tail, the `/proc` answers, the
 //! mount rules over recorded copies of this machine's `mountinfo` in which the tree's own mount,
-//! or another mount below the root, is rewritten as a mount of another kind.
+//! or another mount below the root, is rewritten as a mount of another kind, and the desktop
+//! entries `shortcut_target` reads.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -53,6 +54,11 @@ impl Tree {
 
     fn link(&self, rel: &str, target: &str) -> &Self {
         symlink(target, self.0.join(rel)).unwrap();
+        self
+    }
+
+    fn write(&self, rel: &str, contents: impl AsRef<[u8]>) -> &Self {
+        fs::write(self.0.join(rel), contents).unwrap();
         self
     }
 }
@@ -496,6 +502,92 @@ fn a_mount_table_read_that_never_returns_passes_the_deadline() {
     let short = Deadline::after(Duration::from_millis(100));
     let held = probe.final_path(&tree.at("f"), short);
     assert_eq!(held, Err(PlatformError::DeadlineExceeded { call: "final_path" }), "left to it");
-    // A writer that closes at once lets the read on the walk's thread end at the file's end.
+    let entry = probe.shortcut_target(&tree.at("f"), short);
+    assert_eq!(entry, Err(PlatformError::DeadlineExceeded { call: "shortcut_target" }), "too");
+    // A writer that closes at once lets the reads on the walks' threads end at the file's end.
     drop(fs::OpenOptions::new().write(true).open(&fifo).unwrap());
+}
+
+/// A desktop entry of `kind` with `line` after its `Type`.
+fn desktop_entry(kind: &str, line: &str) -> String {
+    format!("[Desktop Entry]\nType={kind}\nName=x\n{line}\n")
+}
+
+fn not_an_entry(reason: &'static str) -> Result<Option<String>, PlatformError> {
+    Err(PlatformError::Refused { what: "desktop entry", reason })
+}
+
+fn shortcut_target(path: &str) -> Result<Option<String>, PlatformError> {
+    LinuxPathProbe::system().shortcut_target(path, SOON)
+}
+
+#[test]
+fn a_desktop_entry_names_its_link_or_program_as_stored_and_is_read_through_links() {
+    let tree = Tree::new("entries");
+    tree.write("notes.desktop", desktop_entry("Link", "URL=file:///home/u/job/my%20notes.txt"));
+    tree.write("web.desktop", desktop_entry("Link", "URL=https://example.com/a?b"));
+    tree.write("calc.desktop", desktop_entry("Application", r#"Exec="/opt/My Calc/calc" %U"#));
+    tree.write("dbus.desktop", desktop_entry("Application", "DBusActivatable=true"));
+    tree.write("menu.desktop", desktop_entry("Directory", "Icon=folder"));
+    tree.link("l.desktop", "calc.desktop");
+    let named = |path: &str| Ok(Some(path.to_owned()));
+    let notes = shortcut_target(&tree.at("notes.desktop"));
+    assert_eq!(notes, named("/home/u/job/my notes.txt"), "a file URL as its path");
+    let web = shortcut_target(&tree.at("web.desktop"));
+    assert_eq!(web, named("https://example.com/a?b"), "any other URL as stored");
+    let calc = shortcut_target(&tree.at("calc.desktop"));
+    assert_eq!(calc, named("/opt/My Calc/calc"), "the program");
+    assert_eq!(shortcut_target(&tree.at("l.desktop")), calc, "through a link");
+    assert_eq!(shortcut_target(&tree.at("dbus.desktop")), Ok(None), "started over D-Bus");
+    assert_eq!(shortcut_target(&tree.at("menu.desktop")), Ok(None), "a menu folder");
+    let gone = shortcut_target(&tree.at("gone.desktop"));
+    assert_eq!(gone, Err(PlatformError::NotFound { what: "path" }), "missing");
+    let reason = "not an absolute path";
+    let relative = shortcut_target("x.desktop");
+    assert_eq!(relative, Err(PlatformError::Refused { what: "path", reason }), "relative");
+    let reason = "a process's folder in /proc";
+    let process = shortcut_target("/proc/self/environ");
+    assert_eq!(process, Err(PlatformError::Refused { what: "path", reason }), "never opened");
+}
+
+#[test]
+fn a_file_that_is_not_a_desktop_entry_is_refused_and_one_that_could_wait_is_never_read() {
+    let tree = Tree::new("not-entries");
+    tree.folder("dir.desktop").write("notes.txt", "notes\n").write("latin1.desktop", b"\xe9\n");
+    let fifo = tree.0.join("fifo.desktop");
+    rustix::fs::mknodat(CWD, &fifo, FileType::Fifo, Mode::RUSR | Mode::WUSR, 0).unwrap();
+    let max = 1 << 20;
+    let mut long = desktop_entry("Directory", "").into_bytes();
+    long.resize(max - 1, b'#');
+    long.push(b'\n');
+    tree.write("max.desktop", &long);
+    long.push(b'#');
+    tree.write("long.desktop", &long);
+    let file = "not a regular file";
+    assert_eq!(shortcut_target(&tree.at("dir.desktop")), not_an_entry(file), "a folder");
+    // Opened, it would wait for a writer past the deadline and answer DeadlineExceeded.
+    assert_eq!(shortcut_target(&tree.at("fifo.desktop")), not_an_entry(file), "a FIFO");
+    let null = shortcut_target("/dev/null");
+    let reason = "in /proc, /sys or /dev";
+    assert_eq!(null, Err(PlatformError::Refused { what: "path", reason }), "a device, unopened");
+    let text = shortcut_target(&tree.at("notes.txt"));
+    assert_eq!(text, not_an_entry("not a desktop entry"), "plain text");
+    assert_eq!(shortcut_target(&tree.at("latin1.desktop")), not_an_entry("not UTF-8"));
+    assert_eq!(shortcut_target(&tree.at("max.desktop")), Ok(None), "1 MiB is read");
+    let over = shortcut_target(&tree.at("long.desktop"));
+    assert_eq!(over, not_an_entry("longer than 1 MiB"), "one byte more is not");
+}
+
+#[test]
+fn a_desktop_entry_on_a_refused_mount_is_refused_unread() {
+    let tree = Tree::new("entry-mount");
+    tree.write("calc.desktop", desktop_entry("Application", "Exec=/usr/bin/calc"));
+    let path = tree.at("calc.desktop");
+    let probe =
+        |rewrite| LinuxPathProbe::new(recorded(&tree, rewrite, b"")).shortcut_target(&path, SOON);
+    let fuse = probe(as_mount("fuse.bindfs", "/home/u/.ssh", "rw,user_id=1000"));
+    let reason = "on a FUSE mount a user made";
+    assert_eq!(fuse, Err(PlatformError::Refused { what: "path", reason }), "bindfs");
+    let local = probe(as_mount("ext4", "/dev/sdb1", "rw"));
+    assert_eq!(local, Ok(Some("/usr/bin/calc".to_owned())), "a local mount is read");
 }

@@ -21,6 +21,20 @@
 //!    [`close_request`]: `Close`, answered within the connection's method timeout. It takes the
 //!    handle alone, so the holder need not keep the [`Request`] and its signal stream.
 //!
+//! [`Request::call`] takes steps 2 to 4 within what is left of the caller's deadline, and
+//! closes the request when that runs out with one the portal may hold: at once when its handle
+//! is known, else once the portal's reply names it, by a local task beside the bridge's job
+//! that waits a method timeout more for it. A bridge job that drops the call once it is sent,
+//! or drops [`Request::answer`]'s wait, has the request closed the same way. Off a bridge job,
+//! where no local task can start, a call past its deadline closes the handle the token predicts
+//! at once, and a dropped one closes nothing. xdg-desktop-portal makes a request before it
+//! replies (docs/wp/WP10-linux.md, Surprises), so a late `Close` dismisses a chooser the portal
+//! shows and keeps its choice from opening. It cannot stop an app the portal launches without
+//! a chooser, as for a target with a default handler, which it does whether or not the caller
+//! still waits; nor reach a request the portal names more than a method timeout after the
+//! deadline, as the predicted handle closed then has no request yet; nor one whose `Close` the
+//! portal handles before its own thread takes the request's lock (Surprises).
+//!
 //! Only a `Response` from the connection that answered the call counts. The match rule names the
 //! portal, which keeps other connections' broadcasts out on the bus, but the bus delivers a
 //! signal addressed to this connection whatever its rules say, and zbus cannot compare the
@@ -32,15 +46,17 @@
 
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
+use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use zbus::message::Flags;
+use tokio::time::Instant;
+use zbus::message::{Flags, Type};
 use zbus::names::{OwnedUniqueName, UniqueName};
 use zbus::{Connection, MatchRule, Message, ObjectPath, OwnedObjectPath, OwnedVariant};
 
-use crate::DbusError;
 use crate::stream::{Signals, subscribe};
+use crate::{DbusError, METHOD_TIMEOUT};
 
 /// The portal's bus name.
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
@@ -52,6 +68,8 @@ const REQUEST_PREFIX: &str = "/org/freedesktop/portal/desktop/request";
 const WHAT: &str = "portal request";
 /// What a passed deadline names.
 const RESPONSE: &str = "portal response";
+/// The detail of a wait that the connection's end cut short.
+const CLOSED: &str = "the bus connection closed";
 
 /// How long [`Request::close`] may spend sending `Close`: one write to the bus socket, which
 /// takes microseconds unless the bus has stopped reading.
@@ -107,7 +125,7 @@ impl Request {
     /// Subscribes to the request's `Response`. Call it before the portal call.
     pub async fn responses(&mut self) -> Result<(), DbusError> {
         let rule = MatchRule::builder()
-            .msg_type(zbus::message::Type::Signal)
+            .msg_type(Type::Signal)
             .sender(PORTAL)
             .path(self.path.clone())
             .interface(REQUEST)
@@ -135,6 +153,68 @@ impl Request {
         Ok(sender)
     }
 
+    /// Subscribes to the request's `Response` ([`Self::responses`]), sends `call`, the portal
+    /// call made with [`Self::token`] as its `handle_token`, and reads its reply
+    /// ([`Self::follow`]), all within `deadline`, counted from now; errors name `what`. The wait
+    /// for the reply keeps the connection's method timeout too, as every call's does. Past
+    /// either, the answer is [`DbusError::DeadlineExceeded`] naming `what`, and a request the
+    /// portal may hold is closed, as the module's doc says. So is one whose call a bridge job
+    /// drops once it is sent.
+    pub async fn call(
+        &mut self,
+        what: &'static str,
+        call: Message,
+        deadline: Duration,
+    ) -> Result<OwnedUniqueName, DbusError> {
+        let started = Instant::now();
+        let left = || deadline.saturating_sub(started.elapsed());
+        let late = || DbusError::DeadlineExceeded { call: what };
+        // Nothing reaches the portal before this: past the deadline here, it holds no request.
+        let subscribed = async {
+            self.responses().await?;
+            Reply::to(&self.conn, &call, what).await
+        };
+        let reply = tokio::time::timeout(left(), subscribed).await.map_err(|_elapsed| late())??;
+        let bound = left().min(self.conn.method_timeout().unwrap_or(Duration::MAX));
+        // From the send to the reply, a job that drops this has the request closed late.
+        let mut pending = Unfinished::new(&self.conn, &self.path, Some(reply));
+        let answered = tokio::time::timeout(bound, async {
+            self.conn.send(&call).await.map_err(|error| DbusError::from_zbus(what, &error))?;
+            pending.armed = true;
+            pending.next(what).await
+        })
+        .await;
+        let reply = pending.disarm();
+        let Ok(answered) = answered else {
+            self.close_once_named(reply).await;
+            return Err(late());
+        };
+        // Its streams take every reply the connection gets: none is left unpolled from here.
+        drop(reply);
+        let message = answered?;
+        // Following a handle of the portal's own subscribes once more: a drop then closes it.
+        let named = message.body().deserialize().unwrap_or_else(|_invalid| self.path.clone());
+        let pending = Unfinished::armed(&self.conn, named);
+        let followed = tokio::time::timeout(left(), self.follow(&message)).await;
+        pending.disarm();
+        match followed {
+            Ok(followed) => followed,
+            Err(_elapsed) => {
+                self.close().await;
+                Err(late())
+            }
+        }
+    }
+
+    /// Closes the request whose call `reply` waits for, once its caller has stopped waiting:
+    /// [`late_close`] in a local task beside the bridge's job. Off a bridge job the predicted
+    /// handle is closed at once.
+    async fn close_once_named(&self, reply: Option<Reply>) {
+        if crate::bridge::detach(late_close(self.conn.clone(), self.path.clone(), reply)).is_err() {
+            self.close().await;
+        }
+    }
+
     /// The code of the first `Response` that `portal` sends within `deadline`: [`Self::answer`]'s
     /// code alone, for a call whose results the caller does not read.
     pub async fn wait(
@@ -147,8 +227,8 @@ impl Request {
 
     /// The first `Response` that `portal`, the connection that answered the call, sends within
     /// `deadline`; a `Response` from anyone else is passed over. Past the deadline it closes the
-    /// request and answers [`DbusError::DeadlineExceeded`]. Without [`Self::responses`] first,
-    /// [`DbusError::Invalid`].
+    /// request and answers [`DbusError::DeadlineExceeded`], as a bridge job that drops the wait
+    /// has it closed too. Without [`Self::responses`] first, [`DbusError::Invalid`].
     pub async fn answer(
         &mut self,
         portal: &UniqueName<'_>,
@@ -160,7 +240,10 @@ impl Request {
                 detail: "waited without subscribing first".to_owned(),
             });
         };
-        let Ok(answer) = tokio::time::timeout(deadline, response(responses, portal)).await else {
+        let pending = Unfinished::armed(&self.conn, self.path.clone());
+        let answered = tokio::time::timeout(deadline, response(responses, portal)).await;
+        pending.disarm();
+        let Ok(answer) = answered else {
             self.close().await;
             return Err(DbusError::DeadlineExceeded { call: RESPONSE });
         };
@@ -171,15 +254,131 @@ impl Request {
     /// [`CLOSE_GRACE`]. The portal ends the request and dismisses any dialog it shows; a request
     /// that has already ended is not there to close. [`close_request`] waits for the answer.
     pub async fn close(&self) {
-        let close = async {
-            let message = Message::method_call(self.path.clone(), "Close")
-                .destination(PORTAL)
-                .interface(REQUEST)
-                .with_flags(Flags::NO_REPLY_EXPECTED)
-                .build(&())?;
-            self.conn.send(&message).await
+        send_close(&self.conn, &self.path).await;
+    }
+}
+
+/// Closes a request whose caller has stopped waiting: the handle that the reply `reply` waits
+/// for names, once it comes within the connection's method timeout ([`METHOD_TIMEOUT`] on one
+/// without), else `predicted`, where a portal that made the request and hung holds it; with no
+/// reply to wait for, `predicted` at once. An error reply means the portal made no request, and
+/// nothing is closed.
+async fn late_close(conn: Connection, predicted: OwnedObjectPath, reply: Option<Reply>) {
+    let handle = match reply {
+        None => predicted,
+        Some(mut reply) => {
+            let bound = conn.method_timeout().unwrap_or(METHOD_TIMEOUT);
+            match tokio::time::timeout(bound, reply.next(WHAT)).await {
+                Ok(Ok(message)) => message.body().deserialize().unwrap_or(predicted),
+                Ok(Err(_refused_or_closed)) => return,
+                Err(_elapsed) => predicted,
+            }
+        }
+    };
+    send_close(&conn, &handle).await;
+}
+
+/// A request that its caller may drop while the portal holds it. Armed, its drop closes the
+/// request as [`late_close`] does, from a local task beside the bridge's job, since a future
+/// cannot send `Close` as it drops; a bridge job's drop, as when its caller's deadline ends
+/// first, runs inside the job's scope. Off a bridge job its drop closes nothing.
+#[derive(Debug)]
+struct Unfinished {
+    conn: Connection,
+    handle: OwnedObjectPath,
+    /// The reply the call waits for, if the call has not had it yet.
+    reply: Option<Reply>,
+    armed: bool,
+}
+
+impl Unfinished {
+    /// For the call that `reply` waits for, at the predicted `handle`: armed once it is sent.
+    fn new(conn: &Connection, handle: &OwnedObjectPath, reply: Option<Reply>) -> Self {
+        Self { conn: conn.clone(), handle: handle.clone(), reply, armed: false }
+    }
+
+    /// For the request at `handle`, armed now.
+    fn armed(conn: &Connection, handle: OwnedObjectPath) -> Self {
+        Self { conn: conn.clone(), handle, reply: None, armed: true }
+    }
+
+    /// The reply to the call ([`Reply::next`]).
+    async fn next(&mut self, what: &'static str) -> Result<Message, DbusError> {
+        let Some(reply) = self.reply.as_mut() else {
+            return Err(DbusError::Invalid { what, detail: "no call to wait for".to_owned() });
         };
-        let _ignored = tokio::time::timeout(CLOSE_GRACE, close).await;
+        reply.next(what).await
+    }
+
+    /// Disarms it, and gives back the reply's streams.
+    fn disarm(mut self) -> Option<Reply> {
+        self.armed = false;
+        self.reply.take()
+    }
+}
+
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        if self.armed {
+            let handle = std::mem::take(&mut self.handle);
+            let task = late_close(self.conn.clone(), handle, self.reply.take());
+            let _ignored = crate::bridge::detach(task);
+        }
+    }
+}
+
+/// Sends `Close` to the request at `handle` from `conn` without waiting for an answer, within
+/// [`CLOSE_GRACE`].
+async fn send_close(conn: &Connection, handle: &OwnedObjectPath) {
+    let close = async {
+        let message = Message::method_call(handle.clone(), "Close")
+            .destination(PORTAL)
+            .interface(REQUEST)
+            .with_flags(Flags::NO_REPLY_EXPECTED)
+            .build(&())?;
+        conn.send(&message).await
+    };
+    let _ignored = tokio::time::timeout(CLOSE_GRACE, close).await;
+}
+
+/// The reply to one call sent with `Connection::send`, from streams of the replies the
+/// connection receives. zbus's `call_method` ends its wait with the method timeout, past which
+/// the reply is dropped; these streams still bring it to [`Request::call`]'s late close. They
+/// take every reply, so each is polled until the one awaited comes, then dropped.
+#[derive(Debug)]
+struct Reply {
+    serial: NonZeroU32,
+    returns: Signals,
+    errors: Signals,
+}
+
+impl Reply {
+    /// Every method return and error `conn` receives from now on, for the reply to `call`. The
+    /// connection filters them itself: zbus asks the bus to match a signal's rules alone.
+    async fn to(conn: &Connection, call: &Message, what: &'static str) -> Result<Self, DbusError> {
+        let rule = |kind| MatchRule::builder().msg_type(kind).build();
+        let returns = subscribe(conn, rule(Type::MethodReturn), what).await?;
+        let errors = subscribe(conn, rule(Type::Error), what).await?;
+        Ok(Self { serial: call.primary_header().serial_num(), returns, errors })
+    }
+
+    /// The reply, or the error it names; [`DbusError::Io`] once the connection has ended.
+    async fn next(&mut self, what: &'static str) -> Result<Message, DbusError> {
+        loop {
+            let message = tokio::select! {
+                message = self.returns.next() => message,
+                message = self.errors.next() => message,
+            };
+            let ended = || DbusError::Io { what, detail: CLOSED.to_owned() };
+            let message = message.ok_or_else(ended)?;
+            if message.header().reply_serial() != Some(self.serial) {
+                continue;
+            }
+            if message.message_type() == Type::Error {
+                return Err(DbusError::from_zbus(what, &zbus::Error::from(message)));
+            }
+            return Ok(message);
+        }
     }
 }
 
@@ -201,10 +400,10 @@ pub async fn close_request(
 /// The first `Response` in `responses` that `portal` sent.
 async fn response(responses: &mut Signals, portal: &UniqueName<'_>) -> Result<Response, DbusError> {
     loop {
-        let message = responses.next().await.ok_or_else(|| DbusError::Io {
-            what: WHAT,
-            detail: "the bus connection closed".to_owned(),
-        })?;
+        let message = responses
+            .next()
+            .await
+            .ok_or_else(|| DbusError::Io { what: WHAT, detail: CLOSED.to_owned() })?;
         if message.header().sender() != Some(portal) {
             continue;
         }

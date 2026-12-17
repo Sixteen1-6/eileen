@@ -39,7 +39,7 @@ const SHORT: Deadline = Deadline::after(Duration::from_millis(100));
 const WAIT: Duration = Duration::from_secs(10);
 
 /// A data folder of the test's own that does not exist yet, on the volume the tests run on.
-fn data_dir(test: &str) -> PathBuf {
+pub(super) fn data_dir(test: &str) -> PathBuf {
     Path::new(env!("CARGO_TARGET_TMPDIR")).join("machine_probe").join(test).join("eileen")
 }
 
@@ -70,7 +70,7 @@ fn facts_within_the_deadline_measure_the_data_folders_volume_and_leave_the_rest_
 }
 
 /// Replaces the file at `path` with a FIFO that no one writes, and answers the file's text.
-fn hold(path: &Path) -> String {
+pub(super) fn hold(path: &Path) -> String {
     let text = std::fs::read_to_string(path).unwrap();
     // Opening a FIFO to read waits for a writer, as a read of a hung device waits for it.
     std::fs::remove_file(path).unwrap();
@@ -79,7 +79,7 @@ fn hold(path: &Path) -> String {
 }
 
 /// Releases the read waiting on the FIFO at `path`, then puts the file's `text` back.
-fn release(path: &Path, text: &str) {
+pub(super) fn release(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
     std::fs::remove_file(path).unwrap();
     std::fs::write(path, text).unwrap();
@@ -196,7 +196,7 @@ async fn the_changes_start_from_the_power_streams_first_reading() {
 
 /// The fake daemons, on a runtime of their own whose workers serve them while the test's thread
 /// waits on the probe; dropped inside that runtime, a panicking test's included.
-struct Daemons {
+pub(super) struct Daemons {
     runtime: tokio::runtime::Runtime,
     /// `UPower`'s connection, then the profiles daemon's.
     services: Vec<zbus::Connection>,
@@ -204,7 +204,7 @@ struct Daemons {
 
 impl Daemons {
     /// A laptop on mains power with the balanced profile.
-    fn start(bus: &PrivateBus) -> Self {
+    pub(super) fn start(bus: &PrivateBus) -> Self {
         let runtime =
             tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build();
         let runtime = runtime.unwrap();
@@ -215,12 +215,12 @@ impl Daemons {
     }
 
     /// Sets `UPower`'s `OnBattery` and signals it.
-    fn set_on_battery(&self, on_battery: bool) {
+    pub(super) fn set_on_battery(&self, on_battery: bool) {
         self.runtime.block_on(set_on_battery(&self.services[0], on_battery));
     }
 
     /// Sets the active profile and signals it.
-    fn set_profile(&self, active: &'static str) {
+    pub(super) fn set_profile(&self, active: &'static str) {
         self.runtime.block_on(set_profile(&self.services[1], active));
     }
 }

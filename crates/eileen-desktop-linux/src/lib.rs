@@ -30,9 +30,10 @@
 //! - Every app text is sanitized (`eileen_contracts::desktop::sanitize`) and bounded, and errors
 //!   never carry it, nor an error name an app chose. A role, a state or an interface means only
 //!   what this crate's tables say.
-//! - Every call is bounded by its connection's call timeout, and a walk by its `TreeLimits` and
-//!   its budget, checked between reads: `eileen-dbus-linux`'s deadline model, with no timer of
-//!   its own around a call (tests `each_call_is_bounded_by_the_call_timeout` and the walk's).
+//! - Every call is bounded by its connection's call timeout, and so is the connect, its handshake
+//!   and `Hello` included, and a walk by its `TreeLimits` and its budget, checked between reads:
+//!   `eileen-dbus-linux`'s deadline model, with no timer of its own around a call (tests
+//!   `each_call_is_bounded_by_the_call_timeout`, the walk's and the connect's).
 //! - Unix sockets only: `eileen_dbus_linux::bus_at_within` refuses any other accessibility bus
 //!   address before connecting, so the launcher's answer never makes zbus start a program or
 //!   reach the network (test `an_address_that_is_not_a_unix_socket_is_refused`).
@@ -50,7 +51,7 @@
 //! - Layers: unit tests of the state and interface sets; integration tests in `tests/it/` with
 //!   a fake launcher on one private bus and a fake registry and apps on a second, each object a
 //!   `#[zbus::interface]` that counts its calls. A walk's budget passes in tokio's paused time,
-//!   a slow fake's wait the one timer; the one wait in real time is a 100 ms call timeout's own.
+//!   a slow fake's wait the one timer; the waits in real time are short call timeouts' own.
 //! - A bug here starts as a tree that misses what is on screen, a walk that runs long, or a
 //!   read of a field Eileen must not read.
 //!
@@ -63,8 +64,7 @@
 //!   for, is read child by child by index, and only as far as the room goes.
 //! - libatspi waits up to 15 s on an app it first saw less than 15 s ago, and 800 ms only after;
 //!   [`CALL_TIMEOUT`] is 800 ms from the start, so a read just after an app starts can time out.
-//! - The connect is not bounded: zbus 6.5 times no handshake, so a socket that accepts and never
-//!   answers holds [`accessibility_bus`] until its caller's deadline (the bridge's, in a trait).
+//! - [`accessibility_bus`] waits for the launcher's answer, then up to a call timeout to connect.
 //! - A second at-spi-bus-launcher started with the session's `XDG_RUNTIME_DIR` and `DISPLAY`
 //!   takes over the live bus's socket path and display property, which cuts the desktop's apps
 //!   off from it: a test that runs a real launcher gives it a folder and a display of its own.
