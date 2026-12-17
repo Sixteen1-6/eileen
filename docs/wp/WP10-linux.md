@@ -242,9 +242,12 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   its method timeout too, and the opener makes its `OpenURI` and `OpenFile` requests with it. A
   request the deadline ends is closed: at once when the portal has named its handle, else by a
   local task beside the bridge's job that waits a method timeout more for the reply and closes
-  the handle it names, so a portal that makes the request late shows no chooser after Eileen gave
-  up; off a bridge job, the predicted handle at once. What a late `Close` does in
-  xdg-desktop-portal is under Surprises. It advances none of BUILD.md 6.12's acceptance items.
+  the handle it names, which dismisses a chooser the portal shows and keeps its choice from
+  opening; off a bridge job, the predicted handle at once. A bridge job dropped once the call is
+  sent, or in `Request::answer`'s wait, as when the bridge's thread is held past the margin its
+  deadline keeps, has the request closed the same way. A late `Close` cannot stop an app the
+  portal launches without a chooser, nor reach a request the portal names more than a method
+  timeout after the deadline (Surprises). It advances none of BUILD.md 6.12's acceptance items.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -701,7 +704,11 @@ the user's later changes, on 2026-12-13. Still open:
   clients (the keep-awake holder's `Inhibit`, the GlobalShortcuts session's `CreateSession` and
   `BindShortcuts`) still give each call its whole method timeout until they move to
   `Request::call`; each runs on a connection of its own, whose requests the portal ends once it
-  closes (`on_peer_disconnect`, Surprises).
+  closes (`on_peer_disconnect`, Surprises). Those clients run as `spawn_local` tasks that a job
+  starts (`host.rs`, `host/shortcuts.rs`), and a tokio task-local does not pass to a spawned
+  task, so the late close, which checks the bridge's job marker and not the `LocalSet`, would
+  take its close-at-once fallback there: the move wraps each holder task in the job's scope (a
+  public `as_job`, or a `spawn_local` wrapper in `eileen-dbus-linux`).
 
 Not started yet:
 
@@ -1852,7 +1859,8 @@ since #232.
 - Consequences: The opener uses it; `eileen-shell-linux`'s portal clients keep a method timeout
   for each call until they move to it. The late close starts a local task only within a bridge
   job, which the bridge marks; elsewhere it closes the predicted handle at once. It lives at most
-  a method timeout past the caller's answer, and the bridge's end drops it.
+  a method timeout past the caller's answer, and the bridge's end drops it. A bridge job dropped
+  once the call is sent, or in `Request::answer`'s wait, starts the same close as it drops.
 - Source: `wp10/open-portal-close`; `crates/eileen-dbus-linux/src/portal.rs`; xdg-desktop-portal
   1.21.1 and 1.18.4 (Surprises).
 

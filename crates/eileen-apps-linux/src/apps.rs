@@ -34,10 +34,14 @@
 //! trait call's start: each of the opener's calls, and then its wait for the portal's
 //! `Response`, gets what connecting and the steps before it leave, so the request ends before the
 //! bridge's deadline and is closed, which dismisses any dialog the portal shows. A request the
-//! portal names only after that is closed once it does, by a local task on the bridge. Only a
-//! connect that runs past the bridge's deadline has the call cancelled, before any request. An
-//! app chooser the portal shows, as when no default app is set, is dismissed when the wait ends:
-//! the trait leaves the user no longer to choose.
+//! portal names only after that is closed once it does, by a local task on the bridge. The
+//! request's own deadline ends first unless the bridge's thread is held past [`CLOSE_MARGIN`] as
+//! it ends. Then the bridge drops the job, and a request whose portal call has been sent is
+//! closed all the same, from a local task, as `eileen-dbus-linux`'s `Request::call` and
+//! `Request::answer` close one whose job drops them. A connect that runs past the bridge's
+//! deadline has the job dropped before any request. An app chooser the portal shows, as when no
+//! default app is set, is dismissed when the wait ends: the trait leaves the user no longer to
+//! choose.
 
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};

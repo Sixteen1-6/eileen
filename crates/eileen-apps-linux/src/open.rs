@@ -36,8 +36,10 @@
 //! dialog: one whose portal has not named it yet is closed once it does, from a local task when
 //! the opener runs as a bridge job. The `Response`'s codes ([the Request documentation][request]):
 //! 0 opened, 1 cancelled by the user, 2 not opened (no handler, an invalid target, or an app that
-//! failed to start). A call dropped before its answer leaves the request open, since a future
-//! cannot send `Close` as it drops: bound the wait with `deadline`, not by dropping the call.
+//! failed to start). A call dropped once its portal call is sent leaves the request open off a
+//! bridge job, since a future cannot send `Close` as it drops; a bridge job that drops it has the
+//! request closed from a local task, as the deadline's end does. Bound the wait with `deadline`,
+//! not by dropping the call.
 //!
 //! [`Opener::open_path`]'s `deadline` bounds the checks of the path and the file too, and the
 //! request gets what they leave of it. [`Opener::open_path_with`], which waits for no
