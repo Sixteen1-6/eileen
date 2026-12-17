@@ -627,14 +627,13 @@ Dependabot's #166 and #207 on 2026-12-16; #290, opened since, closed on 2026-12-
     `paths/mime.rs` ahead of it on its own, so it is not queued: the call is the owner's. Its
     branch builds on #449's branch at 0475851, before #449's last merge of `main`, so it merges
     `main` in first.
-  - #457 (`wp10/cli-wire-shell-linux`, draft, into `main`, which it conflicts with in this file):
-    the amendment that wires #455's shell component into `eileen run` on Linux, in WP2's
-    `eileen-cli` (`wiring.rs`'s `platform_components` and the crate's Linux target table) and one
-    line of WP0's root manifest, with
-    `eileen-cli::it::commands::eileen_run_wires_every_component`. It was stacked on #455 and
-    builds on `main`, merged in at df8c9a7 (head 00097ce). AGENTS.md rule 8 makes it the owner's
-    to review; the runtime's `run` still says it is not built, so nothing starts the shell on any
-    OS until WP2 builds it.
+  - #457 (`wp10/cli-wire-shell-linux`, draft, into `main`): the amendment that wires #455's shell
+    component into `eileen run` on Linux, in WP2's `eileen-cli` (`wiring.rs`'s
+    `platform_components` and the crate's Linux target table) and one line of WP0's root
+    manifest, with `eileen-cli::it::commands::eileen_run_wires_every_component`. It was stacked on
+    #455 and builds on `main`, merged in at 6abe75b, which leaves it free of conflicts with `main`.
+    AGENTS.md rule 8 makes it the owner's to review; the runtime's `run` still says it is not
+    built, so nothing starts the shell on any OS until WP2 builds it.
   - #94 (`wp10/desktop-grounding`, draft, into `main`) and #112 (`wp10/desktop-automation`, draft,
     into #94's branch): `Grounding` and `Automation` on the AT-SPI2 client. Both came onto `main`
     and zbus 6.5.0 on 2026-12-17: #94 merged `main` at 2b764a1 and moved its own code to zbus 6
