@@ -1,10 +1,13 @@
 //! The `RecentSources` conformance suite (`tests/conformance/`, docs/LINUX.md section 6) on
-//! `LinuxRecent` in the session, over the `recently-used.xbel` of a data folder of the stage's own,
-//! found as the apps process finds the session's (`RecentlyUsed::for_session`). The session's own
+//! `LinuxRecent` in the desktop lane: CI's stage (`tests/it/recent_sources/conformance.rs`) run
+//! again on Ubuntu 26.04, over the `recently-used.xbel` of a data folder of the stage's own. No
+//! input of the session's reaches it: its `Session` names that folder alone, and the session's own
 //! list is left alone. The session has no app that records openings through GTK's recent manager,
 //! so the stage records each opening as it does: the file's bookmark keeps its place in the file,
-//! is added the first time, and takes the opening's time and app each time, written whole. The
-//! folder goes when the stage drops, a panicking test's included.
+//! is added the first time, and takes the opening's time and app each time, written whole. So it
+//! checks `LinuxRecent`'s reading of a list on the lane's image, not the real service: how a
+//! session's list is found and what GTK writes there wait for an app on the lane that records its
+//! openings. The folder goes when the stage drops, a panicking test's included.
 
 use std::fmt::Write as _;
 use std::fs;
