@@ -424,6 +424,13 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   call, and a pool `LinuxApps` owned would be a runtime whose drop waits for a hung check, and one
   more blocking-pool spawn for #84's follow-up to settle. It advances none of BUILD.md 6.12's
   acceptance items.
+- `wp10/record-wave-7` (docs): this file and LINUX.md brought up to date with `main` at 973a0b2,
+  after WP10's merges of 2026-12-13 and 2026-12-17: each merged pull request's line with its merge
+  date and squash, what `main` gained from 2026-12-13 to 2026-12-17 recorded as other packages'
+  work, the open pull requests as GitHub lists them that day, the plans, BUILD.md section 6.12's
+  acceptance records and the day's measurements; and in LINUX.md one status line for L1's day,
+  section 5's pipes and caller checks, section 6's fuzz targets and the Deadlines paragraph's
+  users of `OneRead`.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -803,26 +810,25 @@ the user's later changes, on 2026-12-13. Still open:
   integrated GPU and NPU report no memory in sysfs, so the owner's shape reads 0 MB for both
   where Windows gives the fixture's figures (`tests/it/fixture_shapes.rs`); and timing the facts
   on a real Ubuntu desktop.
-- `PathProbe` (#298, `wp10/path-probe-desktop-entries`): `handler` answers
-  `Unavailable` until `wp10/path-probe-handler` (shared-mime-info's `globs2` and the
+- `PathProbe` (#298, `wp10/path-probe-desktop-entries`): `handler` answers `Unavailable` until
+  `wp10/path-probe-handler` (#460, open, above: shared-mime-info's `globs2` and the
   `mimeapps.list` files, the latter with the desktop entry parser given a mode for MIME-type
   keys), and the `PathProbe` suite's four cases that reach it are unchecked until then
   (`wp10/conformance-path-probe`); neither those parsers nor `shortcut_target`'s reading of an
-  entry gets a fuzz target until BUILD.md 4.7's table is amended (Findings for other packages),
-  so they have property tests that never panic on any input; the cap on the threads hung walks
-  keep (eight, and one for each hung mount: `wp10/path-probe-thread-cap`) is shown over held
-  reads and a mount table that is a FIFO, not over a hung NFS or FUSE mount, and no test tells a
-  link's read in its mount's turn from the lookup before it, which waits on the same mount; a
-  hang in crossing into a mount is charged to the parent mount, `/` most often, and the one such
-  crossing known to wait, into an `autofs` mount point, is refused by the mount table before the
-  open, shown over a recorded `mountinfo` line, not a real automount; what one read at a time on
-  each mount costs a burst of walks on a cold local disk is not measured; the probe is
-  not wired: nothing composes a `PathProbe`
-  on Linux yet, and BUILD.md 3.4 has
-  `eileen-cli` hand the runtime one that answers `Unavailable` until WP2's classifier and
-  composition take this one; a real FUSE mount, an automount point and a network mount are tested
-  only as recorded `mountinfo` lines; and two points stay inferred: that `fusermount3` sets
-  `user_id` to its caller's id, and that the claude CLI's file tools read `..` by name.
+  entry gets a fuzz target until BUILD.md 4.7's table is amended (Findings for other packages), so
+  they have property tests that never panic on any input; the cap on the threads hung walks keep
+  (eight, and one for each hung mount: `wp10/path-probe-thread-cap`) is shown over held reads and
+  a mount table that is a FIFO, not over a hung NFS or FUSE mount, and no test tells a link's read
+  in its mount's turn from the lookup before it, which waits on the same mount; a hang in crossing
+  into a mount is charged to the parent mount, `/` most often, and the one such crossing known to
+  wait, into an `autofs` mount point, is refused by the mount table before the open, shown over a
+  recorded `mountinfo` line, not a real automount; what one read at a time on each mount costs a
+  burst of walks on a cold local disk is not measured; the probe is not wired: nothing composes a
+  `PathProbe` on Linux yet, and BUILD.md 3.4 has `eileen-cli` hand the runtime one that answers
+  `Unavailable` until WP2's classifier and composition take this one; a real FUSE mount, an
+  automount point and a network mount are tested only as recorded `mountinfo` lines; and two
+  points stay inferred: that `fusermount3` sets `user_id` to its caller's id, and that the claude
+  CLI's file tools read `..` by name.
 - From `wp10/path-probe-desktop-entries`: GLib reads the last of a key or group written twice
   (Surprises), and the app index (`eileen-apps-linux`'s `interpret`) the first, so an entry with
   two `Exec` lines is indexed with the one GLib does not run; `shortcut_target` refuses such an
