@@ -4,7 +4,8 @@
 //! mount found by `statx`'s mount id and checked (`mounts`) before anything below it is opened;
 //! each symbolic link's target read raw with `readlinkat` and walked the same way, at most 40;
 //! `..` applied in the folder reached; and the part that does not exist read as a tool that
-//! creates folders reads it (docs/LINUX.md section 5).
+//! creates folders reads it (docs/LINUX.md section 5). Each open and each link's read runs in
+//! its turn on its mount (`walks`), the folder's for an open and the link's for its target.
 //!
 //! # Traps
 //!
@@ -14,6 +15,9 @@
 //!   is the kernel's alone.
 //! - `statx` runs with `AT_STATX_DONT_SYNC`, so a FUSE mount's root is refused without a request
 //!   to its daemon, and with `AT_NO_AUTOMOUNT`, so an automount point is refused unmounted.
+//! - A component the mount table lists as an `autofs` mount point is refused before it is
+//!   opened, mounted over or not: the open that crosses into it can wait for a mount another
+//!   process started, and that wait would hold the folder's mount, `/` most often (`walks`).
 //! - A path in a process's folder of `/proc` is answered unopened, as the root and its components
 //!   all missing, though they may exist: the classifier classes it by the path alone.
 
@@ -28,6 +32,7 @@ use rustix::fs::{
 use rustix::io::Errno;
 
 use super::mounts;
+use super::walks::Walking;
 use crate::SysRoot;
 use crate::disk::{Mount, parse_mountinfo};
 
@@ -160,6 +165,17 @@ impl Tables {
         mounts::names(&self.mounts, mount, path).ok_or(refused(CHANGED))
     }
 
+    /// Refuses the component at `path`, before it is opened, when the table lists an automount
+    /// point there: crossing into one waits for a mount another process started (`autofs`'s
+    /// `d_manage`), and that wait would be charged to the folder's mount (`walks`' traps).
+    fn unopened(&self, path: &str) -> Result<(), PlatformError> {
+        let mut mounts = self.mounts.iter().chain(&self.unnamed);
+        if mounts.any(|mount| mount.fstype == "autofs" && mount.point == path) {
+            return Err(refused(mounts::AUTOMOUNT));
+        }
+        Ok(())
+    }
+
     /// Refuses a component whose `statx` shows an automount point or whose mount is refused.
     fn check(&self, stat: &Statx) -> Result<(), PlatformError> {
         if stat.stx_attributes.contains(StatxAttributes::AUTOMOUNT) {
@@ -206,13 +222,22 @@ impl Folders {
         rooted(self.below.iter().map(|folder| folder.name.as_str()))
     }
 
+    /// The walk's own name for `name` in the folder where it is.
+    fn child(&self, name: &str) -> String {
+        rooted(self.below.iter().map(|folder| folder.name.as_str()).chain([name]))
+    }
+
     fn into_top(mut self) -> Reached {
         self.below.pop().unwrap_or(self.root)
     }
 }
 
 /// Walks `path`, an absolute path, from `/`.
-pub(super) fn walk(path: &str, tables: &Tables) -> Result<Walked, PlatformError> {
+pub(super) fn walk(
+    path: &str,
+    tables: &Tables,
+    walking: &Walking,
+) -> Result<Walked, PlatformError> {
     absolute(path)?;
     let mut queue = written(path);
     let root = rustix::fs::openat(
@@ -243,7 +268,9 @@ pub(super) fn walk(path: &str, tables: &Tables) -> Result<Walked, PlatformError>
         if folders.below.is_empty() && KERNEL_FOLDERS.contains(&step.name.as_str()) {
             return in_kernel_folder(step.name, queue);
         }
-        let Some(fd) = open(&folders.top().fd, &step.name)? else {
+        tables.unopened(&folders.child(&step.name))?;
+        let folder = folders.top();
+        let Some(fd) = walking.on(folder.mount, || open(&folder.fd, &step.name))? else {
             missing.push(step.name);
             continue;
         };
@@ -259,7 +286,7 @@ pub(super) fn walk(path: &str, tables: &Tables) -> Result<Walked, PlatformError>
             if links > MAX_LINKS {
                 return Err(refused(TOO_MANY_LINKS));
             }
-            follow(&fd, &mut queue, &mut folders)?;
+            walking.on(stat.stx_mnt_id, || follow(&fd, &mut queue, &mut folders))?;
             continue;
         }
         folders.below.push(Reached { name: step.name, fd, mount: stat.stx_mnt_id });

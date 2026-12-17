@@ -394,6 +394,22 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   asks the facts and the load to show a battery saver change `watch` reported, made by the user
   and then by the OS, which the fixture machine's stage now makes as a program's hold that no file
   shows. It advances acceptance 2, which stays partial (Acceptance records, below).
+- `wp10/path-probe-thread-cap`, #494 (fix, merged on 2026-12-17 as aa91a02): `LinuxPathProbe` caps
+  the threads hung walks keep. Each call that reads the disk takes one of eight places for its
+  walk's thread, from the thread's start to its end, and a call that finds none free answers
+  `DeadlineExceeded` at its deadline, with no thread started. Each read that reaches a mount's
+  file system (a lookup in a folder, a link's target, a file's link count, a desktop entry's text)
+  runs in its turn on that mount, and once the read in flight there outlives its own call's
+  deadline, a read on the mount answers `DeadlineExceeded` at once until it returns: a hung NFS or
+  FUSE mount keeps one thread, and the paths on other mounts keep the other places. A walk past
+  its deadline reads nothing more, and a read waiting on a mount answers once the read in flight
+  there outlives its deadline. A lookup counts against the mount of its folder, so the walk
+  refuses a component the mount table lists as an `autofs` mount point before it opens it, mounted
+  over or not: crossing into one can wait for a mount another process started, which would hold
+  `/` and stall every walk. The probe is asked for many paths at once, so it takes this over
+  `eileen-dbus-linux`'s `bounded::OneRead` (the machine probe's, moved there by
+  `wp10/bounded-one-read`) and its one read at a time, where one hung walk would stall every path;
+  it replaces `bounded::within`, a thread per call. It advances no acceptance item.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -737,8 +753,8 @@ the user's later changes, on 2026-12-13. Still open:
   WP0 chose both a deadline parameter and a named helper thread: BUILD.md section 3.4 says so
   since #76, and the owner's #77 (open) changes the signatures. On `main`, `LinuxApps::index` and
   `LinuxRecent::recent` (and `thumbnail`, with `wp10/recent-thumbnail`) read on a named thread
-  within `DEFAULT_DEADLINE` (`bounded`, #66, in `eileen-dbus-linux` since #298, which `PathProbe`
-  shares; `LinuxRecent` one read of each kind at a time, through `bounded::OneRead`), and
+  within `DEFAULT_DEADLINE` (`bounded`, #66, in `eileen-dbus-linux` since #298; `LinuxRecent`
+  one read of each kind at a time, through `bounded::OneRead`), and
   `set_run_at_sign_in` writes on the caller's thread with no bound. #116 (into #77) moves the
   adapters to the caller's deadline; once both merge, which is the owner's call,
   `set_run_at_sign_in` takes the deadline and still writes on the caller's thread, and moves to
@@ -779,9 +795,15 @@ the user's later changes, on 2026-12-13. Still open:
   keys), and the `PathProbe` suite's four cases that reach it are unchecked until then
   (`wp10/conformance-path-probe`); neither those parsers nor `shortcut_target`'s reading of an
   entry gets a fuzz target until BUILD.md 4.7's table is amended (Findings for other packages),
-  so they have property
-  tests that never panic on any input; each call starts a thread that a hung walk keeps, with
-  no cap, where `LinuxApps` takes a pool; the probe is not wired: nothing composes a `PathProbe`
+  so they have property tests that never panic on any input; the cap on the threads hung walks
+  keep (eight, and one for each hung mount: `wp10/path-probe-thread-cap`) is shown over held
+  reads and a mount table that is a FIFO, not over a hung NFS or FUSE mount, and no test tells a
+  link's read in its mount's turn from the lookup before it, which waits on the same mount; a
+  hang in crossing into a mount is charged to the parent mount, `/` most often, and the one such
+  crossing known to wait, into an `autofs` mount point, is refused by the mount table before the
+  open, shown over a recorded `mountinfo` line, not a real automount; what one read at a time on
+  each mount costs a burst of walks on a cold local disk is not measured; the probe is
+  not wired: nothing composes a `PathProbe`
   on Linux yet, and BUILD.md 3.4 has
   `eileen-cli` hand the runtime one that answers `Unavailable` until WP2's classifier and
   composition take this one; a real FUSE mount, an automount point and a network mount are tested
