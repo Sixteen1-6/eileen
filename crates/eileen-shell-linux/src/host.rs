@@ -400,9 +400,9 @@ impl ShellHost for LinuxShell {
     }
 }
 
-/// How long the holder's connects may take, which zbus bounds by no timeout: half the call's
-/// deadline, counted from its start, so that a bus that never finishes connecting is a missed
-/// holder and the call still answers in time with the other holder.
+/// How long the holder's connects may take, which `eileen-dbus-linux` bounds only by the method
+/// timeout: half the call's deadline, counted from its start, so that a bus that never finishes
+/// connecting is a missed holder and the call still answers in time with the other holder.
 fn connect_budget(deadline: Deadline) -> Duration {
     deadline.budget() / 2
 }
