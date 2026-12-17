@@ -1,14 +1,14 @@
 //! How Eileen starts every child process (BUILD.md section 2.1): supervised in a kill-on-close
 //! Job Object with no console window and stderr into tracing ([`spawn`]), the guard's detached
-//! spawn ([`spawn_detached`]), deadlines, heartbeats and bounded restarts ([`watch`]), and
-//! the scheduling opt-outs every process makes at start ([`qos`]).
+//! spawn ([`spawn_detached`]), deadlines, heartbeats and bounded restarts ([`watch`]), the
+//! scheduling opt-outs every process makes at start ([`qos`]), and the pipes ([`ipc`]).
 //!
 //! # Owns
 //!
 //! - The one `Command::new` for every child of the running product, and how it is wrapped (on
 //!   Linux, LINUX.md section 5: own session, parent-death signal, group kills).
 //! - [`spawn_detached`] for `eileen-guard.exe`: `CREATE_BREAKAWAY_FROM_JOB`, null handles.
-//! - [`watch`] (deadlines, heartbeats, restart backoff) and [`qos`] (`EcoQoS`, MMCSS).
+//! - [`watch`] (deadlines, heartbeats, backoff), [`qos`] (`EcoQoS`, MMCSS), [`ipc`] (pipes).
 //!
 //! # Does not own
 //!
@@ -17,8 +17,8 @@
 //!
 //! # Invariants
 //!
-//! - Killing a child's Job Object kills its grandchildren (Windows test
-//!   `tests::killing_the_job_kills_the_grandchild`).
+//! - Killing a child's own Job Object kills its grandchildren, and it leaves [`ipc::Jobs`] when
+//!   the [`Child`] drops (`tests::killing_the_job_kills_the_grandchild`, `tests::jobs`).
 //! - [`spawn`] forwards stderr at once, holding no runtime thread, so a full pipe never blocks a
 //!   child (`tests::a_chatty_child_exits_*`, `tests::a_quiet_child_leaves_the_blocking_pool_free`);
 //!   it survives bytes that are not UTF-8 and keeps at most [`MAX_STDERR_LINE`] bytes of a line
@@ -41,21 +41,21 @@
 //! # Boundaries
 //!
 //! - Called by `eileen-runtime`, `eileen-harness`, `eileen-scenarios`, the sidecars.
-//! - May depend on `eileen-rt`, `eileen-stdx`, `eileen-trace`, `process-wrap`, `thiserror`,
-//!   `tokio` and `tracing`; `windows` on Windows; `rustix` on Linux.
+//! - May depend on `eileen-contracts` (job keys), `eileen-rt`, `eileen-stdx`, `eileen-trace`,
+//!   `process-wrap`, `thiserror`, `tokio` (`net`), `tracing`; `windows`; `rustix` on Linux.
 //! - Wire types: none; the protocols on the pipes belong to their crates.
 //!
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-supervisor`.
-//! - Layers: unit tests for the watch logic; process tests that run the test binary again
-//!   as a helper child (Job Object semantics on Windows, sessions, process groups and parent
-//!   death on Linux, stderr forwarding on both).
+//! - Layers: unit and property tests for the watch logic and Linux's `/proc` parsers; process
+//!   tests that run the test binary again as a helper child (Job Objects on Windows, sessions,
+//!   groups and parent death on Linux, stderr on both, real pipes and sockets for `ipc`).
 //! - A bug here starts as an orphaned process after Eileen exits, or a restart storm.
 //!
 //! # Traps
 //!
-//! - A [`Child`] kills its tree when dropped (its Job Object, or on Linux its process group,
+//! - A [`Child`] kills its tree when dropped (its Job Object, or on Unix its process group,
 //!   which a descendant can leave, or outlive in a crash): keep it while the child should live.
 //! - On Linux [`Child::wait`] kills what is left of the group once the child exits, where
 //!   Windows waits for the whole job; a set-user-ID program loses its parent-death signal.
@@ -82,12 +82,13 @@
 mod child;
 mod detached;
 #[cfg(windows)]
-#[expect(unsafe_code, reason = "the Win32 calls for EcoQoS, MMCSS and process liveness")]
+#[expect(unsafe_code, reason = "the Win32 calls for EcoQoS, MMCSS, pipes and process liveness")]
 mod ffi;
 #[cfg(target_os = "linux")]
 #[expect(unsafe_code, reason = "a Linux child's setup between fork and exec, and its pidfd")]
 #[path = "ffi/linux.rs"]
 mod ffi;
+pub mod ipc;
 #[cfg(target_os = "linux")]
 mod linux;
 pub mod qos;

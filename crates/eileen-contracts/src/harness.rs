@@ -4,6 +4,7 @@
 //! The driver traits (`WorkerDriver`, `BrainBackend`), their enum dispatch and their errors are
 //! `eileen-harness`'s own; only the data they carry is a contract.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use schemars::JsonSchema;
@@ -134,12 +135,10 @@ pub enum BrainCmd {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkerEvent {
-    /// The session started; from its `system/init` event.
+    /// The first turn's checked `system/init`, after the job was bound.
     Init {
         /// The vendor's session id.
         session_id: String,
-        /// The process id.
-        pid: u32,
         /// The resolved model id.
         model: String,
         /// The tools the session has.
@@ -219,6 +218,26 @@ pub enum WorkerEvent {
         /// Its exit code.
         code: Option<i32>,
     },
+    /// The session passed the readiness check and can take its first user turn.
+    Ready {
+        /// The process id.
+        pid: u32,
+    },
+    /// A policy check failed. The session's exit follows.
+    Refused {
+        /// Why the driver killed the session.
+        reason: WorkerRefusal,
+    },
+}
+
+/// Why the harness refused a worker, without any vendor text or paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkerRefusal {
+    /// Eileen's MCP server failed at startup or was disconnected at a turn's init.
+    EileenNotConnected,
+    /// The CLI reported a notes folder outside the session's memory policy.
+    MemoryPathReported,
 }
 
 /// To a worker session.
@@ -562,11 +581,26 @@ impl fmt::Debug for SessionToken {
     }
 }
 
+/// `run/models.json` (section 2.15): the vendor model aliases the Claude harness resolved to
+/// full ids under one CLI version (section 2.3). The harness probes each alias that
+/// `routing.models` names with a one-turn session and keeps the model its `system/init`
+/// reports; when the installed CLI's version differs from `cli_version`, it probes every alias
+/// again, since aliases have moved between CLI builds.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ResolvedModels {
+    /// The CLI version the aliases were resolved under, as the harness found it installed.
+    pub cli_version: String,
+    /// Each alias (`haiku`) to the full id the CLI reported for it (`claude-haiku-5-5`).
+    pub models: BTreeMap<String, String>,
+}
+
 pub(crate) fn register(r: &mut Registry) {
     r.add::<BrainSlot>();
     r.add::<BrainEvent>();
     r.add::<BrainCmd>();
     r.add::<WorkerEvent>();
+    r.add::<WorkerRefusal>();
     r.add::<WorkerCmd>();
     r.add::<HookRequest>();
     r.add::<HookReply>();
@@ -582,11 +616,16 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<HookEndpoint>();
     r.add::<ShimEndpoint>();
     r.add::<SessionToken>();
+    r.add::<ResolvedModels>();
 }
 
 #[cfg(test)]
 mod tests {
-    use super::SessionToken;
+    use std::collections::BTreeMap;
+
+    use serde_json::json;
+
+    use super::{ResolvedModels, SessionToken};
 
     #[test]
     fn a_token_compares_by_its_whole_text_and_never_shows_it() {
@@ -598,5 +637,26 @@ mod tests {
         assert_eq!(token.expose(), "c0ffee-01", "the deliberate accessor");
         assert_eq!(format!("{token:?}"), "SessionToken([hidden])", "Debug hides it");
         assert_eq!(serde_json::to_value(&token).unwrap(), "c0ffee-01", "the wire form");
+    }
+
+    #[test]
+    fn resolved_models_have_the_file_s_form_and_refuse_unknown_fields() {
+        let resolved = ResolvedModels {
+            cli_version: "2.1.316".to_owned(),
+            models: BTreeMap::from([
+                ("haiku".to_owned(), "claude-haiku-5-5".to_owned()),
+                ("sonnet".to_owned(), "claude-sonnet-5-5".to_owned()),
+            ]),
+        };
+        let text = json!({
+            "cli_version": "2.1.316",
+            "models": { "haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5" },
+        });
+        assert_eq!(serde_json::to_value(&resolved).unwrap(), text, "the file's form");
+        assert_eq!(serde_json::from_value::<ResolvedModels>(text).unwrap(), resolved, "read back");
+        let extra = json!({ "cli_version": "2.1.316", "models": {}, "route": "claude" });
+        assert!(serde_json::from_value::<ResolvedModels>(extra).is_err(), "an unknown field");
+        let missing = json!({ "models": {} });
+        assert!(serde_json::from_value::<ResolvedModels>(missing).is_err(), "no CLI version");
     }
 }

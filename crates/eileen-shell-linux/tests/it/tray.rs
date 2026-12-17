@@ -1,17 +1,21 @@
 //! The tray through `LinuxShell::set_tray` on a bridge to a private bus: the item and its menu as
 //! a host reads them, with a connection of the test's playing the host, and their registration
-//! with fake watchers that report each one, and take the item, refuse it, answer that it got no
-//! reply or never answer. The rig's items are `pub(super)` for the shell's tests. The test's
-//! thread calls the shell as the core does, blocking; the fakes and the host run on a runtime of
-//! their own. The bridge's caller waits on a condition variable, not a tokio timer, so a deadline
-//! that passes passes in real time.
+//! with fake watchers that report each one, and take the item, refuse it or answer that it got
+//! no reply, and with a watcher whose registrations the test answers itself, late or never. The
+//! rig's items are `pub(super)` for the shell's tests. The test's thread calls the shell as the
+//! core does, blocking; the fakes and the host run on a runtime of their own. The bridge's
+//! caller waits on a condition variable, not a tokio timer, and the holder's timers run on the
+//! bridge's runtime, so a wait that passes passes in real time: the tests that retry shorten
+//! [`TraySettings::retry_after`]'s waits to milliseconds.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use eileen_dbus_linux::testing::{PrivateBus, nothing_ready, round_trip, serve};
+use eileen_dbus_linux::testing::{
+    PrivateBus, next_message, nothing_ready, ready_now, round_trip, serve,
+};
 use eileen_dbus_linux::{
     Bridge, DEFAULT_DEADLINE, Names, Signals, name_owner, owner_changes, subscribe,
 };
@@ -19,11 +23,11 @@ use eileen_platform::{Deadline, PlatformError, ShellHost};
 use eileen_platform::{TrayItem, TrayState};
 use eileen_shell_linux::{LinuxShell, LinuxShellEvent, LinuxShellSettings, TraySettings};
 use tokio::runtime::Runtime;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::mpsc;
 use zbus::fdo;
-use zbus::message::Header;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue};
-use zbus::{MatchRule, Message};
+use zbus::message::{Header, Type as MessageType};
+use zbus::{MatchRule, Message, MessageStream};
+use zbus::{OwnedObjectPath, OwnedVariant};
 
 use crate::shell_host::{DESKTOP_ENTRY, settings};
 
@@ -40,17 +44,22 @@ pub(super) const INVALID_ARGS: &str = "org.freedesktop.DBus.Error.InvalidArgs";
 
 /// The interface every object's properties are read through.
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
-/// How many times the tray holder registers again with a watcher that refused the item, one per
-/// later `set_tray`, as `host::tray`'s `RETRIES` says.
-const RETRIES: u32 = 3;
-/// A deadline shorter than the holder's method timeout (5 s), as a caller may set: a call waits
-/// for a registration under way for half of it, in real time.
-const SHORT_DEADLINE: Deadline = Deadline::after(Duration::from_secs(1));
+/// The method a watcher registers an item with.
+const REGISTER: &str = "RegisterStatusNotifierItem";
+/// A deadline far past the holder connection's method timeout (5 s): a call that waited for a
+/// registration under way for half of it would outlast the registration.
+const LONG_DEADLINE: Deadline = Deadline::after(Duration::from_secs(60));
+/// A wait between retries short enough for a test, and one longer than any test runs.
+const SOON: Duration = Duration::from_millis(20);
+const AN_HOUR: Duration = Duration::from_secs(3600);
+/// A wait between retries well short of the half second after which the holder counts a
+/// registration as stalled, and longer than a test takes to act on a refusal.
+const BEFORE_A_STALL: Duration = Duration::from_millis(200);
 
 /// An icon as pixels, `a(iiay)`.
 type Pixmaps = Vec<(i32, i32, Vec<u8>)>;
 /// A node as `GetLayout` sends it, `(ia{sv}av)`.
-type Layout = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
+type Layout = (i32, HashMap<String, OwnedVariant>, Vec<OwnedVariant>);
 
 /// One registration, as the fake watcher saw it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,8 +83,6 @@ pub(super) enum Takes {
     /// It answers `Failed` this many times, then once `org.freedesktop.DBus.Error.NoReply`, as
     /// the bus answers a call that got no reply in time, then takes the item.
     NoReplyAfter(u32),
-    /// It never answers, until the rig takes it off the bus.
-    Never,
 }
 
 /// A watcher that reports each `RegisterStatusNotifierItem`, then answers as `takes` says.
@@ -85,8 +92,6 @@ struct FakeWatcher {
     takes: Takes,
     /// How many registrations it has been asked for.
     asked: Arc<AtomicU32>,
-    /// Closed when the rig takes the watcher off the bus, which ends a call it never answers.
-    gate: watch::Receiver<()>,
 }
 
 #[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
@@ -110,20 +115,65 @@ impl FakeWatcher {
                 Err(fdo::Error::NoReply("no reply in time".to_owned()))
             }
             Takes::Always | Takes::After(_) | Takes::NoReplyAfter(_) => Ok(()),
-            Takes::Never => {
-                // A call under way holds its connection open: the gate lets the watcher leave.
-                let _closed = self.gate.clone().changed().await;
-                Ok(())
-            }
         }
     }
+}
+
+/// A watcher whose registrations the test answers itself, when it chooses or never: a
+/// connection that owns the watcher's name and serves nothing, so that no answer goes out but
+/// the test's. Dropped, it leaves the bus, inside the rig's runtime's context.
+pub(super) struct HeldWatcher {
+    conn: zbus::Connection,
+    messages: MessageStream,
+}
+
+impl HeldWatcher {
+    /// The next registration it is asked for, passing over the other messages it gets.
+    fn call(&mut self, rig: &Rig) -> Message {
+        rig.runtime.block_on(async {
+            loop {
+                let message = next_message(&mut self.messages).await;
+                if is_registration(&message) {
+                    return message;
+                }
+            }
+        })
+    }
+
+    /// Answers `call` with success, then clicks the menu item `id` of the item `item` over the
+    /// same connection. The bus carries one connection's messages in order, so the holder has
+    /// the answer by the time the click's choice reaches the shell's events.
+    fn answer_then_click(&self, rig: &Rig, call: &Message, item: &str, id: i32) {
+        rig.runtime.block_on(async {
+            self.conn.reply(&call.header(), &()).await.unwrap();
+            let click = (id, "clicked", OwnedVariant::from(0_i32), 0_u32);
+            let event = self.conn.call_method(Some(item), MENU_PATH, Some(MENU), "Event", &click);
+            event.await.unwrap();
+        });
+    }
+
+    /// How many registrations it has been asked for since the last it took, after a round trip
+    /// to the item `item`: every call the item's connection made before it has arrived.
+    fn more_calls(&mut self, rig: &Rig, item: &str) -> usize {
+        rig.runtime.block_on(round_trip(&self.conn, Some(item)));
+        std::iter::from_fn(|| ready_now(&mut self.messages))
+            .filter(|message| message.as_ref().is_ok_and(is_registration))
+            .count()
+    }
+}
+
+/// Whether `message` is a call of `RegisterStatusNotifierItem`.
+fn is_registration(message: &Message) -> bool {
+    let header = message.header();
+    message.message_type() == MessageType::MethodCall
+        && header.member().is_some_and(|member| member.as_str() == REGISTER)
 }
 
 /// The icon the item `service` shows now; `None` when it cannot be read.
 async fn icon_of(conn: &zbus::Connection, service: &str) -> Option<String> {
     let asked = (ITEM, "IconName");
     let get = conn.call_method(Some(service), ITEM_PATH, Some(PROPERTIES), "Get", &asked);
-    let icon: OwnedValue = get.await.ok()?.body().deserialize().ok()?;
+    let icon: OwnedVariant = get.await.ok()?.body().deserialize().ok()?;
     String::try_from(icon).ok()
 }
 
@@ -140,7 +190,7 @@ pub(super) struct Node {
 
 impl Node {
     /// The node `value` holds, `(ia{sv}av)`.
-    fn of(value: OwnedValue) -> Self {
+    fn of(value: OwnedVariant) -> Self {
         let (id, properties, children) = Layout::try_from(value).unwrap();
         let text = |name: &str| properties.get(name).map(|v| String::try_from(v.clone()).unwrap());
         let check = properties.get("toggle-state").map(|v| i32::try_from(v.clone()).unwrap());
@@ -167,8 +217,6 @@ pub(super) struct Rig {
     pub(super) runtime: Runtime,
     host: Option<zbus::Connection>,
     watchers: Vec<zbus::Connection>,
-    /// The gates of the watchers being served.
-    gates: Vec<watch::Sender<()>>,
     pub(super) bus: PrivateBus,
 }
 
@@ -176,7 +224,6 @@ impl Drop for Rig {
     fn drop(&mut self) {
         // The connections end inside their runtime's context, a panicking test's included.
         let _context = self.runtime.enter();
-        self.gates.clear();
         self.watchers.clear();
         self.host = None;
     }
@@ -189,7 +236,7 @@ impl Rig {
         let runtime = runtime.worker_threads(2).enable_all().build().unwrap();
         let bus = PrivateBus::start();
         let host = runtime.block_on(bus.connect());
-        Self { runtime, host: Some(host), watchers: Vec::new(), gates: Vec::new(), bus }
+        Self { runtime, host: Some(host), watchers: Vec::new(), bus }
     }
 
     /// The host's connection.
@@ -205,18 +252,26 @@ impl Rig {
     /// Starts a watcher that answers as `takes` says, and answers what it reports.
     pub(super) fn watcher_that(&mut self, takes: Takes) -> mpsc::Receiver<Registration> {
         let (reports, reported) = mpsc::channel(8);
-        let (gate, closed) = watch::channel(());
         let asked = Arc::new(AtomicU32::new(0));
-        let watcher = FakeWatcher { reports, takes, asked, gate: closed };
+        let watcher = FakeWatcher { reports, takes, asked };
         self.watchers.push(self.runtime.block_on(serve(&self.bus, WATCHER, WATCHER_PATH, watcher)));
-        self.gates.push(gate);
         reported
     }
 
-    /// Takes every watcher off the bus.
+    /// Starts a watcher whose registrations the test answers itself.
+    fn held_watcher(&self) -> HeldWatcher {
+        self.runtime.block_on(async {
+            let conn = self.bus.connect().await;
+            // Before the name, so that the stream has every call made to it.
+            let messages = MessageStream::from(&conn);
+            conn.request_name(WATCHER).await.unwrap();
+            HeldWatcher { conn, messages }
+        })
+    }
+
+    /// Takes every watcher the rig serves off the bus.
     pub(super) fn stop_watchers(&mut self) {
         let _context = self.runtime.enter();
-        self.gates.clear();
         self.watchers.clear();
     }
 
@@ -253,7 +308,7 @@ impl Rig {
         path: &str,
         interface: &str,
         name: &str,
-    ) -> OwnedValue {
+    ) -> OwnedVariant {
         let properties = Some(PROPERTIES);
         let asked = (interface, name);
         let get = self.host().call_method(Some(item), path, properties, "Get", &asked);
@@ -264,7 +319,7 @@ impl Rig {
     /// A method's reply from the menu of `item`.
     pub(super) fn menu_call<B>(&self, item: &str, method: &str, body: &B) -> zbus::Result<Message>
     where
-        B: zbus::export::serde::Serialize + zbus::zvariant::DynamicType,
+        B: zbus::export::serde::Serialize + zbus::DynamicType,
     {
         self.runtime.block_on(self.host().call_method(
             Some(item),
@@ -279,13 +334,13 @@ impl Rig {
     pub(super) fn layout(&self, item: &str, parent: i32, depth: i32) -> (u32, Node) {
         let reply = self.menu_call(item, "GetLayout", &(parent, depth, Vec::<String>::new()));
         let (revision, node): (u32, Layout) = reply.unwrap().body().deserialize().unwrap();
-        let value = zbus::zvariant::Value::from(node);
+        let value = zbus::Variant::from(node);
         (revision, Node::of(value.try_into_owned().unwrap()))
     }
 
     /// Sends the menu of `item` the event `event` on the node `id`.
     pub(super) fn menu_event(&self, item: &str, id: i32, event: &str) -> zbus::Result<()> {
-        let data = OwnedValue::from(0_i32);
+        let data = OwnedVariant::from(0_i32);
         self.menu_call(item, "Event", &(id, event, data, 0_u32)).map(drop)
     }
 
@@ -294,10 +349,10 @@ impl Rig {
         let rule = MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             .sender(item)
-            .and_then(|rule| rule.path(path))
-            .and_then(|rule| rule.interface(interface))
-            .and_then(|rule| rule.member(member))
-            .map(zbus::match_rule::Builder::build);
+            .path(path)
+            .interface(interface)
+            .member(member)
+            .build();
         self.runtime.block_on(subscribe(self.host(), rule, "test signals")).unwrap()
     }
 
@@ -325,6 +380,8 @@ pub(super) fn error_name<T>(result: zbus::Result<T>) -> Option<String> {
     match result {
         Ok(_answer) => None,
         Err(zbus::Error::MethodError(name, _, _)) => Some(name.to_string()),
+        // An error reply whose name zbus's `fdo` module defines, `InvalidArgs` among them.
+        Err(zbus::Error::FDO(error)) => Some(zbus::DBusError::name(error.as_ref()).to_string()),
         Err(error) => panic!("an error reply: {error}"),
     }
 }
@@ -343,9 +400,15 @@ pub(super) fn state() -> TrayState {
     }
 }
 
+/// The tests' settings with `deadline`, the holder waiting `waits` between registrations.
+fn retrying(deadline: Deadline, waits: &[Duration]) -> LinuxShellSettings {
+    let tray = TraySettings { retry_after: waits.to_vec(), ..TraySettings::default() };
+    LinuxShellSettings { tray, ..settings(deadline, None) }
+}
+
 /// The default icon while the microphone is on, and while it is muted.
 fn icons() -> (String, String) {
-    let TraySettings { icon, muted_icon } = TraySettings::default();
+    let TraySettings { icon, muted_icon, .. } = TraySettings::default();
     (icon, muted_icon)
 }
 
@@ -411,7 +474,7 @@ fn a_clicked_item_reaches_the_sink_by_its_id_and_a_stale_one_is_an_id_error() {
     shell.set_tray(TrayState { menu, ..state() }).unwrap();
     let stale = rig.menu_event(&item, quit, "clicked");
     assert_eq!(error_name(stale).as_deref(), Some(INVALID_ARGS), "an item shown no more");
-    let click = |id: i32| (id, "clicked", OwnedValue::from(0_i32), 0_u32);
+    let click = |id: i32| (id, "clicked", OwnedVariant::from(0_i32), 0_u32);
     let group = rig.menu_call(&item, "EventGroup", &(vec![click(mute), click(quit)],));
     let errors: Vec<i32> = group.unwrap().body().deserialize().unwrap();
     assert_eq!(errors, [quit], "the stale id, as an id error");
@@ -437,8 +500,8 @@ fn the_menu_answers_for_its_items_and_never_asks_to_update() {
     let label = vec!["label".to_owned()];
     let labels = |ids: Vec<i32>| -> Vec<(i32, Option<String>)> {
         let reply = rig.menu_call(&item, "GetGroupProperties", &(ids, &label)).unwrap();
-        let groups: Vec<(i32, HashMap<String, OwnedValue>)> = reply.body().deserialize().unwrap();
-        let text = |value: &OwnedValue| String::try_from(value.clone()).unwrap();
+        let groups: Vec<(i32, HashMap<String, OwnedVariant>)> = reply.body().deserialize().unwrap();
+        let text = |value: &OwnedVariant| String::try_from(value.clone()).unwrap();
         groups.into_iter().map(|(id, found)| (id, found.get("label").map(text))).collect()
     };
     assert_eq!(labels(vec![quit, 99]), [(quit, Some("Quit".to_owned()))], "known ids alone");
@@ -446,7 +509,7 @@ fn the_menu_answers_for_its_items_and_never_asks_to_update() {
     assert_eq!(labels(Vec::new()), all, "no ids: the root and every item");
     let property = |id: i32, name: &str| {
         let reply = rig.menu_call(&item, "GetProperty", &(id, name))?;
-        Ok(String::try_from(reply.body().deserialize::<OwnedValue>()?)?)
+        String::try_from(reply.body().deserialize::<OwnedVariant>()?)
     };
     assert_eq!(property(quit, "label").unwrap(), "Quit", "one property");
     assert_eq!(error_name(property(99, "label")).as_deref(), Some(INVALID_ARGS), "unknown item");
@@ -531,78 +594,161 @@ fn a_watcher_that_restarts_registers_the_item_again() {
 }
 
 #[test]
-fn a_watcher_that_never_answers_leaves_set_tray_within_its_deadline() {
-    let mut rig = Rig::new();
-    let mut silent = rig.watcher_that(Takes::Never);
-    let (shell, _events) = rig.shell_with(settings(SHORT_DEADLINE, None));
+fn a_watcher_that_stalls_leaves_set_tray_quick_and_its_late_answer_stands() {
+    let rig = Rig::new();
+    // The test's streams and its watcher drop inside the runtime's context, a panicking test's
+    // included.
+    let runtime = rig.runtime.handle().clone();
+    let _context = runtime.enter();
+    let mut held = rig.held_watcher();
+    // Retries at once, so that one made while the registration is under way would be seen.
+    let (shell, mut events) = rig.shell_with(retrying(LONG_DEADLINE, &[Duration::ZERO]));
     let unavailable = Err(PlatformError::Unavailable { what: "tray" });
-    assert_eq!(shell.set_tray(state()), unavailable, "no watcher has it yet, said in time");
-    let Registration { service: item, .. } = rig.registered(&mut silent);
-    let muted = TrayState { muted: true, ..state() };
-    assert_eq!(shell.set_tray(muted), unavailable, "a call made meanwhile, in time too");
+    assert_eq!(
+        shell.set_tray(state()),
+        unavailable,
+        "no answer yet, once the registration stalled"
+    );
+    let call = held.call(&rig);
+    let item: String = call.body().deserialize().unwrap();
+    for muted in [true, false, true] {
+        let tray = TrayState { muted, ..state() };
+        assert_eq!(shell.set_tray(tray), unavailable, "at once, the registration still under way");
+    }
     let (_icon, muted_icon) = icons();
     let icon = String::try_from(rig.property(&item, ITEM_PATH, ITEM, "IconName")).unwrap();
-    assert_eq!(icon, muted_icon, "and its state is shown");
-    rig.stop_watchers();
+    assert_eq!(icon, muted_icon, "the last call's state, shown");
+    // Had the four calls each waited half their deadline, or the first alone, the registration
+    // would have run out of its connection's method timeout (5 s) by now, and this answer would
+    // come too late to count.
+    let (_revision, root) = rig.layout(&item, 0, -1);
+    held.answer_then_click(&rig, &call, &item, root.children[1].id);
+    let chosen = LinuxShellEvent::TrayChoice("quit".to_owned());
+    assert_eq!(rig.event(&mut events), chosen, "the holder has taken the answer before it");
+    assert_eq!(shell.set_tray(state()), Ok(()), "the late answer stands");
+    assert_eq!(held.more_calls(&rig, &item), 0, "one registration, and no retry");
+}
+
+#[test]
+fn a_new_owner_takes_the_place_of_a_stalled_registration() {
+    let mut rig = Rig::new();
+    // The test's streams and its watcher drop inside the runtime's context, a panicking test's
+    // included.
+    let runtime = rig.runtime.handle().clone();
+    let _context = runtime.enter();
+    let mut held = rig.held_watcher();
+    let (shell, _events) = rig.shell();
+    let unavailable = Err(PlatformError::Unavailable { what: "tray" });
+    assert_eq!(shell.set_tray(state()), unavailable, "stalled");
+    let item: String = held.call(&rig).body().deserialize().unwrap();
+    // The new watcher takes the name over from the stalled one, which allows it (zbus's default
+    // flags), so the name's owner changes from one to the other with the registration under way.
     let mut next = rig.watcher();
-    let again = rig.registered(&mut next);
-    assert_eq!(again.service, item, "the holder still follows the watcher's name");
+    assert_eq!(rig.registered(&mut next).service, item, "registered with the new owner at once");
+    assert_eq!(shell.set_tray(state()), Ok(()), "a watcher has it");
+    assert_eq!(held.more_calls(&rig, &item), 0, "nothing more for the stalled watcher");
+}
+
+#[test]
+fn a_watcher_that_refuses_is_asked_again_after_each_wait_until_it_takes_the_item() {
+    let mut rig = Rig::new();
+    let mut refusing = rig.watcher_that(Takes::After(3));
+    let (shell, _events) = rig.shell_with(retrying(DEFAULT_DEADLINE, &[SOON, SOON * 2]));
+    let unavailable = Err(PlatformError::Unavailable { what: "tray" });
+    let start = tokio::time::Instant::now();
+    assert_eq!(shell.set_tray(state()), unavailable, "refused");
+    let Registration { service: item, .. } = rig.registered(&mut refusing);
+    // After the first wait, the second, and the second again past the last.
+    for retry in 1..=3 {
+        assert_eq!(rig.registered(&mut refusing).service, item, "the same item, retry {retry}");
+    }
+    // A timer never fires early, so this holds however slow the machine.
+    assert!(start.elapsed() >= SOON * 5, "the waits, in turn: {:?}", start.elapsed());
+    assert_eq!(shell.set_tray(state()), Ok(()), "a watcher has it, from the third retry");
+    assert!(refusing.try_recv().is_err(), "no registration more");
+}
+
+#[test]
+fn a_new_owner_during_the_waits_is_asked_at_once_and_starts_them_over() {
+    let mut rig = Rig::new();
+    let mut refusing = rig.watcher_that(Takes::After(u32::MAX));
+    let (shell, _events) = rig.shell_with(retrying(DEFAULT_DEADLINE, &[SOON, AN_HOUR]));
+    let unavailable = Err(PlatformError::Unavailable { what: "tray" });
+    assert_eq!(shell.set_tray(state()), unavailable, "refused");
+    let Registration { service: item, .. } = rig.registered(&mut refusing);
+    assert_eq!(rig.registered(&mut refusing).service, item, "asked again after the first wait");
+    // The retry is refused too, and the next wait is the hour. A call registers nothing: the
+    // watcher reports a call before it answers it, and a call waits for a registration under way.
+    assert_eq!(shell.set_tray(state()), unavailable, "refused again");
+    assert!(refusing.try_recv().is_err(), "no registration from the call");
+    rig.stop_watchers();
+    // The name's new owner refuses once too: it is asked at once, and again after the first
+    // wait, not after the hour the last owner had come to.
+    let mut next = rig.watcher_that(Takes::After(1));
+    assert_eq!(rig.registered(&mut next).service, item, "asked at once");
+    assert_eq!(rig.registered(&mut next).service, item, "and again after the first wait");
     assert_eq!(shell.set_tray(state()), Ok(()), "a watcher has it");
 }
 
 #[test]
-fn a_watcher_that_refuses_is_asked_again_by_the_next_calls_and_a_new_one_takes_the_item() {
+fn a_new_owner_takes_the_place_of_a_retry_that_is_due() {
     let mut rig = Rig::new();
-    // One refusal more than the retries, so that a retry past them would be taken.
-    let mut refusing = rig.watcher_that(Takes::After(RETRIES + 1));
-    let (shell, _events) = rig.shell();
+    // The test's streams and its watcher drop inside the runtime's context, a panicking test's
+    // included.
+    let runtime = rig.runtime.handle().clone();
+    let _context = runtime.enter();
+    let mut refusing = rig.watcher_that(Takes::After(u32::MAX));
+    let (shell, _events) = rig.shell_with(retrying(DEFAULT_DEADLINE, &[BEFORE_A_STALL]));
     let unavailable = Err(PlatformError::Unavailable { what: "tray" });
-    assert_eq!(shell.set_tray(state()), unavailable, "refused");
+    assert_eq!(shell.set_tray(state()), unavailable, "refused, so a retry is due");
     let Registration { service: item, .. } = rig.registered(&mut refusing);
-    let (icon, muted_icon) = icons();
-    for retry in 1..=RETRIES {
-        let muted = retry % 2 == 1;
-        assert_eq!(shell.set_tray(TrayState { muted, ..state() }), unavailable, "retry {retry}");
-        // The watcher reports a call before it answers it, and the call waits for the answer.
-        let again = refusing.try_recv().unwrap_or_else(|_| panic!("retry {retry} was made"));
-        assert_eq!(again.service, item, "the same item, retry {retry}");
-        let shown = if muted { &muted_icon } else { &icon };
-        assert_eq!(again.icon.as_ref(), Some(shown), "the call's state, shown first");
-    }
-    assert_eq!(shell.set_tray(state()), unavailable, "no retry left, though this one would pass");
-    rig.stop_watchers();
-    // The name's new owner refuses once too, and gets retries of its own.
-    let mut next = rig.watcher_that(Takes::After(1));
-    let refused = rig.registered(&mut next);
-    assert_eq!(refused.service, item, "registered with the name's new owner");
-    // The first call retries if the refusal came before it, or else waits for the refusal and
-    // leaves the retry to the second: either way the second answers once one was made.
-    let first = shell.set_tray(state());
-    assert!(matches!(first, Ok(()) | Err(PlatformError::Unavailable { .. })), "{first:?}");
-    assert_eq!(shell.set_tray(state()), Ok(()), "a watcher has it, from a retry");
-    let retry = next.try_recv().unwrap_or_else(|_| panic!("a retry was made to the new owner"));
-    assert_eq!(retry.service, item, "the same item, retried");
-    assert!(next.try_recv().is_err(), "one retry");
+    // The held watcher takes the name over from the refusing one (zbus's default flags allow
+    // it), so the owner changes from one to the other while the retry is due.
+    let mut held = rig.held_watcher();
+    let call = held.call(&rig);
+    assert_eq!(call.body().deserialize::<String>().unwrap(), item, "the new owner, at once");
+    // The call answers once the new owner's registration has stalled, half a second after it
+    // started, and so past the old owner's retry, which a timer never brings early.
+    assert_eq!(shell.set_tray(state()), unavailable, "stalled");
+    assert_eq!(held.more_calls(&rig, &item), 0, "the retry that was due went with its owner");
 }
 
 #[test]
-fn a_registration_that_gets_no_reply_ends_the_retries_until_a_new_owner() {
+fn a_registration_that_gets_no_reply_is_asked_again_after_a_wait() {
     let mut rig = Rig::new();
     // `NoReply` is what the holder also gets, as `DeadlineExceeded`, when its own method timeout
-    // passes, which this crate cannot shorten.
-    let mut stalling = rig.watcher_that(Takes::NoReplyAfter(1));
-    let (shell, _events) = rig.shell();
+    // passes.
+    let mut stalling = rig.watcher_that(Takes::NoReplyAfter(0));
+    let (shell, _events) = rig.shell_with(retrying(DEFAULT_DEADLINE, &[SOON]));
+    let unavailable = Err(PlatformError::Unavailable { what: "tray" });
+    assert_eq!(shell.set_tray(state()), unavailable, "no reply");
+    let Registration { service: item, .. } = rig.registered(&mut stalling);
+    assert_eq!(rig.registered(&mut stalling).service, item, "asked again");
+    assert_eq!(shell.set_tray(state()), Ok(()), "a watcher has it");
+}
+
+#[test]
+fn with_no_waits_a_refused_item_waits_for_a_new_owner() {
+    let mut rig = Rig::new();
+    let mut refusing = rig.watcher_that(Takes::After(1));
+    let (shell, _events) = rig.shell_with(retrying(DEFAULT_DEADLINE, &[]));
     let unavailable = Err(PlatformError::Unavailable { what: "tray" });
     assert_eq!(shell.set_tray(state()), unavailable, "refused");
-    let Registration { service: item, .. } = rig.registered(&mut stalling);
-    assert_eq!(shell.set_tray(state()), unavailable, "the retry got no reply");
-    assert!(stalling.try_recv().is_ok(), "the retry was made");
-    assert_eq!(shell.set_tray(state()), unavailable, "no retry, though this one would pass");
-    assert!(stalling.try_recv().is_err(), "no registration");
+    let Registration { service: item, .. } = rig.registered(&mut refusing);
+    // The call registers nothing itself: the watcher reports a call before it answers it, and a
+    // call waits for a registration under way. `wait_after`'s unit test covers the timer's side.
+    assert_eq!(shell.set_tray(state()), unavailable, "though the watcher would take it now");
+    assert!(refusing.try_recv().is_err(), "no registration");
     rig.stop_watchers();
     let mut next = rig.watcher();
     assert_eq!(rig.registered(&mut next).service, item, "registered with the new owner");
     assert_eq!(shell.set_tray(state()), Ok(()), "a watcher has it");
+}
+
+#[test]
+fn the_default_waits_double_from_30_s_to_10_minutes() {
+    let waits = TraySettings::default().retry_after;
+    assert_eq!(waits, [30, 60, 120, 240, 480, 600].map(Duration::from_secs), "the waits");
 }
 
 #[test]

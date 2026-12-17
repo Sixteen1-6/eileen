@@ -45,6 +45,10 @@ pub const WORKER_CRASH: &str = "sim.worker.crash";
 pub const WORKER_SLOW: &str = "sim.worker.slow";
 /// The slow bus subscriber takes nothing off its queue this step. Reached once a step.
 pub const BUS_STALL: &str = "sim.bus.stall";
+/// The core restarts from its snapshot, and its children go with it
+/// ([`crate::World::restart_core`]). Reached at each memory reading, every 5 s, so a run of a
+/// few minutes restarts a few times at most.
+pub const CORE_RESTART: &str = "sim.core.restart";
 
 /// Every site the world has, with what a record of it says was injected.
 pub const SITES: &[(&str, &str)] = &[
@@ -56,6 +60,7 @@ pub const SITES: &[(&str, &str)] = &[
     (WORKER_CRASH, "the worker session stopped part way"),
     (WORKER_SLOW, "the worker session ran slowly"),
     (BUS_STALL, "the bus subscriber took nothing this step"),
+    (CORE_RESTART, "the core restarted from its snapshot"),
 ];
 
 /// Whether `site` is one of the world's.

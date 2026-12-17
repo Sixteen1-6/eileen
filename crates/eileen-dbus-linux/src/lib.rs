@@ -30,10 +30,10 @@
 //!
 //! - Linux only: the crate is `cfg(target_os = "linux")` and compiles to an empty library
 //!   elsewhere, as the `-win` crates do off Windows.
-//! - One deadline model. Every method call is bounded by its connection's method timeout,
-//!   which [`DbusError::from_zbus`] maps to [`DbusError::DeadlineExceeded`]. Only a wait that a
-//!   signal answers takes an explicit `Duration`, enforced with `tokio::time::timeout`. A trait
-//!   call through the bridge waits at most its `Deadline`, past which its job is cancelled.
+//! - One deadline model. Past its connection's method timeout, every method call is
+//!   [`DbusError::DeadlineExceeded`], as is every connect (its handshake and `Hello`, which zbus
+//!   bounds not); only a wait that a signal answers (a portal request, [`Request::call`] too) takes
+//!   its own `Duration`. A bridged trait call waits at most its `Deadline`, then drops its job.
 //! - Errors keep only error names and kinds: never a service's message, a path or a user name.
 //! - Constructors and calls take `&zbus::Connection` and clone it to keep, here and in the crates
 //!   that use them, so the caller (or a test, with a private bus) picks the bus. Only the session
@@ -46,9 +46,9 @@
 //! # Boundaries
 //!
 //! - May depend on `eileen-platform` (the error, `Deadline`, `Subscription`), `eileen-stdx`
-//!   (the named threads), `zbus` (tokio only, no async-io), `tokio` (the bridge's runtime, the
-//!   timer of a signal-answered wait) and `thiserror`. The Linux crates depend on it. Product
-//!   code never turns on `private-bus`: only dev-dependencies do.
+//!   (the named threads), `zbus` (on tokio only: its `default-rt` stays off), `tokio` (the bridge's
+//!   runtime, the timer of a signal-answered wait) and `thiserror`. The Linux crates depend on it.
+//!   Product code never turns on `private-bus`: only dev-dependencies do.
 //!
 //! # Testing
 //!
@@ -57,14 +57,14 @@
 //!   [`keyfile`]; integration tests in `tests/it/` against fake services on a
 //!   `testing::PrivateBus`, the bridge's through `Bridge::on_private_bus`. No test asserts that
 //!   nothing arrived within a wall-clock window: `testing::round_trip` and `testing::nothing_ready`
-//!   make that deterministic. Deadlines use tokio's paused time, except the bridge's own, which its
-//!   tests pass with a short budget.
+//!   make that deterministic. Deadlines use tokio's paused time, except the bridge's and a
+//!   connect's past a handshake: a short budget.
 //!
 //! # Traps
 //!
 //! - Every signal stream, the ones zbus's proxies make included, has the same traps: one
-//!   that is not polled stalls its whole connection, and one dropped outside the tokio runtime's
-//!   context panics. They are written once, in the doc of `src/stream.rs`.
+//!   that is not polled stalls its whole connection, and a signal sent before it exists never
+//!   reaches it. They are written once, in the doc of `src/stream.rs`.
 //! - The bus delivers a signal addressed to a connection whatever its match rules say: check
 //!   the sender of every signal that must come from a service.
 //! - A bridge job and a watch's sink run on the bridge's one thread: one that blocks it stalls

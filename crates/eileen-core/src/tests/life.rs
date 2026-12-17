@@ -7,11 +7,12 @@ use eileen_contracts::bus::BusEvent;
 use eileen_contracts::connectors::{SidecarCmd, SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{Effect, Input, PlaybackEvent, TimerId, UserInput};
 use eileen_contracts::hud::{HudStateLine, MAX_LINE_BYTES, MicState};
-use eileen_contracts::ids::{MonoTime, Personal, TurnId};
+use eileen_contracts::ids::{MonoTime, TurnId};
 use eileen_contracts::speech::VoiceEvent;
 
 use super::{
     Harness, ask_brain, brain_turn, delta, done, end_of_turn, events, ports, ready, speech, spoken,
+    typed,
 };
 use crate::hud::LINE_MAX_BYTES;
 use crate::turn::Phase;
@@ -38,10 +39,6 @@ fn timer_at(effects: &[Effect], at_ms: u64) -> Option<TimerId> {
 fn fire(h: &mut Harness, id: TimerId, at_ms: u64) -> Vec<Effect> {
     h.now_ms = at_ms;
     h.step(Input::Timer(id))
-}
-
-fn typed(text: &str) -> Input {
-    Input::User(UserInput::Typed { text: Personal::new(text.to_owned()) })
 }
 
 const fn exited() -> Input {

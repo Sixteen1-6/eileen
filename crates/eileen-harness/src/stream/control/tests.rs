@@ -85,6 +85,7 @@ fn summary(line: &Line) -> String {
         | Line::HookStarted(_)
         | Line::HookResponse(..)
         | Line::PermissionDenied(_)
+        | Line::ApiRetry(_)
         | Line::Result(_)
         | Line::Unknown { .. }) => panic!("a control seed parsed as {other:?}"),
     }

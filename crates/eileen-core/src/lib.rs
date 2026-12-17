@@ -60,6 +60,10 @@
 //!   from its `Ready` or the latest `Heartbeat`) or no `Ready` within 120 s of a `Start` or
 //!   `Restart` gets `HangDumpThenKill`; every `Restart` waits a backoff step of 1 s doubling to
 //!   60 s, never more (simulator invariant 8).
+//! - A worker binds once on `Ready`; a `Refused` fails its job with the refusal's sentence,
+//!   and the `Exited` after it is ignored. Until the session's first checked `Init`, at most 64
+//!   `PreToolUse` requests across all workers wait for it, each denied on overflow, after 10 s
+//!   or once its session ends, and a steer sends its words alone, interrupting at that `Init`.
 //! - A worker's `PreToolUse` is never allowed: no decision only for its kind's file tools when
 //!   every path is in the job's folders and outside any git component, a deny with a
 //!   do-not-retry reason for everything else, until W2's permission gate replaces this.
@@ -80,7 +84,8 @@
 //!   5). The core's first step, and only that one, interrupts every job the snapshot held
 //!   unfinished, however often the speech process stops and starts later; no ID the core mints
 //!   repeats across a restart: each ID's timestamp is after the last one's, which the snapshot
-//!   keeps (invariant 12).
+//!   keeps (invariant 12). A core restarted muted turns capture off on that step too, since the
+//!   new process's audio component captures until told otherwise (invariant 9).
 //! - The brain's text never picks a job's folder: a repository it names is untrusted, and only
 //!   an absolute path with no `.` or `..` part can become a checkout.
 //! - Unmuting is for the user's hands: an `eileen say` turn never unmutes.
@@ -176,7 +181,7 @@ pub mod turn;
 mod user_error;
 mod worker;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
 use eileen_contracts::bus::{BusEvent, CancelSource};
@@ -252,6 +257,8 @@ enum TimerKind {
     Window,
     /// An announcement's second of quiet.
     Announce,
+    /// The earliest deadline of a hook waiting for its session's first init.
+    WorkerHooks,
     /// The speech process: its load deadline, its heartbeat check, or its restart.
     Speech,
 }
@@ -276,6 +283,7 @@ impl Timers {
         cx.push(TraceCtx::default(), Effect::SetTimer { id, at });
     }
 
+    /// Cancels the live timer of this kind, if any. A late firing then does nothing.
     fn cancel(&mut self, cx: &mut Cx<'_>, kind: TimerKind) {
         if let Some((id, _)) = self.live.remove(&kind) {
             cx.push(TraceCtx::default(), Effect::CancelTimer(id));
@@ -381,6 +389,7 @@ pub struct Core {
     brain: Brain,
     jobs: Jobs,
     plan_usage: PlanUsage,
+    held_hooks: VecDeque<worker::HeldHook>,
     announcements: Queue,
     timers: Timers,
     spans: Spans,
@@ -431,6 +440,7 @@ impl Core {
             brain: Brain::default(),
             jobs: Jobs::resumed(resumed.jobs.clone()),
             plan_usage: resumed.plan_usage,
+            held_hooks: VecDeque::new(),
             announcements: Queue::default(),
             timers,
             spans: Spans::default(),
@@ -445,8 +455,8 @@ impl Core {
     }
 
     /// Takes one input at `now` and appends the effects it causes. The first step, whatever its
-    /// input, also interrupts the jobs the snapshot held unfinished, and the first step with the
-    /// speech process off starts it.
+    /// input, also interrupts the jobs the snapshot held unfinished and turns capture off when
+    /// the snapshot held a mute, and the first step with the speech process off starts it.
     pub fn step(
         &mut self,
         now: MonoTime,
@@ -459,6 +469,7 @@ impl Core {
         if !self.stepped {
             self.stepped = true;
             self.interrupt_unfinished(&mut cx);
+            self.resume_mute(&mut cx);
         }
         if !self.life.started() {
             self.boot(&mut cx);
@@ -491,6 +502,7 @@ impl Core {
             | Input::Store(_)
             | Input::Machine(_) => {}
         }
+        self.answer_held_hooks(&mut cx);
         self.announce(&mut cx);
         self.refresh_hud(&mut cx);
         self.seq = cx.seq;
@@ -635,7 +647,7 @@ impl Core {
             }
             Some(TimerKind::Window) => self.window_deadline(cx),
             Some(TimerKind::Speech) => self.speech_timer(cx),
-            Some(TimerKind::Announce) | None => {}
+            Some(TimerKind::Announce | TimerKind::WorkerHooks) | None => {}
         }
     }
 }
