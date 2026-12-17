@@ -4,7 +4,8 @@
 //! are for it alone: on a developer's own desktop the lock test can lock the screen, after which
 //! the check that the session reads unlocked can fail, and the power, machine and conformance
 //! tests' switches of the power profile, which they set back, end every program's hold on a
-//! profile.
+//! profile, and the conformance sign-in case writes Eileen's entry in the desktop's own autostart
+//! folder until it puts the folder back as it found it.
 //!
 //! The lane's workflow, `.github/workflows/linux-desktop.yml`, runs them inside that session with
 //! nextest's `linux-session` profile. Every other profile's default filter leaves out
