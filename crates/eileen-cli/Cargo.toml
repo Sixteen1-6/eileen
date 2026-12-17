@@ -34,6 +34,9 @@ thiserror.workspace = true
 [target.'cfg(windows)'.dependencies]
 eileen-shell-win.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+eileen-shell-linux.workspace = true
+
 [dev-dependencies]
 eileen-supervisor.workspace = true
 tokio.workspace = true

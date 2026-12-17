@@ -142,7 +142,9 @@ fn eileen_run_wires_every_component() {
         wiring::components(args).iter().map(|component| component.name()).collect()
     };
     let mut expected = vec!["harness", "audio", "learn"];
-    if cfg!(windows) {
+    // Each OS with a shell crate starts its shell: `eileen-shell-win`'s on Windows,
+    // `eileen-shell-linux`'s on Linux.
+    if cfg!(any(windows, target_os = "linux")) {
         expected.push("shell");
     }
     assert_eq!(names(&RunArgs::default()), expected, "the components of a normal run");

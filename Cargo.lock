@@ -885,6 +885,7 @@ dependencies = [
  "eileen-replay",
  "eileen-runtime",
  "eileen-scenarios",
+ "eileen-shell-linux",
  "eileen-shell-win",
  "eileen-supervisor",
  "thiserror 2.0.21",
