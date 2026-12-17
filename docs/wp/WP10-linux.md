@@ -37,8 +37,8 @@ recorded here with its evidence when it holds:
   suites, which `LinuxApps` and `LinuxRecent` pass there as far as they serve the traits, their
   methods that answer `Unavailable` until L2 unchecked (Acceptance records, below). Against the
   desktop lane's real services on Ubuntu 26.04, the cases of `MediaSessions` and `ShellHost`
-  passed in #299's `Linux desktop` run 49053270839 (at 63249be); those of `Apps` are written and
-  wait for their pull request's run, which this line names once it passes. The lane runs CI's
+  passed in #299's `Linux desktop` run 49053270839 (at 63249be), and those of `Apps` in #452's
+  run 49992806175 (at 9894431), `OpenURI`'s handler case included. The lane runs CI's
   `RecentSources` stage again, which does not count as the real service: that waits for an app
   there that records openings through GTK's recent manager. The power facts (`MachineProbe`,
   #307) and `SecretStore` (#111) have none yet.
@@ -133,7 +133,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
 - `wp10/conformance-apps-recent` (feature, stacked on `wp10/conformance-suites`): the conformance
   suites of `Apps` and `RecentSources`, on each trait's fake, on `LinuxApps` and `LinuxRecent`
   over folders of their own and the opener's fakes on the private bus, and `Apps` against the
-  desktop lane's session bus and its `OpenURI` portal, awaiting its first run, where CI's
+  desktop lane's session bus and its `OpenURI` portal (run 49992806175), where CI's
   `RecentSources` stage runs again; `LinuxApps` answers `NotFound` for an app uninstalled since
   its last index.
 
@@ -429,30 +429,30 @@ the user's later changes, on 2026-12-13. Still open:
   since nothing in its session owns `org.freedesktop.ScreenSaver`; and the unsubscribe case
   judges what a dropped subscription's sink took by the time a second subscriber had the change,
   so a break shows unless the dropped watch lags the kept one.
-- The `Apps` and `RecentSources` suites (`wp10/conformance-apps-recent`): `Apps::main_window`
-  and `RecentSources::watch` and `thumbnail` answer `Unavailable` on Linux until L2, so their
-  cases are unchecked there, each test asserting that; once those methods are served the cases
-  judge them, the window case still unchecked where its stage shows no window (the private bus
-  and the lane both). Both stages' apps are connections of the test's own process, the caller's,
-  so no pid tells `launch`'s answer for the app from one for the caller, and the launch case is
-  unchecked at that step on both, until a stage serves an app from a process of its own, such
-  as one the bus starts from a service file. In the desktop lane the URI case rests on
-  xdg-desktop-portal launching the only app registered for a scheme without its chooser, as its
-  `open-uri.c` does in 1.20.3 and in 1.21.1, the version the lane installs (1.21.1+ds-1ubuntu3.1
-  in run 49053270839), and on GIO sending a D-Bus-activatable app `Open` over the bus, both
-  waiting for that pull request's `Linux desktop` run. GIO reads no `MimeType` key from a
-  desktop entry, only each `applications` folder's `mimeinfo.cache`, so the stage registers its
-  handler there, in the session's `$XDG_DATA_HOME/applications`, which starts empty on the lane
-  (a GLib 2.80 check here: without the cache `gio mime` lists no app for the scheme, with it the
-  handler, by its subfolder-prefixed desktop ID), and the case is unchecked where that folder
-  has a cache of the session's. It is the one case per run that may reach the portal's app
-  lookup, as a second would depend on GIO's monitor having seen the first one's handler go and
-  its own come. The lane has no default browser or file type of the test's own, so `open_url`
-  and `open_path` without an app are unchecked there. Nor has it an app that records openings
-  through GTK's recent manager, so the `RecentSources` stage there is CI's run again on Ubuntu
-  26.04, over a list it writes in a folder of its own as GTK does, which no input of the
-  session's reaches: it checks `LinuxRecent`'s reading on the lane's image, not how a session's
-  list is found, and does not count toward the real-service half of acceptance 2.
+- The `Apps` and `RecentSources` suites (`wp10/conformance-apps-recent`): `Apps::main_window` and
+  `RecentSources::watch` and `thumbnail` answer `Unavailable` on Linux until L2, so their cases
+  are unchecked there, each test asserting that; once those methods are served the cases judge
+  them, the window case still unchecked where its stage shows no window (the private bus and the
+  lane both). Both stages' apps are connections of the test's own process, the caller's, so no pid
+  tells `launch`'s answer for the app from one for the caller, and the launch case is unchecked at
+  that step on both, until a stage serves an app from a process of its own, such as one the bus
+  starts from a service file. In the desktop lane the URI case rests on xdg-desktop-portal
+  launching the only app registered for a scheme without its chooser, as its `open-uri.c` does in
+  1.20.3 and in 1.21.1, the version the lane installs (1.21.1+ds-1ubuntu3.1 in run 49053270839),
+  and on GIO sending a D-Bus-activatable app `Open` over the bus, which #452's `Linux desktop` run
+  49992806175 showed: its handler took the URI. GIO reads no `MimeType` key from a desktop entry,
+  only each `applications` folder's `mimeinfo.cache`, so the stage registers its handler there, in
+  the session's `$XDG_DATA_HOME/applications`, which starts empty on the lane (a GLib 2.80 check
+  here: without the cache `gio mime` lists no app for the scheme, with it the handler, by its
+  subfolder-prefixed desktop ID), and the case is unchecked where that folder has a cache of the
+  session's. It is the one case per run that may reach the portal's app lookup, as a second would
+  depend on GIO's monitor having seen the first one's handler go and its own come. The lane has no
+  default browser or file type of the test's own, so `open_url` and `open_path` without an app are
+  unchecked there. Nor has it an app that records openings through GTK's recent manager, so the
+  `RecentSources` stage there is CI's run again on Ubuntu 26.04, over a list it writes in a folder
+  of its own as GTK does, which no input of the session's reaches: it checks `LinuxRecent`'s
+  reading on the lane's image, not how a session's list is found, and does not count toward the
+  real-service half of acceptance 2.
 - From #66: the index's app names are a desktop entry's text, unsanitized; the threads that hung
   reads and checks keep are capped only where the caller gives a pool, which `LinuxRecent` and the
   opener `LinuxApps` makes per call do not take; the opener's calls before its wait each keep the
@@ -527,9 +527,8 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     state and `Lock()`, the keep-awake inhibitor through logind and the Inhibit portal's GTK
     backend, toasts and notifications with their `Closed` event, and the power facts with their
     stream (#83, #91).
-  - Missing: the suites on `main`; the real-service half of `Apps`, until the desktop lane's
-    first passing run of its cases, and of `RecentSources`, which waits for an app on the lane
-    that records openings through GTK's recent manager; the launch case's pid step, unchecked
+  - Missing: the suites on `main`; the real-service half of `RecentSources`, which waits for an
+    app on the lane that records openings through GTK's recent manager; the launch case's pid step, unchecked
     where the stage's app runs in the caller's process, as on both Linux stages; the power
     facts' suite, which waits for `LinuxMachineProbe`'s `load` and `watch` (#307);
     `SecretStore`, which nothing serves on Linux and whose client waits for the owner's choice
@@ -547,13 +546,13 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     - fake services on the private bus, in CI's `logic-linux`: `LinuxMedia` keeps all 7 cases
       and `LinuxShell` all 6 (#299's run 49053270870 at 63249be), `LinuxApps` 8 of 10, with
       `main_window` and the launched app's process unchecked, and `LinuxRecent` 3 of 7, with `watch`'s three and `thumbnail`
-      unchecked (locally at `wp10/conformance-apps-recent`'s head, CI's run to follow);
+      unchecked (#452's run 49992806205 at 9894431);
     - the desktop lane's real services on Ubuntu 26.04: `LinuxMedia` against mpv (5 of 7 kept,
       a player that quits and the record of its calls unchecked) and `LinuxShell` against
       notification-daemon, logind and the Inhibit portal (5 of 6, the display hold unchecked),
-      both in #299's `Linux desktop` run 49053270839 at 63249be, on Ubuntu 26.04.1; and,
-      written and waiting for their pull request's run, `LinuxApps` against the session bus and
-      xdg-desktop-portal's `OpenURI` with its GTK backend (6 of 10 expected kept, with
+      both in #299's `Linux desktop` run 49053270839 at 63249be, on Ubuntu 26.04.1; and
+      `LinuxApps` against the session bus and xdg-desktop-portal 1.21.1's `OpenURI` with its GTK
+      backend, in #452's run 49992806175 at 9894431 on Ubuntu 26.04.1 (6 of 10 kept, with
       `main_window`, the launched app's process, `open_url` and `open_path` without an app
       unchecked). The lane also runs CI's `LinuxRecent` stage again (3 of 7, as in CI), which
       does not count here, since no input of the session's reaches it.
