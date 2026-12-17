@@ -10,8 +10,8 @@
 //! user may write, cleaned by the `app_name` module's rule: whitespace one space between words,
 //! no control character, no format character (Unicode's Cf: the bidirectional controls, the
 //! zero width space, the tags and the rest) but a zero width joiner or non-joiner between two
-//! characters outside ASCII, and at most 256 characters, cut at a character. An entry nothing
-//! is left of is not an app, and does not decide its desktop file ID.
+//! characters outside ASCII, and at most 256 characters, cut at a character. An entry whose name
+//! nothing is left of is not an app, and does not decide its desktop file ID.
 //!
 //! [`entry_for`] finds the indexed entry of the trait's [`AppEntry`], for `Apps::launch` and
 //! `Apps::open_path` with an app.
@@ -63,7 +63,8 @@ pub enum AppKind {
 pub struct AppEntry {
     /// The desktop file ID.
     pub id: String,
-    /// The name the menu shows, cleaned as the module's doc says.
+    /// The name the menu shows, cleaned: one line of at most 256 characters, with no control or
+    /// format character but a joiner that joins.
     pub name: String,
     /// How it is installed.
     pub kind: AppKind,
