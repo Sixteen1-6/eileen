@@ -221,8 +221,13 @@ pub fn watch_reports_a_display_count_change_once<S: MachineStage>(stage: &mut S)
     })
 }
 
-/// `Subscription`: "dropping it unsubscribes". A change made after the drop reaches a watcher
-/// still there, and the one that dropped has taken nothing.
+/// `Subscription`: "dropping it unsubscribes". Two changes made after the drop reach a watcher
+/// still there, and the one that dropped has taken neither. The case reads the dropped sink once
+/// the kept one has the second change, which it causes only after the kept one had the first: an
+/// implementation that calls its sinks in any order but takes each change to every sink before
+/// it takes the next has called a sink it failed to drop with the first change by then, whichever
+/// watch was made first. One that called a sink with a change only after a later change reached
+/// another sink could still pass (Still open in docs/wp/WP10-linux.md).
 pub fn dropping_the_subscription_ends_its_calls<S: MachineStage>(stage: &mut S) -> Verdict {
     verdict(|| {
         let now = stage.power()?;
@@ -230,6 +235,8 @@ pub fn dropping_the_subscription_ends_its_calls<S: MachineStage>(stage: &mut S) 
         let (_kept, changes) = watched(stage)?;
         drop(dropped);
         stage.battery_saver(!now.battery_saver)?;
+        heard(&changes, MachineChange::BatterySaver)?;
+        stage.battery_saver(now.battery_saver)?;
         heard(&changes, MachineChange::BatterySaver)?;
         let late: Vec<MachineChange> = gone.try_iter().collect();
         check(late.is_empty(), || format!("the dropped subscription's sink still took {late:?}"))
