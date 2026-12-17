@@ -2,8 +2,12 @@
 //! `LinuxRecent` over a `recently-used.xbel` the stage writes in a folder of its own. An opening
 //! is recorded as GTK's recent manager records one: the file's bookmark keeps its place in the
 //! file, is added the first time, and takes the opening's time and app each time, written whole.
-//! The thumbnail cache in the same folder stays empty, so the thumbnail case judges `thumbnail`'s
-//! answer, and is unchecked from the step where the stage would name the thumbnail it keeps.
+//! The thumbnail cache in the same folder starts empty, and the stage writes each thumbnail a case
+//! asks the shell to keep into it as GNOME's thumbnail factory saves one (`thumbnails`). Nothing
+//! here can hold a thumbnail's reads: its files open without waiting, what is not a file is
+//! refused unread, and only a hung mount holds the rest, which CI cannot make. So the held case is
+//! unchecked here, and `LinuxRecent`'s own unit test holds a lookup past its deadline instead
+//! (`recent_sources::tests::a_thumbnail_held_past_its_deadline_answers_deadline_exceeded`).
 
 use std::fmt::Write as _;
 use std::fs;
@@ -11,12 +15,15 @@ use std::fs;
 use eileen_apps_linux::{LinuxRecent, RecentlyUsed, ThumbnailCache};
 use eileen_contracts::ids::{Date, WallTime};
 
+use super::thumbnails;
 use crate::conformance::recent_suite::{self as suite, Opened, RecentStage};
 use crate::conformance::verdict::{Lacks, Verdict};
 use crate::open::Scratch;
 
 /// What the stage lacks, as the cases' verdicts name it.
-const NO_CACHE: &str = "a thumbnail in the freedesktop cache: the stage writes none";
+const NO_HOLD: &str = "a read the stage can hold: a thumbnail's files open without waiting, and \
+                       only a hung mount holds a read of its file or its cache, which CI cannot \
+                       make";
 
 /// One file's bookmark: its path, its app, and the openings it was added and last opened at.
 struct Bookmark {
@@ -98,8 +105,27 @@ impl RecentStage for OnBookmarkFile {
         Ok(Opened { path, app: Some(app.to_owned()), at: at(opened) })
     }
 
-    fn thumbnail_kept(&mut self, _opened: &Opened) -> Result<(u32, u32), Lacks> {
-        Err(Lacks(NO_CACHE))
+    fn keeps_a_thumbnail(
+        &mut self,
+        opened: &Opened,
+        width: u32,
+        height: u32,
+    ) -> Result<(u32, u32), Lacks> {
+        thumbnails::keep(&self.scratch.path().join("thumbnails"), &opened.path, width, height);
+        Ok((width, height))
+    }
+
+    fn deletes(&mut self, opened: &Opened) -> Result<(), Lacks> {
+        fs::remove_file(&opened.path).unwrap();
+        Ok(())
+    }
+
+    fn holds_the_reads(&mut self) -> Result<(), Lacks> {
+        Err(Lacks(NO_HOLD))
+    }
+
+    fn releases_the_reads(&mut self) -> Result<(), Lacks> {
+        Err(Lacks(NO_HOLD))
     }
 
     fn unserved(&self, _method: &str) -> Option<Lacks> {
@@ -161,5 +187,39 @@ fn dropping_the_watch_ends_its_calls() {
 #[test]
 fn thumbnail_fits_edge_px_on_its_longer_side() {
     let verdict = suite::thumbnail_fits_edge_px_on_its_longer_side(&mut OnBookmarkFile::new());
-    assert_eq!(verdict, Verdict::Unchecked(NO_CACHE), "judged up to the thumbnail it keeps");
+    assert_eq!(verdict, Verdict::Kept, "scaled down to each edge, as it is past its own");
+}
+
+#[test]
+fn thumbnail_keeps_the_shape_of_the_shells_thumbnail() {
+    let mut stage = OnBookmarkFile::new();
+    let verdict = suite::thumbnail_keeps_the_shape_of_the_shells_thumbnail(&mut stage);
+    assert_eq!(verdict, Verdict::Kept, "scaled to fit, its shape kept");
+}
+
+#[test]
+fn thumbnail_of_a_file_the_shell_keeps_none_of_is_none() {
+    let mut stage = OnBookmarkFile::new();
+    let verdict = suite::thumbnail_of_a_file_the_shell_keeps_none_of_is_none(&mut stage);
+    assert_eq!(verdict, Verdict::Kept, "no thumbnail in the cache, so none");
+}
+
+#[test]
+fn thumbnail_of_an_item_naming_no_file_is_none_or_not_found() {
+    let mut stage = OnBookmarkFile::new();
+    let verdict = suite::thumbnail_of_an_item_naming_no_file_is_none_or_not_found(&mut stage);
+    assert_eq!(verdict, Verdict::Kept, "none, the cache's thumbnail of a deleted file unread");
+}
+
+#[test]
+fn thumbnail_answers_within_its_deadline() {
+    let verdict = suite::thumbnail_answers_within_its_deadline(&mut OnBookmarkFile::new());
+    assert_eq!(verdict, Verdict::Kept, "each answered within DEFAULT_DEADLINE");
+}
+
+#[test]
+fn thumbnail_held_past_its_deadline_is_deadline_exceeded() {
+    let mut stage = OnBookmarkFile::new();
+    let verdict = suite::thumbnail_held_past_its_deadline_is_deadline_exceeded(&mut stage);
+    assert_eq!(verdict, Verdict::Unchecked(NO_HOLD), "no read to hold in CI");
 }

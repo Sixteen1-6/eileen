@@ -17,9 +17,9 @@ use std::path::Path;
 
 use eileen_dbus_linux::keyfile::{KeyFile, Line, list, locale_keys, parse, unescape};
 
-use crate::Session;
 use crate::entry::{DesktopEntry, Meaning, interpret};
 use crate::thumbnail::png::{self, Text};
+use crate::{Session, app_name};
 
 /// The fewest bytes a PNG chunk takes: its length, type and CRC.
 const CHUNK_BYTES: usize = 12;
@@ -113,8 +113,11 @@ const STRING_ESCAPES: [&str; 4] = [r"\s", r"\n", r"\t", r"\r"];
 /// format's escapes, read back as written. Parsed, it is bounded by the input, its keys and
 /// group names stay in the format's alphabet, its values resolve their escapes without growing,
 /// and written back it parses to the same file. Read by the index, an app it lists is what the
-/// file says: the ID it was found at, the name of the `Name` line its locales pick,
-/// `Type=Application`, not `Hidden`, and an `Exec` line or D-Bus activation to start it.
+/// file says: the ID it was found at, the `Name` line its locales pick, cleaned, and a clean name
+/// (one line of 1 to 256 characters, no control, format or default ignorable character but a
+/// joiner with a job or a variation selector after a character outside ASCII),
+/// `Type=Application`, not `Hidden`, and an `Exec` line or D-Bus activation to start it. An
+/// entry whose `Name` cleans to nothing is not listed.
 pub fn desktop_entry(data: &[u8]) -> Result<(), &'static str> {
     let text = String::from_utf8_lossy(data).into_owned();
     round_trips(&text)?;
@@ -285,8 +288,15 @@ fn check_app(file: &KeyFile, app: &DesktopEntry, locales: &[String]) -> Result<(
     };
     let picked =
         locales.iter().find_map(|locale| name_line(Some(locale))).or_else(|| name_line(None));
-    if picked.is_none_or(|line| unescape(&line.raw) != app.name) {
-        return Err("an app's name is not the Name line its locales pick");
+    // A `Name` that cleans to nothing cleans to `None`, which no listed app's name equals. The
+    // whole value unescaped first, as the index does not, checks that its lazy reading agrees.
+    let cleaned = picked.and_then(|line| app_name::clean(unescape(&line.raw).chars()));
+    if cleaned.as_ref() != Some(&app.name) {
+        return Err("an app's name is not the Name line its locales pick, cleaned");
+    }
+    if !app_name::is_clean(&app.name) {
+        return Err("an app's name is not one line of 1 to 256 characters without control or \
+                    format characters but joiners with a job");
     }
     // The first unlocalized line of a key decides, as the index reads every key.
     let says = |key: &str, value: &str| {

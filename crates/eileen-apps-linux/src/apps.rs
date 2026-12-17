@@ -8,9 +8,13 @@
 //!
 //! The trait's `AppEntry` is the crate's [`AppEntry`] field for field. `id` is the desktop file
 //! ID, which names an app to the desktop on Linux as the AUMID the trait's doc names does on
-//! Windows, for packaged and desktop apps alike; `name` is the menu's localized name; `kind` is
-//! the same [`AppKind`]; `path` is the desktop entry file, still `Personal`, as a user's own
-//! entry lives under their home folder. `launch` and `open_path` with an app find its
+//! Windows, for packaged and desktop apps alike; `name` is the menu's localized name, as the
+//! index cleans it: one line of at most 256 characters, with no control, format or default
+//! ignorable character but a joiner with a job or a variation selector after a character
+//! outside ASCII; `kind` is the same [`AppKind`]; `path` is the desktop entry file,
+//! still `Personal`, as a user's own entry lives under their home folder. The trait's `name` is
+//! a plain `String`, so no `Untrusted` mark can travel with another app's text there: the index
+//! cleans it instead. `launch` and `open_path` with an app find its
 //! [`DesktopEntry`] by that ID with [`entry_for`] among the entries of the last `index`, which
 //! the adapter keeps for this. An app not among them, as before the first `index` or one
 //! installed since, takes a new index, and one not in that either is `NotFound`. So is an app
@@ -31,12 +35,17 @@
 //! against the same deadline.
 //!
 //! An opening method's request gets [`REQUEST_BUDGET`] of the bridge's deadline, counted from the
-//! trait call's start: the opener's wait for the portal's `Response` gets what connecting and the
-//! calls before it leave, so it ends before the bridge's deadline and closes the request, which
-//! dismisses any dialog the portal shows. Past the bridge's deadline the call is cancelled and
-//! leaves the request open, as a call slower than what is left still does, since each call keeps
-//! the method timeout. An app chooser the portal shows, as when no default app is set, is
-//! dismissed when the wait ends: the trait leaves the user no longer to choose.
+//! trait call's start: each of the opener's calls, and then its wait for the portal's
+//! `Response`, gets what connecting and the steps before it leave, so the request ends before the
+//! bridge's deadline and is closed, which dismisses any dialog the portal shows. A request the
+//! portal names only after that is closed once it does, by a local task on the bridge. The
+//! request's own deadline ends first unless the bridge's thread is held past [`CLOSE_MARGIN`] as
+//! it ends. Then the bridge drops the job, and a request whose portal call has been sent is
+//! closed all the same, from a local task, as `eileen-dbus-linux`'s `Request::call` and
+//! `Request::answer` close one whose job drops them. A connect that runs past the bridge's
+//! deadline has the job dropped before any request. An app chooser the portal shows, as when no
+//! default app is set, is dismissed when the wait ends: the trait leaves the user no longer to
+//! choose.
 
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};

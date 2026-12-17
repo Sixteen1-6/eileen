@@ -2,9 +2,11 @@
 //! `tests/fixtures/recent/` through the trait, and the app's name as it leaves `Untrusted`. What
 //! the list holds is pinned by the `recent` tests, the watch by `recent_watch`, and which
 //! thumbnails the cache serves by the crate's `thumbnail` unit tests: these pin the conversions.
-//! `conformance` runs the trait's conformance suite on it.
+//! `conformance` runs the trait's conformance suite on it, over thumbnails that `thumbnails`
+//! writes as GNOME's thumbnail factory does.
 
 mod conformance;
+mod thumbnails;
 
 use std::fmt::Write as _;
 use std::fs;
