@@ -1,0 +1,73 @@
+# Synthetic: WP0's fixture machine "one-class-laptop"
+# (eileen_platform::FixtureMachine::one_class_laptop) as a Linux PC shows it. 8 GB, an AMD
+# processor with 4 cores of one class and two threads each, its own Radeon as amdgpu reports it
+# (a 512 MB carve-out and 3,900 MB of GTT), an NVMe disk, on its battery with the balanced
+# profile, and one display. The PCI ID database names the vendor "Fixture", so the probe's name
+# is the fixture's made-up one.
+
+proc/sys/kernel/osrelease = 7.0.0-14-generic
+
+<<< etc/os-release
+NAME="Ubuntu"
+VERSION_ID="26.04"
+ID=ubuntu
+>>>
+
+<<< proc/meminfo
+MemTotal:        8089600 kB
+MemAvailable:    2914304 kB
+CommitLimit:    12288000 kB
+Committed_AS:    7340032 kB
+>>>
+
+<<< proc/cpuinfo
+processor	: 0
+vendor_id	: AuthenticAMD
+model name	: Fixture laptop processor, 4 cores of one class
+flags		: fpu sse sse2 ssse3 sse4_1 sse4_2 avx avx2 fma
+
+processor	: 1
+processor	: 2
+processor	: 3
+processor	: 4
+processor	: 5
+processor	: 6
+processor	: 7
+>>>
+
+sys/devices/system/cpu/online = 0-7
+sys/devices/system/cpu/cpu{0,1}/topology/core_cpus_list = 0-1
+sys/devices/system/cpu/cpu{2,3}/topology/core_cpus_list = 2-3
+sys/devices/system/cpu/cpu{4,5}/topology/core_cpus_list = 4-5
+sys/devices/system/cpu/cpu{6,7}/topology/core_cpus_list = 6-7
+
+<<< sys/class/drm/card0/device/uevent
+DRIVER=amdgpu
+PCI_CLASS=30000
+PCI_ID=1002:1681
+PCI_SLOT_NAME=0000:04:00.0
+>>>
+sys/class/drm/card0/device/mem_info_vram_total = 536870912
+sys/class/drm/card0/device/mem_info_gtt_total = 4089446400
+sys/class/drm/card0-eDP-1/status = connected
+sys/class/drm/card0-eDP-1/enabled = enabled
+sys/class/drm/card0-HDMI-A-1/status = disconnected
+
+<<< usr/share/misc/pci.ids
+1002  Fixture
+	1681  integrated graphics
+>>>
+
+sys/block/nvme0n1/dev = 259:0
+sys/block/nvme0n1/queue/rotational = 0
+sys/block/nvme0n1/nvme0n1p2/dev = 259:2
+
+sys/class/power_supply/ACAD/type = Mains
+sys/class/power_supply/ACAD/online = 0
+sys/class/power_supply/BAT1/type = Battery
+sys/class/power_supply/BAT1/present = 1
+sys/class/power_supply/BAT1/status = Discharging
+<<< var/lib/power-profiles-daemon/state.ini
+[State]
+Profile=balanced
+>>>
