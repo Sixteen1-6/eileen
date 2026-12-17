@@ -252,6 +252,13 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   is asked again after `TraySettings::retry_after`'s waits (30 s, doubling up to 10 minutes),
   and a new owner of its name at once, which starts the waits over; one registration is under
   way at most, and a call no longer registers again itself.
+- `wp10/bus-connect-bound` (fix): every bus connect the `-linux` crates make, through
+  `eileen-dbus-linux`'s `session_bus`, `system_bus`, their `_within` forms, `bus_at_within` and
+  the bridge's `Buses`, ends within its connection's method timeout, the socket's connect, the
+  SASL handshake and `Hello` included, which zbus bounds not, as `DeadlineExceeded` naming the
+  bus, with its socket closed; the accessibility bus's within its call timeout. The holders that
+  bound their connects themselves keep a bus whose own bound passed first late, not absent. It
+  keeps acceptance 2's backends to BUILD.md section 2.1's rule 2 and closes no item.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -590,16 +597,11 @@ the user's later changes, on 2026-12-13. Still open:
   that comes up later waits for the next run; it reads the server's capabilities for every
   toast, as `LinuxShell::toast` does; and a toast that finds its queue of 16 full, while a
   server holds each toast to its deadline, is dropped unlogged.
-- The AT-SPI2 client (#87): its connect is unbounded. `accessibility_bus` connects through
-  `eileen_dbus_linux::bus_at_within(&address, BUS, call_timeout)`, which refuses an address that
-  is not a Unix socket's and gives the connection `call_timeout` as its method timeout, but
-  zbus bounds no connect (5.19, and 6.5 still), its handshake and `Hello` included (Surprises),
-  so a socket that accepts and never answers holds `accessibility_bus` until the caller's
-  deadline (the crate doc's Traps);
-  the first reads of a just-launched app get 800 ms where libatspi allows up to 15 s (the AT-SPI2
-  record below); and whether its rule for an error name an app chose (`APPS_OWN_ERROR`) moves into
-  `DbusError::from_error_name` for every service, MPRIS players being apps too, is
-  `eileen-dbus-linux`'s next pull request's decision.
+- The AT-SPI2 client (#87): the first reads of a just-launched app get 800 ms where libatspi
+  allows up to 15 s (the AT-SPI2 record below); and whether its rule for an error name an app
+  chose (`APPS_OWN_ERROR`) moves into `DbusError::from_error_name` for every service, MPRIS
+  players being apps too, is `eileen-dbus-linux`'s next pull request's decision. Its connect
+  ends within `call_timeout` since `wp10/bus-connect-bound`, its handshake and `Hello` included.
 - RealtimeKit (#90, #123, #198): a thread made real-time after it registered still leaves it
   when its ticket reverts, since its policy is read once, before the request.
 - The supervisor (#106, #115, #118): the cgroup scope (Planned above), and idle I/O priority for
@@ -646,10 +648,12 @@ the user's later changes, on 2026-12-13. Still open:
   entries name is a thread from `eileen_stdx::thread::spawn_named`.
 - MPRIS (#65, #68, #124): each player's read is bounded as a whole (`READ_BOUND`, one method
   timeout), and the listing and the watch read their players at once, but the bus itself can
-  still hold `LinuxMedia::sessions` past its deadline: connecting has no timeout, and the listing
-  asks for the players' names and owners one call at a time before it reads them (`LinuxMedia`'s
-  doc). The watch reports in the order its reads started, so a player that never answers holds
-  back the reports of the players behind it, whose reads go on, until its one bound.
+  still hold `LinuxMedia::sessions` past its deadline: a connect can take up to one method
+  timeout (one that never finishes answers `DeadlineExceeded` naming the session bus at it, since
+  `wp10/bus-connect-bound`), and the listing asks for the players' names and owners one call at a
+  time before it reads them (`LinuxMedia`'s doc). The watch reports in the order its reads
+  started, so a player that never answers holds back the reports of the players behind it, whose
+  reads go on, until its one bound.
 - The conformance suites (#299): they live in the `-linux` crates' tests until WP0 takes them into
   `eileen-platform` (CS4 below); `ShellHost`'s `register_hotkey`, `watch_input`, `set_tray` and
   `set_run_at_sign_in` have no cases yet, the first three needing a consent dialog or a tray
@@ -1228,11 +1232,18 @@ one. Three more:
 
 ## Surprises
 
-- zbus 5.19 bounds no connect. `Builder::build` was still connecting after 3 s, with a 500 ms
-  method timeout, both against a socket that accepts and never answers and against a server that
-  finishes the SASL handshake and never answers `Hello` (#62). So a hung bus holds a bridge job to
-  its whole deadline, and the keep-awake holder bounds its connects itself (#85; the record "A
-  job may bound a bus connect" below). zbus 6.5 still bounds none.
+- zbus bounds no connect. With 5.19, `Builder::build` was still connecting after 3 s, with a
+  500 ms method timeout, both against a socket that accepts and never answers and against a
+  server that finishes the SASL handshake and never answers `Hello` (#62), so a hung bus held a
+  bridge job to its whole deadline, and the keep-awake holder bounds its connects itself (#85;
+  the record "A job may bound a bus connect" below). zbus 6.5 bounds none either: it sends its
+  handshake and `Hello` in one write and reads `Hello`'s answer inside the connect, where no
+  method timeout applies, so neither a bus that never answers the handshake
+  (`a_connect_to_a_silent_bus_never_finishes`) nor one that never answers `Hello`
+  (`zbus_alone_waits_for_hello_past_the_method_timeout`) ends it, and its socket's connect waits
+  for room in a full backlog with no end (its `runtime/tokio_rt.rs`, read on 2026-12-17). Since
+  `wp10/bus-connect-bound`, `eileen-dbus-linux` bounds every connect by its connection's method
+  timeout and drops it, its socket with it, past that.
 - zbus 6.0 reads an error reply whose name its `fdo` module defines as `Error::FDO`, no longer
   `Error::MethodError`, which changed three answers without a compile error, each caught by a
   test: `name_owner`'s `NameHasNoOwner`, the notifier's closed notification and the AT-SPI2 walk's
@@ -1643,17 +1654,26 @@ since #232.
   `DbusError::DeadlineExceeded` naming the bus, never `Unavailable`, which stays for a bus that is
   not there. The keep-awake holder in `eileen-shell-linux` bounds its two connects by half the
   call's deadline, and gives the portal's answers half of what is left. Method calls keep their
-  connection's method timeout, and a wait that a signal answers its explicit `Duration`.
+  connection's method timeout, and a wait that a signal answers its explicit `Duration`. Every
+  connect `eileen-dbus-linux` makes is bounded by its connection's method timeout as well, with
+  the same answer (`wp10/bus-connect-bound`), so a job's own budget is for a shorter bound or one
+  counted from the call's start, and a connect whose own bound passes first is late there too.
 - Why: BUILD.md section 2.1, rule 2: every call to another process has a deadline, and a connect
   starts the first call on a bus. The bridge's deadline bounds a job as a whole, but a job with a
   holder on each of two buses needs a hung bus to cost it part of the deadline only, so that the
-  other holder still answers in time.
-- Consequences: Once the record is accepted, `eileen-dbus-linux`'s crate doc and `src/bus.rs` name
-  the connect bound beside the other two, when the crate doc has room under its 80 lines. Other
-  jobs connect without a bound of their own, within the bridge's deadline, as `DEFAULT_DEADLINE`'s
-  doc says.
+  other holder still answers in time. A connect made once its call has answered, by a holder
+  task or a revert, has no deadline above it at all: only a bound of the connect's own ends it.
+- Consequences: `eileen-dbus-linux`'s crate doc and `src/bus.rs` name the connect bound beside
+  the other two (`wp10/bus-connect-bound`). Other jobs connect without a bound of their own: a
+  connect that hangs ends at the method timeout, half a second before `DEFAULT_DEADLINE`, as its
+  doc says, and one outside any call, a holder's or a revert's, ends there too.
+  `wp10/bus-connect-bound` makes this change ahead of the record's acceptance; striking the
+  record reverts `connect_within`'s bound in `eileen-dbus-linux`'s `src/bus.rs`, the crate docs
+  that name it, and the `DeadlineExceeded` arm of `within` in `eileen-shell-linux`'s `host.rs`.
 - Source: #85, on `main` as 2d5acb8; `DEFAULT_DEADLINE`'s doc in
-  `crates/eileen-dbus-linux/src/bridge.rs`; BUILD.md section 2.1; #64's "Left for later".
+  `crates/eileen-dbus-linux/src/bridge.rs`; BUILD.md section 2.1; #64's "Left for later";
+  `wp10/bus-connect-bound`'s tests in `crates/eileen-dbus-linux/tests/it/bus.rs`, and zbus
+  6.5.0's `connection/handshake/client.rs` and `runtime/tokio_rt.rs`, read on 2026-12-17.
 
 ### The desktop lane is a logind session on the hosted runner
 
