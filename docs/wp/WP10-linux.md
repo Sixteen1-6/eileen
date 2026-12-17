@@ -187,6 +187,14 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   and its `OpenURI` portal (run 49992806175), where CI's `RecentSources` stage runs again;
   `LinuxApps` answers `NotFound` for an app uninstalled since its last index. On
   `wp10/recent-watch`'s `watch` the three watch cases judge `LinuxRecent`, which keeps them.
+- `wp10/dbus-error-names` (refactor): two rules for error names a callee chose move into
+  `eileen-dbus-linux`'s `DbusError`, each tested there. `DbusError::from_app`, the AT-SPI2
+  client's rule, makes an app's error reply whose name no mapping knows `Invalid` with the detail
+  "an error name the app chose", for the AT-SPI2 client as before and now for MPRIS players and
+  the opener's `Activate` and `Open`, which kept the name although `mpris.rs` says errors never
+  carry a player's text. `DbusError::already_gone`, `notifications.rs`'s rule for a notification
+  already closed, moves unchanged. The desktop's services keep their names, which tell their
+  failures apart (`error.rs`'s doc). It advances no acceptance item.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -504,11 +512,9 @@ the user's later changes, on 2026-12-13. Still open:
   is not a Unix socket's and gives the connection `call_timeout` as its method timeout, but
   zbus bounds no connect (5.19, and 6.5 still), its handshake and `Hello` included (Surprises),
   so a socket that accepts and never answers holds `accessibility_bus` until the caller's
-  deadline (the crate doc's Traps);
+  deadline (the crate doc's Traps); and
   the first reads of a just-launched app get 800 ms where libatspi allows up to 15 s (the AT-SPI2
-  record below); and whether its rule for an error name an app chose (`APPS_OWN_ERROR`) moves into
-  `DbusError::from_error_name` for every service, MPRIS players being apps too, is
-  `eileen-dbus-linux`'s next pull request's decision.
+  record below).
 - RealtimeKit (#90, #123, #198): a thread made real-time after it registered still leaves it
   when its ticket reverts, since its policy is read once, before the request.
 - The supervisor (#106, #115, #118): the cgroup scope (Planned above), and idle I/O priority for
@@ -536,8 +542,6 @@ the user's later changes, on 2026-12-13. Still open:
   run tries again: so it went on 2026-11-06 (run 42210445439, the first on image
   20261101.186.1), and the next night's run saved the key. Its rust-cache step finds no cache on
   `main` (the open #144 above amends that step's key).
-- `notifications.rs`'s own mapping of the server's error names (`already_gone`) moves into
-  `DbusError`'s mappings.
 - zbus 6.5.0 (#203): BUILD.md section 4.1's `zbus` pin and comment, and the
   `zbus::Executor::spawn` ban in the three `clippy.toml` files (root, `xtask/`,
   `crates/eileen-core/`) and section 4b.2, which names a type zbus 6 no longer has (clippy warns
@@ -1252,7 +1256,8 @@ since #232.
   itself. Tests serve fake services on a private bus, one `dbus-daemon` per test with no service
   activation, so a fake never meets a real service and CI needs no desktop. One `DbusError`, in
   `eileen-dbus-linux`, has the variants of `eileen-platform`'s `PlatformError` and keeps D-Bus
-  error names and kinds, never a service's message text. Every method call is bounded by its
+  error names and kinds, never a service's message text, nor an error name an app chose that no
+  mapping knows (`DbusError::from_app`). Every method call is bounded by its
   connection's method timeout, 5 s; only a wait that a signal answers takes its own deadline.
 - Why: zbus is pure Rust under a licence `deny.toml` allows. 5.19.0 (2026-08-09) was the newest
   release outside the cooling-off window on 2026-10-21; 6.0.0 (2026-10-16) is inside it. Its
