@@ -34,8 +34,9 @@ const SUBSCRIBE: &str = "media subscription";
 ///   without them with about half a second to spare. Connecting can still hold it past its
 ///   deadline, since connecting has no timeout.
 /// - `subscribe` runs a [`MprisWatch`](crate::MprisWatch) on the bridge, and calls the sink
-///   with each player's state when it opens, then with each change. A player that arrives is
-///   its state; one that leaves is its last state with `playing` false
+///   with each player's state when it opens, then with each of its changes. The order holds per
+///   player: a player whose first read is slow can come after other players' changes. A player
+///   that arrives is its state; one that leaves is its last state with `playing` false
 ///   ([`MprisEvent::into_state`]). The watch ends, and the sink with it, when the
 ///   [`Subscription`] drops or the session bus connection ends.
 ///

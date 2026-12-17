@@ -10,7 +10,8 @@
 //! - `sessions`: [`MprisSessions::sessions`], each player as a `MediaState`.
 //! - `control`: [`MprisSessions::control`], each `MediaAction` as a `Player` method call.
 //! - `subscribe`: [`MprisSessions::subscribe`], which opens a [`MprisWatch`]: a stream the caller
-//!   polls, so nothing runs in the background, of each player's state and then each change.
+//!   polls, so nothing runs in the background, of each player's state and then each of its
+//!   changes.
 //!
 //! # Linux sources
 //!
@@ -274,7 +275,9 @@ impl MprisSessions {
     }
 
     /// Opens a [`MprisWatch`] on every player (`MediaSessions::subscribe`): each player's state,
-    /// then each change. It fails only when the watch's match rules cannot be added.
+    /// then each of its changes, in that order per player only, so a player whose first read is
+    /// slow can come after other players' changes. It fails only when the watch's match rules
+    /// cannot be added.
     pub async fn subscribe(&self) -> Result<MprisWatch, DbusError> {
         MprisWatch::open(&self.conn).await
     }

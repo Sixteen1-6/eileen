@@ -207,14 +207,16 @@ impl Players {
     }
 }
 
-/// Each player's state, then each change: `MediaSessions::subscribe` over MPRIS, as a stream
-/// the caller drives through [`Self::next`] or `Stream`. It never spawns a task.
+/// Each player's state, then each of its changes: `MediaSessions::subscribe` over MPRIS, as a
+/// stream the caller drives through [`Self::next`] or `Stream`. It never spawns a task.
 ///
-/// - First, every player on the bus when it opened, one [`MprisEvent::Changed`] each, as its
-///   read finishes. The signals are subscribed before the players are listed, so no change falls
-///   between the two: a player that `NameOwnerChanged` reports while the listing runs is
-///   taken as the signal has it, which is newer, whether it came or left.
-/// - Then a [`MprisEvent::Changed`] for each player that arrives, and each time a player's
+/// - Every player on the bus when it opened, one [`MprisEvent::Changed`] each, as its read
+///   finishes. The order holds per player: a player's first state comes before its own changes,
+///   but a player whose first read is slow can be reported after other players' changes. The
+///   signals are subscribed before the players are listed, so no change falls between the two:
+///   a player that `NameOwnerChanged` reports while the listing runs is taken as the signal has
+///   it, which is newer, whether it came or left.
+/// - A [`MprisEvent::Changed`] for each player that arrives, and each time a player's
 ///   state changes: `PropertiesChanged` on its `Player` interface and `Seeked` mark it to be
 ///   read again. A read that finds the state as last reported reports nothing, and signals
 ///   faster than the reads fold into one read per player. Reads start in the order the players

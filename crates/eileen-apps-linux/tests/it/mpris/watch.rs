@@ -178,6 +178,38 @@ async fn a_player_that_never_answers_holds_back_no_other_players_report() {
 }
 
 #[tokio::test]
+async fn a_slow_players_first_state_can_come_after_another_players_change() {
+    let bus = PrivateBus::start();
+    let gate = Gate::default();
+    let asleep = Player { gate: Some(gate.clone()), ..full_player() };
+    let _asleep = serve(&bus, ASLEEP, full_root(), asleep).await;
+    let full = serve(&bus, FULL, full_root(), full_player()).await;
+    let mut watch = MprisSessions::new(&bus.connect().await).subscribe().await.unwrap();
+
+    // The first player by name waits at the gate, so the other's first state comes first, and
+    // so does its change: each player's first state comes before its own changes only.
+    assert_eq!(
+        next(&mut watch).await,
+        MprisEvent::Changed(full_state()),
+        "the player that answers"
+    );
+    let player = interface(&full).await;
+    player.get_mut().await.status = "Paused";
+    player.get().await.playback_status_changed(player.signal_emitter()).await.unwrap();
+    let paused = MediaState { playing: false, ..full_state() };
+    assert_eq!(
+        next(&mut watch).await,
+        MprisEvent::Changed(paused),
+        "its change, before the other's first state"
+    );
+
+    // Through the gate, the slow player's first state is reported after that change.
+    gate.open.notify_one();
+    let named = MediaState { session: ASLEEP.to_owned(), ..full_state() };
+    assert_eq!(next(&mut watch).await, MprisEvent::Changed(named), "the slow player's first state");
+}
+
+#[tokio::test]
 async fn the_watch_skips_a_name_without_the_player_interface() {
     let bus = PrivateBus::start();
     let broken = "org.mpris.MediaPlayer2.broken";
@@ -426,6 +458,34 @@ async fn a_player_that_leaves_while_the_watch_lists_is_never_reported() {
     second.get().await.playback_status_changed(second.signal_emitter()).await.unwrap();
     let playing = MediaState { playing: true, ..odd_state() };
     assert_eq!(next(&mut watch).await, MprisEvent::Changed(playing), "never the one that left");
+}
+
+#[tokio::test]
+async fn the_watch_listing_asks_who_owns_every_player_at_once() {
+    let bus = PrivateBus::start();
+    let full = serve(&bus, FULL, full_root(), full_player()).await;
+    let odd = serve(&bus, ODD, odd_root(), odd_player()).await;
+    let mut reads_of_full = player_reads(&full).await;
+    let mut reads_of_odd = player_reads(&odd).await;
+    let conn = bus.connect().await;
+    let mut watch = MprisSessions::new(&conn).subscribe().await.unwrap();
+
+    // Step the listing by hand: each poll sends its next calls, and a round trip to the bus
+    // brings the answers in. Once the names are in, one poll asks who owns each player, so one
+    // round trip brings every owner, and the next poll ends the listing and reads both players.
+    // Asked one at a time, that poll would ask for the second owner and read no one.
+    assert!(nothing_ready(&mut watch), "the listing asks for the names");
+    round_trip(&conn, None).await;
+    assert!(nothing_ready(&mut watch), "then who owns each player");
+    round_trip(&conn, None).await;
+    assert!(nothing_ready(&mut watch), "every owner is in, and both players are read");
+    round_trip(&conn, None).await;
+    round_trip(&full, None).await;
+    round_trip(&odd, None).await;
+    assert!(ready_now(&mut reads_of_full).is_some(), "the first player is read");
+    assert!(ready_now(&mut reads_of_odd).is_some(), "and so is the second, at the same poll");
+    drop((reads_of_full, reads_of_odd));
+    assert_eq!(full_and_odd(&mut watch).await, full_and_odd_states(), "each player");
 }
 
 #[tokio::test]
