@@ -331,6 +331,17 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `desktop_entry` fuzz target checks that a listed app's name is its `Name` cleaned and is
   clean, with three seeds more. It advances acceptance 4 by those invariants and closes no
   item.
+- `wp10/open-check-cap` (fix): the opener's checks of paths and files hold at most four threads
+  at once, for an `Opener` and its clones and for every opener `LinuxApps` makes, one per
+  `open_path` call, which all take the adapter's one set of places. A check that a hung mount
+  holds keeps its place until it returns, so a call that finds all four held waits for one
+  within its bound and past it answers the timed-out `FileError::Io` (`Io` through the trait)
+  without starting a thread; the first call after a hung check returns is served. The cap is a
+  tokio semaphore, awaited inside the bridge's job, whose permits go with the checks to their
+  named threads: `bounded::OneRead` blocks its caller's thread while it waits, which on the
+  bridge stalls every call, and a pool `LinuxApps` owned would be a runtime whose drop waits for
+  a hung check, and one more blocking-pool spawn for #84's follow-up to settle. It advances none
+  of BUILD.md 6.12's acceptance items.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -792,8 +803,10 @@ the user's later changes, on 2026-12-13. Still open:
   of its own as GTK does, which no input of the session's reaches: it checks `LinuxRecent`'s
   reading on the lane's image, not how a session's list is found, and does not count toward the
   real-service half of acceptance 2.
-- From #66: the threads that hung reads and checks keep are capped only where the caller gives a
-  pool, which `LinuxRecent` and the opener `LinuxApps` makes per call do not take; and which
+- From #66: the threads that hung reads keep are capped only where the caller gives a pool,
+  which `LinuxApps::index` takes through `reading_files_on` and `LinuxRecent` does not take
+  (`wp10/bounded-one-read`'s part); the opener's checks hold at most four threads since
+  `wp10/open-check-cap`, shared by every opener `LinuxApps` makes per call; and which
   process ID a Flatpak app's `Activate` reply carries is yet to be measured on Ubuntu 26.04. The
   opener's calls before its wait take what is left of its deadline since
   `wp10/open-portal-close`, but `eileen-shell-linux`'s portal clients (the keep-awake holder's
