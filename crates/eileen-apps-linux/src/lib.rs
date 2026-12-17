@@ -83,7 +83,6 @@
 #![forbid(unsafe_code)]
 
 mod apps;
-mod bounded;
 mod entry;
 mod error;
 #[doc(hidden)]
