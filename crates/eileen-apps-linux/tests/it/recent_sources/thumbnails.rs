@@ -2,9 +2,10 @@
 //! thumbnail factory saves one, for the `RecentSources` conformance stage: a thumbnail is a PNG
 //! named after the MD5 of its file's URI, in the smallest size folder whose edge its longer side
 //! fits, with the file's `Thumb::URI`, `Thumb::MTime` and `Thumb::Size` in `tEXt` chunks after
-//! the header. The MD5, the URI and the chunks' CRC are written here, apart from the crate's
-//! reader, so the stage does not check the reader against its own code. `image`'s encoder makes
-//! the picture, one colour.
+//! the header. The MD5 and the chunks' CRC are written here, apart from the crate's reader, so the
+//! stage does not check the reader against its own code. The URI keeps the same bytes as the
+//! crate's `file_uri`, `GLib`'s set, so it is checked against `GLib`'s own output instead, for
+//! paths with reserved and non-ASCII bytes. `image`'s encoder makes the picture, one colour.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -202,4 +203,27 @@ fn the_digest_and_the_uri_are_the_standards() {
     assert_eq!(md5_hex(uri.as_bytes()), "c6ee772d9e49320e97ec29a7eb5b1697", "the standard's");
     assert_eq!(file_uri("/home/sam/a b#1.png"), "file:///home/sam/a%20b%231.png", "escaped");
     assert_eq!(crc32(*b"IEND"), 0xAE42_6082, "the CRC every PNG's last chunk carries");
+}
+
+/// Paths and their URIs as `GLib` 2.80.0 writes them, from `gio info -a standard::uri` on files of
+/// these names on Ubuntu 24.04 (the folder they were in replaced by `/home/sam`, since `GLib`
+/// escapes each byte alone): a byte outside `GLib`'s set is escaped, one inside it kept.
+const GLIB_URIS: [(&str, &str); 10] = [
+    ("/home/sam/semi;colon", "file:///home/sam/semi%3Bcolon"),
+    ("/home/sam/q?mark", "file:///home/sam/q%3Fmark"),
+    ("/home/sam/br[ack]et", "file:///home/sam/br%5Back%5Det"),
+    ("/home/sam/pct%25", "file:///home/sam/pct%2525"),
+    ("/home/sam/caf\u{e9}", "file:///home/sam/caf%C3%A9"),
+    ("/home/sam/h#a s", "file:///home/sam/h%23a%20s"),
+    ("/home/sam/keep!$&'()*+,-.:=@_~", "file:///home/sam/keep!$&'()*+,-.:=@_~"),
+    ("/home/sam/lt<gt>\"q", "file:///home/sam/lt%3Cgt%3E%22q"),
+    ("/home/sam/back\\slash", "file:///home/sam/back%5Cslash"),
+    ("/home/sam/cur{ly}|^`", "file:///home/sam/cur%7Bly%7D%7C%5E%60"),
+];
+
+#[test]
+fn the_uri_is_glibs() {
+    for (path, uri) in GLIB_URIS {
+        assert_eq!(file_uri(path), uri, "GLib's URI of {path:?}");
+    }
 }
