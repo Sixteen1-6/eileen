@@ -81,6 +81,9 @@ pub struct Session {
     /// The user's data folder, `XDG_DATA_HOME`, else `$HOME/.local/share`; `None` when neither
     /// is an absolute path. It leads [`Self::data_dirs`] and holds the recent files.
     pub data_home: Option<PathBuf>,
+    /// The user's cache folder, `XDG_CACHE_HOME`, else `$HOME/.cache`; `None` when neither is an
+    /// absolute path. It holds the thumbnails.
+    pub cache_home: Option<PathBuf>,
     /// The data folders in precedence order.
     pub data_dirs: Vec<PathBuf>,
     /// The locale keys to try for localized values, most specific first.
@@ -98,9 +101,10 @@ impl Session {
         Self::from_vars(|name| std::env::var_os(name))
     }
 
-    /// The session the variables describe: `XDG_DATA_HOME`, `XDG_DATA_DIRS`, `HOME`, `LANGUAGE`,
-    /// `LC_ALL`, `LC_MESSAGES`, `LANG`, `XDG_CURRENT_DESKTOP` and `PATH`. As gettext does,
-    /// `LANGUAGE`'s list comes before the messages locale, and is ignored under the C locale.
+    /// The session the variables describe: `XDG_DATA_HOME`, `XDG_DATA_DIRS`, `XDG_CACHE_HOME`,
+    /// `HOME`, `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`, `XDG_CURRENT_DESKTOP` and `PATH`. As
+    /// gettext does, `LANGUAGE`'s list comes before the messages locale, and is ignored under the
+    /// C locale.
     #[must_use]
     pub fn from_vars(var: impl Fn(&str) -> Option<OsString>) -> Self {
         let text = |name: &str| var(name).and_then(|value| value.into_string().ok());
@@ -109,7 +113,11 @@ impl Session {
         let data_home = var("XDG_DATA_HOME")
             .map(PathBuf::from)
             .and_then(absolute)
-            .or_else(|| home.map(|home| home.join(".local").join("share")));
+            .or_else(|| home.as_ref().map(|home| home.join(".local").join("share")));
+        let cache_home = var("XDG_CACHE_HOME")
+            .map(PathBuf::from)
+            .and_then(absolute)
+            .or_else(|| home.map(|home| home.join(".cache")));
         let configured: Vec<PathBuf> = text("XDG_DATA_DIRS")
             .filter(|dirs| !dirs.is_empty())
             .unwrap_or_else(|| "/usr/local/share:/usr/share".to_owned())
@@ -148,6 +156,7 @@ impl Session {
         }
         Self {
             data_home,
+            cache_home,
             data_dirs,
             locales,
             desktops: text("XDG_CURRENT_DESKTOP")

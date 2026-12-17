@@ -20,6 +20,8 @@ eileen-contracts.workspace = true
 eileen-dbus-linux.workspace = true
 eileen-platform.workspace = true
 eileen-stdx.workspace = true
+# The thumbnail cache's PNGs, decoded and scaled.
+image.workspace = true
 quick-xml.workspace = true
 rustix.workspace = true
 tokio.workspace = true

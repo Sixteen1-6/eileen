@@ -8,9 +8,9 @@
 //!   their format, which entries the menu shows, the data folders' precedence, desktop file IDs and
 //!   which apps are packaged; and over [`Opener`]: opening through the `OpenURI` portal, and D-Bus
 //!   activation for the entry that [`entry_for`] finds from the trait's `AppEntry`.
-//! - `RecentSources` for [`LinuxRecent`], over reading `recently-used.xbel` (the Desktop Bookmark
-//!   Specification 0.8.5): which bookmarks are local files, when each was last opened, by which
-//!   app, of what kind; and watching it with inotify. [`RecentItem`] keeps app names `Untrusted`.
+//! - `RecentSources` for [`LinuxRecent`], over `recently-used.xbel` (the Desktop Bookmark
+//!   Specification 0.8.5), watched with inotify, and the thumbnail cache ([`ThumbnailCache`], the
+//!   Thumbnail Managing Standard 0.9.0). [`RecentItem`] keeps app names `Untrusted`.
 //! - `MediaSessions` for [`LinuxMedia`], over [`MprisSessions`] (which bus names are players, their
 //!   properties as `MediaState`s, each `MediaAction`'s call) and [`MprisWatch`]'s rules: which
 //!   signals read a player again, folded into one read per player, and `Gone` when a player loses
@@ -44,8 +44,8 @@
 //!
 //! - May depend on `eileen-platform` (the traits), `eileen-contracts` (the `ids` types, `FileKind`
 //!   and the media types), `eileen-dbus-linux` (the D-Bus helpers and the bridge), `eileen-stdx`
-//!   (threads), `zbus`, `tokio`, `rustix` (open flags, inotify) and `quick-xml` (the bookmarks).
-//!   Nothing in the workspace may depend on it except the apps process's composition root on Linux.
+//!   (threads), `zbus`, `tokio`, `rustix` (open flags, inotify), `quick-xml` (the bookmarks) and
+//!   `image` (thumbnails). Only the apps process's composition root on Linux may depend on it.
 //!
 //! # Testing
 //!
@@ -94,6 +94,7 @@ mod mpris;
 mod open;
 mod recent;
 mod recent_sources;
+mod thumbnail;
 
 pub use apps::LinuxApps;
 pub use eileen_dbus_linux::DbusError;
@@ -105,3 +106,4 @@ pub use mpris::{MprisEvent, MprisSessions, MprisWatch};
 pub use open::{OpenError, Opener};
 pub use recent::{RecentItem, RecentlyUsed};
 pub use recent_sources::LinuxRecent;
+pub use thumbnail::ThumbnailCache;
