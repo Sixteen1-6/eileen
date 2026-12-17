@@ -1,6 +1,7 @@
 //! What a desktop entry (`.desktop`) names, for `shortcut_target`: Linux's shortcut, which takes
 //! both Windows forms, a `.lnk` file's target (`Type=Link` with a `file:` URL, or
-//! `Type=Application`'s `Exec`) and a `.url` file's (`Type=Link` with any other URL). The entry is
+//! `Type=Application`'s `Exec`) and a `.url` file's (`Type=Link` with any other URL); and, for
+//! `handler`, a default application's program and `Exec` line ([`application`]). The entry is
 //! read as stored, with `eileen-dbus-linux`'s parser, and never launched or resolved.
 //!
 //! # Traps
@@ -28,8 +29,8 @@ use eileen_dbus_linux::keyfile::{KeyFile, parse, unescape};
 use eileen_platform::PlatformError;
 use rustix::fs::{AtFlags, FileType, Mode, OFlags, StatxFlags};
 
-/// The most of an entry the probe reads: 1 MiB, as the app index reads, so a huge file, such as
-/// a sparse one that takes no disk space, cannot fill memory.
+/// The most of a file the probe reads: 1 MiB, as the app index reads, so a huge file, such as a
+/// sparse one that takes no disk space, cannot fill memory.
 const MAX_ENTRY_BYTES: u64 = 1 << 20;
 /// The characters the specification reserves in `Exec`, which an argument holds only quoted.
 const RESERVED: [char; 17] =
@@ -50,6 +51,7 @@ const BAD_EXEC: &str = "an Exec program the specification does not allow";
 const HOLDS_NUL: &str = "holds a NUL";
 const LEADING_SPACE: &str = "a value that starts with a space GLib keeps";
 const RELATIVE: &str = "a relative Exec program, run from a folder the answer cannot name";
+const NO_EXEC: &str = "an application with no Exec, started over D-Bus";
 
 /// A refusal of the entry, for `reason`.
 const fn refused(reason: &'static str) -> PlatformError {
@@ -58,8 +60,10 @@ const fn refused(reason: &'static str) -> PlatformError {
 
 /// The text of the file the walk opened (`O_PATH`) as `fd`, which must be a regular file:
 /// reopened through `/proc/self/fd`, never waiting (`O_NONBLOCK`) or taking a terminal
-/// (`O_NOCTTY`), and read to at most [`MAX_ENTRY_BYTES`], a longer one refused whole.
-pub(super) fn read(fd: &OwnedFd) -> Result<String, PlatformError> {
+/// (`O_NOCTTY`), and read to at most [`MAX_ENTRY_BYTES`], a longer one refused whole. Its
+/// refusals and errors name the file as `what`.
+pub(super) fn read(fd: &OwnedFd, what: &'static str) -> Result<String, PlatformError> {
+    let refused = |reason| PlatformError::Refused { what, reason };
     let flags = AtFlags::EMPTY_PATH | AtFlags::SYMLINK_NOFOLLOW | AtFlags::NO_AUTOMOUNT;
     let stat =
         rustix::fs::statx(fd, "", flags, StatxFlags::TYPE).map_err(|errno| os("statx", errno))?;
@@ -73,7 +77,7 @@ pub(super) fn read(fd: &OwnedFd) -> Result<String, PlatformError> {
     let mut text = Vec::new();
     // Up to one byte over the limit is read: a file that reaches it is too long.
     let mut limited = std::fs::File::from(file).take(MAX_ENTRY_BYTES + 1);
-    limited.read_to_end(&mut text).map_err(|error| PlatformError::io("desktop entry", &error))?;
+    limited.read_to_end(&mut text).map_err(|error| PlatformError::io(what, &error))?;
     if limited.limit() == 0 {
         return Err(refused(TOO_LONG));
     }
@@ -81,7 +85,7 @@ pub(super) fn read(fd: &OwnedFd) -> Result<String, PlatformError> {
 }
 
 /// A failed system call, by its errno.
-fn os(call: &'static str, errno: rustix::io::Errno) -> PlatformError {
+pub(super) fn os(call: &'static str, errno: rustix::io::Errno) -> PlatformError {
     PlatformError::Os { call, code: i64::from(errno.raw_os_error()) }
 }
 
@@ -107,6 +111,40 @@ pub(super) fn target(text: &str) -> Result<Option<String>, PlatformError> {
         return Err(refused(HOLDS_NUL));
     }
     Ok(named)
+}
+
+/// An application's entry, as `handler` reads the default application's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Application {
+    /// The program, the first argument of `Exec`, as [`target`] reads it.
+    pub(super) program: String,
+    /// `Exec` with its string escapes resolved, its quoting and field codes as stored.
+    pub(super) command: String,
+    /// `TryExec`, when it names a program: `GLib` passes over the entry when it is not installed.
+    pub(super) try_exec: Option<String>,
+}
+
+/// What the entry `text`, found for a desktop file ID, is to `handler`: `None` for one that is
+/// not an application to launch (its first group not `Desktop Entry`, another `Type`, or
+/// `Hidden`). Refused as [`target`] refuses, and for an application with no `Exec` (one started
+/// over D-Bus, whose program no entry names) and a `TryExec` that is a relative path with a `/`.
+pub(super) fn application(text: &str) -> Result<Option<Application>, PlatformError> {
+    let file = parse(text).ok_or(refused(NOT_AN_ENTRY))?;
+    let first = file.groups.first().map(|(name, _)| name.as_str());
+    let hidden = matches!(once(&file, "Hidden")?, Some("true" | "1"));
+    if first != Some(GROUP) || once(&file, "Type")? != Some("Application") || hidden {
+        return Ok(None);
+    }
+    let command = once(&file, "Exec")?.map(unescape).unwrap_or_default();
+    let program = program(&command)?.ok_or(refused(NO_EXEC))?;
+    let try_exec = match once(&file, "TryExec")?.map(unescape) {
+        Some(try_exec) if !try_exec.is_empty() => Some(named_program(try_exec)?),
+        _ => None,
+    };
+    if command.contains('\0') || try_exec.as_ref().is_some_and(|name| name.contains('\0')) {
+        return Err(refused(HOLDS_NUL));
+    }
+    Ok(Some(Application { program, command, try_exec }))
 }
 
 /// The value of the one unlocalized `key` line of the one `Desktop Entry` group, as written.
@@ -241,8 +279,9 @@ mod tests {
     use proptest::prelude::*;
 
     use super::{
-        BAD_EXEC, BAD_FILE_URL, HOLDS_NUL, LEADING_SPACE, NO_SCHEME, NOT_AN_ENTRY, NOT_UTF8,
-        OTHER_HOST, OTHER_TYPE, RELATIVE, TWICE, program, target,
+        Application, BAD_EXEC, BAD_FILE_URL, HOLDS_NUL, LEADING_SPACE, NO_EXEC, NO_SCHEME,
+        NOT_AN_ENTRY, NOT_UTF8, OTHER_HOST, OTHER_TYPE, RELATIVE, TWICE, application, program,
+        target,
     };
 
     /// An entry of `kind` with `line` after its `Type`.
@@ -374,6 +413,51 @@ mod tests {
         assert_eq!(target(&localized), named("/usr/bin/a"), "a localized line is not the key");
     }
 
+    #[test]
+    fn an_application_gives_its_program_its_exec_line_as_stored_and_its_try_exec() {
+        let app = application(&entry("Application", r"Exec=/usr/bin/gedit --title=a\sb %U"));
+        let expected = Application {
+            program: "/usr/bin/gedit".to_owned(),
+            command: "/usr/bin/gedit --title=a b %U".to_owned(),
+            try_exec: None,
+        };
+        assert_eq!(app, Ok(Some(expected)), "string escapes resolved, field codes kept");
+        let quoted = application(&entry("Application", "TryExec=gedit\nExec=\"/opt/My Ed/ed\" %f"));
+        let quoted = quoted.unwrap().unwrap();
+        assert_eq!(quoted.program, "/opt/My Ed/ed", "unquoted");
+        assert_eq!(quoted.command, "\"/opt/My Ed/ed\" %f", "the line as stored");
+        assert_eq!(quoted.try_exec.as_deref(), Some("gedit"), "a bare TryExec");
+        let tool = |line: &str| application(&entry("Application", line)).map(|app| app.is_some());
+        assert_eq!(tool("Exec=x\nHidden=true"), Ok(false), "hidden");
+        assert_eq!(tool("Exec=x\nHidden=1"), Ok(false), "hidden, as GLib reads 1");
+        assert_eq!(tool("Exec=x\nHidden=yes"), Ok(true), "GLib reads only true and 1");
+        assert_eq!(application(&entry("Link", "URL=file:///x")), Ok(None), "not an application");
+        let second = "[Other]\nX=1\n[Desktop Entry]\nType=Application\nExec=x\n";
+        assert_eq!(application(second), Ok(None), "Desktop Entry not the first group");
+    }
+
+    #[test]
+    fn an_application_with_no_program_or_a_program_a_launcher_reads_otherwise_is_refused() {
+        let app = |line: &str| application(&entry("Application", line));
+        let refusal = |reason| Err(PlatformError::Refused { what: "desktop entry", reason });
+        assert_eq!(app("DBusActivatable=true"), refusal(NO_EXEC), "started over D-Bus");
+        assert_eq!(app("Exec= "), refusal(NO_EXEC), "an empty Exec");
+        assert_eq!(app("Exec='/opt/My App/run' %f"), refusal(BAD_EXEC), "a shell's quoting");
+        assert_eq!(app("Exec=./run"), refusal(RELATIVE), "a relative program");
+        assert_eq!(app("TryExec=bin/x\nExec=/usr/bin/x"), refusal(RELATIVE), "a relative TryExec");
+        assert_eq!(app("Exec=/usr/bin/a\nExec=/usr/bin/b"), refusal(TWICE), "two Exec lines");
+        assert_eq!(
+            app("Exec=/usr/bin/x a\\0b"),
+            Ok(Some(Application {
+                program: "/usr/bin/x".to_owned(),
+                command: "/usr/bin/x a\\0b".to_owned(),
+                try_exec: None,
+            })),
+            "an unknown escape kept as written"
+        );
+        assert_eq!(application("not an entry"), refusal(NOT_AN_ENTRY), "not a desktop entry");
+    }
+
     /// `path` as a `file:` URL, every byte but the unreserved ones escaped.
     fn file_url(path: &str) -> String {
         let mut url = "file://".to_owned();
@@ -418,6 +502,15 @@ mod tests {
             let _ignored = target(&entry("Link", &format!("URL={line}")));
             let _ignored = target(&entry("Application", &format!("Exec={line}")));
             let _ignored = program(&value);
+            let _ignored = application(&entry("Application", &format!("Exec={line}")));
+            let _ignored = application(&entry("Application", &format!("TryExec={line}\nExec=x")));
+        }
+
+        #[test]
+        fn reading_any_text_as_an_application_never_panics_or_names_a_nul(text in any::<String>()) {
+            if let Ok(Some(app)) = application(&text) {
+                prop_assert!(!app.program.contains('\0') && !app.command.contains('\0'));
+            }
         }
 
         #[test]
