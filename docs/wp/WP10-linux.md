@@ -2319,6 +2319,12 @@ Measured so far, each where it is recorded:
   `eileen-apps-linux`, 66 in `eileen-dbus-linux`, 32 in `eileen-audio-linux` and 25 in
   `eileen-desktop-linux`), and the ci profile skipped 10, the 9 `linux_session` tests among
   them. Every job of that run passed, `windows-test` included.
+- `main` at 8be9778, after WP10's merges of 2026-12-17: CI run 50085637689 ran `logic-linux` on
+  the `ubuntu-26.04` image, version 20261129.15.1: 3207 of 3207 tests passed, 931 of them the
+  `-linux` crates' (477 in `eileen-shell-linux`, 285 in `eileen-apps-linux`, 93 in
+  `eileen-dbus-linux`, 49 in `eileen-audio-linux` and 27 in `eileen-desktop-linux`) and 92
+  `eileen-supervisor`'s, and the ci profile skipped 85. Every job of that run passed,
+  `windows-test` and `logic-macos` included.
 - #83's `session` job, on the hosted `ubuntu-26.04` runner: its four session tests pass against
   the real services in the headless session, at e24cb4a and at its last head 8aca526 (run
   40404308881 of 2026-10-26, on the `ubuntu-26.04` image, version 20261012.163.1: Ubuntu 26.04.1
@@ -2330,21 +2336,24 @@ Measured so far, each where it is recorded:
   notification-daemon aborted on a GTK icon load because bwrap refused to start with a
   capability.
 - The desktop lane's scheduled runs on `main`: run 40479985013 at 71b8dad (2026-10-27) was
-  cancelled at the job's 30 minutes while apt downloaded the session's packages at 45 to
-  50 kB/s (#121). Run 40668602200 at 7f493bf (2026-10-28), the first to pass, missed the package
-  cache, installed from the mirror, saved the key, and passed 520 of 520 integration tests and
-  9 of 9 `linux_session` tests in about 2.5 minutes. Every scheduled run since has passed but
-  one: run 42210445439 at 7209390 (2026-11-06), the first on image 20261101.186.1, missed the
-  cache and ended at the install step's 10 minutes, and run 42364908679 (2026-11-07) installed
-  from the mirror and saved that image's key. At 18f71fd, runs 42472734272 (2026-11-08),
-  42614231101 (2026-11-09) and 42809906168 (2026-11-10) restored the packages from the cache
-  and passed 520 of 520 integration tests and 9 of 9 `linux_session` tests; the last took 4.5
-  minutes, with no build cache found.
-  Every scheduled run on `main` from 2026-11-11 to 2026-12-12 passed, 31 runs (none ran on
-  2026-12-02): 20 at 18f71fd, 10 at 5965325 and run 49012799674 at fff61ab (2026-12-12), which
-  restored the packages from the cache key of image 20261129.15.1 and passed 520 of 520
-  integration tests and 9 of 9 `linux_session` tests in about 4 minutes; its rust-cache step
-  still found no build cache.
+  cancelled at the job's 30 minutes while apt downloaded the session's packages at 45 to 50 kB/s
+  (#121). Run 40668602200 at 7f493bf (2026-10-28), the first to pass, missed the package cache,
+  installed from the mirror, saved the key, and passed 520 of 520 integration tests and 9 of 9
+  `linux_session` tests in about 2.5 minutes. Every scheduled run since has passed but one: run
+  42210445439 at 7209390 (2026-11-06), the first on image 20261101.186.1, missed the cache and
+  ended at the install step's 10 minutes, and run 42364908679 (2026-11-07) installed from the
+  mirror and saved that image's key. At 18f71fd, runs 42472734272 (2026-11-08), 42614231101
+  (2026-11-09) and 42809906168 (2026-11-10) restored the packages from the cache and passed 520 of
+  520 integration tests and 9 of 9 `linux_session` tests; the last took 4.5 minutes, with no build
+  cache found. Every scheduled run on `main` from 2026-11-11 to 2026-12-12 passed, 31 runs (none
+  ran on 2026-12-02): 20 at 18f71fd, 10 at 5965325 and run 49012799674 at fff61ab (2026-12-12),
+  which restored the packages from the cache key of image 20261129.15.1 and passed 520 of 520
+  integration tests and 9 of 9 `linux_session` tests in about 4 minutes; its rust-cache step still
+  found no build cache. The five scheduled runs from 2026-12-13 to 2026-12-17 passed too:
+  49146755202 at e7a1983, 49379210502, 49677215579 and 49824651398 at 67fd816, and 50031964503 at
+  396ebbd, the first with WP10's conformance suites on `main`, which passed 763 of 763 of the
+  `-linux` crates' tests in its session and 56 of 56 `linux_session` tests on image 20261129.15.1
+  (Ubuntu 26.04.1, kernel 7.0.0-1020-azure); its rust-cache step found no build cache either.
 - #121's runs on `wp10/desktop-lane-apt` at 3ca7c67: a cold install from the mirror took 59 s
   and 63 s, and a warm one from the cache, with no download, 42 s (run 40526956903); one manual
   run on a slow mirror ended at the install step's 10 minutes (40524629042).
