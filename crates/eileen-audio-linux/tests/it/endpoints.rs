@@ -13,7 +13,9 @@ use eileen_dbus_linux::testing::{PrivateBus, serve};
 use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE};
 use eileen_platform::{AudioEndpoints, Deadline, PlatformError, StreamCategory};
 use tokio::sync::Notify;
+use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TryRecvError;
+use tokio::time::error::Elapsed;
 
 use crate::rtkit::{
     Call, DEFAULTS, FakeRtkit, Gate, Limits, RTKIT, RTKIT_PATH, this_nice, this_thread,
@@ -22,6 +24,11 @@ use crate::rtkit::{
 /// The deadline of a registration whose fake holds its answer: it passes whatever its length,
 /// and a short one keeps the test short.
 const SHORT: Deadline = Deadline::after(Duration::from_millis(100));
+
+/// How long a test waits for a call that comes after the test's thread let go of it: twice the
+/// 5 s method timeout of each such call, and short of nextest's slow-timeout, so only a call that
+/// never comes reaches it.
+const WAIT: Duration = Duration::from_secs(10);
 
 /// The fake, on a multi-thread runtime of its own.
 struct Fakes {
@@ -37,6 +44,13 @@ impl Fakes {
         let runtime = runtime.unwrap();
         let service = runtime.block_on(serve(bus, RTKIT, RTKIT_PATH, fake));
         Self { runtime, service: Some(service) }
+    }
+
+    /// The next call the fake reports, waited for at most [`WAIT`] on the fakes' runtime, so a
+    /// call that never comes fails its assertion, with its message, rather than hanging the test.
+    fn next(&self, calls: &mut mpsc::Receiver<Call>) -> Result<Option<Call>, Elapsed> {
+        // The timer starts inside the runtime, which drives it.
+        self.runtime.block_on(async { tokio::time::timeout(WAIT, calls.recv()).await })
     }
 }
 
@@ -332,7 +346,7 @@ fn a_promotion_answered_after_the_deadline_is_reverted() {
     let bus = PrivateBus::start();
     let gate = Arc::new(Notify::new());
     let (fake, mut calls) = FakeRtkit::new(DEFAULTS, Some(Gate::Realtime(Arc::clone(&gate))));
-    let _fakes = Fakes::serve(&bus, fake.clone());
+    let fakes = Fakes::serve(&bus, fake.clone());
     let endpoints = as_the_fake_schedules(endpoints_on(&bus, SHORT), &fake);
     let (thread, nice) = (this_thread(), this_nice());
     assert_eq!(
@@ -341,10 +355,10 @@ fn a_promotion_answered_after_the_deadline_is_reverted() {
         "rtkit has not answered"
     );
     gate.notify_one();
-    assert_eq!(calls.blocking_recv(), Some(Call::Realtime(thread, 10)), "the request it held");
+    assert_eq!(fakes.next(&mut calls), Ok(Some(Call::Realtime(thread, 10))), "the request it held");
     assert_eq!(
-        calls.blocking_recv(),
-        Some(Call::HighPriority(thread, nice)),
+        fakes.next(&mut calls),
+        Ok(Some(Call::HighPriority(thread, nice))),
         "the promotion rtkit granted after the call gave up is reverted at once"
     );
 }
@@ -354,7 +368,7 @@ fn a_late_promotion_is_reverted_after_the_endpoints_drop() {
     let bus = PrivateBus::start();
     let gate = Arc::new(Notify::new());
     let (fake, mut calls) = FakeRtkit::new(DEFAULTS, Some(Gate::Realtime(Arc::clone(&gate))));
-    let _fakes = Fakes::serve(&bus, fake.clone());
+    let fakes = Fakes::serve(&bus, fake.clone());
     let endpoints = as_the_fake_schedules(endpoints_on(&bus, SHORT), &fake);
     let (thread, nice) = (this_thread(), this_nice());
     assert_eq!(
@@ -362,13 +376,17 @@ fn a_late_promotion_is_reverted_after_the_endpoints_drop() {
         PlatformError::DeadlineExceeded { call: "audio thread registration" },
         "rtkit has not answered"
     );
-    assert_eq!(calls.blocking_recv(), Some(Call::Realtime(thread, 10)), "the request it holds");
+    assert_eq!(
+        fakes.next(&mut calls),
+        Ok(Some(Call::Realtime(thread, 10))),
+        "the request it holds"
+    );
     // The bridge's last handle but the promoter's, which keeps the bridge's thread running.
     drop(endpoints);
     gate.notify_one();
     assert_eq!(
-        calls.blocking_recv(),
-        Some(Call::HighPriority(thread, nice)),
+        fakes.next(&mut calls),
+        Ok(Some(Call::HighPriority(thread, nice))),
         "the promotion rtkit granted after the call gave up is reverted all the same"
     );
 }
@@ -378,7 +396,7 @@ fn a_promotion_whose_connection_failed_is_reverted_over_the_bridges_next_one() {
     let bus = PrivateBus::start();
     let gate = Arc::new(Notify::new());
     let (fake, mut calls) = FakeRtkit::new(DEFAULTS, Some(Gate::Realtime(Arc::clone(&gate))));
-    let _fakes = Fakes::serve(&bus, fake.clone());
+    let fakes = Fakes::serve(&bus, fake.clone());
     let bridge = Bridge::on_private_bus(&bus).unwrap();
     let settings = LinuxAudioSettings { deadline: SHORT, ..LinuxAudioSettings::default() };
     let endpoints = LinuxAudioEndpoints::new(bridge.clone(), settings);
@@ -388,7 +406,11 @@ fn a_promotion_whose_connection_failed_is_reverted_over_the_bridges_next_one() {
         PlatformError::DeadlineExceeded { call: "audio thread registration" },
         "rtkit has not answered"
     );
-    assert_eq!(calls.blocking_recv(), Some(Call::Realtime(thread, 10)), "the request it holds");
+    assert_eq!(
+        fakes.next(&mut calls),
+        Ok(Some(Call::Realtime(thread, 10))),
+        "the request it holds"
+    );
     // The bridge's system-bus connection fails under the request.
     let closed = bridge.call("closing the system bus", DEFAULT_DEADLINE, |buses| async move {
         let _ignored = buses.system().await?.close().await;
@@ -398,11 +420,15 @@ fn a_promotion_whose_connection_failed_is_reverted_over_the_bridges_next_one() {
     fake.report_reads.store(true, Ordering::SeqCst);
     gate.notify_one();
     assert_eq!(
-        calls.blocking_recv(),
-        Some(Call::HighPriority(thread, nice)),
+        fakes.next(&mut calls),
+        Ok(Some(Call::HighPriority(thread, nice))),
         "the grant that came after the connection failed is reverted over a new one"
     );
-    assert_eq!(calls.blocking_recv(), Some(Call::Read("RTTimeUSecMax")), "and the read after it");
+    assert_eq!(
+        fakes.next(&mut calls),
+        Ok(Some(Call::Read("RTTimeUSecMax"))),
+        "and the read after it"
+    );
     assert_eq!(fake.resume(), [], "so the thread is off real-time and forgotten");
 }
 
@@ -411,7 +437,7 @@ fn a_ticket_that_holds_the_bridges_last_handle_leaves_a_slow_revert_to_finish() 
     let bus = PrivateBus::start();
     let gate = Arc::new(Notify::new());
     let (fake, mut calls) = FakeRtkit::new(DEFAULTS, Some(Gate::HighPriority(Arc::clone(&gate))));
-    let _fakes = Fakes::serve(&bus, fake.clone());
+    let fakes = Fakes::serve(&bus, fake.clone());
     let endpoints = as_the_fake_schedules(endpoints_on(&bus, DEFAULT_DEADLINE), &fake);
     let (thread, nice) = (this_thread(), lower_priority());
     let ticket = endpoints.register_audio_thread().unwrap();
@@ -422,10 +448,10 @@ fn a_ticket_that_holds_the_bridges_last_handle_leaves_a_slow_revert_to_finish() 
     // the promoter's.
     drop(ticket);
     gate.notify_one();
-    assert_eq!(calls.blocking_recv(), Some(Call::HighPriority(thread, nice)), "the revert");
+    assert_eq!(fakes.next(&mut calls), Ok(Some(Call::HighPriority(thread, nice))), "the revert");
     assert_eq!(
-        calls.blocking_recv(),
-        Some(Call::Read("RTTimeUSecMax")),
+        fakes.next(&mut calls),
+        Ok(Some(Call::Read("RTTimeUSecMax"))),
         "and the read after it, which only a promoter that outlived the ticket's wait sends"
     );
     assert_eq!(fake.resume(), [], "so the thread is off real-time and forgotten");
