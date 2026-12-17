@@ -314,8 +314,10 @@ fn a_broken_or_hostile_thumbnail_is_passed_over() {
     broken.push(("empty", Vec::new()));
     broken.push(("wider than 1024 pixels", thumbnail(1025, 1, SIZES[0].2, &home.text())));
     broken.push(("a decompression bomb", bomb(&home)));
+    home.put("normal", &valid);
+    assert_eq!(home.found(128), Some(((128, 128), SIZES[0].2)), "whole, each is valid");
     for (what, file) in broken {
-        let home = Home::new();
+        let _ignored = fs::remove_file(home.slot("large"));
         home.put("normal", &file);
         assert_eq!(home.found(128), None, "{what}, alone");
         home.put_valid(&["large"]);
