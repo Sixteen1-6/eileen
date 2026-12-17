@@ -581,10 +581,11 @@ fn a_focus_search_stops_at_four_fifths_of_its_deadline() {
             ("/field", field),
         ]
     });
-    // The listing costs the 250 ms call timeout, past four fifths of 300 ms: the search stops
-    // there, where one that read on would find the field at about 255 ms.
-    let quick = LinuxDesktopSettings { call_timeout: Duration::from_millis(250), ..settings() };
-    let deadline = Deadline::after(Duration::from_millis(300));
+    // The listing costs the 400 ms call timeout, past four fifths of 480 ms: the search stops
+    // there, where one that read on would find the field at about 405 ms. The call timeout bounds
+    // the connect to the fake's bus daemon too, so it keeps 400 ms, room on a loaded runner.
+    let quick = LinuxDesktopSettings { call_timeout: Duration::from_millis(400), ..settings() };
+    let deadline = Deadline::after(Duration::from_millis(480));
     assert_eq!(
         world.desktop(quick).focused_element(deadline),
         Err(PlatformError::DeadlineExceeded { call: "focused element" }),
@@ -787,10 +788,12 @@ fn a_silent_app_answers_deadline_exceeded_within_the_deadline() {
     );
     let waited = started.elapsed();
     assert!(waited >= SHORT.budget() && waited < CALL_TIMEOUT, "within its own: {waited:?}");
-    // With a call timeout shorter than the deadline, the silent app costs its call timeout.
-    let quick = LinuxDesktopSettings { call_timeout: SHORT.budget(), ..settings() };
+    // With a call timeout shorter than the deadline, the silent app costs its call timeout: 400
+    // ms, room for the connect it bounds too, and half of CALL_TIMEOUT, the bound checked below.
+    let call_timeout = Duration::from_millis(400);
+    let quick = LinuxDesktopSettings { call_timeout, ..settings() };
     let started = Instant::now();
     assert_eq!(world.desktop(quick).windows(true), Ok(Vec::new()), "the silent app left out");
     let waited = started.elapsed();
-    assert!(waited >= SHORT.budget() && waited < CALL_TIMEOUT, "its call timeout: {waited:?}");
+    assert!(waited >= call_timeout && waited < CALL_TIMEOUT, "its call timeout: {waited:?}");
 }

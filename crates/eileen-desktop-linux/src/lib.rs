@@ -48,8 +48,8 @@
 //! - Layers: unit tests of the tables, the window id and process names; integration tests in
 //!   `tests/it/` of the client and of `Grounding` through `Bridge::on_private_bus`, on fakes on
 //!   two private buses, one app in a process of its own. The client's walk tests run in paused
-//!   time; in real time, short deadlines and call timeouts (100 ms to 400 ms, and one 250 ms call
-//!   timeout under a 300 ms deadline), each kept by the code under test.
+//!   time; in real time, deadlines and call timeouts of 100 ms to 480 ms, each kept by the code
+//!   under test.
 //! - A bug starts as a list or tree that misses what is on screen, a slow call or a forbidden read.
 //!
 //! # Traps
