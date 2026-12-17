@@ -35,10 +35,10 @@
 //!   that owns it, so no call starts one; a test pins a missing player as `NotFound`.
 //! - The first data folder holding a desktop file ID decides it, as the specification orders them:
 //!   `XDG_DATA_HOME`, read once into [`Session`] for the recent files too, then `XDG_DATA_DIRS`.
-//! - Another app's text is sanitized and kept to 512 characters: a media player's where the MPRIS
-//!   readers read it, `Untrusted`, and a recent file's app name where [`LinuxRecent`] unwraps it.
-//! - No error holds a path, a URI, a file's text or a service's message: only I/O kinds, error
-//!   names and fixed descriptions, which the tests check.
+//! - Another app's text is sanitized: a media player's, `Untrusted`, in the MPRIS readers, and a
+//!   recent file's app name where [`LinuxRecent`] unwraps it, each within 512 characters, and the
+//!   index's app names within 256 (the `app_name` module's rule).
+//! - An error holds only I/O kinds, error names and fixed descriptions, which the tests check.
 //!
 //! # Boundaries
 //!
@@ -50,7 +50,7 @@
 //! # Testing
 //!
 //! - Fast command: `cargo nextest run -p eileen-apps-linux`.
-//! - Layers: unit tests for the formats and MPRIS calls, a property test for file URIs; the two
+//! - Layers: unit and property tests for the formats, file URIs, app names and MPRIS calls; the two
 //!   fuzz targets' corpora ([`fuzz_entry`]; `desktop_entry`: the parser, then the index) as
 //!   tests; integration tests over `tests/fixtures/`, the live session, fakes on the private bus;
 //!   the three traits' suites (`tests/conformance/`) on fakes, fake services and `tests/session/`.
@@ -59,7 +59,7 @@
 //!
 //! - A user's `Hidden=true` copy removes an app, and a user's `NoDisplay=true` copy keeps it out of
 //!   the menu: both decide the ID, so lower folders' copies stay hidden. A file that is not a valid
-//!   application entry (another `Type`, no `Name`, no `Exec`) does not decide its ID.
+//!   application entry (another `Type`, no `Name` once cleaned, no `Exec`) does not decide its ID.
 //! - `XDG_DATA_DIRS` usually lists Flatpak's and Snap's exports through the login profile; a
 //!   runtime started without that profile would miss those apps, so the index adds them.
 //! - `GLib` refuses a whole bookmark file over a bad date or a repeated `href`; the reader skips
@@ -82,6 +82,7 @@
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
 
+mod app_name;
 mod apps;
 mod entry;
 mod error;

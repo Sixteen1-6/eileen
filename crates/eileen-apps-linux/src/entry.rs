@@ -5,9 +5,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use eileen_contracts::ids::Personal;
-use eileen_dbus_linux::keyfile::{KeyFile, Line, list, localized, unescape};
+use eileen_dbus_linux::keyfile::{KeyFile, Line, list, localized, unescape, unescaped};
 
-use crate::{AppKind, Session};
+use crate::{AppKind, Session, app_name};
 
 /// An application's desktop entry, as the index keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,7 +15,9 @@ pub struct DesktopEntry {
     /// The desktop file ID: the file's path under `applications/` with `/` as `-`, such as
     /// `org.gnome.Calculator.desktop` or `kde4-kate.desktop`.
     pub id: String,
-    /// `Name`, localized.
+    /// `Name`, localized and cleaned (the `app_name` module's rule): one line of at most 256
+    /// characters, with no control, format or default ignorable character but a joiner with a
+    /// job or a variation selector after a character outside ASCII.
     pub name: String,
     /// `GenericName`, localized: what kind of app it is, such as "Web Browser".
     pub generic_name: Option<String>,
@@ -47,7 +49,8 @@ pub(crate) enum Meaning {
 }
 
 /// Interprets a parsed file found at `path` with the desktop file ID `id`; `None` for a file
-/// that is not a valid application entry, which leaves lower folders' entries visible.
+/// that is not a valid application entry, which leaves lower folders' entries visible. A `Name`
+/// that nothing is left of once cleaned is no `Name`.
 pub(crate) fn interpret(
     file: &KeyFile,
     id: &str,
@@ -64,7 +67,8 @@ pub(crate) fn interpret(
     if raw("Type").map(|line| line.raw.trim()) != Some("Application") {
         return None;
     }
-    let name = localized(lines, "Name", &session.locales).map(unescape)?;
+    let name = localized(lines, "Name", &session.locales)
+        .and_then(|value| app_name::clean(unescaped(value)))?;
     let exec = raw("Exec").map(|line| unescape(&line.raw)).filter(|exec| !exec.is_empty());
     let dbus_activatable = flag("DBusActivatable");
     if exec.is_none() && !dbus_activatable {

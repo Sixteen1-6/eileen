@@ -251,6 +251,22 @@ pub(super) async fn set_profile(service: &zbus::Connection, active: &'static str
     object.get().await.active_profile_changed(object.signal_emitter()).await.unwrap();
 }
 
+/// Holds `power-saver` on `service`, a fake from [`current`], as GNOME's power plugin does when
+/// the battery runs low, or releases the hold back to the balanced profile; and signals the
+/// change of both properties. The daemon's saved state, which the files hold, records neither.
+pub(super) async fn hold_saver(service: &zbus::Connection, held: bool) {
+    let object = service.object_server().interface::<_, CurrentProfiles>(PROFILES).await.unwrap();
+    let mut profiles = object.get_mut().await;
+    (profiles.0.active, profiles.0.holds) = if held {
+        ("power-saver", vec![("power-saver", "org.gnome.SettingsDaemon.Power")])
+    } else {
+        ("balanced", Vec::new())
+    };
+    drop(profiles);
+    object.get().await.active_profile_changed(object.signal_emitter()).await.unwrap();
+    object.get().await.active_profile_holds_changed(object.signal_emitter()).await.unwrap();
+}
+
 /// A reading of `bus` through a new connection.
 async fn read(bus: &PrivateBus) -> PowerReading {
     LinuxPower::new(&bus.connect().await).read().await
@@ -633,7 +649,7 @@ impl Unstartable {
 }
 
 /// A connection on `bus` that owns `name` and serves nothing, so it answers no call.
-async fn owner(bus: &PrivateBus, name: &'static str) -> zbus::Connection {
+pub(super) async fn owner(bus: &PrivateBus, name: &'static str) -> zbus::Connection {
     zbus::connection::Builder::address(bus.address()).name(name).build().await.unwrap()
 }
 
@@ -748,7 +764,7 @@ async fn next(changes: &mut PowerChanges) -> PowerState {
 
 /// Waits until `owners` reports that its name lost its owner and none took it. The stream shares
 /// its subscription with the power stream's on the same connection, so that one has it too.
-async fn stopped_in(owners: &mut eileen_dbus_linux::OwnerChanges) {
+pub(super) async fn stopped_in(owners: &mut eileen_dbus_linux::OwnerChanges) {
     while let Some(change) = owners.next().await {
         if change.new.is_none() {
             return;
@@ -921,10 +937,11 @@ async fn a_daemon_that_stops_keeps_its_last_facts() {
     );
 }
 
-/// A monitor of the bus (D-Bus's `BecomeMonitor`): the calls one connection sends and each name's
-/// change of owner, in the order the bus carries them. The private bus starts no daemon, so this
-/// is how a test sees a call that a real system bus would start a daemon for.
-struct Monitor {
+/// A monitor of the bus (D-Bus's `BecomeMonitor`): the calls one connection sends, or every
+/// connection, and each name's change of owner, in the order the bus carries them. The private
+/// bus starts no daemon, so this is how a test sees a call that a real system bus would start a
+/// daemon for.
+pub(super) struct Monitor {
     _connection: zbus::Connection,
     messages: MessageStream,
 }
@@ -935,9 +952,20 @@ const MARKER: &str = "org.eileen.Test.Marker";
 impl Monitor {
     /// Starts watching what `client` sends on `bus`.
     async fn of(bus: &PrivateBus, client: &zbus::Connection) -> Self {
+        let sender = client.unique_name().unwrap();
+        Self::watching(bus, &format!("type='method_call',sender='{sender}'")).await
+    }
+
+    /// Starts watching the calls every connection on `bus` sends, as a test whose client is a
+    /// bridge's connection, which it cannot name, has to.
+    pub(super) async fn of_everyone(bus: &PrivateBus) -> Self {
+        Self::watching(bus, "type='method_call'").await
+    }
+
+    /// Starts watching the calls `calls` matches on `bus`.
+    async fn watching(bus: &PrivateBus, calls: &str) -> Self {
         let connection = bus.connect().await;
         let messages = MessageStream::from(&connection);
-        let calls = format!("type='method_call',sender='{}'", client.unique_name().unwrap());
         let owners = "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged'";
         connection
             .call_method(
@@ -945,7 +973,7 @@ impl Monitor {
                 "/org/freedesktop/DBus",
                 Some("org.freedesktop.DBus.Monitoring"),
                 "BecomeMonitor",
-                &(vec![calls.as_str(), owners], 0_u32),
+                &(vec![calls, owners], 0_u32),
             )
             .await
             .unwrap();
@@ -954,8 +982,9 @@ impl Monitor {
 
     /// What it has seen since it started or was last asked, up to a marker call that `client`
     /// makes now. The bus carries each connection's messages in order, so all that `client`
-    /// sent before the marker comes before it.
-    async fn seen(&mut self, client: &zbus::Connection) -> Vec<Message> {
+    /// sent before the marker comes before it, and so does every call of another connection that
+    /// had its answer before `client` made the marker.
+    pub(super) async fn seen(&mut self, client: &zbus::Connection) -> Vec<Message> {
         client
             .call_method(
                 Some("org.freedesktop.DBus"),
@@ -980,7 +1009,7 @@ impl Monitor {
 }
 
 /// The calls among `seen`, other than the tests' own round trips (`org.freedesktop.DBus.Peer`).
-fn calls(seen: &[Message]) -> Vec<&Message> {
+pub(super) fn calls(seen: &[Message]) -> Vec<&Message> {
     seen.iter()
         .filter(|message| message.message_type() == MessageType::MethodCall)
         .filter(|call| {
@@ -992,7 +1021,7 @@ fn calls(seen: &[Message]) -> Vec<&Message> {
 }
 
 /// A call as its method and destination.
-fn described(call: &Message) -> String {
+pub(super) fn described(call: &Message) -> String {
     let header = call.header();
     let member = header.member().map(|member| member.as_str().to_owned()).unwrap_or_default();
     let to = header.destination().map(|name| name.as_str().to_owned()).unwrap_or_default();
@@ -1006,7 +1035,7 @@ fn made(seen: &[Message]) -> Vec<String> {
 
 /// Whether the bus may start a daemon for `call`: one to a daemon's name, rather than to the bus
 /// itself or to a unique name, without the no-auto-start flag.
-fn may_start_a_daemon(call: &Message) -> bool {
+pub(super) fn may_start_a_daemon(call: &Message) -> bool {
     let header = call.header();
     let to = header.destination().map(|name| name.as_str().to_owned()).unwrap_or_default();
     let flagged = header.primary().flags().contains(Flags::NO_AUTO_START);
