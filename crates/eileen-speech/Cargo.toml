@@ -28,10 +28,18 @@ clap.workspace = true
 # The frame codec both ends of the speech pipe use.
 eileen-contracts.workspace = true
 thiserror.workspace = true
+# The FFT under Smart Turn's log-mel (`mel`), the pin section 4.1 lists for audio and speech.
+realfft.workspace = true
+# The pipe's reads, writes and deadlines.
+tokio.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 ort.workspace = true
 sherpa-onnx.workspace = true
+
+[dev-dependencies]
+# The pipe's deadlines run on a paused clock in its unit tests.
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

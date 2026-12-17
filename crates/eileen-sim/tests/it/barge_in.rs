@@ -3,7 +3,8 @@
 //! heard prefix equal to the text of the samples played, and a backchannel that resumes from
 //! the paused sample. Each test also runs invariants 2, 3 and 9 over the world's audio trace.
 //! The call tests check that Eileen falls silent and keeps call speech private while another
-//! app uses the microphone.
+//! app uses the microphone. `every_step` checks the same invariants in the world's own check
+//! after every step, with no trace kept.
 
 use eileen_contracts::bus::BusEvent;
 use eileen_contracts::core_io::{ActivityEvent, AudioCmd, Effect, Input, PlaybackEvent, UserInput};
@@ -16,6 +17,9 @@ use eileen_sim::invariants::{
 };
 use eileen_sim::parts::{CALLBACK_MS, LOAD_MS};
 use eileen_sim::{BrainReply, Profile, World};
+
+#[cfg(test)]
+mod every_step;
 
 /// A world whose core took its first step and whose speech process is ready.
 fn world() -> World {
@@ -35,6 +39,7 @@ fn settle(world: &mut World, ms: u64) {
     for outcome in world.settle(ms) {
         assert_eq!(outcome.violation, None, "{}", outcome.line);
     }
+    assert_eq!(world.pending_violation(), None, "after the last step");
 }
 
 fn end_of_turn(world: &mut World, turn: TurnId, text: &str) {

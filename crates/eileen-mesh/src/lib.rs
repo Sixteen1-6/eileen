@@ -1,0 +1,88 @@
+//! Eileen's driver for Mesh (BUILD.md section 6.13, decisions D91 and D92): the daemon of
+//! `OpenHarness` in `mesh/`, run on each of the owner's computers, which starts and follows
+//! Claude Code, Codex and the other agents there. This crate is the only one that knows the
+//! daemon's local socket protocol, built so far without IO: its WebSocket ([`ws`]), frames
+//! ([`wire`]), the Mesh tools' requests and answers ([`ops`]) and a line's state ([`session`]).
+//! The socket, the supervised daemon, contract types, the MCP tools and `eileen mesh` come in M3.
+//!
+//! # Owns
+//!
+//! - The daemon's local socket protocol, version 1: the WebSocket under it ([`ws`]), every frame
+//!   ([`wire`]), each request the Mesh tools make with its typed answer ([`ops`]), and a line's
+//!   handshake, open requests, deadlines and end ([`session`]).
+//! - The `mesh_daemon_line` and `mesh_websocket` targets in `fuzz_entry`.
+//!
+//! # Does not own
+//!
+//! - Mesh's code itself (`mesh/`, the fork's `eileen` branch), the relay of D92
+//!   (`mesh/eileen/relay/`), vendor CLI flags (`eileen-harness`), starting processes
+//!   (`eileen-supervisor`), or the MCP plumbing (`eileen-mcp`).
+//!
+//! # Invariants
+//!
+//! - Every frame from the daemon is untrusted. A frame past [`wire::MAX_DAEMON_FRAME_BYTES`] is
+//!   refused before it is read, an id is 1 to [`wire::MAX_ID_BYTES`] bytes of printable ASCII, a
+//!   refusal's message is cut to [`wire::MAX_MESSAGE_BYTES`] at a character boundary, and every
+//!   list the parser reads is bounded; an answer stays JSON, bounded by the frame's size
+//!   (`wire::tests`, the `mesh_daemon_line` fuzz target).
+//! - A reply that names its request always settles it: a refusal whose code is unusable is
+//!   [`wire::UNREADABLE_ERROR`]. JSON `null` reads as an absent field (`wire::tests`).
+//! - A `connected` at a local protocol version other than [`wire::PROTOCOL_VERSION`] is refused,
+//!   and a pushed frame whose two agent ids differ is malformed (`wire::tests`).
+//! - Eileen selects a machine as a tool, never as a window, so the daemon never counts it as a
+//!   person looking, and never encodes a request past the daemon's limit (`wire::tests`).
+//! - The crate reads neither randomness nor the clock: request ids come from a counter, and
+//!   creation and input ids, the upgrade's nonce and the mask keys from bytes the caller draws.
+//! - A typed answer cuts every text, drops an id that does not fit and bounds every list
+//!   ([`ops::MAX_AGENTS`] and the rest); a request the daemon would refuse for its form is not
+//!   built (`ops::tests`, the fuzz target).
+//! - A start names no permission mode, and an answer never keys a permission prompt
+//!   (`allowPermissions` is false): permissions stay the person's, on that machine.
+//! - A line sends no request before `connected`, keeps at most [`session::MAX_OPEN_REQUESTS`] open,
+//!   settles a request only by a reply of its id and type, expires each at its deadline, and
+//!   fails every open request when it ends (`session::tests`).
+//! - The WebSocket takes only the answer to its own upgrade, a 101 with its accept value and no
+//!   extension; refuses a masked or reserved frame and a message past [`ws::MAX_MESSAGE_BYTES`]
+//!   from its header; and holds at most [`ws::MAX_UNREAD_BYTES`] (`ws::tests`, its fuzz target).
+//!
+//! # Boundaries
+//!
+//! - Called by `eileen-runtime` and `eileen-cli` once M3 wires them, by amendment.
+//! - May depend on `eileen-contracts`, `eileen-rt`, `eileen-stdx`, `eileen-supervisor`,
+//!   `eileen-trace` and `eileen-mcp`.
+//! - Must not depend on `eileen-core` or `eileen-harness`, nor on a `-win`, `-linux` or `-mac`
+//!   crate (check 15).
+//! - Wire types: the daemon's own JSON frames; only `eileen-contracts` types leave the crate
+//!   across a process (rule 10).
+//!
+//! # Testing
+//!
+//! - Fast command: `cargo xtask test -p eileen-mesh`.
+//! - Layers: unit tests shaped as upstream builds its frames, every byte prefix of each seed of
+//!   both targets, and `it::fuzz_corpus` on every OS. M3 adds two daemons paired by the relay.
+//!
+//! # Traps
+//!
+//! - A reply is matched by its `<type>_result` suffix and its id, never the id alone: an answer
+//!   to a question goes out, and comes back, under the question's own `requestId`.
+//! - A watch tells only names and states. What an agent wrote, its question's words included,
+//!   is read with a request, never from a pushed frame.
+//! - Upstream adds frame types often. An unknown type is [`wire::Frame::Other`] and an unknown
+//!   activity word [`wire::Activity::Unknown`], never an error; only a `_result` type is read
+//!   as a reply, and needs a `requestId`.
+//!
+//! # Logs and tracing
+//!
+//! - None yet; M3 logs each connection, refusal and reconnect, never a frame's text.
+//!
+//! # Do not change without a decision record
+//!
+//! - That only this crate knows the daemon's protocol (D91), and the local protocol version.
+
+#![forbid(unsafe_code)]
+
+pub mod fuzz_entry;
+pub mod ops;
+pub mod session;
+pub mod wire;
+pub mod ws;

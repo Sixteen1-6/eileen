@@ -13,8 +13,8 @@ use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE, Names, owner_changes};
 use eileen_platform::{PlatformError, ShellHost, ShellInputEvent, VirtualKey};
 use eileen_shell_linux::{BoundHotkey, DbusError, LinuxShell, LinuxShellEvent, ShortcutId};
 use tokio::sync::mpsc;
+use zbus::OwnedObjectPath;
 use zbus::fdo::RequestNameFlags;
-use zbus::zvariant::OwnedObjectPath;
 
 use crate::keep_awake::left;
 use crate::shell_host::{DESKTOP_ENTRY, Fakes, settings, shell_on};
@@ -390,7 +390,7 @@ fn a_portal_replaced_in_place_gets_the_set_bound_again_without_the_shortcuts_goi
     let bus = PrivateBus::start();
     let mut fakes = Fakes::new();
     let (fake, mut reports) = FakeShortcuts::new(Modes::GRANT);
-    let first_portal = fakes.shortcuts_with(&bus, fake, RequestNameFlags::AllowReplacement);
+    let first_portal = fakes.shortcuts_with(&bus, fake, RequestNameFlags::ALLOW_REPLACEMENT);
     let (sink, mut events) = events_sink();
     let shell = shell_on(&bus, DEFAULT_DEADLINE).with_events(sink);
     shell.register_hotkey("ctrl+alt+m", 1).unwrap();
@@ -413,7 +413,7 @@ fn a_portal_replaced_in_place_gets_the_set_bound_again_without_the_shortcuts_goi
     // `xdg-desktop-portal --replace`: the name goes straight from the first portal to the second,
     // in one owner change, and never has no owner.
     let (fake, mut new_reports) = FakeShortcuts::new(Modes::GRANT);
-    let second_portal = fakes.shortcuts_with(&bus, fake, RequestNameFlags::ReplaceExisting);
+    let second_portal = fakes.shortcuts_with(&bus, fake, RequestNameFlags::REPLACE_EXISTING);
     let up = Some(ShellInputEvent::DictationKey(KeyEdge::Up));
     assert_eq!(input.blocking_recv(), up, "the held key is released as its portal goes");
     let again = bind_of(&mut new_reports, 2);

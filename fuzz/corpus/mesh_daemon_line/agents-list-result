@@ -1,0 +1,1 @@
+{"type":"agents_list_result","payload":{"requestId":"eileen-1","agents":[{"id":"a-7f3","name":"check","engine":"claude","cwd":"/home/u/harnesses/check","activity":{"state":"idle"}}]}}

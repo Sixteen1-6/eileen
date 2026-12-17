@@ -308,12 +308,12 @@ fn matching_paren(code: &str, open: usize) -> usize {
 }
 
 /// Whether the whole file is test code: an integration test or a test module's own file.
-fn is_test_file(path: &str) -> bool {
+pub(super) fn is_test_file(path: &str) -> bool {
     path.starts_with("tests/") || path.contains("/tests/") || path.ends_with("/tests.rs")
 }
 
 /// The byte ranges of `#[cfg(test)] mod name { ... }` blocks.
-fn test_blocks(code: &str) -> Vec<(usize, usize)> {
+pub(super) fn test_blocks(code: &str) -> Vec<(usize, usize)> {
     let mut blocks = Vec::new();
     for at in find_word(code, "cfg(test)") {
         let rest = code.get(at..).unwrap_or_default();

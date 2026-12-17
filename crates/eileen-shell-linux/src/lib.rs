@@ -3,12 +3,12 @@
 //!
 //! # Owns
 //!
-//! - The machine's facts, load and memory: the processor and its core classes, memory totals, GPUs
-//!   and NPUs, the data folder's volume ([`default_data_dir`]), the OS, power and monitors, read
-//!   under a [`SysRoot`] in the shapes of [`facts`]; the power facts over D-Bus ([`LinuxPower`],
-//!   [`PowerChanges`]); the zone's offsets from `/etc/localtime` ([`zone`]); and `SystemMemory`
-//!   for [`LinuxSystemMemory`]: available memory, commit headroom under Linux's overcommit policy,
-//!   the major-fault paging rate and the largest process outside Eileen's tree.
+//! - `MachineProbe` for [`LinuxMachineProbe`]: the processor and its core classes, memory totals,
+//!   GPUs and NPUs, the data folder's volume ([`default_data_dir`]), the OS, power and monitors,
+//!   read under a [`SysRoot`] within the caller's deadline; the load; the power facts over D-Bus
+//!   ([`LinuxPower`]), whose changes ([`PowerChanges`]) `watch` reports as [`MachineChanges`]; the
+//!   zone's offsets from `/etc/localtime` ([`zone`]); `SystemMemory` for [`LinuxSystemMemory`]:
+//!   available memory, commit headroom, major faults and the largest process outside Eileen's tree.
 //! - `PathProbe` for [`LinuxPathProbe`]: paths as Linux writes them (absolute, from `/`), where
 //!   the trait's docs say Windows', walked from `/` one component at a time, with the mount rules
 //!   of `/proc/self/mountinfo` and a file's names across the mounts of its file system.
@@ -21,12 +21,11 @@
 //!
 //! # Does not own
 //!
-//! - The traits (`eileen-platform`, WP0) and the facts' final home, `eileen-contracts::machine`,
-//!   for which `MachineProbe`'s implementation waits and which [`facts`] will then re-export.
+//! - The traits (`eileen-platform`, WP0) and the facts' shapes (`eileen-contracts::machine`).
 //! - The plan that reads the facts (`eileen_core::fit`, WP1); the runtime's sampler and path
 //!   classifier (WP2); the build guard's memory readings (WP0); the audio endpoints.
-//! - D-Bus plumbing and bounded reads: [`DbusError`] (re-exported), the buses and the bridge, name
-//!   owners, portal requests, the stream helpers and `bounded` are `eileen-dbus-linux`'s.
+//! - D-Bus plumbing and the path probe's bounded reads: [`DbusError`] (re-exported), the buses, the
+//!   bridge, name owners, portal requests, stream helpers and `bounded` are `eileen-dbus-linux`'s.
 //!
 //! # Invariants
 //!
@@ -47,7 +46,7 @@
 //!
 //! # Boundaries
 //!
-//! - May depend on `eileen-platform`, `eileen-contracts` (text wrappers, `Toast`, `WallTime`),
+//! - May depend on `eileen-platform`, `eileen-contracts` (the facts, `Toast`, `WallTime`),
 //!   `eileen-dbus-linux` (D-Bus, the bridge, bounded reads), `eileen-stdx` (the clock), `zbus`,
 //!   `tokio` (the portal's deadline, the holder tasks), `rustix` (`statvfs`, open flags, `openat2`,
 //!   `statx`, `readlinkat`) and `thiserror`. Only Linux's composition root and the fuzz workspace
@@ -56,18 +55,19 @@
 //! # Testing
 //!
 //! - Fast command: `cargo nextest run -p eileen-shell-linux`.
-//! - Layers: unit and property tests of each parser and rule (zone files in `tests/fixtures/`);
-//!   the fuzz targets of `fuzz_entry`, whose seed corpora replay as tests; six fixture machines,
-//!   live tests of this machine, and the autostart entry, the zone and the path probe (with
-//!   recorded `mountinfo`) over real trees a guard removes. D-Bus clients run against fakes on
-//!   `eileen-dbus-linux`'s private bus (feature `private-bus`, tests only) in tokio's paused time,
-//!   and [`LinuxShell`] over `Bridge::on_private_bus` and the desktop lane's real buses.
+//! - Layers: unit and property tests of each parser and rule (zone files in `tests/fixtures/`); the
+//!   fuzz targets of `fuzz_entry`, whose seed corpora replay as tests; nine fixture machines (WP0's
+//!   three), live tests of this machine, and the autostart entry, the zone and the path probe (with
+//!   recorded `mountinfo`) over real trees a guard removes. D-Bus clients run on fakes on
+//!   `eileen-dbus-linux`'s private bus (feature `private-bus`, tests only) in paused time, and
+//!   [`LinuxShell`] and the probe's `watch` over `Bridge::on_private_bus`; the desktop lane runs
+//!   both on real buses and times the facts against 200 ms.
 //! - A bug here starts as a machine panel line or spoken hour the PC does not explain, a call the
 //!   desktop does not honour, or a path classified under a name the kernel does not give it.
 //!
 //! # Traps
 //!
-//! - Each module's doc keeps its traps (`host`'s for `ShellHost`, `paths`'s for the probe).
+//! - Each module's doc keeps its traps (`host`'s for `ShellHost`, `paths`'s for `PathProbe`).
 //!
 //! # Logs and tracing
 //!
@@ -84,15 +84,16 @@
 
 mod adapters;
 mod autostart;
+mod bounded;
 mod cpu;
 mod disk;
 mod error;
-pub mod facts;
 #[doc(hidden)]
 pub mod fuzz_entry;
 mod host;
 mod keep_awake;
 mod load;
+mod machine_changes;
 mod memory;
 mod monitors;
 mod notifications;
@@ -118,6 +119,7 @@ pub use host::{
     SETTLE, ShortcutId, ShortcutNames,
 };
 pub use keep_awake::{DesktopHolder, LinuxPowerRequest};
+pub use machine_changes::MachineChanges;
 pub use notifications::{
     NotificationCapabilities, NotificationCloseReason, NotificationEvent, NotificationEvents,
     NotificationId, NotificationServer, NotificationServerInfo, Notifier, NotifierSettings,

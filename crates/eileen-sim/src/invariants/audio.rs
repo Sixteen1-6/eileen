@@ -494,6 +494,15 @@ impl CallWatch {
         })
     }
 
+    /// The core restarted: the turns it heard and whether its replay could hold call audio
+    /// went with it, and only whether another app uses the microphone stays.
+    pub(crate) const fn core_restarted(&mut self) {
+        self.replay_may_include_call = false;
+        self.open = None;
+        self.private = None;
+        self.final_call = None;
+    }
+
     pub(crate) fn input(&mut self, input: &Input) {
         self.final_call = None;
         if let Input::Activity(ActivityEvent::MicInUseElsewhere(taken)) = input {
@@ -579,7 +588,8 @@ pub struct MuteWatch {
     capture: bool,
     /// Whether another app uses the microphone.
     elsewhere: bool,
-    /// When the user asked for a mute that capture has not yet followed.
+    /// Since when capture is owed off for the mute the user asked for: from the ask, or from a
+    /// core restart while that mute holds, until capture follows.
     capture_owed: Option<u64>,
 }
 
@@ -602,22 +612,32 @@ impl MuteWatch {
         Err(Violation::new(Self::N, Self::NAME, format!("{what} at {at_ms} ms while {why}")))
     }
 
-    /// It is `now_ms`: a mute the user asked for more than [`CAPTURE_STOPS_MS`] ago, with the
-    /// microphone still captured, is a violation.
+    /// It is `now_ms`: capture owed off for the user's mute more than [`CAPTURE_STOPS_MS`] ago,
+    /// with the microphone still captured, is a violation.
     pub fn by(&self, now_ms: u64) -> Result<(), Violation> {
-        if let Some(asked) = self.capture_owed
-            && now_ms.saturating_sub(asked) > CAPTURE_STOPS_MS
+        if let Some(owed) = self.capture_owed
+            && now_ms.saturating_sub(owed) > CAPTURE_STOPS_MS
         {
             return Err(Violation::new(
                 Self::N,
                 Self::NAME,
                 format!(
-                    "the mute asked for at {asked} ms had not stopped capture by {now_ms} ms, \
-                     over {CAPTURE_STOPS_MS} ms later"
+                    "capture, owed off for the user's mute since {owed} ms, was still on at \
+                     {now_ms} ms, over {CAPTURE_STOPS_MS} ms later"
                 ),
             ));
         }
         Ok(())
+    }
+
+    /// The core restarted at `now_ms` from a snapshot that holds `muted`, with a new playback
+    /// device, which captures: the new core holds that mute as announced, while the mute the
+    /// user last asked for and another app's use of the microphone stay. A mute the user asked
+    /// for owes capture off again, from `now_ms` unless it was already owed.
+    pub(crate) fn core_restarted(&mut self, now_ms: u64, muted: bool) {
+        self.mute.announced = muted;
+        self.capture = true;
+        self.capture_owed = self.mute.asked.then(|| self.capture_owed.unwrap_or(now_ms));
     }
 
     /// The user asked to mute (`true`) or to unmute.

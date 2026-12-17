@@ -44,8 +44,8 @@ pub struct Profile {
     pub bus_subscriber_capacity: u32,
     /// How many events the slow subscriber takes off its queue per step.
     pub bus_subscriber_drain: u32,
-    /// The chance, in percent, that a voice input drawn while Eileen speaks is a barge-in
-    /// window rather than the next event of the user's turn.
+    /// The chance, in percent, that a voice input drawn while Eileen speaks and the user is
+    /// silent starts speech over her, whose barge-in windows then come every 32 ms.
     pub barge_in_pct: u8,
     /// Other audio (a video, music) is playing when the run starts.
     #[serde(default)]
