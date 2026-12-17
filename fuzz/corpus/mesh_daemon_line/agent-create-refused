@@ -1,0 +1,1 @@
+{"type":"agent_create_result","payload":{"requestId":"eileen-2","error":"SPAWN_LIMIT","reason":"OPEN_LIMIT","message":"At most 8 of yours at once."}}

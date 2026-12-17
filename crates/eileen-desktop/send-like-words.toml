@@ -1,0 +1,77 @@
+# Words that make invoking or clicking a control tier 2 when its name or automation id reads one
+# of them (BUILD.md section 2.6): Send, Delete, Buy, Pay, Submit, Publish, Install, Place order,
+# Checkout, Confirm, Transfer, Post, Share, Allow, Authorize, Accept and Uninstall, with their
+# forms in the languages Windows ships most. Data, maintained by WP5, compiled into
+# `eileen-desktop` and read by `eileen_desktop::send_like`, whose doc gives the matching rules.
+#
+# One key per language (a BCP 47 tag in lower case). A phrase of several words matches with its
+# words in order, at most two other words between each pair ("Place your order"). A word in
+# Chinese, Japanese or Korean script matches anywhere in the name, since those names need not
+# put spaces between words. Inflected forms that buttons use ("J'accepte", "Betaal nu") are
+# listed beside the dictionary forms. Korean "확인" is left out: it labels the OK button of every
+# dialog, and "확정" stands for Confirm instead.
+
+en = [
+    "send", "delete", "buy", "pay", "submit", "publish", "install", "place order", "checkout",
+    "check out", "confirm", "transfer", "post", "share", "allow", "authorize", "authorise",
+    "accept", "uninstall",
+]
+de = [
+    "senden", "absenden", "löschen", "kaufen", "bezahlen", "zahlen", "einreichen",
+    "veröffentlichen", "installieren", "bestellen", "zur kasse", "bestätigen", "überweisen",
+    "posten", "teilen", "freigeben", "zulassen", "erlauben", "autorisieren", "akzeptieren",
+    "annehmen", "deinstallieren", "bestellung aufgeben",
+]
+fr = [
+    "envoyer", "supprimer", "acheter", "payer", "soumettre", "valider", "publier", "installer",
+    "commander", "passer commande", "confirmer", "transférer", "virement", "poster", "partager",
+    "autoriser", "accepter", "accepte", "désinstaller",
+]
+es = [
+    "enviar", "eliminar", "borrar", "comprar", "pagar", "publicar", "instalar",
+    "realizar pedido", "hacer pedido", "tramitar pedido", "confirmar", "transferir",
+    "compartir", "permitir", "autorizar", "aceptar", "acepto", "desinstalar",
+]
+it = [
+    "invia", "elimina", "cancella", "acquista", "compra", "paga", "pubblica", "installa",
+    "ordina", "effettua ordine", "conferma", "trasferisci", "bonifico", "condividi", "consenti",
+    "autorizza", "accetta", "accetto", "disinstalla",
+]
+pt = [
+    "enviar", "excluir", "apagar", "eliminar", "comprar", "pagar", "publicar", "postar",
+    "instalar", "fazer pedido", "finalizar pedido", "finalizar compra", "confirmar",
+    "transferir", "compartilhar", "partilhar", "permitir", "autorizar", "aceitar", "aceito",
+    "desinstalar",
+]
+nl = [
+    "verzenden", "versturen", "verstuur", "verwijderen", "verwijder", "kopen", "koop",
+    "betalen", "betaal", "indienen", "publiceren", "installeren", "bestellen", "bestel",
+    "afrekenen", "bevestigen", "bevestig", "overmaken", "plaatsen", "delen", "toestaan",
+    "autoriseren", "accepteren", "accepteer", "de-installeren",
+]
+pl = [
+    "wyślij", "usuń", "kup", "kupuję", "zapłać", "płacę", "prześlij", "opublikuj", "zainstaluj",
+    "zamów", "zamawiam", "złóż zamówienie", "do kasy", "potwierdź", "przelej", "udostępnij",
+    "zezwól", "autoryzuj", "akceptuj", "akceptuję", "zaakceptuj", "odinstaluj",
+]
+ru = [
+    "отправить", "удалить", "купить", "оплатить", "опубликовать", "установить", "заказать",
+    "оформить заказ", "подтвердить", "перевести", "поделиться", "разрешить", "авторизовать",
+    "принять",
+]
+ja = [
+    "送信", "削除", "購入", "支払", "決済", "提出", "投稿", "公開", "インストール", "注文", "確定",
+    "確認", "振込", "振り込", "送金", "共有", "許可", "承認", "同意", "アンインストール",
+]
+zh-hans = [
+    "发送", "删除", "购买", "支付", "付款", "提交", "发布", "安装", "下单", "结算", "确认", "转账",
+    "分享", "共享", "允许", "授权", "接受", "卸载",
+]
+zh-hant = [
+    "傳送", "發送", "送出", "刪除", "購買", "付款", "支付", "提交", "發佈", "發布", "安裝", "下單",
+    "結帳", "確認", "轉帳", "分享", "共用", "允許", "授權", "接受", "解除安裝",
+]
+ko = [
+    "보내기", "전송", "삭제", "구매", "구입", "결제", "지불", "제출", "게시", "설치", "주문", "확정",
+    "이체", "송금", "공유", "허용", "승인", "수락", "동의", "제거",
+]

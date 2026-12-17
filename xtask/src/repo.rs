@@ -6,8 +6,16 @@
 pub(crate) mod mem;
 
 use std::fmt;
+use std::fs::File;
+use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use eileen_buildguard::clock::{Clock, RealClock};
+
+const GIT_TIMEOUT_MS: u64 = 30_000;
 
 /// The environment variables git exports to hooks that would point a git command at another
 /// repository than the one `-C` names. Every git command xtask starts removes them, so a run
@@ -99,6 +107,21 @@ impl GitRepo {
         &self.base
     }
 
+    /// The content of a file at the base commit, or `None` when it does not exist there.
+    pub(crate) fn read_base(&self, path: &str) -> Result<Option<String>, RepoError> {
+        self.read_at(&self.base, path)
+    }
+
+    fn read_at(&self, commit: &str, path: &str) -> Result<Option<String>, RepoError> {
+        let object = format!("{commit}:{path}");
+        let exists = self.git(&["cat-file", "-e", &object])?;
+        if !exists.status.success() {
+            return Ok(None);
+        }
+        let output = self.git_ok(&["cat-file", "blob", &object], &[0])?;
+        Ok(Some(stdout_text(&output).replace("\r\n", "\n")))
+    }
+
     fn resolve(&self, rev: &str, role: &str) -> Result<String, RepoError> {
         let spec = format!("{rev}^{{commit}}");
         let output = self.git(&["rev-parse", "--verify", "--quiet", spec.as_str()])?;
@@ -127,7 +150,9 @@ impl GitRepo {
     }
 
     fn git(&self, args: &[&str]) -> Result<Output, RepoError> {
-        self.command(args).output().map_err(|error| RepoError(format!("cannot run git: {error}")))
+        let subcommand = args.first().copied().unwrap_or_default();
+        git_output(&mut self.command(args))
+            .map_err(|error| RepoError(format!("cannot run git {subcommand}: {error}")))
     }
 
     /// Runs git and fails unless it exits with one of `ok_codes`.
@@ -148,15 +173,80 @@ impl GitRepo {
     }
 }
 
+fn git_output(command: &mut Command) -> io::Result<Output> {
+    bounded_output(command, GIT_TIMEOUT_MS)
+}
+
+/// Run a command to its end within `timeout_ms`, killing it past that. A patch can fill a
+/// pipe before git exits, so both streams go to unlinked files: polling the child never
+/// blocks on a write or on a helper holding a pipe open. Portable where `timeout(1)` is not:
+/// the macOS runner has none.
+pub(crate) fn bounded_output(command: &mut Command, timeout_ms: u64) -> io::Result<Output> {
+    let stdout = capture_file()?;
+    let stderr = capture_file()?;
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(stdout.try_clone()?)
+        .stderr(stderr.try_clone()?)
+        .spawn()?;
+    let status = wait_for_git(&mut child, &RealClock, timeout_ms)?;
+    Ok(Output { status, stdout: captured(stdout)?, stderr: captured(stderr)? })
+}
+
+fn capture_file() -> io::Result<File> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("eileen-git-{}-{id}", std::process::id()));
+    let mut options = File::options();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.read(true).write(true).create_new(true).open(&path)?;
+    std::fs::remove_file(path)?;
+    Ok(file)
+}
+
+fn captured(mut file: File) -> io::Result<Vec<u8>> {
+    // A helper that outlives git must not extend the read by continuing to write.
+    let length = file.metadata()?.len();
+    file.rewind()?;
+    let mut bytes = Vec::new();
+    file.take(length).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Even a local diff may have to fetch missing blobs in a partial clone.
+fn wait_for_git(child: &mut Child, clock: &dyn Clock, timeout_ms: u64) -> io::Result<ExitStatus> {
+    let result = poll_git(child, clock, timeout_ms);
+    if result.is_err() {
+        // Reap with a separate deadline even if git exited while we were killing it.
+        let killed = child.kill();
+        let reaped = poll_git(child, &RealClock, 2_000);
+        killed?;
+        reaped?;
+    }
+    result
+}
+
+fn poll_git(child: &mut Child, clock: &dyn Clock, timeout_ms: u64) -> io::Result<ExitStatus> {
+    let deadline = clock.mono_ms().saturating_add(timeout_ms);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        let remaining = deadline.saturating_sub(clock.mono_ms());
+        if remaining == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("timed out after {timeout_ms} ms"),
+            ));
+        }
+        clock.sleep(Duration::from_millis(remaining.min(5)));
+    }
+}
+
 impl Repo for GitRepo {
     fn read_head(&self, path: &str) -> Result<Option<String>, RepoError> {
-        let object = format!("{}:{path}", self.head);
-        let exists = self.git(&["cat-file", "-e", &object])?;
-        if !exists.status.success() {
-            return Ok(None);
-        }
-        let output = self.git_ok(&["cat-file", "blob", &object], &[0])?;
-        Ok(Some(stdout_text(&output).replace("\r\n", "\n")))
+        self.read_at(&self.head, path)
     }
 
     fn list_dirs_head(&self, dir: &str) -> Result<Vec<String>, RepoError> {
@@ -336,7 +426,7 @@ mod tests {
     #[test]
     fn a_path_that_is_not_utf8_is_an_error_not_a_shifted_pair() {
         let output = Output {
-            status: std::process::ExitStatus::default(),
+            status: ExitStatus::default(),
             stdout: b"A\0bad-\xff.rs\0M\0crates/x/src/lib.rs\0".to_vec(),
             stderr: Vec::new(),
         };
@@ -367,6 +457,39 @@ mod tests {
             command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
         assert!(args.iter().any(|arg| arg == "log.showSignature=false"), "{args:?}");
         assert!(args.iter().any(|arg| arg == "color.ui=never"), "{args:?}");
+    }
+
+    #[test]
+    fn a_stalled_git_is_killed_and_reaped_at_the_deadline() {
+        use eileen_buildguard::clock::ManualClock;
+
+        let repo = GitRepo { root: PathBuf::from("."), base: String::new(), head: String::new() };
+        // Git cannot finish hashing until we close its input. Keep the writer open throughout.
+        let mut child = repo
+            .command(&["hash-object", "--stdin"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("git starts");
+        let clock = ManualClock::new(0);
+        let error =
+            wait_for_git(&mut child, &clock, GIT_TIMEOUT_MS).expect_err("the input never ends");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(clock.mono_ms(), GIT_TIMEOUT_MS);
+        let status = child.try_wait().expect("read exit status").expect("git has exited");
+        assert!(!status.success(), "git was terminated before it could finish");
+    }
+
+    #[test]
+    fn a_patch_larger_than_a_pipe_reaches_the_checker() {
+        let git = ScratchGit::new("large-patch");
+        git.write("docs/PLAYBOOK.md", "Old practice.\n");
+        git.commit("Start");
+        git.write("docs/PLAYBOOK.md", &"New practice.\n".repeat(20_000));
+        git.commit("Change the playbook");
+        let repo = GitRepo::open(git.path(), "HEAD^", "HEAD").expect("both revisions resolve");
+        let diff = repo.file_diff("docs/PLAYBOOK.md").expect("the full patch is available");
+        assert_eq!(diff.lines.len(), 20_001);
+        assert_eq!(diff.added_at.last(), Some(&20_000));
     }
 
     #[test]

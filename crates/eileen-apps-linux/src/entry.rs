@@ -5,8 +5,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use eileen_contracts::ids::Personal;
+use eileen_dbus_linux::keyfile::{KeyFile, Line, list, localized, unescape};
 
-use crate::keyfile::{KeyFile, Line, list, localized, unescape};
 use crate::{AppKind, Session};
 
 /// An application's desktop entry, as the index keeps it.

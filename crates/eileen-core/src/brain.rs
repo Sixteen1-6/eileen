@@ -1,0 +1,394 @@
+//! One brain turn at a time (BUILD.md sections 2.2 step 6 and 2.3): the Routed earcon at once,
+//! one `BrainCmd::Turn` to the primary slot with the transcript and any heard prefix, the
+//! streamed text cut into clauses and spoken as one utterance, and `TurnDone`. Text is accepted
+//! only for the turn in flight and from the instance it was sent to. A reply Eileen cannot say
+//! aloud, because of a call, mute, a speech outage or the speech process making no clause
+//! of it, is shown on the HUD from there to its end (section 6.3); a reply muted while Eileen
+//! speaks it goes on there from what the user had not heard.
+//!
+//! The core keeps the authority it sent each turn with: a job starts only from the turn in
+//! flight and with that authority, never with what a tool call claims (section 2.3). If a new
+//! turn carries forward an unanswered request, it takes the weaker authority of the two, so an
+//! `eileen say` request never rides on a later spoken turn's authority (section 2.12). Words
+//! heard on a call go to the brain once and are never carried forward (section 2.8).
+
+use eileen_contracts::bus::{CancelSource, SpeakCause};
+use eileen_contracts::config::{Humor, Verbosity};
+use eileen_contracts::core_io::{AudioCmd, Earcon, Effect};
+use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot};
+use eileen_contracts::ids::{JobId, SpeakId, TurnId};
+use eileen_contracts::jobs::{Depth, TurnAuthority};
+
+use crate::clauses::Cutter;
+use crate::route::Routed;
+use crate::speech::{AfterStop, Owner};
+use crate::{Core, Cx, turn_ctx};
+
+/// What Eileen says when a brain turn fails before she said anything.
+const NO_ANSWER: &str = "Sorry, I could not get an answer to that.";
+
+/// The brain as the core sees it.
+#[derive(Debug, Default)]
+pub(crate) struct Brain {
+    /// The primary instance, from its `Ready`.
+    instance: Option<u32>,
+    live: Option<Live>,
+}
+
+/// The core keeps no words from a call, even for a job override or a replacement turn. A call
+/// turn holds its words only while it waits for a stop report, and drops them once sent.
+#[derive(Debug)]
+enum Transcript {
+    DuringCall { unsent: Option<String> },
+    Words(String),
+}
+
+/// A brain turn. Only a turn already sent is installed in `Brain::live`.
+#[derive(Debug)]
+pub(crate) struct Live {
+    pub(crate) turn: TurnId,
+    /// The instance the turn was sent to; the first to answer when none was ready.
+    instance: Option<u32>,
+    /// The authority the core sent the turn with.
+    authority: TurnAuthority,
+    /// Who a cancel or reroute the turn asks for is recorded as; `None` refuses it.
+    by: Option<CancelSource>,
+    transcript: Transcript,
+    /// The depth the user's words set, an L1 override such as "think hard about this".
+    depth: Option<Depth>,
+    /// The job just announced when the user spoke, even if the brain answers later.
+    announced: Option<JobId>,
+    cutter: Cutter,
+    /// The reply's utterance, once it started.
+    speak: Option<SpeakId>,
+    /// The reply was stopped: nothing more of it is spoken or shown.
+    silenced: bool,
+    /// The reply goes to the HUD's line from here to its end.
+    on_hud: bool,
+}
+
+impl Brain {
+    /// The turn in flight and the authority the core sent it with.
+    pub(crate) fn live_turn(&self) -> Option<(TurnId, TurnAuthority)> {
+        self.live.as_ref().map(|live| (live.turn, live.authority))
+    }
+
+    /// Who a cancel asked for by the turn in flight is recorded as, from its source; `None` when
+    /// no turn is in flight or its source cannot cancel.
+    pub(crate) fn live_cancel_by(&self) -> Option<CancelSource> {
+        self.live.as_ref().and_then(|live| live.by)
+    }
+
+    /// Only the dispatching turn's fast reply can be replaced, before its first clause.
+    pub(crate) fn pending_reply(&self, turn: TurnId) -> bool {
+        self.live.as_ref().is_some_and(|live| {
+            live.turn == turn && live.speak.is_none() && !live.on_hud && !live.silenced
+        })
+    }
+
+    /// The user's words the turn in flight holds, for an override it passes on.
+    pub(crate) fn live_words(&self) -> Option<&str> {
+        match &self.live.as_ref()?.transcript {
+            Transcript::Words(words) => Some(words),
+            Transcript::DuringCall { .. } => None,
+        }
+    }
+
+    /// The depth the user's words set for the turn in flight (its L1 override), which a
+    /// dispatch at that depth passes on as the user's.
+    pub(crate) fn live_depth(&self) -> Option<Depth> {
+        self.live.as_ref().and_then(|live| live.depth)
+    }
+
+    /// A slow `jobs_control` call still belongs to the turn's follow-up window.
+    pub(crate) fn live_announced(&self) -> Option<JobId> {
+        self.live.as_ref().and_then(|live| live.announced)
+    }
+}
+
+impl Core {
+    /// Whether the brain request in flight, or the one waiting for a stop report, came from a
+    /// call, even if the call has ended.
+    pub(crate) fn brain_during_call(&self) -> bool {
+        let waiting = match &self.after_stop {
+            Some(AfterStop::Brain(live)) => Some(live),
+            _ => None,
+        };
+        self.brain
+            .live
+            .as_ref()
+            .or(waiting)
+            .is_some_and(|live| matches!(live.transcript, Transcript::DuringCall { .. }))
+    }
+
+    /// Sends `turn` to the primary brain, with the depth the user's words set, if any. A turn
+    /// still in flight is interrupted, and when it had not answered yet and kept its transcript
+    /// the new turn holds both utterances, with the weaker authority, either one's depth, the
+    /// job the first utterance referred to, and the newer one's cancel source if both had one.
+    pub(crate) fn send_brain_turn(
+        &mut self,
+        cx: &mut Cx<'_>,
+        routed: Routed<'_>,
+        depth: Option<Depth>,
+    ) {
+        let Routed { turn, text, authority, during_call, by } = routed;
+        let unanswered = self.interrupt_reply(cx).filter(|old| old.speak.is_none() && !old.on_hud);
+        // `Ambient` orders after `Addressed`, so the larger is the weaker. A part whose source
+        // cannot cancel keeps the merged turn from cancelling, as the weaker authority wins.
+        let (words, authority, by, depth, announced) = if let Some(old) = unanswered
+            && let Transcript::Words(first) = old.transcript
+        {
+            (
+                format!("{first} {text}"),
+                old.authority.max(authority),
+                old.by.and(by),
+                depth.or(old.depth),
+                old.announced,
+            )
+        } else {
+            (text.to_owned(), authority, by, depth, self.announced(cx.now))
+        };
+        if during_call || self.turns.mic_in_use_elsewhere() {
+            self.hud.clear();
+        } else if self.turns.audio_allowed() {
+            cx.push(turn_ctx(turn), Effect::Audio(AudioCmd::Earcon(Earcon::Routed)));
+        }
+        self.turns.think(turn);
+        let next = Live {
+            turn,
+            instance: None,
+            authority,
+            by,
+            transcript: if during_call {
+                Transcript::DuringCall { unsent: Some(words) }
+            } else {
+                Transcript::Words(words)
+            },
+            depth,
+            announced,
+            cutter: Cutter::default(),
+            speak: None,
+            silenced: false,
+            on_hud: false,
+        };
+        if self.turns.waiting_for_stop() {
+            self.after_stop = Some(AfterStop::Brain(next));
+        } else {
+            self.start_brain_turn(cx, next);
+        }
+    }
+
+    /// Only now is the prefix final and the turn allowed to receive text or request a job.
+    pub(crate) fn start_brain_turn(&mut self, cx: &mut Cx<'_>, mut next: Live) {
+        let heard = self.turns.take_heard();
+        let message = match &mut next.transcript {
+            Transcript::Words(words) => self.message(words, heard.as_deref()),
+            // Sent once, then forgotten.
+            Transcript::DuringCall { unsent } => {
+                self.message(&unsent.take().unwrap_or_default(), heard.as_deref())
+            }
+        };
+        let Live { turn, authority, .. } = next;
+        let turn_cmd = BrainCmd::Turn { slot: BrainSlot::Primary, turn, message, authority };
+        cx.push(turn_ctx(turn), Effect::Brain(turn_cmd));
+        self.spans.open_brain(turn);
+        next.instance = self.brain.instance;
+        self.brain.live = Some(next);
+    }
+
+    /// An unsent turn can still be merged, but has no brain process to interrupt.
+    pub(crate) fn interrupt_reply(&mut self, cx: &mut Cx<'_>) -> Option<Live> {
+        if let Some(waiting) = self.after_stop.take() {
+            self.spans.close_turn_if_done(waiting.turn());
+            if let AfterStop::Brain(old) = waiting {
+                self.turns.thought(old.turn);
+                return Some(old);
+            }
+            return None;
+        }
+        self.interrupt_brain(cx)
+    }
+
+    /// Interrupts the turn already sent to the brain. A request waiting for a stop report
+    /// is a newer one and keeps its place.
+    pub(crate) fn interrupt_brain(&mut self, cx: &mut Cx<'_>) -> Option<Live> {
+        let old = self.brain.live.take()?;
+        let interrupt = BrainCmd::Interrupt { slot: BrainSlot::Primary };
+        cx.push(turn_ctx(old.turn), Effect::Brain(interrupt));
+        self.turns.thought(old.turn);
+        self.spans.close_brain(old.turn);
+        Some(old)
+    }
+
+    /// The turn's message: the `[assistant]` block from settings, then `[heard]` with the
+    /// transcript and, after a barge-in, the exact prefix the user heard.
+    fn message(&self, transcript: &str, heard: Option<&str>) -> String {
+        let assistant = &self.config.config.assistant;
+        let mut first = format!(
+            "[assistant] name {}; verbosity {}; humor {}",
+            assistant.name,
+            verbosity_word(assistant.verbosity),
+            humor_word(assistant.humor)
+        );
+        if !assistant.personality.is_empty() {
+            first.push_str("; personality \"");
+            first.push_str(&assistant.personality);
+            first.push('"');
+        }
+        let mut lines = vec![first, format!("[heard] {transcript}")];
+        if let Some(heard) = heard {
+            lines.push(format!("        [interrupted] they heard: \"{heard}\""));
+        }
+        lines.join("\n")
+    }
+
+    /// From the brain driver.
+    pub(crate) fn brain_event(&mut self, cx: &mut Cx<'_>, event: BrainEvent) {
+        match event {
+            BrainEvent::Ready { which, instance, .. } => {
+                if which == BrainSlot::Primary {
+                    self.brain.instance = Some(instance);
+                }
+            }
+            BrainEvent::TextDelta { instance, turn, text } => {
+                if self.accepts(instance, turn) {
+                    let clauses = self.brain.live.as_mut().map(|live| live.cutter.push(text.get()));
+                    self.reply(cx, clauses.unwrap_or_default(), false);
+                }
+            }
+            BrainEvent::TurnDone { instance, turn, is_error, .. } => {
+                if self.accepts(instance, turn) {
+                    self.brain_done(cx, turn, is_error);
+                }
+            }
+            BrainEvent::Exited { which, instance, .. } => {
+                if which == BrainSlot::Primary && self.brain.instance == Some(instance) {
+                    self.brain.instance = None;
+                }
+                let turn = self.brain.live.as_ref().map(|live| live.turn);
+                if let Some(turn) = turn
+                    && self.accepts(instance, turn)
+                {
+                    self.brain_done(cx, turn, true);
+                }
+            }
+            BrainEvent::RateLimit(usage) => self.plan_usage = usage,
+        }
+    }
+
+    /// Whether text for `turn` from `instance` belongs to the turn in flight.
+    fn accepts(&mut self, instance: u32, turn: TurnId) -> bool {
+        let Some(live) = self.brain.live.as_mut().filter(|live| live.turn == turn) else {
+            return false;
+        };
+        if let Some(sent) = live.instance {
+            return sent == instance;
+        }
+        live.instance = Some(instance);
+        true
+    }
+
+    /// The turn ended: the last clause is spoken and the reply closed.
+    fn brain_done(&mut self, cx: &mut Cx<'_>, turn: TurnId, is_error: bool) {
+        let rest = self.brain.live.as_mut().and_then(|live| live.cutter.finish());
+        let answered =
+            self.brain.live.as_ref().is_some_and(|live| live.speak.is_some() || live.on_hud);
+        let mut clauses: Vec<String> = rest.into_iter().collect();
+        if is_error && !answered && clauses.is_empty() {
+            clauses.push(NO_ANSWER.to_owned());
+        }
+        self.reply(cx, clauses, true);
+        self.brain.live = None;
+        self.turns.thought(turn);
+        self.spans.close_brain(turn);
+    }
+
+    /// Speaks clauses of the reply: the first starts its utterance, the rest are added to it.
+    /// While Eileen cannot speak they go to the HUD's line instead: a new line at the first, and
+    /// added to it after.
+    fn reply(&mut self, cx: &mut Cx<'_>, clauses: Vec<String>, close: bool) {
+        let can_speak = self.can_speak();
+        let Some(live) = self.brain.live.as_mut() else { return };
+        let (turn, speak) = (live.turn, live.speak);
+        if live.silenced {
+            return;
+        }
+        // The first complete clause can arrive after the call.
+        if live.on_hud || !can_speak || matches!(live.transcript, Transcript::DuringCall { .. }) {
+            let text = clauses.join(" ");
+            if text.trim().is_empty() {
+                return;
+            }
+            let owner = Owner::turn(turn);
+            if live.on_hud {
+                self.hud.append(owner, &text);
+            } else {
+                live.on_hud = true;
+                self.hud.show(owner, &text);
+            }
+            return;
+        }
+        match speak {
+            Some(speak) if self.turns.speaking() == Some(speak) => {
+                let voice = self.voice_for(SpeakCause::Reply);
+                let mut out = Vec::new();
+                self.turns.append(speak, &voice, clauses, &mut out);
+                if close {
+                    self.turns.close(speak, &mut out);
+                }
+                self.apply(cx, out);
+            }
+            Some(_) => self.silence_reply(),
+            None => {
+                if clauses.is_empty() {
+                    return;
+                }
+                self.stop_speaking(cx, false);
+                let started =
+                    self.start_speaking(cx, Owner::turn(turn), SpeakCause::Reply, clauses);
+                let Some(speak) = started else {
+                    self.silence_reply();
+                    return;
+                };
+                if let Some(live) = self.brain.live.as_mut() {
+                    live.speak = Some(speak);
+                }
+                if close {
+                    let mut out = Vec::new();
+                    self.turns.close(speak, &mut out);
+                    self.apply(cx, out);
+                }
+            }
+        }
+    }
+
+    const fn silence_reply(&mut self) {
+        if let Some(live) = self.brain.live.as_mut() {
+            live.silenced = true;
+        }
+    }
+
+    /// The utterance `speak` will not be heard to its end, and its text is on the HUD: when it
+    /// is the reply in flight, the rest of the reply follows it there.
+    pub(crate) fn brain_reply_on_hud(&mut self, speak: SpeakId) {
+        if let Some(live) = self.brain.live.as_mut().filter(|live| live.speak == Some(speak)) {
+            live.on_hud = true;
+        }
+    }
+}
+
+const fn verbosity_word(verbosity: Verbosity) -> &'static str {
+    match verbosity {
+        Verbosity::Brief => "brief",
+        Verbosity::Normal => "normal",
+        Verbosity::Detailed => "detailed",
+    }
+}
+
+const fn humor_word(humor: Humor) -> &'static str {
+    match humor {
+        Humor::Off => "off",
+        Humor::Light => "light",
+        Humor::Playful => "playful",
+    }
+}

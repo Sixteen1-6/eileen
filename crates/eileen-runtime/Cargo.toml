@@ -15,8 +15,28 @@ unsafe = "forbid"
 
 [dependencies]
 clap.workspace = true
+eileen-buildguard.workspace = true
 eileen-contracts.workspace = true
+eileen-core.workspace = true
+eileen-platform.workspace = true
+eileen-rt.workspace = true
+eileen-stdx.workspace = true
+eileen-supervisor.workspace = true
+eileen-trace.workspace = true
+getrandom.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
+toml.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+eileen-platform = { workspace = true, features = ["fake"] }
+eileen-record.workspace = true
+eileen-trace = { workspace = true, features = ["testing"] }
+insta.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

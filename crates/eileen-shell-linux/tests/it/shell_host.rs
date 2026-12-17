@@ -1,9 +1,9 @@
 //! `ShellHost` on Linux: `LinuxShell` through a bridge on the private bus, against the fake
-//! logind, logind session, GNOME session manager, Inhibit portal and notification server of the
-//! clients' own tests, and a GNOME session manager that reports what it is asked; a silent bus
-//! stands in for a bus that has hung. The test's thread calls the shell as the core does,
-//! blocking; the fakes run on a runtime of their own, whose workers serve them meanwhile. The
-//! shortcut methods' tests, in `shell_shortcuts`, share its fakes, settings and shells.
+//! logind, logind session, GNOME session manager, Inhibit portal, notification server and tray
+//! watcher of the clients' own tests, and a GNOME session manager that reports what it is asked;
+//! a silent bus stands in for a bus that has hung. The test's thread calls the shell as the core
+//! does, blocking; the fakes run on a runtime of their own, whose workers serve them meanwhile.
+//! The shortcut methods' tests, in `shell_shortcuts`, share its fakes, settings and shells.
 
 use std::fs;
 use std::io::Read;
@@ -17,9 +17,12 @@ use eileen_contracts::core_io::Toast;
 use eileen_dbus_linux::testing::{PrivateBus, SilentBus, serve};
 use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE, Names, name_owner, owner_changes};
 use eileen_platform::{Deadline, PlatformError, ShellHost, TrayState};
-use eileen_shell_linux::{LinuxShell, LinuxShellSettings, NotifierSettings, ShortcutNames};
+use eileen_shell_linux::{
+    LinuxShell, LinuxShellEvent, LinuxShellSettings, NotifierSettings, ShortcutNames, TraySettings,
+};
 use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
+use zbus::fdo::{RequestNameFlags, RequestNameReply};
 
 use crate::autostart::Scratch;
 use crate::keep_awake::{
@@ -28,7 +31,8 @@ use crate::keep_awake::{
 };
 use crate::notifications::{FakeServer, Hint, NAME, PATH};
 use crate::session_lock::{FakeSession, SESSION_PATH};
-use crate::shortcuts::{FakeShortcuts, serve_portal};
+use crate::shortcuts::{FakeShortcuts, serve_portal, serve_portal_with};
+use crate::tray::{ITEM, ITEM_PATH, Registration, Rig, state, tray_item};
 
 /// The deadline of a call that cannot answer in time, its fake being silent: it passes whatever
 /// its length, and a short one keeps the test short. Not for `keep_awake`, whose connects have
@@ -99,8 +103,39 @@ impl Fakes {
         service
     }
 
+    /// Serves `fake` as [`Self::shortcuts`] does, asking for the portal's name with `flag`
+    /// ([`serve_portal_with`]).
+    pub(super) fn shortcuts_with(
+        &mut self,
+        bus: &PrivateBus,
+        fake: FakeShortcuts,
+        flag: RequestNameFlags,
+    ) -> zbus::Connection {
+        let service = self.runtime.block_on(serve_portal_with(bus, fake, flag));
+        self.services.push(service.clone());
+        service
+    }
+
+    /// Takes `name` with `flag` on a connection of its own that serves nothing, as a portal
+    /// backend's process holds its name, until the fakes drop, and answers the connection.
+    pub(super) fn owner(
+        &mut self,
+        bus: &PrivateBus,
+        name: &str,
+        flag: RequestNameFlags,
+    ) -> zbus::Connection {
+        let owner = self.runtime.block_on(async {
+            let owner = bus.connect().await;
+            let reply = owner.request_name_with_flags(name, flag).await.unwrap();
+            assert_eq!(reply, RequestNameReply::PrimaryOwner, "the fake owns {name}");
+            owner
+        });
+        self.services.push(owner.clone());
+        owner
+    }
+
     /// Serves logind: its `manager`, and `session` as the caller's.
-    fn logind(&mut self, bus: &PrivateBus, manager: FakeManager, session: FakeSession) {
+    pub(super) fn logind(&mut self, bus: &PrivateBus, manager: FakeManager, session: FakeSession) {
         let service = self.runtime.block_on(async {
             let service = serve(bus, LOGIND, MANAGER_PATH, manager).await;
             service.object_server().at(SESSION_PATH, session).await.unwrap();
@@ -169,7 +204,8 @@ impl Silent {
     }
 }
 
-/// The settings the tests give: `deadline`, and the autostart folder `autostart_dir`.
+/// The settings the tests give: `deadline`, the autostart folder `autostart_dir`, and the
+/// shortcuts' default names and the tray's default icons.
 pub(super) fn settings(deadline: Deadline, autostart_dir: Option<PathBuf>) -> LinuxShellSettings {
     LinuxShellSettings {
         notifier: NotifierSettings {
@@ -181,6 +217,7 @@ pub(super) fn settings(deadline: Deadline, autostart_dir: Option<PathBuf>) -> Li
         program: PathBuf::from(PROGRAM),
         deadline,
         shortcut_names: ShortcutNames::default(),
+        tray: TraySettings::default(),
     }
 }
 
@@ -548,12 +585,47 @@ fn run_at_sign_in_maps_its_errors_and_needs_a_folder() {
 }
 
 #[test]
-fn the_tray_waits_for_phase_l2() {
-    let bus = PrivateBus::start();
-    let shell = shell_on(&bus, DEFAULT_DEADLINE);
+fn set_tray_shows_the_mute_state_and_menu_and_reports_choices() {
+    let mut rig = Rig::new();
+    let mut registrations = rig.watcher();
+    let (icon, muted_icon) = ("eileen-on".to_owned(), "eileen-muted".to_owned());
+    let tray = TraySettings { icon, muted_icon, ..TraySettings::default() };
+    let (shell, mut events) =
+        rig.shell_with(LinuxShellSettings { tray, ..settings(DEFAULT_DEADLINE, None) });
+    // No D-Bus string may hold U+0000, and the bus would drop the tray's connection for one.
+    let muted = TrayState { muted: true, tooltip: "Mu\0ted".to_owned(), ..state() };
+    assert_eq!(shell.set_tray(muted), Ok(()), "a watcher has the item");
+    let Registration { service: item, icon: first, .. } = rig.registered(&mut registrations);
+    assert_eq!(first.as_deref(), Some("eileen-muted"), "shown before the watcher heard of it");
+    let icon = || String::try_from(rig.property(&item, ITEM_PATH, ITEM, "IconName"));
+    assert_eq!(icon().unwrap(), "eileen-muted", "the settings' muted icon");
+    let tooltip = rig.property(&item, ITEM_PATH, ITEM, "ToolTip");
+    let (_icon, _pixmaps, _title, text) =
+        <(String, Vec<(i32, i32, Vec<u8>)>, String, String)>::try_from(tooltip).unwrap();
+    assert_eq!(text, "Muted", "the state's tooltip, without its U+0000");
+    shell.set_tray(state()).unwrap();
+    assert_eq!(icon().unwrap(), "eileen-on", "the settings' icon");
+    let (_revision, root) = rig.layout(&item, 0, -1);
+    assert_eq!(root.labels(), ["Mute", "Quit"], "the state's menu");
+    rig.menu_event(&item, root.children[0].id, "clicked").unwrap();
+    assert_eq!(rig.event(&mut events), LinuxShellEvent::TrayChoice("mute".to_owned()), "chosen");
+    assert!(registrations.try_recv().is_err(), "registered once");
+}
+
+#[test]
+fn set_tray_without_a_watcher_is_unavailable_and_registers_once_one_appears() {
+    let mut rig = Rig::new();
+    let (shell, _events) = rig.shell();
+    let menu = vec![tray_item("quit", "Quit", None)];
+    let tray = TrayState { menu, ..state() };
     assert_eq!(
-        shell.set_tray(TrayState::default()),
+        shell.set_tray(tray.clone()),
         Err(PlatformError::Unavailable { what: "tray" }),
-        "StatusNotifierItem"
+        "no watcher, as on GNOME without its AppIndicator extension"
     );
+    let mut registrations = rig.watcher();
+    let Registration { service: item, .. } = rig.registered(&mut registrations);
+    assert_eq!(shell.set_tray(tray), Ok(()), "registered once the watcher came");
+    let (_revision, root) = rig.layout(&item, 0, -1);
+    assert_eq!(root.labels(), ["Quit"], "what the first call showed, kept");
 }

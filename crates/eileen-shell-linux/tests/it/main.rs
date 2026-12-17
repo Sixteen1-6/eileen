@@ -1,13 +1,20 @@
 //! Integration tests of `eileen-shell-linux` through its public API: the probe and the memory
-//! sampler over the fixture machines in `tests/fixtures/`, and once over the machine the tests
-//! run on, and the fuzz seed corpora; Eileen's autostart entry, in a folder of each test's own
-//! that a guard removes; the session's lock state and keeping it awake, against fake logind,
-//! GNOME session manager and Inhibit portal services on `eileen-dbus-linux`'s private bus; the
-//! notification client against fake servers on the same bus; the power facts over D-Bus against
-//! fake daemons there too; the `GlobalShortcuts` client against a fake portal; and `ShellHost`
-//! through `LinuxShell` on a bridge to that bus, against the same fakes. Linux only, as the crate
-//! is. Each module is `cfg(test)`, so clippy holds it to the test rules (`clippy.toml`'s test
-//! allowances and `tests_outside_test_module`).
+//! sampler over the fixture machines in `tests/fixtures/`, and once over the machine the tests run
+//! on, WP0's three fixture machines read as Linux trees, and the fuzz seed corpora; Eileen's
+//! autostart entry, in a folder of each test's own that a guard removes; the session's lock state
+//! and keeping it awake, against fake logind, GNOME session manager and Inhibit portal services on
+//! `eileen-dbus-linux`'s private bus; the notification client against fake servers on the same bus;
+//! the power facts over D-Bus against fake daemons there too; the `GlobalShortcuts` client against
+//! a fake portal; the tray as a host reads it, with a fake watcher; `ShellHost` through
+//! `LinuxShell` on a bridge to that bus, against the same fakes, and the shell component there,
+//! driven as the runtime drives it; the `ShellHost`, `SystemMemory` and `MachineProbe` suites of
+//! `tests/conformance/` on the fakes and the Linux backends (`conformance`); `MachineProbe` through
+//! `LinuxMachineProbe`, its facts within a deadline and its changes from the fake power daemons
+//! and, over a fixture tree, from uevents the test sends on sockets it gives the probe
+//! (`displays`); the local time zone under a root of each test's own; and the path probe over real
+//! trees in folders a guard removes. Linux only, as the crate is. Each module is `cfg(test)`, so
+//! clippy holds it to the test rules (`clippy.toml`'s test allowances and
+//! `tests_outside_test_module`).
 
 #![cfg(target_os = "linux")]
 
@@ -16,11 +23,19 @@ mod autostart;
 #[cfg(test)]
 mod codeowners;
 #[cfg(test)]
+mod conformance;
+#[cfg(test)]
+mod displays;
+#[cfg(test)]
+mod fixture_shapes;
+#[cfg(test)]
 mod fuzz_corpus;
 #[cfg(test)]
 mod keep_awake;
 #[cfg(test)]
 mod live;
+#[cfg(test)]
+mod machine_probe;
 #[cfg(test)]
 mod machines;
 #[cfg(test)]
@@ -28,7 +43,11 @@ mod memory;
 #[cfg(test)]
 mod notifications;
 #[cfg(test)]
+mod paths;
+#[cfg(test)]
 mod session_lock;
+#[cfg(test)]
+mod shell_component;
 #[cfg(test)]
 mod shell_host;
 #[cfg(test)]
@@ -36,6 +55,10 @@ mod shell_shortcuts;
 #[cfg(test)]
 mod shortcuts;
 #[cfg(test)]
+mod tray;
+#[cfg(test)]
 mod tree;
 #[cfg(test)]
 mod upower;
+#[cfg(test)]
+mod zone;

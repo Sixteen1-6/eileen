@@ -1,16 +1,16 @@
 //! Linux process tests: a child leads a session of its own, its whole process group dies when
 //! it is dropped, when it exits and when the process that spawned it dies, `try_wait` reaps
 //! through tokio, children are forked on the supervisor's own thread, a Claude session runs
-//! nicer than a sidecar, and `wait` drains a stderr pipe nobody took. Processes the test
-//! did not start itself are watched through pidfds, which name one process for good, and
-//! killed by a guard when the test ends, however it ends.
+//! nicer than a sidecar, and the detached spawn is reaped once it exits. Processes the test did
+//! not start itself are watched through pidfds, which name one process for good, and killed by
+//! a guard when the test ends, however it ends.
 
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd as _, OwnedFd};
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use eileen_trace::{names, test_support};
+use rustix::io::Errno;
 use rustix::process::{
     Pid, PidfdFlags, Signal, WaitId, WaitIdOptions, getpgrp, getpriority_process, getsid,
     pidfd_open, pidfd_send_signal, waitid,
@@ -72,16 +72,16 @@ fn pid(id: u32) -> Pid {
 
 /// A process watched through a pidfd and killed when the guard drops, so a failing test
 /// leaves nothing running. Sending to a process that has ended does nothing.
-struct Watched(OwnedFd);
+pub(in crate::tests) struct Watched(OwnedFd);
 
 impl Watched {
     /// Opens `id`, which must still be running (every watched helper blocks on `block.lock`).
-    fn open(id: u32) -> Self {
+    pub(in crate::tests) fn open(id: u32) -> Self {
         Self(pidfd_open(pid(id), PidfdFlags::empty()).unwrap())
     }
 
     /// Whether it ends within [`KILL_LANDS`]: a pidfd turns readable when its process exits.
-    async fn ends(&self) -> bool {
+    pub(in crate::tests) async fn ends(&self) -> bool {
         let pidfd = crate::ffi::watch_pidfd(self.0.try_clone().unwrap()).unwrap();
         tokio::time::timeout(KILL_LANDS, pidfd.readable()).await.is_ok()
     }
@@ -232,27 +232,28 @@ fn a_claude_session_runs_nicer_than_a_sidecar() {
     });
 }
 
+/// Covers `spawn_reaped`, not `spawn_detached` itself: the reap is asynchronous, and only the
+/// reaper's join handle lets the test wait for it without polling. On Unix `spawn_detached` is
+/// `spawn_reaped` with the handle dropped, and nothing else calls `spawn_reaped`, so a
+/// `spawn_detached` that bypassed it would leave it unused, which the `dead_code` lint (an
+/// error under clippy's `-D warnings`) reports.
 #[test]
-fn waiting_drains_a_stderr_pipe_nobody_took() {
-    let dir = TempDir::new("stderr-undrained");
-    let ((), captured) = test_support::capture(|| {
-        current_thread().block_on(async {
-            // A line, then a megabyte on stderr, many times a pipe's 64 KiB, and nobody
-            // forwards or takes it.
-            let mut child = spawn(&helper("stderr-hostile", &dir.0)).unwrap();
-            let status = tokio::time::timeout(KILL_LANDS, child.wait())
-                .await
-                .expect("the child blocked writing to a full stderr pipe")
-                .unwrap();
-            assert!(status.success(), "every write reached the pipe: {status:?}");
-            assert!(child.take_stderr().is_none(), "wait took the pipe for forwarding");
-        });
+fn the_guard_spawn_is_reaped() {
+    let dir = TempDir::new("detached-reap");
+    current_thread().block_on(async {
+        let block = hold_block(&dir.0);
+        let (detached, reaper) = crate::detached::spawn_reaped(&helper("block", &dir.0)).unwrap();
+        let guard = Watched::open(detached.pid);
+        let pending = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        let left = || waitid(WaitId::PidFd(guard.0.as_fd()), pending);
+        assert!(left().unwrap().is_none(), "this process's child, running, blocked on the lock");
+        drop(block);
+        assert!(guard.ends().await, "it exited once released");
+        // The reaper's wait returns as soon as the child has exited, and its thread ends then.
+        reaper.join().unwrap();
+        assert!(
+            matches!(left(), Err(Errno::CHILD)),
+            "nothing is left to reap: no zombie keeps its pid looking alive"
+        );
     });
-    // The child could finish its megabyte only once the reader was past the first line, and
-    // the reader logs a line before it reads on, so that line was forwarded, not discarded.
-    let lines = captured.events_named(names::CHILD_STDERR);
-    assert!(
-        lines.iter().any(|e| e.fields["pii.line"] == "not utf-8: \u{fffd}\u{fffd} here"),
-        "wait forwarded the pipe into child.stderr events: {lines:?}"
-    );
 }

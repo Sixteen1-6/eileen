@@ -31,9 +31,10 @@
 //! - A window's pid is the one the bus's daemon gives for its app's connection. Its process name
 //!   is kept only when clean, and marks it Eileen's only when read from the executable (test
 //!   `a_window_names_its_apps_own_process`).
-//! - Every call is bounded: on the accessibility bus by its connection's call timeout, a walk by
-//!   its `TreeLimits` and its budget, checked between reads, and a trait call by its deadline on
-//!   the bridge, with no timer of its own around a call (`eileen-dbus-linux`'s deadline model).
+//! - Every call is bounded: on the accessibility bus by its connection's call timeout, which
+//!   bounds the connect too, its handshake and `Hello` included; a walk by its `TreeLimits` and
+//!   its budget, checked between reads; and a trait call by its deadline on the bridge, with no
+//!   timer of its own around a call (`eileen-dbus-linux`'s deadline model).
 //! - Unix sockets only (`bus_at_within`): no launcher's answer runs a program or leaves the PC.
 //!
 //! # Boundaries
@@ -47,8 +48,8 @@
 //! - Layers: unit tests of the tables, the window id and process names; integration tests in
 //!   `tests/it/` of the client and of `Grounding` through `Bridge::on_private_bus`, on fakes on
 //!   two private buses, one app in a process of its own. The client's walk tests run in paused
-//!   time; in real time, 100 ms deadlines and call timeouts, and one 250 ms call timeout under a
-//!   300 ms deadline, each kept by the code under test.
+//!   time; in real time, short deadlines and call timeouts (100 ms to 400 ms, and one 250 ms call
+//!   timeout under a 300 ms deadline), each kept by the code under test.
 //! - A bug starts as a list or tree that misses what is on screen, a slow call or a forbidden read.
 //!
 //! # Traps
@@ -60,8 +61,7 @@
 //! - libatspi gives a new app 15 s, then 800 ms; [`CALL_TIMEOUT`] is 800 ms from an app's start.
 //! - Every call connects to the accessibility bus anew, and a listing reads one app after another:
 //!   each that does not answer spends a call timeout and leaves the front window unknown.
-//! - The connect is not bounded: zbus 5.19 times no handshake, so a socket that accepts and never
-//!   answers holds [`accessibility_bus`] until its caller's deadline (the bridge's, in a trait).
+//! - [`accessibility_bus`] waits for the launcher's answer, then up to a call timeout to connect.
 //! - A process name is a hint: `comm`, the fallback, is the process's own choice, and a Flatpak
 //!   app reaches the bus through an `xdg-dbus-proxy` of its own, whose pid and name it gets.
 //! - Wayland tells a GTK window nothing of being minimized: only a toolkit's `ICONIFIED` says so.
