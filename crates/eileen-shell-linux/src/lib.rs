@@ -3,12 +3,12 @@
 //!
 //! # Owns
 //!
-//! - The machine's facts and load on Linux: the processor and its core classes, memory totals, GPUs
-//!   and NPUs, the data folder's volume ([`default_data_dir`]), the OS, power and monitors, read
-//!   under a [`SysRoot`] in the shapes of [`facts`] until `eileen-contracts::machine` exists; the
-//!   power facts over D-Bus from `UPower` and power-profiles-daemon ([`LinuxPower`]) with a stream
-//!   of their changes ([`PowerChanges`]), which [`LinuxMachineProbe`] does not use yet; and the
-//!   local time zone's offsets from UTC, from the `TZif` file `/etc/localtime` ([`zone`]).
+//! - `eileen-platform`'s `MachineProbe` for [`LinuxMachineProbe`]: the processor and its core
+//!   classes, memory totals, GPUs and NPUs, the data folder's volume ([`default_data_dir`]), the
+//!   OS, power and monitors, read under a [`SysRoot`] within the caller's deadline; the load; the
+//!   power facts over D-Bus from `UPower` and power-profiles-daemon ([`LinuxPower`]), whose changes
+//!   ([`PowerChanges`]) `watch` reports as [`MachineChanges`]; and the local time zone's offsets
+//!   from UTC, from the `TZif` file `/etc/localtime` ([`zone`]).
 //! - `eileen-platform`'s `SystemMemory` for [`LinuxSystemMemory`], sampling memory into
 //!   `eileen_contracts::jobs::MemoryPressure`: available memory, commit headroom under Linux's
 //!   overcommit policy, the major-fault paging rate and the largest process outside Eileen's tree.
@@ -21,8 +21,7 @@
 //!
 //! # Does not own
 //!
-//! - The traits (`eileen-platform`, WP0) and the facts' final home, `eileen-contracts::machine`,
-//!   for which `MachineProbe`'s implementation waits and which [`facts`] will then re-export.
+//! - The traits (`eileen-platform`, WP0) and the facts' shapes (`eileen-contracts::machine`).
 //! - The plan that reads the facts (`eileen_core::fit`, WP1); the runtime's sampler (WP2); the
 //!   build guard's own memory readings (WP0); the audio endpoints and execution providers.
 //! - D-Bus plumbing: [`DbusError`] (re-exported), the buses and the bridge, name owners, the
@@ -46,7 +45,7 @@
 //!
 //! # Boundaries
 //!
-//! - May depend on `eileen-platform`, `eileen-contracts` (text wrappers, `Toast`, `WallTime`),
+//! - May depend on `eileen-platform`, `eileen-contracts` (the facts, `Toast`, `WallTime`),
 //!   `eileen-dbus-linux` (the D-Bus helpers, the bridge), `eileen-stdx` (the clock), `zbus`,
 //!   `tokio` (the portal's deadline, the holder tasks), `rustix` (`statvfs`, open flags) and
 //!   `thiserror`. Only Linux's composition root and the fuzz workspace may use it. No wire types.
@@ -57,11 +56,12 @@
 //! - Layers: unit tests of each parser over the kernel's text formats and tzdata's zone files
 //!   (`tests/fixtures/zoneinfo/`, as glibc reads them), and property tests of the CPU lists, the
 //!   busy share, the MB conversion, the `os-release` quotes, the hotkey chords and the zone files;
-//!   the fuzz targets of `fuzz_entry`, whose seed corpora replay as tests; six fixture machines in
-//!   `tests/fixtures/`, live tests of this machine, and files in folders a guard removes. D-Bus
-//!   clients run against fakes on `eileen-dbus-linux`'s private bus (feature `private-bus`, tests
-//!   only), their deadlines in tokio's paused time, and [`LinuxShell`] on them over
-//!   `Bridge::on_private_bus`, and both on the desktop lane's real buses (`tests/session/`).
+//!   the fuzz targets of `fuzz_entry`, whose seed corpora replay as tests; nine fixture machines
+//!   (WP0's three) in `tests/fixtures/`, live tests of this machine, files in folders a guard
+//!   removes. D-Bus clients run on fakes on `eileen-dbus-linux`'s private bus (feature
+//!   `private-bus`, tests only), their deadlines and the probe's changes in paused time, and
+//!   [`LinuxShell`] and the probe's `watch` over `Bridge::on_private_bus`; the desktop lane runs
+//!   both on real buses (`tests/session/`) and times the facts against 200 ms.
 //! - A bug here starts as a machine panel line or a spoken hour that does not match the PC, a plan
 //!   class its memory does not explain, or a call the desktop does not honour.
 //!
@@ -84,15 +84,16 @@
 
 mod adapters;
 mod autostart;
+mod bounded;
 mod cpu;
 mod disk;
 mod error;
-pub mod facts;
 #[doc(hidden)]
 pub mod fuzz_entry;
 mod host;
 mod keep_awake;
 mod load;
+mod machine_changes;
 mod memory;
 mod monitors;
 mod notifications;
@@ -117,6 +118,7 @@ pub use host::{
     SETTLE, ShortcutId, ShortcutNames,
 };
 pub use keep_awake::{DesktopHolder, LinuxPowerRequest};
+pub use machine_changes::MachineChanges;
 pub use notifications::{
     NotificationCapabilities, NotificationCloseReason, NotificationEvent, NotificationEvents,
     NotificationId, NotificationServer, NotificationServerInfo, Notifier, NotifierSettings,
