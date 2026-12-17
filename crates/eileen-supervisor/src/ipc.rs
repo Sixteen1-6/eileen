@@ -6,10 +6,10 @@
 //! endpoint accepts is the runtime's decision over those facts.
 //!
 //! The types exist on every OS, so the runtime, the speech process and the shim call them with
-//! no `cfg`. On Linux the pipes are stream Unix sockets in `$XDG_RUNTIME_DIR/eileen/` (LINUX.md
-//! section 5), and the caller checks answer [`IpcError::Unsupported`] until their Linux forms
-//! come behind the same names; on every other OS but Windows each constructor and check answers
-//! it. So no build accepts a caller it could not check.
+//! no `cfg`. On Linux the pipes are stream Unix sockets in `$XDG_RUNTIME_DIR/eileen/` and the
+//! caller checks read `/proc` and `sock_diag` (LINUX.md section 5); on every other OS but Windows
+//! each constructor and check answers [`IpcError::Unsupported`]. So no build accepts a caller it
+//! could not check.
 //!
 //! On Windows a pipe is made as its first instance, with remote clients rejected and a DACL
 //! that grants only the current user. The DACL belongs to the pipe, so every later instance has
@@ -21,7 +21,8 @@
 //! On Linux the folder is made with mode 0700, and its owner and mode are checked at every
 //! `bind` and `connect`, which keeps other users' processes from every socket and from a folder
 //! of their own in its place. A process of the user can still remove a socket's file and bind
-//! its own at the name, so there too every client checks the server first.
+//! its own at the name, so there too every client checks the server first. A child's job is the
+//! session it leads, which a member can leave (`setsid`), where a Job Object forbids that.
 //!
 //! # Invariants
 //!
@@ -52,10 +53,25 @@
 //!   [`PipeServer::bind`] fails closed on a name that holds anything but a socket nothing
 //!   listens on, which it replaces (`tests::ipc::linux::bind_refuses_a_name_that_exists`,
 //!   `tests::ipc::linux::a_stale_socket_from_a_crash_is_replaced`).
-//! - Off Windows every caller check answers [`IpcError::Unsupported`]
-//!   (`tests::callers::every_caller_check_answers_unsupported_off_windows`), and on an OS other
-//!   than Windows and Linux every pipe call does too
-//!   (`tests::ipc::every_call_answers_unsupported_off_windows_and_linux`).
+//! - On Linux a [`Peer`] is never a process that started after its connection's moment, nor
+//!   one that is another user's or not dumpable
+//!   (`tests::callers::linux::a_process_created_after_the_connection_is_refused`,
+//!   `tests::callers::linux::a_process_that_cannot_be_opened_is_refused`), its descriptor reads
+//!   nothing once the process is reaped
+//!   (`tests::callers::linux::a_peer_that_ends_is_gone_from_its_descriptor`), and its image is
+//!   named only while the path holds the file it runs
+//!   (`tests::callers::linux::an_image_removed_or_replaced_since_the_start_is_not_named`). A
+//!   process is in a job while it is in the session of a child that is not yet reaped
+//!   (`tests::jobs::linux::a_grandchild_is_in_its_job_until_it_leaves_the_session`,
+//!   `tests::jobs::linux::a_session_whose_leader_is_reaped_matches_no_job`), a loopback
+//!   connection's owner is named only when one process holds its socket
+//!   (`tests::callers::linux::the_owner_of_a_loopback_connection_is_named`), and a token file is
+//!   replaced whole by one of mode 0600
+//!   (`tests::callers::linux::a_token_file_is_replaced_by_one_only_the_user_can_open`).
+//! - On an OS other than Windows and Linux every caller check and every pipe call answers
+//!   [`IpcError::Unsupported`]
+//!   (`tests::callers::every_caller_check_answers_unsupported_off_windows_and_linux`,
+//!   `tests::ipc::every_call_answers_unsupported_off_windows_and_linux`).
 //!
 //! # Traps
 //!
@@ -71,6 +87,13 @@
 //! - On Linux the folder comes from `XDG_RUNTIME_DIR`, with no fallback, so `EILEEN_DATA_DIR`
 //!   does not move the sockets; and a socket's address holds 108 bytes, so a name longer than
 //!   85 bytes can fail at `bind` with `ENAMETOOLONG`.
+//! - On Linux [`Peer::open`] opens a process by its number, as `SO_PEERCRED` gives it at the
+//!   client's connect, so one that took the number between the connect and `since`, or in the
+//!   clock tick after, passes; and [`tcp_client_pid`] reads every descriptor of every process
+//!   of the user's, so it blocks for that walk: call it off the runtime's workers. On Linux
+//!   [`Peer::image`] and [`Peer::facts`] stat the peer's executable on its own file system,
+//!   which can block without end on a FUSE mount whose daemon is stopped, so run them off the
+//!   runtime's workers within a bound too, as the loopback server runs the whole check.
 //! - The module logs nothing. Its errors go to the caller, which logs them and raises the
 //!   incident for a pipe that cannot make its next instance.
 
@@ -98,6 +121,8 @@ use other as sys;
 use win as sys;
 
 pub(crate) use jobs::JobEntry;
+#[cfg(target_os = "linux")]
+pub(crate) use jobs::Leader;
 pub use jobs::{JobKey, Jobs, PeerFacts};
 
 /// The longest pipe name [`PipeServer::bind`] and [`PipeConn::connect`] take, in bytes. Windows
@@ -109,7 +134,7 @@ pub const MAX_PIPE_NAME: usize = 128;
 #[derive(Debug, thiserror::Error)]
 pub enum IpcError {
     /// The call is not built for this OS yet, so nothing is served or accepted through it: on
-    /// Linux the caller checks, and on an OS other than Windows and Linux every call.
+    /// an OS other than Windows and Linux, every call.
     #[error("this call is not built for this OS yet")]
     Unsupported,
     /// The call was made outside a tokio runtime, which a pipe joins to be read and written.
@@ -198,7 +223,7 @@ impl Moment {
     }
 
     /// The moment `filetime`, for a test that compares it with a process's creation time.
-    #[cfg(all(windows, test))]
+    #[cfg(all(any(windows, target_os = "linux"), test))]
     pub(crate) const fn from_filetime(filetime: u64) -> Self {
         Self(filetime)
     }
@@ -397,6 +422,15 @@ impl Peer {
     /// (about 15.6 ms), so a process that took over the id within the tick before `since`
     /// still passes. Both times are the wall clock: one set back between a caller's start and
     /// `since` refuses that caller.
+    ///
+    /// On Linux it opens `/proc/<pid>` and reads every fact through that descriptor, which
+    /// names that process for good, and also refuses as [`IpcError::PeerGone`] a process that
+    /// is another user's, is not dumpable, or whose main thread has exited (a zombie among
+    /// them), since the kernel gives the files of each to root. A process's start counts clock
+    /// ticks since boot (10 ms each), read as a wall-clock moment through the boot clock at the
+    /// check, so a step of the wall clock between `since` and the check moves the comparison:
+    /// forward refuses the caller, back passes it. Unlike Windows, a step before `since` does
+    /// not.
     pub fn open(pid: u32, since: Moment) -> Result<Self, IpcError> {
         sys::Peer::open(pid, since).map(|inner| Self { pid, inner })
     }
@@ -408,9 +442,15 @@ impl Peer {
     }
 
     /// The full path of its executable, or `None` when the path is not valid Unicode, which
-    /// no Eileen binary's path is.
+    /// no Eileen binary's path is. On Linux also `None` when the process has no executable to
+    /// name (a zombie, or one whose main thread has exited since it was opened) or its file was
+    /// removed or replaced since it started, and [`IpcError::PeerGone`] once it is reaped. On
+    /// Linux it stats the executable through its link and at its path, on the executable's own
+    /// file system, so it blocks for as long as that file system does: a FUSE mount whose
+    /// daemon is stopped holds it without end. Call it, and [`Peer::facts`], off the runtime's
+    /// workers within a bound.
     #[cfg_attr(
-        not(windows),
+        not(any(windows, target_os = "linux")),
         expect(
             clippy::missing_const_for_fn,
             reason = "it could be const only where it is not built"
@@ -421,9 +461,11 @@ impl Peer {
     }
 
     /// Its image, the keys of the registry's jobs it is in, and whether it is in any of them
-    /// (`IsProcessInJob` against each job `jobs` holds now).
+    /// (`IsProcessInJob` against each job `jobs` holds now). On Linux a job is the session its
+    /// child leads: the process is in it when its session is the child's and the child is not
+    /// yet reaped, since a reaped child's number can lead a new session.
     #[cfg_attr(
-        not(windows),
+        not(any(windows, target_os = "linux")),
         expect(
             clippy::missing_const_for_fn,
             reason = "it could be const only where it is not built"
@@ -438,16 +480,24 @@ impl Peer {
 /// server's end and `peer` the client's, as the server's socket reports them. `None` when the
 /// OS lists no such connection, which a client that already closed leaves. Open the answer
 /// with [`Peer::open`] and the moment the connection was accepted.
+///
+/// On Linux one `sock_diag` request finds the client's socket, IPv4 or an IPv6 socket that
+/// connected through IPv4-mapped addresses, and a walk of the user's `/proc/<pid>/fd` folders
+/// finds the process that holds it. `None` also when the socket is another user's, and when
+/// more than one process holds it, as one does after a `fork`. The walk counts only processes
+/// whose descriptors it can read: a holder that is not dumpable is not counted, so with one
+/// beside it the other holder is named alone.
 #[cfg_attr(
-    not(windows),
+    not(any(windows, target_os = "linux")),
     expect(clippy::missing_const_for_fn, reason = "it could be const only where it is not built")
 )]
 pub fn tcp_client_pid(local: SocketAddrV4, peer: SocketAddrV4) -> Result<Option<u32>, IpcError> {
     sys::tcp_client_pid(local, peer)
 }
 
-/// Whether the file at `path` has a protected DACL that grants only the current user.
-#[cfg(all(windows, test))]
+/// Whether the file at `path` has a protected DACL that grants only the current user. On Linux:
+/// whether it is the user's, with nothing for group or others and no access ACL.
+#[cfg(all(any(windows, target_os = "linux"), test))]
 pub(crate) fn file_grants_only_user(path: &Path) -> Result<bool, IpcError> {
     sys::file_grants_only_user(path)
 }
@@ -455,9 +505,10 @@ pub(crate) fn file_grants_only_user(path: &Path) -> Result<bool, IpcError> {
 /// Writes `bytes` to `path` in a file whose protected DACL grants only the current user. The
 /// bytes go to a new file in the same folder, made with that DACL, which is then renamed over
 /// `path`, so a token never sits in a file with inherited access, and a reader sees the old
-/// file or the new one, never part of one.
+/// file or the new one, never part of one. On Linux the new file has mode 0600, and the sticky
+/// bit that keeps a file in the runtime folder from being cleaned up.
 #[cfg_attr(
-    not(windows),
+    not(any(windows, target_os = "linux")),
     expect(clippy::missing_const_for_fn, reason = "it could be const only where it is not built")
 )]
 pub fn write_user_only(path: &Path, bytes: &[u8]) -> Result<(), IpcError> {
