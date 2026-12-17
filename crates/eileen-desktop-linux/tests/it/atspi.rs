@@ -1,8 +1,8 @@
 //! The AT-SPI2 client against fake services: the accessibility bus the launcher names, the
-//! addresses it refuses and the connect's bound, the registry's applications, each object's reads, a gone app and an
-//! app's own error names, the walk's order, limits, budget and failures, children read by index
-//! and wrong counts, the password rule, the call timeout, the toolkit switch and the proxies'
-//! property caches.
+//! addresses it refuses and the connect's bound, the registry's applications, each object's
+//! reads, a gone app and an app's own error names, the walk's order, limits, budget and failures,
+//! children read by index and wrong counts, the password rule, the call timeout, the toolkit switch
+//! and the proxies' property caches.
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -650,8 +650,9 @@ async fn each_call_is_bounded_by_the_call_timeout() {
     let app = App::start(&a11y).await;
     app.add("/silent", Node { silent: true, ..Node::default() }).await;
     let session = Session::start(a11y.address()).await;
-    // 200 ms, since the connect to the fake's bus daemon, another process, must finish within it.
-    let timeout = Duration::from_millis(200);
+    // 400 ms: the connect to the fake's bus daemon, another process, must finish within it, so it
+    // gets room on a loaded runner; still half of CALL_TIMEOUT, the upper bound checked below.
+    let timeout = Duration::from_millis(400);
     let atspi = accessibility_bus(&session.conn, timeout).await.unwrap();
     let started = Instant::now();
     assert_eq!(
