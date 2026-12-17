@@ -15,6 +15,7 @@ pub(crate) use tests::bash_step;
 
 #[cfg(test)]
 mod tests {
+    mod deps_age;
     #[cfg(unix)]
     mod macos;
     mod mergify;
@@ -22,6 +23,7 @@ mod tests {
     mod mesh;
     mod pending;
     mod public_docs;
+    mod zizmor;
 
     const CI: &str = include_str!("../../.github/workflows/ci.yml");
     const TOOLCHAIN: &str = include_str!("../../rust-toolchain.toml");

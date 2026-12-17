@@ -32,6 +32,9 @@ commands:
              fetch and verify the pinned native libraries (Windows); --print-env prints the
              variables cargo needs, one NAME=value per line
   lock       cargo update --workspace, failing if any third-party version changed
+  deps-age   fail on a crates.io version Cargo.lock gains that is under 14 days old or yanked,
+             unless it is the fix a RustSec advisory against the version it replaces lists, or
+             decision D93's way out of a yanked version (check 13)
   tidy denylist-add
              add names read from standard input, one per line, to check 6's hashed denylist
   help       print this text
@@ -52,6 +55,9 @@ cargo xtask pr-meta --body-file <file> [--title <title>] [--base <rev>] [--head 
 
 cargo xtask pre-push [--base <rev>]
   --base       what the changed crates are counted from (default origin/main)
+
+cargo xtask deps-age [--base <rev>]
+  --base       the commit whose Cargo.lock the working tree's is compared with (default origin/main)
 ";
 
 /// Every command BUILD.md section 4b.5 names, built or not. Check 4 of `lint-repo` reads this
@@ -99,7 +105,6 @@ const LATER: &[(&str, &str)] = &[
     ("codegen", "WP0 phase B"),
     ("scenarios", "WP0 phase B"),
     ("measure-idle", "WP0 phase B"),
-    ("deps-age", "WP0 phase B"),
     ("symbolicate", "WP0 phase B"),
     ("contract-claude", "WP0 phase B, as a dispatcher to WP3's harness"),
     ("triage", "WP0 phase B, as a dispatcher to WP9's binary"),
@@ -140,6 +145,11 @@ pub(crate) enum Command {
     FetchNative(FetchNativeOptions),
     /// Update the lockfile within the pins.
     Lock,
+    /// The cooling-off period of the crate versions the lock gains since `base`.
+    DepsAge {
+        /// The commit whose lock the working tree's is compared with.
+        base: String,
+    },
     /// Add names from standard input to check 6's denylist.
     TidyDenylistAdd,
     /// A command of section 4b.5 that later work builds.
@@ -305,6 +315,7 @@ where
         "desktop-lock" => parse_desktop_lock(rest).map(Command::DesktopLock),
         "fetch-native" => parse_fetch_native(&rest).map(Command::FetchNative),
         "lock" => no_options(&command, &rest).map(|()| Command::Lock),
+        "deps-age" => parse_base(&command, rest).map(|base| Command::DepsAge { base }),
         "tidy" => parse_tidy(&rest),
         other => match LATER.iter().find(|(name, _)| *name == other) {
             Some(&(name, when)) => Ok(Command::Later { name, when }),
@@ -445,19 +456,24 @@ fn parse_guard_only(command: &str, rest: Vec<String>) -> Result<GuardOptions, St
 
 fn parse_pre_push(rest: Vec<String>) -> Result<PrePushOptions, String> {
     let (guard, args) = split_guard(rest)?;
+    Ok(PrePushOptions { guard, base: parse_base("pre-push", args)? })
+}
+
+/// A command whose one option is `--base <rev>`, by default `origin/main`.
+fn parse_base(command: &str, args: Vec<String>) -> Result<String, String> {
     let mut base = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let (flag, inline) = split_flag(arg);
         if flag != "--base" {
-            return Err(format!("pre-push does not take `{flag}`"));
+            return Err(format!("{command} does not take `{flag}`"));
         }
         if base.is_some() {
             return Err("`--base` is given twice".to_owned());
         }
         base = Some(value_of(&flag, inline, &mut args)?);
     }
-    Ok(PrePushOptions { guard, base: base.unwrap_or_else(|| "origin/main".to_owned()) })
+    Ok(base.unwrap_or_else(|| "origin/main".to_owned()))
 }
 
 fn parse_slots(rest: &[String]) -> Result<SlotsCommand, String> {

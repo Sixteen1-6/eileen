@@ -58,6 +58,13 @@
 //!   no more signals. A caller follows the portal's name, `org.freedesktop.portal.Desktop`,
 //!   with `eileen-dbus-linux`'s `owner_changes`, as `host`'s holder does, and tells its
 //!   session's portal by [`ShortcutsSession::portal`].
+//! - So does a restart of the desktop's backend alone, which serves the session for the portal
+//!   (xdg-desktop-portal-gnome, or KDE's, as the portal's `portals.conf` chooses). The portal
+//!   keeps its half of the session, dead: xdg-desktop-portal 1.18 to 1.21 hears only the
+//!   backend session's own `Closed` (`src/session.c` in 1.18.4, `src/xdp-session.c` in 1.20.0
+//!   to 1.21.2), which neither GNOME's (48 to 50) nor KDE's (5.27, 6.3) sends as it exits. A
+//!   caller follows the backends' names too, `org.freedesktop.impl.portal.desktop.gnome` and
+//!   `org.freedesktop.impl.portal.desktop.kde`, as `host`'s holder does.
 
 mod trigger;
 
@@ -80,6 +87,16 @@ pub use trigger::{trigger_of_chord, trigger_of_key};
 /// client calls there.
 pub(crate) const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
+
+/// The namespace of the portal's backends, whose owners a caller follows, and the backends among
+/// them that can serve a session: those whose `.portal` file lists
+/// `org.freedesktop.impl.portal.GlobalShortcuts` among Ubuntu's flavours, GNOME's from
+/// xdg-desktop-portal-gnome 48 and KDE's from xdg-desktop-portal-kde 5.27. The portal does not
+/// say which backend serves a session, so any restart of these counts; another backend's, such
+/// as GTK's, whose file chooser can crash, does not.
+pub(crate) const BACKEND_NAMESPACE: &str = "org.freedesktop.impl.portal.desktop";
+pub(crate) const BACKENDS: [&str; 2] =
+    ["org.freedesktop.impl.portal.desktop.gnome", "org.freedesktop.impl.portal.desktop.kde"];
 const SHORTCUTS: &str = "org.freedesktop.portal.GlobalShortcuts";
 const SESSION: &str = "org.freedesktop.portal.Session";
 const REGISTRY: &str = "org.freedesktop.host.portal.Registry";

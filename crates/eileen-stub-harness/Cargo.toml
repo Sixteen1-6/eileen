@@ -29,6 +29,8 @@ thiserror.workspace = true
 [dev-dependencies]
 # The stream-json parser and the interrupt `Requests`, which read the stub's stdout back.
 eileen-harness.workspace = true
+# Runs the harness component as the runtime does, on a named task.
+eileen-rt.workspace = true
 # Starts the binary as `ClaudeWorker` will.
 eileen-supervisor.workspace = true
 # The Redactor: every script passes through it unchanged.

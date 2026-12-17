@@ -1,0 +1,203 @@
+---
+source: crates/eileen-hud/src/layout/tests/panels.rs
+expression: "frames(cases.iter().map(|(h, f)| (h.clone(), f)))"
+---
+# markdown
+overlay 1584,278 320x46 opacity 90%
+  fill 1584,278 320x46 r10 #18181ce6
+  fill 1592,284 18x18 r9 #3a3a44ff
+  text 1592,284 18x18 12px bold centre #f2f2f2ff lines 1 "1"
+  text 1616,284 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
+  text 1616,302 280x16 12px #3ddc84ff lines 1 "Claude, done"
+strip 1584,16 320x256 opacity 90%
+  fill 1584,16 320x256 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "toggle_mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "From Eileen"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  text 1592,100 304x16 12px bold #a0a0a8ff lines 1 "The render"
+  text 1592,122 304x32 12px #f2f2f2ff lines 2 "It finished in 4 minutes. The file is in Videos."
+  text 1592,160 304x16 12px #f2f2f2ff lines 1 "• 1080p, 24 fps"
+  text 1592,182 304x16 12px #f2f2f2ff lines 1 "• 312 MB"
+  text 1592,204 304x16 12px #a0a0a8ff lines 1 "ffprobe out.mp4"
+  text 1592,226 304x16 12px bold #a0a0a8ff lines 1 "Next"
+  text 1592,248 304x16 12px #f2f2f2ff lines 1 "Say \"play it\"."
+
+# learned
+overlay 1584,184 320x46 opacity 90%
+  fill 1584,184 320x46 r10 #18181ce6
+  fill 1592,190 18x18 r9 #3a3a44ff
+  text 1592,190 18x18 12px bold centre #f2f2f2ff lines 1 "1"
+  text 1616,190 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
+  text 1616,208 280x16 12px #3ddc84ff lines 1 "Claude, done"
+strip 1584,16 320x162 opacity 90%
+  fill 1584,16 320x162 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "toggle_mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "What I learned"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  text 1592,100 304x32 12px #f2f2f2ff lines 2 "Open the weekly report: opens Reports\\weekly.xlsx in Excel"
+  text 1592,138 304x32 12px #f2f2f2ff lines 2 "Render for YouTube: Resolve's YouTube 1080p preset"
+
+# facts
+overlay 1584,152 320x46 opacity 90%
+  fill 1584,152 320x46 r10 #18181ce6
+  fill 1592,158 18x18 r9 #3a3a44ff
+  text 1592,158 18x18 12px bold centre #f2f2f2ff lines 1 "1"
+  text 1616,158 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
+  text 1616,176 280x16 12px #3ddc84ff lines 1 "Claude, done"
+strip 1584,16 320x130 opacity 90%
+  fill 1584,16 320x130 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "toggle_mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "What I know about you"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  text 1592,100 304x16 12px #f2f2f2ff lines 1 "Your sister is Ana"
+  text 1592,122 304x16 12px #f2f2f2ff lines 1 "You prefer dark mode"
+
+# scenario preview
+overlay 1584,196 320x46 opacity 90%
+  fill 1584,196 320x46 r10 #18181ce6
+  fill 1592,202 18x18 r9 #3a3a44ff
+  text 1592,202 18x18 12px bold centre #f2f2f2ff lines 1 "1"
+  text 1616,202 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
+  text 1616,220 280x16 12px #3ddc84ff lines 1 "Claude, done"
+strip 1584,16 320x174 opacity 90%
+  fill 1584,16 320x174 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "toggle_mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "What a shared test would send"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  text 1592,100 304x16 12px #ffb020ff lines 1 "3 values were redacted."
+  text 1592,122 304x16 12px bold #a0a0a8ff lines 1 "Files"
+  text 1592,144 304x16 12px #f2f2f2ff lines 1 "scenario.toml"
+  text 1592,166 304x16 12px #f2f2f2ff lines 1 "input.jsonl"
+
+# diff
+overlay 1584,212 320x46 opacity 90%
+  fill 1584,212 320x46 r10 #18181ce6
+  fill 1592,218 18x18 r9 #3a3a44ff
+  text 1592,218 18x18 12px bold centre #f2f2f2ff lines 1 "1"
+  text 1616,218 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
+  text 1616,236 280x16 12px #3ddc84ff lines 1 "Claude, done"
+strip 1584,16 320x190 opacity 90%
+  fill 1584,16 320x190 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "toggle_mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "Changes: fix the build"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  text 1592,100 304x16 12px bold #a0a0a8ff lines 1 "Files"
+  text 1592,122 304x32 12px #f2f2f2ff lines 2 "3 files changed, 41 insertions, 9 deletions"
+  text 1592,160 304x16 12px bold #a0a0a8ff lines 1 "Tests"
+  text 1592,182 304x16 12px #f2f2f2ff lines 1 "212 passed, 0 failed"
+
+# settings
+overlay 1584,252 320x46 opacity 90%
+  fill 1584,252 320x46 r10 #18181ce6
+  fill 1592,258 18x18 r9 #3a3a44ff
+  text 1592,258 18x18 12px bold centre #f2f2f2ff lines 1 "1"
+  text 1616,258 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
+  text 1616,276 280x16 12px #3ddc84ff lines 1 "Claude, done"
+strip 1584,16 320x230 opacity 90%
+  fill 1584,16 320x230 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "toggle_mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "Change settings"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  text 1592,100 304x18 14px bold #f2f2f2ff lines 1 "hud.corner"
+  text 1592,118 304x16 12px #a0a0a8ff lines 1 "From \"bottom_right\" to \"top_left\""
+  text 1592,140 304x18 14px bold #f2f2f2ff lines 1 "hud.scale_pct"
+  text 1592,158 304x16 12px #a0a0a8ff lines 1 "Set to 125"
+  text 1592,180 304x36 14px #f2f2f2ff lines 2 "Move the HUD to the top left and make it a bit bigger?"
+  text 1592,222 304x16 12px #ffb020ff lines 1 "Say yes to apply it."
+
+# error
+overlay 1584,172 320x46 opacity 90%
+  fill 1584,172 320x46 r10 #18181ce6
+  fill 1592,178 18x18 r9 #3a3a44ff
+  text 1592,178 18x18 12px bold centre #f2f2f2ff lines 1 "1"
+  text 1616,178 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
+  text 1616,196 280x16 12px #3ddc84ff lines 1 "Claude, done"
+strip 1584,16 320x150 opacity 90%
+  fill 1584,16 320x150 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "toggle_mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "Something went wrong"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  text 1592,100 304x36 14px #f2f2f2ff lines 2 "Resolve is not running, so I could not add the marker."
+  text 1592,142 304x16 12px #f2f2f2ff lines 1 "Fix: Open Resolve. Say \"fix it\"."
+
+# about
+overlay 1584,288 320x46 opacity 90%
+  fill 1584,288 320x46 r10 #18181ce6
+  fill 1592,294 18x18 r9 #3a3a44ff
+  text 1592,294 18x18 12px bold centre #f2f2f2ff lines 1 "1"
+  text 1616,294 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
+  text 1616,312 280x16 12px #3ddc84ff lines 1 "Claude, done"
+strip 1584,16 320x266 opacity 90%
+  fill 1584,16 320x266 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "toggle_mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "About Eileen"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  text 1592,100 304x16 12px #f2f2f2ff lines 1 "Version 0.1.0, nightly channel"
+  text 1592,122 304x16 12px bold #a0a0a8ff lines 1 "Credits"
+  text 1592,144 304x18 14px bold #f2f2f2ff lines 1 "Kokoro v1.0"
+  text 1592,162 304x16 12px #a0a0a8ff lines 1 "Apache-2.0. hexgrad"
+  text 1592,184 304x18 14px bold #f2f2f2ff lines 1 "Pocket TTS"
+  text 1592,202 304x32 12px #a0a0a8ff lines 2 "CC-BY-4.0. Kyutai, Pocket TTS, licensed under CC BY 4.0"
+  text 1592,240 304x18 14px bold #f2f2f2ff lines 1 "sherpa-onnx"
+  text 1592,258 304x16 12px #a0a0a8ff lines 1 "Apache-2.0. k2-fsa"
+
+# session question
+overlay 1584,194 320x46 opacity 90%
+  fill 1584,194 320x46 r10 #18181ce6
+  fill 1592,200 18x18 r9 #3a3a44ff
+  text 1592,200 18x18 12px bold centre #f2f2f2ff lines 1 "1"
+  text 1616,200 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
+  text 1616,218 280x16 12px #3ddc84ff lines 1 "Claude, done"
+strip 1584,16 320x172 opacity 90%
+  fill 1584,16 320x172 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "toggle_mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "Your Claude session asks"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  text 1592,100 304x16 12px #a0a0a8ff lines 1 "In eileen"
+  text 1592,122 304x36 14px #f2f2f2ff lines 2 "Should I keep the old config format as a fallback?"
+  text 1592,164 304x16 12px #a0a0a8ff lines 1 "Answer by voice."

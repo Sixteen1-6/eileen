@@ -450,16 +450,20 @@ fn mcp_config(
         ShimRole::Session => args.push("session".to_owned()),
         ShimRole::Dev => args.push("dev".to_owned()),
     }
-    let mut servers = Map::new();
-    servers.insert(
-        EILEEN_SERVER.to_owned(),
-        json!({
-            "type": "stdio",
-            "command": shim,
-            "args": args,
-            "env": { (env::SHIM_TOKEN): format!("${{{}}}", env::SHIM_TOKEN) },
-        }),
+    let mut eileen = Map::new();
+    eileen.insert("type".to_owned(), json!("stdio"));
+    eileen.insert("command".to_owned(), json!(shim));
+    eileen.insert("args".to_owned(), json!(args));
+    eileen.insert(
+        "env".to_owned(),
+        json!({ (env::SHIM_TOKEN): format!("${{{}}}", env::SHIM_TOKEN) }),
     );
+    if is_brain(spec) {
+        // Tool search must never hide the brain's tools behind a search step (section 3.3.8).
+        eileen.insert("alwaysLoad".to_owned(), Value::Bool(true));
+    }
+    let mut servers = Map::new();
+    servers.insert(EILEEN_SERVER.to_owned(), Value::Object(eileen));
     let mut rungs = BTreeMap::new();
     if is_brain(spec) && !spec.extra_mcp_servers.is_empty() {
         return Err(SessionError::BrainExtraServer);

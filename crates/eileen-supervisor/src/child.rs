@@ -1,10 +1,16 @@
 //! Supervised children: every child of the running product starts here (section 2.1 rule 1).
 //!
-//! On Windows a child is placed in a kill-on-close Job Object with no console window
-//! (process-wrap's `JobObject`, `CreationFlags(CREATE_NO_WINDOW)` and `KillOnDrop`), so killing
-//! it kills everything it started, a crash of Eileen takes every child with it, and dropping
-//! the [`Child`] kills the tree. Claude sessions also run at `BELOW_NORMAL_PRIORITY_CLASS`, so a
-//! worker's build never starves the voice loop.
+//! On Windows a child starts with no console window in a kill-on-close Job Object of its own,
+//! which [`spawn`] makes itself (decision D86) so the caller checks can ask whether a process
+//! is in it: the child is created suspended, put in the job and only then resumed, so nothing
+//! it starts runs outside the job. Killing the job kills everything the child started, a crash
+//! of Eileen takes every child with it, and dropping the [`Child`] kills the tree. The job's
+//! completion port, read by a named thread of the child's own, tells [`Child::wait`] when the
+//! last process of the job has exited and [`Child::memory_limit_hit`] when the job reached its
+//! memory limit. A spec may let the job's processes break away ([`ChildSpec::breakaway_ok`])
+//! and cap the memory they commit together ([`ChildSpec::job_memory_limit_mb`]), and enters
+//! the job in a [`Jobs`] registry under its key. Claude sessions also run at
+//! `BELOW_NORMAL_PRIORITY_CLASS`, so a worker's build never starves the voice loop.
 //!
 //! On Linux (docs/LINUX.md section 5) a child leads a session of its own: it leads its own
 //! process group and has no controlling terminal, so a prompt on `/dev/tty` fails at once
@@ -46,7 +52,10 @@ use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 use tokio::task::JoinHandle;
 
 use crate::SupervisorError;
+use crate::ipc::{JobKey, Jobs};
 
+#[cfg(windows)]
+mod job;
 mod stderr;
 
 /// The longest stderr line forwarded; longer lines are cut.
@@ -78,6 +87,10 @@ impl ChildClass {
 /// How to start one child. Its `Debug` lists the environment's names, never their values,
 /// which may carry a session token or a key the harness hands a worker.
 #[derive(Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each bool is one independent switch section 3.1 names, and the struct is filled by name"
+)]
 pub struct ChildSpec {
     /// A short constant name for logs (`eileen-speech`, `claude.worker`).
     pub name: &'static str,
@@ -98,6 +111,17 @@ pub struct ChildSpec {
     /// Hand stderr to the caller as a raw pipe ([`Child::take_stderr`]) instead of forwarding
     /// it into tracing. The caller must then read it, or a child that fills it blocks.
     pub raw_stderr: bool,
+    /// The registry the child's job enters, for as long as the [`Child`] lives.
+    pub jobs: Option<Jobs>,
+    /// The key the job enters under; [`spawn`] refuses a key with no registry.
+    pub job_key: Option<JobKey>,
+    /// Let the job's processes break away from it (`JOB_OBJECT_LIMIT_BREAKAWAY_OK`). Only the
+    /// desktop and apps sidecars set it, to start the user's apps outside Eileen's jobs.
+    pub breakaway_ok: bool,
+    /// The most memory the job's processes may commit together, in MB
+    /// (`JOB_OBJECT_LIMIT_JOB_MEMORY`); [`Child::memory_limit_hit`] says when it is reached. On
+    /// other OSes it is not applied yet.
+    pub job_memory_limit_mb: Option<u32>,
 }
 
 impl ChildSpec {
@@ -114,6 +138,10 @@ impl ChildSpec {
             class: ChildClass::Sidecar,
             piped: true,
             raw_stderr: false,
+            jobs: None,
+            job_key: None,
+            breakaway_ok: false,
+            job_memory_limit_mb: None,
         }
     }
 
@@ -161,6 +189,10 @@ impl fmt::Debug for ChildSpec {
             .field("class", &self.class)
             .field("piped", &self.piped)
             .field("raw_stderr", &self.raw_stderr)
+            .field("jobs", &self.jobs.is_some())
+            .field("job_key", &self.job_key)
+            .field("breakaway_ok", &self.breakaway_ok)
+            .field("job_memory_limit_mb", &self.job_memory_limit_mb)
             .finish_non_exhaustive()
     }
 }
@@ -202,6 +234,13 @@ pub struct Child {
     /// than Linux, process-wrap's process group reaps the leader with `waitpid(-pgid)`, which
     /// tokio does not see, so tokio would go on reporting the freed id.
     exited: bool,
+    /// The child's Job Object, dropped after `inner`: its registry entry goes first, then the
+    /// job's last handle, which kills what is left in it.
+    #[cfg(windows)]
+    job: job::ChildJob,
+    /// The child's place in the registry where the OS has no Job Objects: on Linux its session.
+    #[cfg(not(windows))]
+    _entry: Option<crate::ipc::JobEntry>,
 }
 
 /// Starts `spec` supervised: in a kill-on-close Job Object, without a console window, killed
@@ -226,7 +265,14 @@ pub struct Child {
 pub fn spawn(spec: &ChildSpec) -> Result<Child, SupervisorError> {
     let error =
         |source| SupervisorError::Spawn { program: spec.program.display().to_string(), source };
+    if spec.job_key.is_some() && spec.jobs.is_none() {
+        let why = "a job key needs a registry to enter";
+        return Err(error(io::Error::new(io::ErrorKind::InvalidInput, why)));
+    }
     runtime_here().map_err(error)?;
+    // The job is made before the child, so a job that cannot be made starts nothing.
+    #[cfg(windows)]
+    let made = job::Made::new(spec).map_err(error)?;
     let mut command = tokio::process::Command::from(base_command(spec));
     if spec.piped {
         command.stdin(Stdio::piped()).stdout(Stdio::piped());
@@ -246,7 +292,26 @@ pub fn spawn(spec: &ChildSpec) -> Result<Child, SupervisorError> {
     #[cfg(target_os = "linux")]
     let spawned = crate::linux::spawn(wrap);
     let inner = spawned.map_err(error)?;
-    let mut child = Child { name: spec.name, inner, stderr_forwarding: None, exited: false };
+    // The child is still suspended: it is put in the job before any of its code runs.
+    #[cfg(windows)]
+    let (inner, job) = made.adopt(inner, spec).map_err(error)?;
+    // On Linux the child's job is the session it leads, entered with a pidfd of the child.
+    #[cfg(target_os = "linux")]
+    let mut inner = inner;
+    #[cfg(target_os = "linux")]
+    let entry = crate::linux::enter(spec, inner.as_mut()).map_err(error)?;
+    #[cfg(all(unix, not(target_os = "linux")))]
+    let entry = spec.jobs.as_ref().map(|jobs| jobs.enter(spec.job_key));
+    let mut child = Child {
+        name: spec.name,
+        inner,
+        stderr_forwarding: None,
+        exited: false,
+        #[cfg(windows)]
+        job,
+        #[cfg(not(windows))]
+        _entry: entry,
+    };
     tracing::info!(name: names::CHILD_SPAWNED, child = spec.name, pid = child.id(), class = spec.class.as_str());
     // A child that fills the stderr pipe blocks in write(2) and never exits, so the pipe is
     // drained from the start, whatever the caller does next.
@@ -264,14 +329,19 @@ fn runtime_here() -> io::Result<()> {
 
 #[cfg(windows)]
 fn wrap_platform(wrap: &mut CommandWrap, class: ChildClass) {
-    use process_wrap::tokio::{CreationFlags, JobObject};
-    use windows::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW};
-
-    let flags = match class {
-        ChildClass::ClaudeSession => CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS,
-        ChildClass::Sidecar | ChildClass::Tool => CREATE_NO_WINDOW,
+    use process_wrap::tokio::CreationFlags;
+    use windows::Win32::System::Threading::{
+        BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW, CREATE_SUSPENDED,
     };
-    wrap.wrap(CreationFlags(flags)).wrap(JobObject);
+
+    // Suspended until `spawn` has put it in its job (the `job` module resumes it).
+    let flags = match class {
+        ChildClass::ClaudeSession => {
+            CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS | CREATE_SUSPENDED
+        }
+        ChildClass::Sidecar | ChildClass::Tool => CREATE_NO_WINDOW | CREATE_SUSPENDED,
+    };
+    wrap.wrap(CreationFlags(flags));
 }
 
 /// On Linux a Claude session runs this many nice steps below the core (at most at 19), the
@@ -376,7 +446,25 @@ impl Child {
         if self.exited {
             return Ok(());
         }
+        #[cfg(windows)]
+        return self.job.kill();
+        #[cfg(not(windows))]
         self.inner.start_kill()
+    }
+
+    /// Resolves once the child's job reaches its [`ChildSpec::job_memory_limit_mb`], and
+    /// never for a child with no limit, or where the OS does not apply one yet. Windows does
+    /// not guarantee the job message behind it, so it is a report, not a promise. It holds
+    /// nothing of the [`Child`], so a caller can await it beside [`Self::wait`].
+    #[cfg_attr(
+        not(windows),
+        expect(clippy::unused_self, reason = "only Windows applies a job memory limit yet")
+    )]
+    pub fn memory_limit_hit(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
+        #[cfg(windows)]
+        return self.job.memory_limit_hit();
+        #[cfg(not(windows))]
+        Box::pin(std::future::pending())
     }
 
     /// Waits for the child (and, on Windows, every process in its job) to exit. On Linux it
@@ -385,6 +473,8 @@ impl Child {
     /// [`Self::forward_stderr`] hands over to know they are in.
     pub async fn wait(&mut self) -> io::Result<ExitStatus> {
         let status = self.inner.wait().await?;
+        #[cfg(windows)]
+        self.job.emptied().await;
         self.exited = true;
         tracing::info!(name: names::CHILD_EXITED, child = self.name, code = status.code());
         Ok(status)

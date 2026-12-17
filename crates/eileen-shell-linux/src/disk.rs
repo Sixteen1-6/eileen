@@ -24,9 +24,9 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use eileen_contracts::ids::Personal;
+use eileen_contracts::machine::DiskMedia;
 
 use crate::SysRoot;
-use crate::facts::DiskMedia;
 use crate::os::Guest;
 
 /// Bytes in a MB.
@@ -95,6 +95,14 @@ struct Block {
 /// One mount from `/proc/self/mountinfo`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Mount {
+    /// The mount's id, the one `statx` gives as `stx_mnt_id`.
+    pub(crate) id: u64,
+    /// The file system's device, `major:minor` as written: shared by every mount of one file
+    /// system, a bind mount's and each btrfs subvolume's included.
+    pub(crate) device: String,
+    /// The folder of the file system mounted here (`/` for a whole one, `/@home` for a btrfs
+    /// subvolume, the source folder of a bind mount), with the kernel's octal escapes resolved.
+    pub(crate) root: String,
     /// Where it is mounted, with the kernel's octal escapes resolved.
     pub(crate) point: String,
     /// The file system type, such as `ext4`, `btrfs` or `fuse.sshfs`, as the kernel writes it,
@@ -104,20 +112,32 @@ pub(crate) struct Mount {
     /// What was mounted, such as `/dev/nvme0n1p2`, `/dev/mapper/root` or `none`, with the
     /// kernel's octal escapes resolved.
     pub(crate) source: String,
+    /// The super options, such as `rw,user_id=1000,group_id=1000`, as the kernel writes them,
+    /// escapes and all; empty where the line has none.
+    pub(crate) options: String,
 }
 
 /// Reads `/proc/self/mountinfo`: `id parent major:minor root point options [optional...] -
-/// fstype source super-options` per line.
+/// fstype source super-options` per line, each ended by a newline alone (a carriage return is
+/// part of the last field, as the kernel never writes one). A line whose id is not a number is
+/// left out.
 pub(crate) fn parse_mountinfo(text: &str) -> Vec<Mount> {
-    text.lines()
+    text.split('\n')
         .filter_map(|line| {
             let mut fields = line.split(' ');
-            let point = fields.nth(4)?;
+            let id = fields.next()?.parse().ok()?;
+            let device = fields.nth(1)?.to_owned();
+            let root = unescape(fields.next()?);
+            let point = unescape(fields.next()?);
             let mut rest = fields.skip_while(|field| *field != "-").skip(1);
             Some(Mount {
-                point: unescape(point),
+                id,
+                device,
+                root,
+                point,
                 fstype: rest.next()?.to_owned(),
                 source: unescape(rest.next()?),
+                options: rest.next().unwrap_or_default().to_owned(),
             })
         })
         .collect()
@@ -333,13 +353,29 @@ mod tests {
         assert_eq!(
             mounts[1],
             Mount {
+                id: 28,
+                device: "0:26".to_owned(),
+                root: "/@".to_owned(),
                 point: "/".to_owned(),
                 fstype: "btrfs".to_owned(),
                 source: "/dev/nvme0n1p3".to_owned(),
+                options: "rw,ssd,space_cache=v2,subvol=/@".to_owned(),
             },
             "the optional fields before the separator are skipped"
         );
         assert_eq!(mounts[3].point, "/home/sam/My Disk", "octal escapes resolved");
+    }
+
+    #[test]
+    fn a_line_needs_a_numeric_id_and_may_lack_super_options() {
+        let text = "x 1 0:21 / /proc rw - proc proc rw\n7 1 0:9 /a\\040b /mnt rw - tmpfs none\n";
+        let mounts = parse_mountinfo(text);
+        assert_eq!(mounts.len(), 1, "a line whose id is not a number is left out");
+        assert_eq!((mounts[0].id, mounts[0].device.as_str()), (7, "0:9"), "the id and device");
+        assert_eq!(mounts[0].root, "/a b", "the root's escapes resolved");
+        assert_eq!(mounts[0].options, "", "no super options");
+        let crlf = parse_mountinfo("8 1 0:9 / /m rw - tmpfs none rw\r\n");
+        assert_eq!(crlf[0].options, "rw\r", "only a newline ends a line");
     }
 
     #[test]
