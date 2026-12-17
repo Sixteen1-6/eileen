@@ -276,6 +276,16 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   no error of theirs leaves the crate. `DbusError::already_gone`, `notifications.rs`'s rule for
   a notification already closed, moves unchanged. The desktop's services keep their names, which
   tell their failures apart (`error.rs`'s doc). It advances no acceptance item.
+- `wp10/machine-displays` (feature): `LinuxMachineProbe::watch` reports `Displays` (BUILD.md
+  section 2.16) from the kernel's DRM uevents: each watch opens a `NETLINK_KOBJECT_UEVENT` socket
+  on the kernel's group, read by a named thread of its own, takes a message only from port id 0
+  with `SUBSYSTEM=drm`, and counts the connected DRM connectors once a burst is quiet, reporting
+  a count that changed; the facts' `monitors` counts the same connectors, so a monitor turned off
+  in the display settings now counts. A watch whose socket does not open keeps its power changes
+  and logs why once; a count past `DEFAULT_DEADLINE` is given up and logged once, and no other
+  starts until it returns. With it come the `linux_uevent` fuzz target and its 18 seeds, and the
+  `MachineProbe` suite's display case kept on the fixture stage. It advances BUILD.md 6.12
+  acceptance 2 and 4, and closes neither (Acceptance records, below).
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -551,16 +561,24 @@ the user's later changes, on 2026-12-13. Still open:
   `bounded::OneRead` (#307), for the machine's facts and the load's power read, which runs one
   read of a kind at a time in place of the pool; moved into `eileen-dbus-linux`'s `bounded`, it
   would serve `eileen-apps-linux` too.
-- `MachineProbe` (#307): `watch` reports no `Displays` yet, which needs the DRM
-  connectors' uevents (a netlink reader) or GNOME's `MonitorsChanged` on
-  `org.gnome.Mutter.DisplayConfig`; `facts` and `load` read the power state from sysfs, which
-  does not see a program's hold on `power-saver`, though `watch` reports that hold as
-  `BatterySaver` (the facts could take `LinuxPower::read`, and the load the changes stream's
-  state, since `read` would restart a daemon the user stopped every 30 s); `watch`'s stream ends
-  with its system-bus connection and nothing starts it again; a read past its deadline keeps its
-  thread until it returns, at most one for the facts and one for the load's power files, however
-  the calls overlap; `load` reads within `DEFAULT_DEADLINE`, since the trait gives it none; the
-  composition root on Linux must give the probe a bridge, or `watch` is `Unavailable`; Intel's
+- `MachineProbe` (#307, `wp10/machine-displays`): `watch`'s `Displays` comes from the kernel's
+  uevents, so it does not see a monitor turned on or off in the display settings, which changes
+  no connector's status and which only the compositor announces (GNOME's `MonitorsChanged` on
+  `org.gnome.Mutter.DisplayConfig`, the route not taken, Decisions to record), nor any change
+  inside a network namespace of its own (most containers, a Flatpak without network access),
+  where the socket opens and hears nothing; each watch keeps a reader thread for its life; the
+  desktop lane cannot plug a monitor in, so a real hotplug is untested there; `facts` and `load`
+  read the power state from sysfs, which does not see a program's hold on `power-saver`, though
+  `watch` reports that hold as `BatterySaver` (the facts could take `LinuxPower::read`, and the
+  load the changes stream's state, since `read` would restart a daemon the user stopped every
+  30 s); `watch`'s power changes end with its system-bus connection and nothing starts them
+  again; a read past its deadline keeps its thread until it returns, at most one for the facts
+  and one for the load's power files, however the calls overlap, one for the first display
+  count, and one for each watch's later counts, which the watch gives up at `DEFAULT_DEADLINE`
+  and logs, starting no other until it returns; `watch` waits at most twice `DEFAULT_DEADLINE`,
+  the first count's and the bus's; `load` reads within `DEFAULT_DEADLINE`, since the trait gives
+  it none; the composition root on
+  Linux must give the probe a bridge, or `watch` is `Unavailable`; Intel's
   integrated GPU and NPU report no memory in sysfs, so the owner's shape reads 0 MB for both
   where Windows gives the fixture's figures (`tests/it/fixture_shapes.rs`); and timing the facts
   on a real Ubuntu desktop.
@@ -630,10 +648,11 @@ the user's later changes, on 2026-12-13. Still open:
   clock a `Moment` counts on Linux, which wait for WP2's interface (points 2 to 4); the cost of
   `tcp_client_pid`'s walk, which L1 measures; and the inotify watch on the folder that
   LINUX.md section 5 proposes.
-- The Linux fuzz targets (#109, and #202's `linux_tzif`) have never been built: no workflow runs
-  `cargo fuzz build` yet. Until WP0 phase B's fuzz job, the owner or CI builds them from `fuzz/`
-  on Linux after copying the root `Cargo.lock` there. BUILD.md section 4.7's table lists
-  `linux_tzif` once its amendment, #205, merges.
+- The Linux fuzz targets (#109, #202's `linux_tzif` and `wp10/machine-displays`' `linux_uevent`)
+  have never been built: no workflow runs `cargo fuzz build` yet. Until WP0 phase B's fuzz job,
+  the owner or CI builds them from `fuzz/` on Linux after copying the root `Cargo.lock` there.
+  BUILD.md section 4.7's table lists `linux_tzif` once its amendment, #205, merges, and
+  `linux_uevent` once an amendment of its own adds its row, which waits to be written.
 - The local time zone (#202): `eileen-cli` does not call `zone::local_offsets` yet, so Linux
   keeps UTC with the start-up warning. WP2's `wp2/shell-local-time` wires the Windows reader into
   `CoreConfig.local_time` and settles its signature, which the Linux reader then follows; on
@@ -673,8 +692,9 @@ the user's later changes, on 2026-12-13. Still open:
   subscription's sink took by the time a second subscriber had the change, so a break shows unless
   the dropped watch lags the kept one.
 - The `SystemMemory` and `MachineProbe` suites (`wp10/conformance-machine`): `MachineProbe`'s
-  display case is unchecked on every Linux stage, since `MachineChanges` reports no display change
-  yet and neither a fixture tree nor the lane's runner can plug a display in; on the runner's own
+  display case is kept on the fixture stage since `wp10/machine-displays`, through the uevent
+  sockets the stage gives the probe, and unchecked on the lane's runner, which cannot plug a
+  display in; on the runner's own
   machine the cases that need a battery, a held read, a hidden fact, or a CPU load, hard faults or
   programs of the stage's making are unchecked, and so is the commit limit's case on a kernel that
   overcommits; and since `facts` and `load` read battery saver from sysfs while `watch` follows the
@@ -803,8 +823,11 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     (`eileen-shell-linux::it::conformance::memory::linux`) and `LinuxMachineProbe` the
     `MachineProbe` suite with the power facts
     (`eileen-shell-linux::it::conformance::machine::linux`) in `logic-linux`, over the laptop
-    fixture machine with fake `UPower` and power-profiles-daemon services: every case kept but the
-    display count's, which no Linux stage can cause. Both suites run on their fakes too, where
+    fixture machine with fake `UPower` and power-profiles-daemon services: every case kept, the
+    display count's since `wp10/machine-displays`, whose stage marks a connector connected and
+    sends the kernel's hotplug uevent on the socket it gave the probe
+    (`eileen-shell-linux::it::conformance::machine::linux::watch_reports_a_display_count_change_once`).
+    Both suites run on their fakes too, where
     the stage sets what the fake gives back (each memory sample, worked out by the stage; the
     load, the power state and each change), so a kept case there checks only the fake's own
     work, its sample queue, deadline, two empty fields and watchers, and the rules themselves are
@@ -903,11 +926,13 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     `wp10/recent-thumbnail` declares a fifth, `thumbnail_text`, for the thumbnails' PNG text
     reader, whose 17 seeds replay in
     `eileen-apps-linux::it::fuzz_corpus::thumbnail_text_corpus_replays`.
+    `wp10/machine-displays` declares a sixth, `linux_uevent`, the display watch's uevent parser,
+    whose 18 seeds replay in `eileen-shell-linux::it::fuzz_corpus::linux_uevent_corpus_replays`.
   - Missing: 10 minutes clean for each in `long.yml`, which does not exist on `main` (its
     workflows are `ci.yml`, `linux-desktop.yml` and `pr-meta.yml`), and no workflow runs
     `cargo fuzz build`, so the targets have never been built in CI.
   - Advanced by: nothing open builds or runs them. #205 (draft), #202's amendment of section
-    4.7, adds `linux_tzif` to this item.
+    4.7, adds `linux_tzif` to this item; `linux_uevent` waits for an amendment of its own.
 
 ## Findings for other packages
 
@@ -1397,6 +1422,20 @@ one. Three more:
   `MprisSessions::control` finds a player gone only from an error the bus can have sent in its
   place, after the bus confirms its unique name has no connection (#299). zbus 6 reads
   `ServiceUnknown` and `NoReply` without their sender, so those two count as the bus's.
+- tokio 1.53.3, the workspace's, deprecates `AsyncFd::new` as unsound (tokio#8587) for
+  `AsyncFd::register`, which is `unsafe`, so a crate that forbids `unsafe` cannot put a raw socket
+  on the reactor at all; `wp10/machine-displays` reads its netlink socket on a named thread that
+  waits in `poll`. And the kernel refuses an unprivileged process's send to a
+  `NETLINK_KOBJECT_UEVENT` socket, to a port id as well as to a group (`EPERM`, measured on
+  WSL2's 6.18 kernel), so only a process with `CAP_NET_ADMIN` or the kernel can reach it, and no
+  test without privilege can send to one. WSL2 opens the socket but lists no DRM connector, and
+  `/sys/class/drm` holds only `version` there.
+- In tokio's paused time a test's clock jumps to the next timer as soon as its task waits, while
+  a thread of its own still runs in real time: once each display count had a deadline, the unit
+  tests saw counts they had answered given up at it. Their helper now waits for an answer it has
+  given to come through before the clock may move (`wp10/machine-displays`,
+  `eileen-shell-linux/src/displays/tests.rs`); any test of a deadline on a thread's answer
+  under paused time needs the same.
 - std's `Path::starts_with` compares components as written, so `/home/sam/Documents/../.ssh`
   starts with `/home/sam/Documents`, and the empty path starts every path. `recently-used.xbel`
   is written by any process of the user and its paths keep their `..`, so the recent files'
@@ -1429,7 +1468,7 @@ one. Three more:
 
 ## Decisions to record
 
-Fifteen proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
+Sixteen proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
 whose last record on `main` is D94 (WP10's own D80 came from #114, accepted under the owner's
 standing rule); D87 and D88 are not on `main`, since the owner's open #169, which conflicts with
 `main`, numbers its two records so. They have no numbers here: a record of these takes the next
@@ -1856,6 +1895,41 @@ since #232.
   does not repeat (`PlatformError::NotFound`, CS1) has its case, which cites that doc.
 - Source: #299 (`wp10/conformance-suites`), `wp10/conformance-machine` and #452
   (`wp10/conformance-apps-recent`); BUILD.md sections 3.4, 6.12 and 6.14; LINUX.md section 6.
+
+### Display changes from the kernel's DRM uevents, and the monitor count as connected connectors
+
+- Date: 2026-12-17
+- Status: proposed (by the assistant, for the owner to accept, change or strike)
+- Amends: LINUX.md section 4's monitor count, which counted a DRM connector only when it was
+  `connected` and not `disabled`, and its "Changes" line, which left `Displays` waiting for a
+  source: the DRM connectors' uevents or GNOME's `MonitorsChanged`
+- Decision: `MachineProbe::watch` reports `Displays` from the kernel's uevents: each watch opens a
+  `NETLINK_KOBJECT_UEVENT` socket bound to the kernel's multicast group 1, takes a message only
+  from port id 0 whose `SUBSYSTEM` is `drm`, and once a burst of them is quiet for 250 ms (at
+  most 2 s after its first) counts the connectors whose `status` reads `connected`, reporting
+  the change when the count differs. The facts' `monitors` is the same count, so a monitor the
+  user turned off in the display settings counts. Where the socket does not open, the watch has
+  no display half and logs why once; it is no error.
+- Why: The kernel sets a connector's `status` before it sends the uevent, while `enabled` follows
+  the compositor's mode set, which comes after the uevent and sends none: a count that waited for
+  `enabled` would miss each monitor plugged in, and facts that kept it could change with no
+  report. The uevent works on every desktop (GNOME, KDE, a wlroots compositor, a login with none),
+  needs no D-Bus service, and is what udev itself reads. `MonitorsChanged` on
+  `org.gnome.Mutter.DisplayConfig` is GNOME's alone, carries no count (the caller reads
+  `GetCurrentState` again, a call of its own), and is Mutter's view: it does see a monitor turned
+  off in the settings, which the kernel never announces, and it sees nothing outside a GNOME
+  session: Kubuntu's KDE, a wlroots desktop, a session with no compositor.
+- Consequences: The count differs from Windows' monitor count for a monitor turned off in the
+  settings, which Windows leaves out; a compositor's own outputs, their positions and the
+  monitors it drives are the desktop process's (L2), where `MonitorsChanged` or `wl_output`
+  belong. In a network namespace of its own (most containers, a Flatpak without network access)
+  the socket opens and hears nothing, since the kernel sends these uevents to the host's; under
+  a confinement that refuses netlink (a strict snap) it does not open. Each watch keeps a reader
+  thread, because tokio 1.53.3 puts a raw socket on its reactor only through the `unsafe`
+  `AsyncFd::register` and the crate forbids `unsafe` (Surprises). The message parser is the
+  `linux_uevent` fuzz target, whose row in BUILD.md section 4.7's table waits for an amendment.
+- Source: `wp10/machine-displays`; BUILD.md section 2.16; LINUX.md section 4;
+  `lib/kobject_uevent.c` and `drivers/gpu/drm/drm_sysfs.c` in Linux 6.8.
 
 ## Owner direction to record
 
