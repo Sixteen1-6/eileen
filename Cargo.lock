@@ -857,9 +857,11 @@ dependencies = [
  "eileen-dbus-linux",
  "eileen-platform",
  "eileen-stdx",
+ "eileen-trace",
  "proptest",
  "rustix",
  "tokio",
+ "tracing",
  "zbus",
 ]
 

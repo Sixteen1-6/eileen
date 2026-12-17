@@ -286,6 +286,14 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   starts until it returns. With it come the `linux_uevent` fuzz target and its 18 seeds, and the
   `MachineProbe` suite's display case kept on the fixture stage. It advances BUILD.md 6.12
   acceptance 2 and 4, and closes neither (Acceptance records, below).
+- `wp10/rtkit-revert-policy` (fix): `register_audio_thread`'s revert reads the thread's policy
+  and nice level again, just before its call, and leaves a thread that something else changed
+  after its promotion as it is: one no longer `SCHED_RR` at the priority rtkit granted, or no
+  longer `SCHED_OTHER` at the fallback's nice level. It logs why at INFO and sends only the read
+  of `RTTimeUSecMax`, so that rtkit 0.14 forgets a grant the thread no longer holds when it is
+  left at a nice level of 0 or higher; a read that fails reverts as before. It advances no
+  acceptance item: it corrects the registration that slice S1's audio threads (acceptance 3) will
+  rely on.
 - `wp10/path-probe-thread-cap` (fix): `LinuxPathProbe` caps the threads hung walks keep. Each
   call that reads the disk takes one of eight places for its walk's thread, from the thread's
   start to its end, and a call that finds none free answers `DeadlineExceeded` at its deadline,
@@ -649,8 +657,14 @@ the user's later changes, on 2026-12-13. Still open:
 - The AT-SPI2 client (#87): the first reads of a just-launched app get 800 ms where libatspi
   allows up to 15 s (the AT-SPI2 record below). Its connect ends within `call_timeout` since
   `wp10/bus-connect-bound`, its handshake and `Hello` included.
-- RealtimeKit (#90, #123, #198): a thread made real-time after it registered still leaves it
-  when its ticket reverts, since its policy is read once, before the request.
+- RealtimeKit (#90, #123, #198, `wp10/rtkit-revert-policy`): a ticket's revert reads the thread
+  just before its call, so a change between that read and rtkit's act is still undone; and the
+  revert of a real-time thread asks for the nice level it had at registration, so a level set
+  while it was real-time is not kept, since that revert would need `MinNiceLevel` again; and a
+  real-time thread that something else takes off real-time at a negative nice level (another
+  library's `MakeThreadHighPriority(thread, -5)`, say) is left there, and rtkit 0.14, which keeps
+  any thread at a negative nice level, keeps the ticket's grant, so a resume after a suspend makes
+  it real-time again with no ticket: no rtkit call forgets it without setting its nice level.
 - The supervisor (#106, #115, #118): the cgroup scope (Planned above), and idle I/O priority for
   Claude sessions and builds, which needs an `ioprio_set` call (LINUX.md section 5).
 - The `ipc` module on Linux (`wp10/ipc-linux-pipes`, `wp10/ipc-linux-callers`): `Peer` from
@@ -1818,7 +1832,8 @@ since #232.
   connection to the system bus after a failed one. A thread already under a real-time policy
   (`SCHED_FIFO`, `SCHED_RR` or `SCHED_DEADLINE`, read from procfs) is left as it is, whatever its
   priority, since rtkit has no call that puts a real-time policy back; one whose policy cannot be
-  read is asked for as before.
+  read is asked for as before. The ticket's revert reads the thread again, and leaves one that
+  something else changed after its promotion, with a log line saying why.
 - Why: rtkit grants real-time only to a process whose hard `RLIMIT_RTTIME` is at most its maximum,
   and Linux's default is unlimited; it needs no privilege and no group, and polkit lets the active
   local session use it. Priority 10 leaves PipeWire's threads, which get rtkit's maximum, 20,
@@ -2101,7 +2116,8 @@ Not yet verified:
   muted microphone icon as Adwaita does (#110); the shortcuts holder against GNOME 50's portal
   (#107); the AT-SPI2 client against real apps on a real accessibility bus (#87); and a thread
   registered with RealtimeKit, with `chrt -p` (#90), and one made `SCHED_FIFO` before it
-  registers, which keeps its policy and priority (`wp10/rtkit-realtime-threads`).
+  registers, which keeps its policy and priority (`wp10/rtkit-realtime-threads`), and one made
+  `SCHED_FIFO` after it registers, which its ticket leaves as it is (`wp10/rtkit-revert-policy`).
 - The points of LINUX.md section 5's `ipc` and `PathProbe` plan marked [inferred], which their
   pull requests test first, among them: that the kernel frees a PID number only when no task
   holds it as a PID, a process group or a session, on which the jobs-by-session check rests;
