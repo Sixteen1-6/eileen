@@ -13,6 +13,7 @@ use std::process::Stdio;
 use rustix::process::{DumpableBehavior, PidfdFlags, PidfdGetfdFlags, pidfd_getfd, pidfd_open};
 use tokio::time::timeout;
 
+use super::super::linux::Watched;
 use super::super::{
     EXITS_WITHIN, TempDir, current_thread, helper, hold_block, lock_file, read_ready, say_ready,
 };
@@ -184,12 +185,19 @@ fn a_peer_that_ends_is_gone_from_its_descriptor() {
         let peer = Peer::open(pid, Moment::now()).unwrap();
         let jobs = crate::ipc::Jobs::new();
         assert!(peer.facts(&jobs).unwrap().image.is_some(), "the facts of a running process");
+        let watched = Watched::open(pid);
         child.start_kill().unwrap();
-        // Waits for the exit without reaping it: a zombie still holds its id.
+        // Waits for the exit, within a bound, without reaping it: a zombie still holds its id.
+        assert!(watched.ends().await, "the kill landed");
         let zombie = rustix::process::Pid::from_raw(i32::try_from(pid).unwrap()).unwrap();
-        waitid(WaitId::Pid(zombie), WaitIdOptions::EXITED | WaitIdOptions::NOWAIT).unwrap();
+        let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        assert!(waitid(WaitId::Pid(zombie), options).unwrap().is_some(), "it is a zombie");
         let facts = peer.facts(&jobs).unwrap();
         assert_eq!(facts.image, None, "a zombie has no executable to name, but is still there");
+        assert!(
+            matches!(Peer::open(pid, Moment::now()), Err(IpcError::PeerGone { pid: p, .. }) if p == pid),
+            "a zombie cannot be opened afresh: the kernel gives its files to root"
+        );
         let _status = timeout(EXITS_WITHIN, child.wait()).await.unwrap();
         assert!(
             matches!(peer.facts(&jobs), Err(IpcError::PeerGone { pid: p, .. }) if p == pid),
@@ -249,8 +257,6 @@ fn the_owner_of_a_loopback_connection_is_named() {
             Some(child_pid),
             "the client end is the helper's, not this process's server end"
         );
-        let elsewhere = SocketAddrV4::new(Ipv4Addr::LOCALHOST, peer.port().wrapping_add(1));
-        assert_eq!(tcp_client_pid(local, elsewhere).unwrap(), None, "no such connection");
 
         // A copy of the helper's socket in this process: two processes hold it now.
         let pid = rustix::process::Pid::from_raw(i32::try_from(child_pid).unwrap()).unwrap();
@@ -263,6 +269,87 @@ fn the_owner_of_a_loopback_connection_is_named() {
         drop(stream);
         let status = timeout(EXITS_WITHIN, child.wait()).await.unwrap().unwrap();
         assert!(status.success(), "the helper saw the close and left: {status:?}");
+    });
+}
+
+/// The IPv4 address of a loopback socket.
+fn v4(address: std::net::SocketAddr) -> SocketAddrV4 {
+    let std::net::SocketAddr::V4(address) = address else { panic!("{address} is not IPv4") };
+    address
+}
+
+#[test]
+fn a_listener_or_a_closed_client_is_no_connection() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let local = v4(listener.local_addr().unwrap());
+    // With no connection of these ends, the kernel answers with a listener at the client end.
+    let other = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let listening = v4(other.local_addr().unwrap());
+    assert_eq!(tcp_client_pid(local, listening).unwrap(), None, "a listener is no client");
+
+    // A client of this test's own: once closed, its port stays its own, in TIME_WAIT.
+    let client = TcpStream::connect(local).unwrap();
+    let (server_end, _peer) = listener.accept().unwrap();
+    let end = v4(client.local_addr().unwrap());
+    assert_eq!(tcp_client_pid(local, end).unwrap(), Some(std::process::id()), "while it is open");
+    drop(client);
+    drop(server_end);
+    assert_eq!(tcp_client_pid(local, end).unwrap(), None, "no such connection once it closed");
+}
+
+#[test]
+fn a_dual_stack_client_is_named() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let local = v4(listener.local_addr().unwrap());
+    let client = TcpStream::connect((Ipv4Addr::LOCALHOST.to_ipv6_mapped(), local.port())).unwrap();
+    let (_server_end, peer) = listener.accept().unwrap();
+    assert!(client.local_addr().unwrap().is_ipv6(), "the client's socket is IPv6");
+    assert_eq!(
+        tcp_client_pid(local, v4(peer)).unwrap(),
+        Some(std::process::id()),
+        "an IPv6 client that connected through ::ffff:127.0.0.1 is named"
+    );
+}
+
+#[test]
+fn a_holder_that_is_not_dumpable_is_not_counted() {
+    use tokio::io::AsyncBufReadExt as _;
+
+    let dir = TempDir::new("tcp-undumpable");
+    current_thread().block_on(async {
+        let _hold = hold_block(&dir.0);
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let local = v4(listener.local_addr().unwrap());
+        let client = TcpStream::connect(local).unwrap();
+        let (_server_end, peer) = listener.accept().unwrap();
+        // The helper gets a copy of the client's socket as its stdin, then stops being dumpable.
+        let copy = std::os::fd::OwnedFd::from(client.try_clone().unwrap());
+        let helper = crate::child::base_command(&helper("peer-undumpable", &dir.0));
+        let mut command = tokio::process::Command::from(helper);
+        command.stdin(copy).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
+        let mut child = command.spawn().unwrap();
+        drop(command);
+        let mut lines = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        let ready = async {
+            while !lines
+                .next_line()
+                .await
+                .unwrap()
+                .expect("the helper said ready")
+                .starts_with("ready")
+            {}
+        };
+        timeout(EXITS_WITHIN, ready).await.unwrap();
+
+        let fds = fs::read_dir(format!("/proc/{}/fd", child.id().unwrap())).unwrap_err();
+        assert_eq!(fds.kind(), std::io::ErrorKind::PermissionDenied, "its descriptors are hidden");
+        assert_eq!(
+            tcp_client_pid(local, v4(peer)).unwrap(),
+            Some(std::process::id()),
+            "so this process is named alone, though the helper holds the socket too"
+        );
+        child.start_kill().unwrap();
+        let _status = timeout(EXITS_WITHIN, child.wait()).await.unwrap();
     });
 }
 

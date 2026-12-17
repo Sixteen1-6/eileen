@@ -4,9 +4,17 @@
 //! and the answer are bytes built and read here, in safe code; the answer is read as untrusted
 //! input that never panics the parser.
 //!
+//! A request without `NLM_F_DUMP` gets one answer, and the kernel's lookup behind it can find a
+//! socket other than the one asked for: a listener bound at the client end's address and port,
+//! when no connection has these ends, whose answer then names other ends. An IPv6 socket that
+//! connected through IPv4-mapped addresses is found too, and answered as IPv6 with the mapped
+//! addresses: it is the client, and is named.
+//!
 //! No call maps a socket to its process, so the walk reads every descriptor of every process of
 //! the user's, once per connection. A socket can be held by more than one process after a
-//! `fork`, so a socket that two processes hold names no process.
+//! `fork`, so a socket that two processes hold names no process. The walk counts only the
+//! processes whose descriptors it can read: one of the user's that is not dumpable holds a
+//! socket it does not see.
 
 use std::io;
 use std::net::SocketAddrV4;
@@ -27,8 +35,10 @@ const SOCK_DIAG_BY_FAMILY: u16 = 20;
 const NLMSG_ERROR: u16 = 2;
 /// `NLM_F_REQUEST`: no `NLM_F_DUMP`, so the kernel looks up the one socket.
 const NLM_F_REQUEST: u16 = 1;
-/// `AF_INET` and `IPPROTO_TCP`, as `inet_diag_req_v2` holds them.
+/// `AF_INET` and `IPPROTO_TCP`, as `inet_diag_req_v2` holds them, and `AF_INET6`, the family
+/// of a dual-stack socket's answer.
 const AF_INET: u8 = 2;
+const AF_INET6: u8 = 10;
 const IPPROTO_TCP: u8 = 6;
 /// `ENOENT`, the kernel's answer for no such socket.
 const ENOENT: i32 = 2;
@@ -64,7 +74,7 @@ enum Answer {
 
 /// The process that owns the client end of a loopback connection, whose server end is `local`
 /// and client end `peer`: `None` when the kernel has no such socket, when it is not the user's,
-/// and when not exactly one process of the user's holds it.
+/// and when not exactly one process of the user's whose descriptors can be read holds it.
 pub(in crate::ipc) fn tcp_client_pid(
     local: SocketAddrV4,
     peer: SocketAddrV4,
@@ -142,9 +152,9 @@ fn socket_id(src: SocketAddrV4, dst: SocketAddrV4) -> [u8; SOCKET_ID] {
 }
 
 /// The answer in `bytes` to [`request`] for `src` and `dst`, or `None` when no message in it
-/// answers that request.
+/// answers that request. The one socket in the answer is [`Answer::NotFound`] unless it has the
+/// asked ends, as IPv4 or as their IPv4-mapped IPv6 forms.
 fn parse(mut bytes: &[u8], src: SocketAddrV4, dst: SocketAddrV4) -> Option<Answer> {
-    let want = socket_id(src, dst);
     while bytes.len() >= HEADER {
         let len = usize::try_from(u32::from_ne_bytes(word(bytes, 0)?)).ok()?;
         let body = bytes.get(HEADER..len)?;
@@ -158,13 +168,12 @@ fn parse(mut bytes: &[u8], src: SocketAddrV4, dst: SocketAddrV4) -> Option<Answe
                     errno => return Some(Answer::Failed(errno)),
                 },
                 SOCK_DIAG_BY_FAMILY if body.len() >= MESSAGE => {
-                    // The same family and the same ports and addresses.
-                    let ends = |id: &[u8]| id.get(..36).map(<[u8]>::to_vec);
-                    if body.first() == Some(&AF_INET) && ends(body.get(4..)?) == ends(&want) {
-                        let uid = u32::from_ne_bytes(word(body, UID_AT)?);
-                        let inode = u32::from_ne_bytes(word(body, INODE_AT)?);
-                        return Some(Answer::Socket { uid, inode });
+                    if !has_ends(body, src, dst) {
+                        return Some(Answer::NotFound);
                     }
+                    let uid = u32::from_ne_bytes(word(body, UID_AT)?);
+                    let inode = u32::from_ne_bytes(word(body, INODE_AT)?);
+                    return Some(Answer::Socket { uid, inode });
                 }
                 _ => {}
             }
@@ -173,6 +182,21 @@ fn parse(mut bytes: &[u8], src: SocketAddrV4, dst: SocketAddrV4) -> Option<Answe
         bytes = bytes.get(len.checked_add(3)? & !3..).unwrap_or_default();
     }
     None
+}
+
+/// Whether the `inet_diag_msg` in `body` is the socket whose own end is `src` and other end
+/// `dst`: IPv4 with those ports and addresses, or IPv6 with those ports and the addresses'
+/// IPv4-mapped forms (`::ffff:a.b.c.d`).
+fn has_ends(body: &[u8], src: SocketAddrV4, dst: SocketAddrV4) -> bool {
+    let address = |of: SocketAddrV4| match body.first() {
+        Some(&AF_INET) => Some([of.ip().octets().as_slice(), &[0; 12]].concat()),
+        Some(&AF_INET6) => Some(of.ip().to_ipv6_mapped().octets().to_vec()),
+        _ => None,
+    };
+    let (Some(own), Some(other)) = (address(src), address(dst)) else { return false };
+    let ends = [&src.port().to_be_bytes()[..], &dst.port().to_be_bytes(), &own, &other].concat();
+    // The two ports and the two 16-byte addresses after the family, state, timer and retries.
+    body.get(4..40) == Some(ends.as_slice())
 }
 
 /// The four bytes of `bytes` at `at`.
@@ -200,7 +224,8 @@ fn holders(inode: u32, euid: u32) -> Result<Vec<u32>, IpcError> {
 }
 
 /// Whether process `pid`, when it is the user's, has a descriptor whose link reads `link`.
-/// A process that ends during the walk, or whose folder is not the user's, holds nothing.
+/// A process that ends during the walk, whose folder is not the user's, or whose `fd` folder
+/// cannot be read, as a process that is not dumpable gives it to root, holds nothing.
 fn holds(proc: &OwnedFd, pid: u32, euid: u32, link: &[u8]) -> bool {
     let Ok(folder) = open_folder(proc, pid.to_string().as_str()) else { return false };
     if !rustix::fs::fstat(&folder).is_ok_and(|stat| stat.st_uid == euid) {
@@ -246,12 +271,30 @@ mod tests {
         out
     }
 
-    /// The kernel's `inet_diag_msg` for the socket of these ends.
+    /// The kernel's `inet_diag_msg` for the IPv4 socket of these ends.
     fn socket(src: SocketAddrV4, dst: SocketAddrV4, uid: u32, inode: u32) -> Vec<u8> {
-        let asked = request(src, dst);
+        let v4 = |end: SocketAddrV4| {
+            let mut address = [0_u8; 16];
+            address[..4].copy_from_slice(&end.ip().octets());
+            address
+        };
+        answer(2, [src.port(), dst.port()], [v4(src), v4(dst)], uid, inode)
+    }
+
+    /// The kernel's `inet_diag_msg` for a socket of `family` with these ports and addresses.
+    fn answer(
+        family: u8,
+        ports: [u16; 2],
+        addresses: [[u8; 16]; 2],
+        uid: u32,
+        inode: u32,
+    ) -> Vec<u8> {
         let mut body = vec![0_u8; MESSAGE];
-        body[0] = 2;
-        body[4..52].copy_from_slice(&asked[24..72]);
+        body[0] = family;
+        body[4..6].copy_from_slice(&ports[0].to_be_bytes());
+        body[6..8].copy_from_slice(&ports[1].to_be_bytes());
+        body[8..24].copy_from_slice(&addresses[0]);
+        body[24..40].copy_from_slice(&addresses[1]);
         body[UID_AT..UID_AT + 4].copy_from_slice(&uid.to_ne_bytes());
         body[INODE_AT..INODE_AT + 4].copy_from_slice(&inode.to_ne_bytes());
         message(SOCK_DIAG_BY_FAMILY, SEQUENCE, &body)
@@ -293,9 +336,45 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_for_another_request_or_socket_is_passed_over() {
+    fn a_socket_with_other_ends_is_no_such_socket() {
+        // The kernel answers a lookup with no match by a listener at the client end, if any.
         let other = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 40_001);
-        assert_eq!(parse(&socket(other, SERVER, 1000, 1), CLIENT, SERVER), None, "other ends");
+        let other = socket(other, SERVER, 1000, 1);
+        assert_eq!(parse(&other, CLIENT, SERVER), Some(Answer::NotFound), "another port");
+        let anywhere = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0);
+        let listener = socket(CLIENT, anywhere, 1000, 1);
+        assert_eq!(parse(&listener, CLIENT, SERVER), Some(Answer::NotFound), "a listener");
+        let loopback6 = std::net::Ipv6Addr::LOCALHOST.octets();
+        let six = answer(10, [40_000, 8_080], [loopback6, loopback6], 1000, 1);
+        assert_eq!(parse(&six, CLIENT, SERVER), Some(Answer::NotFound), "IPv6 addresses");
+        let mapped = Ipv4Addr::LOCALHOST.to_ipv6_mapped().octets();
+        let unknown = answer(1, [40_000, 8_080], [mapped, mapped], 1000, 1);
+        assert_eq!(parse(&unknown, CLIENT, SERVER), Some(Answer::NotFound), "another family");
+        let mut v4 = [0_u8; 16];
+        v4[..4].copy_from_slice(&[127, 0, 0, 1]);
+        let mixed = answer(10, [40_000, 8_080], [v4, v4], 1000, 1);
+        assert_eq!(parse(&mixed, CLIENT, SERVER), Some(Answer::NotFound), "IPv4 bytes as IPv6");
+    }
+
+    #[test]
+    fn a_dual_stack_socket_is_named_by_its_mapped_ends() {
+        let mapped = Ipv4Addr::LOCALHOST.to_ipv6_mapped().octets();
+        let found = answer(10, [40_000, 8_080], [mapped, mapped], 1000, 4242);
+        assert_eq!(
+            parse(&found, CLIENT, SERVER),
+            Some(Answer::Socket { uid: 1000, inode: 4242 }),
+            "an IPv6 socket connected through ::ffff:127.0.0.1"
+        );
+        let swapped = answer(10, [8_080, 40_000], [mapped, mapped], 1000, 4242);
+        assert_eq!(
+            parse(&swapped, CLIENT, SERVER),
+            Some(Answer::NotFound),
+            "with its ends in order"
+        );
+    }
+
+    #[test]
+    fn an_answer_for_another_request_is_passed_over() {
         let mut late = socket(CLIENT, SERVER, 1000, 1);
         late[8..12].copy_from_slice(&7_u32.to_ne_bytes());
         assert_eq!(parse(&late, CLIENT, SERVER), None, "another sequence number");
