@@ -265,10 +265,11 @@ mod tests {
 
     use eileen_platform::{Deadline, PathProbe, PlatformError, ShareKind};
     use proptest::prelude::*;
-    use rustix::fs::{AtFlags, CWD, Mode, OFlags, StatxFlags};
+    use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, StatxFlags};
 
+    use super::handler::{file_kind, file_text};
     use super::walks::MAX_WALKS;
-    use super::{LinuxPathProbe, entry_text, hard_linked};
+    use super::{LinuxPathProbe, XdgFolders, entry_text, hard_linked};
     use crate::SysRoot;
 
     /// The probe of this machine: the tests that read its disk read only what every test machine
@@ -362,9 +363,14 @@ mod tests {
         assert_eq!(probe.final_path(CRATE, SHORT), past("final_path"), "its last lookup waits");
         let process = probe.final_path("/proc/self/fd", LONG);
         assert!(matches!(&process, Ok(found) if found.existing == "/"), "reads no mount");
+        // A clone with other folders shares the probe's threads and mounts.
+        let data = XdgFolders { data_dirs: vec![CRATE.to_owned()], ..XdgFolders::NONE };
+        let session = probe.clone().with_folders(data);
+        assert_eq!(session.handler(".txt", SHORT), past("handler"), "so do handler's walks");
         drop(release);
         assert_eq!(held.join().unwrap(), Ok(()));
         assert_eq!(probe.final_path(CRATE, LONG), walked, "walked again once the read returns");
+        assert_eq!(session.handler(".txt", LONG), Ok(None), "no MIME database in the crate");
     }
 
     #[test]
@@ -378,6 +384,11 @@ mod tests {
         assert_eq!(links, past("link_names"), "the link count waits for the mount");
         let text = probe.on_disk("shortcut_target", SHORT, move |_, w| entry_text(&file, mount, w));
         assert_eq!(text, past("shortcut_target"), "and the entry's text");
+        let (listed, kind) = (opened().unwrap(), opened().unwrap());
+        let text = probe.on_disk("handler", SHORT, move |_, w| file_text(&listed, mount, w, "x"));
+        assert_eq!(text, past("handler"), "and the text of a handler's file");
+        let kind = probe.on_disk("handler", SHORT, move |_, w| file_kind(&kind, mount, w));
+        assert_eq!(kind, past("handler"), "and its type and permissions");
         drop(release);
         assert_eq!(held.join().unwrap(), Ok(()));
 
@@ -387,6 +398,12 @@ mod tests {
         let file = opened().unwrap();
         let text = probe.on_disk("shortcut_target", LONG, move |_, w| entry_text(&file, mount, w));
         assert!(matches!(text, Err(PlatformError::Refused { .. })), "no entry: {text:?}");
+        let listed = opened().unwrap();
+        let text = probe.on_disk("handler", LONG, move |_, w| file_text(&listed, mount, w, "x"));
+        assert!(matches!(text, Err(PlatformError::Refused { what: "x", .. })), "{text:?}");
+        let kind = opened().unwrap();
+        let kind = probe.on_disk("handler", LONG, move |_, w| file_kind(&kind, mount, w));
+        assert!(matches!(kind, Ok((FileType::Directory, _))), "a folder: {kind:?}");
     }
 
     #[test]
@@ -399,6 +416,10 @@ mod tests {
         assert_eq!(probe.shortcut_target(CRATE, SHORT), past("shortcut_target"));
         assert_eq!(probe.share("localhost", "x", SHORT), past("share"));
         assert_eq!(probe.short_path(CRATE, SHORT), past("short_path"), "it walks the path");
+        assert_eq!(probe.handler(".txt", SHORT), past("handler"), "it walks the session's files");
+        let refused =
+            Err(PlatformError::Refused { what: "file type", reason: "not a `.` and a name" });
+        assert_eq!(probe.handler("txt", SHORT), refused, "refused before it takes a place");
         assert_eq!(probe.full_path("/a/./b"), Ok("/a/b".to_owned()), "it reads no disk");
 
         for (release, call) in held {

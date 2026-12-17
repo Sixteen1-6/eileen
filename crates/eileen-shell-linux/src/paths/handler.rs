@@ -37,7 +37,8 @@
 //! - Every file is reached by the walk under `final_path`'s rules and read as a desktop entry is
 //!   (a regular file, at most 1 MiB); a missing one counts as empty, and any other that cannot
 //!   be read refuses the call, as does a `mimeapps.list` the key file parser refuses, since
-//!   `GLib` might read it. One call walks at most [`MAX_WALKS`] paths.
+//!   `GLib` might read it. One call walks at most [`MAX_PATHS`] paths, all on the one thread
+//!   and place it takes among the probe's walks, each read in its turn on its mount (`walks`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -54,8 +55,9 @@ use super::walk::Tables;
 use super::walks::Walking;
 
 /// The most paths one call walks: far more than a real desktop's lookups take (a few hundred),
-/// so files that list thousands of applications cannot keep its thread going for long.
-const MAX_WALKS: usize = 4096;
+/// so files that list thousands of applications cannot keep its thread, and its place among the
+/// probe's walks, for long.
+const MAX_PATHS: usize = 4096;
 /// The longest extension, a file name's limit (`NAME_MAX`).
 const MAX_EXTENSION: usize = 255;
 
@@ -328,7 +330,7 @@ impl Reader<'_> {
     /// does not exist.
     fn open(&mut self, path: &str) -> Result<Option<(OwnedFd, u64)>, PlatformError> {
         self.walks += 1;
-        if self.walks > MAX_WALKS {
+        if self.walks > MAX_PATHS {
             return Err(refused("path", TOO_MANY));
         }
         match existing(path, self.tables, self.walking) {
