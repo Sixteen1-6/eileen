@@ -5,9 +5,9 @@
 //!
 //! - `MachineProbe` for [`LinuxMachineProbe`]: the processor and its core classes, memory totals,
 //!   GPUs and NPUs, the data folder's volume ([`default_data_dir`]), the OS, power and monitors,
-//!   read under a [`SysRoot`] within the caller's deadline; the load; the power facts over D-Bus
-//!   ([`LinuxPower`]), whose changes ([`PowerChanges`]) `watch` reports as [`MachineChanges`]; the
-//!   zone's offsets from `/etc/localtime` ([`zone`]); `SystemMemory` for [`LinuxSystemMemory`]:
+//!   read under a [`SysRoot`] within the caller's deadline; the load; changes ([`MachineChanges`])
+//!   from the power facts over D-Bus ([`LinuxPower`], [`PowerChanges`]) and the kernel's uevents;
+//!   the zone's offsets from `/etc/localtime` ([`zone`]); `SystemMemory` for [`LinuxSystemMemory`]:
 //!   available memory, commit headroom, major faults and the largest process outside Eileen's tree.
 //! - `PathProbe` for [`LinuxPathProbe`]: paths as Linux writes them, walked from `/` one component
 //!   at a time under the mount rules of `/proc/self/mountinfo`, a file's names across its mounts,
@@ -24,7 +24,7 @@
 //! - The traits (`eileen-platform`, WP0) and the facts' shapes (`eileen-contracts::machine`).
 //! - The plan that reads the facts (`eileen_core::fit`, WP1); the runtime's sampler and path
 //!   classifier (WP2); the build guard's memory readings (WP0); the audio endpoints.
-//! - `eileen-dbus-linux`'s D-Bus plumbing and the path probe's reads: [`DbusError`] (re-exported),
+//! - `eileen-dbus-linux`'s D-Bus plumbing and the probes' file reads: [`DbusError`] (re-exported),
 //!   the buses, the bridge, name owners, portal requests, stream helpers, `bounded` and `keyfile`.
 //!
 //! # Invariants
@@ -48,9 +48,9 @@
 //!
 //! - May depend on `eileen-platform`, `eileen-contracts` (the facts, `Toast`, `WallTime`, the
 //!   `Component` port), `eileen-dbus-linux` (D-Bus, `Bridge`, `bounded`, `keyfile`), `eileen-stdx`
-//!   (the clock, named threads), `zbus`, `tokio` (the portal's deadline, the holder tasks, the
-//!   component's channels), `rustix` (`statvfs`, open flags, `openat2`, `statx`, `readlinkat`) and
-//!   `thiserror`. Only Linux's composition root and the fuzz workspace may use it. No wire types.
+//!   (the clock, named threads), `zbus`, `tokio` (the portal's deadline, holder tasks, component
+//!   channels), `rustix` (`statvfs`, open flags, `openat2`, `statx`, `readlinkat`, uevent sockets),
+//!   `thiserror`, `tracing`. Only Linux's composition root and `fuzz/` use it. No wire types.
 //!
 //! # Testing
 //!
@@ -71,8 +71,8 @@
 //!
 //! # Logs and tracing
 //!
-//! - None yet: neither the clients, the trait implementations nor the component log. A keep-awake
-//!   holder that missed and a refused path's reason are the first things a span should carry.
+//! - Warnings only: why `watch` reports no display changes, or no more. A keep-awake holder that
+//!   missed and a refused path's reason are the first things a span should carry.
 //!
 //! # Do not change without a decision record
 //!
@@ -84,10 +84,10 @@
 
 mod adapters;
 mod autostart;
-mod bounded;
 mod component;
 mod cpu;
 mod disk;
+mod displays;
 mod error;
 #[doc(hidden)]
 pub mod fuzz_entry;
@@ -108,6 +108,7 @@ mod root;
 mod session_lock;
 mod shortcuts;
 mod tray;
+mod uevent;
 mod upower;
 pub mod zone;
 

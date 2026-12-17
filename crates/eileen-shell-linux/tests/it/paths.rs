@@ -1,8 +1,9 @@
 //! `LinuxPathProbe` over real trees in a folder of each test's own: links absolute and relative,
 //! a loop, the 40-link limit, `..` through links, the missing tail, the `/proc` answers, the
 //! mount rules over recorded copies of this machine's `mountinfo` in which the tree's own mount,
-//! or another mount below the root, is rewritten as a mount of another kind, and the desktop
-//! entries `shortcut_target` reads.
+//! or another mount below the root, is rewritten as a mount of another kind or an automount point
+//! is added, `short_path` under the walk's rules, the desktop entries `shortcut_target` reads,
+//! and the cap on the threads that reads of a hung mount table keep.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -259,6 +260,31 @@ fn a_path_on_a_users_fuse_mount_or_an_automounter_or_a_kernel_file_system_is_ref
     assert_eq!(through_a_link, refused("on a FUSE mount a user made"), "through a link");
 }
 
+#[test]
+fn a_component_the_table_lists_as_an_automount_point_is_refused_before_it_is_opened() {
+    let tree = Tree::new("automount-point");
+    tree.folder("share/sub").link("l", "share");
+    let point = tree.at("share");
+    // A direct automount at `share`, mounted or not: the folder itself stays on the tree's
+    // mount, so only the table can tell the walk, before its open crosses into it.
+    let escaped = point.replace('\\', "\\134").replace(' ', "\\040");
+    let parent = mount_id(&tree.0);
+    let line = format!("9999 {parent} 0:998 / {escaped} rw - autofs systemd-1 rw,fd=54,direct\n");
+    let kept = |fields: &[&str]| Some(fields.join(" ").into_bytes());
+    let probe = LinuxPathProbe::new(recorded(&tree, kept, line.as_bytes()));
+    for path in [point, tree.at("share/sub/x"), tree.at("l/sub")] {
+        assert_eq!(probe.final_path(&path, SOON), refused("an automount point"), "{path}");
+    }
+    let names = probe.link_names(&tree.at("share/sub"), SOON);
+    let automount = PlatformError::Refused { what: "path", reason: "an automount point" };
+    assert_eq!(names, Err(automount), "link_names walks the same way");
+    let beside = probe.final_path(&tree.at("shared"), SOON);
+    assert_eq!(beside, Ok(found(&tree.root(), &["shared"])), "a name beside it is walked");
+    let unlisted = LinuxPathProbe::new(recorded(&tree, kept, b""));
+    let sub = tree.at("share/sub");
+    assert_eq!(unlisted.final_path(&sub, SOON), Ok(found(&sub, &[])), "unlisted, it is walked");
+}
+
 /// The mounts of this machine other than the root's, outside `/proc`, `/sys` and `/dev`, whose
 /// points are folders the system probe walks to as they are, with their ids and points, in
 /// `mountinfo`'s order.
@@ -491,6 +517,45 @@ fn share_compares_the_host_with_this_machines_names() {
 }
 
 #[test]
+fn short_path_refuses_what_the_walk_refuses_and_is_none_for_the_rest() {
+    let tree = Tree::new("short");
+    tree.folder("a").file("a/f").link("null", "/dev/null").link("up", "/proc/mounts");
+    let probe = LinuxPathProbe::system();
+    let short = |path: &str| probe.short_path(path, SOON);
+    assert_eq!(short(&tree.at("a/f")), Ok(None), "a file");
+    assert_eq!(short(&tree.at("a")), Ok(None), "a folder");
+    assert_eq!(short("/proc/self/environ"), Ok(None), "a process's folder, unopened");
+    let kernel = Err(PlatformError::Refused { what: "path", reason: "in /proc, /sys or /dev" });
+    assert_eq!(short("/dev/null"), kernel, "a device");
+    assert_eq!(short(&tree.at("null")), kernel, "a link to a device");
+    assert_eq!(short(&tree.at("up")), kernel, "a link into /proc");
+    let fuse = recorded(&tree, as_mount("fuse.bindfs", "/home/u/.ssh", "rw,user_id=1000"), b"");
+    let answer = LinuxPathProbe::new(fuse).short_path(&tree.at("a/f"), SOON);
+    let reason = "on a FUSE mount a user made";
+    assert_eq!(answer, Err(PlatformError::Refused { what: "path", reason }), "a user's mount");
+    let relative = Err(PlatformError::Refused { what: "path", reason: "not an absolute path" });
+    assert_eq!(short("a/f"), relative, "a relative path");
+}
+
+/// The trait's `short_path` is "The short (8.3) form of an existing path", so a path with a
+/// missing part is `NotFound`, as `link_names` and `shortcut_target` answer it and as Windows'
+/// `GetShortPathNameW` fails for it; through a link too.
+#[test]
+fn short_path_of_a_path_with_a_missing_part_is_not_found() {
+    let tree = Tree::new("short_missing");
+    tree.folder("a").file("a/f");
+    tree.link("l", &tree.at("a"));
+    let probe = LinuxPathProbe::system();
+    let gone = Err(PlatformError::NotFound { what: "path" });
+    for (rel, what) in [("a/none", "a missing file"), ("a/none/x", "a missing folder's file")] {
+        assert_eq!(probe.short_path(&tree.at(rel), SOON), gone, "{what}");
+    }
+    assert_eq!(probe.short_path(&tree.at("a/f/x"), SOON), gone, "a part under a file");
+    assert_eq!(probe.short_path(&tree.at("l/none"), SOON), gone, "through a link");
+    assert_eq!(probe.short_path(&tree.at("l/f"), SOON), Ok(None), "and what is there, through it");
+}
+
+#[test]
 fn a_mount_table_read_that_never_returns_passes_the_deadline() {
     let tree = Tree::new("hung");
     tree.file("f");
@@ -504,8 +569,38 @@ fn a_mount_table_read_that_never_returns_passes_the_deadline() {
     assert_eq!(held, Err(PlatformError::DeadlineExceeded { call: "final_path" }), "left to it");
     let entry = probe.shortcut_target(&tree.at("f"), short);
     assert_eq!(entry, Err(PlatformError::DeadlineExceeded { call: "shortcut_target" }), "too");
+    let name = probe.short_path(&tree.at("f"), short);
+    assert_eq!(name, Err(PlatformError::DeadlineExceeded { call: "short_path" }), "and that");
     // A writer that closes at once lets the reads on the walks' threads end at the file's end.
     drop(fs::OpenOptions::new().write(true).open(&fifo).unwrap());
+}
+
+#[test]
+fn hung_reads_keep_eight_threads_however_many_calls_and_the_probe_serves_again_once_they_end() {
+    let tree = Tree::new("hung-many");
+    tree.file("f")
+        .folder("root/proc/sys/kernel")
+        .write("root/proc/sys/kernel/hostname", "myhost\n");
+    let root = tree.0.join("root");
+    fs::create_dir_all(root.join("proc/self")).unwrap();
+    let fifo = root.join("proc/self/mountinfo");
+    rustix::fs::mknodat(CWD, &fifo, FileType::Fifo, Mode::RUSR | Mode::WUSR, 0).unwrap();
+    let probe = LinuxPathProbe::new(SysRoot::at(&root));
+    let short = Deadline::after(Duration::from_millis(20));
+    // Eight walks hang on the mount table, each on a thread it keeps: the probe's cap.
+    for _ in 0..8 {
+        let held = probe.final_path(&tree.at("f"), short);
+        assert_eq!(held, Err(PlatformError::DeadlineExceeded { call: "final_path" }), "left to it");
+    }
+    // `share` reads no mount table and answers at once given a thread, so each call here, whose
+    // answer is its deadline's, started none.
+    let past = Err(PlatformError::DeadlineExceeded { call: "share" });
+    for _ in 0..24 {
+        assert_eq!(probe.share("nas", "x", short), past, "past the cap");
+    }
+    drop(fs::OpenOptions::new().write(true).open(&fifo).unwrap());
+    let served = probe.share("nas", "x", SOON);
+    assert_eq!(served, Ok(ShareKind::NotThisMachine), "served once the hung reads end");
 }
 
 /// A desktop entry of `kind` with `line` after its `Type`.

@@ -1,16 +1,19 @@
 # The fuzz workspace of BUILD.md section 4.7, as cargo-fuzz lays it out: its own workspace, kept
 # out of the root one, built with the nightly that `rust-toolchain.toml` here pins, on Linux only.
-# Every target of section 4.7 is declared here, among them the five WP10 adds with its `-linux`
-# crates (`linux_mountinfo`, `linux_proc_status`, `linux_tzif`, `desktop_entry`,
-# `thumbnail_text`), `stub_script`, which WP3 adds for the stub harness's script and stdin
-# parsers (section 3.3.16 asks a target of every parser of its formats), `mesh_daemon_line`
-# and `mesh_websocket`, which WP12 adds for the Mesh daemon's local socket frames and the
-# WebSocket under them (section 6.13 names the first; section 4.7's table lists neither yet), and
-# `key_chord`, which WP5 adds for the chord text of `desktop_press_keys` (section 4.7's table
-# does not list it yet). Each target calls `fuzz_entry::<target>` in a crate that builds on
-# Linux, owned by the package section 4.7's table names (`speech_frame`'s is in `eileen-speech`,
-# its parser in `eileen-contracts`); that crate's corpus replay test runs the same function on
-# every OS (on Linux only for the `-linux` crates' targets).
+# Every target of section 4.7 is declared here, among them the three WP10 adds with its `-linux`
+# crates (`linux_mountinfo`, `linux_proc_status`, `desktop_entry`), `stub_script`, which WP3
+# adds for the stub harness's script and stdin parsers (section 3.3.16 asks a target of every
+# parser of its formats), `linux_tzif`, `linux_uevent` and `thumbnail_text`, which WP10 adds for
+# `/etc/localtime`, the kernel's uevent messages and the thumbnail cache's PNG text,
+# `mesh_daemon_line` and `mesh_websocket`, which WP12 adds for the Mesh daemon's local socket
+# frames and the WebSocket under them (section 6.13 names the first; section 4.7's table lists
+# neither yet), `key_chord`, which WP5 adds for the chord text of `desktop_press_keys` (section
+# 4.7's table does not list it yet), and `linux_proc_stat` and `linux_sock_diag`, which WP10 adds
+# for the Linux caller checks in `eileen-supervisor`, whose Linux `ipc` forms decision D86 gives
+# it. Each target calls `fuzz_entry::<target>` in a crate that builds on Linux, owned by the
+# package section 4.7's table names (`speech_frame`'s is in `eileen-speech`, its parser in
+# `eileen-contracts`); that crate's corpus replay test runs the same function on every OS (on
+# Linux only for the Linux targets).
 
 [package]
 name = "eileen-fuzz"
@@ -49,6 +52,7 @@ eileen-sim = { path = "../crates/eileen-sim" }
 eileen-skills = { path = "../crates/eileen-skills" }
 eileen-speech = { path = "../crates/eileen-speech" }
 eileen-stub-harness = { path = "../crates/eileen-stub-harness" }
+eileen-supervisor = { path = "../crates/eileen-supervisor" }
 xtask = { path = "../xtask" }
 
 [[bin]]
@@ -157,6 +161,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "linux_proc_stat"
+path = "fuzz_targets/linux_proc_stat.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "linux_proc_status"
 path = "fuzz_targets/linux_proc_status.rs"
 test = false
@@ -164,8 +175,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "linux_sock_diag"
+path = "fuzz_targets/linux_sock_diag.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "linux_tzif"
 path = "fuzz_targets/linux_tzif.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "linux_uevent"
+path = "fuzz_targets/linux_uevent.rs"
 test = false
 doc = false
 bench = false

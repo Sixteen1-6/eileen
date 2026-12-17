@@ -8,6 +8,15 @@
 //! checks `LinuxRecent`'s reading of a list on the lane's image, not the real service: how a
 //! session's list is found and what GTK writes there wait for an app on the lane that records its
 //! openings. The folder goes when the stage drops, a panicking test's included.
+//!
+//! Its thumbnail cache, in the stage's cache folder, stays empty: a thumbnail there would have to
+//! be one GNOME's thumbnailer made, and the lane runs no program that writes the cache (no file
+//! manager such as Nautilus, nor tumbler, among `linux-desktop.yml`'s packages). A thumbnailer
+//! alone does not: `gdk-pixbuf-thumbnailer` writes a picture without the `Thumb::URI` and
+//! `Thumb::MTime` that GNOME's thumbnail factory adds when it saves one there. So the thumbnail
+//! cases that need a thumbnail kept are unchecked here from that step, and those that need none
+//! run against the lane's file systems. Nor can the stage hold a read, which needs a hung mount,
+//! and the runner allows no mount of the stage's making.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -22,7 +31,10 @@ use super::recent_suite::{self as suite, Opened, RecentStage};
 use super::verdict::{Lacks, Verdict};
 
 /// What the stage lacks, as the cases' verdicts name it.
-const NO_CACHE: &str = "a thumbnail in the freedesktop cache: the stage writes none";
+const NO_THUMBNAILER: &str = "a thumbnail GNOME's thumbnailer made: the lane runs no program \
+                              that writes the freedesktop cache";
+const NO_HOLD: &str = "a read the stage can hold: only a hung mount holds a thumbnail's reads, \
+                       and the runner allows no mount of the stage's making";
 
 /// One file's bookmark: its path, its app, and the openings it was added and last opened at.
 struct Bookmark {
@@ -118,8 +130,21 @@ impl RecentStage for InTheSession {
         Ok(Opened { path, app: Some(app.to_owned()), at: at(opened) })
     }
 
-    fn thumbnail_kept(&mut self, _opened: &Opened) -> Result<(u32, u32), Lacks> {
-        Err(Lacks(NO_CACHE))
+    fn keeps_a_thumbnail(&mut self, _: &Opened, _: u32, _: u32) -> Result<(u32, u32), Lacks> {
+        Err(Lacks(NO_THUMBNAILER))
+    }
+
+    fn deletes(&mut self, opened: &Opened) -> Result<(), Lacks> {
+        fs::remove_file(&opened.path).unwrap();
+        Ok(())
+    }
+
+    fn holds_the_reads(&mut self) -> Result<(), Lacks> {
+        Err(Lacks(NO_HOLD))
+    }
+
+    fn releases_the_reads(&mut self) -> Result<(), Lacks> {
+        Err(Lacks(NO_HOLD))
     }
 
     fn unserved(&self, _method: &str) -> Option<Lacks> {
@@ -180,5 +205,38 @@ fn dropping_the_watch_ends_its_calls() {
 #[test]
 fn thumbnail_fits_edge_px_on_its_longer_side() {
     let found = suite::thumbnail_fits_edge_px_on_its_longer_side(&mut InTheSession::new());
-    judged(&found, &Verdict::Unchecked(NO_CACHE));
+    judged(&found, &Verdict::Unchecked(NO_THUMBNAILER));
+}
+
+#[test]
+fn thumbnail_keeps_the_shape_of_the_shells_thumbnail() {
+    let found = suite::thumbnail_keeps_the_shape_of_the_shells_thumbnail(&mut InTheSession::new());
+    judged(&found, &Verdict::Unchecked(NO_THUMBNAILER));
+}
+
+#[test]
+fn thumbnail_of_a_file_the_shell_keeps_none_of_is_none() {
+    let found =
+        suite::thumbnail_of_a_file_the_shell_keeps_none_of_is_none(&mut InTheSession::new());
+    judged(&found, &Verdict::Kept);
+}
+
+#[test]
+fn thumbnail_of_an_item_naming_no_file_is_none_or_not_found() {
+    let mut stage = InTheSession::new();
+    let found = suite::thumbnail_of_an_item_naming_no_file_is_none_or_not_found(&mut stage);
+    judged(&found, &Verdict::Unchecked(NO_THUMBNAILER));
+}
+
+#[test]
+fn thumbnail_answers_within_its_deadline() {
+    let found = suite::thumbnail_answers_within_its_deadline(&mut InTheSession::new());
+    judged(&found, &Verdict::Unchecked(NO_THUMBNAILER));
+}
+
+#[test]
+fn thumbnail_held_past_its_deadline_is_deadline_exceeded() {
+    let mut stage = InTheSession::new();
+    let found = suite::thumbnail_held_past_its_deadline_is_deadline_exceeded(&mut stage);
+    judged(&found, &Verdict::Unchecked(NO_HOLD));
 }

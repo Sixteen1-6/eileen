@@ -30,10 +30,10 @@
 //!
 //! - Linux only: the crate is `cfg(target_os = "linux")` and compiles to an empty library
 //!   elsewhere, as the `-win` crates do off Windows.
-//! - One deadline model. Every method call, and every connect (its handshake and `Hello`, which
-//!   zbus bounds not), is bounded by its connection's method timeout, past which it is
-//!   [`DbusError::DeadlineExceeded`]; only a wait that a signal answers takes its own `Duration`.
-//!   A trait call through the bridge waits at most its `Deadline`, past which its job is cancelled.
+//! - One deadline model. Past its connection's method timeout, every method call is
+//!   [`DbusError::DeadlineExceeded`], as is every connect (its handshake and `Hello`, which zbus
+//!   bounds not); only a wait that a signal answers (a portal request, [`Request::call`] too) takes
+//!   its own `Duration`. A bridged trait call waits at most its `Deadline`, then drops its job.
 //! - Errors keep only error names and kinds: never a service's message, a path or a user name.
 //! - Constructors and calls take `&zbus::Connection` and clone it to keep, here and in the crates
 //!   that use them, so the caller (or a test, with a private bus) picks the bus. Only the session
@@ -46,9 +46,9 @@
 //! # Boundaries
 //!
 //! - May depend on `eileen-platform` (the error, `Deadline`, `Subscription`), `eileen-stdx`
-//!   (the named threads), `zbus` (on tokio only: its `default-rt` stays off), `tokio` (the bridge's
-//!   runtime, the timer of a signal-answered wait) and `thiserror`. The Linux crates depend on it.
-//!   Product code never turns on `private-bus`: only dev-dependencies do.
+//!   (the named threads, the clock), `zbus` (on tokio only: its `default-rt` stays off), `tokio`
+//!   (the bridge's runtime, the timer of a signal-answered wait) and `thiserror`. The Linux crates
+//!   depend on it. Product code never turns on `private-bus`: only dev-dependencies do.
 //!
 //! # Testing
 //!
