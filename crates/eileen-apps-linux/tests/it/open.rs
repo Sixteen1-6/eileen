@@ -944,10 +944,7 @@ fn a_file_check_that_stalls_passes_the_deadline() {
         let release = stall_file_checks();
         assert_eq!(
             opener.open_path(&file, Duration::from_millis(50)).await,
-            Err(OpenError::File(FileError::Io {
-                what: "file to open",
-                detail: "timed out".to_owned()
-            })),
+            Err(OpenError::DeadlineExceeded { call: "file check" }),
             "the checks still waited behind the stall at the deadline"
         );
         // open_path answered before any call to the portal.
@@ -1191,10 +1188,7 @@ fn a_file_check_that_stalls_passes_the_method_timeout() {
         let release = stall_file_checks();
         assert_eq!(
             opener.open_path_with(&file, &with).await,
-            Err(OpenError::File(FileError::Io {
-                what: "file to open",
-                detail: "timed out".to_owned()
-            })),
+            Err(OpenError::DeadlineExceeded { call: "file check" }),
             "the check still waited behind the stall when the method timeout passed"
         );
         // open_path_with answered before any call to the app.
