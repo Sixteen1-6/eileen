@@ -687,7 +687,7 @@ Dependabot's #166 and #207 on 2026-12-16; #290, opened since, closed on 2026-12-
   - #197 (`wp10/idle-io-priority`, ready, into `main`, free of conflicts with it): section 4.1
     with `libc` 0.2.190 in the root manifest, so that a `ClaudeSession` child on Linux runs in
     the idle I/O class (`ioprio_set` before exec in `eileen-supervisor`), part of the
-    supervisor's Still open point below; it builds on `main` at 6abe75b, with #456's and #463's
+    supervisor's Still open point below; it builds on `main` at 55ed3fa, with #456's and #463's
     Linux `ipc` forms and #486's fuzz entry.
   - #113 (`wp10/private-bus-spawn-route`, draft, into `main`, free of conflicts with it): section
     3.1 lets `eileen-dbus-linux` depend on `eileen-supervisor` under its `private-bus` feature, so
