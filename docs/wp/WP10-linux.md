@@ -533,13 +533,13 @@ Planned, not yet opened:
     fake that #211 put on `main` (item 5), as LINUX.md section 5 plans it. #298 built
     `full_path`, `final_path`, `link_names`, `short_path` and `share` as `LinuxPathProbe`, which
     applies Linux's form where the trait's two rules of form pass no Linux path (Findings for
-    other packages). `wp10/path-probe-desktop-entries` built `shortcut_target` and moved the
-    desktop-entry parser into `eileen-dbus-linux`, which `eileen-shell-linux` may use. `handler`
-    (`wp10/path-probe-handler`) remains: it adds a mode of that parser for `mimeapps.list`, whose
-    keys are MIME types with `/`, `.` and `+` that the desktop-entry mode refuses, with the
-    `desktop_entry` fuzz target extended to it (or a target of its own), and a new reader of
-    shared-mime-info's `globs2`, whose fuzz target waits for an amendment of BUILD.md 4.7's
-    table (Findings for other packages).
+    other packages). #449 built `shortcut_target` and moved the desktop-entry parser into
+    `eileen-dbus-linux`, which `eileen-shell-linux` may use. `wp10/path-probe-handler` (#460,
+    above) builds `handler`: a mode of that parser for `mimeapps.list`, whose keys are MIME types
+    with `/`, `.` and `+` that the desktop-entry mode refuses, and a reader of shared-mime-info's
+    `globs2`, `aliases` and `subclasses`, whose fuzz targets (the `desktop_entry` target extended
+    to the new mode, or one of its own, and one for the MIME database) wait for an amendment of
+    BUILD.md 4.7's table (Findings for other packages).
     Until the probe is wired a path that needs one is `Unknown` on Linux (D86);
   - `LocalTime` from `/etc/localtime`: #202 (above) is the reader, and wiring it into
     `CoreConfig.local_time` follows `wp2/shell-local-time` (item 6, not opened yet), which
@@ -639,10 +639,11 @@ the user's later changes, on 2026-12-13. Still open:
   BUILD.md 4.7's table is amended (Findings for other packages), so they have property tests
   that never panic on any input; each call starts a thread that a hung walk keeps, with no cap,
   where `LinuxApps` takes a pool; the probe is not wired: nothing composes a `PathProbe` on
-  Linux yet, and BUILD.md 3.4 has `eileen-cli` hand the runtime one that answers `Unavailable` until WP2's classifier and
-  composition take this one; a real FUSE mount, an automount point and a network mount are tested
-  only as recorded `mountinfo` lines; and two points stay inferred: that `fusermount3` sets
-  `user_id` to its caller's id, and that the claude CLI's file tools read `..` by name.
+  Linux yet, and BUILD.md 3.4 has `eileen-cli` hand the runtime one that answers `Unavailable`
+  until WP2's classifier and composition take this one; a real FUSE mount, an automount point
+  and a network mount are tested only as recorded `mountinfo` lines; and two points stay
+  inferred: that `fusermount3` sets `user_id` to its caller's id, and that the claude CLI's file
+  tools read `..` by name.
 - From `wp10/path-probe-desktop-entries`: GLib reads the last of a key or group written twice
   (Surprises), and the app index (`eileen-apps-linux`'s `interpret`) the first, so an entry with
   two `Exec` lines is indexed with the one GLib does not run; `shortcut_target` refuses such an
@@ -818,9 +819,8 @@ the user's later changes, on 2026-12-13. Still open:
 
 Not started yet:
 
-- `PathProbe`'s `handler` (#298 and `wp10/path-probe-desktop-entries` built the rest); and
-  wiring #202's zone reader into `CoreConfig.local_time`, after
-  `wp2/shell-local-time` (Planned above);
+- wiring #202's zone reader into `CoreConfig.local_time`, after `wp2/shell-local-time` (Planned
+  above);
 - launching apps without D-Bus activation, which waits for WP0's `eileen_supervisor::user_launch`,
   phase B, which is not on `main` (the Linux process model it starts children with is, #106;
   LINUX.md sections 5 and 7);
@@ -978,9 +978,8 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     recorded `mountinfo` lines (`eileen-shell-linux::it::paths`, #298's run 49053253010 at
     847a7f4), which nothing composes yet.
   - Missing: the default audio endpoints on PipeWire, `SystemVolume`, wiring the `-linux` crates
-    into their processes, `PathProbe`'s `handler`, a check of the tray and
-    the shortcuts against GNOME 50, and slice S1 itself, which has not passed on any OS (WP2's
-    acceptance 1).
+    into their processes, a check of the tray and the shortcuts against GNOME 50, and slice S1
+    itself, which has not passed on any OS (WP2's acceptance 1).
   - Advanced by: the drafts #94 and #112 (`Grounding` and `Automation` on AT-SPI2), neither of
     which makes the slice pass; `wp10/ipc-linux-pipes` (#456), the Linux transport of the speech and
     dispatcher pipes, one of the slice's preconditions on Linux, shown by its 18 tests in
@@ -993,7 +992,11 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     `wp10/path-probe-desktop-entries`, `LinuxPathProbe::shortcut_target` over desktop entries, for
     a shortcut's target among the Claude job's path classes, tested over real trees
     (`eileen-shell-linux::it::paths::a_desktop_entry_names_its_link_or_program_as_stored_and_is_read_through_links`)
-    and by the `paths::entry` unit and property tests; and `wp10/ipc-linux-callers` (this pull
+    and by the `paths::entry` unit and property tests; `wp10/path-probe-handler`,
+    `LinuxPathProbe::handler`, the default application of a file's extension, on which
+    `apps_open_path`'s `runs_code` rests, tested over fixture XDG folders
+    (`eileen-shell-linux::it::handlers`, ten tests) and by the `paths::mime`, `paths::handler`
+    and `paths::entry` unit and property tests; and `wp10/ipc-linux-callers` (this pull
     request), the caller checks that the dispatcher's roles, the hooks' loopback endpoint and the
     speech transport decide over on Linux, another precondition, shown by its 26 tests in
     `eileen-supervisor` (`tests::callers::linux`, `tests::jobs::linux` and
