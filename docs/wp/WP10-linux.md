@@ -331,6 +331,22 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `desktop_entry` fuzz target checks that a listed app's name is its `Name` cleaned and is
   clean, with three seeds more. It advances acceptance 4 by those invariants and closes no
   item.
+- `wp10/ipc-linux-fuzz` (feature), for #463's caller checks: the fuzz targets
+  `linux_proc_stat` and `linux_sock_diag` of their two parsers of untrusted input, through a
+  hidden `fuzz_entry` module of `eileen-supervisor` built on Linux only (D86 gives WP10 the
+  Linux `ipc` forms; WP0's crate gains that module, its line in `lib.rs`, a `tests/it` binary
+  that replays the corpora, and `pub(crate)` on the Linux `ipc` module, the only change to
+  `ipc.rs`). `linux_proc_stat`: what a line gives depends only on what follows its last `)`,
+  and no name changes the session or start the rest gives. `linux_sock_diag`: the ends asked
+  change only whether a socket is named, one socket answers one pair of ends, a named socket's
+  ends, user and inode are in the answer, messages for another request change nothing, and no
+  message is read in part. Property tests hold both parsers to the same invariants, and five
+  tests run them over a parser broken on purpose, one way each, and see them fail. Seeds: this
+  machine's `/proc` lines (WSL2's `init(Ubuntu-24.` and `Relay(2426)` names hold parentheses,
+  and a process named itself `x) S 1 2 3 4 (y`) and five kernel answers a test captures with
+  `EILEEN_SV_SEEDS`; tests also run every process's `stat` and the kernel's live answers
+  through the entries. BUILD.md section 4.7's table lists neither target until an amendment
+  adds the rows. Advances acceptance 4 (Acceptance records).
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -514,9 +530,10 @@ Planned, not yet opened:
       descriptor, `PeerFacts` with the image and the jobs by session, the `Jobs` registry's
       Linux entries, `write_user_only` and its tests' `file_grants_only_user`, and
       `tcp_client_pid` through `sock_diag` and a walk of `/proc/<pid>/fd`, with the parsers of
-      `/proc/<pid>/stat` and of the `sock_diag` answer under property tests. Still to come: their
-      fuzz targets, after an amendment of BUILD.md section 4.7's table (Findings for other
-      packages), `run/` under `$XDG_RUNTIME_DIR/eileen/`, which the runtime makes, and L1's
+      `/proc/<pid>/stat` and of the `sock_diag` answer under property tests. Still to come: the
+      rows of BUILD.md section 4.7's table for their fuzz targets `linux_proc_stat` and
+      `linux_sock_diag`, which `wp10/ipc-linux-fuzz` adds (Findings for other packages, point
+      15), `run/` under `$XDG_RUNTIME_DIR/eileen/`, which the runtime makes, and L1's
       measurement of the walk's cost;
     - an amendment of BUILD.md section 4.1 that pins `libc` for the one `getsockopt` of
       `SO_PEERPIDFD` in the supervisor's `ffi` module, unless a rustix release that wraps it
@@ -695,17 +712,19 @@ the user's later changes, on 2026-12-13. Still open:
 - The `ipc` module on Linux (`wp10/ipc-linux-pipes`, `wp10/ipc-linux-callers`): `Peer` from
   the peer's pidfd (`SO_PEERPIDFD`), which waits for `libc` (Planned above), so until then a
   process that took the peer's number between its connect and `since`, or within the tick
-  after, passes; the fuzz targets of the `stat` and `sock_diag` parsers, which wait for an
-  amendment of BUILD.md section 4.7 (Findings for other packages, point 15); the sockets'
-  folder from the runtime's data directory, an error of its own for an unsafe folder, and the
-  clock a `Moment` counts on Linux, which wait for WP2's interface (points 2 to 4); the cost of
-  `tcp_client_pid`'s walk, which L1 measures; and the inotify watch on the folder that
-  LINUX.md section 5 proposes.
-- The Linux fuzz targets (#109, #202's `linux_tzif` and `wp10/machine-displays`' `linux_uevent`)
-  have never been built: no workflow runs `cargo fuzz build` yet. Until WP0 phase B's fuzz job,
-  the owner or CI builds them from `fuzz/` on Linux after copying the root `Cargo.lock` there.
-  BUILD.md section 4.7's table lists `linux_tzif` once its amendment, #205, merges, and
-  `linux_uevent` once an amendment of its own adds its row, which waits to be written.
+  after, passes; the rows of BUILD.md section 4.7's table for `linux_proc_stat` and
+  `linux_sock_diag`, the fuzz targets of the `stat` and `sock_diag` parsers that
+  `wp10/ipc-linux-fuzz` adds, which wait for an amendment (Findings for other packages, point
+  15); the sockets' folder from the runtime's data directory, an error of its own for an
+  unsafe folder, and the clock a `Moment` counts on Linux, which wait for WP2's interface
+  (points 2 to 4); the cost of `tcp_client_pid`'s walk, which L1 measures; and the inotify
+  watch on the folder that LINUX.md section 5 proposes.
+- The Linux fuzz targets (#109, #202's `linux_tzif`, `wp10/machine-displays`' `linux_uevent`,
+  and `wp10/ipc-linux-fuzz`'s `linux_proc_stat` and `linux_sock_diag`) have never been built: no
+  workflow runs `cargo fuzz build` yet. Until WP0 phase B's fuzz job, the owner or CI builds them
+  from `fuzz/` on Linux after copying the root `Cargo.lock` there. BUILD.md section 4.7's table
+  lists `linux_tzif` once its amendment, #205, merges, and `linux_uevent` once an amendment of
+  its own adds its row, which waits to be written.
 - The local time zone (#202): `eileen-cli` does not call `zone::local_offsets` yet, so Linux
   keeps UTC with the start-up warning. WP2's `wp2/shell-local-time` wires the Windows reader into
   `CoreConfig.local_time` and settles its signature, which the Linux reader then follows; on
@@ -1016,7 +1035,12 @@ inside its session and 9 of 9 `linux_session` tests (Measured, below).
     `wp10/apps-name-clean` extends `desktop_entry`'s invariants to the index's cleaned names (a
     listed app's name is its `Name` cleaned, and clean) and adds the seeds `name-to-clean`,
     `name-left-empty` and `name-joiners-and-blanks`, which replay in
-    `desktop_entry_corpus_replays`.
+    `desktop_entry_corpus_replays`. `wp10/ipc-linux-fuzz` declares a seventh and an eighth,
+    `linux_proc_stat` and `linux_sock_diag`, for the caller checks' parsers in
+    `eileen-supervisor`, whose 9 and 5 seeds replay in
+    `eileen-supervisor::it::fuzz_corpus::linux_proc_stat_corpus_replays` and
+    `eileen-supervisor::it::fuzz_corpus::linux_sock_diag_corpus_replays` (Ubuntu 24.04 under
+    WSL2); BUILD.md section 4.7's table lists them once an amendment adds their rows.
   - Missing: 10 minutes clean for each in `long.yml`, which does not exist on `main` (its
     workflows are `ci.yml`, `linux-desktop.yml` and `pr-meta.yml`), and no workflow runs
     `cargo fuzz build`, so the targets have never been built in CI.
@@ -1362,10 +1386,13 @@ one. Three more:
 15. **Fuzz targets for the two parsers.** `Peer` parses `/proc/<pid>/stat`, whose second field
     the process names itself, and `tcp_client_pid` the kernel's `sock_diag` answer: both are
     untrusted-input parsers, so AGENTS.md asks a fuzz target, a `fuzz_entry` and a seed corpus
-    of each, and BUILD.md section 4.7's table lists every target. An amendment of 4.7 and of
-    `fuzz/` (WP0's) can add `linux_proc_stat` and `linux_sock_diag`, reached through a hidden
-    `fuzz_entry` module of `eileen-supervisor`, as `eileen-shell-linux` serves its
-    `linux_proc_status`; until then each has property tests that feed it any bytes.
+    of each, and BUILD.md section 4.7's table lists every target. `wp10/ipc-linux-fuzz` adds
+    `linux_proc_stat` and `linux_sock_diag` to `fuzz/`, reached through a hidden `fuzz_entry`
+    module of `eileen-supervisor` built on Linux only, as `eileen-shell-linux` serves its
+    `linux_proc_status`; an amendment of 4.7 can add their rows: `linux_proc_stat`,
+    `/proc/<pid>/stat` into the caller checks' parser (process names are user-controlled), and
+    `linux_sock_diag`, the kernel's `sock_diag` answer into `tcp_client_pid`'s parser, both
+    WP10 (`eileen-supervisor`, D86).
 16. **The caller checks block.** On Linux `tcp_client_pid` reads every descriptor of every
     process of the user's, and `Peer::image` and `Peer::facts` stat the executable on its own
     file system, which a stopped FUSE daemon holds without end. The loopback server on `main`
