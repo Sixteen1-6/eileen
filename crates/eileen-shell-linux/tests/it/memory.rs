@@ -85,7 +85,8 @@ fn a_recorded_machine_samples_exactly_what_its_proc_files_say() {
     fs::write(root.join("proc/vmstat"), "pgmajfault 165753\n").unwrap();
     // From the recorded text, kB to whole MB rounded down, in overcommit mode 0:
     // - available: MemAvailable 15316724 / 1024 = 14957;
-    // - headroom: (MemAvailable 15316724 + SwapFree 16777132) / 1024 = 32093856 / 1024 = 31341;
+    // - headroom: (MemAvailable 15316724 + SwapFree 16777132) / 1024 = 32093856 / 1024 = 31341
+    //   (SwapTotal is 84 kB more and gives the same MB: `memory::tests` tells the two apart);
     // - paging: 250 faults * 4 KB * 1000 / 5000 ms = 200 KB/s;
     // - largest: outside the shell and its sh, the server (116) at 8920 kB / 1024 = 8.
     let expected = MemoryPressure {

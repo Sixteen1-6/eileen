@@ -91,7 +91,7 @@ mod tests {
 
     const MEMINFO: &str = "MemTotal:       16337548 kB\nMemFree:        13000000 kB\n\
                            MemAvailable:   14404764 kB\nSwapTotal:       4194304 kB\n\
-                           SwapFree:        4194304 kB\nCommitLimit:    12363076 kB\n\
+                           SwapFree:        3145728 kB\nCommitLimit:    12363076 kB\n\
                            Committed_AS:   14883076 kB\n";
 
     #[test]
@@ -99,7 +99,7 @@ mod tests {
         let meminfo = parse_meminfo(MEMINFO);
         assert_eq!(meminfo.total_kb, Some(16_337_548), "MemTotal");
         assert_eq!(meminfo.available_kb, Some(14_404_764), "MemAvailable, not MemFree");
-        assert_eq!(meminfo.swap_free_kb, Some(4_194_304), "SwapFree, not SwapTotal");
+        assert_eq!(meminfo.swap_free_kb, Some(3_145_728), "SwapFree, not SwapTotal");
         assert_eq!(meminfo.commit_limit_kb, Some(12_363_076), "CommitLimit");
         assert_eq!(meminfo.committed_kb, Some(14_883_076), "Committed_AS");
         assert_eq!(kb_to_mb(16_337_548), 15_954, "MB, rounded down");
@@ -115,7 +115,7 @@ mod tests {
         );
         assert_eq!(
             commit_headroom_kb(&meminfo, Overcommit::Heuristic),
-            Some(14_404_764 + 4_194_304),
+            Some(14_404_764 + 3_145_728),
             "the default: what can still be backed"
         );
         assert_eq!(

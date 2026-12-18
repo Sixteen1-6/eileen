@@ -1467,9 +1467,9 @@ below).
     (`eileen-shell-linux::it::memory::a_recorded_machine_samples_exactly_what_its_proc_files_say`,
     over `wsl-ryzen-5600x-memory`, whose read commands the fixtures README gives for recording
     another machine), and the live sample's commit headroom stays within 512 MB of the overcommit
-    mode's own figure and its largest process within `MemTotal`; both pass in that pull request's
-    `logic-linux` run. Since #307 the machine facts are read through `MachineProbe`, WP0's three
-    fixture machines read as Linux trees
+    mode's own figure and its largest process within `MemTotal`; both pass in `cargo xtask ci`
+    on WSL2 Ubuntu 24.04 (2026-12-18). Since #307 the machine facts are read through
+    `MachineProbe`, WP0's three fixture machines read as Linux trees
     (`eileen-shell-linux::it::fixture_shapes::each_fixture_machine_is_a_shape_the_linux_probe_expresses`,
     in run 50107321285), and the desktop lane's
     `eileen-shell-linux::session::linux_session::machine::the_machine_facts_are_read_within_200_ms`,

@@ -35,9 +35,10 @@ user name or a path from the recording machine.
 
 A memory tree is recorded with plain reads, without privilege, in one shell command, so that its
 files are taken at one moment. Choose the processes first: init and the system's services (on an
-Ubuntu desktop, systemd's), leaving out the recording shell's ancestors but init and what they
-run, so the largest process is one of those kept. Then run, with their pids in place of the list
-`wsl-ryzen-5600x-memory` used:
+Ubuntu desktop, systemd's). Leave out the shell's ancestors other than init, and the other
+processes they started, so the largest process is one of those kept; the command keeps the shell
+itself (`$$`) and one child of it. Then run it with your chosen pids in place of
+`1 6 113 114 115 116`, the list `wsl-ryzen-5600x-memory` used, keeping `$$`:
 
 ```sh
 {
