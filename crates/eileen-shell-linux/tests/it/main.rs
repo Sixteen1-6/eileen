@@ -10,15 +10,15 @@
 //! monitor for `watch_input`'s physical activity (`shell_activity`), and the shell component there,
 //! driven as the runtime drives it; the `ShellHost`, `SystemMemory`, `MachineProbe`, `PathProbe`
 //! and `MachineIdentity` suites of `tests/conformance/` on the fakes and the Linux backends, the
-//! last on `eileen-platform`'s `FileMachineIdentity`, the `SecretStore` suite on its fake alone,
-//! and this machine's own id, read only (`conformance`, `live`); `MachineProbe` through
-//! `LinuxMachineProbe`, its facts within a deadline and its changes from the fake power daemons
-//! and, over a fixture tree, from uevents the test sends on sockets it gives the probe
-//! (`displays`); the local time zone under a root of each test's own; the path probe and its
-//! handlers over real trees and fixture XDG folders in folders a guard removes; and `SecretStore`
-//! through `LinuxSecretStore` on a bridge to the private bus, against a fake Secret Service
-//! (`secrets`). Linux only, as the crate is. Each module is `cfg(test)`, so clippy holds it to the
-//! test rules (`clippy.toml`'s test allowances and `tests_outside_test_module`).
+//! last on `eileen-platform`'s `FileMachineIdentity`, the `SecretStore` suite on its fake and on
+//! `LinuxSecretStore`, and this machine's own id, read only (`conformance`, `live`);
+//! `MachineProbe` through `LinuxMachineProbe`, its facts within a deadline and its changes from
+//! the fake power daemons and, over a fixture tree, from uevents the test sends on sockets it
+//! gives the probe (`displays`); the local time zone under a root of each test's own; the path
+//! probe and its handlers over real trees and fixture XDG folders in folders a guard removes; and
+//! `SecretStore` through `LinuxSecretStore` on a bridge to the private bus, against a fake Secret
+//! Service (`secrets`). Linux only, as the crate is. Each module is `cfg(test)`, so clippy holds
+//! it to the test rules (`clippy.toml`'s test allowances and `tests_outside_test_module`).
 
 #![cfg(target_os = "linux")]
 

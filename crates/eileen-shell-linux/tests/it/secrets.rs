@@ -1,9 +1,10 @@
 //! `SecretStore` on Linux: `LinuxSecretStore` through a bridge on the private bus, against a fake
 //! Secret Service. The fake serves the service, a default collection, items, sessions and a
 //! prompt at their paths, supports only the `plain` algorithm, and has modes for a locked
-//! collection, changes that need a prompt and no default collection; a service that never
-//! answers stands beside it. The test's thread calls the store as the core does, blocking; the
-//! fakes run on a runtime of their own.
+//! collection, changes that need a prompt, no default collection and a service that never
+//! answers. The test's thread calls the store as the core does, blocking; the fake runs on a
+//! runtime of its own. The `SecretStore` suite's Linux stage (`conformance::secret_store::linux`)
+//! runs on the same fake.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -47,9 +48,13 @@ struct Created {
 
 /// The fake's state, which the tests set up and read.
 #[derive(Debug, Default)]
-struct State {
+#[expect(clippy::struct_excessive_bools, reason = "each is a mode of the fake's, set on its own")]
+pub(super) struct State {
     /// The collection is locked: its items are listed as locked and no change is allowed.
-    locked: bool,
+    pub(super) locked: bool,
+    /// The service's own object answers no call, as a hung service: each of the store's methods
+    /// starts with one.
+    pub(super) hangs: bool,
     /// Creating and deleting an item answer with the prompt.
     prompts: bool,
     /// `ReadAlias("default")` answers `/`.
@@ -71,6 +76,14 @@ type Shared = Arc<Mutex<State>>;
 
 fn lock(state: &Shared) -> MutexGuard<'_, State> {
     state.lock().unwrap()
+}
+
+/// Waits for good while the service hangs.
+async fn hang_if_told(state: &Shared) {
+    let hangs = lock(state).hangs;
+    if hangs {
+        std::future::pending::<()>().await;
+    }
 }
 
 /// The Secret Service's own error names.
@@ -114,11 +127,12 @@ struct FakeService(Shared);
 
 #[zbus::interface(name = "org.freedesktop.Secret.Service")]
 impl FakeService {
-    fn open_session(
+    async fn open_session(
         &self,
         algorithm: &str,
         input: OwnedVariant,
     ) -> Result<(OwnedVariant, OwnedObjectPath), BusError> {
+        hang_if_told(&self.0).await;
         let plain = algorithm == "plain" && <&str>::try_from(&input) == Ok("");
         drop(input);
         let mut state = lock(&self.0);
@@ -133,11 +147,11 @@ impl FakeService {
         Ok((OwnedVariant::try_from(zbus::Variant::from("")).unwrap(), path(&session)))
     }
 
-    #[expect(clippy::needless_pass_by_value, reason = "zbus hands the arguments over by value")]
-    fn search_items(
+    async fn search_items(
         &self,
         attributes: HashMap<String, String>,
     ) -> (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) {
+        hang_if_told(&self.0).await;
         let state = lock(&self.0);
         let found: Vec<_> = state
             .items
@@ -148,7 +162,8 @@ impl FakeService {
         if state.locked { (Vec::new(), found) } else { (found, Vec::new()) }
     }
 
-    fn read_alias(&self, name: &str) -> OwnedObjectPath {
+    async fn read_alias(&self, name: &str) -> OwnedObjectPath {
+        hang_if_told(&self.0).await;
         let state = lock(&self.0);
         if name != "default" || state.no_default { path("/") } else { path(COLLECTION_PATH) }
     }
@@ -264,24 +279,8 @@ impl FakePrompt {
     }
 }
 
-/// A Secret Service that never answers a search or an alias.
-struct Silent;
-
-#[zbus::interface(name = "org.freedesktop.Secret.Service")]
-impl Silent {
-    async fn search_items(&self, attributes: HashMap<String, String>) -> Vec<OwnedObjectPath> {
-        drop(attributes);
-        std::future::pending().await
-    }
-
-    async fn read_alias(&self, name: String) -> OwnedObjectPath {
-        drop(name);
-        std::future::pending().await
-    }
-}
-
 /// The fake on a multi-thread runtime of its own, its state shared with the test.
-struct Fake {
+pub(super) struct Fake {
     runtime: tokio::runtime::Runtime,
     service: Option<zbus::Connection>,
     state: Shared,
@@ -289,7 +288,7 @@ struct Fake {
 
 impl Fake {
     /// Serves a Secret Service on `bus` whose state starts as `state`.
-    fn start(bus: &PrivateBus, state: State) -> Self {
+    pub(super) fn start(bus: &PrivateBus, state: State) -> Self {
         let runtime = runtime();
         let state = Arc::new(Mutex::new(state));
         let service = runtime.block_on(async {
@@ -314,15 +313,7 @@ impl Fake {
         Self { runtime, service: Some(service), state }
     }
 
-    /// Serves a Secret Service on `bus` that never answers.
-    fn silent(bus: &PrivateBus) -> Self {
-        let runtime = runtime();
-        let service =
-            runtime.block_on(eileen_dbus_linux::testing::serve(bus, NAME, SERVICE_PATH, Silent));
-        Self { runtime, service: Some(service), state: Shared::default() }
-    }
-
-    fn state(&self) -> MutexGuard<'_, State> {
+    pub(super) fn state(&self) -> MutexGuard<'_, State> {
         lock(&self.state)
     }
 
@@ -352,7 +343,7 @@ fn runtime() -> tokio::runtime::Runtime {
 }
 
 /// A store on a bridge to `bus`, with `deadline`.
-fn store_on(bus: &PrivateBus, deadline: Deadline) -> LinuxSecretStore {
+pub(super) fn store_on(bus: &PrivateBus, deadline: Deadline) -> LinuxSecretStore {
     let settings = SecretSettings { service: SERVICE.to_owned(), deadline };
     LinuxSecretStore::new(Bridge::on_private_bus(bus).unwrap(), settings)
 }
@@ -480,7 +471,7 @@ fn no_secret_service_is_unavailable() {
 #[test]
 fn a_service_that_never_answers_passes_the_deadline() {
     let bus = PrivateBus::start();
-    let _fake = Fake::silent(&bus);
+    let _fake = Fake::start(&bus, State { hangs: true, ..State::default() });
     let store = store_on(&bus, Deadline::after(Duration::from_millis(100)));
     let late = |call| Err(PlatformError::DeadlineExceeded { call });
     assert_eq!(store.get("deepseek").map(|_| ()), late("secret lookup"), "get");
