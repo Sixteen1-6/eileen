@@ -648,6 +648,12 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   count is under way or the one under way waits for an answer the test has yet to send. Every test
   keeps its assertions; the seven paused-time tests passed 2,000 stressed runs each, and 1,000 with
   every core of this machine busy. It advances none of BUILD.md 6.12's acceptance items.
+- `wp10/record-waves-20-21` (docs): this file and LINUX.md brought up to date with `main` at
+  31dca73, after WP10's merges of 2026-12-18: each merged pull request's line with its merge date
+  and squash, the open pull requests as GitHub lists them after the merges, #516 and #521 among
+  them, the acceptance records' Advanced by lines and the runs that show the day's suites, and in
+  LINUX.md a status line for each of L1 and L2. It advances none of BUILD.md 6.12's acceptance
+  items.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
