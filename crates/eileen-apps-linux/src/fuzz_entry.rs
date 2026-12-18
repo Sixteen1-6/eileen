@@ -123,7 +123,7 @@ const RESERVED: [char; 17] =
 /// (one line of 1 to 256 characters, no control, format or default ignorable character but a
 /// joiner with a job or a variation selector after a character outside ASCII),
 /// `Type=Application`, not `Hidden`, and an `Exec` line or D-Bus activation to start it, which
-/// splits and starts as [`check_launch`] says. An entry whose `Name` cleans to nothing is not
+/// splits and starts as `check_launch` says. An entry whose `Name` cleans to nothing is not
 /// listed.
 pub fn desktop_entry(data: &[u8]) -> Result<(), &'static str> {
     let text = String::from_utf8_lossy(data).into_owned();

@@ -51,7 +51,7 @@
 //!
 //! - Fast command: `cargo nextest run -p eileen-apps-linux`.
 //! - Layers: unit and property tests for the formats, file URIs, app names and MPRIS calls; the two
-//!   fuzz targets' corpora ([`fuzz_entry`]; `desktop_entry`: the parser, then the index) as
+//!   fuzz targets' corpora ([`fuzz_entry`]; `desktop_entry`: the parser, index and launch) as
 //!   tests; integration tests over `tests/fixtures/`, the live session, fakes on the private bus;
 //!   the three traits' suites (`tests/conformance/`) on fakes, fake services and `tests/session/`.
 //!
