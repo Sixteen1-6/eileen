@@ -544,6 +544,22 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   contracts' bare element indexes),
   CS19 and CS20, and the build guard's Linux gaps under Still open; LINUX.md's `PathProbe` row
   names #460 and every method as built. It advances none of BUILD.md 6.12's acceptance items.
+- `wp10/desktop-input-idle` (feature): `eileen-desktop-linux` serves its first trait, `Input`, as
+  `LinuxInput` on the bridge. `user_idle_ms` is one `GetIdletime` call to GNOME's idle monitor,
+  the core monitor of `org.gnome.Mutter.IdleMonitor` on the session bus, made afresh on every
+  call within `DEFAULT_DEADLINE`, since the trait gives it none, its `u64` milliseconds
+  saturating at `u32::MAX`; where nothing owns the name, as on KDE Plasma, wlroots compositors
+  and weston, it is `Unavailable` naming the monitor, which `eileen-desktop`'s `Show` counts as
+  unsafe, and a monitor that refuses the caller is `Refused`, "not authorized".
+  `take_foreground`, `send` and `restore` answer `Unavailable` until libei through the
+  RemoteDesktop portal (L2). Mutter counts virtual devices' input as the user's, so the idle time
+  is not only physical, though the trait's doc says synthetic input leaves it alone
+  (`wp10/shell-physical-activity`'s point in Findings for other packages, on activity that may
+  come from a virtual device). It is tested against a fake idle monitor on a private session bus
+  beside a system bus of its own; the desktop lane's weston serves none. It advances BUILD.md
+  6.12 acceptance 3, whose desktop pieces read the idle time (section 2.6's `Show` and lease),
+  with `eileen-desktop-linux::it::input::the_idle_time_is_the_monitors` and the five other
+  `it::input` tests; it closes none.
 - `wp10/steady-display-test` (fix): the display half's paused-time unit tests no longer depend on
   when a count's thread runs. Their `next` helper let the test's task wait once a count's answer
   was in its channel, but tokio's oneshot puts the answer there before it wakes the receiver, and
@@ -878,7 +894,8 @@ Planned, not yet opened:
   sandbox, with or without the scope.
 - Idle I/O priority for builds, an amendment to WP0's build guard, beside #197's for Claude
   sessions.
-- `TextInsertion` on the AT-SPI2 client, then input and capture through the portals.
+- `TextInsertion` on the AT-SPI2 client, then synthetic input and capture through the portals
+  (`Input`'s idle time is `wp10/desktop-input-idle`'s, above).
 - Reading `zTXt` too, for thumbnails written through Qt (Surprises), which needs an inflater
   that BUILD.md 4.1 pins, such as `miniz_oxide`, which the lockfile has only under `image`'s
   `png`.
@@ -1028,6 +1045,15 @@ the user's later changes, on 2026-12-13. Still open:
 - The AT-SPI2 client (#87): the first reads of a just-launched app get 800 ms where libatspi
   allows up to 15 s (the AT-SPI2 record below). Its connect ends within `call_timeout` since
   `wp10/bus-connect-bound`, its handshake and `Hello` included.
+- The idle time (`wp10/desktop-input-idle`): `LinuxInput::user_idle_ms` reads GNOME's idle
+  monitor alone, so it is `Unavailable` on KDE Plasma, wlroots compositors and weston, the
+  desktop lane's session among them, where only CI's fake on the private bus checks it; Mutter
+  counts input from virtual devices (libei, the RemoteDesktop portal, uinput), so once Eileen
+  sends input its own resets the idle time, against the trait's "synthetic input does not reset
+  it", whose "from Raw Input" is Windows' source (`wp10/shell-physical-activity`'s point in
+  Findings for other packages); whether GNOME 50 lets any caller on the session bus call
+  `GetIdletime` (GNOME Shell keeps some of its own interfaces to the callers it allows) is to be
+  measured on a GNOME desktop; and nothing calls it until WP5's composition.
 - RealtimeKit (#90, #123, #198, `wp10/rtkit-revert-policy`): a ticket's revert reads the thread
   just before its call, so a change between that read and rtkit's act is still undone; and the
   revert of a real-time thread asks for the nice level it had at registration, so a level set
@@ -1204,8 +1230,8 @@ Not started yet:
   crate), and `SystemVolume` in `eileen-desktop-linux`;
 - wiring `eileen-desktop-linux` and `eileen-audio-linux` into their processes, which waits for
   WP5's and WP4's composition;
-- the rest of L2 (`TextInsertion`, input and capture through the portals, the HUD, slice S1 on
-  Linux) and L3.
+- the rest of L2 (`TextInsertion`, synthetic input and capture through the portals, the HUD,
+  slice S1 on Linux) and L3.
 
 ## Acceptance records
 
@@ -1385,8 +1411,11 @@ below).
     #460 (merged on 2026-12-17 as 55ed3fa: `LinuxPathProbe::handler`, the default application of
     a file's extension, on which `apps_open_path`'s `runs_code` rests, tested over fixture XDG
     folders, `eileen-shell-linux::it::handlers`, ten tests, and by the `paths::mime`,
-    `paths::handler` and `paths::entry` unit and property tests) and the amendment #457 (the
-    shell in `eileen run`), none of which makes the slice pass.
+    `paths::handler` and `paths::entry` unit and property tests), `wp10/desktop-input-idle`
+    (`LinuxInput`'s idle time, which section 2.6's `Show` and lease read, from GNOME's idle
+    monitor, tested against a fake monitor on the private bus, `eileen-desktop-linux::it::input`,
+    six tests) and the amendment #457 (the shell in `eileen run`), none of which makes the slice
+    pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17 (#350), and
     replay their corpora on Linux in `logic-linux`, all in run 50107321285. The three the item names:
