@@ -647,6 +647,27 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   test keeps its assertions; the seven paused-time tests passed 2,000 stressed runs each, and
   1,000 with every core of this machine busy. It advances none of BUILD.md 6.12's acceptance
   items.
+- `wp10/apps-suite-unit-stage` (feature): the `Apps` conformance suite's four cases that start an
+  app run on `LinuxApps`' second launch route too. The Linux stage installs, on that route, apps
+  whose entries are not D-Bus activatable, each `Exec` line running one launcher in a `PATH`
+  folder of the stage's own with the app's ID, and #528's fake systemd user manager, moved to
+  `it::launch::fake` for the launch tests and the stage alike, starts them as transient units.
+  The stage counts as a start of an app each unit whose `ExecStart` runs that command, and
+  uninstalls an app by removing its entry and leaving the launcher, as uninstalling a Flatpak app
+  leaves `flatpak`. The uninstalled app's launch is kept, `NotFound` with no unit started; the
+  launch case is unchecked at the pid, since the fake runs no program and chooses the main process
+  it answers, so a match would check the fake's own number; the `main_window` case is unchecked
+  at its call until L2, after a launch that starts the unit; and a file opened with an app was
+  unchecked at what the app received, as the fake runs no program to take it, until
+  `wp10/open-with-systemd` (below) gave the route files and the stage read them in the unit's
+  command. Each test failed on a scratch change that broke its case: the unit's command without
+  the app's arguments, a `done` start job taken as failed, the entry file's check or the adapter's
+  look for an app gone dropped, a unit started before the `NotFound`, and the stage's `NO_PROGRAM`
+  answer, which `wp10/open-with-systemd` replaced, dropped. The route
+  breaks no rule, so no finding is added. It advances BUILD.md 6.12 acceptance 2 for `Apps`, whose
+  suite now runs on both ways `launch` starts an app against fake services in CI
+  (`eileen-apps-linux::it::apps::conformance::user_manager::launch_of_an_uninstalled_app_is_not_found`
+  and the three other `user_manager` tests), and narrows the Still open bullet on the launch route.
 - `wp10/open-with-systemd` (feature): `Apps::open_path` with an app that is not D-Bus
   activatable, or is packaged, which answered `Unavailable` since #47,
   starts the app through the user's systemd manager as `Apps::launch` does, the same transient
@@ -663,9 +684,14 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   start with a file beside the start with none, through a start that skips the entry file check,
   which since `wp10/apps-launch-systemd` had kept its start checks from running on any machine;
   two seeds join its corpus, one with a file code and one with Flatpak's markers and none (23
-  seeds). It advances none of BUILD.md 6.12's acceptance items
-  directly: it serves Linux's `Apps::open_path` with a named app, which `apps_open_path` (the
-  brain's `act` toolset, BUILD.md section 2.7) needs on Ubuntu
+  seeds). The `Apps` suite's stage on the user manager's route (`wp10/apps-suite-unit-stage`),
+  which answered `NO_PROGRAM` for what an app opened with a file received, reads it in the
+  command of the unit started for the app, the path in the `file:` URI the entry's `%U` gives,
+  so that case is kept there; it failed on a scratch change that started the unit without the
+  file. It advances BUILD.md 6.12 acceptance 2 for `Apps` by that case
+  (`eileen-apps-linux::it::apps::conformance::user_manager::open_path_with_an_app_opens_the_file_in_that_app`),
+  and the others none directly: it serves Linux's `Apps::open_path` with a named app, which
+  `apps_open_path` (the brain's `act` toolset, BUILD.md section 2.7) needs on Ubuntu
   (`eileen-apps-linux::it::launch::open_with::each_file_field_code_passes_the_file_as_its_path_or_its_uri`
   and the six other `it::launch::open_with` tests, against the fake manager, and
   `eileen-apps-linux::apps::tests::opening_with_an_exec_app_checks_in_the_shared_places_within_what_the_call_has_left`;
@@ -1328,7 +1354,10 @@ the user's later changes, on 2026-12-13. Still open:
   measure there too, a file reaching a Snap app, and a Flatpak app's `--file-forwarding` handing
   the file between its markers to the document portal. Whether an entry with no file field code
   should get the file as a last `%f`, as `GLib` and KIO give it, or start without it, as it does
-  now, is the owner's to say. The `Apps` suite's stages install only D-Bus-activatable apps.
+  now, is the owner's to say. The `Apps` suite runs its four cases that start an app on such apps
+  against the fake manager alone (`wp10/apps-suite-unit-stage`), which runs no program, so the
+  file opened with such an app is checked in the command of the unit started for it, not in the
+  app.
 
 Not started yet:
 
@@ -1426,7 +1455,13 @@ below).
       two traits' docs leave open is CS7 and CS8.
     - `Apps` and `RecentSources` (#452, `eileen-apps-linux::it::apps::conformance` and
       `eileen-apps-linux::it::recent_sources::conformance`): `LinuxApps` keeps 8 of 10,
-      `main_window` and the launched app's process unchecked; `LinuxRecent` keeps 11 of 12 since
+      `main_window` and the launched app's process unchecked, and the four cases that start an app
+      run again on apps that a fake systemd user manager starts as transient units
+      (`wp10/apps-suite-unit-stage`, `eileen-apps-linux::it::apps::conformance::user_manager`): the
+      uninstalled app's launch kept with no unit started, the file opened with an app kept since
+      `wp10/open-with-systemd`, read in the command of the unit started for it, as the fake runs
+      no program, and two unchecked, the same two, the process because the fake chooses the main
+      process it answers; `LinuxRecent` keeps 11 of 12 since
       #487, over the `watch` and `thumbnail` that #453 and #459 built, the thumbnail held past its
       deadline alone unchecked, since CI can hold no read (CS13). `FakeApps` keeps 6 of 10,
       breaking 2 and leaving 2 unchecked (CS5), and `FakeRecentSources` 5 of 12, breaking 2 and

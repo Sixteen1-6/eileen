@@ -1,15 +1,16 @@
 //! `LinuxApps::open_path` with an app that takes no file over D-Bus, one that is not D-Bus
-//! activatable or one that is packaged, against the fake systemd manager of `launch`: the same
-//! transient unit as a launch, its `Exec` line given the file as the entry's field codes ask
-//! (`%f` and `%F` its path, `%u` and `%U` its `file:` URI). Opening needs no process ID, so the
-//! unit is let go unread.
+//! activatable or one that is packaged, against the fake systemd manager (`launch::fake`): the
+//! same transient unit as a launch, its `Exec` line given the file as the entry's field codes
+//! ask (`%f` and `%F` its path, `%u` and `%U` its `file:` URI). Opening needs no process ID, so
+//! the unit is let go unread.
 
 use eileen_dbus_linux::testing::PrivateBus;
 use eileen_platform::{Apps, PlatformError};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
-use super::{BUDGET, Call, Job, Stage, Started, is_unit_of, manager, next};
+use super::fake::{Call, Job, Started, manager, next};
+use super::{BUDGET, Stage, is_unit_of};
 use crate::apps::Fakes;
 
 /// Opens `path` with the app installed as `id` from `lines`, which the fake manager starts, and
