@@ -760,7 +760,9 @@ Planned, not yet opened:
   - `PathProbe` in `eileen-shell-linux` (BUILD.md section 3.4, item 5), on the trait and fake that
     #211 put on `main`, as LINUX.md section 5 plans it: #298 built `full_path`, `final_path`,
     `link_names`, `short_path` and `share` as `LinuxPathProbe`, which applies Linux's form where
-    the trait's two rules of form pass no Linux path (Findings for other packages), and #449
+    `path_fully_qualified` and `path_allow_listed`, Windows' form on every OS, pass no Linux
+    path; `PathForm::Linux` (`wp10/path-rules-linux`) holds Linux's (Findings for other
+    packages), and #449
     `shortcut_target`, with the desktop-entry parser moved into `eileen-dbus-linux`, and
     `wp10/path-probe-handler` (#460, above) `handler`, whose readers of shared-mime-info's
     database and of the `mimeapps.list` files have property tests and no fuzz target until
@@ -1501,8 +1503,9 @@ For WP2, from `LinuxPathProbe` (#298): `FakePathProbe` applied Windows' rules of
 the classifier's table tests could hold no Linux row. `wp10/path-rules-linux`, an amendment for
 the owner, gives both rules Linux's form (`PathForm::Linux`, the target OS's as
 `PathForm::NATIVE`) and the fake either form (`FakePathProbe::new(PathForm::Linux)`), and has
-BUILD.md 3.4 say paths are strings as the OS writes them: on Linux absolute from `/`, `..` kept by
-`full_path` and applied by `final_path`. What stays for WP2 is the classifier's own move to a
+BUILD.md 3.4 say paths are strings as the OS writes them (on Linux absolute from `/`, section
+2.12), with `full_path` on Linux keeping `..`, which `LinuxPathProbe`'s `final_path` applies on
+its walk. What stays for WP2 is the classifier's own move to a
 form, since `place` still calls the two free functions, which keep Windows' form on every OS, and
 reads Windows' grammar itself: `qualify` gives a rooted path the base's drive and joins a relative
 one with a backslash, `read_two_ways` and `is_verbatim` read `\\?\`, `share_of` reads `//host/share`

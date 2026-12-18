@@ -129,15 +129,17 @@ fn is_process(name: &str) -> bool {
 /// user's credentials. A caller treats every error, a passed deadline included, as a path it
 /// cannot classify.
 pub trait PathProbe: Send + Sync {
-    /// `path` as Windows reads it (`GetFullPathNameW`): `..`, `.`, separators and trailing
-    /// dots and spaces applied.
+    /// `path` in its OS's full spelling. On Windows, as Windows reads it (`GetFullPathNameW`):
+    /// `..`, `.`, separators and trailing dots and spaces applied. On Linux, empty and `.`
+    /// components dropped and `..` kept, because `..` after a link names the parent of the
+    /// link's target, which only [`Self::final_path`]'s walk knows.
     ///
     /// Only a path its OS's form calls fully qualified is taken ([`PathForm::fully_qualified`];
     /// [`path_fully_qualified`] on Windows); any other is [`PlatformError::Refused`], so the
     /// answer never depends on the core's own current directory or drive. The caller joins a
-    /// relative path to the tracked working folder, resolves a rooted path with no drive
-    /// against that folder's root, and refuses a drive-relative one first. It touches no disk,
-    /// so it takes no deadline.
+    /// relative path to the tracked working folder and, on Windows, resolves a rooted path with
+    /// no drive against that folder's root and refuses a drive-relative one first. It touches
+    /// no disk, so it takes no deadline.
     fn full_path(&self, path: &str) -> Result<String, PlatformError>;
 
     /// The final path of the deepest part of `path` that exists, and the parts after it that
