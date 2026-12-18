@@ -513,6 +513,21 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `main`. `secrecy` joins the crate's dev-dependencies, for `ExposeSecret`. It advances BUILD.md
   6.12 acceptance 2, which stays partial (Acceptance records, below), and narrows the open item
   of `SecretStore`'s suite to its Linux stage.
+- `wp10/record-harness-findings` (docs): what slice S1's brain answer and Claude job need on
+  Ubuntu from other packages' harness and runtime code, read on `main` at 242712c, as points 29
+  to 33 of Findings for other packages, each with what it asks of whom and its desktop claims
+  marked [inferred] (Measured, and not yet verified): the run folder (WP2, WP3), a worker's
+  `PATH` and the doctor's Windows lines (WP3), the CLI locator's npm folder (WP3), dictation's
+  focus checks against GNOME Shell's own prompts and `ElementInfo` (WP5, WP0), and what Linux
+  can serve of `apps_office` and `apps_explorer` before #242 pins them (WP6). WP10's proposed
+  run-folder decision narrows to the sockets and the token files, the sessions' folders staying
+  at `<data_dir>/run` where the harness writes them, and LINUX.md section 5 follows; #445's
+  entry above points to Linux's mount rules; LINUX.md section 4's `AppHost` row says
+  `FileManager1` reads no selection; and LINUX.md section 11 gains a step that puts jq 1.8.2's
+  release binary, checked against its published SHA256, in `~/.local/bin`, with which xtask's
+  two Mesh workflow tests that need jq pass on this machine. It advances none of BUILD.md 6.12's
+  acceptance items: it prepares acceptance 3, and keeps section 11's claim, every check of CI's
+  `hygiene` and `logic-linux` jobs, true for acceptance 1's local lane.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -792,8 +807,8 @@ Planned, not yet opened:
     process id and checks the start time, which leaves a window from the client's connect to the
     accept, plus a clock tick); the token files of `run/` under `$XDG_RUNTIME_DIR/eileen/run/`,
     which the runtime makes, the rest of `run/` staying under the data folder (point 29 of
-    Findings for other packages); and L1's measurement of `tcp_client_pid`'s walk. The fuzz targets' rows are #205's (open,
-    above);
+    Findings for other packages); and L1's measurement of `tcp_client_pid`'s walk. The fuzz
+    targets' rows are #205's (open, above);
   - `PathProbe` in `eileen-shell-linux` (BUILD.md section 3.4, item 5), on the trait and fake that
     #211 put on `main`, as LINUX.md section 5 plans it: #298 built `full_path`, `final_path`,
     `link_names`, `short_path` and `share` as `LinuxPathProbe`, which applies Linux's form where
@@ -2799,16 +2814,17 @@ Not yet verified:
   socket tests pass on Ubuntu 24.04 under WSL2 (kernel 6.18). So is that a `/proc/<pid>`
   descriptor fails once its process is reaped: `wp10/ipc-linux-callers`' test
   `a_peer_that_ends_is_gone_from_its_descriptor` reads through one after the reap, there.
-- The points of Findings for other packages 30 to 33 marked [inferred], each to measure on
-  Ubuntu 26.04's desktop: that a desktop session's `PATH`, which an autostarted Eileen and so its
-  workers inherit, has what `~/.profile` adds and not what `~/.bashrc` adds, since Ubuntu's
-  skeleton `~/.bashrc` returns at once in a shell that is not interactive and its `~/.profile`
-  puts `~/.local/bin` on `PATH` when the folder exists (both read in this machine's `/etc/skel`
-  on 2026-12-18), so nvm's folder, and a `~/.bashrc` line such as the `. "$HOME/.cargo/env"` that
-  LINUX.md section 11's rustup step (`--no-modify-path`) suggests, reach no worker; that a fresh
-  Ubuntu desktop has no `cc`; where npm's `claude` link lies, and what it leads to, under nvm and
-  under a user prefix; that GNOME Shell's prompts show in AT-SPI2 as fields of `gnome-shell`; and
-  whether Nautilus's view gives its selection over AT-SPI2.
+- The points of Findings for other packages 30 to 33 marked [inferred] (point 29's, logind's
+  limit, is in the bullet above), each to measure on Ubuntu 26.04's desktop: that a desktop
+  session's `PATH`, which an autostarted Eileen and so its workers inherit, has what
+  `~/.profile` adds and not what `~/.bashrc` adds, since Ubuntu's skeleton `~/.bashrc` returns
+  at once in a shell that is not interactive and its `~/.profile` puts `~/.local/bin` on `PATH`
+  when the folder exists (both read in this machine's `/etc/skel` on 2026-12-18), so nvm's
+  folder, and a `~/.bashrc` line such as the `. "$HOME/.cargo/env"` that LINUX.md section 11's
+  rustup step (`--no-modify-path`) suggests, reach no worker; that a fresh Ubuntu desktop has no
+  `cc`; where npm's `claude` link lies, and what it leads to, under nvm and under a user prefix;
+  that GNOME Shell's prompts show in AT-SPI2 as fields of `gnome-shell`; and whether Nautilus's
+  view gives its selection over AT-SPI2.
 
 ## Outcome
 
