@@ -473,7 +473,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   packages' neutral crates on `main` at 37c1f94 finds Linux lacks there, each with what it asks
   of whom: the runtime's `qualify` and `classify` (with #443 above), findings 21 to 27 (the
   brain's allowlist, the audio boost, `open.rs`'s Windows lists, crash capture, the desktop
-  server's categories and chords, the machine profile's opens, `InsertTarget::Element`'s index),
+  server's categories and chords, the machine profile's opens, the desktop contracts' bare
+  element indexes),
   CS19 and CS20, and the build guard's Linux gaps under Still open; LINUX.md's `PathProbe` row
   names #460 and every method as built. It advances none of BUILD.md 6.12's acceptance items.
 
