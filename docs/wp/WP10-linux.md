@@ -647,6 +647,30 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   test keeps its assertions; the seven paused-time tests passed 2,000 stressed runs each, and
   1,000 with every core of this machine busy. It advances none of BUILD.md 6.12's acceptance
   items.
+- `wp10/open-with-systemd` (feature): `Apps::open_path` with an app that is not D-Bus
+  activatable, or is packaged, which answered `Unavailable` since `wp10/apps-launch-systemd`,
+  starts the app through the user's systemd manager as `Apps::launch` does, the same transient
+  unit and properties, with the file where the entry's one file field code stands: `%f` and `%F`
+  its path, `%u` and `%U` its `file:` URI (RFC 8089, percent-encoded), between Flatpak's `@@u`
+  or `@@` markers when the entry has them, as `flatpak run --file-forwarding` hands them to the
+  document portal. The path passes `open_path`'s checks first, together with the start's reads, on
+  one of the four check threads the opener shares, within what the call has left of its budget,
+  so a refused path never reaches the manager; the open answers once the start job is `done`,
+  reading no process ID. An entry with no file code starts without the file, as the
+  specification passes files only through those codes (`GLib` and KIO add it as a last `%f`),
+  one with two is refused, since the specification allows one, and `@@f` is no longer read as a
+  marker, which Flatpak's `flatpak-run.c` does not know. The `desktop_entry` fuzz entry runs the
+  start with a file beside the start with none, through a start that skips the entry file check,
+  which since `wp10/apps-launch-systemd` had kept its start checks from running on any machine;
+  a seed with one file code joins its corpus. It advances none of BUILD.md 6.12's acceptance items
+  directly: it serves Linux's `Apps::open_path` with a named app, which `apps_open_path` (the
+  brain's `act` toolset, BUILD.md section 2.7) needs on Ubuntu
+  (`eileen-apps-linux::it::launch::open_with::each_file_field_code_passes_the_file_as_its_path_or_its_uri`
+  and the six other `it::launch::open_with` tests, against the fake manager, and
+  `eileen-apps-linux::apps::tests::opening_with_an_exec_app_checks_in_the_shared_places_within_what_the_call_has_left`;
+  no real desktop has run it, Still open), keeps acceptance 4's `desktop_entry` replay passing
+  over the new checks (`eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`), and
+  narrows the Still open bullet on launching such apps.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1299,8 +1323,11 @@ the user's later changes, on 2026-12-13. Still open:
   and exits, which `ExitType=cgroup` should keep alive; a hand-off to a running instance, which
   answers the launcher's pid; a Flatpak app's `flatpak run`; and the window's focus, since Eileen
   passes the app no activation token. Opening a file with such an app, or with a packaged one,
-  still answers `Unavailable`, a follow-up on the same route; and the `Apps` suite's stages
-  install only D-Bus-activatable apps.
+  takes the same route since `wp10/open-with-systemd`, checked against the same fake alone: to
+  measure there too, a file reaching a Snap app, and a Flatpak app's `--file-forwarding` handing
+  the file between its markers to the document portal. Whether an entry with no file field code
+  should get the file as a last `%f`, as `GLib` and KIO give it, or start without it, as it does
+  now, is the owner's to say. The `Apps` suite's stages install only D-Bus-activatable apps.
 
 Not started yet:
 
@@ -3045,9 +3072,9 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
 - Consequences: A session without a systemd user manager answers `Unavailable`. `ExitType` needs
   systemd 250 or later; Ubuntu 24.04 has 255. The app gets no activation token, so Mutter may
   leave its window unfocused, and a Snap's `snap run` moves the app into a scope of its own: both
-  are to be measured (Still open). Opening a file with such an app stays `Unavailable`, a
-  follow-up on the same route. Should the owner keep `user_launch` for Linux, the route moves into
-  it as it is.
+  are to be measured (Still open). Opening a file with such an app, or with a packaged one, takes
+  the same route, the file in the `Exec` line (`wp10/open-with-systemd`). Should the owner keep
+  `user_launch` for Linux, the route moves into it as it is.
 - Source: `wp10/apps-launch-systemd`; `crates/eileen-apps-linux/src/launch.rs`; systemd's
   [Desktop Environment Integration](https://systemd.io/DESKTOP_ENVIRONMENTS/); KIO's
   `src/gui/systemd/systemdprocessrunner.cpp`.
