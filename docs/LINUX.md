@@ -467,5 +467,16 @@ This is the setup the local Linux lane runs on: Ubuntu 24.04 under WSL2 on Windo
    ```
 
 6. **Optional: Windows clippy from Linux.** `rustup target add x86_64-pc-windows-msvc` installs the Windows standard library. After that, `cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings` finds most Windows-only compile errors before a push, as long as no dependency compiles C. Test binaries cannot link without MSVC's `link.exe`, so `windows-test` still runs only in CI.
+7. **Optional: the fuzz targets, outside CI.** `cargo xtask fuzz` does not exist yet: BUILD.md section 4b.5 names it, and xtask only answers that it is not built yet, until the pull request that adds fuzzing to CI. Until then cargo-fuzz runs a target from `fuzz/`, as `fuzz/README.md` says, with the nightly that `fuzz/rust-toolchain.toml` pins. These are the steps for all eight Linux targets, as WP10's 2026-12-18 run took them but for the cargo-fuzz install (below; WP10's record, Measured, and not yet verified):
+
+   ```sh
+   rustup toolchain install nightly-2026-10-01 --profile minimal   # the nightly fuzz/rust-toolchain.toml pins
+   cargo binstall --no-confirm cargo-fuzz@0.13.2                   # BUILD.md section 4.1's pin, prebuilt
+   cp Cargo.lock fuzz/                                             # fuzz/.gitignore keeps the copy out of git
+   cd fuzz
+   cargo fuzz run linux_mountinfo -- -max_total_time=600           # any target in fuzz/fuzz_targets/
+   ```
+
+   cargo-fuzz 0.13.2 is BUILD.md section 4.1's pin, installed prebuilt like step 3's tools (BUILD.md section 4b rule 10: never `cargo install` from source); the 0.13.2 release has an `x86_64-unknown-linux-musl` build, which a cargo-binstall dry run fetched on 2026-12-18. The 2026-12-18 run itself installed it with `cargo install cargo-fuzz --locked`, which built 0.13.2 from source, against that rule. The first `cargo fuzz build` or `run` also compiles `libfuzzer-sys`, whose libFuzzer is C++, so it needs a C++ compiler (this machine's `c++` is Ubuntu's g++ 13; where none is installed, Ubuntu's `g++` package needs `sudo`). A run adds the inputs it finds to `corpus/<target>/`, the committed, size-capped seed corpus; to leave it as committed, name a copy of it after the target (`cargo fuzz run <target> <copy> -- -max_total_time=600`), as the 2026-12-18 run did. A crash input goes to `artifacts/<target>/`, which git ignores, and counts as fixed only once its minimised input is in `regressions/<target>/` with a regression test beside the fix (`fuzz/README.md`). A run here is not acceptance 4's 10 minutes, which `long.yml` gives (BUILD.md section 6.1).
 
 Later phases need system packages, which do need `sudo`: `pkg-config`, `clang` and `libpipewire-0.3-dev` for PipeWire's bindings (L2), `libasound2-dev` beside `pkg-config` once `cpal` joins the Linux target tables, which BUILD.md section 4.1 does not allow yet (`cpal` 0.18.2 takes `alsa` 0.11 on Linux whatever its features, and `alsa` takes `alsa-sys` 0.4, which links libasound through pkg-config), and `weston` for the headless desktop lane (L1).
