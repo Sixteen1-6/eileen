@@ -47,9 +47,14 @@
 //! [`DbusError::Refused`]. Then the unit's `ExecMainPID`, which outlives its first process, is
 //! the answer: for a launcher that hands the start to an instance already running and exits, the
 //! launcher's. Everything ends within the caller's deadline, past which the answer is
-//! [`DbusError::DeadlineExceeded`] naming the start job and the unit is let go only when the
-//! connection closes. No manager on the bus is [`DbusError::Unavailable`] naming it, and so is an
-//! app that runs in a terminal: no terminal is chosen yet.
+//! [`DbusError::DeadlineExceeded`] naming the start job, or the unit's read once the job is
+//! done. An error naming the unit's read comes after a `done` job: the app has started and only
+//! its process ID is unknown, so a caller does not start it again. `UnrefUnit` goes whatever the
+//! outcome, with no reply awaited; a unit the manager makes only after it stays held until the
+//! connection closes. The subscription ends with the job's wait, before the unit is read. No
+//! manager on the bus is [`DbusError::Unavailable`] naming it; so is an app that runs in a
+//! terminal, as no terminal is chosen yet, and an entry whose file has gone since the index read
+//! it, which the adapter then looks for in a new index.
 //!
 //! # Traps
 //!
@@ -70,9 +75,10 @@ use std::time::Duration;
 
 use eileen_dbus_linux::keyfile::{ExecArg, exec_args};
 use eileen_dbus_linux::{DbusError, Signals, subscribe};
-use zbus::message::Type;
+use tokio::time::{Instant, timeout_at};
+use zbus::message::{Flags, Type};
 use zbus::names::UniqueName;
-use zbus::{MatchRule, OwnedObjectPath, OwnedVariant, Variant};
+use zbus::{MatchRule, Message, OwnedObjectPath, OwnedVariant, Variant};
 
 use crate::DesktopEntry;
 use crate::entry::is_executable;
@@ -91,6 +97,8 @@ const START_JOB: &str = "app start job";
 const UNIT_READ: &str = "app unit read";
 /// What a refusal of the entry names, and why `%k` cannot name an entry's file.
 const ENTRY: &str = "desktop entry";
+/// What a launch names when the entry's file has gone since the index read it.
+const ENTRY_FILE: &str = "desktop entry file";
 const NOT_UTF8: &str = "a desktop entry path that is not UTF-8";
 
 /// The longest unit name systemd takes: `UNIT_NAME_MAX`, 256, less its NUL.
@@ -123,8 +131,14 @@ pub(crate) struct Launch {
 
 impl Launch {
     /// The start of `entry`, its program looked up in the `path` folders: a read of the file
-    /// system, which a hung mount can hold, so off the bridge's thread.
+    /// system, which a hung mount can hold, so off the bridge's thread. An entry whose file is no
+    /// longer a regular file, as once its app is uninstalled, is [`DbusError::Unavailable`]
+    /// naming [`ENTRY_FILE`], which has the adapter index again: its program can outlive it, as
+    /// `flatpak` or a Snap's `env` does.
     pub(crate) fn new(entry: &DesktopEntry, path: &[PathBuf]) -> Result<Self, DbusError> {
+        if !std::fs::metadata(entry.path.get()).is_ok_and(|meta| meta.is_file()) {
+            return Err(DbusError::Unavailable { what: ENTRY_FILE });
+        }
         if entry.terminal {
             return Err(DbusError::Unavailable { what: "apps that run in a terminal" });
         }
@@ -153,18 +167,31 @@ impl Launch {
     }
 
     /// Starts the unit on `conn`, the user's session bus, and answers its main process's ID, all
-    /// within `deadline`; past it, [`DbusError::DeadlineExceeded`] naming the start job.
+    /// within `deadline`; past it, [`DbusError::DeadlineExceeded`] naming the start job, or the
+    /// unit's read once the job is done. `UnrefUnit` follows whatever the outcome, sent with no
+    /// reply awaited.
     pub(crate) async fn start(
         &self,
         conn: &zbus::Connection,
         deadline: Duration,
     ) -> Result<u32, DbusError> {
-        let late = |_elapsed| DbusError::DeadlineExceeded { call: START_JOB };
-        tokio::time::timeout(deadline, self.started(conn)).await.map_err(late)?
+        let end = Instant::now() + deadline;
+        let late = |call| move |_elapsed| DbusError::DeadlineExceeded { call };
+        let pid = match timeout_at(end, self.run_job(conn)).await.map_err(late(START_JOB)) {
+            Ok(Ok(())) => {
+                timeout_at(end, self.main_pid(conn)).await.map_err(late(UNIT_READ)).flatten()
+            }
+            Ok(Err(error)) | Err(error) => Err(error),
+        };
+        // Best effort: a unit left held goes when the connection closes.
+        let _ignored = self.unref(conn).await;
+        pid
     }
 
-    /// [`Self::start`] with no deadline of its own.
-    async fn started(&self, conn: &zbus::Connection) -> Result<u32, DbusError> {
+    /// Asks for the unit and waits for its start job's end, with no deadline of its own: `Ok`
+    /// when the job is `done`. The `JobRemoved` stream drops with it, so none is left unread
+    /// while the unit is read.
+    async fn run_job(&self, conn: &zbus::Connection) -> Result<(), DbusError> {
         let rule = MatchRule::builder()
             .msg_type(Type::Signal)
             .sender(MANAGER)
@@ -190,16 +217,17 @@ impl Launch {
             what: USER_MANAGER,
             detail: "the reply has no sender".to_owned(),
         })?;
-        let pid = match job_done(&mut removed, manager, &job).await {
-            Ok(()) => self.main_pid(conn).await,
-            Err(error) => Err(error),
-        };
-        // Best effort: a unit left held goes when the connection closes.
-        let unit = (self.unit.as_str(),);
-        let _ignored = conn
-            .call_method(Some(MANAGER), MANAGER_PATH, Some(MANAGER_INTERFACE), "UnrefUnit", &unit)
-            .await;
-        pid
+        job_done(&mut removed, manager, &job).await
+    }
+
+    /// Sends `UnrefUnit` for the unit, flagged to want no reply, so the start waits for none.
+    async fn unref(&self, conn: &zbus::Connection) -> zbus::Result<()> {
+        let call = Message::method_call(MANAGER_PATH, "UnrefUnit")
+            .destination(MANAGER)
+            .interface(MANAGER_INTERFACE)
+            .with_flags(Flags::NO_REPLY_EXPECTED)
+            .build(&(self.unit.as_str(),))?;
+        conn.send(&call).await
     }
 
     /// `StartTransientUnit`'s arguments: the name, the mode, the properties, and no auxiliary
@@ -305,7 +333,9 @@ fn expand(arg: &ExecArg, entry: &DesktopEntry) -> Result<Vec<String>, DbusError>
 }
 
 /// The absolute path of `program`, the first argument: as written when absolute, else the first
-/// executable file of that name in the `path` folders that are absolute.
+/// executable file of that name in the `path` folders that are absolute. Its two refusals are
+/// copied in `launch_refuses` in `eileen-shell-linux`'s `paths::entry` tests, whose property
+/// checks that the program classifier agrees with them: a change to either changes both.
 fn find(program: &ExecArg, path: &[PathBuf]) -> Result<String, DbusError> {
     let name = program.text.as_str();
     if !program.quoted && name.contains('%') {

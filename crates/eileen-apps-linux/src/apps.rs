@@ -20,7 +20,8 @@
 //! the adapter keeps for this. An app not among them, as before the first `index` or one
 //! installed since, takes a new index, and one not in that either is `NotFound`. So is an app
 //! uninstalled since the index that kept it: when starting it, or opening a path with it, answers
-//! `Unavailable`, as when nothing owns its name or can start it, a new index looks for it, and an
+//! `Unavailable`, as when nothing owns its name or can start it, or its entry's file is gone
+//! (which the `launch` module checks before it asks for a unit), a new index looks for it, and an
 //! app no longer listed is gone (`PlatformError::NotFound`'s doc), where one still listed keeps
 //! that answer.
 //!
@@ -33,7 +34,8 @@
 //! `Unavailable` reads it once more after the bridge call, with a bound of its own of the same
 //! length. So is `launch`'s look for the program of an app that is not D-Bus activatable in the
 //! `PATH` folders, past which it names the app launch; the start that follows gets what is left
-//! of [`REQUEST_BUDGET`], so the manager's answer is given up before the bridge's deadline.
+//! of [`REQUEST_BUDGET`], so it ends within that budget of the trait call, whatever the read
+//! took, and before the bridge's deadline.
 //! [`LinuxApps::reading_files_on`] runs the reads on a runtime's blocking pool instead,
 //! which caps the threads that hung reads keep; a read's wait there for a free thread counts
 //! against the same deadline.

@@ -14,13 +14,14 @@ use eileen_apps_linux::{LinuxApps, Session};
 use eileen_dbus_linux::Bridge;
 use eileen_dbus_linux::testing::{PrivateBus, round_trip};
 use eileen_platform::{AppEntry, Apps, PlatformError};
-use tokio::sync::mpsc;
+use tokio::runtime::Handle;
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 use zbus::message::Header;
 use zbus::{OwnedObjectPath, OwnedVariant};
 
 use crate::apps::Fakes;
-use crate::open::Scratch;
+use crate::open::{Scratch, one_blocking_thread};
 
 /// The manager's names.
 const MANAGER: &str = "org.freedesktop.systemd1";
@@ -34,6 +35,9 @@ const UNIT_PATH: &str = "/org/freedesktop/systemd1/unit/app";
 const PID: u32 = 4242;
 /// What a launch's own deadline leaves of the bridge's: `REQUEST_BUDGET`, 5 s.
 const BUDGET: Duration = Duration::from_secs(5);
+/// How long a test holds the read pool's one thread: past `CLOSE_MARGIN`, the half second beyond
+/// the budget, and well inside the read's own 5.5 s bound.
+const HOLD: Duration = Duration::from_secs(3);
 
 /// How the fake ends a start job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +49,8 @@ enum Job {
     Failed,
     /// Never: no `JobRemoved` comes.
     Silent,
+    /// `done`, as `Done`, but `GetUnit` never answers, so the unit cannot be read.
+    Unread,
 }
 
 /// What the fake was asked.
@@ -80,7 +86,7 @@ impl FakeManager {
         #[zbus(connection)] connection: &zbus::Connection,
     ) -> OwnedObjectPath {
         match self.job {
-            Job::Done => {
+            Job::Done | Job::Unread => {
                 job_removed(connection, None, OTHER_JOB, "other.service", "failed").await;
                 job_removed(connection, None, JOB, &name, "done").await;
             }
@@ -101,6 +107,9 @@ impl FakeManager {
 
     async fn get_unit(&self, name: String) -> OwnedObjectPath {
         self.calls.send(Call::GetUnit(name)).await.unwrap();
+        if self.job == Job::Unread {
+            std::future::pending::<()>().await;
+        }
         OwnedObjectPath::try_from(UNIT_PATH).unwrap()
     }
 
@@ -171,6 +180,11 @@ struct Stage {
 
 impl Stage {
     fn new(bus: &PrivateBus) -> Self {
+        Self::reading_on(bus, None)
+    }
+
+    /// The same, its reads of the index and of `PATH` run on `pool`'s blocking pool when given.
+    fn reading_on(bus: &PrivateBus, pool: Option<Handle>) -> Self {
         let (data, bin) = (Scratch::new(), Scratch::new());
         std::fs::create_dir_all(data.path().join("applications")).unwrap();
         let session = Session {
@@ -181,7 +195,12 @@ impl Stage {
             desktops: Vec::new(),
             path: vec![bin.path().to_owned()],
         };
-        Self { apps: LinuxApps::new(Bridge::on_private_bus(bus).unwrap(), session), data, bin }
+        let apps = LinuxApps::new(Bridge::on_private_bus(bus).unwrap(), session);
+        let apps = match pool {
+            Some(pool) => apps.reading_files_on(pool),
+            None => apps,
+        };
+        Self { apps, data, bin }
     }
 
     /// The desktop entry file `id`.
@@ -431,6 +450,34 @@ fn a_manager_that_never_ends_the_job_is_given_up_within_the_deadline() {
 }
 
 #[test]
+fn a_unit_unread_once_its_job_is_done_names_the_read_and_is_still_let_go() {
+    // A real wait, as when a manager never ends the job.
+    let bus = PrivateBus::start();
+    let mut fakes = Fakes::start();
+    let mut seen = manager(&mut fakes, &bus, Job::Unread);
+    let stage = Stage::new(&bus);
+    stage.program("tool");
+    let app = stage.install("org.example.Tool.desktop", "Name=Tool\nExec=tool");
+    assert_eq!(
+        stage.apps.launch(&app),
+        Err(PlatformError::DeadlineExceeded { call: "app unit read" }),
+        "the app started and only its process ID is unknown, which a caller tells apart from a \
+         start that did not end in time"
+    );
+    let name = Started::of(fakes.run(next(&mut seen))).name;
+    match (fakes.run(next(&mut seen)), fakes.run(next(&mut seen))) {
+        (Call::GetUnit(looked_up), Call::Unref(let_go)) => {
+            assert_eq!(
+                (&looked_up, &let_go),
+                (&name, &name),
+                "looked up, then let go all the same"
+            );
+        }
+        other => panic!("not the unit looked up, then let go: {other:?}"),
+    }
+}
+
+#[test]
 fn an_app_in_a_terminal_or_whose_command_a_launcher_reads_otherwise_is_refused_first() {
     let bus = PrivateBus::start();
     let mut fakes = Fakes::start();
@@ -466,4 +513,55 @@ fn an_app_in_a_terminal_or_whose_command_a_launcher_reads_otherwise_is_refused_f
     );
     // The fake records a call before it answers, so a call made would be here by now.
     assert!(seen.try_recv().is_err(), "the manager was asked nothing");
+}
+
+#[test]
+fn an_app_whose_entry_file_has_gone_since_the_index_is_not_found_and_is_not_started() {
+    // Its program outlives it, as `/usr/bin/flatpak` does a Flatpak app's exported entry and
+    // `env` a removed Snap's.
+    let bus = PrivateBus::start();
+    let mut fakes = Fakes::start();
+    let mut seen = manager(&mut fakes, &bus, Job::Done);
+    let stage = Stage::new(&bus);
+    stage.program("tool");
+    let app = stage.install("org.example.Gone.desktop", "Name=Gone\nExec=tool");
+    std::fs::remove_file(stage.entry_file("org.example.Gone.desktop")).unwrap();
+    assert_eq!(
+        stage.apps.launch(&app),
+        Err(PlatformError::NotFound { what: "desktop entry" }),
+        "the entry kept by the index is gone, and a new index no longer lists the app"
+    );
+    // The fake records a call before it answers, so a call made would be here by now.
+    assert!(seen.try_recv().is_err(), "the manager was asked nothing");
+}
+
+#[test]
+fn the_start_gets_what_the_read_before_it_leaves_of_the_budget() {
+    // A real wait, as when a manager never ends the job: the read of PATH waits behind a pool
+    // thread held for `HOLD`, as a hung mount would hold it, and the start then gets what is
+    // left of the budget, so the call ends at the budget. A start given the whole budget afresh
+    // would end `HOLD` later. The upper bound leaves `HOLD` of slack for a slow machine.
+    let pool = one_blocking_thread();
+    let bus = PrivateBus::start();
+    let mut fakes = Fakes::start();
+    let mut seen = manager(&mut fakes, &bus, Job::Silent);
+    let stage = Stage::reading_on(&bus, Some(pool.handle().clone()));
+    stage.program("tool");
+    let app = stage.install("org.example.Tool.desktop", "Name=Tool\nExec=tool");
+    let (holding, held) = oneshot::channel();
+    let _held = pool.spawn_blocking(move || {
+        let _ignored = holding.send(());
+        eileen_stdx::thread::sleep(HOLD);
+    });
+    assert_eq!(held.blocking_recv(), Ok(()), "the pool's thread held");
+    let started = Instant::now();
+    assert_eq!(
+        stage.apps.launch(&app),
+        Err(PlatformError::DeadlineExceeded { call: "app start job" }),
+        "the start's own deadline ended the wait for `JobRemoved`"
+    );
+    let waited = started.elapsed();
+    assert!(waited >= BUDGET, "it waited its whole budget, not less: {waited:?}");
+    assert!(waited < BUDGET + HOLD, "the read's time came out of the budget: {waited:?}");
+    assert!(matches!(fakes.run(next(&mut seen)), Call::Start { .. }), "the unit was asked for");
 }

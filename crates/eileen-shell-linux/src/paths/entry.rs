@@ -563,7 +563,8 @@ mod tests {
 
     /// Whether `eileen-apps-linux`'s launcher refuses `program`, the first of `exec_args`'
     /// arguments, before it starts anything: an unquoted one holding a field code, or a relative
-    /// path with a `/`.
+    /// path with a `/`. A copy of the refusals of `find` in `eileen-apps-linux`'s `launch.rs`,
+    /// whose doc names this one: a change to either changes both.
     fn launch_refuses(program: &ExecArg) -> bool {
         let text = program.text.as_str();
         (!program.quoted && text.contains('%')) || (text.contains('/') && !text.starts_with('/'))
