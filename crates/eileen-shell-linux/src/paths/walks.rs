@@ -456,28 +456,31 @@ mod tests {
     #[test]
     fn a_read_waiting_on_a_mount_answers_once_the_read_in_flight_outlives_its_deadline() {
         let walks = Walks::default();
+        // A read in flight on the mount, whose call's deadline ends 250 ms from now, recorded as
+        // `Walking::on` records it. A held call would have to start its read within a short
+        // deadline, and its caller wake at it, which a loaded machine does not always do; the
+        // 250 ms leave the waiter's thread time to start and wait on the mount.
+        let window = Duration::from_millis(250).as_nanos();
+        let in_flight = walks.0.now() + eileen_stdx::num::saturating_u64_from_u128(window);
+        walks.0.change(|state| {
+            state.reading.insert(HUNG, in_flight);
+        });
         let mut held = Held::new();
         let read = held.read();
-        let holder = {
-            let walks = walks.clone();
-            eileen_stdx::thread::spawn_named("held-call", move || {
-                walks.within("final_path", SHORT, move |walking| walking.on(HUNG, read))
-            })
-            .unwrap()
-        };
-        held.from_reads.recv().unwrap();
         let system = eileen_stdx::clock::system();
         let before = system.mono();
-        let read = held.read();
         let waiter = walks.within("link_names", LONG, move |walking| walking.on(HUNG, read));
         let took = Duration::from_nanos(system.mono().0 - before.0);
         assert_eq!(waiter, past("link_names"), "the mount counts as hung");
-        // At the holder's 20 ms deadline, not its own 30 s one.
-        assert!(took < LONG.budget() / 2, "it answered at the holder's deadline, took {took:?}");
-        assert_eq!(held.started(), 1, "its read never ran");
+        // At the read in flight's deadline: not before it, nor at its own 30 s one.
+        assert!(walks.0.now() >= in_flight, "it waited for the read in flight's deadline");
+        assert!(took < LONG.budget() / 2, "it answered at the other's deadline, took {took:?}");
+        assert_eq!(held.started(), 0, "its read never ran");
 
-        held.release();
-        assert_eq!(holder.join().unwrap(), past("final_path"), "the holder's call had ended");
+        // The read in flight returns, as its `Reading` lets the mount go.
+        walks.0.change(|state| {
+            state.reading.remove(&HUNG);
+        });
         let anew = walks.within("final_path", LONG, |walking| walking.on(HUNG, || Ok(1)));
         assert_eq!(anew, Ok(1), "the mount is read again once its read returns");
     }
