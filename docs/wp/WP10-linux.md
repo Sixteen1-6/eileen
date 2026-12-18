@@ -706,6 +706,15 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   #516 and #521 among them, the acceptance records' Advanced by lines and the runs that show the
   day's suites, and in LINUX.md a status line for each of L1 and L2. It advances none of BUILD.md
   6.12's acceptance items.
+- `wp10/fuzz-local-10m` (docs): the first build and run of WP10's eight Linux fuzz targets, by
+  hand under WSL2 on `main` at f8499449 on 2026-12-18, recorded: each ran 600 s under
+  AddressSanitizer with no crash, from a scratch copy of its seeds, so no corpus or regression
+  changes (Measured, and not yet verified, with each target's runs, speed, coverage, corpus and
+  memory). The Still open bullet on the fuzz targets now says they have never been built or run
+  in CI, and LINUX.md section 11 gains the fuzz step as run: the pinned nightly, cargo-fuzz
+  0.13.2, the copied lock and `cargo fuzz run`, with `cargo xtask fuzz` not built yet. It
+  advances BUILD.md 6.12 acceptance 4 by local evidence for its three targets and the five
+  others, which stays partial: a run on this machine is not the item's 10 minutes in `long.yml`.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1244,9 +1253,12 @@ the user's later changes, on 2026-12-13. Still open:
   the inotify watch on the folder that LINUX.md section 5 proposes.
 - The eight Linux fuzz targets (#109's three, #202's `linux_tzif`, #459's `thumbnail_text`,
   #471's `linux_uevent`, and #486's `linux_proc_stat` and `linux_sock_diag`) have never been
-  built: no workflow runs `cargo fuzz build` yet. Until WP0 phase B's fuzz job, the owner or CI
-  builds them from `fuzz/` on Linux after copying the root `Cargo.lock` there. BUILD.md section
-  4.7's table lists the five newer ones once their amendment, #205, merges.
+  built or run in CI: no workflow runs `cargo fuzz build` yet, and `long.yml` does not exist.
+  They were built and fuzzed once locally, on 2026-12-18 at f8499449 under WSL2, each for 600 s
+  with no crash (`wp10/fuzz-local-10m`; Measured, and not yet verified), by the steps LINUX.md
+  section 11 lists. Until WP0 phase B's fuzz job, the owner or CI builds them from `fuzz/` on
+  Linux after copying the root `Cargo.lock` there. BUILD.md section 4.7's table lists the five
+  newer ones once their amendment, #205, merges.
 - The local time zone (#202): `eileen-cli` does not call `zone::local_offsets` yet, so Linux
   keeps UTC with the start-up warning. WP2's `wp2/shell-local-time` wires the Windows reader into
   `CoreConfig.local_time` and settles its signature, which the Linux reader then follows; on
@@ -1639,10 +1651,18 @@ below).
     `linux_proc_stat` and `linux_sock_diag` (#486, 9 and 5,
     `eileen-supervisor::it::fuzz_corpus::linux_proc_stat_corpus_replays` and
     `eileen-supervisor::it::fuzz_corpus::linux_sock_diag_corpus_replays`).
+    Built and fuzzed locally, outside CI (`wp10/fuzz-local-10m`): on 2026-12-18 at f8499449,
+    under WSL2 on Ubuntu 24.04, `cargo fuzz run` ran each of the eight for 600 s with
+    AddressSanitizer, from a copy of its seeds, and each ended with exit 0 and no crash input
+    written, the three the item names among them: `linux_mountinfo` (1,209,336 runs),
+    `linux_proc_status` (5,605,978) and `desktop_entry` (2,204,186). Measured, and not yet
+    verified, has every target's figures and the run's conditions.
   - Missing: 10 minutes clean for each in `long.yml`, which does not exist on `main` (its
     workflows are `ci.yml`, `linux-desktop.yml` and `pr-meta.yml`), and no workflow runs
     `cargo fuzz build`, so the targets have never been built in CI; and BUILD.md section 4.7's
-    table and this item name only the first three.
+    table and this item name only the first three. The local run of 2026-12-18 above is not
+    this item's 10 minutes: it ran on a WSL2 machine, not in `long.yml` (BUILD.md section 6.1
+    says a `long.yml` run on the package's branch meets a "clean for 10 minutes" line).
   - Advanced by: #205 (draft), the amendment of section 4.7 and of this item that adds the five
     newer targets. Nothing open builds or runs them.
 
@@ -3519,6 +3539,38 @@ Not yet verified:
   `cc`; where npm's `claude` link lies, and what it leads to, under nvm and under a user prefix;
   that GNOME Shell's prompts show in AT-SPI2 as fields of `gnome-shell`; and whether Nautilus's
   view gives its selection over AT-SPI2.
+- WP10's eight Linux fuzz targets, built and fuzzed once by hand, outside CI, on `main` at
+  f8499449 on 2026-12-18, under WSL2 on Ubuntu 24.04 (12 cores, 15 GiB), by LINUX.md section
+  11's fuzz step (`wp10/fuzz-local-10m`): the nightly `fuzz/rust-toolchain.toml` pins,
+  nightly-2026-10-01 (rustc 1.101.0-nightly 21b707e3f 2026-09-30), cargo-fuzz 0.13.2, and
+  `fuzz/Cargo.lock` copied from the root one, to which the build added `libfuzzer-sys` 0.4.13
+  ("Locking 1 package", since the root lock has no `libfuzzer-sys`). `cargo fuzz build <target>`
+  built each, in release with debug info and AddressSanitizer (cargo-fuzz's default), the eight
+  in about 3 minutes (18:02:25Z to 18:05:23Z). Then the eight ran at once, from 18:05:24Z to
+  18:15:26Z, on the 12 cores shared with other cargo builds (load average 9 to 10), each as
+  `cargo fuzz run <target> <corpus> -- -max_total_time=600 -timeout=10 -print_final_stats=1
+  -artifact_prefix=<folder>/`, `<corpus>` a scratch copy of `fuzz/corpus/<target>/`, so the
+  committed corpus was not written and the grown corpora are not in the repository, and
+  `<folder>` a scratch folder. Each exited 0 after "601 second(s)" by libFuzzer's count, with no
+  crash, leak, timeout or out-of-memory input written: no artifact, `fuzz/regressions/`
+  untouched, and no regression added. From each run's final lines (`cov` and `ft` are
+  libFuzzer's coverage points and features at the end, the corpus is the scratch copy's inputs
+  and size at the end, and the seeds are the committed corpus's files):
+
+  | Target | Seeds | Runs | exec/s | cov | ft | Corpus | Peak RSS (MB) |
+  |---|---|---|---|---|---|---|---|
+  | `linux_mountinfo` | 11 | 1,209,336 | 2,012 | 421 | 2,561 | 637/215Kb | 550 |
+  | `linux_proc_status` | 9 | 5,605,978 | 9,327 | 293 | 1,495 | 728/269Kb | 583 |
+  | `desktop_entry` | 23 | 2,204,186 | 3,667 | 2,234 | 10,782 | 2101/501Kb | 561 |
+  | `linux_tzif` | 25 | 4,195,419 | 6,980 | 815 | 2,115 | 507/203Kb | 462 |
+  | `thumbnail_text` | 17 | 63,820,872 | 106,191 | 120 | 490 | 88/69Kb | 676 |
+  | `linux_uevent` | 18 | 28,217,401 | 46,950 | 211 | 825 | 222/38Kb | 506 |
+  | `linux_proc_stat` | 9 | 34,679,526 | 57,703 | 166 | 479 | 209/10639b | 459 |
+  | `linux_sock_diag` | 5 | 2,514,186 | 4,183 | 221 | 709 | 189/38Kb | 560 |
+
+  Not yet verified: any of it in CI, where no workflow builds a fuzz target and `long.yml`,
+  which acceptance 4 names, does not exist; on Ubuntu 26.04; and the figures in a second run,
+  since a target's executions a second depend on what else the shared cores ran.
 
 ## Outcome
 
