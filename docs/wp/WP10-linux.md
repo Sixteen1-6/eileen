@@ -1706,6 +1706,37 @@ in review, and now gives `eileen` the most resident memory outside its tree.
 19. **Make Eileen the biggest in the macOS tree test.** Giving `eileen` more than `Safari` (say
     2000 MB) makes that test fail when Eileen itself is counted. WP13's to change.
 
+From proposing the audio-server client (`wp10/audio-server-proposal`, Decisions to record), on
+`main` at f7c6d94: one more point, and a sentence for point 22. Points 20 to 27 are left to
+`wp10/shell-physical-activity` (#514) and `wp10/neutral-crate-findings` (#515). Point 22, #515's,
+asks WP4 to register audio threads through `AudioEndpoints` on every OS, which section 3.1 gives
+`eileen-audio` through a Linux target table, not yet in its `Cargo.toml`; this sentence joins it
+there: `eileen-audio`'s crate doc (`src/lib.rs`, its Owns and Boundaries) forbids it any `-linux`
+crate and puts cpal under the Windows target table alone, against section 3.1's `audio-linux
+(Linux target)`, so what holds back Linux streams is section 4.1's rule that allows cpal under
+Windows target tables only, or else a stream path through the audio-server client.
+
+28. **No model runtime in the speech process on Linux** (WP4, WP0). `eileen-speech` takes `ort`
+    and `sherpa-onnx` under its Windows target table alone (`crates/eileen-speech/Cargo.toml`),
+    as section 4.1's native table allows them only there (check 15); section 4.1's speech build
+    pins only Windows' archive for `cargo xtask fetch-native`
+    (`sherpa-onnx-v1.13.8-win-x64-shared-MT-Release-lib.tar.bz2`), whose `lib/` folder gives
+    `ort` its ONNX Runtime through `ORT_LIB_LOCATION`, and `fetch-native` on any other OS says
+    there is nothing to fetch (`xtask/src/machine.rs`); and section 3.1's row calls the crate
+    "neutral logic, Windows models". So on Linux the speech process builds with no recognizer,
+    VAD, turn detector or voice, and slice S1 on Linux (acceptance 3) can neither hear nor speak,
+    whatever the audio path. A Linux build would pin, in `fetch-native`'s table with each size and
+    SHA256: sherpa-onnx 1.13.8's Linux x64 shared build without espeak-ng, which WP4's
+    `native.yml` would build beside the Windows one, since section 2.8's reason ("No GPL in the
+    speech build": upstream's prebuilt bundles espeak-ng) holds for upstream's Linux archives
+    too [inferred]; and ONNX Runtime's Linux shared library at the 1.28.2 that section 4.1 checks
+    on Windows, from that archive's `lib/` as on Windows or from ONNX Runtime's own release,
+    beside a Linux target table for both crates in the native table and check 15, and a Linux
+    form of the start-up check of the loaded library's place and version. Asked of WP4 (the
+    speech crate's manifest, `native.yml`) and WP0 (`fetch-native`, check 15), through an
+    amendment of section 4.1. Until then the speech process has no models on Linux; nothing was
+    fetched or timed for this point.
+
 ## Surprises
 
 - zbus bounds no connect. With 5.19, `Builder::build` was still connecting after 3 s, with a
