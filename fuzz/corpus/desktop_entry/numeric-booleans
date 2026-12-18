@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Numeric
+Exec=tool %f
+Terminal=1
+DBusActivatable=1
+Hidden=0
+NoDisplay=false 
