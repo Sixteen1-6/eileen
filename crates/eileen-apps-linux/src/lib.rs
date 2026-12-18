@@ -8,7 +8,7 @@
 //!   which entries the menu shows, the data folders' precedence, desktop file IDs and which apps
 //!   are packaged; over [`Opener`]: opening through the `OpenURI` portal, and D-Bus activation
 //!   for the entry that [`entry_for`] finds from the trait's `AppEntry`; and over the user's
-//!   systemd manager, which runs the `Exec` line of an app that is not D-Bus activatable.
+//!   systemd manager, which runs the `Exec` line of an app that D-Bus cannot start or hand a file.
 //! - `RecentSources` for [`LinuxRecent`], over `recently-used.xbel` (the Desktop Bookmark
 //!   Specification 0.8.5), watched with inotify, and the thumbnail cache ([`ThumbnailCache`], the
 //!   Thumbnail Managing Standard 0.9.0). [`RecentItem`] keeps app names `Untrusted`.

@@ -1,7 +1,8 @@
 //! Integration tests of `eileen-apps-linux` through its public API: the app index over the fixture
 //! session in `tests/fixtures/session/`, and once over the session the tests run in; the fuzz seed
 //! corpus; the opener against a fake `OpenURI` portal and fake D-Bus-activatable apps, the launch
-//! of other apps against a fake systemd user manager (`launch`), and media sessions against fake
+//! of other apps, and opening files with them, against a fake systemd user manager (`launch`,
+//! `launch::open_with`), and media sessions against fake
 //! MPRIS players, on `eileen-dbus-linux`'s private bus; the recent files over
 //! the bookmark files in `tests/fixtures/recent/`; the `Apps` and `RecentSources` implementations
 //! over the same fixtures and fakes (`apps`, `recent_sources`); the recent files' watch over lists

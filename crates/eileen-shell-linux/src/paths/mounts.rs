@@ -18,9 +18,14 @@ use crate::disk::Mount;
 /// File systems whose names reach processes, kernel objects and devices, wherever mounted.
 const KERNEL: [&str; 4] = ["proc", "sysfs", "devtmpfs", "devpts"];
 
-/// Network file systems: each access reaches the host the source names.
-const NETWORK: [&str; 9] =
-    ["nfs", "nfs4", "cifs", "smb3", "smbfs", "ceph", "glusterfs", "davfs", "fuse.sshfs"];
+/// Network file systems, as the kernel names them: each access reaches the host the source
+/// names, except Gluster's, whose source names only the first server it may fetch its volume
+/// file from, while files reach the hosts of the volume's bricks, which no mount line names: a
+/// volume with a brick on this machine, mounted by another server's name, is walked. Gluster's
+/// client mounts as `fuse.glusterfs`, and davfs2 as plain `fuse` ([`network_authority`]):
+/// `glusterfs` and `davfs`, the names `mount -t` takes, never appear.
+const NETWORK: [&str; 8] =
+    ["nfs", "nfs4", "cifs", "smb3", "smbfs", "ceph", "fuse.glusterfs", "fuse.sshfs"];
 
 /// The names of the loopback address in Ubuntu's `/etc/hosts`, besides `localhost`.
 const LOOPBACK_NAMES: [&str; 3] = ["localhost", "ip6-localhost", "ip6-loopback"];
@@ -49,14 +54,33 @@ pub(super) fn refusal(
     if fuse && option(&mount.options, "user_id").next() != Some("0") {
         return Some(USER_FUSE);
     }
-    if NETWORK.contains(&fstype) {
+    if let Some(authority) = network_authority(fstype, &mount.source) {
         let Some(own) = own_name() else { return Some(NO_OWN_NAME) };
-        let mut hosts = source_hosts(&mount.source).chain(option(&mount.options, "addr"));
+        let mut hosts = hosts(authority).chain(option(&mount.options, "addr"));
         if hosts.any(|host| names_this_machine(host, &own)) {
             return Some(THIS_MACHINE);
         }
     }
     None
+}
+
+/// The part of a network mount's source that names its hosts, or `None` for a mount that is
+/// not one: the source of a file system of `NETWORK`; a FUSE mount's source that holds a URL,
+/// as curlftpfs's `curlftpfs#ftp://host/` does; and a plain `fuse` mount's, which is davfs2's
+/// URL with its scheme optional (mount.davfs(8)), unless it is a path, as `/dev/fuse` is. So a
+/// plain `fuse` mount root made whose source is a name, not a path, counts as davfs2's, and is
+/// refused when the part before its first `/` names this machine, even where it reaches no
+/// network.
+fn network_authority<'s>(fstype: &str, source: &'s str) -> Option<&'s str> {
+    if NETWORK.contains(&fstype) {
+        return Some(source_authority(source));
+    }
+    let url = match source.split_once("://") {
+        Some((_, rest)) if fstype == "fuse" || fstype.starts_with("fuse.") => rest,
+        None if fstype == "fuse" && !source.starts_with('/') => source,
+        _ => return None,
+    };
+    url.split('/').next()
 }
 
 /// Whether `host` names this machine, whose name is `own`, compared as text with no lookup:
@@ -82,9 +106,10 @@ fn option<'o>(options: &'o str, key: &'o str) -> impl Iterator<Item = &'o str> {
     options.split(',').filter_map(move |option| option.strip_prefix(key)?.strip_prefix('='))
 }
 
-/// The hosts a network mount's source names: `//host/share` (cifs), `https://host/dav` (davfs),
-/// `host:/export` and `[::1]:/export` (nfs), `user@host:path` (sshfs) and `h1:6789,h2:/` (ceph).
-fn source_hosts(source: &str) -> impl Iterator<Item = &str> {
+/// The part of a network mount's source that names its hosts: `//host/share` (cifs),
+/// `https://host/dav`, `host:/export` and `[::1]:/export` (nfs), `user@host:path` (sshfs),
+/// `host:volume` (Gluster) and `h1:6789,h2:/` (ceph).
+fn source_authority(source: &str) -> &str {
     let authority = if let Some(rest) = source.strip_prefix("//") {
         rest.split('/').next()
     } else if let Some((_, rest)) = source.split_once("://") {
@@ -94,7 +119,13 @@ fn source_hosts(source: &str) -> impl Iterator<Item = &str> {
     } else {
         source.split_once(':').map(|(host, _)| host)
     };
-    authority.unwrap_or_default().split(',').filter_map(|host| {
+    authority.unwrap_or_default()
+}
+
+/// The hosts `authority` names, each without its user or port: `h1:6789,h2`, `user@host`,
+/// `[::1]:8080`.
+fn hosts(authority: &str) -> impl Iterator<Item = &str> {
+    authority.split(',').filter_map(|host| {
         let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
         let host = match host.strip_prefix('[') {
             Some(bracketed) => bracketed.split(']').next().unwrap_or_default(),
@@ -169,6 +200,13 @@ mod tests {
 50 24 0:59 / /mnt/ceph rw - ceph 10.0.0.1:6789,10.0.0.2:6789:/ rw,name=u
 51 24 0:26 /@home/u /mnt/wslg/u ro,relatime - btrfs /dev/nvme0n1p3 ro,ssd,subvol=/@home
 52 24 0:60 / /home/u/remote rw - fuse.sshfs u@localhost:/srv rw,user_id=0,group_id=0
+53 24 0:61 / /mnt/gv0 rw,relatime - fuse.glusterfs localhost:/gv0 rw,user_id=0,group_id=0
+54 24 0:62 / /mnt/gv1 rw,relatime - fuse.glusterfs gluster1.lan:gv1 rw,user_id=0,group_id=0
+55 24 0:63 / /mnt/dav rw,nosuid,nodev - fuse http://localhost/dav rw,user_id=0,group_id=0
+56 24 0:64 / /mnt/dav2 rw,nosuid,nodev - fuse myhost/dav rw,user_id=0,group_id=0
+57 24 0:65 / /mnt/cloud rw,nosuid,nodev - fuse https://files.lan:8443/dav rw,user_id=0,group_id=0
+58 24 0:66 / /mnt/ftp rw - fuse.curlftpfs curlftpfs#ftp://127.0.0.1/ rw,user_id=0,group_id=0
+59 24 0:67 / /mnt/plain rw,nosuid,nodev - fuse /dev/fuse rw,user_id=0,group_id=0
 ";
 
     fn mount(id: u64) -> Mount {
@@ -218,6 +256,20 @@ mod tests {
         assert_eq!(refused(52), Some(THIS_MACHINE), "sshfs the system mounted, of localhost");
         let unknown = refusal(&mount(46), || None);
         assert_eq!(unknown, Some(NO_OWN_NAME), "fails closed without this machine's name");
+    }
+
+    #[test]
+    fn a_fuse_network_mount_the_system_made_is_refused_where_it_names_this_machine() {
+        assert_eq!(refused(53), Some(THIS_MACHINE), "GlusterFS of localhost, as fuse.glusterfs");
+        assert_eq!(refused(55), Some(THIS_MACHINE), "davfs2, plain fuse with its URL as source");
+        assert_eq!(refused(56), Some(THIS_MACHINE), "davfs2 with no scheme, as it allows");
+        assert_eq!(refused(58), Some(THIS_MACHINE), "another FUSE source that is a URL");
+        assert_eq!(refused(54), None, "GlusterFS of another host");
+        assert_eq!(refused(57), None, "davfs2 of another host, with a port");
+        assert_eq!(refused(59), None, "plain fuse whose source is a path names no host");
+        let unknown = refusal(&mount(55), || None);
+        assert_eq!(unknown, Some(NO_OWN_NAME), "fails closed without this machine's name");
+        assert_eq!(refusal(&mount(59), || None), None, "and reads no name where none is due");
     }
 
     #[test]
