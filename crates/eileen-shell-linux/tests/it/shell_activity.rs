@@ -44,15 +44,19 @@ pub(super) enum Watch {
     Added { id: u32, caller: String },
     /// `RemoveWatch`: the ID, and its caller.
     Removed { id: u32, caller: String },
+    /// `AddUserActiveWatch` refused, as a stalled or failing GNOME Shell's: its caller, and when
+    /// the call came.
+    Refused { caller: String, at: Instant },
 }
 
 /// Mutter's idle monitor, as far as `LinuxShell` uses it, which reads no `GetIdletime`: it answers
 /// each `AddUserActiveWatch` with the next ID, as Mutter numbers its watches, and reports each
 /// watch added and removed. A test fires a watch with [`fire`], as Mutter does at the next input
-/// event.
+/// event, and has it refuse the next calls with [`FakeIdleMonitor::refusals`].
 #[derive(Debug, Clone)]
 pub(super) struct FakeIdleMonitor {
     next: Arc<AtomicU32>,
+    refusals: Arc<AtomicU32>,
     reports: mpsc::Sender<Watch>,
 }
 
@@ -60,17 +64,31 @@ impl FakeIdleMonitor {
     /// A monitor whose first watch is `first`, and what it reports.
     pub(super) fn new(first: u32) -> (Self, mpsc::Receiver<Watch>) {
         let (reports, received) = mpsc::channel(64);
-        (Self { next: Arc::new(AtomicU32::new(first)), reports }, received)
+        let (next, refusals) = (Arc::new(AtomicU32::new(first)), Arc::new(AtomicU32::new(0)));
+        (Self { next, refusals, reports }, received)
+    }
+
+    /// How many of the next `AddUserActiveWatch` calls the monitor refuses, which a test sets.
+    fn refusals(&self) -> Arc<AtomicU32> {
+        Arc::clone(&self.refusals)
     }
 }
 
 #[zbus::interface(name = "org.gnome.Mutter.IdleMonitor")]
 impl FakeIdleMonitor {
-    async fn add_user_active_watch(&self, #[zbus(header)] header: Header<'_>) -> u32 {
-        let id = self.next.fetch_add(1, Ordering::SeqCst);
+    async fn add_user_active_watch(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+    ) -> zbus::fdo::Result<u32> {
         let caller = header.sender().unwrap().to_string();
+        let refuse = |left: u32| left.checked_sub(1);
+        if self.refusals.fetch_update(Ordering::SeqCst, Ordering::SeqCst, refuse).is_ok() {
+            let _ignored = self.reports.send(Watch::Refused { caller, at: Instant::now() }).await;
+            return Err(zbus::fdo::Error::Failed("the shell is busy".to_owned()));
+        }
+        let id = self.next.fetch_add(1, Ordering::SeqCst);
         let _ignored = self.reports.send(Watch::Added { id, caller }).await;
-        id
+        Ok(id)
     }
 
     async fn remove_watch(&self, id: u32, #[zbus(header)] header: Header<'_>) {
@@ -170,6 +188,40 @@ fn each_firing_sends_one_activity_and_the_next_watch_comes_a_pause_later() {
     assert_eq!(third, second + 1, "and the next watch again");
     key(&fakes, &portal, &bind, KeyEdge::Up);
     assert_eq!(until_edge(&mut events), [ACTIVITY, UP], "one activity for the second watch too");
+}
+
+#[test]
+fn a_refused_watch_is_asked_for_again_and_its_firing_is_heard() {
+    let bus = PrivateBus::start();
+    let mut fakes = Fakes::new();
+    let (portal, mut binds) = FakeShortcuts::new(Modes::GRANT);
+    let portal = fakes.shortcuts(&bus, portal);
+    let (monitor, mut watches) = FakeIdleMonitor::new(1);
+    let refusals = monitor.refusals();
+    let monitor = monitor_on(&mut fakes, &bus, monitor, SHELL_FLAGS);
+    let shell = shell_on(&bus, DEFAULT_DEADLINE);
+    let (_watch, mut events) = watching(&shell);
+    let bind = bind_of(&mut binds);
+    let (first, caller) = added(&mut watches);
+    // A GNOME Shell that fails the next two watches after a firing, then serves again.
+    refusals.store(2, Ordering::SeqCst);
+    fakes.runtime.block_on(fire(&monitor, &caller, first));
+    let mut refused = Vec::new();
+    for _ in 0..2 {
+        match watches.blocking_recv() {
+            Some(Watch::Refused { caller: by, at }) if by == caller => refused.push(at),
+            other => panic!("the monitor reported {other:?}, where a watch was to be refused"),
+        }
+    }
+    key(&fakes, &portal, &bind, KeyEdge::Down);
+    assert_eq!(until_edge(&mut events), [ACTIVITY, DOWN], "the firing before the refusals");
+    let (second, again) = added(&mut watches);
+    let waited = refused[1].elapsed();
+    assert!(waited >= ACTIVITY_PAUSE * 2, "the third try came {waited:?} after the second");
+    assert_eq!((second, again.as_str()), (first + 1, caller.as_str()), "by the same follower");
+    fakes.runtime.block_on(fire(&monitor, &caller, second));
+    key(&fakes, &portal, &bind, KeyEdge::Up);
+    assert_eq!(until_edge(&mut events), [ACTIVITY, UP], "and the watch that came back is heard");
 }
 
 #[test]

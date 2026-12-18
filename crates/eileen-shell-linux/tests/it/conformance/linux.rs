@@ -193,6 +193,7 @@ impl OnFakeServices {
         match watch {
             Watch::Added { id, caller } => drop(self.held.insert(id, caller)),
             Watch::Removed { id, .. } => drop(self.held.remove(&id)),
+            Watch::Refused { .. } => {}
         }
     }
 

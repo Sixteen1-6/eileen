@@ -34,6 +34,11 @@ use crate::DbusError;
 /// user's last input.
 pub const ACTIVITY_PAUSE: Duration = Duration::from_millis(500);
 
+/// The longest wait between a follower's tries at a watch that the owner refused or did not
+/// answer: the first try comes [`ACTIVITY_PAUSE`] after the failure, and each wait doubles up to
+/// this one. Short, since the core reads no activity as an idle user (BUILD.md section 2.6).
+const RETRY_CAP: Duration = Duration::from_secs(4);
+
 /// The idle monitor's name, which is also its interface's, and its core monitor's object, which
 /// counts every device's input.
 const MONITOR: &str = "org.gnome.Mutter.IdleMonitor";
@@ -106,8 +111,10 @@ struct Follower {
     owner: Option<OwnedUniqueName>,
     /// The watch the follower holds with `owner`, until it fires.
     watch: Option<u32>,
-    /// When to add the next watch, after one fired.
+    /// When to add the next watch, after one fired or a try failed.
     due: Option<Instant>,
+    /// How long to wait after the next failed try, from [`ACTIVITY_PAUSE`] up to [`RETRY_CAP`].
+    retry: Duration,
     told: Told,
 }
 
@@ -131,7 +138,8 @@ impl Follower {
         let fired = subscribe(&conn, rule, WATCH).await?;
         let owner = name_owner(&conn, MONITOR).await?;
         let told = Told::default();
-        Ok(Self { conn, input, owners, fired, owner, watch: None, due: None, told })
+        let retry = ACTIVITY_PAUSE;
+        Ok(Self { conn, input, owners, fired, owner, watch: None, due: None, retry, told })
     }
 
     /// Adds a watch with the name's owner, or says why there is none, then follows: each firing
@@ -167,8 +175,9 @@ impl Follower {
     }
 
     /// Adds a user-active watch with the owner, within the connection's method timeout. An owner
-    /// that refuses or does not answer leaves the follower without a watch until the name's next
-    /// owner, which the follower says once.
+    /// that refuses or does not answer is asked again after the follower's retry wait, which
+    /// doubles up to [`RETRY_CAP`] while it goes on failing; the follower says why once, and once
+    /// more after each time a watch comes back.
     async fn add(&mut self) {
         let Some(owner) = self.owner.clone() else { return };
         let reply = self
@@ -182,20 +191,27 @@ impl Follower {
             )
             .await;
         match reply.and_then(|reply| reply.body().deserialize::<u32>()) {
-            Ok(watch) => self.watch = Some(watch),
-            Err(error) => self.told.tell(&DbusError::from_zbus(WATCH, &error)),
+            Ok(watch) => {
+                (self.watch, self.retry) = (Some(watch), ACTIVITY_PAUSE);
+                self.told.heard();
+            }
+            Err(error) => {
+                self.told.tell(&DbusError::from_zbus(WATCH, &error));
+                self.due = Some(later(self.retry));
+                self.retry = self.retry.saturating_mul(2).min(RETRY_CAP);
+            }
         }
     }
 
     /// Takes `change` of the monitor's owner: one from the owner the follower knows, as when GNOME
-    /// Shell restarts or is replaced, drops the watch, which went with it, and adds one with the
-    /// next owner at once. A change from another owner came before the follower asked whose the
-    /// name was, since a unique name is never given twice, and says nothing.
+    /// Shell restarts or is replaced, drops the watch, which went with it, and any retry, and adds
+    /// one with the next owner at once. A change from another owner came before the follower
+    /// asked whose the name was, since a unique name is never given twice, and says nothing.
     async fn moved(&mut self, change: OwnerChange) {
         if change.old != self.owner {
             return;
         }
-        (self.owner, self.watch, self.due) = (change.new, None, None);
+        (self.owner, self.watch, self.due, self.retry) = (change.new, None, None, ACTIVITY_PAUSE);
         if self.owner.is_some() {
             self.add().await;
         } else {
@@ -211,7 +227,7 @@ impl Follower {
             return;
         }
         self.watch = None;
-        self.due = Some(Instant::now().checked_add(ACTIVITY_PAUSE).unwrap_or_else(Instant::now));
+        self.due = Some(later(ACTIVITY_PAUSE));
         if let Some(input) = self.input.upgrade() {
             // A full channel already holds events the sink has still to take: one more activity
             // would tell it nothing new.
@@ -245,16 +261,29 @@ fn fires(message: &Message, owner: Option<&OwnedUniqueName>, watch: Option<u32>)
     from_owner && watch.is_some() && message.body().deserialize::<u32>().ok() == watch
 }
 
-/// Whether a follower has said why its watch reports no physical activity: it says it once,
-/// whatever comes after.
+/// The time `wait` from now.
+fn later(wait: Duration) -> Instant {
+    Instant::now().checked_add(wait).unwrap_or_else(Instant::now)
+}
+
+/// Whether a follower has said why its watch reports no physical activity: it says it once, until
+/// a watch comes back, so that each loss of the source is logged once.
 #[derive(Debug, Default)]
 struct Told(bool);
 
 impl Told {
-    /// Logs `reason`, unless the follower has logged one already.
+    /// Logs `reason`, unless the follower has logged one since it last held a watch.
     fn tell(&mut self, reason: &dyn Display) {
         if !std::mem::replace(&mut self.0, true) {
             tracing::warn!(%reason, "the input watch reports no physical activity");
+        }
+    }
+
+    /// Takes a watch the follower now holds: says the activity is back, if the follower had said
+    /// why it had none, so that the next loss is logged too.
+    fn heard(&mut self) {
+        if std::mem::replace(&mut self.0, false) {
+            tracing::info!("the input watch reports physical activity again");
         }
     }
 }
@@ -296,5 +325,30 @@ mod tests {
             .filter_map(|event| event.fields.get("reason").and_then(|reason| reason.as_str()))
             .collect();
         assert_eq!(reasons, [ABSENT], "the first reason alone");
+    }
+
+    #[test]
+    fn a_follower_whose_watch_came_back_tells_its_next_loss_too() {
+        let refused = "idle monitor watch: refused";
+        let ((), captured) = eileen_trace::test_support::capture(|| {
+            let mut told = Told::default();
+            told.heard();
+            told.tell(&ABSENT);
+            told.heard();
+            told.heard();
+            told.tell(&refused);
+            told.tell(&ABSENT);
+        });
+        let logged: Vec<_> = captured
+            .events
+            .iter()
+            .map(|event| {
+                let field = |name| event.fields.get(name).and_then(|value| value.as_str());
+                (event.level.as_str(), field("reason").or_else(|| field("message")))
+            })
+            .collect();
+        let back = Some("the input watch reports physical activity again");
+        let expected = [("WARN", Some(ABSENT)), ("INFO", back), ("WARN", Some(refused))];
+        assert_eq!(logged, expected, "each loss once, and the return between them");
     }
 }
