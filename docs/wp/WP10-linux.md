@@ -1145,7 +1145,8 @@ below).
     conformance suite (LINUX.md section 6) in `logic-linux` (run 50107321285), over fake services
     on `eileen-dbus-linux`'s private bus, the crate's fixture machines or folders of the test's
     own, and each suite also runs on `eileen-platform`'s fake, where what the fakes and the
-    traits' docs lack is WP0's or WP2's to settle (CS1 to CS16, Findings for other packages):
+    traits' docs lack is WP0's or WP2's to settle (CS1 to CS16 and CS18, Findings for other
+    packages):
     - `MediaSessions` (#299, `eileen-apps-linux::it::mpris::conformance`): `LinuxMedia` keeps all
       7 cases; `FakeMediaSessions` keeps 6 and breaks one (CS1).
     - `ShellHost` (`eileen-shell-linux::it::conformance::linux`), its toasts, keep-awake and lock
@@ -1533,12 +1534,16 @@ opened with one, where the app is gone (`NotFound`). Two more are WP0's:
 
 The `SystemMemory` and `MachineProbe` suites (`wp10/conformance-machine`) found no case that a
 backend or a fake breaks: CS7 and CS8 are what the two traits' docs leave open, which the cases
-step around and cite.
+step around and cite. CS18 is a third such point, and CS19 one of the machine's identity, which
+no case can see; both are WP0's, from reading the neutral crates (`wp10/neutral-crate-findings`),
+and CS17 is `wp10/identity-suite`'s.
 
 | Finding | What the suites found | Suggested |
 |---|---|---|
 | CS7 | `MemoryPressure::paging_kb_s` is "the hard-fault paging rate over the last 30 s", but the runtime's sampler takes a sample every 5 s and averages its own 30 s windows from them (`eileen-runtime`'s `sampler`), and `LinuxSystemMemory` and `MacSystemMemory` give the rate since the sample before. And `paging_limit_kb_s`, "the effective `memory.max_paging_kb_s`", is the runtime's, which the sampler sets over whatever the implementation gave, though neither the field's doc nor `SystemMemory::sample`'s says so | `paging_kb_s`'s doc says what one sample covers, and `SystemMemory::sample`'s that `paging_limit_kb_s` is left to the runtime. Until then the paging case samples 30 s apart, where both readings agree, and no case checks the limit |
 | CS8 | `MachineFacts::degraded`, "The facts that could not be read: unknown, never reported as zero", sets no form for an entry and no value for the field it names: `LinuxMachineProbe` starts each entry with the fact's name ("commit limit: ...") and leaves the field 0. And `MachineProbe::load` takes no deadline, though its power state can wait on a battery's `status`, which runs the embedded controller's ACPI methods; `LinuxMachineProbe` bounds it at `eileen-dbus-linux`'s `DEFAULT_DEADLINE` itself | `degraded`'s doc says how an entry names its fact and what the field holds meanwhile; `load` takes the caller's `Deadline` as `facts` does, or its doc says the implementation bounds it. Until then the degraded case takes an entry to name a fact when it holds the fact's name, and no case holds `load` |
+| CS18 | `MachineProbe::load` is "CPU busy percent since the last call (`GetSystemTimes` deltas)", which leaves the first call's span open: `LinuxMachineProbe` gives the share since boot, from `/proc/stat`'s counters with nothing before them, and `MacMachineProbe` the share since the probe was made, since `MacMachineProbe::new` primes its ticks | The doc says what the first call covers: the time since the probe was made, as on macOS, which keeps a probe made long after boot from giving the boot's average as the load, or no reading at all. Until then the busy-share case makes a first call that the next counts from and judges the later ones alone, and the other load case judges the first only as a percent from 0 to 100 |
+| CS19 | `FileMachineIdentity` (`machine.rs`) answers the id in `etc/machine-id`, then in `var/lib/dbus/machine-id`, whatever the file is. Where `/etc` is read-only at boot and its `machine-id` empty, systemd bind-mounts a temporary file with the id over it ([machine-id(5)](https://man7.org/linux/man-pages/man5/machine-id.5.html)), on a memory file system such as tmpfs, and commits the id to disk only once `/etc` turns writable ([systemd-machine-id-commit.service(8)](https://man7.org/linux/man-pages/man8/systemd-machine-id-commit.service.8.html)). On an image whose `/etc` stays read-only, a stateless or kiosk image, the id is new at each boot unless systemd took it from a stable source, such as a virtual machine's DMI product UUID. `normalise_os_id` takes it as usable, so `machine_hash` changes at each boot and the fleet sees a new machine. `wp10/identity-suite`'s reads all come within one boot, so no case sees it | `FileMachineIdentity` takes an id read from an `etc/machine-id` that is a mount point of its own on a memory file system as none, so the hash falls back to the salt and the install id, which persist (a sandbox's bind mount of the host's file, as Flatpak makes, comes from the host's disk and stays usable); or the trait's doc says that a transient id counts as none, and each OS's form finds its own. Until then such a machine's hash changes at each boot |
 
 On `FakeSystemMemory`, which gives back the samples a test queues, the stage stands in for an OS
 and queues the sample its state gives, and on `FakeMachineProbe` it sets the load, the power state
