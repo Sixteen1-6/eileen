@@ -155,9 +155,10 @@ pub fn desktop_entry(data: &[u8]) -> Result<(), &'static str> {
 /// An app's `Exec` line splits into arguments that keep the specification's quoting: a program
 /// that is not empty, no NUL, no field code in quotes, and no blank or reserved character outside
 /// them. Its start without D-Bus, when it has one, runs an absolute program, the first of its
-/// arguments, with every `$` doubled, as a unit whose name systemd takes, and opens [`FILE`] as
-/// `check_opening` says. The session has no `PATH`, so no program is looked up on the machine the
-/// target runs on, and the starts skip the check of the entry's file, which no machine has.
+/// arguments, with every `$` doubled, as a unit whose name systemd takes, and opens [`FILE`] and
+/// [`OTHER_FILE`] as `check_opening` says. The session has no `PATH`, so no program is looked up
+/// on the machine the target runs on, and the starts skip the check of the entry's file, which no
+/// machine has.
 fn check_launch(app: &DesktopEntry) -> Result<(), &'static str> {
     let exec = app.exec.as_ref().map_or("", |exec| exec.get().as_str());
     let unquoted =
@@ -169,16 +170,16 @@ fn check_launch(app: &DesktopEntry) -> Result<(), &'static str> {
             return Err("an Exec argument broke the specification's quoting");
         }
     }
-    let opening = Launch::from_entry(app, &[], Some(FILE));
+    let opening = [FILE, OTHER_FILE].map(|file| Launch::from_entry(app, &[], Some(file)).ok());
     let Ok(launch) = Launch::from_entry(app, &[], None) else {
-        return if opening.is_err() {
+        return if opening.iter().all(Option::is_none) {
             Ok(())
         } else {
             Err("a file started a start refused without")
         };
     };
     check_started(&launch)?;
-    check_opening(&args, &launch, opening.ok())
+    check_opening(&args, &launch, opening)
 }
 
 /// The start runs an absolute program, the first of its arguments, with every `$` doubled, as a
@@ -207,73 +208,91 @@ const FILE: &str = "/home/sam/Notes 100%c $HOME caf\u{e9}.txt";
 /// percent-encoded.
 const FILE_URI: &str = "file:///home/sam/Notes%20100%25c%20%24HOME%20caf%C3%A9.txt";
 
+/// Another file, whose start tells where the start of [`FILE`] put it, and its URI.
+const OTHER_FILE: &str = "/tmp/b";
+const OTHER_URI: &str = "file:///tmp/b";
+
 /// Flatpak's markers around the files `flatpak run` forwards.
 const MARKERS: [&str; 2] = ["@@u", "@@"];
 
-/// `opening`, the start that opens [`FILE`], beside `launch`, the start with none, of the `Exec`
-/// line `args`: refused for a line with more than one file field code, which the specification
-/// allows once; else a start of the same program and app. For a line with no file code it passes
-/// no file, so its arguments are the launch's. For a line with one, the file goes in once, as its
-/// path (each `$` doubled) for `%f` and `%F` and its URI for `%u` and `%U`, where its code stood,
-/// and Flatpak's markers written outside quotes stay, which the launch drops: taking the file and
-/// those markers out gives the launch's.
+/// `opening`, the starts that open [`FILE`] and [`OTHER_FILE`], beside `launch`, the start with
+/// none, of the `Exec` line `args`: refused for a line with more than one file field code, which
+/// the specification allows once; else starts of the same program and app. For a line with no
+/// file code they pass no file, so their arguments are the launch's. For a line with one, the
+/// file goes in once, as its path (each `$` doubled) for `%f` and `%F` and its URI for `%u` and
+/// `%U`, in the one argument where the two starts differ, and Flatpak's markers written outside
+/// quotes stay, which the launch drops: taking the file and those markers out gives the launch's.
 fn check_opening(
     args: &[ExecArg],
     launch: &Launch,
-    opening: Option<Launch>,
+    opening: [Option<Launch>; 2],
 ) -> Result<(), &'static str> {
     let codes = file_codes(args);
     if codes.len() > 1 {
-        return if opening.is_none() { Ok(()) } else { Err("a file opened with two file codes") };
+        let refused = opening.iter().all(Option::is_none);
+        return if refused { Ok(()) } else { Err("a file opened with two file codes") };
     }
-    let opening = opening.ok_or("a start with a file was refused where one with none was not")?;
+    let [Some(opening), Some(other)] = opening else {
+        return Err("a start with a file was refused where one with none was not");
+    };
     check_started(&opening)?;
     let app = |unit: &str| unit.rsplit_once('@').map(|(app, _random)| app.to_owned());
     if opening.program != launch.program || app(&opening.unit) != app(&launch.unit) {
         return Err("a start with a file runs another program or app");
     }
     let Some(&code) = codes.first() else {
-        return if opening.argv == launch.argv {
+        return if opening.argv == launch.argv && other.argv == launch.argv {
             Ok(())
         } else {
             Err("a file went into an Exec line with no file field code")
         };
     };
+    let forms = if code.eq_ignore_ascii_case(&'f') {
+        [FILE.replace('$', "$$"), OTHER_FILE.to_owned()]
+    } else {
+        [FILE_URI.to_owned(), OTHER_URI.to_owned()]
+    };
+    let taken = taken_out(&forms, &opening.argv, &other.argv)
+        .ok_or("a start with a file does not hold it once, in its code's form")?;
     let marker = |text: &str| MARKERS.contains(&text);
     let markers = |argv: &[String]| argv.iter().filter(|arg| marker(arg)).count();
     let written = args.iter().skip(1).filter(|arg| !arg.quoted && marker(&arg.text)).count();
-    if markers(&opening.argv) != markers(&launch.argv) + written {
-        return Err("Flatpak's markers did not go as the file does");
-    }
     let unmarked = |argv: &[String]| -> Vec<String> {
         argv.iter().filter(|arg| !marker(arg)).cloned().collect()
     };
-    let form =
-        if code.eq_ignore_ascii_case(&'f') { FILE.replace('$', "$$") } else { FILE_URI.into() };
-    if !holds_once(&form, &unmarked(&opening.argv), &unmarked(&launch.argv)) {
-        return Err(
-            "a start with a file does not hold it once, in its code's form, where it stood",
-        );
+    if markers(&taken) != markers(&launch.argv) + written
+        || unmarked(&taken) != unmarked(&launch.argv)
+    {
+        return Err("a start with a file differs from one with none but for the file and markers");
     }
     Ok(())
 }
 
-/// Whether taking `form` out of one argument of `opening` once, the argument going if left
-/// empty, gives `launch`.
-fn holds_once(form: &str, opening: &[String], launch: &[String]) -> bool {
-    opening.iter().enumerate().any(|(at, arg)| {
-        arg.match_indices(form).any(|(start, _form)| {
-            let mut rest = arg.clone();
-            rest.replace_range(start..start + form.len(), "");
-            let mut argv = opening.to_vec();
-            if rest.is_empty() {
-                argv.remove(at);
-            } else if let Some(slot) = argv.get_mut(at) {
-                *slot = rest;
-            }
-            argv == launch
-        })
-    })
+/// `opening` with the file taken out of the argument it went in, which goes if left empty: the
+/// one argument where `opening` and `other`, the same start with another file, differ, and where
+/// putting `forms[1]` for one `forms[0]` gives `other`'s.
+fn taken_out(forms: &[String; 2], opening: &[String], other: &[String]) -> Option<Vec<String>> {
+    let [form, other_form] = forms;
+    let mut differ = opening.iter().zip(other).enumerate().filter(|(_at, (arg, its))| arg != its);
+    let (at, (arg, its)) = differ.next()?;
+    if differ.next().is_some() || opening.len() != other.len() {
+        return None;
+    }
+    let swapped = |&(start, _form): &(usize, &str)| {
+        let mut swapped = arg.clone();
+        swapped.replace_range(start..start + form.len(), other_form);
+        swapped == *its
+    };
+    let (start, _form) = arg.match_indices(form.as_str()).find(swapped)?;
+    let mut rest = arg.clone();
+    rest.replace_range(start..start + form.len(), "");
+    let mut argv = opening.to_vec();
+    if rest.is_empty() {
+        argv.remove(at);
+    } else if let Some(slot) = argv.get_mut(at) {
+        *slot = rest;
+    }
+    Some(argv)
 }
 
 /// The file field codes the arguments after the program hold outside quotes, the specification's

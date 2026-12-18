@@ -2,4 +2,4 @@
 Type=Application
 Name=Open Tool
 Icon=open-tool
-Exec=/usr/bin/open-tool --name %c %i --open=%f %k 100%% "a \\$1 quoted" @@ @@u
+Exec=/usr/bin/open-tool --name %c %i @@%f %k 100%% "a \\$1 quoted" @@ @@u
