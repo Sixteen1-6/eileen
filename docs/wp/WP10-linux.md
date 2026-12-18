@@ -706,6 +706,27 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   #516 and #521 among them, the acceptance records' Advanced by lines and the runs that show the
   day's suites, and in LINUX.md a status line for each of L1 and L2. It advances none of BUILD.md
   6.12's acceptance items.
+- `wp10/session-user-manager` (feature): the `Apps` suite's four cases that start an app run in
+  the desktop lane against the runner's own systemd user manager
+  (`eileen-apps-linux::session::linux_session::user_manager`), the `user@<uid>.service` that
+  `pam_systemd` starts for the lane's login, on its own bus at `/run/user/<uid>/bus`, since the
+  session's bus is `dbus-run-session`'s and has no `org.freedesktop.systemd1`. `LinuxApps` runs
+  on a bridge whose session bus is that one, over entries of the stage's own that are not D-Bus
+  activatable, so the manager runs each app as a process of its own: `sleep 300` for the
+  launches, and for the file opened with an app `busctl`, which hands the path its `%f` gives to
+  an object of the stage's own connection on that bus. A start is a unit the manager lists by the
+  app's `app-<ID>@*.service` name, and the app's process is the one pid in that unit's
+  `cgroup.procs` under `user@<uid>.service/app.slice`, whose `comm` is `sleep` and whose cgroup
+  is that unit's: never the unit's `MainPID` or `ExecMainPID`, which `launch` answers, so the pid
+  step judges the answer against the process the kernel ran. The stage stops every unit of its
+  apps when it drops, a panicking test's included, waiting for each stop job, and fails the test
+  when one is left running or its folder stays. Where the runner has no bus there, or no manager
+  on it, every case is unchecked from its first step, as under WSL2, where the four tests pass so
+  and failed on a scratch change whose expected verdicts ignored what the stage found; the pull
+  request's own `Linux desktop` run measures the hosted runner (Measured, and not yet verified).
+  CI's stages are unchanged. It advances BUILD.md 6.12 acceptance 2 for `Apps` by the launch
+  route against a real manager where the runner has one, and narrows the Still open bullet on the
+  launch route.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1391,9 +1412,12 @@ the user's later changes, on 2026-12-13. Still open:
   the file between its markers to the document portal. Whether an entry with no file field code
   should get the file as a last `%f`, as `GLib` and KIO give it, or start without it, as it does
   now, is the owner's to say. The `Apps` suite runs its four cases that start an app on such apps
-  against the fake manager alone (`wp10/apps-suite-unit-stage`), which runs no program, so the
-  file opened with such an app is checked in the command of the unit started for it, not in the
-  app.
+  in CI against the fake manager (`wp10/apps-suite-unit-stage`), which runs no program, so the
+  file opened with such an app is checked there in the command of the unit started for it, not in
+  the app. Since `wp10/session-user-manager` the desktop lane runs those four cases against the
+  runner's own user manager, on its bus at `/run/user/<uid>/bus`, where the runner has one: there
+  the apps are `sleep` and `busctl`, which the manager runs as processes of their own, so the pid
+  and the file a real app took are checked, and no named app.
 
 Not started yet:
 
@@ -1565,14 +1589,20 @@ below).
     `org.gnome.Mutter.IdleMonitor`; the display hold, which nothing in the lane's session owns;
     the launch case's pid step, unchecked where the stage's app runs in the caller's process, as
     on both Linux stages, and on the user manager's route, whose fake chooses the main process it
-    answers (#536); the case of `Apps::main_window`, which answers `Unavailable` until L2;
+    answers (#536), and judged against a real unit's process only where the desktop lane's runner
+    has its own user manager (`wp10/session-user-manager`, whose pull request's run measures
+    whether it has); the case of `Apps::main_window`, which answers `Unavailable` until L2;
     `PathProbe`'s hard link case, broken on Linux until WP2 settles CS10, and the lane's cases
     that need a held read or a mount of its own making; and the thumbnail held past its deadline,
     on every stage (CS13).
   - Advanced by: #111 (draft) for `SecretStore`, which waits for the owner's answer, and which
     since it merged `main` at 356225a on 2026-12-18 holds the Linux stage of `SecretStore`'s suite
     (`eileen-shell-linux::it::conformance::secret_store::linux`), where `LinuxSecretStore` over
-    the store's fake Secret Service keeps all 10 cases (CI run 50292809262 at fc85d7f). (#460,
+    the store's fake Secret Service keeps all 10 cases (CI run 50292809262 at fc85d7f).
+    `wp10/session-user-manager`, for `Apps`, runs the four cases that start an app against the
+    runner's own systemd user manager in the desktop lane
+    (`eileen-apps-linux::session::linux_session::user_manager`), where the launch case's pid step
+    meets a real unit's process if the runner has that manager's bus. (#460,
     which serves `handler` and turned its four `PathProbe` cases on, merged on 2026-12-17 as
     55ed3fa; Passes, above, keeps them. #511, `wp10/identity-suite`, the `MachineIdentity` suite,
     #513, `wp10/secret-store-suite`, the `SecretStore` suite on its fake, and #514,
@@ -3388,6 +3418,18 @@ Measured so far, each where it is recorded:
 - #121's runs on `wp10/desktop-lane-apt` at 3ca7c67: a cold install from the mirror took 59 s
   and 63 s, and a warm one from the cache, with no download, 42 s (run 40526956903); one manual
   run on a slow mirror ended at the install step's 10 minutes (40524629042).
+- Whether the desktop lane's runner has a systemd user manager on its own bus, at
+  `/run/user/<uid>/bus`: `wp10/session-user-manager`'s stage says so in the run's log, with the
+  manager's systemd version, and judges the `Apps` suite's four cases that start an app against
+  it. Under WSL2 (Ubuntu 24.04, systemd not running) the log says "no user bus:
+  /run/user/1000/bus is not there", and the four are unchecked from their first step. The hosted
+  `ubuntu-26.04` runner's answer, the four verdicts and the pid step's against a real unit are
+  for its pull request's `Linux desktop` run to measure [inferred: that the runner has one, since
+  the lane's login is in `/user.slice/user-1001.slice/session-<n>.scope` (the summary of `main`'s
+  run 50271827834), for which `pam_systemd` starts `user@1001.service`, and that its image has
+  `dbus-user-session`, since the lane installs `gnome-keyring` and `xdg-desktop-portal`, which
+  depend on `default-dbus-session-bus | dbus-session-bus`, and that run's install adds no
+  package that provides one].
 - #106 at a9a3536, under WSL2 (Ubuntu 24.04): the six supervisor process tests pass 30 of 30 runs
   with `--stress-count 30`, and a mutation that forks off the fork thread fails 30 of 30.
 - #105, under WSL2: before the fix the kernel showed `eileen-guard-wo` for the thread
