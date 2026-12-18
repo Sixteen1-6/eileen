@@ -23,10 +23,13 @@
 //! When the stage drops, a panicking test's included, it stops each unit of its apps that the
 //! manager still lists, waiting for each stop job, and removes its folder; then, unless the test
 //! has already failed, it fails it if a unit is left running or the folder stays. Without the bus,
-//! or without the manager on it, every case is unchecked from its first step, and the run's log
-//! says which the runner lacks.
+//! or without the manager on it, every case is unchecked from its first step. Each test writes the
+//! branch the stage took (the manager's systemd version, or which of the two the runner lacks) and
+//! the verdict it found to its output and, in CI, to the run's step summary, which a passing run
+//! keeps too, since nextest shows no output of a test that passes.
 
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -105,19 +108,18 @@ struct UserManager {
 }
 
 impl UserManager {
-    /// The manager on the bus at `socket`, with the trace served; `None` when no bus is there or
-    /// no manager answers on it, which the run's log then says. Any other failure fails the test.
-    async fn find(socket: &str) -> Option<Self> {
+    /// The manager on the bus at `socket`, with the trace served, and the branch the stage takes,
+    /// as its tests report it: the manager's systemd version, or, with no manager, which of a bus
+    /// and a manager on it the runner lacks. Any other failure fails the test.
+    async fn find(socket: &str) -> (Option<Self>, String) {
         if !Path::new(socket).exists() {
-            eprintln!("no user bus: {socket} is not there");
-            return None;
+            return (None, format!("no user bus: {socket} is not there"));
         }
         let address = format!("unix:path={socket}");
         let connection = match bus_at_within(&address, "the user bus", METHOD_TIMEOUT).await {
             Ok(connection) => connection,
             Err(DbusError::Unavailable { .. }) => {
-                eprintln!("no user bus: nothing answers at {socket}");
-                return None;
+                return (None, format!("no user bus: nothing answers at {socket}"));
             }
             Err(error) => panic!("the user bus at {socket} answered {error:?}"),
         };
@@ -127,16 +129,15 @@ impl UserManager {
         let reply = match asked.await.map_err(|error| DbusError::from_zbus(MANAGER, &error)) {
             Ok(reply) => reply,
             Err(DbusError::Unavailable { .. }) => {
-                eprintln!("no user manager: {MANAGER} is not on the bus at {socket}");
-                return None;
+                return (None, format!("no user manager: {MANAGER} is not on the bus at {socket}"));
             }
             Err(error) => panic!("the user manager at {socket} answered {error:?}"),
         };
         let version = String::try_from(reply.body().deserialize::<OwnedVariant>().unwrap());
-        eprintln!("the user manager answers at {socket}: systemd {}", version.unwrap());
+        let branch = format!("the user manager answers at {socket}: systemd {}", version.unwrap());
         let (took, seen) = mpsc::channel(16);
         connection.object_server().at(TRACE_PATH, Trace { took }).await.unwrap();
-        Some(Self { address, connection, seen, taken: Vec::new() })
+        (Some(Self { address, connection, seen, taken: Vec::new() }), branch)
     }
 
     /// The names and active states of the units the manager lists that `pattern` matches; an
@@ -224,6 +225,8 @@ struct OnUserManager {
     runtime: tokio::runtime::Runtime,
     /// `None` when the runner has no user manager on its own bus, and while the stage drops.
     manager: Option<UserManager>,
+    /// The branch the stage took, as its tests report it.
+    branch: String,
     program: Program,
     uid: u32,
     folder: PathBuf,
@@ -244,7 +247,7 @@ impl OnUserManager {
         let runtime =
             tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build();
         let runtime = runtime.unwrap();
-        let manager = runtime.block_on(UserManager::find(&socket));
+        let (manager, branch) = runtime.block_on(UserManager::find(&socket));
         let session = Session {
             data_home: None,
             cache_home: None,
@@ -258,6 +261,7 @@ impl OnUserManager {
             apps: LinuxApps::new(bridge, session),
             runtime,
             manager,
+            branch,
             program,
             uid,
             folder,
@@ -269,6 +273,15 @@ impl OnUserManager {
     /// `kept` where the runner has the user manager, else unchecked from the case's first step.
     fn expected(&self, kept: Verdict) -> Verdict {
         if self.manager.is_some() { kept } else { Verdict::Unchecked(NO_USER_BUS) }
+    }
+
+    /// Judges the case `test` found `found` as `judged` does, after writing the branch the stage
+    /// took and that verdict to the test's output and the run's step summary.
+    fn judge(&self, test: &str, found: &Verdict, expected: &Verdict) {
+        let line = format!("user_manager::{test}: {}; found {found:?}", self.branch);
+        eprintln!("{line}");
+        summary(&line);
+        judged(found, expected);
     }
 
     /// The manager, or what the runner lacks without one.
@@ -436,6 +449,20 @@ fn unit_pattern(id: &str) -> String {
     format!("app-{}@*.service", id.strip_suffix(".desktop").unwrap())
 }
 
+/// Appends `line` to the run's step summary when CI names one (`.github/linux-desktop/session.sh`
+/// passes `GITHUB_STEP_SUMMARY` into the session, `/dev/null` outside CI), so a passing run keeps
+/// the stage's branch and verdicts too, as `eileen-shell-linux`'s machine stage keeps its time.
+fn summary(line: &str) {
+    let Some(path) = std::env::var_os("GITHUB_STEP_SUMMARY") else {
+        return;
+    };
+    if path == "/dev/null" {
+        return;
+    }
+    let file = fs::OpenOptions::new().append(true).open(path);
+    let _ignored = file.and_then(|mut file| writeln!(file, "\n{line}"));
+}
+
 /// An error as the stage's drop reports it.
 fn text(error: impl std::fmt::Debug) -> String {
     format!("{error:?}")
@@ -446,7 +473,7 @@ fn launch_starts_the_app_and_answers_its_process_id() {
     let mut stage = OnUserManager::new(Program::Stays);
     let expected = stage.expected(Verdict::Kept);
     let found = suite::launch_starts_the_app_and_answers_its_process_id(&mut stage);
-    judged(&found, &expected);
+    stage.judge("launch_starts_the_app_and_answers_its_process_id", &found, &expected);
 }
 
 #[test]
@@ -454,7 +481,7 @@ fn launch_of_an_uninstalled_app_is_not_found() {
     let mut stage = OnUserManager::new(Program::Stays);
     let expected = stage.expected(Verdict::Kept);
     let found = suite::launch_of_an_uninstalled_app_is_not_found(&mut stage);
-    judged(&found, &expected);
+    stage.judge("launch_of_an_uninstalled_app_is_not_found", &found, &expected);
     let started = stage.all_units().unwrap();
     assert!(started.is_empty(), "units started for the uninstalled app: {started:?}");
 }
@@ -464,7 +491,7 @@ fn main_window_finds_the_window_once_the_app_shows_it() {
     let mut stage = OnUserManager::new(Program::Stays);
     let expected = stage.expected(Verdict::Unchecked(MAIN_WINDOW));
     let found = suite::main_window_finds_the_window_once_the_app_shows_it(&mut stage);
-    judged(&found, &expected);
+    stage.judge("main_window_finds_the_window_once_the_app_shows_it", &found, &expected);
 }
 
 #[test]
@@ -472,5 +499,5 @@ fn open_path_with_an_app_opens_the_file_in_that_app() {
     let mut stage = OnUserManager::new(Program::Reports);
     let expected = stage.expected(Verdict::Kept);
     let found = suite::open_path_with_an_app_opens_the_file_in_that_app(&mut stage);
-    judged(&found, &expected);
+    stage.judge("open_path_with_an_app_opens_the_file_in_that_app", &found, &expected);
 }
