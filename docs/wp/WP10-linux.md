@@ -706,6 +706,28 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   #516 and #521 among them, the acceptance records' Advanced by lines and the runs that show the
   day's suites, and in LINUX.md a status line for each of L1 and L2. It advances none of BUILD.md
   6.12's acceptance items.
+- `wp10/shell-linux-fixes` (fix): three small fixes in `eileen-shell-linux`. A hotkey asked while
+  the desktop's dialog for a changed set waits is bound once the desktop refuses that set: the
+  holder binds the whole set again, with its dialog, as it does for a call after the refusal,
+  where it bound only the set the desktop had and never sent the call's shortcut; and an ask taken
+  before the first bind of a session opened to bind again binds the whole set, not the set that
+  session was opened with. The holder lets the sender of each `watch_input` that has ended go at
+  its next ask, where only a dictation key's edge let it go, so watches that ended with no key
+  pressed kept their channels for the holder's life. And `LinuxPathProbe` refuses a GlusterFS or
+  davfs2 mount that root made with a source that names this machine, whose kernel types,
+  `fuse.glusterfs` and plain `fuse`, kept the host check from running (Surprises, with what the
+  check still cannot see); it runs for those and for any FUSE source that holds a URL, and a
+  plain `fuse` source that is a path, such as `/dev/fuse`, names no host.
+  Each test failed before its fix and on a scratch change that broke its part
+  (`eileen-shell-linux::it::shell_shortcuts::a_call_while_a_changed_set_waits_is_bound_with_the_whole_set_once_the_desktop_refuses_it`,
+  `eileen-shell-linux::host::shortcuts::tests::a_call_before_a_reopened_sessions_bind_is_bound_with_the_whole_set`,
+  `eileen-shell-linux::host::shortcuts::tests::the_sender_of_a_watch_that_ended_is_let_go_at_the_next_ask`
+  and
+  `eileen-shell-linux::paths::mounts::tests::a_fuse_network_mount_the_system_made_is_refused_where_it_names_this_machine`);
+  the holder's unit tests moved to a file of their own, `host/shortcuts/tests.rs`. It advances
+  none of BUILD.md 6.12's acceptance items: the `ShellHost` and `PathProbe` suites pass as
+  before (acceptance 2 checks the first), and the hotkeys that slice S1's mute needs
+  (acceptance 3) bind as their docs say.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2589,6 +2611,22 @@ follow as a WP10 amendment.
   its doc's pairing with an idle watch has it; added again at once after each firing, it would
   fire at nearly every event while the mouse moves, and `LinuxShell` waits `ACTIVITY_PAUSE`
   (500 ms) before it adds the next (`wp10/shell-physical-activity`).
+- GlusterFS and davfs2 mount through FUSE, so `/proc/self/mountinfo` never names a mount
+  `glusterfs` or `davfs`, the types `mount -t` takes, which the path probe's list of network file
+  systems had. GlusterFS's client calls `mount(2)` with `fuse.glusterfs` and `server:volume` as
+  the source (`contrib/fuse-lib/mount.c` and `xlators/mount/fuse/src/fuse-bridge.c`), and davfs2
+  with plain `fuse` and its URL as given, whose scheme mount.davfs(8) lets the user leave out
+  (`src/kernel_interface.c`, `src/mount_davfs.c`), both with `user_id` the caller's, 0 when root
+  mounts them (all read on 2026-12-18). So a mount of this machine that root made with either was
+  walked, where Findings for other packages, point 10, has it refused; `LinuxPathProbe` now checks
+  their hosts, and those of any FUSE source that holds a URL (`wp10/shell-linux-fixes`). A
+  Gluster source names only the first server the client may fetch the volume file from
+  (`mount.glusterfs` turns `h1,h2:/gv0` into a `--volfile-server` for each, and `fuse-bridge.c`
+  gives the kernel the first), while files reach the hosts of the volume's bricks, which no mount
+  line names: a volume with a brick on this machine, mounted by another server's name, is still
+  walked. And a plain `fuse` mount that root made whose source is a name, not a path, counts as
+  davfs2's, so one that reaches no network is refused when that name names this machine, the
+  price of davfs2's URL with no scheme.
 
 ## Decisions to record
 
