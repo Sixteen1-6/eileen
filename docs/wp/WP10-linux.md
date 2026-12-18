@@ -706,6 +706,22 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   #516 and #521 among them, the acceptance records' Advanced by lines and the runs that show the
   day's suites, and in LINUX.md a status line for each of L1 and L2. It advances none of BUILD.md
   6.12's acceptance items.
+- `wp10/session-thumbnailer` (feature): the desktop lane's `RecentSources` stage asks the
+  session's thumbnailer for each thumbnail its cases need, when the session bus has
+  `org.freedesktop.thumbnails.Thumbnailer1` or can start it. It then reads the session's own
+  cache home, writes a PNG of the size asked at the opened file's path, has the thumbnailer
+  `Queue` its `normal` thumbnail, waits for `Ready` naming the file, failing the step on the
+  thumbnailer's `Error` or the bus's, and removes each thumbnail file the thumbnailer wrote for it
+  when it drops; the list stays the stage's own. Its four cases that need a thumbnail expect it
+  kept with a thumbnailer and unchecked without one, as on the lane, which runs none, and the
+  run's log says which. On a private session bus with tumbler 4.18.1, three of the four broke,
+  since tumbler's `Thumb::MTime` holds microseconds, which `LinuxRecent` refuses as `GLib` does
+  (Surprises), and all four were kept with a scratch change that compared the seconds alone. It
+  advances BUILD.md 6.12 acceptance 2 toward `RecentSources`' real-service half, readying the
+  stage for a thumbnailer on the lane
+  (`eileen-apps-linux::session::linux_session::recent_sources::thumbnail_fits_edge_px_on_its_longer_side`
+  and the three other thumbnail cases that need one), and narrows the Still open bullet on the
+  `Apps` and `RecentSources` suites.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1330,14 +1346,16 @@ the user's later changes, on 2026-12-13. Still open:
   `RecentSources::thumbnail` is served since #459, and since #487 CI's stage writes the thumbnails
   its cases ask for into its cache, where `LinuxRecent` keeps them all but the held case: nothing in
   CI can hold a thumbnail's reads, whose files open without waiting, so only a hung mount would, and
-  the trait gives `thumbnail` no deadline to pass (CS13). The desktop lane's stage cannot ask for a
-  thumbnail either, since the lane runs no program that writes the freedesktop cache (no file
-  manager or tumbler), and a thumbnailer alone, such as `gdk-pixbuf-thumbnailer`, writes no
-  `Thumb::URI` or `Thumb::MTime` (measured with gdk-pixbuf 2.42.10 on this machine), so there the
-  cases that need a thumbnail are unchecked. Both `Apps` stages' apps are connections of the test's
-  own process, the caller's, so no pid tells `launch`'s answer for the app from one for the caller,
-  and the launch case is unchecked at that step on both, until a stage serves an app from a process
-  of its own, such as one the bus starts from a service file.
+  the trait gives `thumbnail` no deadline to pass (CS13). The desktop lane's stage asks the
+  session's thumbnailer (`org.freedesktop.thumbnails.Thumbnailer1`) for each thumbnail its cases
+  need since `wp10/session-thumbnailer`, but the lane runs none yet (no file manager or tumbler),
+  and a thumbnailer program alone, such as `gdk-pixbuf-thumbnailer`, writes no `Thumb::URI` or
+  `Thumb::MTime` (measured with gdk-pixbuf 2.42.10 on this machine), so there the four cases that
+  need a thumbnail are unchecked; with tumbler, three of them would break until `LinuxRecent`
+  reads tumbler's `Thumb::MTime`, which holds microseconds (Surprises). Both `Apps` stages' apps
+  are connections of the test's own process, the caller's, so no pid tells `launch`'s answer for
+  the app from one for the caller, and the launch case is unchecked at that step on both, until a
+  stage serves an app from a process of its own, such as one the bus starts from a service file.
   In the desktop lane the URI case rests on xdg-desktop-portal launching the only app registered
   for a scheme without its chooser, as its `open-uri.c` does in 1.20.3 and in 1.21.1, the version
   the lane installs (1.21.1+ds-1ubuntu3.1 in run 49053270839), and on GIO sending a
@@ -1550,15 +1568,19 @@ below).
       has no tray host and its portal backend no `GlobalShortcuts`.
     Every one of these cases gave the verdict its test expects in #490's run 50098630735 at
     3163ea5, which holds `main` at aa91a02 and #490: 95 of 95 `linux_session` tests passed. The
-    lane also runs CI's `LinuxRecent` stage again, whose six thumbnail cases give one kept and
-    five unchecked there, since no program on the lane writes the thumbnail cache; it does not
-    count here, since no input of the session's reaches it.
+    lane also runs CI's `LinuxRecent` stage again, over a list of the stage's own, whose six
+    thumbnail cases give one kept and five unchecked there, since no program on the lane writes
+    the thumbnail cache; since `wp10/session-thumbnailer` the thumbnails come from the session's
+    thumbnailer once it has one, the list staying the stage's own, so it does not count here
+    until a list of the session's reaches it.
   - Missing: `SecretStore` itself, which nothing serves on Linux and which waits for the owner's
     answer on #111, and so its suite's Linux stage: since `wp10/secret-store-suite` the suite runs
     on `FakeSecretStore` alone (`eileen-shell-linux::it::conformance::secret_store::fake`), which
     keeps 8 of 10, the refused call (CS18) and the hung service unchecked; the real-service
     half of `RecentSources`, which waits for an app on the lane that records openings through
-    GTK's recent manager and a program that writes the freedesktop thumbnail cache; `ShellHost`'s
+    GTK's recent manager, and for a thumbnailer on the lane's session bus, which the stage asks
+    for its thumbnails once there is one (`wp10/session-thumbnailer`), and whose thumbnails
+    `LinuxRecent` reads (tumbler's `Thumb::MTime` it refuses, Surprises); `ShellHost`'s
     tray, hotkeys and input watch against a real desktop, which wait for the attended Linux
     desktop scenarios (LINUX.md section 6), its case of a chord another app owns on every stage
     (CS15, CS16), and physical activity against a real desktop, since the lane's weston serves no
@@ -2589,6 +2611,20 @@ follow as a WP10 amendment.
   its doc's pairing with an idle watch has it; added again at once after each firing, it would
   fire at nearly every event while the mouse moves, and `LinuxShell` waits `ACTIVITY_PAUSE`
   (500 ms) before it adds the next (`wp10/shell-physical-activity`).
+- tumbler writes `Thumb::MTime` with microseconds, the seconds, a point and six digits
+  (`1797612361.002841`): tumbler 4.18.1, Ubuntu 24.04's, measured on a private session bus on
+  2026-12-18, and 4.20.1's and master's `plugins/xdg-cache/xdg-cache-cache.c`, which print it
+  as `%u.%.6u` and read it back with `g_ascii_strtod` (read the same day). The Thumbnail Managing
+  Standard gives the modification time in seconds, as `stat` does, and `GLib`'s check
+  (`gio/thumbnail-verify.c`, `check_integer_match`) takes digits alone, so `GLib` finds none of
+  tumbler's thumbnails valid, and neither does `LinuxRecent`, which keeps that check: on XFCE,
+  where tumbler fills the cache, `RecentSources::thumbnail` answers none. With tumbler on the
+  bus, the desktop lane's stage (`wp10/session-thumbnailer`) found the thumbnails tumbler wrote,
+  128 by 72 pixels for a picture of 256 by 144, and three of its four cases that need one broke
+  where `LinuxRecent` found none; with a scratch change that compared the seconds alone, all
+  four were kept and the stage left no thumbnail behind. Whether `LinuxRecent` reads tumbler's
+  form too, and how much of the fraction must agree, is to settle before the lane installs
+  tumbler.
 
 ## Decisions to record
 
