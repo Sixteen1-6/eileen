@@ -635,8 +635,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   two Mesh workflow tests that need jq pass on this machine. It advances none of BUILD.md 6.12's
   acceptance items: it prepares acceptance 3, and keeps section 11's claim, every check of CI's
   `hygiene` and `logic-linux` jobs, true for acceptance 1's local lane.
-- `wp10/apps-suite-unit-stage` (feature): the `Apps` conformance suite's three cases that launch
-  run on `LinuxApps`' second launch route too. The Linux stage installs, on that route, apps whose
+- `wp10/apps-suite-unit-stage` (feature): the `Apps` conformance suite's four cases that start an
+  app run on `LinuxApps`' second launch route too. The Linux stage installs, on that route, apps whose
   entries are not D-Bus activatable, each `Exec` line running one launcher in a `PATH` folder of
   the stage's own with the app's ID, and #528's fake systemd user manager, moved to
   `it::launch::fake` for the launch tests and the stage alike, starts them as transient units.
@@ -645,14 +645,15 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   leaves `flatpak`. The uninstalled app's launch is kept, `NotFound` with no unit started; the
   launch case is unchecked at the pid, since the fake runs no program and chooses the main process
   it answers, so a match would check the fake's own number; and the `main_window` case is
-  unchecked at its call until L2, after a launch that starts the unit. Each test failed on a
-  scratch change that broke its case: the unit's command without the app's arguments, a `done`
-  start job taken as failed, and the entry file's check or the adapter's look for an app gone
-  dropped. The route breaks no rule, so no finding is added. It advances BUILD.md 6.12
+  unchecked at its call until L2, after a launch that starts the unit; and a file opened with an
+  app is unchecked at what the app received, as the fake runs no program to take it. Each test
+  failed on a scratch change that broke its case: the unit's command without the app's arguments,
+  a `done` start job taken as failed, the entry file's check or the adapter's look for an app gone
+  dropped, a unit started before the `NotFound`, and the stage's `NO_PROGRAM` answer dropped. The route breaks no rule, so no finding is added. It advances BUILD.md 6.12
   acceptance 2 for `Apps`, whose suite now runs on both ways `launch` starts an app against fake
   services in CI
   (`eileen-apps-linux::it::apps::conformance::user_manager::launch_of_an_uninstalled_app_is_not_found`
-  and the two other `user_manager` tests), and narrows the Still open bullet on the launch route.
+  and the three other `user_manager` tests), and narrows the Still open bullet on the launch route.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1305,9 +1306,9 @@ the user's later changes, on 2026-12-13. Still open:
   and exits, which `ExitType=cgroup` should keep alive; a hand-off to a running instance, which
   answers the launcher's pid; a Flatpak app's `flatpak run`; and the window's focus, since Eileen
   passes the app no activation token. Opening a file with such an app, or with a packaged one,
-  still answers `Unavailable`, a follow-up on the same route; the `Apps` suite runs its three cases
-  that launch on such apps against the fake manager alone (`wp10/apps-suite-unit-stage`), and its
-  case of a file opened with an app on D-Bus-activatable apps alone.
+  still answers `Unavailable`, a follow-up on the same route; the `Apps` suite runs its four cases
+  that start an app on such apps against the fake manager alone (`wp10/apps-suite-unit-stage`),
+  the file opened with such an app unchecked at what the app received.
 
 Not started yet:
 
@@ -1405,11 +1406,12 @@ below).
       two traits' docs leave open is CS7 and CS8.
     - `Apps` and `RecentSources` (#452, `eileen-apps-linux::it::apps::conformance` and
       `eileen-apps-linux::it::recent_sources::conformance`): `LinuxApps` keeps 8 of 10,
-      `main_window` and the launched app's process unchecked, and the three cases that launch run
-      again on apps that a fake systemd user manager starts as transient units
+      `main_window` and the launched app's process unchecked, and the four cases that start an app
+      run again on apps that a fake systemd user manager starts as transient units
       (`wp10/apps-suite-unit-stage`, `eileen-apps-linux::it::apps::conformance::user_manager`): the
-      uninstalled app's launch kept, and the same two unchecked, the process because the fake
-      chooses the main process it answers; `LinuxRecent` keeps 11 of 12 since
+      uninstalled app's launch kept with no unit started, and three unchecked, the same two, the
+      process because the fake chooses the main process it answers, and the file opened with an
+      app at what the app received, as the fake runs no program to take it; `LinuxRecent` keeps 11 of 12 since
       #487, over the `watch` and `thumbnail` that #453 and #459 built, the thumbnail held past its
       deadline alone unchecked, since CI can hold no read (CS13). `FakeApps` keeps 6 of 10,
       breaking 2 and leaving 2 unchecked (CS5), and `FakeRecentSources` 5 of 12, breaking 2 and
