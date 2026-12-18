@@ -1813,7 +1813,8 @@ follow as a WP10 amendment.
     [inferred]), where a job's scratch folder and a skill snapshot, which grow with the work,
     would take memory and could fill it. None of those files holds a secret: the settings file
     and the MCP config only name the tokens, which travel in the session's environment
-    (`session.rs:18-20`; section 2.12, BUILD.md:1071). So the decision now puts only the sockets
+    (`session.rs:18-20`; section 2.12, BUILD.md:1071). So the decision now puts only the sockets,
+    the `ipc` module's and the guard's (which section 2.15 lists under `run\`, BUILD.md:1157),
     and the token files, `run/bus.json` and `run/session.json`, in the runtime folder, and leaves
     the rest of `run/` at `<data_dir>/run/` (Decisions to record). Asked of WP3: nothing; the
     harness needs no run folder of its own. Asked of WP2, when the runtime writes the two token
@@ -1863,10 +1864,13 @@ follow as a WP10 amendment.
     ordinary field of `gnome-shell`, a password entry by its role [inferred until measured on a
     desktop]. And `ElementInfo` (`crates/eileen-contracts/src/desktop.rs:149-167`) carries
     `is_password` but no read-only state, no identity that outlives one tree read and no
-    application, though AT-SPI2 gives each: the `READ_ONLY` state, which #94's client (draft)
-    reads, the accessible's bus name and object path, and the application it belongs to.
-    #515's point 25 (`wp10/neutral-crate-findings`) asks for Alt+F2 among the reserved chords;
-    this asks for the shell's surfaces as focus. Asked of WP5 and WP0, before `Focus` is filled
+    application, though AT-SPI2 gives each: the `READ_ONLY` state, which WP10's AT-SPI2 client
+    on main already reads (`crates/eileen-desktop-linux/src/atspi/kinds.rs`), the accessible's
+    bus name and object path, and the application it belongs to. #515's point 25
+    (`wp10/neutral-crate-findings`) asks for Alt+F2 among the reserved chords; this asks for the
+    shell's surfaces as focus. #515's point 27 (`wp10/neutral-crate-findings`) asks the same
+    packages for a way to name an element again in the desktop contracts' element indexes, which
+    a stable `ElementInfo` identity would also serve. Asked of WP5 and WP0, before `Focus` is filled
     on Linux: what focus inside the compositor's own application maps to (`SecureDesktop` or
     `ExcludedWindow`), and `ElementInfo` fields for a read-only state and a stable identity, or
     a Linux source named for each beside #240. Until then focus in a shell prompt reads on Linux
@@ -2485,8 +2489,8 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
 
 - Date: 2026-11-10; narrowed on 2026-12-18 from all of `run/` to its token files
 - Status: proposed (by the assistant, for the owner to accept, change or strike)
-- Decision: On Linux the `ipc` module's sockets live in `$XDG_RUNTIME_DIR/eileen/` and BUILD.md
-  section 2.15's token files, `run/bus.json` and `run/session.json`, in
+- Decision: On Linux the `ipc` module's sockets and the guard's socket (section 2.15's `run\`
+  lists it) live in `$XDG_RUNTIME_DIR/eileen/` and BUILD.md section 2.15's token files, `run/bus.json` and `run/session.json`, in
   `$XDG_RUNTIME_DIR/eileen/run/`, each folder the user's own with mode 0700, checked for owner
   and mode before a socket is bound or a token written. The rest of `run/`, the sessions'
   folders and `models.json`, stays at `<data_dir>/run/`, where `eileen-harness` writes it
