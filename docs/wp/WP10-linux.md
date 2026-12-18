@@ -893,12 +893,12 @@ and #510 (`wp10/largest-process-tie`), #511 (`wp10/identity-suite`), #513
     manager, which moves into `it::launch::fake` for the launch tests and the stage; it builds on
     `main` at 31dca73 (head 2abe718).
 - WP10's amendments, each the owner's to review (AGENTS.md rule 8):
-  - #264 (`wp10/ci-ubuntu-2404`, ready, into `main`, which it conflicts with in this file):
-    section 4.6, with 4.7 and 4b.3: `ci.yml`'s `logic-linux` names `ubuntu-26.04`, and a new job,
+  - #264 (`wp10/ci-ubuntu-2404`, ready, into `main`, free of conflicts with it): section 4.6,
+    with 4.7 and 4b.3: `ci.yml`'s `logic-linux` names `ubuntu-26.04`, and a new job,
     `logic-linux-2404`, runs the same tests and doc tests on `ubuntu-24.04`, for acceptance 1's
-    both images at one head. Its CI runs 49064588381 at 774cf80 (2026-12-13), and 50117894911 at
-    727bb18 and 50169465311 at its head, 143dfdc, which merges `main` at 55ed3fa (both
-    2026-12-17), passed, `logic-linux-2404` among their jobs.
+    both images at one head. Its CI runs 49064588381 at 774cf80 (2026-12-13), 50117894911 at
+    727bb18 and 50169465311 at 143dfdc (both 2026-12-17), and 50316385825 at its head, fb50168,
+    which merges `main` at 31dca73 (2026-12-18), passed, `logic-linux-2404` among their jobs.
   - #205 (`wp10/tzif-fuzz-row`, draft, into `main`, free of conflicts with it since it merged
     `main` at 6abe75b, head 45025ed): section 4.7's rows, and section 6.12's Owns list and
     acceptance 4, for WP10's five newer Linux fuzz targets, `linux_tzif`, `thumbnail_text`,
@@ -919,11 +919,11 @@ and #510 (`wp10/largest-process-tie`), #511 (`wp10/identity-suite`), #513
     the private test bus starts `dbus-daemon` through `eileen_supervisor::spawn`; it builds on
     `main` at df8c9a7. A WP10 pull request then clears the two check 14 problems at
     `crates/eileen-dbus-linux/src/testing.rs`, and #94's two take the same answer.
-  - #512 (`wp10/brain-env-unix`, ready, into `main`, which it conflicts with in this file):
-    section 2.12 and WP3's `eileen-harness`, a constructed allowlist per host for a session with
-    no shell, so that a brain on Linux gets `HOME`, under which the claude CLI keeps its sign-in
-    (Findings for other packages, point 21); it builds on `main` at 37c1f94 (head 918c21a, whose
-    CI run 50264337385 passed).
+  - #512 (`wp10/brain-env-unix`, ready, into `main`, free of conflicts with it): section 2.12
+    and WP3's `eileen-harness`, a constructed allowlist per host for a session with no shell, so
+    that a brain on Linux gets `HOME`, under which the claude CLI keeps its sign-in (Findings for
+    other packages, point 21); it builds on `main` at 31dca73 (head 4f4e03e, whose CI run
+    50314515348 passed).
   - #516 (`wp10/path-rules-linux`, ready, into `main`, which it conflicts with in this file):
     sections 2.12 and 3.4 and WP0's `eileen-platform`, `PathForm`, the two rules of form in
     Windows' form and in Linux's (an absolute path from `/` with no NUL, allow-listed outside
@@ -1401,7 +1401,7 @@ below).
     under 200 ms on a real Ubuntu desktop, which neither WSL2, where they take about 1 ms
     (Measured, below), nor the hosted runner is.
   - Advanced by: #264, the amendment that runs the Linux tests on `ubuntu-24.04` too in the pull
-    request lane, whose last run, 50169465311 at its head 143dfdc (2026-12-17), passed them on both
+    request lane, whose last run, 50316385825 at its head fb50168 (2026-12-18), passed them on both
     images.
 - Acceptance 2 (L1), partial.
   - Passes, against fake services in CI: every L1 backend but `SecretStore` runs its trait's
