@@ -471,7 +471,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
 - `wp10/neutral-crate-findings` (docs): this file's open pull requests as GitHub lists them on
   2026-12-18, with #460, #505 and #508 merged and #111 on zbus 6, and what a read of other
   packages' neutral crates on `main` at 37c1f94 finds Linux lacks there, each with what it asks
-  of whom: the runtime's `qualify` and `classify` (with #443 above), findings 20 to 26 (the
+  of whom: the runtime's `qualify` and `classify` (with #443 above), findings 21 to 27 (the
   brain's allowlist, the audio boost, `open.rs`'s Windows lists, crash capture, the desktop
   server's categories and chords, the machine profile's opens, `InsertTarget::Element`'s index),
   CS19 and CS20, and the build guard's Linux gaps under Still open; LINUX.md's `PathProbe` row
@@ -686,6 +686,9 @@ above), as #508 (`wp10/steady-timing-tests`) did on 2026-12-18 as 37c1f94, the d
   - #513 (`wp10/secret-store-suite`, ready, into `main`, free of conflicts with it): the
     conformance suite of `SecretStore`, on `FakeSecretStore` alone until #111 adds its Linux
     stage, with CS18 (Findings for other packages); it builds on `main` at 37c1f94.
+  - #514 (`wp10/shell-physical-activity`, draft, into `main`, free of conflicts with it):
+    `LinuxShell::watch_input` sends `PhysicalActivity` from GNOME's idle monitor,
+    `org.gnome.Mutter.IdleMonitor`; it builds on `main` at 37c1f94.
   - #94 (`wp10/desktop-grounding`, draft, into `main`) and #112 (`wp10/desktop-automation`, draft,
     into #94's branch): `Grounding` and `Automation` on the AT-SPI2 client. Both came onto `main`
     and zbus 6.5.0 on 2026-12-17: #94 merged `main` at 2b764a1 and moved its own code to zbus 6
@@ -735,7 +738,7 @@ above), as #508 (`wp10/steady-timing-tests`) did on 2026-12-18 as 37c1f94, the d
   - #512 (`wp10/brain-env-unix`, ready, into `main`, free of conflicts with it): section 2.12 and
     WP3's `eileen-harness`, a constructed allowlist per host for a session with no shell, so that
     a brain on Linux gets `HOME`, under which the claude CLI keeps its sign-in (Findings for other
-    packages, point 20); it builds on `main` at 37c1f94.
+    packages, point 21); it builds on `main` at 37c1f94.
 - The owner's and Dependabot's that touch WP10's files or plans:
   - The owner's #445 (`wp2/path-probe-win`, draft, into `main`): `PathProbe` on Windows in
     `eileen-shell-win`, paths read for classification through a link walk. The trait in
@@ -1728,10 +1731,11 @@ see to a model, as the tag block it drops does.
 
 From reading where Linux lags in other packages' neutral crates, on `main` at 37c1f94
 (`wp10/neutral-crate-findings`): seven more, each with what it asks of whom and what holds until
-then. Point 19 is `wp10/largest-process-tie`'s; the runtime's placing and classing of paths is
-under #443, above, and the build guard under Still open.
+then. Points 19 and 20 are left to `wp10/largest-process-tie` and `wp10/shell-physical-activity`,
+which each number theirs 19; the runtime's placing and classing of paths is under #443, above,
+and the build guard under Still open.
 
-20. **The brain's allowlist names Windows' variables alone** (WP3). `BRAIN_ALLOWLIST`
+21. **The brain's allowlist names Windows' variables alone** (WP3). `BRAIN_ALLOWLIST`
     (`eileen-harness`'s `session/env.rs`), the variables section 2.12 lets a session with no
     shell keep (the brain, the librarian, the model-alias probe), holds `SystemRoot`,
     `USERPROFILE`, `APPDATA` and thirteen more of Windows' names, of which a Linux session has
@@ -1741,7 +1745,7 @@ under #443, above, and the build guard under Still open.
     measured. Asked of WP3 and the owner: a list for hosts whose variable names keep their case,
     which the amendment #512 (`wp10/brain-env-unix`, open, above) proposes with section 2.12's
     text. Until it merges, a brain on Linux gets `PATH` and Eileen's own variables alone.
-21. **An audio boost that does nothing off Windows** (WP4). `eileen_supervisor::qos`'s
+22. **An audio boost that does nothing off Windows** (WP4). `eileen_supervisor::qos`'s
     `boost_audio_thread` joins the calling thread to MMCSS on Windows, and off Windows returns
     `Ok` with an `AudioBoost` that does nothing, as its doc says, and logs nothing, so an audio
     thread registered through it on Linux would run at its normal priority with no sign of it.
@@ -1751,7 +1755,7 @@ under #443, above, and the build guard under Still open.
     Asked of WP4: register the audio threads through `AudioEndpoints::register_audio_thread` on
     every OS, which `eileen-audio` reaches through its Linux target table. Nothing calls either
     yet, so until then no thread runs without its priority.
-22. **Linux's code-running files in `apps_open_path`** (WP6). `eileen-apps`' `open.rs` holds
+23. **Linux's code-running files in `apps_open_path`** (WP6). `eileen-apps`' `open.rs` holds
     section 2.7's extensions and Windows' package and launcher types in `RUNS_CODE_EXTENSIONS`
     (`exe` to `appxbundle`, with `js`, `jar` and `py`), Windows' shells and script hosts in
     `INTERPRETERS` (`powershell`, `cmd`, `wscript`, `mshta`, with `bash`, `sh`, `zsh`, `node`
@@ -1764,7 +1768,7 @@ under #443, above, and the build guard under Still open.
     only, whatever its name. Asked of WP6, before Linux paths classify: the Linux entries, or a
     list per OS, beside point 9's executable bit, which no extension shows. Until then a Linux
     file that runs code would open at tier 1 once its path classifies as a document.
-23. **Crash capture on Linux** (WP2). `eileen-crash` and `eileen-guard` are stubs on every OS,
+24. **Crash capture on Linux** (WP2). `eileen-crash` and `eileen-guard` are stubs on every OS,
     with `crash-handler` and `minidumper` under their Windows target tables alone (check 15).
     Both serve Linux (`crash-handler` 0.8.1, and `minidumper` 0.11.0 through `minidump-writer`
     0.13.0, all in the lock), so beyond an amendment of section 4.1 and check 15 that lists them
@@ -1781,7 +1785,7 @@ under #443, above, and the build guard under Still open.
     module, since no file mode guards one, so the guard's server listens at a path under
     `$XDG_RUNTIME_DIR/eileen/`, the sockets' folder of mode 0700. Asked of WP2, as a plan for
     when it builds the two; nothing waits on it until then.
-24. **Linux's apps and reserved chords in the desktop server's rules** (WP5).
+25. **Linux's apps and reserved chords in the desktop server's rules** (WP5).
     `eileen-desktop`'s `app-categories.toml` names apps by process, package and window class as
     Windows has them: an app whose process name is the same on Linux matches there too
     (`firefox`, `thunderbird`, `kitty`, `alacritty`; `.exe` is optional), but no Linux-only app
@@ -1794,7 +1798,7 @@ under #443, above, and the build guard under Still open.
     the Linux entries, or the file and the list per OS. Until then input to a Linux-only
     terminal or system tool is tiered as any app's, where section 2.6 makes it tier 2, and
     Alt+F2 is an ordinary chord.
-25. **The machine profile's opens** (WP2). `eileen-runtime`'s `machine/bench.rs` opens the model
+26. **The machine profile's opens** (WP2). `eileen-runtime`'s `machine/bench.rs` opens the model
     file `DiskRead` reads (`disk_read`) and the benchmarks file (`merge_into`, under the
     benchmarks lock) with `File::open`, and no look at the file's type first. On Linux and macOS
     a FIFO at either path holds the open until a writer comes, with no deadline: the profile's
@@ -1806,7 +1810,7 @@ under #443, above, and the build guard under Still open.
     open. Asked of WP2: open with `O_NONBLOCK` and check the opened file's type, as WP10's
     readers of desktop entries do, in all three. Until then a FIFO at one of those paths stalls
     the machine profile on Unix; Windows keeps its named pipes apart from files.
-26. **`InsertTarget::Element`'s index** (WP0, WP5). `desktop_insert_text`'s
+27. **`InsertTarget::Element`'s index** (WP0, WP5). `desktop_insert_text`'s
     `InsertTarget::Element { hwnd, element }` gives the element as "The element's index", and
     says neither what it indexes nor how to find the element again, where
     `DesktopClickElement`'s `element` is "The element's index from `desktop_tree`", with a
