@@ -468,6 +468,14 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   fast as the kernel copied, all of it; the message is 2 MiB, about ten times a socket's default
   send buffer, and the next call writes its rest within a deadline of 20 s. Each passed 1,000 runs
   with every core of this machine busy. It advances none of BUILD.md 6.12's acceptance items.
+- `wp10/neutral-crate-findings` (docs): this file's open pull requests as GitHub lists them on
+  2026-12-18, with #460, #505 and #508 merged and #111 on zbus 6, and what a read of other
+  packages' neutral crates on `main` at 37c1f94 finds Linux lacks there, each with what it asks
+  of whom: the runtime's `qualify` and `classify` (with #443 above), findings 20 to 26 (the
+  brain's allowlist, the audio boost, `open.rs`'s Windows lists, crash capture, the desktop
+  server's categories and chords, the machine profile's opens, `InsertTarget::Element`'s index),
+  CS18 and CS19, and the build guard's Linux gaps under Still open; LINUX.md's `PathProbe` row
+  names #460 and every method as built. It advances none of BUILD.md 6.12's acceptance items.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
