@@ -980,6 +980,17 @@ the user's later changes, on 2026-12-13. Still open:
   moves when it next merges #77. Dependabot's #447 moves zbus to 6.6.0 (open, above).
 - A read-only file system (`EROFS`) is `Io` in both `FileError` and `AutostartError`; if it should
   be `Refused`, both crates change together.
+- The build guard on Linux (WP0's `eileen-buildguard`, which every `cargo xtask` build on WP10's
+  machine runs under; `wp10/neutral-crate-findings`): `disk.rs`'s `free_disk_bytes` is a
+  `const fn` that answers `None` off Windows, macOS too, so the 20 GB free-disk rule
+  (`MIN_FREE_DISK_GB`) never refuses a build there, and the crate's dependencies (std and
+  `windows-sys`, BUILD.md section 3.1) give it no `statvfs` without an amendment;
+  `memory.rs`'s Linux `sample` settles its interval before reading `/proc/meminfo` and
+  `/proc/vmstat`, either of which can fail, so after a failed reading the next one divides every
+  major fault since the last good reading by the time since the failed one and overstates
+  paging; and each major fault counts as one 4 KB page (the overcommit record below), which
+  understates paging on a kernel with 16 KB or 64 KB pages, as `LinuxSystemMemory` does. Each is
+  an amendment to WP0's crate, the last with `eileen-shell-linux`'s change.
 - The blocking-pool spawn forms: #84's follow-up is an amendment that bans them too, once it
   settles the `-linux` crates' calls, the pool seams `LinuxApps::reading_files_on` and
   `Opener::checking_files_on` and the test helpers that hold blocking threads
