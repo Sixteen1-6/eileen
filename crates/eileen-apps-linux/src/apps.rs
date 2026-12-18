@@ -399,7 +399,7 @@ mod tests {
         assert!(!vlc.dbus_activatable, "an app for the systemd manager's route");
         let apps = LinuxApps::new(Bridge::on_private_bus(&bus).unwrap(), session);
         let started = Instant::now();
-        let called = started.checked_sub(REQUEST_BUDGET - LEFT).unwrap();
+        let called = started.checked_sub(REQUEST_BUDGET.checked_sub(LEFT).unwrap()).unwrap();
         assert_eq!(
             apps.start_unit(vlc, called),
             Err(PlatformError::DeadlineExceeded { call: "app start job" }),
