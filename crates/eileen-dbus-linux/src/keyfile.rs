@@ -3,9 +3,17 @@
 //!
 //! Eileen reads the format itself: the `freedesktop-desktop-entry` crate is MPL-2.0, which
 //! `deny.toml` does not allow (docs/LINUX.md section 4). `eileen-apps-linux` reads its app index
-//! with it and owns its fuzz target, `desktop_entry`; `eileen-shell-linux` reads a desktop
-//! entry's target with it, and `mimeapps.list` and `mimeinfo.cache`, whose keys are MIME types
-//! ([`Keys::MimeTypes`]).
+//! with it, starts an app from the arguments [`exec_args`] splits its `Exec` line into, and owns
+//! its fuzz target, `desktop_entry`; `eileen-shell-linux` reads a desktop entry's target with it,
+//! and `mimeapps.list` and `mimeinfo.cache`, whose keys are MIME types ([`Keys::MimeTypes`]).
+
+use std::iter::Peekable;
+use std::str::Chars;
+
+/// The characters the specification reserves in `Exec` beside the blanks that end an argument:
+/// an argument holds them only quoted.
+const RESERVED: [char; 17] =
+    ['"', '\'', '\\', '>', '<', '~', '|', '&', ';', '$', '*', '?', '#', '(', ')', '`', '\n'];
 
 /// One `Key[locale]=value` line of a group.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -224,12 +232,86 @@ pub fn localized<'l>(lines: &'l [Line], key: &str, locales: &[String]) -> Option
         .map(|line| line.raw.as_str())
 }
 
+/// One argument of an `Exec` value, as [`exec_args`] splits it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecArg {
+    /// The argument: a quoted one without its quotes, its escapes resolved; an unquoted one as
+    /// written, its field codes (`%U`, `%%`) still in it.
+    pub text: String,
+    /// Whether it was written in double quotes, where the specification allows no field code.
+    pub quoted: bool,
+}
+
+/// Splits `exec`, an `Exec` value with its string escapes resolved ([`unescape`]), into its
+/// arguments as the specification quotes them: spaces or tabs between them, each either quoted
+/// whole in `"..."` (with `\"`, `` \` ``, `\$` and `\\`) or unquoted, field codes kept as written.
+/// The first is the program. A blank value has none. Refused, with the reason: a NUL anywhere, an
+/// unclosed quote, any other escape, an unescaped `$` or `` ` `` in quotes, a `%` in quotes (the
+/// specification leaves a field code there undefined), a quote that does not end its argument, a
+/// reserved character outside quotes, and an empty program. It reads the program as
+/// `eileen-shell-linux`'s `paths::entry` reads it, which a property test there checks.
+pub fn exec_args(exec: &str) -> Result<Vec<ExecArg>, &'static str> {
+    if exec.contains('\0') {
+        return Err("a NUL in Exec");
+    }
+    let mut args = Vec::new();
+    let mut chars = exec.chars().peekable();
+    loop {
+        while chars.next_if(|&c| c == ' ' || c == '\t').is_some() {}
+        let arg = match chars.peek() {
+            None => return Ok(args),
+            Some('"') => quoted(&mut chars)?,
+            Some(_) => unquoted(&mut chars)?,
+        };
+        if args.is_empty() && arg.text.is_empty() {
+            return Err("an empty Exec program");
+        }
+        args.push(arg);
+    }
+}
+
+/// The quoted argument `chars` starts with, from its opening quote.
+fn quoted(chars: &mut Peekable<Chars<'_>>) -> Result<ExecArg, &'static str> {
+    let _quote = chars.next();
+    let mut text = String::new();
+    loop {
+        match chars.next() {
+            Some('"') => break,
+            Some('\\') => match chars.next() {
+                Some(escaped @ ('"' | '`' | '$' | '\\')) => text.push(escaped),
+                _ => return Err("an escape Exec does not allow"),
+            },
+            Some('$' | '`') => return Err("an unescaped $ or ` in Exec quotes"),
+            Some('%') => return Err("a field code in Exec quotes"),
+            Some(other) => text.push(other),
+            None => return Err("an unclosed quote in Exec"),
+        }
+    }
+    if !matches!(chars.peek(), None | Some(' ' | '\t')) {
+        return Err("an Exec quote that does not end its argument");
+    }
+    Ok(ExecArg { text, quoted: true })
+}
+
+/// The unquoted argument `chars` starts with, to the next blank.
+fn unquoted(chars: &mut Peekable<Chars<'_>>) -> Result<ExecArg, &'static str> {
+    let mut text = String::new();
+    while let Some(c) = chars.next_if(|&c| c != ' ' && c != '\t') {
+        if RESERVED.contains(&c) {
+            return Err("a reserved character outside Exec quotes");
+        }
+        text.push(c);
+    }
+    Ok(ExecArg { text, quoted: false })
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
 
     use super::{
-        Keys, list, locale_keys, localized, messages_locale, parse, parse_keys, unescape, unescaped,
+        ExecArg, Keys, exec_args, list, locale_keys, localized, messages_locale, parse, parse_keys,
+        unescape, unescaped,
     };
 
     const FILE: &str = "# A comment\n[Desktop Entry]\nType=Application\nName=Calculator\n\
@@ -371,6 +453,101 @@ mod tests {
             let language = locale.split(['_', '.', '@']).next().unwrap_or_default();
             prop_assert!(keys.len() <= 4, "{:?}", keys);
             prop_assert_eq!(keys.last().map(String::as_str), Some(language));
+        }
+    }
+
+    /// An unquoted argument.
+    fn plain(text: &str) -> ExecArg {
+        ExecArg { text: text.to_owned(), quoted: false }
+    }
+
+    /// A quoted argument, as it reads without its quotes.
+    fn quoted(text: &str) -> ExecArg {
+        ExecArg { text: text.to_owned(), quoted: true }
+    }
+
+    #[test]
+    fn an_exec_line_splits_into_its_arguments_with_field_codes_kept() {
+        assert_eq!(exec_args("firefox %u"), Ok(vec![plain("firefox"), plain("%u")]), "a code kept");
+        assert_eq!(
+            exec_args(" \"/opt/My App/run\"\t--name=%c \"a \\\"b\\\" \\` \\$ \\\\ c\" \"\" 100%%"),
+            Ok(vec![
+                quoted("/opt/My App/run"),
+                plain("--name=%c"),
+                quoted(r#"a "b" ` $ \ c"#),
+                quoted(""),
+                plain("100%%"),
+            ]),
+            "blanks between, quotes removed and their escapes resolved, an empty argument kept"
+        );
+        assert_eq!(
+            exec_args("flatpak run --file-forwarding org.videolan.VLC @@u %U @@").map(|a| a.len()),
+            Ok(7),
+            "Flatpak's markers are arguments"
+        );
+        assert_eq!(exec_args(" \t "), Ok(Vec::new()), "a blank line has none");
+        assert_eq!(exec_args(""), Ok(Vec::new()), "nor an empty one");
+    }
+
+    #[test]
+    fn an_exec_line_a_launcher_could_read_otherwise_is_refused() {
+        for (exec, reason) in [
+            ("x\0y", "a NUL in Exec"),
+            (r#""/opt/x"#, "an unclosed quote in Exec"),
+            (r#""/opt/\x""#, "an escape Exec does not allow"),
+            (r#""$HOME/x""#, "an unescaped $ or ` in Exec quotes"),
+            ("\"/opt/`id`\"", "an unescaped $ or ` in Exec quotes"),
+            (r#"x "%f""#, "a field code in Exec quotes"),
+            (r#""/opt/x"y"#, "an Exec quote that does not end its argument"),
+            (r#"x a"b""#, "a reserved character outside Exec quotes"),
+            ("x ~/notes", "a reserved character outside Exec quotes"),
+            ("sh -c 'echo hi'", "a reserved character outside Exec quotes"),
+            ("x a;b", "a reserved character outside Exec quotes"),
+            ("x\ny", "a reserved character outside Exec quotes"),
+            (r#""" --flag"#, "an empty Exec program"),
+        ] {
+            assert_eq!(exec_args(exec), Err(reason), "{exec:?}");
+        }
+    }
+
+    /// `text` quoted as the specification quotes an argument.
+    fn quote(text: &str) -> String {
+        let mut out = "\"".to_owned();
+        for c in text.chars() {
+            if matches!(c, '"' | '`' | '$' | '\\') {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        out.push('"');
+        out
+    }
+
+    proptest! {
+        #[test]
+        fn splitting_any_exec_line_never_panics_and_keeps_its_rules(
+            exec in prop_oneof!["[ \t\"\\\\$`%a~;\n\0]{0,10}", any::<String>()],
+        ) {
+            if let Ok(args) = exec_args(&exec) {
+                prop_assert!(args.first().is_none_or(|program| !program.text.is_empty()));
+                for arg in &args {
+                    prop_assert!(!arg.text.contains('\0'), "{:?}", arg);
+                    let reserved = |c: char| c == ' ' || c == '\t' || super::RESERVED.contains(&c);
+                    prop_assert!(!arg.quoted || !arg.text.contains('%'), "{:?}", arg);
+                    prop_assert!(arg.quoted || !arg.text.contains(reserved), "{:?}", arg);
+                }
+            }
+        }
+
+        #[test]
+        fn an_exec_line_gives_back_the_arguments_it_was_written_from(
+            program in "[^%\0]{1,8}",
+            rest in prop::collection::vec("[^%\0]{0,8}", 0..4),
+        ) {
+            let texts: Vec<String> = std::iter::once(program).chain(rest).collect();
+            let exec: Vec<String> = texts.iter().map(|text| quote(text)).collect();
+            let expected: Vec<ExecArg> = texts.iter().map(|text| quoted(text)).collect();
+            prop_assert_eq!(exec_args(&exec.join(" ")), Ok(expected));
         }
     }
 
