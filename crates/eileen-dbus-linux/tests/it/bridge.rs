@@ -574,7 +574,8 @@ fn a_job_cut_off_in_the_middle_of_a_send_leaves_the_kept_bus_whole() {
         // to see the socket writable: only a pending send with bytes left counts as cut.
         let cut = std::future::poll_fn(|cx| match send.as_mut().poll(cx) {
             Poll::Pending if bus.unwritten_len() == 0 => Poll::Pending,
-            polled => Poll::Ready(polled.is_pending()),
+            Poll::Pending => Poll::Ready(true),
+            Poll::Ready(_sent) => Poll::Ready(false),
         })
         .await;
         drop(send);
