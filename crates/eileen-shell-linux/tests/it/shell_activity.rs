@@ -82,7 +82,7 @@ impl FakeIdleMonitor {
     ) -> zbus::fdo::Result<u32> {
         let caller = header.sender().unwrap().to_string();
         let refuse = |left: u32| left.checked_sub(1);
-        if self.refusals.fetch_update(Ordering::SeqCst, Ordering::SeqCst, refuse).is_ok() {
+        if self.refusals.try_update(Ordering::SeqCst, Ordering::SeqCst, refuse).is_ok() {
             let _ignored = self.reports.send(Watch::Refused { caller, at: Instant::now() }).await;
             return Err(zbus::fdo::Error::Failed("the shell is busy".to_owned()));
         }
