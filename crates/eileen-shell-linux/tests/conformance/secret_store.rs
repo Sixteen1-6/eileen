@@ -58,6 +58,7 @@ const NEVER_SET: &str = "eileen-conformance-never-set";
 const VALUE: &str = "sk-conformance-7Qv2 \u{e9}t\u{e9}";
 const NEW_VALUE: &str = "sk-conformance-Xr91 \u{fc}ber";
 const OTHER_VALUE: &str = "sk-conformance-other-4Lm8";
+const VALUES: [&str; 3] = [VALUE, NEW_VALUE, OTHER_VALUE];
 
 /// How long past its deadline a call may answer: one that gives up at its deadline, as BUILD.md
 /// section 2.1 rule 2 lets it, answers a moment later, the time a loaded runner takes to wake the
@@ -70,15 +71,15 @@ fn secret(value: &str) -> SecretString {
 }
 
 /// The text of what `get` gave, if any.
-fn text(got: Option<&SecretString>) -> Option<&str> {
+fn exposed(got: Option<&SecretString>) -> Option<&str> {
     got.map(ExposeSecret::expose_secret)
 }
 
 /// What `got` holds, for a verdict: the value only when it is one of the suite's own.
 fn said(got: Option<&SecretString>) -> String {
-    match text(got) {
+    match exposed(got) {
         None => "none".to_owned(),
-        Some(value) if [VALUE, NEW_VALUE, OTHER_VALUE].contains(&value) => format!("{value:?}"),
+        Some(value) if VALUES.contains(&value) => format!("{value:?}"),
         Some(value) => format!("a value of {} bytes the case did not set", value.len()),
     }
 }
@@ -86,8 +87,16 @@ fn said(got: Option<&SecretString>) -> String {
 /// A step that holds when `get` of `name` gives `expected`, `None` for no secret at all.
 fn holds<S: SecretStore>(store: &S, name: &str, expected: Option<&str>) -> Result<(), Verdict> {
     let got = store.get(name).map_err(failed("get"))?;
-    check(text(got.as_ref()) == expected, || {
+    check(exposed(got.as_ref()) == expected, || {
         format!("get of {name:?} gave {}, not {expected:?}", said(got.as_ref()))
+    })
+}
+
+/// A step that holds when none of `texts`, which `what` names, holds a value the cases set.
+fn none_shows_a_value(what: &str, texts: &[String]) -> Result<(), Verdict> {
+    let shown = texts.iter().find(|text| VALUES.iter().any(|value| text.contains(value)));
+    shown.map_or(Ok(()), |text| {
+        Err(Verdict::Broken(format!("{what} holds a value the case set: {text}")))
     })
 }
 
@@ -164,8 +173,7 @@ pub fn no_secret_reaches_the_log<S: SecretStage>(stage: &mut S) -> Verdict {
         let mut answered: Result<(), Verdict> = Ok(());
         let lines = stage.logged(&mut |store| answered = store_read_replace_remove(store))?;
         answered?;
-        let shown = lines.iter().find(|line| line.contains(VALUE) || line.contains(NEW_VALUE));
-        check(shown.is_none(), || format!("the log holds a value the case set: {shown:?}"))
+        none_shows_a_value("the log", &lines)
     })
 }
 
@@ -184,9 +192,7 @@ pub fn the_stores_debug_shows_no_secret<S: SecretStage>(stage: &mut S) -> Verdic
     verdict(|| {
         stage.store().set(NAME, &secret(VALUE)).map_err(failed("set"))?;
         let store = stage.store();
-        let forms = [format!("{store:?}"), format!("{store:#?}")];
-        let shown = forms.iter().find(|form| form.contains(VALUE));
-        check(shown.is_none(), || format!("the store's Debug shows the value set: {shown:?}"))
+        none_shows_a_value("the store's Debug", &[format!("{store:?}"), format!("{store:#?}")])
     })
 }
 
@@ -209,8 +215,7 @@ pub fn a_refused_call_answers_an_error_that_shows_no_secret<S: SecretStage>(
             .flatten()
             .flat_map(|error| [error.to_string(), format!("{error:?}")])
             .collect();
-        let leaked = shown.iter().find(|text| text.contains(VALUE) || text.contains(NEW_VALUE));
-        check(leaked.is_none(), || format!("an error holds a value the case set: {leaked:?}"))
+        none_shows_a_value("an error", &shown)
     })
 }
 
