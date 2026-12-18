@@ -214,15 +214,16 @@ const MARKERS: [&str; 2] = ["@@u", "@@"];
 /// line `args`: refused for a line with more than one file field code, which the specification
 /// allows once; else a start of the same program and app. For a line with no file code it passes
 /// no file, so its arguments are the launch's. For a line with one, the file goes in once, as its
-/// path (each `$` doubled) or its URI, where its code stood, and Flatpak's markers written outside
-/// quotes stay, which the launch drops: taking the file and those markers out gives the launch's.
+/// path (each `$` doubled) for `%f` and `%F` and its URI for `%u` and `%U`, where its code stood,
+/// and Flatpak's markers written outside quotes stay, which the launch drops: taking the file and
+/// those markers out gives the launch's.
 fn check_opening(
     args: &[ExecArg],
     launch: &Launch,
     opening: Option<Launch>,
 ) -> Result<(), &'static str> {
     let codes = file_codes(args);
-    if codes > 1 {
+    if codes.len() > 1 {
         return if opening.is_none() { Ok(()) } else { Err("a file opened with two file codes") };
     }
     let opening = opening.ok_or("a start with a file was refused where one with none was not")?;
@@ -231,13 +232,13 @@ fn check_opening(
     if opening.program != launch.program || app(&opening.unit) != app(&launch.unit) {
         return Err("a start with a file runs another program or app");
     }
-    if codes == 0 {
+    let Some(&code) = codes.first() else {
         return if opening.argv == launch.argv {
             Ok(())
         } else {
             Err("a file went into an Exec line with no file field code")
         };
-    }
+    };
     let marker = |text: &str| MARKERS.contains(&text);
     let markers = |argv: &[String]| argv.iter().filter(|arg| marker(arg)).count();
     let written = args.iter().skip(1).filter(|arg| !arg.quoted && marker(&arg.text)).count();
@@ -247,40 +248,44 @@ fn check_opening(
     let unmarked = |argv: &[String]| -> Vec<String> {
         argv.iter().filter(|arg| !marker(arg)).cloned().collect()
     };
-    if !holds_once(&unmarked(&opening.argv), &unmarked(&launch.argv)) {
-        return Err("a start with a file does not hold it once, where its field code stood");
+    let form =
+        if code.eq_ignore_ascii_case(&'f') { FILE.replace('$', "$$") } else { FILE_URI.into() };
+    if !holds_once(&form, &unmarked(&opening.argv), &unmarked(&launch.argv)) {
+        return Err(
+            "a start with a file does not hold it once, in its code's form, where it stood",
+        );
     }
     Ok(())
 }
 
-/// Whether taking one of [`FILE`]'s forms out of one argument of `opening`, which goes if left
+/// Whether taking `form` out of one argument of `opening` once, the argument going if left
 /// empty, gives `launch`.
-fn holds_once(opening: &[String], launch: &[String]) -> bool {
-    let path = FILE.replace('$', "$$");
-    let forms = [path.as_str(), FILE_URI];
+fn holds_once(form: &str, opening: &[String], launch: &[String]) -> bool {
     opening.iter().enumerate().any(|(at, arg)| {
-        forms.iter().any(|form| {
-            arg.match_indices(form).any(|(start, _form)| {
-                let mut rest = arg.clone();
-                rest.replace_range(start..start + form.len(), "");
-                let mut argv = opening.to_vec();
-                if rest.is_empty() {
-                    argv.remove(at);
-                } else if let Some(slot) = argv.get_mut(at) {
-                    *slot = rest;
-                }
-                argv == launch
-            })
+        arg.match_indices(form).any(|(start, _form)| {
+            let mut rest = arg.clone();
+            rest.replace_range(start..start + form.len(), "");
+            let mut argv = opening.to_vec();
+            if rest.is_empty() {
+                argv.remove(at);
+            } else if let Some(slot) = argv.get_mut(at) {
+                *slot = rest;
+            }
+            argv == launch
         })
     })
 }
 
-/// How many file field codes the arguments after the program hold outside quotes, each `%%` read
-/// as the `%` it gives: the specification's `%f`, `%F`, `%u` and `%U`.
-fn file_codes(args: &[ExecArg]) -> usize {
-    let codes = |part: &str| ["%f", "%F", "%u", "%U"].map(|code| part.matches(code).count());
-    let in_arg = |arg: &ExecArg| arg.text.split("%%").flat_map(codes).sum::<usize>();
-    args.iter().skip(1).filter(|arg| !arg.quoted).map(in_arg).sum()
+/// The file field codes the arguments after the program hold outside quotes, the specification's
+/// `f`, `F`, `u` and `U`, each `%%` read as the `%` it gives: within the text between two, each
+/// `%` is a code's.
+fn file_codes(args: &[ExecArg]) -> Vec<char> {
+    let codes = |part: &str| -> Vec<char> {
+        let after = |(at, _percent): (usize, &str)| part.get(at + 1..)?.chars().next();
+        part.match_indices('%').filter_map(after).filter(|code| "fFuU".contains(*code)).collect()
+    };
+    let unquoted = args.iter().skip(1).filter(|arg| !arg.quoted);
+    unquoted.flat_map(|arg| arg.text.split("%%").flat_map(codes).collect::<Vec<_>>()).collect()
 }
 
 /// `text` as a string value, and its lines as the items of a list, written with the format's
