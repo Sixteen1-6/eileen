@@ -524,7 +524,7 @@ async fn a_thread_already_real_time_below_the_asked_priority_is_not_raised() {
     assert_eq!(
         promoted.map(|promoted| promoted.promotion),
         Ok(Promotion::Unchanged { nice: NICE }),
-        "a grant of 10 would make it SCHED_RR, and its revert SCHED_OTHER, not SCHED_FIFO at 5"
+        "a grant of 10 would make it real-time at 10, its revert SCHED_OTHER, not SCHED_FIFO at 5"
     );
     assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "nothing asked");
 }

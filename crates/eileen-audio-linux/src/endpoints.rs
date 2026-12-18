@@ -20,13 +20,12 @@
 //! promotion cut short could leave a thread real-time with no ticket to revert it. Once promoted,
 //! the task reads the policy a grant left the thread on, which rtkit reports nowhere (`SCHED_FIFO`
 //! from a rtkit-daemon started with `--scheduling-policy=FIFO`), answers with a channel and waits.
-//! When the ticket drops, or at once when no ask can
-//! come (the call had given up, its answer arrived too late, or the ticket's ask was dropped
-//! unsent), the task reverts the thread with [`RealtimeKit::revert`], to the nice level read
-//! before, floored at `MinNiceLevel` ([`Promoted::restore`]), unless the promotion changed nothing
-//! ([`Promotion::reverts`]). Just before, it reads the thread's policy and nice level again, on
-//! the bridge's thread, as it read the policy after a grant, since these are reads of this
-//! process's own task that nothing holds
+//! When the ticket drops, or at once when no ask can come (the call had given up, its answer
+//! arrived too late, or the ticket's ask was dropped unsent), the task reverts the thread with
+//! [`RealtimeKit::revert`], to the nice level read before, floored at `MinNiceLevel`
+//! ([`Promoted::restore`]), unless the promotion changed nothing ([`Promotion::reverts`]). Just
+//! before, it reads the thread's policy and nice level again, on the bridge's thread, as it read
+//! the policy after a grant, since these are reads of this process's own task that nothing holds
 //! (`thread.rs`'s doc says why), and leaves a thread that something else changed since as it is
 //! ([`Promotion::changed`], [`RealtimeKit::leave`]). A request whose system-bus connection failed
 //! is reverted over the bridge's next one: the promoter waits for zbus to mark the failed
