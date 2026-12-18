@@ -188,9 +188,7 @@
 //!   failed in the same text, so only a call the guard asked about counts.
 //! - Windows variable names ignore case and Linux ones do not: `HostEnv::names_ignore_case`
 //!   carries the host's rule, so on Windows `Path` is `PATH` and a session variable replaces
-//!   every spelling of its name, while on Linux `http_proxy` and `HTTP_PROXY` both survive. It
-//!   picks the brain's allowlist too: on Linux a session with no shell gets `HOME`, under which
-//!   the CLI keeps its sign-in, from `session::BRAIN_ALLOWLIST_UNIX`, and no Windows name.
+//!   every spelling of its name, while on Linux `http_proxy` and `HTTP_PROXY` both survive.
 //! - The settings file and the MCP config name the tokens (`$EILEEN_HOOK_TOKEN` through
 //!   `allowedEnvVars`, `${EILEEN_SHIM_TOKEN}`), and the CLI fills them from the session's
 //!   environment; writing a token into either file puts it on disk.
