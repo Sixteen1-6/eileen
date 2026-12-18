@@ -717,8 +717,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   scratch break of its entry's parser, and passed once it was restored: a mount line read as if the
   separator came just after the options, a status line split at its last colon, a `TZif` header
   read by slicing, which panics on a short file, a uevent field split at its last `=`, a PNG reader
-  that ends cleanly on a file without the signature, and the key file reader leaving `\s`
-  unresolved. A `tEXt` keyword cut to 8 bytes failed the mutated seeds and the replay and passed
+  that ends cleanly on a file without the signature, and the key file reader reading `\s` as
+  `s`. A `tEXt` keyword cut to 8 bytes failed the mutated seeds and the replay and passed
   the any-bytes test, which never gets past the signature; a `TZif` reader that took offsets of up
   to a week passed all three of `linux_tzif`'s tests, at 50,000 cases too. These tests are not
   fuzzing: they are not coverage-guided and take well under a second a target, where acceptance 4
