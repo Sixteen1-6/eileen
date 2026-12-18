@@ -706,15 +706,16 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   #516 and #521 among them, the acceptance records' Advanced by lines and the runs that show the
   day's suites, and in LINUX.md a status line for each of L1 and L2. It advances none of BUILD.md
   6.12's acceptance items.
-- `wp10/fuzz-local-10m` (docs): the first build and run of WP10's eight Linux fuzz targets, by
-  hand under WSL2 on `main` at f8499449 on 2026-12-18, recorded: each ran 600 s under
-  AddressSanitizer with no crash, from a scratch copy of its seeds, so no corpus or regression
-  changes (Measured, and not yet verified, with each target's runs, speed, coverage, corpus and
-  memory). The Still open bullet on the fuzz targets now says they have never been built or run
-  in CI, and LINUX.md section 11 gains the fuzz step as run: the pinned nightly, cargo-fuzz
-  0.13.2, the copied lock and `cargo fuzz run`, with `cargo xtask fuzz` not built yet. It
-  advances BUILD.md 6.12 acceptance 4 by local evidence for its three targets and the five
-  others, which stays partial: a run on this machine is not the item's 10 minutes in `long.yml`.
+- `wp10/fuzz-local-10m` (docs): the first build and run of WP10's eight Linux fuzz targets,
+  outside CI under WSL2 on `main` at f8499449 on 2026-12-18, run by WP10's main session from a
+  script with Ayham's approval, recorded: each ran 600 s under AddressSanitizer with no crash,
+  from a scratch copy of its seeds, so no corpus or regression changes (Measured, and not yet
+  verified, with each target's runs, speed, coverage, corpus and memory). The Still open bullet
+  on the fuzz targets now says they have never been built or run in CI, and LINUX.md section 11
+  gains the fuzz step: the pinned nightly, the pinned prebuilt cargo-fuzz 0.13.2, the copied
+  lock and `cargo fuzz run`, with `cargo xtask fuzz` not built yet. It advances BUILD.md 6.12
+  acceptance 4 by local evidence for its three targets and the five others, which stays
+  partial: a run on this machine is not the item's 10 minutes in `long.yml`.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1256,9 +1257,9 @@ the user's later changes, on 2026-12-13. Still open:
   built or run in CI: no workflow runs `cargo fuzz build` yet, and `long.yml` does not exist.
   They were built and fuzzed once locally, on 2026-12-18 at f8499449 under WSL2, each for 600 s
   with no crash (`wp10/fuzz-local-10m`; Measured, and not yet verified), by the steps LINUX.md
-  section 11 lists. Until WP0 phase B's fuzz job, the owner or CI builds them from `fuzz/` on
-  Linux after copying the root `Cargo.lock` there. BUILD.md section 4.7's table lists the five
-  newer ones once their amendment, #205, merges.
+  section 11 lists but for the cargo-fuzz install. Until WP0 phase B's fuzz job, the owner or
+  CI builds them from `fuzz/` on Linux after copying the root `Cargo.lock` there. BUILD.md
+  section 4.7's table lists the five newer ones once their amendment, #205, merges.
 - The local time zone (#202): `eileen-cli` does not call `zone::local_offsets` yet, so Linux
   keeps UTC with the start-up warning. WP2's `wp2/shell-local-time` wires the Windows reader into
   `CoreConfig.local_time` and settles its signature, which the Linux reader then follows; on
@@ -3539,12 +3540,17 @@ Not yet verified:
   `cc`; where npm's `claude` link lies, and what it leads to, under nvm and under a user prefix;
   that GNOME Shell's prompts show in AT-SPI2 as fields of `gnome-shell`; and whether Nautilus's
   view gives its selection over AT-SPI2.
-- WP10's eight Linux fuzz targets, built and fuzzed once by hand, outside CI, on `main` at
-  f8499449 on 2026-12-18, under WSL2 on Ubuntu 24.04 (12 cores, 15 GiB), by LINUX.md section
-  11's fuzz step (`wp10/fuzz-local-10m`): the nightly `fuzz/rust-toolchain.toml` pins,
-  nightly-2026-10-01 (rustc 1.101.0-nightly 21b707e3f 2026-09-30), cargo-fuzz 0.13.2, and
-  `fuzz/Cargo.lock` copied from the root one, to which the build added `libfuzzer-sys` 0.4.13
-  ("Locking 1 package", since the root lock has no `libfuzzer-sys`). `cargo fuzz build <target>`
+- WP10's eight Linux fuzz targets, built and fuzzed once outside CI, on `main` at f8499449 on
+  2026-12-18, under WSL2 on Ubuntu 24.04 (12 cores, 15 GiB), by LINUX.md section 11's fuzz step
+  (`wp10/fuzz-local-10m`). WP10's main session, an agent, ran the `cargo fuzz build` and
+  `cargo fuzz run` commands from a script, with Ayham's approval and not the owner's, which
+  departs from `fuzz/AGENTS.md`'s rule that fuzzing is "never an agent's direct `cargo fuzz`".
+  It used the nightly `fuzz/rust-toolchain.toml` pins, nightly-2026-10-01 (rustc
+  1.101.0-nightly 21b707e3f 2026-09-30), cargo-fuzz 0.13.2 from `cargo install cargo-fuzz
+  --locked`, built from source against BUILD.md section 4b rule 10 (LINUX.md's step now
+  installs the pinned prebuilt), and `fuzz/Cargo.lock` copied from the root one, to which the
+  build added `libfuzzer-sys` 0.4.13 ("Locking 1 package", since the root lock has no
+  `libfuzzer-sys`). `cargo fuzz build <target>`
   built each, in release with debug info and AddressSanitizer (cargo-fuzz's default), the eight
   in about 3 minutes (18:02:25Z to 18:05:23Z). Then the eight ran at once, from 18:05:24Z to
   18:15:26Z, on the 12 cores shared with other cargo builds (load average 9 to 10), each as
@@ -3554,8 +3560,10 @@ Not yet verified:
   `<folder>` a scratch folder. Each exited 0 after "601 second(s)" by libFuzzer's count, with no
   crash, leak, timeout or out-of-memory input written: no artifact, `fuzz/regressions/`
   untouched, and no regression added. From each run's final lines (`cov` and `ft` are
-  libFuzzer's coverage points and features at the end, the corpus is the scratch copy's inputs
-  and size at the end, and the seeds are the committed corpus's files):
+  libFuzzer's coverage points and features at the end, the corpus is libFuzzer's `corp:` figure
+  on the final `DONE` line, the inputs and total size in its corpus then, and the seeds are the
+  committed corpus's files; the scratch folders hold more files than that figure, since
+  libFuzzer does not delete an input it replaces with a smaller one):
 
   | Target | Seeds | Runs | exec/s | cov | ft | Corpus | Peak RSS (MB) |
   |---|---|---|---|---|---|---|---|
