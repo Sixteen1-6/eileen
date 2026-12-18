@@ -426,14 +426,14 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   call, and a pool `LinuxApps` owned would be a runtime whose drop waits for a hung check, and one
   more blocking-pool spawn for #84's follow-up to settle. It advances none of BUILD.md 6.12's
   acceptance items.
-- `wp10/record-wave-7` (docs): this file and LINUX.md brought up to date with `main` at 973a0b2,
-  after WP10's merges of 2026-12-13 and 2026-12-17: each merged pull request's line with its merge
-  date and squash, what `main` gained from 2026-12-13 to 2026-12-17 recorded as other packages'
-  work, the open pull requests as GitHub lists them that day, the plans, BUILD.md section 6.12's
-  acceptance records and the day's measurements; and in LINUX.md one status line for L1's day,
-  section 5's pipes and caller checks, section 6's fuzz targets and the Deadlines paragraph's
-  users of `OneRead`.
-- `wp10/path-probe-handler` (feature):
+- `wp10/record-wave-7`, #505 (docs, merged on 2026-12-17 as 6abe75b): this file and LINUX.md
+  brought up to date with `main` at 973a0b2, after WP10's merges of 2026-12-13 and 2026-12-17:
+  each merged pull request's line with its merge date and squash, what `main` gained from
+  2026-12-13 to 2026-12-17 recorded as other packages' work, the open pull requests as GitHub
+  lists them that day, the plans, BUILD.md section 6.12's acceptance records and the day's
+  measurements; and in LINUX.md one status line for L1's day, section 5's pipes and caller
+  checks, section 6's fuzz targets and the Deadlines paragraph's users of `OneRead`.
+- `wp10/path-probe-handler`, #460 (feature, merged on 2026-12-17 as 55ed3fa):
   `LinuxPathProbe::handler` answers what the desktop opens a file of an extension with, the
   default application's `Exec` program and `Exec` line as stored: the extension's MIME type from
   shared-mime-info's `globs2`, `aliases` and `subclasses`, the type's default from the
@@ -454,8 +454,9 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   cases, `eileen-shell-linux::it::conformance::paths::linux::handler_names_the_program_registered_for_an_extension`
   among them), and keeps acceptance 4's `desktop_entry` replay passing over the parser with its
   new mode (`eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`); it closes none.
-- `wp10/steady-timing-tests` (fix): two tests that failed once each on a loaded machine in the
-  gates of 2026-12-17 no longer depend on when a thread runs or how fast the bus reads.
+- `wp10/steady-timing-tests`, #508 (fix, merged on 2026-12-18 as 37c1f94): two tests that failed
+  once each on a loaded machine in the gates of 2026-12-17 no longer depend on when a thread runs
+  or how fast the bus reads.
   `paths::walks`'s `a_read_waiting_on_a_mount_answers_once_the_read_in_flight_outlives_its_deadline`
   records the read in flight by hand, as `Walking::on` records it, 250 ms ahead, where a held call
   of 20 ms answered `Ok` once its thread ran only after the read was let go, could hang had its
@@ -534,6 +535,15 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `eileen-shell-linux::it::shell_activity::each_firing_sends_one_activity_and_the_next_watch_comes_a_pause_later`
   with the four other `it::shell_activity` tests and the `host::activity` unit tests); it closes
   none.
+- `wp10/neutral-crate-findings` (docs): this file's open pull requests as GitHub lists them on
+  2026-12-18, with #460, #505, #508, #510, #511, #513 and #514 merged and #111 on zbus 6, and
+  what a read of other packages' neutral crates on `main` at 37c1f94 finds Linux lacks there,
+  each with what it asks of whom: the runtime's `qualify` and `classify` (with #443 above),
+  findings 21 to 27 (the brain's allowlist, the audio boost, `open.rs`'s Windows lists, crash
+  capture, the desktop server's categories and chords, the machine profile's opens, the desktop
+  contracts' bare element indexes),
+  CS19 and CS20, and the build guard's Linux gaps under Still open; LINUX.md's `PathProbe` row
+  names #460 and every method as built. It advances none of BUILD.md 6.12's acceptance items.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -650,8 +660,22 @@ is WP10's work; each item says what it changes for WP10's files or plans:
   Windows' grammar: it gives a rooted path the working folder's drive and passes only what
   `path_allow_listed` passes, drive and volume paths, so a Linux path is `Unknown` there whatever
   `LinuxPathProbe` answers, the gap the trait's two rules of form already show (Findings for other
-  packages). Nothing composes a probe on any OS yet: `eileen-cli` builds each session's `Grounds`
-  in `wp2/s1-live`, and `WinPathProbe` is the owner's draft #445 (below).
+  packages). In `place.rs` (on `main` at 37c1f94), `qualify` keeps a path `path_fully_qualified`
+  passes, gives a rooted one the base's first two characters only when they end in `:` (so
+  against a Linux working folder `/home/<user>/x` is `None`, so `Unknown`) and joins a relative
+  one to the folder with `\`, and `place_one` applies `path_allow_listed` to the written path,
+  after `full_path` and before `final_path`, so no Linux path reaches the probe's walk;
+  `expand` looks a variable up by its upper-case name, Windows' rule. `classify` (`paths.rs`)
+  reads the same grammar: a final path whose root is neither a drive, a share nor a volume
+  (`Root::Other`, which `/` is) is `Unknown`, and a `PathScope` of Linux folders, none of them a
+  drive or share path, gives every path the class of the first tier 3 list that holds one
+  (`tier_three`, so with the credential folders listed every path is `Credential`) and
+  otherwise `Unknown` (`PathScope::problem`). So a Linux form of the two rules alone would not do:
+  asked of WP2, `qualify`, `classify`'s parse and their table tests take the OS's form with the
+  amendment that gives the two rules theirs. Until then every path argument of a worker's
+  built-in tool on Linux is `Unknown`, tier 2 and HUD only. Nothing composes a probe on
+  any OS yet: `eileen-cli` builds each session's `Grounds` in `wp2/s1-live`, and `WinPathProbe`
+  is the owner's draft #445 (below).
 - #416 (as f0495a1): the harness component, which runs worker sessions, with a one-line change to
   WP2's `eileen-cli` (`wiring.rs`, to `eileen_harness::unwired()`), the file whose
   `platform_components` WP10's amendment #457 changes for Linux.
@@ -703,32 +727,28 @@ is WP10's work; each item says what it changes for WP10's files or plans:
   serve. It runs none of the conformance suites, which live in the `-linux` crates' tests until
   CS4's amendment moves them into `eileen-platform` (Decisions to record).
 
-Open on 2026-12-17, as GitHub lists them that day, with what each waits for and whose call it is.
+Open on 2026-12-18, as GitHub lists them that day, with what each waits for and whose call it is.
 None has a review yet. Since #258 a pull request into `main` merges through Mergify's queue, which
 tests it on top of `main`, so it need not be up to date with `main`, only free of conflicts with
 it: those below that conflict with `main` need `main` merged in first. D91 gives the owner's
 review time to WP12 first. Of the pull requests the list of 2026-12-13 named, #196, #198, #200,
 #202 and #203 have merged (their lines above), #201 closed on 2026-12-13 for #307, and
-Dependabot's #166 and #207 on 2026-12-16; #290, opened since, closed on 2026-12-17 for #456.
+Dependabot's #166 and #207 on 2026-12-16; #290, opened since, closed on 2026-12-17 for #456;
+#460 (`wp10/path-probe-handler`), opened since, merged on 2026-12-17 as 55ed3fa (its line
+above), as #508 (`wp10/steady-timing-tests`) did on 2026-12-18 as 37c1f94, the day it opened;
+and #510 (`wp10/largest-process-tie`), #511 (`wp10/identity-suite`), #513
+(`wp10/secret-store-suite`) and #514 (`wp10/shell-physical-activity`), opened on 2026-12-18 from
+`main` at 37c1f94, merged that day too (their lines above).
 
 - WP10's own, not in the merge queue:
-  - #460 (`wp10/path-probe-handler`, draft, into `main` since #449 merged, which it conflicts
-    with): `LinuxPathProbe::handler`, the default application for a file's extension, from
-    shared-mime-info's `globs2`, `aliases` and `subclasses` and the `mimeapps.list` files in the
-    specification's order, refused where GLib and the specifications answer differently, which
-    turns on the `PathProbe` suite's four `handler` cases. It changes 1048 lines of non-test Rust,
-    about twice the guide of 500, and its description asks the owner to accept that or to take
-    `paths/mime.rs` ahead of it on its own, so it is not queued: the call is the owner's. Its
-    branch builds on #449's branch at 0475851, before #449's last merge of `main`, so it merges
-    `main` in first.
   - #457 (`wp10/cli-wire-shell-linux`, draft, into `main`, which it conflicts with in this file):
     the amendment that wires #455's shell component into `eileen run` on Linux, in WP2's
     `eileen-cli` (`wiring.rs`'s `platform_components` and the crate's Linux target table) and one
     line of WP0's root manifest, with
     `eileen-cli::it::commands::eileen_run_wires_every_component`. It was stacked on #455 and
-    builds on `main`, merged in at df8c9a7 (head 00097ce). AGENTS.md rule 8 makes it the owner's
-    to review; the runtime's `run` still says it is not built, so nothing starts the shell on any
-    OS until WP2 builds it.
+    builds on `main`, merged in at 55ed3fa (head 4dea253, whose CI run 50170330241 passed).
+    AGENTS.md rule 8 makes it the owner's to review; the runtime's `run` still says it is not
+    built, so nothing starts the shell on any OS until WP2 builds it.
   - #94 (`wp10/desktop-grounding`, draft, into `main`) and #112 (`wp10/desktop-automation`, draft,
     into #94's branch): `Grounding` and `Automation` on the AT-SPI2 client. Both came onto `main`
     and zbus 6.5.0 on 2026-12-17: #94 merged `main` at 2b764a1 and moved its own code to zbus 6
@@ -737,11 +757,12 @@ Dependabot's #166 and #207 on 2026-12-16; #290, opened since, closed on 2026-12-
     starts a copy of the test binary with `Command::new` (`tests/it/grounding/processes.rs`); they
     wait for the owner's answer on the amendment #113, and #112 retargets to `main` once #94
     merges.
-  - #111 (`wp10/shell-secret-service`, draft, into `main`, which it conflicts with): WP10's
-    proposal, `SecretStore` over the Secret Service with a client of Eileen's own, at c6b74f1
-    (2026-10-26), still on zbus 5.19. Three choices in it are the owner's: the `plain` session,
-    never prompting, and keyring's attributes for the items (the SecretStore record below). It
-    moves to zbus 6 when it next merges `main`.
+  - #111 (`wp10/shell-secret-service`, draft, into `main`, free of conflicts with it): WP10's
+    proposal, `SecretStore` over the Secret Service with a client of Eileen's own, on zbus 6
+    since 2026-12-17: it merged `main` at 6abe75b, moved its client and fake to zbus 6 in
+    df204b7, and merged `main` again at 55ed3fa (head 8f8457a, whose CI run 50170436584 passed).
+    Three choices in it are the owner's: the `plain` session, never prompting, and keyring's
+    attributes for the items (the SecretStore record below).
   - #116 (`wp10/platform-deadlines-linux`, ready, into the owner's #77): `LinuxApps`,
     `LinuxRecent` and the Windows stubs moved to #77's signatures, which give the file reads the
     caller's `Deadline`. The owner's #77 (`wp0/platform-file-deadlines`, into `main`, which it
@@ -751,14 +772,15 @@ Dependabot's #166 and #207 on 2026-12-16; #290, opened since, closed on 2026-12-
   - #264 (`wp10/ci-ubuntu-2404`, ready, into `main`, which it conflicts with in this file):
     section 4.6, with 4.7 and 4b.3: `ci.yml`'s `logic-linux` names `ubuntu-26.04`, and a new job,
     `logic-linux-2404`, runs the same tests and doc tests on `ubuntu-24.04`, for acceptance 1's
-    both images at one head. Its last CI run, 49064588381 at 774cf80 (2026-12-13), passed,
-    `logic-linux-2404` among its jobs; none has run at its head, 62b1a05, which merges `main` at
-    0eb81fc.
-  - #205 (`wp10/tzif-fuzz-row`, draft, into `main`, which it conflicts with in `fuzz/Cargo.toml`):
-    section 4.7's rows, and section 6.12's Owns list and acceptance 4, for WP10's five newer Linux
-    fuzz targets, `linux_tzif`, `thumbnail_text`, `linux_uevent`, `linux_proc_stat` and
-    `linux_sock_diag`, all on `main` since #486, with their lines in `fuzz/AGENTS.md`,
-    `fuzz/Cargo.toml` and `.github/CODEOWNERS`; it retargeted to `main` once #202 merged.
+    both images at one head. Its CI runs 49064588381 at 774cf80 (2026-12-13), and 50117894911 at
+    727bb18 and 50169465311 at its head, 143dfdc, which merges `main` at 55ed3fa (both
+    2026-12-17), passed, `logic-linux-2404` among their jobs.
+  - #205 (`wp10/tzif-fuzz-row`, draft, into `main`, free of conflicts with it since it merged
+    `main` at 6abe75b, head 45025ed): section 4.7's rows, and section 6.12's Owns list and
+    acceptance 4, for WP10's five newer Linux fuzz targets, `linux_tzif`, `thumbnail_text`,
+    `linux_uevent`, `linux_proc_stat` and `linux_sock_diag`, all on `main` since #486, with their
+    lines in `fuzz/AGENTS.md`, `fuzz/Cargo.toml` and `.github/CODEOWNERS`; it retargeted to `main`
+    once #202 merged.
   - #204 (`wp10/zbus-6-pin`, draft, into `main`, free of conflicts with it): section 4.1's zbus
     6.5.0 pin and comment, and the `zbus::Executor::spawn` ban, which names a type zbus 6 no
     longer has, moved to `zbus::Connection::spawn` in the three `clippy.toml` files; stacked on
@@ -766,13 +788,17 @@ Dependabot's #166 and #207 on 2026-12-16; #290, opened since, closed on 2026-12-
   - #197 (`wp10/idle-io-priority`, ready, into `main`, which it conflicts with in this file):
     section 4.1 with `libc` 0.2.190 in the root manifest, so that a `ClaudeSession` child on Linux
     runs in the idle I/O class (`ioprio_set` before exec in `eileen-supervisor`), part of the
-    supervisor's Still open point below; its gate merged `main` at 4aa03b3, with #456's and #463's
-    Linux `ipc` forms.
+    supervisor's Still open point below; it builds on `main` at 55ed3fa (head 2d613c8), with
+    #456's and #463's Linux `ipc` forms.
   - #113 (`wp10/private-bus-spawn-route`, draft, into `main`, free of conflicts with it): section
     3.1 lets `eileen-dbus-linux` depend on `eileen-supervisor` under its `private-bus` feature, so
     the private test bus starts `dbus-daemon` through `eileen_supervisor::spawn`; it builds on
     `main` at df8c9a7. A WP10 pull request then clears the two check 14 problems at
     `crates/eileen-dbus-linux/src/testing.rs`, and #94's two take the same answer.
+  - #512 (`wp10/brain-env-unix`, ready, into `main`, free of conflicts with it): section 2.12 and
+    WP3's `eileen-harness`, a constructed allowlist per host for a session with no shell, so that
+    a brain on Linux gets `HOME`, under which the claude CLI keeps its sign-in (Findings for other
+    packages, point 21); it builds on `main` at 37c1f94.
 - The owner's and Dependabot's that touch WP10's files or plans:
   - The owner's #445 (`wp2/path-probe-win`, draft, into `main`): `PathProbe` on Windows in
     `eileen-shell-win`, paths read for classification through a link walk. The trait in
@@ -1032,11 +1058,21 @@ the user's later changes, on 2026-12-13. Still open:
   `crates/eileen-core/`) and section 4b.2, which names a type zbus 6 no longer has (clippy warns
   that the path does not resolve), change in the amendment #204 (open, above). The ban moves to
   `zbus::Connection::spawn`, public though `#[doc(hidden)]`, which on the tokio backend is a bare
-  `Handle::spawn` with the same reason. #94 and #112 moved to zbus 6 on 2026-12-17; #111 and
-  #116 move when they next merge `main` or #77. Dependabot's #447 moves zbus to 6.6.0 (open,
-  above).
+  `Handle::spawn` with the same reason. #94, #112 and #111 moved to zbus 6 on 2026-12-17; #116
+  moves when it next merges #77. Dependabot's #447 moves zbus to 6.6.0 (open, above).
 - A read-only file system (`EROFS`) is `Io` in both `FileError` and `AutostartError`; if it should
   be `Refused`, both crates change together.
+- The build guard on Linux (WP0's `eileen-buildguard`, which every `cargo xtask` build on WP10's
+  machine runs under; `wp10/neutral-crate-findings`): `disk.rs`'s `free_disk_bytes` is a
+  `const fn` that answers `None` off Windows, macOS too, so the 20 GB free-disk rule
+  (`MIN_FREE_DISK_GB`) never refuses a build there, and the crate's dependencies (std and
+  `windows-sys`, BUILD.md section 3.1) give it no `statvfs` without an amendment;
+  `memory.rs`'s Linux `sample` settles its interval before reading `/proc/meminfo` and
+  `/proc/vmstat`, either of which can fail, so after a failed reading the next one divides every
+  major fault since the last good reading by the time since the failed one and overstates
+  paging; and each major fault counts as one 4 KB page (the overcommit record below), which
+  understates paging on a kernel with 16 KB or 64 KB pages, as `LinuxSystemMemory` does. Each is
+  an amendment to WP0's crate, the last with `eileen-shell-linux`'s change.
 - The blocking-pool spawn forms: #84's follow-up is an amendment that bans them too, once it
   settles the `-linux` crates' calls, the pool seams `LinuxApps::reading_files_on` and
   `Opener::checking_files_on` and the test helpers that hold blocking threads
@@ -1207,7 +1243,7 @@ below).
     on `eileen-dbus-linux`'s private bus, the crate's fixture machines or folders of the test's
     own, and each suite also runs on `eileen-platform`'s fake, `SecretStore`'s on that alone
     (Missing, below), where what the fakes and the traits' docs lack is WP0's or WP2's to settle
-    (CS1 to CS18, Findings for other packages):
+    (CS1 to CS20, Findings for other packages):
     - `MediaSessions` (#299, `eileen-apps-linux::it::mpris::conformance`): `LinuxMedia` keeps all
       7 cases; `FakeMediaSessions` keeps 6 and breaks one (CS1).
     - `ShellHost` (`eileen-shell-linux::it::conformance::linux`), its toasts, keep-awake and lock
@@ -1305,13 +1341,13 @@ below).
     `PathProbe`'s hard link case, broken on Linux until WP2 settles CS10, and the lane's cases
     that need a held read or a mount of its own making; and the thumbnail held past its deadline,
     on every stage (CS13).
-  - Advanced by: `wp10/path-probe-handler`, which serves `handler` and turns its four
-    `PathProbe` cases on, kept on CI's stage and expected kept on the desktop lane's (Passes,
-    above); `wp10/secret-store-suite`, the `SecretStore` suite on its fake, whose Linux stage
-    #111 adds when it next merges `main`; `wp10/shell-physical-activity`, which sends physical
-    activity and turns its `ShellHost` case on, kept on CI's stage and unchecked on the desktop
-    lane's (Passes, above); and #111 (draft) for `SecretStore`, which waits for the owner's
-    answer.
+  - Advanced by: #111 (draft) for `SecretStore`, which waits for the owner's answer, and adds the
+    Linux stage of `SecretStore`'s suite when it next merges `main`. (#460, which serves
+    `handler` and turned its four `PathProbe` cases on, merged on 2026-12-17 as 55ed3fa; Passes,
+    above, keeps them. #513, `wp10/secret-store-suite`, the `SecretStore` suite on its fake, and
+    #514, `wp10/shell-physical-activity`, which sends physical activity and turned its
+    `ShellHost` case on, kept on CI's stage and unchecked on the desktop lane's, merged on
+    2026-12-18; Passes and Missing, above, keep them.)
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
   - Passes: nothing of the slice. On `main` are pieces of it, each tested in `logic-linux` (run
     50107321285) and none composed into a process yet: `register_audio_thread` through RealtimeKit (#90,
@@ -1334,11 +1370,11 @@ below).
     packages), a check of the tray and the shortcuts against GNOME 50, and slice S1 itself, which
     has not passed on any OS (WP2's acceptance 1).
   - Advanced by: the drafts #94 and #112 (`Grounding` and `Automation` on AT-SPI2),
-    `wp10/path-probe-handler` (`LinuxPathProbe::handler`, the default application of a file's
-    extension, on which `apps_open_path`'s `runs_code` rests, tested over fixture XDG folders,
-    `eileen-shell-linux::it::handlers`, ten tests, and by the `paths::mime`, `paths::handler` and
-    `paths::entry` unit and property tests) and the amendment #457 (the shell in `eileen run`),
-    none of which makes the slice pass.
+    #460 (merged on 2026-12-17 as 55ed3fa: `LinuxPathProbe::handler`, the default application of
+    a file's extension, on which `apps_open_path`'s `runs_code` rests, tested over fixture XDG
+    folders, `eileen-shell-linux::it::handlers`, ten tests, and by the `paths::mime`,
+    `paths::handler` and `paths::entry` unit and property tests) and the amendment #457 (the
+    shell in `eileen run`), none of which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17 (#350), and
     replay their corpora on Linux in `logic-linux`, all in run 50107321285. The three the item names:
@@ -1615,12 +1651,16 @@ opened with one, where the app is gone (`NotFound`). Two more are WP0's:
 
 The `SystemMemory` and `MachineProbe` suites (`wp10/conformance-machine`) found no case that a
 backend or a fake breaks: CS7 and CS8 are what the two traits' docs leave open, which the cases
-step around and cite.
+step around and cite. CS19 is a third such point, and CS20 one of the machine's identity, which
+no case can see; both are WP0's, from reading the neutral crates (`wp10/neutral-crate-findings`),
+and CS17 and CS18 are #511's and #513's. CS20 is with CS17, the other `MachineIdentity` point,
+below, since #511 merged first.
 
 | Finding | What the suites found | Suggested |
 |---|---|---|
 | CS7 | `MemoryPressure::paging_kb_s` is "the hard-fault paging rate over the last 30 s", but the runtime's sampler takes a sample every 5 s and averages its own 30 s windows from them (`eileen-runtime`'s `sampler`), and `LinuxSystemMemory` and `MacSystemMemory` give the rate since the sample before. And `paging_limit_kb_s`, "the effective `memory.max_paging_kb_s`", is the runtime's, which the sampler sets over whatever the implementation gave, though neither the field's doc nor `SystemMemory::sample`'s says so | `paging_kb_s`'s doc says what one sample covers, and `SystemMemory::sample`'s that `paging_limit_kb_s` is left to the runtime. Until then the paging case samples 30 s apart, where both readings agree, and no case checks the limit |
 | CS8 | `MachineFacts::degraded`, "The facts that could not be read: unknown, never reported as zero", sets no form for an entry and no value for the field it names: `LinuxMachineProbe` starts each entry with the fact's name ("commit limit: ...") and leaves the field 0. And `MachineProbe::load` takes no deadline, though its power state can wait on a battery's `status`, which runs the embedded controller's ACPI methods; `LinuxMachineProbe` bounds it at `eileen-dbus-linux`'s `DEFAULT_DEADLINE` itself | `degraded`'s doc says how an entry names its fact and what the field holds meanwhile; `load` takes the caller's `Deadline` as `facts` does, or its doc says the implementation bounds it. Until then the degraded case takes an entry to name a fact when it holds the fact's name, and no case holds `load` |
+| CS19 | `MachineProbe::load` is "CPU busy percent since the last call (`GetSystemTimes` deltas)", which leaves the first call's span open: `LinuxMachineProbe` gives the share since boot, from `/proc/stat`'s counters with nothing before them, and `MacMachineProbe` the share since the probe was made, since `MacMachineProbe::new` primes its ticks | The doc says what the first call covers: the time since the probe was made, as on macOS, which keeps a probe made long after boot from giving the boot's average as the load, or no reading at all. Until then the busy-share case makes a first call that the next counts from and judges the later ones alone, and the other load case judges the first only as a percent from 0 to 100 |
 
 On `FakeSystemMemory`, which gives back the samples a test queues, the stage stands in for an OS
 and queues the sample its state gives, and on `FakeMachineProbe` it sets the load, the power state
@@ -1670,11 +1710,13 @@ CS9 (#466), CS10 to CS12 (#479) and CS13 and CS14 (#487).
 
 The `MachineIdentity` suite (`wp10/identity-suite`) found no case that `FileMachineIdentity` or
 the fake breaks. CS17 is what the trait's doc and the fake leave the cases to step around, and is
-WP0's, whose trait, fake and `machine` module they are:
+WP0's, whose trait, fake and `machine` module they are. CS20, from reading the neutral crates
+(`wp10/neutral-crate-findings`), is WP0's too, a transient id that no case can see:
 
 | Finding | What the suite found | Suggested |
 |---|---|---|
 | CS17 | `MachineIdentity::os_machine_id`'s doc, "The id, or `None` when the OS has no usable one", says neither what form an id takes nor which ids are unusable: `FileMachineIdentity` answers `normalise_os_id`'s form, 32 lower-case hex digits, and `None` for an `uninitialized`, empty or all-zero file and where both files are missing, and `MacMachineIdentity` the same form, and `None` for an all-zero UUID, but nothing asks it of another implementation. Nor does the doc say that a store that cannot be read is an error, never `None`, which would give the install-id-only hash and change the machine's hash silently; `FileMachineIdentity` answers an error there (`machine.rs`: "a real read failure, which the runtime reports instead of silently changing the machine's hash"), and `FakeMachineIdentity` has no error to answer, so neither the suite nor a caller's test can give it a read that fails | The doc says that an id comes in `normalise_os_id`'s form, that an id `normalise_os_id` rejects counts as none, and that a store that cannot be read answers an error, never `None`; the fake can be set to answer an error. Until then the unreadable store's case is unchecked on the fake, with `FIXME(CS17)`, and Linux's stage checks the form and the unusable ids as properties of `FileMachineIdentity`, not as the trait's rules |
+| CS20 | `FileMachineIdentity` (`machine.rs`) answers the id in `etc/machine-id`, then in `var/lib/dbus/machine-id`, whatever the file is. Where `/etc` is read-only at boot and its `machine-id` empty, systemd bind-mounts a temporary file with the id over it ([machine-id(5)](https://man7.org/linux/man-pages/man5/machine-id.5.html)), on a memory file system such as tmpfs, and commits the id to disk only once `/etc` turns writable ([systemd-machine-id-commit.service(8)](https://man7.org/linux/man-pages/man8/systemd-machine-id-commit.service.8.html)). On an image whose `/etc` stays read-only, a stateless or kiosk image, the id is new at each boot unless systemd took it from a stable source, such as a virtual machine's DMI product UUID. `normalise_os_id` takes it as usable, so `machine_hash` changes at each boot and the fleet sees a new machine. #511's reads all come within one boot, so no case sees it | `FileMachineIdentity` takes an id read from an `etc/machine-id` that is a mount point of its own on a memory file system as none, so the hash falls back to the salt and the install id, which persist (a sandbox's bind mount of the host's file, as Flatpak makes, comes from the host's disk and stays usable); or the trait's doc says that a transient id counts as none, and each OS's form finds its own. Until then such a machine's hash changes at each boot |
 
 The `SecretStore` suite (`wp10/secret-store-suite`) runs on `FakeSecretStore` alone, since no
 Linux store is on `main` (#111 builds one), and found no case the fake breaks. CS18 is what the
@@ -1825,6 +1867,100 @@ Eileen sends no synthetic input on Linux yet, so nothing misreads it today. `Lin
     physical input (section 2.6, WP5's, with its Linux backend WP10's) needs a source on Linux
     that tells its own injected events apart, such as passing over the activity that comes
     while it sends, before it rests on this one.
+
+From reading where Linux lags in other packages' neutral crates, on `main` at 37c1f94
+(`wp10/neutral-crate-findings`): seven more, each with what it asks of whom and what holds until
+then. Points 19 and 20, above, are #510's and #514's; the runtime's placing and classing of
+paths is under #443, above, and the build guard under Still open.
+
+21. **The brain's allowlist names Windows' variables alone** (WP3). `BRAIN_ALLOWLIST`
+    (`eileen-harness`'s `session/env.rs`), the variables section 2.12 lets a session with no
+    shell keep (the brain, the librarian, the model-alias probe), holds `SystemRoot`,
+    `USERPROFILE`, `APPDATA` and thirteen more of Windows' names, of which a Linux session has
+    only `PATH`, so a brain there starts with no `HOME`. The claude CLI keeps its sign-in under
+    `$HOME/.claude` on Linux, so L2's one brain answer (acceptance 3) cannot rest on that
+    session: whether the CLI then finds the home folder from the account's passwd entry is not
+    measured. Asked of WP3 and the owner: a list for hosts whose variable names keep their case,
+    which the amendment #512 (`wp10/brain-env-unix`, open, above) proposes with section 2.12's
+    text. Until it merges, a brain on Linux gets `PATH` and Eileen's own variables alone.
+22. **An audio boost that does nothing off Windows** (WP4). `eileen_supervisor::qos`'s
+    `boost_audio_thread` joins the calling thread to MMCSS on Windows, and off Windows returns
+    `Ok` with an `AudioBoost` that does nothing, as its doc says, and logs nothing, so an audio
+    thread registered through it on Linux would run at its normal priority with no sign of it.
+    Linux's registration is `AudioEndpoints::register_audio_thread`, which
+    `eileen-audio-linux`'s `LinuxAudioEndpoints` serves through RealtimeKit (#90, the
+    RealtimeKit record below) and `eileen-audio-win` answers `Unavailable` until it is built.
+    Asked of WP4: register the audio threads through `AudioEndpoints::register_audio_thread` on
+    every OS, which BUILD.md section 3.1 gives `eileen-audio` through a Linux target table, not
+    yet in its `Cargo.toml`. Nothing calls either yet, so until then no thread runs without its
+    priority.
+23. **Linux's code-running files in `apps_open_path`** (WP6). `eileen-apps`' `open.rs` holds
+    section 2.7's extensions and Windows' package and launcher types in `RUNS_CODE_EXTENSIONS`
+    (`exe` to `appxbundle`, with `js`, `jar` and `py`), Windows' shells and script hosts in
+    `INTERPRETERS` (`powershell`, `cmd`, `wscript`, `mshta`, with `bash`, `sh`, `zsh`, `node`
+    and any name that starts `python`), and in `NEVER_ALLOWED` schemes of Windows' own
+    (`ms-msdt`, `search-ms`, `ms-appinstaller`) or of every OS. None of Linux's own is there:
+    no `sh`, `desktop`, `appimage`, `run`, `deb`, `rpm`, `flatpakref` or `snap` file, no `perl`,
+    `ruby`, `env`, `dash`, `fish` or `pkexec`, and none of the GVfs schemes that reach files as
+    `smb` does (`sftp`, `dav`, `davs`, `nfs`, `admin`). It does not matter yet: no Linux path
+    classifies (#443, above), and `open_path_tier` gives a path with no usable fact tier 2, HUD
+    only, whatever its name. Asked of WP6, before Linux paths classify: the Linux entries, or a
+    list per OS, beside point 9's executable bit, which no extension shows. Until then a Linux
+    file that runs code would open at tier 1 once its path classifies as a document.
+24. **Crash capture on Linux** (WP2). `eileen-crash` and `eileen-guard` are stubs on every OS,
+    with `crash-handler` and `minidumper` under their Windows target tables alone (check 15).
+    Both serve Linux (`crash-handler` 0.8.1, and `minidumper` 0.11.0 through `minidump-writer`
+    0.13.0, all in the lock), so beyond an amendment of section 4.1 and check 15 that lists them
+    under a Linux target table too, a Linux form needs three things. A dump: `minidump-writer`
+    reads a crashed process through `ptrace`, which Ubuntu's Yama scope 1 allows only to an
+    ancestor or to the process the target names, and `crash-handler` names one with
+    `prctl(PR_SET_PTRACER)` as it hands a crash on, any process of the user's
+    (`PR_SET_PTRACER_ANY`) unless `CrashHandler::set_ptracer` is given the guard's pid, as it
+    should be. A hang dump: a core that has not crashed must name the guard at start, since the
+    guard is no ancestor of the core it watches until it restarts one (rustix's
+    `process::set_ptracer`, its `process` feature, with no unsafe code, a dependency section 3.1
+    does not give `eileen-crash` yet). The socket: `minidumper` takes a path or, on Linux, an
+    abstract name (`SocketName::Abstract`), which LINUX.md section 5 rules out for the `ipc`
+    module, since no file mode guards one, so the guard's server listens at a path under
+    `$XDG_RUNTIME_DIR/eileen/`, the sockets' folder of mode 0700. Asked of WP2, as a plan for
+    when it builds the two; nothing waits on it until then.
+25. **Linux's apps and reserved chords in the desktop server's rules** (WP5).
+    `eileen-desktop`'s `app-categories.toml` names apps by process, package and window class as
+    Windows has them: an app whose process name is the same on Linux matches there too
+    (`firefox`, `thunderbird`, `kitty`, `alacritty`; `.exe` is optional), but no Linux-only app
+    does: no terminal such as GNOME Terminal (`gnome-terminal-server`), Ptyxis, GNOME Console
+    (`kgx`) or Konsole, no system tool such as System Monitor, dconf Editor or Passwords and Keys,
+    no mail app such as Evolution or Geary. `keys.rs`' `SYSTEM_COMBOS` holds the chords Windows
+    reserves (Win+L, Win+R, Win+X, Ctrl+Shift+Esc, Win+Ctrl+Shift+B, Ctrl+Alt+Del and End);
+    GNOME's Alt+F2, its Run a Command dialog, and Ctrl+Alt+T, which opens a terminal, are not
+    among them. Asked of WP5, before `eileen-desktop-linux` serves `Automation` (#112, draft):
+    the Linux entries, or the file and the list per OS. Until then input to a Linux-only
+    terminal or system tool is tiered as any app's, where section 2.6 makes it tier 2, and
+    Alt+F2 is an ordinary chord.
+26. **The machine profile's opens** (WP2). `eileen-runtime`'s `machine/bench.rs` opens the model
+    file `DiskRead` reads (`disk_read`) and the benchmarks file (`merge_into`, under the
+    benchmarks lock) with `File::open`, and no look at the file's type first. On Linux and macOS
+    a FIFO at either path holds the open until a writer comes, with no deadline: the profile's
+    `machine.work` step waits on the blocking pool past the `stop` flag, which only the read
+    checks; every later piece of machine work waits for it ("a piece of machine work is slow;
+    the next waits for it"); and `merge_into` keeps the lock, so no other writer adds results.
+    `cli/machine.rs`'s `read`, which `eileen doctor machine` uses, checks
+    `metadata(path).is_file()` first, which leaves only the race between that check and the
+    open. Asked of WP2: open with `O_NONBLOCK` and check the opened file's type, as WP10's
+    readers of desktop entries do, in all three. Until then a FIFO at one of those paths stalls
+    the machine profile on Unix; Windows keeps its named pipes apart from files.
+27. **The desktop contracts' bare element indexes** (WP0, WP5). In
+    `crates/eileen-contracts/src/tools/desktop.rs`, `desktop_insert_text`'s
+    `InsertTarget::Element { hwnd, element }` and `DesktopSetValue`'s `element` are each "The
+    element's index", and `DesktopTypeText`'s optional `element` is "The element to focus
+    first". None says what it indexes or how to find the element again, where
+    `DesktopClickElement`'s `element` is "The element's index from `desktop_tree`", with a
+    `selector` for when the index moved, and section 3.3.9 gives follow-up calls a
+    `snapshot_id`, which the contracts do not carry yet. So no implementation on any OS,
+    Windows' included, knows which element those three name: this is no Linux gap. Asked of
+    WP0, whose contracts they are, and WP5, whose tools: for every desktop contract that takes
+    an element, the index's source, as the click's names it, and a selector or a snapshot id.
+    Until then those targets cannot be served alike on two OSes.
 
 ## Surprises
 
