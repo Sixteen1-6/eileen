@@ -468,6 +468,37 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   fast as the kernel copied, all of it; the message is 2 MiB, about ten times a socket's default
   send buffer, and the next call writes its rest within a deadline of 20 s. Each passed 1,000 runs
   with every core of this machine busy. It advances none of BUILD.md 6.12's acceptance items.
+- `wp10/largest-process-tie` (fix): `LinuxSystemMemory`'s largest process is chosen apart from
+  the `/proc` read, by `largest_outside` over the parsed statuses: the most `VmRSS` outside
+  Eileen's tree, a status with no `VmRSS` (a kernel thread's) skipped, and a tie to the lower pid,
+  as `eileen-shell-mac`'s `largest_outside` (#406) gives it, where `max_by_key` over the pids in
+  ascending order gave it to the highest. Linux's answer was deterministic before, so no sample
+  was wrong; the two OSes now agree. It needs no guard for a process that is its own parent, as
+  the macOS scan has: `/proc` never lists pid 0, and the walk adds each pid to the tree once. No
+  fixture holds a tie (`intel-hybrid-laptop.tree`'s `VmRSS` lines all differ), so the fixture
+  sample and the `SystemMemory` suite's fixture stage name the same processes. Unit tests on
+  plain data, named as the macOS crate's are:
+  `eileen-shell-linux::pressure::tests::a_tie_goes_to_the_lower_pid_and_nothing_left_is_none`,
+  `eileen_and_everything_it_started_are_left_out` (Eileen itself the biggest, a grandchild and a
+  wrapped pid among them) and
+  `a_status_with_no_vmrss_is_skipped`. It advances none of BUILD.md 6.12's acceptance items, and
+  keeps acceptance 1's fixture sample
+  (`eileen-shell-linux::it::memory::a_sample_reads_available_memory_headroom_paging_and_the_largest_other_process`)
+  passing unchanged.
+- `wp10/identity-suite` (feature): the conformance suite of `MachineIdentity`, the one trait Linux
+  serves with no suite, whose Linux form is WP0's `FileMachineIdentity` (#73, D74): two cases from
+  the trait's doc, every read the same id, and a store that cannot be read an error, never `None`,
+  which would change the machine hash silently. `FakeMachineIdentity` keeps the first and leaves
+  the second unchecked, since it has no error to answer (CS17); `FileMachineIdentity`, over
+  machine-id files under a root of each test's own, keeps both, a folder at `etc/machine-id`
+  failing the read with `IsADirectory`, root's too, and two Linux properties of it that are no
+  rules of the trait are checked beside them: an id comes back in `normalise_os_id`'s form, and
+  no usable id (`uninitialized`, empty, all zeros, both files missing) answers `Ok(None)`. A live
+  test reads this machine's id, normalised and the same on a second read, never showing it, and
+  passes where neither file exists; another builds `FileMachineIdentity`, `LinuxSystemMemory` and
+  `LinuxMachineProbe` each into an `Arc<dyn Trait>`, as `eileen-shell-mac`'s
+  `each_serves_its_trait` does. It finds no bug, records CS17 and advances BUILD.md 6.12
+  acceptance 2, which stays partial (Acceptance records, below).
 - `wp10/secret-store-suite` (feature): the conformance suite of `SecretStore`
   (`tests/conformance/secret_store.rs` in `eileen-shell-linux`, on a `SecretStage`), ten cases
   from the trait's docs (a value set is got back, `set` replaces it, each name keeps its own,
@@ -645,10 +676,11 @@ is WP10's work; each item says what it changes for WP10's files or plans:
   `core_io`, `desktop`, `ids`, `jobs`, `machine`, `ports` and `tools`); `eileen-platform` is as
   37c42dc had it.
 - #374, #396 and #406 (WP13's, as 1b75651, 790acbb and 72b569f): `eileen-shell-mac`, which serves
-  `SystemMemory`, the machine id and `MachineProbe` on macOS as `eileen-shell-linux` does on
-  Linux, and which nothing calls yet. It runs none of the conformance suites, which live in the
-  `-linux` crates' tests until CS4's amendment moves them into `eileen-platform` (Decisions to
-  record).
+  `SystemMemory`, the machine id and `MachineProbe` on macOS, and which nothing calls yet. On
+  Linux `eileen-shell-linux` serves the first and the last; Linux's machine id is
+  `FileMachineIdentity` in `eileen-platform` (#73, D74), which `eileen-shell-linux` does not
+  serve. It runs none of the conformance suites, which live in the `-linux` crates' tests until
+  CS4's amendment moves them into `eileen-platform` (Decisions to record).
 
 Open on 2026-12-17, as GitHub lists them that day, with what each waits for and whose call it is.
 None has a review yet. Since #258 a pull request into `main` merges through Mergify's queue, which
@@ -1087,7 +1119,9 @@ Not started yet:
 - the Linux stage of `SecretStore`'s conformance suite, which runs on its fake alone since
   `wp10/secret-store-suite` and comes with `LinuxSecretStore` (#111, which waits for the owner's
   answer), as the suites of `MediaSessions`, `ShellHost`, `SystemMemory`, `MachineProbe`, `Apps`,
-  `RecentSources` and `PathProbe` run on theirs (LINUX.md section 6; `PathProbe`'s since #479);
+  `RecentSources`, `PathProbe` and `MachineIdentity` run on theirs (LINUX.md section 6;
+  `PathProbe`'s since #479, `MachineIdentity`'s on `FileMachineIdentity` since
+  `wp10/identity-suite`);
 - the default audio endpoints, which wait for L2's audio-server client (the owner's choice of
   crate), and `SystemVolume` in `eileen-desktop-linux`;
 - wiring `eileen-desktop-linux` and `eileen-audio-linux` into their processes, which waits for
@@ -1141,8 +1175,9 @@ below).
   - Passes, against fake services in CI: every L1 backend but `SecretStore` runs its trait's
     conformance suite (LINUX.md section 6) in `logic-linux` (run 50107321285), over fake services
     on `eileen-dbus-linux`'s private bus, the crate's fixture machines or folders of the test's
-    own, and each suite also runs on `eileen-platform`'s fake, where what the fakes and the
-    traits' docs lack is WP0's or WP2's to settle (CS1 to CS16, Findings for other packages):
+    own, and each suite also runs on `eileen-platform`'s fake, `SecretStore`'s on that alone
+    (Missing, below), where what the fakes and the traits' docs lack is WP0's or WP2's to settle
+    (CS1 to CS18, Findings for other packages):
     - `MediaSessions` (#299, `eileen-apps-linux::it::mpris::conformance`): `LinuxMedia` keeps all
       7 cases; `FakeMediaSessions` keeps 6 and breaks one (CS1).
     - `ShellHost` (`eileen-shell-linux::it::conformance::linux`), its toasts, keep-awake and lock
@@ -1183,6 +1218,17 @@ below).
       folders of the stage's own in which it registers a file type as a desktop installs one.
       `FakePathProbe`, with Windows' paths, keeps 20, the two mount cases unchecked, since it
       answers by the path alone.
+    - `MachineIdentity` (`wp10/identity-suite`, the suite
+      `tests/conformance/machine_identity.rs` with its stages
+      `eileen-shell-linux::it::conformance::identity::fake` and
+      `eileen-shell-linux::it::conformance::identity::linux`), whose Linux form is WP0's
+      `FileMachineIdentity` (#73, D74), over machine-id files under a root of each test's own:
+      `FileMachineIdentity` keeps both cases, and the stage's two Linux properties of it, an id in
+      `normalise_os_id`'s form and `Ok(None)` for no usable id, hold; `FakeMachineIdentity` keeps
+      1 of 2, the unreadable store unchecked, since the fake has no error to answer (CS17). No
+      desktop lane stage runs it, since no test may change a machine's own machine-id files; the
+      live read of the runner's (`eileen-shell-linux::it::live::this_machine_has_one_id_in_normalised_form`)
+      runs in both lanes.
   - Passes, against the real services on Ubuntu 26.04.1, in the desktop lane:
     - `LinuxMedia` against mpv (5 of 7 kept, a player that quits and the record of its calls
       unchecked) and `LinuxShell`'s toasts, keep-awake and lock against notification-daemon,
@@ -1587,6 +1633,14 @@ CS9 (#466), CS10 to CS12 (#479) and CS13 and CS14 (#487).
 | CS15 | `FakeShellHost` records each hotkey and gives a test no way to read one or to press its chord, and refuses only a chord registered through itself, so on the fake no case can show a hotkey heard, nor one refused for a chord another app owns. `ShellHost` itself hands no press to anyone: no method takes a sink for it (Still open, above), so a stage reads a press where its implementation reports it, `LinuxShell::with_events` on Linux | The fake takes a press of a chord from a test and reports the hotkey's id to a sink the test reads, and takes a chord as another app's; the trait says where a press goes. Until then the two hotkey cases and the input watch's case that presses a chord are unchecked on the fake, with `FIXME(CS15)` |
 | CS16 | `register_hotkey` "fails if another app owns the chord", which no Linux desktop lets it do: the `GlobalShortcuts` portal settles a clash in its dialog and tells the app nothing, so `LinuxShell` answers `Ok` (LINUX.md section 4) | The doc says that a desktop which settles a clash itself answers `Ok`, the user's choice reaching the implementation's own report of what is bound (`LinuxShellEvent::ShortcutsBound` on Linux). Until then the case is unchecked on both Linux stages, with `FIXME(CS16)` |
 
+The `MachineIdentity` suite (`wp10/identity-suite`) found no case that `FileMachineIdentity` or
+the fake breaks. CS17 is what the trait's doc and the fake leave the cases to step around, and is
+WP0's, whose trait, fake and `machine` module they are:
+
+| Finding | What the suite found | Suggested |
+|---|---|---|
+| CS17 | `MachineIdentity::os_machine_id`'s doc, "The id, or `None` when the OS has no usable one", says neither what form an id takes nor which ids are unusable: `FileMachineIdentity` answers `normalise_os_id`'s form, 32 lower-case hex digits, and `None` for an `uninitialized`, empty or all-zero file and where both files are missing, and `MacMachineIdentity` the same form, and `None` for an all-zero UUID, but nothing asks it of another implementation. Nor does the doc say that a store that cannot be read is an error, never `None`, which would give the install-id-only hash and change the machine's hash silently; `FileMachineIdentity` answers an error there (`machine.rs`: "a real read failure, which the runtime reports instead of silently changing the machine's hash"), and `FakeMachineIdentity` has no error to answer, so neither the suite nor a caller's test can give it a read that fails | The doc says that an id comes in `normalise_os_id`'s form, that an id `normalise_os_id` rejects counts as none, and that a store that cannot be read answers an error, never `None`; the fake can be set to answer an error. Until then the unreadable store's case is unchecked on the fake, with `FIXME(CS17)`, and Linux's stage checks the form and the unusable ids as properties of `FileMachineIdentity`, not as the trait's rules |
+
 The `SecretStore` suite (`wp10/secret-store-suite`) runs on `FakeSecretStore` alone, since no
 Linux store is on `main` (#111 builds one), and found no case the fake breaks. CS18 is what the
 trait's docs and the fake leave the cases to step around, WP0's; it takes the number after
@@ -1708,6 +1762,15 @@ see to a model, as the tag block it drops does.
     `eileen-platform`, WP0's, by amendment. Until then each backend decides, and Linux's choice
     is in its module doc, bounded at 256 characters because a Windows package's display name
     holds at most that many (the app manifest's `uap:VisualElements`).
+
+For WP13, from giving Linux's largest-process tie to the lower pid (`wp10/largest-process-tie`):
+`eileen-shell-mac`'s `eileen_and_everything_it_started_are_left_out` (`processes.rs`) gives
+`eileen` 300 MB, less than `Safari`'s 1500, so the test still passes if the scan counts Eileen's
+own pid and leaves out only its children. Linux's test of the same name had the same gap, found
+in review, and now gives `eileen` the most resident memory outside its tree.
+
+19. **Make Eileen the biggest in the macOS tree test.** Giving `eileen` more than `Safari` (say
+    2000 MB) makes that test fail when Eileen itself is counted. WP13's to change.
 
 ## Surprises
 
