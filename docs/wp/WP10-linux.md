@@ -508,10 +508,10 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   the two helpers `eileen-dbus-linux` holds that are not D-Bus, and drops its aside that
   `eileen-desktop-win` serves `Apps` on Windows (Findings for other packages); LINUX.md section
   4's crate table and its `Apps` and `Grounding` rows say the same. No code: the wrapper and the
-  wiring follow (Planned, below). It advances BUILD.md 6.12 acceptance 3 (slice S1's one
-  fast-path command, such as "Open Premiere", needs the desktop process's app index and
-  `desktop_launch_app`, which no Linux crate was allowed to serve) by the plan alone; it closes
-  none.
+  wiring follow (Planned, below). It advances none of BUILD.md 6.12's four acceptance items:
+  slice S1's one fast-path command is "what time is it" (BUILD.md 6.4), which needs no app
+  index, so this is groundwork beyond S1 for L2's desktop backends, for section 1's E2 row
+  ("Open Premiere") and `desktop_launch_app` (2.6), which no Linux crate was allowed to serve.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1299,9 +1299,8 @@ below).
     `wp10/path-probe-handler` (`LinuxPathProbe::handler`, the default application of a file's
     extension, on which `apps_open_path`'s `runs_code` rests, tested over fixture XDG folders,
     `eileen-shell-linux::it::handlers`, ten tests, and by the `paths::mime`, `paths::handler` and
-    `paths::entry` unit and property tests), the amendment #457 (the shell in `eileen run`) and
-    the amendment `wp10/amend-desktop-apps-linux` (which crates serve the desktop process's
-    `Apps`, behind the fast path's "Open Premiere"), none of which makes the slice pass.
+    `paths::entry` unit and property tests) and the amendment #457 (the shell in `eileen run`),
+    none of which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17 (#350), and
     replay their corpora on Linux in `logic-linux`, all in run 50107321285. The three the item names:
@@ -1690,8 +1689,8 @@ which crate serves the desktop process's `Apps` on Windows. BUILD.md 3.1's note 
 `eileen-desktop-win`, and ARCHITECTURE.md's crate list and that crate's `AGENTS.md` put the app
 index there; but its crate doc lists no `Apps` and leaves launching to
 `eileen_supervisor::user_launch`, its row in 3.1 gives it no `eileen-supervisor`, through which
-section 2.6 launches every app, and the one `impl Apps` on `main` is `eileen-apps-win`'s
-`WinApps`, whose row may use `user_launch`. The amendment drops the note's aside and leaves
+section 2.6 launches every app, and the one Windows `impl Apps` on `main` is
+`eileen-apps-win`'s `WinApps`, whose row may use `user_launch`. The amendment drops the note's aside and leaves
 Windows as it is. If the desktop process takes `WinApps` under `eileen-desktop`'s Windows target
 table, the two OSes have one shape; if the index stays in `eileen-desktop-win`, its row, its
 crate doc and `WinApps`'s change instead, and Linux's split, which follows the crates as built,
