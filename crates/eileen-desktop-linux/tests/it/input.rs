@@ -42,7 +42,7 @@ struct FakeMonitor {
 #[zbus::interface(name = "org.gnome.Mutter.IdleMonitor")]
 impl FakeMonitor {
     async fn get_idletime(&self) -> u64 {
-        if let Answer::Silent = self.answer {
+        if matches!(self.answer, Answer::Silent) {
             std::future::pending::<()>().await;
         }
         self.idle_ms.load(Ordering::SeqCst)
