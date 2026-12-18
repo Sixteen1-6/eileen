@@ -1390,7 +1390,8 @@ below).
     under 200 ms on a real Ubuntu desktop, which neither WSL2, where they take about 1 ms
     (Measured, below), nor the hosted runner is.
   - Advanced by: #264, the amendment that runs the Linux tests on `ubuntu-24.04` too in the pull
-    request lane, whose last run, 49064588381 at 774cf80 (2026-12-13), passed them on both images.
+    request lane, whose last run, 50169465311 at its head 143dfdc (2026-12-17), passed them on both
+    images.
 - Acceptance 2 (L1), partial.
   - Passes, against fake services in CI: every L1 backend but `SecretStore` runs its trait's
     conformance suite (LINUX.md section 6) in `logic-linux` (run 50107321285), over fake services
@@ -1495,13 +1496,16 @@ below).
     `PathProbe`'s hard link case, broken on Linux until WP2 settles CS10, and the lane's cases
     that need a held read or a mount of its own making; and the thumbnail held past its deadline,
     on every stage (CS13).
-  - Advanced by: #111 (draft) for `SecretStore`, which waits for the owner's answer, and adds the
-    Linux stage of `SecretStore`'s suite when it next merges `main`. (#460, which serves
-    `handler` and turned its four `PathProbe` cases on, merged on 2026-12-17 as 55ed3fa; Passes,
-    above, keeps them. #513, `wp10/secret-store-suite`, the `SecretStore` suite on its fake, and
-    #514, `wp10/shell-physical-activity`, which sends physical activity and turned its
-    `ShellHost` case on, kept on CI's stage and unchecked on the desktop lane's, merged on
-    2026-12-18; Passes and Missing, above, keep them.)
+  - Advanced by: #111 (draft) for `SecretStore`, which waits for the owner's answer, and which
+    since it merged `main` at 356225a on 2026-12-18 holds the Linux stage of `SecretStore`'s suite
+    (`eileen-shell-linux::it::conformance::secret_store::linux`), where `LinuxSecretStore` over
+    the store's fake Secret Service keeps all 10 cases (CI run 50292809262 at fc85d7f). (#460,
+    which serves `handler` and turned its four `PathProbe` cases on, merged on 2026-12-17 as
+    55ed3fa; Passes, above, keeps them. #511, `wp10/identity-suite`, the `MachineIdentity` suite,
+    #513, `wp10/secret-store-suite`, the `SecretStore` suite on its fake, and #514,
+    `wp10/shell-physical-activity`, which sends physical activity and turned its `ShellHost` case
+    on, kept on CI's stage and unchecked on the desktop lane's, merged on 2026-12-18 as 96a140f,
+    242712c and 3476ba4; Passes and Missing, above, keep them.)
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
   - Passes: nothing of the slice. On `main` are pieces of it, each tested in `logic-linux` (run
     50107321285) and none composed into a process yet: `register_audio_thread` through RealtimeKit (#90,
@@ -1532,12 +1536,12 @@ below).
     #460 (merged on 2026-12-17 as 55ed3fa: `LinuxPathProbe::handler`, the default application of
     a file's extension, on which `apps_open_path`'s `runs_code` rests, tested over fixture XDG
     folders, `eileen-shell-linux::it::handlers`, ten tests, and by the `paths::mime`,
-    `paths::handler` and `paths::entry` unit and property tests), `wp10/desktop-input-idle`
-    (`LinuxInput`'s idle time, which section 2.6's `Show` and lease read, from GNOME's idle
-    monitor, tested against a fake monitor on the private bus, `eileen-desktop-linux::it::input`,
-    six tests), the amendment #457 (the shell in `eileen run`) and
-    `wp10/audio-server-proposal` (the audio-server client's proposal, which builds nothing),
-    none of which makes the slice pass.
+    `paths::handler` and `paths::entry` unit and property tests), #524 (merged on 2026-12-18 as
+    45d80cf: `LinuxInput`'s idle time, which section 2.6's `Show` and lease read, from GNOME's
+    idle monitor, tested against a fake monitor on the private bus,
+    `eileen-desktop-linux::it::input`, six tests), the amendment #457 (the shell in `eileen run`)
+    and #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
+    nothing), none of which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17 (#350), and
     replay their corpora on Linux in `logic-linux`, all in run 50107321285. The three the item names:
