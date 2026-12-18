@@ -760,9 +760,12 @@ and #510 (`wp10/largest-process-tie`), #511 (`wp10/identity-suite`), #513
   - #111 (`wp10/shell-secret-service`, draft, into `main`, free of conflicts with it): WP10's
     proposal, `SecretStore` over the Secret Service with a client of Eileen's own, on zbus 6
     since 2026-12-17: it merged `main` at 6abe75b, moved its client and fake to zbus 6 in
-    df204b7, and merged `main` again at 55ed3fa (head 8f8457a, whose CI run 50170436584 passed).
-    Three choices in it are the owner's: the `plain` session, never prompting, and keyring's
-    attributes for the items (the SecretStore record below).
+    df204b7, and merged `main` again at 55ed3fa and at 356225a, after #513. On #111 the
+    `SecretStore` suite's Linux stage (`eileen-shell-linux::it::conformance::secret_store::linux`)
+    runs its ten cases on `LinuxSecretStore` over the store's fake Secret Service and keeps all
+    ten, the refused call and the hung service included. Three choices in it are the owner's: the
+    `plain` session, never prompting, and keyring's attributes for the items (the SecretStore
+    record below).
   - #116 (`wp10/platform-deadlines-linux`, ready, into the owner's #77): `LinuxApps`,
     `LinuxRecent` and the Windows stubs moved to #77's signatures, which give the file reads the
     caller's `Deadline`. The owner's #77 (`wp0/platform-file-deadlines`, into `main`, which it
@@ -1182,8 +1185,8 @@ Not started yet:
   LINUX.md sections 5 and 7);
 - `Apps::main_window`, which answers `Unavailable` until L2 (`RecentSources::watch` and
   `thumbnail` are built, `wp10/recent-watch` and `wp10/recent-thumbnail`);
-- the Linux stage of `SecretStore`'s conformance suite, which runs on its fake alone since
-  `wp10/secret-store-suite` and comes with `LinuxSecretStore` (#111, which waits for the owner's
+- the Linux stage of `SecretStore`'s conformance suite on `main`, where it runs on its fake alone
+  since `wp10/secret-store-suite`; #111 has it with `LinuxSecretStore` (and waits for the owner's
   answer), as the suites of `MediaSessions`, `ShellHost`, `SystemMemory`, `MachineProbe`, `Apps`,
   `RecentSources`, `PathProbe` and `MachineIdentity` run on theirs (LINUX.md section 6;
   `PathProbe`'s since #479, `MachineIdentity`'s on `FileMachineIdentity` since
@@ -1326,10 +1329,12 @@ below).
     lane also runs CI's `LinuxRecent` stage again, whose six thumbnail cases give one kept and
     five unchecked there, since no program on the lane writes the thumbnail cache; it does not
     count here, since no input of the session's reaches it.
-  - Missing: `SecretStore` itself, which nothing serves on Linux and which waits for the owner's
-    answer on #111, and so its suite's Linux stage: since `wp10/secret-store-suite` the suite runs
-    on `FakeSecretStore` alone (`eileen-shell-linux::it::conformance::secret_store::fake`), which
-    keeps 8 of 10, the refused call (CS18) and the hung service unchecked; the real-service
+  - Missing: `SecretStore` itself, which nothing on `main` serves on Linux and which waits for the
+    owner's answer on #111, and so its suite's Linux stage there: on `main` the suite runs on
+    `FakeSecretStore` alone (`eileen-shell-linux::it::conformance::secret_store::fake`), which
+    keeps 8 of 10, the refused call (CS18) and the hung service unchecked, while on #111 its Linux
+    stage (`secret_store::linux`) keeps all 10 on `LinuxSecretStore` over the store's fake Secret
+    Service, and no stage runs them against the desktop lane's GNOME Keyring yet; the real-service
     half of `RecentSources`, which waits for an app on the lane that records openings through
     GTK's recent manager and a program that writes the freedesktop thumbnail cache; `ShellHost`'s
     tray, hotkeys and input watch against a real desktop, which wait for the attended Linux
@@ -1341,8 +1346,8 @@ below).
     `PathProbe`'s hard link case, broken on Linux until WP2 settles CS10, and the lane's cases
     that need a held read or a mount of its own making; and the thumbnail held past its deadline,
     on every stage (CS13).
-  - Advanced by: #111 (draft) for `SecretStore`, which waits for the owner's answer, and adds the
-    Linux stage of `SecretStore`'s suite when it next merges `main`. (#460, which serves
+  - Advanced by: #111 (draft) for `SecretStore`, which waits for the owner's answer and holds the
+    Linux stage of `SecretStore`'s suite, all 10 cases kept. (#460, which serves
     `handler` and turned its four `PathProbe` cases on, merged on 2026-12-17 as 55ed3fa; Passes,
     above, keeps them. #513, `wp10/secret-store-suite`, the `SecretStore` suite on its fake, and
     #514, `wp10/shell-physical-activity`, which sends physical activity and turned its
