@@ -4,7 +4,8 @@
 //! Windows treats `Path` and `PATH` as one variable, so there a session variable replaces every
 //! spelling of its name, while Linux keeps `http_proxy` and `HTTP_PROXY` apart and so does this
 //! module. A denylisted name is caught in any case on every host, because removing a variable
-//! named like a secret is never the wrong side to err on.
+//! named like a secret is never the wrong side to err on. The same rule picks the brain's
+//! allowlist: Windows' variables where names ignore case, the Unix ones where they keep it.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -21,7 +22,8 @@ pub(super) const HOOK_TOKEN: &str = "EILEEN_HOOK_TOKEN";
 /// The shim's token for the dispatcher pipe.
 pub(super) const SHIM_TOKEN: &str = "EILEEN_SHIM_TOKEN";
 
-/// What the brain's environment may hold besides the session's own variables (section 2.12).
+/// What the brain's environment may hold on Windows besides the session's own variables
+/// (section 2.12).
 pub const BRAIN_ALLOWLIST: [&str; 16] = [
     "SystemRoot",
     "SystemDrive",
@@ -39,6 +41,27 @@ pub const BRAIN_ALLOWLIST: [&str; 16] = [
     "NUMBER_OF_PROCESSORS",
     "PROCESSOR_ARCHITECTURE",
     "OS",
+];
+
+/// What the brain's environment may hold on Linux, and any host whose variable names keep their
+/// case, besides the session's own variables (section 2.12): the home folder, under which the
+/// CLI keeps its sign-in, the user's names, the locale, the temporary folder, the XDG base
+/// folders and `PATH`. `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `DISPLAY`,
+/// `WAYLAND_DISPLAY` and `SSH_AUTH_SOCK` stay out: they would reach the user's sockets, Eileen's
+/// among them, the session bus, the display servers and the SSH agent.
+pub const BRAIN_ALLOWLIST_UNIX: [&str; 12] = [
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TMPDIR",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_CACHE_HOME",
+    "PATH",
 ];
 
 /// What survives the worker denylist (section 2.12): the CLI finds Git Bash through the first,
@@ -80,14 +103,16 @@ pub struct HostEnv {
     /// seen. A worker's `PATH` when present; otherwise the user's own.
     pub registry_path: Option<String>,
     /// The brain's constructed `PATH`: the system folders, git and the claude install folder.
-    /// The brain's `PATH` when present; otherwise the user's own.
+    /// The brain's `PATH` when present; otherwise the user's own. Whoever builds the `HostEnv`
+    /// constructs it, on every host; the harness only uses it.
     pub brain_path: Option<String>,
     /// Toolchain folders the runtime found (`%USERPROFILE%\.cargo\bin`, Node, uv), put in front
     /// of a coding session's `PATH` when it lacks them.
     pub toolchain_dirs: Vec<String>,
     /// Whether the host treats variable names, and the folders in `PATH`, without regard to
-    /// ASCII case. The runtime sets it to `cfg!(windows)`; it is a field so both rules are
-    /// tested on every OS.
+    /// ASCII case. It also picks the brain's allowlist: [`BRAIN_ALLOWLIST`] when set,
+    /// [`BRAIN_ALLOWLIST_UNIX`] when not. The runtime sets it to `cfg!(windows)`; it is a field
+    /// so both rules, and both lists, are tested on every OS.
     pub names_ignore_case: bool,
 }
 
@@ -229,8 +254,10 @@ pub(crate) fn worker_env(kind: JobKind, host: &HostEnv) -> SessionEnv {
 
 fn brain_base(host: &HostEnv) -> SessionEnv {
     let mut env = SessionEnv::new(host.names_ignore_case);
+    let allowlist: &[&str] =
+        if host.names_ignore_case { &BRAIN_ALLOWLIST } else { &BRAIN_ALLOWLIST_UNIX };
     for (name, value) in &host.vars {
-        if BRAIN_ALLOWLIST.iter().any(|allowed| same_name(allowed, name, host.names_ignore_case)) {
+        if allowlist.iter().any(|allowed| same_name(allowed, name, host.names_ignore_case)) {
             env.set(name, value.clone());
         }
     }

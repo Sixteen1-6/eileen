@@ -886,6 +886,17 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   lock and `cargo fuzz run`, with `cargo xtask fuzz` not built yet. It advances BUILD.md 6.12
   acceptance 4 by local evidence for its three targets and the five others, which stays
   partial: a run on this machine is not the item's 10 minutes in `long.yml`.
+- `wp10/brain-env-unix` (amendment to WP3's `eileen-harness` and BUILD.md section 2.12): a
+  session with no shell (the brain, the librarian, the model-alias probe) on a host whose
+  variable names keep their case, Linux and macOS, starts with `BRAIN_ALLOWLIST_UNIX`: `HOME`,
+  under which the claude CLI keeps its sign-in, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `LC_CTYPE`,
+  `TMPDIR`, the four XDG base folders and `PATH`, and never `XDG_RUNTIME_DIR`,
+  `DBUS_SESSION_BUS_ADDRESS`, `DISPLAY`, `WAYLAND_DISPLAY` or `SSH_AUTH_SOCK`.
+  `HostEnv::names_ignore_case` picks the list, so both are tested on every OS, Windows' unchanged
+  (`eileen-harness::session::tests::brain_env`), and the owner-run
+  `eileen-harness::it::real_claude::the_cli_is_signed_in_under_the_brains_allowlist` asks `claude
+  auth status`, by its exit code, in the brain's environment. It advances acceptance 3 (L2's one
+  brain answer) by the brain's environment; it closes none.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
