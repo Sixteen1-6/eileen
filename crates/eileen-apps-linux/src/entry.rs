@@ -26,6 +26,10 @@ pub struct DesktopEntry {
     /// `Exec` as written, field codes (`%U`) included; `None` for an app started over D-Bus.
     /// A user's own entry can name their files, so it is personal.
     pub exec: Option<Personal<String>>,
+    /// `Icon`, which `Exec`'s `%i` passes to the app.
+    pub icon: Option<String>,
+    /// `Path`: the folder the app runs in, which may be under the user's home folder.
+    pub working_dir: Option<Personal<String>>,
     /// `Terminal`: the app runs in a terminal.
     pub terminal: bool,
     /// `DBusActivatable`: the app is started over D-Bus (`org.freedesktop.Application`).
@@ -40,6 +44,10 @@ pub struct DesktopEntry {
 
 /// What a file means for its desktop file ID.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one lives at a time, for the file just read, and its entry moves into the index"
+)]
 pub(crate) enum Meaning {
     /// An app to list.
     App(DesktopEntry),
@@ -61,6 +69,7 @@ pub(crate) fn interpret(
     let lines = file.group("Desktop Entry")?;
     let raw = |key: &str| lines.iter().find(|line| line.key == key && line.locale.is_none());
     let flag = |key: &str| raw(key).is_some_and(|line| line.raw.trim() == "true");
+    let text = |key: &str| raw(key).map(|line| unescape(&line.raw)).filter(|text| !text.is_empty());
     if flag("Hidden") {
         return Some(Meaning::Masked);
     }
@@ -69,7 +78,7 @@ pub(crate) fn interpret(
     }
     let name = localized(lines, "Name", &session.locales)
         .and_then(|value| app_name::clean(unescaped(value)))?;
-    let exec = raw("Exec").map(|line| unescape(&line.raw)).filter(|exec| !exec.is_empty());
+    let exec = text("Exec");
     let dbus_activatable = flag("DBusActivatable");
     if exec.is_none() && !dbus_activatable {
         return None;
@@ -85,6 +94,8 @@ pub(crate) fn interpret(
         generic_name: localized(lines, "GenericName", &session.locales).map(unescape),
         keywords: localized(lines, "Keywords", &session.locales).map(list).unwrap_or_default(),
         exec: exec.map(Personal::new),
+        icon: text("Icon"),
+        working_dir: text("Path").map(Personal::new),
         terminal: flag("Terminal"),
         dbus_activatable,
         startup_wm_class: raw("StartupWMClass").map(|line| unescape(&line.raw)),
@@ -121,6 +132,6 @@ fn try_exec_found(line: Option<&Line>, session: &Session) -> bool {
 }
 
 /// A regular file with an execute bit.
-fn is_executable(path: &Path) -> bool {
+pub(crate) fn is_executable(path: &Path) -> bool {
     path.metadata().is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
 }

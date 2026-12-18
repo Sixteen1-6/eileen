@@ -73,11 +73,12 @@
 //! path is. The trait names the app by its `AppEntry`, whose indexed entry
 //! [`entry_for`](crate::entry_for) finds.
 //!
-//! An app that is not D-Bus activatable starts from its `Exec` line, which needs
-//! `eileen_supervisor::user_launch` (docs/LINUX.md section 5), so these calls answer
-//! `Unavailable` for it. So does opening a file with a packaged app: a sandboxed app reads files
-//! through the document portal, which the `Exec` line's file forwarding arranges and a plain
-//! `Open` does not.
+//! An app that is not D-Bus activatable starts from its `Exec` line, which
+//! [`LinuxApps`](crate::LinuxApps) asks the user's systemd manager to run (the `launch` module),
+//! so these calls answer `Unavailable` for it; opening a file with one waits for that route to
+//! take files. So does opening a file with a packaged app: a sandboxed app reads files through
+//! the document portal, which the `Exec` line's file forwarding arranges and a plain `Open` does
+//! not.
 //!
 //! # Errors
 //!
@@ -268,7 +269,7 @@ impl Opener {
 
     /// Opens a file or folder with `app` (`Apps::open_path` with an app) through the app's
     /// `Open`, when the app is D-Bus activatable and not packaged; any other app is
-    /// [`DbusError::Unavailable`], as it needs `eileen_supervisor::user_launch`. The path is
+    /// [`DbusError::Unavailable`] until the `launch` module's route takes files. The path is
     /// checked as [`Self::open_path`] checks it, but not opened: the app opens it. The check is
     /// bounded as the call is, by the connection's method timeout ([`METHOD_TIMEOUT`] when it
     /// has none), its wait for a thread included; past it, [`OpenError::DeadlineExceeded`]
@@ -299,7 +300,8 @@ impl Opener {
 
     /// Starts a D-Bus-activatable app, or brings it forward when it runs already, and returns
     /// its process ID (`Apps::launch`). An app that is not D-Bus activatable is
-    /// [`DbusError::Unavailable`]: it needs `eileen_supervisor::user_launch`.
+    /// [`DbusError::Unavailable`] here: [`LinuxApps`](crate::LinuxApps) starts it through the
+    /// user's systemd manager instead.
     pub async fn launch(&self, app: &DesktopEntry) -> Result<u32, DbusError> {
         let address = address(app, "launching apps that are not D-Bus activatable")?;
         let body = (platform_data(),);
