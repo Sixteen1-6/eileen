@@ -1,4 +1,4 @@
-//! `Input` on Linux: `LinuxInput` through a bridge on the private bus, against a fake GNOME idle
+//! `Input` on Linux: `LinuxInput` on two private buses, against a fake GNOME idle
 //! monitor, and the methods this phase answers `Unavailable`. The test's thread calls the adapter
 //! as the desktop process does, blocking; the fake runs on a runtime of its own, whose workers
 //! serve it meanwhile. The bridge waits for its answer on the caller's thread in real time, where
@@ -30,10 +30,12 @@ enum Answer {
     Idle,
     /// Never answers.
     Silent,
+    /// Refuses the caller, as a GNOME Shell that keeps the monitor to the callers it allows would.
+    Denied,
 }
 
-/// A fake core monitor: `GetIdletime` answers the idle time the test sets, in milliseconds, or
-/// never answers.
+/// A fake core monitor: `GetIdletime` answers the idle time the test sets, in milliseconds, never
+/// answers, or refuses.
 struct FakeMonitor {
     answer: Answer,
     idle_ms: Arc<AtomicU64>,
@@ -41,11 +43,14 @@ struct FakeMonitor {
 
 #[zbus::interface(name = "org.gnome.Mutter.IdleMonitor")]
 impl FakeMonitor {
-    async fn get_idletime(&self) -> u64 {
-        if matches!(self.answer, Answer::Silent) {
-            std::future::pending::<()>().await;
+    async fn get_idletime(&self) -> zbus::fdo::Result<u64> {
+        match self.answer {
+            Answer::Idle => Ok(self.idle_ms.load(Ordering::SeqCst)),
+            Answer::Silent => std::future::pending().await,
+            Answer::Denied => {
+                Err(zbus::fdo::Error::AccessDenied("not an allowed caller".to_owned()))
+            }
         }
-        self.idle_ms.load(Ordering::SeqCst)
     }
 }
 
@@ -82,16 +87,34 @@ impl Drop for Monitor {
     }
 }
 
-/// `LinuxInput` on a bridge to `bus`, waiting the default deadline.
-fn input_on(bus: &PrivateBus) -> LinuxInput {
-    LinuxInput::new(Bridge::on_private_bus(bus).unwrap())
+/// A session bus and a system bus of their own, as on a desktop: only the session bus can serve
+/// the monitor, so a call that asked the system bus would find none.
+struct Buses {
+    session: PrivateBus,
+    system: PrivateBus,
+}
+
+impl Buses {
+    fn start() -> Self {
+        Self { session: PrivateBus::start(), system: PrivateBus::start() }
+    }
+
+    /// A bridge whose session bus and system bus are these.
+    fn bridge(&self) -> Bridge {
+        Bridge::on_addresses(self.session.address(), self.system.address()).unwrap()
+    }
+
+    /// `LinuxInput` on a bridge to these buses, waiting the default deadline.
+    fn input(&self) -> LinuxInput {
+        LinuxInput::new(self.bridge())
+    }
 }
 
 #[test]
 fn the_idle_time_is_the_monitors() {
-    let bus = PrivateBus::start();
-    let monitor = Monitor::serve(&bus, Answer::Idle);
-    let input = input_on(&bus);
+    let buses = Buses::start();
+    let monitor = Monitor::serve(&buses.session, Answer::Idle);
+    let input = buses.input();
     monitor.set(1_234);
     assert_eq!(input.user_idle_ms(), Ok(1_234), "the core monitor's idle time");
     monitor.set(56_789);
@@ -100,9 +123,9 @@ fn the_idle_time_is_the_monitors() {
 
 #[test]
 fn an_idle_time_past_u32_max_saturates() {
-    let bus = PrivateBus::start();
-    let monitor = Monitor::serve(&bus, Answer::Idle);
-    let input = input_on(&bus);
+    let buses = Buses::start();
+    let monitor = Monitor::serve(&buses.session, Answer::Idle);
+    let input = buses.input();
     monitor.set(u64::from(u32::MAX));
     assert_eq!(input.user_idle_ms(), Ok(u32::MAX), "the largest that fits is kept");
     monitor.set(u64::from(u32::MAX) + 1);
@@ -114,8 +137,8 @@ fn an_idle_time_past_u32_max_saturates() {
 #[test]
 fn without_gnomes_idle_monitor_the_idle_time_is_unavailable() {
     // As on KDE Plasma, wlroots compositors and weston: nothing owns the monitor's name.
-    let bus = PrivateBus::start();
-    let input = input_on(&bus);
+    let buses = Buses::start();
+    let input = buses.input();
     assert_eq!(
         input.user_idle_ms(),
         Err(PlatformError::Unavailable { what: "GNOME's idle monitor" }),
@@ -124,10 +147,22 @@ fn without_gnomes_idle_monitor_the_idle_time_is_unavailable() {
 }
 
 #[test]
+fn a_monitor_that_refuses_the_caller_is_refused() {
+    let buses = Buses::start();
+    let _monitor = Monitor::serve(&buses.session, Answer::Denied);
+    let input = buses.input();
+    assert_eq!(
+        input.user_idle_ms(),
+        Err(PlatformError::Refused { what: "GNOME's idle monitor", reason: "not authorized" }),
+        "the monitor's own AccessDenied, not an idle time it cannot read"
+    );
+}
+
+#[test]
 fn a_monitor_that_never_answers_passes_the_deadline() {
-    let bus = PrivateBus::start();
-    let _monitor = Monitor::serve(&bus, Answer::Silent);
-    let input = LinuxInput::new_within(Bridge::on_private_bus(&bus).unwrap(), SHORT);
+    let buses = Buses::start();
+    let _monitor = Monitor::serve(&buses.session, Answer::Silent);
+    let input = LinuxInput::new_within(buses.bridge(), SHORT);
     assert_eq!(
         input.user_idle_ms(),
         Err(PlatformError::DeadlineExceeded { call: "user idle time" }),
@@ -138,8 +173,8 @@ fn a_monitor_that_never_answers_passes_the_deadline() {
 #[test]
 fn the_foreground_and_synthetic_input_are_unavailable() {
     // No call reaches a bus: the bridge connects nothing until a job asks for one.
-    let bus = PrivateBus::start();
-    let input = input_on(&bus);
+    let buses = Buses::start();
+    let input = buses.input();
     assert_eq!(
         input.take_foreground(7),
         Err(PlatformError::Unavailable { what: "taking the foreground" }),

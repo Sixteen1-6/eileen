@@ -55,10 +55,13 @@ trait IdleMonitor {
 ///
 /// - `user_idle_ms` asks the monitor afresh on every call, on the bridge's session bus. The trait
 ///   takes no `Deadline`, so it waits at most [`DEFAULT_DEADLINE`] unless [`Self::new_within`]
-///   gives another; past it the call is `DeadlineExceeded` naming "user idle time". The monitor
-///   answers a `u64`, which saturates at `u32::MAX` (about 49.7 days). Where nothing owns the
-///   monitor's name, as on KDE Plasma or weston, the call is `Unavailable` naming "GNOME's idle
-///   monitor"; any other failure is its `DbusError`'s `PlatformError` twin.
+///   gives another. A monitor that does not answer ends at the session connection's method
+///   timeout, `DeadlineExceeded` naming "GNOME's idle monitor"; the bridge's own deadline, naming
+///   "user idle time", comes first only when `new_within` gives one shorter than that timeout.
+///   The monitor answers a `u64`, which saturates at `u32::MAX` (about 49.7 days). Where nothing
+///   owns the monitor's name, as on KDE Plasma or weston, the call is `Unavailable` naming
+///   "GNOME's idle monitor"; any other failure is its `DbusError`'s `PlatformError` twin, a
+///   refused caller `Refused` with "not authorized".
 /// - `take_foreground`, `send` and `restore` answer `Unavailable`, each saying why.
 #[derive(Debug, Clone)]
 pub struct LinuxInput {
