@@ -9,6 +9,7 @@ reads drivers from `uevent` and never follows links by name.
 | Fixture | What it is |
 |---|---|
 | `wsl-ryzen-5600x` | Recorded: WSL2 on a Ryzen 5 5600X, trimmed to the files the probe reads |
+| `wsl-ryzen-5600x-memory` | Recorded: the same machine's memory files on 2026-12-18, for the memory sample alone (below) |
 | `intel-hybrid-laptop` | Synthetic: the owner's shape, a Core Ultra 7 155H laptop on battery with the power saver on |
 | `amd-desktop-btrfs` | Synthetic: Fedora on btrfs, with an APU's Radeon and an RX 7900 XTX |
 | `nvidia-desktop-lvm` | Synthetic: Ubuntu 24.04, NVIDIA's own driver, ext4 on LVM on a hard disk |
@@ -29,6 +30,33 @@ user name or a path from the recording machine.
   file per number, and `$n` in the value becomes that number:
   `sys/block/loop{0-7}/dev = 7:$n`.
 - `<<< path` starts a file of several lines, kept as written, up to a line holding only `>>>`.
+
+## Recording a tree
+
+A memory tree is recorded with plain reads, without privilege, in one shell command, so that its
+files are taken at one moment. Choose the processes first: init and the system's services (on an
+Ubuntu desktop, systemd's), leaving out the recording shell's ancestors but init and what they
+run, so the largest process is one of those kept. Then run, with their pids in place of the list
+`wsl-ryzen-5600x-memory` used:
+
+```sh
+{
+  echo '<<< proc/meminfo'; cat /proc/meminfo; echo '>>>'
+  echo '<<< proc/vmstat'; grep '^pgmajfault ' /proc/vmstat; echo '>>>'
+  echo "proc/sys/vm/overcommit_memory = $(cat /proc/sys/vm/overcommit_memory)"
+  for pid in 1 6 113 114 115 116 $$; do
+    echo "<<< proc/$pid/status"; grep -E '^(Name|PPid|VmRSS):' "/proc/$pid/status"; echo '>>>'
+  done
+  sh -c 'echo "<<< proc/$$/status"; grep -E "^(Name|PPid|VmRSS):" "/proc/$$/status"; echo ">>>"'
+} > memory.tree
+```
+
+It writes the tree's files in this format: `/proc/meminfo` in full, the `pgmajfault` line of
+`/proc/vmstat`, the overcommit policy, and the `Name`, `PPid` and `VmRSS` lines of each process
+kept, of the shell (`$$`, the root of Eileen's tree in the tests) and of one child of the shell,
+the `sh` that reads its own status. It reads no command line, user, host or path; check the
+process names against the rule above before committing, and add a header that gives the date,
+the kernel, what was kept and how the pids were chosen.
 
 # Time zone files
 
