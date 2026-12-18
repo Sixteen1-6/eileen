@@ -100,14 +100,14 @@ fn hotkey(n: u32) -> Shortcut {
 #[test]
 fn a_call_before_a_reopened_sessions_bind_is_bound_with_the_whole_set() {
     let mut wanted = Wanted::default();
-    for n in [1, 2] {
-        wanted.shortcuts.insert(format!("hotkey-{n}"), hotkey(n));
-    }
+    wanted.shortcuts.insert("hotkey-1".to_owned(), hotkey(1));
     // A session opened to bind what the desktop had again, as `serve` starts it, takes an ask
-    // that came while it opened, before its bind starts.
+    // that came while it opened, before its bind starts, as `serve`'s ask arm takes it.
     let first = Some(Rebind::These(vec![hotkey(1)]));
     let mut turn = Turn { first, bind_at: Some(Instant::now()), ..Turn::default() };
-    turn.asked(&wanted.whole());
+    let (answer, mut answered) = oneshot::channel();
+    turn.take(&mut wanted, Ask { shortcut: hotkey(2), edges: None, answer });
+    assert_eq!(answered.try_recv().ok(), Some(Ok(())), "the call is answered");
     let next = turn.rebind();
     assert!(matches!(next, Some(Rebind::Whole)), "a session after this one binds {next:?}");
     assert_eq!(turn.start(&wanted), [hotkey(1), hotkey(2)], "its bind lists the ask's shortcut");

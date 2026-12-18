@@ -19,8 +19,11 @@ use crate::disk::Mount;
 const KERNEL: [&str; 4] = ["proc", "sysfs", "devtmpfs", "devpts"];
 
 /// Network file systems, as the kernel names them: each access reaches the host the source
-/// names. Gluster's client mounts as `fuse.glusterfs`, and davfs2 as plain `fuse`
-/// ([`network_authority`]): `glusterfs` and `davfs`, the names `mount -t` takes, never appear.
+/// names, except Gluster's, whose source names only the first server it may fetch its volume
+/// file from, while files reach the hosts of the volume's bricks, which no mount line names: a
+/// volume with a brick on this machine, mounted by another server's name, is walked. Gluster's
+/// client mounts as `fuse.glusterfs`, and davfs2 as plain `fuse` ([`network_authority`]):
+/// `glusterfs` and `davfs`, the names `mount -t` takes, never appear.
 const NETWORK: [&str; 8] =
     ["nfs", "nfs4", "cifs", "smb3", "smbfs", "ceph", "fuse.glusterfs", "fuse.sshfs"];
 
@@ -64,7 +67,10 @@ pub(super) fn refusal(
 /// The part of a network mount's source that names its hosts, or `None` for a mount that is
 /// not one: the source of a file system of `NETWORK`; a FUSE mount's source that holds a URL,
 /// as curlftpfs's `curlftpfs#ftp://host/` does; and a plain `fuse` mount's, which is davfs2's
-/// URL with its scheme optional (mount.davfs(8)), unless it is a path, as `/dev/fuse` is.
+/// URL with its scheme optional (mount.davfs(8)), unless it is a path, as `/dev/fuse` is. So a
+/// plain `fuse` mount root made whose source is a name, not a path, counts as davfs2's, and is
+/// refused when the part before its first `/` names this machine, even where it reaches no
+/// network.
 fn network_authority<'s>(fstype: &str, source: &'s str) -> Option<&'s str> {
     if NETWORK.contains(&fstype) {
         return Some(source_authority(source));

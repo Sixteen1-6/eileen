@@ -714,9 +714,10 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   session was opened with. The holder lets the sender of each `watch_input` that has ended go at
   its next ask, where only a dictation key's edge let it go, so watches that ended with no key
   pressed kept their channels for the holder's life. And `LinuxPathProbe` refuses a GlusterFS or
-  davfs2 mount of this machine that root made, whose kernel types, `fuse.glusterfs` and plain
-  `fuse`, kept the host check from running (Surprises); it runs for those and for any FUSE source
-  that holds a URL, and a plain `fuse` source that is a path, such as `/dev/fuse`, names no host.
+  davfs2 mount that root made with a source that names this machine, whose kernel types,
+  `fuse.glusterfs` and plain `fuse`, kept the host check from running (Surprises, with what the
+  check still cannot see); it runs for those and for any FUSE source that holds a URL, and a
+  plain `fuse` source that is a path, such as `/dev/fuse`, names no host.
   Each test failed before its fix and on a scratch change that broke its part
   (`eileen-shell-linux::it::shell_shortcuts::a_call_while_a_changed_set_waits_is_bound_with_the_whole_set_once_the_desktop_refuses_it`,
   `eileen-shell-linux::host::shortcuts::tests::a_call_before_a_reopened_sessions_bind_is_bound_with_the_whole_set`,
@@ -2618,7 +2619,14 @@ follow as a WP10 amendment.
   (`src/kernel_interface.c`, `src/mount_davfs.c`), both with `user_id` the caller's, 0 when root
   mounts them (all read on 2026-12-18). So a mount of this machine that root made with either was
   walked, where Findings for other packages, point 10, has it refused; `LinuxPathProbe` now checks
-  their hosts, and those of any FUSE source that holds a URL (`wp10/shell-linux-fixes`).
+  their hosts, and those of any FUSE source that holds a URL (`wp10/shell-linux-fixes`). A
+  Gluster source names only the first server the client may fetch the volume file from
+  (`mount.glusterfs` turns `h1,h2:/gv0` into a `--volfile-server` for each, and `fuse-bridge.c`
+  gives the kernel the first), while files reach the hosts of the volume's bricks, which no mount
+  line names: a volume with a brick on this machine, mounted by another server's name, is still
+  walked. And a plain `fuse` mount that root made whose source is a name, not a path, counts as
+  davfs2's, so one that reaches no network is refused when that name names this machine, the
+  price of davfs2's URL with no scheme.
 
 ## Decisions to record
 

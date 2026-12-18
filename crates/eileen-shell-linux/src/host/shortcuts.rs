@@ -402,9 +402,7 @@ impl Holding {
             tokio::select! {
                 ask = self.asks.recv() => {
                     let ask = ask.ok_or_else(|| ended(HOLDER, SHELL_GONE))?;
-                    if self.wanted.take(ask) {
-                        turn.asked(&self.wanted.whole());
-                    }
+                    turn.take(&mut self.wanted, ask);
                 }
                 event = events.next() => self.wanted.hand_on(event, &report)?,
                 change = self.owners.next() => {
@@ -491,11 +489,11 @@ struct Turn {
 }
 
 impl Turn {
-    /// Takes word that an ask has made the set `whole`: unless that is what the session's bind
+    /// Takes `ask` into `wanted`. When that leaves a set other than the one the session's bind
     /// sent, the session binds the whole set [`SETTLE`] from now, not `first`'s, which lacks the
     /// ask's shortcut, or asks then for a new session once it has had its bind.
-    fn asked(&mut self, whole: &[Shortcut]) {
-        if self.held.as_deref() != Some(whole) {
+    fn take(&mut self, wanted: &mut Wanted, ask: Ask) {
+        if wanted.take(ask) && self.held.as_ref() != Some(&wanted.whole()) {
             (self.first, self.bind_at) = (None, Instant::now().checked_add(SETTLE));
         }
     }
