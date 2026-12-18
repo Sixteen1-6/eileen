@@ -28,6 +28,31 @@ SpeakoFlow dictation-cleanup-rules
   copyright line and the MIT permission notice here.
   Source: docs/research/2026-10-dictation-and-voices.md.
 
+OpenHarness (https://github.com/autonomous-ai/openharness), in mesh/
+  License: MIT. Mesh is OpenHarness at upstream commit e03f8ba3 with the changes mesh/EILEEN.md
+  lists (decision D91). mesh/LICENSE keeps the license as upstream wrote it, and
+  mesh/THIRD_PARTY_NOTICES.md lists the work OpenHarness builds on.
+
+  Copyright (c) 2026 Autonomous, Inc.
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
 sherpa-onnx (k2-fsa), native library shipped beside the binaries
   License: Apache-2.0. The upstream prebuilt archives bundle espeak-ng (GPL-3.0); release builds
   ship WP4's build without espeak-ng and piper-phonemize (BUILD.md, "No GPL in the speech

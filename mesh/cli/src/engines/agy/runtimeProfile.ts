@@ -1,0 +1,53 @@
+/**
+ * agy's model/effort surface.
+ *
+ * Two facts settled on the real CLI (1.1.14):
+ *  - the idle footer reads `Gemini 3.7 Flash · high` — display name, then the effort word;
+ *  - `agy models` prints `<slug>\t<Display Name>` and bakes the effort into most slugs
+ *    (`gemini-3.7-flash-high`), the way Cursor does, while ALSO accepting a separate
+ *    `--effort low|medium|high`. The slug is what `--model` takes, so the slug is what we report.
+ */
+
+const EFFORTS = new Set(['low', 'medium', 'high'])
+
+/** `agy models` rows: `gemini-3.7-flash-high\tGemini 3.7 Flash (High)`. */
+export function parseAgyModelsOutput(output: string): string[] {
+  const models: string[] = []
+  const seen = new Set<string>()
+  for (const line of output.split('\n')) {
+    // The first line is a progress notice ("Fetching available models..."), which has no tab.
+    const match = /^\s*([A-Za-z0-9][A-Za-z0-9._:@/-]*)\t/.exec(line)
+    const slug = match?.[1]
+    if (!slug || seen.has(slug)) continue
+    seen.add(slug)
+    models.push(slug)
+  }
+  return models
+}
+
+/**
+ * The idle footer, right-aligned on the last pane row: `Gemini 3.7 Flash · high`.
+ *
+ * Reported as the slug rather than the display name so the chip matches what `agy models` and
+ * `--model` speak: `Gemini 3.7 Flash` + `high` is `gemini-3.7-flash-high`. Where the catalog has no
+ * effort-suffixed slug (Claude models on agy do not), the base slug is still correct.
+ */
+export function parseAgyFooterProfile(capture: string): { model: string; effort: string } | null {
+  const lines = capture.replace(/\u001b\[[0-9;:]*[A-Za-z]/g, '').split('\n')
+  for (let i = lines.length - 1; i >= 0; i--) {
+    // The footer is right-aligned, so the pane row carries unrelated status text on the left ("esc to
+    // cancel", "? for shortcuts"). Anchor on the run of whitespace that separates them, or the model
+    // name swallows whatever the CLI happened to print beside it.
+    const match = /(?:^|\s{2,})([A-Za-z][A-Za-z0-9.]*(?: [A-Za-z0-9.]+)*)\s+[·|]\s+(low|medium|high)\s*$/.exec(lines[i].trimEnd())
+    if (!match) continue
+    const effort = match[2].toLowerCase()
+    if (!EFFORTS.has(effort)) continue
+    const base = match[1].trim().toLowerCase().replace(/\s+/g, '-')
+    if (!base || base.length < 3) continue
+    return { model: `${base}-${effort}`, effort }
+  }
+  return null
+}
+
+/** Declared with agy's contract, which the core reads for its attach check and its backstop. */
+export { agyPaneIdle } from './contract.js'

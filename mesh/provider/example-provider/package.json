@@ -1,0 +1,30 @@
+{
+  "name": "@autonomous/example-provider",
+  "version": "0.2.0",
+  "description": "A real Autonomous provider backed by the local Claude Code CLI. Not deterministic — keep it out of CI.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/autonomous-ai/openharness.git",
+    "directory": "example-provider"
+  },
+  "homepage": "https://github.com/autonomous-ai/openharness#readme",
+  "bugs": "https://github.com/autonomous-ai/openharness/issues",
+  "type": "module",
+  "engines": {
+    "node": ">=20.12"
+  },
+  "scripts": {
+    "dev": "tsx src/server.ts",
+    "start": "node dist/server.js",
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.10",
+    "tsx": "^4.16.2",
+    "typescript": "^5.5.3",
+    "vitest": "^4.1.10"
+  }
+}

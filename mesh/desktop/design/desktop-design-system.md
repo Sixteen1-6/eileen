@@ -1,0 +1,1203 @@
+# Harness desktop design system
+
+The canonical system for everything around terminal panes. This supersedes
+older BIOS, bracket-button and mixed desktop recipes. The user-approved
+direction is the authority: refine one system, then use it everywhere.
+
+Product names, meanings, and action labels follow the
+[Naming System](../../docs/naming-system.md), shared across the OS, apps, and device.
+
+## Character
+
+A calm, precise Mac workspace. Content supplies the personality: an agent's
+real mark, a session name, a useful preview. Surfaces organize; they do not
+compete. System typography, comfortable density, consistent optical alignment,
+quiet neutral controls and a deliberate blue selection are the visual language.
+No ornamental gradients, noisy borders, imitation terminal forms or gratuitous
+animation. Harness's own UI uses no emoji; what people and programs write shows
+as written. Keep the live terminal, terminal font, status glyphs and native tabs.
+
+The Spotlight references guide search hierarchy and recognizable identity.
+They are inspiration, not a claim of Apple authorship or pixel-identical AppKit.
+
+## The design brief
+
+Harness should feel like a precise, welcoming instrument for working with agents.
+The terminal is the working surface. Starting, finding and arranging work should
+feel effortless around it. Opening a picker should lower the amount the person
+has to think about; closing it should return them to exactly where they were.
+
+Our interpretation of Jony Ive's published emphasis on "bringing order to
+complexity" is to design these relationships before their decoration. It is not
+a prediction of what he or his team would make. See the
+[research and comparison record](macos-design-research.md) for primary sources.
+
+Five decisions give this system its character:
+
+1. **One focal point per surface.** The task in Cmd-N, the query and selected
+   result in Cmd-P, the name in Rename. Configuration stays visible but quiet.
+   Only the action that completes the task has a strong filled treatment.
+2. **Depth has a job.** The workspace, one floating task surface, and an anchored
+   child picker are distinct layers. A child menu stays attached to its source;
+   its parent loses active emphasis. Opaque content protects legibility over
+   busy terminals. Decorative glass, refraction and stacks of translucent cards
+   are not part of this implementation.
+3. **Content supplies identity.** Real agent marks and clear names carry color
+   and recognition. System symbols explain actions. Text needs no extra symbol
+   unless the symbol makes the action faster to recognize.
+4. **Proportion is deliberate.** A short form has a short reading line. The
+   space around a heading relates to the fields below it. Nested corners share
+   a rhythm. Controls keep their bounds through hover, focus and press.
+5. **Continuity is part of the finish.** Typing never moves its own field.
+   Search scopes preserve the query. Menus open at the expected edge, dismiss
+   one level at a time and return focus. Drafts survive dismissal. Immediate
+   feedback takes priority over a decorative transition.
+
+The benchmark is the relationship between surfaces, not a collection of good
+looking individual dialogs. Rename and Move Pane have different content but
+must clearly belong to the same application when viewed beside Cmd-N and Cmd-P.
+
+## Bringing order to machines, agents and models
+
+The interface follows the person's task, not the internal service architecture.
+Show each decision where it changes the outcome, and disclose the next level
+from the control that owns it.
+
+| Person's decision | Visible place | Relationship to preserve |
+| --- | --- | --- |
+| What should happen? | Prompt, then the terminal's work | The task remains the focal point |
+| Where is the project? | Project selector; machine inside its search row | A folder belongs to a machine; its path is not globally interchangeable |
+| Which agent or specialized harness? | Agent selector, with its real mark | A specialized harness can run with an agent framework: “Run Blender with” |
+| Which model? | Model control and its options | Available models belong to the selected agent and connection |
+| What may it do? | Visible approvals control | Preserve the explicit setting; never hide a permission change behind styling |
+| How is the work isolated? | Worktree and branch together | Fresh main default, worktree remembered after a successful Git launch |
+| Which work am I returning to? | Session name in tabs/search, with machine/project context when useful | Session identity stays stable when its model or activity changes |
+
+The footer describes the focused work. Creation controls describe the next
+launch. Search scopes describe the result set. Do not mix those contexts or repeat
+all machine, framework and model details in every row. Reveal extra context when
+names are ambiguous; full values remain available to accessibility and tooltips.
+
+## Reference decisions
+
+| Reference | What informs this system | Harness decision |
+| --- | --- | --- |
+| Apple Spotlight, including the user's references | Query first; recognizable identities; a clear selected row; secondary details separated from results | Compact scope pills, real agent marks, quiet toolbar, optional preview |
+| Apple design system and Materials guidance | Layout and grouping establish hierarchy; curvature relates to its container; materials separate functional layers | Shared surface anatomy and concentric geometry; legible neutral panels rather than a simulated Liquid Glass effect |
+| Things' task editor | Optional detail is available without competing with the task | A prompt-led composer with calm configuration and one completion action |
+| Raycast's official design/engineering account | Native quality includes placement, focus, opening behavior and responsiveness | Check interaction continuity alongside screenshots; keep the user's requested hand cursor as a deliberate Harness choice |
+
+Capsules are a deliberate part of Harness's requested control language, not a
+claim that every Mac control should be a capsule. Apple retains rounded
+rectangles for dense controls. Here, action buttons and scope/identity selectors
+use capsules; fields, result rows and compact icon targets use related rounded
+rectangles. Consistency means the same role looks and behaves the same everywhere.
+
+## One implementation
+
+`AppType` owns typography. `AppPalette` owns semantic colors. `AppDesktop` and
+`AppControl` own geometry, focus, selection and control dimensions. `AppMenu`
+owns floating surface colors. `buildAppTheme` applies those recipes to standard
+Flutter buttons, fields, menus and dialogs. `DesktopChrome` exposes the same
+values to creation, search and desktop presenters; it is not a second palette.
+
+`DesktopDialogSurface` frames every custom dialog and chooser.
+`DesktopDialogHeader` provides the shared title/dismiss anatomy.
+`DesktopPromptSurface` keeps form actions visible beneath scrolling content.
+`DesktopPill` is the selector/scope variant of the same control family.
+`AppMenuItem` is the ordinary context-menu row. `AppDropdown` is every
+dropdown: however a click or a key opened it, the control that opened it holds
+focus, and Escape closes the menu from there and leaves focus on the control.
+The one exception is a row's menu inside a dialog that moves through its own
+rows with the arrow keys (Share's Can view / Can control, below): it is the
+shared overlay menu (`showPaneMenu`), which takes the keys while it is open and
+gives focus back when it closes, so the dialog's arrows never move behind it.
+Controllers, keymaps, pending receipts, transport state and persistence remain
+independent of presentation.
+
+Do not solve a local styling problem by inventing another button or palette.
+Use a named role below. If a new role is necessary, define it here and in shared
+tokens before adopting it at call sites.
+
+## Type and language
+
+| Role | System face, size, weight | Use |
+| --- | --- | --- |
+| Display | 28, semibold | Welcome or sign-in title |
+| Page title | 20, semibold | Settings or substantial detail page |
+| Dialog / section heading | 17, semibold, 1.3 line height | Rename Tab, Move Pane |
+| Body | 13–14, regular, 1.45 line height | Explanations and result names |
+| Control | 13, regular or medium, 1.25 line height | Buttons and menu choices |
+| Metadata | 12, regular, 1.35 line height | Context, counts, explanations |
+| Search / task editor | 17 / 15, regular | Cmd-P and Cmd-N |
+
+SF system typography on Apple platforms, system fallbacks elsewhere. Monospace
+is explicit for code, copyable technical identifiers and shortcut hints; it is
+not the default for navigation or session context. Terminal zoom never resizes
+app controls. Platform text scaling does, and controls grow rather than clip.
+Buttons keep at least 6 points of padding above and below the rendered label.
+The fallback workspace tab strip and Harness Store control follow these same
+rules, including platform text scaling; compact terminal/status bars retain
+their separate sizing contract.
+
+Names before context. Buttons state the action: New Harness, Save, Cancel,
+Open Folder, New Folder, GitHub. Use short sentence-case instructions: Enter
+project name, Enter GitHub URL, Run Blender with. Standard named destinations
+retain their names, such as Harness Store and New Tab. Avoid repeated labels,
+internal state names, decorative punctuation and implementation details.
+
+All copy is sharp, not only empty states (anh Dee, 2026-11-07, task #4465):
+
+1. **One idea per line.** No line runs past one short sentence unless someone
+   asked for an explanation.
+2. **Buttons are one or two words, verb first:** Accept, Save, Try again.
+3. **Labels and notes are a few words.**
+4. **Cut filler:** please, you can, just, simply, currently, in order to,
+   will appear here.
+5. **Say it once.** Never repeat what the screen already shows.
+6. **Errors say what happened and what to do**, in two short sentences at
+   most.
+7. **Empty means empty.** An empty list or pane shows nothing, or only the
+   action that fills it. Words stay only when they help someone act: why
+   something can't be used and who can fix it, or an error. "None yet",
+   "Nothing here yet" and the like are not drawn.
+
+## Color and state
+
+Use semantic light/dark tokens throughout. Floating surfaces share the same
+neutral material (`AppMenu.fill`); fields are one step inset, not another card.
+A hairline rim and soft shadow separate floating content from its background.
+Avoid repeatedly drawing cards inside a dialog.
+
+- Primary text is nearly white or nearly black. Metadata remains readable.
+- Blue filled capsules identify the primary action. Blue rows identify the
+  active keyboard/pointer choice; their labels and secondary text turn white.
+- Focused pane rims share one solid 1-point boundary: blue for this computer,
+  muted teal-gray (`AppPalette.remotePaneFocus`) for a known remote machine.
+  Location is a quiet cue, with less emphasis than the local focus blue; avoid
+  saturated teal, dashes, double rims or glow. The remote token is `#567C77` in
+  light appearance and `#6C9691` in dark, distinct from teal text and badge ink.
+  It retains at least 3:1 contrast against built-in pane grounds and workspace
+  gutters. Only the focused pane carries the cue; unfocused rims stay neutral
+  and waiting-question borders retain their amber priority. The footer's
+  machine name supplies explicit location context alongside the color.
+- A stored choice also has a checkmark. Focus and stored selection differ.
+- Ordinary controls use a faint neutral fill and one thin rim. Hover increases
+  the fill. Press increases it again. Focus has a stable 1.5-point blue boundary.
+- Quiet inline controls beneath the creation prompt stay borderless. A subtle
+  neutral fill identifies focus; Increase Contrast may add the focus boundary.
+  Returning from a chooser must not leave a bright outline around the branch.
+- Destructive actions use the shared danger fill or semantic error ink.
+- Unavailable choices explain why and preserve useful previews. Disabled
+  controls do not show a hand cursor. Color is never the only status signal.
+- Increase Contrast strengthens boundaries. Reduce Motion removes optional
+  motion. Live terminal content is never blurred or scaled for decoration.
+- The welcome tour (first-run setup and Help ▸ Welcome Tour) has its own two
+  colours: amber `AppPalette.onboardingAccent` for the kicker, the current
+  pager dot and the install bar, and gold `AppPalette.onboardingTagline` for
+  the tagline. Nothing else uses them; actions there stay neutral or blue.
+
+The terminal's chosen color palette remains independent from UI focus blue.
+All modal veils share one 95% token: black in dark appearance, white in light.
+Cmd-N and Cmd-P must have exactly the same backdrop darkness, including coverage
+of the native footer. Popovers have no independent full-window veil.
+
+## Icons
+
+The [icon design system](icon-design-system.md) defines the complete vocabulary,
+size roles, state treatment, deliberate exceptions and audit workflow.
+
+`AppIcons` owns one monochrome outline vocabulary: the regular (400) Lucide
+family with rounded ends and joins. Use its named constants, never raw Material
+icons, alternate stroke weights or text characters for app actions. A close
+button always uses `AppIcons.close`; plus, search, back, disclosure, folder,
+branch and check retain one silhouette everywhere.
+
+Small pane split/zoom controls use the shared `AppPaneIcon` optical variants:
+the same 24-unit grid, two-unit outline and round caps, with four-unit corners
+so their rounding remains visible at 14 points. This includes Restore. The
+close mark remains the unchanged Lucide ×; keep this adjustment in the shared
+icon implementation, not in individual pane widgets.
+
+Use 16-point icons beside text, 20 for standalone controls, and 24 for a feature
+illustration. Center the drawing optically inside its role's target; icon-only
+controls retain a 32-point target and a descriptive tooltip/accessibility label.
+Workspace close marks (tabs and pane headers) are full foreground ink at rest
+(`AppIcons.closeInk`, mirrored by `HarnessControlSymbols.closeInk`), weighted like
+the text beside them: in AppKit the tab's × is the SF Symbol `xmark` at the
+title's size and weight (13-point regular, small scale); in Flutter it is the
+14-point Lucide × (`AppIcons.closeSize`), whose 1.1-point stroke matches that
+text's stems. Both sit in a 28-point square target. Tabs reveal the mark on
+hover, while pane headers keep it visible. Neither changes geometry on
+interaction.
+Use the surrounding text's semantic color. Hover changes emphasis or the shared
+control fill, never the symbol, weight or position. Disabled icons stay legible
+without suggesting an action. Agent, provider, service and product logos retain
+their recognizable artwork; welcome recents keep the original color at a small
+size so agent identity remains easy to distinguish.
+
+AppKit-owned menus and toolbar controls use regular monochrome SF Symbols with
+one shared sizing recipe, matching the system menus. Terminal text, user-chosen
+Powerline symbols, activity marks and companion artwork retain their meaning;
+they are content rather than competing app-control styles. Quantitative stars
+use `AppRatingStar`: one rounded outline with a proportional fill. Connection
+dots remain solid at their intended size; color is accompanied by status text.
+
+## Geometry
+
+| Role | Logical points |
+| --- | --- |
+| Spacing scale | 4, 8, 12, 16, 24 |
+| Dialog outer radius | 20 |
+| Popover outer radius | 16 |
+| Field / inset row / pane radius | 10 |
+| List row gap (`listRowGap`) | 2 |
+| Tab upper corner / outward lower shoulder | 10 / 8 |
+| Tab top inset | 6 |
+| Tab close target (square) | 28 |
+| Tab close target inset from outer bounds | 11 (the 8-point shoulder + one 3-point gap, equal above, below and beside it) |
+| Pane close target trailing inset | 4 |
+| Dialog content inset | 24 |
+| Group / control gap | 16 / 8 |
+| Menu inset | 6 |
+| Standard / compact control minimum height | 32 / 28 |
+| Standard field minimum height | 36 |
+| Inline icon / search identity mark | 16 / 28 |
+| Small form / destination chooser width | 460 |
+| Creation composer maximum width | 680 |
+| Search maximum width / height | 1120 / 680 |
+
+Primary and secondary action buttons and scope selectors are capsules. Text
+fields are rounded rectangles. Icon buttons have 32-point targets. Related
+corners are concentric: an inset row is less rounded than its enclosing panel.
+Widths describe content: agent 304, project 400, model 440, machine submenu 264;
+all clamp to the available window. The project search grows with enlarged text
+so its query and machine remain readable together. Never stretch a short list
+to fill a page.
+
+List anatomy is consistent: identity at left, name, optional useful secondary
+context, then a checkmark, shortcut or disclosure at right. Text baselines and
+accessory columns align. Specialized harness names need no marketing second
+line. Machine menus align to the project popover's top edge with an 8-point gap,
+then flip or constrain when the window has insufficient room.
+
+## Numbers
+
+A figure that sits in a column (counts, percentages, token totals) passes
+`fontFeatures: [FontFeature.tabularFigures()]` to its existing `AppType` style,
+so digits keep one width and a column does not shimmer as values change.
+Numeric columns are right-aligned at a fixed width sized for the widest
+expected value; names take the remaining width and truncate first. Color never
+carries a trend or a threshold on its own: a shape, the number or words say the
+same thing.
+
+## Elements gallery
+
+The gallery (`test/elements_gallery_test.dart`) draws these elements in light
+and dark, each section against its own images,
+`test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
+changes one element changes only its section's images: `browser-setup`,
+`browser-settings`, `browser-pane`, `hachi-tab`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
+`agent-messages`, `copied-chip` and `share-button`. Words are left out of the
+comparison, since macOS and Linux smooth their edges differently; outside them
+at most 38 pixels of a section's image may differ, so a lost element fails. A
+floating element is drawn without its shadow, which a test draws as a black
+frame. A new or changed element updates this document and the gallery, with its
+section's images, in the same pull request.
+
+## Agent Browser
+
+An agent's own sandboxed Chrome (`lib/browser/`), in a tile of its own left of
+that agent's terminal (`PaneKind.browser`), where a viewer sits: 70% beside a
+lone terminal. It moves and closes with that terminal, and like every viewer it
+is never in the saved layout or the desk.
+
+- **Browser button** (`BrowserButton`, `browser/browser_panel.dart`). The globe
+  (`AppIcons.globe`) in a terminal pane's header, after the agent and model and
+  before ×, for a running agent on one of the person's own machines: never a
+  plain terminal, a machine shared with them, the web build or Windows. It
+  opens and closes the agent's Browser tile in this tab and is selected while
+  that tile is open. While its browser runs (`ready`), a 6-point dot in
+  `AppPalette.online`, the connection dot's green, sits at the glyph's top
+  right; the tooltip stays `Browser` and its label reads `Browser, running`.
+  The palette's `Toggle Browser` does the same for the focused agent.
+- **When the tile shows.** Opened by hand, it stays until closed by hand, its
+  browser on or off. A browser that comes on (a Start here or on another
+  computer, its agent running again) opens its tile; one closed while it ran
+  stays closed until it starts again. After a restart, an agent whose browser
+  is on gets its tile back and one whose browser is off does not. A stopped
+  agent's tile goes and comes back when it runs. Out of sight (a tab behind, a
+  zoomed pane) the tile ends its stream; in sight, it opens another.
+- **Set up Browser** (`BrowserSetupPrompt`, `browser/browser_setup_dialog.dart`).
+  The Browser tile's Install, on a computer with no Podman, asks once in the
+  shared prompt (`DesktopPromptSurface`): the title in the dialog heading, then
+  `Installs Podman on this computer to run the agent's Chrome. Asks for your
+  password once. About 15 minutes, 3 GB.` in 13 body, `Podman on this computer
+  won't start. Harness will set up its own.` on its own line when its Podman
+  machine will not start. `Cancel` and the blue `Install`: Install starts the
+  setup; Cancel does nothing.
+- **Browser tile** (`BrowserPanel`, `browser/browser_panel.dart`). The agent's
+  own Chrome. Its header is a pane header (38 points in the workspace, carried
+  by a drag as every tile's): `Browser` in the pane title's face, then Stop
+  (`AppIcons.circleStop`, tooltip `Stop`, an `AppIconButton` as the gear is,
+  never a bare square, which is an
+  unticked box and Maximize; there in every state while the browser is on, a
+  failed one too, with no confirmation), the gear (`Browser settings`, which
+  opens them in the tile, off too), Paste (`AppIcons.clipboardPaste`, which
+  sends the clipboard's text, only while the screen shows) and the pane's ×
+  (`Close Browser`). × only hides the tile: the browser runs on. Off, one
+  centred line in 13, `A sandboxed Chrome the agent drives`, and the blue
+  `Start` under it. From the person's Start until the computer says the
+  browser is on, the spinner over `Starting browser…`; a Start the computer
+  did not take, or took and still shows off 20 s later, goes back to off.
+  Ready, the screen fills the panel:
+  the bundled noVNC page in the native webview, which the person uses as the
+  agent does. It shows Chrome's window at 1:1, and the window follows the
+  panel: the panel asks the computer for its size when the screen opens and
+  300 ms after the panel last changed size (at most the Device setting's
+  screen). Only a window that is not the panel's size (one Chrome would not
+  make that narrow, too, or another Desktop's), or one the computer could not
+  size, is scaled to fit. While it sets up, four lines in 13, `Podman
+  installed`, `Starting Podman…`, `Building browser`, `Starting browser`, each
+  after a mark as Import's steps have: ticked when done, a small spinner on the
+  current one, an empty circle (and the line muted) for those to come.
+  Starting, the spinner over `Starting browser…`. From the person's Stop
+  until the computer says the browser is off, the same spinner over
+  `Stopping browser…`, never the starting line; a Stop the computer did not
+  take, or took and still shows on 20 s later, goes back to what the browser
+  shows. Otherwise one centred line in
+  13 with at most one blue button under it. A failed state the person or the
+  agent can fix shows its fix, for the browser's computer (macOS or Linux, as
+  the computer says): the line, then, for a browser on another computer,
+  `On Mac Studio` (its computer's name) in 12 grey, so no one runs the
+  commands on their own, then each command that does it in the app's
+  command row (`CommandRow`, `shared/widgets/command_row.dart`: 13 monospace
+  after `$`, selectable, the whole row a tap that copies it, its copy icon a
+  green check for 1.4 s), `or` in 12 grey between two, then `or ask the
+  agent to do it` in 12 grey, then the button; a tile too short for it
+  scrolls.
+  The commands are the ones the agent's CLI prints, and name the Podman
+  machine the browser runs on. On macOS: `Podman needs 3 GB of memory, 4 GB
+  advised. Stopping its machine stops what runs in it.` with `podman machine
+  stop && podman machine set --memory 4096 && podman machine start` and
+  Retry; `Podman isn't installed` with `brew install podman && podman machine
+  init --memory 4096 && podman machine start`, `Podman has no machine` with
+  `podman machine init --memory 4096 && podman machine start` and `Podman's
+  machine won't start` with `podman machine start`, each with Install on
+  that computer and none from another; `Install Podman yourself` with `brew
+  install podman`; `Podman is older than 4.6. Upgrade it with Homebrew, or
+  if Homebrew didn't install it, install the newer one from podman.io.` with
+  `brew upgrade podman`; `Podman's machine runs but isn't answering.
+  Restarting it stops what runs on it.` with `podman machine stop && podman
+  machine start`; each with Retry. On Linux, where Podman has no machine:
+  `Ken Mac has less than 3 GB for Podman; the browser can't run on it.`
+  alone with Retry; `Podman isn't installed. Install it with your package
+  manager. If it gives no 4.6 or newer, get one from podman.io.` with `sudo
+  apt install podman` or `sudo dnf install podman`, which the person runs
+  in their own terminal (nothing in the panel asks for a password), and
+  Install; `Install Podman yourself with your package manager. If it gives
+  no 4.6 or newer, get one from podman.io.` and `Podman is older than 4.6.
+  Update it with your package manager. If it gives no 4.6 or newer, get one
+  from podman.io.` with the same two commands and Retry; `Podman isn't
+  answering` with `podman info` and Retry. On both,
+  `Too many browsers on Ken Mac. Stop one, then retry.` alone with Retry. A
+  line with no command has no `or ask the agent to do it`, nor does one whose
+  command needs an admin password (`sudo`), which an agent can't give. A computer with an
+  older Harness, which does not say which it is, gets the failed states'
+  words alone (`Podman is not running` and Retry, `Browser isn't set up` and
+  Install on that computer, `Set up Browser on Mac Studio first` alone from
+  another, `Browser data can't be read` alone), as do the states no command
+  fixes (a setup with no cause too). Then the panel's own: `Browser is slow here` and Retry,
+  `Browser lost its connection` and Retry (after the panel's one silent
+  reconnect), `Browser is open in too many places`, `Only its owner can open
+  this browser`, `Reconnect this machine to open its browser`, `This computer
+  can't show the browser`. A request the computer did not take adds one 12
+  grey line under what the panel shows: `Update Harness on Mac Studio first`
+  from an older Harness, `Browser doesn't run on Windows yet`, `Only its owner
+  can open this browser`, `Faye isn't running` (the agent's name as its pane
+  shows it, `Agent` with none), `Browser didn't answer. Try again.`, `Browser
+  isn't available for this agent`, any
+  other `Browser isn't available on Mac Studio right now`; it goes at the
+  next request or when the browser comes on. The gallery draws
+  the button plain, open and running, and the tile off, starting, refused
+  (`Faye isn't running` under Start), running, failed with its fix (too little
+  memory on a Mac's `podman-machine-default`, seen from another computer) and
+  stopping.
+- **Browser settings** (`BrowserSettingsPage`, `browser/browser_settings_page.dart`).
+  Inside the agent's Browser tile, read from and saved to the agent's
+  computer only. `‹ Browser settings` (a compact quiet `DesktopPill` with a
+  left chevron) leads back. Under `Proxy`, 12 grey: the scheme (HTTP, HTTPS,
+  SOCKS5) in an `AppSelectField`, host and port, username and password
+  fields, then `Remove`, `Test` and the blue `Save` at the right. A saved
+  password is never sent back: its field is empty, with dots as its hint,
+  and it is sent only once a new one is typed. Test's answer is one 12 grey
+  line under the buttons, `Proxy works · 203.0.113.7 · Asia/Ho_Chi_Minh` or
+  `Proxy is not reachable`, gone at the next proxy edit. Then rows, a 12 grey
+  label in a 96 column and its control: `Time zone` (a field, `Auto` when
+  empty), `Language`, `Screen` (three portrait sizes, `1080 × 1920` the
+  default, as the panel is taller than wide, then five landscape ones,
+  `1920 × 1080` first; a size only a newer computer offers is kept, last),
+  `Human input` (a ticked square, as Worktree's, never a blue switch: blue is
+  Save's, and the speed beside it, dimmed while off). `Advanced` (a quiet pill with a
+  right chevron, down when open) holds `Device`, off by default, `GPU, CPU,
+  memory` beside it in faint, and when on four fields for what to report.
+  Save waits for a change and for every field to be valid. A failure is one
+  12 grey line under the header: `Only its owner can open this browser`,
+  `Reconnect this machine to open its browser`, `Update Harness on Mac
+  Studio for this screen` when an older computer refuses a portrait screen,
+  or for another save the machine refused, `Browser settings weren't saved.
+  Check them and save again.`
+
+## Share
+
+Who may control a shared harness, in the Share dialog (`ShareHarnessDialog`,
+`sharing/share_harness_dialog.dart`; gallery `share`). A shared tab's dialog
+has none of it: its guests only view.
+
+- **Permission** (a form row under Options, after `Invite for`). `Can view`,
+  the default, or `Can control`, for the next invitations; its chooser lists
+  both, the current one ticked. Absent while the link is public: a link only
+  views.
+- **What control hands over** (`SharePermissionNotice`). `They type into your
+  own Claude Code login.` in 13 amber (`AppPalette.warn`), the agent's product
+  name in it (`Claude Code`, `Codex`, else the engine's label, `agent` when
+  unknown). Shown only while Permission is `Can control`: under that row,
+  under its chooser and under People's `Invited for …` line.
+- **After Add people.** `1 person can now control this harness.` (`3 people
+  can now …`), counting the rows the daemon answered `Can control`; else
+  `1 person now has view-only access.` A changed row says `Access updated.`
+  Either says first when a row could not be shared or waits for the
+  connection.
+- **A person's row** (People). The email, then one 13 grey line, `Can view` or
+  `Can control` and `· Until 1/15/2027` (`Watching now · Can control` while
+  they watch). Under it, in order: `Permission` with the row's value and a
+  down chevron, which opens the row's menu, `Can view` and `Can control`, the
+  current one on the menu's quiet fill; a choice invites that email again
+  with no days, so the expiry stays. Only on a row whose daemon reports its
+  permission (an older one does not). Then `History`, on an unexpired
+  `Can control` row and on any row with spans, its chevron up while open.
+  Then the red `Remove <email>`.
+- **An expired row.** `Expired · add again to renew` in amber, `History` when
+  it has spans, and `Remove`; no `Permission`: adding it again renews it.
+- **History** (`ShareControlHistoryList`, `sharing/share_control_history.dart`).
+  Under its row while open, newest first, one 12 grey line a span with
+  tabular figures: `Took control 14:02 – 14:30 · Taken by MacBook Pro`,
+  `– now` while it is held, the date first (`12/8 Took control …`) for an
+  earlier day. The end is `Taken by <device>`, `Released`, `Disconnected`,
+  `Removed`, `Expired` or `Owner offline`. It reads again with the list every
+  5 s while open. An empty list shows nothing.
+- **A removed row.** Listed while its history is kept (30 days after the
+  invitation ends): the email, `Removed` in grey, and only `History`. People's count
+  and the pane's share badge leave it out.
+- **The people note.** `Viewers can comment; they cannot control your
+  agent.` under the rows, only while no unexpired row is `Can control`.
+
+The gallery draws Permission at `Can view`, then at `Can control` with its
+notice, then People with a `Can control` row, its History open on three
+spans, and a removed row.
+
+## Phone
+
+The phone app speaks the same language at a thumb's scale. It uses the same
+role names in `mobile/lib/shared/theme` (`AppType`, `AppPalette`, `AppSurface`,
+`AppControl`, `AppMenu`, `AppCard`) with the sizes below. A role keeps its
+meaning, color and weight on both; only the size changes, and only where this
+section says so. Every other rule in this document holds on the phone.
+
+| Role | Desktop | Phone |
+| --- | --- | --- |
+| Display (`AppType.display`) | 28, semibold | 34, semibold |
+| Page title (`AppType.title`) | 20, semibold | 22, semibold |
+| Heading (`AppType.heading`) | 17, semibold | 17, semibold |
+| Body and control (`AppType.body`, `AppType.label`) | 13 | 17 |
+| Metadata (`AppType.caption`) | 12 | 13 |
+| Code (`AppType.mono`, `monoLabel`, `monoMeta`) | 13 / 12 / 11 | 13 / 12 / 11 |
+| Touch target | 32 icon, 28 compact | 44 (`minTouchTarget`) |
+| Icon beside text / standalone | 16 / 20 | 20 / 24 |
+| Screen side inset | 24 (dialog content) | 16 |
+| Spacing scale | 4, 8, 12, 16, 24 | 4, 8, 12, 16, 24 |
+| Field / row / pane radius | 10 | 10 |
+| Card / inset tile radius | 12 / 8 | 12 / 8 |
+| Popover and menu radius | 16 | 16 |
+| Dialog radius | 20 | 20 |
+| Action buttons | capsule | capsule |
+
+Every independently tappable control reaches 44 points. A control drawn
+smaller, such as a 32-point icon button in a header, keeps its drawn size and
+extends its hit area with `TouchTarget` rather than growing the row around it.
+Themed buttons and icon buttons reach 44 on their own: they are drawn at their
+usual size, but their layout box is 44 tall, so a row holding one is at least 44.
+A screen's own primary action is drawn 44 points tall.
+
+Deliberate differences from Desktop, and only these:
+
+- Type, touch target, icon and side-inset sizes, as in the table.
+- No hover state and no hand cursor. Press feedback replaces hover; focus
+  outlines appear only with a hardware keyboard.
+- The terminal keeps its own font, size and palette, as on Desktop.
+- Bottom sheets, which Desktop does not have, round their top corners at the
+  card radius (12).
+- An agent row's status line says a named state (`Agent.namedState`) in the
+  attention tone in place of what the agent is doing, below only Waiting for
+  you, where Desktop puts it in a pane note.
+
+## Surface families
+
+**Titlebar dropdowns** — the avatar's menu, the bell's inbox and the other
+menus a titlebar button opens are built on the shared overlay menu
+(`showPaneMenu`): no modal route and no veil, the popover radius and one rim.
+A click outside closes the dropdown and lands where it was aimed; Escape
+closes it and returns the keyboard; choosing a row closes it; opening another
+dropdown, or any titlebar action, closes it first (`dismissTransientMenus`),
+and its own button closes it again. A dropdown never disables the titlebar or
+dims its controls. It opens fresh: no row is lit when a pointer opened it, the
+first is focused only when a key did. The Settings page is a page: the tab
+row stays live over it and a click there leaves Settings, then acts. Only a
+real modal dialog holds the titlebar. The bell's empty inbox is its heading
+and × (Type and language, rule 7).
+
+**Task dialogs** — one heading, optional short explanation, fields, and fixed
+trailing actions. Rename, confirmation, linking and sharing use the same type,
+frame, padding and control states. Content scrolls before actions disappear.
+`DesktopPromptScrollBody` shows a quiet, draggable scroll thumb when the body
+overflows, including before the first scroll gesture. Text leaves 12 points of
+clearance for the thumb. Short content has no visible scroll furniture; nested
+editors keep their own input and scrolling behavior.
+
+**Pane area scrollbars** (`PaneGrid`; gallery `pane-area`) — a tile never
+shrinks below its floor (pane header and 12 terminal rows; 40 columns too in a
+layout sized by hand): the pane area scrolls instead. Its two scrollbars are
+drawn alike, in thickness, radius and color: the vertical one at the area's
+right edge, the horizontal one at its bottom, each shown only while the area
+overflows that way and held at the viewport's edge whatever the other axis'
+offset. A pane taller than the area is drawn as tall as the area and stays in
+place while the rest scrolls. When the area opens or the window changes size,
+the focused pane is scrolled into view, so its bottom stays above the footer; a
+tab does so when it is first shown, and when it is shown again at another window
+size.
+
+**Layout palette** (`showLayoutPalette`, `LayoutChoiceCard`; gallery
+`pane-list`) — ⇧⌘L (Alt+Shift+L on Linux and Windows) opens it on a tab of 2
+panes or more; one pane says `Add another pane to choose a layout.` Shapes are
+drawn, never listed: each card is its diagram, its label and its digit, the
+current one in the accent wash with a check, the arrow keys' cursor a 2-point
+accent ring. At most seven cards: the
+count's grid shapes (`PanePreset.paletteFor`), then List, always last, its
+diagram up to five short rows in a column 30% wide beside one full-height tile.
+Seven cards sit four over three; at large text a card narrows, never below 108
+points, so the lines stay. Click, Enter or a card's digit (1–7) applies; the
+arrows and hjkl move the cursor and wrap; the same key again steps it.
+
+**List layout** (`PaneListColumn`, `widgets/pane_list.dart`; gallery
+`pane-list`) — a tab in List draws its rows in a column on the left of the pane
+area and only the selected row's pane on its right, as a grid tile draws it,
+with the viewers it owns beside it in the 70/30 group. The column is one width,
+`kPaneListWidth` (280 points, Tab Activity's default), never resized, in its
+own pane frame: `AppPalette.windowBg`, the pane radius and rim.
+- One row per pane of the tab, in the tab's one order; a viewer another pane
+  owns has no row and shows, moves and closes with its owner. A row: the ⠿ handle (`AppIcons.gripVertical`, 16
+  points, hint ink), the activity mark (`ActivityMark`, idle shown too, an
+  empty cell when there is none, so names line up), the name in the control's
+  medium type as the pane header names it (a machine pane: the machine's name,
+  else `Machine`), and under it one line in metadata type, `<state> · <how
+  long> · <computer>`: `Working · 5m · Studio`. Working counts from the turn's
+  start, needs the person from the question, idle and the rest from the last
+  activity; a time this window never saw leaves the state alone
+  (`Working · Studio`); a pane with no agent activity has no mark and no state
+  (`3d · Studio`); a viewer of its own (a Finder whose owner is in another tab,
+  Companion, Devices) has its name only. Name and line are one line each, cut
+  with `…`. An agent that needs the person adds the alert at the row's end
+  (`AppIcons.circleAlert`, 16 points, in the needs-input colour); the list
+  never reorders itself.
+- The selected row is the focused pane's (an owned viewer's focus selects its
+  owner's row), else the first, in the soft selection tint
+  (`DesktopChrome.selection`) at the row radius; the shown pane is that row's.
+  A click selects a row. The column scrolls the least that keeps the selected
+  row in view, whatever selected or moved it.
+- Ages (`now`, `5m`, `2h`, `3d`) move at whole minutes from one clock all rows
+  share, running only while a column is on screen and the app is in front; no
+  row has a timer.
+- A drag starts on the handle only and moves the row (remove and insert, never a
+  swap); a drag from the name does nothing. The new order is the tab's, synced,
+  and a grid card shows the panes in it. A row added or closed elsewhere
+  mid-drag ends the drag, and nothing moves.
+- List shows from 2 rows: a one-row tab draws its pane full, as a grid does,
+  and List comes back with a second pane. Zoom wins: the zoomed pane fills the
+  area and the column hides. Split and divider resizing are off in List, as
+  while zoomed.
+- A hidden pane stays mounted, its session attached and its output read, laid
+  out at the size it has when its row is selected, so a switch never resizes a
+  terminal or reflows its program. The daemon is told only the shown pane is
+  on screen.
+- The Harness Device (dial) does not change in a List tab.
+
+| In List | macOS | Linux | Windows |
+|---|---|---|---|
+| Previous · next row, wrapping | ⌘↑ ⌘↓, ⌘K ⌘J | Alt+↑ Alt+↓, Alt+K Alt+J | Alt+↑ Alt+↓, Ctrl+Shift+K Ctrl+Shift+J |
+| Move the selected row up · down, stopping at the ends | ⇧⌘↑ ⇧⌘↓ | Alt+Shift+↑ Alt+Shift+↓ | Alt+Shift+↑ Alt+Shift+↓ |
+
+⌘← and ⌘→ (Alt+← and Alt+→ on Linux and Windows) walk the shown pane, its
+viewers, then the rail; they never switch rows. On a Mac, a focused text field
+(a composer, Find) that holds text keeps its own ⌘arrows; on Linux and Windows,
+Alt+arrows from a composer switch rows as anywhere else.
+
+While a Desktop older than this release is signed in to the account, it reads
+List as the default grid and writes that back, so List turns back into the
+default grid on every computer within seconds. Accepted for one release window
+(Leader01, 2026-12-11): Desktops update themselves.
+
+**The window's corner** (`AgentAlertBanners`) — an agent's banners stand in
+the window's top-right, and Add Phone's card (`PhoneOfferCard`) under them,
+below the top-right pane's header. The card stays away while a pane's band
+with something to press is on screen (Take control, or a notice's button:
+Open, Close, Link…, Machines, Restart, Check again) and comes back when the
+band goes or has nothing left to press: the band waits on a press, the card
+can wait. A band with nothing to press (Taking control…, Opening, Starting,
+Waiting, Connecting…, Reconnecting…) leaves the card where it is. Any such
+band on screen counts, not only one under the card: telling which one the
+card covers would take a look at every band after every frame. A band on a
+tab behind, in a pane hidden by zoom, or behind a shared pane's Comments or
+viewer does not count; one scrolled out of the pane area does.
+`test/attach_intent_test.dart` presses Take control with the card offered,
+and holds the rest with `test/shared_harness_panel_test.dart`.
+
+**Old Team Account** (`widgets/old_team_account.dart`) — the one task dialog
+the app opens by itself: once a launch, as the workspace opens on a computer
+whose old Harness Team account is still there. One line, "An old Harness Team
+account is still on this computer. Remove it.", and one action, Remove, which
+opens the system's administrator prompt. Nothing else closes it until Remove
+is pressed. While the system's prompt waits, the footer says where it is
+("Enter your password in the system's window. It may be behind Harness.") and
+Close or Escape lets the person go, the removal going on to the prompt's
+answer (anh Dee, 2026-11-11: it sat at "Waiting for the administrator prompt…"
+with macOS's window out of sight, and nothing closed it). Once it has run, the
+footer shows "Removed." or the CLI's own reason in the danger color, with
+Close and Retry. Cancelled or failed, the next launch asks again.
+`test/old_team_account_test.dart` clicks through it.
+
+**Menu-bar app offer** (`widgets/device_app_band.dart`,
+`devices/device_app_row.dart`; gallery `device-app`) — shown on macOS 13 or
+later, Windows and Linux while a dial is plugged in to this computer and
+Harness Device is not installed; the web and macOS 12 show nothing. The
+band is a window band, last of the device bands, drawn as the others: a 10%
+amber (`AppPalette.warn`) tint over the window, a 28% bottom rule, a 16-point
+`AppIcons.arrowDownToLine` (`triangleAlert` on a failure), body text of at most
+two lines, then the quiet `Not now` first and `Install` last. Both are off
+while it reads `Installing…`. A failure replaces the sentence with its line and
+`Install` with `Retry`. `Not now` hides the band for good on this computer. The
+row is a setting row at the top of the Devices tab's settings column, for a
+dial on this computer: one button (`Install`, `Installing…`, `Retry`, `Open`),
+a failure line under its detail in the danger color, announced as a live
+region, and no row once the app is installed and running. `Not now` on the band
+leaves the row. Installed but not opened, `Retry` and `Open` only open it. The
+copy, exact: the band's `Your dial follows apps and terminal tabs with the
+Harness menu-bar app.`; the row's `Menu-bar app` and `Follows the app and
+terminal tab in front.` On Windows and Linux: the band's `Your dial follows
+apps with the Harness tray app.`; the row's `Tray app` and `Follows the app in
+front.` On every OS, the failure lines `Couldn’t download the app.`,
+`Couldn’t verify the download.`, `Couldn’t install the app.` and `Installed.
+Couldn’t open it.`
+
+```text
+ ↓  Your dial follows apps and terminal tabs with the Harness menu-bar app.       Not now  [ Install ]
+ ↓  Your dial follows apps and terminal tabs with the Harness menu-bar app.       Not now  [ Installing… ]
+ ⚠  Couldn’t download the app.                                                    Not now  [ Retry ]
+
+┌────────────────────────────────────────────────────────────┐   ┌───────────────────────────────────────────────┐
+│ Menu-bar app                                   [ Install ] │   │ Menu-bar app                        [ Retry ] │
+│ Follows the app and terminal tab in front.                 │   │ Follows the app and terminal tab in front.    │
+└────────────────────────────────────────────────────────────┘   │ Couldn’t verify the download.                 │
+                                                                 └───────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────┐   ┌───────────────────────────────────────────────┐
+│ Menu-bar app                                      [ Open ] │   │ Menu-bar app                         [ Open ] │
+│ Follows the app and terminal tab in front.                 │   │ Follows the app and terminal tab in front.    │
+└────────────────────────────────────────────────────────────┘   │ Installed. Couldn’t open it.                  │
+                                                                 └───────────────────────────────────────────────┘
+
+Windows and Linux:
+
+ ↓  Your dial follows apps with the Harness tray app.                             Not now  [ Install ]
+
+┌────────────────────────────────────────────────────────────┐
+│ Tray app                                       [ Install ] │
+│ Follows the app in front.                                  │
+└────────────────────────────────────────────────────────────┘
+```
+
+**Device artwork** (`devices/device_artwork.dart`; gallery `device-max`) — a
+device's card on the Devices page and the showcase beside it picture its
+hardware, never its live display. The round dial and the Pro keep their
+photographs; a Harness Max has none, so `DeviceArtwork(bar: true)` draws it: a
+near-black 4:1 bar (its 8.8" panel), a thin rim and a dark glass screen,
+centred on `DesktopChrome.field` with a soft shadow beneath. The board picks
+it (`HarnessDevice.hasBarDisplay`), never the model label, and it wins over the
+square photograph. Add a device keeps its side photograph.
+
+**Harness Eye** (`devices/eye_page.dart`; gallery `harness-eye`) — the Eye
+plugged into this computer, read from `dial_status.eye` and shown only in this
+computer's windows. It sits beside the dials' cards, after them, while plugged
+in. Its card is a device card's frame, with the eye mark on
+`DesktopChrome.field`, since no photograph ships. The card reads
+`Harness Eye` · `SenseCAP Watcher` · the computer's name · `USB`. Selected, the
+page below the cards holds two raised panels:
+- **State:** `Lens` `Clear`/`Covered`/`Not checked`, `Aimed` `Yes`/`No` and
+  `Eye` `On`/`Off`.
+- **Activity:** newest first, at most 20 rows. Each row is the time in
+  tabular figures, `Builder08 looked` or `Builder08 listened 5 s`, the lab
+  muted, then the outcome in words: `Sent`, `Cancelled`, `Busy`, `No turn`,
+  `Too dark`, `Nothing in view`, `Blurry`, `Lens covered`, `Eye off`,
+  `No frame` or `Unplugged`. With no entries there is no Activity panel.
+
+The page only reads: no button, no picture and no live view.
+
+**Intern 3** (`lib/harness_os/`) — a Harness OS box with no screen, set up and
+managed from the Machines picker as the phone does it. Every dialog is one
+task dialog frame (`InternDialogFrame`): a heading, the step's body, a status
+line beside the actions (danger color for a failure), Close always there and a
+click outside ignored, since a setup half done leaves the box waiting.
+- Add machine's row offers `Intern 3` beside `App` and `CLI` (not in a
+  browser, which cannot reach the box). Set up shows its five steps on every
+  step, as the phone does (`InternSteps`): Turn Intern 3 on, Join its Wi-Fi,
+  Its password, Its Wi-Fi, Online; each numbered in a 20-point circle, the
+  current one filled in the accent, a done one a check in the accent, what is
+  to come in the faint color; what each asks under it on the first step only.
+  Set up asks the account for the box's
+  sign-in first, while this computer still has the Internet, then says to pick
+  `Harness-…` in this computer's own Wi-Fi menu: the app never joins a Wi-Fi
+  itself, and cannot see it joined, so a checkbox, `This computer is on
+  “Harness-…”`, holds `Connect` until the person ticks it. Connect asks the
+  box's page at `10.42.0.1` for 30 seconds. Unlock waits the same way. The
+  checkbox is Material's, in the theme's colors, the whole row its target.
+  Then the box's password if
+  its disk is locked, the Wi-Fi it should use and its password, and a wait for
+  it to come online in the account, this computer back on its own Wi-Fi.
+- A machine running Harness OS shows `Intern 3` with its release, its Wi-Fi
+  and `New version` when one waits, and offers `Manage`: a list of Version,
+  Wi-Fi, Password, SSH, GitHub, Computer use and Sign out, as far as its status
+  says it can, each a page of the same dialog with Back.
+- One offline that waits at its disk's password after a restart says so and
+  offers `Unlock`, over its hotspot, with an optional change of Wi-Fi.
+`test/harness_os_*_test.dart` click through each.
+
+**Pickers** — the same frame and header, inset result rows and a quiet footer
+with relevant keyboard hints. Move Pane uses a tab icon, destination name,
+harness count and optional number accelerator. Selection uses the same blue
+row treatment as search; no competing outlined selection card.
+
+**History** — use the shared dialog header, search field and result rows.
+The scope label is “This window”: these are the window's visited and closed
+tabs and panes. Search receives initial focus. Tab reaches Close, and Enter on
+Close dismisses the dialog without accepting a result. Results scroll and
+reveal the active row without moving the search field. History keeps its
+existing controller and does not add a preview.
+
+**Cmd-P** — a prominent search field, separate compact scope pills, recognizable
+agent marks and clean results. Harnesses is the default scope. Preserve typed
+words when changing scope. Keep result selection stable through live updates.
+Details remain in the existing optional preview; its folder line is followed by
+`Workspace · <path>` for an engine whose tools work elsewhere (OpenClaw). No second search index or
+management implementation. Toolbar controls are secondary to the query. Keep
+the editor and footer stationary while results update; do not resize the panel
+on every keystroke or make short lists stretch their individual rows. On wide
+windows, results take 44% and the preview 56% of the reading area. The panel
+clamps to the window; narrower layouts retain their existing preview toggle.
+Section headings use their natural text height with 8-point group spacing,
+never a full result-row height. Loading, failed refresh and settled emptiness
+are different states; keep existing results visible while refreshing.
+In a full tab the footer says `This tab is full. Open a new tab to add more.`
+once, and the empty list says nothing.
+
+**Cmd-N / New Tab** — one shared form and controller. Agent and project above
+the “Harness anything” prompt; model, approvals and profile below; Worktree and
+branch together.
+The dialog is frameless over its veil. New Tab uses the same width on the page.
+Agent and project capsules use an opaque neutral surface beneath their state
+tints, so workspace text never shows through them. Machine stays inside the
+repo search row.
+
+**Welcome and New Tab hierarchy** — creation is primary. Show at most six rows
+under “Recent harnesses”, separated from creation controls by 56 points. Use
+small original-color agent marks and one muted neutral ink for names, context,
+heading and timestamps. Use “now” for visits under one minute old. Context
+reuses `StatusLine`, honoring the selected wording, machine/project/branch
+visibility and status font, but omitting ANSI colors and segment backplates.
+It is never a second renderer with a hard-coded dot separator.
+A new user with no history sees the composer
+without an empty recents section; initial project guidance is neutral. Keep the
+workspace footer visible on empty tabs so inventory controls are discoverable
+from first launch, including zero counts. Leave the right-side context blank on
+Welcome and New Tab; machine/project/branch context appears when a harness is
+open. Model inventory shows `—` until its first reading.
+Before a creation machine is available, show “Harness anything”, a short next
+step and a natural-width “Choose a machine” action. Keep that action available
+while finding machines. While saved defaults load, show “Preparing your harness…”
+in the same quiet hierarchy, then hand focus to the existing composer. Startup
+must not leave a blank page or imply that a harness has already started.
+
+Fresh forms focus an empty prompt. The last focused real project supplies its
+machine and folder; the global last successful launch supplies agent, model,
+approvals, account and worktree choice. Fresh branches default to main. Enter
+submits even with an empty prompt, except during composition. Escape and outside
+click dismiss the innermost picker first, then the dialog. Closing discards ordinary
+edits; pending operations retain their close guards and exact recovery values.
+Opening any form or preview must never start work.
+The GitHub entry starts with only “Enter GitHub URL”; a valid address reveals
+its clone action and an invalid submission reveals inline validation. Do not
+add a duplicate example line or an empty results area beneath an empty field.
+
+**Workspace tabs and pane frames** — tabs share one width, independent of label
+length, selection and activity. Divide the available tab area
+equally, capped at 256 points; shrink together down to 128 points, then scroll.
+A tab area narrower than 128 points can show one clipped tab. Mirror these limits
+in Flutter and AppKit. Tabs use the 13-point system control face, independent of
+the status bar and terminal font. Center the name and its adjacent
+status as one compact group, without permanent number prefixes. Navigation ink
+follows the tab-bar surface, including beside light app content. The default label
+is New Tab. A small right-hand close icon appears on hover, in the pane close
+button's 28-point square target, centred on the tab's body with one equal gap
+above, below and to the body's straight right side (3 points in the 40-point
+row; 11 from the outer tab bounds). × is the tab's only control: Agent
+Messages' 💬 that sat left of it was removed, since it was easy to hit by mistake
+and turned the tab off (owner, 2026-10-12); the account's switch is
+Settings ▸ Experimental ▸ Agent Messages, off by default. At rest the name and status have the whole tab; on hover a name that would run
+into × moves left only as far as it needs, then truncates, so hover never
+crowds the name or status. Holding Command shows the original small shortcut
+label in each tab's status slot. Release or window deactivation restores the
+status; remapped and unbound shortcuts follow the current keymap. An idle tab
+has no empty status slot when Command is released; its name centers
+on its own. Hover never changes tab width. Long names truncate and retain a
+full-name tooltip. Selection, dragging, middle-click close and the
+existing keyboard commands keep their meaning.
+
+Devices and Harness Store use compact 28-point capsules, centered in the
+40-point row with 6-point vertical gutters and a 12-point trailing inset.
+Keep 12-point internal horizontal padding and an 8-point icon-to-label gap.
+Flutter capsules grow with platform text scaling and retain at least 6 points
+above and below the label; search and New Tab keep their 32-point icon targets.
+
+The selected tab has 10-point upper corners and 8-point outward lower shoulders,
+joining the workspace along its bottom edge. It starts 6 points below the top
+of the strip. Pane frames use the related 10-point radius, with a 9-point clipped
+inner edge beneath their 1-point rim. Only their frame changes: terminal content,
+input, selection and status typography remain the terminal's own. AppKit mirrors
+these shared geometry values; Flutter uses AppDesktop directly.
+
+Closing a tab leaves the remaining tab in its normal selected appearance.
+Show a focus outline when a tab control is deliberately reached by keyboard
+navigation; the temporary input hold after Close does not add one.
+
+**Pane header** — terminal panes show agent, model and close at every width.
+An agent's pane on one of the person's own machines also shows the Browser
+globe just before × ([Agent Browser](#agent-browser)).
+Splitting is revealed at the pane edges; zoom remains available through menus,
+command search and shortcuts. Keep split, add and zoom icons out of the header.
+
+Agent and model share `PaneHeaderTextButton`: plain 13-point workspace text,
+regular weight, matching padding and a 28-point target height. No pill, border or
+chevron. Both brighten on hover and keyboard focus without changing weight or
+geometry; use a hand cursor and Change agent / Change model tooltips. Their labels
+rest at 75% foreground (85% with Increase Contrast). Both selectors use 8-point
+horizontal padding, matching the close glyph's inset within its target. Their
+targets meet without an extra gap, leaving 16 points between adjacent contents.
+The agent keeps its natural width up to 140 points; the model uses the remaining
+selector space. Long names truncate with an ellipsis and show their full text on
+hover, without wrapping or reducing the font size. Remove a coding-agent logo
+that repeats the agent selector; keep a distinct domain-harness mark on the left.
+The session name and its activity/status remain on the left.
+
+Use the shared close mark (14-point Lucide ×, `AppIcons.closeSize`) in a
+28-point target, sitting 4 points inside the header's trailing edge. It is full
+foreground ink at rest (`AppIcons.closeInk`), as the tab's ×, with no fill,
+border, or movement on hover or keyboard focus. Keep the controls on one
+line; the session title yields first, then the model truncates while the agent
+retains readable identity. Never shrink the close target.
+
+Agent Messages marks (`PaneMessageMarkView`; gallery `pane-marks`) follow the
+title and its activity mark, for about 5 seconds or until the pane is focused:
+`→ <names>` on a sender's pane, `← <sender>` on each recipient's, `<sender>`
+after the 14-point `AppIcons.keyboard` on a pane another harness of the account
+pressed keys in (an icon, never the ⌨ character, which Windows draws as a colour
+emoji), and `→ rate limited` in the warning colour. A mark is a quieter line of
+the title's type at 70%, its icon in the same ink, one line, truncated with an
+ellipsis, its full text on hover.
+
+Hovering within 44 points of the right or bottom edge reveals one 32-point
+target, inset 8 points and centered along that edge. Use the rounded
+`AppPaneIcon` with `AppPaneSymbol.splitRight` or `splitDown` at 16 points, not a plus. Keep the header
+and corners clear and the resize gaps unobstructed. Hide edge controls while
+dragging, zoomed, in a phone's single-pane view, or unable to add a pane. Hover
+does not focus, resize or rebuild the terminal. Split opens New Harness directly,
+inheriting the clicked pane's agent, machine,
+and project; the pane is created only after submission. Clicking the model focuses that
+pane and opens the same Models picker as Cmd-:. The agent name opens the shared Agents picker (`&` in Cmd-P). Selection stays bound to that
+harness; a closed or replaced pane cannot receive a stale selection. Long model
+names truncate and retain their full-name tooltip. Keep effort in the terminal,
+and keep the icon targets clear at narrow widths. Tab-strip close behavior is
+separate and remains hover-revealed.
+
+**Pane notes** (`PaneNote`) — one 30-point line under the header, in flow so it
+covers none of the terminal, on a 10% warning tint with a 14-point warning-ink
+mark and one body line that truncates with its full text on hover. Two say why
+an agent cannot work: its model not answering (`PaneModelNote`, with Pick
+another where the pane has a picker) and a named state the daemon says only the
+person can fix (`Agent.namedState`, triangle mark, the daemon's sentence as it
+is, such as `OpenClaw Gateway is not running. Start it with openclaw gateway.`).
+A note is gone the moment the daemon stops sending it.
+
+**Copy on select** (`CopiedChip`; gallery `copied-chip`) — a mouse selection in
+a terminal pane (a drag, a double-click word, a triple-click line with its
+wrapped rows) goes to the clipboard as the button comes up, and stays selected.
+A chip, 16-point `AppIcons.check` and `Copied` on the tooltip's surface, shows
+8 points above the pointer, kept inside the pane, for 1 second; no motion. One
+click, even one that slips inside a letter, a selection the app makes (Find,
+select all, a restored selection) and touch copy nothing; a failed copy shows
+no chip. ⌘C and the platform's copy keys work as before.
+
+**Show Agent Messages rows** (`AgentMessagesView`) — one row per message,
+newest last: the time (`14:02` today, `Oct 9 14:02` before) in an 88-point
+column of tabular figures; then `<sender> → <recipients>` in the control's
+medium type with the state at the row's end in metadata type; then the text's
+first line in muted 13-point body. A message between tabs follows the route with
+` · from <tab>` or ` · to <tab>` in metadata type (`pm → builder · from app`),
+the other end's tabs by the tab strip's names, `another tab` for one the window
+has no tab for. Route and mark are one line that each takes as it needs, cut
+with `…` only when both do not fit, the whole line on hover. A message with a file shows `<name> · <size>`
+(`build.zip · 18.4 MB`) on a line of its own after its first line, in metadata
+type; a long name is cut, never the size. The file line opens nothing of its
+own: a click on it opens the recipient, as anywhere on the row. The state is
+one word (`queued`, `delivered`, `failed`), or each recipient's when they
+differ. A failed state is
+in the error colour, and its reason has a line of its own below the first line,
+up to two lines in the error colour, `<name>: <reason>` for several recipients.
+A key command reads `keys: 2 Enter` as its line and `sent` or `not sent` as its
+state, its refusal on the reason line.
+
+**Focused workspace footer** — `Harnesses N`, `Machines N`, `Models N`, then subscription
+icons with remaining percentages at the left; focused machine, project, branch and PR at the right.
+Harnesses counts connected owned sessions, including idle and starting sessions, and opens Harness
+Monitor. Machines counts linked owned computers, including this computer, and opens the `@` picker.
+Models counts distinct installed local model variants across those computers, running or stopped,
+and opens local models. Exclude downloadable catalog, API, subscription and shared-grid rows.
+The picker and footer share cached model inventory; background reads never force a disk scan,
+set up Grid, download models or create harnesses. CPU/RAM/GPU/storage remain in Monitor.
+
+Each distinct subscription account has its own authentic provider icon and remaining percentage.
+Account identity, machines, limiting window, freshness and resets stay in its tooltip; clicking
+selects that subscription in Models. Percentages use neutral ink above 20%, `usageLow` amber at
+6–20%, and `usageCritical` red at 5% or less. Keep positive fractions as `<1%`, zero as `0%`,
+unknown as `—`. Color only the value; retain provider artwork. Omit signed-out accounts. Compact
+widths preserve whole account controls and expose overflow through `+N`.
+
+Count labels use neutral readable ink. Preserve focused context actions and the selected status face,
+fields, colors and shell/Powerline treatment. Companion and sharing controls follow the count;
+the companion's fixed gutter replaces the preceding control's trailing padding. See the
+[status bar contract](workspace-status-bar.md). Do not repeat branches in pane headers or model/effort
+in the footer. Recent-harness context uses its monochrome presentation.
+
+**Settings, Store and supporting screens** — the same type, colors and controls
+at page scale. Related settings use grouping and whitespace. Existing artwork,
+terminal previews, native toolbar/footer components and domain-specific visuals
+retain their meaning. Read-only loading/error views use the same hierarchy.
+Settings ▸ About adds one body-size secondary line under the app identity, `Node v24.22.2` or
+`Node v22.23.2 · stays on 22: <reason>`, from the daemon's status; it is absent when the daemon
+sends no Node.
+
+**macOS notification menu** — one Notifications section with up to five unread
+session rows and a route to the full inbox. Use a 13-point semibold session title,
+13-point message preview capped at two lines, and quiet 12-point timestamps.
+The name and message are the content hierarchy. Use the same Harness activity
+marks and theme colors as tabs and panes; do not add status captions or unread
+dots beside them. Tab/machine context, full text and status descriptions remain
+in accessibility and tooltips. Questions precede results; each kind is newest
+first. Mark all read is the shared close icon in a 32-point target beside the
+heading. Working starts expanded, with 28-point name/status/elapsed rows, and
+is absent when empty. Its shared Braille clock only runs while the menu is
+open and expanded, respecting Reduce Motion. The unread count excludes work in progress. Use
+native menu selection and system colors; no inner cards or decorative borders.
+Settings stays in the application menu; this menu ends with Show Harness and Quit.
+Pane-resize guidance is app navigation: use the shared popover surface, system
+type and wrapping keyboard hints. It must not look like terminal output.
+
+## Hachi
+
+Hachi ([design](../../docs/design/2026-11-12-hachi.md)) adds no surface of its
+own: a tab, a hint, a pane state and two lines, all from the elements above.
+Off (Settings ▸ Experimental ▸ Hachi), none of them is drawn and ⇧⌘H is not bound.
+
+| Element | Where | Rule |
+|---|---|---|
+| Hachi's tab | `DesktopWorkspaceTab(fixed: true)`, `SwarmTabButton.fixed`; gallery `hachi-tab` | Always first, before ⌘1, named Hachi. No ×, at rest or hovered, so its name never moves; its menu has no Rename Tab… or Close Tab; ⌘W, middle-click, double-click and drag do nothing. Its held hint is ⇧⌘H (Alt+Shift+H on Linux, Windows and the browser), and the next tab is ⌘1. Activity and the unread dot are any tab's. |
+| Welcome hint | `WorkspaceWelcome(hachi:)` | `⇧⌘H Ask Hachi`, after the other hints, while the switch is on. |
+| Asleep home | the pane's status, `Asleep` | `Hachi is on studio, which is asleep.` with the offline icon, as any offline harness. Nothing to click: no second Hachi is made here. |
+| Goal done | the agent banner, sound and system notice | Title `Hachi: flaky login test is done`, then `Finished`. One per goal, none for the pane in view, at most one in two minutes, under Settings ▸ Notifications' three switches. |
+| Off | the pane's one-line snackbar | `Hachi is off. Its 2 harnesses keep running.` (`Its harness keeps running.`, or `Hachi is off.` alone), once, with nothing to click. |
+
+## Desk sync
+
+| Element | Where | Rule |
+|---|---|---|
+| Not synced | the workspace's one-line snackbar (`deskSyncSnackBar`); gallery `desk-sync` | `A tab change did not sync.` when the desk refuses a tab change for good. At most once a minute, with nothing to click: the tab already shows the desk's state again. |
+
+## Harness Device
+
+Harness Device is the menu-bar app for the dial (`device-app/`), on macOS,
+Windows and Linux, named **Harness Device** wherever a person sees it.
+It sets up
+Harness, keeps it running and shows the dial's state; it offers sign-in.
+Claude Code, Codex and Orca
+need no setting: Harness sets them up once a dial is plugged in. The desktop
+app offers and installs it ([Surface families](#surface-families), Menu-bar app offer).
+
+Its menu is the native menu; a row with nothing to say is absent. Its window
+has two screens, Install and Sign in,
+at 420 × 320, in plain HTML and CSS (`device-app/ui/src/styles.css`)
+with this document's tokens and type. Hover and press fills are precomputed per
+theme: the app runs from macOS 13, older than WebKit's `color-mix()`.
+
+| CSS token | Role here |
+| --- | --- |
+| `--surface` | Floating surface (`AppMenu.fill`) |
+| `--text` | Primary text |
+| `--muted` | Metadata |
+| `--rim` | Hairline rim |
+| `--control` | Neutral control fill (`AppDesktop.field`) |
+| `--control-hover` / `--control-press` | `--control` with `--text` 6% / 12% |
+| `--accent` | Primary action |
+| `--accent-hover` / `--accent-press` | `--accent` with black 8% / 16% |
+| `--focus` | 1.5-point focus boundary |
+| `--danger` | Error ink |
+
+- Type: dialog heading 17 semibold, 1.3; body 13, 1.45; control 13 medium,
+  1.25; metadata 12, 1.35; monospace for the install's last lines.
+- Install, working: the spinner, and under it one muted body line, the step:
+  `Getting ready…`, `Installing tmux…`, `Downloading Harness…`, and on Linux
+  `Finish in the terminal…` while a terminal runs the step that may ask for a
+  password. The step is fixed copy, never the script's text.
+- Geometry: dialog content inset 24; group / control gap 16 / 8; buttons are
+  capsules, 32 high at least, trailing: secondary first, primary last, as the
+  desktop's dialogs. The spinner stands still under Reduce Motion.
+- Focus: Return takes the primary button, as a dialog's default. A screen with
+  only `Cancel` focuses nothing.
+- The menu-bar icon is the Harness mark, a template image 18 points tall
+  (`device-app/src-tauri/icons/tray.png`, 44x36 px): black on a light bar, white
+  on a dark one. The app icon is the design team's Harness app icon, dark: the
+  white mark on a near-black rounded tile.
+- An on/off setting in the menu is one native check item: one row, its state in
+  the check, a label that never changes. Sound is the first.
+- A choice among named options in the menu is one native submenu of check items,
+  the one in force checked. Notifications is the first.
+- **Screen** (`Pets` or `Inbox`) is there only while a Harness Pro is attached.
+- A menu action that asks for more before it is done ends in `…`; one that acts at
+  once has none.
+- The dial line names no firmware version: it reads `Updating device…`
+  while the firmware updates. **About** opens macOS's standard About panel,
+  brought to the front, with the app's name and version and one credits line,
+  `Device 0.1.0 · Harness 0.6.58`, a version the app does not know left out.
+- **Export logs** is there while Harness is installed. While it runs the row
+  is the disabled `Exporting logs…`. Then Finder shows the zip, and a disabled
+  line under the row reads `Saved to ~/Desktop/harness-logs-YYYYMMDD-HHMM.zip`,
+  or `Export failed:` and `timed out`, `Harness did not answer` or `no file`.
+  The line stays until the next export or the app quits.
+
+On Windows and Linux it is the same menu, rows and copy, with these
+differences, each an OS limit:
+
+- The icon sits in the tray, the mark at 16 px (32 at 200 %). Windows shows it
+  near-black (`tray-dark.png`) on a light taskbar and white (`tray-light.png`)
+  on a dark one, and follows a change at once (where Windows does not let it
+  follow, it keeps the dark taskbar's); Linux always shows the white one, as no
+  common way reads a panel's colour.
+  A GNOME desktop without the AppIndicator extension has no tray, so the icon
+  shows nowhere (Ubuntu ships the extension).
+- **About** opens Tauri's About dialog, in front, with `Harness Device`, the
+  version and the same credits line: macOS's standard panel is AppKit's.
+- **Export logs** selects the zip in Explorer on Windows; on Linux it opens the
+  zip's folder, as the file manager cannot select a file.
+- The window has no taskbar button, as it has no Dock icon on macOS.
+
+The menu, top to bottom:
+
+```text
+  Device ready
+  Signed in
+✓ Sound
+  Notifications ▸
+  Screen ▸
+  Voice language ▸
+──────────
+  Open Harness
+  Export logs
+  Saved to ~/Desktop/harness-logs-20261118-1030.zip
+  About
+  Quit
+```
+
+The [gallery](../../device-app/ui/gallery.html) shows every screen in every
+state, light and dark, the primary button focused, and the menu-bar icon
+on both bars. Build it with `npm run gallery` in `device-app/ui`, then open
+the file. A change to a screen
+changes the gallery and this section in the same pull request.
+
+## Interaction and review
+
+Every clickable element has a hand cursor, every editor a text cursor.
+Settings controls expose purpose, current value and state to accessibility;
+neighboring explanatory text alone is not an accessible label. Do not merge
+multiple actions into a single settings row. Short popovers use their measured
+content height, including enlarged text, before applying the window height cap. Standard
+editing, IME, keymap remaps, focus traversal and focus return remain intact.
+Pending selectors must be unavailable to pointer, keyboard and accessibility
+activation together. A queued selection cannot change an operation's target;
+failure or cancellation restores the original control and permits retry.
+Opening a modal isolates the workspace and native footer in the accessibility
+tree. A late reply cannot restore a dismissed form or act on a different pane.
+
+Review actual system-font renders in both appearances, narrow/short windows,
+160–200% text, long names, empty/loading/error states, changed live data and
+Increase Contrast. Exercise mouse, keyboard, nested dismissal, drafts and
+composition. Use synthetic review data, not real agent launches or permissions.
+Inspect the rebuilt app; widget tests alone do not prove native VoiceOver or
+physical IME behavior. Record evidence and limitations in the migration ledger.
+
+## UI checklist
+
+Every pull request that changes UI pastes this into its description and ticks
+what it checked, or says why an item does not apply:
+
+```text
+UI checklist (desktop/design/desktop-design-system.md)
+- [ ] ASCII mockup confirmed by the requester before visuals were built
+- [ ] Named roles only (AppType, AppPalette/AppSurface, AppDesktop/AppControl,
+      AppIcons)
+- [ ] Numbers in a column are tabular and right-aligned
+- [ ] No emoji in Harness's own UI
+- [ ] Color is never the only signal; a trend or state also has a shape or words
+- [ ] Light and dark, 160–200% text, long and missing names, empty, loading and
+      error states, with screenshots
+- [ ] Phone: Phone table sizes, 44-point targets, differences from Desktop listed
+- [ ] Copy follows the Naming System
+- [ ] Keyboard, focus return and hand cursor (Desktop)
+- [ ] A new or changed element updates this document and the gallery
+      (test/elements_gallery_test.dart) in this pull request, or it doesn't
+      merge
+```
+
+## Standard of finish
+
+This specification establishes a direction, not an award or a quality score.
+The work is ready for visual review only when:
+
+- Cmd-N, Cmd-P, Rename, Move Pane and an ordinary menu are reviewed together,
+  in both appearances, at normal desktop scale. None uses a competing recipe.
+- The first intended action is obvious without reading a paragraph. Secondary
+  settings are discoverable without turning the main surface into a dashboard.
+- Optical alignment, text baselines, icon weight, nested corners and empty space
+  hold up with short, long, missing and changing content.
+- Hover, focus, stored selection, unavailable and error states stay distinct;
+  small text remains readable. Enlarged text receives space instead of clipping.
+- Opening, typing, scope changes, child menus and dismissal feel continuous in
+  the running app. An attractive still image is insufficient evidence.
+
+Remaining defects and unverified platform behavior belong in the review ledger.
+Do not describe the implementation as flawless, Apple's design, or the best Mac
+design system. Let the functioning app and the user's review establish its quality.

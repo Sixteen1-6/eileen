@@ -1,0 +1,778 @@
+import { EventEmitter } from 'node:events'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { computerSleeps } from '../testing/computerSleep.js'
+import { claudeSignInPageOf, EngineSignIns, finishFirstRun, loopbackRedirectOf, trustHarnessFolder, type EngineLogin, type SignInEngine } from './engineSignIn.js'
+
+// A person's own engine is named by neither, and no file of Harness's environment fills them as a module loads it.
+vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = process.env.CLAUDE_PATH = process.env.CODEX_PATH = '' })
+
+/** What a finished sign-in recorded of the engine's first-run screens: never the person's own `.claude.json`. */
+const firstRuns: SignInEngine[] = []
+/** The folders a finished sign-in trusted: never in the person's own settings. */
+const trusted: string[] = []
+const signInsOf = (start: (engine: SignInEngine) => EngineLogin, replay?: (url: string) => Promise<number>, now?: () => number) =>
+  new EngineSignIns(start, replay, now, (engine) => { firstRuns.push(engine) }, (engine, folder) => { trusted.push(`${engine} ${folder}`) })
+
+const CODE_PAGE = 'https://claude.com/cai/oauth/authorize?code=true&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&state=s'
+const LOCAL_PAGE = 'https://claude.com/cai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A57823%2Fcallback&state=s'
+const OUTPUT = `Opening browser to sign in…\nIf the browser didn't open, visit: ${CODE_PAGE}\nPaste code here if prompted > `
+
+/** A `claude auth login` that hands BROWSER [local], prints its code page and waits. */
+function fakeLogin(local: string | null = LOCAL_PAGE) {
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null as number | null,
+    signalCode: null as NodeJS.Signals | null, kill: vi.fn(),
+  })
+  const typed: string[] = []
+  child.stdin.on('data', (d: Buffer) => typed.push(d.toString()))
+  const close = (status: number) => { child.exitCode = status; child.emit('close', status) }
+  const done = vi.fn()
+  return { login: { child: child as never, page: () => local, done }, child, typed, close, done }
+}
+const tick = () => new Promise(resolve => setImmediate(resolve))
+
+// Codex 0.167's `codex login`: it hands BROWSER its page, which returns to 127.0.0.1:1455, prints the same page, and asks for
+// no code; its callback answers 302 to its own /success, and it ends once a browser opens that (the Dell, 2026-11-06).
+const CODEX_PAGE = 'https://auth.openai.com/oauth/authorize?response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&state=s'
+const CODEX_OUTPUT = `Starting local login server on http://localhost:1455.\nIf your browser did not open, navigate to this URL to authenticate:\n\n${CODEX_PAGE}\n`
+
+describe('Codex signed in from Chat UI', () => {
+  it('starts codex login when asked for Codex, answers its localhost page alone, and is done when it ends', async () => {
+    const f = fakeLogin(CODEX_PAGE)
+    const login = { ...f.login, codePages: false }
+    const start = vi.fn(() => login)
+    const replay = vi.fn(async () => 302)
+    const signIns = signInsOf(start, replay)
+    expect(await signIns.read({ operationId: 'op1', engine: 'codex' })).toEqual({ ok: true, state: 'page', url: CODEX_PAGE, codeUrl: null })
+    expect(start).toHaveBeenCalledWith('codex')
+    f.child.stdout.write(CODEX_OUTPUT)
+    await tick()
+    expect(await signIns.read({ operationId: 'op1', engine: 'codex', callback: 'http://127.0.0.1:1455/auth/callback?code=c&state=s' }))
+      .toMatchObject({ state: 'checking' })
+    expect(replay).toHaveBeenCalledWith('http://127.0.0.1:1455/auth/callback?code=c&state=s')
+    f.close(0)
+    expect(await signIns.read({ operationId: 'op1', engine: 'codex' })).toEqual({ ok: true, state: 'done' })
+  })
+
+  it('waits for BROWSER\'s page, and says Codex when it refuses', async () => {
+    let page: string | null = null
+    const f = fakeLogin()
+    const signIns = signInsOf(() => ({ ...f.login, page: () => page, codePages: false }), vi.fn(async () => 302))
+    expect(await signIns.read({ operationId: 'op1', engine: 'codex' })).toMatchObject({ state: 'starting' })
+    page = CODEX_PAGE
+    expect(await signIns.read({ operationId: 'op1', engine: 'codex' })).toMatchObject({ state: 'page', url: CODEX_PAGE })
+    f.child.stdout.write('Error logging in: bad\n')
+    await tick()
+    f.close(1)
+    expect(await signIns.read({ operationId: 'op1', engine: 'codex' })).toEqual({ error: 'SIGN_IN_FAILED', detail: 'Codex did not take it: Error logging in: bad' })
+  })
+
+  it('follows the login to its own page on the same port, and nowhere else', async () => {
+    const { createServer } = await import('node:http')
+    const seen: string[] = []
+    const server = createServer((request, response) => {
+      seen.push(request.url ?? '')
+      if (request.url?.startsWith('/auth/callback')) response.writeHead(302, { location: request.url.includes('away') ? 'http://example.com/x' : '/success' })
+      else response.writeHead(200)
+      response.end()
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const port = (server.address() as { port: number }).port
+    const page = `https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A${port}%2Fauth%2Fcallback&state=s`
+    try {
+      for (const callback of [`http://127.0.0.1:${port}/auth/callback?code=c`, `http://127.0.0.1:${port}/auth/callback?code=away`]) {
+        const f = fakeLogin(page)
+        const signIns = signInsOf(() => ({ ...f.login, codePages: false }))
+        await signIns.read({ operationId: 'op1', engine: 'codex' })
+        expect(await signIns.read({ operationId: 'op1', engine: 'codex', callback })).toMatchObject({ state: 'checking' })
+      }
+      expect(seen).toEqual(['/auth/callback?code=c', '/success', '/auth/callback?code=away'])
+    } finally {
+      server.close()
+    }
+  })
+})
+
+describe('Claude Code signed in from Chat UI', () => {
+  it('reads both pages: the one for a browser elsewhere, and where the localhost one returns', () => {
+    expect(claudeSignInPageOf(OUTPUT)).toBe(CODE_PAGE)
+    expect(claudeSignInPageOf('Opening browser to sign in…')).toBeNull()
+    expect(loopbackRedirectOf(LOCAL_PAGE)?.port).toBe('57823')
+    expect(loopbackRedirectOf(CODE_PAGE)).toBeNull()
+  })
+
+  it('answers the localhost page, hands the caught redirect to the login there, and is done when it ends', async () => {
+    const f = fakeLogin()
+    const replay = vi.fn(async () => 200)
+    const signIns = signInsOf(() => f.login, replay)
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toMatchObject({ state: 'starting' })
+    f.child.stdout.write(OUTPUT)
+    await tick()
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'page', url: LOCAL_PAGE, codeUrl: CODE_PAGE })
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude', callback: 'http://localhost:57823/callback?code=c&state=s' }))
+      .toMatchObject({ state: 'checking' })
+    expect(replay).toHaveBeenCalledWith('http://127.0.0.1:57823/callback?code=c&state=s')
+    f.close(0)
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'done' })
+    expect(f.done).toHaveBeenCalled()
+  })
+
+  // Review of #3149: a token exchange slower than the replay's 20 s wait still signs in.
+  it('lets the login\'s own exit decide when the replay of its redirect fails, and says not delivered only when it failed', async () => {
+    for (const [status, after] of [[0, { ok: true, state: 'done' }], [1, { error: 'NOT_DELIVERED' }]] as const) {
+      const f = fakeLogin()
+      const signIns = signInsOf(() => f.login, vi.fn(async () => { throw new Error('timed out') }))
+      await signIns.read({ operationId: 'op1', engine: 'claude' })
+      f.child.stdout.write(OUTPUT)
+      await tick()
+      await signIns.read({ operationId: 'op1', engine: 'claude' })
+      expect(await signIns.read({ operationId: 'op1', engine: 'claude', callback: 'http://localhost:57823/callback?code=c&state=s' }))
+        .toMatchObject({ state: 'checking' })
+      f.close(status)
+      expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toMatchObject(after)
+    }
+    // Already gone when the replay failed: not delivered at once.
+    const f = fakeLogin()
+    const signIns = signInsOf(() => f.login, vi.fn(async () => { f.child.exitCode = 1; throw new Error('refused') }))
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    f.child.stdout.write(OUTPUT)
+    await tick()
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude', callback: 'http://localhost:57823/callback?code=c&state=s' }))
+      .toMatchObject({ error: 'NOT_DELIVERED' })
+  })
+
+  it('tells a redirect or code for a sign-in no longer here to start again, and starts none for it', async () => {
+    const start = vi.fn(() => fakeLogin().login)
+    const signIns = signInsOf(start, vi.fn(async () => 200))
+    expect(await signIns.read({ operationId: 'gone', engine: 'claude', callback: 'http://localhost:57823/callback?code=c' }))
+      .toMatchObject({ error: 'SIGN_IN_EXPIRED' })
+    expect(await signIns.read({ operationId: 'gone', engine: 'claude', code: 'abc#def' })).toMatchObject({ error: 'SIGN_IN_EXPIRED' })
+    expect(start).not.toHaveBeenCalled()
+  })
+
+  it('never reaches another port or path of this machine', async () => {
+    const f = fakeLogin()
+    const replay = vi.fn(async () => 200)
+    const signIns = signInsOf(() => f.login, replay)
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    f.child.stdout.write(OUTPUT)
+    await tick()
+    for (const callback of ['http://localhost:22/callback?code=c', 'http://localhost:57823/admin', 'https://localhost:57823/callback']) {
+      expect(await signIns.read({ operationId: 'op1', engine: 'claude', callback })).toMatchObject({ error: 'NOT_EXPECTED' })
+    }
+    expect(replay).not.toHaveBeenCalled()
+  })
+
+  it('falls back to the code page, a few seconds on, when BROWSER was handed nothing; the code goes into its input', async () => {
+    const f = fakeLogin(null)
+    let now = 0
+    const signIns = signInsOf(() => f.login, vi.fn(), () => now)
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    f.child.stdout.write(OUTPUT)
+    await tick()
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toMatchObject({ state: 'starting' })
+    now = 5_000
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toMatchObject({ state: 'page', url: CODE_PAGE })
+    await signIns.read({ operationId: 'op1', engine: 'claude', code: ' abc#def \n' })
+    await tick()
+    expect(f.typed.join('')).toBe('abc#def\n')
+  })
+
+  it('says why Claude refused, without a page; a new id stops the sign-in before it', async () => {
+    const first = fakeLogin(), second = fakeLogin()
+    const start = vi.fn().mockReturnValueOnce(first.login).mockReturnValueOnce(second.login)
+    const signIns = signInsOf(start, vi.fn())
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    first.child.stdout.write(`${OUTPUT}\nInvalid code`)
+    await tick()
+    first.close(1)
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ error: 'SIGN_IN_FAILED', detail: 'Claude did not take it: Invalid code' })
+    await signIns.read({ operationId: 'op2', engine: 'claude' })
+    expect(start).toHaveBeenCalledTimes(2)
+    expect(await signIns.read({})).toEqual({ error: 'INVALID_REQUEST' })
+  })
+
+  it('names the engine it signs in, and only Claude Code or Codex', async () => {
+    const start = vi.fn(() => fakeLogin().login)
+    const signIns = signInsOf(start)
+    for (const engine of [undefined, 'opencode', 'claude; rm -rf /']) {
+      expect(await signIns.read({ operationId: 'op1', engine })).toEqual({ error: 'INVALID_REQUEST' })
+    }
+    expect(await signIns.read({ operationId: 'not an id!', engine: 'claude' })).toEqual({ error: 'INVALID_REQUEST' })
+    expect(start).not.toHaveBeenCalled()
+  })
+
+  // Pixel, 2026-11-26: a harness started signed out waits on Claude Code's first-run screens, which Chat UI cannot show;
+  // the phone restarts it once signed in, past them.
+  it('records the first-run screens done once signed in, and not when the sign-in failed', async () => {
+    firstRuns.length = 0
+    for (const status of [1, 0]) {
+      const f = fakeLogin()
+      const signIns = signInsOf(() => f.login, vi.fn(async () => 200))
+      await signIns.read({ operationId: 'op1', engine: 'claude' })
+      f.close(status)
+    }
+    expect(firstRuns).toEqual(['claude'])
+  })
+
+  // MSI, 2026-11-26: signed in from the phone, the app gone before it started the harness again, which stayed on
+  // Claude Code's theme screen.
+  it('records the first-run screens of an engine signed in already, asked alone, with no login', async () => {
+    firstRuns.length = 0
+    const start = vi.fn(() => fakeLogin().login)
+    expect(await signInsOf(start).read({ engine: 'claude', firstRun: true })).toEqual({ ok: true, state: 'done' })
+    expect(firstRuns).toEqual(['claude'])
+    expect(start).not.toHaveBeenCalled()
+    const failing = new EngineSignIns(start, vi.fn(), Date.now, () => { throw new Error('read-only home') })
+    expect(await failing.read({ engine: 'claude', firstRun: true })).toMatchObject({ error: 'FIRST_RUN_UNRECORDED' })
+    expect(await failing.read({ firstRun: true })).toEqual({ error: 'INVALID_REQUEST' })
+  })
+
+  // MSI, 2026-11-26, after a factory reset: signed in, Claude Code then stopped at "Is this a project you trust?".
+  it('trusts the harness\'s folder it is told of once signed in, and not before', async () => {
+    trusted.length = 0
+    const f = fakeLogin()
+    const signIns = signInsOf(() => f.login, vi.fn(async () => 200))
+    await signIns.read({ operationId: 'op1', engine: 'claude', folder: '/home/me/projects/a' })
+    expect(trusted).toEqual([])
+    f.close(0)
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude', folder: '/home/me/projects/a' })).toEqual({ ok: true, state: 'done' })
+    expect(await signInsOf(vi.fn()).read({ engine: 'codex', firstRun: true, folder: '/home/me/projects/b' })).toEqual({ ok: true, state: 'done' })
+    expect(trusted).toEqual(['claude /home/me/projects/a', 'codex /home/me/projects/b'])
+    const failing = new EngineSignIns(vi.fn(), vi.fn(), Date.now, () => {}, () => { throw new Error('read-only home') })
+    expect(await failing.read({ engine: 'claude', firstRun: true, folder: '/home/me/projects/a' })).toEqual({ ok: true, state: 'done' })
+  })
+
+  it('is signed in even when the first-run screens could not be recorded', async () => {
+    const f = fakeLogin()
+    const signIns = new EngineSignIns(() => f.login, vi.fn(async () => 200), Date.now, () => { throw new Error('read-only home') })
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    f.close(0)
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'done' })
+  })
+
+  it('says the engine is not here when its login cannot start', async () => {
+    const f = fakeLogin()
+    const signIns = signInsOf(() => f.login)
+    await signIns.read({ operationId: 'op1', engine: 'codex' })
+    f.child.emit('error', new Error('ENOENT'))
+    expect(await signIns.read({ operationId: 'op1', engine: 'codex' }))
+      .toEqual({ error: 'ENGINE_UNAVAILABLE', detail: 'Codex is not installed on this computer.' })
+  })
+})
+
+// engineSignIn.real.spec.ts has what becomes of the processes.
+describe('a sign-in replaced by another', () => {
+  const SECOND = 1_000, MINUTE = 60 * SECOND
+
+  /** A fake login with a page and a port of its own. Its page returns to [redirect]. */
+  interface Login extends ReturnType<typeof fakeLogin> { id: string; engine: SignInEngine; redirect: string; page: Record<string, unknown> }
+  let logins: Login[]
+  /** The id the next login is begun under. */
+  let begun: string
+  let start: ReturnType<typeof vi.fn<(engine: SignInEngine) => EngineLogin>>
+  let replay: ReturnType<typeof vi.fn<(url: string) => Promise<number>>>
+  let signIns: EngineSignIns
+
+  const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+  const ask = (operationId: string, sent: Record<string, unknown> = {}) => signIns.read({ operationId, engine: 'claude', ...sent })
+  const read = ({ id, engine }: Login, sent: Record<string, unknown> = {}) => ask(id, { engine, ...sent })
+  const callbackOf = ({ redirect }: Login): string => `${redirect}?code=c&state=s`
+  /** A sign-in begun under [id], its page shown. */
+  const begins = async (id: string, engine: SignInEngine = 'claude'): Promise<Login> => {
+    begun = id
+    await ask(id, { engine })
+    const login = logins.at(-1)!
+    // Refused, it would be the one before.
+    expect(login.id).toBe(id)
+    if (login.page.codeUrl) login.child.stdout.write(OUTPUT.replace(CODE_PAGE, String(login.page.codeUrl)))
+    await tick()
+    expect(await read(login)).toEqual(login.page)
+    return login
+  }
+  const takenBy = async (login: Login, sent: Record<string, unknown>): Promise<void> =>
+    expect(await read(login, sent)).toEqual({ ok: true, state: 'checking' })
+  const taken = (login: Login): Promise<void> => takenBy(login, { callback: callbackOf(login) })
+  const notEnded = ({ child, done }: Login): void => {
+    expect(child.kill).not.toHaveBeenCalled()
+    expect(done).not.toHaveBeenCalled()
+  }
+  const ended = ({ child, done }: Login): void => {
+    expect(child.kill.mock.calls).toEqual([['SIGKILL']])
+    expect(done).toHaveBeenCalledTimes(1)
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] })
+    firstRuns.length = 0
+    trusted.length = 0
+    logins = []
+    start = vi.fn((engine: SignInEngine) => {
+      const port = 57_001 + logins.length, codex = engine === 'codex'
+      const redirect = codex ? `http://127.0.0.1:${port}/auth/callback` : `http://localhost:${port}/callback`
+      const url = `https://claude.com/cai/oauth/authorize?code=true&redirect_uri=${encodeURIComponent(redirect)}&state=s`
+      const page = { ok: true, state: 'page', url, codeUrl: codex ? null : CODE_PAGE.replace('state=s', `state=${port}`) }
+      const login = { ...fakeLogin(url), id: begun, engine, redirect, page }
+      logins.push(login)
+      return codex ? { ...login.login, codePages: false } : login.login
+    })
+    replay = vi.fn(async () => 200)
+    signIns = signInsOf(start, replay)
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  it('at 10 s: not ended, and the new one starts beside it', async () => {
+    const first = await begins('op1')
+    await advance(10 * SECOND)
+    const second = await begins('op2')
+    expect(start).toHaveBeenCalledTimes(2)
+    notEnded(first)
+    await advance(49_999)
+    notEnded(first)
+    await advance(1)
+    ended(first)
+    await advance(10 * MINUTE)
+    ended(first)
+    notEnded(second)
+  })
+
+  it('at 2 minutes: ended as today, at once, before the new one starts', async () => {
+    const first = await begins('op1')
+    await advance(2 * MINUTE)
+    const second = await begins('op2')
+    ended(first)
+    const started = start.mock.invocationCallOrder[1]!
+    expect(first.child.kill.mock.invocationCallOrder[0]).toBeLessThan(started)
+    expect(first.done.mock.invocationCallOrder[0]).toBeLessThan(started)
+    notEnded(second)
+  })
+
+  it.each<[number, string, (login: Login) => void]>([
+    [59_999, 'beside', notEnded],
+    [60_000, 'ended', ended],
+  ])('at %i ms: %s', async (age, _, as) => {
+    const first = await begins('op1')
+    await advance(age)
+    await begins('op2')
+    as(first)
+  })
+
+  describe.each<[string, (login: Login) => Record<string, unknown>]>([
+    ['its redirect', (login) => ({ callback: callbackOf(login) })],
+    ['its code', () => ({ code: 'abc#def' })],
+  ])('while being taken by %s', (_, sent) => {
+    it.each([['2 minutes', 2 * MINUTE], ['10 s', 10 * SECOND]])('at %s: ended 5 minutes after it was replaced', async (_at, age) => {
+      const first = await begins('op1')
+      await advance(age)
+      await takenBy(first, sent(first))
+      const second = await begins('op2')
+      notEnded(first)
+      await advance(MINUTE)
+      notEnded(first)
+      await advance(4 * MINUTE - 1)
+      notEnded(first)
+      await advance(1)
+      ended(first)
+      notEnded(second)
+    })
+
+    it('once it is beside, before its 60 s: the same', async () => {
+      const first = await begins('op1')
+      await advance(10 * SECOND)
+      const second = await begins('op2')
+      await advance(30 * SECOND)
+      await takenBy(first, sent(first))
+      await advance(4 * MINUTE + 29_999)
+      notEnded(first)
+      await advance(1)
+      ended(first)
+      notEnded(second)
+    })
+  })
+
+  describe('one beside that ends by itself', () => {
+    const STOPPED = { error: 'SIGN_IN_EXPIRED', detail: 'The sign-in stopped on this computer. Open Claude\'s page again.' }
+
+    it('with 0: is signed in, and answers so for 5 minutes', async () => {
+      const first = await begins('op1')
+      await advance(10 * SECOND)
+      const second = await begins('op2')
+      await taken(first)
+      first.close(0)
+      expect(firstRuns).toEqual(['claude'])
+      await advance(5 * MINUTE - 1)
+      expect(await read(first, { folder: '/home/me/projects/a' })).toEqual({ ok: true, state: 'done' })
+      expect(trusted).toEqual(['claude /home/me/projects/a'])
+      await advance(1)
+      expect(await read(first, { callback: callbackOf(first) })).toEqual(STOPPED)
+      expect(start).toHaveBeenCalledTimes(2)
+      expect(first.child.kill).not.toHaveBeenCalled()
+      expect(first.done).toHaveBeenCalledTimes(1)
+      notEnded(second)
+    })
+
+    it('with 1: says why in its own words for 5 minutes', async () => {
+      const first = await begins('op1')
+      await advance(10 * SECOND)
+      const second = await begins('op2')
+      first.child.stdout.write('\nInvalid code')
+      second.child.stdout.write('\nAnother line')
+      await tick()
+      first.close(1)
+      await advance(5 * MINUTE - 1)
+      expect(await read(first)).toEqual({ error: 'SIGN_IN_FAILED', detail: 'Claude did not take it: Invalid code' })
+      await advance(1)
+      expect(await read(first, { callback: callbackOf(first) })).toEqual(STOPPED)
+      expect(start).toHaveBeenCalledTimes(2)
+      expect(firstRuns).toEqual([])
+      expect(first.child.kill).not.toHaveBeenCalled()
+      expect(first.done).toHaveBeenCalledTimes(1)
+      notEnded(second)
+    })
+  })
+
+  describe('each id reads its own, and a read of either starts nothing', () => {
+    let first: Login, second: Login
+    beforeEach(async () => {
+      first = await begins('op1')
+      await advance(10 * SECOND)
+      second = await begins('op2')
+    })
+    afterEach(() => {
+      expect(start).toHaveBeenCalledTimes(2)
+      notEnded(first)
+      notEnded(second)
+    })
+
+    it('its page', async () => {
+      for (const login of [first, second, first]) expect(await read(login)).toEqual(login.page)
+    })
+
+    it('its redirect, replayed to its own port; one on the other\'s is not', async () => {
+      for (const [login, other] of [[first, second], [second, first]] as const) {
+        expect(await read(login, { callback: callbackOf(other) })).toMatchObject({ error: 'NOT_EXPECTED' })
+      }
+      expect(replay).not.toHaveBeenCalled()
+      await taken(first)
+      expect(await read(second)).toEqual(second.page)
+      await taken(second)
+      expect(replay.mock.calls).toEqual([['http://127.0.0.1:57001/callback?code=c&state=s'], ['http://127.0.0.1:57002/callback?code=c&state=s']])
+    })
+
+    it('its code, into its own input', async () => {
+      await takenBy(first, { code: 'one' })
+      expect(await read(second)).toEqual(second.page)
+      await takenBy(second, { code: 'two' })
+      await tick()
+      expect([first, second].map(({ typed }) => typed.join(''))).toEqual(['one\n', 'two\n'])
+    })
+
+    it('a replay that fails leaves the other its page', async () => {
+      replay.mockRejectedValueOnce(new Error('timed out'))
+      await taken(first)
+      expect(await read(second)).toEqual(second.page)
+    })
+  })
+
+  // The other one's 15 minutes are over at the wake, as today.
+  describe('a computer asleep an hour, 5 s into one replaced at 4 s', () => {
+    it('is not ended at the wake, but once 60 s were awake', async () => {
+      const first = await begins('op1')
+      await advance(4 * SECOND)
+      await begins('op2')
+      await advance(SECOND)
+      computerSleeps(60 * MINUTE)
+      notEnded(first)
+      // The tick of the sleep counts 1 s: 6 of them are over.
+      await advance(54 * SECOND - 1)
+      notEnded(first)
+      await advance(1)
+      ended(first)
+    })
+
+    it('while being taken, is not ended at the wake, but once the 5 minutes were awake', async () => {
+      const first = await begins('op1')
+      await advance(4 * SECOND)
+      await taken(first)
+      await begins('op2')
+      await advance(SECOND)
+      computerSleeps(60 * MINUTE)
+      notEnded(first)
+      // 2 s of them are over.
+      await advance(5 * MINUTE - 2 * SECOND - 1)
+      notEnded(first)
+      await advance(1)
+      ended(first)
+    })
+  })
+
+  describe('1 beside', () => {
+    it('a third is refused: nothing starts and nothing ends', async () => {
+      const first = await begins('op1')
+      await advance(10 * SECOND)
+      const second = await begins('op2')
+      await advance(10 * SECOND)
+      expect(await ask('op3')).toEqual({ error: 'SIGN_IN_BUSY', detail: 'Too many sign-ins. Try again in a minute.' })
+      expect(start).toHaveBeenCalledTimes(2)
+      notEnded(first)
+      notEnded(second)
+      for (const login of [first, second]) expect(await read(login)).toEqual(login.page)
+      await taken(second)
+    })
+
+    it('one that ended by itself makes room, and its id is gone', async () => {
+      const first = await begins('op1')
+      await advance(10 * SECOND)
+      const second = await begins('op2')
+      first.close(0)
+      const third = await begins('op3')
+      expect(await read(first, { callback: callbackOf(first) })).toMatchObject({ error: 'SIGN_IN_EXPIRED' })
+      for (const login of [second, third]) {
+        notEnded(login)
+        expect(await read(login)).toEqual(login.page)
+      }
+      expect(start).toHaveBeenCalledTimes(3)
+    })
+
+    // Its `close` waits for its output, which something it started can hold open.
+    it('one that a signal ended makes room, its output still open', async () => {
+      const first = await begins('op1')
+      await advance(10 * SECOND)
+      const second = await begins('op2')
+      first.child.signalCode = 'SIGTERM'
+      const third = await begins('op3')
+      expect(first.child.kill).not.toHaveBeenCalled()
+      expect(first.done).toHaveBeenCalledTimes(1)
+      notEnded(second)
+      notEnded(third)
+    })
+
+    it('one past its 60 s makes room', async () => {
+      const first = await begins('op1')
+      await advance(10 * SECOND)
+      const second = await begins('op2')
+      await advance(50 * SECOND)
+      await begins('op3')
+      ended(first)
+      notEnded(second)
+    })
+
+    it('a current one that is ended as today needs no room', async () => {
+      const first = await begins('op1')
+      await taken(first)
+      const second = await begins('op2')
+      await advance(2 * MINUTE)
+      await begins('op3')
+      notEnded(first)
+      ended(second)
+    })
+  })
+
+  describe('the 15 minutes', () => {
+    const TOO_LONG = { error: 'SIGN_IN_EXPIRED', detail: 'The sign-in took too long. Try again.' }
+
+    it('not being taken: ended at them, as today', async () => {
+      const first = await begins('op1')
+      await advance(15 * MINUTE - 1)
+      notEnded(first)
+      await advance(1)
+      expect(first.child.kill.mock.calls).toEqual([['SIGKILL']])
+      expect(await read(first)).toEqual(TOO_LONG)
+    })
+
+    it('being taken: ended 5 minutes later', async () => {
+      const first = await begins('op1')
+      await advance(14 * MINUTE)
+      await taken(first)
+      await advance(MINUTE)
+      notEnded(first)
+      expect(await read(first)).toEqual({ ok: true, state: 'checking' })
+      await advance(5 * MINUTE - 1)
+      notEnded(first)
+      await advance(1)
+      ended(first)
+      expect(await read(first)).toEqual(TOO_LONG)
+    })
+
+    it('being taken, and ended by itself in those 5: is signed in', async () => {
+      const first = await begins('op1')
+      await advance(14 * MINUTE)
+      await taken(first)
+      await advance(2 * MINUTE)
+      first.close(0)
+      await advance(10 * MINUTE)
+      expect(await read(first)).toEqual({ ok: true, state: 'done' })
+      expect(first.child.kill).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['14:59', '19:59', 14 * MINUTE + 59 * SECOND],
+      ['16:00', '21:00', 16 * MINUTE],
+    ])('being taken, and replaced at %s: ended at %s alone', async (_at, _ended, age) => {
+      const first = await begins('op1')
+      await advance(14 * MINUTE)
+      await taken(first)
+      await advance(age - 14 * MINUTE)
+      const second = await begins('op2')
+      await advance(5 * MINUTE - 1)
+      notEnded(first)
+      await advance(1)
+      ended(first)
+      await advance(9 * MINUTE)
+      ended(first)
+      notEnded(second)
+    })
+  })
+
+  it.each<[string, (first: Login) => Promise<unknown>]>([
+    ['at 10 s', async () => { await advance(10 * SECOND); await begins('op2') }],
+    ['while being taken', async (first) => { await taken(first); await begins('op2') }],
+    ['at its 15 minutes while being taken', async (first) => { await advance(14 * MINUTE); await taken(first); await advance(MINUTE) }],
+  ])('codex login is ended as today: %s', async (_, until) => {
+    const first = await begins('op1', 'codex')
+    await until(first)
+    expect(first.child.kill.mock.calls).toEqual([['SIGKILL']])
+    first.child.emit('close', null, 'SIGKILL')
+    expect(first.done).toHaveBeenCalled()
+  })
+
+  it('a young Claude Code replaced by Codex goes beside', async () => {
+    const first = await begins('op1')
+    await advance(10 * SECOND)
+    const second = await begins('op2', 'codex')
+    notEnded(first)
+    await advance(50 * SECOND)
+    ended(first)
+    notEnded(second)
+  })
+
+  it.each<[string, (first: Login) => void]>([
+    ['ended', (first) => first.close(1)],
+    ['was ended by a signal', (first) => { first.child.emit('close', null, 'SIGTERM') }],
+    ['could not start', (first) => { first.child.emit('error', new Error('ENOENT')) }],
+  ])('one that %s is not kept', async (_, over) => {
+    const first = await begins('op1')
+    await advance(10 * SECOND)
+    over(first)
+    expect(vi.getTimerCount()).toBe(0)
+    const second = await begins('op2')
+    await begins('op1')
+    expect(start).toHaveBeenCalledTimes(3)
+    expect(first.child.kill).not.toHaveBeenCalled()
+    expect(first.done).toHaveBeenCalledTimes(1)
+    notEnded(second)
+  })
+
+  it('one that a signal ended is not kept, its output still open', async () => {
+    const first = await begins('op1')
+    await advance(10 * SECOND)
+    first.child.signalCode = 'SIGTERM'
+    const second = await begins('op2')
+    expect(first.done).toHaveBeenCalledTimes(1)
+    await begins('op1')
+    expect(start).toHaveBeenCalledTimes(3)
+    expect(first.child.kill).not.toHaveBeenCalled()
+    notEnded(second)
+  })
+
+  it('its timers: only the 15 minutes keep a process, and none is left once all has ended', async () => {
+    const timeouts = vi.spyOn(globalThis, 'setTimeout'), intervals = vi.spyOn(globalThis, 'setInterval')
+    const first = await begins('op1')
+    await advance(10 * SECOND)
+    const second = await begins('op2')
+    expect(timeouts.mock.calls.map(([, ms]) => ms)).toEqual([15 * MINUTE, 15 * MINUTE])
+    const counting = intervals.mock.results.map(({ value }) => (value as NodeJS.Timeout).hasRef())
+    expect(counting.length).toBeGreaterThan(0)
+    expect(counting).not.toContain(true)
+    first.close(0)
+    second.close(0)
+    await advance(5 * MINUTE)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe("Claude Code's first-run screens, recorded as finishing them would", () => {
+  const home = () => mkdtempSync(join(tmpdir(), 'engine-first-run-'))
+
+  it('writes its default text style and the screens done, in CLAUDE_CONFIG_DIR', () => {
+    const folder = home()
+    try {
+      finishFirstRun('claude', { CLAUDE_CONFIG_DIR: folder })
+      expect(JSON.parse(readFileSync(join(folder, '.claude.json'), 'utf8'))).toEqual({ theme: 'dark', hasCompletedOnboarding: true })
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps what the person has, their own text style included, and leaves a file it cannot read', () => {
+    const folder = home()
+    try {
+      const file = join(folder, '.claude.json')
+      writeFileSync(file, JSON.stringify({ theme: 'light', projects: { '/p': {} } }))
+      finishFirstRun('claude', { CLAUDE_CONFIG_DIR: folder })
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ theme: 'light', hasCompletedOnboarding: true, projects: { '/p': {} } })
+      for (const text of ['not json', '[1]']) {
+        writeFileSync(file, text)
+        finishFirstRun('claude', { CLAUDE_CONFIG_DIR: folder })
+        expect(readFileSync(file, 'utf8')).toBe(text)
+      }
+      writeFileSync(file, JSON.stringify({ theme: 'light', hasCompletedOnboarding: false }))
+      finishFirstRun('claude', { CLAUDE_CONFIG_DIR: folder })
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ theme: 'light', hasCompletedOnboarding: false })
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
+
+  it('does nothing for Codex, which has no such screens', () => {
+    const folder = home()
+    try {
+      finishFirstRun('codex', { CLAUDE_CONFIG_DIR: folder })
+      expect(() => readFileSync(join(folder, '.claude.json'))).toThrow()
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("a harness's folder trusted once signed in", () => {
+  const ROOT = process.env.HARNESS_OS === '1' ? 'projects' : 'harnesses'
+  const home = () => mkdtempSync(join(tmpdir(), 'engine-trust-'))
+
+  it('trusts a folder in the projects root, making the settings file of an engine that never ran', () => {
+    const personal = home()
+    try {
+      const folder = join(personal, ROOT, 'claude-1')
+      mkdirSync(folder, { recursive: true })
+      const environment = { HOME: personal, CODEX_HOME: join(personal, '.codex') }
+      trustHarnessFolder('claude', folder, environment)
+      expect(JSON.parse(readFileSync(join(personal, '.claude.json'), 'utf8')).projects[folder]).toMatchObject({ hasTrustDialogAccepted: true })
+      trustHarnessFolder('codex', folder, environment)
+      expect(readFileSync(join(personal, '.codex', 'config.toml'), 'utf8')).toContain('trust_level = "trusted"')
+    } finally {
+      rmSync(personal, { recursive: true, force: true })
+    }
+  })
+
+  it('leaves a folder the person chose, one not there, and a path spelled oddly to the engine', () => {
+    const personal = home()
+    try {
+      const chosen = join(personal, 'code')
+      mkdirSync(chosen)
+      for (const folder of [chosen, join(personal, ROOT, 'gone'), `${join(personal, ROOT)}/x/../code`, 'projects/claude-1']) {
+        trustHarnessFolder('claude', folder, { HOME: personal })
+      }
+      expect(() => readFileSync(join(personal, '.claude.json'))).toThrow()
+    } finally {
+      rmSync(personal, { recursive: true, force: true })
+    }
+  })
+})

@@ -1,0 +1,513 @@
+/**
+ * Input: everything the core writes into an agent's pane. Messages, delivered turns and keys go through one
+ * controller (`SessionInputController`, a per-pane queue while a turn is busy); the Harness device's own
+ * route (`AutonomousDeviceInput`) owns the pane writer lock, and every write from the controller takes it
+ * first (`legacyWrite`), so a person answering on a device and the core never interleave in one pane. The keys
+ * a client presses (`agent_keys`, `createKeyRequest`) take the pane alone under that lock (`exclusiveWrite`), but
+ * never the controller's queue: a message held there with its Enter unpressed is what they are often sent to press.
+ *
+ * Moved verbatim out of `runForeground` (the core boundary, step 5: docs/design/2026-10-03-harnessd.md);
+ * what it reaches in the registry, the terminal, the deliveries and device features and the clients is passed
+ * in. The two controllers' dependencies are built by `sessionInputDeps` and `deviceInputDeps`, each given
+ * the other controller lazily: each one calls into the other.
+ */
+import { AutonomousDeviceInput, type DeviceInputDeps } from './deviceInput.js'
+import type { WifiFeed } from './wifi.js'
+import { deviceErrorText } from './cardText.js'
+import { adaptSlashCommand } from '../lib/goalCommand.js'
+import { errorKind, sid } from '../lib/log.js'
+import type { LastTurnText, LiveEvent } from '../engines/kit/events.js'
+import type { RegisteredSession } from '../lib/registry.js'
+import type { MoveGate } from '../lib/hostMove/gate.js'
+import { BOX_NOT_EMPTY, OPENCLAW_NOT_READY, SessionInputController, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps } from '../lib/sessionInput.js'
+import { passingHold } from '../lib/messageHolds.js'
+import { pasteComesAsKeys, pasteOnScreen } from '../lib/pasteOnScreen.js'
+import type { ScreenReader } from '../lib/screenReader.js'
+import type { SubmissionReader } from '../lib/submissionReader.js'
+import type { ScreenReading } from '../engines/facets/screen.js'
+import { TERMINAL_LEASE_REFUSED, terminalActionNotStarted, type TerminalActionResult } from '../lib/terminalTypes.js'
+import { terminalLogicalKey } from '../lib/terminalBackendCoordinator.js'
+import type { TerminalControl } from './terminals/control.js'
+import { launchBound } from './engines/sessionBinding.js'
+import type { ShortTurnGuard } from './turns/shortTurnGuard.js'
+
+type Frame = { type: string; agentId?: string; dbSessionId?: string; payload: Record<string, unknown> }
+
+export interface InputDeps {
+  readScreen: ScreenReader
+  /** Claude Code's and Codex's reading of a prompt typed into their pane, from their worker (core/engines/submissions.ts). */
+  submission: SubmissionReader
+  resolve: (id: string) => RegisteredSession | undefined
+  byAgent: (agentId: string) => RegisteredSession | undefined
+  terminal: Pick<TerminalControl, 'captureTerminal' | 'validateTerminal' | 'submitTerminalAction' | 'keyTerminalAction' | 'pinTerminalControl'>
+  /** The turns delivered under a caller's own id (core/deliveries.ts): the Wi-Fi device's, Agent Messages', the orchestrator's. */
+  deliveries: {
+    /** A delivery settled: its caller hears of it. */
+    settled: (event: SessionInputDelivery) => void
+    /** Whether Agent Messages still wants one of its typed (`team:`) deliveries written. */
+    canWrite: (deliveryId: string) => boolean
+  }
+  /** The Wi-Fi device's service, wherever it runs (core/wifi.ts). */
+  device: () => Pick<WifiFeed, 'delivery' | 'inputDispatched' | 'inputStatus' | 'agentGone'> | undefined
+  /** The app (`send`) and the dial (`sendCommander`). */
+  clients: { send(frame: Frame): void; sendCommander(frame: Frame): void }
+  agentIdFor: (sessionId: string) => string
+  /** Command Code's turn opened on our paste, from outside its transcript, in its worker (core/engines/otherStreams.ts). */
+  openTurn: (sessionId: string, text: string) => Promise<LiveEvent[]>
+  /** An OpenClaw's run began with our paste: it is working from now (core/turns/activity.ts), on the lease any work is. */
+  sending?: (sessionId: string) => void
+  emit: (sessionId: string, events: LiveEvent[]) => void
+  /** A prompt is about to be typed, and `capture` is the pane as read right before: what is on it belongs
+   *  to the turns before the one it starts (the question watcher's, lib/askQuestion.ts `notePrompt`). */
+  promptTyped?: (session: RegisteredSession, capture: string | null, screen: ScreenReading) => void
+  /** The person sent text to an agent from a window or the phone (a `message` frame, by agent or session id): one
+   *  another agent started is theirs from then on (services/agentCleanup.ts). */
+  typed?: (id: string) => void
+  /** While an agent changes host, its messages wait here and go to the pane it ends on (hostMove/gate.ts): the one
+   *  gate the terminal streams hold its keystrokes in too. */
+  moveGate?: MoveGate
+  /** An agent whose turns keep ending at once has its automatic writes held a while (turns/shortTurnGuard.ts). */
+  shortTurns?: Pick<ShortTurnGuard, 'holding'>
+  /** Whether an engine's reader is starting: null when there is nothing to wait for, else whether it came up within its start
+   *  wait (core/serviceLinks.ts `whenStarting`). */
+  engineStarting?: (engine: string) => Promise<boolean> | null
+  /** An agent's frame changed outside the registry (its `waitingFor`): pushed to every window again. */
+  sync?: (id: string) => void
+  /** A session's last turn from its transcript (core/transcripts/lastTurn.ts): its prompt is what Cursor's box still echoes
+   *  after a restart (lib/sessionInput.ts `clearLastPromptEcho`). */
+  lastTurn?: (sessionId: string) => Promise<LastTurnText | null>
+  /** An agent's first task on its row (lib/registry.ts): moved back from typed to waiting untyped before its OpenClaw box
+   *  is cleared (`untypeFirstTask`), true once saved; typed again when that clear did not empty the box (`takeFirstTask`),
+   *  the task once saved; and let go once a turn took it (`firstTaskTaken`), true once saved. */
+  firstTask?: {
+    untype(agentId: string, text: string): Promise<boolean>
+    retype(agentId: string): Promise<string | null>
+    taken(agentId: string): Promise<boolean>
+  }
+}
+
+/**
+ * The one way a message reaches an agent's pane: a person's from the app or the phone (the relay hands
+ * the phone's over as the same `message` frame), the orchestrator's, Agent Messages', and the Device's alike.
+ * The pane is read right before the paste, by the caller that holds the pane's write lock, and nothing
+ * is typed into a dialog, a menu or a view a message does not belong in (messageHold.ts): the reason
+ * comes back instead, with nothing written. `hold` adds a caller's own check of the same reading (a
+ * delivery from Agent Messages, which waits for a draft too). The pane is read again once the text is in, right before its
+ * Enter: a dialog opened in between (a long or multi-line paste waits up to 1.5 s for the engine to take
+ * it, mid-turn) keeps the Enter from being pressed, which would answer it, and the text waits in the
+ * composer, unsent (sessionInput.ts says so). A list of suggestions opened by the message itself is no
+ * reason. `submitTerminalAction` is called here and nowhere else in this file, and input.spec.ts keeps
+ * it so.
+ */
+export function messageWriter({ readScreen, resolve, terminal: { captureTerminal, validateTerminal, submitTerminalAction }, promptTyped }: Pick<InputDeps, 'resolve' | 'terminal' | 'promptTyped' | 'readScreen'>) {
+  return async (id: string, text: string, hold?: (session: RegisteredSession, screen: ScreenReading | null, capture: string | null) => string | null): Promise<TerminalActionResult> => {
+    const session = resolve(id)
+    if (!session) return terminalActionNotStarted('terminal agent is unavailable')
+    // The engine first, then its screen. A check of the engine can wait, seconds, for an answer: a probe
+    // a held event loop timed out, a restart still recording its new engine (TerminalBackendCoordinator
+    // validateRuntime). Read before that wait, the screen was judged as it was then, and a permission
+    // prompt opened meanwhile, or a new engine's first screen, took the paste and its Enter. An engine
+    // not there is refused as a lease is, which the caller asks again.
+    if (!await validateTerminal(session)) return terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
+    const capture = await captureTerminal(id)
+    const screen = await readScreen(session, capture)
+    if (!screen) return terminalActionNotStarted(hold?.(session, null, capture) ?? 'screen_unreadable')
+    const reason = hold?.(session, screen, capture) ?? screen.messageHold
+    if (reason) return terminalActionNotStarted(reason)
+    promptTyped?.(session, capture, screen)
+    return submitTerminalAction(id, text, {
+      beforeEnter: async () => {
+        if (pasteComesAsKeys(session.engine)) {
+          const landed = await pasteOnScreen(async () => {
+            const now = await captureTerminal(id)
+            return { draft: (await readScreen(launchBound(session, resolve(id)), now))?.pane.draft === true, screen: now }
+          }, capture)
+          if (!landed) console.warn(`[inject] ${sid(id)} the paste did not show in its composer in time; pressing Enter anyway`)
+        }
+        // A read that came back empty, or a composer caught between frames, is asked again for a moment
+        // (a re-attach can blank one capture): only what is on screen holds the Enter back, never a
+        // read that failed once. Still not read after that, it is held, as nothing says it is safe.
+        for (let tries = 1; ; tries++) {
+          // Read under the record as it now stands when it is the launch typed into, bound to its first
+          // conversation since (sessionBinding.ts `launchBound`); under any other change, as typed, which
+          // the reading's fence refuses.
+          const capture = await captureTerminal(id)
+          const next = await readScreen(launchBound(session, resolve(id)), capture)
+          const before = next ? next.messageHold : 'screen_unreadable'
+          if (before === 'popup_open') return null
+          if (!before) return null
+          if (!passingHold(before) || tries >= ENTER_CHECK_TRIES) {
+            // The screen's size, never its rows: they hold the person's typed message and the transcript.
+            const read = capture === null ? 'unread' : `${capture.split('\n').length} rows, ${capture.length} chars`
+            console.warn(`[inject] ${sid(id)} Enter held · ${before} · screen ${read}`)
+            return before
+          }
+          await new Promise((settle) => setTimeout(settle, ENTER_CHECK_RETRY_MS))
+        }
+      },
+    })
+  }
+}
+
+/** How long the check before a message's Enter asks again after a read that says nothing: 3 s. */
+const ENTER_CHECK_TRIES = 12
+const ENTER_CHECK_RETRY_MS = 250
+
+/**
+ * What holds a message from an OpenClaw pane as read: one the pane cannot send yet (Gateway not connected, history not
+ * loaded, a run going) OpenClaw puts back in its input box, where nothing sends it. So it is typed only into a pane
+ * ready with an empty box, its idle reading (engines/openclaw/runtimeProfile.ts), and waits for one (lib/sessionInput.ts).
+ */
+function openclawHold(session: RegisteredSession, screen: ScreenReading | null): string | null {
+  return session.engine === 'openclaw' && !screen?.pane.idle ? OPENCLAW_NOT_READY : null
+}
+
+/**
+ * What holds a pane's own command (OpenClaw's `/session`) from the pane as read: text in its input box, the person's or a
+ * message OpenClaw refused, which the command's Enter would send with it, or a pane not read, which may hold some. Not
+ * whether the pane can send a message: the command is what makes one whose history failed to load able to.
+ */
+function commandHold(_session: RegisteredSession, screen: ScreenReading | null, capture: string | null): string | null {
+  return capture === null ? 'screen_unreadable' : screen?.pane.draft ? BOX_NOT_EMPTY : null
+}
+
+/**
+ * What holds a delivery that is not Agent Messages' (the orchestrator's, the Device's, a reply's, an agent browser's notice)
+ * from the pane as read: what holds an OpenClaw's message, then text in the box, a person's draft the delivery would be
+ * typed into and sent with (#4843), or a pane not read, which may hold one. It waits for an empty box (lib/sessionInput.ts;
+ * the Device's, core/deviceInput.ts).
+ * A dialog says so itself, as for any message (`messageHold`): its rows read as text in the box. An engine that takes
+ * typing mid-turn has its box read as Agent Messages' typed deliveries read it (`teamHold`), every row: its prompt row
+ * alone missed a draft whose first row is empty, and a long one Claude Code caps (`↑ N more`) or lets outgrow the pane, its
+ * prompt row gone (`team_waiting_idle`). Only its draft verdicts: its dialog one also reads Claude Code's `Starting MCP
+ * servers` footer, under an empty box a message is typed into.
+ */
+function deliveryHold(submission: SubmissionReader) {
+  return (session: RegisteredSession, screen: ScreenReading | null, capture: string | null): string | null => {
+    if (openclawHold(session, screen)) return OPENCLAW_NOT_READY
+    if (capture === null || !screen) return BOX_NOT_EMPTY
+    const draft = screen.pane.draft || (submission.policy(session.engine)?.typesWhileBusy === true
+      && (screen.teamHold === 'team_waiting_draft' || screen.teamHold === 'team_waiting_idle'))
+    return !screen.messageHold && draft ? BOX_NOT_EMPTY : null
+  }
+}
+
+/** What holds a typed delivery from the pane as read: the same draft and dialog checks as a person's own message. */
+function paneHold(screen: ScreenReading | null): string | null {
+  return screen ? screen.teamHold : 'team_waiting_unavailable'
+}
+
+/** The pane as a typed delivery's write first reads it (`beforeTeamWrite`), and what holds it there. Before the pane is read, an
+ *  agent the short-turn guard holds: its deliveries are asked again every second. */
+async function readTeamHold(deps: Pick<InputDeps, 'readScreen' | 'shortTurns' | 'terminal'>,
+  session: RegisteredSession): Promise<{ capture: string | null; screen: ScreenReading | null; hold: string | null }> {
+  if (deps.shortTurns?.holding(session.sessionId)) return { capture: null, screen: null, hold: 'team_waiting_control' }
+  const capture = await deps.terminal.captureTerminal(session.agentId)
+  const screen = await deps.readScreen(session, capture)
+  return { capture, screen, hold: paneHold(screen) }
+}
+
+/** What `SessionInputController` is given: every write takes the device's pane lock first. */
+export function sessionInputDeps(
+  deps: InputDeps,
+  deviceInput: () => Pick<AutonomousDeviceInput, 'legacyWrite'>,
+): SessionInputDeps {
+  const { resolve, terminal, deliveries, device, clients, agentIdFor, openTurn, emit, firstTask, lastTurn } = deps
+  const { captureTerminal, validateTerminal, keyTerminalAction } = terminal
+  const writeMessage = messageWriter(deps)
+  const holdDelivery = deliveryHold(deps.submission)
+  return {
+    ...(deps.moveGate ? { moveGate: deps.moveGate } : {}),
+    ...(firstTask ? {
+      untypeFirstTask: (id: string, text: string) => firstTask.untype(id, text),
+      retypeFirstTask: async (id: string, text: string) => await firstTask.retype(id) === text,
+      // The frame read starting from the row's typed task until now: the windows hear it no longer is. One the row keeps,
+      // OpenClaw's store or the binding pass's bound settles (core/agents/bind.ts).
+      onFirstTaskTaken: (id: string) => {
+        void firstTask.taken(id).then((taken) => { if (taken) deps.sync?.(id) },
+          (error: unknown) => console.error(`[agent] ${sid(id)} first task typed kept · ${errorKind(error)}`))
+      },
+    } : {}),
+    ...(lastTurn ? { readLastPrompt: async (session: RegisteredSession) => (await lastTurn(session.sessionId))?.userMessage ?? null } : {}),
+    readScreen: deps.readScreen,
+    submission: deps.submission,
+    getSession: (id) => resolve(id),
+    onDelivery: (event) => {
+      device()?.delivery(event)
+      deliveries.settled(event)
+    },
+    beforeTeamWrite: async (session) => (await readTeamHold(deps, session)).hold,
+    validateRuntime: validateTerminal,
+    // Under the pane's write lock, typed into a running turn (an OpenClaw's, only once it can send): a person's message into
+    // the box as it stands, their own draft included; a delivery only into an empty box, read in the lock.
+    inject: (id, text, delivery) => deviceInput().legacyWrite(id, () => writeMessage(id, text, delivery ? holdDelivery : openclawHold)),
+    injectCommand: (id, line) => deviceInput().legacyWrite(id, () => writeMessage(id, line, commandHold)),
+    // An Agent Messages turn waits for a ready composer, and for its mailbox to still want it written.
+    injectTeam: (id, text, deliveryId) => deviceInput().legacyWrite(id, async () => {
+      if (!resolve(id)) return terminalActionNotStarted('team_waiting_unavailable')
+      return writeMessage(id, text, (_session, screen) => paneHold(screen)
+        ?? (deliveries.canWrite(deliveryId) ? null : 'team_waiting_control'))
+    }),
+    sendKey: (id, key) => deviceInput().legacyWrite(id, () => keyTerminalAction(id, key)),
+    capture: captureTerminal,
+    engineStarting: (session) => deps.engineStarting?.(session.engine) ?? null,
+    // The app hears that the message waits, and why: it shows the agent as starting until the message is typed or refused (`error`).
+    onWaitChanged: (id) => deps.sync?.(id),
+    onWaiting: (sessionId, reason) => {
+      clients.send({ type: 'message_waiting', agentId: agentIdFor(sessionId), dbSessionId: sessionId, payload: { reason } })
+    },
+    onError: (sessionId, message) => {
+      clients.send({ type: 'error', agentId: agentIdFor(sessionId), dbSessionId: sessionId, payload: { message } })
+      const engine = resolve(sessionId)?.engine
+      clients.sendCommander({ type: 'commander_event', agentId: agentIdFor(sessionId), dbSessionId: sessionId, payload: { kind: 'error', text: deviceErrorText(message, engine) } })
+    },
+    // Command Code writes its transcript only once the turn is OVER, so a turn that calls no tool has
+    // nothing to announce it: measured on 1.28.4, "hi" produced turn_started and turn_ended 1ms apart
+    // and neither web nor device ever showed the agent working. Our own paste is the one moment a turn
+    // is known to have started — and the only one that also knows the text.
+    onSubmitted: (id, content) => {
+      // `id` is whatever the caller addressed the agent by — in the inject path it is the AGENT id, not
+      // the session id, and the normalizer map is keyed by session. Resolve before looking anything up.
+      const session = resolve(id)
+      // OpenClaw draws the run at once (`sending`), and its first row comes only when its Gateway writes it, 15-45 s on a
+      // slow one: until then nothing else tells the agent's frame it works, and `ps` read it idle.
+      if (session?.engine === 'openclaw' && session.sessionId) deps.sending?.(session.sessionId)
+      if (session?.engine !== 'commandcode' || !session.sessionId) return
+      const sessionId = session.sessionId
+      void openTurn(sessionId, content).then(events => { if (events.length) emit(sessionId, events) })
+    },
+  }
+}
+
+/** What `AutonomousDeviceInput` is given: the terminal directly, and the controller for queued input. */
+export function deviceInputDeps(
+  deps: InputDeps,
+  input: () => Pick<SessionInputController, 'acquireControl' | 'submit' | 'cancelDelivery'>,
+): DeviceInputDeps {
+  const { resolve, byAgent, terminal, device } = deps
+  const { captureTerminal, validateTerminal, keyTerminalAction } = terminal
+  const writeMessage = messageWriter(deps)
+  return {
+    getSession: id => resolve(id),
+    validateRuntime: validateTerminal,
+    // The Device holds the pane's write lock itself while it writes, and types only into an empty box, as a delivery does.
+    inject: (id, text) => writeMessage(id, text, deliveryHold(deps.submission)),
+    sendKey: keyTerminalAction,
+    capture: captureTerminal,
+    submission: deps.submission,
+    // Whatever a message is not typed into, the Device's waits for it to close, rather than be refused.
+    isAwaitingUser: async session => {
+      const pane = await captureTerminal(session.agentId)
+      const screen = await deps.readScreen(session, pane)
+      return pane === null || !screen || screen.messageHold !== null
+    },
+    acquireControl: id => input().acquireControl(id, { forAnswer: true }),
+    legacySubmit: (id, text, deliveryId) => input().submit(id, text, deliveryId),
+    legacyCancel: id => input().cancelDelivery(id),
+    onDelivery: event => device()?.delivery(event),
+    onDispatch: (id, deliveryId, text) => device()?.inputDispatched(id, deliveryId, text, byAgent(id)?.sessionId),
+    onInputStatus: event => device()?.inputStatus(event),
+    onForget: id => device()?.agentGone(id),
+  }
+}
+
+export function createInput(deps: InputDeps) {
+  const { resolve, terminal: { pinTerminalControl } } = deps
+  const input: SessionInputController = new SessionInputController(sessionInputDeps(deps, () => deviceInput))
+  const deviceInput: AutonomousDeviceInput = new AutonomousDeviceInput(deviceInputDeps(deps, () => input))
+  const acquireTerminalControl = (id: string, opts?: { forAnswer?: boolean }): (() => void) | null => {
+    const agentId = resolve(id)?.agentId ?? id
+    // Not while a client's keys hold the pane alone (`agent_keys`): a question's answer or the picker's keys would land
+    // between them, and their own keys would go through the lease pinned here, and a failed one undo it.
+    if (deviceInput.paneHeld(agentId)) return null
+    const releaseInput = input.acquireControl(agentId, opts)
+    if (!releaseInput) return null
+    const releaseTerminal = pinTerminalControl(agentId)
+    if (!releaseTerminal) {
+      releaseInput()
+      return null
+    }
+    return () => {
+      releaseTerminal()
+      releaseInput()
+    }
+  }
+  // A held delivery is retried by the backend every second; it is the same message, so the receive is
+  // logged once per delivery id instead of once per attempt. Bounded: an id that has scrolled out is
+  // logged again rather than remembered for the life of the daemon.
+  const loggedDeliveries = new Set<string>()
+  const firstReceipt = (deliveryId: string | undefined): boolean => {
+    if (!deliveryId) return true
+    if (loggedDeliveries.has(deliveryId)) return false
+    loggedDeliveries.add(deliveryId)
+    if (loggedDeliveries.size > 256) {
+      // Above 256 entries the set always has a first one; the type says `undefined` because an empty set has none.
+      loggedDeliveries.delete(loggedDeliveries.values().next().value!)
+    }
+    return true
+  }
+  const submitAgent = (id: string, content: string, deliveryId?: string, receipt?: MessageReceipt): void => {
+    const record = resolve(id)
+    const sessionId = record?.sessionId ?? id
+    const engine = record?.engine ?? 'claude'
+    // The backend prepends `/goal ` or `/loop ` without knowing the engine (on the routed path it has
+    // not picked an agent yet when the mode is chosen). This is the one place that always knows, so the
+    // per-engine adaptation happens here — an unknown slash command would otherwise land as a visible
+    // error in the user's terminal instead of running their turn.
+    const adapted = adaptSlashCommand(content, engine)
+    const log = firstReceipt(deliveryId)
+    if (log && adapted !== content) {
+      console.log(`[msg] ${sid(sessionId)} slash-command adapted for engine=${engine}`)
+    }
+    if (log) console.log(`[msg] ${sid(sessionId)} recv · engine=${engine} · bytes=${Buffer.byteLength(adapted, 'utf8')}`)
+    const target = record?.agentId ?? sessionId
+    input.submit(target, adapted, deliveryId, receipt)
+  }
+  const messageRequest = createMessageRequest((id, content, receipt) => submitAgent(id, content, undefined, receipt), deps.typed)
+  return { input, deviceInput, acquireTerminalControl, submitAgent, messageRequest }
+}
+
+/**
+ * Takes a `message` frame: text a person typed for an agent, into its pane. Nothing is answered: the
+ * transcript lines the text produces drive the turn back to every window (mirror-all), with no synthetic
+ * events here. A `tabId` an older window still sends is not read.
+ *
+ * Moved verbatim out of the socket's request switch (docs/design/2026-10-03-harnessd.md).
+ */
+export function createMessageRequest(submit: (id: string, content: string, receipt?: MessageReceipt) => void, typed?: (id: string) => void) {
+  // [receipt]: what became of it, for the request's measurement (lib/sessionInput.ts `MessageReceipt`).
+  return (payload: Record<string, unknown>, receipt?: MessageReceipt): void => {
+    const content = payload.content as string | undefined
+    const target = (payload.agentId as string | undefined) || (payload.sessionId as string | undefined)
+    if (!content || !target) { receipt?.('invalid'); return }
+    // A `message` frame is a person's: the windows' and the phone's composer. Agents and experiments deliver theirs
+    // under a delivery id (`turns.deliver`), which never comes this way.
+    typed?.(target)
+    // From the relay this is only reached sealed: text typed into an agent is never taken from the relay
+    // in the clear.
+    submit(target, content, receipt)
+  }
+}
+
+/** The most keys one request presses: the most one `harness keys` command sends. */
+const KEYS_PER_REQUEST = 16
+/** The most requests waiting for one pane, the one pressing included: one more is refused at once, never held. */
+const KEYS_WAITING_PER_PANE = 8
+/** The longest a request waits for its pane, from when it came, when its sender's own deadline is not sooner: pressed after
+ *  its sender gave up, its keys would land on whatever the pane shows by then, and a Device write can hold a pane for good.
+ *  Shorter than its first client gives the door to answer (Agent Messages' 10 s), so the answer is heard. */
+const KEYS_WAIT_MS = 8_000
+/** An agent id as the registry makes them; anything else is refused before it is looked up. */
+const AGENT_ID = /^[A-Za-z0-9_-]{1,160}$/
+
+export interface KeyRequestDeps {
+  /** The agent's record as it is now (the registry's `byAgent`): asked as a request comes, and again once it has the pane. */
+  resolve(agentId: string): RegisteredSession | undefined
+  /** Whether a caller holds the pane (`SessionInputController.controlHeld`): a question being answered, the model picker. */
+  held(agentId: string): boolean
+  /** The gate a move holds the agent's input in while it changes host (`lib/hostMove/gate.ts`), the one `acquireControl` asks. */
+  moveGate: Pick<MoveGate, 'holding' | 'touch'>
+  /** One key by its tmux name, under the pane's control lease (`terminals/control.ts` `keyTerminalAction`). */
+  key(agentId: string, key: string): Promise<TerminalActionResult>
+  /** The pane alone until [write] ends (`deviceInput.ts` `exclusiveWrite`), or null when it was not free by [until]. */
+  alone<T>(agentId: string, until: number, write: () => Promise<T>): Promise<T | null>
+}
+
+type KeyCode = 'INVALID_REQUEST' | 'AGENT_NOT_FOUND' | 'AGENT_CHANGED' | 'PANE_BUSY' | 'KEY_NOT_TAKEN'
+type KeyAnswer =
+  | { ok: true; pressed: number }
+  | { ok: false; code: KeyCode; pressed: number; key?: string; possibly?: true }
+
+const refused = (code: KeyCode): KeyAnswer => ({ ok: false, code, pressed: 0 })
+
+/**
+ * Answers `agent_keys`: 1 to 16 keys, by their tmux names (`LEGACY_KEYS`: `Enter`, `Escape`, `C-c`, `2`), pressed in
+ * order in one agent's pane, for a client of the local API: `{ ok: true, pressed }`, or `{ ok: false, code, pressed }`.
+ * The first key the terminal does not take ends the request, the rest unpressed: the answer names it, how many went in
+ * before it, and whether it may have gone in itself (`possibly`), so its client never presses it again as one not taken.
+ * A request may name the engine its sender saw (`engine`): the same harness is the same agent id running the same engine,
+ * and another is `AGENT_CHANGED`, as is an agent gone while the request waited.
+ *
+ * In the core, though Agent Messages (a harness unsticking another of the account's, #4886) is its first and only client: a key is
+ * input, the core's own work, and only the core presses one with its guards, the control lease and the pane's write
+ * lock. So it is one door for every client, never a list of components: the exception to the core audit's rule 5, for
+ * input (docs/design/2026-11-12-core-audit.md section 5; the repo owner, 2026-12-08). Who may press which keys in whose
+ * pane is the client's to decide; the core bounds only what one request may do.
+ *
+ * The whole request has the pane alone: its keys are one gesture (`Down Enter` picks an option), and a message's paste
+ * between them would land in the dialog, or their Enter in the message's composer. So the keys wait for every write in the
+ * pane to end, and every write that comes while they press, a Device's, a message's, its retry's or another request's,
+ * waits for them (#4886's review reproduced `paste, C-c, Down, Enter, Enter` under the lock every write takes, which runs
+ * them side by side). A caller holding the pane (a question being answered, the model picker) presses keys of its own
+ * under a lease it pinned, which no request may use or lose for it: the request is refused (`PANE_BUSY`), and none takes
+ * the pane while a request presses (`createInput` `acquireTerminalControl`). A request waits for its pane until its
+ * sender's deadline (`deadlineMs`, epoch ms) or KEYS_WAIT_MS, whichever is sooner, then is refused, nothing pressed.
+ */
+export function createKeyRequest({ resolve, held, moveGate, key, alone }: KeyRequestDeps) {
+  /** How many requests wait for each pane, the one pressing included. The entry goes once the last of them is answered. */
+  const waiting = new Map<string, number>()
+  const pressAll = async (agentId: string, keys: string[], engine: string | undefined): Promise<[KeyAnswer, string?]> => {
+    // The agent may have stopped, or another engine taken its pane, while this waited.
+    const session = resolve(agentId)
+    if (!session || (engine !== undefined && session.engine !== engine)) return [refused('AGENT_CHANGED')]
+    if (held(agentId)) return [refused('PANE_BUSY'), '· control held']
+    for (const [pressed, name] of keys.entries()) {
+      // Not while the agent changes host: the key would land in the pane being replaced. Asked before each key, as a move
+      // may begin between two; counted as in use, as `acquireControl` counts it, which gives back a move not yet stopping
+      // the engine. Before the first key it is a busy pane, asked again; after one, the rest are keys not taken.
+      if (moveGate.holding(agentId)) {
+        moveGate.touch(agentId)
+        if (pressed === 0) return [refused('PANE_BUSY'), '· moving']
+        return [{ ok: false, code: 'KEY_NOT_TAKEN', pressed, key: name }, `after ${pressed} · moving`]
+      }
+      let why: string, possibly: boolean
+      try {
+        const result = await key(agentId, name)
+        if (result.state === 'succeeded') continue
+        why = result.dispatch
+        possibly = result.dispatch === 'possibly_executed'
+      } catch (error) {
+        // Thrown on its way, the key may have reached the pane before.
+        why = errorKind(error)
+        possibly = true
+      }
+      // Nothing after it is pressed on a guess.
+      return [{ ok: false, code: 'KEY_NOT_TAKEN', pressed, key: name, ...(possibly ? { possibly: true as const } : {}) }, `after ${pressed} · ${why}`]
+    }
+    return [{ ok: true, pressed: keys.length }]
+  }
+  return (payload: Record<string, unknown>, answer: (result: Record<string, unknown>) => void): void => {
+    const { agentId, keys, engine, deadlineMs } = payload
+    const named = typeof agentId === 'string' && AGENT_ID.test(agentId)
+    const finish = (result: KeyAnswer, why?: string): void => {
+      // How many keys and what came of them, never a key or the agent's whole id.
+      const outcome = result.ok ? 'ok' : result.code
+      console.log(`[keys] ${named ? sid(agentId) : '-'} ${Array.isArray(keys) ? keys.length : 0} keys · ${outcome}${why ? ` ${why}` : ''}`)
+      answer(result)
+    }
+    if (!named || !Array.isArray(keys) || keys.length < 1 || keys.length > KEYS_PER_REQUEST
+      || !keys.every((name) => typeof name === 'string' && terminalLogicalKey(name) !== null)
+      || (engine !== undefined && typeof engine !== 'string')
+      || (deadlineMs !== undefined && !(typeof deadlineMs === 'number' && Number.isFinite(deadlineMs)))) {
+      finish(refused('INVALID_REQUEST'))
+      return
+    }
+    const session = resolve(agentId)
+    if (!session) { finish(refused('AGENT_NOT_FOUND')); return }
+    if (engine !== undefined && session.engine !== engine) { finish(refused('AGENT_CHANGED')); return }
+    const requests = waiting.get(agentId) ?? 0
+    if (requests >= KEYS_WAITING_PER_PANE) { finish(refused('PANE_BUSY')); return }
+    waiting.set(agentId, requests + 1)
+    const until = Math.min(deadlineMs ?? Infinity, Date.now() + KEYS_WAIT_MS)
+    // Never rejects: a key that throws is a key not taken. So one request's failure never holds the pane's count.
+    void alone(agentId, until, () => pressAll(agentId, keys, engine)).then((done) => {
+      const left = waiting.get(agentId)! - 1
+      if (left === 0) waiting.delete(agentId)
+      else waiting.set(agentId, left)
+      if (done) finish(...done)
+      else finish(refused('PANE_BUSY'), '· not free in time')
+    })
+  }
+}
+
+export type Input = ReturnType<typeof createInput>

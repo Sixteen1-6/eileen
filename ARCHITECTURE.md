@@ -108,6 +108,12 @@ The drivers that carry out effects and turn the world into inputs, and the binar
 **Architecture invariant:** the only crate that knows vendor CLI flags and protocols. It never reads vendor credential files and never runs a login; the brain gets a constructed allowlist environment, workers the user's environment minus a denylist, and every session per-session flags only.
 **API boundary:** `WorkerDriver` (start a session, bind a job) and `BrainBackend` (built through `brain_for`). Claude is built; Codex app-server, DeepSeek, ACP and a local model are slots behind the same traits. Config names models by alias; command lines carry the full ids resolved per CLI version.
 
+### `mesh/`
+
+Mesh runs agents on the owner's other computers: OpenHarness, a TypeScript daemon and CLI on Node 24 with its Flutter apps and Rust terminal tools, held as the fork's `eileen` branch through `git subtree` (decision D91, BUILD.md section 6.13). It is not part of the Cargo workspace, and no crate depends on it yet; WP12's `eileen-mesh` will start the daemon under `eileen-supervisor` and speak its local socket protocol.
+**Architecture invariant:** `mesh/` changes only through a subtree pull of the fork's reviewed branch, never by an edit in this repository; `mesh/EILEEN.md` names the upstream commit and lists every removed path and edited upstream file.
+**Architecture invariant:** no host of OpenHarness's company remains under `mesh/` (`cargo xtask lint-repo --check mesh-hosts`), and its npm dependencies pass `deny.toml`'s allow list or are recorded for review (`mesh/eileen/license-check.mjs`).
+
 ### Sidecars: `eileen-speech`, `eileen-desktop`, `eileen-apps`, `eileen-hud`
 
 **Architecture invariant:** each may crash or be killed at any time and holds no state that is not rebuilt on start.
