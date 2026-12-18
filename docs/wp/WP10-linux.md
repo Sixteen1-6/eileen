@@ -584,8 +584,22 @@ is WP10's work; each item says what it changes for WP10's files or plans:
   Windows' grammar: it gives a rooted path the working folder's drive and passes only what
   `path_allow_listed` passes, drive and volume paths, so a Linux path is `Unknown` there whatever
   `LinuxPathProbe` answers, the gap the trait's two rules of form already show (Findings for other
-  packages). Nothing composes a probe on any OS yet: `eileen-cli` builds each session's `Grounds`
-  in `wp2/s1-live`, and `WinPathProbe` is the owner's draft #445 (below).
+  packages). In `place.rs` (on `main` at 37c1f94), `qualify` keeps a path `path_fully_qualified`
+  passes, gives a rooted one the base's first two characters only when they end in `:` (so
+  against a Linux working folder `/home/<user>/x` is `None`, so `Unknown`) and joins a relative
+  one to the folder with `\`, and `place_one` applies `path_allow_listed` to the written path,
+  after `full_path` and before `final_path`, so no Linux path reaches the probe's walk;
+  `expand` looks a variable up by its upper-case name, Windows' rule. `classify` (`paths.rs`)
+  reads the same grammar: a final path whose root is neither a drive, a share nor a volume
+  (`Root::Other`, which `/` is) is `Unknown`, and a `PathScope` of Linux folders, none of them a
+  drive or share path, gives every path the class of the first tier 3 list that holds one
+  (`tier_three`, so with the credential folders listed every path is `Credential`) and
+  otherwise `Unknown` (`PathScope::problem`). So a Linux form of the two rules alone would not do:
+  asked of WP2, `qualify`, `classify`'s parse and their table tests take the OS's form with the
+  amendment that gives the two rules theirs. Until then every path argument on Linux is
+  `Unknown`, tier 2 and HUD only, and so is every `apps_open_path`. Nothing composes a probe on
+  any OS yet: `eileen-cli` builds each session's `Grounds` in `wp2/s1-live`, and `WinPathProbe`
+  is the owner's draft #445 (below).
 - #416 (as f0495a1): the harness component, which runs worker sessions, with a one-line change to
   WP2's `eileen-cli` (`wiring.rs`, to `eileen_harness::unwired()`), the file whose
   `platform_components` WP10's amendment #457 changes for Linux.
@@ -1684,6 +1698,96 @@ see to a model, as the tag block it drops does.
     `eileen-platform`, WP0's, by amendment. Until then each backend decides, and Linux's choice
     is in its module doc, bounded at 256 characters because a Windows package's display name
     holds at most that many (the app manifest's `uap:VisualElements`).
+
+From reading where Linux lags in other packages' neutral crates, on `main` at 37c1f94
+(`wp10/neutral-crate-findings`): seven more, each with what it asks of whom and what holds until
+then. Point 19 is `wp10/largest-process-tie`'s; the runtime's placing and classing of paths is
+under #443, above, and the build guard under Still open.
+
+20. **The brain's allowlist names Windows' variables alone** (WP3). `BRAIN_ALLOWLIST`
+    (`eileen-harness`'s `session/env.rs`), the variables section 2.12 lets a session with no
+    shell keep (the brain, the librarian, the model-alias probe), holds `SystemRoot`,
+    `USERPROFILE`, `APPDATA` and thirteen more of Windows' names, of which a Linux session has
+    only `PATH`, so a brain there starts with no `HOME`. The claude CLI keeps its sign-in under
+    `$HOME/.claude` on Linux, so L2's one brain answer (acceptance 3) cannot rest on that
+    session: whether the CLI then finds the home folder from the account's passwd entry is not
+    measured. Asked of WP3 and the owner: a list for hosts whose variable names keep their case,
+    which the amendment #512 (`wp10/brain-env-unix`, open, above) proposes with section 2.12's
+    text. Until it merges, a brain on Linux gets `PATH` and Eileen's own variables alone.
+21. **An audio boost that does nothing off Windows** (WP4). `eileen_supervisor::qos`'s
+    `boost_audio_thread` joins the calling thread to MMCSS on Windows, and off Windows returns
+    `Ok` with an `AudioBoost` that does nothing, as its doc says, and logs nothing, so an audio
+    thread registered through it on Linux would run at its normal priority with no sign of it.
+    Linux's registration is `AudioEndpoints::register_audio_thread`, which
+    `eileen-audio-linux`'s `LinuxAudioEndpoints` serves through RealtimeKit (#90, the
+    RealtimeKit record below) and `eileen-audio-win` answers `Unavailable` until it is built.
+    Asked of WP4: register the audio threads through `AudioEndpoints::register_audio_thread` on
+    every OS, which `eileen-audio` reaches through its Linux target table. Nothing calls either
+    yet, so until then no thread runs without its priority.
+22. **Linux's code-running files in `apps_open_path`** (WP6). `eileen-apps`' `open.rs` holds
+    section 2.7's extensions and Windows' package and launcher types in `RUNS_CODE_EXTENSIONS`
+    (`exe` to `appxbundle`, with `js`, `jar` and `py`), Windows' shells and script hosts in
+    `INTERPRETERS` (`powershell`, `cmd`, `wscript`, `mshta`, with `bash`, `sh`, `zsh`, `node`
+    and any name that starts `python`), and in `NEVER_ALLOWED` schemes of Windows' own
+    (`ms-msdt`, `search-ms`, `ms-appinstaller`) or of every OS. None of Linux's own is there:
+    no `sh`, `desktop`, `appimage`, `run`, `deb`, `rpm`, `flatpakref` or `snap` file, no `perl`,
+    `ruby`, `env`, `dash`, `fish` or `pkexec`, and none of the GVfs schemes that reach files as
+    `smb` does (`sftp`, `dav`, `davs`, `nfs`, `admin`). It does not matter yet: every Linux path
+    is `Unknown` there, so `Unclassified` (tier 2, HUD only), since `place` makes it so (#443,
+    above). Asked of WP6, before Linux paths classify: the Linux entries, or a list per OS,
+    beside point 9's executable bit, which no extension shows. Until then a Linux file that runs
+    code would open at tier 1 once its path classifies as a document.
+23. **Crash capture on Linux** (WP2). `eileen-crash` and `eileen-guard` are stubs on every OS,
+    with `crash-handler` and `minidumper` under their Windows target tables alone (check 15).
+    Both serve Linux (`crash-handler` 0.8.1, and `minidumper` 0.11.0 through `minidump-writer`
+    0.13.0, all in the lock), so beyond an amendment of section 4.1 and check 15 that lists them
+    under a Linux target table too, a Linux form needs three things. A dump: `minidump-writer`
+    reads a crashed process through `ptrace`, which Ubuntu's Yama scope 1 allows only to an
+    ancestor or to the process the target names, and `crash-handler` names one with
+    `prctl(PR_SET_PTRACER)` as it hands a crash on, any process of the user's
+    (`PR_SET_PTRACER_ANY`) unless `CrashHandler::set_ptracer` is given the guard's pid, as it
+    should be. A hang dump: a core that has not crashed must name the guard at start, since the
+    guard is no ancestor of the core it watches until it restarts one (rustix's
+    `process::set_ptracer`, its `process` feature, with no unsafe code, a dependency section 3.1
+    does not give `eileen-crash` yet). The socket: `minidumper` takes a path or, on Linux, an
+    abstract name (`SocketName::Abstract`), which LINUX.md section 5 rules out for the `ipc`
+    module, since no file mode guards one, so the guard's server listens at a path under
+    `$XDG_RUNTIME_DIR/eileen/`, the sockets' folder of mode 0700. Asked of WP2, as a plan for
+    when it builds the two; nothing waits on it until then.
+24. **Linux's apps and reserved chords in the desktop server's rules** (WP5).
+    `eileen-desktop`'s `app-categories.toml` names apps by process, package and window class as
+    Windows has them: an app whose process name is the same on Linux matches there too
+    (`firefox`, `thunderbird`, `kitty`, `alacritty`; `.exe` is optional), but no Linux-only app
+    does: no terminal such as GNOME Terminal (`gnome-terminal-server`), Ptyxis, GNOME Console
+    (`kgx`) or Konsole, no system tool such as System Monitor, dconf Editor or Passwords and Keys,
+    no mail app such as Evolution or Geary. `keys.rs`' `SYSTEM_COMBOS` holds the chords Windows
+    reserves (Win+L, Win+R, Win+X, Ctrl+Shift+Esc, Win+Ctrl+Shift+B, Ctrl+Alt+Del and End);
+    GNOME's Alt+F2, its Run a Command dialog, and Ctrl+Alt+T, which opens a terminal, are not
+    among them. Asked of WP5, before `eileen-desktop-linux` serves `Automation` (#112, draft):
+    the Linux entries, or the file and the list per OS. Until then input to a Linux-only
+    terminal or system tool is tiered as any app's, where section 2.6 makes it tier 2, and
+    Alt+F2 is an ordinary chord.
+25. **The machine profile's opens** (WP2). `eileen-runtime`'s `machine/bench.rs` opens the model
+    file `DiskRead` reads (`disk_read`) and the benchmarks file (`merge_into`, under the
+    benchmarks lock) with `File::open`, and no look at the file's type first. On Linux and macOS
+    a FIFO at either path holds the open until a writer comes, with no deadline: the profile's
+    `machine.work` step waits on the blocking pool past the `stop` flag, which only the read
+    checks; every later piece of machine work waits for it ("a piece of machine work is slow;
+    the next waits for it"); and `merge_into` keeps the lock, so no other writer adds results.
+    `cli/machine.rs`'s `read`, which `eileen doctor machine` uses, checks
+    `metadata(path).is_file()` first, which leaves only the race between that check and the
+    open. Asked of WP2: open with `O_NONBLOCK` and check the opened file's type, as WP10's
+    readers of desktop entries do, in all three. Until then a FIFO at one of those paths stalls
+    the machine profile on Unix; Windows keeps its named pipes apart from files.
+26. **`InsertTarget::Element`'s index** (WP0, WP5). `desktop_insert_text`'s
+    `InsertTarget::Element { hwnd, element }` gives the element as "The element's index", and
+    says neither what it indexes nor how to find the element again, where
+    `DesktopClickElement`'s `element` is "The element's index from `desktop_tree`", with a
+    `selector` for when the index moved, and section 3.3.9 gives follow-up calls a
+    `snapshot_id`, which the contracts do not carry yet. So no implementation on any OS,
+    Windows' included, knows which element an index names: this is no Linux gap. Asked of WP0,
+    whose contract it is, and WP5, whose tool: the index's source, as the click's names it, and
+    a selector or a snapshot id. Until then the target cannot be served alike on two OSes.
 
 ## Surprises
 
