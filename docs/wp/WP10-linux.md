@@ -484,6 +484,27 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   keeps acceptance 1's fixture sample
   (`eileen-shell-linux::it::memory::a_sample_reads_available_memory_headroom_paging_and_the_largest_other_process`)
   passing unchanged.
+- `wp10/audio-endpoints-suite` (feature): the conformance suite of `AudioEndpoints`
+  (`tests/conformance/audio_endpoints.rs` in `eileen-audio-linux`, on an `AudioStage`), ten cases of
+  rules that hold on every OS, from the trait's docs and those of `ThreadTicket`, `EndpointInfo`,
+  `AudioFacts`, `Subscription` and `PlatformError`: a registration holds the calling thread, its
+  ticket's drop reverts it, and each thread's ticket reverts that thread alone; opting out of
+  ducking answers `Ok`, and opting back in `Ok` or `Unavailable`; the default capture endpoint of
+  each category and the loopback have a mix format; the endpoint list's defaults are among its
+  endpoints, each with a mix format; and a watch's sink hears a change, and is not called once its
+  subscription drops. On `FakeAudioEndpoints`, set up with the desktop fixture machine's microphone
+  and speakers, which counts the threads registered but cannot say which, all ten are kept; on
+  `LinuxAudioEndpoints` against the fake `RealtimeKit`, whose record of each thread by kernel id is
+  what the stage reads, the five cases of registration and ducking are kept and the five endpoint
+  cases unchecked until phase L2's audio-server client. Each case's test failed on a scratch change
+  that broke its rule, in the fake or in the backend. The fake breaks no case, so no finding is
+  added. `verdict.rs` gains a third copy, kept equal to `eileen-shell-linux`'s by a test, and the
+  crate takes `eileen-platform`'s `fake` feature as a dev-dependency, with no change to
+  `Cargo.lock`. It readies the suite for CS4's move into `eileen-platform`, and checks one of
+  BUILD.md 6.12 acceptance 3's pieces, `register_audio_thread` through RealtimeKit
+  (`eileen-audio-linux::it::conformance::linux::each_ticket_reverts_its_own_thread` among that
+  stage's ten tests), without making the slice pass. It is not acceptance 2's, whose suites are the
+  L1 D-Bus backends', and it runs against no real rtkit yet (Still open).
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -938,7 +959,10 @@ the user's later changes, on 2026-12-13. Still open:
   real-time thread that something else takes off real-time at a negative nice level (another
   library's `MakeThreadHighPriority(thread, -5)`, say) is left there, and rtkit 0.14, which keeps
   any thread at a negative nice level, keeps the ticket's grant, so a resume after a suspend makes
-  it real-time again with no ticket: no rtkit call forgets it without setting its nice level.
+  it real-time again with no ticket: no rtkit call forgets it without setting its nice level. Its
+  `AudioEndpoints` suite (`wp10/audio-endpoints-suite`) runs against the fake rtkit alone: the
+  desktop lane's `APT_PACKAGES` (`.github/workflows/linux-desktop.yml`) hold no `rtkit`, so a stage
+  against the real daemon waits for an amendment of WP0's `.github/` that adds it, by #83's route.
 - The supervisor (#106, #115, #118): the cgroup scope (Planned above), and idle I/O priority for
   Claude sessions and builds, which needs an `ioprio_set` call (LINUX.md section 5): the
   amendment #197 for Claude sessions (open, above), and one for builds (Planned above).
@@ -1231,7 +1255,9 @@ below).
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
   - Passes: nothing of the slice. On `main` are pieces of it, each tested in `logic-linux` (run
     50107321285) and none composed into a process yet: `register_audio_thread` through RealtimeKit (#90,
-    #123, #198, #477); the tray and the mute hotkey's holder (#107, #110, #122, #199, #474, #475);
+    #123, #198, #477), which the `AudioEndpoints` suite checks too (`wp10/audio-endpoints-suite`,
+    `eileen-audio-linux::it::conformance::linux`); the tray and the mute hotkey's holder (#107,
+    #110, #122, #199, #474, #475);
     the AT-SPI2 client (#87), each against fakes on the private bus; `LinuxPathProbe` (#298,
     #449), for the Claude job's path classes, a shortcut's target among them, over real trees and
     recorded `mountinfo` lines (`eileen-shell-linux::it::paths`, among them
@@ -1517,7 +1543,7 @@ fixes to `NotFound`. The rest are WP0's:
 | CS1 | `FakeMediaSessions::control` records a control of a session it does not list and answers `Ok`, where the action reached nothing. `PlatformError::NotFound` is "the window, element, app or file is gone or never existed", the doc the suite's case cites, since `MediaSessions::control`'s doc ("Sends `action` to `session`") says nothing of it | The fake answers `NotFound` for a session it does not list, and `MediaSessions::control`'s doc says so. Its case asserts the break until then, with `FIXME(CS1)` |
 | CS2 | `FakeShellHost`'s session locks only through `lock_workstation` and never unlocks, and one count stands for both of its holds, so a test can neither show `session_locked` following the session nor tell a display hold from a system one | A `set_locked` on the fake, and the two holds counted apart |
 | CS3 | `MediaSessions::subscribe`'s doc, "calls `sink` with every change", says neither whether the sink first takes each session's state nor how a session that leaves reaches it. `LinuxMedia` sends both, the last state with `playing` false; `FakeMediaSessions` sends neither | The doc says which; the suite checks neither until it does |
-| CS4 | The suites' home is `eileen-platform`, beside the traits and their fakes, where every OS's implementation can run them | An amendment of BUILD.md section 3.4 and of `eileen-platform`: a `conformance` module behind a feature, holding `tests/conformance/` of `eileen-apps-linux` and `eileen-shell-linux` as they are, `verdict.rs` once, their `use eileen_platform::` lines becoming `use crate::` |
+| CS4 | The suites' home is `eileen-platform`, beside the traits and their fakes, where every OS's implementation can run them | An amendment of BUILD.md section 3.4 and of `eileen-platform`: a `conformance` module behind a feature, holding `tests/conformance/` of `eileen-apps-linux`, `eileen-audio-linux` and `eileen-shell-linux` as they are, `verdict.rs` once, their `use eileen_platform::` lines becoming `use crate::` |
 | CS9 | `MediaSessions::sessions`' doc, "Every session the OS lists", gives the suite no rule for a session the OS lists that cannot be read within the call's deadline. `LinuxMedia` leaves out a player that never answers, or whose owner the bus never gives (`wp10/mpris-listing-bound`), so one stalled app hides no other | The doc says what a listing answers for such a session; the suite checks it once it does |
 
 The `Apps` and `RecentSources` suites (#452) found one more WP10 bug, fixed there: `LinuxApps`
@@ -2369,14 +2395,15 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   run checks the suite against WP0's reference, so a case the fake breaks is a finding against the
   fake or the trait's doc, not a case to bend.
 - Consequences: Until the move, the Windows and macOS implementations cannot run the suites, and
-  the two `verdict.rs` copies stay equal by a test. A trait rule the docs leave open (CS3) has no
+  the three `verdict.rs` copies stay equal by tests. A trait rule the docs leave open (CS3) has no
   case until WP0 writes it down, but where the docs allow more than one answer, its case takes each
   (CS14: the thumbnail of an item that names no file, the path no file ever was included, is none
   or `NotFound`); a rule another doc of `eileen-platform` sets and the trait's doc does not
   repeat (`PlatformError::NotFound`, CS1) has its case, which cites that doc.
 - Source: #299 (`wp10/conformance-suites`), `wp10/conformance-machine`, #452
-  (`wp10/conformance-apps-recent`), `wp10/conformance-path-probe` and
-  `wp10/conformance-recent-thumbnail`; BUILD.md sections 3.4, 6.12 and 6.14; LINUX.md section 6.
+  (`wp10/conformance-apps-recent`), `wp10/conformance-path-probe`,
+  `wp10/conformance-recent-thumbnail` and `wp10/audio-endpoints-suite`; BUILD.md sections 3.4,
+  6.12 and 6.14; LINUX.md section 6.
 
 ### Display changes from the kernel's DRM uevents, and the monitor count as connected connectors
 
