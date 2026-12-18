@@ -1304,9 +1304,7 @@ below).
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
   - Passes: nothing of the slice. On `main` are pieces of it, each tested in `logic-linux` (run
     50107321285) and none composed into a process yet: `register_audio_thread` through RealtimeKit (#90,
-    #123, #198, #477), which the `AudioEndpoints` suite checks too (`wp10/audio-endpoints-suite`,
-    `eileen-audio-linux::it::conformance::linux`); the tray and the mute hotkey's holder (#107,
-    #110, #122, #199, #474, #475);
+    #123, #198, #477); the tray and the mute hotkey's holder (#107, #110, #122, #199, #474, #475);
     the AT-SPI2 client (#87), each against fakes on the private bus; `LinuxPathProbe` (#298,
     #449), for the Claude job's path classes, a shortcut's target among them, over real trees and
     recorded `mountinfo` lines (`eileen-shell-linux::it::paths`, among them
@@ -1317,7 +1315,8 @@ below).
     `tests::callers::linux`, `tests::jobs::linux` and the `ipc::linux` modules' unit tests); and
     the shell's component for `eileen run`, which shows toasts only, tested as the runtime drives
     it against a fake notification server (#455, `eileen-shell-linux::it::shell_component`, six
-    tests).
+    tests). The `AudioEndpoints` suite checks `register_audio_thread` too, in its own pull
+    request's CI run (`wp10/audio-endpoints-suite`, `eileen-audio-linux::it::conformance::linux`).
   - Missing: the default audio endpoints on PipeWire, `SystemVolume`, wiring the `-linux` crates
     into their processes (the shell's is #457, and `eileen run` itself is not built yet), a Linux
     form of the runtime's path placement, which reads Windows' grammar (#443, above), the tray
