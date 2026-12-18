@@ -72,7 +72,11 @@ fn each_file_field_code_passes_the_file_as_its_path_or_its_uri() {
     }
     let lines = "Name=Tool\nExec=tool %U";
     let started = opened(&stage, &fakes, &mut seen, ("org.example.Tool.desktop", lines), path);
-    assert!(is_unit_of(&started.name, "org.example.Tool"), "a launch's unit name: {}", started.name);
+    assert!(
+        is_unit_of(&started.name, "org.example.Tool"),
+        "a launch's unit name: {}",
+        started.name
+    );
     assert_eq!(started.text("Type").as_deref(), Some("exec"), "the job ends once the program runs");
     assert_eq!(
         started.keys(),
@@ -137,8 +141,11 @@ fn a_flatpak_app_gets_the_file_between_the_markers_flatpak_run_forwards() {
     let flags = ["run", "--branch=stable", "--arch=x86_64"];
     assert_eq!(
         arguments(&started, "/usr/bin/flatpak"),
-        [&flags[..], &["--command=vlc", "--file-forwarding", "org.videolan.VLC", "@@u", &uri, "@@"]]
-            .concat(),
+        [
+            &flags[..],
+            &["--command=vlc", "--file-forwarding", "org.videolan.VLC", "@@u", &uri, "@@"]
+        ]
+        .concat(),
         "the URI between the markers, which a launch with no file drops"
     );
     // D-Bus activatable, but packaged: the app's own `Open` would give the sandbox a path it
@@ -147,7 +154,8 @@ fn a_flatpak_app_gets_the_file_between_the_markers_flatpak_run_forwards() {
         "Name=Text Editor\nDBusActivatable=true\nX-Flatpak=org.gnome.TextEditor\n\
          Exec={run} --command=gnome-text-editor --file-forwarding org.gnome.TextEditor @@ %F @@"
     );
-    let started = opened(&stage, &fakes, &mut seen, ("org.gnome.TextEditor.desktop", &editor), path);
+    let started =
+        opened(&stage, &fakes, &mut seen, ("org.gnome.TextEditor.desktop", &editor), path);
     let app = "org.gnome.TextEditor";
     assert_eq!(
         arguments(&started, "/usr/bin/flatpak"),
@@ -190,8 +198,16 @@ fn a_path_the_checks_refuse_or_an_entry_with_two_file_codes_never_reaches_the_ma
     let invalid = |detail: &str| PlatformError::Invalid { what: "path", detail: detail.to_owned() };
     for (path, refused, why) in [
         ("notes.txt", invalid("not absolute"), "a relative path"),
-        (gone.to_str().unwrap(), PlatformError::NotFound { what: "file to open" }, "a missing file"),
-        (fifo.to_str().unwrap(), invalid("not a file or folder"), "a FIFO, which nothing writes to"),
+        (
+            gone.to_str().unwrap(),
+            PlatformError::NotFound { what: "file to open" },
+            "a missing file",
+        ),
+        (
+            fifo.to_str().unwrap(),
+            invalid("not a file or folder"),
+            "a FIFO, which nothing writes to",
+        ),
     ] {
         assert_eq!(stage.apps.open_path(path, Some(&app)), Err(refused), "{why}");
     }
@@ -199,7 +215,10 @@ fn a_path_the_checks_refuse_or_an_entry_with_two_file_codes_never_reaches_the_ma
     let two = stage.install("org.example.Two.desktop", "Name=Two\nExec=tool %f %u");
     assert_eq!(
         stage.apps.open_path(path, Some(&two)),
-        Err(PlatformError::Refused { what: "desktop entry", reason: "more than one file field code" }),
+        Err(PlatformError::Refused {
+            what: "desktop entry",
+            reason: "more than one file field code"
+        }),
         "the specification allows a command line one"
     );
     let htop = stage.install("htop.desktop", "Name=Htop\nExec=tool %f\nTerminal=true");
