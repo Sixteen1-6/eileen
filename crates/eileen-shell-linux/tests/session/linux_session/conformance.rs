@@ -9,12 +9,15 @@
 //! entry in the session's own autostart folder, which the stage reads as a session's autostart
 //! does, and puts back as it found it when it drops.
 //!
-//! What the stage lacks the session lacks: a display hold, a tray host and global shortcuts.
+//! What the stage lacks the session lacks: a display hold, a tray host, global shortcuts and
+//! physical activity.
 //! Nothing owns `org.freedesktop.ScreenSaver` in the session, so the Inhibit portal's GTK backend
 //! takes the desktop's request and holds nothing (`keep_awake`'s doc); the private bus's GNOME
 //! session manager shows that hold in CI. The lane starts no tray host, so nothing there owns
 //! `org.kde.StatusNotifierWatcher`, and the portal's GTK backend serves no `GlobalShortcuts`, so
-//! no dialog grants a shortcut; the private bus's fake watcher and portal show both in CI.
+//! no dialog grants a shortcut; the private bus's fake watcher and portal show both in CI. Its
+//! weston serves no `org.gnome.Mutter.IdleMonitor`, and its headless backend has no seat, so no
+//! device moves; the private bus's fake idle monitor shows the activity in CI.
 //!
 //! The `SystemMemory` suite (`memory`) and the `MachineProbe` suite (`machine`) run here too, on
 //! the runner's own machine and, for the power facts, the session's real daemons, and the
@@ -59,7 +62,7 @@ const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 const NO_SCREENSAVER: &str = "a display hold: nothing owns org.freedesktop.ScreenSaver here";
 const NO_TRAY_HOST: &str = "a tray host: the lane starts none";
 const NO_SHORTCUTS: &str = "global shortcuts: the portal's GTK backend serves no GlobalShortcuts";
-const NO_ACTIVITY: &str = "physical activity: LinuxShell has no source of it yet";
+const NO_ACTIVITY: &str = "physical activity: weston serves no org.gnome.Mutter.IdleMonitor";
 const NO_HOME: &str = "an autostart folder: the session has no home folder";
 
 /// A `Notify` call's arguments: app name, replaced id, icon, summary, body, actions, hints and
