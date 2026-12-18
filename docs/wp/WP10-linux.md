@@ -1648,11 +1648,13 @@ below).
     extended to the mount parser's new fields with the seed `fuse-and-network`;
     `linux_proc_status` (9,
     `eileen-shell-linux::it::fuzz_corpus::linux_proc_status_corpus_replays`); and `desktop_entry`
-    (23, `eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`), whose
+    (24, `eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`), whose
     invariants #482 extended to the index's cleaned names, and which #449 keeps over the parser it
     moved into `eileen-dbus-linux`; #528 added the seed `exec-field-codes`, which `main`'s run
     50312908705 at 31dca73 replays with the 20 before it, and #538 (`wp10/open-with-systemd`) the
-    seeds `exec-one-file-code` and `exec-markers-without-file-code`.
+    seeds `exec-one-file-code` and `exec-markers-without-file-code`; `wp10/apps-entry-fixes`
+    extends its invariants to a listed app's booleans and bus name, with the seed
+    `numeric-booleans`.
     Five more: `linux_tzif` (#202, 25 seeds,
     `eileen-shell-linux::it::fuzz_corpus::linux_tzif_corpus_replays`), `thumbnail_text` (#459,
     17, `eileen-apps-linux::it::fuzz_corpus::thumbnail_text_corpus_replays`), `linux_uevent`
