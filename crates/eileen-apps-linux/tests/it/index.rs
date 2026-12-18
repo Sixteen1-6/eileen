@@ -82,7 +82,7 @@ fn the_menu_lists_what_gnome_shows_with_the_users_copies_first() {
     assert!(firefox.path.get().starts_with(fixture().join("home")), "from the home folder");
     assert_eq!(find(&apps, "kde4-kate.desktop").name, "Kate", "a subfolder's ID");
     let editor = find(&apps, "org.gnome.TextEditor.desktop");
-    assert!(editor.dbus_activatable, "started over D-Bus");
+    assert_eq!(editor.bus_name.as_deref(), Some("org.gnome.TextEditor"), "started over D-Bus");
     assert_eq!(editor.keywords, ["text", "editor", "notes;plain"], "an escaped semicolon");
     assert!(find(&apps, "htop.desktop").terminal, "a terminal app");
 }
@@ -240,7 +240,7 @@ fn the_session_the_tests_run_in_indexes_cleanly() {
     for app in index(&Session::from_env()) {
         assert!(!app.name.is_empty(), "{} has a name", app.id);
         assert!(app.id.ends_with(".desktop"), "{} is a desktop file ID", app.id);
-        assert!(app.exec.is_some() || app.dbus_activatable, "{} can be started", app.id);
+        assert!(app.exec.is_some() || app.bus_name.is_some(), "{} can be started", app.id);
     }
 }
 
@@ -332,7 +332,54 @@ fn an_entrys_booleans_read_as_glib_reads_them() {
     );
     assert!(find(&apps, "c.desktop").terminal, "Terminal=1 runs in a terminal");
     assert!(!find(&apps, "g.desktop").terminal, "Terminal=0 does not");
-    assert!(find(&apps, "org.example.Numeric.desktop").dbus_activatable, "DBusActivatable=1");
+    let numeric = find(&apps, "org.example.Numeric.desktop");
+    assert_eq!(numeric.bus_name.as_deref(), Some("org.example.Numeric"), "DBusActivatable=1");
+}
+
+#[test]
+fn an_activatable_entry_is_named_on_the_bus_by_its_files_own_name() {
+    // The specification's D-Bus Activation section: the well-known name is the desktop file's
+    // name less `.desktop`. GLib 2.80 takes it so, only when it is a well-known name, and starts
+    // any other entry from `Exec`; one with no `Exec` it lists and cannot start.
+    let entry = |name: &str, lines: &str| {
+        format!("[Desktop Entry]\nType=Application\nName={name}\n{lines}\n")
+    };
+    let scratch = Scratch::new();
+    let (mut session, applications) = beside_a_plain_entry(&scratch);
+    fs::create_dir_all(applications.join("vendor")).unwrap();
+    let activatable = "Exec=tool\nDBusActivatable=true";
+    for (file, name, lines) in [
+        ("vendor/org.example.Editor.desktop", "Vendor Editor", activatable),
+        ("org.example.NoExec.desktop", "No Exec", "DBusActivatable=true"),
+        ("editor.desktop", "Editor", activatable),
+        ("2nd.example.App.desktop", "Second", activatable),
+        ("org.example.Tool.desktop", "Tool", "Exec=tool"),
+        ("nobus.desktop", "No Bus", "DBusActivatable=true"),
+    ] {
+        fs::write(applications.join(file), entry(name, lines)).unwrap();
+    }
+    let lower = scratch.path().join("lower");
+    fs::create_dir_all(lower.join("applications")).unwrap();
+    fs::write(lower.join("applications/nobus.desktop"), entry("Lower No Bus", "Exec=tool"))
+        .unwrap();
+    session.data_dirs.push(lower);
+    let apps = index(&session);
+    let bus_name = |id: &str| find(&apps, id).bus_name.as_deref();
+    assert_eq!(
+        bus_name("vendor-org.example.Editor.desktop"),
+        Some("org.example.Editor"),
+        "the file's own name, not the desktop file ID, which names the subfolder too"
+    );
+    assert_eq!(bus_name("org.example.NoExec.desktop"), Some("org.example.NoExec"), "no Exec");
+    assert_eq!(bus_name("editor.desktop"), None, "one element, no well-known name: from Exec");
+    assert_eq!(bus_name("2nd.example.App.desktop"), None, "an element that starts with a digit");
+    assert_eq!(bus_name("org.example.Tool.desktop"), None, "not DBusActivatable");
+    assert_eq!(
+        find(&apps, "nobus.desktop").name,
+        "Lower No Bus",
+        "no Exec and no bus name to start it at: no application entry, so the lower copy decides \
+         its desktop file ID"
+    );
 }
 
 #[test]

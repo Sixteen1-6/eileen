@@ -109,6 +109,10 @@ const ID: &str = "org.example.Fuzzed.desktop";
 /// Where the target says the file is.
 const PATH: &str = "/usr/share/applications/org.example.Fuzzed.desktop";
 
+/// The file's own name less `.desktop`, a well-known name: the bus name of an app that says
+/// `DBusActivatable`.
+const BUS_NAME: &str = "org.example.Fuzzed";
+
 /// The escapes of a string value, as written.
 const STRING_ESCAPES: [&str; 4] = [r"\s", r"\n", r"\t", r"\r"];
 
@@ -124,9 +128,10 @@ const RESERVED: [char; 17] =
 /// file says: the ID it was found at, the `Name` line its locales pick, cleaned, and a clean name
 /// (one line of 1 to 256 characters, no control, format or default ignorable character but a
 /// joiner with a job or a variation selector after a character outside ASCII),
-/// `Type=Application`, neither `Hidden` nor `NoDisplay`, `Terminal` and `DBusActivatable` as
-/// written, each boolean read as `GLib` reads it, and an `Exec` line or D-Bus activation to start
-/// it, which splits and starts as `check_launch` says. An entry whose `Name` cleans to nothing is
+/// `Type=Application`, neither `Hidden` nor `NoDisplay`, `Terminal` as written, the file's own
+/// name as its bus name exactly when it says `DBusActivatable`, each boolean read as `GLib` reads
+/// it, and an `Exec` line or that bus name to start it, which splits and starts as `check_launch`
+/// says. An entry whose `Name` cleans to nothing is
 /// not listed.
 pub fn desktop_entry(data: &[u8]) -> Result<(), &'static str> {
     let text = String::from_utf8_lossy(data).into_owned();
@@ -476,10 +481,16 @@ fn check_app(file: &KeyFile, app: &DesktopEntry, locales: &[String]) -> Result<(
     if flag("Hidden") || flag("NoDisplay") {
         return Err("a Hidden or NoDisplay entry is listed");
     }
-    if app.terminal != flag("Terminal") || app.dbus_activatable != flag("DBusActivatable") {
-        return Err("an app's Terminal or DBusActivatable is not what its line says");
+    if app.terminal != flag("Terminal") {
+        return Err("an app's terminal is not what its Terminal line says");
     }
-    let startable = app.exec.as_ref().map_or(app.dbus_activatable, |exec| !exec.get().is_empty());
+    if app.bus_name.as_deref() != flag("DBusActivatable").then_some(BUS_NAME) {
+        return Err(
+            "an app's bus name is not its file's name exactly when it says DBusActivatable",
+        );
+    }
+    let startable =
+        app.exec.as_ref().is_some_and(|exec| !exec.get().is_empty()) || app.bus_name.is_some();
     if !startable {
         return Err("an app has no Exec line and is not started over D-Bus");
     }

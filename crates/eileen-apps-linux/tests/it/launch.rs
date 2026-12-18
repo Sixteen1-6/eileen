@@ -345,6 +345,29 @@ fn an_app_whose_entry_says_terminal_as_1_is_refused_before_any_call() {
 }
 
 #[test]
+fn an_activatable_entry_whose_file_name_is_no_bus_name_starts_from_exec_as_glib_starts_it() {
+    // GLib activates an entry over D-Bus only at its file's own name less `.desktop`, and only
+    // when that is a well-known name (gdesktopappinfo.c); any other it starts from `Exec`.
+    let bus = PrivateBus::start();
+    let mut fakes = Fakes::start();
+    let mut seen = manager(&mut fakes, &bus, Job::Done);
+    let stage = Stage::new(&bus);
+    let tool = stage.program("tool");
+    let editor = stage.install("editor.desktop", "Name=Editor\nExec=tool %f\nDBusActivatable=true");
+    assert_eq!(stage.apps.launch(&editor), Ok(PID), "started by the user's systemd manager");
+    let started = Started::of(fakes.run(next(&mut seen)));
+    assert!(is_unit_of(&started.name, "editor"), "systemd's convention: {}", started.name);
+    assert_eq!(started.exec_start(), [(tool.clone(), vec![tool.clone()], false)], "its Exec line");
+    let _unit = (fakes.run(next(&mut seen)), fakes.run(next(&mut seen)));
+    let file = stage.data.write("notes.txt", "a fixture document");
+    let path = file.to_str().unwrap();
+    assert_eq!(stage.apps.open_path(path, Some(&editor)), Ok(()), "and so it opens a file");
+    let opened = Started::of(fakes.run(next(&mut seen)));
+    let argv = vec![tool.clone(), path.to_owned()];
+    assert_eq!(opened.exec_start(), [(tool, argv, false)], "the file's path where `%f` stands");
+}
+
+#[test]
 fn an_app_whose_entry_file_has_gone_since_the_index_is_not_found_and_is_not_started() {
     // Its program outlives it, as `/usr/bin/flatpak` does a Flatpak app's exported entry and
     // `env` a removed Snap's.
