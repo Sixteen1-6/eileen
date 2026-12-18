@@ -709,8 +709,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
 - `wp10/attended-desktop-checks` (docs): LINUX.md writes down the attended checks for a real
   Ubuntu 26.04 GNOME desktop, none of which a machine has run yet. Section 7 gives L0's procedure
   for the machine facts' time on real hardware: the desktop lane's timed test alone, twenty runs
-  in debug and twenty in release, each first after a login, with the machine's versions and shape
-  beside each time and its `/proc` memory files recorded with the recipe #542 adds; and an
+  in debug and twenty in release, the first of each after a login, with the machine's versions and
+  shape beside each time and its `/proc` memory files recorded with the recipe #542 adds; and an
   outline of what each of S1-L's five pieces waits for on Linux, the check that GNOME's microphone
   indicator goes off at mute marked inferred. Section 6 gives the attended steps of each
   `MachineProbe` and `ShellHost` case the desktop lane leaves unchecked for want of a battery, a
