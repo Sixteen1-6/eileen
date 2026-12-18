@@ -1,19 +1,20 @@
 //! The suite on `LinuxShell` through a bridge on the private bus, against the fakes of the clients'
 //! own tests: logind (its manager and the caller's session), GNOME's session manager, the
-//! notification server, the `GlobalShortcuts` portal, which grants every request, and a tray
-//! watcher that takes every item, with the tray rig's connection playing the tray's host; and an
-//! autostart folder of the stage's own. The test's thread calls the shell as the core does,
-//! blocking; the shell drops before the fakes and the bus. A request's drop returns once its holds
-//! have ended, GNOME's `Uninhibit` answered after logind's lock closed, so the stage counts at
-//! once.
+//! notification server, the `GlobalShortcuts` portal, which grants every request, GNOME's idle
+//! monitor, and a tray watcher that takes every item, with the tray rig's connection playing the
+//! tray's host; and an autostart folder of the stage's own. The test's thread calls the shell as
+//! the core does, blocking; the shell drops before the fakes and the bus. A request's drop returns
+//! once its holds have ended, GNOME's `Uninhibit` answered after logind's lock closed, so the
+//! stage counts at once.
 //!
 //! The stage plays the desktop: it presses a shortcut in the session of the last bind the portal
-//! was asked for that offers the key's trigger, which it names itself, and it reads a tray item's
-//! menu ids by clicking each item. What `LinuxShell` hears of a press or a click reaches the
-//! shell's events, where the stage reads it, since no `ShellHost` method returns it. What the stage
-//! lacks: another app that owns a chord, since the portal settles a clash in its dialog (CS16 in
-//! docs/wp/WP10-linux.md), and physical activity, which `LinuxShell` has no source of yet.
+//! was asked for that offers the key's trigger, which it names itself, fires every idle watch the
+//! monitor holds as Mutter does at an input event, and reads a tray item's menu ids by clicking
+//! each item. What `LinuxShell` hears of a press or a click reaches the shell's events, where the
+//! stage reads it, since no `ShellHost` method returns it. What the stage lacks: another app that
+//! owns a chord, since the portal settles a clash in its dialog (CS16 in docs/wp/WP10-linux.md).
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
@@ -33,6 +34,7 @@ use crate::autostart::Scratch;
 use crate::keep_awake::{FakeGnome, FakeManager, GNOME, GNOME_PATH, still_held};
 use crate::notifications::{FakeServer, NAME, PATH, Recorder};
 use crate::session_lock::FakeSession;
+use crate::shell_activity::{FakeIdleMonitor, MONITOR, MONITOR_PATH, Watch, fire};
 use crate::shell_host::{Fakes, settings};
 use crate::shortcuts::{Bind, FakeShortcuts, Listed, Modes, Report, press};
 use crate::tray::{ITEM, ITEM_PATH, Registration, Rig};
@@ -47,7 +49,6 @@ const HUNG: Deadline = Deadline::after(Duration::from_secs(1));
 /// What the stage lacks.
 const NO_OTHER_APP: &str = "an app that owns a chord: the GlobalShortcuts portal settles a clash \
                             in its dialog, and the stage's portal grants every shortcut";
-const NO_ACTIVITY: &str = "physical activity: LinuxShell has no source of it yet";
 
 /// The number of the next stage in this process, which names its autostart folder.
 static NEXT_STAGE: AtomicU32 = AtomicU32::new(0);
@@ -64,6 +65,11 @@ struct OnFakeServices {
     reports: mpsc::Receiver<Report>,
     /// The last bind the portal was asked for.
     bind: Option<Bind>,
+    /// The idle monitor's connection, which its `WatchFired` goes out on, what it reports, and the
+    /// watches it holds, by ID with their callers: added, and not yet fired or removed.
+    monitor: zbus::Connection,
+    watches: mpsc::Receiver<Watch>,
+    held: BTreeMap<u32, String>,
     fakes: Fakes,
     manager: FakeManager,
     gnome: FakeGnome,
@@ -100,6 +106,9 @@ impl OnFakeServices {
         fakes.serve(&rig.bus, NAME, PATH, server);
         let (portal, reports) = FakeShortcuts::new(Modes::GRANT);
         let portal = fakes.shortcuts(&rig.bus, portal);
+        let (monitor, watches) = FakeIdleMonitor::new(1);
+        let flag = RequestNameFlags::DO_NOT_QUEUE;
+        let monitor = fakes.serve_with(&rig.bus, MONITOR, MONITOR_PATH, monitor, flag);
         // Each test's own folder, whether the tests run in one process or one each.
         let stage = NEXT_STAGE.fetch_add(1, Ordering::SeqCst);
         let scratch = Scratch::new(&format!("conformance-{}-{stage}", std::process::id()));
@@ -114,6 +123,9 @@ impl OnFakeServices {
             portal,
             reports,
             bind: None,
+            monitor,
+            watches,
+            held: BTreeMap::new(),
             fakes,
             manager,
             gnome,
@@ -173,6 +185,15 @@ impl OnFakeServices {
             if let Report::Bound(bind) = self.reports.blocking_recv().unwrap() {
                 self.bind = Some(bind);
             }
+        }
+    }
+
+    /// Takes the idle monitor's report `watch` into the watches it holds.
+    fn watched(&mut self, watch: Watch) {
+        match watch {
+            Watch::Added { id, caller } => drop(self.held.insert(id, caller)),
+            Watch::Removed { id, .. } => drop(self.held.remove(&id)),
+            Watch::Refused { .. } => {}
         }
     }
 
@@ -279,7 +300,19 @@ impl ShellStage for OnFakeServices {
     }
 
     fn physical_input(&mut self) -> Result<(), Lacks> {
-        Err(Lacks(NO_ACTIVITY))
+        // Mutter fires every user-active watch at the next input event, once; a stage whose shell
+        // holds none yet waits for its next.
+        while let Ok(watch) = self.watches.try_recv() {
+            self.watched(watch);
+        }
+        while self.held.is_empty() {
+            let watch = self.watches.blocking_recv().unwrap();
+            self.watched(watch);
+        }
+        for (id, caller) in std::mem::take(&mut self.held) {
+            self.fakes.runtime.block_on(fire(&self.monitor, &caller, id));
+        }
+        Ok(())
     }
 
     fn runs_at_sign_in(&mut self) -> Result<bool, Lacks> {
@@ -398,7 +431,7 @@ fn watch_input_takes_the_dictation_keys_edges() {
 #[test]
 fn watch_input_takes_physical_activity() {
     let verdict = suite::watch_input_takes_physical_activity(&mut OnFakeServices::new());
-    assert_eq!(verdict, Verdict::Unchecked(NO_ACTIVITY), "the watch is bound, with no activity");
+    assert_eq!(verdict, Verdict::Kept, "the idle monitor's WatchFired for the watch's own watch");
 }
 
 #[test]
