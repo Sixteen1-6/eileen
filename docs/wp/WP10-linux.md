@@ -855,12 +855,12 @@ and #510 (`wp10/largest-process-tie`), #511 (`wp10/identity-suite`), #513
 (`wp10/steady-display-test`), each opened that day, the last as 31dca73 (their lines above).
 
 - WP10's own, not in the merge queue:
-  - #457 (`wp10/cli-wire-shell-linux`, draft, into `main`, which it conflicts with in this file):
-    the amendment that wires #455's shell component into `eileen run` on Linux, in WP2's
+  - #457 (`wp10/cli-wire-shell-linux`, draft, into `main`, free of conflicts with it): the
+    amendment that wires #455's shell component into `eileen run` on Linux, in WP2's
     `eileen-cli` (`wiring.rs`'s `platform_components` and the crate's Linux target table) and one
     line of WP0's root manifest, with
     `eileen-cli::it::commands::eileen_run_wires_every_component`. It was stacked on #455 and
-    builds on `main`, merged in at 55ed3fa (head 4dea253, whose CI run 50170330241 passed).
+    builds on `main`, merged in at 31dca73 (head 82e5b84, whose CI run 50317471810 passed).
     AGENTS.md rule 8 makes it the owner's to review; the runtime's `run` still says it is not
     built, so nothing starts the shell on any OS until WP2 builds it.
   - #94 (`wp10/desktop-grounding`, draft, into `main`) and #112 (`wp10/desktop-automation`, draft,
@@ -924,22 +924,22 @@ and #510 (`wp10/largest-process-tie`), #511 (`wp10/identity-suite`), #513
     that a brain on Linux gets `HOME`, under which the claude CLI keeps its sign-in (Findings for
     other packages, point 21); it builds on `main` at 31dca73 (head 4f4e03e, whose CI run
     50314515348 passed).
-  - #516 (`wp10/path-rules-linux`, ready, into `main`, which it conflicts with in this file):
-    sections 2.12 and 3.4 and WP0's `eileen-platform`, `PathForm`, the two rules of form in
+  - #516 (`wp10/path-rules-linux`, ready, into `main`, free of conflicts with it): sections
+    2.12 and 3.4 and WP0's `eileen-platform`, `PathForm`, the two rules of form in
     Windows' form and in Linux's (an absolute path from `/` with no NUL, allow-listed outside
     `/sys`, `/dev` and all of `/proc` but a process's own folder), with `PathForm::NATIVE` the
     target OS's, while `path_fully_qualified`, `path_allow_listed` and `FakePathProbe::default()`
     keep Windows' form on every OS; the first of the two ways the finding from #211 names (Findings
     for other packages), with the owner's choices in its description. It builds on `main` at
-    37c1f94 (head b320c51, whose CI run 50272234172 passed) and leaves WP2's `place` and
+    31dca73 (head 1e6f356, whose CI run 50317747071 passed) and leaves WP2's `place` and
     `classify` as they are.
-  - #521 (`wp10/amend-desktop-apps-linux`, ready, into `main`, which it conflicts with in LINUX.md
-    and this file): section 3.1's answer to which crate serves the desktop process's `Apps` on
+  - #521 (`wp10/amend-desktop-apps-linux`, ready, into `main`, free of conflicts with it):
+    section 3.1's answer to which crate serves the desktop process's `Apps` on
     Linux, text only: of its options A, B and C it recommends C, `eileen-desktop` taking
     `eileen-apps-linux` under its Linux target table as `eileen-apps` does, with `main_window`
     from `eileen-desktop-linux` through a wrapper over any `Apps`, and the note naming `bounded`
-    and `keyfile` in `eileen-dbus-linux`. It builds on `main` at 96a140f (head 11bf74d, whose CI
-    run 50283725605 passed).
+    and `keyfile` in `eileen-dbus-linux`. It builds on `main` at 31dca73 (head bc21bf6, whose CI
+    run 50319040511 passed).
 - The owner's and Dependabot's that touch WP10's files or plans:
   - The owner's #445 (`wp2/path-probe-win`, draft, into `main`): `PathProbe` on Windows in
     `eileen-shell-win`, paths read for classification through a link walk. The trait in
