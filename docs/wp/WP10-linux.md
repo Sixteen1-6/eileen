@@ -886,6 +886,20 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   lock and `cargo fuzz run`, with `cargo xtask fuzz` not built yet. It advances BUILD.md 6.12
   acceptance 4 by local evidence for its three targets and the five others, which stays
   partial: a run on this machine is not the item's 10 minutes in `long.yml`.
+- `wp10/amend-desktop-apps-linux` (amendment of BUILD.md section 3.1): the desktop process's
+  `Apps` on Linux, which the note under 3.1's table had left to its own amendment, comes from
+  `eileen-apps-linux`, which `eileen-desktop` takes under its Linux target table as `eileen-apps`
+  does, so `desktop_launch_app` and the fast path's "Open Premiere" index and launch apps with
+  the apps process's code, and `eileen-desktop-linux` answers `main_window` from AT-SPI's frames
+  over the `Apps` it is given; `eileen-apps-linux`'s row names both processes, and no `-linux`
+  crate depends on another but `eileen-dbus-linux`. The note also names `bounded` and `keyfile`,
+  the two helpers `eileen-dbus-linux` holds that are not D-Bus, and drops its aside that
+  `eileen-desktop-win` serves `Apps` on Windows (Findings for other packages); LINUX.md section
+  4's crate table and its `Apps` and `Grounding` rows say the same. No code: the wrapper and the
+  wiring follow (Planned, below). It advances none of BUILD.md 6.12's four acceptance items:
+  slice S1's one fast-path command is "what time is it" (BUILD.md 6.4), which needs no app
+  index, so this is groundwork beyond S1 for L2's desktop backends, for section 1's E2 row
+  ("Open Premiere") and `desktop_launch_app` (2.6), which no Linux crate was allowed to serve.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1227,6 +1241,12 @@ Planned, not yet opened:
     section 3.3.3).
 - After the owner's answer on #113: `PrivateBus` starting its `dbus-daemon` through
   `eileen_supervisor::spawn`, with tests that the daemon dies on drop and on panic.
+- After the owner's answer on `wp10/amend-desktop-apps-linux`: `main_window` in
+  `eileen-desktop-linux`, from the window list of #94's `Grounding`, through a wrapper over any
+  `Apps`, so the crate takes no dependency on `eileen-apps-linux`; and with it the crate doc and
+  `process` metadata of `eileen-apps-linux` name the desktop process beside the apps process.
+  The desktop process takes both crates under `eileen-desktop`'s Linux target table with WP5's
+  composition (Not started yet, below).
 - The rest of PL7, an amendment to WP0's `eileen-stdx`: `spawn_named` states Linux's 15-byte
   limit and checks it, and its test's thread gets a name that fits.
 - The cgroup scope of LINUX.md section 5, which kills what outlives a supervised child in a
@@ -2267,7 +2287,20 @@ the parser's MIME-type mode (or a row `linux_mimeapps`, a `mimeapps.list` file i
 `LinuxApps::launch` reads an `Exec` line with (`wp10/apps-launch-systemd`), runs inside
 `desktop_entry`, so it needs no row. And BUILD.md 3.1's note
 says `eileen-dbus-linux` holds the D-Bus helpers; since #298 it also holds `bounded`, and since
-#449 the desktop entry parser (`keyfile`), which an amendment of the note can name.
+#449 the desktop entry parser (`keyfile`), which the amendment `wp10/amend-desktop-apps-linux`
+names.
+
+For the owner, WP5 and WP6, from `wp10/amend-desktop-apps-linux`: the documents do not settle
+which crate serves the desktop process's `Apps` on Windows. BUILD.md 3.1's note said
+`eileen-desktop-win`, and ARCHITECTURE.md's crate list and that crate's `AGENTS.md` put the app
+index there; but its crate doc lists no `Apps` and leaves launching to
+`eileen_supervisor::user_launch`, its row in 3.1 gives it no `eileen-supervisor`, through which
+section 2.6 launches every app, and the one Windows `impl Apps` on `main` is
+`eileen-apps-win`'s `WinApps`, whose row may use `user_launch`. The amendment drops the note's aside and leaves
+Windows as it is. If the desktop process takes `WinApps` under `eileen-desktop`'s Windows target
+table, the two OSes have one shape; if the index stays in `eileen-desktop-win`, its row, its
+crate doc and `WinApps`'s change instead, and Linux's split, which follows the crates as built,
+stands either way.
 
 For WP2, from `LinuxPathProbe::handler` (`wp10/path-probe-handler`): on Linux the method takes
 an extension as a `.` and a name (`.py`, `.tar.gz`), as `AssocQueryStringW` takes `.py`, and
