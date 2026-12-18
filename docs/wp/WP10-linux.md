@@ -40,7 +40,8 @@ recorded here with its evidence when it holds:
   `MachineProbe` and `PathProbe` give the verdicts their tests expect, many unchecked where the
   lane lacks a step (Acceptance records, below, with their runs); the lane runs CI's
   `RecentSources` stage again, which does not count as the real service: that waits for an app
-  there that records openings through GTK's recent manager. `SecretStore` (#111) has none yet.
+  there that records openings through GTK's recent manager. `SecretStore`'s suite runs on its
+  fake alone (`wp10/secret-store-suite`), since nothing serves the trait on Linux until #111.
 - **L2.** S1-L on Ubuntu 26.04: the real microphone and speakers, mute and tray, one fast-path
   command, one barge-in, one brain answer and one Claude job, with latencies recorded.
 - **L3.** LINUX.md section 7 names its builds (`.deb`, then Flatpak; the Linux fleet; the Linux
@@ -498,21 +499,36 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `LinuxMachineProbe` each into an `Arc<dyn Trait>`, as `eileen-shell-mac`'s
   `each_serves_its_trait` does. It finds no bug, records CS17 and advances BUILD.md 6.12
   acceptance 2, which stays partial (Acceptance records, below).
+- `wp10/secret-store-suite` (feature): the conformance suite of `SecretStore`
+  (`tests/conformance/secret_store.rs` in `eileen-shell-linux`, on a `SecretStage`), ten cases
+  from the trait's docs (a value set is got back, `set` replaces it, each name keeps its own,
+  `delete` removes it, a missing name gives none and removing one is no error), from BUILD.md
+  section 2.12's rule that a secret is never in a log (no span or event holds it, nor the store's
+  `Debug`, nor an error it answers while its service refuses) and from section 2.1 rule 2 (each
+  call answers `DeadlineExceeded` by its deadline while the service hangs). On `FakeSecretStore`,
+  the one stage for now, 8 are kept and the refused call (CS18) and the hung service are
+  unchecked, since the fake calls no service; each case reported `Broken` on a scratch store that
+  broke its rule. `LinuxSecretStore` is the draft #111's, which gains the suite's Linux stage
+  (`tests/it/conformance/secret_store/linux.rs`, over its fake Secret Service) when it next merges
+  `main`. `secrecy` joins the crate's dev-dependencies, for `ExposeSecret`. It advances BUILD.md
+  6.12 acceptance 2, which stays partial (Acceptance records, below), and narrows the open item
+  of `SecretStore`'s suite to its Linux stage.
 - `wp10/desktop-input-idle` (feature): `eileen-desktop-linux` serves its first trait, `Input`, as
   `LinuxInput` on the bridge. `user_idle_ms` is one `GetIdletime` call to GNOME's idle monitor,
   the core monitor of `org.gnome.Mutter.IdleMonitor` on the session bus, made afresh on every
   call within `DEFAULT_DEADLINE`, since the trait gives it none, its `u64` milliseconds
   saturating at `u32::MAX`; where nothing owns the name, as on KDE Plasma, wlroots compositors
   and weston, it is `Unavailable` naming the monitor, which `eileen-desktop`'s `Show` counts as
-  unsafe. `take_foreground`, `send` and `restore` answer `Unavailable` until libei through the
-  RemoteDesktop portal (L2). Mutter counts virtual devices' input as the user's, so the idle
-  time is not only physical, though the trait's doc says synthetic input leaves it alone
+  unsafe, and a monitor that refuses the caller is `Refused`, "not authorized".
+  `take_foreground`, `send` and `restore` answer `Unavailable` until libei through the
+  RemoteDesktop portal (L2). Mutter counts virtual devices' input as the user's, so the idle time
+  is not only physical, though the trait's doc says synthetic input leaves it alone
   (`wp10/shell-physical-activity`'s point in Findings for other packages, on activity that may
-  come from a virtual device). It is tested
-  against a fake idle monitor on the private bus; the desktop lane's weston serves none. It
-  advances BUILD.md 6.12 acceptance 3, whose desktop pieces read the idle time (section 2.6's
-  `Show` and lease), with `eileen-desktop-linux::it::input::the_idle_time_is_the_monitors` and
-  the four other `it::input` tests; it closes none.
+  come from a virtual device). It is tested against a fake idle monitor on a private session bus
+  beside a system bus of its own; the desktop lane's weston serves none. It advances BUILD.md
+  6.12 acceptance 3, whose desktop pieces read the idle time (section 2.6's `Show` and lease),
+  with `eileen-desktop-linux::it::input::the_idle_time_is_the_monitors` and the five other
+  `it::input` tests; it closes none.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1126,9 +1142,12 @@ Not started yet:
   LINUX.md sections 5 and 7);
 - `Apps::main_window`, which answers `Unavailable` until L2 (`RecentSources::watch` and
   `thumbnail` are built, `wp10/recent-watch` and `wp10/recent-thumbnail`);
-- the conformance suite of `SecretStore` (which waits for the owner's answer on #111), beside
-  those of `MediaSessions`, `ShellHost`, `SystemMemory`, `MachineProbe`, `Apps`, `RecentSources`
-  and `PathProbe` (LINUX.md section 6; `PathProbe`'s since #479);
+- the Linux stage of `SecretStore`'s conformance suite, which runs on its fake alone since
+  `wp10/secret-store-suite` and comes with `LinuxSecretStore` (#111, which waits for the owner's
+  answer), as the suites of `MediaSessions`, `ShellHost`, `SystemMemory`, `MachineProbe`, `Apps`,
+  `RecentSources`, `PathProbe` and `MachineIdentity` run on theirs (LINUX.md section 6;
+  `PathProbe`'s since #479, `MachineIdentity`'s on `FileMachineIdentity` since
+  `wp10/identity-suite`);
 - the default audio endpoints, which wait for L2's audio-server client (the owner's choice of
   crate), and `SystemVolume` in `eileen-desktop-linux`;
 - wiring `eileen-desktop-linux` and `eileen-audio-linux` into their processes, which waits for
@@ -1182,8 +1201,9 @@ below).
   - Passes, against fake services in CI: every L1 backend but `SecretStore` runs its trait's
     conformance suite (LINUX.md section 6) in `logic-linux` (run 50107321285), over fake services
     on `eileen-dbus-linux`'s private bus, the crate's fixture machines or folders of the test's
-    own, and each suite also runs on `eileen-platform`'s fake, where what the fakes and the
-    traits' docs lack is WP0's or WP2's to settle (CS1 to CS17, Findings for other packages):
+    own, and each suite also runs on `eileen-platform`'s fake, `SecretStore`'s on that alone
+    (Missing, below), where what the fakes and the traits' docs lack is WP0's or WP2's to settle
+    (CS1 to CS18, Findings for other packages):
     - `MediaSessions` (#299, `eileen-apps-linux::it::mpris::conformance`): `LinuxMedia` keeps all
       7 cases; `FakeMediaSessions` keeps 6 and breaks one (CS1).
     - `ShellHost` (`eileen-shell-linux::it::conformance::linux`), its toasts, keep-awake and lock
@@ -1264,8 +1284,10 @@ below).
     lane also runs CI's `LinuxRecent` stage again, whose six thumbnail cases give one kept and
     five unchecked there, since no program on the lane writes the thumbnail cache; it does not
     count here, since no input of the session's reaches it.
-  - Missing: the suite of `SecretStore` (LINUX.md section 6, proposed) and `SecretStore` itself,
-    which nothing serves on Linux and which waits for the owner's answer on #111; the real-service
+  - Missing: `SecretStore` itself, which nothing serves on Linux and which waits for the owner's
+    answer on #111, and so its suite's Linux stage: since `wp10/secret-store-suite` the suite runs
+    on `FakeSecretStore` alone (`eileen-shell-linux::it::conformance::secret_store::fake`), which
+    keeps 8 of 10, the refused call (CS18) and the hung service unchecked; the real-service
     half of `RecentSources`, which waits for an app on the lane that records openings through
     GTK's recent manager and a program that writes the freedesktop thumbnail cache; `ShellHost`'s
     tray, hotkeys and input watch against a real desktop, which wait for the attended Linux
@@ -1278,7 +1300,9 @@ below).
     of its own making; and the thumbnail held past its deadline, on every stage (CS13).
   - Advanced by: `wp10/path-probe-handler`, which serves `handler` and turns its four
     `PathProbe` cases on, kept on CI's stage and expected kept on the desktop lane's (Passes,
-    above); and #111 (draft) for `SecretStore`, which waits for the owner's answer.
+    above); `wp10/secret-store-suite`, the `SecretStore` suite on its fake, whose Linux stage
+    #111 adds when it next merges `main`; and #111 (draft) for `SecretStore`, which waits for the
+    owner's answer.
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
   - Passes: nothing of the slice. On `main` are pieces of it, each tested in `logic-linux` (run
     50107321285) and none composed into a process yet: `register_audio_thread` through RealtimeKit (#90,
@@ -1306,7 +1330,7 @@ below).
     `eileen-shell-linux::it::handlers`, ten tests, and by the `paths::mime`, `paths::handler` and
     `paths::entry` unit and property tests), `wp10/desktop-input-idle` (`LinuxInput`'s idle
     time, which section 2.6's `Show` and lease read, from GNOME's idle monitor, tested against a
-    fake monitor on the private bus, `eileen-desktop-linux::it::input`, five tests) and the
+    fake monitor on the private bus, `eileen-desktop-linux::it::input`, six tests) and the
     amendment #457 (the shell in `eileen run`), none of which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17 (#350), and
@@ -1644,6 +1668,15 @@ WP0's, whose trait, fake and `machine` module they are:
 | Finding | What the suite found | Suggested |
 |---|---|---|
 | CS17 | `MachineIdentity::os_machine_id`'s doc, "The id, or `None` when the OS has no usable one", says neither what form an id takes nor which ids are unusable: `FileMachineIdentity` answers `normalise_os_id`'s form, 32 lower-case hex digits, and `None` for an `uninitialized`, empty or all-zero file and where both files are missing, and `MacMachineIdentity` the same form, and `None` for an all-zero UUID, but nothing asks it of another implementation. Nor does the doc say that a store that cannot be read is an error, never `None`, which would give the install-id-only hash and change the machine's hash silently; `FileMachineIdentity` answers an error there (`machine.rs`: "a real read failure, which the runtime reports instead of silently changing the machine's hash"), and `FakeMachineIdentity` has no error to answer, so neither the suite nor a caller's test can give it a read that fails | The doc says that an id comes in `normalise_os_id`'s form, that an id `normalise_os_id` rejects counts as none, and that a store that cannot be read answers an error, never `None`; the fake can be set to answer an error. Until then the unreadable store's case is unchecked on the fake, with `FIXME(CS17)`, and Linux's stage checks the form and the unusable ids as properties of `FileMachineIdentity`, not as the trait's rules |
+
+The `SecretStore` suite (`wp10/secret-store-suite`) runs on `FakeSecretStore` alone, since no
+Linux store is on `main` (#111 builds one), and found no case the fake breaks. CS18 is what the
+trait's docs and the fake leave the cases to step around, WP0's; it takes the number after
+`wp10/identity-suite`'s CS17.
+
+| Finding | What the suite found | Suggested |
+|---|---|---|
+| CS18 | `SecretStore`'s docs do not say which names a store takes: `FakeSecretStore` stores under any string, the empty one included, and #111's `LinuxSecretStore` answers `Invalid` for an empty name or one holding U+0000, which no D-Bus string may hold. And `FakeSecretStore` never fails, with no way for a test to give it an error to answer, so no test on it can show what a caller is told by a store that refuses, as a locked keyring does | The trait's doc says which names every store takes, at least none empty and none holding U+0000, and that any other is `Invalid`; the fake refuses the same names, and takes from a test an error for its calls to answer. Until then no case asks for another name, and the refused call's case is unchecked on the fake, with `FIXME(CS18)` |
 
 For WP2, from building the Linux forms of the pipes on `main` (`wp10/ipc-linux-pipes`, D86),
 on the interface #213 and #438 merged with: what the code shows of the points above, and two
