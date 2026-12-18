@@ -706,19 +706,20 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   #516 and #521 among them, the acceptance records' Advanced by lines and the runs that show the
   day's suites, and in LINUX.md a status line for each of L1 and L2. It advances none of BUILD.md
   6.12's acceptance items.
-- `wp10/session-thumbnailer` (feature): the desktop lane's `RecentSources` stage asks the
-  session's thumbnailer for each thumbnail its cases need, when the session bus has
-  `org.freedesktop.thumbnails.Thumbnailer1` or can start it. It then reads the session's own
-  cache home, writes a PNG of the size asked at the opened file's path, has the thumbnailer
-  `Queue` its `normal` thumbnail, waits for `Ready` naming the file, failing the step on the
-  thumbnailer's `Error` or the bus's, and removes each thumbnail file the thumbnailer wrote for it
-  when it drops; the list stays the stage's own. Its four cases that need a thumbnail expect it
-  kept with a thumbnailer and unchecked without one, as on the lane, which runs none, and the
-  run's log says which. On a private session bus with tumbler 4.18.1, three of the four broke,
-  since tumbler's `Thumb::MTime` holds microseconds, which `LinuxRecent` refuses as `GLib` does
-  (Surprises), and all four were kept with a scratch change that compared the seconds alone. It
-  advances BUILD.md 6.12 acceptance 2 toward `RecentSources`' real-service half, readying the
-  stage for a thumbnailer on the lane
+- `wp10/session-thumbnailer` (feature): the desktop lane's `RecentSources` stage asks the session's
+  thumbnailer for each thumbnail its cases need, when the session bus has
+  `org.freedesktop.thumbnails.Thumbnailer1` or can start it. It then reads the session's own cache
+  home, writes a PNG of the size asked at the opened file's path, has the thumbnailer `Queue` its
+  `normal` thumbnail, waits for `Ready` naming the file, failing the step on the thumbnailer's
+  `Error`, the bus's or zbus's timeout, and removes each thumbnail file the thumbnailer wrote for it
+  when it drops; the list stays the stage's own. Its four cases that need a thumbnail expect it kept
+  with a thumbnailer and unchecked without one, as on the lane, which runs none, and each says which
+  on standard error (shown with `--success-output`). The suite's case of an item naming no file now
+  finds the deleted file's thumbnail before the file goes, so it no longer passes where none was
+  kept. On a private session bus with tumbler 4.18.1, all four broke, since tumbler's `Thumb::MTime`
+  holds microseconds, which `LinuxRecent` refuses as `GLib` does (Surprises), and all four were kept
+  with a scratch change that compared the seconds alone. It advances BUILD.md 6.12 acceptance 2
+  toward `RecentSources`' real-service half, readying the stage for a thumbnailer on the lane
   (`eileen-apps-linux::session::linux_session::recent_sources::thumbnail_fits_edge_px_on_its_longer_side`
   and the three other thumbnail cases that need one), and narrows the Still open bullet on the
   `Apps` and `RecentSources` suites.
@@ -1351,8 +1352,8 @@ the user's later changes, on 2026-12-13. Still open:
   need since `wp10/session-thumbnailer`, but the lane runs none yet (no file manager or tumbler),
   and a thumbnailer program alone, such as `gdk-pixbuf-thumbnailer`, writes no `Thumb::URI` or
   `Thumb::MTime` (measured with gdk-pixbuf 2.42.10 on this machine), so there the four cases that
-  need a thumbnail are unchecked; with tumbler, three of them would break until `LinuxRecent`
-  reads tumbler's `Thumb::MTime`, which holds microseconds (Surprises). Both `Apps` stages' apps
+  need a thumbnail are unchecked; with tumbler, all four break until `LinuxRecent` reads
+  tumbler's `Thumb::MTime`, which holds microseconds (Surprises). Both `Apps` stages' apps
   are connections of the test's own process, the caller's, so no pid tells `launch`'s answer for
   the app from one for the caller, and the launch case is unchecked at that step on both, until a
   stage serves an app from a process of its own, such as one the bus starts from a service file.
@@ -2613,18 +2614,19 @@ follow as a WP10 amendment.
   (500 ms) before it adds the next (`wp10/shell-physical-activity`).
 - tumbler writes `Thumb::MTime` with microseconds, the seconds, a point and six digits
   (`1797612361.002841`): tumbler 4.18.1, Ubuntu 24.04's, measured on a private session bus on
-  2026-12-18, and 4.20.1's and master's `plugins/xdg-cache/xdg-cache-cache.c`, which print it
-  as `%u.%.6u` and read it back with `g_ascii_strtod` (read the same day). The Thumbnail Managing
-  Standard gives the modification time in seconds, as `stat` does, and `GLib`'s check
-  (`gio/thumbnail-verify.c`, `check_integer_match`) takes digits alone, so `GLib` finds none of
-  tumbler's thumbnails valid, and neither does `LinuxRecent`, which keeps that check: on XFCE,
-  where tumbler fills the cache, `RecentSources::thumbnail` answers none. With tumbler on the
-  bus, the desktop lane's stage (`wp10/session-thumbnailer`) found the thumbnails tumbler wrote,
-  128 by 72 pixels for a picture of 256 by 144, and three of its four cases that need one broke
-  where `LinuxRecent` found none; with a scratch change that compared the seconds alone, all
-  four were kept and the stage left no thumbnail behind. Whether `LinuxRecent` reads tumbler's
-  form too, and how much of the fraction must agree, is to settle before the lane installs
-  tumbler.
+  2026-12-18, and 4.20.1's and master's `plugins/xdg-cache/`, which print it as the seconds and
+  `.%.6` of the microseconds where `xdg_cache_thumbnail_save_image_data` (`xdg-cache-thumbnail.c`)
+  writes a new thumbnail and where `xdg_cache_cache_write_thumbnail_info` (`xdg-cache-cache.c`)
+  serves `Copy` and `Move`, and read it back with `g_ascii_strtod` (read the same day). The
+  Thumbnail Managing Standard gives the modification time in seconds, as `stat` does, and `GLib`'s
+  check (`gio/thumbnail-verify.c`, `check_integer_match`) takes digits alone, so `GLib` finds none
+  of tumbler's thumbnails valid, and neither does `LinuxRecent`, which keeps that check: on XFCE,
+  where tumbler fills the cache, `RecentSources::thumbnail` answers none. With tumbler on the bus,
+  the desktop lane's stage (`wp10/session-thumbnailer`) found the thumbnails tumbler wrote, 128 by
+  72 pixels for a picture of 256 by 144, and its four cases that need one broke where `LinuxRecent`
+  found none; with a scratch change that compared the seconds alone, all four were kept and the
+  stage left no thumbnail behind. Whether `LinuxRecent` reads tumbler's form too, and how much of
+  the fraction must agree, is to settle before the lane installs tumbler.
 
 ## Decisions to record
 
