@@ -171,6 +171,7 @@
 //!
 //! [`DEFAULT_DEADLINE`]: eileen_dbus_linux::DEFAULT_DEADLINE
 
+mod activity;
 mod shortcuts;
 mod tray;
 
@@ -192,8 +193,9 @@ use crate::{
     DbusError, LinuxPowerRequest, Notifier, NotifierSettings, SessionLock, TraySettings,
     set_run_at_sign_in, trigger_of_chord, trigger_of_key,
 };
-use shortcuts::{ASKS, Ask, EDGES, Edges, EventSink, Holder, put};
+use shortcuts::{ASKS, Ask, EDGES, EventSink, Holder, put};
 
+pub use activity::ACTIVITY_PAUSE;
 pub use shortcuts::{
     BoundHotkey, CONSENT_WAIT, LinuxShellEvent, SETTLE, ShortcutId, ShortcutNames,
 };
@@ -355,8 +357,10 @@ impl ShellHost for LinuxShell {
     }
 
     /// The dictation key's press and release, from the `GlobalShortcuts` portal's `dictation`
-    /// shortcut, offered with `dictation_key`'s trigger, through the shortcuts holder; the
-    /// module's doc says how. It never reports `PhysicalActivity`: no source of it is chosen yet.
+    /// shortcut, offered with `dictation_key`'s trigger, through the shortcuts holder, and
+    /// `PhysicalActivity` from GNOME's idle monitor, through a follower task of the watch's own;
+    /// the module's doc says how. Without the portal's `GlobalShortcuts` it is `Unavailable`, and
+    /// without the idle monitor it reports the dictation key alone.
     fn watch_input(
         &self,
         dictation_key: VirtualKey,
@@ -365,13 +369,14 @@ impl ShellHost for LinuxShell {
         let trigger = trigger_of_key(dictation_key);
         let shortcut = self.settings.shortcut_names.shortcut(ShortcutId::Dictation, trigger);
         let (asks, holder) = self.holder();
-        let open = move |buses| async move {
-            let (edges, taken) = mpsc::channel(EDGES);
-            put(buses, asks, holder, shortcut, Some(edges)).await.map_err(unavailable(INPUT))?;
-            Ok(Edges(taken))
+        let open = move |buses: Buses| async move {
+            let (input, events) = mpsc::channel(EDGES);
+            let follower = input.downgrade();
+            let asked = put(buses.clone(), asks, holder, shortcut, Some(input));
+            asked.await.map_err(unavailable(INPUT))?;
+            Ok(activity::follow(buses, follower, events))
         };
-        let each = move |edge| sink(ShellInputEvent::DictationKey(edge));
-        self.bridge.watch(INPUT, self.settings.deadline, open, each)
+        self.bridge.watch(INPUT, self.settings.deadline, open, sink)
     }
 
     /// [`set_run_at_sign_in`] with the settings' folder, ID and program.

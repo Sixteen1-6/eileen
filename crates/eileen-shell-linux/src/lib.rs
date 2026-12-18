@@ -118,8 +118,8 @@ pub use disk::{Volume, read_volume};
 pub use eileen_dbus_linux::DbusError;
 pub use error::{AutostartError, ReadError};
 pub use host::{
-    BoundHotkey, CONSENT_WAIT, LinuxShell, LinuxShellEvent, LinuxShellSettings, RELEASE_WAIT,
-    SETTLE, ShortcutId, ShortcutNames,
+    ACTIVITY_PAUSE, BoundHotkey, CONSENT_WAIT, LinuxShell, LinuxShellEvent, LinuxShellSettings,
+    RELEASE_WAIT, SETTLE, ShortcutId, ShortcutNames,
 };
 pub use keep_awake::{DesktopHolder, LinuxPowerRequest};
 pub use machine_changes::MachineChanges;
