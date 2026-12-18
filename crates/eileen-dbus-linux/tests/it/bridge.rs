@@ -574,8 +574,8 @@ fn a_job_cut_off_in_the_middle_of_a_send_leaves_the_kept_bus_whole() {
         // to see the socket writable: only a pending send with bytes left counts as cut.
         let cut = std::future::poll_fn(|cx| match send.as_mut().poll(cx) {
             Poll::Pending if bus.unwritten_len() == 0 => Poll::Pending,
-            Poll::Pending => Poll::Ready(true),
-            Poll::Ready(_sent) => Poll::Ready(false),
+            Poll::Pending => Poll::Ready(Ok(())),
+            Poll::Ready(sent) => Poll::Ready(Err(format!("the send ended first: {sent:?}"))),
         })
         .await;
         drop(send);
@@ -583,7 +583,8 @@ fn a_job_cut_off_in_the_middle_of_a_send_leaves_the_kept_bus_whole() {
     });
     drop(stopped);
     let (cut, unwritten, name) = cut.unwrap();
-    assert!(cut && unwritten > 0, "cut off with {unwritten} bytes of the message unwritten");
+    assert_eq!(cut, Ok(()), "cut off in the middle of the message");
+    assert!(unwritten > 0, "cut off with {unwritten} bytes of the message unwritten");
     assert_eq!(name, first, "on the kept connection");
     // zbus writes the rest of the message ahead of the next one, so the bus never reads a torn
     // message, and the kept connection serves the next job, whose deadline leaves room to write
@@ -598,22 +599,26 @@ fn a_job_cut_off_in_the_middle_of_a_send_leaves_the_kept_bus_whole() {
 }
 
 /// A private bus's daemon stopped, as `kill -STOP` stops it, until this drops: meanwhile it
-/// reads nothing from its sockets, which take no more than their buffers hold.
-struct Stopped(rustix::process::Pid);
+/// reads nothing from its sockets, which take no more than their buffers hold. It borrows the
+/// bus, so the daemon it signals is still the bus's, unreaped.
+struct Stopped<'b> {
+    daemon: rustix::process::Pid,
+    _bus: &'b PrivateBus,
+}
 
-impl Stopped {
-    fn daemon_of(bus: &PrivateBus) -> Self {
+impl<'b> Stopped<'b> {
+    fn daemon_of(bus: &'b PrivateBus) -> Self {
         let id = i32::try_from(bus.daemon_id()).unwrap();
         let daemon = rustix::process::Pid::from_raw(id).unwrap();
         rustix::process::kill_process(daemon, rustix::process::Signal::STOP).unwrap();
-        Self(daemon)
+        Self { daemon, _bus: bus }
     }
 }
 
-impl Drop for Stopped {
+impl Drop for Stopped<'_> {
     fn drop(&mut self) {
         // A daemon left stopped is still killed as its bus drops.
-        let _ignored = rustix::process::kill_process(self.0, rustix::process::Signal::CONT);
+        let _ignored = rustix::process::kill_process(self.daemon, rustix::process::Signal::CONT);
     }
 }
 
