@@ -1,8 +1,8 @@
 //! Opening web addresses, URIs, files and folders for the user, and starting apps over D-Bus:
 //! the Linux side of the `Apps` trait's `open_url`, `open_uri` and `open_path`, and of `launch`
-//! for an app whose desktop entry says `DBusActivatable=true` (BUILD.md section 3.4;
-//! docs/LINUX.md section 4). The desktop starts each app, so none is Eileen's child, as BUILD.md
-//! section 2.1 asks of every app Eileen opens for the user.
+//! for an app whose desktop entry says `DBusActivatable=true` from a file named as a bus name
+//! (BUILD.md section 3.4; docs/LINUX.md section 4). The desktop starts each app, so none is
+//! Eileen's child, as BUILD.md section 2.1 asks of every app Eileen opens for the user.
 //!
 //! # What the portal is asked
 //!
@@ -62,9 +62,10 @@
 //! # D-Bus activation
 //!
 //! [`Opener::launch`] calls `org.freedesktop.Application.Activate` on the app's well-known name,
-//! its desktop file ID without `.desktop`, at the object path made from that name: a `/` before
-//! it, each `.` as `/` and each `-` as `_` ([the desktop entry specification][activation]). The
-//! bus starts the app if it is not running. The process ID is that of the connection that
+//! its desktop entry file's own name less `.desktop` (not its desktop file ID, which names a
+//! subfolder too), at the object path made from that name: a `/` before it, each `.` as `/` and
+//! each `-` as `_` ([the desktop entry specification][activation]), as `GLib` 2.80 calls it.
+//! The bus starts the app if it is not running. The process ID is that of the connection that
 //! answered, from the bus's `GetConnectionUnixProcessID`. A Flatpak app whose bus access is
 //! filtered reaches the bus through `xdg-dbus-proxy`, so its ID is probably the proxy's, which
 //! is yet to be measured on Ubuntu 26.04. [`Opener::open_path_with`] checks the path as
@@ -73,7 +74,8 @@
 //! path is. The trait names the app by its `AppEntry`, whose indexed entry
 //! [`entry_for`](crate::entry_for) finds.
 //!
-//! An app that is not D-Bus activatable starts from its `Exec` line, which
+//! An app that is not D-Bus activatable, as an entry whose file's name is no well-known name is
+//! not (`GLib` starts it from `Exec` too), starts from its `Exec` line, which
 //! [`LinuxApps`](crate::LinuxApps) asks the user's systemd manager to run (the `launch` module),
 //! so these calls answer `Unavailable` for it, and `LinuxApps` opens a file with it on that route,
 //! the file in the `Exec` line. So it does with a packaged app, and [`Opener::open_path_with`]
@@ -82,7 +84,7 @@
 //!
 //! # Errors
 //!
-//! A failed request or call is a [`DbusError`], and so is an address, a URI or a desktop file ID
+//! A failed request or call is a [`DbusError`], and so is an address, a URI or a bus name
 //! refused before it. The path and the file it names fail as the crate's other local files do,
 //! with a [`FileError`]; [`OpenError`] holds one or the other, or says the checks passed their
 //! bound. None carries the address, the URI
@@ -485,15 +487,12 @@ struct Address {
     path: OwnedObjectPath,
 }
 
-/// Where `app` answers on the bus, when its entry says it is D-Bus activatable; otherwise
-/// [`DbusError::Unavailable`] for `unavailable`. Its desktop file ID without `.desktop` must be
-/// a well-known name, as the specification requires of such an app.
+/// Where `app` answers on the bus, when it is D-Bus activatable: at its entry's bus name;
+/// otherwise [`DbusError::Unavailable`] for `unavailable`. A bus name that is not a well-known
+/// name, which the index never gives, is [`DbusError::Invalid`].
 fn address(app: &DesktopEntry, unavailable: &'static str) -> Result<Address, DbusError> {
-    if !app.dbus_activatable {
-        return Err(DbusError::Unavailable { what: unavailable });
-    }
-    let name = app.id.strip_suffix(".desktop").unwrap_or(&app.id);
-    let not_a_name = || invalid("desktop file ID", "not a D-Bus well-known name");
+    let name = app.bus_name.as_deref().ok_or(DbusError::Unavailable { what: unavailable })?;
+    let not_a_name = || invalid("bus name", "not a D-Bus well-known name");
     WellKnownName::try_from(name).map_err(|_error| not_a_name())?;
     let path = OwnedObjectPath::try_from(object_path(name)).map_err(|_error| not_a_name())?;
     Ok(Address { name: name.to_owned(), path })
