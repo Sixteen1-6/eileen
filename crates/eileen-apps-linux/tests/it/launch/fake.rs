@@ -1,9 +1,10 @@
 //! A fake of the user's systemd manager on the private bus, for `LinuxApps::launch` of apps that
-//! are not D-Bus activatable: `StartTransientUnit`, which records the unit it is asked for and
-//! ends its start job with `JobRemoved` as a test says, `GetUnit` and `UnrefUnit`, and the unit's
-//! `ExecMainPID`. It starts no program, so the main process it answers is a number of its own. It
-//! runs on the `apps` tests' runtime, for the launch tests (`launch`) and for the `Apps`
-//! conformance suite's stage whose apps it starts (`apps::conformance`).
+//! are not D-Bus activatable and `open_path` with them or packaged ones: `StartTransientUnit`,
+//! which records the unit it is asked for and ends its start job with `JobRemoved` as a test says,
+//! `GetUnit` and `UnrefUnit`, and the unit's `ExecMainPID`. It starts no program, so the main
+//! process it answers is a number of its own. It runs on the `apps` tests' runtime, for the launch
+//! tests (`launch`, `launch::open_with`) and for the `Apps` conformance suite's stage whose apps
+//! it starts (`apps::conformance`).
 
 use std::collections::HashMap;
 

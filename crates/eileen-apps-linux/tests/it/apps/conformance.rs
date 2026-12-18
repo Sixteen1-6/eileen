@@ -19,9 +19,10 @@
 //! and gives the unit a main process of its own choosing, so the launch case is unchecked at the
 //! pid there too: the answer could be matched only against the fake's number, never a process
 //! the app runs in. Only the four cases that start an app run there: the index and the opening of
-//! a target with its default handler do not depend on how an app starts. Opening a file with such
-//! an app, which `LinuxApps` answers `Unavailable` for until the launch route takes files (WP10's
-//! record, Still open), is unchecked at what the app received, as no app runs to take the file.
+//! a target with its default handler do not depend on how an app starts. A file opened with such
+//! an app reaches it in the command of the unit the fake is asked for, as the `file:` URI the
+//! entry's `%U` gives after the app's ID, so what the app received is the path in that URI, as
+//! the fake portal's calls stand in for the desktop's above.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -50,8 +51,6 @@ const SAME_PROCESS: &str = "an app in a process of its own: the stage's fake app
 const UNIT_PID: &str = "the process an app runs in: the fake user manager runs no program and \
                         gives the app's unit a main process of its own choosing, so the answer \
                         could be matched only against the fake's number";
-const NO_PROGRAM: &str = "what an app the user manager starts was handed: the fake manager runs \
-                          no program to take it";
 
 /// The launcher that every entry runs on the user manager's route, with the app's ID.
 const LAUNCHER: &str = "conformance-launcher";
@@ -106,6 +105,26 @@ impl UserManager {
         let argv = [self.launcher.as_str(), "run", app].map(str::to_owned).to_vec();
         let command = [(self.launcher.clone(), argv, false)];
         self.started.iter().filter(|unit| unit.exec_start() == command).count()
+    }
+
+    /// The paths in the `file:` URIs that the units the manager was asked to start so far handed
+    /// the app `id`, in order: each unit whose one command is the launcher with the app's ID and
+    /// one more argument, which must be such a URI. The stage's scratch paths hold only bytes a
+    /// URI keeps as they are. The fake records a start before it answers, so an open that
+    /// returned is here.
+    fn opened_in(&mut self, id: &str) -> Vec<String> {
+        self.started();
+        let app = id.strip_suffix(".desktop").unwrap();
+        let mut opened = Vec::new();
+        for unit in &self.started {
+            let commands = unit.exec_start();
+            let [(program, argv, false)] = commands.as_slice() else { continue };
+            let [first, run, named, uri] = argv.as_slice() else { continue };
+            if *program == self.launcher && first == program && run == "run" && named == app {
+                opened.push(uri.strip_prefix("file://").unwrap().to_owned());
+            }
+        }
+        opened
     }
 }
 
@@ -268,8 +287,8 @@ impl AppsStage for OnFakeServices {
     }
 
     fn received(&mut self, handler: Handler<'_>, expected: usize) -> Result<Vec<String>, Lacks> {
-        if matches!(handler, Handler::App(_)) && self.manager.is_some() {
-            return Err(Lacks(NO_PROGRAM));
+        if let (Handler::App(id), Some(manager)) = (handler, &mut self.manager) {
+            return Ok(manager.opened_in(id));
         }
         Ok(match handler {
             Handler::Browser | Handler::Scheme => self.asked("OpenURI", expected),
@@ -362,7 +381,7 @@ fn open_path_of_a_file_that_is_gone_is_not_found() {
 
 /// The cases that start an app, on apps that start as units of the fake systemd user manager.
 mod user_manager {
-    use super::{MAIN_WINDOW, NO_PROGRAM, OnFakeServices, UNIT_PID, Verdict, suite};
+    use super::{MAIN_WINDOW, OnFakeServices, UNIT_PID, Verdict, suite};
 
     #[test]
     fn launch_starts_the_app_and_answers_its_process_id() {
@@ -401,8 +420,8 @@ mod user_manager {
         let verdict = suite::open_path_with_an_app_opens_the_file_in_that_app(&mut stage);
         assert_eq!(
             verdict,
-            Verdict::Unchecked(NO_PROGRAM),
-            "indexed, then no program the fake manager runs to take the file"
+            Verdict::Kept,
+            "one unit that runs the app's command with the file's URI where its %U stands"
         );
     }
 }
