@@ -513,6 +513,27 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `main`. `secrecy` joins the crate's dev-dependencies, for `ExposeSecret`. It advances BUILD.md
   6.12 acceptance 2, which stays partial (Acceptance records, below), and narrows the open item
   of `SecretStore`'s suite to its Linux stage.
+- `wp10/shell-physical-activity` (feature): `LinuxShell::watch_input` sends `PhysicalActivity`
+  from GNOME's idle monitor, `org.gnome.Mutter.IdleMonitor`. Each watch the shortcuts holder
+  takes starts a follower on a session connection of its own that keeps one user-active watch
+  there, sends one activity for each firing of it and adds the next 500 ms later
+  (`ACTIVITY_PAUSE`), since Mutter fires a user-active watch at the next input event and one
+  added at once would fire at nearly every event (Surprises). It follows the name's owner, so a
+  GNOME Shell that restarts or is replaced gets a new watch at once; it removes its watch when the
+  subscription drops; and where nothing owns the name, as on KDE Plasma or weston, the dictation
+  key works alone and the follower logs why once. Every call is bounded by the connection's
+  method timeout, and an owner that refuses a watch or does not answer is asked again after
+  `ACTIVITY_PAUSE`, the wait doubling up to 4 s, with each loss of the watch logged once, since
+  the core reads no activity as an idle user. The key's edges and the activity share the watch's
+  channel, so the watch still ends with the holder. Mutter counts virtual devices' input as
+  activity too (Findings for other packages). The `ShellHost` suite's physical activity case is
+  kept on CI's stage, over a fake idle monitor on the private bus, and stays unchecked on the
+  desktop lane's, which lacks the portal's `GlobalShortcuts` and whose weston serves no idle
+  monitor. It advances BUILD.md 6.12 acceptance 2
+  (`eileen-shell-linux::it::conformance::linux::watch_input_takes_physical_activity`, and
+  `eileen-shell-linux::it::shell_activity::each_firing_sends_one_activity_and_the_next_watch_comes_a_pause_later`
+  with the four other `it::shell_activity` tests and the `host::activity` unit tests); it closes
+  none.
 - `wp10/record-harness-findings` (docs): what slice S1's brain answer and Claude job need on
   Ubuntu from other packages' harness and runtime code, read on `main` at 242712c, as points 29
   to 33 of Findings for other packages, each with what it asks of whom and its desktop claims
@@ -957,8 +978,16 @@ the user's later changes, on 2026-12-13. Still open:
   which the holder does not see, since it follows only those two backends' names beside
   `org.freedesktop.portal.Desktop`; a check of a backend's restart on a real desktop, where the
   new session's call is to start a backend that has gone again (read in the sources; the
-  private bus starts nothing); and `PhysicalActivity`, which `watch_input` never sends, since
-  no source of it is chosen yet.
+  private bus starts nothing).
+- Physical activity (`wp10/shell-physical-activity`): no source is chosen for a desktop without
+  GNOME's idle monitor, KDE Plasma's, a wlroots compositor's or weston's, where `watch_input`
+  reports the dictation key alone; on Ubuntu 24.04's GNOME 46, whose idle monitor is there,
+  `watch_input` is `Unavailable` for want of `GlobalShortcuts`, so no activity comes either; the
+  500 ms pause is chosen, not measured against BUILD.md section 2.6's idle times (5 s before a
+  lease is taken without asking, 2 s before a window comes forward), which an idle time read
+  from the activity overstates by up to a pause; Mutter counts virtual devices' input as
+  activity (Findings for other packages); and a check against a real GNOME desktop waits for the
+  attended Linux desktop scenarios (LINUX.md section 6).
 - The tray (#110, #122, `wp10/tray-watcher-retry`): the half second after which a registration
   counts as stalled and the retry waits are chosen, not measured: how long GNOME's
   `AppIndicator` extension takes to answer `RegisterStatusNotifierItem` at sign-in, and how
@@ -1039,10 +1068,11 @@ the user's later changes, on 2026-12-13. Still open:
   `wp10/bus-connect-bound` (`LinuxMedia`'s doc).
 - The conformance suites (#299): they live in the `-linux` crates' tests until WP0 takes them into
   `eileen-platform` (CS4 below); `ShellHost`'s case of a chord another app owns is unchecked on
-  every stage (CS15, CS16), and physical activity on both Linux stages, since `LinuxShell` has no
-  source of it; the lane's session runs no tray host and its portal backend no `GlobalShortcuts`,
-  so `set_tray`, `register_hotkey` and `watch_input` are checked against the private bus's fakes
-  alone (`wp10/conformance-shell-tray-autostart`), and a real desktop's check waits for the
+  every stage (CS15, CS16), and physical activity on the desktop lane's, whose weston serves no
+  idle monitor (kept on CI's since `wp10/shell-physical-activity`); the lane's session runs no
+  tray host and its portal backend no `GlobalShortcuts`, so `set_tray`, `register_hotkey` and
+  `watch_input` are checked against the private bus's fakes alone
+  (`wp10/conformance-shell-tray-autostart`), and a real desktop's check waits for the
   attended Linux desktop scenarios (LINUX.md section 6); the lane checks no display hold, since
   nothing in its session owns `org.freedesktop.ScreenSaver`; and the media unsubscribe case
   judges what a dropped subscription's sink took by the time a second subscriber had the change,
@@ -1200,10 +1230,12 @@ below).
       7 cases; `FakeMediaSessions` keeps 6 and breaks one (CS1).
     - `ShellHost` (`eileen-shell-linux::it::conformance::linux`), its toasts, keep-awake and lock
       state since #299, and its tray, hotkeys, input watch and sign-in entry since #490, over the
-      private bus's `GlobalShortcuts` portal and tray watcher fakes and a scratch autostart
-      folder: `LinuxShell` keeps 14 of 16 cases, a chord another app owns (CS16) and physical
-      activity unchecked, none broken; `FakeShellHost` keeps 12, the hung tray host, another app's
-      chord and the two cases that press a hotkey's chord unchecked (the last three CS15).
+      private bus's `GlobalShortcuts` portal, idle monitor and tray watcher fakes and a scratch
+      autostart folder: `LinuxShell` keeps 15 of 16 cases, a chord another app owns (CS16)
+      unchecked, none broken, physical activity since `wp10/shell-physical-activity`
+      (`eileen-shell-linux::it::conformance::linux::watch_input_takes_physical_activity`);
+      `FakeShellHost` keeps 12, the hung tray host, another app's chord and the two cases that
+      press a hotkey's chord unchecked (the last three CS15).
     - `SystemMemory` and `MachineProbe` with the power facts (#458,
       `eileen-shell-linux::it::conformance::memory::linux` and
       `eileen-shell-linux::it::conformance::machine::linux`): `LinuxSystemMemory` and
@@ -1284,17 +1316,20 @@ below).
     GTK's recent manager and a program that writes the freedesktop thumbnail cache; `ShellHost`'s
     tray, hotkeys and input watch against a real desktop, which wait for the attended Linux
     desktop scenarios (LINUX.md section 6), its case of a chord another app owns on every stage
-    (CS15, CS16), and physical activity on Linux, which `LinuxShell` has no source of; the display
-    hold, which nothing in the lane's session owns; the launch case's pid step, unchecked where
-    the stage's app runs in the caller's process, as on both Linux stages; the case of
-    `Apps::main_window`, which answers `Unavailable` until L2; `PathProbe`'s hard link case,
-    broken on Linux until WP2 settles CS10, and the lane's cases that need a held read or a mount
-    of its own making; and the thumbnail held past its deadline, on every stage (CS13).
+    (CS15, CS16), and physical activity against a real desktop, since the lane's weston serves no
+    `org.gnome.Mutter.IdleMonitor`; the display hold, which nothing in the lane's session owns;
+    the launch case's pid step, unchecked where the stage's app runs in the caller's process, as
+    on both Linux stages; the case of `Apps::main_window`, which answers `Unavailable` until L2;
+    `PathProbe`'s hard link case, broken on Linux until WP2 settles CS10, and the lane's cases
+    that need a held read or a mount of its own making; and the thumbnail held past its deadline,
+    on every stage (CS13).
   - Advanced by: `wp10/path-probe-handler`, which serves `handler` and turns its four
     `PathProbe` cases on, kept on CI's stage and expected kept on the desktop lane's (Passes,
     above); `wp10/secret-store-suite`, the `SecretStore` suite on its fake, whose Linux stage
-    #111 adds when it next merges `main`; and #111 (draft) for `SecretStore`, which waits for the
-    owner's answer.
+    #111 adds when it next merges `main`; `wp10/shell-physical-activity`, which sends physical
+    activity and turns its `ShellHost` case on, kept on CI's stage and unchecked on the desktop
+    lane's (Passes, above); and #111 (draft) for `SecretStore`, which waits for the owner's
+    answer.
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
   - Passes: nothing of the slice. On `main` are pieces of it, each tested in `logic-linux` (run
     50107321285) and none composed into a process yet: `register_audio_thread` through RealtimeKit (#90,
@@ -1790,12 +1825,31 @@ in review, and now gives `eileen` the most resident memory outside its tree.
 19. **Make Eileen the biggest in the macOS tree test.** Giving `eileen` more than `Safari` (say
     2000 MB) makes that test fail when Eileen itself is counted. WP13's to change.
 
+For WP0, WP2 and WP5, from sending physical activity on Linux (`wp10/shell-physical-activity`):
+`ShellInputEvent::PhysicalActivity` is "The user moved a physical device", which Raw Input can
+tell on Windows, but its Linux source, GNOME's idle monitor, counts input from virtual devices as
+the user's. Mutter 46 passes over only Clutter's own synthetic events (`src/core/events.c`), so
+input through libei or the `RemoteDesktop` portal resets its idle time and fires its watches:
+another app's remote session, such as GNOME Remote Desktop or a screen-sharing tool given
+control, reaches the core as physical activity, and so would the desktop server's own input on
+Linux once it sends any, which BUILD.md section 2.6's rule 3 would read as the user taking over.
+Eileen sends no synthetic input on Linux yet, so nothing misreads it today. `LinuxShell`'s doc
+(Traps) and LINUX.md section 3 say so.
+
+20. **Activity that may come from a virtual device.** `PhysicalActivity`'s doc can say whether a
+    backend may report input it cannot tell from a device's, as Linux's must, or the event can
+    say which it could tell (`eileen-platform`, WP0's, by amendment). The core's idle times
+    (WP2's runtime feeds them) then know what they read, and the desktop server's stop on
+    physical input (section 2.6, WP5's, with its Linux backend WP10's) needs a source on Linux
+    that tells its own injected events apart, such as passing over the activity that comes
+    while it sends, before it rests on this one.
+
 From reading the harness and the runtime along the paths that slice S1's brain answer and Claude
 job take on Ubuntu (acceptance 3), on `main` at 242712c (`wp10/record-harness-findings`): five
 more, each with what it asks of whom and what holds until then. A claim marked [inferred] rests
 on how a real desktop behaves and stays so until measured there (Measured, and not yet verified).
-Points 20 to 28 are left to `wp10/shell-physical-activity` (#514), `wp10/neutral-crate-findings`
-(#515) and `wp10/audio-server-proposal`. One more thing is no gap yet: `OsCallers`, the loopback
+Points 21 to 28 are left to `wp10/neutral-crate-findings` (#515) and
+`wp10/audio-server-proposal`. One more thing is no gap yet: `OsCallers`, the loopback
 server's caller check (`crates/eileen-runtime/src/loopback/server.rs:147`), is composed nowhere
 and no test runs it on any OS, so once WP2 composes it a Linux test of it in `eileen-runtime` can
 follow as a WP10 amendment.
@@ -2128,10 +2182,18 @@ follow as a WP10 amendment.
   a reader that keeps both, as the specification's merge rule allows, reads as `.c` being C or
   C++ alike. `handler` follows GLib where the specification is silent and refuses where the two
   disagree.
+- Mutter fires a user-active watch at the next input event, not only at a return from idleness:
+  mutter 46's `meta_idle_monitor_reset_idletime`, which every input event but Clutter's own
+  synthetic ones and pointer crossings calls, fires every user-active watch it holds, and a watch
+  is gone once it fires (`src/backends/meta-idle-monitor.c` and `src/core/events.c`, read on
+  2026-12-18). So it marks a return from idleness only when it is added once the user is idle, as
+  its doc's pairing with an idle watch has it; added again at once after each firing, it would
+  fire at nearly every event while the mouse moves, and `LinuxShell` waits `ACTIVITY_PAUSE`
+  (500 ms) before it adds the next (`wp10/shell-physical-activity`).
 
 ## Decisions to record
 
-Seventeen proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
+Eighteen proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
 whose last record on `main` is D96 (#433; WP10's own D80 came from #114, accepted under the
 owner's standing rule); D87 and D88 are not on `main`, since the owner's open #169, which
 conflicts with `main`, numbers its two records so, and `xtask/tidy/decisions.toml` holds both for
@@ -2631,6 +2693,39 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   once the call is sent, or in `Request::answer`'s wait, starts the same close as it drops.
 - Source: `wp10/open-portal-close`; `crates/eileen-dbus-linux/src/portal.rs`; xdg-desktop-portal
   1.21.1 and 1.18.4 (Surprises).
+
+### Physical activity from GNOME's idle monitor, at most once per pause
+
+- Date: 2026-12-18
+- Status: proposed (by the assistant, for the owner to accept, change or strike)
+- Amends: LINUX.md section 4's `ShellHost` rows, in which `watch_input` sent no
+  `PhysicalActivity`, since no source of it was chosen
+- Decision: `LinuxShell::watch_input` takes `PhysicalActivity` from GNOME's idle monitor, the
+  core monitor of `org.gnome.Mutter.IdleMonitor` on the session bus. Each watch keeps one
+  user-active watch there, on a session connection of its own, sends one `PhysicalActivity` for
+  each firing of it, and adds the next 500 ms later (`ACTIVITY_PAUSE`). It follows the name's
+  owner, adding a watch with each new one, and removes its watch when its subscription drops.
+  Where nothing owns the name the watch reports the dictation key alone and logs why once; it is
+  no error. An owner that refuses a watch or does not answer is asked again after the pause, the
+  wait doubling up to 4 s, and each loss of the watch is logged once.
+- Why: The trait's sink keeps "a timestamp of the last physical input", which the core's idle
+  times read (BUILD.md section 2.6: 5 s before a lease is taken without asking, 2 s before a
+  window comes forward), so activity has to keep coming while the user works, not only at a
+  return from idleness. Mutter fires a user-active watch at the next input event (Surprises), so
+  a watch added at once would cost a call and a signal for nearly every event; the pause holds
+  that to two a second while the user keeps going, and the first input after a longer stillness
+  still comes at once. The monitor is on every GNOME session's bus and counts every device with
+  no permission asked; reading the devices themselves (evdev) needs the `input` group, which
+  Eileen never asks for (LINUX.md section 3).
+- Consequences: The last activity can come up to a pause before the user's last input, so an
+  idle time read from it can run up to 500 ms long. KDE Plasma, wlroots compositors and weston
+  serve no idle monitor, and Ubuntu 24.04's GNOME 46 serves it but not `GlobalShortcuts`,
+  without which `watch_input` is `Unavailable`: neither gets activity. Mutter counts virtual
+  devices' input too, so the activity may not be physical (Findings for other packages, 20).
+  Each watch costs one session connection.
+- Source: `wp10/shell-physical-activity`; BUILD.md sections 2.6 and 3.4; LINUX.md section 4;
+  mutter 46's `src/backends/meta-idle-manager.c`, `src/backends/meta-idle-monitor.c` and
+  `src/core/events.c`.
 
 ## Owner direction to record
 
