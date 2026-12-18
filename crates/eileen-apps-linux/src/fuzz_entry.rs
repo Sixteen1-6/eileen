@@ -1,11 +1,11 @@
 //! Entry points for the fuzz targets this crate owns (BUILD.md section 4.7): `desktop_entry`, a
-//! desktop entry file through `eileen-dbus-linux`'s parser and the index's reading of it, since
-//! apps and users write these files, and `thumbnail_text`, a thumbnail's PNG file through the
-//! reader of its text chunks, since any app of the user's writes the thumbnail cache. The seed
-//! corpora under `fuzz/corpus/<target>/` replay through them as ordinary tests
-//! (`it::fuzz_corpus`). Each returns `Ok` for every input that keeps the invariants it guards and
-//! `Err` naming the broken one; it never panics. The tests and the cargo-fuzz targets turn an
-//! `Err` into a failure.
+//! desktop entry file through `eileen-dbus-linux`'s parser, the index's reading of it and the
+//! launch's of its `Exec` line, since apps and users write these files, and `thumbnail_text`, a
+//! thumbnail's PNG file through the reader of its text chunks, since any app of the user's writes
+//! the thumbnail cache. The seed corpora under `fuzz/corpus/<target>/` replay through them as
+//! ordinary tests (`it::fuzz_corpus`). Each returns `Ok` for every input that keeps the
+//! invariants it guards and `Err` naming the broken one; it never panics. The tests and the
+//! cargo-fuzz targets turn an `Err` into a failure.
 //!
 //! `desktop_entry` decodes bytes lossily, as `uia_text` decodes them, so every input reaches the
 //! parser. An absolute `TryExec` is looked up on the machine the target runs on, which can only
@@ -15,9 +15,10 @@
 
 use std::path::Path;
 
-use eileen_dbus_linux::keyfile::{KeyFile, Line, list, locale_keys, parse, unescape};
+use eileen_dbus_linux::keyfile::{KeyFile, Line, exec_args, list, locale_keys, parse, unescape};
 
 use crate::entry::{DesktopEntry, Meaning, interpret};
+use crate::launch::Launch;
 use crate::thumbnail::png::{self, Text};
 use crate::{Session, app_name};
 
@@ -109,6 +110,11 @@ const PATH: &str = "/usr/share/applications/org.example.Fuzzed.desktop";
 /// The escapes of a string value, as written.
 const STRING_ESCAPES: [&str; 4] = [r"\s", r"\n", r"\t", r"\r"];
 
+/// The characters the Desktop Entry Specification reserves in `Exec` beside its blanks, as its
+/// text lists them, which an unquoted argument never holds.
+const RESERVED: [char; 17] =
+    ['"', '\'', '\\', '>', '<', '~', '|', '&', ';', '$', '*', '?', '#', '(', ')', '`', '\n'];
+
 /// A desktop entry file. Its text as a string value, and its lines as a list, written with the
 /// format's escapes, read back as written. Parsed, it is bounded by the input, its keys and
 /// group names stay in the format's alphabet, its values resolve their escapes without growing,
@@ -116,8 +122,9 @@ const STRING_ESCAPES: [&str; 4] = [r"\s", r"\n", r"\t", r"\r"];
 /// file says: the ID it was found at, the `Name` line its locales pick, cleaned, and a clean name
 /// (one line of 1 to 256 characters, no control, format or default ignorable character but a
 /// joiner with a job or a variation selector after a character outside ASCII),
-/// `Type=Application`, not `Hidden`, and an `Exec` line or D-Bus activation to start it. An
-/// entry whose `Name` cleans to nothing is not listed.
+/// `Type=Application`, not `Hidden`, and an `Exec` line or D-Bus activation to start it, which
+/// splits and starts as [`check_launch`] says. An entry whose `Name` cleans to nothing is not
+/// listed.
 pub fn desktop_entry(data: &[u8]) -> Result<(), &'static str> {
     let text = String::from_utf8_lossy(data).into_owned();
     round_trips(&text)?;
@@ -135,9 +142,45 @@ pub fn desktop_entry(data: &[u8]) -> Result<(), &'static str> {
         path: Vec::new(),
     };
     match interpret(&file, ID, Path::new(PATH), false, &session) {
-        Some(Meaning::App(app)) => check_app(&file, &app, &session.locales),
+        Some(Meaning::App(app)) => {
+            check_app(&file, &app, &session.locales)?;
+            check_launch(&app)
+        }
         Some(Meaning::Masked) | None => Ok(()),
     }
+}
+
+/// An app's `Exec` line splits into arguments that keep the specification's quoting: a program
+/// that is not empty, no NUL, no field code in quotes, and no blank or reserved character outside
+/// them. Its start without D-Bus, when it has one, runs an absolute program, the first of its
+/// arguments, with every `$` doubled, as a unit whose name systemd takes. The session has no
+/// `PATH`, so no program is looked up on the machine the target runs on.
+fn check_launch(app: &DesktopEntry) -> Result<(), &'static str> {
+    let exec = app.exec.as_ref().map_or("", |exec| exec.get().as_str());
+    let unquoted =
+        |text: &str| !text.contains(|c: char| " \t".contains(c) || RESERVED.contains(&c));
+    for (at, arg) in exec_args(exec).unwrap_or_default().iter().enumerate() {
+        let kept = if arg.quoted { !arg.text.contains('%') } else { unquoted(&arg.text) };
+        if !kept || arg.text.contains('\0') || (at == 0 && arg.text.is_empty()) {
+            return Err("an Exec argument broke the specification's quoting");
+        }
+    }
+    let Ok(launch) = Launch::new(app, &[]) else {
+        return Ok(());
+    };
+    let undoubled = |arg: &String| arg.replace("$$", "").contains('$');
+    if !launch.program.starts_with('/')
+        || launch.argv.first() != Some(&launch.program.replace('$', "$$"))
+        || launch.argv.iter().any(undoubled)
+    {
+        return Err("a start's program is not absolute and first, or a $ is not doubled");
+    }
+    let unit = launch.unit.as_str();
+    let named = unit.starts_with("app-") && unit.ends_with(".service") && unit.len() <= 255;
+    if !named || !unit.bytes().all(|b| b.is_ascii_alphanumeric() || b":_.\\@-".contains(&b)) {
+        return Err("a start's unit name is not one systemd takes");
+    }
+    Ok(())
 }
 
 /// `text` as a string value, and its lines as the items of a list, written with the format's

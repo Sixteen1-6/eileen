@@ -212,15 +212,16 @@ fn an_activatable_app_launches_over_d_bus_and_answers_its_process_id() {
 }
 
 #[test]
-fn an_app_that_is_not_activatable_or_not_indexed_is_refused_before_any_call() {
+fn an_app_in_a_terminal_or_not_indexed_is_refused_before_any_call() {
     let bus = PrivateBus::start();
     let mut fakes = Fakes::start();
     let mut seen = fakes.editor(&bus);
     let apps = apps(&bus);
     assert_eq!(
         apps.launch(&listed(&apps, "Htop")),
-        Err(PlatformError::Unavailable { what: "launching apps that are not D-Bus activatable" }),
-        "an app started from its Exec line waits for eileen_supervisor::user_launch"
+        Err(PlatformError::Unavailable { what: "apps that run in a terminal" }),
+        "an app that is not D-Bus activatable starts from its Exec line through the user's \
+         systemd manager (`launch`), but no terminal is chosen for one that runs in a terminal"
     );
     assert_eq!(
         apps.launch(&unlisted()),

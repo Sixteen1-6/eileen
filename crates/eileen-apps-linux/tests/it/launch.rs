@@ -66,6 +66,10 @@ struct FakeManager {
 
 #[zbus::interface(name = "org.freedesktop.systemd1.Manager")]
 impl FakeManager {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the method's four D-Bus arguments, and the header and connection zbus gives"
+    )]
     async fn start_transient_unit(
         &self,
         name: String,
@@ -106,13 +110,15 @@ impl FakeManager {
 }
 
 /// The fake unit's service.
-struct FakeService;
+struct FakeService {
+    pid: u32,
+}
 
 #[zbus::interface(name = "org.freedesktop.systemd1.Service")]
 impl FakeService {
     #[zbus(property, name = "ExecMainPID")]
     fn exec_main_pid(&self) -> u32 {
-        PID
+        self.pid
     }
 }
 
@@ -142,7 +148,7 @@ fn manager(fakes: &mut Fakes, bus: &PrivateBus, job: Job) -> mpsc::Receiver<Call
         zbus::connection::Builder::address(bus.address())
             .name(MANAGER)
             .serve_at(MANAGER_PATH, fake)
-            .serve_at(UNIT_PATH, FakeService)
+            .serve_at(UNIT_PATH, FakeService { pid: PID })
             .build(),
     );
     fakes.keep(service.unwrap());
@@ -213,7 +219,7 @@ impl Started {
     fn of(call: Call) -> Self {
         match call {
             Call::Start { name, mode, properties, aux } => Self { name, mode, properties, aux },
-            other => panic!("not a start: {other:?}"),
+            other @ (Call::GetUnit(_) | Call::Unref(_)) => panic!("not a start: {other:?}"),
         }
     }
 
@@ -347,8 +353,8 @@ fn the_unit_name_escapes_the_desktop_file_id_and_one_too_long_is_refused_first()
     let mut seen = manager(&mut fakes, &bus, Job::Done);
     let stage = Stage::new(&bus);
     stage.program("tool");
-    let dashed = stage.install("org.example.my-app_2.desktop", "Name=Dashed\nExec=tool");
-    assert_eq!(stage.apps.launch(&dashed), Ok(PID), "started");
+    let my_app = stage.install("org.example.my-app_2.desktop", "Name=Dashed\nExec=tool");
+    assert_eq!(stage.apps.launch(&my_app), Ok(PID), "started");
     let name = Started::of(fakes.run(next(&mut seen))).name;
     assert!(is_unit_of(&name, r"org.example.my\x2dapp_2"), "each - as \\x2d: {name}");
     let _unit = (fakes.run(next(&mut seen)), fakes.run(next(&mut seen)));
@@ -386,7 +392,7 @@ fn a_start_job_that_fails_is_refused_and_a_job_removed_from_another_sender_is_pa
     let name = Started::of(fakes.run(next(&mut seen))).name;
     match fakes.run(next(&mut seen)) {
         Call::Unref(let_go) => assert_eq!(let_go, name, "the failed unit let go, never read"),
-        other => panic!("not the unit let go: {other:?}"),
+        other @ (Call::Start { .. } | Call::GetUnit(_)) => panic!("not the unit let go: {other:?}"),
     }
 }
 

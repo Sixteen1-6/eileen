@@ -1,8 +1,9 @@
 //! [`LinuxApps`]: `eileen-platform`'s `Apps` over the desktop entries and [`Opener`], through
 //! the D-Bus bridge. `index` reads the desktop entries with [`index`] on a thread of its own,
-//! with std file reads and no bus; `launch` and the opening methods run [`Opener`] on the
-//! bridge's session bus. Which apps the menu shows, how an app starts and how each target
-//! opens are the `index` and `open` modules' to decide: this converts types and errors.
+//! with std file reads and no bus; `launch` and the opening methods run [`Opener`], or the
+//! `launch` module's start, on the bridge's session bus. Which apps the menu shows, how an app
+//! starts and how each target opens are the `index`, `launch` and `open` modules' to decide:
+//! this converts types and errors.
 //!
 //! # The entries
 //!
@@ -30,7 +31,10 @@
 //! network mount can hold: past it the read is left to its thread, and the call answers
 //! `DeadlineExceeded` naming the app index; `launch` or `open_path` with an app that answers
 //! `Unavailable` reads it once more after the bridge call, with a bound of its own of the same
-//! length. [`LinuxApps::reading_files_on`] runs the reads on a runtime's blocking pool instead,
+//! length. So is `launch`'s look for the program of an app that is not D-Bus activatable in the
+//! `PATH` folders, past which it names the app launch; the start that follows gets what is left
+//! of [`REQUEST_BUDGET`], so the manager's answer is given up before the bridge's deadline.
+//! [`LinuxApps::reading_files_on`] runs the reads on a runtime's blocking pool instead,
 //! which caps the threads that hung reads keep; a read's wait there for a free thread counts
 //! against the same deadline.
 //!
@@ -65,12 +69,14 @@ use eileen_platform::{self as platform, Apps, Deadline, PlatformError};
 use tokio::runtime::Handle;
 use tokio::time::Instant;
 
+use crate::launch::Launch;
 use crate::open::checks::Checks;
 use crate::{AppEntry, AppKind, DesktopEntry, Opener, Session, entry_for, index};
 
 /// How long an opening method's request may take, counted from the trait call's start: the
 /// connecting, for `open_path` the checks of the path, the portal's calls and the wait for its
-/// `Response`. It is the bridge's deadline less [`CLOSE_MARGIN`]; the module's doc says why.
+/// `Response`; and so a launch's start through the user's systemd manager. It is the bridge's
+/// deadline less [`CLOSE_MARGIN`]; the module's doc says why.
 const REQUEST_BUDGET: Duration = DEFAULT_DEADLINE.budget().saturating_sub(CLOSE_MARGIN);
 
 /// What the bridge's deadline keeps beyond [`REQUEST_BUDGET`]: time for the `Close` that ends a
@@ -101,16 +107,19 @@ const MAIN_WINDOW: &str = "an app's main window";
 ///   which has the bus start the app. Its process ID is that of the connection that answered,
 ///   the app's own for an app on the host. A Flatpak app whose bus access is filtered answers
 ///   through `xdg-dbus-proxy`, whose ID it then probably is (yet to be measured on Ubuntu
-///   26.04): no closer value is on the bus. An app that is not D-Bus activatable is
-///   `Unavailable`: starting it from its `Exec` line waits for `eileen_supervisor::user_launch`
-///   and the supervisor's Linux process model (docs/LINUX.md sections 5 and 7). An app
-///   uninstalled since the last index is `NotFound`, here and for `open_path` with an app.
+///   26.04): no closer value is on the bus. An app that is not D-Bus activatable starts from
+///   its `Exec` line as a transient service of the user's systemd manager (the `launch`
+///   module), its program found in the session's `PATH` on a thread of its own or the pool's,
+///   within [`DEFAULT_DEADLINE`]; its process ID is the unit's main process. An app that runs
+///   in a terminal is `Unavailable`. An app uninstalled since the last index is `NotFound`,
+///   here and for `open_path` with an app.
 /// - `main_window` is `Unavailable` until phase L2 finds windows through AT-SPI and the
 ///   compositor (docs/LINUX.md section 4).
 /// - `open_url`, `open_uri` and `open_path` without an app are [`Opener::open_url`],
 ///   [`Opener::open_uri`] and [`Opener::open_path`], through the `OpenURI` portal. `open_path`
 ///   with an app is [`Opener::open_path_with`], the app's own `Open`: `Unavailable` for an app
-///   that is not D-Bus activatable or is packaged, which also waits for `user_launch`.
+///   that is not D-Bus activatable or is packaged, until the `launch` module's route takes
+///   files too.
 #[derive(Debug)]
 pub struct LinuxApps {
     bridge: Bridge,
@@ -183,6 +192,18 @@ impl LinuxApps {
         gone.map_or(error, PlatformError::from)
     }
 
+    /// `launch` of `entry`, an app that is not D-Bus activatable, for a trait call made at
+    /// `called`: its start, read where a hung mount in `PATH` holds no thread but its own, then
+    /// asked of the user's systemd manager within what is left of [`REQUEST_BUDGET`].
+    fn start_unit(&self, entry: DesktopEntry, called: Instant) -> Result<u32, PlatformError> {
+        let path = self.session.path.clone();
+        let launch =
+            bounded::read(LAUNCH, self.pool.as_ref(), move || Launch::new(&entry, &path))??;
+        self.bridge.call(LAUNCH, DEFAULT_DEADLINE, move |buses| async move {
+            Ok(launch.start(&buses.session().await?, left(called)).await?)
+        })
+    }
+
     /// The kept entries. A thread that panicked while holding them left a whole list, so a
     /// poisoned lock is taken all the same.
     fn indexed(&self) -> std::sync::MutexGuard<'_, Vec<DesktopEntry>> {
@@ -199,10 +220,15 @@ impl Apps for LinuxApps {
     }
 
     fn launch(&self, app: &platform::AppEntry) -> Result<u32, PlatformError> {
+        let called = Instant::now();
         let entry = self.desktop_entry(app)?;
-        let launched = self.bridge.call(LAUNCH, DEFAULT_DEADLINE, move |buses| async move {
-            Ok(Opener::new(&buses.session().await?).launch(&entry).await?)
-        });
+        let launched = if entry.dbus_activatable {
+            self.bridge.call(LAUNCH, DEFAULT_DEADLINE, move |buses| async move {
+                Ok(Opener::new(&buses.session().await?).launch(&entry).await?)
+            })
+        } else {
+            self.start_unit(entry, called)
+        };
         launched.map_err(|error| self.unless_gone(app, error))
     }
 
