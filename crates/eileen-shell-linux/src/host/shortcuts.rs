@@ -8,13 +8,12 @@ use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{Context, Poll};
 use std::time::Duration;
 
 use eileen_contracts::core_io::KeyEdge;
 use eileen_contracts::ids::Untrusted;
-use eileen_dbus_linux::{Buses, Names, OwnerChange, OwnerChanges, Stream, owner_changes};
-use eileen_platform::Deadline;
+use eileen_dbus_linux::{Buses, Names, OwnerChange, OwnerChanges, owner_changes};
+use eileen_platform::{Deadline, ShellInputEvent};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 use zbus::Connection;
@@ -35,7 +34,8 @@ pub const CONSENT_WAIT: Duration = Duration::from_secs(300);
 
 /// How many asks wait for the holder, at most.
 pub(super) const ASKS: usize = 8;
-/// How many key edges wait for a listener, at most: one that falls this far behind is dropped.
+/// How many input events, the dictation key's edges and the activity beside them, wait for a
+/// listener, at most: one that falls this far behind is dropped.
 pub(super) const EDGES: usize = 32;
 
 /// The ID the desktop keeps the dictation key's trigger under, and the prefix of each hotkey's.
@@ -165,7 +165,7 @@ impl fmt::Debug for EventSink {
 #[derive(Debug)]
 pub(super) struct Ask {
     shortcut: Shortcut,
-    edges: Option<mpsc::Sender<KeyEdge>>,
+    edges: Option<mpsc::Sender<ShellInputEvent>>,
     answer: oneshot::Sender<Result<(), DbusError>>,
 }
 
@@ -181,18 +181,6 @@ pub(super) struct Holder {
     pub(super) sink: Option<EventSink>,
 }
 
-/// One `watch_input`'s dictation-key edges, as the bridge's watch takes them.
-#[derive(Debug)]
-pub(super) struct Edges(pub(super) mpsc::Receiver<KeyEdge>);
-
-impl Stream for Edges {
-    type Item = KeyEdge;
-
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<KeyEdge>> {
-        self.0.poll_recv(cx)
-    }
-}
-
 /// Asks the holder to bind `shortcut` and send its edges to `edges`, first starting the holder
 /// on `buses` when `holder` is a new one, and waits for the answer.
 pub(super) async fn put(
@@ -200,7 +188,7 @@ pub(super) async fn put(
     asks: mpsc::Sender<Ask>,
     holder: Option<Holder>,
     shortcut: Shortcut,
-    edges: Option<mpsc::Sender<KeyEdge>>,
+    edges: Option<mpsc::Sender<ShellInputEvent>>,
 ) -> Result<(), DbusError> {
     if let Some(holder) = holder {
         drop(tokio::task::spawn_local(hold(buses, holder)));
@@ -579,7 +567,7 @@ struct Wanted {
     /// The shortcuts, by their portal IDs.
     shortcuts: BTreeMap<String, Shortcut>,
     /// One sender for each `watch_input` that is still subscribed.
-    listeners: Vec<mpsc::Sender<KeyEdge>>,
+    listeners: Vec<mpsc::Sender<ShellInputEvent>>,
     /// The shortcuts that went down in this session and have not come up.
     down: BTreeSet<ShortcutId>,
     /// The set the desktop bound last, which a refused change of it binds again.
@@ -662,7 +650,8 @@ impl Wanted {
 
     /// Sends `edge` to each listener, dropping one that is full or gone.
     fn send(&mut self, edge: KeyEdge) {
-        self.listeners.retain(|listener| listener.try_send(edge).is_ok());
+        let event = ShellInputEvent::DictationKey(edge);
+        self.listeners.retain(|listener| listener.try_send(event).is_ok());
     }
 }
 

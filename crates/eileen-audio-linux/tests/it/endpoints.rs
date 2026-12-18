@@ -31,14 +31,14 @@ const SHORT: Deadline = Deadline::after(Duration::from_millis(100));
 const WAIT: Duration = Duration::from_secs(10);
 
 /// The fake, on a multi-thread runtime of its own.
-struct Fakes {
+pub(super) struct Fakes {
     runtime: tokio::runtime::Runtime,
     service: Option<zbus::Connection>,
 }
 
 impl Fakes {
     /// Serves `fake` as rtkit on `bus` until the fakes drop.
-    fn serve(bus: &PrivateBus, fake: FakeRtkit) -> Self {
+    pub(super) fn serve(bus: &PrivateBus, fake: FakeRtkit) -> Self {
         let runtime =
             tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build();
         let runtime = runtime.unwrap();
@@ -63,7 +63,7 @@ impl Drop for Fakes {
 }
 
 /// Endpoints on a bridge to `bus`, with `deadline` and the default policy.
-fn endpoints_on(bus: &PrivateBus, deadline: Deadline) -> LinuxAudioEndpoints {
+pub(super) fn endpoints_on(bus: &PrivateBus, deadline: Deadline) -> LinuxAudioEndpoints {
     let settings = LinuxAudioSettings { deadline, ..LinuxAudioSettings::default() };
     LinuxAudioEndpoints::new(Bridge::on_private_bus(bus).unwrap(), settings)
 }
@@ -72,7 +72,10 @@ fn endpoints_on(bus: &PrivateBus, deadline: Deadline) -> LinuxAudioEndpoints {
 /// `fake`'s calls acted on it (`FakeRtkit::scheduling` and `FakeRtkit::nice`), at registration
 /// and at the revert. Without privilege they do not act on it, so the live reads would find a
 /// thread that rtkit made real-time back on `SCHED_OTHER`, and its revert would leave it.
-fn as_the_fake_schedules(endpoints: LinuxAudioEndpoints, fake: &FakeRtkit) -> LinuxAudioEndpoints {
+pub(super) fn as_the_fake_schedules(
+    endpoints: LinuxAudioEndpoints,
+    fake: &FakeRtkit,
+) -> LinuxAudioEndpoints {
     let (policy, nice) = (fake.clone(), fake.clone());
     endpoints
         .reading_scheduling_with(move |thread| policy.scheduling(thread))
