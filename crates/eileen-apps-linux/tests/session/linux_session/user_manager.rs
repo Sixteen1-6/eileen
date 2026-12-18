@@ -21,9 +21,10 @@
 //! answers, so the pid step checks the answer against the process the kernel ran.
 //!
 //! When the stage drops, a panicking test's included, it stops each unit of its apps that the
-//! manager still lists, waiting for each stop job, checks that none is left running and that its
-//! folder is gone, and removes the folder. Without the bus, or without the manager on it, every
-//! case is unchecked from its first step, and the run's log says which the runner lacks.
+//! manager still lists, waiting for each stop job, and removes its folder; then, unless the test
+//! has already failed, it fails it if a unit is left running or the folder stays. Without the bus,
+//! or without the manager on it, every case is unchecked from its first step, and the run's log
+//! says which the runner lacks.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -138,8 +139,9 @@ impl UserManager {
         Some(Self { address, connection, seen, taken: Vec::new() })
     }
 
-    /// The names and active states of the units the manager lists that `pattern` matches.
-    async fn units(&self, pattern: &str) -> Vec<(String, String)> {
+    /// The names and active states of the units the manager lists that `pattern` matches; an
+    /// error as the stage's drop reports it.
+    async fn units(&self, pattern: &str) -> Result<Vec<(String, String)>, String> {
         let arguments = (Vec::<&str>::new(), vec![pattern]);
         let reply = self
             .connection
@@ -151,9 +153,9 @@ impl UserManager {
                 &arguments,
             )
             .await
-            .unwrap();
-        let rows: Vec<UnitRow> = reply.body().deserialize().unwrap();
-        rows.into_iter().map(|row| (row.0, row.3)).collect()
+            .map_err(text)?;
+        let rows: Vec<UnitRow> = reply.body().deserialize().map_err(text)?;
+        Ok(rows.into_iter().map(|row| (row.0, row.3)).collect())
     }
 
     /// Stops `unit` and waits, within [`WAIT`], for its stop job to end. A unit the manager let go
@@ -274,13 +276,14 @@ impl OnUserManager {
         self.manager.as_ref().ok_or(Lacks(NO_USER_BUS))
     }
 
-    /// The names and active states of the units of the stage's apps that the manager lists.
-    fn all_units(&self) -> Vec<(String, String)> {
+    /// The names and active states of the units of the stage's apps that the manager lists, none
+    /// without a manager.
+    fn all_units(&self) -> Result<Vec<(String, String)>, String> {
         let pattern = format!("app-{}*@*.service", self.prefix);
-        self.manager().map_or_else(
-            |_none| Vec::new(),
-            |manager| self.runtime.block_on(manager.units(&pattern)),
-        )
+        let Ok(manager) = self.manager() else {
+            return Ok(Vec::new());
+        };
+        self.runtime.block_on(manager.units(&pattern))
     }
 
     /// The desktop entry file of the app `id`.
@@ -288,20 +291,33 @@ impl OnUserManager {
         self.folder.join("applications").join(id)
     }
 
-    /// Stops every unit of the stage's apps; answers why a stop failed, and each unit left
-    /// running after.
+    /// Stops every unit of the stage's apps; answers what went wrong, each unit left running
+    /// after among it. It panics at nothing, as it runs while a failed test unwinds.
     fn stop_all(&self) -> Vec<String> {
         let Ok(manager) = self.manager() else {
             return Vec::new();
         };
-        let stops = self.all_units().into_iter().map(|(unit, _state)| manager.stop(unit));
+        let units = match self.all_units() {
+            Ok(units) => units,
+            Err(error) => return vec![error],
+        };
+        let stops = units.into_iter().map(|(unit, _state)| manager.stop(unit));
         let mut left: Vec<String> =
             stops.filter_map(|stop| self.runtime.block_on(stop).err()).collect();
-        let units = self.all_units().into_iter();
-        let running = units.filter(|(_unit, state)| state != "inactive" && state != "failed");
-        left.extend(running.map(|(unit, state)| format!("{unit} is {state}")));
+        match self.all_units() {
+            Ok(units) => {
+                let running = units.into_iter().filter(|(_unit, state)| !ended(state));
+                left.extend(running.map(|(unit, state)| format!("{unit} is {state}")));
+            }
+            Err(error) => left.push(error),
+        }
         left
     }
+}
+
+/// Whether a unit in the active state `state` runs nothing.
+fn ended(state: &str) -> bool {
+    state == "inactive" || state == "failed"
 }
 
 impl Drop for OnUserManager {
@@ -353,12 +369,12 @@ impl AppsStage for OnUserManager {
 
     fn starts(&mut self, id: &str) -> Result<usize, Lacks> {
         let manager = self.manager()?;
-        Ok(self.runtime.block_on(manager.units(&unit_pattern(id))).len())
+        Ok(self.runtime.block_on(manager.units(&unit_pattern(id))).unwrap().len())
     }
 
     fn process(&mut self, id: &str) -> Result<u32, Lacks> {
         let manager = self.manager()?;
-        let units = self.runtime.block_on(manager.units(&unit_pattern(id)));
+        let units = self.runtime.block_on(manager.units(&unit_pattern(id))).unwrap();
         let [(unit, _state)] = units.as_slice() else {
             panic!("{id} has not one unit but {units:?}");
         };
@@ -439,7 +455,7 @@ fn launch_of_an_uninstalled_app_is_not_found() {
     let expected = stage.expected(Verdict::Kept);
     let found = suite::launch_of_an_uninstalled_app_is_not_found(&mut stage);
     judged(&found, &expected);
-    let started = stage.all_units();
+    let started = stage.all_units().unwrap();
     assert!(started.is_empty(), "units started for the uninstalled app: {started:?}");
 }
 
