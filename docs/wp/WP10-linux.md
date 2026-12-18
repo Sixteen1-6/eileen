@@ -2532,7 +2532,7 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   recommendation, which the owner can answer yes or no.
 - Amends: `eileen-audio-linux`'s endpoints doc (`src/endpoints.rs`) and LINUX.md section 4's
   `AudioEndpoints`, `SystemVolume` row, which leave the client to the owner's choice of crate
-- Needs: one client of the audio server, for five things in three processes. In the core and the
+- Needs: one client of the audio server, for six things in three processes. In the core and the
   speech process, which both take `eileen-audio-linux` (section 3.1): `default_capture`, the
   server's default source; `default_render_loopback` and `AudioFacts::loopback`, the default
   sink's monitor, the far-end reference of section 2.2's echo cancellation; `endpoints`, each
@@ -2552,7 +2552,7 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
      `$PULSE_SERVER` when it names a `unix:` path, else `$XDG_RUNTIME_DIR/pulse/native`, which
      `pipewire-pulse` serves on Ubuntu (LINUX.md section 3, inferred there). No new crate:
      tokio's `net` feature is in the workspace's set, and the D-Bus clients that replaced
-     `ashpd` and `atspi` added none either (the record above). It serves all five:
+     `ashpd` and `atspi` added none either (the record above). It serves all six:
      `GET_SERVER_INFO` for the defaults; the sink and source lists, with each device's
      properties and each sink's monitor source; `SUBSCRIBE` and its events; the sink's volume
      and mute (`SET_SINK_VOLUME`, `SET_SINK_MUTE`); and the list of source outputs for other
@@ -2633,33 +2633,34 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   section 3.1, `audioserver-linux` to those two rows and a sentence to the note, a row to section
   4.7 for its parser's fuzz target, no pin to section 4.1, and `pipewire-pulse` to the desktop
   lane's `APT_PACKAGES` and `session.sh`.
-- Why: It needs no native library in the core and speech processes and no new external crate,
-  and it keeps the deadlines, threads and error rules of WP10's other clients, as the record
-  "D-Bus clients of Eileen's own" did for the portals, the tray and AT-SPI2. The part of the
-  protocol the five needs use is small and stable: one handshake, three lists, one subscription
-  and two setters, at protocol version 35, which WSLg's PulseAudio 17.0 answered on this machine
-  to a scratch client of about 80 lines (Measured). PulseAudio and `pipewire-pulse` serve the
-  same protocol, so one client covers Ubuntu and a desktop still on PulseAudio. It can carry PCM
-  without shared memory, so WP4 has a stream path on Linux with no native library, beside cpal.
-  Option 3 saves writing the codec but brings an unpinned crate with a reactor of its own,
+- Why: It needs no native library in the core and speech processes and no new external crate, and it
+  keeps the deadlines, threads and error rules of WP10's other clients, as the record "D-Bus clients
+  of Eileen's own" did for the portals, the tray and AT-SPI2. The part of the protocol the six needs
+  use is small and stable: one handshake, the server's information, three lists, one subscription
+  and two setters, at protocol version 35; WSLg's PulseAudio 17.0 answered all but the setters on
+  this machine to a scratch client of about 80 lines (Measured). PulseAudio and `pipewire-pulse`
+  serve the same protocol, so one client covers Ubuntu and a desktop still on PulseAudio. It can
+  carry PCM without shared memory, so WP4 has a stream path on Linux with no native library, beside
+  cpal. Option 3 saves writing the codec but brings an unpinned crate with a reactor of its own,
   deadlines of its own and logs outside `tracing`; it is the fallback, in the same home, if the
   owner would rather not keep a codec. Option 2 is PipeWire's own graph, and `Capture` needs
   PipeWire in the desktop process for the ScreenCast stream whatever is chosen here (LINUX.md
-  section 4), but in the always-on core it brings a C library that loads plug-ins and starts
-  threads of its own, and build packages that need `sudo` on every Linux job and machine. The
-  new crate is the home because three processes' crates share the client and it is not D-Bus.
-- Consequences: Until the owner answers, the default endpoints answer `Unavailable`,
-  `SystemVolume` is not built, and #94 answers `Unavailable` for the microphone. On yes: the
-  amendments first; then the crate, with the codec, its fuzz target and a fake server on a Unix
-  socket for the tests, as the private bus is for D-Bus; then `LinuxAudioEndpoints`' defaults,
-  list and watch; then `SystemVolume` and the microphone check in `eileen-desktop-linux`. The
-  streams wait for WP4's choice between cpal and the client. The volume reads as a percent of
-  the server's normal volume, capped at 100. Where the server asks for a cookie, the client
-  sends the user's as libpulse does (`PULSE_COOKIE`, then `~/.config/pulse/cookie`) and never
-  logs it: WSLg's `pulse/native` socket refused a cookie of zeros, while the socket
-  `PULSE_SERVER` names took it (Measured), and whether `pipewire-pulse` checks one is to
-  measure on 26.04. A desktop with neither `pipewire-pulse` nor PulseAudio has no default
-  endpoints, as one without rtkit has no real-time threads.
+  section 4), but in the always-on core it brings a C library that loads plug-ins and starts threads
+  of its own, and build packages that need `sudo` on every Linux job and machine. The new crate is
+  the home because three processes' crates share the client and it is not D-Bus.
+- Consequences: Until the owner answers, the default endpoints answer `Unavailable`, `SystemVolume`
+  is not built, and #94 answers `Unavailable` for the microphone. On yes: the amendments first; then
+  the crate, with the codec, its fuzz target and a fake server on a Unix socket for the tests, as
+  the private bus is for D-Bus; then `LinuxAudioEndpoints`' defaults, list and watch; then
+  `SystemVolume` and the microphone check in `eileen-desktop-linux`. The streams wait for WP4's
+  choice between cpal and the client. The codec is Eileen's to keep current with the protocol, as
+  the D-Bus clients are with their specifications. The volume reads as a percent of the server's
+  normal volume, capped at 100. Where the server asks for a cookie, the client sends the user's as
+  libpulse does (`PULSE_COOKIE`, then `~/.config/pulse/cookie`) and never logs it: WSLg's
+  `pulse/native` socket refused a cookie of zeros, while the socket `PULSE_SERVER` names took it
+  (Measured), and whether `pipewire-pulse` checks one is to measure on 26.04. A desktop with neither
+  `pipewire-pulse` nor PulseAudio has no default endpoints, as one without rtkit has no real-time
+  threads.
 - Source: `wp10/audio-server-proposal`; `crates/eileen-audio-linux/src/endpoints.rs`;
   `crates/eileen-platform/src/audio.rs` and `desktop.rs`; `crates/eileen-audio`'s `stream.rs`
   and `Cargo.toml`; #94's `grounding.rs`; BUILD.md sections 2.1, 3.1, 4.1 and 4.7; LINUX.md
