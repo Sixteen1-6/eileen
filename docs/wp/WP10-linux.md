@@ -886,6 +886,9 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   lock and `cargo fuzz run`, with `cargo xtask fuzz` not built yet. It advances BUILD.md 6.12
   acceptance 4 by local evidence for its three targets and the five others, which stays
   partial: a run on this machine is not the item's 10 minutes in `long.yml`.
+- #94 (`wp10/desktop-grounding`, draft) serves `Grounding` through the AT-SPI2 client. Tests on
+  two private buses cover window listings, focus, selection and refusal to read password fields.
+  The test process launcher awaits the owner decision on #113.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1101,8 +1104,8 @@ merged, merged after it in that order (their lines above).
     into #94's branch): `Grounding` and `Automation` on the AT-SPI2 client. Both came onto `main`
     and zbus 6.5.0 on 2026-12-17: #94 merged `main` at 2b764a1 and moved its own code to zbus 6
     (head 7bef753), and #112 took that head and did the same (head 613eca4), free of conflicts
-    with it. #94 conflicts with `main` since #524 gave `eileen-desktop-linux` its `Input`, in the
-    crate's `src/lib.rs` and `tests/it/main.rs`, so it merges `main` in when it next moves. Each
+    with it. #94 then merged `main` at defe70c7, keeping #524's `LinuxInput` alongside
+    `Grounding` in the crate's `src/lib.rs` and both suites in `tests/it/main.rs`. Each
     stays a draft for the two `lint-repo` check 14 problems of #94's test, which
     starts a copy of the test binary with `Command::new` (`tests/it/grounding/processes.rs`); they
     wait for the owner's answer on the amendment #113, and #112 retargets to `main` once #94
