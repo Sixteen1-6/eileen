@@ -213,10 +213,12 @@ thumbnail_made() {
   return 1
 }
 
-# Whether the bus can start the thumbnail service, and which process serves it: its parent and
-# its cgroup say what started it.
+# Whether the bus can start the thumbnail service, and which process serves it, in which cgroup.
+# Its parent tells nothing: once tumblerd holds the name, dbus-daemon's helper that forked it
+# exits, and it passes to the closest subreaper. Its cgroup tells what started it: the bus leaves
+# it in the session's own, and systemd would have put it in tumblerd.service.
 thumbnail_service() {
-  local pid parent
+  local pid cgroup
   if [[ "$(bus_call ListActivatableNames)" == *"'$thumbnailer'"* ]]; then
     printf activatable
   else
@@ -228,9 +230,10 @@ thumbnail_service() {
   fi
   pid="${pid#(uint32 }"
   pid="${pid%,)}"
-  parent="$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$pid/status")"
-  printf '; %s %s, started by %s %s, in %s' "$(cat "/proc/$pid/comm")" "$pid" \
-    "$(cat "/proc/$parent/comm")" "$parent" "$(cut -d: -f3 "/proc/$pid/cgroup")"
+  cgroup="$(cut -d: -f3 "/proc/$pid/cgroup")"
+  printf '; %s %s, in %s' "$(cat "/proc/$pid/comm")" "$pid" "$cgroup"
+  [ "$cgroup" = "$(cut -d: -f3 "/proc/$$/cgroup")" ] && printf ", the session's"
+  return 0
 }
 
 # The big-endian 32-bit number at byte $2 of file $1.
