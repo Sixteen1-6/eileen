@@ -706,6 +706,24 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   #516 and #521 among them, the acceptance records' Advanced by lines and the runs that show the
   day's suites, and in LINUX.md a status line for each of L1 and L2. It advances none of BUILD.md
   6.12's acceptance items.
+- `wp10/fuzz-entry-proptests` (feature): the six fuzz entries of `eileen-shell-linux` and
+  `eileen-apps-linux` run under property tests on stable, as `eileen-supervisor`'s two have since
+  #486, in each crate's `it::fuzz_corpus` beside the corpus replays: two tests an entry, 256 cases
+  each, one on any bytes up to 1 KiB and one on a seed of its corpus with one to eight byte flips,
+  inserts or deletes (three cases in four) or a cut, capped at a seed's 4096 bytes, so that cases
+  get past each format's first line, which random bytes almost never do (`TZif`'s magic, PNG's
+  signature, a desktop entry's group header). No case failed, at 256 cases or at 50,000 a test on
+  this machine, so no seed or fix is added. Each new test failed, as did its entry's replay, on a
+  scratch break of its entry's parser, and passed once it was restored: a mount line read as if the
+  separator came just after the options, a status line split at its last colon, a `TZif` header
+  read by slicing, which panics on a short file, a uevent field split at its last `=`, a PNG reader
+  that ends cleanly on a file without the signature, and the key file reader leaving `\s`
+  unresolved. A `tEXt` keyword cut to 8 bytes failed the mutated seeds and the replay and passed
+  the any-bytes test, which never gets past the signature; a `TZif` reader that took offsets of up
+  to a week passed all three of `linux_tzif`'s tests, at 50,000 cases too. These tests are not
+  fuzzing: they are not coverage-guided and take well under a second a target, where acceptance 4
+  asks for 10 minutes a target in `long.yml`, which stays missing. It advances BUILD.md 6.12
+  acceptance 4, which stays partial (Acceptance records, below).
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1246,7 +1264,9 @@ the user's later changes, on 2026-12-13. Still open:
   #471's `linux_uevent`, and #486's `linux_proc_stat` and `linux_sock_diag`) have never been
   built: no workflow runs `cargo fuzz build` yet. Until WP0 phase B's fuzz job, the owner or CI
   builds them from `fuzz/` on Linux after copying the root `Cargo.lock` there. BUILD.md section
-  4.7's table lists the five newer ones once their amendment, #205, merges.
+  4.7's table lists the five newer ones once their amendment, #205, merges. Their entries run on
+  stable under property tests meanwhile (`wp10/fuzz-entry-proptests`, and #486's own), which is
+  not fuzzing.
 - The local time zone (#202): `eileen-cli` does not call `zone::local_offsets` yet, so Linux
   keeps UTC with the start-up warning. WP2's `wp2/shell-local-time` wires the Windows reader into
   `CoreConfig.local_time` and settles its signature, which the Linux reader then follows; on
@@ -1639,6 +1659,26 @@ below).
     `linux_proc_stat` and `linux_sock_diag` (#486, 9 and 5,
     `eileen-supervisor::it::fuzz_corpus::linux_proc_stat_corpus_replays` and
     `eileen-supervisor::it::fuzz_corpus::linux_sock_diag_corpus_replays`).
+    All eight entries are exercised on stable by property tests in `logic-linux`, which are not
+    the 10 minutes of `cargo fuzz` this item asks for (Missing): the six of the `-linux` crates
+    on any bytes and on their seeds mutated (`wp10/fuzz-entry-proptests`),
+    `eileen-shell-linux::it::fuzz_corpus::linux_mountinfo_holds_for_any_bytes`,
+    `eileen-shell-linux::it::fuzz_corpus::linux_mountinfo_holds_for_mutated_seeds`,
+    `eileen-shell-linux::it::fuzz_corpus::linux_proc_status_holds_for_any_bytes`,
+    `eileen-shell-linux::it::fuzz_corpus::linux_proc_status_holds_for_mutated_seeds`,
+    `eileen-shell-linux::it::fuzz_corpus::linux_tzif_holds_for_any_bytes`,
+    `eileen-shell-linux::it::fuzz_corpus::linux_tzif_holds_for_mutated_seeds`,
+    `eileen-shell-linux::it::fuzz_corpus::linux_uevent_holds_for_any_bytes`,
+    `eileen-shell-linux::it::fuzz_corpus::linux_uevent_holds_for_mutated_seeds`,
+    `eileen-apps-linux::it::fuzz_corpus::desktop_entry_holds_for_any_bytes`,
+    `eileen-apps-linux::it::fuzz_corpus::desktop_entry_holds_for_mutated_seeds`,
+    `eileen-apps-linux::it::fuzz_corpus::thumbnail_text_holds_for_any_bytes` and
+    `eileen-apps-linux::it::fuzz_corpus::thumbnail_text_holds_for_mutated_seeds`; and
+    `eileen-supervisor`'s two on any bytes and on lines and answers as the kernel writes them
+    (#486), `eileen-supervisor::fuzz_entry::tests::linux_proc_stat_holds_for_any_bytes`,
+    `eileen-supervisor::fuzz_entry::tests::linux_proc_stat_holds_for_any_line`,
+    `eileen-supervisor::fuzz_entry::tests::linux_sock_diag_holds_for_any_bytes` and
+    `eileen-supervisor::fuzz_entry::tests::linux_sock_diag_holds_for_any_answer`.
   - Missing: 10 minutes clean for each in `long.yml`, which does not exist on `main` (its
     workflows are `ci.yml`, `linux-desktop.yml` and `pr-meta.yml`), and no workflow runs
     `cargo fuzz build`, so the targets have never been built in CI; and BUILD.md section 4.7's
