@@ -25,9 +25,7 @@ fills in its parser, its invariants and its corpus. `uia_text` and `desktop_stat
 crates, `linux_mountinfo`, `linux_proc_status`, `linux_tzif` and `linux_uevent`
 (`eileen-shell-linux`) and `desktop_entry` and `thumbnail_text` (`eileen-apps-linux`), and the
 two of the Linux caller checks, `linux_proc_stat` and `linux_sock_diag` (`eileen-supervisor`,
-Linux only). BUILD.md section 4.7's table does not list `linux_tzif`, `linux_uevent`,
-`thumbnail_text`, `linux_proc_stat` or `linux_sock_diag` yet: each waits for an amendment of the
-table.
+Linux only).
 
 ## Running
 
