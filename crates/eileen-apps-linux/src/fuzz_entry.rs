@@ -131,8 +131,7 @@ const RESERVED: [char; 17] =
 /// `Type=Application`, neither `Hidden` nor `NoDisplay`, `Terminal` as written, the file's own
 /// name as its bus name exactly when it says `DBusActivatable`, each boolean read as `GLib` reads
 /// it, and an `Exec` line or that bus name to start it, which splits and starts as `check_launch`
-/// says. An entry whose `Name` cleans to nothing is
-/// not listed.
+/// says. An entry whose `Name` cleans to nothing is not listed.
 pub fn desktop_entry(data: &[u8]) -> Result<(), &'static str> {
     let text = String::from_utf8_lossy(data).into_owned();
     round_trips(&text)?;
@@ -471,11 +470,11 @@ fn check_app(file: &KeyFile, app: &DesktopEntry, locales: &[String]) -> Result<(
         return Err("an app's name is not one line of 1 to 256 characters without control or \
                     format characters but joiners with a job");
     }
-    // The first unlocalized line of a key decides, as the index reads every key, and a boolean
-    // reads as `GLib` reads it.
+    // The first unlocalized line of a key decides, as the index reads every key, `Type` is
+    // compared exactly and a boolean reads as `GLib` reads it.
     let line = |key: &str| lines.iter().find(|line| line.key == key && line.locale.is_none());
     let flag = |key: &str| line(key).is_some_and(|line| boolean(&line.raw) == Some(true));
-    if line("Type").is_none_or(|line| line.raw.trim() != "Application") {
+    if line("Type").is_none_or(|line| line.raw != "Application") {
         return Err("an app's file does not say Type=Application");
     }
     if flag("Hidden") || flag("NoDisplay") {

@@ -337,10 +337,33 @@ fn an_entrys_booleans_read_as_glib_reads_them() {
 }
 
 #[test]
+fn type_is_application_exactly_as_glib_compares_it() {
+    // GLib 2.80 compares `Type` with `strcmp` once the blanks before the value are trimmed, and
+    // `g_desktop_app_info_new_from_keyfile` refuses `Application` with a blank after it.
+    let scratch = Scratch::new();
+    let (session, applications) = beside_a_plain_entry(&scratch);
+    for (file, name, kind) in [
+        ("a.desktop", "Leading", " \tApplication"),
+        ("b.desktop", "Space", "Application "),
+        ("c.desktop", "No-break", "Application\u{a0}"),
+        ("d.desktop", "Tab", "Application\t"),
+    ] {
+        let text = format!("[Desktop Entry]\nType={kind}\nName={name}\nExec=tool\n");
+        fs::write(applications.join(file), text).unwrap();
+    }
+    assert_eq!(
+        names(&index(&session)),
+        ["Leading", "Plain"],
+        "blanks before Application are trimmed, and none after it is"
+    );
+}
+
+#[test]
 fn an_activatable_entry_is_named_on_the_bus_by_its_files_own_name() {
     // The specification's D-Bus Activation section: the well-known name is the desktop file's
     // name less `.desktop`. GLib 2.80 takes it so, only when it is a well-known name, and starts
-    // any other entry from `Exec`; one with no `Exec` it lists and cannot start.
+    // any other entry from `Exec`; one with no `Exec` it lists and cannot start, and its ID
+    // hides the copies below it (measured with `XDG_DATA_DIRS`), so the index masks it.
     let entry = |name: &str, lines: &str| {
         format!("[Desktop Entry]\nType=Application\nName={name}\n{lines}\n")
     };
@@ -374,11 +397,10 @@ fn an_activatable_entry_is_named_on_the_bus_by_its_files_own_name() {
     assert_eq!(bus_name("editor.desktop"), None, "one element, no well-known name: from Exec");
     assert_eq!(bus_name("2nd.example.App.desktop"), None, "an element that starts with a digit");
     assert_eq!(bus_name("org.example.Tool.desktop"), None, "not DBusActivatable");
-    assert_eq!(
-        find(&apps, "nobus.desktop").name,
-        "Lower No Bus",
-        "no Exec and no bus name to start it at: no application entry, so the lower copy decides \
-         its desktop file ID"
+    assert!(
+        apps.iter().all(|app| app.id != "nobus.desktop"),
+        "no Exec and no bus name to start it at: not listed, and neither is the lower copy \
+         it shadows, which the user meant not to start"
     );
 }
 

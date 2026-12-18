@@ -511,8 +511,8 @@ pub(crate) async fn app_seen(seen: &mut mpsc::Receiver<AppCall>) -> AppCall {
 }
 
 /// A desktop entry with the desktop file ID `id`, at the top of `applications/`, so its file's
-/// name is `id` too: when `activatable`, its bus name is `id` less `.desktop`, as the index would
-/// take it, a well-known name or not.
+/// name is `id` too: when `activatable`, its bus name is `id` less `.desktop`, a well-known name
+/// or not, where the index gives only a well-known name.
 fn entry(id: &str, activatable: bool, kind: AppKind) -> DesktopEntry {
     DesktopEntry {
         id: id.to_owned(),

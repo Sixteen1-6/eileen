@@ -57,15 +57,18 @@ pub(crate) enum Meaning {
     /// An app to list.
     App(DesktopEntry),
     /// The ID exists here, so it hides the same ID further down, but nothing is listed: a
-    /// `Hidden` entry, one this desktop does not show, or one whose `TryExec` is missing.
+    /// `Hidden` entry, one this desktop does not show, one whose `TryExec` is missing, or one
+    /// that says `DBusActivatable=true` with neither `Exec` nor a bus name to start it.
     Masked,
 }
 
 /// Interprets a parsed file found at `path` with the desktop file ID `id`; `None` for a file
 /// that is not a valid application entry, which leaves lower folders' entries visible. A `Name`
-/// that nothing is left of once cleaned is no `Name`, and an entry with no `Exec` needs a bus
-/// name: one that says `DBusActivatable=true` from a file whose name is no well-known name,
-/// which `GLib` lists but cannot start ("didn't specify Exec field"), is no application here.
+/// that nothing is left of once cleaned is no `Name`, and `Type` must be `Application` exactly,
+/// as `GLib` compares it. An entry with no `Exec` needs a bus name: one that says
+/// `DBusActivatable=true` from a file whose name is no well-known name, which `GLib` lists but
+/// cannot start ("didn't specify Exec field"), is masked, so its ID hides the copies below it,
+/// as `GLib`'s does, and no copy the user shadowed is started.
 pub(crate) fn interpret(
     file: &KeyFile,
     id: &str,
@@ -81,15 +84,17 @@ pub(crate) fn interpret(
     if flag("Hidden") {
         return Some(Meaning::Masked);
     }
-    if raw("Type").map(|line| line.raw.trim()) != Some("Application") {
+    // The parser trims the blanks before a value that `GLib` trims; `GLib` keeps those after it.
+    if raw("Type").map(|line| line.raw.as_str()) != Some("Application") {
         return None;
     }
     let name = localized(lines, "Name", &session.locales)
         .and_then(|value| app_name::clean(unescaped(value)))?;
     let exec = text("Exec");
-    let bus_name = if flag("DBusActivatable") { bus_name(path) } else { None };
+    let activatable = flag("DBusActivatable");
+    let bus_name = if activatable { bus_name(path) } else { None };
     if exec.is_none() && bus_name.is_none() {
-        return None;
+        return activatable.then_some(Meaning::Masked);
     }
     if flag("NoDisplay") || !shown_here(lines, session) || !try_exec_found(raw("TryExec"), session)
     {
