@@ -5,7 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use eileen_contracts::ids::Personal;
-use eileen_dbus_linux::keyfile::{KeyFile, Line, list, localized, unescape, unescaped};
+use eileen_dbus_linux::keyfile::{KeyFile, Line, boolean, list, localized, unescape, unescaped};
 
 use crate::{AppKind, Session, app_name};
 
@@ -68,7 +68,8 @@ pub(crate) fn interpret(
 ) -> Option<Meaning> {
     let lines = file.group("Desktop Entry")?;
     let raw = |key: &str| lines.iter().find(|line| line.key == key && line.locale.is_none());
-    let flag = |key: &str| raw(key).is_some_and(|line| line.raw.trim() == "true");
+    // A boolean reads as `GLib` reads it, `1` as true too, as GNOME's menu reads these keys.
+    let flag = |key: &str| raw(key).is_some_and(|line| boolean(&line.raw) == Some(true));
     let text = |key: &str| raw(key).map(|line| unescape(&line.raw)).filter(|text| !text.is_empty());
     if flag("Hidden") {
         return Some(Meaning::Masked);

@@ -298,6 +298,44 @@ fn beside_a_plain_entry(scratch: &Scratch) -> (Session, PathBuf) {
 }
 
 #[test]
+fn an_entrys_booleans_read_as_glib_reads_them() {
+    // GLib 2.80's `g_key_file_get_boolean`, which GNOME's menu reads each of these keys with,
+    // takes `true` and `1` with any ASCII blanks after them as true, and nothing else.
+    let entry = |name: &str, line: &str| {
+        format!("[Desktop Entry]\nType=Application\nName={name}\nExec=tool\n{line}\n")
+    };
+    let scratch = Scratch::new();
+    let (mut session, applications) = beside_a_plain_entry(&scratch);
+    for (file, name, line) in [
+        ("a.desktop", "A", "NoDisplay=1"),
+        ("b.desktop", "B", "Hidden=1"),
+        ("c.desktop", "C", "Terminal=1"),
+        ("d.desktop", "D", "NoDisplay=true \t"),
+        ("e.desktop", "E", "NoDisplay=true\u{a0}"),
+        ("f.desktop", "F", "Hidden=yes"),
+        ("g.desktop", "G", "Terminal=0"),
+        ("org.example.Numeric.desktop", "Numeric", "DBusActivatable=1"),
+    ] {
+        fs::write(applications.join(file), entry(name, line)).unwrap();
+    }
+    let lower = scratch.path().join("lower");
+    fs::create_dir_all(lower.join("applications")).unwrap();
+    fs::write(lower.join("applications/b.desktop"), entry("Lower B", "")).unwrap();
+    session.data_dirs.push(lower);
+    let apps = index(&session);
+    assert_eq!(
+        names(&apps),
+        ["C", "E", "F", "G", "Numeric", "Plain"],
+        "NoDisplay=1 and NoDisplay=true with ASCII blanks after it are left out of the menu, and \
+         Hidden=1 removes the app and its lower copy; a no-break space after true, or yes, is \
+         no boolean, which GLib reads as false"
+    );
+    assert!(find(&apps, "c.desktop").terminal, "Terminal=1 runs in a terminal");
+    assert!(!find(&apps, "g.desktop").terminal, "Terminal=0 does not");
+    assert!(find(&apps, "org.example.Numeric.desktop").dbus_activatable, "DBusActivatable=1");
+}
+
+#[test]
 fn a_fifo_or_a_device_named_as_an_entry_is_skipped_at_once() {
     // Nothing writes to the FIFO, so an open that waited for a writer would never return, and
     // /dev/zero never ends. The FIFO sorts first, so an index that waits hangs before it reads.

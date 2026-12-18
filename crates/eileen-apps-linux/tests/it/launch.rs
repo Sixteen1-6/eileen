@@ -327,6 +327,24 @@ fn an_app_in_a_terminal_or_whose_command_a_launcher_reads_otherwise_is_refused_f
 }
 
 #[test]
+fn an_app_whose_entry_says_terminal_as_1_is_refused_before_any_call() {
+    // GLib reads `Terminal=1` as true, and runs the app in a terminal.
+    let bus = PrivateBus::start();
+    let mut fakes = Fakes::start();
+    let mut seen = manager(&mut fakes, &bus, Job::Done);
+    let stage = Stage::new(&bus);
+    stage.program("htop");
+    let htop = stage.install("htop.desktop", "Name=Htop\nExec=htop\nTerminal=1");
+    let in_a_terminal = PlatformError::Unavailable { what: "apps that run in a terminal" };
+    assert_eq!(stage.apps.launch(&htop), Err(in_a_terminal.clone()), "no terminal is chosen yet");
+    let file = stage.data.write("notes.txt", "a fixture document");
+    let path = file.to_str().unwrap();
+    assert_eq!(stage.apps.open_path(path, Some(&htop)), Err(in_a_terminal), "nor with a file");
+    // The fake records a call before it answers, so a call made would be here by now.
+    assert!(seen.try_recv().is_err(), "the manager was asked nothing");
+}
+
+#[test]
 fn an_app_whose_entry_file_has_gone_since_the_index_is_not_found_and_is_not_started() {
     // Its program outlives it, as `/usr/bin/flatpak` does a Flatpak app's exported entry and
     // `env` a removed Snap's.
