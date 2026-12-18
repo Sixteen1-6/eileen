@@ -453,7 +453,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   cases, `eileen-shell-linux::it::conformance::paths::linux::handler_names_the_program_registered_for_an_extension`
   among them), and keeps acceptance 4's `desktop_entry` replay passing over the parser with its
   new mode (`eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`); it closes none.
-- `wp10/steady-timing-tests` (test): two tests that failed once each on a loaded machine in the
+- `wp10/steady-timing-tests` (fix): two tests that failed once each on a loaded machine in the
   gates of 2026-12-17 now hold however the threads are scheduled. `paths::walks`'s
   `a_read_waiting_on_a_mount_answers_once_the_read_in_flight_outlives_its_deadline` records the
   read in flight by hand, as `Walking::on` records it, where a held call of 20 ms answered `Ok`
