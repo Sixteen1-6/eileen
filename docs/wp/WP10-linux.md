@@ -711,8 +711,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   starts from its service file's `Exec` line, as `dbus-run-session`'s bus has no systemd
   activation. Before the tests, `session.sh` has it make the `normal` thumbnail of a copy of
   weston's background in the session's own folder, failing the step when none comes within 20 s,
-  and then removes both; the run's summary records the process that serves the name and the one
-  that started it, the thumbnail's size, `Thumb::URI` and `Thumb::MTime`, and whether the service
+  and then removes both; the run's summary records the process that serves the name and whether
+  its cgroup is the session's, the thumbnail's size, `Thumb::URI` and `Thumb::MTime`, and whether the service
   still runs after the tests. On its own it changes no verdict, since the `RecentSources` stage
   on `main` asks no thumbnailer; `wp10/session-thumbnailer` (#545) makes the stage ask, and its
   four cases that need a thumbnail are kept with tumbler only once `LinuxRecent` reads tumbler's
