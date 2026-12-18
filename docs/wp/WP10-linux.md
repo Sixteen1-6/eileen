@@ -484,6 +484,26 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   keeps acceptance 1's fixture sample
   (`eileen-shell-linux::it::memory::a_sample_reads_available_memory_headroom_paging_and_the_largest_other_process`)
   passing unchanged.
+- `wp10/apps-launch-systemd` (feature): `Apps::launch` starts an app whose desktop entry is not
+  D-Bus activatable (Firefox, Chrome, VS Code and LibreOffice are not), which answered
+  `Unavailable` while it waited for `eileen_supervisor::user_launch`, planned for Windows alone:
+  `LinuxApps` asks the user's systemd manager for a transient service,
+  `app-<ID>@<random>.service` in `app.slice`, with `Type=exec`, `ExitType=cgroup`, `AddRef`,
+  `CollectMode=inactive-or-failed` and no `Environment`, whose `ExecStart` is the entry's `Exec`
+  line as `eileen-dbus-linux`'s new `keyfile::exec_args` splits it, the field codes expanded for no
+  files and the program found in the session's `PATH` off the bridge's thread; it takes the job's
+  `JobRemoved` only from the connection that answered the call and answers the unit's
+  `ExecMainPID` (Decisions to record). An app that runs in a terminal stays `Unavailable`, and the
+  desktop entry gains `Icon` and `Path`. `exec_args` names the program `eileen-shell-linux`'s
+  `paths::entry` names, or the launcher refuses what that refuses
+  (`eileen-shell-linux::paths::entry::tests::the_launchers_exec_reader_agrees_with_the_program_read_here`),
+  and the `desktop_entry` fuzz target reads the `Exec` line and the start too, with a seed of field
+  codes. It advances BUILD.md 6.12 acceptance 3, whose fast path opens the apps users name
+  (`eileen-apps-linux::it::launch::a_desktop_app_that_is_not_dbus_activatable_starts_through_the_user_manager`
+  and the six other `it::launch` tests, against a fake manager on the private bus; no real desktop
+  has run it, Still open), keeps acceptance 4's `desktop_entry` replay passing over the new checks
+  (`eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`), and closes the Not started
+  bullet on launching apps without D-Bus activation.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1077,13 +1097,21 @@ the user's later changes, on 2026-12-13. Still open:
   `eileen_contracts::desktop::sanitize`, which keeps the Hangul fillers and runs of variation
   selectors (finding 18).
 
+- From `wp10/apps-launch-systemd`: launching an app that is not D-Bus activatable is checked
+  against a fake systemd manager on the private bus alone, since the desktop lane's
+  `dbus-run-session` bus has no user manager, so no named app is shown starting on a real desktop.
+  To measure on a GNOME desktop: Firefox, a Snap on Ubuntu 24.04 and 26.04, whose `snap run` moves
+  the app into a `snap.*.scope` of its own and leaves the unit the launcher; a launcher that forks
+  and exits, which `ExitType=cgroup` should keep alive; a hand-off to a running instance, which
+  answers the launcher's pid; a Flatpak app's `flatpak run`; and the window's focus, since Eileen
+  passes the app no activation token. Opening a file with such an app, or with a packaged one,
+  still answers `Unavailable`, a follow-up on the same route; and the `Apps` suite's stages
+  install only D-Bus-activatable apps.
+
 Not started yet:
 
 - wiring #202's zone reader into `CoreConfig.local_time`, after `wp2/shell-local-time` (Planned
   above);
-- launching apps without D-Bus activation, which waits for WP0's `eileen_supervisor::user_launch`,
-  phase B, which is not on `main` (the Linux process model it starts children with is, #106;
-  LINUX.md sections 5 and 7);
 - `Apps::main_window`, which answers `Unavailable` until L2 (`RecentSources::watch` and
   `thumbnail` are built, `wp10/recent-watch` and `wp10/recent-thumbnail`);
 - the conformance suite of `SecretStore` (which waits for the owner's answer on #111), beside
@@ -1625,7 +1653,9 @@ reading, WP10 (`eileen-shell-linux`), and, since `wp10/path-probe-handler` reads
 `linux_mime_database` (a `globs2`, `aliases` or `subclasses` file and an extension into the
 MIME database's reading, `fnmatch`'s globs among it) and the `desktop_entry` target extended to
 the parser's MIME-type mode (or a row `linux_mimeapps`, a `mimeapps.list` file into
-`keyfile::parse_keys` and the groups `handler` reads), both WP10's. And BUILD.md 3.1's note
+`keyfile::parse_keys` and the groups `handler` reads), both WP10's. `keyfile::exec_args`, which
+`LinuxApps::launch` reads an `Exec` line with (`wp10/apps-launch-systemd`), runs inside
+`desktop_entry`, so it needs no row. And BUILD.md 3.1's note
 says `eileen-dbus-linux` holds the D-Bus helpers; since #298 it also holds `bounded`, and since
 #449 the desktop entry parser (`keyfile`), which an amendment of the note can name.
 
@@ -1945,7 +1975,7 @@ in review, and now gives `eileen` the most resident memory outside its tree.
 
 ## Decisions to record
 
-Seventeen proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
+Eighteen proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
 whose last record on `main` is D96 (#433; WP10's own D80 came from #114, accepted under the
 owner's standing rule); D87 and D88 are not on `main`, since the owner's open #169, which
 conflicts with `main`, numbers its two records so, and `xtask/tidy/decisions.toml` holds both for
@@ -2440,6 +2470,37 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   once the call is sent, or in `Request::answer`'s wait, starts the same close as it drops.
 - Source: `wp10/open-portal-close`; `crates/eileen-dbus-linux/src/portal.rs`; xdg-desktop-portal
   1.21.1 and 1.18.4 (Surprises).
+
+### Apps that are not D-Bus activatable start as transient units of the user's service manager
+
+- Date: 2026-12-18
+- Status: proposed (by the assistant, for the owner to accept, change or strike)
+- Amends: LINUX.md section 4's `Apps` row, which had such an app start with `gio launch` through
+  `eileen_supervisor::user_launch`
+- Decision: `LinuxApps::launch` starts an app whose desktop entry is not `DBusActivatable=true` as
+  a transient service of the user's systemd manager (`StartTransientUnit` on
+  `org.freedesktop.systemd1`, on the session bus), named `app-<desktop file ID>@<random>.service`
+  as systemd's desktop convention names an app's service, in `app.slice`, with `Type=exec`,
+  `ExitType=cgroup`, `AddRef`, `CollectMode=inactive-or-failed` and no `Environment`. Its
+  `ExecStart` is the entry's `Exec` line, the field codes expanded for no files and the program
+  found in the session's `PATH`. The start job's `JobRemoved` says whether it started, and the
+  unit's `ExecMainPID` is the answer. An app that runs in a terminal stays `Unavailable`.
+- Why: The launch waited for WP0's `user_launch`, which BUILD.md section 6.2's phase B builds in
+  its Windows form alone (AUMID activation, `ShellExecute`, breakaway), and section 3.1's table
+  gives `eileen-apps-linux` no `eileen-supervisor` edge, so the wait would not end. ab65bc-2 asks
+  that an app Eileen launches run outside every Eileen job with the user's normal environment: a
+  unit of the user's manager does both, and Eileen starts no process, as KDE's KIO does with its
+  `SystemdProcessRunner`. Firefox, Chrome, VS Code and LibreOffice, none D-Bus activatable, are
+  apps users name to slice S1's fast path (BUILD.md 6.12, acceptance 3).
+- Consequences: A session without a systemd user manager answers `Unavailable`. `ExitType` needs
+  systemd 250 or later; Ubuntu 24.04 has 255. The app gets no activation token, so Mutter may
+  leave its window unfocused, and a Snap's `snap run` moves the app into a scope of its own: both
+  are to be measured (Still open). Opening a file with such an app stays `Unavailable`, a
+  follow-up on the same route. Should the owner keep `user_launch` for Linux, the route moves into
+  it as it is.
+- Source: `wp10/apps-launch-systemd`; `crates/eileen-apps-linux/src/launch.rs`; systemd's
+  [Desktop Environment Integration](https://systemd.io/DESKTOP_ENVIRONMENTS/); KIO's
+  `src/gui/systemd/systemdprocessrunner.cpp`.
 
 ## Owner direction to record
 

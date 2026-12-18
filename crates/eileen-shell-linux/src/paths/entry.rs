@@ -547,7 +547,8 @@ mod tests {
             match (program(&exec), exec_args(&exec)) {
                 (Ok(None), args) => prop_assert_eq!(args, Ok(Vec::new())),
                 (Ok(Some(named)), Ok(args)) => {
-                    prop_assert_eq!(args.first().map(|arg| arg.text.as_str()), Some(named.as_str()));
+                    let first = args.first().map(|arg| arg.text.as_str());
+                    prop_assert_eq!(first, Some(named.as_str()));
                 }
                 (Err(_), Ok(args)) => prop_assert!(
                     args.first().is_some_and(launch_refuses),
