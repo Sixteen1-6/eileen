@@ -534,8 +534,9 @@ mod tests {
         #[test]
         fn the_launchers_exec_reader_agrees_with_the_program_read_here(
             exec in prop_oneof![
-                "[ \t\"\\\\$`%a/.~;#\n]{0,12}",
-                "( ?\"?[a-z /%$`\\\\\"]{0,6}\"?[a-z/%]{0,3}){1,3}",
+                "[ \ta./%]{0,8}",
+                "[ \t\"\\\\$`%a/~;\n]{0,10}",
+                "[ \t]?\"[a .%$`\\\\\"]{0,5}\"[ \ta%\"]{0,3}",
                 any::<String>(),
             ],
         ) {

@@ -525,7 +525,9 @@ mod tests {
 
     proptest! {
         #[test]
-        fn splitting_any_exec_line_never_panics_and_keeps_its_rules(exec in any::<String>()) {
+        fn splitting_any_exec_line_never_panics_and_keeps_its_rules(
+            exec in prop_oneof!["[ \t\"\\\\$`%a~;\n\0]{0,10}", any::<String>()],
+        ) {
             if let Ok(args) = exec_args(&exec) {
                 prop_assert!(args.first().is_none_or(|program| !program.text.is_empty()));
                 for arg in &args {
