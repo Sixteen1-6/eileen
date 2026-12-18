@@ -57,6 +57,24 @@ fn brain_env(host: &HostEnv) -> SessionEnv {
 
 #[test]
 fn where_names_keep_their_case_a_session_without_a_shell_holds_the_unix_list() {
+    assert_eq!(
+        BRAIN_ALLOWLIST_UNIX,
+        [
+            "HOME",
+            "USER",
+            "LOGNAME",
+            "LANG",
+            "LC_ALL",
+            "LC_CTYPE",
+            "TMPDIR",
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "XDG_STATE_HOME",
+            "XDG_CACHE_HOME",
+            "PATH",
+        ],
+        "the Unix list as section 2.12 names it"
+    );
     let host = linux_host();
     for (kind, spec) in [("brain", brain()), ("librarian", librarian())] {
         let env = session_files(&spec, &config(), &host).unwrap().env;
