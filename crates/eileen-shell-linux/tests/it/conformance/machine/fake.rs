@@ -109,6 +109,10 @@ impl MachineStage for OnTheFake {
         Ok(())
     }
 
+    fn battery_saver_by_the_os(&mut self, on: bool) -> Result<(), Lacks> {
+        self.battery_saver(on)
+    }
+
     fn plug_a_display(&mut self) -> Result<(), Lacks> {
         let mut facts = self.facts();
         facts.monitors += 1;
@@ -171,6 +175,13 @@ fn watch_reports_a_power_source_change_once() {
 fn watch_reports_a_battery_saver_change_once() {
     let verdict = suite::watch_reports_a_battery_saver_change_once(&mut OnTheFake::new());
     assert_eq!(verdict, Verdict::Kept, "each change the stage reports, to each watcher once");
+}
+
+#[test]
+fn the_facts_show_a_battery_saver_change_watch_reported() {
+    let verdict =
+        suite::the_facts_show_a_battery_saver_change_watch_reported(&mut OnTheFake::new());
+    assert_eq!(verdict, Verdict::Kept, "the facts and the load the stage set with each change");
 }
 
 #[test]

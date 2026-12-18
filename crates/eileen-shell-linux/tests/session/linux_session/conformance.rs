@@ -5,27 +5,40 @@
 //! its manager's `PropertiesChanged`, which follows each lock that starts or stops; and logind's
 //! `Lock` signals for this process's session. It locks and unlocks the session as a screen locker
 //! does, with logind's `SetLockedHint`, which logind allows the session's owner, and sets the
-//! hint back when it drops, a panicking test's included.
+//! hint back when it drops, a panicking test's included. The shell writes Eileen's autostart
+//! entry in the session's own autostart folder, which the stage reads as a session's autostart
+//! does, and puts back as it found it when it drops.
 //!
-//! What the stage lacks the session lacks: a display hold. Nothing owns
-//! `org.freedesktop.ScreenSaver` in the session, so the Inhibit portal's GTK backend takes the
-//! desktop's request and holds nothing (`keep_awake`'s doc); the private bus's GNOME session
-//! manager shows that hold in CI.
+//! What the stage lacks the session lacks: a display hold, a tray host, global shortcuts and
+//! physical activity.
+//! Nothing owns `org.freedesktop.ScreenSaver` in the session, so the Inhibit portal's GTK backend
+//! takes the desktop's request and holds nothing (`keep_awake`'s doc); the private bus's GNOME
+//! session manager shows that hold in CI. The lane starts no tray host, so nothing there owns
+//! `org.kde.StatusNotifierWatcher`, and the portal's GTK backend serves no `GlobalShortcuts`, so
+//! no dialog grants a shortcut; the private bus's fake watcher and portal show both in CI. Its
+//! weston serves no `org.gnome.Mutter.IdleMonitor`, and its headless backend has no seat, so no
+//! device moves; the private bus's fake idle monitor shows the activity in CI.
 //!
 //! The `SystemMemory` suite (`memory`) and the `MachineProbe` suite (`machine`) run here too, on
 //! the runner's own machine and, for the power facts, the session's real daemons, and the
 //! `PathProbe` suite (`paths`) on its file systems.
 
 use std::collections::HashMap;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use eileen_dbus_linux::session_bus;
+use eileen_contracts::core_io::KeyEdge;
 use eileen_dbus_linux::testing::{next_message, ready_now, round_trip};
-use eileen_shell_linux::LinuxShell;
+use eileen_dbus_linux::{Bridge, session_bus};
+use eileen_platform::{TrayState, VirtualKey};
+use eileen_shell_linux::{LinuxShell, LinuxShellSettings, default_autostart_dir};
 use zbus::message::Type;
 use zbus::{MatchRule, MessageStream, OwnedObjectPath, OwnedVariant};
 
 use super::keep_awake::locks_of_this_process;
-use super::{LOGIND, MANAGER, MANAGER_PATH, Session, shell};
+use super::{LOGIND, MANAGER, MANAGER_PATH, Session, settings};
 use suite::ShellStage;
 use verdict::{Lacks, Verdict};
 
@@ -45,8 +58,12 @@ mod suite;
 const SESSION: &str = "org.freedesktop.login1.Session";
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 
-/// What the session lacks, as the display case's verdict names it.
+/// What the session lacks, as the verdicts name it.
 const NO_SCREENSAVER: &str = "a display hold: nothing owns org.freedesktop.ScreenSaver here";
+const NO_TRAY_HOST: &str = "a tray host: the lane starts none";
+const NO_SHORTCUTS: &str = "global shortcuts: the portal's GTK backend serves no GlobalShortcuts";
+const NO_ACTIVITY: &str = "physical activity: weston serves no org.gnome.Mutter.IdleMonitor";
+const NO_HOME: &str = "an autostart folder: the session has no home folder";
 
 /// A `Notify` call's arguments: app name, replaced id, icon, summary, body, actions, hints and
 /// timeout.
@@ -68,6 +85,8 @@ struct RealServices {
     inhibitors: Option<MessageStream>,
     /// Whether the stage has set the session's locked hint, to set it back.
     hinted: bool,
+    /// The session's autostart entry as the stage found it; `None` without a home folder.
+    autostart: Option<EntryBack>,
 }
 
 impl RealServices {
@@ -89,8 +108,13 @@ impl RealServices {
             (path, monitor().await, locks, inhibitors.unwrap())
         });
         let (notifies, locks, inhibitors) = (Some(notifies), Some(locks), Some(inhibitors));
-        let shell = shell();
-        Self { shell, session, path, notifies, locks, lock_asks: 0, inhibitors, hinted: false }
+        // The shell writes the entry in the session's own autostart folder, as Eileen's would.
+        let folder = default_autostart_dir();
+        let settings = LinuxShellSettings { autostart_dir: folder.clone(), ..settings() };
+        let autostart = folder.map(|folder| EntryBack::new(&folder, &settings.program));
+        let shell = LinuxShell::new(Bridge::start().unwrap(), settings);
+        let (lock_asks, hinted) = (0, false);
+        Self { shell, session, path, notifies, locks, lock_asks, inhibitors, hinted, autostart }
     }
 }
 
@@ -202,6 +226,91 @@ impl ShellStage for RealServices {
         self.lock_asks += seen;
         Ok(self.lock_asks)
     }
+
+    fn trays(&mut self) -> Result<Vec<(String, TrayState)>, Lacks> {
+        Err(Lacks(NO_TRAY_HOST))
+    }
+
+    fn tray_host_hangs(&mut self) -> Result<Duration, Lacks> {
+        Err(Lacks(NO_TRAY_HOST))
+    }
+
+    fn shortcuts_granted(&mut self) -> Result<(), Lacks> {
+        Err(Lacks(NO_SHORTCUTS))
+    }
+
+    fn press_chord(&mut self, _chord: &str) -> Result<u32, Lacks> {
+        Err(Lacks(NO_SHORTCUTS))
+    }
+
+    fn another_app_takes(&mut self, _chord: &str) -> Result<(), Lacks> {
+        Err(Lacks(NO_SHORTCUTS))
+    }
+
+    fn dictation_key(&mut self, _key: VirtualKey, _edge: KeyEdge) -> Result<(), Lacks> {
+        Err(Lacks(NO_SHORTCUTS))
+    }
+
+    fn physical_input(&mut self) -> Result<(), Lacks> {
+        Err(Lacks(NO_ACTIVITY))
+    }
+
+    fn runs_at_sign_in(&mut self) -> Result<bool, Lacks> {
+        let autostart = self.autostart.as_ref().ok_or(Lacks(NO_HOME))?;
+        Ok(autostart.starts_eileen())
+    }
+}
+
+/// The session's autostart entry for Eileen as the stage found it, put back when the guard drops,
+/// a panicking test's included: its text, or no entry, and no folder above it that was missing.
+/// Best effort: a test that nextest's slow-timeout ends is killed, guard and all.
+struct EntryBack {
+    entry: PathBuf,
+    /// The line of an entry that starts the shell's program.
+    exec: String,
+    found: Option<Vec<u8>>,
+    /// The folders that were missing, the autostart folder first, which a write makes.
+    missing: Vec<PathBuf>,
+}
+
+impl EntryBack {
+    /// A guard on the entry in `folder` that starts `program`.
+    fn new(folder: &Path, program: &Path) -> Self {
+        let entry = folder.join("eileen.desktop");
+        let found = match fs::read(&entry) {
+            Ok(text) => Some(text),
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            Err(error) => panic!("the autostart entry could not be read: {error}"),
+        };
+        let missing = folder.ancestors().take_while(|dir| !dir.exists()).map(Path::to_owned);
+        let exec = format!("Exec=\"{}\"", program.display());
+        Self { entry, exec, found, missing: missing.collect() }
+    }
+
+    /// Whether the folder holds an entry that a session's autostart reads, and that starts the
+    /// shell's program.
+    fn starts_eileen(&self) -> bool {
+        match fs::read_to_string(&self.entry) {
+            Ok(entry) => entry.lines().any(|line| line == self.exec),
+            Err(error) if error.kind() == ErrorKind::NotFound => false,
+            Err(error) => panic!("the autostart entry could not be read: {error}"),
+        }
+    }
+}
+
+impl Drop for EntryBack {
+    fn drop(&mut self) {
+        if fs::read(&self.entry).ok() != self.found {
+            let _ignored = match &self.found {
+                Some(text) => fs::write(&self.entry, text),
+                None => fs::remove_file(&self.entry),
+            };
+        }
+        // A folder that holds anything is kept.
+        for folder in &self.missing {
+            let _ignored = fs::remove_dir(folder);
+        }
+    }
 }
 
 /// Asserts that a case found `expected`, and says in the run's log what the session lacked.
@@ -246,5 +355,68 @@ fn session_locked_reads_the_session_lock_state() {
 #[test]
 fn lock_workstation_asks_the_session_to_lock() {
     let found = suite::lock_workstation_asks_the_session_to_lock(&mut RealServices::new());
+    judged(&found, &Verdict::Kept);
+}
+
+#[test]
+fn set_tray_shows_the_state() {
+    let found = suite::set_tray_shows_the_state(&mut RealServices::new());
+    judged(&found, &Verdict::Unchecked(NO_TRAY_HOST));
+}
+
+#[test]
+fn set_tray_again_shows_the_new_state_in_the_same_tray() {
+    let mut stage = RealServices::new();
+    let found = suite::set_tray_again_shows_the_new_state_in_the_same_tray(&mut stage);
+    judged(&found, &Verdict::Unchecked(NO_TRAY_HOST));
+}
+
+#[test]
+fn set_tray_answers_within_its_deadline_while_the_host_hangs() {
+    let mut stage = RealServices::new();
+    let found = suite::set_tray_answers_within_its_deadline_while_the_host_hangs(&mut stage);
+    judged(&found, &Verdict::Unchecked(NO_TRAY_HOST));
+}
+
+#[test]
+fn register_hotkey_hears_a_press_of_its_chord() {
+    let found = suite::register_hotkey_hears_a_press_of_its_chord(&mut RealServices::new());
+    judged(&found, &Verdict::Unchecked(NO_SHORTCUTS));
+}
+
+#[test]
+fn register_hotkey_fails_for_a_chord_another_app_owns() {
+    let found = suite::register_hotkey_fails_for_a_chord_another_app_owns(&mut RealServices::new());
+    judged(&found, &Verdict::Unchecked(NO_SHORTCUTS));
+}
+
+#[test]
+fn watch_input_takes_the_dictation_keys_edges() {
+    let found = suite::watch_input_takes_the_dictation_keys_edges(&mut RealServices::new());
+    judged(&found, &Verdict::Unchecked(NO_SHORTCUTS));
+}
+
+#[test]
+fn watch_input_takes_physical_activity() {
+    let found = suite::watch_input_takes_physical_activity(&mut RealServices::new());
+    judged(&found, &Verdict::Unchecked(NO_SHORTCUTS));
+}
+
+#[test]
+fn watch_input_takes_nothing_but_the_dictation_key_and_activity() {
+    let mut stage = RealServices::new();
+    let found = suite::watch_input_takes_nothing_but_the_dictation_key_and_activity(&mut stage);
+    judged(&found, &Verdict::Unchecked(NO_SHORTCUTS));
+}
+
+#[test]
+fn dropping_the_input_watch_ends_its_calls() {
+    let found = suite::dropping_the_input_watch_ends_its_calls(&mut RealServices::new());
+    judged(&found, &Verdict::Unchecked(NO_SHORTCUTS));
+}
+
+#[test]
+fn set_run_at_sign_in_adds_and_removes_the_entry() {
+    let found = suite::set_run_at_sign_in_adds_and_removes_the_entry(&mut RealServices::new());
     judged(&found, &Verdict::Kept);
 }

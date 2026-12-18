@@ -1,5 +1,5 @@
 //! The desktop process's platform implementations on Linux, as `eileen-desktop-win`'s on Windows
-//! (BUILD.md sections 2.6 and 3.4; docs/LINUX.md sections 3 and 4): so far `Grounding`.
+//! (BUILD.md sections 2.6 and 3.4; docs/LINUX.md sections 3 and 4): `Grounding` and idle time.
 //!
 //! # Owns
 //!
@@ -9,12 +9,13 @@
 //!   the registry's apps and their processes, each object's name, role, states and interfaces
 //!   ([`Accessible`]), children, text, selection, box and automation id, and a bounded walk
 //!   ([`Walk`]); [`accessibility_bus`] with [`CALL_TIMEOUT`], and [`toolkit_accessibility`].
-//! - Tables of AT-SPI's numbers and names: [`Role`], [`State`], [`StateSet`], [`Interfaces`].
+//!   Tables: [`Role`], [`State`], [`StateSet`], [`Interfaces`].
+//! - [`LinuxInput`] serves `Input::user_idle_ms` from GNOME, counting virtual devices too.
 //!
 //! # Does not own
 //!
-//! - The traits (`eileen-platform`, WP0). `Automation`, `TextInsertion`, `Input`, `Capture`,
-//!   `SystemVolume` and `Grounding::subscribe`, on AT-SPI's events, come next.
+//! - The traits (`eileen-platform`, WP0). `Automation`, `TextInsertion`, the rest of `Input`,
+//!   `Capture`, `SystemVolume` and `Grounding::subscribe`, on AT-SPI's events, come next.
 //! - D-Bus plumbing ([`DbusError`], re-exported, the buses, the bridge): `eileen-dbus-linux`'s.
 //! - The desktop server's tools and safety rules (`eileen-desktop`, WP5).
 //!
@@ -39,17 +40,16 @@
 //!
 //! # Boundaries
 //!
-//! - Called by the desktop composition root. May depend on `eileen-platform`, `eileen-contracts`,
+//! - For the future desktop composition root. May depend on `eileen-platform`, `eileen-contracts`,
 //!   `eileen-dbus-linux`, `zbus`, `tokio` (3.1 adds `eileen-stdx`, `eileen-trace`); no wire types.
 //!
 //! # Testing
 //!
 //! - Fast command: `cargo nextest run -p eileen-desktop-linux`.
 //! - Layers: unit tests of the tables, the window id and process names; integration tests in
-//!   `tests/it/` of the client and of `Grounding` through `Bridge::on_private_bus`, on fakes on
-//!   two private buses, one app in a process of its own. The client's walk tests run in paused
-//!   time; in real time, deadlines and call timeouts of 100 ms to 480 ms, each kept by the code
-//!   under test.
+//!   `tests/it/` of the client, `LinuxInput` with a fake idle monitor and `Grounding` on
+//!   two private buses, one app in its own process. The client's walk tests run in paused
+//!   time. Grounding tests use real deadlines and call timeouts of 100 ms to 480 ms.
 //! - A bug starts as a list or tree that misses what is on screen, a slow call or a forbidden read.
 //!
 //! # Traps
@@ -59,7 +59,7 @@
 //! - `ChildCount` can be wrong, and `GetChildren` on a big table makes the app build every child:
 //!   such an object is read child by child by index, and only as far as the room goes.
 //! - libatspi gives a new app 15 s, then 800 ms; [`CALL_TIMEOUT`] is 800 ms from an app's start.
-//! - Every call connects to the accessibility bus anew, and a listing reads one app after another:
+//! - Each grounding call reconnects to the accessibility bus. A listing reads apps in turn:
 //!   each that does not answer spends a call timeout and leaves the front window unknown.
 //! - [`accessibility_bus`] waits for the launcher's answer, then up to a call timeout to connect.
 //! - A process name is a hint: `comm`, the fallback, is the process's own choice, and a Flatpak
@@ -72,7 +72,7 @@
 //!
 //! # Logs and tracing
 //!
-//! - None yet: neither the client nor `Grounding` logs. A span should first mark an app left out.
+//! - None yet. A span should first mark an app left out.
 //!
 //! # Do not change without a decision record
 //!
@@ -86,6 +86,7 @@ mod adapter;
 mod atspi;
 mod element;
 mod grounding;
+mod input;
 mod toplevel;
 
 pub use adapter::{FOCUS_LIMITS, LinuxDesktop, LinuxDesktopSettings};
@@ -94,4 +95,5 @@ pub use atspi::{
     accessibility_bus, toolkit_accessibility,
 };
 pub use eileen_dbus_linux::DbusError;
+pub use input::LinuxInput;
 pub use toplevel::{KnownWindow, window_id};

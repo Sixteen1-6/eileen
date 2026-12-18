@@ -129,7 +129,7 @@ impl PrivateBus {
         zbus::connection::Builder::address(self.address.as_str())
     }
 
-    /// The daemon's process ID, for a test of the guard.
+    /// The daemon's process ID, for tests that look at the daemon or signal it.
     #[must_use]
     pub fn daemon_id(&self) -> u32 {
         self.daemon.0.id()

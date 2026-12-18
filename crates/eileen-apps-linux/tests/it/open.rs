@@ -510,16 +510,20 @@ pub(crate) async fn app_seen(seen: &mut mpsc::Receiver<AppCall>) -> AppCall {
     seen.recv().await.expect("the fake app is still on the bus")
 }
 
-/// A desktop entry with the desktop file ID `id`.
-fn entry(id: &str, dbus_activatable: bool, kind: AppKind) -> DesktopEntry {
+/// A desktop entry with the desktop file ID `id`, at the top of `applications/`, so its file's
+/// name is `id` too: when `activatable`, its bus name is `id` less `.desktop`, a well-known name
+/// or not, where the index gives only a well-known name.
+fn entry(id: &str, activatable: bool, kind: AppKind) -> DesktopEntry {
     DesktopEntry {
         id: id.to_owned(),
         name: "Test App".to_owned(),
         generic_name: None,
         keywords: Vec::new(),
         exec: Some(Personal::new("test-app %U".to_owned())),
+        icon: None,
+        working_dir: None,
         terminal: false,
-        dbus_activatable,
+        bus_name: activatable.then(|| id.strip_suffix(".desktop").unwrap_or(id).to_owned()),
         startup_wm_class: None,
         kind,
         path: Personal::new(PathBuf::from("/usr/share/applications").join(id)),
@@ -944,10 +948,7 @@ fn a_file_check_that_stalls_passes_the_deadline() {
         let release = stall_file_checks();
         assert_eq!(
             opener.open_path(&file, Duration::from_millis(50)).await,
-            Err(OpenError::File(FileError::Io {
-                what: "file to open",
-                detail: "timed out".to_owned()
-            })),
+            Err(OpenError::DeadlineExceeded { call: "file check" }),
             "the checks still waited behind the stall at the deadline"
         );
         // open_path answered before any call to the portal.
@@ -1046,14 +1047,16 @@ async fn apps_that_cannot_be_activated_over_d_bus_are_refused_first() {
     assert_eq!(
         opener.launch(&entry(APP_ID, false, AppKind::Desktop)).await,
         Err(DbusError::Unavailable { what: "launching apps that are not D-Bus activatable" }),
-        "an Exec-only app needs eileen_supervisor::user_launch"
+        "the opener activates over D-Bus alone: `LinuxApps` starts an Exec-only app through the \
+         user's systemd manager instead (`launch`)"
     );
     assert!(
         matches!(
             opener.launch(&entry("kde4-kate.desktop", true, AppKind::Desktop)).await,
-            Err(DbusError::Invalid { what: "desktop file ID", .. })
+            Err(DbusError::Invalid { what: "bus name", .. })
         ),
-        "an ID that is not a well-known name"
+        "a bus name that is not a well-known name, which an entry made by hand can hold and the \
+         index never gives"
     );
     // The fake records a call before it answers, so a call made would be here by now.
     assert!(seen.try_recv().is_err(), "the app was never called");
@@ -1191,10 +1194,7 @@ fn a_file_check_that_stalls_passes_the_method_timeout() {
         let release = stall_file_checks();
         assert_eq!(
             opener.open_path_with(&file, &with).await,
-            Err(OpenError::File(FileError::Io {
-                what: "file to open",
-                detail: "timed out".to_owned()
-            })),
+            Err(OpenError::DeadlineExceeded { call: "file check" }),
             "the check still waited behind the stall when the method timeout passed"
         );
         // open_path_with answered before any call to the app.

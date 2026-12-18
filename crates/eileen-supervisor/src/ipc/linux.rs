@@ -3,6 +3,8 @@
 //! the socket made through rustix's safe calls. No unsafe code. The caller checks are in
 //! `callers` ([`Peer`] on a `/proc/<pid>` descriptor, [`write_user_only`]) and `diag`
 //! ([`tcp_client_pid`] through `sock_diag`), over the parser of `/proc/<pid>/stat` in `stat`.
+//! Both parse untrusted input, so the whole crate sees `stat` and `diag`: `crate::fuzz_entry`
+//! calls their parsers for the fuzz targets `linux_proc_stat` and `linux_sock_diag`.
 //!
 //! The folder is opened once per call, without following a link, and its owner and mode are
 //! checked on that descriptor; every later step names the socket through the same descriptor,
@@ -33,8 +35,8 @@ use tokio::net::{UnixListener, UnixStream};
 use super::{Connection, IpcError, Moment, pipe_path};
 
 mod callers;
-mod diag;
-mod stat;
+pub(crate) mod diag;
+pub(crate) mod stat;
 
 #[cfg(test)]
 pub(super) use callers::file_grants_only_user;

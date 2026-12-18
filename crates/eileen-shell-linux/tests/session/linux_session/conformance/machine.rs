@@ -3,19 +3,28 @@
 //! `/proc` and sysfs, and `watch` on a bridge to the real system bus, made as the core makes one.
 //! The stage reads the power state as `UPower` and power-profiles-daemon report it, through the
 //! test's own connection, and switches battery saver as a desktop's power menu does, with
-//! power-profiles-daemon's `ActiveProfile`; it sets back the profile it found when it drops, a
-//! panicking test's included (best effort, as `ProfileBack`). What it lacks the runner lacks: a
-//! read it can hold, a fact it can hide, a CPU load of its own, a battery, and a display.
+//! power-profiles-daemon's `ActiveProfile`, and as the OS does when the battery runs low, with a
+//! program's hold on `power-saver` (`HoldProfile`, as GNOME's power plugin takes one), which it
+//! releases to turn battery saver off again. When it drops it releases a hold it still has, then
+//! sets back the profile it found, a panicking test's included (best effort, as `ProfileBack`;
+//! the daemon also ends a hold once its holder's connection closes), and unless the test panicked
+//! it checks that the daemon has the profile it found and no program's hold. What it lacks the
+//! runner lacks: a read it can hold, a fact it can hide, a CPU load of its own, a battery, and a
+//! display; and, where it finds battery saver on, a hold that turns it off without its user.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use eileen_contracts::machine::PowerState;
 use eileen_dbus_linux::Bridge;
 use eileen_shell_linux::{LinuxMachineProbe, LinuxPower};
+use zbus::OwnedVariant;
 
 use super::judged;
 use super::verdict::{self, Lacks, Verdict};
-use crate::linux_session::{Session, active_profile, set_profile};
+use crate::linux_session::{
+    PROFILES, PROFILES_PATH, PROPERTIES, Session, active_profile, set_profile,
+};
 use suite::MachineStage;
 
 #[path = "../../../conformance/machine_probe.rs"]
@@ -35,6 +44,13 @@ const NO_LOAD: &str = "a CPU load of the stage's making: the runner's CPU runs w
 const ON_MAINS: &str = "a move between mains and battery power: the runner is a virtual machine on \
                         mains power";
 const NO_DISPLAY: &str = "a display to plug in: the lane's weston runs headless";
+const NO_OS_SWITCH: &str = "a switch of battery saver off without its user, when the stage found it \
+                            on: that needs a program's hold on performance, and the stage holds \
+                            only power-saver";
+
+/// The reason and the application id of the stage's hold, which the daemon lists with it.
+const HOLD_REASON: &str = "Battery saver as the OS turns it on, for a session test of Eileen";
+const HOLD_APP: &str = "eileen-conformance";
 
 /// `LinuxMachineProbe` on the runner's machine, and the test's own connection to the system bus.
 struct ThisMachine {
@@ -43,6 +59,8 @@ struct ThisMachine {
     /// The profile the stage found, and whether it has switched away from it.
     found: String,
     switched: bool,
+    /// The cookie of the stage's hold on `power-saver`, while it holds it.
+    held: Option<u32>,
 }
 
 impl ThisMachine {
@@ -52,14 +70,30 @@ impl ThisMachine {
         // A data folder that does not exist, measured at its nearest existing parent.
         let data_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("conformance").join("eileen");
         let probe = LinuxMachineProbe::system(data_dir).with_bridge(Bridge::start().unwrap());
-        Self { probe, session, found, switched: false }
+        Self { probe, session, found, switched: false, held: None }
     }
 }
 
 impl Drop for ThisMachine {
+    /// Releases the stage's hold first, since a switch of the profile would end every hold, then
+    /// switches back. It then reads the daemon's profile and holds, which the output of a failed
+    /// test shows, and checks them unless the test panicked.
     fn drop(&mut self) {
+        let system = self.session.system();
+        if let Some(cookie) = self.held.take() {
+            let _ignored = self.session.block_on(release_hold(system, cookie));
+        }
         if self.switched {
-            let _ignored = self.session.block_on(set_profile(self.session.system(), &self.found));
+            let _ignored = self.session.block_on(set_profile(system, &self.found));
+        }
+        let (profile, holds) = self
+            .session
+            .block_on(async { (active_profile(system).await, held_profiles(system).await) });
+        eprintln!("the stage leaves the profile {profile:?} and the holds {holds:?}");
+        if !std::thread::panicking() {
+            let left = (profile.unwrap(), holds.unwrap());
+            let found = (self.found.clone(), Vec::new());
+            assert_eq!(left, found, "the profile the stage found, and no program's hold");
         }
     }
 }
@@ -111,6 +145,20 @@ impl MachineStage for ThisMachine {
         };
         self.session.block_on(set_profile(self.session.system(), profile)).unwrap();
         self.switched = profile != self.found;
+        Ok(())
+    }
+
+    fn battery_saver_by_the_os(&mut self, on: bool) -> Result<(), Lacks> {
+        let system = self.session.system();
+        match (on, self.held) {
+            (true, None) => self.held = Some(self.session.block_on(hold_saver(system)).unwrap()),
+            (false, Some(cookie)) => {
+                self.session.block_on(release_hold(system, cookie)).unwrap();
+                self.held = None;
+            }
+            (true, Some(_)) => {}
+            (false, None) => return Err(Lacks(NO_OS_SWITCH)),
+        }
         Ok(())
     }
 
@@ -176,6 +224,15 @@ fn watch_reports_a_battery_saver_change_once() {
 }
 
 #[test]
+fn the_facts_show_a_battery_saver_change_watch_reported() {
+    let mut stage = ThisMachine::new();
+    let found = suite::the_facts_show_a_battery_saver_change_watch_reported(&mut stage);
+    // The OS's switch off is a release of the stage's hold only when the stage found it off.
+    let saver_found = stage.found == POWER_SAVER;
+    judged(&found, &if saver_found { Verdict::Unchecked(NO_OS_SWITCH) } else { Verdict::Kept });
+}
+
+#[test]
 fn watch_reports_a_display_count_change_once() {
     let found = suite::watch_reports_a_display_count_change_once(&mut ThisMachine::new());
     judged(&found, &Verdict::Unchecked(NO_DISPLAY));
@@ -185,4 +242,42 @@ fn watch_reports_a_display_count_change_once() {
 fn dropping_the_subscription_ends_its_calls() {
     let found = suite::dropping_the_subscription_ends_its_calls(&mut ThisMachine::new());
     judged(&found, &Verdict::Kept);
+}
+
+/// Holds `power-saver` with power-profiles-daemon's `HoldProfile`, as GNOME's power plugin does
+/// when the battery runs low, and gives the hold's cookie. The daemon switches to the profile
+/// held, and back to the one its user chose once the last hold is released, or once its holder's
+/// connection closes. `org.freedesktop.UPower.PowerProfiles.hold-profile` is `allow_active`, as
+/// `switch-profile` is (`set_profile`).
+async fn hold_saver(system: &zbus::Connection) -> zbus::Result<u32> {
+    let hold = (POWER_SAVER, HOLD_REASON, HOLD_APP);
+    let reply =
+        system.call_method(Some(PROFILES), PROFILES_PATH, Some(PROFILES), "HoldProfile", &hold);
+    reply.await?.body().deserialize()
+}
+
+/// Ends the hold whose cookie is `cookie`, with `ReleaseProfile`.
+async fn release_hold(system: &zbus::Connection, cookie: u32) -> zbus::Result<()> {
+    let reply = system.call_method(
+        Some(PROFILES),
+        PROFILES_PATH,
+        Some(PROFILES),
+        "ReleaseProfile",
+        &cookie,
+    );
+    reply.await.map(|_reply| ())
+}
+
+/// The profile of each program's hold on the daemon, from its `ActiveProfileHolds`.
+async fn held_profiles(system: &zbus::Connection) -> zbus::Result<Vec<String>> {
+    let property = (PROFILES, "ActiveProfileHolds");
+    let reply =
+        system.call_method(Some(PROFILES), PROFILES_PATH, Some(PROPERTIES), "Get", &property);
+    let value: OwnedVariant = reply.await?.body().deserialize()?;
+    let holds = Vec::<HashMap<String, OwnedVariant>>::try_from(value)?;
+    let profile = |hold: &HashMap<String, OwnedVariant>| {
+        let profile = hold.get("Profile").and_then(|profile| profile.downcast_ref::<&str>().ok());
+        profile.unwrap_or("(none)").to_owned()
+    };
+    Ok(holds.iter().map(profile).collect())
 }

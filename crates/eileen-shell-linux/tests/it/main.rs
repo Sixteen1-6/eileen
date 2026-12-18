@@ -6,15 +6,18 @@
 //! `eileen-dbus-linux`'s private bus; the notification client against fake servers on the same bus;
 //! the power facts over D-Bus against fake daemons there too; the `GlobalShortcuts` client against
 //! a fake portal; the tray as a host reads it, with a fake watcher; `ShellHost` through
-//! `LinuxShell` on a bridge to that bus, against the same fakes, and the shell component there,
-//! driven as the runtime drives it; the `ShellHost`, `SystemMemory` and `MachineProbe` suites of
-//! `tests/conformance/` on the fakes and the Linux backends (`conformance`); `MachineProbe` through
+//! `LinuxShell` on a bridge to that bus, against the same fakes and a fake of GNOME's idle
+//! monitor for `watch_input`'s physical activity (`shell_activity`), and the shell component there,
+//! driven as the runtime drives it; the `ShellHost`, `SystemMemory`, `MachineProbe`, `PathProbe`
+//! and `MachineIdentity` suites of `tests/conformance/` on the fakes and the Linux backends, the
+//! last on `eileen-platform`'s `FileMachineIdentity`, the `SecretStore` suite on its fake alone,
+//! and this machine's own id, read only (`conformance`, `live`); `MachineProbe` through
 //! `LinuxMachineProbe`, its facts within a deadline and its changes from the fake power daemons
 //! and, over a fixture tree, from uevents the test sends on sockets it gives the probe
-//! (`displays`); the local time zone under a root of each test's own; and the path probe over real
-//! trees in folders a guard removes. Linux only, as the crate is. Each module is `cfg(test)`, so
-//! clippy holds it to the test rules (`clippy.toml`'s test allowances and
-//! `tests_outside_test_module`).
+//! (`displays`); the local time zone under a root of each test's own; and the path probe and its
+//! handlers over real trees and fixture XDG folders in folders a guard removes. Linux only, as the
+//! crate is. Each module is `cfg(test)`, so clippy holds it to the test rules (`clippy.toml`'s test
+//! allowances and `tests_outside_test_module`).
 
 #![cfg(target_os = "linux")]
 
@@ -31,6 +34,8 @@ mod fixture_shapes;
 #[cfg(test)]
 mod fuzz_corpus;
 #[cfg(test)]
+mod handlers;
+#[cfg(test)]
 mod keep_awake;
 #[cfg(test)]
 mod live;
@@ -46,6 +51,8 @@ mod notifications;
 mod paths;
 #[cfg(test)]
 mod session_lock;
+#[cfg(test)]
+mod shell_activity;
 #[cfg(test)]
 mod shell_component;
 #[cfg(test)]
