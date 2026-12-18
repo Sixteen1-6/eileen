@@ -42,11 +42,13 @@
 //!
 //! `open_path`'s checks of the path run on threads that every call's opener shares, at most four
 //! at once, as [`Opener::new`] gives one opener and its clones: the opener is made in each bridge
-//! job, on the job's connection, so the adapter keeps the places and gives them to each. A check
-//! that a hung mount holds keeps its place until it returns. Once all four are held, a call waits
-//! for one within its bound, the request's budget without an app and the method timeout with
-//! one, and past it answers `DeadlineExceeded` naming the file check, as a check past its bound
-//! does, starting no thread; the first call after a hung check returns is served.
+//! job, on the job's connection, so the adapter keeps the places and gives them to each. With an
+//! app that takes no file over D-Bus, the start's reads, its entry's file and the `PATH` folders,
+//! run in the same check. A check that a hung mount holds keeps its place until it returns. Once
+//! all four are held, a call waits for one within its bound, the request's budget without an app
+//! or with one the user's systemd manager starts, and the method timeout with one that takes the
+//! file over D-Bus, and past it answers `DeadlineExceeded` naming the file check, as a check past
+//! its bound does, starting no thread; the first call after a hung check returns is served.
 //!
 //! An opening method's request gets [`REQUEST_BUDGET`] of the bridge's deadline, counted from the
 //! trait call's start: each of the opener's calls, and then its wait for the portal's
@@ -61,7 +63,7 @@
 //! default app is set, is dismissed when the wait ends: the trait leaves the user no longer to
 //! choose.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -72,6 +74,7 @@ use tokio::runtime::Handle;
 use tokio::time::Instant;
 
 use crate::launch::Launch;
+use crate::open::check_path;
 use crate::open::checks::Checks;
 use crate::{AppEntry, AppKind, DesktopEntry, Opener, Session, entry_for, index};
 
@@ -119,9 +122,10 @@ const MAIN_WINDOW: &str = "an app's main window";
 ///   compositor (docs/LINUX.md section 4).
 /// - `open_url`, `open_uri` and `open_path` without an app are [`Opener::open_url`],
 ///   [`Opener::open_uri`] and [`Opener::open_path`], through the `OpenURI` portal. `open_path`
-///   with an app is [`Opener::open_path_with`], the app's own `Open`: `Unavailable` for an app
-///   that is not D-Bus activatable or is packaged, until the `launch` module's route takes
-///   files too.
+///   with an app is [`Opener::open_path_with`], the app's own `Open`, for an app that is D-Bus
+///   activatable and not packaged. Any other starts as `launch` starts one that is not D-Bus
+///   activatable, with the file where its `Exec` line's file field code asks for it (the
+///   `launch` module), and answers once the manager has started it, with no process ID to read.
 #[derive(Debug)]
 pub struct LinuxApps {
     bridge: Bridge,
@@ -200,9 +204,50 @@ impl LinuxApps {
     fn start_unit(&self, entry: DesktopEntry, called: Instant) -> Result<u32, PlatformError> {
         let path = self.session.path.clone();
         let launch =
-            bounded::read(LAUNCH, self.pool.as_ref(), move || Launch::new(&entry, &path))??;
+            bounded::read(LAUNCH, self.pool.as_ref(), move || Launch::new(&entry, &path, None))??;
         self.bridge.call(LAUNCH, DEFAULT_DEADLINE, move |buses| async move {
             Ok(launch.start(&buses.session().await?, left(called)).await?)
+        })
+    }
+
+    /// `open_path` of `path` with `entry`, an app that takes no file over D-Bus, for a trait call
+    /// made at `called`: the path checked as [`Opener::open_path`] checks it, and the start's
+    /// reads (the entry's file, the `PATH` folders) made, together on one of the checks' threads
+    /// within what is left of [`REQUEST_BUDGET`], past which `DeadlineExceeded` naming the file
+    /// check; then the start asked of the user's systemd manager within what is left after.
+    fn open_in_unit(
+        &self,
+        path: String,
+        entry: DesktopEntry,
+        called: Instant,
+    ) -> Result<(), PlatformError> {
+        let (checks, programs) = (self.checks.clone(), self.session.path.clone());
+        self.bridge.call(OPEN_PATH, DEFAULT_DEADLINE, move |buses| async move {
+            let read = move || {
+                check_path(Path::new(&path))?;
+                Ok(Launch::new(&entry, &programs, Some(&path)))
+            };
+            let launch = checks.run(left(called), read).await??;
+            Ok(launch.open(&buses.session().await?, left(called)).await?)
+        })
+    }
+
+    /// `open_path` through [`Opener`] for a trait call made at `called`: with `app`, an app that
+    /// takes files over D-Bus, its own `Open`; without one, the `OpenURI` portal.
+    fn open_with_opener(
+        &self,
+        path: PathBuf,
+        app: Option<DesktopEntry>,
+        called: Instant,
+    ) -> Result<(), PlatformError> {
+        let checks = self.checks.clone();
+        self.bridge.call(OPEN_PATH, DEFAULT_DEADLINE, move |buses| async move {
+            let opener = Opener::new(&buses.session().await?).checking_files_with(&checks);
+            match app {
+                Some(app) => opener.open_path_with(&path, &app).await?,
+                None => opener.open_path(&path, left(called)).await?,
+            }
+            Ok(())
         })
     }
 
@@ -224,7 +269,7 @@ impl Apps for LinuxApps {
     fn launch(&self, app: &platform::AppEntry) -> Result<u32, PlatformError> {
         let called = Instant::now();
         let entry = self.desktop_entry(app)?;
-        let launched = if entry.dbus_activatable {
+        let launched = if entry.bus_name.is_some() {
             self.bridge.call(LAUNCH, DEFAULT_DEADLINE, move |buses| async move {
                 Ok(Opener::new(&buses.session().await?).launch(&entry).await?)
             })
@@ -264,17 +309,14 @@ impl Apps for LinuxApps {
         path: &str,
         with_app: Option<&platform::AppEntry>,
     ) -> Result<(), PlatformError> {
-        let path = PathBuf::from(path);
         let app = with_app.map(|app| self.desktop_entry(app)).transpose()?;
-        let (checks, called) = (self.checks.clone(), Instant::now());
-        let opened = self.bridge.call(OPEN_PATH, DEFAULT_DEADLINE, move |buses| async move {
-            let opener = Opener::new(&buses.session().await?).checking_files_with(&checks);
-            match app {
-                Some(app) => opener.open_path_with(&path, &app).await?,
-                None => opener.open_path(&path, left(called)).await?,
+        let called = Instant::now();
+        let opened = match app {
+            Some(entry) if !takes_files_over_dbus(&entry) => {
+                self.open_in_unit(path.to_owned(), entry, called)
             }
-            Ok(())
-        });
+            app => self.open_with_opener(PathBuf::from(path), app, called),
+        };
         match with_app {
             Some(app) => opened.map_err(|error| self.unless_gone(app, error)),
             None => opened,
@@ -285,6 +327,13 @@ impl Apps for LinuxApps {
 /// What is left of [`REQUEST_BUDGET`] for the request of a trait call made at `called`.
 fn left(called: Instant) -> Duration {
     REQUEST_BUDGET.saturating_sub(called.elapsed())
+}
+
+/// Whether `app` takes a file over D-Bus, through its own `Open`, as [`Opener::open_path_with`]
+/// opens one: D-Bus activatable (it has a bus name) and not packaged, since a sandboxed app reads
+/// files through the document portal, which its `Exec` line's file forwarding arranges.
+fn takes_files_over_dbus(app: &DesktopEntry) -> bool {
+    app.bus_name.is_some() && app.kind == AppKind::Desktop
 }
 
 /// The trait's entry for an indexed app, field for field.
@@ -396,7 +445,7 @@ mod tests {
         };
         let vlc = index(&session).into_iter().find(|entry| entry.id == "org.videolan.VLC.desktop");
         let vlc = vlc.unwrap();
-        assert!(!vlc.dbus_activatable, "an app for the systemd manager's route");
+        assert_eq!(vlc.bus_name, None, "an app for the systemd manager's route");
         let apps = LinuxApps::new(Bridge::on_private_bus(&bus).unwrap(), session);
         let started = Instant::now();
         let called = started.checked_sub(REQUEST_BUDGET.checked_sub(LEFT).unwrap()).unwrap();
@@ -408,5 +457,45 @@ mod tests {
         let waited = started.elapsed();
         assert!(waited >= LEFT, "it waited what the call had left, not less: {waited:?}");
         assert!(waited < LEFT * 6, "and not the whole budget afresh: {waited:?}");
+    }
+
+    #[test]
+    fn opening_with_an_exec_app_checks_in_the_shared_places_within_what_the_call_has_left() {
+        // Every place held by a hung check, and `called` back-dated as in the start's test, so
+        // the open's check waits `LEFT` for a place. A real wait, with the same slack above it.
+        const LEFT: Duration = Duration::from_millis(500);
+        let bus = PrivateBus::start();
+        let _manager = SilentManager::on(&bus);
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let session = Session {
+            data_home: None,
+            cache_home: None,
+            data_dirs: vec![manifest.join("tests/fixtures/session/usr/share")],
+            locales: Vec::new(),
+            desktops: Vec::new(),
+            path: Vec::new(),
+        };
+        let firefox = index(&session).into_iter().find(|entry| entry.id == "firefox.desktop");
+        let firefox = firefox.unwrap();
+        assert_eq!(firefox.bus_name, None, "an app for the systemd manager's route");
+        let apps = LinuxApps::new(Bridge::on_private_bus(&bus).unwrap(), session);
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        let mut hangs = Hangs::default();
+        for _ in 0..CHECK_THREADS {
+            let held = runtime.block_on(apps.checks.run(Duration::from_millis(20), hangs.check()));
+            assert!(held.is_err(), "a hung check, left to its thread");
+        }
+        let file = manifest.join("Cargo.toml").to_str().unwrap().to_owned();
+        let started = Instant::now();
+        let called = started.checked_sub(REQUEST_BUDGET.checked_sub(LEFT).unwrap()).unwrap();
+        assert_eq!(
+            apps.open_in_unit(file, firefox, called),
+            Err(PlatformError::DeadlineExceeded { call: "file check" }),
+            "every place held: the check of the path and the start's reads never ran"
+        );
+        let waited = started.elapsed();
+        assert!(waited >= LEFT, "it waited what the call had left, not less: {waited:?}");
+        assert!(waited < LEFT * 6, "and not the whole budget afresh: {waited:?}");
+        hangs.release();
     }
 }
