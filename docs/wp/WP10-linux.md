@@ -560,6 +560,81 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   6.12 acceptance 3, whose desktop pieces read the idle time (section 2.6's `Show` and lease),
   with `eileen-desktop-linux::it::input::the_idle_time_is_the_monitors` and the five other
   `it::input` tests; it closes none.
+- `wp10/audio-endpoints-suite` (feature): the conformance suite of `AudioEndpoints`
+  (`tests/conformance/audio_endpoints.rs` in `eileen-audio-linux`, on an `AudioStage`), ten cases of
+  rules that hold on every OS, from the trait's docs and those of `ThreadTicket`, `EndpointInfo`,
+  `AudioFacts`, `Subscription` and `PlatformError`: a registration holds the calling thread, its
+  ticket's drop reverts it, and each thread's ticket reverts that thread alone; opting out of
+  ducking answers `Ok`, and opting back in `Ok` or `Unavailable`; the default capture endpoint of
+  each category and the loopback have a mix format; the endpoint list's defaults are among its
+  endpoints, each with a mix format; and a watch's sink hears a change, and is not called once its
+  subscription drops. On `FakeAudioEndpoints`, set up with the desktop fixture machine's USB
+  headset, which counts the threads registered but cannot say which, all ten are kept; on
+  `LinuxAudioEndpoints` against the fake `RealtimeKit`, whose record of each thread by kernel id is
+  what the stage reads, the five cases of registration and ducking are kept and the five endpoint
+  cases unchecked until phase L2's audio-server client. Each case's test failed on a scratch change
+  that broke its rule, in the fake or in the backend. The fake breaks no case, so no finding is
+  added. `verdict.rs` gains a third copy, kept equal to `eileen-shell-linux`'s by a test, and the
+  crate takes `eileen-platform`'s `fake` feature as a dev-dependency, with no change to
+  `Cargo.lock`. It readies the suite for CS4's move into `eileen-platform`, and checks one of
+  BUILD.md 6.12 acceptance 3's pieces, `register_audio_thread` through RealtimeKit
+  (`eileen-audio-linux::it::conformance::linux::each_ticket_reverts_its_own_thread` among that
+  stage's ten tests), without making the slice pass. It is not acceptance 2's, whose suites are the
+  L1 D-Bus backends', and it runs against no real rtkit yet (Still open).
+- `wp10/apps-launch-systemd` (feature): `Apps::launch` starts an app whose desktop entry is not
+  D-Bus activatable (Firefox, Chrome, VS Code and LibreOffice are not), which answered
+  `Unavailable` while it waited for `eileen_supervisor::user_launch`, which BUILD.md section 2.1
+  describes in Windows terms alone and section 6.2's phase B builds only in that form:
+  `LinuxApps` asks the user's systemd manager for a transient service,
+  `app-<ID>@<random>.service` in `app.slice`, with `Type=exec`, `ExitType=cgroup`, `AddRef`,
+  `CollectMode=inactive-or-failed` and no `Environment`, whose `ExecStart` is the entry's `Exec`
+  line as `eileen-dbus-linux`'s new `keyfile::exec_args` splits it, the field codes expanded for no
+  files and the program found in the session's `PATH` off the bridge's thread; it takes the job's
+  `JobRemoved` only from the connection that answered the call and answers the unit's
+  `ExecMainPID` (Decisions to record), an error once the job is done naming the unit's read, so a
+  caller does not start the app twice. An app that runs in a terminal stays `Unavailable`, one
+  whose entry file has gone since the index is `NotFound` and is not started, and the desktop
+  entry gains `Icon` and `Path`. `exec_args` names the program `eileen-shell-linux`'s
+  `paths::entry` names, or the launcher refuses what that refuses
+  (`eileen-shell-linux::paths::entry::tests::the_launchers_exec_reader_agrees_with_the_program_read_here`),
+  and the `desktop_entry` fuzz target reads the `Exec` line and the start too, with a seed of field
+  codes. It advances none of BUILD.md 6.12's acceptance items directly: it serves Linux's
+  `Apps::launch`, which example E2's "Open any app" (`desktop_launch_app`, W3) needs on Ubuntu
+  (`eileen-apps-linux::it::launch::a_desktop_app_that_is_not_dbus_activatable_starts_through_the_user_manager`
+  and the eight other `it::launch` tests, against a fake manager on the private bus, and
+  `eileen-apps-linux::apps::tests::a_start_gets_only_what_the_trait_call_has_left_of_its_budget`;
+  no real desktop has run it, Still open), keeps acceptance 4's `desktop_entry` replay passing over the new checks
+  (`eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`), and closes the Not started
+  bullet on launching apps without D-Bus activation.
+- `wp10/audio-server-proposal` (docs): a proposed decision for the owner on the audio-server
+  client the default endpoints, the endpoint list and its watch, `SystemVolume` and microphone
+  use elsewhere need (Decisions to record). It weighs Eileen's own client of the PulseAudio
+  protocol on tokio, the `pipewire` 0.10.1 binding and the `pulseaudio` 0.3.2 crate (crates.io
+  read on 2026-12-18) for what each serves, PCM included, its deadlines, threads and ducking, and
+  three homes, since neither `eileen-audio-linux` nor `eileen-desktop-linux` may take the other,
+  with the amendments each needs; it ends in one recommendation: Eileen's own client, in a new
+  crate, `eileen-audioserver-linux`. Beside it, point 28 of Findings for other packages (no model
+  runtime in the speech process on Linux) and a sentence for #515's point 22 (`eileen-audio`'s
+  crate doc against section 3.1); WSLg's PulseAudio 17.0 answering the protocol's handshake,
+  lists and subscription, measured (Measured), with `pipewire-pulse` to measure on 26.04; and in
+  LINUX.md section 4 the proposal at the `AudioEndpoints` row and the proposed crate after the
+  crate table. It advances BUILD.md 6.12 acceptance 3 by turning the owner's choice of crate into
+  a proposal the owner can answer yes or no, and closes none.
+- `wp10/record-harness-findings` (docs): what slice S1's brain answer and Claude job need on
+  Ubuntu from other packages' harness and runtime code, read on `main` at 242712c, as points 29
+  to 33 of Findings for other packages, each with what it asks of whom and its desktop claims
+  marked [inferred] (Measured, and not yet verified): the run folder (WP2, WP3), a worker's
+  `PATH` and the doctor's Windows lines (WP3), the CLI locator's npm folder (WP3), dictation's
+  focus checks against GNOME Shell's own prompts and `ElementInfo` (WP5, WP0), and what Linux
+  can serve of `apps_office` and `apps_explorer` before #242 pins them (WP6). WP10's proposed
+  run-folder decision narrows to the sockets and the token files, the sessions' folders staying
+  at `<data_dir>/run` where the harness writes them, and LINUX.md section 5 follows; #445's
+  entry above points to Linux's mount rules; LINUX.md section 4's `AppHost` row says
+  `FileManager1` reads no selection; and LINUX.md section 11 gains a step that puts jq 1.8.2's
+  release binary, checked against its published SHA256, in `~/.local/bin`, with which xtask's
+  two Mesh workflow tests that need jq pass on this machine. It advances none of BUILD.md 6.12's
+  acceptance items: it prepares acceptance 3, and keeps section 11's claim, every check of CI's
+  `hygiene` and `logic-linux` jobs, true for acceptance 1's local lane.
 - `wp10/steady-display-test` (fix): the display half's paused-time unit tests no longer depend on
   when a count's thread runs. Their `next` helper let the test's task wait once a count's answer
   was in its channel, but tokio's oneshot puts the answer there before it wakes the receiver, and
@@ -830,7 +905,9 @@ and #510 (`wp10/largest-process-tie`), #511 (`wp10/identity-suite`), #513
 - The owner's and Dependabot's that touch WP10's files or plans:
   - The owner's #445 (`wp2/path-probe-win`, draft, into `main`): `PathProbe` on Windows in
     `eileen-shell-win`, paths read for classification through a link walk. The trait in
-    `eileen-platform`'s `paths.rs` is as #211 left it.
+    `eileen-platform`'s `paths.rs` is as #211 left it. It also enters a drive only when the drive
+    names a local volume, which WP2's record on its branch proposes for an amendment of section
+    2.12; what Linux refuses by mount instead is in LINUX.md section 5, under `share`.
   - The owner's #119 (`wp11/gaze-proposal`, draft, into `main`) proposes `docs/GAZE.md`, and
     WP10's #120 (`wp10/gaze-webcam`, ready, into #119) folds a webcam route into it, crediting
     Aaron's prototype. Both change only `docs/GAZE.md`; BUILD.md section 6.13's amendment (#218)
@@ -863,9 +940,10 @@ Planned, not yet opened:
     the one `getsockopt` of `SO_PEERPIDFD` in the supervisor's `ffi` module, unless a rustix
     release that wraps it comes first (until then `Peer` opens `/proc/<pid>` by `SO_PEERCRED`'s
     process id and checks the start time, which leaves a window from the client's connect to the
-    accept, plus a clock tick); `run/` under `$XDG_RUNTIME_DIR/eileen/`, which the runtime makes;
-    and L1's measurement of `tcp_client_pid`'s walk. The fuzz targets' rows are #205's (open,
-    above);
+    accept, plus a clock tick); the token files of `run/` under `$XDG_RUNTIME_DIR/eileen/run/`,
+    which the runtime makes, the rest of `run/` staying under the data folder (point 29 of
+    Findings for other packages); and L1's measurement of `tcp_client_pid`'s walk. The fuzz
+    targets' rows are #205's (open, above);
   - `PathProbe` in `eileen-shell-linux` (BUILD.md section 3.4, item 5), on the trait and fake that
     #211 put on `main`, as LINUX.md section 5 plans it: #298 built `full_path`, `final_path`,
     `link_names`, `short_path` and `share` as `LinuxPathProbe`, which applies Linux's form where
@@ -1061,7 +1139,10 @@ the user's later changes, on 2026-12-13. Still open:
   real-time thread that something else takes off real-time at a negative nice level (another
   library's `MakeThreadHighPriority(thread, -5)`, say) is left there, and rtkit 0.14, which keeps
   any thread at a negative nice level, keeps the ticket's grant, so a resume after a suspend makes
-  it real-time again with no ticket: no rtkit call forgets it without setting its nice level.
+  it real-time again with no ticket: no rtkit call forgets it without setting its nice level. Its
+  `AudioEndpoints` suite (`wp10/audio-endpoints-suite`) runs against the fake rtkit alone: the
+  desktop lane's `APT_PACKAGES` (`.github/workflows/linux-desktop.yml`) hold no `rtkit`, so a stage
+  against the real daemon waits for an amendment of WP0's `.github/` that adds it, by #83's route.
 - The supervisor (#106, #115, #118): the cgroup scope (Planned above), and idle I/O priority for
   Claude sessions and builds, which needs an `ioprio_set` call (LINUX.md section 5): the
   amendment #197 for Claude sessions (open, above), and one for builds (Planned above).
@@ -1210,14 +1291,21 @@ the user's later changes, on 2026-12-13. Still open:
   renderer shows them. A recent file's app name and a media player's text go through
   `eileen_contracts::desktop::sanitize`, which keeps the Hangul fillers and runs of variation
   selectors (finding 18).
+- From `wp10/apps-launch-systemd`: launching an app that is not D-Bus activatable is checked
+  against a fake systemd manager on the private bus alone, since the desktop lane's
+  `dbus-run-session` bus has no user manager, so no named app is shown starting on a real desktop.
+  To measure on a GNOME desktop: Firefox, a Snap on Ubuntu 24.04 and 26.04, whose `snap run` moves
+  the app into a `snap.*.scope` of its own and leaves the unit the launcher; a launcher that forks
+  and exits, which `ExitType=cgroup` should keep alive; a hand-off to a running instance, which
+  answers the launcher's pid; a Flatpak app's `flatpak run`; and the window's focus, since Eileen
+  passes the app no activation token. Opening a file with such an app, or with a packaged one,
+  still answers `Unavailable`, a follow-up on the same route; and the `Apps` suite's stages
+  install only D-Bus-activatable apps.
 
 Not started yet:
 
 - wiring #202's zone reader into `CoreConfig.local_time`, after `wp2/shell-local-time` (Planned
   above);
-- launching apps without D-Bus activation, which waits for WP0's `eileen_supervisor::user_launch`,
-  phase B, which is not on `main` (the Linux process model it starts children with is, #106;
-  LINUX.md sections 5 and 7);
 - `Apps::main_window`, which answers `Unavailable` until L2 (`RecentSources::watch` and
   `thumbnail` are built, `wp10/recent-watch` and `wp10/recent-thumbnail`);
 - the Linux stage of `SecretStore`'s conformance suite, which runs on its fake alone since
@@ -1226,8 +1314,9 @@ Not started yet:
   `RecentSources`, `PathProbe` and `MachineIdentity` run on theirs (LINUX.md section 6;
   `PathProbe`'s since #479, `MachineIdentity`'s on `FileMachineIdentity` since
   `wp10/identity-suite`);
-- the default audio endpoints, which wait for L2's audio-server client (the owner's choice of
-  crate), and `SystemVolume` in `eileen-desktop-linux`;
+- the default audio endpoints, the endpoint list and its watch, and `SystemVolume` and #94's
+  microphone use elsewhere in `eileen-desktop-linux`, which wait for the owner's answer on the
+  audio-server proposal (Decisions to record);
 - wiring `eileen-desktop-linux` and `eileen-audio-linux` into their processes, which waits for
   WP5's and WP4's composition;
 - the rest of L2 (`TextInsertion`, synthetic input and capture through the portals, the HUD,
@@ -1400,9 +1489,14 @@ below).
     `tests::callers::linux`, `tests::jobs::linux` and the `ipc::linux` modules' unit tests); and
     the shell's component for `eileen run`, which shows toasts only, tested as the runtime drives
     it against a fake notification server (#455, `eileen-shell-linux::it::shell_component`, six
-    tests).
-  - Missing: the default audio endpoints on PipeWire, `SystemVolume`, wiring the `-linux` crates
-    into their processes (the shell's is #457, and `eileen run` itself is not built yet), a Linux
+    tests). The `AudioEndpoints` suite checks `register_audio_thread` too, in its own pull
+    request's CI run (`wp10/audio-endpoints-suite`, `eileen-audio-linux::it::conformance::linux`).
+  - Missing: the default audio endpoints on PipeWire and `SystemVolume`, which wait for the
+    owner's answer on the audio-server proposal (Decisions to record), `eileen-audio`'s capture
+    and playback streams on Linux (the sentence before point 28, which joins #515's point 22)
+    and the speech process's model runtime there (point 28, both in Findings for other
+    packages), wiring the `-linux` crates into their processes (the shell's is #457, and
+    `eileen run` itself is not built yet), a Linux
     form of the runtime's path placement, which reads Windows' grammar (#443, above), the tray
     and mute as inputs, which wait for the owner's answer on the device rule (Findings for other
     packages), a check of the tray and the shortcuts against GNOME 50, and slice S1 itself, which
@@ -1414,8 +1508,9 @@ below).
     `paths::handler` and `paths::entry` unit and property tests), `wp10/desktop-input-idle`
     (`LinuxInput`'s idle time, which section 2.6's `Show` and lease read, from GNOME's idle
     monitor, tested against a fake monitor on the private bus, `eileen-desktop-linux::it::input`,
-    six tests) and the amendment #457 (the shell in `eileen run`), none of which makes the slice
-    pass.
+    six tests), the amendment #457 (the shell in `eileen run`) and
+    `wp10/audio-server-proposal` (the audio-server client's proposal, which builds nothing),
+    none of which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17 (#350), and
     replay their corpora on Linux in `logic-linux`, all in run 50107321285. The three the item names:
@@ -1678,7 +1773,7 @@ fixes to `NotFound`. The rest are WP0's:
 | CS1 | `FakeMediaSessions::control` records a control of a session it does not list and answers `Ok`, where the action reached nothing. `PlatformError::NotFound` is "the window, element, app or file is gone or never existed", the doc the suite's case cites, since `MediaSessions::control`'s doc ("Sends `action` to `session`") says nothing of it | The fake answers `NotFound` for a session it does not list, and `MediaSessions::control`'s doc says so. Its case asserts the break until then, with `FIXME(CS1)` |
 | CS2 | `FakeShellHost`'s session locks only through `lock_workstation` and never unlocks, and one count stands for both of its holds, so a test can neither show `session_locked` following the session nor tell a display hold from a system one | A `set_locked` on the fake, and the two holds counted apart |
 | CS3 | `MediaSessions::subscribe`'s doc, "calls `sink` with every change", says neither whether the sink first takes each session's state nor how a session that leaves reaches it. `LinuxMedia` sends both, the last state with `playing` false; `FakeMediaSessions` sends neither | The doc says which; the suite checks neither until it does |
-| CS4 | The suites' home is `eileen-platform`, beside the traits and their fakes, where every OS's implementation can run them | An amendment of BUILD.md section 3.4 and of `eileen-platform`: a `conformance` module behind a feature, holding `tests/conformance/` of `eileen-apps-linux` and `eileen-shell-linux` as they are, `verdict.rs` once, their `use eileen_platform::` lines becoming `use crate::` |
+| CS4 | The suites' home is `eileen-platform`, beside the traits and their fakes, where every OS's implementation can run them | An amendment of BUILD.md section 3.4 and of `eileen-platform`: a `conformance` module behind a feature, holding `tests/conformance/` of `eileen-apps-linux`, `eileen-audio-linux` and `eileen-shell-linux` as they are, `verdict.rs` once, their `use eileen_platform::` lines becoming `use crate::` |
 | CS9 | `MediaSessions::sessions`' doc, "Every session the OS lists", gives the suite no rule for a session the OS lists that cannot be read within the call's deadline. `LinuxMedia` leaves out a player that never answers, or whose owner the bus never gives (`wp10/mpris-listing-bound`), so one stalled app hides no other | The doc says what a listing answers for such a session; the suite checks it once it does |
 
 The `Apps` and `RecentSources` suites (#452) found one more WP10 bug, fixed there: `LinuxApps`
@@ -1809,7 +1904,9 @@ reading, WP10 (`eileen-shell-linux`), and, since `wp10/path-probe-handler` reads
 `linux_mime_database` (a `globs2`, `aliases` or `subclasses` file and an extension into the
 MIME database's reading, `fnmatch`'s globs among it) and the `desktop_entry` target extended to
 the parser's MIME-type mode (or a row `linux_mimeapps`, a `mimeapps.list` file into
-`keyfile::parse_keys` and the groups `handler` reads), both WP10's. And BUILD.md 3.1's note
+`keyfile::parse_keys` and the groups `handler` reads), both WP10's. `keyfile::exec_args`, which
+`LinuxApps::launch` reads an `Exec` line with (`wp10/apps-launch-systemd`), runs inside
+`desktop_entry`, so it needs no row. And BUILD.md 3.1's note
 says `eileen-dbus-linux` holds the D-Bus helpers; since #298 it also holds `bounded`, and since
 #449 the desktop entry parser (`keyfile`), which an amendment of the note can name.
 
@@ -2002,6 +2099,138 @@ paths is under #443, above, and the build guard under Still open.
     WP0, whose contracts they are, and WP5, whose tools: for every desktop contract that takes
     an element, the index's source, as the click's names it, and a selector or a snapshot id.
     Until then those targets cannot be served alike on two OSes.
+
+From proposing the audio-server client (`wp10/audio-server-proposal`, Decisions to record), on
+`main` at 96a140f: one more point, and a sentence for point 22. Points 20 to 27, above, are
+#514's and #515's (`wp10/shell-physical-activity`, `wp10/neutral-crate-findings`). Point 22
+asks WP4 to register audio threads through `AudioEndpoints` on every OS, which section 3.1 gives
+`eileen-audio` through a Linux target table, not yet in its `Cargo.toml`; this sentence joins it
+there: `eileen-audio`'s crate doc (`src/lib.rs`, its Owns and Boundaries) forbids it any `-linux`
+crate and puts cpal under the Windows target table alone, against section 3.1's `audio-linux
+(Linux target)`, so what holds back Linux streams is section 4.1's rule that allows cpal under
+Windows target tables only, or else a stream path through the audio-server client.
+
+28. **No model runtime in the speech process on Linux** (WP4, WP0). `eileen-speech` takes `ort`
+    and `sherpa-onnx` under its Windows target table alone (`crates/eileen-speech/Cargo.toml`),
+    as section 4.1's native table allows them only there (check 15); section 4.1's speech build
+    pins only Windows' archive for `cargo xtask fetch-native`
+    (`sherpa-onnx-v1.13.8-win-x64-shared-MT-Release-lib.tar.bz2`), whose `lib/` folder gives
+    `ort` its ONNX Runtime through `ORT_LIB_LOCATION`, and `fetch-native` on any other OS says
+    there is nothing to fetch (`xtask/src/machine.rs`); and section 3.1's row calls the crate
+    "neutral logic, Windows models". So on Linux the speech process builds with no recognizer,
+    VAD, turn detector or voice, and slice S1 on Linux (acceptance 3) can neither hear nor speak,
+    whatever the audio path. A Linux build would pin, in `fetch-native`'s table with each size and
+    SHA256: sherpa-onnx 1.13.8's Linux x64 shared build without espeak-ng, which WP4's
+    `native.yml` would build beside the Windows one, since section 2.8's reason ("No GPL in the
+    speech build": upstream's prebuilt bundles espeak-ng) holds for upstream's Linux archives
+    too [inferred]; and ONNX Runtime's Linux shared library at the 1.28.2 that section 4.1 checks
+    on Windows, from that archive's `lib/` as on Windows or from ONNX Runtime's own release,
+    beside a Linux target table for both crates in the native table and check 15, and a Linux
+    form of the start-up check of the loaded library's place and version. Asked of WP4 (the
+    speech crate's manifest, `native.yml`) and WP0 (`fetch-native`, check 15), through an
+    amendment of section 4.1. Until then the speech process has no models on Linux; nothing was
+    fetched or timed for this point.
+
+From reading the harness and the runtime along the paths that slice S1's brain answer and Claude
+job take on Ubuntu (acceptance 3), on `main` at 242712c (`wp10/record-harness-findings`): five
+more, each with what it asks of whom and what holds until then. A claim marked [inferred] rests
+on how a real desktop behaves and stays so until measured there (Measured, and not yet verified).
+Points 21 to 27, above, are #515's, and point 28, above, is #522's
+(`wp10/audio-server-proposal`). One more thing is no gap yet: `OsCallers`, the loopback
+server's caller check (`crates/eileen-runtime/src/loopback/server.rs:147`), is composed nowhere
+and no test runs it on any OS, so once WP2 composes it a Linux test of it in `eileen-runtime` can
+follow as a WP10 amendment.
+
+29. **The sessions' folders stay out of the runtime folder** (WP2, WP3). The harness writes what
+    it keeps of section 2.15's `run/` under `<data_dir>/run`: each session's folder with its
+    settings file and MCP config (`crates/eileen-harness/src/session.rs:213-215`), the resolved
+    model ids (`models.rs:146-149`, the folder made at :228), the model probe's working folder
+    (:290) and git's empty hooks folder (`git.rs:278`), as `HarnessConfig.data_dir`'s doc says
+    (`lib.rs:272`). A session's scratch `cwd` and its learned-skill snapshot sit in its folder
+    too, by sections 2.5 (`run\<session>\cwd`, BUILD.md:488) and 2.10 (`run\<session>\plugin\`,
+    BUILD.md:786); the spec carries the `cwd`, which the harness joins to the data folder
+    (`session.rs:219`). WP10's proposed decision put all of `run/` in
+    `$XDG_RUNTIME_DIR/eileen/run/`, a tmpfs under logind's size limit (10% of RAM by default
+    [inferred]), where a job's scratch folder and a skill snapshot, which grow with the work,
+    would take memory and could fill it. None of those files holds a secret: the settings file
+    and the MCP config only name the tokens, which travel in the session's environment
+    (`session.rs:18-20`; section 2.12, BUILD.md:1071). So the decision now puts only the sockets,
+    the `ipc` module's and the guard's (which section 2.15 lists under `run\`, BUILD.md:1157),
+    and the token files, `run/bus.json` and `run/session.json`, in the runtime folder, and leaves
+    the rest of `run/` at `<data_dir>/run/` (Decisions to record). Asked of WP3: nothing; the
+    harness needs no run folder of its own. Asked of WP2, when the runtime writes the two token
+    files and the shim reads `session.json` (section 2.9): on Linux, in the folder the runtime
+    gives the `ipc` module (point 3), not under `<data_dir>/run`. Nothing writes either file on
+    any OS yet (`crates/eileen-runtime/src/loopback.rs:5-6`).
+30. **A worker's `PATH` on Linux** (WP3). Section 2.12's Workers bullet (BUILD.md:1053) gives a
+    worker "system plus user `PATH` read from the registry so a freshly installed toolchain is
+    seen", which `HostEnv` carries in `registry_path`, with `toolchain_dirs` for the folders a
+    coding job gets in front (`crates/eileen-harness/src/session/env.rs:79-87`). Nothing fills
+    either on any OS yet, so a worker gets the `PATH` Eileen started with (`worker_env`,
+    :202-204). Linux has no registry, so there `toolchain_dirs` is the field that can carry the
+    user's toolchain folders. The doctor reads Windows' case on every OS in three places: its
+    report says a worker's `PATH` "comes from the registry" (`cli/doctor.rs:490-494`); off
+    Windows it checks no linker (`MsvcCheck::NotWindows`, :407, printed as nothing at :600),
+    though cargo on Linux links through `cc`, which a fresh Ubuntu desktop lacks until
+    `build-essential` is installed [inferred]; and `on_path` takes any file named `cargo` or
+    `node` (`is_file`, :461), where a shell passes over one without the execute bit. Asked of WP3
+    and the owner: a Linux form of the Workers bullet beside #512's for the brain, saying where a
+    worker's `PATH` comes from there (Eileen's own, or with the toolchain folders the runtime
+    finds, such as `~/.cargo/bin` and npm's prefix, in front), with the doctor's line, a linker
+    check and the execute bit to match. Until then a worker on Linux runs with the `PATH` of the
+    process that started Eileen, which for a desktop autostart lacks what only `~/.bashrc` adds
+    [inferred], and `eileen doctor` on Linux names a registry.
+31. **Where the locator looks for npm's `claude` on Linux** (WP3). `search_dirs`
+    (`crates/eileen-harness/src/locate.rs:198-211`) walks the worker's `PATH`, then npm's global
+    folder under `%APPDATA%`, on Windows alone, then `~/.local/bin`, the native installer's. On
+    Linux npm links `claude` into its prefix's `bin/`: under nvm a folder such as
+    `~/.nvm/versions/node/<version>/bin`, which nvm adds to `PATH` from `~/.bashrc`, and with a
+    user prefix the `bin/` under it [inferred]. The search adds neither, so a `claude` there that
+    is off the `PATH` Eileen started with (point 30) is `NotFound`. And the one Unix npm test,
+    `an_npm_link_on_unix_resolves_to_the_package_binary` (`locate/tests.rs:348-367`), links to
+    `@anthropic-ai/claude-code/bin/claude.exe`, Windows' name: what npm's link leads to on Linux
+    is not measured, and a target ending in `.js` is refused as `ShimWithoutBinary`
+    (`locate.rs:241-243`). Asked of WP3: npm's prefix among the Linux search folders, as
+    `%APPDATA%\npm` is on Windows, or a `NotFound` report that names the native installer as the
+    Linux route; and the test's layout taken from a real Linux npm install. Until then the native
+    installer's `~/.local/bin/claude` is the one Linux install found off `PATH`. To measure on a
+    desktop, with each install.
+32. **Dictation's focus checks have no Linux source** (WP5, WP0). The owner's draft #240
+    (`wp5/dictation-insertion`, at 5c2085d) checks focus again before each insertion attempt
+    through `eileen-desktop`'s `Focus` (`insertion.rs`): `SecureDesktop` and `ExcludedWindow`
+    stop it, and `Editable` and `ReadOnly` carry a "stable identity of the process, window and
+    field". Linux has no secure desktop. GNOME Shell draws its own prompts, polkit's
+    authentication dialog, the keyring's unlock prompt, the lock screen and Alt+F2's Run a
+    Command, inside its own accessible application, so AT-SPI2 shows a field there as an
+    ordinary field of `gnome-shell`, a password entry by its role [inferred until measured on a
+    desktop]. And `ElementInfo` (`crates/eileen-contracts/src/desktop.rs:149-167`) carries
+    `is_password` but no read-only state, no identity that outlives one tree read and no
+    application, though AT-SPI2 gives each: the `READ_ONLY` state, which WP10's AT-SPI2 client
+    on main already reads (`crates/eileen-desktop-linux/src/atspi/kinds.rs`), the accessible's
+    bus name and object path, and the application it belongs to. Point 25, above, asks for
+    Alt+F2 among the reserved chords; this asks for the shell's surfaces as focus. Point 27,
+    above, asks the same packages for a way to name an element again in the desktop contracts'
+    element indexes, which a stable `ElementInfo` identity would also serve. Asked of WP5 and WP0, before `Focus` is filled
+    on Linux: what focus inside the compositor's own application maps to (`SecureDesktop` or
+    `ExcludedWindow`), and `ElementInfo` fields for a read-only state and a stable identity, or
+    a Linux source named for each beside #240. Until then focus in a shell prompt reads on Linux
+    as an ordinary field, and a field that turns read-only cannot be told through `ElementInfo`.
+33. **What Linux can serve of `apps_office` and `apps_explorer`** (WP6). `tools/apps`, which #242
+    (`wp6/resolve-timecode`, draft) pins as it stands, names `OfficeOp`'s ops for products Linux
+    does not run, `WordSelection` and `ExcelActiveCell` ("Word and Excel over COM"), and
+    `ExplorerOp`'s `Selection` and `OpenFolder` for File Explorer
+    (`crates/eileen-contracts/src/tools/apps.rs:506-542`). On Linux the office documents are
+    LibreOffice's, which LINUX.md section 4 reaches through its own scripting bridge, so the two
+    ops would mean Writer's selection and Calc's active cell. The file manager's D-Bus interface,
+    `org.freedesktop.FileManager1`, has three methods, `ShowFolders`, `ShowItems` and
+    `ShowItemProperties` (its specification, read on 2026-12-18), and none reads a selection, so
+    `OpenFolder` has a route on Nautilus and `Selection` none over D-Bus; Nautilus's view may give
+    its selected rows over AT-SPI2, by name rather than path [inferred until measured on a
+    desktop]. Asked of WP6, before the pin merges, since a pinned contract changes only by
+    amendment: op names for what they read (a document's selection, a spreadsheet's active cell),
+    which a LibreOffice backend can serve, or a line on each op saying it is Windows' alone, so
+    that a Linux `AppHost` answers `Unavailable` with that reason. Until then no Linux `AppHost`
+    is planned past LINUX.md section 4's row.
 
 ## Surprises
 
@@ -2252,7 +2481,7 @@ paths is under #443, above, and the build guard under Still open.
 
 ## Decisions to record
 
-Eighteen proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
+Twenty proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
 whose last record on `main` is D96 (#433; WP10's own D80 came from #114, accepted under the
 owner's standing rule); D87 and D88 are not on `main`, since the owner's open #169, which
 conflicts with `main`, numbers its two records so, and `xtask/tidy/decisions.toml` holds both for
@@ -2606,13 +2835,16 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   `pipewire.conf`; #80, on `main` as d4945f2; #90, on `main` as aac5055; #123, on `main` as
   2fda2e9.
 
-### On Linux, the ipc sockets and run/ live under XDG_RUNTIME_DIR, and a job is a session until the cgroup scope
+### On Linux, the ipc sockets and token files live under XDG_RUNTIME_DIR, and a job is a session until the cgroup scope
 
-- Date: 2026-11-10
+- Date: 2026-11-10; narrowed on 2026-12-18 from all of `run/` to its token files
 - Status: proposed (by the assistant, for the owner to accept, change or strike)
-- Decision: On Linux the `ipc` module's sockets live in `$XDG_RUNTIME_DIR/eileen/` and BUILD.md
-  section 2.15's `run/` in `$XDG_RUNTIME_DIR/eileen/run/`, each folder the user's own with mode
-  0700, checked for owner and mode before a socket is bound or a token written. With
+- Decision: On Linux the `ipc` module's sockets and the guard's socket (section 2.15's `run\`
+  lists it) live in `$XDG_RUNTIME_DIR/eileen/` and BUILD.md section 2.15's token files, `run/bus.json` and `run/session.json`, in
+  `$XDG_RUNTIME_DIR/eileen/run/`, each folder the user's own with mode 0700, checked for owner
+  and mode before a socket is bound or a token written. The rest of `run/`, the sessions'
+  folders and `models.json`, stays at `<data_dir>/run/`, where `eileen-harness` writes it
+  (Findings for other packages, point 29). With
   `EILEEN_DATA_DIR` or `eileen run --data-dir` set both follow it, so the module takes its folder
   from the runtime and never reads the environment for it (Findings for other packages, point
   3); with no `XDG_RUNTIME_DIR` the `ipc` calls answer an error and fall back to no shared
@@ -2635,8 +2867,9 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   Ubuntu 24.04, 2026-11-10; L1 checks 26.04). Without the pidfd check, a same-user process could
   wait for an emptied session's number and take it with `setsid`.
 - Consequences: LINUX.md section 5's data folder table gains the row and its path classes the
-  folder, as `EileenData`. The runtime folder sits in memory under logind's size limit, so the
-  sessions' folders under `run/` stay small. A process that leaves its session loses every role
+  folder, as `EileenData`. The runtime folder sits in memory under logind's size limit, so only
+  the sockets and the token files go there: a session's scratch `cwd` and skill snapshot grow
+  with its job and hold no secret. A process that leaves its session loses every role
   and passes the "outside every Eileen job" checks, and so does a member that outlives its
   leader in another process group once the leader is reaped, and, with the scope, a process that
   moves itself out of it: BUILD.md section 7's open risk, cheaper on Linux, until v0.2's
@@ -2648,7 +2881,8 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   packages, point 3) the sockets do not follow `EILEEN_DATA_DIR`.
 - Source: LINUX.md section 5; the XDG Base Directory specification; unix(7), setsid(2),
   setpgid(2), proc_pid_stat(5) and the cgroup v2 documentation, read on 2026-11-10; BUILD.md
-  sections 2.12, 2.15 and 3.1; D86.
+  sections 2.5, 2.10, 2.12, 2.15 and 3.1; `eileen-harness`'s `session.rs`, `models.rs` and
+  `git.rs`, read on 2026-12-18; D86.
 
 ### Conformance suites in eileen-platform, and in the backends' tests until then
 
@@ -2676,14 +2910,15 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   run checks the suite against WP0's reference, so a case the fake breaks is a finding against the
   fake or the trait's doc, not a case to bend.
 - Consequences: Until the move, the Windows and macOS implementations cannot run the suites, and
-  the two `verdict.rs` copies stay equal by a test. A trait rule the docs leave open (CS3) has no
+  the three `verdict.rs` copies stay equal by tests. A trait rule the docs leave open (CS3) has no
   case until WP0 writes it down, but where the docs allow more than one answer, its case takes each
   (CS14: the thumbnail of an item that names no file, the path no file ever was included, is none
   or `NotFound`); a rule another doc of `eileen-platform` sets and the trait's doc does not
   repeat (`PlatformError::NotFound`, CS1) has its case, which cites that doc.
 - Source: #299 (`wp10/conformance-suites`), `wp10/conformance-machine`, #452
-  (`wp10/conformance-apps-recent`), `wp10/conformance-path-probe` and
-  `wp10/conformance-recent-thumbnail`; BUILD.md sections 3.4, 6.12 and 6.14; LINUX.md section 6.
+  (`wp10/conformance-apps-recent`), `wp10/conformance-path-probe`,
+  `wp10/conformance-recent-thumbnail` and `wp10/audio-endpoints-suite`; BUILD.md sections 3.4,
+  6.12 and 6.14; LINUX.md section 6.
 
 ### Display changes from the kernel's DRM uevents, and the monitor count as connected connectors
 
@@ -2780,6 +3015,184 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
 - Source: `wp10/shell-physical-activity`; BUILD.md sections 2.6 and 3.4; LINUX.md section 4;
   mutter 46's `src/backends/meta-idle-manager.c`, `src/backends/meta-idle-monitor.c` and
   `src/core/events.c`.
+
+### Apps that are not D-Bus activatable start as transient units of the user's service manager
+
+- Date: 2026-12-18
+- Status: proposed (by the assistant, for the owner to accept, change or strike)
+- Amends: LINUX.md section 4's `Apps` row, which had such an app start with `gio launch` through
+  `eileen_supervisor::user_launch`; and BUILD.md section 2.1 rule 1, which has
+  `desktop_launch_app`, `apps_open_url`, `apps_open_uri` and `apps_open_path` start every app
+  through `user_launch`, naming no system: accepting this needs an amendment there that names the
+  Linux route
+- Decision: `LinuxApps::launch` starts an app whose desktop entry is not `DBusActivatable=true` as
+  a transient service of the user's systemd manager (`StartTransientUnit` on
+  `org.freedesktop.systemd1`, on the session bus), named `app-<desktop file ID>@<random>.service`
+  as systemd's desktop convention names an app's service, in `app.slice`, with `Type=exec`,
+  `ExitType=cgroup`, `AddRef`, `CollectMode=inactive-or-failed` and no `Environment`. Its
+  `ExecStart` is the entry's `Exec` line, the field codes expanded for no files and the program
+  found in the session's `PATH`. The start job's `JobRemoved` says whether it started, and the
+  unit's `ExecMainPID` is the answer. An app that runs in a terminal stays `Unavailable`.
+- Why: The launch waited for WP0's `user_launch`, which BUILD.md section 2.1 describes in Windows
+  terms alone and section 6.2's phase B builds in that form alone (AUMID activation,
+  `ShellExecute`, breakaway), and section 3.1's table
+  gives `eileen-apps-linux` no `eileen-supervisor` edge, so the wait would not end. ab65bc-2 asks
+  that an app Eileen launches run outside every Eileen job with the user's normal environment: a
+  unit of the user's manager does both, and Eileen starts no process, as KDE's KIO does with its
+  `SystemdProcessRunner`. Firefox, Chrome, VS Code and LibreOffice, none D-Bus activatable, are
+  apps users name to example E2's "Open any app" (`desktop_launch_app`, W3), which needs
+  `Apps::launch` on Ubuntu.
+- Consequences: A session without a systemd user manager answers `Unavailable`. `ExitType` needs
+  systemd 250 or later; Ubuntu 24.04 has 255. The app gets no activation token, so Mutter may
+  leave its window unfocused, and a Snap's `snap run` moves the app into a scope of its own: both
+  are to be measured (Still open). Opening a file with such an app stays `Unavailable`, a
+  follow-up on the same route. Should the owner keep `user_launch` for Linux, the route moves into
+  it as it is.
+- Source: `wp10/apps-launch-systemd`; `crates/eileen-apps-linux/src/launch.rs`; systemd's
+  [Desktop Environment Integration](https://systemd.io/DESKTOP_ENVIRONMENTS/); KIO's
+  `src/gui/systemd/systemdprocessrunner.cpp`.
+
+### The audio-server client on Linux, and the crate that holds it
+
+- Date: 2026-12-18
+- Status: proposed (by the assistant, for the owner to accept, change or strike). It ends in one
+  recommendation, which the owner can answer yes or no.
+- Amends: `eileen-audio-linux`'s endpoints doc (`src/endpoints.rs`) and LINUX.md section 4's
+  `AudioEndpoints`, `SystemVolume` row, which leave the client to the owner's choice of crate
+- Needs: one client of the audio server, for six things in three processes. In the core and the
+  speech process, which both take `eileen-audio-linux` (section 3.1): `default_capture`, the
+  server's default source; `default_render_loopback` and `AudioFacts::loopback`, the default
+  sink's monitor, the far-end reference of section 2.2's echo cancellation; `endpoints`, each
+  sink and source with its mix rate and channels and an `EndpointForm` and `EndpointBus` mapped
+  from the device's form factor and bus (`device.form_factor` and `device.bus` in the PulseAudio
+  protocol); and `watch_endpoints`, from the server's events for sinks, sources and its
+  defaults. In the desktop process (`eileen-desktop-linux`): `SystemVolume`, the default sink's
+  volume and mute; and `Grounding::mic_in_use_elsewhere`, another client's capture from a source
+  that is not a monitor, which #94 answers `Unavailable` with a doc that names
+  `eileen-audio-linux` as its reader. Beside them, `eileen-audio`'s `AudioSource` and `AudioSink`
+  need capture, playback and monitor streams on Linux (`crates/eileen-audio/src/stream.rs`),
+  whose production streams are cpal's, under its Windows target table alone.
+- Options, each held to section 2.1's rule 2 (every call to another process has a deadline) and
+  to the bridge's rules (zbus keeps the runtime's two blocking threads, and what is not D-Bus
+  stays off the bridge's thread, section 3.1's note on the `-linux` crates):
+  1. Eileen's own client of the PulseAudio native protocol, on tokio's `UnixStream`, at
+     `$PULSE_SERVER` when it names a `unix:` path, else `$XDG_RUNTIME_DIR/pulse/native`, which
+     `pipewire-pulse` serves on Ubuntu (LINUX.md section 3, inferred there). No new external crate:
+     tokio's `net` feature is in the workspace's set, and the D-Bus clients that replaced
+     `ashpd` and `atspi` added none either (the record above). It serves all six:
+     `GET_SERVER_INFO` for the defaults; the sink and source lists, with each device's
+     properties and each sink's monitor source; `SUBSCRIBE` and its events; the sink's volume
+     and mute (`SET_SINK_VOLUME`, `SET_SINK_MUTE`); and the list of source outputs for other
+     clients' capture, Eileen's own left out by process. It can carry PCM too: record streams on
+     the default source and on the monitor, and a playback stream on the default sink, whose
+     audio comes on the socket when the client offers no shared memory in its `AUTH`, so nothing
+     is mapped and the crate keeps no `unsafe` code; each stream takes a connection of its own,
+     read and written on its audio thread. Deadlines: each request carries a tag and waits for
+     its reply within the caller's deadline, the connect, `AUTH` and `SET_CLIENT_NAME` included,
+     since a Unix socket's connect can wait on a full backlog with no end, as zbus's does
+     (Surprises); a reply that comes late is dropped by its tag. Threads: a named thread of its
+     own with a current-thread runtime, one per process, as the bridge is, and each stream's
+     audio thread. Ducking: the client writes every property of Eileen's streams, so none
+     declares a `media.role` (`set_communications_ducking` in `endpoints.rs`). Its packet and
+     tagstruct parser reads other apps' text (client names, stream properties), so it is a fuzz
+     target, with a row in section 4.7's table.
+  2. The `pipewire` binding, 0.10.1 (MIT, released 2026-08-19), over libpipewire: the defaults
+     from the `default` metadata, sinks, sources and their devices' properties from the
+     registry, a capture stream on the default sink for the monitor, volume and mute from the
+     sink's properties, and other clients' capture streams as nodes [inferred, none of it
+     measured]. Its streams carry PCM, and the ScreenCast portal's video for `Capture` too,
+     which neither other option can. It builds against libpipewire's headers with `pkg-config`
+     and `clang` (`libpipewire-0.3-dev`, LINUX.md section 9) in every Linux CI job and on every
+     developer machine, so section 11's setup without `sudo` no longer builds it. Deadlines: a
+     caller waits on a channel from its loop within the deadline, and a daemon that hangs holds
+     the loop's thread, which is then abandoned as a hung file read's thread is. Threads: its
+     loop and its objects stay on a named thread of their own, and libpipewire starts its data
+     threads itself [inferred], outside `spawn_named` and the `RealtimeKit` tickets of
+     `register_audio_thread`. Ducking: Eileen sets its streams' properties. It is a native
+     library in the core and speech processes, which loads PipeWire's plug-ins there, and
+     section 4.1 neither pins it nor lists it in the native table.
+  3. The `pulseaudio` crate, 0.3.2 (MIT, released 2026-10-16; seven releases since 2023-12-29,
+     all by one publisher; "A native rust implementation of the PulseAudio protocol"), pure
+     Rust: option 1's client, written by someone else. It depends on `bitflags` 2, `byteorder` 1,
+     `enum-primitive-derive` 0.3, `futures` 0.3, `log` 0.4, `mio` 1 (with `os-ext`,
+     `os-poll` and `net`), `num-traits` 0.2 and `thiserror` 1, and on tokio only for its
+     tests; all but `enum-primitive-derive` are in the lock already (`thiserror` 1.0.69
+     beside the workspace's 2.0.21). It serves what option 1 serves, PCM included [inferred
+     from its description; its API was not read], and cpal 0.18.2 takes it, beside `pipewire`
+     0.10, as an optional dependency under its Linux target. Deadlines and threads: it runs on
+     `mio`, not tokio, so its calls run on a thread of their own, waited for within the
+     caller's deadline and abandoned past it; whether a call takes a timeout of its own was not
+     read. It logs through `log`, not `tracing`. Ducking: as option 1, if it leaves a stream's
+     properties to its caller [inferred]. Section 4.1 does not pin it.
+
+  With any of them, cpal through ALSA, which PipeWire serves (`pipewire-alsa`), stays WP4's
+  option for capture and playback: cpal 0.18.2 takes `alsa` 0.11 on Linux whatever its features
+  (LINUX.md section 11), and section 4.1 allows cpal under Windows target tables only. The
+  monitor is the audio server's to give, not ALSA's [inferred], so echo cancellation's reference
+  comes through the chosen client either way.
+- Where it lives: section 3.1 gives `eileen-audio-linux` and `eileen-desktop-linux` the same
+  dependencies, `platform, contracts, stdx, trace, dbus-linux`, so neither may take the other,
+  and `eileen-dbus-linux` holds the D-Bus helpers (its row, and the note after the table). Three
+  homes:
+  1. a new crate, `eileen-audioserver-linux` (lib, Linux, the core, speech and desktop
+     processes, unsafe forbidden, WP10, on `platform`, `contracts`, `stdx` and `trace`), which
+     `eileen-audio-linux` and `eileen-desktop-linux` take: a row in section 3.1,
+     `audioserver-linux` in those two rows, and a sentence in the note; like
+     `eileen-dbus-linux`, it has no Windows twin;
+  2. `eileen-dbus-linux`, by widening its note: no row changes, but the crate stops being the
+     D-Bus helpers, every `-linux` crate builds the client, and its crate doc is at check 1's
+     80 lines;
+  3. an edge from `eileen-desktop-linux` to `eileen-audio-linux`: one row changes, and
+     `eileen-audio-linux`'s processes gain the desktop, but the desktop process then links the
+     `RealtimeKit` client it never calls, where `eileen-desktop-win` takes no audio crate.
+- Amendments each option needs, beside its home's row or note in section 3.1. Option 1: no pin
+  (tokio is pinned with `net`), a row in section 4.7 for its parser's fuzz target, and
+  `pipewire-pulse` in the desktop lane, in `APT_PACKAGES` (`.github/workflows/linux-desktop.yml`)
+  and started after WirePlumber in `.github/linux-desktop/session.sh`, an amendment by #83's
+  route. Option 2: a pin in section 4.1 and a Linux row in its native table, with check 15;
+  `libpipewire-0.3-dev`, `pkg-config` and `clang` in `ci.yml`'s `logic-linux` (WP0's) and in
+  the desktop lane; no row in section 4.7, since libpipewire does the parsing. Option 3: a pin in
+  section 4.1 (0.3.2 is past the 14-day rule), `pipewire-pulse` in the desktop lane as for
+  option 1, and no row in section 4.7 for a parser that is not Eileen's.
+- Decision (recommended, for the owner's yes or no): option 1, Eileen's own client of the
+  PulseAudio protocol on tokio, in a new crate, `eileen-audioserver-linux`, which
+  `eileen-audio-linux` and `eileen-desktop-linux` take; through amendments that add its row to
+  section 3.1, `audioserver-linux` to those two rows and a sentence to the note, a row to section
+  4.7 for its parser's fuzz target, no pin to section 4.1, and `pipewire-pulse` to the desktop
+  lane's `APT_PACKAGES` and `session.sh`.
+- Why: It needs no native library in the core and speech processes and no new external crate, and it
+  keeps the deadlines, threads and error rules of WP10's other clients, as the record "D-Bus clients
+  of Eileen's own" did for the portals, the tray and AT-SPI2. The part of the protocol the six needs
+  use is small and stable: one handshake, the server's information, three lists, one subscription
+  and two setters, at protocol version 35; WSLg's PulseAudio 17.0 answered all but the setters on
+  this machine to a scratch client of about 80 lines (Measured). PulseAudio and `pipewire-pulse`
+  serve the same protocol, so one client covers Ubuntu and a desktop still on PulseAudio. It can
+  carry PCM without shared memory, so WP4 has a stream path on Linux with no native library, beside
+  cpal. Option 3 saves writing the codec but brings an unpinned crate with a reactor of its own,
+  deadlines of its own and logs outside `tracing`; it is the fallback, in the same home, if the
+  owner would rather not keep a codec. Option 2 is PipeWire's own graph, and `Capture` needs
+  PipeWire in the desktop process for the ScreenCast stream whatever is chosen here (LINUX.md
+  section 4), but in the always-on core it brings a C library that loads plug-ins and starts threads
+  of its own, and build packages that need `sudo` on every Linux job and machine. The new crate is
+  the home because three processes' crates share the client and it is not D-Bus.
+- Consequences: Until the owner answers, the default endpoints answer `Unavailable`, `SystemVolume`
+  is not built, and #94 answers `Unavailable` for the microphone. On yes: the amendments first; then
+  the crate, with the codec, its fuzz target and a fake server on a Unix socket for the tests, as
+  the private bus is for D-Bus; then `LinuxAudioEndpoints`' defaults, list and watch; then
+  `SystemVolume` and the microphone check in `eileen-desktop-linux`. The streams wait for WP4's
+  choice between cpal and the client. The codec is Eileen's to keep current with the protocol, as
+  the D-Bus clients are with their specifications. The volume reads as a percent of the server's
+  normal volume, capped at 100. Where the server asks for a cookie, the client sends the user's as
+  libpulse does (`PULSE_COOKIE`, then `~/.config/pulse/cookie`) and never logs it: WSLg's
+  `pulse/native` socket refused a cookie of zeros, while the socket `PULSE_SERVER` names took it
+  (Measured), and whether `pipewire-pulse` checks one is to measure on 26.04. A desktop with neither
+  `pipewire-pulse` nor PulseAudio has no default endpoints, as one without rtkit has no real-time
+  threads.
+- Source: `wp10/audio-server-proposal`; `crates/eileen-audio-linux/src/endpoints.rs`;
+  `crates/eileen-platform/src/audio.rs` and `desktop.rs`; `crates/eileen-audio`'s `stream.rs`
+  and `Cargo.toml`; #94's `grounding.rs`; BUILD.md sections 2.1, 3.1, 4.1 and 4.7; LINUX.md
+  sections 3, 4, 9 and 11; crates.io's API for `pulseaudio` and `pipewire` and for cpal 0.18.2's
+  dependencies, read on 2026-12-18; WSLg's PulseAudio, measured on 2026-12-18 (Measured).
 
 ## Owner direction to record
 
@@ -2925,6 +3338,18 @@ Measured so far, each where it is recorded:
   moves the file's modification time by one second it calls them invalid, as the crate does.
   `gio info`'s `uri` of files with each of ASCII's reserved and unreserved marks in their names
   gave `recent::uri`'s test vectors.
+- For `wp10/audio-server-proposal`, on this WSL2 machine (WSLg 1.0.73.2) on 2026-12-18: WSLg's
+  audio server is PulseAudio itself, not `pipewire-pulse`, so this measures the protocol, not
+  Ubuntu's server, which is to measure on 26.04. A scratch client of about 80 lines, in Node on
+  the socket alone, sent `AUTH` at protocol version 35 with a cookie of 256 zero bytes (no cookie
+  file read), `SET_CLIENT_NAME`, `GET_SERVER_INFO`, the sink, source and source output lists, and
+  `SUBSCRIBE` for sinks, sources, source outputs and the server. At `/mnt/wslg/PulseServer`, the
+  socket `PULSE_SERVER` names, each had its reply: version 35, with no shared memory offered or
+  given; the server `pulseaudio` `17.0-25-gc3305`; default sink `RDPSink` and default source
+  `RDPSource`; the sink's monitor `RDPSink.monitor`, listed among the sources with
+  `device.class` `monitor`; neither device has `device.form_factor` or `device.bus` (their
+  `device.class` is `abstract`); no source output. At `$XDG_RUNTIME_DIR/pulse/native`
+  (`/mnt/wslg/runtime-dir/pulse/native`) the same `AUTH` had error 1, access denied.
 
 Not yet verified:
 
@@ -2950,6 +3375,11 @@ Not yet verified:
   registered with RealtimeKit, with `chrt -p` (#90), and one made `SCHED_FIFO` before it
   registers, which keeps its policy and priority (`wp10/rtkit-realtime-threads`), and one made
   `SCHED_FIFO` after it registers, which its ticket leaves as it is (`wp10/rtkit-revert-policy`).
+- `pipewire-pulse` on Ubuntu 26.04, for the audio-server proposal (Decisions to record): that it
+  answers the handshake, lists, events and setters the proposal uses at
+  `$XDG_RUNTIME_DIR/pulse/native`, whether it checks the cookie, which form factor and bus it
+  gives real devices, that its source outputs include native PipeWire clients' capture, and
+  whether it gives a stream that declares no `media.role` one.
 - The points of LINUX.md section 5's `ipc` and `PathProbe` plan marked [inferred], which their
   pull requests test first, among them: that the kernel frees a PID number only when no task
   holds it as a PID, a process group or a session, on which the jobs-by-session check rests;
@@ -2967,6 +3397,17 @@ Not yet verified:
   socket tests pass on Ubuntu 24.04 under WSL2 (kernel 6.18). So is that a `/proc/<pid>`
   descriptor fails once its process is reaped: `wp10/ipc-linux-callers`' test
   `a_peer_that_ends_is_gone_from_its_descriptor` reads through one after the reap, there.
+- The points of Findings for other packages 30 to 33 marked [inferred] (point 29's, logind's
+  limit, is in the bullet above), each to measure on Ubuntu 26.04's desktop: that a desktop
+  session's `PATH`, which an autostarted Eileen and so its workers inherit, has what
+  `~/.profile` adds and not what `~/.bashrc` adds, since Ubuntu's skeleton `~/.bashrc` returns
+  at once in a shell that is not interactive and its `~/.profile` puts `~/.local/bin` on `PATH`
+  when the folder exists (both read in this machine's `/etc/skel` on 2026-12-18), so nvm's
+  folder, and a `~/.bashrc` line such as the `. "$HOME/.cargo/env"` that LINUX.md section 11's
+  rustup step (`--no-modify-path`) suggests, reach no worker; that a fresh Ubuntu desktop has no
+  `cc`; where npm's `claude` link lies, and what it leads to, under nvm and under a user prefix;
+  that GNOME Shell's prompts show in AT-SPI2 as fields of `gnome-shell`; and whether Nautilus's
+  view gives its selection over AT-SPI2.
 
 ## Outcome
 
