@@ -9,7 +9,7 @@
 //! zbus answers `Properties.GetAll` for it, which rtkit 0.13 does not, so the fake counts the
 //! reads that come that way.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -180,6 +180,20 @@ impl FakeRtkit {
             Some(Scheduled::Nice(nice)) => Ok(nice),
             Some(Scheduled::Realtime(_)) | None => thread.nice(),
         }
+    }
+
+    /// The threads the fake has raised and not put back: each real-time, or at a negative nice
+    /// level, as a grant or the fallback leaves it. A revert ends either, at the thread's own nice
+    /// level, which a test's thread cannot make negative without privilege.
+    pub(super) fn raised(&self) -> BTreeSet<u64> {
+        let records = self.records.lock().unwrap();
+        let raised = records.iter().filter_map(|(&thread, record)| match record.now {
+            Scheduled::Realtime(_) => Some(thread),
+            Scheduled::Nice(nice) => (nice < 0).then_some(thread),
+        });
+        let raised = raised.collect();
+        drop(records);
+        raised
     }
 
     /// rtkit 0.14's garbage collection, at the start of each call to its object: it forgets the
