@@ -40,7 +40,8 @@ recorded here with its evidence when it holds:
   `MachineProbe` and `PathProbe` give the verdicts their tests expect, many unchecked where the
   lane lacks a step (Acceptance records, below, with their runs); the lane runs CI's
   `RecentSources` stage again, which does not count as the real service: that waits for an app
-  there that records openings through GTK's recent manager. `SecretStore` (#111) has none yet.
+  there that records openings through GTK's recent manager. `SecretStore`'s suite runs on its
+  fake alone (`wp10/secret-store-suite`), since nothing serves the trait on Linux until #111.
 - **L2.** S1-L on Ubuntu 26.04: the real microphone and speakers, mute and tray, one fast-path
   command, one barge-in, one brain answer and one Claude job, with latencies recorded.
 - **L3.** LINUX.md section 7 names its builds (`.deb`, then Flatpak; the Linux fleet; the Linux
@@ -468,13 +469,79 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   fast as the kernel copied, all of it; the message is 2 MiB, about ten times a socket's default
   send buffer, and the next call writes its rest within a deadline of 20 s. Each passed 1,000 runs
   with every core of this machine busy. It advances none of BUILD.md 6.12's acceptance items.
+- `wp10/largest-process-tie` (fix): `LinuxSystemMemory`'s largest process is chosen apart from
+  the `/proc` read, by `largest_outside` over the parsed statuses: the most `VmRSS` outside
+  Eileen's tree, a status with no `VmRSS` (a kernel thread's) skipped, and a tie to the lower pid,
+  as `eileen-shell-mac`'s `largest_outside` (#406) gives it, where `max_by_key` over the pids in
+  ascending order gave it to the highest. Linux's answer was deterministic before, so no sample
+  was wrong; the two OSes now agree. It needs no guard for a process that is its own parent, as
+  the macOS scan has: `/proc` never lists pid 0, and the walk adds each pid to the tree once. No
+  fixture holds a tie (`intel-hybrid-laptop.tree`'s `VmRSS` lines all differ), so the fixture
+  sample and the `SystemMemory` suite's fixture stage name the same processes. Unit tests on
+  plain data, named as the macOS crate's are:
+  `eileen-shell-linux::pressure::tests::a_tie_goes_to_the_lower_pid_and_nothing_left_is_none`,
+  `eileen_and_everything_it_started_are_left_out` (Eileen itself the biggest, a grandchild and a
+  wrapped pid among them) and
+  `a_status_with_no_vmrss_is_skipped`. It advances none of BUILD.md 6.12's acceptance items, and
+  keeps acceptance 1's fixture sample
+  (`eileen-shell-linux::it::memory::a_sample_reads_available_memory_headroom_paging_and_the_largest_other_process`)
+  passing unchanged.
+- `wp10/identity-suite` (feature): the conformance suite of `MachineIdentity`, the one trait Linux
+  serves with no suite, whose Linux form is WP0's `FileMachineIdentity` (#73, D74): two cases from
+  the trait's doc, every read the same id, and a store that cannot be read an error, never `None`,
+  which would change the machine hash silently. `FakeMachineIdentity` keeps the first and leaves
+  the second unchecked, since it has no error to answer (CS17); `FileMachineIdentity`, over
+  machine-id files under a root of each test's own, keeps both, a folder at `etc/machine-id`
+  failing the read with `IsADirectory`, root's too, and two Linux properties of it that are no
+  rules of the trait are checked beside them: an id comes back in `normalise_os_id`'s form, and
+  no usable id (`uninitialized`, empty, all zeros, both files missing) answers `Ok(None)`. A live
+  test reads this machine's id, normalised and the same on a second read, never showing it, and
+  passes where neither file exists; another builds `FileMachineIdentity`, `LinuxSystemMemory` and
+  `LinuxMachineProbe` each into an `Arc<dyn Trait>`, as `eileen-shell-mac`'s
+  `each_serves_its_trait` does. It finds no bug, records CS17 and advances BUILD.md 6.12
+  acceptance 2, which stays partial (Acceptance records, below).
+- `wp10/secret-store-suite` (feature): the conformance suite of `SecretStore`
+  (`tests/conformance/secret_store.rs` in `eileen-shell-linux`, on a `SecretStage`), ten cases
+  from the trait's docs (a value set is got back, `set` replaces it, each name keeps its own,
+  `delete` removes it, a missing name gives none and removing one is no error), from BUILD.md
+  section 2.12's rule that a secret is never in a log (no span or event holds it, nor the store's
+  `Debug`, nor an error it answers while its service refuses) and from section 2.1 rule 2 (each
+  call answers `DeadlineExceeded` by its deadline while the service hangs). On `FakeSecretStore`,
+  the one stage for now, 8 are kept and the refused call (CS18) and the hung service are
+  unchecked, since the fake calls no service; each case reported `Broken` on a scratch store that
+  broke its rule. `LinuxSecretStore` is the draft #111's, which gains the suite's Linux stage
+  (`tests/it/conformance/secret_store/linux.rs`, over its fake Secret Service) when it next merges
+  `main`. `secrecy` joins the crate's dev-dependencies, for `ExposeSecret`. It advances BUILD.md
+  6.12 acceptance 2, which stays partial (Acceptance records, below), and narrows the open item
+  of `SecretStore`'s suite to its Linux stage.
+- `wp10/shell-physical-activity` (feature): `LinuxShell::watch_input` sends `PhysicalActivity`
+  from GNOME's idle monitor, `org.gnome.Mutter.IdleMonitor`. Each watch the shortcuts holder
+  takes starts a follower on a session connection of its own that keeps one user-active watch
+  there, sends one activity for each firing of it and adds the next 500 ms later
+  (`ACTIVITY_PAUSE`), since Mutter fires a user-active watch at the next input event and one
+  added at once would fire at nearly every event (Surprises). It follows the name's owner, so a
+  GNOME Shell that restarts or is replaced gets a new watch at once; it removes its watch when the
+  subscription drops; and where nothing owns the name, as on KDE Plasma or weston, the dictation
+  key works alone and the follower logs why once. Every call is bounded by the connection's
+  method timeout, and an owner that refuses a watch or does not answer is asked again after
+  `ACTIVITY_PAUSE`, the wait doubling up to 4 s, with each loss of the watch logged once, since
+  the core reads no activity as an idle user. The key's edges and the activity share the watch's
+  channel, so the watch still ends with the holder. Mutter counts virtual devices' input as
+  activity too (Findings for other packages). The `ShellHost` suite's physical activity case is
+  kept on CI's stage, over a fake idle monitor on the private bus, and stays unchecked on the
+  desktop lane's, which lacks the portal's `GlobalShortcuts` and whose weston serves no idle
+  monitor. It advances BUILD.md 6.12 acceptance 2
+  (`eileen-shell-linux::it::conformance::linux::watch_input_takes_physical_activity`, and
+  `eileen-shell-linux::it::shell_activity::each_firing_sends_one_activity_and_the_next_watch_comes_a_pause_later`
+  with the four other `it::shell_activity` tests and the `host::activity` unit tests); it closes
+  none.
 - `wp10/neutral-crate-findings` (docs): this file's open pull requests as GitHub lists them on
-  2026-12-18, with #460, #505 and #508 merged and #111 on zbus 6, and what a read of other
-  packages' neutral crates on `main` at 37c1f94 finds Linux lacks there, each with what it asks
-  of whom: the runtime's `qualify` and `classify` (with #443 above), findings 21 to 27 (the
-  brain's allowlist, the audio boost, `open.rs`'s Windows lists, crash capture, the desktop
-  server's categories and chords, the machine profile's opens, the desktop contracts' bare
-  element indexes),
+  2026-12-18, with #460, #505, #508, #510, #511, #513 and #514 merged and #111 on zbus 6, and
+  what a read of other packages' neutral crates on `main` at 37c1f94 finds Linux lacks there,
+  each with what it asks of whom: the runtime's `qualify` and `classify` (with #443 above),
+  findings 21 to 27 (the brain's allowlist, the audio boost, `open.rs`'s Windows lists, crash
+  capture, the desktop server's categories and chords, the machine profile's opens, the desktop
+  contracts' bare element indexes),
   CS19 and CS20, and the build guard's Linux gaps under Still open; LINUX.md's `PathProbe` row
   names #460 and every method as built. It advances none of BUILD.md 6.12's acceptance items.
 
@@ -654,10 +721,11 @@ is WP10's work; each item says what it changes for WP10's files or plans:
   `core_io`, `desktop`, `ids`, `jobs`, `machine`, `ports` and `tools`); `eileen-platform` is as
   37c42dc had it.
 - #374, #396 and #406 (WP13's, as 1b75651, 790acbb and 72b569f): `eileen-shell-mac`, which serves
-  `SystemMemory`, the machine id and `MachineProbe` on macOS as `eileen-shell-linux` does on
-  Linux, and which nothing calls yet. It runs none of the conformance suites, which live in the
-  `-linux` crates' tests until CS4's amendment moves them into `eileen-platform` (Decisions to
-  record).
+  `SystemMemory`, the machine id and `MachineProbe` on macOS, and which nothing calls yet. On
+  Linux `eileen-shell-linux` serves the first and the last; Linux's machine id is
+  `FileMachineIdentity` in `eileen-platform` (#73, D74), which `eileen-shell-linux` does not
+  serve. It runs none of the conformance suites, which live in the `-linux` crates' tests until
+  CS4's amendment moves them into `eileen-platform` (Decisions to record).
 
 Open on 2026-12-18, as GitHub lists them that day, with what each waits for and whose call it is.
 None has a review yet. Since #258 a pull request into `main` merges through Mergify's queue, which
@@ -666,8 +734,11 @@ it: those below that conflict with `main` need `main` merged in first. D91 gives
 review time to WP12 first. Of the pull requests the list of 2026-12-13 named, #196, #198, #200,
 #202 and #203 have merged (their lines above), #201 closed on 2026-12-13 for #307, and
 Dependabot's #166 and #207 on 2026-12-16; #290, opened since, closed on 2026-12-17 for #456;
-and #460 (`wp10/path-probe-handler`), opened since, merged on 2026-12-17 as 55ed3fa (its line
-above), as #508 (`wp10/steady-timing-tests`) did on 2026-12-18 as 37c1f94, the day it opened.
+#460 (`wp10/path-probe-handler`), opened since, merged on 2026-12-17 as 55ed3fa (its line
+above), as #508 (`wp10/steady-timing-tests`) did on 2026-12-18 as 37c1f94, the day it opened;
+and #510 (`wp10/largest-process-tie`), #511 (`wp10/identity-suite`), #513
+(`wp10/secret-store-suite`) and #514 (`wp10/shell-physical-activity`), opened on 2026-12-18 from
+`main` at 37c1f94, merged that day too (their lines above).
 
 - WP10's own, not in the merge queue:
   - #457 (`wp10/cli-wire-shell-linux`, draft, into `main`, which it conflicts with in this file):
@@ -678,18 +749,6 @@ above), as #508 (`wp10/steady-timing-tests`) did on 2026-12-18 as 37c1f94, the d
     builds on `main`, merged in at 55ed3fa (head 4dea253, whose CI run 50170330241 passed).
     AGENTS.md rule 8 makes it the owner's to review; the runtime's `run` still says it is not
     built, so nothing starts the shell on any OS until WP2 builds it.
-  - #510 (`wp10/largest-process-tie`, ready, into `main`, free of conflicts with it):
-    `LinuxSystemMemory` gives a tie for the largest process to the lower pid, as
-    `eileen-shell-mac` does, where it gave it to the higher; it builds on `main` at 37c1f94.
-  - #511 (`wp10/identity-suite`, ready, into `main`, free of conflicts with it): the conformance
-    suite of `MachineIdentity`, on `FakeMachineIdentity` and on WP0's `FileMachineIdentity`, which
-    serves it on Linux, with CS17 (Findings for other packages); it builds on `main` at 37c1f94.
-  - #513 (`wp10/secret-store-suite`, ready, into `main`, free of conflicts with it): the
-    conformance suite of `SecretStore`, on `FakeSecretStore` alone until #111 adds its Linux
-    stage, with CS18 (Findings for other packages); it builds on `main` at 37c1f94.
-  - #514 (`wp10/shell-physical-activity`, draft, into `main`, free of conflicts with it):
-    `LinuxShell::watch_input` sends `PhysicalActivity` from GNOME's idle monitor,
-    `org.gnome.Mutter.IdleMonitor`; it builds on `main` at 37c1f94.
   - #94 (`wp10/desktop-grounding`, draft, into `main`) and #112 (`wp10/desktop-automation`, draft,
     into #94's branch): `Grounding` and `Automation` on the AT-SPI2 client. Both came onto `main`
     and zbus 6.5.0 on 2026-12-17: #94 merged `main` at 2b764a1 and moved its own code to zbus 6
@@ -927,8 +986,16 @@ the user's later changes, on 2026-12-13. Still open:
   which the holder does not see, since it follows only those two backends' names beside
   `org.freedesktop.portal.Desktop`; a check of a backend's restart on a real desktop, where the
   new session's call is to start a backend that has gone again (read in the sources; the
-  private bus starts nothing); and `PhysicalActivity`, which `watch_input` never sends, since
-  no source of it is chosen yet.
+  private bus starts nothing).
+- Physical activity (`wp10/shell-physical-activity`): no source is chosen for a desktop without
+  GNOME's idle monitor, KDE Plasma's, a wlroots compositor's or weston's, where `watch_input`
+  reports the dictation key alone; on Ubuntu 24.04's GNOME 46, whose idle monitor is there,
+  `watch_input` is `Unavailable` for want of `GlobalShortcuts`, so no activity comes either; the
+  500 ms pause is chosen, not measured against BUILD.md section 2.6's idle times (5 s before a
+  lease is taken without asking, 2 s before a window comes forward), which an idle time read
+  from the activity overstates by up to a pause; Mutter counts virtual devices' input as
+  activity (Findings for other packages); and a check against a real GNOME desktop waits for the
+  attended Linux desktop scenarios (LINUX.md section 6).
 - The tray (#110, #122, `wp10/tray-watcher-retry`): the half second after which a registration
   counts as stalled and the retry waits are chosen, not measured: how long GNOME's
   `AppIndicator` extension takes to answer `RegisterStatusNotifierItem` at sign-in, and how
@@ -1019,10 +1086,11 @@ the user's later changes, on 2026-12-13. Still open:
   `wp10/bus-connect-bound` (`LinuxMedia`'s doc).
 - The conformance suites (#299): they live in the `-linux` crates' tests until WP0 takes them into
   `eileen-platform` (CS4 below); `ShellHost`'s case of a chord another app owns is unchecked on
-  every stage (CS15, CS16), and physical activity on both Linux stages, since `LinuxShell` has no
-  source of it; the lane's session runs no tray host and its portal backend no `GlobalShortcuts`,
-  so `set_tray`, `register_hotkey` and `watch_input` are checked against the private bus's fakes
-  alone (`wp10/conformance-shell-tray-autostart`), and a real desktop's check waits for the
+  every stage (CS15, CS16), and physical activity on the desktop lane's, whose weston serves no
+  idle monitor (kept on CI's since `wp10/shell-physical-activity`); the lane's session runs no
+  tray host and its portal backend no `GlobalShortcuts`, so `set_tray`, `register_hotkey` and
+  `watch_input` are checked against the private bus's fakes alone
+  (`wp10/conformance-shell-tray-autostart`), and a real desktop's check waits for the
   attended Linux desktop scenarios (LINUX.md section 6); the lane checks no display hold, since
   nothing in its session owns `org.freedesktop.ScreenSaver`; and the media unsubscribe case
   judges what a dropped subscription's sink took by the time a second subscriber had the change,
@@ -1114,9 +1182,12 @@ Not started yet:
   LINUX.md sections 5 and 7);
 - `Apps::main_window`, which answers `Unavailable` until L2 (`RecentSources::watch` and
   `thumbnail` are built, `wp10/recent-watch` and `wp10/recent-thumbnail`);
-- the conformance suite of `SecretStore` (which waits for the owner's answer on #111), beside
-  those of `MediaSessions`, `ShellHost`, `SystemMemory`, `MachineProbe`, `Apps`, `RecentSources`
-  and `PathProbe` (LINUX.md section 6; `PathProbe`'s since #479);
+- the Linux stage of `SecretStore`'s conformance suite, which runs on its fake alone since
+  `wp10/secret-store-suite` and comes with `LinuxSecretStore` (#111, which waits for the owner's
+  answer), as the suites of `MediaSessions`, `ShellHost`, `SystemMemory`, `MachineProbe`, `Apps`,
+  `RecentSources`, `PathProbe` and `MachineIdentity` run on theirs (LINUX.md section 6;
+  `PathProbe`'s since #479, `MachineIdentity`'s on `FileMachineIdentity` since
+  `wp10/identity-suite`);
 - the default audio endpoints, which wait for L2's audio-server client (the owner's choice of
   crate), and `SystemVolume` in `eileen-desktop-linux`;
 - wiring `eileen-desktop-linux` and `eileen-audio-linux` into their processes, which waits for
@@ -1170,17 +1241,19 @@ below).
   - Passes, against fake services in CI: every L1 backend but `SecretStore` runs its trait's
     conformance suite (LINUX.md section 6) in `logic-linux` (run 50107321285), over fake services
     on `eileen-dbus-linux`'s private bus, the crate's fixture machines or folders of the test's
-    own, and each suite also runs on `eileen-platform`'s fake, where what the fakes and the
-    traits' docs lack is WP0's or WP2's to settle (CS1 to CS16 and CS19, Findings for other
-    packages):
+    own, and each suite also runs on `eileen-platform`'s fake, `SecretStore`'s on that alone
+    (Missing, below), where what the fakes and the traits' docs lack is WP0's or WP2's to settle
+    (CS1 to CS20, Findings for other packages):
     - `MediaSessions` (#299, `eileen-apps-linux::it::mpris::conformance`): `LinuxMedia` keeps all
       7 cases; `FakeMediaSessions` keeps 6 and breaks one (CS1).
     - `ShellHost` (`eileen-shell-linux::it::conformance::linux`), its toasts, keep-awake and lock
       state since #299, and its tray, hotkeys, input watch and sign-in entry since #490, over the
-      private bus's `GlobalShortcuts` portal and tray watcher fakes and a scratch autostart
-      folder: `LinuxShell` keeps 14 of 16 cases, a chord another app owns (CS16) and physical
-      activity unchecked, none broken; `FakeShellHost` keeps 12, the hung tray host, another app's
-      chord and the two cases that press a hotkey's chord unchecked (the last three CS15).
+      private bus's `GlobalShortcuts` portal, idle monitor and tray watcher fakes and a scratch
+      autostart folder: `LinuxShell` keeps 15 of 16 cases, a chord another app owns (CS16)
+      unchecked, none broken, physical activity since `wp10/shell-physical-activity`
+      (`eileen-shell-linux::it::conformance::linux::watch_input_takes_physical_activity`);
+      `FakeShellHost` keeps 12, the hung tray host, another app's chord and the two cases that
+      press a hotkey's chord unchecked (the last three CS15).
     - `SystemMemory` and `MachineProbe` with the power facts (#458,
       `eileen-shell-linux::it::conformance::memory::linux` and
       `eileen-shell-linux::it::conformance::machine::linux`): `LinuxSystemMemory` and
@@ -1213,6 +1286,17 @@ below).
       folders of the stage's own in which it registers a file type as a desktop installs one.
       `FakePathProbe`, with Windows' paths, keeps 20, the two mount cases unchecked, since it
       answers by the path alone.
+    - `MachineIdentity` (`wp10/identity-suite`, the suite
+      `tests/conformance/machine_identity.rs` with its stages
+      `eileen-shell-linux::it::conformance::identity::fake` and
+      `eileen-shell-linux::it::conformance::identity::linux`), whose Linux form is WP0's
+      `FileMachineIdentity` (#73, D74), over machine-id files under a root of each test's own:
+      `FileMachineIdentity` keeps both cases, and the stage's two Linux properties of it, an id in
+      `normalise_os_id`'s form and `Ok(None)` for no usable id, hold; `FakeMachineIdentity` keeps
+      1 of 2, the unreadable store unchecked, since the fake has no error to answer (CS17). No
+      desktop lane stage runs it, since no test may change a machine's own machine-id files; the
+      live read of the runner's (`eileen-shell-linux::it::live::this_machine_has_one_id_in_normalised_form`)
+      runs in both lanes.
   - Passes, against the real services on Ubuntu 26.04.1, in the desktop lane:
     - `LinuxMedia` against mpv (5 of 7 kept, a player that quits and the record of its calls
       unchecked) and `LinuxShell`'s toasts, keep-awake and lock against notification-daemon,
@@ -1242,21 +1326,28 @@ below).
     lane also runs CI's `LinuxRecent` stage again, whose six thumbnail cases give one kept and
     five unchecked there, since no program on the lane writes the thumbnail cache; it does not
     count here, since no input of the session's reaches it.
-  - Missing: the suite of `SecretStore` (LINUX.md section 6, proposed) and `SecretStore` itself,
-    which nothing serves on Linux and which waits for the owner's answer on #111; the real-service
+  - Missing: `SecretStore` itself, which nothing serves on Linux and which waits for the owner's
+    answer on #111, and so its suite's Linux stage: since `wp10/secret-store-suite` the suite runs
+    on `FakeSecretStore` alone (`eileen-shell-linux::it::conformance::secret_store::fake`), which
+    keeps 8 of 10, the refused call (CS18) and the hung service unchecked; the real-service
     half of `RecentSources`, which waits for an app on the lane that records openings through
     GTK's recent manager and a program that writes the freedesktop thumbnail cache; `ShellHost`'s
     tray, hotkeys and input watch against a real desktop, which wait for the attended Linux
     desktop scenarios (LINUX.md section 6), its case of a chord another app owns on every stage
-    (CS15, CS16), and physical activity on Linux, which `LinuxShell` has no source of; the display
-    hold, which nothing in the lane's session owns; the launch case's pid step, unchecked where
-    the stage's app runs in the caller's process, as on both Linux stages; the case of
-    `Apps::main_window`, which answers `Unavailable` until L2; `PathProbe`'s hard link case,
-    broken on Linux until WP2 settles CS10, and the lane's cases that need a held read or a mount
-    of its own making; and the thumbnail held past its deadline, on every stage (CS13).
-  - Advanced by: #111 (draft) for `SecretStore`, which waits for the owner's answer. (#460,
-    which serves `handler` and turned its four `PathProbe` cases on, merged on 2026-12-17 as
-    55ed3fa; Passes, above, keeps them.)
+    (CS15, CS16), and physical activity against a real desktop, since the lane's weston serves no
+    `org.gnome.Mutter.IdleMonitor`; the display hold, which nothing in the lane's session owns;
+    the launch case's pid step, unchecked where the stage's app runs in the caller's process, as
+    on both Linux stages; the case of `Apps::main_window`, which answers `Unavailable` until L2;
+    `PathProbe`'s hard link case, broken on Linux until WP2 settles CS10, and the lane's cases
+    that need a held read or a mount of its own making; and the thumbnail held past its deadline,
+    on every stage (CS13).
+  - Advanced by: #111 (draft) for `SecretStore`, which waits for the owner's answer, and adds the
+    Linux stage of `SecretStore`'s suite when it next merges `main`. (#460, which serves
+    `handler` and turned its four `PathProbe` cases on, merged on 2026-12-17 as 55ed3fa; Passes,
+    above, keeps them. #513, `wp10/secret-store-suite`, the `SecretStore` suite on its fake, and
+    #514, `wp10/shell-physical-activity`, which sends physical activity and turned its
+    `ShellHost` case on, kept on CI's stage and unchecked on the desktop lane's, merged on
+    2026-12-18; Passes and Missing, above, keep them.)
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
   - Passes: nothing of the slice. On `main` are pieces of it, each tested in `logic-linux` (run
     50107321285) and none composed into a process yet: `register_audio_thread` through RealtimeKit (#90,
@@ -1562,15 +1653,14 @@ The `SystemMemory` and `MachineProbe` suites (`wp10/conformance-machine`) found 
 backend or a fake breaks: CS7 and CS8 are what the two traits' docs leave open, which the cases
 step around and cite. CS19 is a third such point, and CS20 one of the machine's identity, which
 no case can see; both are WP0's, from reading the neutral crates (`wp10/neutral-crate-findings`),
-and CS17 and CS18 are #511's and #513's. Whichever of this and #511 merges second moves CS20
-beside CS17, the other `MachineIdentity` point.
+and CS17 and CS18 are #511's and #513's. CS20 is with CS17, the other `MachineIdentity` point,
+below, since #511 merged first.
 
 | Finding | What the suites found | Suggested |
 |---|---|---|
 | CS7 | `MemoryPressure::paging_kb_s` is "the hard-fault paging rate over the last 30 s", but the runtime's sampler takes a sample every 5 s and averages its own 30 s windows from them (`eileen-runtime`'s `sampler`), and `LinuxSystemMemory` and `MacSystemMemory` give the rate since the sample before. And `paging_limit_kb_s`, "the effective `memory.max_paging_kb_s`", is the runtime's, which the sampler sets over whatever the implementation gave, though neither the field's doc nor `SystemMemory::sample`'s says so | `paging_kb_s`'s doc says what one sample covers, and `SystemMemory::sample`'s that `paging_limit_kb_s` is left to the runtime. Until then the paging case samples 30 s apart, where both readings agree, and no case checks the limit |
 | CS8 | `MachineFacts::degraded`, "The facts that could not be read: unknown, never reported as zero", sets no form for an entry and no value for the field it names: `LinuxMachineProbe` starts each entry with the fact's name ("commit limit: ...") and leaves the field 0. And `MachineProbe::load` takes no deadline, though its power state can wait on a battery's `status`, which runs the embedded controller's ACPI methods; `LinuxMachineProbe` bounds it at `eileen-dbus-linux`'s `DEFAULT_DEADLINE` itself | `degraded`'s doc says how an entry names its fact and what the field holds meanwhile; `load` takes the caller's `Deadline` as `facts` does, or its doc says the implementation bounds it. Until then the degraded case takes an entry to name a fact when it holds the fact's name, and no case holds `load` |
 | CS19 | `MachineProbe::load` is "CPU busy percent since the last call (`GetSystemTimes` deltas)", which leaves the first call's span open: `LinuxMachineProbe` gives the share since boot, from `/proc/stat`'s counters with nothing before them, and `MacMachineProbe` the share since the probe was made, since `MacMachineProbe::new` primes its ticks | The doc says what the first call covers: the time since the probe was made, as on macOS, which keeps a probe made long after boot from giving the boot's average as the load, or no reading at all. Until then the busy-share case makes a first call that the next counts from and judges the later ones alone, and the other load case judges the first only as a percent from 0 to 100 |
-| CS20 | `FileMachineIdentity` (`machine.rs`) answers the id in `etc/machine-id`, then in `var/lib/dbus/machine-id`, whatever the file is. Where `/etc` is read-only at boot and its `machine-id` empty, systemd bind-mounts a temporary file with the id over it ([machine-id(5)](https://man7.org/linux/man-pages/man5/machine-id.5.html)), on a memory file system such as tmpfs, and commits the id to disk only once `/etc` turns writable ([systemd-machine-id-commit.service(8)](https://man7.org/linux/man-pages/man8/systemd-machine-id-commit.service.8.html)). On an image whose `/etc` stays read-only, a stateless or kiosk image, the id is new at each boot unless systemd took it from a stable source, such as a virtual machine's DMI product UUID. `normalise_os_id` takes it as usable, so `machine_hash` changes at each boot and the fleet sees a new machine. #511's reads all come within one boot, so no case sees it | `FileMachineIdentity` takes an id read from an `etc/machine-id` that is a mount point of its own on a memory file system as none, so the hash falls back to the salt and the install id, which persist (a sandbox's bind mount of the host's file, as Flatpak makes, comes from the host's disk and stays usable); or the trait's doc says that a transient id counts as none, and each OS's form finds its own. Until then such a machine's hash changes at each boot |
 
 On `FakeSystemMemory`, which gives back the samples a test queues, the stage stands in for an OS
 and queues the sample its state gives, and on `FakeMachineProbe` it sets the load, the power state
@@ -1617,6 +1707,25 @@ CS9 (#466), CS10 to CS12 (#479) and CS13 and CS14 (#487).
 |---|---|---|
 | CS15 | `FakeShellHost` records each hotkey and gives a test no way to read one or to press its chord, and refuses only a chord registered through itself, so on the fake no case can show a hotkey heard, nor one refused for a chord another app owns. `ShellHost` itself hands no press to anyone: no method takes a sink for it (Still open, above), so a stage reads a press where its implementation reports it, `LinuxShell::with_events` on Linux | The fake takes a press of a chord from a test and reports the hotkey's id to a sink the test reads, and takes a chord as another app's; the trait says where a press goes. Until then the two hotkey cases and the input watch's case that presses a chord are unchecked on the fake, with `FIXME(CS15)` |
 | CS16 | `register_hotkey` "fails if another app owns the chord", which no Linux desktop lets it do: the `GlobalShortcuts` portal settles a clash in its dialog and tells the app nothing, so `LinuxShell` answers `Ok` (LINUX.md section 4) | The doc says that a desktop which settles a clash itself answers `Ok`, the user's choice reaching the implementation's own report of what is bound (`LinuxShellEvent::ShortcutsBound` on Linux). Until then the case is unchecked on both Linux stages, with `FIXME(CS16)` |
+
+The `MachineIdentity` suite (`wp10/identity-suite`) found no case that `FileMachineIdentity` or
+the fake breaks. CS17 is what the trait's doc and the fake leave the cases to step around, and is
+WP0's, whose trait, fake and `machine` module they are. CS20, from reading the neutral crates
+(`wp10/neutral-crate-findings`), is WP0's too, a transient id that no case can see:
+
+| Finding | What the suite found | Suggested |
+|---|---|---|
+| CS17 | `MachineIdentity::os_machine_id`'s doc, "The id, or `None` when the OS has no usable one", says neither what form an id takes nor which ids are unusable: `FileMachineIdentity` answers `normalise_os_id`'s form, 32 lower-case hex digits, and `None` for an `uninitialized`, empty or all-zero file and where both files are missing, and `MacMachineIdentity` the same form, and `None` for an all-zero UUID, but nothing asks it of another implementation. Nor does the doc say that a store that cannot be read is an error, never `None`, which would give the install-id-only hash and change the machine's hash silently; `FileMachineIdentity` answers an error there (`machine.rs`: "a real read failure, which the runtime reports instead of silently changing the machine's hash"), and `FakeMachineIdentity` has no error to answer, so neither the suite nor a caller's test can give it a read that fails | The doc says that an id comes in `normalise_os_id`'s form, that an id `normalise_os_id` rejects counts as none, and that a store that cannot be read answers an error, never `None`; the fake can be set to answer an error. Until then the unreadable store's case is unchecked on the fake, with `FIXME(CS17)`, and Linux's stage checks the form and the unusable ids as properties of `FileMachineIdentity`, not as the trait's rules |
+| CS20 | `FileMachineIdentity` (`machine.rs`) answers the id in `etc/machine-id`, then in `var/lib/dbus/machine-id`, whatever the file is. Where `/etc` is read-only at boot and its `machine-id` empty, systemd bind-mounts a temporary file with the id over it ([machine-id(5)](https://man7.org/linux/man-pages/man5/machine-id.5.html)), on a memory file system such as tmpfs, and commits the id to disk only once `/etc` turns writable ([systemd-machine-id-commit.service(8)](https://man7.org/linux/man-pages/man8/systemd-machine-id-commit.service.8.html)). On an image whose `/etc` stays read-only, a stateless or kiosk image, the id is new at each boot unless systemd took it from a stable source, such as a virtual machine's DMI product UUID. `normalise_os_id` takes it as usable, so `machine_hash` changes at each boot and the fleet sees a new machine. #511's reads all come within one boot, so no case sees it | `FileMachineIdentity` takes an id read from an `etc/machine-id` that is a mount point of its own on a memory file system as none, so the hash falls back to the salt and the install id, which persist (a sandbox's bind mount of the host's file, as Flatpak makes, comes from the host's disk and stays usable); or the trait's doc says that a transient id counts as none, and each OS's form finds its own. Until then such a machine's hash changes at each boot |
+
+The `SecretStore` suite (`wp10/secret-store-suite`) runs on `FakeSecretStore` alone, since no
+Linux store is on `main` (#111 builds one), and found no case the fake breaks. CS18 is what the
+trait's docs and the fake leave the cases to step around, WP0's; it takes the number after
+`wp10/identity-suite`'s CS17.
+
+| Finding | What the suite found | Suggested |
+|---|---|---|
+| CS18 | `SecretStore`'s docs do not say which names a store takes: `FakeSecretStore` stores under any string, the empty one included, and #111's `LinuxSecretStore` answers `Invalid` for an empty name or one holding U+0000, which no D-Bus string may hold. And `FakeSecretStore` never fails, with no way for a test to give it an error to answer, so no test on it can show what a caller is told by a store that refuses, as a locked keyring does | The trait's doc says which names every store takes, at least none empty and none holding U+0000, and that any other is `Invalid`; the fake refuses the same names, and takes from a test an error for its calls to answer. Until then no case asks for another name, and the refused call's case is unchecked on the fake, with `FIXME(CS18)` |
 
 For WP2, from building the Linux forms of the pipes on `main` (`wp10/ipc-linux-pipes`, D86),
 on the interface #213 and #438 merged with: what the code shows of the points above, and two
@@ -1731,11 +1840,38 @@ see to a model, as the tag block it drops does.
     is in its module doc, bounded at 256 characters because a Windows package's display name
     holds at most that many (the app manifest's `uap:VisualElements`).
 
+For WP13, from giving Linux's largest-process tie to the lower pid (`wp10/largest-process-tie`):
+`eileen-shell-mac`'s `eileen_and_everything_it_started_are_left_out` (`processes.rs`) gives
+`eileen` 300 MB, less than `Safari`'s 1500, so the test still passes if the scan counts Eileen's
+own pid and leaves out only its children. Linux's test of the same name had the same gap, found
+in review, and now gives `eileen` the most resident memory outside its tree.
+
+19. **Make Eileen the biggest in the macOS tree test.** Giving `eileen` more than `Safari` (say
+    2000 MB) makes that test fail when Eileen itself is counted. WP13's to change.
+
+For WP0, WP2 and WP5, from sending physical activity on Linux (`wp10/shell-physical-activity`):
+`ShellInputEvent::PhysicalActivity` is "The user moved a physical device", which Raw Input can
+tell on Windows, but its Linux source, GNOME's idle monitor, counts input from virtual devices as
+the user's. Mutter 46 passes over only Clutter's own synthetic events (`src/core/events.c`), so
+input through libei or the `RemoteDesktop` portal resets its idle time and fires its watches:
+another app's remote session, such as GNOME Remote Desktop or a screen-sharing tool given
+control, reaches the core as physical activity, and so would the desktop server's own input on
+Linux once it sends any, which BUILD.md section 2.6's rule 3 would read as the user taking over.
+Eileen sends no synthetic input on Linux yet, so nothing misreads it today. `LinuxShell`'s doc
+(Traps) and LINUX.md section 3 say so.
+
+20. **Activity that may come from a virtual device.** `PhysicalActivity`'s doc can say whether a
+    backend may report input it cannot tell from a device's, as Linux's must, or the event can
+    say which it could tell (`eileen-platform`, WP0's, by amendment). The core's idle times
+    (WP2's runtime feeds them) then know what they read, and the desktop server's stop on
+    physical input (section 2.6, WP5's, with its Linux backend WP10's) needs a source on Linux
+    that tells its own injected events apart, such as passing over the activity that comes
+    while it sends, before it rests on this one.
+
 From reading where Linux lags in other packages' neutral crates, on `main` at 37c1f94
 (`wp10/neutral-crate-findings`): seven more, each with what it asks of whom and what holds until
-then. Points 19 and 20 are left to `wp10/largest-process-tie` and `wp10/shell-physical-activity`,
-which each number theirs 19; the runtime's placing and classing of paths is under #443, above,
-and the build guard under Still open.
+then. Points 19 and 20, above, are #510's and #514's; the runtime's placing and classing of
+paths is under #443, above, and the build guard under Still open.
 
 21. **The brain's allowlist names Windows' variables alone** (WP3). `BRAIN_ALLOWLIST`
     (`eileen-harness`'s `session/env.rs`), the variables section 2.12 lets a session with no
@@ -2062,10 +2198,18 @@ and the build guard under Still open.
   a reader that keeps both, as the specification's merge rule allows, reads as `.c` being C or
   C++ alike. `handler` follows GLib where the specification is silent and refuses where the two
   disagree.
+- Mutter fires a user-active watch at the next input event, not only at a return from idleness:
+  mutter 46's `meta_idle_monitor_reset_idletime`, which every input event but Clutter's own
+  synthetic ones and pointer crossings calls, fires every user-active watch it holds, and a watch
+  is gone once it fires (`src/backends/meta-idle-monitor.c` and `src/core/events.c`, read on
+  2026-12-18). So it marks a return from idleness only when it is added once the user is idle, as
+  its doc's pairing with an idle watch has it; added again at once after each firing, it would
+  fire at nearly every event while the mouse moves, and `LinuxShell` waits `ACTIVITY_PAUSE`
+  (500 ms) before it adds the next (`wp10/shell-physical-activity`).
 
 ## Decisions to record
 
-Seventeen proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
+Eighteen proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
 whose last record on `main` is D96 (#433; WP10's own D80 came from #114, accepted under the
 owner's standing rule); D87 and D88 are not on `main`, since the owner's open #169, which
 conflicts with `main`, numbers its two records so, and `xtask/tidy/decisions.toml` holds both for
@@ -2560,6 +2704,39 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   once the call is sent, or in `Request::answer`'s wait, starts the same close as it drops.
 - Source: `wp10/open-portal-close`; `crates/eileen-dbus-linux/src/portal.rs`; xdg-desktop-portal
   1.21.1 and 1.18.4 (Surprises).
+
+### Physical activity from GNOME's idle monitor, at most once per pause
+
+- Date: 2026-12-18
+- Status: proposed (by the assistant, for the owner to accept, change or strike)
+- Amends: LINUX.md section 4's `ShellHost` rows, in which `watch_input` sent no
+  `PhysicalActivity`, since no source of it was chosen
+- Decision: `LinuxShell::watch_input` takes `PhysicalActivity` from GNOME's idle monitor, the
+  core monitor of `org.gnome.Mutter.IdleMonitor` on the session bus. Each watch keeps one
+  user-active watch there, on a session connection of its own, sends one `PhysicalActivity` for
+  each firing of it, and adds the next 500 ms later (`ACTIVITY_PAUSE`). It follows the name's
+  owner, adding a watch with each new one, and removes its watch when its subscription drops.
+  Where nothing owns the name the watch reports the dictation key alone and logs why once; it is
+  no error. An owner that refuses a watch or does not answer is asked again after the pause, the
+  wait doubling up to 4 s, and each loss of the watch is logged once.
+- Why: The trait's sink keeps "a timestamp of the last physical input", which the core's idle
+  times read (BUILD.md section 2.6: 5 s before a lease is taken without asking, 2 s before a
+  window comes forward), so activity has to keep coming while the user works, not only at a
+  return from idleness. Mutter fires a user-active watch at the next input event (Surprises), so
+  a watch added at once would cost a call and a signal for nearly every event; the pause holds
+  that to two a second while the user keeps going, and the first input after a longer stillness
+  still comes at once. The monitor is on every GNOME session's bus and counts every device with
+  no permission asked; reading the devices themselves (evdev) needs the `input` group, which
+  Eileen never asks for (LINUX.md section 3).
+- Consequences: The last activity can come up to a pause before the user's last input, so an
+  idle time read from it can run up to 500 ms long. KDE Plasma, wlroots compositors and weston
+  serve no idle monitor, and Ubuntu 24.04's GNOME 46 serves it but not `GlobalShortcuts`,
+  without which `watch_input` is `Unavailable`: neither gets activity. Mutter counts virtual
+  devices' input too, so the activity may not be physical (Findings for other packages, 20).
+  Each watch costs one session connection.
+- Source: `wp10/shell-physical-activity`; BUILD.md sections 2.6 and 3.4; LINUX.md section 4;
+  mutter 46's `src/backends/meta-idle-manager.c`, `src/backends/meta-idle-monitor.c` and
+  `src/core/events.c`.
 
 ## Owner direction to record
 
