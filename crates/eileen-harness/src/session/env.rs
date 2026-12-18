@@ -48,7 +48,7 @@ pub const BRAIN_ALLOWLIST: [&str; 16] = [
 /// CLI keeps its sign-in, the user's names, the locale, the temporary folder, the XDG base
 /// folders and `PATH`. `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `DISPLAY`,
 /// `WAYLAND_DISPLAY` and `SSH_AUTH_SOCK` stay out: they would reach the user's sockets, Eileen's
-/// among them, the session bus, the display server and the SSH agent.
+/// among them, the session bus, the display servers and the SSH agent.
 pub const BRAIN_ALLOWLIST_UNIX: [&str; 12] = [
     "HOME",
     "USER",
