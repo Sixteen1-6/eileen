@@ -307,16 +307,18 @@ fn from_platform(app: &platform::AppEntry) -> AppEntry {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
     use std::time::Duration;
 
     use eileen_dbus_linux::Bridge;
     use eileen_dbus_linux::testing::PrivateBus;
     use eileen_platform::{Apps, PlatformError};
+    use tokio::time::Instant;
 
-    use super::LinuxApps;
-    use crate::Session;
+    use super::{LinuxApps, REQUEST_BUDGET};
     use crate::open::checks::CHECK_THREADS;
     use crate::open::checks::tests::Hangs;
+    use crate::{Session, index};
 
     #[test]
     fn the_calls_openers_share_one_cap_on_the_threads_hung_checks_hold() {
@@ -346,5 +348,65 @@ mod tests {
             "served once the hung checks return: checked, then the portal asked, which the \
              private bus lacks"
         );
+    }
+
+    /// A connection that owns the systemd manager's name on the private bus and serves nothing,
+    /// so a call to the manager is never answered. It ends inside its runtime's context, a
+    /// panicking test's included.
+    struct SilentManager {
+        runtime: tokio::runtime::Runtime,
+        connection: Option<zbus::Connection>,
+    }
+
+    impl SilentManager {
+        fn on(bus: &PrivateBus) -> Self {
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
+            let runtime = runtime.unwrap();
+            let builder = zbus::connection::Builder::address(bus.address());
+            let connection = runtime.block_on(builder.name("org.freedesktop.systemd1").build());
+            Self { runtime, connection: Some(connection.unwrap()) }
+        }
+    }
+
+    impl Drop for SilentManager {
+        fn drop(&mut self) {
+            let _context = self.runtime.enter();
+            self.connection = None;
+        }
+    }
+
+    #[test]
+    fn a_start_gets_only_what_the_trait_call_has_left_of_its_budget() {
+        // `called` stands for a trait call whose reads before the start, of the index and of
+        // `PATH`, took all of the budget but `LEFT`, as reads a hung mount holds can. A real
+        // wait: the start then waits `LEFT` for a manager that never answers. Given the budget
+        // afresh it would wait 5 s, so the upper bound leaves 2.5 s of slack for a slow machine.
+        const LEFT: Duration = Duration::from_millis(500);
+        let bus = PrivateBus::start();
+        let _manager = SilentManager::on(&bus);
+        let flatpak = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/session/var/lib/flatpak/exports/share");
+        let session = Session {
+            data_home: None,
+            cache_home: None,
+            data_dirs: vec![flatpak],
+            locales: Vec::new(),
+            desktops: Vec::new(),
+            path: Vec::new(),
+        };
+        let vlc = index(&session).into_iter().find(|entry| entry.id == "org.videolan.VLC.desktop");
+        let vlc = vlc.unwrap();
+        assert!(!vlc.dbus_activatable, "an app for the systemd manager's route");
+        let apps = LinuxApps::new(Bridge::on_private_bus(&bus).unwrap(), session);
+        let started = Instant::now();
+        let called = started.checked_sub(REQUEST_BUDGET - LEFT).unwrap();
+        assert_eq!(
+            apps.start_unit(vlc, called),
+            Err(PlatformError::DeadlineExceeded { call: "app start job" }),
+            "the manager never answered the start"
+        );
+        let waited = started.elapsed();
+        assert!(waited >= LEFT, "it waited what the call had left, not less: {waited:?}");
+        assert!(waited < LEFT * 6, "and not the whole budget afresh: {waited:?}");
     }
 }

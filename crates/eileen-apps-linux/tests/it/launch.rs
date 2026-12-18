@@ -14,14 +14,13 @@ use eileen_apps_linux::{LinuxApps, Session};
 use eileen_dbus_linux::Bridge;
 use eileen_dbus_linux::testing::{PrivateBus, round_trip};
 use eileen_platform::{AppEntry, Apps, PlatformError};
-use tokio::runtime::Handle;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 use tokio::time::Instant;
 use zbus::message::Header;
 use zbus::{OwnedObjectPath, OwnedVariant};
 
 use crate::apps::Fakes;
-use crate::open::{Scratch, one_blocking_thread};
+use crate::open::Scratch;
 
 /// The manager's names.
 const MANAGER: &str = "org.freedesktop.systemd1";
@@ -35,9 +34,6 @@ const UNIT_PATH: &str = "/org/freedesktop/systemd1/unit/app";
 const PID: u32 = 4242;
 /// What a launch's own deadline leaves of the bridge's: `REQUEST_BUDGET`, 5 s.
 const BUDGET: Duration = Duration::from_secs(5);
-/// How long a test holds the read pool's one thread: past `CLOSE_MARGIN`, the half second beyond
-/// the budget, and well inside the read's own 5.5 s bound.
-const HOLD: Duration = Duration::from_secs(3);
 
 /// How the fake ends a start job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,11 +176,6 @@ struct Stage {
 
 impl Stage {
     fn new(bus: &PrivateBus) -> Self {
-        Self::reading_on(bus, None)
-    }
-
-    /// The same, its reads of the index and of `PATH` run on `pool`'s blocking pool when given.
-    fn reading_on(bus: &PrivateBus, pool: Option<Handle>) -> Self {
         let (data, bin) = (Scratch::new(), Scratch::new());
         std::fs::create_dir_all(data.path().join("applications")).unwrap();
         let session = Session {
@@ -195,12 +186,7 @@ impl Stage {
             desktops: Vec::new(),
             path: vec![bin.path().to_owned()],
         };
-        let apps = LinuxApps::new(Bridge::on_private_bus(bus).unwrap(), session);
-        let apps = match pool {
-            Some(pool) => apps.reading_files_on(pool),
-            None => apps,
-        };
-        Self { apps, data, bin }
+        Self { apps: LinuxApps::new(Bridge::on_private_bus(bus).unwrap(), session), data, bin }
     }
 
     /// The desktop entry file `id`.
@@ -533,35 +519,4 @@ fn an_app_whose_entry_file_has_gone_since_the_index_is_not_found_and_is_not_star
     );
     // The fake records a call before it answers, so a call made would be here by now.
     assert!(seen.try_recv().is_err(), "the manager was asked nothing");
-}
-
-#[test]
-fn the_start_gets_what_the_read_before_it_leaves_of_the_budget() {
-    // A real wait, as when a manager never ends the job: the read of PATH waits behind a pool
-    // thread held for `HOLD`, as a hung mount would hold it, and the start then gets what is
-    // left of the budget, so the call ends at the budget. A start given the whole budget afresh
-    // would end `HOLD` later. The upper bound leaves `HOLD` of slack for a slow machine.
-    let pool = one_blocking_thread();
-    let bus = PrivateBus::start();
-    let mut fakes = Fakes::start();
-    let mut seen = manager(&mut fakes, &bus, Job::Silent);
-    let stage = Stage::reading_on(&bus, Some(pool.handle().clone()));
-    stage.program("tool");
-    let app = stage.install("org.example.Tool.desktop", "Name=Tool\nExec=tool");
-    let (holding, held) = oneshot::channel();
-    let _held = pool.spawn_blocking(move || {
-        let _ignored = holding.send(());
-        eileen_stdx::thread::sleep(HOLD);
-    });
-    assert_eq!(held.blocking_recv(), Ok(()), "the pool's thread held");
-    let started = Instant::now();
-    assert_eq!(
-        stage.apps.launch(&app),
-        Err(PlatformError::DeadlineExceeded { call: "app start job" }),
-        "the start's own deadline ended the wait for `JobRemoved`"
-    );
-    let waited = started.elapsed();
-    assert!(waited >= BUDGET, "it waited its whole budget, not less: {waited:?}");
-    assert!(waited < BUDGET + HOLD, "the read's time came out of the budget: {waited:?}");
-    assert!(matches!(fakes.run(next(&mut seen)), Call::Start { .. }), "the unit was asked for");
 }
