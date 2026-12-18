@@ -635,6 +635,18 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   two Mesh workflow tests that need jq pass on this machine. It advances none of BUILD.md 6.12's
   acceptance items: it prepares acceptance 3, and keeps section 11's claim, every check of CI's
   `hygiene` and `logic-linux` jobs, true for acceptance 1's local lane.
+- `wp10/steady-display-test` (fix): the display half's paused-time unit tests no longer depend on
+  when a count's thread runs. Their `next` helper let the test's task wait once a count's answer
+  was in its channel, but tokio's oneshot puts the answer there before it wakes the receiver, and
+  in between the paused clock jumped on toward the count's 5.5 s deadline: on CI on 2026-12-18
+  `displays::tests::uevents_that_keep_coming_are_counted_settle_max_after_the_first` took its
+  count at 7.488 s where 2 s was due, 23 of 2,000 stressed runs failed on this machine, and
+  `a_burst_of_drm_uevents_is_one_count_once_it_is_quiet` had the same window. The helper now polls
+  until the half has taken the answer, outside tokio's task budget, so the clock moves only while
+  no count is under way or the one under way waits for an answer the test has yet to send. Every
+  test keeps its assertions; the seven paused-time tests passed 2,000 stressed runs each, and
+  1,000 with every core of this machine busy. It advances none of BUILD.md 6.12's acceptance
+  items.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2385,8 +2397,10 @@ follow as a WP10 amendment.
   `/sys/class/drm` holds only `version` there.
 - In tokio's paused time a test's clock jumps to the next timer as soon as its task waits, while
   a thread of its own still runs in real time: once each display count had a deadline, the unit
-  tests saw counts they had answered given up at it. Their helper now waits for an answer it has
-  given to come through before the clock may move (`wp10/machine-displays`,
+  tests saw counts they had answered given up at it. An answer in a tokio channel is not yet a
+  wake either: the oneshot puts it there before it wakes the receiver, and the clock can jump in
+  between. Their helper now polls until the half has taken the answer of the count under way
+  before the clock may move (`wp10/machine-displays`, `wp10/steady-display-test`,
   `eileen-shell-linux/src/displays/tests.rs`); any test of a deadline on a thread's answer
   under paused time needs the same.
 - std's `Path::starts_with` compares components as written, so `/home/sam/Documents/../.ssh`
