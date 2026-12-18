@@ -1,13 +1,15 @@
 //! The holder's rules over a `Turn` or a `Wanted` the test builds: what follows an owner's
 //! change, an ask and a session's end.
 
+use eileen_contracts::core_io::KeyEdge;
 use eileen_dbus_linux::OwnerChange;
-use eileen_platform::PlatformError;
+use eileen_platform::{PlatformError, ShellInputEvent};
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 use zbus::message::Sequence;
 use zbus::names::{OwnedBusName, OwnedUniqueName, UniqueName};
 
-use super::{BACKENDS, Next, PORTAL, Rebind, Shortcut, ShortcutEvent, Turn, Wanted};
+use super::{Ask, BACKENDS, EDGES, Next, PORTAL, Rebind, Shortcut, ShortcutEvent, Turn, Wanted};
 
 /// The bus's word that the portal's name went from `old` to `new`.
 fn change(old: Option<&str>, new: Option<&str>) -> OwnerChange {
@@ -109,4 +111,33 @@ fn a_call_before_a_reopened_sessions_bind_is_bound_with_the_whole_set() {
     let next = turn.rebind();
     assert!(matches!(next, Some(Rebind::Whole)), "a session after this one binds {next:?}");
     assert_eq!(turn.start(&wanted), [hotkey(1), hotkey(2)], "its bind lists the ask's shortcut");
+}
+
+#[test]
+fn the_sender_of_a_watch_that_ended_is_let_go_at_the_next_ask() {
+    let dictation = Shortcut {
+        id: "dictation".to_owned(),
+        description: "Hold to dictate".to_owned(),
+        trigger: None,
+    };
+    let mut wanted = Wanted::default();
+    let mut callers = Vec::new();
+    let mut ask = |shortcut: Shortcut, edges| {
+        let (answer, answered) = oneshot::channel();
+        callers.push(answered);
+        Ask { shortcut, edges, answer }
+    };
+    let (edges, mut subscribed) = mpsc::channel(EDGES);
+    assert!(wanted.take(ask(dictation.clone(), Some(edges))));
+    for _ in 0..3 {
+        let (edges, events) = mpsc::channel(EDGES);
+        assert!(wanted.take(ask(dictation.clone(), Some(edges))));
+        // The watch's `Subscription` drops, and its end of the channel with it.
+        drop(events);
+    }
+    assert!(wanted.take(ask(hotkey(1), None)));
+    assert_eq!(wanted.listeners.len(), 1, "the watch still subscribed alone is kept");
+    wanted.send(KeyEdge::Down);
+    let down = ShellInputEvent::DictationKey(KeyEdge::Down);
+    assert_eq!(subscribed.try_recv().ok(), Some(down), "and it hears the key");
 }

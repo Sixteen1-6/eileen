@@ -580,7 +580,8 @@ impl Turn {
 struct Wanted {
     /// The shortcuts, by their portal IDs.
     shortcuts: BTreeMap<String, Shortcut>,
-    /// One sender for each `watch_input` that is still subscribed.
+    /// One sender for each `watch_input` that is still subscribed, or ended since the last ask
+    /// or edge, each of which lets the ended ones go.
     listeners: Vec<mpsc::Sender<ShellInputEvent>>,
     /// The shortcuts that went down in this session and have not come up.
     down: BTreeSet<ShortcutId>,
@@ -592,9 +593,11 @@ struct Wanted {
 }
 
 impl Wanted {
-    /// Takes `ask` in and answers it; says whether it was taken. A caller that has stopped
-    /// waiting was answered `DeadlineExceeded` by the bridge, so its ask is passed over.
+    /// Takes `ask` in and answers it, once the listeners whose watch has ended are let go; says
+    /// whether it was taken. A caller that has stopped waiting was answered `DeadlineExceeded`
+    /// by the bridge, so its ask is passed over.
     fn take(&mut self, ask: Ask) -> bool {
+        self.listeners.retain(|listener| !listener.is_closed());
         let Ask { shortcut, edges, answer } = ask;
         if answer.send(Ok(())).is_err() {
             return false;
