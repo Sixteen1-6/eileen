@@ -521,8 +521,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   ducking answers `Ok`, and opting back in `Ok` or `Unavailable`; the default capture endpoint of
   each category and the loopback have a mix format; the endpoint list's defaults are among its
   endpoints, each with a mix format; and a watch's sink hears a change, and is not called once its
-  subscription drops. On `FakeAudioEndpoints`, set up with the desktop fixture machine's microphone
-  and speakers, which counts the threads registered but cannot say which, all ten are kept; on
+  subscription drops. On `FakeAudioEndpoints`, set up with the desktop fixture machine's USB
+  headset, which counts the threads registered but cannot say which, all ten are kept; on
   `LinuxAudioEndpoints` against the fake `RealtimeKit`, whose record of each thread by kernel id is
   what the stage reads, the five cases of registration and ducking are kept and the five endpoint
   cases unchecked until phase L2's audio-server client. Each case's test failed on a scratch change

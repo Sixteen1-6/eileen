@@ -1,6 +1,6 @@
 //! The suite on `FakeAudioEndpoints`, which reads no OS: it answers the endpoints a test sets and
 //! counts the threads registered, each until its ticket drops. So the stage stands in for an OS
-//! with the microphone and speakers of `eileen-platform`'s desktop fixture machine, and sees only
+//! with the USB headset of `eileen-platform`'s desktop fixture machine, and sees only
 //! how many threads are registered, not which: the cases of a thread's own registration are kept
 //! here on that count alone, and on Linux (`linux`) on rtkit's record of each thread.
 
@@ -94,14 +94,14 @@ fn opting_back_into_ducking_answers_ok_or_unavailable() {
 #[test]
 fn default_capture_gives_an_endpoint_with_a_mix_format() {
     let verdict = suite::default_capture_gives_an_endpoint_with_a_mix_format(&mut OnTheFake::new());
-    assert_eq!(verdict, Verdict::Kept, "the fixture's microphone, for both categories");
+    assert_eq!(verdict, Verdict::Kept, "the fixture's headset, for both categories");
 }
 
 #[test]
 fn default_render_loopback_gives_an_endpoint_with_a_mix_format() {
     let mut stage = OnTheFake::new();
     let verdict = suite::default_render_loopback_gives_an_endpoint_with_a_mix_format(&mut stage);
-    assert_eq!(verdict, Verdict::Kept, "the fixture's speakers");
+    assert_eq!(verdict, Verdict::Kept, "the fixture's headset, playing");
 }
 
 #[test]
