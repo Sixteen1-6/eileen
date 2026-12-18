@@ -9,7 +9,8 @@
 //! (it reports what it does), and a player that may quit, since every test after needs mpv. A case
 //! that needs one of these is unchecked from that step on and says so in the run's log; every
 //! other step runs against mpv. `apps` and `recent_sources` run the `Apps` and `RecentSources`
-//! suites in the session too, each saying what it uses and lacks there.
+//! suites in the session too, and `user_manager` the `Apps` cases that start an app against the
+//! runner's own systemd user manager, each saying what it uses and lacks there.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -41,6 +42,7 @@ mod recent_suite;
 
 mod apps;
 mod recent_sources;
+mod user_manager;
 
 /// mpv's bus name, its object, its two interfaces and the interface of their properties.
 const MPV: &str = "org.mpris.MediaPlayer2.mpv";
