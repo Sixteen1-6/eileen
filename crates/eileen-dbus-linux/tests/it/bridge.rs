@@ -575,7 +575,7 @@ fn a_job_cut_off_in_the_middle_of_a_send_leaves_the_kept_bus_whole() {
         let cut = std::future::poll_fn(|cx| match send.as_mut().poll(cx) {
             Poll::Pending if bus.unwritten_len() == 0 => Poll::Pending,
             Poll::Pending => Poll::Ready(Ok(())),
-            Poll::Ready(sent) => Poll::Ready(Err(format!("the send ended first: {sent:?}"))),
+            Poll::Ready(ended) => Poll::Ready(Err(format!("the send ended first: {ended:?}"))),
         })
         .await;
         drop(send);
