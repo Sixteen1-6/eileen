@@ -546,21 +546,25 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   names #460 and every method as built. It advances none of BUILD.md 6.12's acceptance items.
 - `wp10/apps-launch-systemd` (feature): `Apps::launch` starts an app whose desktop entry is not
   D-Bus activatable (Firefox, Chrome, VS Code and LibreOffice are not), which answered
-  `Unavailable` while it waited for `eileen_supervisor::user_launch`, planned for Windows alone:
+  `Unavailable` while it waited for `eileen_supervisor::user_launch`, which BUILD.md section 2.1
+  describes in Windows terms alone and section 6.2's phase B builds only in that form:
   `LinuxApps` asks the user's systemd manager for a transient service,
   `app-<ID>@<random>.service` in `app.slice`, with `Type=exec`, `ExitType=cgroup`, `AddRef`,
   `CollectMode=inactive-or-failed` and no `Environment`, whose `ExecStart` is the entry's `Exec`
   line as `eileen-dbus-linux`'s new `keyfile::exec_args` splits it, the field codes expanded for no
   files and the program found in the session's `PATH` off the bridge's thread; it takes the job's
   `JobRemoved` only from the connection that answered the call and answers the unit's
-  `ExecMainPID` (Decisions to record). An app that runs in a terminal stays `Unavailable`, and the
-  desktop entry gains `Icon` and `Path`. `exec_args` names the program `eileen-shell-linux`'s
+  `ExecMainPID` (Decisions to record), an error once the job is done naming the unit's read, so a
+  caller does not start the app twice. An app that runs in a terminal stays `Unavailable`, one
+  whose entry file has gone since the index is `NotFound` and is not started, and the desktop
+  entry gains `Icon` and `Path`. `exec_args` names the program `eileen-shell-linux`'s
   `paths::entry` names, or the launcher refuses what that refuses
   (`eileen-shell-linux::paths::entry::tests::the_launchers_exec_reader_agrees_with_the_program_read_here`),
   and the `desktop_entry` fuzz target reads the `Exec` line and the start too, with a seed of field
-  codes. It advances BUILD.md 6.12 acceptance 3, whose fast path opens the apps users name
+  codes. It advances none of BUILD.md 6.12's acceptance items directly: it serves Linux's
+  `Apps::launch`, which example E2's "Open any app" (`desktop_launch_app`, W3) needs on Ubuntu
   (`eileen-apps-linux::it::launch::a_desktop_app_that_is_not_dbus_activatable_starts_through_the_user_manager`
-  and the six other `it::launch` tests, against a fake manager on the private bus; no real desktop
+  and the nine other `it::launch` tests, against a fake manager on the private bus; no real desktop
   has run it, Still open), keeps acceptance 4's `desktop_entry` replay passing over the new checks
   (`eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`), and closes the Not started
   bullet on launching apps without D-Bus activation.
@@ -2772,7 +2776,10 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
 - Date: 2026-12-18
 - Status: proposed (by the assistant, for the owner to accept, change or strike)
 - Amends: LINUX.md section 4's `Apps` row, which had such an app start with `gio launch` through
-  `eileen_supervisor::user_launch`
+  `eileen_supervisor::user_launch`; and BUILD.md section 2.1 rule 1, which has
+  `desktop_launch_app`, `apps_open_url`, `apps_open_uri` and `apps_open_path` start every app
+  through `user_launch`, naming no system: accepting this needs an amendment there that names the
+  Linux route
 - Decision: `LinuxApps::launch` starts an app whose desktop entry is not `DBusActivatable=true` as
   a transient service of the user's systemd manager (`StartTransientUnit` on
   `org.freedesktop.systemd1`, on the session bus), named `app-<desktop file ID>@<random>.service`
@@ -2781,13 +2788,15 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   `ExecStart` is the entry's `Exec` line, the field codes expanded for no files and the program
   found in the session's `PATH`. The start job's `JobRemoved` says whether it started, and the
   unit's `ExecMainPID` is the answer. An app that runs in a terminal stays `Unavailable`.
-- Why: The launch waited for WP0's `user_launch`, which BUILD.md section 6.2's phase B builds in
-  its Windows form alone (AUMID activation, `ShellExecute`, breakaway), and section 3.1's table
+- Why: The launch waited for WP0's `user_launch`, which BUILD.md section 2.1 describes in Windows
+  terms alone and section 6.2's phase B builds in that form alone (AUMID activation,
+  `ShellExecute`, breakaway), and section 3.1's table
   gives `eileen-apps-linux` no `eileen-supervisor` edge, so the wait would not end. ab65bc-2 asks
   that an app Eileen launches run outside every Eileen job with the user's normal environment: a
   unit of the user's manager does both, and Eileen starts no process, as KDE's KIO does with its
   `SystemdProcessRunner`. Firefox, Chrome, VS Code and LibreOffice, none D-Bus activatable, are
-  apps users name to slice S1's fast path (BUILD.md 6.12, acceptance 3).
+  apps users name to example E2's "Open any app" (`desktop_launch_app`, W3), which needs
+  `Apps::launch` on Ubuntu.
 - Consequences: A session without a systemd user manager answers `Unavailable`. `ExitType` needs
   systemd 250 or later; Ubuntu 24.04 has 255. The app gets no activation token, so Mutter may
   leave its window unfocused, and a Snap's `snap run` moves the app into a scope of its own: both
