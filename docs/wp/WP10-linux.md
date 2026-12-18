@@ -1469,10 +1469,10 @@ below).
     - `LinuxPathProbe` on the runner's own file systems, mount table and name: 12 of 22 kept, the
       hard link case broken as in CI, and 9 unchecked, the five that need a held read or a mount
       of the stage's own, the administrative drive share, and the three others that reach
-      `handler`. Since `wp10/path-probe-handler`, whose stage writes a file type in XDG folders
-      of its own and gives the probe them before the session's, those three are expected kept,
-      15 of 22, pending the lane's run; its 22 tests passed on WSL2 Ubuntu 24.04 over that
-      machine's own folders, which is not the lane's session;
+      `handler`. Since #460 (`wp10/path-probe-handler`), whose stage writes a file type in XDG
+      folders of its own and gives the probe them before the session's, those three are kept,
+      15 of 22, in `main`'s scheduled `Linux desktop` run 50271827834 at 37c1f94 (2026-12-18),
+      where 95 of 95 `linux_session` tests passed;
     - `LinuxShell`'s sign-in entry on the session's own autostart folder, which the stage puts
       back as it found it, its tray, hotkeys and input watch unchecked there, since the session
       has no tray host and its portal backend no `GlobalShortcuts`.
