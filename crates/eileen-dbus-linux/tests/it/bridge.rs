@@ -548,31 +548,72 @@ fn a_bus_connects_while_the_blocking_threads_are_taken() {
 
 #[test]
 fn a_job_cut_off_in_the_middle_of_a_send_leaves_the_kept_bus_whole() {
-    /// Far more than a Unix socket's send buffer, and under dbus-daemon's 32 MiB for a message.
-    const BIG: usize = 8 << 20;
+    /// Ten times a Unix socket's send buffer by default (`net.core.wmem_default`, 208 KiB), all
+    /// that a stopped daemon's socket takes, and little enough that the next call writes the rest
+    /// through a busy daemon well within its deadline.
+    const BIG: usize = 2 << 20;
     let bus = PrivateBus::start();
     let bridge = Bridge::on_private_bus(&bus).unwrap();
+    let kept = bridge.call("connect", DEFAULT_DEADLINE, |buses| async move {
+        let bus = buses.session().await?;
+        bus_id(&bus).await?;
+        Ok(bus.unique_name().unwrap().to_string())
+    });
+    let first = kept.unwrap();
     // A job past its deadline is dropped wherever it stands. This one stands in a send: polled
-    // once, the send writes what the socket takes of the message, then the job drops it.
+    // until the socket has taken part of the message, then the job drops it. The daemon stays
+    // stopped meanwhile, so the socket takes no more than its buffer holds: a daemon that read
+    // as fast as the kernel copied, as it can on a loaded machine, would leave nothing to cut.
+    let stopped = Stopped::daemon_of(&bus);
     let cut = bridge.call("a send cut off", DEFAULT_DEADLINE, |buses| async move {
         let bus = buses.session().await?;
         let big = zbus::Message::signal(PATH, INTERFACE, "Big");
         let big = big.build(&("x".repeat(BIG),)).unwrap();
         let mut send = Box::pin(bus.send(&big));
-        let polled = std::future::poll_fn(|cx| Poll::Ready(send.as_mut().poll(cx))).await;
+        // A poll can wait before it writes anything, for the socket's write lock or for tokio
+        // to see the socket writable: only a pending send with bytes left counts as cut.
+        let cut = std::future::poll_fn(|cx| match send.as_mut().poll(cx) {
+            Poll::Pending if bus.unwritten_len() == 0 => Poll::Pending,
+            polled => Poll::Ready(polled.is_pending()),
+        })
+        .await;
         drop(send);
-        Ok((polled.is_pending(), bus.unwritten_len(), bus.unique_name().unwrap().to_string()))
+        Ok((cut, bus.unwritten_len(), bus.unique_name().unwrap().to_string()))
     });
-    let (pending, unwritten, first) = cut.unwrap();
-    assert!(pending && unwritten > 0, "cut off with {unwritten} bytes of the message unwritten");
+    drop(stopped);
+    let (cut, unwritten, name) = cut.unwrap();
+    assert!(cut && unwritten > 0, "cut off with {unwritten} bytes of the message unwritten");
+    assert_eq!(name, first, "on the kept connection");
     // zbus writes the rest of the message ahead of the next one, so the bus never reads a torn
-    // message, and the kept connection serves the next job.
-    let after = bridge.call("the next call", DEFAULT_DEADLINE, |buses| async move {
+    // message, and the kept connection serves the next job, whose deadline leaves room to write
+    // that rest first on a loaded machine too.
+    let roomy = Deadline::after(Duration::from_secs(20));
+    let after = bridge.call("the next call", roomy, |buses| async move {
         let bus = buses.session().await?;
         bus_id(&bus).await?;
         Ok((bus.unique_name().unwrap().to_string(), bus.unwritten_len()))
     });
     assert_eq!(after, Ok((first, 0)), "the same connection answered, with nothing left to write");
+}
+
+/// A private bus's daemon stopped, as `kill -STOP` stops it, until this drops: meanwhile it
+/// reads nothing from its sockets, which take no more than their buffers hold.
+struct Stopped(rustix::process::Pid);
+
+impl Stopped {
+    fn daemon_of(bus: &PrivateBus) -> Self {
+        let id = i32::try_from(bus.daemon_id()).unwrap();
+        let daemon = rustix::process::Pid::from_raw(id).unwrap();
+        rustix::process::kill_process(daemon, rustix::process::Signal::STOP).unwrap();
+        Self(daemon)
+    }
+}
+
+impl Drop for Stopped {
+    fn drop(&mut self) {
+        // A daemon left stopped is still killed as its bus drops.
+        let _ignored = rustix::process::kill_process(self.0, rustix::process::Signal::CONT);
+    }
 }
 
 /// Takes the bridge's two blocking threads (`BLOCKING_THREADS`), as two jobs stuck on a hung
