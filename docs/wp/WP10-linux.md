@@ -707,19 +707,18 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   day's suites, and in LINUX.md a status line for each of L1 and L2. It advances none of BUILD.md
   6.12's acceptance items.
 - `wp10/lane-tumbler` (amendment): BUILD.md section 4.6, the Linux desktop lane installs tumbler,
-  XFCE's thumbnail service (`org.freedesktop.thumbnails.Thumbnailer1`), which the session bus
-  starts from its service file's `Exec` line, as `dbus-run-session`'s bus has no systemd
-  activation. Before the tests, `session.sh` has it make the `normal` thumbnail of a copy of
-  weston's background in the session's own folder, failing the step when none comes within 20 s,
-  and then removes both; the run's summary records the process that serves the name and whether
-  its cgroup is the session's, the thumbnail's size, `Thumb::URI` and `Thumb::MTime`, and whether the service
-  still runs after the tests. On its own it changes no verdict, since the `RecentSources` stage
-  on `main` asks no thumbnailer; `wp10/session-thumbnailer` (#545) makes the stage ask, and its
-  four cases that need a thumbnail are kept with tumbler only once `LinuxRecent` reads tumbler's
-  `Thumb::MTime`, which holds microseconds. It advances BUILD.md 6.12 acceptance 2 toward
-  `RecentSources`' real-service half, giving the lane its first program that writes the
-  freedesktop thumbnail cache, and narrows the Still open bullet on the `Apps` and
-  `RecentSources` suites.
+  XFCE's thumbnail service (`org.freedesktop.thumbnails.Thumbnailer1`), which the session bus starts
+  from its service file's `Exec` line, as `dbus-run-session`'s bus has no systemd activation. Before
+  the tests, `session.sh` has it make the `normal` thumbnail of a copy of weston's background in the
+  session's own folder, failing the step when none comes within 20 s, and then removes both; the
+  run's summary records the process that serves the name and whether its cgroup is the session's,
+  the thumbnail's size, `Thumb::URI` and `Thumb::MTime`, and whether the service still runs after
+  the tests. On its own it changes no verdict, since the `RecentSources` stage on `main` asks no
+  thumbnailer; `wp10/session-thumbnailer` (#545) makes the stage ask, and its four cases that need a
+  thumbnail are kept with tumbler only once `LinuxRecent` reads tumbler's `Thumb::MTime`, which
+  holds microseconds. It advances BUILD.md 6.12 acceptance 2 toward `RecentSources`' real-service
+  half, giving the lane its first program that writes the freedesktop thumbnail cache, and narrows
+  the Still open bullet on the `Apps` and `RecentSources` suites.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1567,27 +1566,25 @@ below).
     3163ea5, which holds `main` at aa91a02 and #490: 95 of 95 `linux_session` tests passed. The
     lane also runs CI's `LinuxRecent` stage again, whose six thumbnail cases give one kept and
     five unchecked there, since the stage asks no thumbnailer, though the session has tumbler's
-    thumbnail service since `wp10/lane-tumbler`, which made a thumbnail of the session's own in
-    that pull request's `Linux desktop` run; it does not count here, since no input of the
+    thumbnail service since `wp10/lane-tumbler`; it does not count here, since no input of the
     session's reaches it.
   - Missing: `SecretStore` itself, which nothing serves on Linux and which waits for the owner's
     answer on #111, and so its suite's Linux stage: since `wp10/secret-store-suite` the suite runs
     on `FakeSecretStore` alone (`eileen-shell-linux::it::conformance::secret_store::fake`), which
     keeps 8 of 10, the refused call (CS18) and the hung service unchecked; the real-service
-    half of `RecentSources`, which waits for an app on the lane that records openings through
-    GTK's recent manager, and for a stage that asks the lane's thumbnail service (tumbler, since
+    half of `RecentSources`, which waits for an app on the lane that records openings through GTK's
+    recent manager, and for a stage that asks the lane's thumbnail service (tumbler, since
     `wp10/lane-tumbler`) and reads what it writes (#545, which finds that `LinuxRecent` refuses
-    tumbler's `Thumb::MTime`); `ShellHost`'s
-    tray, hotkeys and input watch against a real desktop, which wait for the attended Linux
-    desktop scenarios (LINUX.md section 6), its case of a chord another app owns on every stage
-    (CS15, CS16), and physical activity against a real desktop, since the lane's weston serves no
-    `org.gnome.Mutter.IdleMonitor`; the display hold, which nothing in the lane's session owns;
-    the launch case's pid step, unchecked where the stage's app runs in the caller's process, as
-    on both Linux stages, and on the user manager's route, whose fake chooses the main process it
-    answers (#536); the case of `Apps::main_window`, which answers `Unavailable` until L2;
-    `PathProbe`'s hard link case, broken on Linux until WP2 settles CS10, and the lane's cases
-    that need a held read or a mount of its own making; and the thumbnail held past its deadline,
-    on every stage (CS13).
+    tumbler's `Thumb::MTime`); `ShellHost`'s tray, hotkeys and input watch against a real desktop,
+    which wait for the attended Linux desktop scenarios (LINUX.md section 6), its case of a chord
+    another app owns on every stage (CS15, CS16), and physical activity against a real desktop,
+    since the lane's weston serves no `org.gnome.Mutter.IdleMonitor`; the display hold, which
+    nothing in the lane's session owns; the launch case's pid step, unchecked where the stage's app
+    runs in the caller's process, as on both Linux stages, and on the user manager's route, whose
+    fake chooses the main process it answers (#536); the case of `Apps::main_window`, which answers
+    `Unavailable` until L2; `PathProbe`'s hard link case, broken on Linux until WP2 settles CS10,
+    and the lane's cases that need a held read or a mount of its own making; and the thumbnail held
+    past its deadline, on every stage (CS13).
   - Advanced by: #111 (draft) for `SecretStore`, which waits for the owner's answer, and which
     since it merged `main` at 356225a on 2026-12-18 holds the Linux stage of `SecretStore`'s suite
     (`eileen-shell-linux::it::conformance::secret_store::linux`), where `LinuxSecretStore` over
