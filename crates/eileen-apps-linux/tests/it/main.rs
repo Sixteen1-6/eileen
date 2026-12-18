@@ -1,7 +1,8 @@
 //! Integration tests of `eileen-apps-linux` through its public API: the app index over the fixture
 //! session in `tests/fixtures/session/`, and once over the session the tests run in; the fuzz seed
-//! corpus; the opener against a fake `OpenURI` portal and fake D-Bus-activatable apps, and media
-//! sessions against fake MPRIS players, on `eileen-dbus-linux`'s private bus; the recent files over
+//! corpus; the opener against a fake `OpenURI` portal and fake D-Bus-activatable apps, the launch
+//! of other apps against a fake systemd user manager (`launch`), and media sessions against fake
+//! MPRIS players, on `eileen-dbus-linux`'s private bus; the recent files over
 //! the bookmark files in `tests/fixtures/recent/`; the `Apps` and `RecentSources` implementations
 //! over the same fixtures and fakes (`apps`, `recent_sources`); the recent files' watch over lists
 //! in scratch folders (`recent_watch`); and the `MediaSessions` conformance suite of
@@ -20,6 +21,8 @@ mod conformance;
 mod fuzz_corpus;
 #[cfg(test)]
 mod index;
+#[cfg(test)]
+mod launch;
 #[cfg(test)]
 mod mpris;
 #[cfg(test)]
