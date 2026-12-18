@@ -713,8 +713,9 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   the thread as made real-time since, left it `SCHED_FIFO` at 10 with no ticket, and sent only the
   read of `RTTimeUSecMax`. The promoter now reads the thread's policy right after a grant, on the
   bridge's thread as the revert's read is, and the revert compares against it, taking `SCHED_RR`
-  when that read failed or found no policy rtkit grants at that priority, so a default daemon's
-  tickets do as before. The fake `RealtimeKit` of the client's tests gains a FIFO mode, in which
+  when that read found no policy rtkit grants at that priority, and either policy at it when that
+  read failed, so that no failed read leaves a grant real-time. The fake `RealtimeKit` of the
+  client's tests gains a FIFO mode, in which
   `eileen-audio-linux::it::endpoints::a_ticket_reverts_a_grant_that_rtkit_made_sched_fifo` failed
   before the fix, with no `MakeThreadHighPriority` after the drop, and
   `eileen-audio-linux::rtkit::tests::a_revert_leaves_only_a_thread_that_runs_otherwise_than_its_promotion_left_it`
@@ -1237,7 +1238,8 @@ the user's later changes, on 2026-12-13. Still open:
 - RealtimeKit (#90, #123, #198, `wp10/rtkit-revert-policy`): a ticket's revert reads the thread
   just before its call, so a change between that read and rtkit's act is still undone, as is one
   to `SCHED_RR` or `SCHED_FIFO` at the granted priority between a grant and the read of the policy
-  just after it (`wp10/rtkit-fifo-revert`), which the revert takes as the grant's; and the
+  just after it (`wp10/rtkit-fifo-revert`), which the revert takes as the grant's, or, when that
+  read failed, one made at any time before the revert's read; and the
   revert of a real-time thread asks for the nice level it had at registration, so a level set
   while it was real-time is not kept, since that revert would need `MinNiceLevel` again; and a
   real-time thread that something else takes off real-time at a negative nice level (another

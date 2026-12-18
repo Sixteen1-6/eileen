@@ -54,8 +54,8 @@
 //! policy and nice level again first ([`Promotion::changed`]): a thread made real-time must still
 //! run at the priority rtkit granted, under the policy a read found right after the grant, since
 //! none of rtkit's properties reports the one it grants (`SCHED_RR`, rtkit's default, when that
-//! read failed or found another), and one made high priority `SCHED_OTHER` at the
-//! fallback's nice level. Any other is left as it is, with a log line saying why
+//! read found another, and either when it failed), and one made high priority `SCHED_OTHER` at
+//! the fallback's nice level. Any other is left as it is, with a log line saying why
 //! ([`RealtimeKit::leave`]), and gets only the read, which lets rtkit 0.14 forget a grant the
 //! thread no longer holds once it runs at a nice level of 0 or higher. One left at a negative
 //! level, as another client's `MakeThreadHighPriority` may leave it, keeps the grant, which a
@@ -175,9 +175,9 @@ impl Promotion {
     /// runs as the promotion left it, when a failed read leaves that open, and for a promotion
     /// that changed nothing: the revert then goes ahead, if it reverts at all. The fallback left it
     /// `SCHED_OTHER` at the fallback's level; a grant left it at the granted priority under the
-    /// policy in `granted`, the thread's policy read right after the grant, or under `SCHED_RR`,
-    /// rtkit's default, when that read failed or found no policy rtkit grants at that priority.
-    /// The module's doc says why.
+    /// policy in `granted`, the thread's policy read right after the grant, under `SCHED_RR`,
+    /// rtkit's default, when that read found no policy rtkit grants at that priority, or under
+    /// either when that read failed. The module's doc says why.
     #[must_use]
     pub fn changed(
         self,
@@ -187,10 +187,10 @@ impl Promotion {
     ) -> Option<Changed> {
         let (left, raised) = match self {
             Self::Realtime { priority } => (granted_as(priority, granted), None),
-            Self::HighPriority { nice } => (Scheduling::Other, Some(nice)),
+            Self::HighPriority { nice } => ([Scheduling::Other; 2], Some(nice)),
             Self::Unchanged { .. } => return None,
         };
-        if let Some(now) = scheduling.filter(|&now| now != left) {
+        if let Some(now) = scheduling.filter(|now| !left.contains(now)) {
             return Some(Changed::Policy(now));
         }
         let changed_nice = raised.zip(nice).filter(|&(raised, now)| now != raised);
@@ -198,15 +198,19 @@ impl Promotion {
     }
 }
 
-/// The policy a grant at `priority` left its thread on: `read`, the thread's policy read right
-/// after the grant, when it is one rtkit grants at that priority (`SCHED_RR`, or `SCHED_FIFO`
-/// from a rtkit-daemon started with `--scheduling-policy=FIFO`, which none of rtkit's properties
-/// reports), else `SCHED_RR`, rtkit's default: the read failed, or something else had already
-/// changed the thread.
-fn granted_as(priority: u32, read: Option<Scheduling>) -> Scheduling {
-    let round_robin = Scheduling::RoundRobin { priority };
-    let rtkits = [round_robin, Scheduling::Fifo { priority }];
-    read.filter(|read| rtkits.contains(read)).unwrap_or(round_robin)
+/// The policies a grant at `priority` may have left its thread on, of the two rtkit grants at
+/// that priority (`SCHED_RR`, or `SCHED_FIFO` from a rtkit-daemon started with
+/// `--scheduling-policy=FIFO`, which none of rtkit's properties reports): `read`, the thread's
+/// policy read right after the grant, when it is one of them; `SCHED_RR`, rtkit's default, when
+/// it found another, since something else had already changed the thread; and either when the
+/// read failed, so that no failed read leaves a grant real-time with no ticket.
+fn granted_as(priority: u32, read: Option<Scheduling>) -> [Scheduling; 2] {
+    let rtkits = [Scheduling::RoundRobin { priority }, Scheduling::Fifo { priority }];
+    match read {
+        None => rtkits,
+        Some(read) if rtkits.contains(&read) => [read; 2],
+        Some(_) => [rtkits[0]; 2],
+    }
 }
 
 /// What changed a thread after its promotion, as [`Promotion::changed`] reads it, which its revert
@@ -526,6 +530,8 @@ mod tests {
             // From a rtkit-daemon started with --scheduling-policy=FIFO.
             (realtime, Some(fifo), Some(fifo), Some(3), None),
             (realtime, Some(fifo), None, Some(-5), None),
+            // A read after the grant that failed: either policy rtkit grants at its priority.
+            (realtime, None, Some(fifo), Some(3), None),
             (high, None, Some(other), Some(-11), None),
             (high, Some(fifo), Some(other), Some(-11), None),
             (high, None, None, Some(-11), None),
@@ -534,7 +540,8 @@ mod tests {
             // Changed since: left as it is.
             (realtime, Some(rr), Some(rr15), Some(3), policy(rr15)),
             (realtime, Some(rr), Some(fifo), Some(3), policy(fifo)),
-            (realtime, None, Some(fifo), Some(3), policy(fifo)),
+            (realtime, None, Some(fifo15), Some(3), policy(fifo15)),
+            (realtime, None, Some(other), Some(0), policy(other)),
             (realtime, Some(fifo), Some(rr), Some(3), policy(rr)),
             (realtime, Some(fifo), Some(fifo15), Some(3), policy(fifo15)),
             (realtime, Some(rr), Some(deadline), None, policy(deadline)),
@@ -546,6 +553,7 @@ mod tests {
             // A read after the grant that found no policy rtkit grants at its priority: SCHED_RR.
             (realtime, Some(fifo15), Some(fifo15), Some(3), policy(fifo15)),
             (realtime, Some(other), Some(other), Some(0), policy(other)),
+            (realtime, Some(other), Some(fifo), Some(3), policy(fifo)),
             // Nothing to revert.
             (Promotion::Unchanged { nice: 3 }, None, Some(rr15), Some(-5), None),
         ];

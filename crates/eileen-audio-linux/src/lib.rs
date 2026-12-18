@@ -65,7 +65,7 @@
 //! - A thread already real-time (registered twice, or made so by another library) is left as it is:
 //!   rtkit has no call that puts a real-time policy back. Its policy is read from procfs before the
 //!   request, after a grant (`SCHED_FIFO` under `--scheduling-policy=FIFO`) and at the revert; one
-//!   unread is taken as before, costing a rare real-time thread its policy, not every thread its
+//!   unread errs toward acting, costing a rare real-time thread its policy, not every thread its
 //!   priority. A change after the revert's read is undone, as is a nice level set while real-time.
 //! - rtkit's canary demotes every real-time thread when the system starves, which no ticket sees.
 //! - Under Flatpak the Realtime portal replaces `RealtimeKit` (phase L3).
