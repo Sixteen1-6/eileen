@@ -706,6 +706,44 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   #516 and #521 among them, the acceptance records' Advanced by lines and the runs that show the
   day's suites, and in LINUX.md a status line for each of L1 and L2. It advances none of BUILD.md
   6.12's acceptance items.
+- `wp10/shell-linux-fixes` (fix): three small fixes in `eileen-shell-linux`. A hotkey asked while
+  the desktop's dialog for a changed set waits is bound once the desktop refuses that set: the
+  holder binds the whole set again, with its dialog, as it does for a call after the refusal,
+  where it bound only the set the desktop had and never sent the call's shortcut; and an ask taken
+  before the first bind of a session opened to bind again binds the whole set, not the set that
+  session was opened with. The holder lets the sender of each `watch_input` that has ended go at
+  its next ask, where only a dictation key's edge let it go, so watches that ended with no key
+  pressed kept their channels for the holder's life. And `LinuxPathProbe` refuses a GlusterFS or
+  davfs2 mount that root made with a source that names this machine, whose kernel types,
+  `fuse.glusterfs` and plain `fuse`, kept the host check from running (Surprises, with what the
+  check still cannot see); it runs for those and for any FUSE source that holds a URL, and a
+  plain `fuse` source that is a path, such as `/dev/fuse`, names no host.
+  Each test failed before its fix and on a scratch change that broke its part
+  (`eileen-shell-linux::it::shell_shortcuts::a_call_while_a_changed_set_waits_is_bound_with_the_whole_set_once_the_desktop_refuses_it`,
+  `eileen-shell-linux::host::shortcuts::tests::a_call_before_a_reopened_sessions_bind_is_bound_with_the_whole_set`,
+  `eileen-shell-linux::host::shortcuts::tests::the_sender_of_a_watch_that_ended_is_let_go_at_the_next_ask`
+  and
+  `eileen-shell-linux::paths::mounts::tests::a_fuse_network_mount_the_system_made_is_refused_where_it_names_this_machine`);
+  the holder's unit tests moved to a file of their own, `host/shortcuts/tests.rs`. It advances
+  none of BUILD.md 6.12's acceptance items: the `ShellHost` and `PathProbe` suites pass as
+  before (acceptance 2 checks the first), and the hotkeys that slice S1's mute needs
+  (acceptance 3) bind as their docs say.
+- `wp10/rtkit-fifo-revert` (fix): a ticket reverts a RealtimeKit grant made under `SCHED_FIFO`
+  too. rtkit-daemon grants every request the policy it was started with, `SCHED_RR` unless it runs
+  with `--scheduling-policy=FIFO`, and none of its properties reports which (Surprises), but
+  `Promotion::changed` took every grant as `SCHED_RR`, so the revert of such a daemon's grant read
+  the thread as made real-time since, left it `SCHED_FIFO` at 10 with no ticket, and sent only the
+  read of `RTTimeUSecMax`. The promoter now reads the thread's policy right after a grant, on the
+  bridge's thread as the revert's read is, and the revert compares against it, taking `SCHED_RR`
+  when that read found no policy rtkit grants at that priority, and either policy at it when that
+  read failed, so that no failed read leaves a grant real-time. The fake `RealtimeKit` of the
+  client's tests gains a FIFO mode, in which
+  `eileen-audio-linux::it::endpoints::a_ticket_reverts_a_grant_that_rtkit_made_sched_fifo` failed
+  before the fix, with no `MakeThreadHighPriority` after the drop, and
+  `eileen-audio-linux::rtkit::tests::a_revert_leaves_only_a_thread_that_runs_otherwise_than_its_promotion_left_it`
+  checks the comparison; the `AudioEndpoints` suite keeps passing on both stages. It advances no
+  acceptance item: it corrects the registration that slice S1's audio threads (acceptance 3) will
+  rely on.
 - `wp10/apps-entry-fixes` (fix): the app index reads a desktop entry's `Hidden`, `NoDisplay`,
   `Terminal` and `DBusActivatable` as GLib reads a boolean, `true` or `1` with any ASCII blanks
   after it (Surprises), where it took only `true`: it listed the `NoDisplay=1` and `Hidden=1`
@@ -1244,7 +1282,10 @@ the user's later changes, on 2026-12-13. Still open:
   `GetIdletime` (GNOME Shell keeps some of its own interfaces to the callers it allows) is to be
   measured on a GNOME desktop; and nothing calls it until WP5's composition.
 - RealtimeKit (#90, #123, #198, `wp10/rtkit-revert-policy`): a ticket's revert reads the thread
-  just before its call, so a change between that read and rtkit's act is still undone; and the
+  just before its call, so a change between that read and rtkit's act is still undone, as is one
+  to `SCHED_RR` or `SCHED_FIFO` at the granted priority between a grant and the read of the policy
+  just after it (`wp10/rtkit-fifo-revert`), which the revert takes as the grant's, or, when that
+  read failed, one made at any time before the revert's read; and the
   revert of a real-time thread asks for the nice level it had at registration, so a level set
   while it was real-time is not kept, since that revert would need `MinNiceLevel` again; and a
   real-time thread that something else takes off real-time at a negative nice level (another
@@ -2615,6 +2656,32 @@ follow as a WP10 amendment.
   its doc's pairing with an idle watch has it; added again at once after each firing, it would
   fire at nearly every event while the mouse moves, and `LinuxShell` waits `ACTIVITY_PAUSE`
   (500 ms) before it adds the next (`wp10/shell-physical-activity`).
+- GlusterFS and davfs2 mount through FUSE, so `/proc/self/mountinfo` never names a mount
+  `glusterfs` or `davfs`, the types `mount -t` takes, which the path probe's list of network file
+  systems had. GlusterFS's client calls `mount(2)` with `fuse.glusterfs` and `server:volume` as
+  the source (`contrib/fuse-lib/mount.c` and `xlators/mount/fuse/src/fuse-bridge.c`), and davfs2
+  with plain `fuse` and its URL as given, whose scheme mount.davfs(8) lets the user leave out
+  (`src/kernel_interface.c`, `src/mount_davfs.c`), both with `user_id` the caller's, 0 when root
+  mounts them (all read on 2026-12-18). So a mount of this machine that root made with either was
+  walked, where Findings for other packages, point 10, has it refused; `LinuxPathProbe` now checks
+  their hosts, and those of any FUSE source that holds a URL (`wp10/shell-linux-fixes`). A
+  Gluster source names only the first server the client may fetch the volume file from
+  (`mount.glusterfs` turns `h1,h2:/gv0` into a `--volfile-server` for each, and `fuse-bridge.c`
+  gives the kernel the first), while files reach the hosts of the volume's bricks, which no mount
+  line names: a volume with a brick on this machine, mounted by another server's name, is still
+  walked. And a plain `fuse` mount that root made whose source is a name, not a path, counts as
+  davfs2's, so one that reaches no network is refused when that name names this machine, the
+  price of davfs2's URL with no scheme.
+- RealtimeKit grants `SCHED_FIFO`, not `SCHED_RR`, when rtkit-daemon runs with
+  `--scheduling-policy=FIFO`: rtkit 0.13's and 0.14's `rtkit-daemon.c` keep one policy for every
+  grant in `sched_policy`, `SCHED_RR` unless that option sets `SCHED_FIFO`, and use it in
+  `process_set_realtime`, for each `MakeThreadRealtime` and, on 0.14, for each thread a resume
+  after a suspend makes real-time again; none of rtkit's three properties reports it, and the
+  upstream `rtkit-daemon.service` of both starts it with no option, so a daemon grants `SCHED_FIFO`
+  only where someone has added it (read on 2026-12-18). `eileen-audio-linux`'s docs and the
+  RealtimeKit decision below said rtkit grants only `SCHED_RR`, and a ticket's revert took a FIFO
+  grant for a change since, which left the thread real-time with no ticket
+  (`wp10/rtkit-fifo-revert`).
 - GLib reads a desktop entry's booleans as `true` or `1` with any ASCII blanks after them, and
   `false` or `0`, where the Desktop Entry Specification's value types allow only `true` and
   `false`: `g_key_file_parse_value_as_boolean` (`glib/gkeyfile.c` at 2.80.0, read on 2026-12-18)
@@ -2962,7 +3029,8 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
 - Date: 2026-10-25
 - Status: proposed (by the assistant, for the owner to accept, change or strike)
 - Decision: On Linux, `AudioEndpoints::register_audio_thread` makes the calling thread real-time
-  (`SCHED_RR`) only through RealtimeKit (rtkit) on the system bus, never through `RLIMIT_RTPRIO`
+  (`SCHED_RR`, or `SCHED_FIFO` where rtkit-daemon runs with `--scheduling-policy=FIFO`) only
+  through RealtimeKit (rtkit) on the system bus, never through `RLIMIT_RTPRIO`
   or `CAP_SYS_NICE`. Before its first request the process lowers its hard `RLIMIT_RTTIME` to
   rtkit's `RTTimeUSecMax` (200 ms by default) and keeps its soft limit within it, never raising
   either. It asks for priority 10, capped at rtkit's maximum, and falls back to nice -11, floored
@@ -3531,7 +3599,9 @@ Not yet verified:
   (#107); the AT-SPI2 client against real apps on a real accessibility bus (#87); and a thread
   registered with RealtimeKit, with `chrt -p` (#90), and one made `SCHED_FIFO` before it
   registers, which keeps its policy and priority (`wp10/rtkit-realtime-threads`), and one made
-  `SCHED_FIFO` after it registers, which its ticket leaves as it is (`wp10/rtkit-revert-policy`).
+  `SCHED_FIFO` after it registers, which its ticket leaves as it is (`wp10/rtkit-revert-policy`),
+  and one registered with a rtkit-daemon started with `--scheduling-policy=FIFO`, which its ticket
+  reverts (`wp10/rtkit-fifo-revert`).
 - `pipewire-pulse` on Ubuntu 26.04, for the audio-server proposal (Decisions to record): that it
   answers the handshake, lists, events and setters the proposal uses at
   `$XDG_RUNTIME_DIR/pulse/native`, whether it checks the cookie, which form factor and bus it

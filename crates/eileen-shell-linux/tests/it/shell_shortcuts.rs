@@ -267,6 +267,35 @@ fn a_refused_rebind_binds_what_the_desktop_had_again_and_the_next_call_asks_agai
 }
 
 #[test]
+fn a_call_while_a_changed_set_waits_is_bound_with_the_whole_set_once_the_desktop_refuses_it() {
+    let bus = PrivateBus::start();
+    let mut fakes = Fakes::new();
+    let (fake, mut reports) = FakeShortcuts::new(Modes { bind: Mode::Later, ..Modes::GRANT });
+    let portal = fakes.shortcuts(&bus, fake);
+    let shell = shell_on(&bus, DEFAULT_DEADLINE);
+    let reply = |bind: &Bind, code: u32| {
+        let granted = HashMap::from([("shortcuts", triggers(&bind.shortcuts))]);
+        let results = if code == 0 { granted } else { HashMap::new() };
+        fakes.runtime.block_on(answer(&portal, &bind.caller, &bind.request, code, results));
+    };
+    shell.register_hotkey("ctrl+alt+m", 1).unwrap();
+    reply(&bind_of(&mut reports, 1), 0);
+    shell.register_hotkey("ctrl+alt+shift+b", 2).unwrap();
+    let changed = bind_of(&mut reports, 2);
+    // Answered at once: the session whose dialog waits takes it, and owes a bind with it.
+    shell.register_hotkey("ctrl+alt+shift+c", 3).unwrap();
+    reply(&changed, 2);
+    let next = loop {
+        if let Report::Bound(bind) = reports.blocking_recv().unwrap() {
+            break bind;
+        }
+    };
+    let whole = ["hotkey-1", "hotkey-2", "hotkey-3"];
+    assert_eq!(ids(&next), whole, "the refusal's next bind lists the call's shortcut");
+    assert_ne!(next.session, changed.session, "in a session of its own");
+}
+
+#[test]
 fn a_session_the_portal_closes_ends_the_holder_and_the_next_call_starts_another() {
     let bus = PrivateBus::start();
     let mut fakes = Fakes::new();
