@@ -246,14 +246,15 @@ mod tests {
             process(310, 5_030, "rustc", Some(6_000_000)),
             process(1_600, 1, "systemd", Some(11_808)),
             process(4_120, 1_600, "firefox", Some(1_254_000)),
-            process(5_000, 1_600, "eileen", Some(180_000)),
+            // Bigger than anything outside its tree, so counting Eileen itself would show.
+            process(5_000, 1_600, "eileen", Some(2_000_000)),
             process(5_020, 5_000, "claude", Some(420_000)),
             process(5_030, 5_020, "node", Some(1_900_000)),
         ]);
         assert_eq!(
             largest_outside(&processes, 5_000),
             Some(("firefox".to_owned(), 1_254_000)),
-            "node, a grandchild, and the build it runs are Eileen's own load"
+            "Eileen, node (a grandchild) and the build it runs are Eileen's own load"
         );
         assert_eq!(
             largest_outside(&processes, 999),

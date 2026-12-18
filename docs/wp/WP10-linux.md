@@ -464,7 +464,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   sample and the `SystemMemory` suite's fixture stage name the same processes. Unit tests on
   plain data, named as the macOS crate's are:
   `eileen-shell-linux::pressure::tests::a_tie_goes_to_the_lower_pid_and_nothing_left_is_none`,
-  `eileen_and_everything_it_started_are_left_out` (a grandchild and a wrapped pid among them) and
+  `eileen_and_everything_it_started_are_left_out` (Eileen itself the biggest, a grandchild and a
+  wrapped pid among them) and
   `a_status_with_no_vmrss_is_skipped`. It advances none of BUILD.md 6.12's acceptance items, and
   keeps acceptance 1's fixture sample
   (`eileen-shell-linux::it::memory::a_sample_reads_available_memory_headroom_paging_and_the_largest_other_process`)
@@ -1681,6 +1682,15 @@ see to a model, as the tag block it drops does.
     `eileen-platform`, WP0's, by amendment. Until then each backend decides, and Linux's choice
     is in its module doc, bounded at 256 characters because a Windows package's display name
     holds at most that many (the app manifest's `uap:VisualElements`).
+
+For WP13, from giving Linux's largest-process tie to the lower pid (`wp10/largest-process-tie`):
+`eileen-shell-mac`'s `eileen_and_everything_it_started_are_left_out` (`processes.rs`) gives
+`eileen` 300 MB, less than `Safari`'s 1500, so the test still passes if the scan counts Eileen's
+own pid and leaves out only its children. Linux's test of the same name had the same gap, found
+in review, and now gives `eileen` the most resident memory outside its tree.
+
+19. **Make Eileen the biggest in the macOS tree test.** Giving `eileen` more than `Safari` (say
+    2000 MB) makes that test fail when Eileen itself is counted. WP13's to change.
 
 ## Surprises
 
