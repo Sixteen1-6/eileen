@@ -842,7 +842,11 @@ Dependabot's #166 and #207 on 2026-12-16; #290, opened since, closed on 2026-12-
 above), as #508 (`wp10/steady-timing-tests`) did on 2026-12-18 as 37c1f94, the day it opened;
 and #510 (`wp10/largest-process-tie`), #511 (`wp10/identity-suite`), #513
 (`wp10/secret-store-suite`) and #514 (`wp10/shell-physical-activity`), opened on 2026-12-18 from
-`main` at 37c1f94, merged that day too (their lines above).
+`main` at 37c1f94, merged that day too, and after them, in this order, #515
+(`wp10/neutral-crate-findings`), #524 (`wp10/desktop-input-idle`), #527
+(`wp10/audio-endpoints-suite`), #528 (`wp10/apps-launch-systemd`), #522
+(`wp10/audio-server-proposal`), #526 (`wp10/record-harness-findings`) and #531
+(`wp10/steady-display-test`), each opened that day, the last as 31dca73 (their lines above).
 
 - WP10's own, not in the merge queue:
   - #457 (`wp10/cli-wire-shell-linux`, draft, into `main`, which it conflicts with in this file):
@@ -856,17 +860,22 @@ and #510 (`wp10/largest-process-tie`), #511 (`wp10/identity-suite`), #513
   - #94 (`wp10/desktop-grounding`, draft, into `main`) and #112 (`wp10/desktop-automation`, draft,
     into #94's branch): `Grounding` and `Automation` on the AT-SPI2 client. Both came onto `main`
     and zbus 6.5.0 on 2026-12-17: #94 merged `main` at 2b764a1 and moved its own code to zbus 6
-    (head 7bef753), free of conflicts with `main`, and #112 took that head and did the same (head
-    613eca4). Each stays a draft for the two `lint-repo` check 14 problems of #94's test, which
+    (head 7bef753), and #112 took that head and did the same (head 613eca4), free of conflicts
+    with it. #94 conflicts with `main` since #524 gave `eileen-desktop-linux` its `Input`, in the
+    crate's `src/lib.rs` and `tests/it/main.rs`, so it merges `main` in when it next moves. Each
+    stays a draft for the two `lint-repo` check 14 problems of #94's test, which
     starts a copy of the test binary with `Command::new` (`tests/it/grounding/processes.rs`); they
     wait for the owner's answer on the amendment #113, and #112 retargets to `main` once #94
     merges.
-  - #111 (`wp10/shell-secret-service`, draft, into `main`, free of conflicts with it): WP10's
-    proposal, `SecretStore` over the Secret Service with a client of Eileen's own, on zbus 6
-    since 2026-12-17: it merged `main` at 6abe75b, moved its client and fake to zbus 6 in
-    df204b7, and merged `main` again at 55ed3fa (head 8f8457a, whose CI run 50170436584 passed).
-    Three choices in it are the owner's: the `plain` session, never prompting, and keyring's
-    attributes for the items (the SecretStore record below).
+  - #111 (`wp10/shell-secret-service`, draft, into `main`, which it conflicts with in LINUX.md):
+    WP10's proposal, `SecretStore` over the Secret Service with a client of Eileen's own, on zbus
+    6 since 2026-12-17: it merged `main` at 6abe75b, moved its client and fake to zbus 6 in
+    df204b7, and merged `main` again at 55ed3fa and, on 2026-12-18, at 356225a, after #513, and
+    added the `SecretStore` suite's Linux stage
+    (`eileen-shell-linux::it::conformance::secret_store::linux`), on `LinuxSecretStore` over the
+    store's fake Secret Service (head fc85d7f, whose CI run 50292809262 passed). Three choices in
+    it are the owner's: the `plain` session, never prompting, and keyring's attributes for the
+    items (the SecretStore record below).
   - #116 (`wp10/platform-deadlines-linux`, ready, into the owner's #77): `LinuxApps`,
     `LinuxRecent` and the Windows stubs moved to #77's signatures, which give the file reads the
     caller's `Deadline`. The owner's #77 (`wp0/platform-file-deadlines`, into `main`, which it
@@ -899,10 +908,27 @@ and #510 (`wp10/largest-process-tie`), #511 (`wp10/identity-suite`), #513
     the private test bus starts `dbus-daemon` through `eileen_supervisor::spawn`; it builds on
     `main` at df8c9a7. A WP10 pull request then clears the two check 14 problems at
     `crates/eileen-dbus-linux/src/testing.rs`, and #94's two take the same answer.
-  - #512 (`wp10/brain-env-unix`, ready, into `main`, free of conflicts with it): section 2.12 and
-    WP3's `eileen-harness`, a constructed allowlist per host for a session with no shell, so that
-    a brain on Linux gets `HOME`, under which the claude CLI keeps its sign-in (Findings for other
-    packages, point 21); it builds on `main` at 37c1f94.
+  - #512 (`wp10/brain-env-unix`, ready, into `main`, which it conflicts with in this file):
+    section 2.12 and WP3's `eileen-harness`, a constructed allowlist per host for a session with
+    no shell, so that a brain on Linux gets `HOME`, under which the claude CLI keeps its sign-in
+    (Findings for other packages, point 21); it builds on `main` at 37c1f94 (head 918c21a, whose
+    CI run 50264337385 passed).
+  - #516 (`wp10/path-rules-linux`, ready, into `main`, which it conflicts with in this file):
+    sections 2.12 and 3.4 and WP0's `eileen-platform`, `PathForm`, the two rules of form in
+    Windows' form and in Linux's (an absolute path from `/` with no NUL, allow-listed outside
+    `/sys`, `/dev` and all of `/proc` but a process's own folder), with `PathForm::NATIVE` the
+    target OS's, while `path_fully_qualified`, `path_allow_listed` and `FakePathProbe::default()`
+    keep Windows' form on every OS; the first of the two ways the finding from #211 names (Findings
+    for other packages), with the owner's choices in its description. It builds on `main` at
+    37c1f94 (head b320c51, whose CI run 50272234172 passed) and leaves WP2's `place` and
+    `classify` as they are.
+  - #521 (`wp10/amend-desktop-apps-linux`, ready, into `main`, which it conflicts with in LINUX.md
+    and this file): section 3.1's answer to which crate serves the desktop process's `Apps` on
+    Linux, text only: of its options A, B and C it recommends C, `eileen-desktop` taking
+    `eileen-apps-linux` under its Linux target table as `eileen-apps` does, with `main_window`
+    from `eileen-desktop-linux` through a wrapper over any `Apps`, and the note naming `bounded`
+    and `keyfile` in `eileen-dbus-linux`. It builds on `main` at 96a140f (head 11bf74d, whose CI
+    run 50283725605 passed).
 - The owner's and Dependabot's that touch WP10's files or plans:
   - The owner's #445 (`wp2/path-probe-win`, draft, into `main`): `PathProbe` on Windows in
     `eileen-shell-win`, paths read for classification through a link walk. The trait in
@@ -921,7 +947,7 @@ and #510 (`wp10/largest-process-tie`), #511 (`wp10/identity-suite`), #513
     Its checks, the lane's own `session` run 46556717880 among them, passed at ba91965
     (2026-12-01). It asks for WP10's review, which is written and not posted. Meanwhile the
     lane's rust-cache step finds no build cache in its scheduled runs on `main`, the last
-    50031964503 of 2026-12-17.
+    50271827834 of 2026-12-18, at 37c1f94.
   - Dependabot closed its #166 and #207 on 2026-12-16 ("updatable in another way", "Superseded by
     #447"). Its #446 (`dependabot/github_actions/actions-minor-and-patch-af8979be28`, ready, into
     `main`, opened on 2026-12-16) moves `taiki-e/install-action` from 2.87.29 to 2.90.12 and
