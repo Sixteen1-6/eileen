@@ -18,10 +18,10 @@
 //! leaves the launcher, as uninstalling a Flatpak app leaves `flatpak`. The fake runs no program
 //! and gives the unit a main process of its own choosing, so the launch case is unchecked at the
 //! pid there too: the answer could be matched only against the fake's number, never a process
-//! the app runs in. Only the three cases that launch run there: the index and the opening of a
-//! target with its default handler do not depend on how an app starts, and opening a file with
-//! such an app, which `LinuxApps` answers `Unavailable` for until the launch route takes files
-//! (WP10's record, Still open), leaves the stage nothing to see, as no app runs to take it.
+//! the app runs in. Only the four cases that start an app run there: the index and the opening of
+//! a target with its default handler do not depend on how an app starts. Opening a file with such
+//! an app, which `LinuxApps` answers `Unavailable` for until the launch route takes files (WP10's
+//! record, Still open), is unchecked at what the app received, as no app runs to take the file.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -87,15 +87,21 @@ struct UserManager {
 }
 
 impl UserManager {
-    /// How many units the manager was asked to start that run the app `id`: the launcher with the
-    /// app's ID, and no file. The fake records a start before it answers, so a launch that
-    /// returned is here.
-    fn starts_of(&mut self, id: &str) -> usize {
+    /// The units the manager was asked to start so far, of any app. The fake records a start
+    /// before it answers, so a launch that returned is here.
+    fn started(&mut self) -> &[Started] {
         while let Ok(call) = self.calls.try_recv() {
             if let start @ Call::Start { .. } = call {
                 self.started.push(Started::of(start));
             }
         }
+        &self.started
+    }
+
+    /// How many units the manager was asked to start that run the app `id`: the launcher with the
+    /// app's ID, and no file.
+    fn starts_of(&mut self, id: &str) -> usize {
+        self.started();
         let app = id.strip_suffix(".desktop").unwrap();
         let argv = [self.launcher.as_str(), "run", app].map(str::to_owned).to_vec();
         let command = [(self.launcher.clone(), argv, false)];
@@ -354,9 +360,9 @@ fn open_path_of_a_file_that_is_gone_is_not_found() {
     assert_eq!(verdict, Verdict::Kept, "the path is checked before the portal is asked");
 }
 
-/// The cases that launch, on apps that start as units of the fake systemd user manager.
+/// The cases that start an app, on apps that start as units of the fake systemd user manager.
 mod user_manager {
-    use super::{MAIN_WINDOW, OnFakeServices, UNIT_PID, Verdict, suite};
+    use super::{MAIN_WINDOW, NO_PROGRAM, OnFakeServices, UNIT_PID, Verdict, suite};
 
     #[test]
     fn launch_starts_the_app_and_answers_its_process_id() {
@@ -373,11 +379,9 @@ mod user_manager {
     fn launch_of_an_uninstalled_app_is_not_found() {
         let mut stage = OnFakeServices::with_user_manager();
         let verdict = suite::launch_of_an_uninstalled_app_is_not_found(&mut stage);
-        assert_eq!(
-            verdict,
-            Verdict::Kept,
-            "its entry gone and its launcher still there: NotFound, not a unit started"
-        );
+        assert_eq!(verdict, Verdict::Kept, "its entry gone and its launcher still there: NotFound");
+        let started = stage.manager.as_mut().unwrap().started().len();
+        assert_eq!(started, 0, "no unit started for the uninstalled app");
     }
 
     #[test]
@@ -388,6 +392,17 @@ mod user_manager {
             verdict,
             Verdict::Unchecked(MAIN_WINDOW),
             "started as a unit, then main_window Unavailable until phase L2"
+        );
+    }
+
+    #[test]
+    fn open_path_with_an_app_opens_the_file_in_that_app() {
+        let mut stage = OnFakeServices::with_user_manager();
+        let verdict = suite::open_path_with_an_app_opens_the_file_in_that_app(&mut stage);
+        assert_eq!(
+            verdict,
+            Verdict::Unchecked(NO_PROGRAM),
+            "indexed, then no program the fake manager runs to take the file"
         );
     }
 }
