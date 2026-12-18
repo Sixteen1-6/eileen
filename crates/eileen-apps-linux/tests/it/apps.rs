@@ -41,21 +41,26 @@ const TAKE: &str = "taking a blocking thread";
 const SLOW_REPLY: Duration = Duration::from_millis(3200);
 
 /// Fake services on a multi-thread runtime of their own.
-struct Fakes {
+pub(crate) struct Fakes {
     runtime: tokio::runtime::Runtime,
     services: Vec<zbus::Connection>,
 }
 
 impl Fakes {
-    fn start() -> Self {
+    pub(crate) fn start() -> Self {
         let runtime =
             tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build();
         Self { runtime: runtime.unwrap(), services: Vec::new() }
     }
 
     /// Runs `work` on the fakes' runtime.
-    fn run<T>(&self, work: impl Future<Output = T>) -> T {
+    pub(crate) fn run<T>(&self, work: impl Future<Output = T>) -> T {
         self.runtime.block_on(work)
+    }
+
+    /// Keeps `service`, a fake's connection, until the fakes drop.
+    pub(crate) fn keep(&mut self, service: zbus::Connection) {
+        self.services.push(service);
     }
 
     /// Serves the fake portal, which answers as `answer` says, and returns what it sees.

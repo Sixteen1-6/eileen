@@ -21,6 +21,8 @@ mod fuzz_corpus;
 #[cfg(test)]
 mod index;
 #[cfg(test)]
+mod launch;
+#[cfg(test)]
 mod mpris;
 #[cfg(test)]
 mod open;
