@@ -476,15 +476,17 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   GNOME Shell that restarts or is replaced gets a new watch at once; it removes its watch when the
   subscription drops; and where nothing owns the name, as on KDE Plasma or weston, the dictation
   key works alone and the follower logs why once. Every call is bounded by the connection's
-  method timeout. The key's edges and the activity share the watch's channel, so the watch still
-  ends with the holder. Mutter counts virtual devices' input as activity too (Findings for other
-  packages). The `ShellHost` suite's physical activity case is kept on CI's stage, over a fake
-  idle monitor on the private bus, and stays unchecked on the desktop lane's, which lacks the
-  portal's `GlobalShortcuts` and whose weston serves no idle monitor. It advances BUILD.md 6.12
-  acceptance 2
+  method timeout, and an owner that refuses a watch or does not answer is asked again after
+  `ACTIVITY_PAUSE`, the wait doubling up to 4 s, with each loss of the watch logged once, since
+  the core reads no activity as an idle user. The key's edges and the activity share the watch's
+  channel, so the watch still ends with the holder. Mutter counts virtual devices' input as
+  activity too (Findings for other packages). The `ShellHost` suite's physical activity case is
+  kept on CI's stage, over a fake idle monitor on the private bus, and stays unchecked on the
+  desktop lane's, which lacks the portal's `GlobalShortcuts` and whose weston serves no idle
+  monitor. It advances BUILD.md 6.12 acceptance 2
   (`eileen-shell-linux::it::conformance::linux::watch_input_takes_physical_activity`, and
   `eileen-shell-linux::it::shell_activity::each_firing_sends_one_activity_and_the_next_watch_comes_a_pause_later`
-  with the three other `it::shell_activity` tests and the `host::activity` unit tests); it closes
+  with the four other `it::shell_activity` tests and the `host::activity` unit tests); it closes
   none.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
@@ -2487,7 +2489,8 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   each firing of it, and adds the next 500 ms later (`ACTIVITY_PAUSE`). It follows the name's
   owner, adding a watch with each new one, and removes its watch when its subscription drops.
   Where nothing owns the name the watch reports the dictation key alone and logs why once; it is
-  no error.
+  no error. An owner that refuses a watch or does not answer is asked again after the pause, the
+  wait doubling up to 4 s, and each loss of the watch is logged once.
 - Why: The trait's sink keeps "a timestamp of the last physical input", which the core's idle
   times read (BUILD.md section 2.6: 5 s before a lease is taken without asking, 2 s before a
   window comes forward), so activity has to keep coming while the user works, not only at a

@@ -72,9 +72,9 @@
 //!   late accept binds at the next call. Its answer, each change of the triggers that the
 //!   portal's `ShortcutsChanged` brings later, as when the user changes one in the desktop's
 //!   settings, and each hotkey's press reach the sink of [`LinuxShell::with_events`] as
-//!   [`LinuxShellEvent`]s. The dictation key's press and release reach each
-//!   `watch_input` sink as `DictationKey(Down)` and `DictationKey(Up)`, through the channel its
-//!   `PhysicalActivity` comes through too ("Physical activity", below). Each press counts once, though GNOME repeats
+//!   [`LinuxShellEvent`]s. The dictation key's press and release reach each `watch_input` sink as
+//!   `DictationKey(Down)` and `DictationKey(Up)`, through the channel its `PhysicalActivity` comes
+//!   through too ("Physical activity", below). Each press counts once, though GNOME repeats
 //!   `Activated` while a key is held, and a dictation key still down when its session ends is
 //!   released then.
 //! - `register_hotkey` never fails because another app owns the chord: the desktop resolves
@@ -158,8 +158,10 @@
 //!   activity comes; the follower logs why, once, and waits for the name's next owner. A new
 //!   owner, as when GNOME Shell restarts or is replaced, gets a new watch at once.
 //! - Every call is bounded by the connection's method timeout (5 s), the connect included. An
-//!   owner that refuses a watch, or does not answer within it, leaves the follower without one
-//!   until the name's next owner, which it logs once too.
+//!   owner that refuses a watch, or does not answer within it, is asked again [`ACTIVITY_PAUSE`]
+//!   later, the wait doubling up to 4 s while it goes on failing, since the core reads no
+//!   activity as an idle user. The follower logs each loss of its watch once, and says when one
+//!   comes back.
 //!
 //! # Traps
 //!
