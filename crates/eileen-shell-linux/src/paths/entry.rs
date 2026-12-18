@@ -25,7 +25,7 @@
 use std::io::Read as _;
 use std::os::fd::{AsRawFd, OwnedFd};
 
-use eileen_dbus_linux::keyfile::{KeyFile, parse, unescape};
+use eileen_dbus_linux::keyfile::{KeyFile, boolean, parse, unescape};
 use eileen_platform::PlatformError;
 use rustix::fs::{AtFlags, FileType, Mode, OFlags, StatxFlags};
 
@@ -126,12 +126,13 @@ pub(super) struct Application {
 
 /// What the entry `text`, found for a desktop file ID, is to `handler`: `None` for one that is
 /// not an application to launch (its first group not `Desktop Entry`, another `Type`, or
-/// `Hidden`). Refused as [`target`] refuses, and for an application with no `Exec` (one started
-/// over D-Bus, whose program no entry names) and a `TryExec` that is a relative path with a `/`.
+/// `Hidden`, read as `GLib` reads a boolean, as the app index reads it). Refused as [`target`]
+/// refuses, and for an application with no `Exec` (one started over D-Bus, whose program no
+/// entry names) and a `TryExec` that is a relative path with a `/`.
 pub(super) fn application(text: &str) -> Result<Option<Application>, PlatformError> {
     let file = parse(text).ok_or(refused(NOT_AN_ENTRY))?;
     let first = file.groups.first().map(|(name, _)| name.as_str());
-    let hidden = matches!(once(&file, "Hidden")?, Some("true" | "1"));
+    let hidden = once(&file, "Hidden")?.is_some_and(|value| boolean(value) == Some(true));
     if first != Some(GROUP) || once(&file, "Type")? != Some("Application") || hidden {
         return Ok(None);
     }
@@ -435,6 +436,18 @@ mod tests {
         assert_eq!(application(&entry("Link", "URL=file:///x")), Ok(None), "not an application");
         let second = "[Other]\nX=1\n[Desktop Entry]\nType=Application\nExec=x\n";
         assert_eq!(application(second), Ok(None), "Desktop Entry not the first group");
+    }
+
+    #[test]
+    fn an_application_is_hidden_as_glib_reads_a_boolean() {
+        // GLib 2.80's `g_key_file_get_boolean`: `true` or `1`, with any ASCII blanks after it.
+        let shown = |line: &str| {
+            application(&entry("Application", &format!("Exec=x\n{line}"))).map(|app| app.is_some())
+        };
+        assert_eq!(shown("Hidden=true \t"), Ok(false), "ASCII blanks after it, which GLib drops");
+        assert_eq!(shown("Hidden=1\t\u{c}"), Ok(false), "1, with a tab and a form feed after it");
+        assert_eq!(shown("Hidden=true\u{a0}"), Ok(true), "a no-break space GLib keeps: no boolean");
+        assert_eq!(shown("Hidden=0"), Ok(true), "0 is false");
     }
 
     #[test]
