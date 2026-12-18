@@ -863,6 +863,19 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   CI's stages are unchanged. It advances BUILD.md 6.12 acceptance 2 for `Apps` by the launch
   route against a real manager where the runner has one, and narrows the Still open bullet on the
   launch route.
+- `wp10/attended-desktop-checks` (docs): LINUX.md writes down the attended checks for a real
+  Ubuntu 26.04 GNOME desktop, none of which a machine has run yet. Section 7 gives L0's procedure
+  for the machine facts' time on real hardware: the desktop lane's timed test alone, twenty runs
+  in debug and twenty in release, the first of each after a login, with the machine's versions and
+  shape beside each time and its `/proc` memory files recorded with the recipe from #542; and an
+  outline of what each of S1-L's five pieces waits for on Linux, the check that GNOME's microphone
+  indicator goes off at mute marked inferred. Section 6 gives the attended steps of each
+  `MachineProbe` and `ShellHost` case the desktop lane leaves unchecked for want of a battery, a
+  display, a tray host, `GlobalShortcuts`, GNOME's idle monitor or its session manager, until
+  `scenarios/linux/` has WP0 phase B's schema. Surprises gains what mpv-mpris 1.2's source says of
+  a one-item playlist. It advances none of BUILD.md 6.12's acceptance items: acceptance 1's last
+  part, the real-desktop cases of acceptance 2 it lists, and acceptance 3 wait for a machine to
+  run them.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1629,7 +1642,9 @@ below).
     no desktop (Ubuntu 26.04.1, kernel 7.0.0-1020-azure), in run 50031964503.
   - Missing: both images at one head, since `ci.yml` (WP0's) has no job pinned to `ubuntu-24.04`
     (#264, open, adds one); and the machine facts in under 200 ms on a real Ubuntu desktop, which
-    neither WSL2, where they take about 1 ms (Measured, below), nor the hosted runner is.
+    neither WSL2, where they take about 1 ms (Measured, below), nor the hosted runner is. LINUX.md
+    section 7 gives the attended procedure (`wp10/attended-desktop-checks`), which no machine
+    has run yet.
   - Advanced by: #264, the amendment that runs the Linux tests on `ubuntu-24.04` too in the pull
     request lane, whose last run, 50316385825 at its head fb50168 (2026-12-18), passed them on both
     images.
@@ -1796,8 +1811,9 @@ below).
     `eileen run` itself is not built yet), a Linux
     form of the runtime's path placement, which reads Windows' grammar (#443, above), the tray
     and mute as inputs, which wait for the owner's answer on the device rule (Findings for other
-    packages), a check of the tray and the shortcuts against GNOME 50, and slice S1 itself, which
-    has not passed on any OS (WP2's acceptance 1).
+    packages), a check of the tray and the shortcuts against GNOME 50 (LINUX.md section 6's
+    attended steps), and slice S1 itself, which has not passed on any OS (WP2's acceptance 1);
+    LINUX.md section 7 outlines what each of the slice's pieces waits for on Linux.
   - Advanced by: the drafts #94 and #112 (`Grounding` and `Automation` on AT-SPI2),
     #460 (merged on 2026-12-17 as 55ed3fa: `LinuxPathProbe::handler`, the default application of
     a file's extension, on which `apps_open_path`'s `runs_code` rests, tested over fixture XDG
@@ -2860,6 +2876,18 @@ follow as a WP10 amendment.
   found none; with a scratch change that compared the seconds alone, all four were kept and the
   stage left no thumbnail behind. Whether `LinuxRecent` reads tumbler's form too, and how much of
   the fraction must agree, is to settle before the lane installs tumbler.
+- mpv-mpris 1.2, which Ubuntu 26.04 ships as 1.2-1 (packages.ubuntu.com, read on 2026-12-18),
+  answers `CanGoNext` and `CanGoPrevious` false whenever mpv's playlist holds one item, whatever
+  its loop setting: its `can_go_next` and `can_go_previous` return false for a `playlist_count`
+  of 1 before they look at the loop (`mpris.c` at tag 1.2, read on 2026-12-18). The desktop
+  lane's mpv plays one `lavfi` item (`.github/linux-desktop/session.sh`, where it starts mpv),
+  so `LinuxMedia` refuses `Next` and `Previous` there, as it does for any player that says it has
+  no next or previous track (`plan` in `eileen-apps-linux`'s `src/mpris.rs`), and
+  `control_sends_each_action_to_the_session`, which sends both, could not be kept on that mpv even
+  with the record of the calls it received that the lane lacks today. With two items and
+  `--loop-playlist=inf`, both answer true wherever mpv is in the list; that change to
+  `session.sh`, WP0's file by #83's amendment, is an amendment. Read in the source alone: the lane
+  has not shown it.
 
 ## Decisions to record
 
