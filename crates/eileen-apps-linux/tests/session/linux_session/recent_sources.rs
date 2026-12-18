@@ -31,12 +31,15 @@
 //! unchecked from that step where it names none, as on the lane today; the run's log says which.
 //! So a thumbnailer the bus names but that fails, or that the bus cannot start, fails the step,
 //! naming its `Error` or the bus's answer, and never leaves the case unchecked. The lane's would be
-//! tumbler, XFCE's thumbnailer, which writes the same freedesktop cache, with the `Thumb::URI` and
-//! `Thumb::MTime` that `LinuxRecent` checks. GNOME 50 makes its thumbnails with its own thumbnail
-//! factory, inside its apps and through no service of the bus, and the factory, not the
-//! thumbnailer program it runs, adds those keys, so the cache as GNOME writes it stays for the
-//! attended desktop. Nor can the stage hold a read, which needs a hung mount, and the runner
-//! allows no mount of the stage's making.
+//! tumbler, XFCE's thumbnailer, which writes the same freedesktop cache with `Thumb::URI` and
+//! `Thumb::MTime`, but its `Thumb::MTime` holds the microseconds after the seconds, which the
+//! standard's whole seconds and `GLib`'s check, which `LinuxRecent` keeps, refuse: with tumbler
+//! three of the four, those that read a thumbnail back, break there, finding none, until
+//! `LinuxRecent` reads that form too (WP10's record, Surprises). GNOME 50 makes its thumbnails
+//! with its own thumbnail factory, inside its apps and through no service of the bus, and the
+//! factory, not the thumbnailer program it runs, adds those keys, so the cache as GNOME writes it
+//! stays for the attended desktop. Nor can the stage hold a read, which needs a hung mount, and
+//! the runner allows no mount of the stage's making.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
