@@ -10,7 +10,7 @@
 //! the daemon also ends a hold once its holder's connection closes), and unless the test panicked
 //! it checks that the daemon has the profile it found and no program's hold. What it lacks the
 //! runner lacks: a read it can hold, a fact it can hide, a CPU load of its own, a battery, and a
-//! display.
+//! display; and, where it finds battery saver on, a hold that turns it off without its user.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -45,9 +45,8 @@ const ON_MAINS: &str = "a move between mains and battery power: the runner is a 
                         mains power";
 const NO_DISPLAY: &str = "a display to plug in: the lane's weston runs headless";
 const NO_OS_SWITCH: &str = "a switch of battery saver off without its user, when the stage found it \
-                            on: only a program's hold on performance makes one, and the stage \
-                            holds power-saver alone, since a daemon on its placeholder driver \
-                            offers no performance";
+                            on: that needs a program's hold on performance, and the stage holds \
+                            only power-saver";
 
 /// The reason and the application id of the stage's hold, which the daemon lists with it.
 const HOLD_REASON: &str = "Battery saver as the OS turns it on, for a session test of Eileen";
@@ -228,7 +227,9 @@ fn watch_reports_a_battery_saver_change_once() {
 fn the_facts_show_a_battery_saver_change_watch_reported() {
     let mut stage = ThisMachine::new();
     let found = suite::the_facts_show_a_battery_saver_change_watch_reported(&mut stage);
-    judged(&found, &Verdict::Kept);
+    // The OS's switch off is a release of the stage's hold only when the stage found it off.
+    let saver_found = stage.found == POWER_SAVER;
+    judged(&found, &if saver_found { Verdict::Unchecked(NO_OS_SWITCH) } else { Verdict::Kept });
 }
 
 #[test]

@@ -713,15 +713,15 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   after which the daemon goes back to the profile its user chose. So #491's case that asks the
   facts and the load to show a battery saver change `watch` reported, made by the user and then
   by the OS, is kept against the session's real daemon, where it was unchecked from the OS's
-  switch on; a stage that finds battery saver on leaves the OS's switch off unchecked, since
-  only a hold on performance makes it. The stage's drop releases a hold it still has before it
-  sets the profile back, the daemon ending it too once the test's connection closes, and unless
-  the test panicked it checks that the daemon has the profile the stage found and no program's
-  hold, so each of the stage's tests shows that it leaves the daemon as it found it. CI's
-  fixture stage, which holds the saver through the fake daemon, fails the case when
-  `LinuxMachineProbe` takes battery saver from the files alone (a scratch change to
-  `running_saver`). It advances BUILD.md 6.12 acceptance 2 for `MachineProbe` against the real
-  services
+  switch on; a stage that finds battery saver on expects the case unchecked from the OS's
+  switch off, since that needs a hold on performance and the stage holds only `power-saver`.
+  The stage's drop releases a hold it still has before it sets the profile back, the daemon
+  ending it too once the test's connection closes, and unless the test panicked it checks that
+  the daemon has the profile the stage found and no program's hold, so each of the stage's
+  tests shows that it leaves the daemon as it found it. CI's fixture stage, which holds the
+  saver through the fake daemon, fails the case when `LinuxMachineProbe` takes battery saver
+  from the files alone (a scratch change to `running_saver`). It advances BUILD.md 6.12
+  acceptance 2 for `MachineProbe` against the real services
   (`eileen-shell-linux::session::linux_session::conformance::machine::the_facts_show_a_battery_saver_change_watch_reported`),
   and narrows the Still open bullet on the `SystemMemory` and `MachineProbe` suites.
 
@@ -1329,8 +1329,8 @@ the user's later changes, on 2026-12-13. Still open:
   overcommits; and the case that asks the facts to show a battery saver change `watch` reported
   (`wp10/machine-saver-facts`), kept there since `wp10/session-saver-hold` holds `power-saver`
   on the session's power-profiles-daemon as the OS does, needs a runner that finds battery saver
-  off: on one that finds it on, the OS's switch off is unchecked, since only a program's hold
-  on performance makes it.
+  off: on one that finds it on, the case is unchecked from the OS's switch off, which needs a
+  program's hold on performance, and the stage holds only `power-saver`.
   The unsubscribe case reads the dropped watch's sink once the kept one has a second change,
   caused after it had the first, so a break shows whichever watch an implementation calls first,
   unless it calls a sink with a change only after a later change reached another. On the fakes
