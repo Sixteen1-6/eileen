@@ -41,21 +41,26 @@ const TAKE: &str = "taking a blocking thread";
 const SLOW_REPLY: Duration = Duration::from_millis(3200);
 
 /// Fake services on a multi-thread runtime of their own.
-struct Fakes {
+pub(crate) struct Fakes {
     runtime: tokio::runtime::Runtime,
     services: Vec<zbus::Connection>,
 }
 
 impl Fakes {
-    fn start() -> Self {
+    pub(crate) fn start() -> Self {
         let runtime =
             tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build();
         Self { runtime: runtime.unwrap(), services: Vec::new() }
     }
 
     /// Runs `work` on the fakes' runtime.
-    fn run<T>(&self, work: impl Future<Output = T>) -> T {
+    pub(crate) fn run<T>(&self, work: impl Future<Output = T>) -> T {
         self.runtime.block_on(work)
+    }
+
+    /// Keeps `service`, a fake's connection, until the fakes drop.
+    pub(crate) fn keep(&mut self, service: zbus::Connection) {
+        self.services.push(service);
     }
 
     /// Serves the fake portal, which answers as `answer` says, and returns what it sees.
@@ -207,15 +212,16 @@ fn an_activatable_app_launches_over_d_bus_and_answers_its_process_id() {
 }
 
 #[test]
-fn an_app_that_is_not_activatable_or_not_indexed_is_refused_before_any_call() {
+fn an_app_in_a_terminal_or_not_indexed_is_refused_before_any_call() {
     let bus = PrivateBus::start();
     let mut fakes = Fakes::start();
     let mut seen = fakes.editor(&bus);
     let apps = apps(&bus);
     assert_eq!(
         apps.launch(&listed(&apps, "Htop")),
-        Err(PlatformError::Unavailable { what: "launching apps that are not D-Bus activatable" }),
-        "an app started from its Exec line waits for eileen_supervisor::user_launch"
+        Err(PlatformError::Unavailable { what: "apps that run in a terminal" }),
+        "an app that is not D-Bus activatable starts from its Exec line through the user's \
+         systemd manager (`launch`), but no terminal is chosen for one that runs in a terminal"
     );
     assert_eq!(
         apps.launch(&unlisted()),
