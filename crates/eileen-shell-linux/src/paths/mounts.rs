@@ -19,7 +19,7 @@ use crate::disk::Mount;
 const KERNEL: [&str; 4] = ["proc", "sysfs", "devtmpfs", "devpts"];
 
 /// Network file systems, as the kernel names them: each access reaches the host the source
-/// names. GlusterFS's client mounts as `fuse.glusterfs`, and davfs2 as plain `fuse`
+/// names. Gluster's client mounts as `fuse.glusterfs`, and davfs2 as plain `fuse`
 /// ([`network_authority`]): `glusterfs` and `davfs`, the names `mount -t` takes, never appear.
 const NETWORK: [&str; 8] =
     ["nfs", "nfs4", "cifs", "smb3", "smbfs", "ceph", "fuse.glusterfs", "fuse.sshfs"];
@@ -102,7 +102,7 @@ fn option<'o>(options: &'o str, key: &'o str) -> impl Iterator<Item = &'o str> {
 
 /// The part of a network mount's source that names its hosts: `//host/share` (cifs),
 /// `https://host/dav`, `host:/export` and `[::1]:/export` (nfs), `user@host:path` (sshfs),
-/// `host:volume` (GlusterFS) and `h1:6789,h2:/` (ceph).
+/// `host:volume` (Gluster) and `h1:6789,h2:/` (ceph).
 fn source_authority(source: &str) -> &str {
     let authority = if let Some(rest) = source.strip_prefix("//") {
         rest.split('/').next()
