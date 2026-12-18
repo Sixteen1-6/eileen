@@ -564,8 +564,9 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   codes. It advances none of BUILD.md 6.12's acceptance items directly: it serves Linux's
   `Apps::launch`, which example E2's "Open any app" (`desktop_launch_app`, W3) needs on Ubuntu
   (`eileen-apps-linux::it::launch::a_desktop_app_that_is_not_dbus_activatable_starts_through_the_user_manager`
-  and the nine other `it::launch` tests, against a fake manager on the private bus; no real desktop
-  has run it, Still open), keeps acceptance 4's `desktop_entry` replay passing over the new checks
+  and the eight other `it::launch` tests, against a fake manager on the private bus, and
+  `eileen-apps-linux::apps::tests::a_start_gets_only_what_the_trait_call_has_left_of_its_budget`;
+  no real desktop has run it, Still open), keeps acceptance 4's `desktop_entry` replay passing over the new checks
   (`eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`), and closes the Not started
   bullet on launching apps without D-Bus activation.
 
