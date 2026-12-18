@@ -1561,14 +1561,15 @@ The `SystemMemory` and `MachineProbe` suites (`wp10/conformance-machine`) found 
 backend or a fake breaks: CS7 and CS8 are what the two traits' docs leave open, which the cases
 step around and cite. CS19 is a third such point, and CS20 one of the machine's identity, which
 no case can see; both are WP0's, from reading the neutral crates (`wp10/neutral-crate-findings`),
-and CS17 and CS18 are `wp10/identity-suite`'s and `wp10/secret-store-suite`'s.
+and CS17 and CS18 are #511's and #513's. Whichever of this and #511 merges second moves CS20
+beside CS17, the other `MachineIdentity` point.
 
 | Finding | What the suites found | Suggested |
 |---|---|---|
 | CS7 | `MemoryPressure::paging_kb_s` is "the hard-fault paging rate over the last 30 s", but the runtime's sampler takes a sample every 5 s and averages its own 30 s windows from them (`eileen-runtime`'s `sampler`), and `LinuxSystemMemory` and `MacSystemMemory` give the rate since the sample before. And `paging_limit_kb_s`, "the effective `memory.max_paging_kb_s`", is the runtime's, which the sampler sets over whatever the implementation gave, though neither the field's doc nor `SystemMemory::sample`'s says so | `paging_kb_s`'s doc says what one sample covers, and `SystemMemory::sample`'s that `paging_limit_kb_s` is left to the runtime. Until then the paging case samples 30 s apart, where both readings agree, and no case checks the limit |
 | CS8 | `MachineFacts::degraded`, "The facts that could not be read: unknown, never reported as zero", sets no form for an entry and no value for the field it names: `LinuxMachineProbe` starts each entry with the fact's name ("commit limit: ...") and leaves the field 0. And `MachineProbe::load` takes no deadline, though its power state can wait on a battery's `status`, which runs the embedded controller's ACPI methods; `LinuxMachineProbe` bounds it at `eileen-dbus-linux`'s `DEFAULT_DEADLINE` itself | `degraded`'s doc says how an entry names its fact and what the field holds meanwhile; `load` takes the caller's `Deadline` as `facts` does, or its doc says the implementation bounds it. Until then the degraded case takes an entry to name a fact when it holds the fact's name, and no case holds `load` |
 | CS19 | `MachineProbe::load` is "CPU busy percent since the last call (`GetSystemTimes` deltas)", which leaves the first call's span open: `LinuxMachineProbe` gives the share since boot, from `/proc/stat`'s counters with nothing before them, and `MacMachineProbe` the share since the probe was made, since `MacMachineProbe::new` primes its ticks | The doc says what the first call covers: the time since the probe was made, as on macOS, which keeps a probe made long after boot from giving the boot's average as the load, or no reading at all. Until then the busy-share case makes a first call that the next counts from and judges the later ones alone, and the other load case judges the first only as a percent from 0 to 100 |
-| CS20 | `FileMachineIdentity` (`machine.rs`) answers the id in `etc/machine-id`, then in `var/lib/dbus/machine-id`, whatever the file is. Where `/etc` is read-only at boot and its `machine-id` empty, systemd bind-mounts a temporary file with the id over it ([machine-id(5)](https://man7.org/linux/man-pages/man5/machine-id.5.html)), on a memory file system such as tmpfs, and commits the id to disk only once `/etc` turns writable ([systemd-machine-id-commit.service(8)](https://man7.org/linux/man-pages/man8/systemd-machine-id-commit.service.8.html)). On an image whose `/etc` stays read-only, a stateless or kiosk image, the id is new at each boot unless systemd took it from a stable source, such as a virtual machine's DMI product UUID. `normalise_os_id` takes it as usable, so `machine_hash` changes at each boot and the fleet sees a new machine. `wp10/identity-suite`'s reads all come within one boot, so no case sees it | `FileMachineIdentity` takes an id read from an `etc/machine-id` that is a mount point of its own on a memory file system as none, so the hash falls back to the salt and the install id, which persist (a sandbox's bind mount of the host's file, as Flatpak makes, comes from the host's disk and stays usable); or the trait's doc says that a transient id counts as none, and each OS's form finds its own. Until then such a machine's hash changes at each boot |
+| CS20 | `FileMachineIdentity` (`machine.rs`) answers the id in `etc/machine-id`, then in `var/lib/dbus/machine-id`, whatever the file is. Where `/etc` is read-only at boot and its `machine-id` empty, systemd bind-mounts a temporary file with the id over it ([machine-id(5)](https://man7.org/linux/man-pages/man5/machine-id.5.html)), on a memory file system such as tmpfs, and commits the id to disk only once `/etc` turns writable ([systemd-machine-id-commit.service(8)](https://man7.org/linux/man-pages/man8/systemd-machine-id-commit.service.8.html)). On an image whose `/etc` stays read-only, a stateless or kiosk image, the id is new at each boot unless systemd took it from a stable source, such as a virtual machine's DMI product UUID. `normalise_os_id` takes it as usable, so `machine_hash` changes at each boot and the fleet sees a new machine. #511's reads all come within one boot, so no case sees it | `FileMachineIdentity` takes an id read from an `etc/machine-id` that is a mount point of its own on a memory file system as none, so the hash falls back to the salt and the install id, which persist (a sandbox's bind mount of the host's file, as Flatpak makes, comes from the host's disk and stays usable); or the trait's doc says that a transient id counts as none, and each OS's form finds its own. Until then such a machine's hash changes at each boot |
 
 On `FakeSystemMemory`, which gives back the samples a test queues, the stage stands in for an OS
 and queues the sample its state gives, and on `FakeMachineProbe` it sets the load, the power state
@@ -1753,8 +1754,9 @@ and the build guard under Still open.
     `eileen-audio-linux`'s `LinuxAudioEndpoints` serves through RealtimeKit (#90, the
     RealtimeKit record below) and `eileen-audio-win` answers `Unavailable` until it is built.
     Asked of WP4: register the audio threads through `AudioEndpoints::register_audio_thread` on
-    every OS, which `eileen-audio` reaches through its Linux target table. Nothing calls either
-    yet, so until then no thread runs without its priority.
+    every OS, which BUILD.md section 3.1 gives `eileen-audio` through a Linux target table, not
+    yet in its `Cargo.toml`. Nothing calls either yet, so until then no thread runs without its
+    priority.
 23. **Linux's code-running files in `apps_open_path`** (WP6). `eileen-apps`' `open.rs` holds
     section 2.7's extensions and Windows' package and launcher types in `RUNS_CODE_EXTENSIONS`
     (`exe` to `appxbundle`, with `js`, `jar` and `py`), Windows' shells and script hosts in
@@ -1810,15 +1812,18 @@ and the build guard under Still open.
     open. Asked of WP2: open with `O_NONBLOCK` and check the opened file's type, as WP10's
     readers of desktop entries do, in all three. Until then a FIFO at one of those paths stalls
     the machine profile on Unix; Windows keeps its named pipes apart from files.
-27. **`InsertTarget::Element`'s index** (WP0, WP5). `desktop_insert_text`'s
-    `InsertTarget::Element { hwnd, element }` gives the element as "The element's index", and
-    says neither what it indexes nor how to find the element again, where
+27. **The desktop contracts' bare element indexes** (WP0, WP5). In
+    `crates/eileen-contracts/src/tools/desktop.rs`, `desktop_insert_text`'s
+    `InsertTarget::Element { hwnd, element }` and `DesktopSetValue`'s `element` are each "The
+    element's index", and `DesktopTypeText`'s optional `element` is "The element to focus
+    first". None says what it indexes or how to find the element again, where
     `DesktopClickElement`'s `element` is "The element's index from `desktop_tree`", with a
     `selector` for when the index moved, and section 3.3.9 gives follow-up calls a
     `snapshot_id`, which the contracts do not carry yet. So no implementation on any OS,
-    Windows' included, knows which element an index names: this is no Linux gap. Asked of WP0,
-    whose contract it is, and WP5, whose tool: the index's source, as the click's names it, and
-    a selector or a snapshot id. Until then the target cannot be served alike on two OSes.
+    Windows' included, knows which element those three name: this is no Linux gap. Asked of
+    WP0, whose contracts they are, and WP5, whose tools: for every desktop contract that takes
+    an element, the index's source, as the click's names it, and a selector or a snapshot id.
+    Until then those targets cannot be served alike on two OSes.
 
 ## Surprises
 
