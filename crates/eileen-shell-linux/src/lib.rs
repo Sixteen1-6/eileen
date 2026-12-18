@@ -12,31 +12,31 @@
 //! - `PathProbe` for [`LinuxPathProbe`]: paths as Linux writes them, walked from `/` under the
 //!   mount rules of `mountinfo`, a file's names, a desktop entry's target and a file type's
 //!   default application under [`XdgFolders`] (the trait's docs say Windows' forms of each).
-//! - `ShellHost` for [`LinuxShell`], whose D-Bus calls run on `eileen-dbus-linux`'s `Bridge`, and
-//!   the trait's clients: the XDG autostart entry ([`set_run_at_sign_in`]), logind's lock state
-//!   ([`SessionLock`]), keeping the session awake ([`LinuxPowerRequest`]), toasts ([`Notifier`],
-//!   [`NotificationEvents`]), the `GlobalShortcuts` portal's shortcuts ([`ShortcutsSession`],
-//!   [`ShortcutEvents`], [`trigger_of_chord`]), GNOME's idle monitor's activity, the tray's item
-//!   and menu ([`TraySettings`]); and the shell's [`component()`] for `eileen run`, showing toasts.
+//! - `ShellHost` for [`LinuxShell`] and `SecretStore` for [`LinuxSecretStore`], whose D-Bus calls
+//!   run on `eileen-dbus-linux`'s `Bridge`, and their clients: the XDG autostart entry
+//!   ([`set_run_at_sign_in`]), logind's lock state ([`SessionLock`]), keeping the session awake
+//!   ([`LinuxPowerRequest`]), toasts ([`Notifier`], [`NotificationEvents`]), the `GlobalShortcuts`
+//!   portal's shortcuts ([`ShortcutsSession`], [`ShortcutEvents`], [`trigger_of_chord`]), GNOME's
+//!   idle monitor's activity, the tray's item and menu ([`TraySettings`]) and the Secret Service;
+//!   and the shell's [`component()`] for `eileen run`, showing toasts.
 //!
 //! # Does not own
 //!
 //! - The traits (`eileen-platform`, WP0) and the facts' shapes (`eileen-contracts::machine`).
 //! - The plan that reads the facts (`eileen_core::fit`, WP1); the runtime's sampler and path
 //!   classifier (WP2); the build guard's memory readings (WP0); the audio endpoints.
-//! - `eileen-dbus-linux`'s D-Bus plumbing and the probes' file reads: [`DbusError`] (re-exported),
-//!   the buses, the bridge, name owners, portal requests, stream helpers, `bounded` and `keyfile`.
+//! - `eileen-dbus-linux`'s D-Bus plumbing and the probes' file reads ([`DbusError`] re-exported).
 //!
 //! # Invariants
 //!
-//! - Linux only: the crate is `cfg(target_os = "linux")` and compiles to an empty library
-//!   elsewhere, as the `-win` crates do off Windows.
+//! - Linux only: `cfg(target_os = "linux")`, an empty library elsewhere, as `-win` crates are.
 //! - It changes nothing it is not asked to: it writes only Eileen's autostart entry, asks the
 //!   session to lock only in [`SessionLock::lock_workstation`], keeps it awake no longer than a
 //!   [`LinuxPowerRequest`] and the connections it was given, shows a toast only in
-//!   [`Notifier::notify`], binds shortcuts only in [`ShortcutsSession::bind`] and shows the tray
-//!   only from `set_tray`. It starts no process itself (a call may let the bus start a service),
-//!   never needs elevation, and the path probe walks with `O_PATH` and reads regular files alone.
+//!   [`Notifier::notify`], binds shortcuts only in [`ShortcutsSession::bind`], shows the tray only
+//!   from `set_tray` and changes secrets only in `LinuxSecretStore`'s `set` and `delete`. It starts
+//!   no process itself (a call may let the bus start a service), never needs elevation, and the
+//!   path probe walks with `O_PATH` and reads regular files alone.
 //! - An unreadable fact is named in `degraded`, left at its unknown value, never a real zero. No
 //!   entry or error holds a user's or a fixture's path, only the fixed system file it names.
 //! - It never reads a serial-number file, user names or accounts, and never keeps the machine's
@@ -48,8 +48,8 @@
 //!
 //! - May depend on `eileen-platform`, `eileen-contracts` (the facts, `Toast`, `WallTime`, the
 //!   `Component` port), `eileen-dbus-linux` (D-Bus, `Bridge`, `bounded`, `keyfile`), `eileen-stdx`
-//!   (the clock, named threads), `zbus`, `tokio` (the portal's deadline, holder tasks, component
-//!   channels), `rustix` (`statvfs`, open flags, `openat2`, `statx`, `readlinkat`, uevent sockets),
+//!   (the clock, named threads), `zbus`, `tokio` (deadlines, holder tasks, component channels),
+//!   `rustix` (`statvfs`, open flags, `openat2`, `statx`, `readlinkat`, uevent sockets), `secrecy`,
 //!   `thiserror`, `tracing`. Only Linux's composition root and `fuzz/` use it. No wire types.
 //!
 //! # Testing
@@ -57,11 +57,11 @@
 //! - Fast command: `cargo nextest run -p eileen-shell-linux`.
 //! - Layers: unit and property tests of each parser and rule (zone files in `tests/fixtures/`); the
 //!   fuzz targets of `fuzz_entry`, whose seed corpora replay as tests; nine fixture machines (WP0's
-//!   three), live tests of this machine, and the autostart entry, the zone and the path probe
-//!   (recorded `mountinfo`, XDG folders) over real trees a guard removes. D-Bus clients run on
-//!   fakes on `eileen-dbus-linux`'s private bus (feature `private-bus`, tests only) in paused time,
-//!   and [`LinuxShell`], its `ShellHost` suite (also on the fake), `watch` and [`component()`] on a
-//!   bridge to it; the desktop lane runs all but the last on real buses, the facts within 200 ms.
+//!   three), live tests of this machine, and the autostart entry, zone and path probe (recorded
+//!   `mountinfo`, XDG folders) over real trees a guard removes. D-Bus clients run in paused time on
+//!   fakes on `eileen-dbus-linux`'s private bus (`private-bus`, tests only), and [`LinuxShell`],
+//!   its `ShellHost` suite (also on the fake), `watch`, [`LinuxSecretStore`] and [`component()`] on
+//!   a bridge to it; the desktop lane runs the first three on real buses, the facts within 200 ms.
 //! - A bug here starts as a machine panel line or spoken hour the PC does not explain, a call the
 //!   desktop does not honour, or a path classified under a name the kernel does not give it.
 //!
@@ -105,6 +105,8 @@ mod power;
 mod pressure;
 mod probe;
 mod root;
+mod secret_store;
+mod secrets;
 mod session_lock;
 mod shortcuts;
 mod tray;
@@ -131,6 +133,7 @@ pub use paths::{LinuxPathProbe, XdgFolders};
 pub use pressure::{LinuxSystemMemory, MIN_RATE_INTERVAL_MS};
 pub use probe::{LinuxMachineProbe, default_data_dir};
 pub use root::SysRoot;
+pub use secret_store::{LinuxSecretStore, SecretSettings};
 pub use session_lock::SessionLock;
 pub use shortcuts::{
     BoundShortcut, Shortcut, ShortcutEvent, ShortcutEvents, ShortcutsSession, trigger_of_chord,

@@ -8,9 +8,9 @@
 //! (`paths`) on its fake and on `LinuxPathProbe` over real files; the `MachineIdentity` suite
 //! (`identity`) on its fake and on `eileen-platform`'s `FileMachineIdentity`, which serves it on
 //! Linux, over a root of each test's own; and the `SecretStore` suite (`secret_store`) on its fake
-//! alone, until a Linux store lands. The session tests run all but the last two against the
-//! desktop lane's real machine and services. A case the fake breaks or cannot run is a finding for
-//! WP0, never a case bent to pass.
+//! and on `LinuxSecretStore` against the fake Secret Service of the store's own tests. The session
+//! tests run all but the last two against the desktop lane's real machine and services. A case
+//! the fake breaks or cannot run is a finding for WP0, never a case bent to pass.
 
 mod fake;
 mod identity;

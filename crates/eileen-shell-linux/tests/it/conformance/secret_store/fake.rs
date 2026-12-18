@@ -8,6 +8,7 @@ use std::time::Duration;
 use eileen_platform::FakeSecretStore;
 use eileen_trace::test_support::capture;
 
+use super::lines;
 use super::suite::{self, SecretStage};
 use super::verdict::{Lacks, Verdict};
 
@@ -33,12 +34,7 @@ impl SecretStage for OnTheFake {
 
     fn logged(&mut self, calls: &mut dyn FnMut(&FakeSecretStore)) -> Result<Vec<String>, Lacks> {
         let ((), captured) = capture(|| calls(&self.store));
-        let spans =
-            captured.spans.iter().map(|span| format!("span {} {:?}", span.name, span.fields));
-        let events = captured.events.iter().map(|event| {
-            format!("{} {} {} {:?}", event.level, event.target, event.name, event.fields)
-        });
-        Ok(spans.chain(events).collect())
+        Ok(lines(&captured))
     }
 
     fn service_refuses(&mut self) -> Result<(), Lacks> {
