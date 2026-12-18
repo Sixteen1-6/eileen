@@ -476,8 +476,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `FakePathProbe::default()` too, so the runtime's classifier is unchanged;
   `FakePathProbe::new(PathForm::Linux)` applies Linux's. Table tests hold Linux rows beside the
   Windows ones on every OS (`eileen-platform::it::paths`, among them
-  `linux_kernel_folders_are_off_linuxs_allow_list`, and the unit test
-  `paths::tests::a_linux_probe_applies_linuxs_form_whatever_is_set`). It advances acceptance 3
+  `linux_kernel_folders_are_off_linuxs_allow_list` and
+  `a_linux_fake_applies_linuxs_form_whatever_is_set`). It advances acceptance 3
   (slice S1's Claude job, whose file tools on Linux meet only `Unknown` paths) by the rules WP2's
   classifier needs to place a Linux path; it closes none.
 

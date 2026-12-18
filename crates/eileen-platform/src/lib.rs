@@ -33,9 +33,9 @@
 //!   [`PathForm::allow_listed`] is the one definition, and `FakePathProbe` refuses by its form's
 //!   whatever answer a test set
 //!   (`it::paths::a_pipe_a_device_and_every_unc_spelling_are_off_the_allow_list`,
-//!   `it::paths::linux_kernel_folders_are_off_linuxs_allow_list` and the unit tests
-//!   `a_method_that_opens_a_file_refuses_a_path_off_the_allow_list_whatever_is_set` and
-//!   `a_linux_probe_applies_linuxs_form_whatever_is_set`).
+//!   `it::paths::linux_kernel_folders_are_off_linuxs_allow_list`,
+//!   `it::paths::a_linux_fake_applies_linuxs_form_whatever_is_set` and the unit test
+//!   `a_method_that_opens_a_file_refuses_a_path_off_the_allow_list_whatever_is_set`).
 //!
 //! # Boundaries
 //!

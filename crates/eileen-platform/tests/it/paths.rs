@@ -1,8 +1,14 @@
 //! The two rules of form every path probe applies before it reads anything (BUILD.md section
 //! 2.12, decision D86): which paths `PathProbe::full_path` takes, and which paths a probe opens,
-//! each table in Windows' form beside one in Linux's, all on every OS.
+//! each table in Windows' form beside one in Linux's, all on every OS, and `FakePathProbe` in
+//! Linux's form.
 
-use eileen_platform::{PathForm, PlatformError, path_allow_listed, path_fully_qualified};
+use std::time::Duration;
+
+use eileen_platform::{
+    Deadline, FakePathProbe, FinalPath, PathForm, PathProbe, PlatformError, path_allow_listed,
+    path_fully_qualified,
+};
 
 const NOT_QUALIFIED: PlatformError =
     PlatformError::Refused { what: "path", reason: "not fully qualified" };
@@ -312,4 +318,48 @@ fn linux_kernel_folders_are_off_linuxs_allow_list() {
     for path in refused {
         assert_eq!(PathForm::Linux.allow_listed(path), Err(OFF_LINUX_ALLOW_LIST), "{path}");
     }
+}
+
+#[test]
+fn a_linux_fake_applies_linuxs_form_whatever_is_set() {
+    let soon = Deadline::after(Duration::from_secs(5));
+    let probe = FakePathProbe::new(PathForm::Linux);
+    let path = "/home/u/job/src/main.rs";
+    assert_eq!(probe.full_path(path), Ok(path.to_owned()), "its own full path");
+    let found = FinalPath { existing: path.to_owned(), missing: vec![] };
+    assert_eq!(probe.final_path(path, soon), Ok(found), "its own final path");
+    for relative in [r"C:\job\src\main.rs", r"\\fileserver\team\x", "src/main.rs"] {
+        probe.set_full_path(relative, Ok(path.to_owned()));
+        assert_eq!(probe.full_path(relative), Err(NOT_QUALIFIED), "{relative}");
+    }
+
+    // A kernel folder, also as a link's final path or a full path that climbs into one.
+    let climbs = "/home/u/job/../../../dev/sda";
+    probe.set_full_path(climbs, Ok(climbs.to_owned()));
+    for target in ["/dev/sda", "/sys/kernel/debug", "/proc/sysrq-trigger", climbs, r"C:\a"] {
+        for path in [target, "/home/u/job/link"] {
+            let found = FinalPath { existing: target.to_owned(), missing: vec![] };
+            probe.set_final_path(path, Ok(found));
+            probe.set_link_names(path, Ok(vec![path.to_owned()]));
+            probe.set_short_path(path, Ok(None));
+            probe.set_shortcut_target(path, Ok(None));
+            let case = format!("{path} to {target}");
+            let off = Some(OFF_LINUX_ALLOW_LIST);
+            assert_eq!(probe.final_path(path, soon).err(), off, "final_path {case}");
+            assert_eq!(probe.link_names(path, soon).err(), off, "link_names {case}");
+            assert_eq!(probe.short_path(path, soon).err(), off, "short_path {case}");
+            assert_eq!(probe.shortcut_target(path, soon).err(), off, "shortcut_target {case}");
+        }
+    }
+
+    // A process's folder of /proc, which the Linux probe answers unopened, as the root with its
+    // components missing.
+    let process = "/proc/self/root/home/u/.ssh/id_ed25519";
+    let names = ["proc", "self", "root", "home", "u", ".ssh", "id_ed25519"];
+    let unopened = FinalPath {
+        existing: "/".to_owned(),
+        missing: names.iter().map(|name| (*name).to_owned()).collect(),
+    };
+    probe.set_final_path(process, Ok(unopened.clone()));
+    assert_eq!(probe.final_path(process, soon), Ok(unopened), "a process's folder");
 }

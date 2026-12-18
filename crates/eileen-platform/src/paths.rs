@@ -588,7 +588,7 @@ mod fake {
 mod tests {
     use std::time::Duration;
 
-    use super::{FakePathProbe, FileHandler, FinalPath, PathForm, PathProbe, ShareKind};
+    use super::{FakePathProbe, FileHandler, FinalPath, PathProbe, ShareKind};
     use crate::{Deadline, PlatformError};
 
     /// A deadline no test here passes unless it sets a file time.
@@ -596,55 +596,6 @@ mod tests {
 
     const OFF_ALLOW_LIST: PlatformError =
         PlatformError::Refused { what: "path", reason: "not a drive or volume path" };
-
-    const OFF_LINUX_ALLOW_LIST: PlatformError = PlatformError::Refused {
-        what: "path",
-        reason: "not absolute, holds a NUL, or in /proc, /sys or /dev",
-    };
-
-    #[test]
-    fn a_linux_probe_applies_linuxs_form_whatever_is_set() {
-        let probe = FakePathProbe::new(PathForm::Linux);
-        let path = "/home/u/job/src/main.rs";
-        assert_eq!(probe.full_path(path).unwrap(), path, "its own full path");
-        let found = probe.final_path(path, SOON).unwrap();
-        assert_eq!(found, FinalPath { existing: path.to_owned(), missing: vec![] }, "final");
-        let not_qualified = PlatformError::Refused { what: "path", reason: "not fully qualified" };
-        for relative in [r"C:\job\src\main.rs", r"\\fileserver\team\x", "src/main.rs"] {
-            probe.set_full_path(relative, Ok(path.to_owned()));
-            assert_eq!(probe.full_path(relative), Err(not_qualified.clone()), "{relative}");
-        }
-
-        // A kernel folder, also as a link's final path or a full path that climbs into one.
-        let climbs = "/home/u/job/../../../dev/sda";
-        probe.set_full_path(climbs, Ok(climbs.to_owned()));
-        for target in ["/dev/sda", "/sys/kernel/debug", "/proc/sysrq-trigger", climbs, r"C:\a"] {
-            for path in [target, "/home/u/job/link"] {
-                let found = FinalPath { existing: target.to_owned(), missing: vec![] };
-                probe.set_final_path(path, Ok(found));
-                probe.set_link_names(path, Ok(vec![path.to_owned()]));
-                probe.set_short_path(path, Ok(None));
-                probe.set_shortcut_target(path, Ok(None));
-                let case = format!("{path} to {target}");
-                let off = Some(OFF_LINUX_ALLOW_LIST);
-                assert_eq!(probe.final_path(path, SOON).err(), off, "final_path {case}");
-                assert_eq!(probe.link_names(path, SOON).err(), off, "link_names {case}");
-                assert_eq!(probe.short_path(path, SOON).err(), off, "short_path {case}");
-                assert_eq!(probe.shortcut_target(path, SOON).err(), off, "shortcut_target {case}");
-            }
-        }
-
-        // A process's folder of /proc, which the Linux probe answers unopened, as the root
-        // with its components missing.
-        let process = "/proc/self/root/home/u/.ssh/id_ed25519";
-        let names = ["proc", "self", "root", "home", "u", ".ssh", "id_ed25519"];
-        let unopened = FinalPath {
-            existing: "/".to_owned(),
-            missing: names.iter().map(|name| (*name).to_owned()).collect(),
-        };
-        probe.set_final_path(process, Ok(unopened.clone()));
-        assert_eq!(probe.final_path(process, SOON), Ok(unopened), "a process's folder");
-    }
 
     #[test]
     fn an_unset_path_is_an_ordinary_file_that_exists() {
