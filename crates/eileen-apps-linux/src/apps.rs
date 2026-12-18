@@ -269,7 +269,7 @@ impl Apps for LinuxApps {
     fn launch(&self, app: &platform::AppEntry) -> Result<u32, PlatformError> {
         let called = Instant::now();
         let entry = self.desktop_entry(app)?;
-        let launched = if entry.dbus_activatable {
+        let launched = if entry.bus_name.is_some() {
             self.bridge.call(LAUNCH, DEFAULT_DEADLINE, move |buses| async move {
                 Ok(Opener::new(&buses.session().await?).launch(&entry).await?)
             })
@@ -330,10 +330,10 @@ fn left(called: Instant) -> Duration {
 }
 
 /// Whether `app` takes a file over D-Bus, through its own `Open`, as [`Opener::open_path_with`]
-/// opens one: D-Bus activatable and not packaged, since a sandboxed app reads files through the
-/// document portal, which its `Exec` line's file forwarding arranges.
+/// opens one: D-Bus activatable (it has a bus name) and not packaged, since a sandboxed app reads
+/// files through the document portal, which its `Exec` line's file forwarding arranges.
 fn takes_files_over_dbus(app: &DesktopEntry) -> bool {
-    app.dbus_activatable && app.kind == AppKind::Desktop
+    app.bus_name.is_some() && app.kind == AppKind::Desktop
 }
 
 /// The trait's entry for an indexed app, field for field.
@@ -445,7 +445,7 @@ mod tests {
         };
         let vlc = index(&session).into_iter().find(|entry| entry.id == "org.videolan.VLC.desktop");
         let vlc = vlc.unwrap();
-        assert!(!vlc.dbus_activatable, "an app for the systemd manager's route");
+        assert_eq!(vlc.bus_name, None, "an app for the systemd manager's route");
         let apps = LinuxApps::new(Bridge::on_private_bus(&bus).unwrap(), session);
         let started = Instant::now();
         let called = started.checked_sub(REQUEST_BUDGET.checked_sub(LEFT).unwrap()).unwrap();
@@ -477,7 +477,7 @@ mod tests {
         };
         let firefox = index(&session).into_iter().find(|entry| entry.id == "firefox.desktop");
         let firefox = firefox.unwrap();
-        assert!(!firefox.dbus_activatable, "an app for the systemd manager's route");
+        assert_eq!(firefox.bus_name, None, "an app for the systemd manager's route");
         let apps = LinuxApps::new(Bridge::on_private_bus(&bus).unwrap(), session);
         let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
         let mut hangs = Hangs::default();
