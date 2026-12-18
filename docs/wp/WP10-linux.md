@@ -604,8 +604,8 @@ is WP10's work; each item says what it changes for WP10's files or plans:
   (`tier_three`, so with the credential folders listed every path is `Credential`) and
   otherwise `Unknown` (`PathScope::problem`). So a Linux form of the two rules alone would not do:
   asked of WP2, `qualify`, `classify`'s parse and their table tests take the OS's form with the
-  amendment that gives the two rules theirs. Until then every path argument on Linux is
-  `Unknown`, tier 2 and HUD only, and so is every `apps_open_path`. Nothing composes a probe on
+  amendment that gives the two rules theirs. Until then every path argument of a worker's
+  built-in tool on Linux is `Unknown`, tier 2 and HUD only. Nothing composes a probe on
   any OS yet: `eileen-cli` builds each session's `Grounds` in `wp2/s1-live`, and `WinPathProbe`
   is the owner's draft #445 (below).
 - #416 (as f0495a1): the harness component, which runs worker sessions, with a one-line change to
@@ -1756,11 +1756,11 @@ under #443, above, and the build guard under Still open.
     (`ms-msdt`, `search-ms`, `ms-appinstaller`) or of every OS. None of Linux's own is there:
     no `sh`, `desktop`, `appimage`, `run`, `deb`, `rpm`, `flatpakref` or `snap` file, no `perl`,
     `ruby`, `env`, `dash`, `fish` or `pkexec`, and none of the GVfs schemes that reach files as
-    `smb` does (`sftp`, `dav`, `davs`, `nfs`, `admin`). It does not matter yet: every Linux path
-    is `Unknown` there, so `Unclassified` (tier 2, HUD only), since `place` makes it so (#443,
-    above). Asked of WP6, before Linux paths classify: the Linux entries, or a list per OS,
-    beside point 9's executable bit, which no extension shows. Until then a Linux file that runs
-    code would open at tier 1 once its path classifies as a document.
+    `smb` does (`sftp`, `dav`, `davs`, `nfs`, `admin`). It does not matter yet: no Linux path
+    classifies (#443, above), and `open_path_tier` gives a path with no usable fact tier 2, HUD
+    only, whatever its name. Asked of WP6, before Linux paths classify: the Linux entries, or a
+    list per OS, beside point 9's executable bit, which no extension shows. Until then a Linux
+    file that runs code would open at tier 1 once its path classifies as a document.
 23. **Crash capture on Linux** (WP2). `eileen-crash` and `eileen-guard` are stubs on every OS,
     with `crash-handler` and `minidumper` under their Windows target tables alone (check 15).
     Both serve Linux (`crash-handler` 0.8.1, and `minidumper` 0.11.0 through `minidump-writer`
