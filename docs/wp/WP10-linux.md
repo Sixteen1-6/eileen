@@ -506,8 +506,9 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   and weston, it is `Unavailable` naming the monitor, which `eileen-desktop`'s `Show` counts as
   unsafe. `take_foreground`, `send` and `restore` answer `Unavailable` until libei through the
   RemoteDesktop portal (L2). Mutter counts virtual devices' input as the user's, so the idle
-  time is not only physical, as the trait's doc has it (`wp10/shell-physical-activity`'s point in
-  Findings for other packages, on activity that may come from a virtual device). It is tested
+  time is not only physical, though the trait's doc says synthetic input leaves it alone
+  (`wp10/shell-physical-activity`'s point in Findings for other packages, on activity that may
+  come from a virtual device). It is tested
   against a fake idle monitor on the private bus; the desktop lane's weston serves none. It
   advances BUILD.md 6.12 acceptance 3, whose desktop pieces read the idle time (section 2.6's
   `Show` and lease), with `eileen-desktop-linux::it::input::the_idle_time_is_the_monitors` and
@@ -968,7 +969,7 @@ the user's later changes, on 2026-12-13. Still open:
   sends input its own resets the idle time, against the trait's "synthetic input does not reset
   it", whose "from Raw Input" is Windows' source (`wp10/shell-physical-activity`'s point in
   Findings for other packages); whether GNOME 50 lets any caller on the session bus call
-  `GetIdletime`, as GNOME Shell keeps some of its own interfaces to callers it allows, is to be
+  `GetIdletime` (GNOME Shell keeps some of its own interfaces to the callers it allows) is to be
   measured on a GNOME desktop; and nothing calls it until WP5's composition.
 - RealtimeKit (#90, #123, #198, `wp10/rtkit-revert-policy`): a ticket's revert reads the thread
   just before its call, so a change between that read and rtkit's act is still undone; and the
