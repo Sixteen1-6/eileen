@@ -411,7 +411,7 @@ This is the setup the local Linux lane runs on: Ubuntu 24.04 under WSL2 on Windo
    cargo binstall --no-confirm cargo-nextest@0.9.148 cargo-deny@0.20.2 cargo-machete@0.9.2
    ```
 
-4. **jq, for xtask's Mesh workflow tests.** On Unix those tests run `ci.yml`'s shell steps with `timeout`, Bash and `jq` (xtask's crate doc), so without jq two of them, `xtask workflows::tests::mesh::all_green_rejects_a_failed_or_cancelled_mesh_lane` and `the_retained_packages_run_their_own_tests`, fail with "jq: command not found". CI's runners carry jq, and Ubuntu installs it only through `sudo apt install jq`. Without `sudo`, jq's release binary goes in `~/.local/bin` once it matches the SHA256 that the release's `sha256sum.txt` publishes for it (jq 1.8.2's `jq-linux-amd64`, read on 2026-12-18; an arm64 machine takes `jq-linux-arm64` and its line from the same list):
+4. **jq, for xtask's Mesh workflow tests.** On Unix those tests run `ci.yml`'s shell steps with `timeout`, Bash and `jq` (xtask's crate doc), so without jq two of them, `xtask workflows::tests::mesh::all_green_rejects_a_failed_or_cancelled_mesh_lane` and `the_retained_packages_run_their_own_tests`, fail with "jq: command not found". CI's runners carry jq, and Ubuntu's own package needs `sudo apt install jq`. Without `sudo`, jq's release binary goes in `~/.local/bin` once it matches the SHA256 that the release's `sha256sum.txt` publishes for it (jq 1.8.2's `jq-linux-amd64`, read on 2026-12-18; an arm64 machine takes `jq-linux-arm64` and its line from the same list):
 
    ```sh
    jq_dir=$(mktemp -d)
