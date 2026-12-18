@@ -1286,9 +1286,10 @@ below).
     tests).
   - Missing: the default audio endpoints on PipeWire and `SystemVolume`, which wait for the
     owner's answer on the audio-server proposal (Decisions to record), `eileen-audio`'s capture
-    and playback streams on Linux (point 22) and the speech process's model runtime there (point
-    28, both in Findings for other packages), wiring the `-linux` crates
-    into their processes (the shell's is #457, and `eileen run` itself is not built yet), a Linux
+    and playback streams on Linux (the sentence before point 28, which joins #515's point 22)
+    and the speech process's model runtime there (point 28, both in Findings for other
+    packages), wiring the `-linux` crates into their processes (the shell's is #457, and
+    `eileen run` itself is not built yet), a Linux
     form of the runtime's path placement, which reads Windows' grammar (#443, above), the tray
     and mute as inputs, which wait for the owner's answer on the device rule (Findings for other
     packages), a check of the tray and the shortcuts against GNOME 50, and slice S1 itself, which
@@ -1760,7 +1761,7 @@ in review, and now gives `eileen` the most resident memory outside its tree.
     2000 MB) makes that test fail when Eileen itself is counted. WP13's to change.
 
 From proposing the audio-server client (`wp10/audio-server-proposal`, Decisions to record), on
-`main` at f7c6d94: one more point, and a sentence for point 22. Points 20 to 27 are left to
+`main` at 96a140f: one more point, and a sentence for point 22. Points 20 to 27 are left to
 `wp10/shell-physical-activity` (#514) and `wp10/neutral-crate-findings` (#515). Point 22, #515's,
 asks WP4 to register audio threads through `AudioEndpoints` on every OS, which section 3.1 gives
 `eileen-audio` through a Linux target table, not yet in its `Cargo.toml`; this sentence joins it
@@ -2550,7 +2551,7 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   stays off the bridge's thread, section 3.1's note on the `-linux` crates):
   1. Eileen's own client of the PulseAudio native protocol, on tokio's `UnixStream`, at
      `$PULSE_SERVER` when it names a `unix:` path, else `$XDG_RUNTIME_DIR/pulse/native`, which
-     `pipewire-pulse` serves on Ubuntu (LINUX.md section 3, inferred there). No new crate:
+     `pipewire-pulse` serves on Ubuntu (LINUX.md section 3, inferred there). No new external crate:
      tokio's `net` feature is in the workspace's set, and the D-Bus clients that replaced
      `ashpd` and `atspi` added none either (the record above). It serves all six:
      `GET_SERVER_INFO` for the defaults; the sink and source lists, with each device's
@@ -2587,16 +2588,16 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   3. The `pulseaudio` crate, 0.3.2 (MIT, released 2026-10-16; seven releases since 2023-12-29,
      all by one publisher; "A native rust implementation of the PulseAudio protocol"), pure
      Rust: option 1's client, written by someone else. It depends on `bitflags` 2, `byteorder` 1,
-     `enum-primitive-derive` 0.3, `futures` 0.3, `log` 0.4, `mio` 1 (with `os-poll` and `net`),
-     `num-traits` 0.2 and `thiserror` 1, and on tokio only for its tests; all but
-     `enum-primitive-derive` are in the lock already (`thiserror` 1.0.69 beside the workspace's
-     2.0.21). It serves what option 1 serves, PCM included [inferred from its description; its
-     API was not read], and cpal 0.18.2 takes it, beside `pipewire` 0.10, as an optional
-     dependency under its Linux target. Deadlines and threads: it runs on `mio`, not tokio, so
-     its calls run on a thread of their own, waited for within the caller's deadline and
-     abandoned past it; whether a call takes a timeout of its own was not read. It logs through
-     `log`, not `tracing`. Ducking: as option 1, if it leaves a stream's properties to its
-     caller [inferred]. Section 4.1 does not pin it.
+     `enum-primitive-derive` 0.3, `futures` 0.3, `log` 0.4, `mio` 1 (with `os-ext`,
+     `os-poll` and `net`), `num-traits` 0.2 and `thiserror` 1, and on tokio only for its
+     tests; all but `enum-primitive-derive` are in the lock already (`thiserror` 1.0.69
+     beside the workspace's 2.0.21). It serves what option 1 serves, PCM included [inferred
+     from its description; its API was not read], and cpal 0.18.2 takes it, beside `pipewire`
+     0.10, as an optional dependency under its Linux target. Deadlines and threads: it runs on
+     `mio`, not tokio, so its calls run on a thread of their own, waited for within the
+     caller's deadline and abandoned past it; whether a call takes a timeout of its own was not
+     read. It logs through `log`, not `tracing`. Ducking: as option 1, if it leaves a stream's
+     properties to its caller [inferred]. Section 4.1 does not pin it.
 
   With any of them, cpal through ALSA, which PipeWire serves (`pipewire-alsa`), stays WP4's
   option for capture and playback: cpal 0.18.2 takes `alsa` 0.11 on Linux whatever its features
