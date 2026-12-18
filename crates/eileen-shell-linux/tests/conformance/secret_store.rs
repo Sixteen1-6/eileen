@@ -41,7 +41,7 @@ pub trait SecretStage {
     fn service_refuses(&mut self) -> Result<(), Lacks>;
 
     /// The credential service stops answering, as one that has hung; answers the deadline the
-    /// implementation gives a call meanwhile.
+    /// implementation gives a call meanwhile, at least [`SHORTEST_DEADLINE`].
     fn service_hangs(&mut self) -> Result<Duration, Lacks>;
 }
 
@@ -62,8 +62,13 @@ const VALUES: [&str; 3] = [VALUE, NEW_VALUE, OTHER_VALUE];
 
 /// How long past its deadline a call may answer: one that gives up at its deadline, as BUILD.md
 /// section 2.1 rule 2 lets it, answers a moment later, the time a loaded runner takes to wake the
-/// caller's thread. Far less than any deadline a stage names.
+/// caller's thread.
 const ANSWER_SLACK: Duration = Duration::from_millis(200);
+
+/// The shortest deadline a stage may name for the hung service: five times [`ANSWER_SLACK`], so a
+/// call that answers within the slack is at most a fifth late, never twice or three times its
+/// deadline. The `ShellHost` suite's Linux stage times its hung tray host with the same 1 s.
+const SHORTEST_DEADLINE: Duration = ANSWER_SLACK.saturating_mul(5);
 
 /// A value as the trait takes it.
 fn secret(value: &str) -> SecretString {
@@ -223,12 +228,20 @@ pub fn a_refused_call_answers_an_error_that_shows_no_secret<S: SecretStage>(
 /// and `delete`, which take none, call the OS's credential service (section 3.4). While the
 /// service hangs, each answers by the deadline the stage names, give or take [`ANSWER_SLACK`],
 /// with `DeadlineExceeded`: "The call passed its deadline; the implementation abandoned it"
-/// (`PlatformError`). Any other answer would say what a service that never answered did not.
+/// (`PlatformError`). Any other answer would say what a service that never answered did not. A
+/// stage that names a deadline under [`SHORTEST_DEADLINE`] breaks the case, since the slack would
+/// then let a call answer twice its deadline or later.
 pub fn every_call_answers_by_its_deadline_while_the_service_hangs<S: SecretStage>(
     stage: &mut S,
 ) -> Verdict {
     verdict(|| {
         let deadline = stage.service_hangs()?;
+        check(deadline >= SHORTEST_DEADLINE, || {
+            format!(
+                "the stage names a deadline of {deadline:?}, under the suite's shortest of \
+                 {SHORTEST_DEADLINE:?}, so its slack of {ANSWER_SLACK:?} would let a late call pass"
+            )
+        })?;
         let store = stage.store();
         by_its_deadline("get", deadline, || store.get(NAME).map(drop))?;
         by_its_deadline("set", deadline, || store.set(NAME, &secret(VALUE)))?;
