@@ -207,13 +207,7 @@ impl Follower {
     /// activity and makes the next watch due. Any other is passed over, since the bus delivers a
     /// signal sent to the follower's connection from anyone.
     fn fired(&mut self, message: &Message) {
-        let header = message.header();
-        let from_owner = header
-            .sender()
-            .zip(self.owner.as_ref())
-            .is_some_and(|(sender, owner)| sender.as_str() == owner.as_str());
-        let ours = self.watch.is_some() && message.body().deserialize::<u32>().ok() == self.watch;
-        if !from_owner || !ours {
+        if !fires(message, self.owner.as_ref(), self.watch) {
             return;
         }
         self.watch = None;
@@ -242,6 +236,15 @@ impl Follower {
     }
 }
 
+/// Whether `message`, a `WatchFired`, fires `watch` with `owner`: `owner` sent it, and it names
+/// `watch`. With no owner or no watch, none does.
+fn fires(message: &Message, owner: Option<&OwnedUniqueName>, watch: Option<u32>) -> bool {
+    let header = message.header();
+    let from_owner =
+        header.sender().zip(owner).is_some_and(|(sender, owner)| sender.as_str() == owner.as_str());
+    from_owner && watch.is_some() && message.body().deserialize::<u32>().ok() == watch
+}
+
 /// Whether a follower has said why its watch reports no physical activity: it says it once,
 /// whatever comes after.
 #[derive(Debug, Default)]
@@ -258,7 +261,27 @@ impl Told {
 
 #[cfg(test)]
 mod tests {
-    use super::{ABSENT, Told};
+    use zbus::Message;
+    use zbus::names::OwnedUniqueName;
+
+    use super::{ABSENT, MONITOR, MONITOR_PATH, Told, fires};
+
+    /// A `WatchFired` of the watch `id`, from `sender`.
+    fn fired(sender: &str, id: u32) -> Message {
+        Message::signal(MONITOR_PATH, MONITOR, "WatchFired").sender(sender).build(&(id,)).unwrap()
+    }
+
+    #[test]
+    fn only_the_owners_firing_of_the_held_watch_counts() {
+        let name = OwnedUniqueName::try_from(":1.30").unwrap();
+        let (held, owner) = (Some(7), Some(&name));
+        assert!(fires(&fired(":1.30", 7), owner, held), "the owner's firing of the watch");
+        // The bus delivers a signal sent to the follower's connection from any sender.
+        assert!(!fires(&fired(":1.31", 7), owner, held), "another's, as a replaced owner's");
+        assert!(!fires(&fired(":1.30", 6), owner, held), "another watch's, one no longer held");
+        assert!(!fires(&fired(":1.30", 7), owner, None), "while the follower holds no watch");
+        assert!(!fires(&fired(":1.30", 7), None, held), "while nothing owns the name");
+    }
 
     #[test]
     fn a_follower_says_once_why_it_reports_no_activity() {
