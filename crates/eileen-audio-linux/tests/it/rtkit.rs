@@ -7,7 +7,9 @@
 //! suspend. And like rtkit, whose one thread serves every call in turn and waits for polkit inside
 //! a call, the fake serves its methods in order: a call it holds keeps every later one waiting.
 //! zbus answers `Properties.GetAll` for it, which rtkit 0.13 does not, so the fake counts the
-//! reads that come that way.
+//! reads that come that way. Its grants are `SCHED_RR`, rtkit's default, or `SCHED_FIFO` in its
+//! FIFO mode ([`FakeRtkit::fifo`]), as rtkit-daemon grants when started with
+//! `--scheduling-policy=FIFO`, which none of rtkit's properties reports.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::pin::pin;
@@ -96,6 +98,10 @@ pub(super) struct FakeRtkit {
     /// any error but a refusal (`EPERM`, `EACCES`, `EBUSY`) or `ENOMEM`.
     pub(super) fail_realtime: Arc<AtomicBool>,
     pub(super) refuse_high_priority: Arc<AtomicBool>,
+    /// Grants `SCHED_FIFO` in place of `SCHED_RR`, its requests and its resume alike, as
+    /// rtkit-daemon does when started with `--scheduling-policy=FIFO` (its `sched_policy`, which
+    /// `process_set_realtime` uses in rtkit 0.13 and 0.14): [`Self::scheduling`] reports so.
+    pub(super) fifo: Arc<AtomicBool>,
     /// Reports each property read as a [`Call::Read`], after its garbage collection.
     pub(super) report_reads: Arc<AtomicBool>,
     gate: Option<Gate>,
@@ -114,6 +120,7 @@ impl FakeRtkit {
             refuse_realtime: Arc::default(),
             fail_realtime: Arc::default(),
             refuse_high_priority: Arc::default(),
+            fifo: Arc::default(),
             report_reads: Arc::default(),
             gate,
             calls,
@@ -163,10 +170,14 @@ impl FakeRtkit {
     }
 
     /// The policy the kernel would give `thread` had the fake's calls acted on it, which they
-    /// cannot without privilege: `SCHED_RR` at a grant's priority, `SCHED_OTHER` after
-    /// `MakeThreadHighPriority`, and the thread's own while the fake records none.
+    /// cannot without privilege: `SCHED_RR` at a grant's priority, or `SCHED_FIFO` in the FIFO
+    /// mode ([`Self::fifo`]), `SCHED_OTHER` after `MakeThreadHighPriority`, and the thread's own
+    /// while the fake records none.
     pub(super) fn scheduling(&self, thread: ThreadId) -> Result<Scheduling, PlatformError> {
         match self.now(thread.get()) {
+            Some(Scheduled::Realtime(priority)) if self.fifo.load(Ordering::SeqCst) => {
+                Ok(Scheduling::Fifo { priority })
+            }
             Some(Scheduled::Realtime(priority)) => Ok(Scheduling::RoundRobin { priority }),
             Some(Scheduled::Nice(_)) => Ok(Scheduling::Other),
             None => thread.scheduling(),
@@ -513,7 +524,7 @@ async fn a_thread_already_real_time_below_the_asked_priority_is_not_raised() {
     assert_eq!(
         promoted.map(|promoted| promoted.promotion),
         Ok(Promotion::Unchanged { nice: NICE }),
-        "a grant of 10 would make it SCHED_RR, and its revert SCHED_OTHER, not SCHED_FIFO at 5"
+        "a grant of 10 would make it real-time at 10, its revert SCHED_OTHER, not SCHED_FIFO at 5"
     );
     assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "nothing asked");
 }
