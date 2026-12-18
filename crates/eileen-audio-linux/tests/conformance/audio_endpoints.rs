@@ -14,7 +14,10 @@
 //! A case ends at the first step that breaks its rule or that its stage lacks, or at a call to a
 //! method that the stage says its implementation does not serve yet, when that call answers
 //! `Unavailable`. It waits only for what it or its stage caused, with no timer of its own: a
-//! change that never reaches a sink holds it until the test harness's timeout.
+//! change that never reaches a sink holds it until the test harness's timeout. A sink's calls
+//! carry no payload, so a watch case sets aside the calls that arrived before the step it judges
+//! (the change, or the drop of a subscription), as an implementation that calls a sink when it
+//! subscribes does, and counts only those after it.
 
 use std::sync::mpsc::{Receiver, sync_channel};
 
@@ -189,21 +192,23 @@ pub fn endpoints_lists_its_defaults_and_their_mix_formats<S: AudioStage>(stage: 
 }
 
 /// `watch_endpoints`: "Calls `sink` when an endpoint arrives, leaves or becomes the default". A
-/// change the stage makes reaches the sink.
+/// change the stage makes reaches the sink after it.
 pub fn watch_endpoints_calls_the_sink_on_a_change<S: AudioStage>(stage: &mut S) -> Verdict {
     verdict(|| {
         let (_subscription, calls) = watched(stage)?;
+        let _early = calls.try_iter().count();
         stage.endpoint_changes()?;
         called(&calls)
     })
 }
 
 /// `Subscription`: "dropping it unsubscribes". A change made after the drop reaches a sink still
-/// subscribed, and the one whose subscription dropped has not been called.
+/// subscribed, and the one whose subscription dropped has not been called since the drop.
 pub fn dropping_the_subscription_ends_its_calls<S: AudioStage>(stage: &mut S) -> Verdict {
     verdict(|| {
         let (dropped, gone) = watched(stage)?;
         let (_kept, calls) = watched(stage)?;
+        let _early = (gone.try_iter().count(), calls.try_iter().count());
         drop(dropped);
         stage.endpoint_changes()?;
         called(&calls)?;
