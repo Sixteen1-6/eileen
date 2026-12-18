@@ -13,11 +13,11 @@
 //!   mount rules of `mountinfo`, a file's names, a desktop entry's target and a file type's
 //!   default application under [`XdgFolders`] (the trait's docs say Windows' forms of each).
 //! - `ShellHost` for [`LinuxShell`], whose D-Bus calls run on `eileen-dbus-linux`'s `Bridge`, and
-//!   the trait's clients: the XDG autostart entry ([`set_run_at_sign_in`]), the lock state over
-//!   logind ([`SessionLock`]), keeping the session awake ([`LinuxPowerRequest`]), toasts
-//!   ([`Notifier`], [`NotificationEvents`]), global shortcuts from the `GlobalShortcuts` portal
-//!   ([`ShortcutsSession`], [`ShortcutEvents`], [`trigger_of_chord`]) and the tray's item and
-//!   menu ([`TraySettings`]); and the shell's [`component()`] for `eileen run`, showing toasts.
+//!   the trait's clients: the XDG autostart entry ([`set_run_at_sign_in`]), logind's lock state
+//!   ([`SessionLock`]), keeping the session awake ([`LinuxPowerRequest`]), toasts ([`Notifier`],
+//!   [`NotificationEvents`]), the `GlobalShortcuts` portal's shortcuts ([`ShortcutsSession`],
+//!   [`ShortcutEvents`], [`trigger_of_chord`]), GNOME's idle monitor's activity, the tray's item
+//!   and menu ([`TraySettings`]); and the shell's [`component()`] for `eileen run`, showing toasts.
 //!
 //! # Does not own
 //!
@@ -71,8 +71,8 @@
 //!
 //! # Logs and tracing
 //!
-//! - Warnings only: why `watch` reports no display changes, or no more. A keep-awake holder that
-//!   missed and a refused path's reason are the first things a span should carry.
+//! - Warnings only: why `watch` reports no display changes, or no more, and `watch_input` no
+//!   activity. A keep-awake holder that missed and a refused path's reason belong in a span first.
 //!
 //! # Do not change without a decision record
 //!
@@ -118,8 +118,8 @@ pub use disk::{Volume, read_volume};
 pub use eileen_dbus_linux::DbusError;
 pub use error::{AutostartError, ReadError};
 pub use host::{
-    BoundHotkey, CONSENT_WAIT, LinuxShell, LinuxShellEvent, LinuxShellSettings, RELEASE_WAIT,
-    SETTLE, ShortcutId, ShortcutNames,
+    ACTIVITY_PAUSE, BoundHotkey, CONSENT_WAIT, LinuxShell, LinuxShellEvent, LinuxShellSettings,
+    RELEASE_WAIT, SETTLE, ShortcutId, ShortcutNames,
 };
 pub use keep_awake::{DesktopHolder, LinuxPowerRequest};
 pub use machine_changes::MachineChanges;
