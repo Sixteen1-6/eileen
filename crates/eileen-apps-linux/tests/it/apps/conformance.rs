@@ -1,15 +1,31 @@
 //! The `Apps` conformance suite (`tests/conformance/`, docs/LINUX.md section 6) on `LinuxApps`
-//! through a bridge on the private bus. The stage installs each app as a desktop entry with
-//! `DBusActivatable=true` in a data folder of its own, the session's only one, and serves its name
-//! with the opener's fake app (`open`), in the test's own process; it uninstalls the app by
-//! removing both. As that process is the caller's too, the stage cannot tell a pid `launch` finds
-//! for the app from its own, so the launch case is unchecked from that step. The opener's fake `OpenURI` portal stands in for the desktop that hands each
-//! target to its app, so what a browser, a scheme's handler or a file's default app received is
-//! what the portal was asked. The private bus starts no service, so an app runs while its fake
-//! serves it. The bridge drops before the fakes and the bus.
+//! through a bridge on the private bus, for each of the two ways `launch` starts an app. The
+//! stage installs each app as a desktop entry in a data folder of its own, the session's only
+//! one, and uninstalls it by removing the entry and what serves it. The opener's fake `OpenURI`
+//! portal stands in for the desktop that hands each target to its app, so what a browser, a
+//! scheme's handler or a file's default app received is what the portal was asked. The private
+//! bus starts no service, so an app runs while a fake serves it. The bridge drops before the
+//! fakes and the bus.
+//!
+//! By default each entry has `DBusActivatable=true` and the opener's fake app (`open`) serves its
+//! name, in the test's own process. As that process is the caller's too, the stage cannot tell a
+//! pid `launch` finds for the app from its own, so the launch case is unchecked from that step.
+//!
+//! On the user manager's route (`user_manager`) no entry is D-Bus activatable: each `Exec` line
+//! runs one launcher in the session's `PATH`, a folder of the stage's own, with the app's ID, as
+//! `flatpak run` runs a Flatpak app, and `launch` asks the fake systemd user manager
+//! (`launch::fake`) for a transient unit that runs it. Uninstalling an app removes its entry and
+//! leaves the launcher, as uninstalling a Flatpak app leaves `flatpak`. The fake runs no program
+//! and gives the unit a main process of its own choosing, so the launch case is unchecked at the
+//! pid there too: the answer could be matched only against the fake's number, never a process
+//! the app runs in. Only the three cases that launch run there: the index and the opening of a
+//! target with its default handler do not depend on how an app starts, and opening a file with
+//! such an app, which `LinuxApps` answers `Unavailable` for until the launch route takes files
+//! (WP10's record, Still open), leaves the stage nothing to see, as no app runs to take it.
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 
 use eileen_apps_linux::{LinuxApps, Session};
@@ -21,6 +37,7 @@ use tokio::sync::mpsc;
 use super::Fakes;
 use crate::conformance::apps_suite::{self as suite, AppsStage, Handler};
 use crate::conformance::verdict::{Lacks, Verdict};
+use crate::launch::fake::{Call, Job, Started, manager};
 use crate::open::{Answer, AppCall, Behaviour, Event, PortalCall, Scratch, app, app_seen, next};
 
 /// What `LinuxApps` does not serve yet, and what the stage lacks, as the cases' verdicts name it.
@@ -30,6 +47,14 @@ const NO_WINDOW: &str = "a window: the private bus has no compositor";
 const SAME_PROCESS: &str = "an app in a process of its own: the stage's fake apps run in the \
                             test's process, the caller's, so no pid could tell the app's from \
                             the caller's, and the private bus starts no service";
+const UNIT_PID: &str = "the process an app runs in: the fake user manager runs no program and \
+                        gives the app's unit a main process of its own choosing, so the answer \
+                        could be matched only against the fake's number";
+const NO_PROGRAM: &str = "what an app the user manager starts was handed: the fake manager runs \
+                          no program to take it";
+
+/// The launcher that every entry runs on the user manager's route, with the app's ID.
+const LAUNCHER: &str = "conformance-launcher";
 
 /// An installed app: the name its fake owns, the fake, and the calls the fake has taken.
 struct Installed {
@@ -53,25 +78,53 @@ impl Installed {
     }
 }
 
-/// `LinuxApps` over the stage's data folder and the private bus, with the fake portal and the
-/// fake apps installed on it.
+/// The user manager's route: the launcher's path, the calls the fake manager takes, and the
+/// units it was asked to start so far.
+struct UserManager {
+    launcher: String,
+    calls: mpsc::Receiver<Call>,
+    started: Vec<Started>,
+}
+
+impl UserManager {
+    /// How many units the manager was asked to start that run the app `id`: the launcher with the
+    /// app's ID, and no file. The fake records a start before it answers, so a launch that
+    /// returned is here.
+    fn starts_of(&mut self, id: &str) -> usize {
+        while let Ok(call) = self.calls.try_recv() {
+            if let start @ Call::Start { .. } = call {
+                self.started.push(Started::of(start));
+            }
+        }
+        let app = id.strip_suffix(".desktop").unwrap();
+        let argv = [self.launcher.as_str(), "run", app].map(str::to_owned).to_vec();
+        let command = [(self.launcher.clone(), argv, false)];
+        self.started.iter().filter(|unit| unit.exec_start() == command).count()
+    }
+}
+
+/// `LinuxApps` over the stage's data and `PATH` folders and the private bus, with the fake
+/// portal, the fake apps installed on it, and on the user manager's route the fake manager.
 struct OnFakeServices {
     apps: LinuxApps,
     fakes: Fakes,
     bus: PrivateBus,
     data: Scratch,
+    bin: Scratch,
     portal: mpsc::Receiver<Event>,
     asked: Vec<PortalCall>,
     installed: BTreeMap<String, Installed>,
+    manager: Option<UserManager>,
     count: usize,
 }
 
 impl OnFakeServices {
+    /// The stage whose apps are D-Bus activatable; its `PATH` folder is empty.
     fn new() -> Self {
         let bus = PrivateBus::start();
         let mut fakes = Fakes::start();
         let portal = fakes.portal(&bus, Answer::Now(0));
-        let data = Scratch::new();
+        let (data, bin) = (Scratch::new(), Scratch::new());
         fs::create_dir_all(data.path().join("applications")).unwrap();
         let session = Session {
             data_home: None,
@@ -79,16 +132,33 @@ impl OnFakeServices {
             data_dirs: vec![data.path().to_owned()],
             locales: Vec::new(),
             desktops: Vec::new(),
-            path: Vec::new(),
+            path: vec![bin.path().to_owned()],
         };
         let apps = LinuxApps::new(Bridge::on_private_bus(&bus).unwrap(), session);
-        let (asked, installed) = (Vec::new(), BTreeMap::new());
-        Self { apps, fakes, bus, data, portal, asked, installed, count: 0 }
+        let (asked, installed, manager) = (Vec::new(), BTreeMap::new(), None);
+        Self { apps, fakes, bus, data, bin, portal, asked, installed, manager, count: 0 }
+    }
+
+    /// The stage whose apps the fake user manager starts, from the launcher in its `PATH` folder.
+    fn with_user_manager() -> Self {
+        let mut stage = Self::new();
+        let launcher = stage.bin.write(LAUNCHER, "#!/bin/sh\n");
+        fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
+        let launcher = launcher.to_str().unwrap().to_owned();
+        let calls = manager(&mut stage.fakes, &stage.bus, Job::Done);
+        stage.manager = Some(UserManager { launcher, calls, started: Vec::new() });
+        stage
     }
 
     /// The desktop entry file of the app `id`.
     fn entry_file(&self, id: &str) -> PathBuf {
         self.data.path().join("applications").join(id)
+    }
+
+    /// Writes the application entry `id` called `name`, with `lines` after its name.
+    fn write_entry(&self, id: &str, name: &str, lines: &str) {
+        let entry = format!("[Desktop Entry]\nType=Application\nName={name}\n{lines}\n");
+        fs::write(self.entry_file(id), entry).unwrap();
     }
 
     /// The targets of every call of `method` the portal took, once it has taken `expected`.
@@ -146,11 +216,11 @@ impl AppsStage for OnFakeServices {
         self.count += 1;
         let bus_name = format!("org.eileen.ConformanceApp{}", self.count);
         let id = format!("{bus_name}.desktop");
-        let entry = format!(
-            "[Desktop Entry]\nType=Application\nName={name}\nExec=conformance-app %U\n\
-             DBusActivatable=true\n"
-        );
-        fs::write(self.entry_file(&id), entry).unwrap();
+        if self.manager.is_some() {
+            self.write_entry(&id, name, &format!("Exec={LAUNCHER} run {bus_name} %U"));
+            return Ok(id);
+        }
+        self.write_entry(&id, name, "Exec=conformance-app %U\nDBusActivatable=true");
         let object = format!("/{}", bus_name.replace('.', "/"));
         let (service, seen) = self.fakes.run(app(&self.bus, &bus_name, &object, Behaviour::Answer));
         let app = Installed { name: bus_name, service, seen, calls: Vec::new() };
@@ -160,6 +230,10 @@ impl AppsStage for OnFakeServices {
 
     fn uninstall(&mut self, id: &str) -> Result<(), Lacks> {
         fs::remove_file(self.entry_file(id)).unwrap();
+        if self.manager.is_some() {
+            // The launcher stays, as `flatpak` does once an app it runs is uninstalled.
+            return Ok(());
+        }
         let app = self.installed.remove(id).unwrap();
         // The bus has let the name go once it answers, so no later call can reach the fake.
         let released = self.fakes.run(app.service.release_name(app.name.as_str()));
@@ -170,6 +244,9 @@ impl AppsStage for OnFakeServices {
     }
 
     fn starts(&mut self, id: &str) -> Result<usize, Lacks> {
+        if let Some(manager) = &mut self.manager {
+            return Ok(manager.starts_of(id));
+        }
         // The fake records an Activate before it answers, so a launch that returned is here.
         let app = self.installed.get_mut(id).unwrap();
         app.take_seen();
@@ -177,7 +254,7 @@ impl AppsStage for OnFakeServices {
     }
 
     fn process(&mut self, _id: &str) -> Result<u32, Lacks> {
-        Err(Lacks(SAME_PROCESS))
+        Err(Lacks(if self.manager.is_some() { UNIT_PID } else { SAME_PROCESS }))
     }
 
     fn shows_window(&mut self, _id: &str, _pid: u32) -> Result<WindowRef, Lacks> {
@@ -185,6 +262,9 @@ impl AppsStage for OnFakeServices {
     }
 
     fn received(&mut self, handler: Handler<'_>, expected: usize) -> Result<Vec<String>, Lacks> {
+        if matches!(handler, Handler::App(_)) && self.manager.is_some() {
+            return Err(Lacks(NO_PROGRAM));
+        }
         Ok(match handler {
             Handler::Browser | Handler::Scheme => self.asked("OpenURI", expected),
             Handler::DefaultApp => self.asked("OpenFile", expected),
@@ -272,4 +352,42 @@ fn open_path_with_an_app_opens_the_file_in_that_app() {
 fn open_path_of_a_file_that_is_gone_is_not_found() {
     let verdict = suite::open_path_of_a_file_that_is_gone_is_not_found(&mut OnFakeServices::new());
     assert_eq!(verdict, Verdict::Kept, "the path is checked before the portal is asked");
+}
+
+/// The cases that launch, on apps that start as units of the fake systemd user manager.
+mod user_manager {
+    use super::{MAIN_WINDOW, OnFakeServices, UNIT_PID, Verdict, suite};
+
+    #[test]
+    fn launch_starts_the_app_and_answers_its_process_id() {
+        let mut stage = OnFakeServices::with_user_manager();
+        let verdict = suite::launch_starts_the_app_and_answers_its_process_id(&mut stage);
+        assert_eq!(
+            verdict,
+            Verdict::Unchecked(UNIT_PID),
+            "one unit that runs the app's command, then a main process the fake chose"
+        );
+    }
+
+    #[test]
+    fn launch_of_an_uninstalled_app_is_not_found() {
+        let mut stage = OnFakeServices::with_user_manager();
+        let verdict = suite::launch_of_an_uninstalled_app_is_not_found(&mut stage);
+        assert_eq!(
+            verdict,
+            Verdict::Kept,
+            "its entry gone and its launcher still there: NotFound, not a unit started"
+        );
+    }
+
+    #[test]
+    fn main_window_finds_the_window_once_the_app_shows_it() {
+        let mut stage = OnFakeServices::with_user_manager();
+        let verdict = suite::main_window_finds_the_window_once_the_app_shows_it(&mut stage);
+        assert_eq!(
+            verdict,
+            Verdict::Unchecked(MAIN_WINDOW),
+            "started as a unit, then main_window Unavailable until phase L2"
+        );
+    }
 }
