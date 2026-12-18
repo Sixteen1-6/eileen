@@ -886,6 +886,15 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   lock and `cargo fuzz run`, with `cargo xtask fuzz` not built yet. It advances BUILD.md 6.12
   acceptance 4 by local evidence for its three targets and the five others, which stays
   partial: a run on this machine is not the item's 10 minutes in `long.yml`.
+- `wp10/cli-wire-shell-linux`, #457 (amendment to WP2's `eileen-cli` and WP0's root manifest,
+  on #455's component): `wiring::components` hands `eileen run` the shell's component on Linux,
+  `eileen_shell_linux::component` with the default `ShellConfig` (a bridge of its own), as it
+  hands it `eileen-shell-win`'s on Windows, and none on other OSes. `eileen-cli` depends on
+  `eileen-shell-linux` under its Linux target table, as BUILD.md section 3.1's row allows, and the
+  root manifest gains the crate's workspace dependency line;
+  `eileen-cli::it::commands::eileen_run_wires_every_component` expects the shell on Linux. The
+  runtime's `run` (WP2's) still says it is not built yet, so nothing starts the component until
+  it is. Advances acceptance 3 by the shell's step of the wiring, none to done.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1094,7 +1103,8 @@ merged, merged after it in that order (their lines above).
     `eileen-cli` (`wiring.rs`'s `platform_components` and the crate's Linux target table) and one
     line of WP0's root manifest, with
     `eileen-cli::it::commands::eileen_run_wires_every_component`. It was stacked on #455 and
-    builds on `main`, merged in at 31dca73 (head 82e5b84, whose CI run 50317471810 passed).
+    builds on `main`, merged in at defe70c7. Its previous head 82e5b84 passed CI run
+    50317471810 on 31dca73.
     AGENTS.md rule 8 makes it the owner's to review; the runtime's `run` still says it is not
     built, so nothing starts the shell on any OS until WP2 builds it.
   - #94 (`wp10/desktop-grounding`, draft, into `main`) and #112 (`wp10/desktop-automation`, draft,
@@ -1382,11 +1392,13 @@ the user's later changes, on 2026-12-13. Still open:
   sections 2.5 and 2.9's rule for approve, deny and unmute; and `ShellHost` has no way to return
   a press or a tray click to the core on any OS (section 3.4). The shell component
   (`wp10/shell-linux-component`) therefore sends no input at all (Findings for other packages).
-- The shell component (`wp10/shell-linux-component`): `eileen-cli` does not start it yet, which
-  the amendment #457 to WP2's `wiring.rs` does, once the owner takes it (open, above); it asks for
-  the session bus once, at start, so a bus that comes up later waits for the next run; it reads
-  the server's capabilities for every toast, as `LinuxShell::toast` does; and a toast that finds
-  its queue of 16 full, while a server holds each toast to its deadline, is dropped unlogged.
+- The shell component (`wp10/shell-linux-component`): `eileen-cli` hands it to `eileen run` on
+  Linux (#457, `wp10/cli-wire-shell-linux`), but nothing starts it until the runtime's `run`,
+  WP2's, is built, and it runs on a bridge of its own until the core process holds one bridge for
+  every Linux client; it asks for the session bus once, at start, so a bus that comes up later
+  waits for the next run; it reads the server's capabilities for every toast, as
+  `LinuxShell::toast` does; and a toast that finds its queue of 16 full, while a server holds each
+  toast to its deadline, is dropped unlogged.
 - The AT-SPI2 client (#87): the first reads of a just-launched app get 800 ms where libatspi
   allows up to 15 s (the AT-SPI2 record below). Its connect ends within `call_timeout` since
   `wp10/bus-connect-bound`, its handshake and `Hello` included.
@@ -1813,15 +1825,18 @@ below).
     `tests::callers::linux`, `tests::jobs::linux` and the `ipc::linux` modules' unit tests); and
     the shell's component for `eileen run`, which shows toasts only, tested as the runtime drives
     it against a fake notification server (#455, `eileen-shell-linux::it::shell_component`, six
-    tests). The `AudioEndpoints` suite checks `register_audio_thread` too, since #527 merged on
+    tests). Since #457, `eileen-cli` hands that component to `eileen run` on Linux
+    (`eileen-cli::it::commands::eileen_run_wires_every_component`), which starts it once WP2
+    builds the runtime's `run`. The `AudioEndpoints` suite checks `register_audio_thread` too,
+    since #527 merged on
     2026-12-18 as 1b7e926 (`eileen-audio-linux::it::conformance::linux`, ten tests, in `main`'s
     run 50312908705 at 31dca73).
   - Missing: the default audio endpoints on PipeWire and `SystemVolume`, which wait for the
     owner's answer on the audio-server proposal (Decisions to record), `eileen-audio`'s capture
     and playback streams on Linux (the sentence before point 28, which joins #515's point 22)
     and the speech process's model runtime there (point 28, both in Findings for other
-    packages), wiring the `-linux` crates into their processes (the shell's is #457, and
-    `eileen run` itself is not built yet), a Linux
+    packages), wiring the `-linux` crates into their processes (`eileen run` itself is not built
+    yet, so nothing starts the shell's component), a Linux
     form of the runtime's path placement, which reads Windows' grammar (#443, above), the tray
     and mute as inputs, which wait for the owner's answer on the device rule (Findings for other
     packages), a check of the tray and the shortcuts against GNOME 50 (LINUX.md section 6's
@@ -1834,7 +1849,7 @@ below).
     `paths::handler` and `paths::entry` unit and property tests), #524 (merged on 2026-12-18 as
     45d80cf: `LinuxInput`'s idle time, which section 2.6's `Show` and lease read, from GNOME's
     idle monitor, tested against a fake monitor on the private bus,
-    `eileen-desktop-linux::it::input`, six tests), the amendment #457 (the shell in `eileen run`)
+    `eileen-desktop-linux::it::input`, six tests)
     and #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
     nothing), none of which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
