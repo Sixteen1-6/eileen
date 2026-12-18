@@ -26,7 +26,7 @@ use super::verdict::{Lacks, Verdict, check, failed, verdict};
 /// Where a case runs: the implementation, the credential service behind it, which the stage drives
 /// as the OS and its user would, and the log the implementation writes to, which the stage reads.
 pub trait SecretStage {
-    /// The implementation under test, as a log line that names it shows it (`Debug`).
+    /// The implementation under test, with the `Debug` form a log line that names it shows.
     type Store: SecretStore + Debug;
 
     /// The implementation.
