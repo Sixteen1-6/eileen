@@ -662,7 +662,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   marker, which Flatpak's `flatpak-run.c` does not know. The `desktop_entry` fuzz entry runs the
   start with a file beside the start with none, through a start that skips the entry file check,
   which since `wp10/apps-launch-systemd` had kept its start checks from running on any machine;
-  a seed with one file code joins its corpus. It advances none of BUILD.md 6.12's acceptance items
+  two seeds join its corpus, one with a file code and one with Flatpak's markers and none (23
+  seeds). It advances none of BUILD.md 6.12's acceptance items
   directly: it serves Linux's `Apps::open_path` with a named app, which `apps_open_path` (the
   brain's `act` toolset, BUILD.md section 2.7) needs on Ubuntu
   (`eileen-apps-linux::it::launch::open_with::each_file_field_code_passes_the_file_as_its_path_or_its_uri`
