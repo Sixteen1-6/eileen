@@ -178,6 +178,20 @@ pub fn list(raw: &str) -> Vec<String> {
     items.into_iter().map(|item| unescape(&item)).filter(|item| !item.is_empty()).collect()
 }
 
+/// A boolean value as `GLib` reads it (`g_key_file_parse_value_as_boolean`, `GLib` 2.80), which
+/// GNOME's menu reads `Hidden`, `NoDisplay`, `Terminal` and `DBusActivatable` with: `true` or `1`
+/// is true and `false` or `0` false, with any ASCII blanks after it, which the parser keeps;
+/// `None` for anything else, which `GLib` reads as false. The specification allows only `true`
+/// and `false`.
+#[must_use]
+pub fn boolean(raw: &str) -> Option<bool> {
+    match raw.trim_ascii_end() {
+        "true" | "1" => Some(true),
+        "false" | "0" => Some(false),
+        _ => None,
+    }
+}
+
 /// The user's locale for messages, as the C library chooses it: `LC_ALL`, then `LC_MESSAGES`,
 /// then `LANG`; `None` for `C`, `POSIX` or nothing set.
 #[must_use]
@@ -310,8 +324,8 @@ mod tests {
     use proptest::prelude::*;
 
     use super::{
-        ExecArg, Keys, exec_args, list, locale_keys, localized, messages_locale, parse, parse_keys,
-        unescape, unescaped,
+        ExecArg, Keys, boolean, exec_args, list, locale_keys, localized, messages_locale, parse,
+        parse_keys, unescape, unescaped,
     };
 
     const FILE: &str = "# A comment\n[Desktop Entry]\nType=Application\nName=Calculator\n\
@@ -398,6 +412,41 @@ mod tests {
         assert_eq!(list(""), Vec::<String>::new(), "an empty list");
     }
 
+    #[test]
+    fn a_boolean_reads_as_glib_reads_it() {
+        // GLib 2.80.0's `g_desktop_app_info_get_boolean` read each as true or false, as here, on
+        // 2026-12-18; it reads no boolean as false, which its source (`glib_boolean`) tells apart.
+        for raw in ["true", "1", "true \t", "1\u{c}\r\n"] {
+            assert_eq!(boolean(raw), Some(true), "{raw:?}");
+        }
+        for raw in ["false", "0", "0 "] {
+            assert_eq!(boolean(raw), Some(false), "{raw:?}");
+        }
+        for raw in ["", "t", "True", "yes", "on", "2", "true\u{a0}", "true\u{b}", "1 x", "\u{b}1"] {
+            assert_eq!(boolean(raw), None, "{raw:?}: GLib reads it as false");
+        }
+    }
+
+    /// `GLib` 2.80's `g_key_file_parse_value_as_boolean` (`gkeyfile.c`) as it is written, for a
+    /// value without a NUL: the value up to its last byte that `g_ascii_isspace` does not take,
+    /// compared with each word by `strcmp_sized`, a `strncmp` over the longer of the two.
+    fn glib_boolean(raw: &str) -> Option<bool> {
+        let bytes = raw.as_bytes();
+        let space = |byte: u8| matches!(byte, b'\t' | b'\n' | b'\x0c' | b'\r' | b' ');
+        let length = bytes.iter().rposition(|byte| !space(*byte)).map_or(0, |at| at + 1);
+        let byte = |text: &[u8], at: usize| text.get(at).copied().unwrap_or(0);
+        let same = |word: &str| {
+            (0..length.max(word.len())).all(|at| byte(bytes, at) == byte(word.as_bytes(), at))
+        };
+        if same("true") || same("1") {
+            Some(true)
+        } else if same("false") || same("0") {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
     /// One list item as a writer escapes it: a backslash, semicolon, newline, tab and carriage
     /// return as `\\`, `\;`, `\n`, `\t` and `\r`.
     fn escape_item(item: &str) -> String {
@@ -443,6 +492,20 @@ mod tests {
                 raw.push(';');
             }
             prop_assert_eq!(list(&raw), items);
+        }
+
+        #[test]
+        fn a_boolean_reads_as_glibs_source_reads_it(
+            raw in prop_oneof![
+                concat!(
+                    "[ \t\u{b}\u{c}\r\n\u{a0}]{0,2}",
+                    "(true|false|1|0|tru|t|10|yes)?",
+                    "[ \t\u{b}\u{c}\r\n\u{a0}x]{0,3}",
+                ),
+                any::<String>().prop_map(|raw| raw.replace('\0', "")),
+            ],
+        ) {
+            prop_assert_eq!(boolean(&raw), glib_boolean(&raw), "{:?}", raw);
         }
 
         #[test]
