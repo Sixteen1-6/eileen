@@ -2141,8 +2141,8 @@ paths is under #443, above, and the build guard under Still open.
   a thread of its own still runs in real time: once each display count had a deadline, the unit
   tests saw counts they had answered given up at it. An answer in a tokio channel is not yet a
   wake either: the oneshot puts it there before it wakes the receiver, and the clock can jump in
-  between. Their helper now polls until the half has taken an answer it has given before the
-  clock may move (`wp10/machine-displays`, `wp10/steady-display-test`,
+  between. Their helper now polls until the half has taken the answer of the count under way
+  before the clock may move (`wp10/machine-displays`, `wp10/steady-display-test`,
   `eileen-shell-linux/src/displays/tests.rs`); any test of a deadline on a thread's answer
   under paused time needs the same.
 - std's `Path::starts_with` compares components as written, so `/home/sam/Documents/../.ssh`

@@ -4,9 +4,10 @@
 //! says what every count reads and when one may end; a count the test did not expect waits for
 //! good, which the state checks show. A count's thread runs in real time while tokio's paused
 //! clock jumps to the next timer whenever the test's task waits with nothing awake, the count's
-//! deadline among them, so the test lets its task wait only once the half has taken every answer
-//! the test has given ([`next`]). The kernel's socket's one rule of its own, the sender, is
-//! checked on the addresses a read gives: no unprivileged test can send to a uevent socket.
+//! deadline among them, so the test never lets its task wait while a count under way has an
+//! answer still to reach the half ([`next`]). The kernel's socket's one rule of its own, the
+//! sender, is checked on the addresses a read gives: no unprivileged test can send to a uevent
+//! socket.
 
 use std::collections::VecDeque;
 use std::os::fd::OwnedFd;
@@ -113,11 +114,10 @@ fn displays(first: u8) -> (DisplayChanges, tokio::sync::mpsc::Sender<()>, Answer
 
 /// The next change, with no timer: a wait for one that never comes ends at nextest's
 /// slow-timeout. While a count is under way and not held for an answer the test has yet to send,
-/// it polls again until the half has taken the count's answer, so the clock moves only when no
-/// thread of the test's can change what the half does next. An answer in the channel is not
-/// enough: its sender wakes the task only after it puts the answer there, and the paused clock
-/// jumps on in between. Unconstrained, so tokio's task budget never holds back the poll that
-/// takes it.
+/// it polls again until the half has taken the count's answer, so the clock never moves while an
+/// answer is on its way. An answer in the channel is not enough: its sender wakes the task only
+/// after it puts the answer there, and the paused clock jumps on in between. Unconstrained, so
+/// tokio's task budget never holds back the poll that takes it.
 async fn next(displays: &mut DisplayChanges, answer: &Answer) -> Option<u8> {
     tokio::task::coop::unconstrained(std::future::poll_fn(|cx| {
         loop {
