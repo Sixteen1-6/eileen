@@ -648,7 +648,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   1,000 with every core of this machine busy. It advances none of BUILD.md 6.12's acceptance
   items.
 - `wp10/open-with-systemd` (feature): `Apps::open_path` with an app that is not D-Bus
-  activatable, or is packaged, which answered `Unavailable` since `wp10/apps-launch-systemd`,
+  activatable, or is packaged, which answered `Unavailable` since #47,
   starts the app through the user's systemd manager as `Apps::launch` does, the same transient
   unit and properties, with the file where the entry's one file field code stands: `%f` and `%F`
   its path, `%u` and `%U` its `file:` URI (RFC 8089, percent-encoded), between Flatpak's `@@u`
@@ -1547,9 +1547,11 @@ below).
     extended to the mount parser's new fields with the seed `fuse-and-network`;
     `linux_proc_status` (9,
     `eileen-shell-linux::it::fuzz_corpus::linux_proc_status_corpus_replays`); and `desktop_entry`
-    (20, `eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`), whose
+    (23, `eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`), whose
     invariants #482 extended to the index's cleaned names, and which #449 keeps over the parser it
-    moved into `eileen-dbus-linux`. Five more: `linux_tzif` (#202, 25 seeds,
+    moved into `eileen-dbus-linux`; #528 added the seed `exec-field-codes`, and
+    `wp10/open-with-systemd` the seeds `exec-one-file-code` and `exec-markers-without-file-code`.
+    Five more: `linux_tzif` (#202, 25 seeds,
     `eileen-shell-linux::it::fuzz_corpus::linux_tzif_corpus_replays`), `thumbnail_text` (#459,
     17, `eileen-apps-linux::it::fuzz_corpus::thumbnail_text_corpus_replays`), `linux_uevent`
     (#471, 18, `eileen-shell-linux::it::fuzz_corpus::linux_uevent_corpus_replays`), and
