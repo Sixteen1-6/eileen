@@ -886,6 +886,9 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   lock and `cargo fuzz run`, with `cargo xtask fuzz` not built yet. It advances BUILD.md 6.12
   acceptance 4 by local evidence for its three targets and the five others, which stays
   partial: a run on this machine is not the item's 10 minutes in `long.yml`.
+- `wp10/idle-io-priority`, #197 (amendment): WP0's `eileen-supervisor` and BUILD.md section 4.1,
+  a Claude session in the idle I/O class on Linux through `ioprio_set`, with `libc` 0.2.190 as a
+  workspace dependency.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1139,10 +1142,10 @@ merged, merged after it in that order (their lines above).
     longer has, moved to `zbus::Connection::spawn` in the three `clippy.toml` files; stacked on
     #203 until #203 merged, it builds on `main` at 7937215.
   - #197 (`wp10/idle-io-priority`, ready, into `main`, free of conflicts with it): section 4.1
-    with `libc` 0.2.190 in the root manifest, so that a `ClaudeSession` child on Linux runs in the
-    idle I/O class (`ioprio_set` before exec in `eileen-supervisor`), part of the supervisor's
-    Still open point below; it builds on `main` at 31dca73 (head ed320fc, whose CI run 50321167657
-    passed), with #456's and #463's Linux `ipc` forms.
+    with `libc` 0.2.190 in the root manifest, so that a `ClaudeSession` child on Linux runs in
+    the idle I/O class (`ioprio_set` before exec in `eileen-supervisor`), part of the
+    supervisor's Still open point below; it builds on `main` at defe70c7, with #456's and #463's
+    Linux `ipc` forms and #486's fuzz entry.
   - #113 (`wp10/private-bus-spawn-route`, draft, into `main`, free of conflicts with it): section
     3.1 lets `eileen-dbus-linux` depend on `eileen-supervisor` under its `private-bus` feature, so
     the private test bus starts `dbus-daemon` through `eileen_supervisor::spawn`; it builds on
@@ -1203,14 +1206,14 @@ Planned, not yet opened:
 - What decision D86 gives WP10, in BUILD.md section 6.4's W1 order, now that #456 and #463 put the
   Linux forms of `eileen-supervisor`'s `ipc` module on `main` (items 3 and 4, on the types of
   #213, #438 and #439) and #486 the fuzz targets of their two parsers:
-  - the rest of the `ipc` work on Linux: an amendment of BUILD.md section 4.1 that pins `libc` for
-    the one `getsockopt` of `SO_PEERPIDFD` in the supervisor's `ffi` module, unless a rustix
-    release that wraps it comes first (until then `Peer` opens `/proc/<pid>` by `SO_PEERCRED`'s
-    process id and checks the start time, which leaves a window from the client's connect to the
-    accept, plus a clock tick); the token files of `run/` under `$XDG_RUNTIME_DIR/eileen/run/`,
-    which the runtime makes, the rest of `run/` staying under the data folder (point 29 of
-    Findings for other packages); and L1's measurement of `tcp_client_pid`'s walk. The fuzz
-    targets' rows are #205's (open, above);
+  - the rest of the `ipc` work on Linux: the one `getsockopt` of `SO_PEERPIDFD` in the
+    supervisor's `ffi` module, with the `libc` that BUILD.md section 4.1 pins since #197
+    (`wp10/idle-io-priority`), unless a rustix release that wraps it comes first (until then
+    `Peer` opens `/proc/<pid>` by `SO_PEERCRED`'s process id and checks the start time, which
+    leaves a window from the client's connect to the accept, plus a clock tick); the token files
+    of `run/` under `$XDG_RUNTIME_DIR/eileen/run/`, which the runtime makes, the rest of `run/`
+    staying under the data folder (point 29 of Findings for other packages); and L1's measurement
+    of `tcp_client_pid`'s walk. The fuzz targets' rows are #205's (open, above);
   - `PathProbe` in `eileen-shell-linux` (BUILD.md section 3.4, item 5), on the trait and fake that
     #211 put on `main`, as LINUX.md section 5 plans it: #298 built `full_path`, `final_path`,
     `link_names`, `short_path` and `share` as `LinuxPathProbe`, which applies Linux's form where
@@ -1413,18 +1416,21 @@ the user's later changes, on 2026-12-13. Still open:
   `AudioEndpoints` suite (`wp10/audio-endpoints-suite`) runs against the fake rtkit alone: the
   desktop lane's `APT_PACKAGES` (`.github/workflows/linux-desktop.yml`) hold no `rtkit`, so a stage
   against the real daemon waits for an amendment of WP0's `.github/` that adds it, by #83's route.
-- The supervisor (#106, #115, #118): the cgroup scope (Planned above), and idle I/O priority for
-  Claude sessions and builds, which needs an `ioprio_set` call (LINUX.md section 5): the
-  amendment #197 for Claude sessions (open, above), and one for builds (Planned above).
+- The supervisor (#106, #115, #118): the cgroup scope (Planned above). A Claude session runs in
+  the idle I/O class (#197, `wp10/idle-io-priority`), but builds under `cargo xtask` do not:
+  WP0's build guard (#108) could run cargo through `ionice -c 3` beside `nice -n 10`, skipped
+  where `ionice` is absent, with a test in xtask's style, an amendment (Planned above; LINUX.md
+  section 5).
 - The `ipc` module on Linux (`wp10/ipc-linux-pipes`, `wp10/ipc-linux-callers`): `Peer` from the
-  peer's pidfd (`SO_PEERPIDFD`), which waits for `libc` (Planned above), so until then a process
-  that took the peer's number between its connect and `since`, or within the tick after, passes;
-  the rows of BUILD.md section 4.7's table for `linux_proc_stat` and `linux_sock_diag`, the fuzz
-  targets of the `stat` and `sock_diag` parsers that #486 added, which the amendment #205 adds
-  (Findings for other packages, point 15); the sockets' folder from the runtime's data directory,
-  an error of its own for an unsafe folder, and the clock a `Moment` counts on Linux, which wait
-  for WP2's interface (points 2 to 4); the cost of `tcp_client_pid`'s walk, which L1 measures; and
-  the inotify watch on the folder that LINUX.md section 5 proposes.
+  peer's pidfd (`SO_PEERPIDFD`), which waits for its `getsockopt` (Planned above), so until then
+  a process that took the peer's number between its connect and `since`, or within the tick
+  after, passes; the rows of BUILD.md section 4.7's table for `linux_proc_stat` and
+  `linux_sock_diag`, the fuzz targets of the `stat` and `sock_diag` parsers that #486 added,
+  which the amendment #205 adds (Findings for other packages, point 15); the sockets' folder from
+  the runtime's data directory, an error of its own for an unsafe folder, and the clock a
+  `Moment` counts on Linux, which wait for WP2's interface (points 2 to 4); the cost of
+  `tcp_client_pid`'s walk, which L1 measures; and the inotify watch on the folder that LINUX.md
+  section 5 proposes.
 - The eight Linux fuzz targets (#109's three, #202's `linux_tzif`, #459's `thumbnail_text`,
   #471's `linux_uevent`, and #486's `linux_proc_stat` and `linux_sock_diag`) have never been
   built or run in CI: no workflow runs `cargo fuzz build` yet, and `long.yml` does not exist.
@@ -2282,12 +2288,12 @@ extension says; the probe refuses an extension whose possible types open differe
 section 5, would state both.
 
 For WP2 and WP0, from building the caller checks on Linux (`wp10/ipc-linux-callers`, D86) on
-#438's interface. Point 1 stands: `Peer::open` takes a number, so without `SO_PEERPIDFD`, which
-needs `libc` (Planned), a process that took the number between the client's connect and
-`since`, or within the tick after, passes on Linux. Point 5 is built as it asks: two processes
-that hold one socket give `None` when the walk can read both, and a holder that is not
-dumpable, whose descriptors the kernel gives to root, is not counted
-(`tests::callers::linux::a_holder_that_is_not_dumpable_is_not_counted`). Point 6 is in
+#438's interface. Point 1 stands: `Peer::open` takes a number, so without `SO_PEERPIDFD`, whose
+`getsockopt` is not written yet (Planned; #197 pins the `libc` it needs), a process that took
+the number between the client's connect and `since`, or within the tick after, passes on Linux.
+Point 5 is built as it asks: two processes that hold one socket give `None` when the walk can
+read both, and a holder that is not dumpable, whose descriptors the kernel gives to root, is not
+counted (`tests::callers::linux::a_holder_that_is_not_dumpable_is_not_counted`). Point 6 is in
 `PeerFacts.jobs`' doc: on Linux a member can leave its job's session, though none can join
 one. Three more:
 
@@ -2734,7 +2740,8 @@ follow as a WP10 amendment.
   owner and mode and never rely on the parent's (LINUX.md section 5).
 - rustix 1.1.6, the workspace's since #214 (1.1.5 before), wraps `SO_PEERCRED` but not
   `SO_PEERPIDFD` (Linux 6.5), so the one call that gives a peer's pidfd from its socket needs
-  `libc`, which BUILD.md section 4.1 does not pin (Planned).
+  `libc`, which BUILD.md section 4.1 did not pin until #197 (`wp10/idle-io-priority`) took it
+  for `ioprio_set` (Planned).
 - WSLg mounts the distribution's own root file system a second time, read-only, at
   `/mnt/wslg/distro` (same device, root `/`), so every file under `/home` has a second name
   there. A bind-mount rule by mount root (field 4 of `mountinfo` other than `/`) misses it, and
