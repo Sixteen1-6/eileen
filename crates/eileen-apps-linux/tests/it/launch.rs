@@ -2,169 +2,29 @@
 //! systemd manager on the private bus: the transient unit it is asked for (`StartTransientUnit`'s
 //! name, mode and properties), the start job's `JobRemoved`, and the unit's `ExecMainPID`. The
 //! apps are desktop entries in a data folder of the test's own, and their programs executable
-//! files in a `PATH` folder of its own, so the fake starts nothing. It runs on the `apps` tests'
-//! runtime of their own while the test's thread calls the trait and blocks, as its caller does.
-//! No real manager is reached: the desktop lane's session bus has none (LINUX.md section 6).
+//! files in a `PATH` folder of its own, so the fake (`fake`) starts nothing. It runs on the `apps`
+//! tests' runtime of their own while the test's thread calls the trait and blocks, as its caller
+//! does. No real manager is reached: the desktop lane's session bus has none (LINUX.md section 6).
+//! `open_with` opens files with such apps through the same fake.
 
-use std::collections::HashMap;
+pub(crate) mod fake;
+mod open_with;
+
 use std::os::unix::fs::PermissionsExt as _;
 use std::time::Duration;
 
 use eileen_apps_linux::{LinuxApps, Session};
 use eileen_dbus_linux::Bridge;
-use eileen_dbus_linux::testing::{PrivateBus, round_trip};
+use eileen_dbus_linux::testing::PrivateBus;
 use eileen_platform::{AppEntry, Apps, PlatformError};
-use tokio::sync::mpsc;
 use tokio::time::Instant;
-use zbus::message::Header;
-use zbus::{OwnedObjectPath, OwnedVariant};
 
+use self::fake::{Call, Job, PID, Started, manager, next};
 use crate::apps::Fakes;
 use crate::open::Scratch;
 
-/// The manager's names.
-const MANAGER: &str = "org.freedesktop.systemd1";
-const MANAGER_PATH: &str = "/org/freedesktop/systemd1";
-const MANAGER_INTERFACE: &str = "org.freedesktop.systemd1.Manager";
-/// The job the fake starts every unit with, and another job whose end it announces first.
-const JOB: &str = "/org/freedesktop/systemd1/job/7";
-const OTHER_JOB: &str = "/org/freedesktop/systemd1/job/6";
-/// The unit the fake's `GetUnit` names, and its main process.
-const UNIT_PATH: &str = "/org/freedesktop/systemd1/unit/app";
-const PID: u32 = 4242;
 /// What a launch's own deadline leaves of the bridge's: `REQUEST_BUDGET`, 5 s.
 const BUDGET: Duration = Duration::from_secs(5);
-
-/// How the fake ends a start job.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Job {
-    /// `done`, after another job's `failed`, which the launch passes over.
-    Done,
-    /// `failed`, after an impostor's `done` for the same job, sent to the caller alone, which the
-    /// launch passes over as it does every signal not from the manager.
-    Failed,
-    /// Never: no `JobRemoved` comes.
-    Silent,
-    /// `done`, as `Done`, but `GetUnit` never answers, so the unit cannot be read.
-    Unread,
-}
-
-/// What the fake was asked.
-#[derive(Debug)]
-enum Call {
-    Start { name: String, mode: String, properties: HashMap<String, OwnedVariant>, aux: usize },
-    GetUnit(String),
-    Unref(String),
-}
-
-/// The fake manager. It sends the job's `JobRemoved` before it replies, so a launch that
-/// subscribed only after its call would miss it.
-struct FakeManager {
-    job: Job,
-    calls: mpsc::Sender<Call>,
-    /// Another connection on the bus, which owns none of the manager's names.
-    impostor: zbus::Connection,
-}
-
-#[zbus::interface(name = "org.freedesktop.systemd1.Manager")]
-impl FakeManager {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the method's four D-Bus arguments, and the header and connection zbus gives"
-    )]
-    async fn start_transient_unit(
-        &self,
-        name: String,
-        mode: String,
-        properties: Vec<(String, OwnedVariant)>,
-        aux: Vec<(String, Vec<(String, OwnedVariant)>)>,
-        #[zbus(header)] header: Header<'_>,
-        #[zbus(connection)] connection: &zbus::Connection,
-    ) -> OwnedObjectPath {
-        match self.job {
-            Job::Done | Job::Unread => {
-                job_removed(connection, None, OTHER_JOB, "other.service", "failed").await;
-                job_removed(connection, None, JOB, &name, "done").await;
-            }
-            Job::Failed => {
-                let caller = header.sender().unwrap().to_string();
-                job_removed(&self.impostor, Some(&caller), JOB, &name, "done").await;
-                // The bus has passed the impostor's signal on once it answers its next call, so
-                // the caller has it before the manager's.
-                round_trip(&self.impostor, None).await;
-                job_removed(connection, None, JOB, &name, "failed").await;
-            }
-            Job::Silent => {}
-        }
-        let properties = properties.into_iter().collect();
-        self.calls.send(Call::Start { name, mode, properties, aux: aux.len() }).await.unwrap();
-        OwnedObjectPath::try_from(JOB).unwrap()
-    }
-
-    async fn get_unit(&self, name: String) -> OwnedObjectPath {
-        self.calls.send(Call::GetUnit(name)).await.unwrap();
-        if self.job == Job::Unread {
-            std::future::pending::<()>().await;
-        }
-        OwnedObjectPath::try_from(UNIT_PATH).unwrap()
-    }
-
-    async fn unref_unit(&self, name: String) {
-        self.calls.send(Call::Unref(name)).await.unwrap();
-    }
-}
-
-/// The fake unit's service.
-struct FakeService {
-    pid: u32,
-}
-
-#[zbus::interface(name = "org.freedesktop.systemd1.Service")]
-impl FakeService {
-    #[zbus(property, name = "ExecMainPID")]
-    fn exec_main_pid(&self) -> u32 {
-        self.pid
-    }
-}
-
-/// Emits `JobRemoved` for `job` from `connection`: broadcast without a `destination`, else
-/// addressed to that connection, which the bus delivers whatever its match rules say.
-async fn job_removed(
-    connection: &zbus::Connection,
-    destination: Option<&str>,
-    job: &str,
-    unit: &str,
-    result: &str,
-) {
-    let body = (7_u32, OwnedObjectPath::try_from(job).unwrap(), unit, result);
-    connection
-        .emit_signal(destination, MANAGER_PATH, MANAGER_INTERFACE, "JobRemoved", &body)
-        .await
-        .unwrap();
-}
-
-/// Serves the fake manager on `bus` from `fakes`' runtime, ending jobs as `job` says, and returns
-/// what it is asked.
-fn manager(fakes: &mut Fakes, bus: &PrivateBus, job: Job) -> mpsc::Receiver<Call> {
-    let (calls, seen) = mpsc::channel(16);
-    let impostor = fakes.run(bus.connect());
-    let fake = FakeManager { job, calls, impostor: impostor.clone() };
-    let service = fakes.run(
-        zbus::connection::Builder::address(bus.address())
-            .name(MANAGER)
-            .serve_at(MANAGER_PATH, fake)
-            .serve_at(UNIT_PATH, FakeService { pid: PID })
-            .build(),
-    );
-    fakes.keep(service.unwrap());
-    fakes.keep(impostor);
-    seen
-}
-
-/// The next call the fake took. No timer: nextest's slow-timeout ends a test that waits for good.
-async fn next(seen: &mut mpsc::Receiver<Call>) -> Call {
-    seen.recv().await.expect("the fake manager is still on the bus")
-}
 
 /// The apps of a session of the test's own: desktop entries in a data folder and programs in a
 /// `PATH` folder, on a bridge to the private bus.
@@ -208,41 +68,6 @@ impl Stage {
         let path = self.bin.write(name, "#!/bin/sh\n");
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         path.to_str().unwrap().to_owned()
-    }
-}
-
-/// A started unit's name, mode and properties.
-struct Started {
-    name: String,
-    mode: String,
-    properties: HashMap<String, OwnedVariant>,
-    aux: usize,
-}
-
-impl Started {
-    /// The start the fake took next.
-    fn of(call: Call) -> Self {
-        match call {
-            Call::Start { name, mode, properties, aux } => Self { name, mode, properties, aux },
-            other @ (Call::GetUnit(_) | Call::Unref(_)) => panic!("not a start: {other:?}"),
-        }
-    }
-
-    /// The text property `key`.
-    fn text(&self, key: &str) -> Option<String> {
-        self.properties.get(key).map(|value| String::try_from(value.try_clone().unwrap()).unwrap())
-    }
-
-    /// `ExecStart`: each command's path, arguments and whether its failure is ignored.
-    fn exec_start(&self) -> Vec<(String, Vec<String>, bool)> {
-        Vec::try_from(self.properties["ExecStart"].try_clone().unwrap()).unwrap()
-    }
-
-    /// The properties' names, sorted.
-    fn keys(&self) -> Vec<&str> {
-        let mut keys: Vec<&str> = self.properties.keys().map(String::as_str).collect();
-        keys.sort_unstable();
-        keys
     }
 }
 
@@ -499,6 +324,47 @@ fn an_app_in_a_terminal_or_whose_command_a_launcher_reads_otherwise_is_refused_f
     );
     // The fake records a call before it answers, so a call made would be here by now.
     assert!(seen.try_recv().is_err(), "the manager was asked nothing");
+}
+
+#[test]
+fn an_app_whose_entry_says_terminal_as_1_is_refused_before_any_call() {
+    // GLib reads `Terminal=1` as true, and runs the app in a terminal.
+    let bus = PrivateBus::start();
+    let mut fakes = Fakes::start();
+    let mut seen = manager(&mut fakes, &bus, Job::Done);
+    let stage = Stage::new(&bus);
+    stage.program("htop");
+    let htop = stage.install("htop.desktop", "Name=Htop\nExec=htop\nTerminal=1");
+    let in_a_terminal = PlatformError::Unavailable { what: "apps that run in a terminal" };
+    assert_eq!(stage.apps.launch(&htop), Err(in_a_terminal.clone()), "no terminal is chosen yet");
+    let file = stage.data.write("notes.txt", "a fixture document");
+    let path = file.to_str().unwrap();
+    assert_eq!(stage.apps.open_path(path, Some(&htop)), Err(in_a_terminal), "nor with a file");
+    // The fake records a call before it answers, so a call made would be here by now.
+    assert!(seen.try_recv().is_err(), "the manager was asked nothing");
+}
+
+#[test]
+fn an_activatable_entry_whose_file_name_is_no_bus_name_starts_from_exec_as_glib_starts_it() {
+    // GLib activates an entry over D-Bus only at its file's own name less `.desktop`, and only
+    // when that is a well-known name (gdesktopappinfo.c); any other it starts from `Exec`.
+    let bus = PrivateBus::start();
+    let mut fakes = Fakes::start();
+    let mut seen = manager(&mut fakes, &bus, Job::Done);
+    let stage = Stage::new(&bus);
+    let tool = stage.program("tool");
+    let editor = stage.install("editor.desktop", "Name=Editor\nExec=tool %f\nDBusActivatable=true");
+    assert_eq!(stage.apps.launch(&editor), Ok(PID), "started by the user's systemd manager");
+    let started = Started::of(fakes.run(next(&mut seen)));
+    assert!(is_unit_of(&started.name, "editor"), "systemd's convention: {}", started.name);
+    assert_eq!(started.exec_start(), [(tool.clone(), vec![tool.clone()], false)], "its Exec line");
+    let _unit = (fakes.run(next(&mut seen)), fakes.run(next(&mut seen)));
+    let file = stage.data.write("notes.txt", "a fixture document");
+    let path = file.to_str().unwrap();
+    assert_eq!(stage.apps.open_path(path, Some(&editor)), Ok(()), "and so it opens a file");
+    let opened = Started::of(fakes.run(next(&mut seen)));
+    let argv = vec![tool.clone(), path.to_owned()];
+    assert_eq!(opened.exec_start(), [(tool, argv, false)], "the file's path where `%f` stands");
 }
 
 #[test]
