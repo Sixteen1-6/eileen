@@ -453,6 +453,22 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   cases, `eileen-shell-linux::it::conformance::paths::linux::handler_names_the_program_registered_for_an_extension`
   among them), and keeps acceptance 4's `desktop_entry` replay passing over the parser with its
   new mode (`eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`); it closes none.
+- `wp10/largest-process-tie` (fix): `LinuxSystemMemory`'s largest process is chosen apart from
+  the `/proc` read, by `largest_outside` over the parsed statuses: the most `VmRSS` outside
+  Eileen's tree, a status with no `VmRSS` (a kernel thread's) skipped, and a tie to the lower pid,
+  as `eileen-shell-mac`'s `largest_outside` (#406) gives it, where `max_by_key` over the pids in
+  ascending order gave it to the highest. Linux's answer was deterministic before, so no sample
+  was wrong; the two OSes now agree. It needs no guard for a process that is its own parent, as
+  the macOS scan has: `/proc` never lists pid 0, and the walk adds each pid to the tree once. No
+  fixture holds a tie (`intel-hybrid-laptop.tree`'s `VmRSS` lines all differ), so the fixture
+  sample and the `SystemMemory` suite's fixture stage name the same processes. Unit tests on
+  plain data, named as the macOS crate's are:
+  `eileen-shell-linux::pressure::tests::a_tie_goes_to_the_lower_pid_and_nothing_left_is_none`,
+  `eileen_and_everything_it_started_are_left_out` (a grandchild and a wrapped pid among them) and
+  `a_status_with_no_vmrss_is_skipped`. It advances none of BUILD.md 6.12's acceptance items, and
+  keeps acceptance 1's fixture sample
+  (`eileen-shell-linux::it::memory::a_sample_reads_available_memory_headroom_paging_and_the_largest_other_process`)
+  passing unchanged.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
