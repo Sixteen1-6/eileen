@@ -718,14 +718,17 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   desktop file ID, which names a subfolder too; an entry that says `DBusActivatable=true` from a
   file whose name is no well-known name starts from its `Exec` line through the user's systemd
   manager, as GLib starts it from `Exec`, where it was refused as `Invalid`, and one with no `Exec`
-  either is no application entry. `DesktopEntry`'s `dbus_activatable` becomes `bus_name`. The fuzz
-  entry checks a listed app's `Terminal` and bus name and that it is neither `Hidden` nor
-  `NoDisplay`, with a seed of numeric booleans (24 seeds). It advances none of BUILD.md 6.12's
-  acceptance items directly: it corrects `Apps::index`, `launch` and `open_path` with an app,
-  which example E2's "Open any app" needs on Ubuntu
+  either is masked: not listed, since nothing starts it, and hiding the copies of its desktop file
+  ID below it as GLib's does, so a system copy the user shadowed is never started, where it was
+  listed and refused. `Type` is compared exactly, as GLib compares it, where a blank after
+  `Application`, a no-break space too, was trimmed. `DesktopEntry`'s `dbus_activatable` becomes
+  `bus_name`. The fuzz entry checks a listed app's `Terminal` and bus name and that it is
+  neither `Hidden` nor `NoDisplay`, with a seed of numeric booleans (24 seeds). It advances none
+  of BUILD.md 6.12's acceptance items directly: it corrects `Apps::index`, `launch` and
+  `open_path` with an app, which example E2's "Open any app" needs on Ubuntu
   (`eileen-apps-linux::it::index::an_entrys_booleans_read_as_glib_reads_them`,
   `eileen-apps-linux::it::apps::an_activatable_app_in_a_subfolder_answers_at_its_files_own_name`
-  and six other new tests), and keeps acceptance 4's `desktop_entry` replay passing over the new
+  and seven other new tests), and keeps acceptance 4's `desktop_entry` replay passing over the new
   checks (`eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`).
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
@@ -2628,7 +2631,9 @@ follow as a WP10 amendment.
   `applications/vendor/org.example.Editor.desktop` was activated at `org.example.Editor` on
   `/org/example/Editor`, and an `editor.desktop` with `DBusActivatable=true` ran its `Exec` line;
   one with no `Exec` either GLib lists and cannot start ("Desktop file didn't specify Exec
-  field"). The opener had named the app by its desktop file ID (`wp10/apps-entry-fixes`).
+  field"), and its ID hides the lower folders' copies of it. GLib also compares `Type` with
+  `strcmp`, keeping any blank after `Application`. The opener had named the app by its desktop
+  file ID (`wp10/apps-entry-fixes`).
 
 ## Decisions to record
 
