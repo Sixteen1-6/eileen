@@ -95,6 +95,28 @@ impl Fakes {
         service
     }
 
+    /// Serves `iface` at `path` on a connection of its own, which then asks for `name` with
+    /// `flag`, until the fakes drop, and answers the connection: the object is there before the
+    /// name's owner changes, as a service's is.
+    pub(super) fn serve_with<I: zbus::object_server::Interface>(
+        &mut self,
+        bus: &PrivateBus,
+        name: &str,
+        path: &str,
+        iface: I,
+        flag: RequestNameFlags,
+    ) -> zbus::Connection {
+        let service = self.runtime.block_on(async {
+            let service = bus.connect().await;
+            service.object_server().at(path, iface).await.unwrap();
+            let reply = service.request_name_with_flags(name, flag).await.unwrap();
+            assert_eq!(reply, RequestNameReply::PrimaryOwner, "the fake owns {name}");
+            service
+        });
+        self.services.push(service.clone());
+        service
+    }
+
     /// Serves `fake` as the `GlobalShortcuts` portal, with its host registry, until the fakes drop,
     /// and answers the portal's connection.
     pub(super) fn shortcuts(&mut self, bus: &PrivateBus, fake: FakeShortcuts) -> zbus::Connection {
