@@ -421,12 +421,14 @@ impl Tumbler {
     fn queue(
         &self,
         uris: Vec<String>,
-        _types: Vec<String>,
+        types: Vec<String>,
         flavor: &str,
-        _scheduler: &str,
-        _cancel: u32,
+        scheduler: &str,
+        cancel: u32,
     ) -> u32 {
-        assert_eq!(uris, [file_uri(&self.0.document()).unwrap()]);
+        assert!(uris.into_iter().eq([file_uri(&self.0.document()).unwrap()]));
+        assert!(types.into_iter().eq(["image/png"]));
+        assert_eq!((scheduler, cancel), ("default", 0));
         let text = self.0.text_with("Thumb::MTime", Some("1766000000.002841"));
         self.0.put(flavor, &thumbnail(128, 72, SIZES[0].2, &text));
         1
@@ -444,7 +446,7 @@ async fn tumbler_thumbnails_must_match_to_the_microsecond() {
     let modified = SystemTime::UNIX_EPOCH + Duration::new(MTIME, 2_841_999);
     file.set_modified(modified).unwrap();
     let bus = PrivateBus::start();
-    let _service = serve(&bus, NAME, PATH, Tumbler(home.clone())).await;
+    let _service = serve(&bus, NAME, PATH, Tumbler(std::sync::Arc::clone(&home))).await;
     let client = bus.connect_within(Duration::from_secs(5)).await;
     let uri = file_uri(&home.document()).unwrap();
     let request = (vec![uri], vec!["image/png"], "normal", "default", 0_u32);
