@@ -28,13 +28,15 @@
 //! which are the stage's, since the profile runs one test at a time.
 //!
 //! The four cases that need a thumbnail kept expect it kept where the bus names a thumbnailer and
-//! unchecked from that step where it names none, as on the lane today; the run's log says which.
-//! So a thumbnailer the bus names but that fails, or that the bus cannot start, fails the step,
-//! naming its `Error` or the bus's answer, and never leaves the case unchecked. The lane's would be
+//! unchecked from that step where it names none, as on the lane today, which installs none; each
+//! says which on its standard error, which nextest shows for a passing test only with
+//! `--success-output`. So where the bus names a thumbnailer that fails, the step fails and the
+//! case is never left unchecked: with its `Error`, with the bus's answer where its start fails at
+//! once, and with zbus's timeout at [`CALL_TIMEOUT`] where its start hangs. The lane's would be
 //! tumbler, XFCE's thumbnailer, which writes the same freedesktop cache with `Thumb::URI` and
 //! `Thumb::MTime`, but its `Thumb::MTime` holds the microseconds after the seconds, which the
 //! standard's whole seconds and `GLib`'s check, which `LinuxRecent` keeps, refuse: with tumbler
-//! three of the four, those that read a thumbnail back, break there, finding none, until
+//! the four, each of which reads a thumbnail back, break there, finding none, until
 //! `LinuxRecent` reads that form too (WP10's record, Surprises). GNOME 50 makes its thumbnails
 //! with its own thumbnail factory, inside its apps and through no service of the bus, and the
 //! factory, not the thumbnailer program it runs, adds those keys, so the cache as GNOME writes it
@@ -81,9 +83,10 @@ const FLAVOR: &str = "normal";
 /// The thumbnail standard's size folders, in one of which a thumbnailer writes each thumbnail.
 const FLAVORS: [&str; 4] = ["normal", "large", "x-large", "xx-large"];
 
-/// The bound of each call to the session bus: more than the 25 s the bus gives a service it
-/// starts (`service_start_timeout`), so a thumbnailer that does not start fails the step with the
-/// bus's own answer.
+/// The bound of each call to the session bus, zbus's own: the session bus gives a service it
+/// starts 120 s (`service_start_timeout` in its `session.conf`), so a thumbnailer whose start
+/// hangs fails the step here, with zbus's timeout, the test's first call to it ending the test
+/// within the profile's 60 s. Only a start that fails at once fails it with the bus's answer.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// One file's bookmark: its path, its app, and the openings it was added and last opened at.
@@ -146,7 +149,7 @@ impl InTheSession {
     }
 
     /// What a case that needs a thumbnail kept is to find: kept where the session has a
-    /// thumbnailer, else unchecked from that step. Says in the run's log which applies.
+    /// thumbnailer, else unchecked from that step. Says which on standard error.
     fn expected_with_thumbnails(&self) -> Verdict {
         if self.thumbnailer.is_some() {
             eprintln!("the session's {THUMBNAILER} makes the stage's thumbnails");
@@ -292,7 +295,7 @@ impl Thumbnailer {
 
     /// Has the thumbnailer make the [`FLAVOR`] thumbnail of the PNG picture at `uri`, and waits
     /// for `Ready` naming it. Its `Error` for the request, or the request's end with neither,
-    /// fails the step, as does the bus's error for the call.
+    /// fails the step, as does the bus's error for the call or zbus's timeout.
     fn make(&self, uri: &str) {
         self.run(|session| async move {
             let rule = MatchRule::builder()

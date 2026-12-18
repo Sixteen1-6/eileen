@@ -262,11 +262,12 @@ pub fn thumbnail_of_a_file_the_shell_keeps_none_of_is_none<S: RecentStage>(
 }
 
 /// `thumbnail` of an item that names no file of the user's: a path where no file ever was, and a
-/// recent file deleted since `recent` listed it, whose thumbnail the shell still keeps. The
-/// trait's doc does not say what such an item answers (CS14 in docs/wp/WP10-linux.md). None, as
-/// `Option<RgbaImage>` gives for an item without a thumbnail, and `PlatformError::NotFound`, "the
-/// window, element, app or file is gone or never existed", both fit it, so the case takes either;
-/// a thumbnail of a file that is not there, or any other answer, breaks it.
+/// recent file deleted since `recent` listed it, whose thumbnail the shell still keeps, as the
+/// case finds before the file goes. The trait's doc does not say what such an item answers (CS14
+/// in docs/wp/WP10-linux.md). None, as `Option<RgbaImage>` gives for an item without a thumbnail,
+/// and `PlatformError::NotFound`, "the window, element, app or file is gone or never existed",
+/// both fit it, so the case takes either; a thumbnail of a file that is not there, or any other
+/// answer, breaks it.
 pub fn thumbnail_of_an_item_naming_no_file_is_none_or_not_found<S: RecentStage>(
     stage: &mut S,
 ) -> Verdict {
@@ -276,7 +277,8 @@ pub fn thumbnail_of_an_item_naming_no_file_is_none_or_not_found<S: RecentStage>(
         let never = RecentItem { path, app: None, kind: None, opened_at: WallTime(0) };
         no_file(stage, &never, "where no file ever was")?;
         let [_, _, picture] = FILES;
-        let (opened, item, _) = with_a_thumbnail(stage, picture, WIDE)?;
+        let (opened, item, kept) = with_a_thumbnail(stage, picture, WIDE)?;
+        found(stage, &item, EDGE, kept)?;
         stage.deletes(&opened)?;
         no_file(stage, &item, "deleted since it was listed, its thumbnail kept")
     })
