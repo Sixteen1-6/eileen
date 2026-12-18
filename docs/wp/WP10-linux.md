@@ -1945,7 +1945,7 @@ in review, and now gives `eileen` the most resident memory outside its tree.
 
 ## Decisions to record
 
-Seventeen proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
+Eighteen proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
 whose last record on `main` is D96 (#433; WP10's own D80 came from #114, accepted under the
 owner's standing rule); D87 and D88 are not on `main`, since the owner's open #169, which
 conflicts with `main`, numbers its two records so, and `xtask/tidy/decisions.toml` holds both for
@@ -2441,6 +2441,147 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
 - Source: `wp10/open-portal-close`; `crates/eileen-dbus-linux/src/portal.rs`; xdg-desktop-portal
   1.21.1 and 1.18.4 (Surprises).
 
+### The audio-server client on Linux, and the crate that holds it
+
+- Date: 2026-12-18
+- Status: proposed (by the assistant, for the owner to accept, change or strike). It ends in one
+  recommendation, which the owner can answer yes or no.
+- Amends: `eileen-audio-linux`'s endpoints doc (`src/endpoints.rs`) and LINUX.md section 4's
+  `AudioEndpoints`, `SystemVolume` row, which leave the client to the owner's choice of crate
+- Needs: one client of the audio server, for five things in three processes. In the core and the
+  speech process, which both take `eileen-audio-linux` (section 3.1): `default_capture`, the
+  server's default source; `default_render_loopback` and `AudioFacts::loopback`, the default
+  sink's monitor, the far-end reference of section 2.2's echo cancellation; `endpoints`, each
+  sink and source with its mix rate and channels and an `EndpointForm` and `EndpointBus` mapped
+  from the device's form factor and bus (`device.form_factor` and `device.bus` in the PulseAudio
+  protocol); and `watch_endpoints`, from the server's events for sinks, sources and its
+  defaults. In the desktop process (`eileen-desktop-linux`): `SystemVolume`, the default sink's
+  volume and mute; and `Grounding::mic_in_use_elsewhere`, another client's capture from a source
+  that is not a monitor, which #94 answers `Unavailable` with a doc that names
+  `eileen-audio-linux` as its reader. Beside them, `eileen-audio`'s `AudioSource` and `AudioSink`
+  need capture, playback and monitor streams on Linux (`crates/eileen-audio/src/stream.rs`),
+  whose production streams are cpal's, under its Windows target table alone.
+- Options, each held to section 2.1's rule 2 (every call to another process has a deadline) and
+  to the bridge's rules (zbus keeps the runtime's two blocking threads, and what is not D-Bus
+  stays off the bridge's thread, section 3.1's note on the `-linux` crates):
+  1. Eileen's own client of the PulseAudio native protocol, on tokio's `UnixStream`, at
+     `$PULSE_SERVER` when it names a `unix:` path, else `$XDG_RUNTIME_DIR/pulse/native`, which
+     `pipewire-pulse` serves on Ubuntu (LINUX.md section 3, inferred there). No new crate:
+     tokio's `net` feature is in the workspace's set, and the D-Bus clients that replaced
+     `ashpd` and `atspi` added none either (the record above). It serves all five:
+     `GET_SERVER_INFO` for the defaults; the sink and source lists, with each device's
+     properties and each sink's monitor source; `SUBSCRIBE` and its events; the sink's volume
+     and mute (`SET_SINK_VOLUME`, `SET_SINK_MUTE`); and the list of source outputs for other
+     clients' capture, Eileen's own left out by process. It can carry PCM too: record streams on
+     the default source and on the monitor, and a playback stream on the default sink, whose
+     audio comes on the socket when the client offers no shared memory in its `AUTH`, so nothing
+     is mapped and the crate keeps no `unsafe` code; each stream takes a connection of its own,
+     read and written on its audio thread. Deadlines: each request carries a tag and waits for
+     its reply within the caller's deadline, the connect, `AUTH` and `SET_CLIENT_NAME` included,
+     since a Unix socket's connect can wait on a full backlog with no end, as zbus's does
+     (Surprises); a reply that comes late is dropped by its tag. Threads: a named thread of its
+     own with a current-thread runtime, one per process, as the bridge is, and each stream's
+     audio thread. Ducking: the client writes every property of Eileen's streams, so none
+     declares a `media.role` (`set_communications_ducking` in `endpoints.rs`). Its packet and
+     tagstruct parser reads other apps' text (client names, stream properties), so it is a fuzz
+     target, with a row in section 4.7's table.
+  2. The `pipewire` binding, 0.10.1 (MIT, released 2026-08-19), over libpipewire: the defaults
+     from the `default` metadata, sinks, sources and their devices' properties from the
+     registry, a capture stream on the default sink for the monitor, volume and mute from the
+     sink's properties, and other clients' capture streams as nodes [inferred, none of it
+     measured]. Its streams carry PCM, and the ScreenCast portal's video for `Capture` too,
+     which neither other option can. It builds against libpipewire's headers with `pkg-config`
+     and `clang` (`libpipewire-0.3-dev`, LINUX.md section 9) in every Linux CI job and on every
+     developer machine, so section 11's setup without `sudo` no longer builds it. Deadlines: a
+     caller waits on a channel from its loop within the deadline, and a daemon that hangs holds
+     the loop's thread, which is then abandoned as a hung file read's thread is. Threads: its
+     loop and its objects stay on a named thread of their own, and libpipewire starts its data
+     threads itself [inferred], outside `spawn_named` and the `RealtimeKit` tickets of
+     `register_audio_thread`. Ducking: Eileen sets its streams' properties. It is a native
+     library in the core and speech processes, which loads PipeWire's plug-ins there, and
+     section 4.1 neither pins it nor lists it in the native table.
+  3. The `pulseaudio` crate, 0.3.2 (MIT, released 2026-10-16; seven releases since 2023-12-29,
+     all by one publisher; "A native rust implementation of the PulseAudio protocol"), pure
+     Rust: option 1's client, written by someone else. It depends on `bitflags` 2, `byteorder` 1,
+     `enum-primitive-derive` 0.3, `futures` 0.3, `log` 0.4, `mio` 1 (with `os-poll` and `net`),
+     `num-traits` 0.2 and `thiserror` 1, and on tokio only for its tests; all but
+     `enum-primitive-derive` are in the lock already (`thiserror` 1.0.69 beside the workspace's
+     2.0.21). It serves what option 1 serves, PCM included [inferred from its description; its
+     API was not read], and cpal 0.18.2 takes it, beside `pipewire` 0.10, as an optional
+     dependency under its Linux target. Deadlines and threads: it runs on `mio`, not tokio, so
+     its calls run on a thread of their own, waited for within the caller's deadline and
+     abandoned past it; whether a call takes a timeout of its own was not read. It logs through
+     `log`, not `tracing`. Ducking: as option 1, if it leaves a stream's properties to its
+     caller [inferred]. Section 4.1 does not pin it.
+
+  With any of them, cpal through ALSA, which PipeWire serves (`pipewire-alsa`), stays WP4's
+  option for capture and playback: cpal 0.18.2 takes `alsa` 0.11 on Linux whatever its features
+  (LINUX.md section 11), and section 4.1 allows cpal under Windows target tables only. The
+  monitor is the audio server's to give, not ALSA's [inferred], so echo cancellation's reference
+  comes through the chosen client either way.
+- Where it lives: section 3.1 gives `eileen-audio-linux` and `eileen-desktop-linux` the same
+  dependencies, `platform, contracts, stdx, trace, dbus-linux`, so neither may take the other,
+  and `eileen-dbus-linux` holds the D-Bus helpers (its row, and the note after the table). Three
+  homes:
+  1. a new crate, `eileen-audioserver-linux` (lib, Linux, the core, speech and desktop
+     processes, unsafe forbidden, WP10, on `platform`, `contracts`, `stdx` and `trace`), which
+     `eileen-audio-linux` and `eileen-desktop-linux` take: a row in section 3.1,
+     `audioserver-linux` in those two rows, and a sentence in the note; like
+     `eileen-dbus-linux`, it has no Windows twin;
+  2. `eileen-dbus-linux`, by widening its note: no row changes, but the crate stops being the
+     D-Bus helpers, every `-linux` crate builds the client, and its crate doc is at check 1's
+     80 lines;
+  3. an edge from `eileen-desktop-linux` to `eileen-audio-linux`: one row changes, and
+     `eileen-audio-linux`'s processes gain the desktop, but the desktop process then links the
+     `RealtimeKit` client it never calls, where `eileen-desktop-win` takes no audio crate.
+- Amendments each option needs, beside its home's row or note in section 3.1. Option 1: no pin
+  (tokio is pinned with `net`), a row in section 4.7 for its parser's fuzz target, and
+  `pipewire-pulse` in the desktop lane, in `APT_PACKAGES` (`.github/workflows/linux-desktop.yml`)
+  and started after WirePlumber in `.github/linux-desktop/session.sh`, an amendment by #83's
+  route. Option 2: a pin in section 4.1 and a Linux row in its native table, with check 15;
+  `libpipewire-0.3-dev`, `pkg-config` and `clang` in `ci.yml`'s `logic-linux` (WP0's) and in
+  the desktop lane; no row in section 4.7, since libpipewire does the parsing. Option 3: a pin in
+  section 4.1 (0.3.2 is past the 14-day rule), `pipewire-pulse` in the desktop lane as for
+  option 1, and no row in section 4.7 for a parser that is not Eileen's.
+- Decision (recommended, for the owner's yes or no): option 1, Eileen's own client of the
+  PulseAudio protocol on tokio, in a new crate, `eileen-audioserver-linux`, which
+  `eileen-audio-linux` and `eileen-desktop-linux` take; through amendments that add its row to
+  section 3.1, `audioserver-linux` to those two rows and a sentence to the note, a row to section
+  4.7 for its parser's fuzz target, no pin to section 4.1, and `pipewire-pulse` to the desktop
+  lane's `APT_PACKAGES` and `session.sh`.
+- Why: It needs no native library in the core and speech processes and no new external crate,
+  and it keeps the deadlines, threads and error rules of WP10's other clients, as the record
+  "D-Bus clients of Eileen's own" did for the portals, the tray and AT-SPI2. The part of the
+  protocol the five needs use is small and stable: one handshake, three lists, one subscription
+  and two setters, at protocol version 35, which WSLg's PulseAudio 17.0 answered on this machine
+  to a scratch client of about 80 lines (Measured). PulseAudio and `pipewire-pulse` serve the
+  same protocol, so one client covers Ubuntu and a desktop still on PulseAudio. It can carry PCM
+  without shared memory, so WP4 has a stream path on Linux with no native library, beside cpal.
+  Option 3 saves writing the codec but brings an unpinned crate with a reactor of its own,
+  deadlines of its own and logs outside `tracing`; it is the fallback, in the same home, if the
+  owner would rather not keep a codec. Option 2 is PipeWire's own graph, and `Capture` needs
+  PipeWire in the desktop process for the ScreenCast stream whatever is chosen here (LINUX.md
+  section 4), but in the always-on core it brings a C library that loads plug-ins and starts
+  threads of its own, and build packages that need `sudo` on every Linux job and machine. The
+  new crate is the home because three processes' crates share the client and it is not D-Bus.
+- Consequences: Until the owner answers, the default endpoints answer `Unavailable`,
+  `SystemVolume` is not built, and #94 answers `Unavailable` for the microphone. On yes: the
+  amendments first; then the crate, with the codec, its fuzz target and a fake server on a Unix
+  socket for the tests, as the private bus is for D-Bus; then `LinuxAudioEndpoints`' defaults,
+  list and watch; then `SystemVolume` and the microphone check in `eileen-desktop-linux`. The
+  streams wait for WP4's choice between cpal and the client. The volume reads as a percent of
+  the server's normal volume, capped at 100. Where the server asks for a cookie, the client
+  sends the user's as libpulse does (`PULSE_COOKIE`, then `~/.config/pulse/cookie`) and never
+  logs it: WSLg's `pulse/native` socket refused a cookie of zeros, while the socket
+  `PULSE_SERVER` names took it (Measured), and whether `pipewire-pulse` checks one is to
+  measure on 26.04. A desktop with neither `pipewire-pulse` nor PulseAudio has no default
+  endpoints, as one without rtkit has no real-time threads.
+- Source: `wp10/audio-server-proposal`; `crates/eileen-audio-linux/src/endpoints.rs`;
+  `crates/eileen-platform/src/audio.rs` and `desktop.rs`; `crates/eileen-audio`'s `stream.rs`
+  and `Cargo.toml`; #94's `grounding.rs`; BUILD.md sections 2.1, 3.1, 4.1 and 4.7; LINUX.md
+  sections 3, 4, 9 and 11; crates.io's API for `pulseaudio` and `pipewire` and for cpal 0.18.2's
+  dependencies, read on 2026-12-18; WSLg's PulseAudio, measured on 2026-12-18 (Measured).
+
 ## Owner direction to record
 
 A proposed entry for [OWNER-DIRECTION.md](../OWNER-DIRECTION.md), under its `## 2026-10-21`
@@ -2585,6 +2726,18 @@ Measured so far, each where it is recorded:
   moves the file's modification time by one second it calls them invalid, as the crate does.
   `gio info`'s `uri` of files with each of ASCII's reserved and unreserved marks in their names
   gave `recent::uri`'s test vectors.
+- For `wp10/audio-server-proposal`, on this WSL2 machine (WSLg 1.0.73.2) on 2026-12-18: WSLg's
+  audio server is PulseAudio itself, not `pipewire-pulse`, so this measures the protocol, not
+  Ubuntu's server, which is to measure on 26.04. A scratch client of about 80 lines, in Node on
+  the socket alone, sent `AUTH` at protocol version 35 with a cookie of 256 zero bytes (no cookie
+  file read), `SET_CLIENT_NAME`, `GET_SERVER_INFO`, the sink, source and source output lists, and
+  `SUBSCRIBE` for sinks, sources, source outputs and the server. At `/mnt/wslg/PulseServer`, the
+  socket `PULSE_SERVER` names, each had its reply: version 35, with no shared memory offered or
+  given; the server `pulseaudio` `17.0-25-gc3305`; default sink `RDPSink` and default source
+  `RDPSource`; the sink's monitor `RDPSink.monitor`, listed among the sources with
+  `device.class` `monitor`; neither device has `device.form_factor` or `device.bus` (their
+  `device.class` is `abstract`); no source output. At `$XDG_RUNTIME_DIR/pulse/native`
+  (`/mnt/wslg/runtime-dir/pulse/native`) the same `AUTH` had error 1, access denied.
 
 Not yet verified:
 
@@ -2610,6 +2763,11 @@ Not yet verified:
   registered with RealtimeKit, with `chrt -p` (#90), and one made `SCHED_FIFO` before it
   registers, which keeps its policy and priority (`wp10/rtkit-realtime-threads`), and one made
   `SCHED_FIFO` after it registers, which its ticket leaves as it is (`wp10/rtkit-revert-policy`).
+- `pipewire-pulse` on Ubuntu 26.04, for the audio-server proposal (Decisions to record): that it
+  answers the handshake, lists, events and setters the proposal uses at
+  `$XDG_RUNTIME_DIR/pulse/native`, whether it checks the cookie, which form factor and bus it
+  gives real devices, that its source outputs include native PipeWire clients' capture, and
+  whether it gives a stream that declares no `media.role` one.
 - The points of LINUX.md section 5's `ipc` and `PathProbe` plan marked [inferred], which their
   pull requests test first, among them: that the kernel frees a PID number only when no task
   holds it as a PID, a process group or a session, on which the jobs-by-session check rests;
