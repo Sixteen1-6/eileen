@@ -1253,9 +1253,9 @@ below).
     `Apps::main_window`, which answers `Unavailable` until L2; `PathProbe`'s hard link case,
     broken on Linux until WP2 settles CS10, and the lane's cases that need a held read or a mount
     of its own making; and the thumbnail held past its deadline, on every stage (CS13).
-  - Advanced by: `wp10/path-probe-handler`, which serves `handler` and turns its four
-    `PathProbe` cases on, kept on CI's stage and expected kept on the desktop lane's (Passes,
-    above); and #111 (draft) for `SecretStore`, which waits for the owner's answer.
+  - Advanced by: #111 (draft) for `SecretStore`, which waits for the owner's answer. (#460,
+    which serves `handler` and turned its four `PathProbe` cases on, merged on 2026-12-17 as
+    55ed3fa; Passes, above, keeps them.)
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
   - Passes: nothing of the slice. On `main` are pieces of it, each tested in `logic-linux` (run
     50107321285) and none composed into a process yet: `register_audio_thread` through RealtimeKit (#90,
@@ -1278,11 +1278,11 @@ below).
     packages), a check of the tray and the shortcuts against GNOME 50, and slice S1 itself, which
     has not passed on any OS (WP2's acceptance 1).
   - Advanced by: the drafts #94 and #112 (`Grounding` and `Automation` on AT-SPI2),
-    `wp10/path-probe-handler` (`LinuxPathProbe::handler`, the default application of a file's
-    extension, on which `apps_open_path`'s `runs_code` rests, tested over fixture XDG folders,
-    `eileen-shell-linux::it::handlers`, ten tests, and by the `paths::mime`, `paths::handler` and
-    `paths::entry` unit and property tests) and the amendment #457 (the shell in `eileen run`),
-    none of which makes the slice pass.
+    #460 (merged on 2026-12-17 as 55ed3fa: `LinuxPathProbe::handler`, the default application of
+    a file's extension, on which `apps_open_path`'s `runs_code` rests, tested over fixture XDG
+    folders, `eileen-shell-linux::it::handlers`, ten tests, and by the `paths::mime`,
+    `paths::handler` and `paths::entry` unit and property tests) and the amendment #457 (the
+    shell in `eileen run`), none of which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17 (#350), and
     replay their corpora on Linux in `logic-linux`, all in run 50107321285. The three the item names:
