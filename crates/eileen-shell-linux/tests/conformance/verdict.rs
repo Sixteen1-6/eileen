@@ -1,7 +1,7 @@
 //! What a conformance case finds (docs/LINUX.md section 6). This file is the same in each crate
-//! whose tests run a suite, `eileen-apps-linux` and `eileen-shell-linux`, and a test of the first
-//! checks that the two copies match. It names nothing but std, so it moves to `eileen-platform`
-//! with the suites, as one module both of them use.
+//! whose tests run a suite, `eileen-apps-linux`, `eileen-audio-linux` and `eileen-shell-linux`,
+//! and a test in each of the first two checks that its copy matches the last one. It names nothing
+//! but std, so it moves to `eileen-platform` with the suites, as one module they all use.
 
 use std::fmt::Debug;
 

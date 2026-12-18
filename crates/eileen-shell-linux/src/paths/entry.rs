@@ -25,7 +25,7 @@
 use std::io::Read as _;
 use std::os::fd::{AsRawFd, OwnedFd};
 
-use eileen_dbus_linux::keyfile::{KeyFile, parse, unescape};
+use eileen_dbus_linux::keyfile::{KeyFile, boolean, parse, unescape};
 use eileen_platform::PlatformError;
 use rustix::fs::{AtFlags, FileType, Mode, OFlags, StatxFlags};
 
@@ -126,12 +126,13 @@ pub(super) struct Application {
 
 /// What the entry `text`, found for a desktop file ID, is to `handler`: `None` for one that is
 /// not an application to launch (its first group not `Desktop Entry`, another `Type`, or
-/// `Hidden`). Refused as [`target`] refuses, and for an application with no `Exec` (one started
-/// over D-Bus, whose program no entry names) and a `TryExec` that is a relative path with a `/`.
+/// `Hidden`, read as `GLib` reads a boolean, as the app index reads it). Refused as [`target`]
+/// refuses, and for an application with no `Exec` (one started over D-Bus, whose program no
+/// entry names) and a `TryExec` that is a relative path with a `/`.
 pub(super) fn application(text: &str) -> Result<Option<Application>, PlatformError> {
     let file = parse(text).ok_or(refused(NOT_AN_ENTRY))?;
     let first = file.groups.first().map(|(name, _)| name.as_str());
-    let hidden = matches!(once(&file, "Hidden")?, Some("true" | "1"));
+    let hidden = once(&file, "Hidden")?.is_some_and(|value| boolean(value) == Some(true));
     if first != Some(GROUP) || once(&file, "Type")? != Some("Application") || hidden {
         return Ok(None);
     }
@@ -275,6 +276,7 @@ fn named_program(program: String) -> Result<String, PlatformError> {
 mod tests {
     use std::fmt::Write as _;
 
+    use eileen_dbus_linux::keyfile::{ExecArg, exec_args};
     use eileen_platform::PlatformError;
     use proptest::prelude::*;
 
@@ -437,6 +439,18 @@ mod tests {
     }
 
     #[test]
+    fn an_application_is_hidden_as_glib_reads_a_boolean() {
+        // GLib 2.80's `g_key_file_get_boolean`: `true` or `1`, with any ASCII blanks after it.
+        let shown = |line: &str| {
+            application(&entry("Application", &format!("Exec=x\n{line}"))).map(|app| app.is_some())
+        };
+        assert_eq!(shown("Hidden=true \t"), Ok(false), "ASCII blanks after it, which GLib drops");
+        assert_eq!(shown("Hidden=1\t\u{c}"), Ok(false), "1, with a tab and a form feed after it");
+        assert_eq!(shown("Hidden=true\u{a0}"), Ok(true), "a no-break space GLib keeps: no boolean");
+        assert_eq!(shown("Hidden=0"), Ok(true), "0 is false");
+    }
+
+    #[test]
     fn an_application_with_no_program_or_a_program_a_launcher_reads_otherwise_is_refused() {
         let app = |line: &str| application(&entry("Application", line));
         let refusal = |reason| Err(PlatformError::Refused { what: "desktop entry", reason });
@@ -529,5 +543,43 @@ mod tests {
             let exec = format!("Exec={}{args}", quoted(&program));
             prop_assert_eq!(target(&entry("Application", &exec)), named(&program));
         }
+
+        #[test]
+        fn the_launchers_exec_reader_agrees_with_the_program_read_here(
+            exec in prop_oneof![
+                "[ \ta./%]{0,8}",
+                "[ \t\"\\\\$`%a/~;\n]{0,10}",
+                "[ \t]?\"[a .%$`\\\\\"]{0,5}\"[ \ta%\"]{0,3}",
+                any::<String>(),
+            ],
+        ) {
+            // `eileen-apps-linux` starts an app from `exec_args`' arguments, and a program is
+            // classified by this module's reading, so both name the same program, or the
+            // launcher refuses what this refuses. `program` reads only the first argument, so
+            // `exec_args` may refuse a later one.
+            match (program(&exec), exec_args(&exec)) {
+                (Ok(None), args) => prop_assert_eq!(args, Ok(Vec::new())),
+                (Ok(Some(named)), Ok(args)) => {
+                    let first = args.first().map(|arg| arg.text.as_str());
+                    prop_assert_eq!(first, Some(named.as_str()));
+                }
+                (Err(_), Ok(args)) => prop_assert!(
+                    args.first().is_some_and(launch_refuses),
+                    "{:?} is refused here and started from {:?}",
+                    exec,
+                    args
+                ),
+                (Ok(Some(_)) | Err(_), Err(_)) => {}
+            }
+        }
+    }
+
+    /// Whether `eileen-apps-linux`'s launcher refuses `program`, the first of `exec_args`'
+    /// arguments, before it starts anything: an unquoted one holding a field code, or a relative
+    /// path with a `/`. A copy of the refusals of `find` in `eileen-apps-linux`'s `launch.rs`,
+    /// whose doc names this one: a change to either changes both.
+    fn launch_refuses(program: &ExecArg) -> bool {
+        let text = program.text.as_str();
+        (!program.quoted && text.contains('%')) || (text.contains('/') && !text.starts_with('/'))
     }
 }
