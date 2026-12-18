@@ -412,3 +412,45 @@ fn the_trait_answers_the_thumbnail_as_its_image() {
     let gone = platform::RecentItem { path: Personal::new("/no/such/file".to_owned()), ..item };
     assert_eq!(recent.thumbnail(&gone, 200), Ok(None), "no thumbnail");
 }
+
+/// A synchronous thumbnailer. The cache entry is complete before Queue returns its handle.
+struct Tumbler(std::sync::Arc<Home>);
+
+#[zbus::interface(name = "org.freedesktop.thumbnails.Thumbnailer1")]
+impl Tumbler {
+    fn queue(
+        &self,
+        uris: Vec<String>,
+        _types: Vec<String>,
+        flavor: &str,
+        _scheduler: &str,
+        _cancel: u32,
+    ) -> u32 {
+        assert_eq!(uris, [file_uri(&self.0.document()).unwrap()]);
+        let text = self.0.text_with("Thumb::MTime", Some("1766000000.002841"));
+        self.0.put(flavor, &thumbnail(128, 72, SIZES[0].2, &text));
+        1
+    }
+}
+
+#[tokio::test]
+async fn tumbler_thumbnails_must_match_to_the_microsecond() {
+    use eileen_dbus_linux::testing::{PrivateBus, serve};
+
+    const NAME: &str = "org.freedesktop.thumbnails.Thumbnailer1";
+    const PATH: &str = "/org/freedesktop/thumbnails/Thumbnailer1";
+    let home = std::sync::Arc::new(Home::new());
+    let file = File::options().write(true).open(home.document()).unwrap();
+    let modified = SystemTime::UNIX_EPOCH + Duration::new(MTIME, 2_841_999);
+    file.set_modified(modified).unwrap();
+    let bus = PrivateBus::start();
+    let _service = serve(&bus, NAME, PATH, Tumbler(home.clone())).await;
+    let client = bus.connect_within(Duration::from_secs(5)).await;
+    let uri = file_uri(&home.document()).unwrap();
+    let request = (vec![uri], vec!["image/png"], "normal", "default", 0_u32);
+    client.call_method(Some(NAME), PATH, Some(NAME), "Queue", &request).await.unwrap();
+
+    assert_eq!(home.found(96), Some(((96, 54), SIZES[0].2)));
+    file.set_modified(modified + Duration::from_micros(1)).unwrap();
+    assert_eq!(home.found(96), None);
+}
