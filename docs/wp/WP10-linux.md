@@ -454,6 +454,20 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   cases, `eileen-shell-linux::it::conformance::paths::linux::handler_names_the_program_registered_for_an_extension`
   among them), and keeps acceptance 4's `desktop_entry` replay passing over the parser with its
   new mode (`eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`); it closes none.
+- `wp10/steady-timing-tests` (fix): two tests that failed once each on a loaded machine in the
+  gates of 2026-12-17 no longer depend on when a thread runs or how fast the bus reads.
+  `paths::walks`'s `a_read_waiting_on_a_mount_answers_once_the_read_in_flight_outlives_its_deadline`
+  records the read in flight by hand, as `Walking::on` records it, 250 ms ahead, where a held call
+  of 20 ms answered `Ok` once its thread ran only after the read was let go, could hang had its
+  read started past those 20 ms, and raced the walk's thread to the mount's release; it now checks
+  too that the waiter answers no sooner than that deadline. `it::bridge`'s
+  `a_job_cut_off_in_the_middle_of_a_send_leaves_the_kept_bus_whole` stops the private bus's daemon
+  (SIGSTOP, through rustix's `process` feature, a new Linux dev-dependency of `eileen-dbus-linux`)
+  while the job's send is polled until the socket has taken part of the message, where its one
+  poll could write none of the message, waiting before it wrote, or, with a daemon that read as
+  fast as the kernel copied, all of it; the message is 2 MiB, about ten times a socket's default
+  send buffer, and the next call writes its rest within a deadline of 20 s. Each passed 1,000 runs
+  with every core of this machine busy. It advances none of BUILD.md 6.12's acceptance items.
 - `wp10/secret-store-suite` (feature): the conformance suite of `SecretStore`
   (`tests/conformance/secret_store.rs` in `eileen-shell-linux`, on a `SecretStage`), ten cases
   from the trait's docs (a value set is got back, `set` replaces it, each name keeps its own,
