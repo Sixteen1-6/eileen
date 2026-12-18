@@ -713,12 +713,16 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   session's own folder, failing the step when none comes within 20 s, and then removes both; the
   run's summary records the process that serves the name and whether its cgroup is the session's,
   the thumbnail's size, `Thumb::URI` and `Thumb::MTime`, and whether the service still runs after
-  the tests. On its own it changes no verdict, since the `RecentSources` stage on `main` asks no
-  thumbnailer; `wp10/session-thumbnailer` (#545) makes the stage ask, and its four cases that need a
-  thumbnail are kept with tumbler only once `LinuxRecent` reads tumbler's `Thumb::MTime`, which
-  holds microseconds. It advances BUILD.md 6.12 acceptance 2 toward `RecentSources`' real-service
-  half, giving the lane its first program that writes the freedesktop thumbnail cache, and narrows
-  the Still open bullet on the `Apps` and `RecentSources` suites.
+  the tests. Its `Linux desktop` run 50358372893 at 08fc854 measured it: tumbler 4.20.1-1 installed
+  with the rest of the list in 67 s on a cache miss, and in both session steps a tumblerd the bus
+  started from the `Exec` line, in the session's own scope, made a 128 by 96 thumbnail with both
+  keys; 95 of 95 `linux_session` tests passed. On its own it changes no verdict, since the
+  `RecentSources` stage on `main` asks no thumbnailer; `wp10/session-thumbnailer` (#545) makes the
+  stage ask, and its four cases that need a thumbnail are kept with tumbler only once `LinuxRecent`
+  reads tumbler's `Thumb::MTime`, which holds microseconds. It advances BUILD.md 6.12 acceptance 2
+  toward `RecentSources`' real-service half, giving the lane its first program that writes the
+  freedesktop thumbnail cache, and narrows the Still open bullet on the `Apps` and `RecentSources`
+  suites.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1566,8 +1570,10 @@ below).
     3163ea5, which holds `main` at aa91a02 and #490: 95 of 95 `linux_session` tests passed. The
     lane also runs CI's `LinuxRecent` stage again, whose six thumbnail cases give one kept and
     five unchecked there, since the stage asks no thumbnailer, though the session has tumbler's
-    thumbnail service since `wp10/lane-tumbler`; it does not count here, since no input of the
-    session's reaches it.
+    thumbnail service since `wp10/lane-tumbler`, whose `Linux desktop` run 50358372893 at 08fc854
+    shows it making a thumbnail of the session's own, with `Thumb::URI` and `Thumb::MTime`, from a
+    tumblerd in the session's scope, and 95 of 95 `linux_session` tests passing; it does not count
+    here, since no input of the session's reaches it.
   - Missing: `SecretStore` itself, which nothing serves on Linux and which waits for the owner's
     answer on #111, and so its suite's Linux stage: since `wp10/secret-store-suite` the suite runs
     on `FakeSecretStore` alone (`eileen-shell-linux::it::conformance::secret_store::fake`), which
