@@ -7,7 +7,8 @@
 //!   the handle and value types only their signatures use ([`PlatformError`], [`Deadline`],
 //!   [`Subscription`], ...). Among them [`PathProbe`], every OS read of the runtime's path
 //!   classification (decision D86), with the two rules about a path's form that every probe
-//!   applies before it reads anything: [`path_fully_qualified`] and [`path_allow_listed`].
+//!   applies before it reads anything, in Windows' and Linux's forms ([`PathForm`]); Windows'
+//!   are also [`path_fully_qualified`] and [`path_allow_listed`].
 //! - The fakes beside each trait, under `cfg(any(test, feature = "fake"))`. The fake
 //!   [`MachineProbe`] has three fixtures, each with machine facts and a week of hourly memory
 //!   summaries in `memory-hours.jsonl` format (section 2.16).
@@ -23,13 +24,18 @@
 //! # Invariants
 //!
 //! - Neutral: no native dependency, no `cfg(windows)`; builds and tests on Linux (CI lanes).
+//!   Only [`PathForm::NATIVE`] reads the target OS, as a value, so both forms build everywhere.
 //! - One machine hash derivation for every OS, pinned by a golden vector
 //!   (`it::machine::the_golden_vector_is_stable`, run on Windows and Linux).
 //! - A shipped binary never enables `fake` (check 15 reads the feature lists).
-//! - A path probe opens only a drive or volume path. [`path_allow_listed`] is the one
-//!   definition, and `FakePathProbe` refuses by it whatever answer a test set
-//!   (`it::paths::a_pipe_a_device_and_every_unc_spelling_are_off_the_allow_list` and the unit
-//!   test `a_method_that_opens_a_file_refuses_a_path_off_the_allow_list_whatever_is_set`).
+//! - A path probe opens only a path on its OS's allow-list: on Windows a drive or volume path,
+//!   on Linux an absolute one outside `/sys`, `/dev` and `/proc` but a process's folder.
+//!   [`PathForm::allow_listed`] is the one definition, and `FakePathProbe` refuses by its form's
+//!   whatever answer a test set
+//!   (`it::paths::a_pipe_a_device_and_every_unc_spelling_are_off_the_allow_list`,
+//!   `it::paths::linux_kernel_folders_are_off_linuxs_allow_list` and the unit tests
+//!   `a_method_that_opens_a_file_refuses_a_path_off_the_allow_list_whatever_is_set` and
+//!   `a_linux_probe_applies_linuxs_form_whatever_is_set`).
 //!
 //! # Boundaries
 //!
@@ -47,7 +53,7 @@
 //! - Fast command: `cargo xtask test -p eileen-platform`.
 //! - Layers: unit tests for each fake, integration tests for [`machine`] with a temporary root
 //!   and for the fixture machines through `machine\facts.toml`'s format, and table tests of the
-//!   two path rules.
+//!   two path rules, Windows' and Linux's rows each on every OS.
 //! - A bug here starts as a fleet result whose machine hash changed between runs.
 //!
 //! # Traps
@@ -59,7 +65,7 @@
 //!   own components report them), and its caller stamps `read_at` and `probe_ms`.
 //! - [`path_allow_listed`] reads a path's form only, so it is applied to
 //!   [`PathProbe::full_path`]'s answer: a DOS device name inside a drive path still has a drive
-//!   path's form.
+//!   path's form. It and [`path_fully_qualified`] are Windows' on every OS, Linux included.
 //!
 //! # Logs and tracing
 //!
@@ -120,7 +126,7 @@ pub use memory::SystemMemory;
 #[cfg(any(test, feature = "fake"))]
 pub use paths::FakePathProbe;
 pub use paths::{
-    FileHandler, FinalPath, PathProbe, ShareKind, path_allow_listed, path_fully_qualified,
+    FileHandler, FinalPath, PathForm, PathProbe, ShareKind, path_allow_listed, path_fully_qualified,
 };
 pub use secrecy::SecretString;
 #[cfg(any(test, feature = "fake"))]
