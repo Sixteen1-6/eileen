@@ -1520,8 +1520,9 @@ below).
     `tests::callers::linux`, `tests::jobs::linux` and the `ipc::linux` modules' unit tests); and
     the shell's component for `eileen run`, which shows toasts only, tested as the runtime drives
     it against a fake notification server (#455, `eileen-shell-linux::it::shell_component`, six
-    tests). The `AudioEndpoints` suite checks `register_audio_thread` too, in its own pull
-    request's CI run (`wp10/audio-endpoints-suite`, `eileen-audio-linux::it::conformance::linux`).
+    tests). The `AudioEndpoints` suite checks `register_audio_thread` too, since #527 merged on
+    2026-12-18 as 1b7e926 (`eileen-audio-linux::it::conformance::linux`, ten tests, in `main`'s
+    run 50312908705 at 31dca73).
   - Missing: the default audio endpoints on PipeWire and `SystemVolume`, which wait for the
     owner's answer on the audio-server proposal (Decisions to record), `eileen-audio`'s capture
     and playback streams on Linux (the sentence before point 28, which joins #515's point 22)
@@ -1550,7 +1551,8 @@ below).
     extended to the mount parser's new fields with the seed `fuse-and-network`;
     `linux_proc_status` (9,
     `eileen-shell-linux::it::fuzz_corpus::linux_proc_status_corpus_replays`); and `desktop_entry`
-    (20, `eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`), whose
+    (20, and 21 since #528's `exec-field-codes`, which `main`'s run 50312908705 at 31dca73
+    replays, `eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`), whose
     invariants #482 extended to the index's cleaned names, and which #449 keeps over the parser it
     moved into `eileen-dbus-linux`. Five more: `linux_tzif` (#202, 25 seeds,
     `eileen-shell-linux::it::fuzz_corpus::linux_tzif_corpus_replays`), `thumbnail_text` (#459,
