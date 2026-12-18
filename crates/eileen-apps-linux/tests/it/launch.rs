@@ -5,8 +5,10 @@
 //! files in a `PATH` folder of its own, so the fake (`fake`) starts nothing. It runs on the `apps`
 //! tests' runtime of their own while the test's thread calls the trait and blocks, as its caller
 //! does. No real manager is reached: the desktop lane's session bus has none (LINUX.md section 6).
+//! `open_with` opens files with such apps through the same fake.
 
 pub(crate) mod fake;
+mod open_with;
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::time::Duration;

@@ -477,12 +477,18 @@ fn a_path_or_an_app_that_cannot_open_it_is_refused_before_any_call() {
         Err(PlatformError::Invalid { what: "path", detail: "not absolute".to_owned() }),
         "a relative path"
     );
-    let exec_only = Err(PlatformError::Unavailable {
-        what: "opening files with apps that are not D-Bus activatable",
-    });
     let vlc = listed(&apps, "VLC media player");
-    assert_eq!(apps.open_path(path, Some(&vlc)), exec_only, "a Flatpak app's Exec line");
-    assert_eq!(apps.open_path(path, Some(&listed(&apps, "Htop"))), exec_only, "a classic one's");
+    assert_eq!(
+        apps.open_path(path, Some(&vlc)),
+        Err(PlatformError::Unavailable { what: "the user's systemd manager" }),
+        "a Flatpak app's Exec line goes to the user's systemd manager (`launch::open_with`), \
+         which the private bus lacks, and the app is still listed"
+    );
+    assert_eq!(
+        apps.open_path(path, Some(&listed(&apps, "Htop"))),
+        Err(PlatformError::Unavailable { what: "apps that run in a terminal" }),
+        "a classic one's, but no terminal is chosen for one that runs in a terminal"
+    );
     assert_eq!(
         apps.open_path(path, Some(&unlisted())),
         Err(PlatformError::NotFound { what: "desktop entry" }),

@@ -657,15 +657,47 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   leaves `flatpak`. The uninstalled app's launch is kept, `NotFound` with no unit started; the
   launch case is unchecked at the pid, since the fake runs no program and chooses the main process
   it answers, so a match would check the fake's own number; the `main_window` case is unchecked
-  at its call until L2, after a launch that starts the unit; and a file opened with an app is
-  unchecked at what the app received, as the fake runs no program to take it. Each test failed on
-  a scratch change that broke its case: the unit's command without the app's arguments, a `done`
-  start job taken as failed, the entry file's check or the adapter's look for an app gone dropped,
-  a unit started before the `NotFound`, and the stage's `NO_PROGRAM` answer dropped. The route
+  at its call until L2, after a launch that starts the unit; and a file opened with an app was
+  unchecked at what the app received, as the fake runs no program to take it, until
+  `wp10/open-with-systemd` (below) gave the route files and the stage read them in the unit's
+  command. Each test failed on a scratch change that broke its case: the unit's command without
+  the app's arguments, a `done` start job taken as failed, the entry file's check or the adapter's
+  look for an app gone dropped, a unit started before the `NotFound`, and the stage's `NO_PROGRAM`
+  answer, which `wp10/open-with-systemd` replaced, dropped. The route
   breaks no rule, so no finding is added. It advances BUILD.md 6.12 acceptance 2 for `Apps`, whose
   suite now runs on both ways `launch` starts an app against fake services in CI
   (`eileen-apps-linux::it::apps::conformance::user_manager::launch_of_an_uninstalled_app_is_not_found`
   and the three other `user_manager` tests), and narrows the Still open bullet on the launch route.
+- `wp10/open-with-systemd` (feature): `Apps::open_path` with an app that is not D-Bus
+  activatable, or is packaged, which answered `Unavailable` since #47,
+  starts the app through the user's systemd manager as `Apps::launch` does, the same transient
+  unit and properties, with the file where the entry's one file field code stands: `%f` and `%F`
+  its path, `%u` and `%U` its `file:` URI (RFC 8089, percent-encoded), between Flatpak's `@@u`
+  or `@@` markers when the entry has them, as `flatpak run --file-forwarding` hands them to the
+  document portal. The path passes `open_path`'s checks first, together with the start's reads, on
+  one of the four check threads the opener shares, within what the call has left of its budget,
+  so a refused path never reaches the manager; the open answers once the start job is `done`,
+  reading no process ID. An entry with no file code starts without the file, as the
+  specification passes files only through those codes (`GLib` and KIO add it as a last `%f`),
+  one with two is refused, since the specification allows one, and `@@f` is no longer read as a
+  marker, which Flatpak's `flatpak-run.c` does not know. The `desktop_entry` fuzz entry runs the
+  start with a file beside the start with none, through a start that skips the entry file check,
+  which since `wp10/apps-launch-systemd` had kept its start checks from running on any machine;
+  two seeds join its corpus, one with a file code and one with Flatpak's markers and none (23
+  seeds). The `Apps` suite's stage on the user manager's route (`wp10/apps-suite-unit-stage`),
+  which answered `NO_PROGRAM` for what an app opened with a file received, reads it in the
+  command of the unit started for the app, the path in the `file:` URI the entry's `%U` gives,
+  so that case is kept there; it failed on a scratch change that started the unit without the
+  file. It advances BUILD.md 6.12 acceptance 2 for `Apps` by that case
+  (`eileen-apps-linux::it::apps::conformance::user_manager::open_path_with_an_app_opens_the_file_in_that_app`),
+  and the others none directly: it serves Linux's `Apps::open_path` with a named app, which
+  `apps_open_path` (the brain's `act` toolset, BUILD.md section 2.7) needs on Ubuntu
+  (`eileen-apps-linux::it::launch::open_with::each_file_field_code_passes_the_file_as_its_path_or_its_uri`
+  and the six other `it::launch::open_with` tests, against the fake manager, and
+  `eileen-apps-linux::apps::tests::opening_with_an_exec_app_checks_in_the_shared_places_within_what_the_call_has_left`;
+  no real desktop has run it, Still open), keeps acceptance 4's `desktop_entry` replay passing
+  over the new checks (`eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`), and
+  narrows the Still open bullet on launching such apps.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1318,9 +1350,14 @@ the user's later changes, on 2026-12-13. Still open:
   and exits, which `ExitType=cgroup` should keep alive; a hand-off to a running instance, which
   answers the launcher's pid; a Flatpak app's `flatpak run`; and the window's focus, since Eileen
   passes the app no activation token. Opening a file with such an app, or with a packaged one,
-  still answers `Unavailable`, a follow-up on the same route; the `Apps` suite runs its four cases
-  that start an app on such apps against the fake manager alone (`wp10/apps-suite-unit-stage`),
-  the file opened with such an app unchecked at what the app received.
+  takes the same route since `wp10/open-with-systemd`, checked against the same fake alone: to
+  measure there too, a file reaching a Snap app, and a Flatpak app's `--file-forwarding` handing
+  the file between its markers to the document portal. Whether an entry with no file field code
+  should get the file as a last `%f`, as `GLib` and KIO give it, or start without it, as it does
+  now, is the owner's to say. The `Apps` suite runs its four cases that start an app on such apps
+  against the fake manager alone (`wp10/apps-suite-unit-stage`), which runs no program, so the
+  file opened with such an app is checked in the command of the unit started for it, not in the
+  app.
 
 Not started yet:
 
@@ -1421,9 +1458,10 @@ below).
       `main_window` and the launched app's process unchecked, and the four cases that start an app
       run again on apps that a fake systemd user manager starts as transient units
       (`wp10/apps-suite-unit-stage`, `eileen-apps-linux::it::apps::conformance::user_manager`): the
-      uninstalled app's launch kept with no unit started, and three unchecked, the same two, the
-      process because the fake chooses the main process it answers, and the file opened with an
-      app at what it received, as no program runs to take it; `LinuxRecent` keeps 11 of 12 since
+      uninstalled app's launch kept with no unit started, the file opened with an app kept since
+      `wp10/open-with-systemd`, read in the command of the unit started for it, as the fake runs
+      no program, and two unchecked, the same two, the process because the fake chooses the main
+      process it answers; `LinuxRecent` keeps 11 of 12 since
       #487, over the `watch` and `thumbnail` that #453 and #459 built, the thumbnail held past its
       deadline alone unchecked, since CI can hold no read (CS13). `FakeApps` keeps 6 of 10,
       breaking 2 and leaving 2 unchecked (CS5), and `FakeRecentSources` 5 of 12, breaking 2 and
@@ -1544,9 +1582,11 @@ below).
     extended to the mount parser's new fields with the seed `fuse-and-network`;
     `linux_proc_status` (9,
     `eileen-shell-linux::it::fuzz_corpus::linux_proc_status_corpus_replays`); and `desktop_entry`
-    (20, `eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`), whose
+    (23, `eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`), whose
     invariants #482 extended to the index's cleaned names, and which #449 keeps over the parser it
-    moved into `eileen-dbus-linux`. Five more: `linux_tzif` (#202, 25 seeds,
+    moved into `eileen-dbus-linux`; #528 added the seed `exec-field-codes`, and
+    `wp10/open-with-systemd` the seeds `exec-one-file-code` and `exec-markers-without-file-code`.
+    Five more: `linux_tzif` (#202, 25 seeds,
     `eileen-shell-linux::it::fuzz_corpus::linux_tzif_corpus_replays`), `thumbnail_text` (#459,
     17, `eileen-apps-linux::it::fuzz_corpus::thumbnail_text_corpus_replays`), `linux_uevent`
     (#471, 18, `eileen-shell-linux::it::fuzz_corpus::linux_uevent_corpus_replays`), and
@@ -3070,9 +3110,9 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
 - Consequences: A session without a systemd user manager answers `Unavailable`. `ExitType` needs
   systemd 250 or later; Ubuntu 24.04 has 255. The app gets no activation token, so Mutter may
   leave its window unfocused, and a Snap's `snap run` moves the app into a scope of its own: both
-  are to be measured (Still open). Opening a file with such an app stays `Unavailable`, a
-  follow-up on the same route. Should the owner keep `user_launch` for Linux, the route moves into
-  it as it is.
+  are to be measured (Still open). Opening a file with such an app, or with a packaged one, takes
+  the same route, the file in the `Exec` line (`wp10/open-with-systemd`). Should the owner keep
+  `user_launch` for Linux, the route moves into it as it is.
 - Source: `wp10/apps-launch-systemd`; `crates/eileen-apps-linux/src/launch.rs`; systemd's
   [Desktop Environment Integration](https://systemd.io/DESKTOP_ENVIRONMENTS/); KIO's
   `src/gui/systemd/systemdprocessrunner.cpp`.
