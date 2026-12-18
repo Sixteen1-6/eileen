@@ -1,20 +1,19 @@
 //! The desktop process's platform implementations on Linux, as `eileen-desktop-win`'s on Windows
-//! (BUILD.md sections 2.6 and 3.4; docs/LINUX.md sections 3 and 4): so far, the AT-SPI2 client.
+//! (BUILD.md sections 2.6 and 3.4; docs/LINUX.md sections 3 and 4): so far, AT-SPI2 and idle time.
 //!
 //! # Owns
 //!
 //! - [`Atspi`], Eileen's own client of the accessibility bus on zbus (the `atspi` crate is not
 //!   pinned): the registry's applications, each object's name, role, states and interfaces
 //!   ([`Accessible`]), its children and text, and a bounded walk of its tree ([`Walk`]).
-//! - [`accessibility_bus`], from `org.a11y.Bus`, with [`CALL_TIMEOUT`], and
-//!   [`toolkit_accessibility`], which reads `org.a11y.Status`'s `IsEnabled`.
-//! - The tables that give AT-SPI's numbers and names a meaning: [`Role`], [`State`],
-//!   [`StateSet`] and [`Interfaces`].
+//! - [`accessibility_bus`] (`org.a11y.Bus`) with [`CALL_TIMEOUT`], [`toolkit_accessibility`]
+//!   (`IsEnabled`), and AT-SPI's tables: [`Role`], [`State`], [`StateSet`] and [`Interfaces`].
+//! - [`LinuxInput`]: `Input` on the bridge, so far its `user_idle_ms`, from GNOME's idle monitor.
 //!
 //! # Does not own
 //!
-//! - The traits (`eileen-platform`, WP0) and, so far, their implementations: `Grounding`,
-//!   `Automation`, `TextInsertion`, `Input`, `Capture` and `SystemVolume` come next.
+//! - The traits (`eileen-platform`, WP0), and so far their implementations but `Input`'s idle
+//!   time: `Grounding`, `Automation`, `TextInsertion`, `Capture` and `SystemVolume` come next.
 //! - D-Bus plumbing ([`DbusError`], re-exported, the buses, the bridge): `eileen-dbus-linux`'s.
 //! - The desktop server's tools and safety rules (`eileen-desktop`, WP5).
 //!
@@ -40,18 +39,18 @@
 //!
 //! # Boundaries
 //!
-//! - Called by the desktop process's composition root on Linux, once the traits are served here.
-//! - May depend on `eileen-platform` (`TreeLimits`), `eileen-contracts` (`sanitize`,
-//!   `Untrusted`), `eileen-dbus-linux`, `zbus` and `tokio` (`join!`, `Instant`); BUILD.md 3.1
-//!   allows `eileen-stdx` and `eileen-trace` too. Wire types: none of its own.
+//! - Called by the desktop process's composition root on Linux, which does not compose it yet.
+//! - May depend on `eileen-platform` (`TreeLimits`, `Input`), `eileen-contracts` (`sanitize`,
+//!   `Untrusted`), `eileen-dbus-linux` (the bridge), `zbus` and `tokio` (`join!`, `Instant`);
+//!   BUILD.md 3.1 allows `eileen-stdx` and `eileen-trace` too. Wire types: none of its own.
 //!
 //! # Testing
 //!
 //! - Fast command: `cargo nextest run -p eileen-desktop-linux`.
-//! - Layers: unit tests of the state and interface sets; integration tests in `tests/it/` with
-//!   a fake launcher on one private bus and a fake registry and apps on a second, each object a
-//!   `#[zbus::interface]` that counts its calls. A walk's budget passes in tokio's paused time,
-//!   a slow fake's wait the one timer; the waits in real time are short call timeouts' own.
+//! - Layers: unit tests of the state and interface sets; integration tests in `tests/it/` with a
+//!   fake launcher on one private bus, a fake registry and apps on a second, each object counting
+//!   its calls, and a fake idle monitor for [`LinuxInput`]. A walk's budget passes in paused time,
+//!   a slow fake's wait the one timer; real-time waits are short call timeouts and deadlines.
 //! - A bug here starts as a tree that misses what is on screen, a walk that runs long, or a
 //!   read of a field Eileen must not read.
 //!
@@ -65,6 +64,7 @@
 //! - libatspi waits up to 15 s on an app it first saw less than 15 s ago, and 800 ms only after;
 //!   [`CALL_TIMEOUT`] is 800 ms from the start, so a read just after an app starts can time out.
 //! - [`accessibility_bus`] waits for the launcher's answer, then up to a call timeout to connect.
+//! - [`LinuxInput`] reads GNOME's idle monitor alone, which counts virtual devices' input too.
 //! - A second at-spi-bus-launcher started with the session's `XDG_RUNTIME_DIR` and `DISPLAY`
 //!   takes over the live bus's socket path and display property, which cuts the desktop's apps
 //!   off from it: a test that runs a real launcher gives it a folder and a display of its own.
@@ -83,9 +83,11 @@
 #![forbid(unsafe_code)]
 
 mod atspi;
+mod input;
 
 pub use atspi::{
     Accessible, Atspi, CALL_TIMEOUT, Interfaces, ObjectRef, Role, State, StateSet, Walk, WalkNode,
     accessibility_bus, toolkit_accessibility,
 };
 pub use eileen_dbus_linux::DbusError;
+pub use input::LinuxInput;

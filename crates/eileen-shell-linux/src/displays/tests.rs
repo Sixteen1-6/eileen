@@ -3,10 +3,11 @@
 //! kernel would. Each count takes the next answer the test sends, waiting for it, so the test
 //! says what every count reads and when one may end; a count the test did not expect waits for
 //! good, which the state checks show. A count's thread runs in real time while tokio's paused
-//! clock jumps to the next timer whenever the test's task waits, the count's deadline among
-//! them, so the test waits for an answer it has given to come through before it lets the clock
-//! move ([`next`]). The kernel's socket's one rule of its own, the sender, is checked on the
-//! addresses a read gives: no unprivileged test can send to a uevent socket.
+//! clock jumps to the next timer whenever the test's task waits with nothing awake, the count's
+//! deadline among them, so the test never lets its task wait while a count under way has an
+//! answer still to reach the half ([`next`]). The kernel's socket's one rule of its own, the
+//! sender, is checked on the addresses a read gives: no unprivileged test can send to a uevent
+//! socket.
 
 use std::collections::VecDeque;
 use std::os::fd::OwnedFd;
@@ -112,20 +113,21 @@ fn displays(first: u8) -> (DisplayChanges, tokio::sync::mpsc::Sender<()>, Answer
 }
 
 /// The next change, with no timer: a wait for one that never comes ends at nextest's
-/// slow-timeout. While a count under way has an answer to give, or is yet to find whether it
-/// has one, the test waits for it before the clock may move.
+/// slow-timeout. While a count is under way and not held for an answer the test has yet to send,
+/// it polls again until the half has taken the count's answer, so the clock never moves while an
+/// answer is on its way. An answer in the channel is not enough: its sender wakes the task only
+/// after it puts the answer there, and the paused clock jumps on in between. Unconstrained, so
+/// tokio's task budget never holds back the poll that takes it.
 async fn next(displays: &mut DisplayChanges, answer: &Answer) -> Option<u8> {
-    std::future::poll_fn(|cx| {
+    tokio::task::coop::unconstrained(std::future::poll_fn(|cx| {
         loop {
             let poll = Pin::new(&mut *displays).poll_next(cx);
-            let coming =
-                displays.counting.as_ref().is_some_and(|(answered, _)| answered.is_empty());
-            if poll.is_ready() || !coming || answer.0.held() {
+            if poll.is_ready() || displays.counting.is_none() || answer.0.held() {
                 return poll;
             }
             std::thread::yield_now();
         }
-    })
+    }))
     .await
 }
 

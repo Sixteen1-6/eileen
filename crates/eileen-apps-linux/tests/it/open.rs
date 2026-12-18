@@ -518,6 +518,8 @@ fn entry(id: &str, dbus_activatable: bool, kind: AppKind) -> DesktopEntry {
         generic_name: None,
         keywords: Vec::new(),
         exec: Some(Personal::new("test-app %U".to_owned())),
+        icon: None,
+        working_dir: None,
         terminal: false,
         dbus_activatable,
         startup_wm_class: None,
@@ -1043,7 +1045,8 @@ async fn apps_that_cannot_be_activated_over_d_bus_are_refused_first() {
     assert_eq!(
         opener.launch(&entry(APP_ID, false, AppKind::Desktop)).await,
         Err(DbusError::Unavailable { what: "launching apps that are not D-Bus activatable" }),
-        "an Exec-only app needs eileen_supervisor::user_launch"
+        "the opener activates over D-Bus alone: `LinuxApps` starts an Exec-only app through the \
+         user's systemd manager instead (`launch`)"
     );
     assert!(
         matches!(
