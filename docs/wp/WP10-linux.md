@@ -723,7 +723,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   when one is left running or its folder stays. Where the runner has no bus there, or no manager
   on it, every case is unchecked from its first step, as under WSL2, where the four tests pass so
   and failed on a scratch change whose expected verdicts ignored what the stage found; the pull
-  request's own `Linux desktop` run measures the hosted runner (Measured, and not yet verified).
+  request's own `Linux desktop` run measures the hosted runner, each test writing the branch it
+  took and its verdict to that run's step summary (Measured, and not yet verified).
   CI's stages are unchanged. It advances BUILD.md 6.12 acceptance 2 for `Apps` by the launch
   route against a real manager where the runner has one, and narrows the Still open bullet on the
   launch route.
@@ -1400,14 +1401,15 @@ the user's later changes, on 2026-12-13. Still open:
   `eileen_contracts::desktop::sanitize`, which keeps the Hangul fillers and runs of variation
   selectors (finding 18).
 - From `wp10/apps-launch-systemd`: launching an app that is not D-Bus activatable is checked
-  against a fake systemd manager on the private bus alone, since the desktop lane's
-  `dbus-run-session` bus has no user manager, so no named app is shown starting on a real desktop.
+  in CI against a fake systemd manager on the private bus, since the desktop lane's
+  `dbus-run-session` bus has no user manager, and in the desktop lane against the runner's own
+  manager where it has one (below), so no named app is shown starting on a real desktop.
   To measure on a GNOME desktop: Firefox, a Snap on Ubuntu 24.04 and 26.04, whose `snap run` moves
   the app into a `snap.*.scope` of its own and leaves the unit the launcher; a launcher that forks
   and exits, which `ExitType=cgroup` should keep alive; a hand-off to a running instance, which
   answers the launcher's pid; a Flatpak app's `flatpak run`; and the window's focus, since Eileen
   passes the app no activation token. Opening a file with such an app, or with a packaged one,
-  takes the same route since `wp10/open-with-systemd`, checked against the same fake alone: to
+  takes the same route since `wp10/open-with-systemd`, checked against the same two managers: to
   measure there too, a file reaching a Snap app, and a Flatpak app's `--file-forwarding` handing
   the file between its markers to the document portal. Whether an entry with no file field code
   should get the file as a last `%f`, as `GLib` and KIO give it, or start without it, as it does
@@ -1590,8 +1592,9 @@ below).
     the launch case's pid step, unchecked where the stage's app runs in the caller's process, as
     on both Linux stages, and on the user manager's route, whose fake chooses the main process it
     answers (#536), and judged against a real unit's process only where the desktop lane's runner
-    has its own user manager (`wp10/session-user-manager`, whose pull request's run measures
-    whether it has); the case of `Apps::main_window`, which answers `Unavailable` until L2;
+    has its own user manager (`wp10/session-user-manager`, whose pull request's run shows in its
+    step summary whether it has); the case of `Apps::main_window`, which answers `Unavailable`
+    until L2;
     `PathProbe`'s hard link case, broken on Linux until WP2 settles CS10, and the lane's cases
     that need a held read or a mount of its own making; and the thumbnail held past its deadline,
     on every stage (CS13).
@@ -3419,17 +3422,21 @@ Measured so far, each where it is recorded:
   and 63 s, and a warm one from the cache, with no download, 42 s (run 40526956903); one manual
   run on a slow mirror ended at the install step's 10 minutes (40524629042).
 - Whether the desktop lane's runner has a systemd user manager on its own bus, at
-  `/run/user/<uid>/bus`: `wp10/session-user-manager`'s stage says so in the run's log, with the
-  manager's systemd version, and judges the `Apps` suite's four cases that start an app against
-  it. Under WSL2 (Ubuntu 24.04, systemd not running) the log says "no user bus:
-  /run/user/1000/bus is not there", and the four are unchecked from their first step. The hosted
-  `ubuntu-26.04` runner's answer, the four verdicts and the pid step's against a real unit are
-  for its pull request's `Linux desktop` run to measure [inferred: that the runner has one, since
-  the lane's login is in `/user.slice/user-1001.slice/session-<n>.scope` (the summary of `main`'s
-  run 50271827834), for which `pam_systemd` starts `user@1001.service`, and that its image has
-  `dbus-user-session`, since the lane installs `gnome-keyring` and `xdg-desktop-portal`, which
-  depend on `default-dbus-session-bus | dbus-session-bus`, and that run's install adds no
-  package that provides one].
+  `/run/user/<uid>/bus`: `wp10/session-user-manager`'s stage judges the `Apps` suite's four cases
+  that start an app against it, and each test writes the branch it took (the manager's systemd
+  version, or which of the bus and the manager on it the runner lacks) and its verdict to the
+  run's step summary, which a passing run keeps, since the `linux-session` profile shows no output
+  of a test that passes. Under WSL2 (Ubuntu 24.04, systemd not running) each line says "no user
+  bus: /run/user/1000/bus is not there", and the four are unchecked from their first step. The
+  hosted `ubuntu-26.04` runner's answer, the four verdicts and the pid step's against a real unit
+  are for its pull request's `Linux desktop` run to measure, read in that run's step summary
+  [inferred: that the runner has a user manager, since the lane's login is in
+  `/user.slice/user-1001.slice/session-<n>.scope` (the summary of `main`'s run 50271827834), for
+  which `pam_systemd` starts `user@1001.service`. Whether that manager has a bus at
+  `/run/user/1001/bus` the run alone settles: the lane installs `gnome-keyring` and
+  `xdg-desktop-portal`, which depend on `default-dbus-session-bus | dbus-session-bus`, and that
+  run's install adds no package that provides one, so some provider is preinstalled, but it may
+  be `dbus-user-session`, which gives that bus, or `dbus-x11`, which does not].
 - #106 at a9a3536, under WSL2 (Ubuntu 24.04): the six supervisor process tests pass 30 of 30 runs
   with `--stress-count 30`, and a mutation that forks off the fork thread fails 30 of 30.
 - #105, under WSL2: before the fix the kernel showed `eileen-guard-wo` for the thread
