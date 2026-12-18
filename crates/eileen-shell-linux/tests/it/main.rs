@@ -9,8 +9,8 @@
 //! `LinuxShell` on a bridge to that bus, against the same fakes, and the shell component there,
 //! driven as the runtime drives it; the `ShellHost`, `SystemMemory`, `MachineProbe`, `PathProbe`
 //! and `MachineIdentity` suites of `tests/conformance/` on the fakes and the Linux backends, the
-//! last on `eileen-platform`'s `FileMachineIdentity`, and this machine's own id, read only
-//! (`conformance`, `live`); `MachineProbe` through
+//! last on `eileen-platform`'s `FileMachineIdentity`, the `SecretStore` suite on its fake alone,
+//! and this machine's own id, read only (`conformance`, `live`); `MachineProbe` through
 //! `LinuxMachineProbe`, its facts within a deadline and its changes from the fake power daemons
 //! and, over a fixture tree, from uevents the test sends on sockets it gives the probe
 //! (`displays`); the local time zone under a root of each test's own; and the path probe and its

@@ -41,6 +41,8 @@ eileen-platform = { workspace = true, features = ["fake"] }
 # The capture layer, to see what the probe logs.
 eileen-trace = { workspace = true, features = ["testing"] }
 proptest.workspace = true
+# ExposeSecret, through which the SecretStore suite reads back the values it stores.
+secrecy.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
