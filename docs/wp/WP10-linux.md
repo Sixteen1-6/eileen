@@ -887,6 +887,11 @@ and #510 (`wp10/largest-process-tie`), #511 (`wp10/identity-suite`), #513
     caller's `Deadline`. The owner's #77 (`wp0/platform-file-deadlines`, into `main`, which it
     conflicts with) changes those signatures in `eileen-platform`, as BUILD.md section 3.4 says
     since #76; when the two merge is the owner's call.
+  - #536 (`wp10/apps-suite-unit-stage`, draft, into `main`, free of conflicts with it), opened on
+    2026-12-18 after #531 merged: the `Apps` suite's four cases that start an app run on #528's
+    route too, over desktop entries that are not D-Bus activatable and #528's fake systemd
+    manager, which moves into `it::launch::fake` for the launch tests and the stage; it builds on
+    `main` at 31dca73 (head 2abe718).
 - WP10's amendments, each the owner's to review (AGENTS.md rule 8):
   - #264 (`wp10/ci-ubuntu-2404`, ready, into `main`, which it conflicts with in this file):
     section 4.6, with 4.7 and 4b.3: `ci.yml`'s `logic-linux` names `ubuntu-26.04`, and a new job,
