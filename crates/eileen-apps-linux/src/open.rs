@@ -75,10 +75,10 @@
 //!
 //! An app that is not D-Bus activatable starts from its `Exec` line, which
 //! [`LinuxApps`](crate::LinuxApps) asks the user's systemd manager to run (the `launch` module),
-//! so these calls answer `Unavailable` for it; opening a file with one waits for that route to
-//! take files. So does opening a file with a packaged app: a sandboxed app reads files through
-//! the document portal, which the `Exec` line's file forwarding arranges and a plain `Open` does
-//! not.
+//! so these calls answer `Unavailable` for it, and `LinuxApps` opens a file with it on that route,
+//! the file in the `Exec` line. So it does with a packaged app, and [`Opener::open_path_with`]
+//! answers `Unavailable` for one: a sandboxed app reads files through the document portal, which
+//! the `Exec` line's file forwarding arranges and a plain `Open` does not.
 //!
 //! # Errors
 //!
@@ -269,7 +269,8 @@ impl Opener {
 
     /// Opens a file or folder with `app` (`Apps::open_path` with an app) through the app's
     /// `Open`, when the app is D-Bus activatable and not packaged; any other app is
-    /// [`DbusError::Unavailable`] until the `launch` module's route takes files. The path is
+    /// [`DbusError::Unavailable`] here: [`LinuxApps`](crate::LinuxApps) has the user's systemd
+    /// manager start it with the file instead (the `launch` module). The path is
     /// checked as [`Self::open_path`] checks it, but not opened: the app opens it. The check is
     /// bounded as the call is, by the connection's method timeout ([`METHOD_TIMEOUT`] when it
     /// has none), its wait for a thread included; past it, [`OpenError::DeadlineExceeded`]
@@ -445,7 +446,7 @@ fn open_read_only(path: &Path) -> Result<File, FileError> {
 }
 
 /// Refuses `path` unless it is absolute and names a file or a folder, without opening it.
-fn check_path(path: &Path) -> Result<(), FileError> {
+pub(crate) fn check_path(path: &Path) -> Result<(), FileError> {
     if !path.is_absolute() {
         return Err(not_a_target("not absolute"));
     }
@@ -520,7 +521,7 @@ fn platform_data() -> HashMap<&'static str, Variant<'static>> {
 /// The `file:` URI of the absolute path `path`, with every byte outside RFC 3986's unreserved
 /// characters and `/` percent-encoded, so a name with spaces, `#`, `%` or bytes that are not
 /// UTF-8 stays one path.
-fn file_uri(path: &Path) -> String {
+pub(crate) fn file_uri(path: &Path) -> String {
     let mut uri = String::from("file://");
     for &byte in path.as_os_str().as_bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') {
