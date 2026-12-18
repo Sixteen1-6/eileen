@@ -544,6 +544,43 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   contracts' bare element indexes),
   CS19 and CS20, and the build guard's Linux gaps under Still open; LINUX.md's `PathProbe` row
   names #460 and every method as built. It advances none of BUILD.md 6.12's acceptance items.
+- `wp10/desktop-input-idle` (feature): `eileen-desktop-linux` serves its first trait, `Input`, as
+  `LinuxInput` on the bridge. `user_idle_ms` is one `GetIdletime` call to GNOME's idle monitor,
+  the core monitor of `org.gnome.Mutter.IdleMonitor` on the session bus, made afresh on every
+  call within `DEFAULT_DEADLINE`, since the trait gives it none, its `u64` milliseconds
+  saturating at `u32::MAX`; where nothing owns the name, as on KDE Plasma, wlroots compositors
+  and weston, it is `Unavailable` naming the monitor, which `eileen-desktop`'s `Show` counts as
+  unsafe, and a monitor that refuses the caller is `Refused`, "not authorized".
+  `take_foreground`, `send` and `restore` answer `Unavailable` until libei through the
+  RemoteDesktop portal (L2). Mutter counts virtual devices' input as the user's, so the idle time
+  is not only physical, though the trait's doc says synthetic input leaves it alone
+  (`wp10/shell-physical-activity`'s point in Findings for other packages, on activity that may
+  come from a virtual device). It is tested against a fake idle monitor on a private session bus
+  beside a system bus of its own; the desktop lane's weston serves none. It advances BUILD.md
+  6.12 acceptance 3, whose desktop pieces read the idle time (section 2.6's `Show` and lease),
+  with `eileen-desktop-linux::it::input::the_idle_time_is_the_monitors` and the five other
+  `it::input` tests; it closes none.
+- `wp10/audio-endpoints-suite` (feature): the conformance suite of `AudioEndpoints`
+  (`tests/conformance/audio_endpoints.rs` in `eileen-audio-linux`, on an `AudioStage`), ten cases of
+  rules that hold on every OS, from the trait's docs and those of `ThreadTicket`, `EndpointInfo`,
+  `AudioFacts`, `Subscription` and `PlatformError`: a registration holds the calling thread, its
+  ticket's drop reverts it, and each thread's ticket reverts that thread alone; opting out of
+  ducking answers `Ok`, and opting back in `Ok` or `Unavailable`; the default capture endpoint of
+  each category and the loopback have a mix format; the endpoint list's defaults are among its
+  endpoints, each with a mix format; and a watch's sink hears a change, and is not called once its
+  subscription drops. On `FakeAudioEndpoints`, set up with the desktop fixture machine's USB
+  headset, which counts the threads registered but cannot say which, all ten are kept; on
+  `LinuxAudioEndpoints` against the fake `RealtimeKit`, whose record of each thread by kernel id is
+  what the stage reads, the five cases of registration and ducking are kept and the five endpoint
+  cases unchecked until phase L2's audio-server client. Each case's test failed on a scratch change
+  that broke its rule, in the fake or in the backend. The fake breaks no case, so no finding is
+  added. `verdict.rs` gains a third copy, kept equal to `eileen-shell-linux`'s by a test, and the
+  crate takes `eileen-platform`'s `fake` feature as a dev-dependency, with no change to
+  `Cargo.lock`. It readies the suite for CS4's move into `eileen-platform`, and checks one of
+  BUILD.md 6.12 acceptance 3's pieces, `register_audio_thread` through RealtimeKit
+  (`eileen-audio-linux::it::conformance::linux::each_ticket_reverts_its_own_thread` among that
+  stage's ten tests), without making the slice pass. It is not acceptance 2's, whose suites are the
+  L1 D-Bus backends', and it runs against no real rtkit yet (Still open).
 - `wp10/apps-launch-systemd` (feature): `Apps::launch` starts an app whose desktop entry is not
   D-Bus activatable (Firefox, Chrome, VS Code and LibreOffice are not), which answered
   `Unavailable` while it waited for `eileen_supervisor::user_launch`, which BUILD.md section 2.1
@@ -891,7 +928,8 @@ Planned, not yet opened:
   sandbox, with or without the scope.
 - Idle I/O priority for builds, an amendment to WP0's build guard, beside #197's for Claude
   sessions.
-- `TextInsertion` on the AT-SPI2 client, then input and capture through the portals.
+- `TextInsertion` on the AT-SPI2 client, then synthetic input and capture through the portals
+  (`Input`'s idle time is `wp10/desktop-input-idle`'s, above).
 - Reading `zTXt` too, for thumbnails written through Qt (Surprises), which needs an inflater
   that BUILD.md 4.1 pins, such as `miniz_oxide`, which the lockfile has only under `image`'s
   `png`.
@@ -1041,6 +1079,15 @@ the user's later changes, on 2026-12-13. Still open:
 - The AT-SPI2 client (#87): the first reads of a just-launched app get 800 ms where libatspi
   allows up to 15 s (the AT-SPI2 record below). Its connect ends within `call_timeout` since
   `wp10/bus-connect-bound`, its handshake and `Hello` included.
+- The idle time (`wp10/desktop-input-idle`): `LinuxInput::user_idle_ms` reads GNOME's idle
+  monitor alone, so it is `Unavailable` on KDE Plasma, wlroots compositors and weston, the
+  desktop lane's session among them, where only CI's fake on the private bus checks it; Mutter
+  counts input from virtual devices (libei, the RemoteDesktop portal, uinput), so once Eileen
+  sends input its own resets the idle time, against the trait's "synthetic input does not reset
+  it", whose "from Raw Input" is Windows' source (`wp10/shell-physical-activity`'s point in
+  Findings for other packages); whether GNOME 50 lets any caller on the session bus call
+  `GetIdletime` (GNOME Shell keeps some of its own interfaces to the callers it allows) is to be
+  measured on a GNOME desktop; and nothing calls it until WP5's composition.
 - RealtimeKit (#90, #123, #198, `wp10/rtkit-revert-policy`): a ticket's revert reads the thread
   just before its call, so a change between that read and rtkit's act is still undone; and the
   revert of a real-time thread asks for the nice level it had at registration, so a level set
@@ -1048,7 +1095,10 @@ the user's later changes, on 2026-12-13. Still open:
   real-time thread that something else takes off real-time at a negative nice level (another
   library's `MakeThreadHighPriority(thread, -5)`, say) is left there, and rtkit 0.14, which keeps
   any thread at a negative nice level, keeps the ticket's grant, so a resume after a suspend makes
-  it real-time again with no ticket: no rtkit call forgets it without setting its nice level.
+  it real-time again with no ticket: no rtkit call forgets it without setting its nice level. Its
+  `AudioEndpoints` suite (`wp10/audio-endpoints-suite`) runs against the fake rtkit alone: the
+  desktop lane's `APT_PACKAGES` (`.github/workflows/linux-desktop.yml`) hold no `rtkit`, so a stage
+  against the real daemon waits for an amendment of WP0's `.github/` that adds it, by #83's route.
 - The supervisor (#106, #115, #118): the cgroup scope (Planned above), and idle I/O priority for
   Claude sessions and builds, which needs an `ioprio_set` call (LINUX.md section 5): the
   amendment #197 for Claude sessions (open, above), and one for builds (Planned above).
@@ -1224,8 +1274,8 @@ Not started yet:
   crate), and `SystemVolume` in `eileen-desktop-linux`;
 - wiring `eileen-desktop-linux` and `eileen-audio-linux` into their processes, which waits for
   WP5's and WP4's composition;
-- the rest of L2 (`TextInsertion`, input and capture through the portals, the HUD, slice S1 on
-  Linux) and L3.
+- the rest of L2 (`TextInsertion`, synthetic input and capture through the portals, the HUD,
+  slice S1 on Linux) and L3.
 
 ## Acceptance records
 
@@ -1394,7 +1444,8 @@ below).
     `tests::callers::linux`, `tests::jobs::linux` and the `ipc::linux` modules' unit tests); and
     the shell's component for `eileen run`, which shows toasts only, tested as the runtime drives
     it against a fake notification server (#455, `eileen-shell-linux::it::shell_component`, six
-    tests).
+    tests). The `AudioEndpoints` suite checks `register_audio_thread` too, in its own pull
+    request's CI run (`wp10/audio-endpoints-suite`, `eileen-audio-linux::it::conformance::linux`).
   - Missing: the default audio endpoints on PipeWire, `SystemVolume`, wiring the `-linux` crates
     into their processes (the shell's is #457, and `eileen run` itself is not built yet), a Linux
     form of the runtime's path placement, which reads Windows' grammar (#443, above), the tray
@@ -1405,8 +1456,11 @@ below).
     #460 (merged on 2026-12-17 as 55ed3fa: `LinuxPathProbe::handler`, the default application of
     a file's extension, on which `apps_open_path`'s `runs_code` rests, tested over fixture XDG
     folders, `eileen-shell-linux::it::handlers`, ten tests, and by the `paths::mime`,
-    `paths::handler` and `paths::entry` unit and property tests) and the amendment #457 (the
-    shell in `eileen run`), none of which makes the slice pass.
+    `paths::handler` and `paths::entry` unit and property tests), `wp10/desktop-input-idle`
+    (`LinuxInput`'s idle time, which section 2.6's `Show` and lease read, from GNOME's idle
+    monitor, tested against a fake monitor on the private bus, `eileen-desktop-linux::it::input`,
+    six tests) and the amendment #457 (the shell in `eileen run`), none of which makes the slice
+    pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17 (#350), and
     replay their corpora on Linux in `logic-linux`, all in run 50107321285. The three the item names:
@@ -1669,7 +1723,7 @@ fixes to `NotFound`. The rest are WP0's:
 | CS1 | `FakeMediaSessions::control` records a control of a session it does not list and answers `Ok`, where the action reached nothing. `PlatformError::NotFound` is "the window, element, app or file is gone or never existed", the doc the suite's case cites, since `MediaSessions::control`'s doc ("Sends `action` to `session`") says nothing of it | The fake answers `NotFound` for a session it does not list, and `MediaSessions::control`'s doc says so. Its case asserts the break until then, with `FIXME(CS1)` |
 | CS2 | `FakeShellHost`'s session locks only through `lock_workstation` and never unlocks, and one count stands for both of its holds, so a test can neither show `session_locked` following the session nor tell a display hold from a system one | A `set_locked` on the fake, and the two holds counted apart |
 | CS3 | `MediaSessions::subscribe`'s doc, "calls `sink` with every change", says neither whether the sink first takes each session's state nor how a session that leaves reaches it. `LinuxMedia` sends both, the last state with `playing` false; `FakeMediaSessions` sends neither | The doc says which; the suite checks neither until it does |
-| CS4 | The suites' home is `eileen-platform`, beside the traits and their fakes, where every OS's implementation can run them | An amendment of BUILD.md section 3.4 and of `eileen-platform`: a `conformance` module behind a feature, holding `tests/conformance/` of `eileen-apps-linux` and `eileen-shell-linux` as they are, `verdict.rs` once, their `use eileen_platform::` lines becoming `use crate::` |
+| CS4 | The suites' home is `eileen-platform`, beside the traits and their fakes, where every OS's implementation can run them | An amendment of BUILD.md section 3.4 and of `eileen-platform`: a `conformance` module behind a feature, holding `tests/conformance/` of `eileen-apps-linux`, `eileen-audio-linux` and `eileen-shell-linux` as they are, `verdict.rs` once, their `use eileen_platform::` lines becoming `use crate::` |
 | CS9 | `MediaSessions::sessions`' doc, "Every session the OS lists", gives the suite no rule for a session the OS lists that cannot be read within the call's deadline. `LinuxMedia` leaves out a player that never answers, or whose owner the bus never gives (`wp10/mpris-listing-bound`), so one stalled app hides no other | The doc says what a listing answers for such a session; the suite checks it once it does |
 
 The `Apps` and `RecentSources` suites (#452) found one more WP10 bug, fixed there: `LinuxApps`
@@ -2667,14 +2721,15 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   run checks the suite against WP0's reference, so a case the fake breaks is a finding against the
   fake or the trait's doc, not a case to bend.
 - Consequences: Until the move, the Windows and macOS implementations cannot run the suites, and
-  the two `verdict.rs` copies stay equal by a test. A trait rule the docs leave open (CS3) has no
+  the three `verdict.rs` copies stay equal by tests. A trait rule the docs leave open (CS3) has no
   case until WP0 writes it down, but where the docs allow more than one answer, its case takes each
   (CS14: the thumbnail of an item that names no file, the path no file ever was included, is none
   or `NotFound`); a rule another doc of `eileen-platform` sets and the trait's doc does not
   repeat (`PlatformError::NotFound`, CS1) has its case, which cites that doc.
 - Source: #299 (`wp10/conformance-suites`), `wp10/conformance-machine`, #452
-  (`wp10/conformance-apps-recent`), `wp10/conformance-path-probe` and
-  `wp10/conformance-recent-thumbnail`; BUILD.md sections 3.4, 6.12 and 6.14; LINUX.md section 6.
+  (`wp10/conformance-apps-recent`), `wp10/conformance-path-probe`,
+  `wp10/conformance-recent-thumbnail` and `wp10/audio-endpoints-suite`; BUILD.md sections 3.4,
+  6.12 and 6.14; LINUX.md section 6.
 
 ### Display changes from the kernel's DRM uevents, and the monitor count as connected connectors
 
