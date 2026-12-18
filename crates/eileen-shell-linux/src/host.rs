@@ -13,10 +13,12 @@
 //! - `lock_workstation` and `session_locked`: [`SessionLock`] on the system bus.
 //! - `set_run_at_sign_in`: [`set_run_at_sign_in`] in the settings' autostart folder, with std
 //!   file I/O on the caller's thread; with no folder it is `Unavailable`.
-//! - `register_hotkey` and `watch_input`: the `GlobalShortcuts` portal, through a holder task,
-//!   as the section after next says.
+//! - `register_hotkey` and `watch_input`'s dictation key: the `GlobalShortcuts` portal, through a
+//!   holder task, as the section after next says.
 //! - `set_tray`: the `tray` module's `StatusNotifierItem`, kept by a holder task, as the section
 //!   after that says.
+//! - `watch_input`'s physical activity: GNOME's idle monitor, through a follower task of each
+//!   watch's own, as the section after the tray's says.
 //!
 //! # The power request
 //!
@@ -71,8 +73,8 @@
 //!   portal's `ShortcutsChanged` brings later, as when the user changes one in the desktop's
 //!   settings, and each hotkey's press reach the sink of [`LinuxShell::with_events`] as
 //!   [`LinuxShellEvent`]s. The dictation key's press and release reach each
-//!   `watch_input` sink as `DictationKey(Down)` and `DictationKey(Up)`; `PhysicalActivity` never
-//!   does, since no source of it is chosen yet. Each press counts once, though GNOME repeats
+//!   `watch_input` sink as `DictationKey(Down)` and `DictationKey(Up)`, through the channel its
+//!   `PhysicalActivity` comes through too ("Physical activity", below). Each press counts once, though GNOME repeats
 //!   `Activated` while a key is held, and a dictation key still down when its session ends is
 //!   released then.
 //! - `register_hotkey` never fails because another app owns the chord: the desktop resolves
@@ -134,6 +136,31 @@
 //! the item leaves the bus and the watcher forgets it. A holder whose connection closed has ended
 //! too, and the next `set_tray` starts another, under a new name.
 //!
+//! # Physical activity
+//!
+//! Each `watch_input` the shortcuts holder takes starts a follower task on the bridge's thread,
+//! on a session connection of its own ([`Buses::unshared_session`]), which takes
+//! `PhysicalActivity` from GNOME's idle monitor: `org.gnome.Mutter.IdleMonitor`'s core monitor
+//! at `/org/gnome/Mutter/IdleMonitor/Core`, which counts every input device. The call does not
+//! wait for it. The follower follows the name's owner and the monitor's `WatchFired`, then adds a
+//! user-active watch (`AddUserActiveWatch`), which Mutter fires once, at the next input event,
+//! sending `WatchFired` to that connection alone.
+//!
+//! - Each firing of the watch the follower holds, sent by the name's owner, sends the sink one
+//!   `PhysicalActivity`, and [`ACTIVITY_PAUSE`] (500 ms) later the follower adds the next watch:
+//!   one added at once would fire again at nearly every event while the user moves the mouse. So
+//!   the sink hears one at the first input after a stillness longer than the pause, then at most
+//!   one per pause while the user keeps going, the last up to a pause before the last input.
+//! - The `Subscription`'s drop ends the follower, which removes its watch (`RemoveWatch`). Its
+//!   connection then closes, which ends any watch Mutter still keeps for it, as when the bridge
+//!   ends first. A watch the shortcuts holder lets go ends, activity and all, as before.
+//! - While nothing owns the name, as on KDE Plasma or weston, the dictation key works on and no
+//!   activity comes; the follower logs why, once, and waits for the name's next owner. A new
+//!   owner, as when GNOME Shell restarts or is replaced, gets a new watch at once.
+//! - Every call is bounded by the connection's method timeout (5 s), the connect included. An
+//!   owner that refuses a watch, or does not answer within it, leaves the follower without one
+//!   until the name's next owner, which it logs once too.
+//!
 //! # Traps
 //!
 //! - `eileen-dbus-linux` bounds a connect, its handshake and `Hello` included, only by its
@@ -155,6 +182,13 @@
 //!   portal) fires it as a keyboard does, so it cannot meet the rule that the approve, deny and
 //!   unmute hotkeys count only when a keyboard sent them (BUILD.md sections 2.5 and 2.9):
 //!   [`LinuxShellEvent::Hotkey`] says what a root must not map it to, until the owner decides.
+//! - `PhysicalActivity` may not come from a physical device. Mutter counts input from virtual
+//!   devices as activity, the `RemoteDesktop` portal's and libei's among them, and passes over
+//!   only Clutter's own synthetic events (mutter 46's `src/core/events.c`), so another app's
+//!   remote session reaches the sink as the user's activity, and so would Eileen's own synthetic
+//!   input once its desktop server sends any on Linux, which it does not yet.
+//! - Without the portal's `GlobalShortcuts`, `watch_input` is `Unavailable`, so no activity
+//!   comes either, though the idle monitor is there, as on Ubuntu 24.04's GNOME 46.
 //! - A portal that closes the session ends the holder, and the next call starts one that binds
 //!   that call's shortcut alone; `watch_input` hears nothing more, which nothing reports yet.
 //!   A portal that restarts while a bind's dialog is up leaves that dialog to GNOME Settings,
