@@ -620,6 +620,21 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   LINUX.md section 4 the proposal at the `AudioEndpoints` row and the proposed crate after the
   crate table. It advances BUILD.md 6.12 acceptance 3 by turning the owner's choice of crate into
   a proposal the owner can answer yes or no, and closes none.
+- `wp10/record-harness-findings` (docs): what slice S1's brain answer and Claude job need on
+  Ubuntu from other packages' harness and runtime code, read on `main` at 242712c, as points 29
+  to 33 of Findings for other packages, each with what it asks of whom and its desktop claims
+  marked [inferred] (Measured, and not yet verified): the run folder (WP2, WP3), a worker's
+  `PATH` and the doctor's Windows lines (WP3), the CLI locator's npm folder (WP3), dictation's
+  focus checks against GNOME Shell's own prompts and `ElementInfo` (WP5, WP0), and what Linux
+  can serve of `apps_office` and `apps_explorer` before #242 pins them (WP6). WP10's proposed
+  run-folder decision narrows to the sockets and the token files, the sessions' folders staying
+  at `<data_dir>/run` where the harness writes them, and LINUX.md section 5 follows; #445's
+  entry above points to Linux's mount rules; LINUX.md section 4's `AppHost` row says
+  `FileManager1` reads no selection; and LINUX.md section 11 gains a step that puts jq 1.8.2's
+  release binary, checked against its published SHA256, in `~/.local/bin`, with which xtask's
+  two Mesh workflow tests that need jq pass on this machine. It advances none of BUILD.md 6.12's
+  acceptance items: it prepares acceptance 3, and keeps section 11's claim, every check of CI's
+  `hygiene` and `logic-linux` jobs, true for acceptance 1's local lane.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -878,7 +893,9 @@ and #510 (`wp10/largest-process-tie`), #511 (`wp10/identity-suite`), #513
 - The owner's and Dependabot's that touch WP10's files or plans:
   - The owner's #445 (`wp2/path-probe-win`, draft, into `main`): `PathProbe` on Windows in
     `eileen-shell-win`, paths read for classification through a link walk. The trait in
-    `eileen-platform`'s `paths.rs` is as #211 left it.
+    `eileen-platform`'s `paths.rs` is as #211 left it. It also enters a drive only when the drive
+    names a local volume, which WP2's record on its branch proposes for an amendment of section
+    2.12; what Linux refuses by mount instead is in LINUX.md section 5, under `share`.
   - The owner's #119 (`wp11/gaze-proposal`, draft, into `main`) proposes `docs/GAZE.md`, and
     WP10's #120 (`wp10/gaze-webcam`, ready, into #119) folds a webcam route into it, crediting
     Aaron's prototype. Both change only `docs/GAZE.md`; BUILD.md section 6.13's amendment (#218)
@@ -911,9 +928,10 @@ Planned, not yet opened:
     the one `getsockopt` of `SO_PEERPIDFD` in the supervisor's `ffi` module, unless a rustix
     release that wraps it comes first (until then `Peer` opens `/proc/<pid>` by `SO_PEERCRED`'s
     process id and checks the start time, which leaves a window from the client's connect to the
-    accept, plus a clock tick); `run/` under `$XDG_RUNTIME_DIR/eileen/`, which the runtime makes;
-    and L1's measurement of `tcp_client_pid`'s walk. The fuzz targets' rows are #205's (open,
-    above);
+    accept, plus a clock tick); the token files of `run/` under `$XDG_RUNTIME_DIR/eileen/run/`,
+    which the runtime makes, the rest of `run/` staying under the data folder (point 29 of
+    Findings for other packages); and L1's measurement of `tcp_client_pid`'s walk. The fuzz
+    targets' rows are #205's (open, above);
   - `PathProbe` in `eileen-shell-linux` (BUILD.md section 3.4, item 5), on the trait and fake that
     #211 put on `main`, as LINUX.md section 5 plans it: #298 built `full_path`, `final_path`,
     `link_names`, `short_path` and `share` as `LinuxPathProbe`, which applies Linux's form where
@@ -2101,6 +2119,107 @@ Windows target tables only, or else a stream path through the audio-server clien
     amendment of section 4.1. Until then the speech process has no models on Linux; nothing was
     fetched or timed for this point.
 
+From reading the harness and the runtime along the paths that slice S1's brain answer and Claude
+job take on Ubuntu (acceptance 3), on `main` at 242712c (`wp10/record-harness-findings`): five
+more, each with what it asks of whom and what holds until then. A claim marked [inferred] rests
+on how a real desktop behaves and stays so until measured there (Measured, and not yet verified).
+Points 21 to 27, above, are #515's, and point 28, above, is #522's
+(`wp10/audio-server-proposal`). One more thing is no gap yet: `OsCallers`, the loopback
+server's caller check (`crates/eileen-runtime/src/loopback/server.rs:147`), is composed nowhere
+and no test runs it on any OS, so once WP2 composes it a Linux test of it in `eileen-runtime` can
+follow as a WP10 amendment.
+
+29. **The sessions' folders stay out of the runtime folder** (WP2, WP3). The harness writes what
+    it keeps of section 2.15's `run/` under `<data_dir>/run`: each session's folder with its
+    settings file and MCP config (`crates/eileen-harness/src/session.rs:213-215`), the resolved
+    model ids (`models.rs:146-149`, the folder made at :228), the model probe's working folder
+    (:290) and git's empty hooks folder (`git.rs:278`), as `HarnessConfig.data_dir`'s doc says
+    (`lib.rs:272`). A session's scratch `cwd` and its learned-skill snapshot sit in its folder
+    too, by sections 2.5 (`run\<session>\cwd`, BUILD.md:488) and 2.10 (`run\<session>\plugin\`,
+    BUILD.md:786); the spec carries the `cwd`, which the harness joins to the data folder
+    (`session.rs:219`). WP10's proposed decision put all of `run/` in
+    `$XDG_RUNTIME_DIR/eileen/run/`, a tmpfs under logind's size limit (10% of RAM by default
+    [inferred]), where a job's scratch folder and a skill snapshot, which grow with the work,
+    would take memory and could fill it. None of those files holds a secret: the settings file
+    and the MCP config only name the tokens, which travel in the session's environment
+    (`session.rs:18-20`; section 2.12, BUILD.md:1071). So the decision now puts only the sockets,
+    the `ipc` module's and the guard's (which section 2.15 lists under `run\`, BUILD.md:1157),
+    and the token files, `run/bus.json` and `run/session.json`, in the runtime folder, and leaves
+    the rest of `run/` at `<data_dir>/run/` (Decisions to record). Asked of WP3: nothing; the
+    harness needs no run folder of its own. Asked of WP2, when the runtime writes the two token
+    files and the shim reads `session.json` (section 2.9): on Linux, in the folder the runtime
+    gives the `ipc` module (point 3), not under `<data_dir>/run`. Nothing writes either file on
+    any OS yet (`crates/eileen-runtime/src/loopback.rs:5-6`).
+30. **A worker's `PATH` on Linux** (WP3). Section 2.12's Workers bullet (BUILD.md:1053) gives a
+    worker "system plus user `PATH` read from the registry so a freshly installed toolchain is
+    seen", which `HostEnv` carries in `registry_path`, with `toolchain_dirs` for the folders a
+    coding job gets in front (`crates/eileen-harness/src/session/env.rs:79-87`). Nothing fills
+    either on any OS yet, so a worker gets the `PATH` Eileen started with (`worker_env`,
+    :202-204). Linux has no registry, so there `toolchain_dirs` is the field that can carry the
+    user's toolchain folders. The doctor reads Windows' case on every OS in three places: its
+    report says a worker's `PATH` "comes from the registry" (`cli/doctor.rs:490-494`); off
+    Windows it checks no linker (`MsvcCheck::NotWindows`, :407, printed as nothing at :600),
+    though cargo on Linux links through `cc`, which a fresh Ubuntu desktop lacks until
+    `build-essential` is installed [inferred]; and `on_path` takes any file named `cargo` or
+    `node` (`is_file`, :461), where a shell passes over one without the execute bit. Asked of WP3
+    and the owner: a Linux form of the Workers bullet beside #512's for the brain, saying where a
+    worker's `PATH` comes from there (Eileen's own, or with the toolchain folders the runtime
+    finds, such as `~/.cargo/bin` and npm's prefix, in front), with the doctor's line, a linker
+    check and the execute bit to match. Until then a worker on Linux runs with the `PATH` of the
+    process that started Eileen, which for a desktop autostart lacks what only `~/.bashrc` adds
+    [inferred], and `eileen doctor` on Linux names a registry.
+31. **Where the locator looks for npm's `claude` on Linux** (WP3). `search_dirs`
+    (`crates/eileen-harness/src/locate.rs:198-211`) walks the worker's `PATH`, then npm's global
+    folder under `%APPDATA%`, on Windows alone, then `~/.local/bin`, the native installer's. On
+    Linux npm links `claude` into its prefix's `bin/`: under nvm a folder such as
+    `~/.nvm/versions/node/<version>/bin`, which nvm adds to `PATH` from `~/.bashrc`, and with a
+    user prefix the `bin/` under it [inferred]. The search adds neither, so a `claude` there that
+    is off the `PATH` Eileen started with (point 30) is `NotFound`. And the one Unix npm test,
+    `an_npm_link_on_unix_resolves_to_the_package_binary` (`locate/tests.rs:348-367`), links to
+    `@anthropic-ai/claude-code/bin/claude.exe`, Windows' name: what npm's link leads to on Linux
+    is not measured, and a target ending in `.js` is refused as `ShimWithoutBinary`
+    (`locate.rs:241-243`). Asked of WP3: npm's prefix among the Linux search folders, as
+    `%APPDATA%\npm` is on Windows, or a `NotFound` report that names the native installer as the
+    Linux route; and the test's layout taken from a real Linux npm install. Until then the native
+    installer's `~/.local/bin/claude` is the one Linux install found off `PATH`. To measure on a
+    desktop, with each install.
+32. **Dictation's focus checks have no Linux source** (WP5, WP0). The owner's draft #240
+    (`wp5/dictation-insertion`, at 5c2085d) checks focus again before each insertion attempt
+    through `eileen-desktop`'s `Focus` (`insertion.rs`): `SecureDesktop` and `ExcludedWindow`
+    stop it, and `Editable` and `ReadOnly` carry a "stable identity of the process, window and
+    field". Linux has no secure desktop. GNOME Shell draws its own prompts, polkit's
+    authentication dialog, the keyring's unlock prompt, the lock screen and Alt+F2's Run a
+    Command, inside its own accessible application, so AT-SPI2 shows a field there as an
+    ordinary field of `gnome-shell`, a password entry by its role [inferred until measured on a
+    desktop]. And `ElementInfo` (`crates/eileen-contracts/src/desktop.rs:149-167`) carries
+    `is_password` but no read-only state, no identity that outlives one tree read and no
+    application, though AT-SPI2 gives each: the `READ_ONLY` state, which WP10's AT-SPI2 client
+    on main already reads (`crates/eileen-desktop-linux/src/atspi/kinds.rs`), the accessible's
+    bus name and object path, and the application it belongs to. Point 25, above, asks for
+    Alt+F2 among the reserved chords; this asks for the shell's surfaces as focus. Point 27,
+    above, asks the same packages for a way to name an element again in the desktop contracts'
+    element indexes, which a stable `ElementInfo` identity would also serve. Asked of WP5 and WP0, before `Focus` is filled
+    on Linux: what focus inside the compositor's own application maps to (`SecureDesktop` or
+    `ExcludedWindow`), and `ElementInfo` fields for a read-only state and a stable identity, or
+    a Linux source named for each beside #240. Until then focus in a shell prompt reads on Linux
+    as an ordinary field, and a field that turns read-only cannot be told through `ElementInfo`.
+33. **What Linux can serve of `apps_office` and `apps_explorer`** (WP6). `tools/apps`, which #242
+    (`wp6/resolve-timecode`, draft) pins as it stands, names `OfficeOp`'s ops for products Linux
+    does not run, `WordSelection` and `ExcelActiveCell` ("Word and Excel over COM"), and
+    `ExplorerOp`'s `Selection` and `OpenFolder` for File Explorer
+    (`crates/eileen-contracts/src/tools/apps.rs:506-542`). On Linux the office documents are
+    LibreOffice's, which LINUX.md section 4 reaches through its own scripting bridge, so the two
+    ops would mean Writer's selection and Calc's active cell. The file manager's D-Bus interface,
+    `org.freedesktop.FileManager1`, has three methods, `ShowFolders`, `ShowItems` and
+    `ShowItemProperties` (its specification, read on 2026-12-18), and none reads a selection, so
+    `OpenFolder` has a route on Nautilus and `Selection` none over D-Bus; Nautilus's view may give
+    its selected rows over AT-SPI2, by name rather than path [inferred until measured on a
+    desktop]. Asked of WP6, before the pin merges, since a pinned contract changes only by
+    amendment: op names for what they read (a document's selection, a spreadsheet's active cell),
+    which a LibreOffice backend can serve, or a line on each op saying it is Windows' alone, so
+    that a Linux `AppHost` answers `Unavailable` with that reason. Until then no Linux `AppHost`
+    is planned past LINUX.md section 4's row.
+
 ## Surprises
 
 - zbus bounds no connect. With 5.19, `Builder::build` was still connecting after 3 s, with a
@@ -2702,13 +2821,16 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   `pipewire.conf`; #80, on `main` as d4945f2; #90, on `main` as aac5055; #123, on `main` as
   2fda2e9.
 
-### On Linux, the ipc sockets and run/ live under XDG_RUNTIME_DIR, and a job is a session until the cgroup scope
+### On Linux, the ipc sockets and token files live under XDG_RUNTIME_DIR, and a job is a session until the cgroup scope
 
-- Date: 2026-11-10
+- Date: 2026-11-10; narrowed on 2026-12-18 from all of `run/` to its token files
 - Status: proposed (by the assistant, for the owner to accept, change or strike)
-- Decision: On Linux the `ipc` module's sockets live in `$XDG_RUNTIME_DIR/eileen/` and BUILD.md
-  section 2.15's `run/` in `$XDG_RUNTIME_DIR/eileen/run/`, each folder the user's own with mode
-  0700, checked for owner and mode before a socket is bound or a token written. With
+- Decision: On Linux the `ipc` module's sockets and the guard's socket (section 2.15's `run\`
+  lists it) live in `$XDG_RUNTIME_DIR/eileen/` and BUILD.md section 2.15's token files, `run/bus.json` and `run/session.json`, in
+  `$XDG_RUNTIME_DIR/eileen/run/`, each folder the user's own with mode 0700, checked for owner
+  and mode before a socket is bound or a token written. The rest of `run/`, the sessions'
+  folders and `models.json`, stays at `<data_dir>/run/`, where `eileen-harness` writes it
+  (Findings for other packages, point 29). With
   `EILEEN_DATA_DIR` or `eileen run --data-dir` set both follow it, so the module takes its folder
   from the runtime and never reads the environment for it (Findings for other packages, point
   3); with no `XDG_RUNTIME_DIR` the `ipc` calls answer an error and fall back to no shared
@@ -2731,8 +2853,9 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   Ubuntu 24.04, 2026-11-10; L1 checks 26.04). Without the pidfd check, a same-user process could
   wait for an emptied session's number and take it with `setsid`.
 - Consequences: LINUX.md section 5's data folder table gains the row and its path classes the
-  folder, as `EileenData`. The runtime folder sits in memory under logind's size limit, so the
-  sessions' folders under `run/` stay small. A process that leaves its session loses every role
+  folder, as `EileenData`. The runtime folder sits in memory under logind's size limit, so only
+  the sockets and the token files go there: a session's scratch `cwd` and skill snapshot grow
+  with its job and hold no secret. A process that leaves its session loses every role
   and passes the "outside every Eileen job" checks, and so does a member that outlives its
   leader in another process group once the leader is reaped, and, with the scope, a process that
   moves itself out of it: BUILD.md section 7's open risk, cheaper on Linux, until v0.2's
@@ -2744,7 +2867,8 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   packages, point 3) the sockets do not follow `EILEEN_DATA_DIR`.
 - Source: LINUX.md section 5; the XDG Base Directory specification; unix(7), setsid(2),
   setpgid(2), proc_pid_stat(5) and the cgroup v2 documentation, read on 2026-11-10; BUILD.md
-  sections 2.12, 2.15 and 3.1; D86.
+  sections 2.5, 2.10, 2.12, 2.15 and 3.1; `eileen-harness`'s `session.rs`, `models.rs` and
+  `git.rs`, read on 2026-12-18; D86.
 
 ### Conformance suites in eileen-platform, and in the backends' tests until then
 
@@ -3259,6 +3383,17 @@ Not yet verified:
   socket tests pass on Ubuntu 24.04 under WSL2 (kernel 6.18). So is that a `/proc/<pid>`
   descriptor fails once its process is reaped: `wp10/ipc-linux-callers`' test
   `a_peer_that_ends_is_gone_from_its_descriptor` reads through one after the reap, there.
+- The points of Findings for other packages 30 to 33 marked [inferred] (point 29's, logind's
+  limit, is in the bullet above), each to measure on Ubuntu 26.04's desktop: that a desktop
+  session's `PATH`, which an autostarted Eileen and so its workers inherit, has what
+  `~/.profile` adds and not what `~/.bashrc` adds, since Ubuntu's skeleton `~/.bashrc` returns
+  at once in a shell that is not interactive and its `~/.profile` puts `~/.local/bin` on `PATH`
+  when the folder exists (both read in this machine's `/etc/skel` on 2026-12-18), so nvm's
+  folder, and a `~/.bashrc` line such as the `. "$HOME/.cargo/env"` that LINUX.md section 11's
+  rustup step (`--no-modify-path`) suggests, reach no worker; that a fresh Ubuntu desktop has no
+  `cc`; where npm's `claude` link lies, and what it leads to, under nvm and under a user prefix;
+  that GNOME Shell's prompts show in AT-SPI2 as fields of `gnome-shell`; and whether Nautilus's
+  view gives its selection over AT-SPI2.
 
 ## Outcome
 
