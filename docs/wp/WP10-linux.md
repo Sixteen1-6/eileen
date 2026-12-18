@@ -484,6 +484,20 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   keeps acceptance 1's fixture sample
   (`eileen-shell-linux::it::memory::a_sample_reads_available_memory_headroom_paging_and_the_largest_other_process`)
   passing unchanged.
+- `wp10/audio-server-proposal` (docs): a proposed decision for the owner on the audio-server
+  client the default endpoints, the endpoint list and its watch, `SystemVolume` and microphone
+  use elsewhere need (Decisions to record). It weighs Eileen's own client of the PulseAudio
+  protocol on tokio, the `pipewire` 0.10.1 binding and the `pulseaudio` 0.3.2 crate (crates.io
+  read on 2026-12-18) for what each serves, PCM included, its deadlines, threads and ducking, and
+  three homes, since neither `eileen-audio-linux` nor `eileen-desktop-linux` may take the other,
+  with the amendments each needs; it ends in one recommendation: Eileen's own client, in a new
+  crate, `eileen-audioserver-linux`. Beside it, point 28 of Findings for other packages (no model
+  runtime in the speech process on Linux) and a sentence for #515's point 22 (`eileen-audio`'s
+  crate doc against section 3.1); WSLg's PulseAudio 17.0 answering the protocol's handshake,
+  lists and subscription, measured (Measured), with `pipewire-pulse` to measure on 26.04; and in
+  LINUX.md section 4 the proposal at the `AudioEndpoints` row and the proposed crate after the
+  crate table. It advances BUILD.md 6.12 acceptance 3 by turning the owner's choice of crate into
+  a proposal the owner can answer yes or no, and closes none.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1089,8 +1103,9 @@ Not started yet:
 - the conformance suite of `SecretStore` (which waits for the owner's answer on #111), beside
   those of `MediaSessions`, `ShellHost`, `SystemMemory`, `MachineProbe`, `Apps`, `RecentSources`
   and `PathProbe` (LINUX.md section 6; `PathProbe`'s since #479);
-- the default audio endpoints, which wait for L2's audio-server client (the owner's choice of
-  crate), and `SystemVolume` in `eileen-desktop-linux`;
+- the default audio endpoints, the endpoint list and its watch, and `SystemVolume` and #94's
+  microphone use elsewhere in `eileen-desktop-linux`, which wait for the owner's answer on the
+  audio-server proposal (Decisions to record);
 - wiring `eileen-desktop-linux` and `eileen-audio-linux` into their processes, which waits for
   WP5's and WP4's composition;
 - the rest of L2 (`TextInsertion`, input and capture through the portals, the HUD, slice S1 on
@@ -1243,7 +1258,10 @@ below).
     the shell's component for `eileen run`, which shows toasts only, tested as the runtime drives
     it against a fake notification server (#455, `eileen-shell-linux::it::shell_component`, six
     tests).
-  - Missing: the default audio endpoints on PipeWire, `SystemVolume`, wiring the `-linux` crates
+  - Missing: the default audio endpoints on PipeWire and `SystemVolume`, which wait for the
+    owner's answer on the audio-server proposal (Decisions to record), `eileen-audio`'s capture
+    and playback streams on Linux (point 22) and the speech process's model runtime there (point
+    28, both in Findings for other packages), wiring the `-linux` crates
     into their processes (the shell's is #457, and `eileen run` itself is not built yet), a Linux
     form of the runtime's path placement, which reads Windows' grammar (#443, above), the tray
     and mute as inputs, which wait for the owner's answer on the device rule (Findings for other
@@ -1253,7 +1271,8 @@ below).
     `wp10/path-probe-handler` (`LinuxPathProbe::handler`, the default application of a file's
     extension, on which `apps_open_path`'s `runs_code` rests, tested over fixture XDG folders,
     `eileen-shell-linux::it::handlers`, ten tests, and by the `paths::mime`, `paths::handler` and
-    `paths::entry` unit and property tests) and the amendment #457 (the shell in `eileen run`),
+    `paths::entry` unit and property tests), the amendment #457 (the shell in `eileen run`) and
+    `wp10/audio-server-proposal` (the audio-server client's proposal, which builds nothing),
     none of which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17 (#350), and
