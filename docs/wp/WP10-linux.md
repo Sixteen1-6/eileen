@@ -744,6 +744,30 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   checks the comparison; the `AudioEndpoints` suite keeps passing on both stages. It advances no
   acceptance item: it corrects the registration that slice S1's audio threads (acceptance 3) will
   rely on.
+- `wp10/apps-entry-fixes` (fix): the app index reads a desktop entry's `Hidden`, `NoDisplay`,
+  `Terminal` and `DBusActivatable` as GLib reads a boolean, `true` or `1` with any ASCII blanks
+  after it (Surprises), where it took only `true`: it listed the `NoDisplay=1` and `Hidden=1`
+  entries GNOME's menu leaves out, and started a `Terminal=1` app with no terminal.
+  `eileen-dbus-linux`'s `keyfile` gains `boolean`, which `eileen-shell-linux`'s reader of a default
+  application (`paths::entry`), which took `1` but not the blanks after it, and the `desktop_entry`
+  fuzz entry share with the index, so the two readers agree, and a property test holds it to
+  GLib's own reading as `gkeyfile.c` writes it. A D-Bus-activatable app is activated at its entry
+  file's own name less `.desktop`, as the specification and GLib name it, where the opener took the
+  desktop file ID, which names a subfolder too; an entry that says `DBusActivatable=true` from a
+  file whose name is no well-known name starts from its `Exec` line through the user's systemd
+  manager, as GLib starts it from `Exec`, where it was refused as `Invalid`, and one with no `Exec`
+  either is masked: not listed, since nothing starts it, and hiding the copies of its desktop file
+  ID below it as GLib's does, so a system copy the user shadowed is never started, where it was
+  listed and refused. `Type` is compared exactly, as GLib compares it, where a blank after
+  `Application`, a no-break space too, was trimmed. `DesktopEntry`'s `dbus_activatable` becomes
+  `bus_name`. The fuzz entry checks a listed app's `Terminal` and bus name and that it is
+  neither `Hidden` nor `NoDisplay`, with a seed of numeric booleans (24 seeds). It advances none
+  of BUILD.md 6.12's acceptance items directly: it corrects `Apps::index`, `launch` and
+  `open_path` with an app, which example E2's "Open any app" needs on Ubuntu
+  (`eileen-apps-linux::it::index::an_entrys_booleans_read_as_glib_reads_them`,
+  `eileen-apps-linux::it::apps::an_activatable_app_in_a_subfolder_answers_at_its_files_own_name`
+  and seven other new tests), and keeps acceptance 4's `desktop_entry` replay passing over the new
+  checks (`eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`).
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1668,11 +1692,13 @@ below).
     extended to the mount parser's new fields with the seed `fuse-and-network`;
     `linux_proc_status` (9,
     `eileen-shell-linux::it::fuzz_corpus::linux_proc_status_corpus_replays`); and `desktop_entry`
-    (23, `eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`), whose
+    (24, `eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`), whose
     invariants #482 extended to the index's cleaned names, and which #449 keeps over the parser it
     moved into `eileen-dbus-linux`; #528 added the seed `exec-field-codes`, which `main`'s run
     50312908705 at 31dca73 replays with the 20 before it, and #538 (`wp10/open-with-systemd`) the
-    seeds `exec-one-file-code` and `exec-markers-without-file-code`.
+    seeds `exec-one-file-code` and `exec-markers-without-file-code`; `wp10/apps-entry-fixes`
+    extends its invariants to a listed app's booleans and bus name, with the seed
+    `numeric-booleans`.
     Five more: `linux_tzif` (#202, 25 seeds,
     `eileen-shell-linux::it::fuzz_corpus::linux_tzif_corpus_replays`), `thumbnail_text` (#459,
     17, `eileen-apps-linux::it::fuzz_corpus::thumbnail_text_corpus_replays`), `linux_uevent`
@@ -2656,6 +2682,25 @@ follow as a WP10 amendment.
   RealtimeKit decision below said rtkit grants only `SCHED_RR`, and a ticket's revert took a FIFO
   grant for a change since, which left the thread real-time with no ticket
   (`wp10/rtkit-fifo-revert`).
+- GLib reads a desktop entry's booleans as `true` or `1` with any ASCII blanks after them, and
+  `false` or `0`, where the Desktop Entry Specification's value types allow only `true` and
+  `false`: `g_key_file_parse_value_as_boolean` (`glib/gkeyfile.c` at 2.80.0, read on 2026-12-18)
+  compares the value up to its last byte that `g_ascii_isspace` does not take, and GLib 2.80.0's
+  `g_desktop_app_info_get_boolean` read `1` and `true` with a space or a tab after it as true, and
+  `true` with a no-break space after it, `yes`, `t` and nothing as false, measured that day. GNOME's
+  menu reads `Hidden`, `NoDisplay`, `Terminal` and `DBusActivatable` so; the app index took only
+  `true`, and Rust's `trim` dropped a no-break space that GLib keeps (`wp10/apps-entry-fixes`).
+- A D-Bus-activatable app's well-known name is its desktop entry file's own name less `.desktop`,
+  not its desktop file ID, which names a subfolder too: the specification's D-Bus Activation
+  section says so, and GLib 2.80 takes the file's basename (`gio/gdesktopappinfo.c`,
+  `g_desktop_app_info_load_from_keyfile`), only when it is a well-known name, and starts any other
+  entry from `Exec`. Measured on 2026-12-18 under `dbus-run-session` with `dbus-monitor`:
+  `applications/vendor/org.example.Editor.desktop` was activated at `org.example.Editor` on
+  `/org/example/Editor`, and an `editor.desktop` with `DBusActivatable=true` ran its `Exec` line;
+  one with no `Exec` either GLib lists and cannot start ("Desktop file didn't specify Exec
+  field"), and its ID hides the lower folders' copies of it. GLib also compares `Type` with
+  `strcmp`, keeping any blank after `Application`. The opener had named the app by its desktop
+  file ID (`wp10/apps-entry-fixes`).
 
 ## Decisions to record
 
@@ -3204,8 +3249,9 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   `desktop_launch_app`, `apps_open_url`, `apps_open_uri` and `apps_open_path` start every app
   through `user_launch`, naming no system: accepting this needs an amendment there that names the
   Linux route
-- Decision: `LinuxApps::launch` starts an app whose desktop entry is not `DBusActivatable=true` as
-  a transient service of the user's systemd manager (`StartTransientUnit` on
+- Decision: `LinuxApps::launch` starts an app whose desktop entry is not `DBusActivatable=true`,
+  or whose file's name is no well-known bus name (GLib starts it from `Exec` too), as a transient
+  service of the user's systemd manager (`StartTransientUnit` on
   `org.freedesktop.systemd1`, on the session bus), named `app-<desktop file ID>@<random>.service`
   as systemd's desktop convention names an app's service, in `app.slice`, with `Type=exec`,
   `ExitType=cgroup`, `AddRef`, `CollectMode=inactive-or-failed` and no `Environment`. Its

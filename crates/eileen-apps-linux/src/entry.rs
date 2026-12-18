@@ -5,7 +5,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use eileen_contracts::ids::Personal;
-use eileen_dbus_linux::keyfile::{KeyFile, Line, list, localized, unescape, unescaped};
+use eileen_dbus_linux::keyfile::{KeyFile, Line, boolean, list, localized, unescape, unescaped};
+use zbus::names::WellKnownName;
 
 use crate::{AppKind, Session, app_name};
 
@@ -32,8 +33,12 @@ pub struct DesktopEntry {
     pub working_dir: Option<Personal<String>>,
     /// `Terminal`: the app runs in a terminal.
     pub terminal: bool,
-    /// `DBusActivatable`: the app is started over D-Bus (`org.freedesktop.Application`).
-    pub dbus_activatable: bool,
+    /// The well-known name the app is started at over D-Bus (`org.freedesktop.Application`), for
+    /// an entry that says `DBusActivatable=true`: its file's own name less `.desktop`, as the
+    /// specification's D-Bus Activation section and `GLib` name it, so an entry in a subfolder
+    /// answers at its file's name, not its desktop file ID. `None` when that is not a well-known
+    /// name, and the app is not D-Bus activatable: `GLib` starts it from `Exec`.
+    pub bus_name: Option<String>,
     /// `StartupWMClass`: the class of the app's windows, which ties a window to its entry.
     pub startup_wm_class: Option<String>,
     /// Packaged (Flatpak, Snap) or a classic desktop app.
@@ -52,13 +57,18 @@ pub(crate) enum Meaning {
     /// An app to list.
     App(DesktopEntry),
     /// The ID exists here, so it hides the same ID further down, but nothing is listed: a
-    /// `Hidden` entry, one this desktop does not show, or one whose `TryExec` is missing.
+    /// `Hidden` entry, one this desktop does not show, one whose `TryExec` is missing, or one
+    /// that says `DBusActivatable=true` with neither `Exec` nor a bus name to start it.
     Masked,
 }
 
 /// Interprets a parsed file found at `path` with the desktop file ID `id`; `None` for a file
 /// that is not a valid application entry, which leaves lower folders' entries visible. A `Name`
-/// that nothing is left of once cleaned is no `Name`.
+/// that nothing is left of once cleaned is no `Name`, and `Type` must be `Application` exactly,
+/// as `GLib` compares it. An entry with no `Exec` needs a bus name: one that says
+/// `DBusActivatable=true` from a file whose name is no well-known name, which `GLib` lists but
+/// cannot start ("didn't specify Exec field"), is masked, so its ID hides the copies below it,
+/// as `GLib`'s does, and no copy the user shadowed is started.
 pub(crate) fn interpret(
     file: &KeyFile,
     id: &str,
@@ -68,20 +78,23 @@ pub(crate) fn interpret(
 ) -> Option<Meaning> {
     let lines = file.group("Desktop Entry")?;
     let raw = |key: &str| lines.iter().find(|line| line.key == key && line.locale.is_none());
-    let flag = |key: &str| raw(key).is_some_and(|line| line.raw.trim() == "true");
+    // A boolean reads as `GLib` reads it, `1` as true too, as GNOME's menu reads these keys.
+    let flag = |key: &str| raw(key).is_some_and(|line| boolean(&line.raw) == Some(true));
     let text = |key: &str| raw(key).map(|line| unescape(&line.raw)).filter(|text| !text.is_empty());
     if flag("Hidden") {
         return Some(Meaning::Masked);
     }
-    if raw("Type").map(|line| line.raw.trim()) != Some("Application") {
+    // The parser trims the blanks before a value that `GLib` trims; `GLib` keeps those after it.
+    if raw("Type").map(|line| line.raw.as_str()) != Some("Application") {
         return None;
     }
     let name = localized(lines, "Name", &session.locales)
         .and_then(|value| app_name::clean(unescaped(value)))?;
     let exec = text("Exec");
-    let dbus_activatable = flag("DBusActivatable");
-    if exec.is_none() && !dbus_activatable {
-        return None;
+    let activatable = flag("DBusActivatable");
+    let bus_name = if activatable { bus_name(path) } else { None };
+    if exec.is_none() && bus_name.is_none() {
+        return activatable.then_some(Meaning::Masked);
     }
     if flag("NoDisplay") || !shown_here(lines, session) || !try_exec_found(raw("TryExec"), session)
     {
@@ -97,11 +110,19 @@ pub(crate) fn interpret(
         icon: text("Icon"),
         working_dir: text("Path").map(Personal::new),
         terminal: flag("Terminal"),
-        dbus_activatable,
+        bus_name,
         startup_wm_class: raw("StartupWMClass").map(|line| unescape(&line.raw)),
         kind: if packaged { AppKind::Packaged } else { AppKind::Desktop },
         path: Personal::new(path.to_path_buf()),
     }))
+}
+
+/// The well-known name of a D-Bus-activatable app whose entry is the file `path`: the file's
+/// name less `.desktop`, when that is a well-known name, as `GLib` 2.80 takes it
+/// (`g_desktop_app_info_load_from_keyfile`: `g_dbus_is_name`, and not a unique name).
+fn bus_name(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_str()?.strip_suffix(".desktop")?;
+    WellKnownName::try_from(name).is_ok().then(|| name.to_owned())
 }
 
 /// `OnlyShowIn` and `NotShowIn` against the session's desktops (`XDG_CURRENT_DESKTOP`).
