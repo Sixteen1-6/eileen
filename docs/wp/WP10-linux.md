@@ -467,6 +467,19 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   fast as the kernel copied, all of it; the message is 2 MiB, about ten times a socket's default
   send buffer, and the next call writes its rest within a deadline of 20 s. Each passed 1,000 runs
   with every core of this machine busy. It advances none of BUILD.md 6.12's acceptance items.
+- `wp10/path-rules-linux` (amendment to WP0's `eileen-platform` and BUILD.md sections 2.12 and
+  3.4): the two rules of form every path probe applies gain Linux's form beside Windows', as
+  `PathForm`, with the target OS's as `PathForm::NATIVE`: a fully qualified path is an absolute
+  one with no NUL, and the allow-list keeps out `/sys`, `/dev` and every part of `/proc` but a
+  process's own folder, `..` read by name, refusing nothing `LinuxPathProbe`'s walk passes.
+  `path_fully_qualified` and `path_allow_listed` stay Windows' on every OS, and
+  `FakePathProbe::default()` too, so the runtime's classifier is unchanged;
+  `FakePathProbe::new(PathForm::Linux)` applies Linux's. Table tests hold Linux rows beside the
+  Windows ones on every OS (`eileen-platform::it::paths`, among them
+  `linux_kernel_folders_are_off_linuxs_allow_list`, and the unit test
+  `paths::tests::a_linux_probe_applies_linuxs_form_whatever_is_set`). It advances acceptance 3
+  (slice S1's Claude job, whose file tools on Linux meet only `Unknown` paths) by the rules WP2's
+  classifier needs to place a Linux path; it closes none.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1352,6 +1365,8 @@ a Linux form, or the trait states its paths per OS; either is an amendment to WP
 `eileen-platform` (AGENTS.md rule 8), and which one is for the pull request that builds
 `PathProbe` on Linux to propose, with LINUX.md section 5's plan (Planned, above) and the points
 below, and for WP2 and the owner to decide; #298's proposal follows the points.
+`wp10/path-rules-linux` proposes the first, both forms in `PathForm` (the paragraph from #298,
+below).
 
 For WP2, from LINUX.md section 5's plan for the Linux forms of the `ipc` module and `PathProbe`
 (decision D86), written on 2026-11-10, before #211: suggestions for their interfaces, which can
@@ -1481,14 +1496,21 @@ What the rule's Linux form is, which of these inputs may then reach the core and
 source, is the owner's decision; `ShellHost` also has no way to hand a press or a click to the
 core on any OS yet (Still open, above).
 
-For WP2, from `LinuxPathProbe` (#298): `FakePathProbe` applies Windows' rules of form
-(`path_fully_qualified`, `path_allow_listed`) to every path, so it refuses `/home/u/job/x`, and
-the classifier's table tests cannot hold a Linux row; a fake that takes the OS's form (or one per
-OS) would let them. The trait's docs and BUILD.md 3.4 say paths are strings as Windows writes them,
-and on Linux they are strings as Linux writes them: absolute from `/`, `..` kept by `full_path` and
-applied by `final_path`. And `final_path`'s answer for a process's folder of `/proc` is the root
-with its components missing, which may exist, so the classifier classes that answer by the path
-alone.
+For WP2, from `LinuxPathProbe` (#298): `FakePathProbe` applied Windows' rules of form
+(`path_fully_qualified`, `path_allow_listed`) to every path, so it refused `/home/u/job/x`, and
+the classifier's table tests could hold no Linux row. `wp10/path-rules-linux`, an amendment for
+the owner, gives both rules Linux's form (`PathForm::Linux`, the target OS's as
+`PathForm::NATIVE`) and the fake either form (`FakePathProbe::new(PathForm::Linux)`), and has
+BUILD.md 3.4 say paths are strings as the OS writes them: on Linux absolute from `/`, `..` kept by
+`full_path` and applied by `final_path`. What stays for WP2 is the classifier's own move to a
+form, since `place` still calls the two free functions, which keep Windows' form on every OS, and
+reads Windows' grammar itself: `qualify` gives a rooted path the base's drive and joins a relative
+one with a backslash, `read_two_ways` and `is_verbatim` read `\\?\`, `share_of` reads `//host/share`
+as a share where Linux reads `/host/share`, and a shortcut's folder is split at a backslash; and
+`classify` parses a drive or share root and backslashes and compares names without ASCII case,
+where Linux compares them as written but on the mounts that fold case (LINUX.md section 5). And
+`final_path`'s answer for a process's folder of `/proc` is the root with its components missing,
+which may exist, so the classifier classes that answer by the path alone.
 
 The first conformance suites (#299, LINUX.md section 6) ran on `eileen-platform`'s fakes and
 the Linux backends, and found where the fakes, the backends and the docs disagree. `LinuxMedia`
