@@ -3,6 +3,7 @@
 
 use eileen_dbus_linux::OwnerChange;
 use eileen_platform::PlatformError;
+use tokio::time::Instant;
 use zbus::message::Sequence;
 use zbus::names::{OwnedBusName, OwnedUniqueName, UniqueName};
 
@@ -87,4 +88,25 @@ fn a_session_that_ends_reaches_a_waiting_call_as_no_missing_portal() {
             "{event:?} reached a waiting call as {answered:?}, not as Unavailable"
         );
     }
+}
+
+/// The hotkey `n`, as the portal knows it.
+fn hotkey(n: u32) -> Shortcut {
+    Shortcut { id: format!("hotkey-{n}"), description: format!("Shortcut {n}"), trigger: None }
+}
+
+#[test]
+fn a_call_before_a_reopened_sessions_bind_is_bound_with_the_whole_set() {
+    let mut wanted = Wanted::default();
+    for n in [1, 2] {
+        wanted.shortcuts.insert(format!("hotkey-{n}"), hotkey(n));
+    }
+    // A session opened to bind what the desktop had again, as `serve` starts it, takes an ask
+    // that came while it opened, before its bind starts.
+    let first = Some(Rebind::These(vec![hotkey(1)]));
+    let mut turn = Turn { first, bind_at: Some(Instant::now()), ..Turn::default() };
+    turn.asked(&wanted.whole());
+    let next = turn.rebind();
+    assert!(matches!(next, Some(Rebind::Whole)), "a session after this one binds {next:?}");
+    assert_eq!(turn.start(&wanted), [hotkey(1), hotkey(2)], "its bind lists the ask's shortcut");
 }

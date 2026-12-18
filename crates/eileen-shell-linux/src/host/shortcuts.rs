@@ -77,7 +77,8 @@ pub enum LinuxShellEvent {
     /// session once the one before has closed, so the shortcuts bound before are off while its
     /// dialog waits. Once the desktop refuses the changed set, the holder binds the set it had
     /// again, which GNOME answers from what it stored, without a dialog, and the new shortcut
-    /// waits for the next call.
+    /// waits for the next call. When a call came while the refused dialog waited, the holder
+    /// binds the whole set instead, with its dialog, as it does for a call after the refusal.
     ShortcutsRefused(DbusError),
     /// The user chose the tray menu's item with this `TrayItem::id` (dbusmenu's `clicked`).
     ///
@@ -377,10 +378,11 @@ impl Holding {
     /// Serves `session`: takes each ask in, binds the whole set [`SETTLE`] after the last ask
     /// that finds the session holding another, hands the session's events on, and follows the
     /// names of the portal and its backends; a session opened to bind again binds `first` at
-    /// once. A session takes one bind, so a set that changes once it has had one, a changed set
-    /// the desktop refuses, or a backend that loses its owner asks for a new session
-    /// ([`Next::Again`]). So after a refusal any call binds again, and shows the dialog again.
-    /// `Err` ends the holder, with what the asks still waiting are answered.
+    /// once, or the whole set once an ask taken before that bind settles. A session takes one
+    /// bind, so a set that changes once it has had one, a changed set the desktop refuses, or a
+    /// backend that loses its owner asks for a new session ([`Next::Again`]). So after a
+    /// refusal any call binds again, and shows the dialog again, as one made while the refused
+    /// dialog waited does. `Err` ends the holder, with what the asks still waiting are answered.
     async fn serve(
         &mut self,
         session: &ShortcutsSession,
@@ -490,11 +492,11 @@ struct Turn {
 
 impl Turn {
     /// Takes word that an ask has made the set `whole`: unless that is what the session's bind
-    /// sent, the session binds [`SETTLE`] from now, or asks then for a new session once it has
-    /// had its bind.
+    /// sent, the session binds the whole set [`SETTLE`] from now, not `first`'s, which lacks the
+    /// ask's shortcut, or asks then for a new session once it has had its bind.
     fn asked(&mut self, whole: &[Shortcut]) {
         if self.held.as_deref() != Some(whole) {
-            self.bind_at = Instant::now().checked_add(SETTLE);
+            (self.first, self.bind_at) = (None, Instant::now().checked_add(SETTLE));
         }
     }
 
@@ -512,7 +514,9 @@ impl Turn {
 
     /// Takes the desktop's `answer` to the bind of `list`, reporting it; answers a new session
     /// that binds again the set the desktop bound last, once it refuses a changed set, since the
-    /// session before, which held that set, is closed.
+    /// session before, which held that set, is closed. A change asked while the dialog waited
+    /// is owed a bind of the whole set instead, as a call after the refusal is, which `serve`
+    /// gives it once the change settles.
     fn answered(
         &mut self,
         wanted: &mut Wanted,
@@ -530,7 +534,8 @@ impl Turn {
             Err(error) => {
                 self.held = None;
                 report(LinuxShellEvent::ShortcutsRefused(error));
-                let again = !wanted.accepted.is_empty() && list != wanted.accepted;
+                let changed = !wanted.accepted.is_empty() && list != wanted.accepted;
+                let again = changed && self.bind_at.is_none();
                 again.then(|| Next::Again(Some(Rebind::These(wanted.accepted.clone()))))
             }
         }
