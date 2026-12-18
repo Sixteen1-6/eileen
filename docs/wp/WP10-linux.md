@@ -768,6 +768,25 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `eileen-apps-linux::it::apps::an_activatable_app_in_a_subfolder_answers_at_its_files_own_name`
   and seven other new tests), and keeps acceptance 4's `desktop_entry` replay passing over the new
   checks (`eileen-apps-linux::it::fuzz_corpus::desktop_entry_corpus_replays`).
+- `wp10/memory-recorded-tree` (feature): `LinuxSystemMemory` is checked against a recorded `/proc`
+  tree, where before only the synthetic laptop's was. `wsl-ryzen-5600x-memory` holds this WSL2
+  machine's `/proc/meminfo`, `pgmajfault` line and overcommit policy and eight processes' `Name`,
+  `PPid` and `VmRSS` lines, read in one shell command on 2026-12-18, whose commands the fixtures
+  README gives so that a real Ubuntu desktop is recorded the same way. The distribution runs
+  without systemd, so the processes kept are WSL's own, the recording shell and one child of it;
+  the shell's ancestors but init are left out, so the largest process is one of those kept. A
+  sample over the tree, rooted at the shell, equals field for field the figures worked out by hand
+  from the recorded text, in overcommit modes 0 and 2, and rooted at another WSL session's leader
+  it leaves that session's server out. The live test now also holds the commit headroom within
+  512 MB of the overcommit mode's own figure, and at least the available memory outside strict
+  overcommit, and the largest process within `MemTotal`. The checks failed on scratch changes: the
+  default mode's headroom read as `CommitLimit - Committed_AS` (the recorded test and the live
+  headroom), `VmSize` read in place of `VmRSS` (the recorded test and the live largest process),
+  and the walk of Eileen's tree stopped at its children (the session-rooted check). It advances
+  BUILD.md 6.12 acceptance 1, whose recorded-fixture clause now passes
+  (`eileen-shell-linux::it::memory::a_recorded_machine_samples_exactly_what_its_proc_files_say`
+  and `eileen-shell-linux::it::memory::this_machine_samples_within_the_kernels_own_figures`); the
+  item stays partial.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1505,21 +1524,25 @@ below).
     tests of then among them), `main`'s last run on that image. A `SystemMemory` sample equals the
     one a fixture tree gives, field for field
     (`eileen-shell-linux::it::memory::a_sample_reads_available_memory_headroom_paging_and_the_largest_other_process`,
-    over the `intel-hybrid-laptop` tree; #26 and #64), and a live sample on the runner stays
-    within 512 MB of the kernel's `MemAvailable` and below `MemTotal`
+    over the synthetic `intel-hybrid-laptop` tree; #26 and #64), and a live sample on the runner
+    stays within 512 MB of the kernel's `MemAvailable` and below `MemTotal`
     (`eileen-shell-linux::it::memory::this_machine_samples_within_the_kernels_own_figures`); both
-    pass in run 50107321285. Since #307 the machine facts are read through `MachineProbe`, WP0's three
-    fixture machines read as Linux trees
+    pass in run 50107321285. Since `wp10/memory-recorded-tree` a sample also equals, field for
+    field, the figures worked out by hand from a tree recorded under WSL2
+    (`eileen-shell-linux::it::memory::a_recorded_machine_samples_exactly_what_its_proc_files_say`,
+    over `wsl-ryzen-5600x-memory`, whose read commands the fixtures README gives for recording
+    another machine), and the live sample's commit headroom stays within 512 MB of the overcommit
+    mode's own figure and its largest process within `MemTotal`; both pass in `cargo xtask ci`
+    on WSL2 Ubuntu 24.04 (2026-12-18). Since #307 the machine facts are read through
+    `MachineProbe`, WP0's three fixture machines read as Linux trees
     (`eileen-shell-linux::it::fixture_shapes::each_fixture_machine_is_a_shape_the_linux_probe_expresses`,
     in run 50107321285), and the desktop lane's
     `eileen-shell-linux::session::linux_session::machine::the_machine_facts_are_read_within_200_ms`,
     which fails above 200 ms, passed on the hosted `ubuntu-26.04` runner, a virtual machine with
     no desktop (Ubuntu 26.04.1, kernel 7.0.0-1020-azure), in run 50031964503.
   - Missing: both images at one head, since `ci.yml` (WP0's) has no job pinned to `ubuntu-24.04`
-    (#264, open, adds one); the fixture above is synthetic, in the kernel's formats, and the one
-    recorded tree, `wsl-ryzen-5600x`, is read only for the machine facts; and the machine facts in
-    under 200 ms on a real Ubuntu desktop, which neither WSL2, where they take about 1 ms
-    (Measured, below), nor the hosted runner is.
+    (#264, open, adds one); and the machine facts in under 200 ms on a real Ubuntu desktop, which
+    neither WSL2, where they take about 1 ms (Measured, below), nor the hosted runner is.
   - Advanced by: #264, the amendment that runs the Linux tests on `ubuntu-24.04` too in the pull
     request lane, whose last run, 50316385825 at its head fb50168 (2026-12-18), passed them on both
     images.
