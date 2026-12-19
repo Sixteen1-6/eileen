@@ -892,6 +892,23 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   (`eileen-apps-linux::thumbnail::tests::tumbler_thumbnails_must_match_to_the_microsecond`).
   This advances BUILD.md 6.12 acceptance 2 for `RecentSources`. The four cases that broke in
   #549's run 50410927007 remain unchecked without a thumbnailer until #549 runs with this fix.
+- `wp10/lane-tumbler` (amendment): BUILD.md section 4.6, the Linux desktop lane installs tumbler,
+  XFCE's thumbnail service (`org.freedesktop.thumbnails.Thumbnailer1`), which the session bus starts
+  from its service file's `Exec` line, as `dbus-run-session`'s bus has no systemd activation. Before
+  the tests, `session.sh` has it make the `normal` thumbnail of a copy of weston's background in the
+  session's own folder, failing the step when none comes within 20 s, and then removes both; the
+  run's summary records the process that serves the name and whether its cgroup is the session's,
+  the thumbnail's size, `Thumb::URI` and `Thumb::MTime`, and whether the service still runs after
+  the tests. Its `Linux desktop` run 50358372893 at 08fc854 measured it: tumbler 4.20.1-1 installed
+  with the rest of the list in 67 s on a cache miss, and in both session steps a tumblerd the bus
+  started from the `Exec` line, in the session's own scope, made a 128 by 96 thumbnail with both
+  keys; 95 of 95 `linux_session` tests passed. That run predates #545. Since
+  `wp10/session-thumbnailer` (#545), the `RecentSources` stage asks tumbler for thumbnails.
+  The four cases that need one failed in run 50410927007 before #563 added support for
+  tumbler's microsecond timestamps. This amendment advances BUILD.md 6.12 acceptance 2
+  toward `RecentSources`' real-service half, giving the lane its first program that writes the
+  freedesktop thumbnail cache, and narrows the Still open bullet on the `Apps` and `RecentSources`
+  suites.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1529,11 +1546,11 @@ the user's later changes, on 2026-12-13. Still open:
   CI can hold a thumbnail's reads, whose files open without waiting, so only a hung mount would, and
   the trait gives `thumbnail` no deadline to pass (CS13). The desktop lane's stage asks the
   session's thumbnailer (`org.freedesktop.thumbnails.Thumbnailer1`) for each thumbnail its cases
-  need since `wp10/session-thumbnailer`, but the lane runs none yet (no file manager or tumbler),
-  and a thumbnailer program alone, such as `gdk-pixbuf-thumbnailer`, writes no `Thumb::URI` or
-  `Thumb::MTime` (measured with gdk-pixbuf 2.42.10 on this machine), so there the four cases that
-  need a thumbnail are unchecked. Checking tumbler's thumbnails on the lane waits for #549
-  (Surprises). On both D-Bus activation stages the apps
+  need since `wp10/session-thumbnailer`, and `wp10/lane-tumbler` supplies tumbler.
+  A thumbnailer program alone, such as `gdk-pixbuf-thumbnailer`, writes no `Thumb::URI` or
+  `Thumb::MTime` (measured with gdk-pixbuf 2.42.10 on this machine). Since #563,
+  `LinuxRecent` checks tumbler's timestamps to the microsecond (Surprises).
+  On both D-Bus activation stages the apps
   are connections of the test's own process, the caller's, so no pid tells `launch`'s answer for
   the app from one for the caller, and the launch case is unchecked at that step on both, until a
   stage serves an app from a process of its own, such as one the bus starts from a service file.
@@ -1762,19 +1779,20 @@ below).
       has no tray host and its portal backend no `GlobalShortcuts`.
     Every one of these cases gave the verdict its test expects in #490's run 50098630735 at
     3163ea5, which holds `main` at aa91a02 and #490: 95 of 95 `linux_session` tests passed. The
-    lane also runs CI's `LinuxRecent` stage again, over a list of the stage's own, whose six
-    thumbnail cases give one kept and five unchecked there, since no program on the lane writes
-    the thumbnail cache; since `wp10/session-thumbnailer` the thumbnails come from the session's
-    thumbnailer once it has one, the list staying the stage's own, so it does not count here
-    until a list of the session's reaches it.
+    lane also ran CI's `LinuxRecent` stage again, with one thumbnail case kept and five
+    unchecked in that run. In `wp10/lane-tumbler`'s run 50358372893 at 08fc854, tumblerd in the
+    session's scope made a thumbnail with `Thumb::URI` and `Thumb::MTime` before the tests, and
+    95 of 95 `linux_session` tests passed. Both runs predate `wp10/session-thumbnailer`, which
+    asks the session's thumbnailer for the thumbnails. The list stays the stage's own, so it
+    does not count here until a list of the session's reaches it.
   - Missing: `SecretStore` itself, which nothing serves on Linux and which waits for the owner's
     answer on #111, and so its suite's Linux stage: since `wp10/secret-store-suite` the suite runs
     on `FakeSecretStore` alone (`eileen-shell-linux::it::conformance::secret_store::fake`), which
     keeps 8 of 10, the refused call (CS18) and the hung service unchecked; the real-service
     half of `RecentSources`, which waits for an app on the lane that records openings through
-    GTK's recent manager, and for a thumbnailer on the lane's session bus, which the stage asks
-    for its thumbnails once there is one (`wp10/session-thumbnailer`), and whose thumbnails
-    `LinuxRecent` reads (`wp10/thumbnail-session-fix`, Surprises); `ShellHost`'s
+    GTK's recent manager. The stage asks tumbler for thumbnails since `wp10/session-thumbnailer`
+    and `wp10/lane-tumbler`, and `LinuxRecent` reads them (`wp10/thumbnail-session-fix`,
+    Surprises); `ShellHost`'s
     tray, hotkeys and input watch against a real desktop, which wait for the attended Linux
     desktop scenarios (LINUX.md section 6), its case of a chord another app owns on every stage
     (CS15, CS16), and physical activity against a real desktop, since the lane's weston serves no
