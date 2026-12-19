@@ -886,6 +886,12 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   lock and `cargo fuzz run`, with `cargo xtask fuzz` not built yet. It advances BUILD.md 6.12
   acceptance 4 by local evidence for its three targets and the five others, which stays
   partial: a run on this machine is not the item's 10 minutes in `long.yml`.
+- `wp10/thumbnail-session-fix` (fix): `LinuxRecent` accepts tumbler's six fractional digits in
+  `Thumb::MTime` when they match the file's microseconds. The private bus fake's thumbnail
+  scales to 96 by 54 and goes stale one microsecond later
+  (`eileen-apps-linux::thumbnail::tests::tumbler_thumbnails_must_match_to_the_microsecond`).
+  This advances BUILD.md 6.12 acceptance 2 for `RecentSources`. The four cases that broke in
+  #549's run 50410927007 remain unchecked without a thumbnailer until #549 runs with this fix.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1526,8 +1532,8 @@ the user's later changes, on 2026-12-13. Still open:
   need since `wp10/session-thumbnailer`, but the lane runs none yet (no file manager or tumbler),
   and a thumbnailer program alone, such as `gdk-pixbuf-thumbnailer`, writes no `Thumb::URI` or
   `Thumb::MTime` (measured with gdk-pixbuf 2.42.10 on this machine), so there the four cases that
-  need a thumbnail are unchecked; with tumbler, all four break until `LinuxRecent` reads
-  tumbler's `Thumb::MTime`, which holds microseconds (Surprises). On both D-Bus activation stages the apps
+  need a thumbnail are unchecked. Checking tumbler's thumbnails on the lane waits for #549
+  (Surprises). On both D-Bus activation stages the apps
   are connections of the test's own process, the caller's, so no pid tells `launch`'s answer for
   the app from one for the caller, and the launch case is unchecked at that step on both, until a
   stage serves an app from a process of its own, such as one the bus starts from a service file.
@@ -1768,7 +1774,7 @@ below).
     half of `RecentSources`, which waits for an app on the lane that records openings through
     GTK's recent manager, and for a thumbnailer on the lane's session bus, which the stage asks
     for its thumbnails once there is one (`wp10/session-thumbnailer`), and whose thumbnails
-    `LinuxRecent` reads (tumbler's `Thumb::MTime` it refuses, Surprises); `ShellHost`'s
+    `LinuxRecent` reads (`wp10/thumbnail-session-fix`, Surprises); `ShellHost`'s
     tray, hotkeys and input watch against a real desktop, which wait for the attended Linux
     desktop scenarios (LINUX.md section 6), its case of a chord another app owns on every stage
     (CS15, CS16), and physical activity against a real desktop, since the lane's weston serves no
@@ -2890,13 +2896,14 @@ follow as a WP10 amendment.
   serves `Copy` and `Move`, and read it back with `g_ascii_strtod` (read the same day). The
   Thumbnail Managing Standard gives the modification time in seconds, as `stat` does, and `GLib`'s
   check (`gio/thumbnail-verify.c`, `check_integer_match`) takes digits alone, so `GLib` finds none
-  of tumbler's thumbnails valid, and neither does `LinuxRecent`, which keeps that check: on XFCE,
-  where tumbler fills the cache, `RecentSources::thumbnail` answers none. With tumbler on the bus,
+  of tumbler's thumbnails valid. Before `wp10/thumbnail-session-fix`,
+  `LinuxRecent` refused them too. With tumbler on the bus,
   the desktop lane's stage (`wp10/session-thumbnailer`) found the thumbnails tumbler wrote, 128 by
   72 pixels for a picture of 256 by 144, and its four cases that need one broke where `LinuxRecent`
   found none; with a scratch change that compared the seconds alone, all four were kept and the
-  stage left no thumbnail behind. Whether `LinuxRecent` reads tumbler's form too, and how much of
-  the fraction must agree, is to settle before the lane installs tumbler.
+  stage left no thumbnail behind. Tumbler 4.20.1's `tumbler-file-info.c` takes GIO's seconds and
+  microseconds. `LinuxRecent` now checks all six digits against the file's nanoseconds divided
+  by 1000, dropping the remainder. Whole seconds still suffice for the standard form.
 - mpv-mpris 1.2, which Ubuntu 26.04 ships as 1.2-1 (packages.ubuntu.com, read on 2026-12-18),
   answers `CanGoNext` and `CanGoPrevious` false whenever mpv's playlist holds one item, whatever
   its loop setting: its `can_go_next` and `can_go_previous` return false for a `playlist_count`
