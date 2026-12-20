@@ -221,7 +221,6 @@ fn a_change_dated_midnight_on_january_1_holds_from_the_years_first_instant() {
             Ordering::Greater => fixed(270),
         })
     })
-    })
     .expect("the rules read");
     assert_eq!(zone.initial_min, -240, "UTC-4 through the new year");
     assert_eq!(
