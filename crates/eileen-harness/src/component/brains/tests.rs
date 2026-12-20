@@ -42,15 +42,17 @@ fn a_summary_goes_after_the_boundary_and_the_fixed_part_stays_the_same() {
     let recycled = prompt("The user asked about rivers.");
     let (fixed, rest) = recycled.split_once(&format!("\n{BOUNDARY}\n")).expect("the boundary");
     assert_eq!(fixed, fresh, "the cached part is unchanged");
-    assert!(rest.ends_with("The user asked about rivers."), "{rest}");
+    assert_eq!(rest, "[summary] The user asked about rivers.", "a labelled block, as data");
+    assert!(PROMPT.contains("[summary]"), "which the prompt names as background");
 }
 
 #[test]
 fn the_prompt_is_short_and_plain() {
     // About four characters a token: the plan caps the prompt at 1,500 tokens.
     assert!(PROMPT.len() < 6_000, "{} bytes", PROMPT.len());
+    // The markers of section 2.3's turn and reply format, which the core writes or cuts at.
     for marker in ["---hud---", "---ignore---", "[addressee: unsure]", "[interrupted]"] {
-        assert!(PROMPT.contains(marker), "the core reads {marker}");
+        assert!(PROMPT.contains(marker), "the prompt names {marker}");
     }
     assert!(!PROMPT.contains(['\u{2013}', '\u{2014}']), "no dashes");
     assert!(!PROMPT.contains(BOUNDARY), "the boundary is added per spawn");

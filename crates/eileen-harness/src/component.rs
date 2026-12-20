@@ -108,7 +108,7 @@ impl HarnessComponent {
         };
         // Started before the first effect, so the brain is warm by the first turn.
         if let Some(brains) = &mut tasks.brains {
-            brains.start(BrainSlot::Primary, String::new());
+            brains.start(BrainSlot::Primary, "");
         }
         let mut stop = shutdown.wait();
         loop {

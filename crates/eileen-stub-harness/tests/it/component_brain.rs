@@ -248,8 +248,13 @@ async fn a_recycle_ends_the_instance_and_starts_a_fresh_one_under_a_new_session(
     harness
         .send(BrainCmd::Recycle { slot: BrainSlot::Primary, summary }, TraceCtx::default())
         .await;
-    harness.expect(&["exited Primary 1", "ready Primary 2"]).await;
-    assert_eq!(harness.endpoints.calls(), ["open 1", "close 1", "open 2"], "closed, then fresh");
+    // The fresh process starts as the old one is stopped, so the two run side by side briefly.
+    let mut seen = vec![harness.next_short().await, harness.next_short().await];
+    seen.sort();
+    assert_eq!(seen, ["exited Primary 1", "ready Primary 2"], "one goes, the fresh one comes");
+    let mut calls = harness.endpoints.calls();
+    calls.sort();
+    assert_eq!(calls, ["close 1", "open 1", "open 2"], "the old one closed, the fresh one open");
     harness.turn(BrainSlot::Primary, TURN_ONE, "What time is it?").await;
     harness.expect(&["text 2 It is ", "text 2 half past three.", "done 2 error=false"]).await;
     harness.send(BrainCmd::Stop { slot: BrainSlot::Primary }, TraceCtx::default()).await;
@@ -263,8 +268,9 @@ async fn a_recycle_ends_the_instance_and_starts_a_fresh_one_under_a_new_session(
         )
         .await;
     harness.expect(&["ready Primary 3"]).await;
-    let calls = ["open 1", "close 1", "open 2", "close 2", "open 3", "close 3"];
-    assert_eq!(harness.stop().await, calls, "a recycle of an empty slot starts one");
+    let mut calls = harness.stop().await;
+    let last = calls.split_off(3);
+    assert_eq!(last, ["close 2", "open 3", "close 3"], "a recycle of an empty slot starts one");
 }
 
 #[tokio::test]
@@ -275,9 +281,13 @@ async fn a_promoted_spare_answers_as_the_primary_and_a_new_spare_takes_its_place
     harness.send(BrainCmd::Start { slot: BrainSlot::Spare }, TraceCtx::default()).await;
     harness.expect(&["ready Spare 2"]).await;
     harness.send(BrainCmd::Promote { slot: BrainSlot::Spare }, TraceCtx::default()).await;
-    let mut seen = vec![harness.next_short().await, harness.next_short().await];
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        seen.push(harness.next_short().await);
+    }
     seen.sort();
-    assert_eq!(seen, ["exited Primary 1", "ready Spare 3"], "the old primary goes, a spare comes");
+    let expected = ["exited Primary 1", "ready Primary 2", "ready Spare 3"];
+    assert_eq!(seen, expected, "the spare says it is the primary, the old one goes, a spare comes");
     harness.turn(BrainSlot::Primary, TURN_ONE, "What time is it?").await;
     harness.expect(&["text 2 It is ", "text 2 half past three.", "done 2 error=false"]).await;
     harness.send(BrainCmd::Start { slot: BrainSlot::Fallback }, TraceCtx::default()).await;
@@ -298,12 +308,14 @@ async fn a_stop_while_the_brain_starts_ends_it_at_once_and_closes_its_endpoints(
     timeout(HANG, harness.endpoints.opened.notified()).await.expect("the brain never opened");
     harness.turn(BrainSlot::Primary, TURN_ONE, "What time is it?").await;
     harness.send(BrainCmd::Stop { slot: BrainSlot::Primary }, TraceCtx::default()).await;
-    harness.expect(&["exited Primary 1"]).await;
+    harness.expect(&["done 1 error=true", "exited Primary 1"]).await;
     assert_eq!(harness.endpoints.calls(), ["open 1", "close 1"], "closed before the exit");
     assert_eq!(harness.stop().await, ["open 1", "close 1"]);
 }
 
-#[tokio::test]
+// On worker threads, as the runtime runs, so the core's next command can race the task that
+// sent the `Exited`: it must still find the slot empty.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_brain_that_dies_mid_answer_exits_once_and_waits_for_the_core_to_restart_it() {
     let dir = Scratch::new();
     let mut harness = Harness::playing(&dir, None, CRASH, HANG);
@@ -316,4 +328,23 @@ async fn a_brain_that_dies_mid_answer_exits_once_and_waits_for_the_core_to_resta
     harness.send(BrainCmd::Start { slot: BrainSlot::Primary }, TraceCtx::default()).await;
     harness.expect(&["ready Primary 2"]).await;
     assert_eq!(harness.stop().await, ["open 1", "close 1", "open 2", "close 2"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_sent_right_after_a_recycle_waits_for_the_fresh_process() {
+    let dir = Scratch::new();
+    let mut harness = Harness::new(&dir, None);
+    harness.expect(&["ready Primary 1"]).await;
+    let summary = "The user asked the time.".to_owned();
+    harness
+        .send(BrainCmd::Recycle { slot: BrainSlot::Primary, summary }, TraceCtx::default())
+        .await;
+    harness.turn(BrainSlot::Primary, TURN_ONE, "What time is it?").await;
+    let mut seen = vec![harness.next_short().await, harness.next_short().await];
+    seen.sort();
+    assert_eq!(seen, ["exited Primary 1", "ready Primary 2"], "one goes, the fresh one comes");
+    harness.expect(&["text 2 It is ", "text 2 half past three.", "done 2 error=false"]).await;
+    let mut calls = harness.stop().await;
+    calls.sort();
+    assert_eq!(calls, ["close 1", "close 2", "open 1", "open 2"]);
 }

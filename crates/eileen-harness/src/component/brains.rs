@@ -7,28 +7,30 @@
 //! - Every process gets the next instance number, from 1 and never reused, so the core can drop a
 //!   late answer from a process it moved away from, and a `ws_` id of its own, derived from the
 //!   runtime's session id and the instance, under which it opens its endpoints.
-//! - `Turn`, `Interrupt` and `Recycle` reach the slot's task in order, through a channel of
-//!   [`MAX_COMMANDS`], while its process starts too: a turn sent before `Ready` waits for it. A
-//!   turn with no process to take it (an empty slot, a full queue, or one the process refuses)
-//!   ends at once with `TurnDone` marked as an error, so the core never waits on a turn nobody
-//!   holds; one for an empty slot names instance 0, which no process has. A turn still queued
-//!   when its process exits on its own is ended by that `Exited`, which the core treats as the
-//!   end of the turn in flight; after a `Recycle` the queue carries over to the fresh process.
-//! - The core matches every `Exited` against the instance it holds for the slot, so a retired
-//!   primary's exit after a `Promote` never clears the promoted one.
-//! - `Recycle` stops the slot's process and starts a fresh one carrying the summary after the
-//!   prompt's dynamic boundary, or starts one in an empty slot. `Stop` ends the process. Either
-//!   way the core gets the old instance's `Exited`, with its code.
+//! - One task drives one process, from its spawn to its `Exited`, which comes after its
+//!   endpoints are closed. `Turn` and `Interrupt` reach the task in order through the process's
+//!   own channel of [`MAX_COMMANDS`], while it starts too: a turn sent before `Ready` waits for
+//!   it. `Recycle` stops the slot's process and starts a fresh one in its place at once, with the
+//!   core's summary after the prompt's dynamic boundary, so a turn sent after it waits for the
+//!   fresh process; in an empty slot it only starts one. `Stop` ends the process.
+//! - Every turn the harness took ends in a `TurnDone` or its process's `Exited`. A turn no
+//!   process can take (an empty slot, a full channel, or one the process refuses) ends at once
+//!   with `TurnDone` marked as an error, from instance 0 for an empty slot, which no process
+//!   has. Before a process's `Exited` its channel is closed and each turn still queued in it
+//!   ends the same way under its instance, so a command the core sends once it has the `Exited`
+//!   finds the slot empty and is never lost.
 //! - `Promote` hands the primary's place to the named slot's process, which keeps its instance
-//!   and reports `Primary` from then on; the old primary is stopped, and a promoted spare is
-//!   replaced by a new one. The primary itself cannot be promoted.
+//!   and says so with a fresh `Ready` as the `Primary` (or reports `Primary` in its first one
+//!   when it is still starting); the old primary is stopped, and a promoted spare is replaced by
+//!   a new one. The primary itself cannot be promoted. The core matches every `Exited` against
+//!   the instance it holds for the slot, so the old primary's exit never clears the new one.
 //! - Each event reaches the core under the trace context of the turn it answers, offered again
 //!   every [`RETRY_EVERY`] while the core's queue is full. `Ready` and `Exited` name the slot the
 //!   process holds when they are sent.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use eileen_contracts::core_io::Input;
 use eileen_contracts::harness::{
@@ -45,8 +47,8 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 use super::{MAX_COMMANDS, MAX_SESSIONS, RETRY_EVERY};
-use crate::session::endpoints::{SessionEndpoints, run_brain};
-use crate::{AnyBrain, BrainBackend as _, BrainModel, BrainSetup, DriverError, HarnessConfig};
+use crate::session::endpoints::{SessionEndpoints, StartError, run_brain};
+use crate::{AnyBrain, BrainBackend as _, BrainModel, DriverError, HarnessConfig};
 
 /// The brain's fixed instructions (section 2.3), under 1,500 tokens. The turn carries the
 /// name, the personality and everything else that changes, so this part stays cached.
@@ -65,21 +67,21 @@ pub(super) struct Brains {
     shared: Shared,
     slots: BTreeMap<BrainSlot, Slot>,
     ending: Vec<JoinHandle<()>>,
+    /// The last instance number given out.
+    last: u32,
 }
 
-/// What every slot's task needs.
+/// What every process's task needs.
 #[derive(Clone)]
 struct Shared {
     cfg: HarnessConfig,
-    setup: BrainSetup,
     endpoints: Arc<dyn SessionEndpoints>,
     redactor: Arc<Redactor>,
     out: Out,
     session: SessionId,
-    next: Arc<AtomicU32>,
 }
 
-/// One occupied slot: where its commands go, its stop flag, the slot its process reports, and
+/// One occupied slot: where its process's commands go, its stop flag, the slot it reports, and
 /// its task.
 struct Slot {
     commands: mpsc::Sender<Command>,
@@ -88,11 +90,17 @@ struct Slot {
     task: JoinHandle<()>,
 }
 
-/// What a slot's task carries out, in order.
+impl Slot {
+    /// Whether its process has ended, or is ending and takes no more commands.
+    fn ended(&self) -> bool {
+        self.commands.is_closed() || self.task.is_finished()
+    }
+}
+
+/// What a process's task carries out, in order.
 enum Command {
     Turn { turn: TurnId, message: String, ctx: TraceCtx },
     Interrupt,
-    Recycle { summary: String },
 }
 
 impl Brains {
@@ -104,22 +112,26 @@ impl Brains {
         inputs: &Arc<dyn InputSink>,
         session: SessionId,
     ) -> Option<Self> {
-        let setup = cfg.brain.clone()?;
+        cfg.brain.as_ref()?;
         let shared = Shared {
             cfg: cfg.clone(),
-            setup,
             endpoints: Arc::clone(endpoints),
             redactor: Arc::clone(redactor),
             out: Out { inputs: Arc::clone(inputs) },
             session,
-            next: Arc::new(AtomicU32::new(1)),
         };
-        Some(Self { shared, slots: BTreeMap::new(), ending: Vec::new() })
+        Some(Self { shared, slots: BTreeMap::new(), ending: Vec::new(), last: 0 })
     }
 
     /// Carries out one of the core's commands, without waiting on anything.
     pub(super) fn command(&mut self, command: BrainCmd, ctx: TraceCtx) {
-        self.slots.retain(|_, slot| !slot.task.is_finished());
+        let ended: Vec<BrainSlot> =
+            self.slots.iter().filter(|(_, slot)| slot.ended()).map(|(which, _)| *which).collect();
+        for which in ended {
+            if let Some(slot) = self.slots.remove(&which) {
+                self.ending.push(slot.task);
+            }
+        }
         self.ending.retain(|task| !task.is_finished());
         match command {
             // The dispatcher holds each turn's authority; the process needs none of it.
@@ -132,18 +144,15 @@ impl Brains {
                 let _sent = self.send(slot, Command::Interrupt);
             }
             BrainCmd::Recycle { slot, summary } => {
-                if self.slots.contains_key(&slot) {
-                    let _sent = self.send(slot, Command::Recycle { summary });
-                } else {
-                    self.start(slot, summary);
-                }
+                self.retire(slot);
+                self.start(slot, &summary);
             }
             BrainCmd::Promote { slot } => self.promote(slot),
             BrainCmd::Start { slot } => {
                 if self.slots.contains_key(&slot) {
                     fault("a start for a slot whose process still runs");
                 } else {
-                    self.start(slot, String::new());
+                    self.start(slot, "");
                 }
             }
             BrainCmd::Stop { slot } => self.retire(slot),
@@ -151,40 +160,54 @@ impl Brains {
     }
 
     /// Starts a process in the empty `slot`, carrying `summary`.
-    pub(super) fn start(&mut self, slot: BrainSlot, summary: String) {
+    pub(super) fn start(&mut self, slot: BrainSlot, summary: &str) {
+        self.last = self.last.saturating_add(1);
+        let instance = self.last;
+        let Some(setup) = &self.shared.cfg.brain else { return };
         let model = match slot {
-            BrainSlot::Primary | BrainSlot::Spare => Some(self.shared.setup.primary.clone()),
-            BrainSlot::Fallback => self.shared.setup.fallback.clone(),
+            BrainSlot::Primary | BrainSlot::Spare => Some(setup.primary.clone()),
+            BrainSlot::Fallback => setup.fallback.clone(),
         };
         let Some(model) = model else {
             fault("no fallback brain differs from the primary, so none starts");
-            let instance = self.shared.next.fetch_add(1, Ordering::Relaxed);
-            self.refuse(
-                BrainEvent::Exited { which: slot, instance, code: None },
-                TraceCtx::default(),
-            );
+            let exited = BrainEvent::Exited { which: slot, instance, code: None };
+            self.refuse(exited, TraceCtx::default());
             return;
         };
         let (commands, receiver) = mpsc::channel(MAX_COMMANDS);
         let (stop, stopped) = watch::channel(false);
         let (which, reported) = watch::channel(slot);
-        let occupant = Occupant { model, commands: receiver, stop: stopped, which: reported };
-        let task =
-            eileen_rt::task::spawn("harness.brain", occupy(self.shared.clone(), occupant, summary));
+        let process = Process {
+            instance,
+            spec: brain_spec(brain_session(self.shared.session, instance), &model, summary),
+            model,
+            commands: receiver,
+            stop: stopped,
+            which: reported,
+        };
+        let task = eileen_rt::task::spawn("harness.brain", run(self.shared.clone(), process));
         self.slots.insert(slot, Slot { commands, stop, which, task });
     }
 
-    /// The tasks to abort and await at shutdown, aborted already.
+    /// The tasks to await at shutdown, aborted already, before their slots are dropped.
     pub(super) fn abort(self) -> Vec<JoinHandle<()>> {
-        let tasks: Vec<JoinHandle<()>> =
-            self.slots.into_values().map(|slot| slot.task).chain(self.ending).collect();
-        for task in &tasks {
+        let Self { slots, ending, .. } = self;
+        let mut tasks = Vec::with_capacity(slots.len().saturating_add(ending.len()));
+        let mut held = Vec::with_capacity(slots.len());
+        for (_, Slot { commands, stop, which, task }) in slots {
             task.abort();
+            tasks.push(task);
+            held.push((commands, stop, which));
         }
+        for task in ending {
+            task.abort();
+            tasks.push(task);
+        }
+        drop(held);
         tasks
     }
 
-    /// Queues `command` for the slot's task; false when no task took it.
+    /// Queues `command` for the slot's process; false when no process took it.
     fn send(&self, slot: BrainSlot, command: Command) -> bool {
         let Some(running) = self.slots.get(&slot) else {
             fault("no process holds that slot");
@@ -215,7 +238,7 @@ impl Brains {
         promoted.which.send_replace(BrainSlot::Primary);
         self.slots.insert(BrainSlot::Primary, promoted);
         if slot == BrainSlot::Spare {
-            self.start(BrainSlot::Spare, String::new());
+            self.start(BrainSlot::Spare, "");
         }
     }
 
@@ -239,79 +262,78 @@ impl Brains {
     }
 }
 
-/// What a slot's task holds: its model, its commands, its stop flag and the slot it reports.
-struct Occupant {
+/// One process as its task holds it.
+struct Process {
+    instance: u32,
+    spec: SessionSpec,
     model: BrainModel,
     commands: mpsc::Receiver<Command>,
     stop: watch::Receiver<bool>,
     which: watch::Receiver<BrainSlot>,
 }
 
-/// The slot's processes, one after another while the core recycles them.
-async fn occupy(shared: Shared, mut occupant: Occupant, mut summary: String) {
-    loop {
-        let instance = shared.next.fetch_add(1, Ordering::Relaxed);
-        match one_process(&shared, &mut occupant, instance, &summary).await {
-            Some(next) => summary = next,
-            None => return,
+/// One process from its spawn to its `Exited`, which goes after its endpoints are closed and
+/// after every turn still queued for it has ended.
+async fn run(shared: Shared, process: Process) {
+    let Process { instance, spec, model, mut commands, stop, which } = process;
+    let code = match crate::brain_for(model.route, &shared.cfg) {
+        Ok(brain) => {
+            let held = Held { commands: &mut commands, stop: &stop, which: &which, instance };
+            spawned(&shared, brain, &spec, held).await
+        }
+        Err(error) => {
+            fault_with(spec.session, &error);
+            None
+        }
+    };
+    // Closed first, so a command sent once the core has the `Exited` finds the slot empty.
+    commands.close();
+    while let Ok(command) = commands.try_recv() {
+        if let Command::Turn { turn, ctx, .. } = command {
+            shared.out.deliver(failed(turn, instance), ctx).await;
         }
     }
+    let exited = BrainEvent::Exited { which: *which.borrow(), instance, code };
+    shared.out.deliver(exited, TraceCtx::default()).await;
 }
 
-/// One process from its spawn to its exit. Gives the summary of a recycle, which starts the
-/// next one.
-async fn one_process(
-    shared: &Shared,
-    occupant: &mut Occupant,
+/// What a process's task lends [`spawned`].
+struct Held<'a> {
+    commands: &'a mut mpsc::Receiver<Command>,
+    stop: &'a watch::Receiver<bool>,
+    which: &'a watch::Receiver<BrainSlot>,
     instance: u32,
-    summary: &str,
-) -> Option<String> {
-    let session = brain_session(shared.session, instance);
-    let spec = brain_spec(session, &occupant.model, summary);
-    let which = occupant.which.clone();
-    let exited = |code| BrainEvent::Exited { which: *which.borrow(), instance, code };
-    let brain = match crate::brain_for(occupant.model.route, &shared.cfg) {
-        Ok(brain) => brain,
-        Err(error) => {
-            fault_with(session, &error);
-            shared.out.deliver(exited(None), TraceCtx::default()).await;
-            return None;
-        }
-    };
+}
+
+/// Spawns the process through `run_brain` and drives it; gives its exit code. A stop before
+/// it is ready drops the start, which kills the process and closes its endpoints.
+async fn spawned(
+    shared: &Shared,
+    brain: AnyBrain,
+    spec: &SessionSpec,
+    held: Held<'_>,
+) -> Option<i32> {
+    let Held { commands, stop, which, instance } = held;
     let ready = AtomicBool::new(false);
-    let mut recycle = None;
-    let mut stop = occupant.stop.clone();
-    let driving = Driving {
-        commands: &mut occupant.commands,
-        stop: occupant.stop.clone(),
-        which: occupant.which.clone(),
-        instance,
-        out: &shared.out,
-        recycle: &mut recycle,
-    };
+    let mut stopping = stop.clone();
+    let driving =
+        Driving { commands, stop: stop.clone(), which: which.clone(), instance, out: &shared.out };
     let (ready_ref, redactor) = (&ready, &shared.redactor);
-    let start_which = *occupant.which.borrow();
+    let start_which = *which.borrow();
     // The brain moves into the spawn, so it is dropped, killing its process, before
     // `run_brain` closes the endpoints.
-    let run = run_brain(&*shared.endpoints, &spec, async move |launch| {
+    let run = run_brain(&*shared.endpoints, spec, async move |launch| {
         let mut brain = brain;
         brain.start(launch, start_which, instance, redactor).await?;
         ready_ref.store(true, Ordering::Release);
         drive(&mut brain, driving).await
     });
-    let ended = tokio::select! {
+    tokio::select! {
         biased;
-        () = stopped_while_starting(&mut stop, &ready) => None,
-        result = run => Some(result),
-    };
-    match ended {
-        None => shared.out.deliver(exited(None), TraceCtx::default()).await,
-        Some(Ok(_code)) => {}
-        Some(Err(error)) => {
-            shared.out.deliver(exited(error.exit_code()), TraceCtx::default()).await;
-        }
+        () = stopped_while_starting(&mut stopping, &ready) => None,
+        // `run_brain` logged a start that failed.
+        result = run => result.unwrap_or_else(StartError::exit_code),
     }
-    recycle
 }
 
 /// What [`drive`] needs beside the brain.
@@ -321,14 +343,17 @@ struct Driving<'a> {
     which: watch::Receiver<BrainSlot>,
     instance: u32,
     out: &'a Out,
-    recycle: &'a mut Option<String>,
 }
 
-/// A ready process, until it exits: the slot's commands go in, its events go to the core.
+/// A ready process, until it exits: its commands go in, its events go to the core, all but its
+/// `Exited`, whose code it gives.
 async fn drive(brain: &mut AnyBrain, driving: Driving<'_>) -> Result<Option<i32>, DriverError> {
-    let Driving { commands, mut stop, which, instance, out, recycle } = driving;
+    let Driving { commands, mut stop, mut which, instance, out } = driving;
     let mut contexts: VecDeque<(TurnId, TraceCtx)> = VecDeque::with_capacity(TURN_CONTEXTS);
+    // The route and model its `Ready` named, once it was sent, for a promotion's `Ready`.
+    let mut announced = None;
     let mut stopping = false;
+    let mut slot_held = true;
     loop {
         tokio::select! {
             // First, so a stop is carried out before the commands queued with it.
@@ -337,9 +362,20 @@ async fn drive(brain: &mut AnyBrain, driving: Driving<'_>) -> Result<Option<i32>
                 stopping = true;
                 brain.stop().await;
             }
+            changed = which.changed(), if slot_held => match changed {
+                Ok(()) => {
+                    let now = *which.borrow_and_update();
+                    if let (Some((route, model)), BrainSlot::Primary) = (&announced, now) {
+                        let (route, model) = (*route, String::clone(model));
+                        let ready = BrainEvent::Ready { which: now, instance, route, model };
+                        out.deliver(ready, TraceCtx::default()).await;
+                    }
+                }
+                Err(_) => slot_held = false,
+            },
             // Once stopping, only the exit is awaited.
             command = commands.recv(), if !stopping => match command {
-                // The slot was given up or the component is stopping.
+                // The component is stopping.
                 None => {
                     stopping = true;
                     brain.stop().await;
@@ -359,20 +395,16 @@ async fn drive(brain: &mut AnyBrain, driving: Driving<'_>) -> Result<Option<i32>
                         tracing::warn!(name: names::WORKER_FAULT, instance, fault = %error);
                     }
                 }
-                Some(Command::Recycle { summary }) => {
-                    *recycle = Some(summary);
-                    stopping = true;
-                    brain.stop().await;
-                }
             },
             event = brain.next_event() => {
-                let now = *which.borrow();
                 let (event, ctx) = match event {
-                    None => (BrainEvent::Exited { which: now, instance, code: None }, None),
-                    Some(BrainEvent::Exited { code, .. }) => {
-                        (BrainEvent::Exited { which: now, instance, code }, None)
-                    }
+                    None => return Ok(None),
+                    Some(BrainEvent::Exited { code, .. }) => return Ok(code),
                     Some(BrainEvent::Ready { instance, route, model, .. }) => {
+                        // Read with the change marked seen, so a promotion before this
+                        // `Ready` is said by it alone.
+                        let now = *which.borrow_and_update();
+                        announced = Some((route, model.clone()));
                         (BrainEvent::Ready { which: now, instance, route, model }, None)
                     }
                     Some(event @ (BrainEvent::TextDelta { turn, .. }
@@ -382,11 +414,7 @@ async fn drive(brain: &mut AnyBrain, driving: Driving<'_>) -> Result<Option<i32>
                     }
                     Some(event @ BrainEvent::RateLimit(_)) => (event, None),
                 };
-                let code = if let BrainEvent::Exited { code, .. } = event { Some(code) } else { None };
                 out.deliver(event, ctx.unwrap_or_default()).await;
-                if let Some(code) = code {
-                    return Ok(code);
-                }
             }
         }
     }
@@ -395,7 +423,7 @@ async fn drive(brain: &mut AnyBrain, driving: Driving<'_>) -> Result<Option<i32>
 /// Resolves once the slot is stopped while its process is not yet ready.
 async fn stopped_while_starting(stop: &mut watch::Receiver<bool>, ready: &AtomicBool) {
     // A ready process's loop sees the same flag and stops it. The flag's sender goes only when
-    // the slot is dropped, which a shutdown's abort comes with.
+    // the slot is dropped, after a shutdown's abort.
     if !stop_set(stop).await || ready.load(Ordering::Acquire) {
         std::future::pending::<()>().await;
     }
@@ -427,14 +455,14 @@ fn brain_session(session: SessionId, instance: u32) -> WorkerSessionId {
     )
 }
 
-/// The prompt, with `summary` after the dynamic boundary when there is one.
+/// The prompt, with `summary` after the dynamic boundary as a labelled block when there is one.
 fn prompt(summary: &str) -> String {
     let fixed = PROMPT.trim_end();
     let summary = summary.trim();
     if summary.is_empty() {
         fixed.to_owned()
     } else {
-        format!("{fixed}\n{BOUNDARY}\nEarlier in this conversation, in short: {summary}")
+        format!("{fixed}\n{BOUNDARY}\n[summary] {summary}")
     }
 }
 
