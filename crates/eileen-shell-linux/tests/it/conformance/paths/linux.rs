@@ -23,7 +23,7 @@ use eileen_platform::FileHandler;
 use eileen_shell_linux::{LinuxPathProbe, SysRoot, XdgFolders};
 use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, StatxFlags};
 
-use super::suite::{self, Mount, PathStage};
+use super::suite::{self, Mount, MountRule, PathStage};
 use super::verdict::{Lacks, Verdict};
 
 /// The two files under the stage's root, and this machine's name in the second.
@@ -57,6 +57,9 @@ struct OnATree {
     written: String,
     /// Whether FIFOs hold the two files' places.
     held: bool,
+    /// The rule the stage declares for another host's network mount: Linux's, unless a test
+    /// declares Windows' to show that the case judges it.
+    network: MountRule,
 }
 
 impl OnATree {
@@ -90,8 +93,8 @@ impl OnATree {
         };
         let probe = LinuxPathProbe::new(SysRoot::at(&root)).with_folders(folders);
         let own = own.unwrap();
-        let mut stage =
-            Self { probe, dir, files, root, table, own, written: String::new(), held: false };
+        let (written, held, network) = (String::new(), false, MountRule::Walked);
+        let mut stage = Self { probe, dir, files, root, table, own, written, held, network };
         stage.mount("ext4", "/dev/eileen-conformance", "rw");
         stage
     }
@@ -221,6 +224,10 @@ impl PathStage for OnATree {
             }
         }
         Ok(file)
+    }
+
+    fn another_hosts_network_mount(&self) -> MountRule {
+        self.network
     }
 
     fn shortcut(&mut self, rel: &str, target: &str) -> Result<String, Lacks> {
@@ -371,10 +378,25 @@ fn a_file_on_a_mount_that_renames_this_machines_files_is_refused() {
 }
 
 #[test]
-fn a_file_on_another_hosts_network_mount_is_its_own_final_path() {
+fn a_file_on_another_hosts_network_mount_is_walked_or_refused_by_os() {
     let mut stage = OnATree::new("other_host_mount");
-    let verdict = suite::a_file_on_another_hosts_network_mount_is_its_own_final_path(&mut stage);
-    assert_eq!(verdict, Verdict::Kept, "NFS from nas.lan");
+    let verdict =
+        suite::a_file_on_another_hosts_network_mount_is_walked_or_refused_by_os(&mut stage);
+    assert_eq!(verdict, Verdict::Kept, "NFS from nas.lan, walked as Linux's rule has it");
+}
+
+#[test]
+fn a_file_on_another_hosts_network_mount_breaks_a_rule_that_refuses_it() {
+    let mut stage = OnATree::new("other_host_refused");
+    stage.network = MountRule::Refused;
+    let verdict =
+        suite::a_file_on_another_hosts_network_mount_is_walked_or_refused_by_os(&mut stage);
+    let file = stage.path("mounts/remote.txt");
+    let broken = format!(
+        "final_path of a file on another host's network mount answered Ok(FinalPath {{ existing: \
+         {file:?}, missing: [] }}), where its OS's rule is Refused"
+    );
+    assert_eq!(verdict, Verdict::Broken(broken), "walked, where Windows' rule refuses it");
 }
 
 #[test]
