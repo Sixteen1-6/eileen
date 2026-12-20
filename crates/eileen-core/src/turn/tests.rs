@@ -322,52 +322,91 @@ fn a_speak_done_with_no_clause_frees_the_floor() {
     assert_eq!(ready.speaking(), Some(speak(1)), "with its clauses ready it plays on");
 }
 
+/// A closed reply of `clauses`, with nothing synthesized yet.
+fn closed(clauses: &[&str]) -> Turns {
+    let mut turns = Turns::new(false);
+    let mut out = Vec::new();
+    let clauses = clauses.iter().map(|clause| (*clause).to_owned()).collect();
+    assert!(turns.speak(speak(1), SpeakCause::Reply, "", clauses, &mut out), "it starts");
+    turns.close(speak(1), &mut out);
+    turns
+}
+
+/// What goes to the HUD, and the characters heard once the utterance has ended.
+fn ended(out: &[Out]) -> (Vec<&str>, Option<u32>) {
+    let unspoken = out
+        .iter()
+        .filter_map(|o| if let Out::Unspoken { text, .. } = o { Some(&**text) } else { None });
+    (unspoken.collect(), stopped(out).map(|(heard, ..)| heard))
+}
+
 #[test]
 fn a_clause_with_no_sound_never_holds_the_floor() {
-    let clauses = || vec!["One.".to_owned(), "Two.".to_owned()];
-    let mut last = Turns::new(false);
+    let mut turns = closed(&["One.", "Two.", "Three.", "..."]);
     let mut out = Vec::new();
-    assert!(last.speak(speak(1), SpeakCause::Reply, "", clauses(), &mut out), "it starts");
-    last.clause_ready(speak(1), 0, 1_000, &mut out);
-    let mut open = last.clone();
-    last.close(speak(1), &mut out);
-    let mut before = last.clone();
-
-    last.drained(speak(1), &mut out);
-    out.clear();
-    last.clause_ready(speak(1), 1, 0, &mut out);
-    assert_eq!(stopped(&out), Some((9, false, false)), "the queue was dry already");
+    turns.clause_ready(speak(1), 0, 1_000, &mut out);
+    let mut gap = turns.clone();
+    for clause in [1, 2, 3] {
+        turns.clause_ready(speak(1), clause, 0, &mut out);
+    }
+    assert_eq!(turns.speaking(), Some(speak(1)), "the first clause still plays");
+    turns.drained(speak(1), &mut out);
+    assert_eq!(ended(&out), (vec!["Two. Three."], Some(8)), "the words nobody heard are shown");
 
     out.clear();
-    before.clause_ready(speak(1), 1, 0, &mut out);
-    assert_eq!(before.speaking(), Some(speak(1)), "the first clause still plays");
-    before.drained(speak(1), &mut out);
-    assert_eq!(stopped(&out), Some((9, false, false)), "and then it is done");
+    gap.drained(speak(1), &mut out);
+    gap.clause_ready(speak(1), 1, 1_000, &mut out);
+    gap.clause_ready(speak(1), 2, 1_000, &mut out);
+    gap.clause_ready(speak(1), 3, 0, &mut out);
+    assert_eq!(gap.speaking(), Some(speak(1)), "two clauses still play");
+    let mut dry = gap.clone();
+    gap.drained(speak(1), &mut out);
+    assert_eq!(ended(&out), (vec![], Some(20)), "there was nothing to say in the last one");
 
-    open.drained(speak(1), &mut out);
-    open.clause_ready(speak(1), 1, 0, &mut out);
-    assert_eq!(open.speaking(), Some(speak(1)), "more clauses may come");
-    open.close(speak(1), &mut out);
-    assert_eq!(open.speaking(), None, "none did");
+    out.clear();
+    dry.stop(true, &mut out);
+    dry.device_stopped(speak(1), 1, 1_000, &mut out);
+    dry.clause_ready(speak(1), 3, 0, &mut out);
+    assert_eq!(stopped(&out), Some((9, true, false)), "a late one does not end it again");
+}
+
+#[test]
+fn a_clause_with_no_sound_after_the_queue_ran_dry_ends_a_closed_reply() {
+    let mut turns = closed(&["One.", "Two."]);
+    let mut out = Vec::new();
+    turns.clause_ready(speak(1), 0, 1_000, &mut out);
+    turns.drained(speak(1), &mut out);
+    assert_eq!(out, [], "the second clause is not ready yet");
+    turns.clause_ready(speak(1), 1, 0, &mut out);
+    assert_eq!(ended(&out), (vec!["Two."], Some(4)), "no Drained will come for it");
 }
 
 #[test]
 fn a_reply_with_no_sound_at_all_ends_unheard_and_goes_to_the_hud() {
-    let mut turns = Turns::new(false);
+    let mut turns = closed(&["One.", "Two."]);
     let mut out = Vec::new();
-    let clauses = vec!["One.".to_owned(), "Two.".to_owned()];
-    assert!(turns.speak(speak(1), SpeakCause::Reply, "", clauses, &mut out), "it starts");
-    turns.close(speak(1), &mut out);
     turns.clause_ready(speak(1), 0, 0, &mut out);
     assert_eq!(turns.speaking(), Some(speak(1)), "the second clause may have some");
-    out.clear();
+    let mut lost = turns.clone();
     turns.clause_ready(speak(1), 1, 0, &mut out);
-    assert_eq!(turns.speaking(), None, "nothing will play");
-    assert_eq!(stopped(&out), Some((0, false, false)), "ended unheard");
-    assert!(
-        out.contains(&Out::Unspoken { speak: speak(1), text: "One. Two.".to_owned() }),
-        "{out:?}"
-    );
+    assert_eq!(ended(&out), (vec!["One. Two."], Some(0)), "nothing will play");
+
+    out.clear();
+    lost.speech_lost(&mut out);
+    assert_eq!(ended(&out), (vec!["One. Two."], Some(0)), "nor with the speech process gone");
+}
+
+#[test]
+fn a_silent_start_waits_for_the_rest_of_an_open_reply() {
+    let mut turns = Turns::new(false);
+    let mut out = Vec::new();
+    assert!(turns.speak(speak(1), SpeakCause::Reply, "", vec!["One.".to_owned()], &mut out), "ok");
+    out.clear();
+    turns.clause_ready(speak(1), 0, 0, &mut out);
+    turns.speak_done(speak(1), &mut out);
+    assert_eq!(out, [], "more clauses may come");
+    turns.close(speak(1), &mut out);
+    assert_eq!(ended(&out), (vec!["One."], Some(0)), "none did");
 }
 
 #[test]

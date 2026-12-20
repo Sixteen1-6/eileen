@@ -82,7 +82,7 @@ pub enum Out {
         resumed: bool,
     },
     /// Text of the utterance that will not be heard, because the speech process made no
-    /// clause of it or went down first: the core shows it on the HUD instead.
+    /// clause or no sound of it or went down first: the core shows it on the HUD instead.
     Unspoken {
         /// The utterance.
         speak: SpeakId,
@@ -157,9 +157,13 @@ impl Utterance {
         self.clauses.iter().skip(from).all(|clause| clause.samples == Some(0))
     }
 
-    /// Whether every clause was synthesized and none has any sound.
-    fn is_silent(&self) -> bool {
-        self.clauses.iter().all(|clause| clause.samples == Some(0))
+    /// The text that had sound, and the words that came back with none ("..." has no words).
+    fn split_silent(&self) -> (String, String) {
+        let (silent, heard): (Vec<&Clause>, Vec<&Clause>) = self
+            .clauses
+            .iter()
+            .partition(|c| c.samples == Some(0) && c.text.contains(char::is_alphanumeric));
+        (join(heard.iter().map(|c| &c.text)), join(silent.iter().map(|c| &c.text)))
     }
 
     const fn pause_confirmed(&self) -> bool {
@@ -572,7 +576,8 @@ impl Turns {
         }
     }
 
-    /// The queue ran dry. A stop can let an old drain through after the next clause
+    /// The queue ran dry, with all the sound of the clauses ready so far played: playback drops a
+    /// report that audio queued since has made stale. A stop can let an old drain through after the next clause
     /// became ready, so keep this estimate separate from the device's position.
     pub fn drained(&mut self, speak: SpeakId, out: &mut Vec<Out>) {
         let Some(utterance) = self.accounting(speak) else { return };
@@ -600,7 +605,10 @@ impl Turns {
     /// synthesized it ends here, unheard.
     pub fn speech_lost(&mut self, out: &mut Vec<Out>) {
         let Some(utterance) = self.utterance.as_mut() else { return };
-        let ready = utterance.clauses.iter().take_while(|c| c.samples.is_some()).count();
+        let mut ready = utterance.clauses.iter().take_while(|c| c.samples.is_some()).count();
+        if utterance.clauses.iter().take(ready).all(|c| c.samples == Some(0)) {
+            ready = 0;
+        }
         let lost = utterance.clauses.split_off(ready);
         utterance.closed = true;
         let (speak, drained) = (utterance.speak, utterance.all_drained());
@@ -746,33 +754,29 @@ impl Turns {
         }
     }
 
-    /// Ends the utterance once it is closed and nothing of it is left to play. One with no sound
-    /// at all ends unheard, and its text goes to the HUD.
+    /// Ends the utterance once it is closed and nothing of it is left to play.
     fn finish_if_done(&mut self, out: &mut Vec<Out>) {
-        let Some(utterance) = self.utterance.as_ref().filter(|u| u.closed && u.all_drained())
-        else {
-            return;
-        };
-        if utterance.is_silent() {
-            out.push(Out::Unspoken { speak: utterance.speak, text: utterance.text() });
-            self.end(false, out);
-        } else {
+        if self.utterance.as_ref().is_some_and(|u| u.closed && u.all_drained()) {
             self.finish(out);
         }
     }
 
-    /// Ends the utterance with every sample played.
+    /// Ends the utterance with every sample played. Words that came back with no sound were not
+    /// heard, and go to the HUD.
     fn finish(&mut self, out: &mut Vec<Out>) {
         let Some(utterance) = self.utterance.take() else { return };
         if utterance.barge != Barge::None {
             out.push(Out::Audio(AudioCmd::Unduck));
             out.push(Out::BargeInEnded { speak: utterance.speak });
         }
-        let text = utterance.text();
+        let (heard, silent) = utterance.split_silent();
+        if !silent.is_empty() {
+            out.push(Out::Unspoken { speak: utterance.speak, text: silent });
+        }
         out.push(Out::Stopped {
             speak: utterance.speak,
-            heard_chars: u32::try_from(text.chars().count()).unwrap_or(u32::MAX),
-            text,
+            heard_chars: u32::try_from(heard.chars().count()).unwrap_or(u32::MAX),
+            text: utterance.text(),
             interrupted: false,
             resumed: utterance.resumed,
         });
