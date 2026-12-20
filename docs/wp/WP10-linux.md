@@ -1109,7 +1109,7 @@ WP10's work; each item says what it changes for Linux:
   Linux as on Windows (`crates/eileen-shim/tests/it/main.rs`, its `core` module under
   `cfg(any(windows, target_os = "linux"))`:
   `eileen-shim::it::core::the_shim_connects_its_session_to_the_core` passed in `logic-linux` in
-  `main`'s run 50678679489 at 5a1a72e). Nothing starts the dispatcher on either OS yet. One gap
+  `main`'s run 50681040075 at 9c12b35). Nothing starts the dispatcher on either OS yet. One gap
   is Linux's: the MCP config gives the shim `EILEEN_SHIM_TOKEN` and `EILEEN_CORE_PID` alone
   (`crates/eileen-harness/src/session.rs`, `mcp_config`), and `ipc`'s Linux form finds its
   folder only through `XDG_RUNTIME_DIR` (`ipc/linux.rs`, `runtime_dir`), which a brain's CLI
@@ -1145,12 +1145,13 @@ WP10's work; each item says what it changes for Linux:
   heartbeat are the real ones, sound opens a turn that says the file's next line, and Eileen's
   voice is a tone. The core's transport takes a connection only from the process it started
   last, by its token, its image and the speech process's job (`eileen-runtime`'s
-  `speech/door.rs`). The speech process, and since #600 the shim, send nothing until
-  `eileen_supervisor::ipc::ServerFacts` says the server is the core's process running `eileen`
-  from their own folder, which on Linux reads `SO_PEERCRED` and WP10's `Peer` (#463). All of it
+  `speech/door.rs`). The speech process and the shim, which share the check since #600, send
+  nothing until `eileen_supervisor::ipc::ServerFacts` says the server is the core's process
+  running `eileen` from their own folder, which on Linux reads `SO_PEERCRED` and WP10's `Peer`
+  (#463). All of it
   runs on Linux: `eileen-speech`'s source has no OS gate, and its `tests/it` `core` module and the
   runtime's `speech::tests::os` run for `cfg(any(windows, target_os = "linux"))`, which CI's
-  `logic-linux` passed in `main`'s run 50678679489 at 5a1a72e
+  `logic-linux` passed in `main`'s run 50681040075 at 9c12b35
   (`eileen-speech::it::core::the_speech_process_hears_and_speaks_for_the_core_that_started_it`,
   `eileen-runtime::speech::tests::os::a_real_speech_process_connects_and_is_followed_to_its_end`,
   and `eileen-supervisor::tests::ipc::linux::a_client_is_told_who_serves_it`, which #600 added to
@@ -1208,10 +1209,10 @@ streams, and `Unavailable` to opting back in (`eileen-audio-linux`'s `endpoints.
 | `SecretStore` (3), `SystemVolume` (2), `Grounding` (10), `Automation` (4), `Capture` (1), `TextInsertion` (1), `AppHost` (2), `HudSurface` (2) | 0 | 0: `SecretStore`, `Grounding` and `Automation` are the drafts #111, #94 and #112, and there is no Linux `AppHost` or `SystemVolume` type, nor an `eileen-hud-linux` crate |
 | All (67) | 7 | 34 |
 
-Linux answers every method Windows answers, and 27 more. Each trait it serves runs its
-conformance suite in CI's `logic-linux` (Acceptance records), but `Input`, which is tested
-against a fake idle monitor (`eileen-desktop-linux::it::input`); Windows' crates run none.
-Where Windows leads, and what would close each:
+Linux answers every method Windows answers, and 27 more. Each trait it serves but `Input` runs
+its conformance suite in CI's `logic-linux` (Acceptance records), and `Input` is tested against
+a fake idle monitor (`eileen-desktop-linux::it::input`); Windows' crates run no conformance
+suite. Where Windows leads, and what would close each:
 
 - The tray and the mute hotkey as inputs. `WinShell::start(on_input)` hands the core a
   `UserInput` for each (#586, #590); Linux serves both methods, but its shell component sends no
@@ -1228,14 +1229,14 @@ Where Windows leads, and what would close each:
 
 Level: the supervisor's child trees, pipes and caller checks, built for both (Windows' Job
 Objects, user-only DACL and process checks; Linux's sessions, 0700 folder, `/proc` and
-sock_diag, #106, #456, #463); the
-dispatcher, the shim, `eileen-mcp`, the speech process on its stand-in and the audio
-component's playback, neutral code whose tests run on both; the zone readers, which nothing
-calls; device audio, which neither has (`cpal`, `ort` and `sherpa-onnx` are declared under
-Windows target tables alone and used by nothing); the composition root, where `eileen-cli` gives
-`eileen run` the Windows shell's idle component, which drops toasts, and nothing on Linux (#457
-gives it `eileen-shell-linux`'s component), while `run` itself is not built, so neither OS uses a
-real backend; and the eight traits neither serves, in the table's last row.
+sock_diag, #106, #456, #463); the dispatcher, the shim, `eileen-mcp`, the speech process on its
+stand-in and the audio component's playback, neutral code whose tests run on both; the zone
+readers, which nothing calls; device audio, which neither has (`cpal`, `ort` and `sherpa-onnx`
+are declared under Windows target tables alone and used by nothing); the composition root,
+where `eileen-cli` gives `eileen run` the Windows shell's idle component, which drops toasts,
+and nothing on Linux (#457 gives it `eileen-shell-linux`'s component), while `run` itself is not
+built, so neither OS uses a real backend; and the eight traits neither serves, in the table's
+last row.
 
 Open on 2026-12-18, as GitHub lists them that day, with what each waits for and whose call it is.
 None has a review yet. Since #258 a pull request into `main` merges through Mergify's queue, which
@@ -1991,7 +1992,7 @@ below).
     (`eileen-speech::it::core::the_speech_process_hears_and_speaks_for_the_core_that_started_it`,
     `eileen-runtime::speech::tests::os::a_real_speech_process_connects_and_is_followed_to_its_end`
     and `eileen-shim::it::core::the_shim_connects_its_session_to_the_core`, in `main`'s run
-    50678679489 at 5a1a72e).
+    50681040075 at 9c12b35).
   - Missing: the default audio endpoints on PipeWire and `SystemVolume`, which wait for the
     owner's answer on the audio-server proposal (Decisions to record), `eileen-audio`'s capture
     and playback streams on Linux (the sentence before point 28, which joins #515's point 22)
