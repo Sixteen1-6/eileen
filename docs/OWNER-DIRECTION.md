@@ -187,6 +187,14 @@ What the owner has asked Eileen to be, in dated entries. Design documents (BUILD
 - **A Rust core only if it is really good, and OpenHarness pluggable.** "I like the OpenHarness thing because people are always updating it, but if Eileen can take all the ideas and reproduce them in a better way, then it would be acceptable, but it must be really good." And: "make it a plug and play thing so OpenHarness can go in if it needs to." Mesh gets a backend boundary that an OpenHarness daemon can serve, a parity matrix against OpenHarness, a weekly watch of its changes, and measured bars for the gate (decision D96). Asked whether a 20-character pairing code typed once per device is acceptable, the owner said yes, and of pairing by scanning a QR code with the phone: "QR scanner is good, we could do that."
 - **The reviewed proposals merge.** After the independent reviews and their fixes, the owner said, spelling tidied: "okay, sounds good; if the PRs are good, we can push." D95 and D96 are accepted with it.
 
+## 2026-12-20
+
+- **Keep building, and adapt.** The owner, spelling tidied: "the main thing is continuing the build and still making it, but adapt to the new ideas" and "we want Eileen to be continuously adaptable and get better."
+- **Hand a task to any model that can drive the screen.** On OpenAI's Skydive, launched on 2026-12-14: "I think it hands off to OpenAI Skydive," and "it's not just Skydive but any model that fits that category of being able to do that." Which one is Eileen's choice: "we should be seamlessly able to hand it to an AI model without worrying about which one, unless we specify" (decision D97).
+- **"Stop" or "silence" ends it, and a check makes sure.** Eileen passes the stop on, "like in its chat box or even a script clicking pause in it," and "the process checking will be a fallback, to see if we might have to kill it" (decision D97).
+- **A handoff never blocks Eileen.** "We want Eileen to do something after it's handed off, or manage multiple models, or whatever it is, it can. It doesn't matter that a task is in process" (decision D97).
+- **Away from the computer: trust and receipts only.** "Say we are away from the computer and we say for some stuff to happen, it should be known what happened somehow, or at least trusted." Offered a choice of limits for runs while away, the owner picked "Trust and receipts only": Eileen adds no pauses and no time limits to a handed-off model, every run leaves a receipt, and a stop works from the phone (decision D97).
+
 ## Proposed 2026-10-20 (by the assistant, not yet confirmed by the owner)
 
 Ideas to make Eileen genuinely easier to use and more trusted. The architect adopts for v0.1 the ones that are cheap and high value and schedules the rest; the owner can strike any of them.
