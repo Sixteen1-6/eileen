@@ -165,6 +165,15 @@ impl Hud {
         }
     }
 
+    /// Shows `text` before the line when the line is `owner`'s, and as a new line otherwise.
+    pub(crate) fn first(&mut self, owner: Owner, text: &str) {
+        if self.line.is_some() && self.owner == owner {
+            self.lead(owner, text);
+        } else {
+            self.show(owner, text);
+        }
+    }
+
     /// Adds `text` after a space, cutting the line at its limit on a character boundary.
     fn push(&mut self, text: &str) {
         if self.full {

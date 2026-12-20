@@ -15,8 +15,8 @@
 //! that grants only the current user. The DACL belongs to the pipe, so every later instance has
 //! it. That keeps another process from holding the name before the core starts, and nothing
 //! more: the user cannot be denied the right to add instances, so any process of the user can
-//! add one later and catch a client. Every client therefore reads [`PipeConn::server_pid`] and
-//! checks that process before it sends anything.
+//! add one later and catch a client. Every client therefore asks for the [`ServerFacts`] and checks
+//! that process before it sends anything.
 //!
 //! On Linux the folder is made with mode 0700, and its owner and mode are checked at every
 //! `bind` and `connect`, which keeps other users' processes from every socket and from a folder
@@ -35,6 +35,9 @@
 //!   place exists; when that instance cannot be made it says so and keeps the connection for
 //!   the next call (`tests::ipc::win::an_instance_listens_while_connections_are_open`,
 //!   `tests::ipc::win::a_next_instance_that_cannot_be_made_is_an_error_and_keeps_the_connection`).
+//! - A dropped connection closes, whatever the other end has not read: writes the OS had finished
+//!   still reach it, and what is unread of an unfinished one may be lost
+//!   (`tests::ipc::win::a_dropped_connection_closes_whatever_its_client_has_not_read`).
 //! - A connection names the process at each end
 //!   (`tests::ipc::win::a_connection_names_the_process_at_each_end`,
 //!   `tests::ipc::linux::a_connection_names_the_process_at_each_end`).
@@ -82,6 +85,9 @@
 //!   server keeps a task in `accept` for as long as it lives.
 //! - [`PipeServer::bind`] and [`PipeConn::connect`] need a tokio runtime with I/O. Outside a
 //!   runtime they answer [`IpcError::NoRuntime`]; in a runtime without I/O tokio panics.
+//! - On Windows a write takes a line of any size at once, and a pipe holds 64 KiB, so a written
+//!   line has not arrived: it shows at the next write that the other end has stopped reading, and
+//!   dropping the connection right after a long last line cuts it short.
 //! - A client that leaves before `accept` runs is handed over as a connection that reads
 //!   nothing: tokio takes such a client for a connected one.
 //! - On Linux the folder comes from `XDG_RUNTIME_DIR`, with no fallback, so `EILEEN_DATA_DIR`
@@ -110,6 +116,7 @@ mod jobs;
 pub(crate) mod linux;
 #[cfg(not(any(windows, target_os = "linux")))]
 mod other;
+mod server;
 #[cfg(windows)]
 mod win;
 
@@ -124,6 +131,7 @@ pub(crate) use jobs::JobEntry;
 #[cfg(target_os = "linux")]
 pub(crate) use jobs::Leader;
 pub use jobs::{JobKey, Jobs, PeerFacts};
+pub use server::ServerFacts;
 
 /// The longest pipe name [`PipeServer::bind`] and [`PipeConn::connect`] take, in bytes. Windows
 /// allows 256 characters for the whole path; Eileen's names are a fixed word and an id. On Linux

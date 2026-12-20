@@ -62,7 +62,8 @@ impl World {
         self.speech.core_gone(&mut self.due);
         self.device = Device::new();
         self.speech_queue.clear();
-        self.brain.core_gone();
+        self.brain.core_gone(self.now_ms, &mut self.due);
+        self.brain_life.core_restarted();
         self.sessions.clear();
         self.hud = None;
         self.rows.restart();
