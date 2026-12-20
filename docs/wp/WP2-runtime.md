@@ -268,6 +268,29 @@ Every pull request also meets the rules section 6.1 sets for every package.
   registry under its key, so the counts follow the children, and the memory limit is not
   applied yet. process-wrap's `job-object` feature is no longer used; dropping it from the
   root manifest's feature list is a separate amendment.
+- `wp2/shell-local-time` (feature, W1 order item 6): the zone reader,
+  `eileen_shell_win::zone::local_offsets(year)`. It names the system's zone with
+  `GetDynamicTimeZoneInformation`, reads `GetTimeZoneInformationForYear` for the year before and the
+  two after, since a local year's rules start and end up to a day away from the UTC year, and
+  returns the offset in force just before 00:00 UTC on January 1 of `year`, with each change until
+  the same instant two years later, as (`WallTime`, minutes east of UTC) pairs in order, one per
+  instant and none that changes nothing. The caller passes the year of its clock's wall time, so the
+  reader reads no clock. When the zone's dynamic rules are disabled, it uses the one fixed rule
+  Windows keeps for every year, as Windows' own documentation of `DynamicDaylightTimeDisabled` says;
+  with "Adjust for daylight saving time automatically" off that rule has no change dates, so there
+  are no changes, as section 3.3.3 asks. Rules that name no real date, only one of the two, a date
+  of one given year (which only an old tool that sets its own rules writes) or an offset over a day
+  are a typed `ZoneError`, for the caller's warning and UTC. The pure conversion is tested over the
+  rules of New York, London, Sydney, Lord Howe, fixed zones, a bias change at the new year and
+  malformed rules; Windows tests check every zone the PC has, for 2007, 2026 and 2027, against
+  Windows' own `SystemTimeToTzSpecificLocalTimeEx` every third day and on both sides of each change.
+  With daylight time off they check it against `SystemTimeToTzSpecificLocalTime` and the fixed rule,
+  because the other call still applies the registry's daylight time to a zone marked disabled. They
+  found that a year's rules take over when the clock, still on the year before's offset, reaches
+  midnight: Windows' Morocco rules end 2025 on UTC+1 and start 2026 on UTC+0, so Windows reads the
+  last hour of 2025 in UTC as UTC+0, and the reader does too. There is no composition root that
+  builds a `CoreConfig` yet, so the call from `eileen-cli` and its conversion to `LocalTime` land
+  with `wp2/s1-live`.
 - `wp2/hook-endpoint`, first part (feature, W1 order item 9): `eileen_runtime::sessions`, the
   session registry. `Sessions::open` mints a session's hook and shim tokens (32 bytes from
   `getrandom` through a `TokenSource`, as 64 lowercase hex digits) and registers them under its
@@ -308,6 +331,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
   status and control endpoints: `run\bus.json`, whose file needs a contracts type
   (rule 10), and its token. Off Windows every caller check is `Unsupported`, so no hook is
   taken there until WP10.
+- `wp2/platform-chord` (refactor, before the mute hotkey of item 12): the key chord grammar moves
+  from `eileen-desktop` to `eileen_platform::chord`, unchanged. The desktop server refuses to press
+  Eileen's hotkeys, and the shell registers them; with a parser each, a spelling only one of them
+  reads could be a hotkey a worker can press. The desktop server reads it there now, and the
+  Windows shell will when `wp2/shell-hotkey` registers the mute hotkey; the Linux shell keeps its
+  own reader (`trigger_of_chord`), which takes fewer spellings with the same meanings.
 - `wp2/dispatcher-callers` (feature, the decision half of W1 order item 10):
   `eileen_runtime::dispatch` with `claim` (a hello on the sessions' pipe: the version, the token,
   then the role its session was registered with), `owner_claim` (the owner's pipe) and
@@ -341,8 +370,19 @@ Every pull request also meets the rules section 6.1 sets for every package.
   the handshake itself, holds requests for up to 10 s while there is no pipe, bounds every sent
   call by its tool's own time, and corrects the tool list once a welcome names other tools.
   `handshake` now answers JSON it cannot read under the request's own id. `eileen-shim` runs it
-  with no pipe yet, which lists no tools as before; `wp2/shim-pipe` connects the pipe, after
-  checking that the core serves it.
+  with no pipe yet, which lists no tools as before.
+- `wp2/shim-pipe` (feature, the rest of the shim for the sessions Eileen starts): `eileen-shim`
+  reads `--pipe`, `--role` and `--session` with `EILEEN_SHIM_TOKEN` and `EILEEN_CORE_PID`,
+  connects, asks the OS which process serves the pipe, and says hello only to the core's, running
+  `eileen` from its own folder. It connects again after 250 ms, doubling to 5 s, and leaves a
+  dispatcher that takes nothing for 30 s. `--pipe` is the pipe's bare name, as `PipeConn::connect`
+  takes it; a path is refused at the start. Tests run over in-memory streams on every OS, and on
+  Windows and Linux the binary runs against a real pipe served once by a program named `eileen` and
+  once by another. Still open for item 10: the
+  brain's environment on Linux lacks the `XDG_RUNTIME_DIR` its shim finds the socket by (WP10),
+  `--role session` and `--notify`, a log file (the shim may not name the data folder, so it logs to
+  stderr), the `_meta` of the first call, the catalogue of `ToolSpec`s, the held `approve`, and the
+  wiring in `eileen-cli`.
 - `wp2/result-budgets` (feature, item 10's pinning): `ToolSpec` gains `budget`, a `ResultBudget`
   of 1 to 20,000 tokens with the one count of a text's tokens that handlers and the backstop
   share, and `tools/brain` the output schema of `jobs_dispatch`. `tools` and `tools/brain` are
@@ -863,6 +903,19 @@ Every pull request also meets the rules section 6.1 sets for every package.
     with `write_user_only` in `wp2/supervisor-callers`, which item 4 names.
   - No trace event: the module returns `IpcError` and the runtime logs and raises the
     incident, so `eileen-trace` gains no name here.
+- The zone reader (`wp2/shell-local-time`), after reading how two libraries read a Windows zone:
+  - **Read.** chrono's
+    ([windows.rs](https://github.com/chronotope/chrono/blob/e7742ad343abc486d11655b2b8e1a6520e6e82ec/src/offset/local/windows.rs),
+    MIT or Apache-2.0) and jiff's
+    ([windows/mod.rs](https://github.com/BurntSushi/jiff/blob/86884adbdca23736c980aaf517ee9b7225ee2a74/crates/jiff/src/tz/system/windows/mod.rs),
+    Unlicense or MIT). Ideas only; no code was copied.
+  - **Taken.** From chrono: ask Windows for each year's rules, and check the result against
+    Windows' own conversion.
+  - **Better here.** chrono picks the rules by the UTC year, which its own comment calls
+    "technically wrong", so it can be an hour off around the new year where a zone's rules
+    change; this reader gives each local year its own rules. chrono checks the PC's one zone, this
+    one every zone Windows has. jiff maps the zone's name to a table built into the program, which
+    ages between releases; Windows' own rules arrive with its updates.
 - The bus (`wp2/driver-loop`), where BUILD.md leaves the shape open:
   - It is tokio's broadcast channel through `eileen_rt::channel::broadcast`, which WP0 built
     for it. `bus::CAPACITY` is 1,024 events, the input queue's number, since the plan names
@@ -986,6 +1039,21 @@ Every pull request also meets the rules section 6.1 sets for every package.
     An amendment to section 2.1's line follows.
   - **Limits.** A first choice, not measured: 10 s for a list or a call to wait, 64 waiting, 32 sent
     (what the dispatcher takes from one connection), and 30 s past the time a tool declares.
+- The shim's check of the pipe's server (`wp2/shim-pipe`), after reading how three projects check it:
+  - **Read.** Tailscale's
+    ([pipe_windows.go](https://github.com/tailscale/tailscale/blob/b4e3a5299c6f1716fbe2a5bd3c43f90fe53d97ce/safesocket/pipe_windows.go),
+    BSD-3-Clause), mcpproxy-go's stdio bridge
+    ([peer_windows.go](https://github.com/smart-mcp-proxy/mcpproxy-go/blob/d2269b9f9fdd8ff3b932d3c3dd4329004384336b/internal/stdiobridge/peer_windows.go),
+    MIT) and Cisco's DefenseClaw
+    ([client_windows.go](https://github.com/cisco-ai-defense/defenseclaw/blob/a64bfdb9319a41173da3da34e4e2f9c8ea6a2267/internal/managed/peerbroker/client_windows.go),
+    Apache-2.0). Ideas only; no code was copied.
+  - **Taken.** From DefenseClaw: compare the server's process id with one learned another way, look
+    at that process too, and do both before the first byte. Every failure refuses.
+  - **Better here.** The first two ask whether the server runs as the same user. Eileen's workers
+    run as that user too, so a worker could serve the pipe and collect another session's token.
+    This shim takes only the core's own process id, given by the core when it starts the session,
+    and only while that process runs `eileen` from the shim's folder. A check the OS never ends
+    holds one thread, however often the shim tries again.
 - A tool's result budget (`wp2/result-budgets`), after reading how three projects keep a tool
   result from flooding the model:
   - **Read.** Codex's
