@@ -1,9 +1,9 @@
 //! Eileen's speech process (BUILD.md sections 2.8, 3.3.7 and 4.2): voice activity, streaming
 //! recognition, end of turn, synthesis with the phrase cache, voices and cloning, the speaker
 //! check, the embedding model, and the speech pipe to the core. A lib and the `eileen-speech`
-//! binary. WP4 builds it in parts; so far finding the core (`connect`), the pipe (`pipe`), the
-//! listening stages (`stages`, one `listen::Listener` per source), the end-of-turn rules
-//! (`turn`) and Smart Turn's log-mel (`mel`), but not the binary.
+//! binary. WP4 builds it in parts; so far the process (`run`) with its connection (`connect`,
+//! `pipe`), the listening stages (`stages`, `listen`), the end-of-turn rules (`turn`), Smart
+//! Turn's log-mel (`mel`), and a stand-in for the models (`stub`), which are still to come.
 //!
 //! # Owns
 //!
@@ -81,24 +81,15 @@
 
 #![forbid(unsafe_code)]
 
-#[expect(dead_code, reason = "the binary serves the stages that listen through it later")]
-mod listen;
-#[cfg_attr(not(test), expect(dead_code, reason = "Smart Turn's engine reads it once it lands"))]
-mod mel;
-#[expect(dead_code, reason = "later speech stages consume the turn decisions and model reports")]
-mod turn;
-
 pub mod cli;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the binary connects once it has stages to serve")
-)]
 mod connect;
 #[doc(hidden)]
 pub mod fuzz_entry;
-#[cfg_attr(not(test), expect(dead_code, reason = "the binary serves the pipe through it later"))]
-mod stages;
-// The binary serves a connection through this once the transport's half lands; until then only
-// its tests use it.
-#[cfg_attr(not(test), expect(dead_code, reason = "the binary runs the pipe in a later part"))]
+mod listen;
+#[cfg_attr(not(test), expect(dead_code, reason = "Smart Turn's engine reads it once it lands"))]
+mod mel;
 mod pipe;
+mod run;
+mod stages;
+mod stub;
+mod turn;
