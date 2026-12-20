@@ -1225,6 +1225,7 @@ dependencies = [
 name = "eileen-shim"
 version = "0.0.0"
 dependencies = [
+ "eileen-contracts",
  "eileen-mcp",
  "eileen-stdx",
  "eileen-supervisor",
