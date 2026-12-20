@@ -892,6 +892,22 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   (`eileen-apps-linux::thumbnail::tests::tumbler_thumbnails_must_match_to_the_microsecond`).
   This advances BUILD.md 6.12 acceptance 2 for `RecentSources`. The four cases that broke in
   #549's run 50410927007 remain unchecked without a thumbnailer until #549 runs with this fix.
+- `wp10/pathprobe-suite-both-oses` (feature): the `PathProbe` suite's case of another host's
+  network mount, now `a_file_on_another_hosts_network_mount_is_walked_or_refused_by_os`, checks
+  the rule each stage declares (`MountRule`): walked, the file its own final path, on both Linux
+  stages, and refused on the fake, which stands in for Windows, where `WinPathProbe` (#445)
+  refuses every drive that is not a local volume. A Linux test shows that the case breaks a
+  refusing rule on a probe that walks
+  (`eileen-shell-linux::it::conformance::paths::linux::a_file_on_another_hosts_network_mount_breaks_a_rule_that_refuses_it`).
+  Findings for other packages gains CS21 (another host's network storage) and CS22 (the error
+  `link_names` and `short_path` give for a missing part, which the missing-file case still asks
+  as `NotFound`) for WP2, and point 34 for the owner, on wording WP2's proposed local-volume
+  amendment of section 2.12 for Linux too; the #445 entries say it merged, and the list of
+  `place.rs`'s Windows grammar gains `joined`, `git_dir_above`, `root_len` and `is_git_dir`.
+  LINUX.md section 5 gains each `PathProbe` method's answer on Windows and on Linux, and how
+  Windows' local-volume rule maps to Linux's mounts, with the cifs `multiuser` caveat. It
+  advances BUILD.md 6.12 acceptance 2 for `PathProbe` only so far as the suite's mount case now
+  holds for either OS's rule; no Linux verdict changes, and it closes no Still open bullet.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1013,7 +1029,13 @@ is WP10's work; each item says what it changes for WP10's files or plans:
   against a Linux working folder `/home/<user>/x` is `None`, so `Unknown`) and joins a relative
   one to the folder with `\`, and `place_one` applies `path_allow_listed` to the written path,
   after `full_path` and before `final_path`, so no Linux path reaches the probe's walk;
-  `expand` looks a variable up by its upper-case name, Windows' rule. `classify` (`paths.rs`)
+  `expand` looks a variable up by its upper-case name, Windows' rule. Three more read Windows'
+  grammar on `main` at 5a1a72e5, so a Linux path that passed those would still be `Unknown`:
+  `joined` (`place.rs:400`) writes a final path back with `\` before each missing part
+  (`/home/u/job` with `new` missing reads `/home/u/job\new`), `git_dir_above` (`:414`) fails for
+  a root that `root_len` (`:521`) reads as neither a drive's nor a volume's, as `/` is, which
+  `place_one` takes as `Unknown`, and `is_git_dir` (`:508`) asks for `{folder}\HEAD`, `objects`
+  and `refs`, which on Linux name files in the folder's parent. `classify` (`paths.rs`)
   reads the same grammar: a final path whose root is neither a drive, a share nor a volume
   (`Root::Other`, which `/` is) is `Unknown`, and a `PathScope` of Linux folders, none of them a
   drive or share path, gives every path the class of the first tier 3 list that holds one
@@ -1023,7 +1045,7 @@ is WP10's work; each item says what it changes for WP10's files or plans:
   amendment that gives the two rules theirs. Until then every path argument of a worker's
   built-in tool on Linux is `Unknown`, tier 2 and HUD only. Nothing composes a probe on
   any OS yet: `eileen-cli` builds each session's `Grounds` in `wp2/s1-live`, and `WinPathProbe`
-  is the owner's draft #445 (below).
+  is the owner's #445, merged on 2026-12-20 as 1a3cffd2 (below).
 - #416 (as f0495a1): the harness component, which runs worker sessions, with a one-line change to
   WP2's `eileen-cli` (`wiring.rs`, to `eileen_harness::unwired()`), the file whose
   `platform_components` WP10's amendment #457 changes for Linux.
@@ -1176,11 +1198,13 @@ merged, merged after it in that order (their lines above).
     and `keyfile` in `eileen-dbus-linux`. It builds on `main` at 31dca73 (head bc21bf6, whose CI
     run 50319040511 passed).
 - The owner's and Dependabot's that touch WP10's files or plans:
-  - The owner's #445 (`wp2/path-probe-win`, draft, into `main`): `PathProbe` on Windows in
-    `eileen-shell-win`, paths read for classification through a link walk. The trait in
+  - The owner's #445 (`wp2/path-probe-win`, merged on 2026-12-20 as 1a3cffd2): `PathProbe` on
+    Windows in `eileen-shell-win`, paths read for classification through a link walk. The trait in
     `eileen-platform`'s `paths.rs` is as #211 left it. It also enters a drive only when the drive
-    names a local volume, which WP2's record on its branch proposes for an amendment of section
-    2.12; what Linux refuses by mount instead is in LINUX.md section 5, under `share`.
+    names a local volume, which WP2's record proposes for an amendment of section 2.12
+    (`docs/wp/WP2-runtime.md`, under its path probe); what Linux refuses by mount instead is in
+    LINUX.md section 5, under `share`, beside each method's answer on both OSes (CS21, CS22 and
+    point 34 of Findings for other packages).
   - The owner's #119 (`wp11/gaze-proposal`, draft, into `main`) proposes `docs/GAZE.md`, and
     WP10's #120 (`wp10/gaze-webcam`, ready, into #119) folds a webcam route into it, crediting
     Aaron's prototype. Both change only `docs/GAZE.md`; BUILD.md section 6.13's amendment (#218)
@@ -1673,7 +1697,7 @@ below).
     on `eileen-dbus-linux`'s private bus, the crate's fixture machines or folders of the test's
     own, and each suite also runs on `eileen-platform`'s fake, `SecretStore`'s on that alone
     (Missing, below), where what the fakes and the traits' docs lack is WP0's or WP2's to settle
-    (CS1 to CS20, Findings for other packages):
+    (CS1 to CS22, Findings for other packages):
     - `MediaSessions` (#299, `eileen-apps-linux::it::mpris::conformance`): `LinuxMedia` keeps all
       7 cases; `FakeMediaSessions` keeps 6 and breaks one (CS1).
     - `ShellHost` (`eileen-shell-linux::it::conformance::linux`), its toasts, keep-awake and lock
@@ -1721,7 +1745,10 @@ below).
       cases that reach `handler` are kept since `wp10/path-probe-handler` serves it, over XDG
       folders of the stage's own in which it registers a file type as a desktop installs one.
       `FakePathProbe`, with Windows' paths, keeps 20, the two mount cases unchecked, since it
-      answers by the path alone.
+      answers by the path alone. Since `wp10/pathprobe-suite-both-oses` the case of another
+      host's network mount checks the rule each stage declares, walked on Linux and refused on
+      Windows (CS21), so `WinPathProbe` can keep it too; the missing-file case still asks
+      `NotFound`, which Windows answers as `Refused` (CS22).
     - `MachineIdentity` (`wp10/identity-suite`, the suite
       `tests/conformance/machine_identity.rs` with its stages
       `eileen-shell-linux::it::conformance::identity::fake` and
@@ -2188,7 +2215,18 @@ more are WP2's, whose trait and fake they are (BUILD.md section 6.4):
 On `FakePathProbe`, which reads no OS, the stage stands in for Windows and sets each answer, so a
 fake that gives back what it was set keeps those cases whatever the rules say; there they check
 the fake's two rules of form, its simulated time and its unset answers. It cannot run the mount
-cases, since it answers by the path alone and Windows reaches another host's files by a UNC path.
+cases, since it answers by the path alone; Windows reaches another host's files by a UNC path,
+which the allow-list case covers, or by a drive letter mapped to a share, which `WinPathProbe`
+refuses (CS21, below).
+
+Reading the suite beside `WinPathProbe` (#445, merged on 2026-12-20 as 1a3cffd2;
+`wp10/pathprobe-suite-both-oses`) found two more that the trait leaves to each OS, both WP2's,
+where the Windows probe would break a case written for Linux's answers:
+
+| Finding | What the suite found | Suggested |
+|---|---|---|
+| CS21 | Another host's network storage. The trait's doc keeps a probe to the allow-list "because ... opening a UNC path starts a connection with the user's credentials", and neither it nor section 2.12 says what a drive or mount that reaches another host answers. `LinuxPathProbe` walks a network file system that root mounted, within the call's deadline, and refuses one whose source names this machine and every FUSE mount a user made (LINUX.md section 5). `WinPathProbe` enters a drive only when it names a local volume and refuses every other, a drive mapped to another host's share among them, as "the drive is not a local volume" (`crates/eileen-shell-win/src/paths.rs:264-293`, `NOT_LOCAL` at `:335-337`). The mount case asked every probe to walk it | The owner settles it in the amendment of section 2.12 that WP2's record proposes (`docs/wp/WP2-runtime.md`, under its path probe: "the allow-list admits a drive path only when its drive names a local volume"), worded per OS or as point 34 below suggests. Until then each stage declares its OS's rule (`MountRule`) and the mount case checks it: `Walked` on both Linux stages, `Refused` on the fake, which lacks the mount |
+| CS22 | `link_names` ("every name of an existing file") and `short_path` ("the short (8.3) form of an existing path") do not say which error a path with a missing part answers, nor whether a path with a link on it is answered for the file it reaches. `WinPathProbe` takes only a path its walk finds unchanged and answers `Refused` ("not a final path") for a missing part, a link or a substituted drive (`exact`, `paths.rs:339-351`, which both call at `:117-140`); `LinuxPathProbe` answers `NotFound` for a missing part, as `PlatformError::NotFound` reads, and follows the links. `shortcut_target` is `Unavailable` on Windows until the shell's COM thread (`:160-166`) | The docs name the error for a missing part and say whether a link on the path is followed or refused. Until then the missing-file case asks `NotFound` of all three, as `PlatformError`'s doc reads, so a Windows stage's test asserts its break at `link_names` |
 
 The `RecentSources` suite's `thumbnail` cases (`wp10/conformance-recent-thumbnail`) found no WP10
 bug, and no case `FakeRecentSources` breaks beyond CS6: it keeps no thumbnail, so its cases that
@@ -2596,6 +2634,20 @@ follow as a WP10 amendment.
     which a LibreOffice backend can serve, or a line on each op saying it is Windows' alone, so
     that a Linux `AppHost` answers `Unavailable` with that reason. Until then no Linux `AppHost`
     is planned past LINUX.md section 4's row.
+34. **The local-volume amendment, worded for Linux too** (the owner, WP2). WP2's record proposes
+    an amendment of section 2.12 in which "the allow-list admits a drive path only when its drive
+    names a local volume" (`docs/wp/WP2-runtime.md`, under its path probe), which `WinPathProbe`
+    does since #445 and which keeps a mapped drive from starting an SMB connection. Linux has no
+    drives, and "a local volume" read on Linux would refuse every network mount, which
+    `LinuxPathProbe` walks within the call's deadline when root made it (LINUX.md section 5; CS21
+    is the suite's side). Asked of the owner, before the amendment is written: word it per OS, or
+    as the neutral rule "never open a root or mount a user can repoint without privilege, or one
+    that shows this machine's files under another name". That rule keeps Windows' refusals, a
+    drive letter being the user's own name (`DefineDosDeviceW`, `net use`) and a share of this
+    machine a second name, and Linux's, a FUSE mount a user made and a network mount of this
+    machine. Linux keeps its walks of root-mounted network storage either way; whether a cifs
+    `multiuser` mount, which reaches the server with each user's own credentials, joins the
+    refusals is LINUX.md section 5's caveat, for the same decision.
 
 ## Surprises
 
