@@ -70,7 +70,7 @@ pub(crate) enum Note {
 pub(crate) struct WindowRef(usize);
 
 impl WindowRef {
-    pub(super) fn hwnd(self) -> HWND {
+    pub(super) const fn hwnd(self) -> HWND {
         HWND(ptr::with_exposed_provenance_mut::<c_void>(self.0))
     }
 }

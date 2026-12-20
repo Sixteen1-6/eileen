@@ -118,19 +118,15 @@ impl ShellThread {
                 (Err(PlatformError::Unavailable { what: "the shell thread" }), true)
             }
             Err(RecvTimeoutError::Timeout) => {
-                let mut gone = abandoned.lock().unwrap_or_else(PoisonError::into_inner);
                 // The thread answers only while it holds this lock, so its answer is either
                 // here now or never sent: a thread that would run with nobody to stop it
                 // sees `gone` and ends instead.
-                match started.try_recv() {
-                    Ok(answer) => (answer, true),
-                    Err(_empty) => {
-                        *gone = true;
-                        let late =
-                            PlatformError::DeadlineExceeded { call: "the shell thread's start" };
-                        (Err(late), false)
-                    }
-                }
+                let mut gone = abandoned.lock().unwrap_or_else(PoisonError::into_inner);
+                let last = started.try_recv();
+                *gone = last.is_err();
+                drop(gone);
+                let late = PlatformError::DeadlineExceeded { call: "the shell thread's start" };
+                last.map_or((Err(late), false), |answer| (answer, true))
             }
         };
         match answer {
@@ -177,7 +173,7 @@ impl Drop for ShellThread {
         // deadline (held in a sink that blocks, say) is left behind rather than holding the
         // caller.
         let done = self.done.get_mut().unwrap_or_else(PoisonError::into_inner);
-        if let Err(RecvTimeoutError::Disconnected) = done.recv_timeout(ANSWER_WITHIN)
+        if done.recv_timeout(ANSWER_WITHIN) == Err(RecvTimeoutError::Disconnected)
             && let Some(thread) = self.thread.take()
         {
             // A panic on the shell thread has been reported by the panic hook already.
@@ -434,17 +430,14 @@ fn build_menu(items: &[TrayItem]) -> Result<(Menu, Vec<Row>), PlatformError> {
     let mut rows = Vec::with_capacity(items.len());
     for item in items {
         let id = item.id.as_str();
-        let row = match item.checked {
-            Some(checked) => {
-                let check = CheckMenuItem::with_id(id, &item.label, true, checked, None);
-                menu.append(&check).map_err(|e| tray_error(&e))?;
-                Row::Check(check)
-            }
-            None => {
-                let plain = MenuItem::with_id(id, &item.label, true, None);
-                menu.append(&plain).map_err(|e| tray_error(&e))?;
-                Row::Plain(plain)
-            }
+        let row = if let Some(checked) = item.checked {
+            let check = CheckMenuItem::with_id(id, &item.label, true, checked, None);
+            menu.append(&check).map_err(|e| tray_error(&e))?;
+            Row::Check(check)
+        } else {
+            let plain = MenuItem::with_id(id, &item.label, true, None);
+            menu.append(&plain).map_err(|e| tray_error(&e))?;
+            Row::Plain(plain)
         };
         rows.push(row);
     }
