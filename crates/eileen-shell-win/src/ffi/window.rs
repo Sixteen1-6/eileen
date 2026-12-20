@@ -243,6 +243,9 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
+#[cfg(test)]
+mod replay;
+
 /// What the tests do to the shell as another process could: post to its windows, inject keys
 /// and own a hotkey.
 #[cfg(test)]
