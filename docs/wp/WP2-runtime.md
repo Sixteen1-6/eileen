@@ -449,8 +449,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   buttons and the desktop server's "the user's hands always win") read a touchpad; the edge that
   vouches is any device's since the menu opened, not one known to be on the menu, so a process of
   the same user that posts a menu command within 50 ms of the real click that dismisses the menu is
-  read as physical, the window section 2.9's hotkey check has; whether Windows takes a Raw Input
-  handle that another process kept and posts again is not known; and the 50 ms runs from the input
+  read as physical; a Raw Input handle of another process is no way around the check (measured in
+  `wp2/shell-hotkey`'s entry below); and the 50 ms runs from the input
   to the menu's posted command, so a shell thread held up longer than that (a busy or paging PC)
   turns a real click into a mute, which the manual check below should look for. The shell names no
   trace events yet. Unit tests cover what counts as a physical click; on a real desktop, one posts
@@ -459,6 +459,54 @@ Every pull request also meets the rules section 6.1 sets for every package.
   click's Raw Input arrives with a device handle and within the 50 ms, which needs a hand on a
   mouse. It is a manual check for `wp2/s1-live`'s run on the owner's PC (click Mute, then click it
   again: the second click must unmute).
+- `wp2/shell-hotkey` (feature, the second half of W1 order item 12): the mute hotkey.
+  `WinShell::register_hotkey(chord, MUTE_HOTKEY)` reads the chord with `eileen_platform::chord`,
+  refuses one that is only modifiers, has none, or would take a typing key from every app, and calls
+  `RegisterHotKey` on the shell thread's window, with holding the chord down counted as one press. A
+  new chord is registered before the old one is given back, so a chord another app has leaves the
+  user the hotkey they had, with a typed refusal. A press is reported through `on_input` as
+  `ToggleMute` when Windows says a keyboard caused the hotkey's message
+  (`GetCurrentInputMessageSource`) while Raw Input saw a device hold each of the chord's modifiers,
+  and otherwise as `SetMute(true)`. The modifiers are judged at the message's own time, so a tap let
+  go before the thread reads it still counts, and one counts as held for at most 2 s, because the
+  lock screen or a keyboard hook can hide a release. An injected release forgets the press, since
+  its sender chooses its time stamp, and when a flood of input is still waiting after 1,024 messages the press only mutes. The Raw Input module compares each key's code with the chord's
+  modifiers and drops any other key at once, the chord's own included; what is kept is when a device
+  last pressed and released each modifier (check 25), and the keyboard is watched only while a
+  hotkey is registered. `RegisterHotKey` is called through `windows` and not through global-hotkey
+  0.9.0, for the reasons in the tray's entry above; `amend/mute-hotkey-direct` takes that crate out
+  of section 4.1 and gives section 2.9 this check. A mute nobody vouched for, from the tray or the
+  hotkey, makes the user's next toggle a mute too, if they made it before that mute was judged or
+  within 1 s after, so a program that mutes as they reach for the hotkey cannot turn their own press
+  into an unmute.
+  - **Measured** on the Windows runners (`wp2/input-replay`, #592, closed once read). Windows puts
+    `WM_HOTKEY` at the head of the thread's queue, so the thread reads the waiting Raw Input before
+    it judges the press. A registered hotkey's key press reaches nobody else: Raw Input gives the
+    modifiers' presses and every release, but never the chord's own key going down, nor its repeats,
+    so section 2.9's first check, a device's press of that key within 50 ms, could never pass. The
+    message of a chord injected with `SendInput` has the source "keyboard, injected". Another
+    process's Raw Input handle cannot be read here, even while that process still holds the message,
+    so a message it posts to this window is no edge at all, for the click check too.
+  - **Tests** on a real desktop inject a chord no keyboard has, or post its message: it only mutes;
+    it toggles when the test counts injected keys as a device's, which shows that Windows' order,
+    times and sources let a real press through; and a message posted or sent just after such a press,
+    with the modifiers still down, only mutes, since it has no source.
+  - **Still open.** Windows counts as hardware what a program with UI access injects; such a program
+    is signed and was installed by an administrator, and Raw Input still names no device for the
+    modifiers it presses. A program with a keyboard hook that swallows the release of Ctrl and Alt
+    and puts nothing in its place leaves them counted as held for up to 2 s, with the keys visibly
+    stuck. Some real presses only mute: one after holding the modifiers for more than 2 s, one whose
+    modifiers a key remapper injects, and one tapped a key at a time with Sticky Keys on, when the
+    modifiers are up again before the key is pressed. For someone who cannot use a mouse that leaves no way to unmute, so
+    the settings window needs one before release; a program can switch Sticky Keys on, so the shell
+    cannot simply trust it. While a window running as administrator has the focus, Raw Input may not
+    reach Eileen, and then the hotkey only mutes. An app that takes the keyboard with
+    `RIDEV_NOHOTKEYS` keeps every app's hotkeys from firing. The other hotkeys (report, approve,
+    deny, hands off) answer `Unavailable`, and `wp2/s1-live` names the id each has across the shells
+    when it wires them. On layouts where AltGr sends Ctrl and Alt, AltGr+M presses the default
+    chord, as it does for every app that registers one. Not checked by any test: that a real key
+    press has the source "keyboard, hardware", which is part of `wp2/s1-live`'s manual check; if it
+    had not, the hotkey would only ever mute.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (#178, merged).
@@ -1162,6 +1210,29 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **Better there.** Threadlines does not decide on an input that names no device: it asks a
     low-level hook, whose flags say whether the input was injected, since a precision touchpad
     names none either. That is the base of the amendment named above.
+- The mute hotkey (`wp2/shell-hotkey`), after reading how other projects register one and tell a
+  device's press from a program's:
+  - **Read.** azul's
+    ([windows.rs](https://github.com/fschutt/azul/blob/7b9f1869b5a6f538c5c1d75d7b1b815052a8d142/dll/src/desktop/global_hotkey/windows.rs),
+    MIT), espanso's
+    ([native.cpp](https://github.com/espanso/espanso/blob/67c06647ed818779f23c2e68c2a91db2b9acf9a4/espanso-detect/src/win32/native.cpp),
+    GPL-3.0), row-bot's
+    ([voice_hotkey.py](https://github.com/siddsachar/row-bot/blob/0e7fd357/src/row_bot/voice_hotkey.py),
+    Apache-2.0), NoMercy's
+    ([Watchdog.cpp](https://github.com/NoMercy-ac/NoMercy/blob/601ab74cb3db9b42f295cbfb709a9a359806bc01/source/Core/EngineR3/SelfProtection/Watchdog.cpp),
+    MIT) and Microsoft's own sample
+    ([InputSource.cpp](https://github.com/microsoft/Windows-classic-samples/blob/434f6002bdf9cf9829406c3ff2b33387982d6168/Samples/IdentifyInputSource/cpp/InputSource.cpp)).
+    Ideas only; no code was copied.
+  - **The same.** azul and espanso call `RegisterHotKey` on a window of their own thread. From azul:
+    holding the chord is one press, and a chord another app has is told apart from any other
+    failure. From Microsoft's sample and NoMercy: Windows can be asked what caused the message being
+    handled.
+  - **Better here.** azul acts on a press whoever made it, espanso only passes on whether a key had a
+    device, and row-bot polls the key's state, which a program sets as well as a hand does. The
+    sample and NoMercy ask only about typed keys and clicks; that a hotkey's message has a source
+    too is measured here, and nobody found documents it. Here the press must be a keyboard's, key
+    and modifiers, so a program that holds Ctrl and Alt by injection cannot wait for the user to
+    type an M. Any other press still mutes.
 - The console view (`wp2/driver-loop`), by the narrowest reading of section 3.5's "what is
   heard, what Eileen says and the jobs, one line each":
   - It lives in `eileen_runtime::console`, beside `run`, which the runtime implements;

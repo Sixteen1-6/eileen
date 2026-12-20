@@ -715,6 +715,13 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `turn::tests::a_clause_with_no_sound_never_holds_the_floor`, the three after it,
   `tests::a_reply_whose_last_clause_has_no_sound_still_ends` and
   `tests::life::words_with_no_sound_go_before_the_rest_of_the_reply_on_the_hud`.
+- "Go on" ends the reply in flight only when there is something to play instead, the rest of one
+  that was stopped (BUILD.md section 1, E9: "after a real interruption"). Said while Eileen is
+  speaking, pausing or still thinking with no such rest, it lets that reply finish. Before
+  `wp1/go-on-keeps-answer` it interrupted the brain first, so the words already synthesized
+  played on and the rest of the answer never came. Two cases still lose part of an answer: "go
+  on" while a call or a mute has moved a streaming answer to the HUD, which drops what is there;
+  and a "go on" that begins with the name and is slow to be recognized, since a partial that has the name but not yet "go on" stops Eileen at the 600 ms decision. Tests: the four `go_on` tests of `tests::barge_in`.
 - While speech is down announcements wait in their bounded queue, as they do while muted,
   rather than going to the HUD; a reply goes to the HUD because the user is waiting for it.
 - Simulator invariant 8 bounds each restart to 1 to 60 s after the child went down (its kill or
