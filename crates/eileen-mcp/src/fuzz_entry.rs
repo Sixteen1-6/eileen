@@ -3,10 +3,12 @@
 //! [`dispatch_line`] in `it::fuzz_corpus`. Only a broken invariant returns `Err`. The other two
 //! entries stay stubs until WP2 builds their parsers.
 
+use std::num::NonZeroUsize;
+
 use eileen_contracts::ids::MonoTime;
 use eileen_contracts::tools::{DispatcherLine, ResultLine, ShimLine, Welcome};
 use serde::Serialize;
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::Value;
 
 use crate::bridge::{Bridge, Limits, Out};
@@ -25,7 +27,11 @@ pub fn mcp_handshake(data: &[u8]) -> Result<(), &'static str> {
         for piped in [false, true] {
             let mut session = Session::default();
             if piped {
-                session.bridge.welcomed(Welcome { tools: Vec::new() }, &mut session.out);
+                session.bridge.welcomed(
+                    MonoTime(0),
+                    Welcome { tools: Vec::new() },
+                    &mut session.out,
+                );
             }
             session.bridge.client(MonoTime(0), line, &mut session.out);
             let replies = session.end();
@@ -46,10 +52,9 @@ struct Session {
 }
 
 impl Session {
-    /// Every line for the client, once the pipe and all waiting are over.
+    /// Every line for the client, once all waiting is over.
     fn end(mut self) -> Vec<String> {
         self.bridge.expire(MonoTime(u64::MAX), &mut self.out);
-        self.bridge.lost(&mut self.out);
         let to_client = |out| if let Out::Client(line) = out { Some(line) } else { None };
         self.out.into_iter().filter_map(to_client).collect()
     }
@@ -58,7 +63,7 @@ impl Session {
 /// Plays `lines` as one session, whose pipe comes and goes and whose dispatcher answers every
 /// other call. Every request gets one reply, unless it was cancelled.
 fn check_session(lines: &[&str]) -> Result<(), &'static str> {
-    let limits = Limits { held: 2, ..Limits::default() };
+    let limits = Limits { held: 2, sent: NonZeroUsize::MIN, ..Limits::default() };
     let mut session = Session { bridge: Bridge::new(limits), out: Vec::new() };
     let (mut asked, mut cancels) = (0_usize, false);
     for (second, line) in (0_u64..).zip(lines) {
@@ -71,13 +76,13 @@ fn check_session(lines: &[&str]) -> Result<(), &'static str> {
         session.bridge.expire(now, &mut out);
         session.bridge.client(now, line, &mut out);
         match second % 7 {
-            1 => session.bridge.welcomed(Welcome { tools: Vec::new() }, &mut out),
+            1 => session.bridge.welcomed(now, Welcome { tools: Vec::new() }, &mut out),
             5 => session.bridge.lost(&mut out),
             _ => {}
         }
         for id in out.iter().filter_map(numbered).filter(|id| id % 2 == 0) {
             let result = ResultLine { id, content: Vec::new(), is_error: false };
-            session.bridge.answered(result, &mut session.out);
+            session.bridge.answered(now, result, &mut session.out);
         }
         session.out.append(&mut out);
     }
@@ -123,6 +128,9 @@ fn check_reply(line: &str, answer: Option<&str>) -> Result<(), &'static str> {
     }
     let reply =
         serde_json::from_str::<Value>(text).map_err(|_| "a handshake reply was not JSON")?;
+    if parsed.is_err() {
+        return check_unread(line, &reply);
+    }
     // An explicit null is a request id. A malformed id forces an error with a null id
     // before the method matters (JSON-RPC 2.0 sections 4 and 5).
     let request_id = id.filter(|id| id.is_string() || id.is_number() || id.is_null());
@@ -138,7 +146,6 @@ fn check_reply(line: &str, answer: Option<&str>) -> Result<(), &'static str> {
     // The CLI falls back to initialize only on method-not-found for server/discover.
     let code = reply.pointer("/error/code").and_then(Value::as_i64);
     let valid = match (method, request_id) {
-        (None, _) if parsed.is_err() => code == Some(-32_700),
         (None, _) | (_, None) => code == Some(-32_600),
         (Some("initialize"), _) => {
             reply.pointer("/result/protocolVersion").and_then(Value::as_str)
@@ -162,6 +169,19 @@ fn check_reply(line: &str, answer: Option<&str>) -> Result<(), &'static str> {
         (Some(_), _) => code == Some(-32_601),
     };
     if valid { Ok(()) } else { Err("the shim returned the wrong handshake result or error code") }
+}
+
+/// The reply to a line that could not be read: an invalid request under its own id when the line
+/// is JSON that holds one, else a parse error under none.
+fn check_unread(line: &str, reply: &Value) -> Result<(), &'static str> {
+    let code = reply.pointer("/error/code").and_then(Value::as_i64);
+    let is_json = serde_json::from_str::<IgnoredAny>(line).is_ok();
+    let valid = match reply.get("id") {
+        Some(Value::Null) => code == Some(-32_700),
+        Some(Value::String(_) | Value::Number(_)) => is_json && code == Some(-32_600),
+        _ => false,
+    };
+    if valid { Ok(()) } else { Err("a line that could not be read got the wrong error") }
 }
 
 /// One JSON-RPC message from a sidecar. The stub accepts every input.

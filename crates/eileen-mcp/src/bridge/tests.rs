@@ -1,6 +1,7 @@
 //! The bridge played by hand: the test is both the claude CLI and the dispatcher, and moves the
 //! time itself.
 
+use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use eileen_contracts::core_io::{Content, Rung};
@@ -11,10 +12,15 @@ use eileen_contracts::tools::{
 };
 use serde_json::{Value, json};
 
-use super::{Bridge, Limits, MAY_HAVE_RUN, NOT_REACHED, Out};
+use super::{Bridge, LATE, LOST, Limits, NOT_MADE, Out};
 
-const LIMITS: Limits =
-    Limits { list_within: Duration::from_secs(10), call_within: Duration::from_secs(5), held: 3 };
+const LIMITS: Limits = Limits {
+    list_within: Duration::from_secs(10),
+    call_within: Duration::from_secs(5),
+    grace: Duration::from_secs(20),
+    sent: NonZeroUsize::new(2).unwrap(),
+    held: 3,
+};
 
 const fn at(seconds: u64) -> MonoTime {
     MonoTime(seconds * 1_000_000_000)
@@ -64,7 +70,7 @@ impl Rig {
     /// One whose pipe is up, with `names` as its tools.
     fn up(names: &[&str]) -> Self {
         let mut rig = Self::new();
-        rig.bridge.welcomed(welcome(names), &mut rig.out);
+        rig.bridge.welcomed(at(0), welcome(names), &mut rig.out);
         assert!(rig.out.is_empty(), "a welcome alone says nothing to the client");
         rig
     }
@@ -88,7 +94,7 @@ impl Rig {
     fn answer(&mut self, number: u64, text: &str) {
         let content = vec![Content::Text(Untrusted::new(text.to_owned()))];
         let result = ResultLine { id: number, content, is_error: false };
-        self.bridge.answered(result, &mut self.out);
+        self.bridge.answered(at(0), result, &mut self.out);
     }
 
     /// The lines for the client since the last look, when there are no others.
@@ -150,7 +156,7 @@ fn the_handshake_needs_no_pipe() {
 fn a_tool_is_shown_with_its_schema_and_whether_it_only_reads() {
     let mut rig = Rig::new();
     let tools = vec![tool("jobs_status", true), tool("jobs_dispatch", false)];
-    rig.bridge.welcomed(Welcome { tools }, &mut rig.out);
+    rig.bridge.welcomed(at(0), Welcome { tools }, &mut rig.out);
     rig.list(at(0), 1);
     let shown = |name: &str, read_only: bool| {
         json!({"name": name, "description": format!("{name}, for a test"),
@@ -168,7 +174,7 @@ fn a_list_waits_for_the_welcome() {
     assert_eq!(rig.bridge.deadline(), Some(at(11)));
     rig.bridge.expire(at(10), &mut rig.out);
     assert!(rig.out.is_empty(), "still held");
-    rig.bridge.welcomed(welcome(&["jobs_status"]), &mut rig.out);
+    rig.bridge.welcomed(at(10), welcome(&["jobs_status"]), &mut rig.out);
     assert_eq!(listed(&rig.to_client(), 1), ["jobs_status"]);
     assert_eq!(rig.bridge.deadline(), None);
 }
@@ -179,7 +185,7 @@ fn a_list_given_up_on_is_empty_and_put_right_by_the_welcome() {
     rig.list(at(0), 1);
     rig.bridge.expire(at(10), &mut rig.out);
     assert!(listed(&rig.to_client(), 1).is_empty());
-    rig.bridge.welcomed(welcome(&["jobs_status"]), &mut rig.out);
+    rig.bridge.welcomed(at(10), welcome(&["jobs_status"]), &mut rig.out);
     let changed = json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"});
     assert_eq!(rig.to_client(), [changed]);
     rig.list(at(11), 2);
@@ -197,7 +203,7 @@ fn a_new_pipe_says_the_list_changed_only_when_it_did() {
         rig.bridge.lost(&mut rig.out);
         rig.list(at(1), 2);
         assert_eq!(rig.to_client().len(), 1, "the list known is given while the pipe is down");
-        rig.bridge.welcomed(welcome(names), &mut rig.out);
+        rig.bridge.welcomed(at(1), welcome(names), &mut rig.out);
         assert_eq!(!rig.to_client().is_empty(), told, "{names:?}");
         rig.list(at(2), 3);
         assert_eq!(listed(&rig.to_client(), 3), names);
@@ -229,7 +235,7 @@ fn an_image_and_a_failure_reach_the_client_as_mcp_has_them() {
     let _call = rig.to_dispatcher();
     let image = Content::Image { mime: "image/jpeg".to_owned(), base64: "AAAA".to_owned() };
     let result = ResultLine { id: 1, content: vec![image], is_error: true };
-    rig.bridge.answered(result, &mut rig.out);
+    rig.bridge.answered(at(0), result, &mut rig.out);
     let image = json!({"type": "image", "data": "AAAA", "mimeType": "image/jpeg"});
     assert_eq!(rig.to_client()[0]["result"], json!({"content": [image], "isError": true}));
 }
@@ -267,12 +273,12 @@ fn calls_wait_for_the_pipe_in_order_then_give_up() {
     rig.list(at(1), 3);
     assert!(rig.out.is_empty(), "held");
     rig.call(at(2), "d", "jobs_status");
-    assert_eq!(rig.to_client(), [refused("d", NOT_REACHED)], "no room for a fourth");
+    assert_eq!(rig.to_client(), [refused("d", NOT_MADE)], "no room for a fourth");
     assert_eq!(rig.bridge.deadline(), Some(at(5)));
     rig.bridge.expire(at(5), &mut rig.out);
-    assert_eq!(rig.to_client(), [refused("a", NOT_REACHED)], "only the first has waited enough");
+    assert_eq!(rig.to_client(), [refused("a", NOT_MADE)], "only the first has waited enough");
 
-    rig.bridge.welcomed(welcome(&["jobs_status"]), &mut rig.out);
+    rig.bridge.welcomed(at(5), welcome(&["jobs_status"]), &mut rig.out);
     let Out::Dispatcher(ShimLine::Call(call)) = rig.out.remove(0) else { panic!("not b's call") };
     assert_eq!(call.args, Untrusted::new(json!({"of": "b"})));
     assert_eq!(listed(&rig.to_client(), 3), ["jobs_status"]);
@@ -287,17 +293,72 @@ fn a_lost_pipe_answers_what_was_sent_and_never_sends_it_again() {
     rig.answer(1, "done");
     let _answer = rig.to_client();
     rig.bridge.lost(&mut rig.out);
-    assert_eq!(rig.to_client(), [refused("b", MAY_HAVE_RUN)]);
+    assert_eq!(rig.to_client(), [refused("b", LOST)]);
     rig.bridge.lost(&mut rig.out);
     assert!(rig.out.is_empty(), "said once");
 
     rig.call(at(1), "c", "jobs_dispatch");
-    rig.bridge.welcomed(welcome(&["jobs_dispatch"]), &mut rig.out);
+    rig.bridge.welcomed(at(1), welcome(&["jobs_dispatch"]), &mut rig.out);
     let calls = rig.to_dispatcher();
     assert_eq!(calls.len(), 1, "only the call made since");
     assert_eq!(calls[0].id, 3, "under a number no earlier pipe had");
     rig.answer(2, "late");
     assert!(rig.out.is_empty(), "an earlier pipe's answer is nobody's");
+}
+
+#[test]
+fn a_call_held_past_its_time_is_not_sent_by_a_late_welcome() {
+    let mut rig = Rig::new();
+    rig.call(at(0), "a", "jobs_dispatch");
+    rig.bridge.welcomed(at(5), welcome(&["jobs_dispatch"]), &mut rig.out);
+    assert_eq!(rig.to_client(), [refused("a", NOT_MADE)]);
+}
+
+#[test]
+fn a_lost_pipe_takes_back_the_lines_not_yet_written() {
+    let mut rig = Rig::up(&["jobs_dispatch"]);
+    rig.call(at(0), "a", "jobs_dispatch");
+    rig.bridge.lost(&mut rig.out);
+    assert_eq!(rig.to_client(), [refused("a", LOST)], "and no line for the next pipe");
+}
+
+#[test]
+fn calls_past_the_dispatcher_s_room_wait_for_an_answer() {
+    let mut rig = Rig::up(&["jobs_status"]);
+    let ids = |calls: &[CallLine]| calls.iter().map(|call| call.id).collect::<Vec<_>>();
+    for id in ["a", "b", "c", "d"] {
+        rig.call(at(0), id, "jobs_status");
+    }
+    assert_eq!(ids(&rig.to_dispatcher()), [1, 2], "two at once");
+    rig.client(
+        at(0),
+        &json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+            "params": {"requestId": "b"}}),
+    );
+    assert!(rig.out.is_empty(), "a cancelled call keeps its place, since it still runs");
+    rig.answer(2, "done");
+    let calls = rig.to_dispatcher();
+    assert_eq!(calls[0].args, Untrusted::new(json!({"of": "c"})), "the first that waited");
+    assert_eq!(ids(&calls), [3]);
+    rig.bridge.expire(at(5), &mut rig.out);
+    assert_eq!(rig.to_client(), [refused("d", NOT_MADE)], "with a pipe too, not for ever");
+}
+
+#[test]
+fn a_sent_call_has_its_tool_s_time_and_the_grace_then_is_given_up() {
+    let mut rig = Rig::up(&["jobs_dispatch"]);
+    rig.call(at(1), "a", "jobs_dispatch");
+    rig.call(at(1), "b", "no_such_tool");
+    let _calls = rig.to_dispatcher();
+    assert_eq!(rig.bridge.deadline(), Some(at(21)), "a tool with no time of its own");
+    rig.bridge.expire(at(21), &mut rig.out);
+    assert_eq!(rig.to_client(), [refused("b", LATE)]);
+    assert_eq!(rig.bridge.deadline(), Some(at(22)), "the second the tool declares");
+    rig.bridge.expire(at(22), &mut rig.out);
+    assert_eq!(rig.to_client(), [refused("a", LATE)]);
+    rig.answer(1, "done");
+    assert!(rig.out.is_empty(), "said once");
+    assert_eq!(rig.bridge.deadline(), None);
 }
 
 #[test]
@@ -317,7 +378,7 @@ fn a_cancelled_call_gets_no_answer() {
     rig.call(at(1), "b", "jobs_status");
     rig.client(at(1), &cancel("b"));
     assert_eq!(rig.bridge.deadline(), None);
-    rig.bridge.welcomed(welcome(&["jobs_status"]), &mut rig.out);
+    rig.bridge.welcomed(at(1), welcome(&["jobs_status"]), &mut rig.out);
     assert!(rig.out.is_empty(), "and never sent");
 }
 

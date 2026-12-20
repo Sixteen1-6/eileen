@@ -8,14 +8,16 @@
 //!   then gets an empty list. Whenever a welcome brings other tools than the client was last
 //!   given, the client is told that the list changed, so it asks again.
 //! - **Calls.** Each goes to the dispatcher under a number of the bridge's own, and its result
-//!   comes back under the client's id. With no pipe it waits up to [`Limits::call_within`] for
-//!   one, then gets an error result.
+//!   comes back under the client's id. With no pipe, or while [`Limits::sent`] others are
+//!   unanswered, it waits up to [`Limits::call_within`], then gets an error result. Once sent it
+//!   has the time its tool declares and [`Limits::grace`] more, then gets one too.
 //! - **A lost pipe.** Every call already sent gets an error result at once, saying that it may
 //!   have run. It is never sent again: a call can have an effect, and only the caller can look.
-//! - **Cancelled calls** are forgotten, so the client gets nothing more for them. The dispatcher
-//!   has no line for it, so a call already sent still runs.
+//! - **Cancelled calls** get no reply. The dispatcher has no line for it, so one already sent
+//!   still runs, and keeps its place until it ends.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use eileen_contracts::core_io::Content;
@@ -25,14 +27,20 @@ use serde_json::{Map, Value, json};
 
 use crate::handshake::{self, INVALID_PARAMS, failure, success};
 
-/// How long and how many requests a [`Bridge`] holds while it has no pipe.
+/// How many requests a [`Bridge`] holds and sends, and for how long.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     /// How long `tools/list` waits for the first welcome, well inside the CLI's own wait for a
     /// server to start (`MCP_TIMEOUT`, 30 s).
     pub list_within: Duration,
-    /// How long a call waits for a pipe.
+    /// How long a call waits to be sent.
     pub call_within: Duration,
+    /// How long a sent call may go unanswered past the time its tool declares. The dispatcher
+    /// answers within that time, so this only ends a call it lost.
+    pub grace: Duration,
+    /// The most calls sent and unanswered at once: what the dispatcher takes from one
+    /// connection before it answers that it is busy.
+    pub sent: NonZeroUsize,
     /// The most requests held at once; one more is answered as if its time had passed.
     pub held: usize,
 }
@@ -42,6 +50,8 @@ impl Default for Limits {
         Self {
             list_within: Duration::from_secs(10),
             call_within: Duration::from_secs(10),
+            grace: Duration::from_secs(30),
+            sent: const { NonZeroUsize::new(32).expect("32 is not zero") },
             held: 64,
         }
     }
@@ -56,7 +66,7 @@ pub enum Out {
     Dispatcher(ShimLine),
 }
 
-/// A request waiting for a pipe.
+/// A request waiting for a pipe, or for a call before it to be answered.
 struct Held {
     id: Value,
     ask: Ask,
@@ -75,6 +85,13 @@ struct Call {
     meta: CallMeta,
 }
 
+/// A call the dispatcher has not answered.
+struct Sent {
+    /// The client's id for it, `None` once the client wants no reply.
+    id: Option<Value>,
+    until: MonoTime,
+}
+
 /// The shim's state between its two ends.
 #[derive(Default)]
 pub struct Bridge {
@@ -86,8 +103,8 @@ pub struct Bridge {
     /// Whether the dispatcher has welcomed the pipe now open.
     up: bool,
     held: VecDeque<Held>,
-    /// The calls the dispatcher has not answered, each with the client's id for it.
-    sent: BTreeMap<u64, Value>,
+    /// The calls the dispatcher has not answered, by the bridge's number.
+    sent: BTreeMap<u64, Sent>,
     /// The number of the last call sent. It goes on from one pipe to the next, so no result
     /// can be taken for another call's.
     last: u64,
@@ -136,81 +153,110 @@ impl Bridge {
             (Some("notifications/cancelled"), None) => {
                 if let Some(id) = message.pointer("/params/requestId") {
                     self.held.retain(|held| held.id != *id);
-                    self.sent.retain(|_, of| of != id);
+                    for sent in self.sent.values_mut().filter(|sent| sent.id.as_ref() == Some(id)) {
+                        sent.id = None;
+                    }
                 }
             }
             _ => out.extend(handshake::answer(&message).map(Out::Client)),
         }
     }
 
-    /// The dispatcher welcomed the pipe: everything held goes out, in the order it came.
-    pub fn welcomed(&mut self, welcome: Welcome, out: &mut Vec<Out>) {
+    /// The dispatcher welcomed the pipe: what is held goes out, in the order it came.
+    pub fn welcomed(&mut self, now: MonoTime, welcome: Welcome, out: &mut Vec<Out>) {
         self.up = true;
         self.tools = Some(welcome.tools);
-        for Held { id, ask, .. } in std::mem::take(&mut self.held) {
-            self.pass(id, ask, out);
-        }
+        self.release(now, out);
         if self.given.is_some() && self.given != self.tools {
             let changed = json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" });
             out.push(Out::Client(changed.to_string()));
         }
     }
 
-    /// The dispatcher answered a call. A number nobody waits for is a cancelled call's.
-    pub fn answered(&mut self, result: ResultLine, out: &mut Vec<Out>) {
+    /// The dispatcher answered a call, or the shim does in its place, when the call has no line
+    /// short enough to send. A number nobody waits for is a call's whose time had passed.
+    pub fn answered(&mut self, now: MonoTime, result: ResultLine, out: &mut Vec<Out>) {
         let ResultLine { id, content, is_error } = result;
-        if let Some(id) = self.sent.remove(&id) {
+        if let Some(Sent { id: Some(id), .. }) = self.sent.remove(&id) {
             out.push(Out::Client(called(&id, &content, is_error)));
         }
+        self.release(now, out);
     }
 
-    /// The pipe is gone, or none could be opened.
+    /// The pipe is gone, or none could be opened. Every line for the dispatcher that is not
+    /// written yet, in `out` or queued by the shim, has to be dropped: its call is answered as
+    /// one that may have run, so on the next pipe it could run twice.
     pub fn lost(&mut self, out: &mut Vec<Out>) {
         self.up = false;
-        for id in std::mem::take(&mut self.sent).into_values() {
-            out.push(Out::Client(failed(&id, MAY_HAVE_RUN)));
+        out.retain(|out| matches!(out, Out::Client(_)));
+        for sent in std::mem::take(&mut self.sent).into_values() {
+            out.extend(sent.id.map(|id| Out::Client(failed(&id, LOST))));
         }
     }
 
     /// When [`Bridge::expire`] next has something to do.
     #[must_use]
     pub fn deadline(&self) -> Option<MonoTime> {
-        self.held.iter().map(|held| held.until).min()
+        let held = self.held.iter().map(|held| held.until);
+        held.chain(self.sent.values().map(|sent| sent.until)).min()
     }
 
-    /// Answers every request that has waited its time for a pipe.
+    /// Answers every request whose time has passed, then sends what that made room for.
     pub fn expire(&mut self, now: MonoTime, out: &mut Vec<Out>) {
+        self.release(now, out);
+    }
+
+    /// Answers what has waited its time, then passes on what was held while there is a pipe with
+    /// room, in the order it came.
+    fn release(&mut self, now: MonoTime, out: &mut Vec<Out>) {
+        let late = self.sent.extract_if(.., |_, sent| sent.until <= now);
+        out.extend(late.filter_map(|(_, sent)| sent.id.map(|id| Out::Client(failed(&id, LATE)))));
         for held in std::mem::take(&mut self.held) {
-            if held.until > now {
-                self.held.push_back(held);
-            } else {
+            if held.until <= now {
                 self.give_up(&held.id, &held.ask, out);
+            } else if self.passes(&held.ask) {
+                self.pass(now, held.id, held.ask, out);
+            } else {
+                self.held.push_back(held);
             }
         }
     }
 
-    /// Passes a request on, or holds it until there is a pipe. `tools/list` needs none once a
-    /// welcome has named the tools.
+    /// Whether `ask` can be passed on now. `tools/list` needs no pipe once a welcome has named
+    /// the tools.
+    fn passes(&self, ask: &Ask) -> bool {
+        match ask {
+            Ask::List => self.tools.is_some(),
+            Ask::Call(_) => self.up && self.sent.len() < self.limits.sent.get(),
+        }
+    }
+
+    /// Passes a request on, or holds it until it can be.
     fn ask(&mut self, now: MonoTime, id: Value, ask: Ask, out: &mut Vec<Out>) {
-        let within = match ask {
-            Ask::List if self.tools.is_some() => return self.pass(id, ask, out),
-            Ask::List => self.limits.list_within,
-            Ask::Call(_) if self.up => return self.pass(id, ask, out),
-            Ask::Call(_) => self.limits.call_within,
-        };
+        // A call waits behind those already held, so calls go out in the order they came.
+        let first = matches!(ask, Ask::List) || self.held.is_empty();
+        if first && self.passes(&ask) {
+            return self.pass(now, id, ask, out);
+        }
         if self.held.len() >= self.limits.held {
             return self.give_up(&id, &ask, out);
         }
-        let within = u64::try_from(within.as_nanos()).unwrap_or(u64::MAX);
-        self.held.push_back(Held { id, ask, until: MonoTime(now.0.saturating_add(within)) });
+        let within = match ask {
+            Ask::List => self.limits.list_within,
+            Ask::Call(_) => self.limits.call_within,
+        };
+        self.held.push_back(Held { id, ask, until: after(now, within) });
     }
 
-    fn pass(&mut self, id: Value, ask: Ask, out: &mut Vec<Out>) {
+    fn pass(&mut self, now: MonoTime, id: Value, ask: Ask, out: &mut Vec<Out>) {
         match ask {
             Ask::List => self.list(&id, out),
             Ask::Call(Call { tool, args, meta }) => {
                 self.last = self.last.wrapping_add(1);
-                self.sent.insert(self.last, id);
+                let declared = self.tools.iter().flatten().find(|spec| spec.name == tool);
+                let takes = declared.map_or(0, |spec| u64::from(spec.timeout_ms));
+                let within = self.limits.grace.saturating_add(Duration::from_millis(takes));
+                self.sent.insert(self.last, Sent { id: Some(id), until: after(now, within) });
                 let args = Untrusted::new(args);
                 let call = CallLine { id: self.last, tool, args, meta };
                 out.push(Out::Dispatcher(ShimLine::Call(call)));
@@ -221,7 +267,7 @@ impl Bridge {
     fn give_up(&mut self, id: &Value, ask: &Ask, out: &mut Vec<Out>) {
         match ask {
             Ask::List => self.list(id, out),
-            Ask::Call(_) => out.push(Out::Client(failed(id, NOT_REACHED))),
+            Ask::Call(_) => out.push(Out::Client(failed(id, NOT_MADE))),
         }
     }
 
@@ -232,6 +278,11 @@ impl Bridge {
         self.given = Some(given);
         out.push(Out::Client(success(id, &json!({ "tools": tools }))));
     }
+}
+
+/// The moment `within` after `now`.
+fn after(now: MonoTime, within: Duration) -> MonoTime {
+    MonoTime(now.0.saturating_add(u64::try_from(within.as_nanos()).unwrap_or(u64::MAX)))
 }
 
 /// The call a `tools/call` request makes, or `None` when it names no tool there could be.
@@ -274,9 +325,12 @@ fn failed(id: &Value, why: &str) -> String {
     called(id, &[Content::Text(Untrusted::new(why.to_owned()))], true)
 }
 
-const NOT_REACHED: &str = "Eileen is not running or not answering, so this call was not made.";
-const MAY_HAVE_RUN: &str = "The connection to Eileen was lost during this call. It may have run \
-                            or not: check its effect before you make it again.";
+const NOT_MADE: &str = "Eileen is not running, or is busy with other calls, so this call was not \
+                        made.";
+const LOST: &str = "The connection to Eileen was lost during this call. It may have run or not: \
+                    check its effect before you make it again.";
+const LATE: &str = "Eileen did not answer this call in time. It may still run or have run: check \
+                    its effect before you make it again.";
 
 #[cfg(test)]
 mod tests;
