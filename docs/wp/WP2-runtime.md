@@ -319,6 +319,21 @@ Every pull request also meets the rules section 6.1 sets for every package.
   server check, the toolsets per role, the held `approve`, and pinning `tools` and `tools/brain`;
   and the `dev` role, whose token `Sessions::open` gives to no session, so every `dev` hello is
   refused. The server has to close a connection whose session closes after its hello.
+- `wp2/dispatcher-server` (feature, the server half of item 10): `dispatch::server`, the
+  component on the two pipes that claims `ToolReply`. It admits by the decisions above, welcomes
+  each role with its toolsets' tools, sends every call to the core and returns the core's reply,
+  over a `Listener` trait so its tests run on in-memory streams on every OS. Still open for item
+  10: the rest of the list above but the server and the toolsets, the catalogue of `ToolSpec`s
+  it serves, a worker's `desktop` and `apps` toolsets by its job's kind, the incident when a
+  pipe cannot make its next instance (section 2.12; today one warning), and the wiring in
+  `eileen-cli`, which answers `Origins`.
+- `wp2/shim-bridge` (feature, the pure part of the shim's side of item 10): `eileen_mcp::bridge`,
+  which decides for every line of the claude CLI and of the dispatcher what goes where. It answers
+  the handshake itself, holds requests for up to 10 s while there is no pipe, bounds every sent
+  call by its tool's own time, and corrects the tool list once a welcome names other tools.
+  `handshake` now answers JSON it cannot read under the request's own id. `eileen-shim` runs it
+  with no pipe yet, which lists no tools as before; `wp2/shim-pipe` connects the pipe, after
+  checking that the core serves it.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (#178, merged).
@@ -852,6 +867,66 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - The bus writes no log line of its own. Who lagged, and by how much, is known only to that
     subscriber; a `bus.lagged` name in `eileen_trace::names` is a question for the pull
     request that adds the first long-lived subscriber (the hook endpoint).
+- The dispatcher's server (`wp2/dispatcher-server`), after reading how four projects build the
+  same part:
+  - **Read.** OpenAI's Codex app server
+    ([transport](https://github.com/openai/codex/blob/9a02cfab4a2dfc574174b9b4ceff7aa2e6943575/codex-rs/app-server-transport/src/transport/mod.rs),
+    [gate](https://github.com/openai/codex/blob/1bff94edb6800974c3eed77e4716ba66804ed619/codex-rs/app-server/src/connection_rpc_gate.rs),
+    Apache-2.0), SPIFFE's SPIRE
+    ([peer tracker](https://github.com/spiffe/spire/blob/1e73d3d71d2787825db54a246372963022937e9d/pkg/common/peertracker/tracker_windows.go),
+    Apache-2.0) and Qwen's computer-use driver
+    ([server](https://github.com/QwenLM/qwen-code/blob/a791e47a5433db93018c218b7e254221ccd10afb/packages/cua-driver/rust/crates/cua-driver/src/serve.rs)).
+    Ideas only; no code was copied.
+  - **Taken.** From Codex: bounded queues, an "overloaded, try again" answer to the one call that
+    found no room instead of a reader that waits, a connection that stops reading is dropped, and
+    admission that ends when what it rested on does. From SPIRE: the calling process is opened
+    and its facts read before anything is served to it.
+  - **Better here.** Those servers trust any process of the same user, or ask who a caller is and
+    stop there. Eileen's holds each connection to one session: the token names it, the process
+    must be Eileen's own shim inside that session's job, the role decides the tools, and closing
+    the session closes the connection. A tool outside the role, a call from an idle session and a
+    changing tool in a turn nobody asked for are refused here, before the core sees them. Qwen's
+    driver gives up after 120 failed accepts; this one listens for as long as Eileen runs.
+  - **The origin of a call.** `jobs_dispatch` needs the live turn, and a shim cannot be trusted to
+    say it, so `Origins` asks the composition root. The core checks that the turn is the live one,
+    which does not catch a call left over from an interrupted, ambient turn once the next,
+    addressed turn is sent. So `Origins` answers `None` from an interrupt until the session has
+    reported that turn's end, and whoever implements it tests exactly that.
+  - **Limits.** `Limits::default` is a first choice, not measured: 5 s for a hello and for the
+    check, 30 s to write a line, 16 silent connections and 64 with a good token on each pipe, 4 a
+    session and 32 calls.
+  - **No reply is lost for want of room.** A call holds one of its connection's 32 places until its
+    reply is written, and refusals wait in the reader, so the reply queue is never full and one
+    shim's reading never reaches the core.
+  - **What a program without a token can do.** Open pipes and stay silent, where it takes only the
+    places of other silent connections, or be refused, which the log tells once a minute for each
+    kind with the number left out.
+  - **Worth doing later, from SPIRE.** `GetProcessId` on the opened handle should equal the pipe's
+    client id, since `OpenProcess` rounds an id down to a multiple of four. Only a remote client
+    can claim such an id, and the pipes reject remote clients, so this is a second lock.
+- The shim's bridge (`wp2/shim-bridge`), after reading how two projects keep a stdio MCP server up
+  while what it forwards to comes and goes:
+  - **Read.** Punt Labs' mcp-proxy
+    ([reconnect](https://github.com/punt-labs/mcp-proxy/blob/b9d7e9350372721653fe80b1f70130d82d7f90ee/internal/reconnect/reconnect.go),
+    [held](https://github.com/punt-labs/mcp-proxy/blob/b9d7e9350372721653fe80b1f70130d82d7f90ee/internal/reconnect/held.go),
+    MIT) and Tidewave's
+    [mcp_proxy_rust](https://github.com/tidewave-ai/mcp_proxy_rust/tree/e5c51af0980ab0e3185fa1c911348de82d93e6b6)
+    (no licence file seen, so ideas only). No code was copied.
+  - **Taken.** From mcp-proxy: requests wait in order for a bounded time while there is no
+    connection, then get an error the model can read, and the waits between connects grow.
+  - **Better here.** In both, a request already sent when the connection drops is never answered,
+    so the model waits until its CLI gives up. This bridge answers it at once, says that it may
+    have run, and never sends it again, so no effect happens twice. A dispatcher that keeps the
+    connection and goes quiet is bounded too. The handshake is answered here, so a session starts
+    at once with no core, and needs no replay. A tool list given without a pipe is put right by
+    `notifications/tools/list_changed`.
+  - **No rmcp in the shim.** BUILD.md section 2.1 calls the shim an rmcp server. rmcp owns its
+    transport, its tasks and the request ids, and the rules above are about exactly those. The
+    bridge is a state machine with no I/O and no clock, so its tests and the `mcp_handshake` fuzz
+    entry reach every order of events. rmcp stays for the sidecars' servers and the core's clients.
+    An amendment to section 2.1's line follows.
+  - **Limits.** A first choice, not measured: 10 s for a list or a call to wait, 64 waiting, 32 sent
+    (what the dispatcher takes from one connection), and 30 s past the time a tool declares.
 - The console view (`wp2/driver-loop`), by the narrowest reading of section 3.5's "what is
   heard, what Eileen says and the jobs, one line each":
   - It lives in `eileen_runtime::console`, beside `run`, which the runtime implements;
