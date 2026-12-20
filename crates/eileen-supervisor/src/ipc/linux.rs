@@ -3,9 +3,9 @@
 //! `UnixStream`, with the folder and the socket made through rustix's safe calls. No unsafe
 //! code. The caller checks are in `callers` ([`Peer`] on a `/proc/<pid>` descriptor,
 //! [`write_user_only`]) and `diag` ([`tcp_client_pid`] through `sock_diag`), over the parser of
-//! `/proc/<pid>/stat` in `stat`.
-//! Both parse untrusted input, so the whole crate sees `stat` and `diag`: `crate::fuzz_entry`
-//! calls their parsers for the fuzz targets `linux_proc_stat` and `linux_sock_diag`.
+//! `/proc/<pid>/stat` in `stat`. Both parse untrusted input, so the whole crate sees `stat` and
+//! `diag`: `crate::fuzz_entry` calls their parsers for the fuzz targets `linux_proc_stat` and
+//! `linux_sock_diag`.
 //!
 //! The folder is opened once per call, without following a link, and its owner and mode are
 //! checked on that descriptor; every later step names the socket through the same descriptor,
@@ -96,8 +96,8 @@ pub(crate) fn runtime_dir() -> PathBuf {
 /// value gives `/run/user/<euid>`, the folder logind makes for the user's sessions in a
 /// `/run/user` that only root can write, so no other user can make it first. Never a shared
 /// folder such as `/tmp`, where another user could. [`Folder::open`] checks Eileen's folder in
-/// it either way, so a missing or foreign one fails closed: `bind` answers [`IpcError::Os`]
-/// and `connect` [`IpcError::NoServer`].
+/// it either way, so one that is not the user's alone is refused, and a missing runtime folder
+/// fails closed: `bind` answers [`IpcError::Os`] (`open`) and `connect` [`IpcError::NoServer`].
 fn runtime_dir_of(value: Option<&OsStr>, euid: u32) -> PathBuf {
     match value.map(Path::new) {
         Some(dir) if dir.is_absolute() => dir.to_path_buf(),
