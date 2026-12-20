@@ -678,5 +678,7 @@ async fn the_session_starts_in_its_folder_with_the_denylist_applied_and_memory_o
     assert_eq!(get("HTTPS_PROXY"), Some("http://127.0.0.1:3128"), "the pass-through list");
     assert_eq!(get("PATH"), Some(USER_PATH), "the user's PATH, as it is");
     assert_eq!(get("EILEEN_SESSION_ID"), Some(session_id().to_string().as_str()), "its id");
+    let core = std::process::id().to_string();
+    assert_eq!(get("EILEEN_CORE_PID"), Some(core.as_str()), "the process that started it");
     cancel(&mut worker).await;
 }
