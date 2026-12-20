@@ -437,6 +437,31 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   `eileen_dictation::tests::scratch_that_comes_before_the_self_corrections` and
   `the_steps_repeat_until_neither_changes_the_text`, and three new seeds for the
   `dictation_cleanup` fuzz entry.
+- `wp4/speech-process` (the first part of the binary's run): `eileen_speech::connect`, the speech
+  process's half of section 3.3.7's mutual check. It reads the token and the core's process id
+  from the environment, opens the core's pipe, and asks the OS who serves it before a byte is
+  sent: that process, running `eileen` from the speech process's own folder. The shim did the same
+  check with its own copy; both now ask `eileen_supervisor::ipc::ServerFacts`. The binary's
+  run on it comes next, with the transcript stub.
+- `wp4/speech-stub` (the second part of the binary's run, and the transcript stub): `eileen-speech
+  --pipe <name> --stub <file>` runs. It logs to stderr, which the core's supervisor takes into the
+  core's log, connects (above), and serves the connection with `stub::Stub`. It exits 0 when the
+  core closes the connection with nothing left to send it and 1 on anything else (the core reads
+  neither), and says what is missing when it is started by hand. The stub stands in only for the
+  engines: sound within 45 dB of full scale is speech, each turn says the file's next line, word by
+  word while the sound lasts, and the silence cap ends a turn, because a quarter of a second's pause
+  inside a spoken sentence would otherwise use up two lines. A process that is started again begins
+  at the first line. All of it runs behind the real `stages::Listening`, so the turn rules, the pre-roll, the partials, the
+  IDs, the breaks and the heartbeat are the ones the models will run under. A `Speak` is answered
+  with a 240 Hz tone as long as its words take to say, at the 24 kHz playback takes, each clause
+  with its `ClauseReady`, and `SpeakDone` at the end; past the 40 s of sound that may wait, a clause
+  is ready with nothing to hear, since the core waits for every clause it sent. A `Check` is
+  `Unavailable`. Evidence:
+  `stub::tests`, and on Windows and Linux `tests/it/core.rs`, where a copy of the test program plays
+  the core over the OS's own pipe: the process hears a line and speaks a reply, ends with the
+  connection, and tells a server that is not the core nothing. Not in it: barge-in windows, which
+  the listening part sends in a part of their own, and a run with the real core, which is
+  `wp2/s1-live`'s.
 
 ## Surprises
 
@@ -928,14 +953,36 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   model was trained on. The reference file keeps each clip's 80 row means, 800 frame means and
   every 97th value (35 KB), not all 64,000 values, and its clips are integer signals the test
   rebuilds, so no audio is committed.
+- The speech process exits when the core closes its connection (`wp4/speech-process`), as "The
+  core end of the speech pipe" in section 6.6 says, since the core then starts another process.
+  Only the speech process itself closes a connection to make another, around a reload that stops
+  recognition (section 6.6); that comes with the models. For each connection it tries for 10 s,
+  100 ms apart, because another program of the user can add an instance to the core's pipe and
+  answer first. A wrong server is closed, told nothing, logged as a warning, and the pipe tried
+  again: the core's own instance listens as long as the core lives. The shim instead keeps trying
+  for as long as its session lasts, since a session outlives a core.
+
+- The transcript stub (`wp4/speech-stub`): the audio decides when someone speaks, and the file
+  decides only what they say, one turn a line.
+  - **Read.** LiveKit's fakes
+    ([fake_stt.py](https://github.com/livekit/agents/blob/35ad2fe58cfece5de1b05b0d4d8036a86267e4e2/tests/fake_stt.py),
+    [fake_vad.py](https://github.com/livekit/agents/blob/35ad2fe58cfece5de1b05b0d4d8036a86267e4e2/tests/fake_vad.py),
+    Apache-2.0). Ideas only; no code was copied.
+  - **The same.** The transcript comes from a script, and voice activity and recognition are faked
+    apart.
+  - **Better here.** LiveKit's script gives each utterance a start and an end on the wall clock and
+    ignores the audio, so a test must keep the two in step, and nothing between the microphone and
+    the recognizer is tested. Here the sound itself opens and ends the turns, so a run depends on
+    the WAV alone, the same file works for a person at a real microphone in a quiet room before the
+    models exist, and the frames' numbers, the pre-roll, mute and a break in capture are all really exercised.
+  - A file of plain lines needs no parser of its own, so it needs no fuzz target. Scripting times,
+    confidence or synthesis would need a format; a scenario that needs one can add it then.
 
 Open questions the speech series has raised, each proposed in its pull request:
 
-- The stub's file. Section 6.6 builds `eileen-speech --stub <file>` and section 4.7 has the
-  stub replace the models for pull requests, but no section says what the file holds (which
-  transcripts, when each is injected against the audio frames, and whether it also scripts
-  `ClauseReady` and PCM for a `Speak`). Its parser reads a file a scenario supplies, so it
-  wants a fuzz target, and section 4.7's table has none for it.
+- The stub's file (`wp4/speech-stub`). Section 6.6 builds `eileen-speech --stub <file>` and no
+  section says what the file holds. It is plain UTF-8 text, one turn a line (decision below);
+  section 6.6 should say so in an amendment.
 - The 5 s of silence above.
 - A turn's maximum length. `TurnEndReason::MaxLength` exists, but no section gives the limit,
   so a voice that never pauses (or noise that voice activity scores as speech) keeps a turn

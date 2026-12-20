@@ -444,6 +444,37 @@ fn a_core_resumed_from_a_snapshot_starts_speech_again() {
 }
 
 #[test]
+fn words_with_no_sound_go_before_the_rest_of_the_reply_on_the_hud() {
+    for drained_first in [false, true] {
+        let (mut h, _) = up();
+        let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
+        let text = "Rivers carry water to the sea. And so on. Lakes are still. ";
+        let (speak, _) = spoken(&h.step(delta(turn, text))).remove(0);
+        let ready = |clause, samples| {
+            Input::Voice(VoiceEvent::ClauseReady { speak, clause, chars: 20, samples })
+        };
+        h.step(ready(0, 900));
+        h.step(ready(1, 0));
+        let drained = Input::Playback(PlaybackEvent::Drained { speak });
+        if drained_first {
+            h.step(drained.clone());
+        }
+        h.step(exited());
+        h.step(delta(turn, "Ponds are small."));
+        h.step(done(turn));
+        if !drained_first {
+            h.step(drained);
+        }
+        assert_eq!(
+            h.hud_line(),
+            Some("And so on. Lakes are still. Ponds are small."),
+            "in the reply's order, nothing lost (drained first: {drained_first})"
+        );
+        assert_eq!(h.core.turns().speaking(), None, "it ended");
+    }
+}
+
+#[test]
 fn muting_after_speech_went_down_keeps_what_was_lost_on_the_hud() {
     let (mut h, _) = up();
     let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
