@@ -31,6 +31,8 @@ use crate::profile::FaultProfile;
 pub const BRAIN_STALL: &str = "sim.brain.stall";
 /// The brain's turn ends in an error with no text. Reached at each `BrainCmd::Turn`.
 pub const BRAIN_FAIL: &str = "sim.brain.fail";
+/// The brain's process exits after its answer's first text. Reached at each `BrainCmd::Turn`.
+pub const BRAIN_CRASH: &str = "sim.brain.crash";
 /// The speech process crashes. Reached at each heartbeat it sends.
 pub const SPEECH_CRASH: &str = "sim.speech.crash";
 /// The speech process hangs and sends nothing more. Reached at each heartbeat it sends.
@@ -54,6 +56,7 @@ pub const CORE_RESTART: &str = "sim.core.restart";
 pub const SITES: &[(&str, &str)] = &[
     (BRAIN_STALL, "the brain stalled, then sent its whole answer"),
     (BRAIN_FAIL, "the brain's turn failed with no text"),
+    (BRAIN_CRASH, "the brain's process exited part way through an answer"),
     (SPEECH_CRASH, "the speech process crashed"),
     (SPEECH_HANG, "the speech process hung"),
     (SPEECH_SLOW_LOAD, "the speech process loaded slowly"),
