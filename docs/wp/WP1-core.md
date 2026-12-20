@@ -665,6 +665,16 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - The core strips the assistant's name before it calls the resolver and passes the lower-cased
   words that remain. A spoken turn during a call needs the name first. Otherwise the name can
   come first or last.
+- The name may follow a greeting or a filler ("hey Eileen", "okay, Eileen", "no, Eileen, stop"),
+  which is how people call an assistant: the wake words that openWakeWord ships are "hey jarvis",
+  "hey mycroft" and "hey rhasspy" beside "alexa"
+  ([its README](https://github.com/dscripka/openWakeWord/blob/368c03716d1e92591906a84949bc477f3a834455/README.md), Apache-2.0). Those engines listen for
+  one fixed phrase; here the words before the name are a short list and the name is the user's
+  own, so "I told Eileen about it" still does not call her. During a call nothing may come before
+  the name, since the people in it greet each other that way (BUILD.md section 2.8, "an utterance
+  that begins with the assistant's name"). Tests:
+  `addressee::tests::a_greeting_or_a_filler_may_come_before_the_name` and
+  `tests::hey_and_the_name_address_a_request`.
 - A dropped speech start can leave a partial or speech end as the first sign of a call turn.
   The core remembers its ID alone. Mute, speech loss and a newer turn retire the open ID.
   A final with no matching open turn is discarded because its origin is unknown. The speech

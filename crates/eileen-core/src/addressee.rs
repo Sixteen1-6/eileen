@@ -21,6 +21,12 @@ const STOP_WORDS: &[&str] = &[
     "there", "they", "this", "to", "was", "were", "what", "when", "with", "you", "your",
 ];
 
+/// Words people say before the name to call someone ("hey Eileen") or while they start to speak.
+const OPENERS: &[&str] = &[
+    "hey", "hi", "hello", "okay", "ok", "alright", "um", "uh", "oh", "so", "well", "no", "yes",
+    "yeah", "please",
+];
+
 /// Nanoseconds in a second.
 const NS_PER_S: u64 = 1_000_000_000;
 
@@ -36,24 +42,29 @@ pub(crate) fn words(text: &str) -> Vec<String> {
 /// An utterance with the assistant's name taken off.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Stripped {
-    /// Whether it began or ended with the name (rule 1).
+    /// Whether it began, after any [`OPENERS`], or ended with the name (rule 1).
     pub(crate) named: bool,
     /// Its other words, lower case, for the resolver.
     pub(crate) rest: String,
 }
 
-/// Takes the name, or one of its aliases, off the start or, outside calls, the end of `text`.
+/// Takes the name, or one of its aliases, off the start or the end of `text`, with any
+/// [`OPENERS`] before it. With `leading_only`, in a call, nothing may come before the name: the
+/// others in the call greet each other that way.
 pub(crate) fn strip_name(text: &str, names: &[String], leading_only: bool) -> Stripped {
     let said = words(text);
+    let openers = said.iter().take_while(|word| OPENERS.contains(&word.as_str())).count();
+    let opened = said.get(if leading_only { 0 } else { openers }..).unwrap_or_default();
     for name in names {
         let name_words = words(name);
         let count = name_words.len();
         if count == 0 || said.len() < count {
             continue;
         }
-        let lead = said.get(..count).is_some_and(|lead| matches_name(lead, &name_words));
+        let lead = opened.get(..count).is_some_and(|lead| matches_name(lead, &name_words));
         if lead {
-            return Stripped { named: true, rest: said.get(count..).unwrap_or_default().join(" ") };
+            let rest = opened.get(count..).unwrap_or_default().join(" ");
+            return Stripped { named: true, rest };
         }
         if leading_only {
             continue;
