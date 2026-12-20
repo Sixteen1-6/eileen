@@ -35,8 +35,9 @@ pub struct Limits {
     pub list_within: Duration,
     /// How long a call waits to be sent.
     pub call_within: Duration,
-    /// How long a sent call may go unanswered past the time its tool declares. The dispatcher
-    /// answers within that time, so this only ends a call it lost.
+    /// How long a sent call may go unanswered past the time its tool declares. Nothing else
+    /// ends a call that runs longer, and what it then brings back is dropped, so a tool declares
+    /// the longest it may take, a wait for the user included.
     pub grace: Duration,
     /// The most calls sent and unanswered at once: what the dispatcher takes from one
     /// connection before it answers that it is busy.
