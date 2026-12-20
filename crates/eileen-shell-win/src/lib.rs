@@ -2,7 +2,7 @@
 //! `ShellHost` (the tray with its data-driven menu, global hotkeys, Raw Input for the dictation
 //! key and physical activity, toasts, the Run entry, power requests, the session lock),
 //! `SystemMemory`, `MachineIdentity`, `SecretStore` and `PathProbe`, and the shell `component`.
-//! `PathProbe` and [`zone`], the PC's offsets from UTC (D86), are built; the rest is a stub until
+//! `PathProbe` and `zone`, the PC's offsets from UTC (D86), are built; the rest is a stub until
 //! WP2 builds it, and every call of it answers `PlatformError::Unavailable`.
 //!
 //! # Owns
