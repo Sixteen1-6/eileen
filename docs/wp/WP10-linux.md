@@ -2620,11 +2620,14 @@ follow as a WP10 amendment.
     key's code, 0x5B, and that chord is written `win+win`, which `Chord::parse` refuses as a
     repeated modifier. `wp10/shell-chord-grammar`'s property found it
     (`eileen-shell-linux::shortcuts::trigger::tests::every_chord_the_grammar_reads_gives_a_trigger_or_a_named_refusal`,
-    which compares a chord's spelling only where it reads back), and the grammar's own
-    round-trip property draws no `lwin`. Neither shell registers it, since both refuse a chord
-    whose key is a modifier. Asked of WP2: write that chord in a spelling that reads back, or
-    refuse a key that is a modifier the chord already holds, and add `lwin` to that property's
-    words.
+    which compares a chord's spelling only where it reads back). The grammar's own round-trip
+    property draws no `lwin`, and the desktop server's `key_chord` fuzz target, which guards the
+    same read-back (`crates/eileen-desktop/src/fuzz_entry.rs:19-21`), would report this input,
+    but its seed corpus (`fuzz/corpus/key_chord/`) holds no such entry. Neither shell registers
+    it, since both refuse a chord whose key is a modifier. Asked of WP2: write that chord in a
+    spelling that reads back, or refuse a key that is a modifier the chord already holds, add
+    `lwin` to that property's words, and add a `win+lwin` seed to `key_chord`'s corpus with the
+    fix.
 
 ## Surprises
 
