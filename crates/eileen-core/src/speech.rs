@@ -180,7 +180,8 @@ impl Core {
                     self.spoke(cx, Ended { speak, text, heard_chars, interrupted, resumed });
                 }
                 Out::Unspoken { speak, text } => {
-                    self.hud.show(self.owner_of(speak), &text);
+                    // Before any more of the same reply already shown, which it precedes.
+                    self.hud.first(self.owner_of(speak), &text);
                     self.brain_reply_on_hud(speak);
                 }
                 Out::BargeIn { speak } => self.spans.open_barge_in(speak),

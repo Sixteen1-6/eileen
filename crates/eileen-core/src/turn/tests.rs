@@ -351,7 +351,7 @@ fn a_clause_with_no_sound_never_holds_the_floor() {
     }
     assert_eq!(turns.speaking(), Some(speak(1)), "the first clause still plays");
     turns.drained(speak(1), &mut out);
-    assert_eq!(ended(&out), (vec!["Two. Three."], Some(8)), "the words nobody heard are shown");
+    assert_eq!(ended(&out), (vec!["Two. Three."], Some(4)), "the words nobody heard are shown");
 
     out.clear();
     gap.drained(speak(1), &mut out);
@@ -361,7 +361,7 @@ fn a_clause_with_no_sound_never_holds_the_floor() {
     assert_eq!(gap.speaking(), Some(speak(1)), "two clauses still play");
     let mut dry = gap.clone();
     gap.drained(speak(1), &mut out);
-    assert_eq!(ended(&out), (vec![], Some(20)), "there was nothing to say in the last one");
+    assert_eq!(ended(&out), (vec![], Some(16)), "nothing to say in the last one, and no sound");
 
     out.clear();
     dry.stop(true, &mut out);

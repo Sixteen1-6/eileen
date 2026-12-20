@@ -709,11 +709,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - A clause that comes back ready with no samples has nothing to hear, and no `Drained` will come
   for it, so a closed utterance ends with its last clause that has sound, or at once when none
   has. The words of such a clause were not heard: they go to the HUD and are left out of
-  `heard_chars`. Before `wp1/silent-clause` a reply whose last clause was silent held the floor
+  `heard_chars`, and on the HUD they go in front of any more of the same reply already shown there. Before `wp1/silent-clause` a reply whose last clause was silent held the floor
   for good once the queue had run dry. The core relies on playback to drop a `Drained` that audio
   queued since has made stale, as it already did. The simulator makes no silent clause yet. Tests:
-  `turn::tests::a_clause_with_no_sound_never_holds_the_floor`, the three after it and
-  `tests::a_reply_whose_last_clause_has_no_sound_still_ends`.
+  `turn::tests::a_clause_with_no_sound_never_holds_the_floor`, the three after it,
+  `tests::a_reply_whose_last_clause_has_no_sound_still_ends` and
+  `tests::life::words_with_no_sound_go_before_the_rest_of_the_reply_on_the_hud`.
 - While speech is down announcements wait in their bounded queue, as they do while muted,
   rather than going to the HUD; a reply goes to the HUD because the user is waiting for it.
 - Simulator invariant 8 bounds each restart to 1 to 60 s after the child went down (its kill or

@@ -159,11 +159,10 @@ impl Utterance {
 
     /// The text that had sound, and the words that came back with none ("..." has no words).
     fn split_silent(&self) -> (String, String) {
-        let (silent, heard): (Vec<&Clause>, Vec<&Clause>) = self
-            .clauses
-            .iter()
-            .partition(|c| c.samples == Some(0) && c.text.contains(char::is_alphanumeric));
-        (join(heard.iter().map(|c| &c.text)), join(silent.iter().map(|c| &c.text)))
+        let (silent, heard): (Vec<&Clause>, Vec<&Clause>) =
+            self.clauses.iter().partition(|c| c.samples == Some(0));
+        let words = silent.iter().filter(|c| c.text.contains(char::is_alphanumeric));
+        (join(heard.iter().map(|c| &c.text)), join(words.map(|c| &c.text)))
     }
 
     const fn pause_confirmed(&self) -> bool {
