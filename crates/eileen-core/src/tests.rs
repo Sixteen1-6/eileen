@@ -302,6 +302,13 @@ fn room_talk_outside_the_window_is_greyed_and_never_a_bus_event() {
 }
 
 #[test]
+fn hey_and_the_name_address_a_request() {
+    let mut h = Harness::new();
+    let (_, message) = brain_turn(&h.say("Hey Eileen, tell me about rivers")).expect("addressed");
+    assert!(message.contains("[heard] Hey Eileen, tell me about rivers"), "{message}");
+}
+
+#[test]
 fn a_built_in_command_is_addressed_without_the_name() {
     let mut h = Harness::new();
     let effects = h.say("what time is it");
