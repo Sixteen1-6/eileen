@@ -27,7 +27,7 @@ use super::door::{Refused, speech_caller};
 use super::{Connections, Launch, Limits, Process, Setup, new, ready};
 use crate::driver::Shutdown;
 use crate::pipes::fakes::{Door, Inputs, Queue};
-use crate::pipes::{Image, Incoming, Stream};
+use crate::pipes::{Image, Incoming, Listener, Stream};
 use crate::sessions::{OsRandom, RandomFailed, TOKEN_BYTES, TokenSource};
 
 #[cfg(any(windows, target_os = "linux"))]
@@ -136,18 +136,30 @@ impl Default for Options {
 }
 
 fn rig(options: Options) -> Rig {
-    let stand = Arc::new(options.stand);
     let (door, from_door) = channel::bounded("test.speech", nz(64));
-    let (to_core, inputs) = channel::bounded("test.inputs", nz(options.inputs));
-    let (effects, queue) = channel::bounded("test.effects", nz(64));
-    let shutdown = Shutdown::new();
+    let stand = Arc::new(options.stand);
     let setup = Setup {
         image: Image::new(SPEECH.to_owned()),
         launch: Arc::<Stand>::clone(&stand),
         random: options.random,
         limits: Limits::default(),
     };
-    let (sidecars, connections) = new(Box::new(Door(from_door)), setup);
+    run(Box::new(Door(from_door)), setup, options.inputs, stand, door)
+}
+
+/// Runs the component over `pipe`; `stand` and `door` are the test's ends of stand-ins for the
+/// OS, when it uses them.
+fn run(
+    pipe: Box<dyn Listener>,
+    setup: Setup,
+    inputs: usize,
+    stand: Arc<Stand>,
+    door: Sender<Result<Incoming, IpcError>>,
+) -> Rig {
+    let (to_core, inputs) = channel::bounded("test.inputs", nz(inputs));
+    let (effects, queue) = channel::bounded("test.effects", nz(64));
+    let shutdown = Shutdown::new();
+    let (sidecars, connections) = new(pipe, setup);
     let ctx = ComponentCtx {
         inputs: Box::new(Inputs(to_core)),
         effects: Box::new(Queue(queue)),
@@ -223,10 +235,13 @@ impl Rig {
         let input = timeout(PATIENCE, self.inputs.recv()).await.expect("the core heard nothing");
         let input = input.unwrap();
         assert_eq!((input.seq, input.at, input.mono), (0, WallTime(0), MonoTime(0)));
-        match input.body {
-            Input::Sidecar(SidecarId::Speech, SidecarEvent::Ready { .. }) => Heard::Ready,
-            Input::Sidecar(SidecarId::Speech, SidecarEvent::Exited { code }) => Heard::Exited(code),
-            other => panic!("not about the speech process: {other:?}"),
+        let Input::Sidecar(SidecarId::Speech, event) = input.body else {
+            panic!("not about the speech process: {:?}", input.body)
+        };
+        match event {
+            SidecarEvent::Ready { .. } => Heard::Ready,
+            SidecarEvent::Exited { code } => Heard::Exited(code),
+            SidecarEvent::Heartbeat | SidecarEvent::Event(_) => panic!("not its life: {event:?}"),
         }
     }
 
