@@ -2,11 +2,11 @@
 //! a host reads them, with a connection of the test's playing the host, and their registration
 //! with fake watchers that report each one, and take the item, refuse it or answer that it got
 //! no reply, and with a watcher whose registrations the test answers itself, late or never. The
-//! rig's items are `pub(super)` for the shell's tests, which keep other services on its bus. The
-//! test's thread calls the shell as the core does, blocking; the fakes and the host run on a
-//! runtime of their own. The bridge's caller waits on a condition variable, not a tokio timer,
-//! and the holder's timers run on the bridge's runtime, so a wait that passes passes in real
-//! time: the tests that retry shorten [`TraySettings::retry_after`]'s waits to milliseconds.
+//! rig's items are `pub(super)` for the shell's tests. The test's thread calls the shell as the
+//! core does, blocking; the fakes and the host run on a runtime of their own. The bridge's
+//! caller waits on a condition variable, not a tokio timer, and the holder's timers run on the
+//! bridge's runtime, so a wait that passes passes in real time: the tests that retry shorten
+//! [`TraySettings::retry_after`]'s waits to milliseconds.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -212,12 +212,11 @@ impl Node {
 }
 
 /// A tray test's world: a private bus, a runtime for the fakes and the host, the host's
-/// connection, the watchers being served, and the other services a test keeps there.
+/// connection, and the watchers being served.
 pub(super) struct Rig {
     pub(super) runtime: Runtime,
     host: Option<zbus::Connection>,
     watchers: Vec<zbus::Connection>,
-    services: Vec<zbus::Connection>,
     pub(super) bus: PrivateBus,
 }
 
@@ -226,7 +225,6 @@ impl Drop for Rig {
         // The connections end inside their runtime's context, a panicking test's included.
         let _context = self.runtime.enter();
         self.watchers.clear();
-        self.services.clear();
         self.host = None;
     }
 }
@@ -238,14 +236,7 @@ impl Rig {
         let runtime = runtime.worker_threads(2).enable_all().build().unwrap();
         let bus = PrivateBus::start();
         let host = runtime.block_on(bus.connect());
-        let (watchers, services) = (Vec::new(), Vec::new());
-        Self { runtime, host: Some(host), watchers, services, bus }
-    }
-
-    /// Keeps `service`, a connection to the rig's bus, until the rig drops, and answers it.
-    pub(super) fn keep(&mut self, service: zbus::Connection) -> zbus::Connection {
-        self.services.push(service.clone());
-        service
+        Self { runtime, host: Some(host), watchers: Vec::new(), bus }
     }
 
     /// The host's connection.

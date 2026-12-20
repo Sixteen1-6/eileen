@@ -25,7 +25,7 @@ use eileen_contracts::ids::{Envelope, MonoTime, SessionId, TraceCtx, WallTime};
 use eileen_contracts::ports::{
     Backpressure, ComponentCtx, ComponentError, EffectSource, InputSink, ShutdownSignal,
 };
-use eileen_dbus_linux::testing::{PrivateBus, SilentBus, serve};
+use eileen_dbus_linux::testing::{PrivateBus, SilentBus};
 use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE, METHOD_TIMEOUT, Names, owner_changes};
 use eileen_platform::Deadline;
 use eileen_shell_linux::{
@@ -40,7 +40,7 @@ use crate::keep_awake::left;
 use crate::notifications::{NAME, PATH};
 use crate::shell_host::Fakes;
 use crate::shell_shortcuts::bind_of;
-use crate::shortcuts::{FakeShortcuts, Modes, listed, press, serve_portal};
+use crate::shortcuts::{FakeShortcuts, Modes, listed, press};
 use crate::tray::{Registration, Rig};
 
 /// The title the fake refuses.
@@ -244,9 +244,9 @@ impl Running {
 
     /// Shows a toast through the component and waits until `asked` has it, which answers its
     /// title.
-    fn toast(&self, rig: &Rig, asked: &mut mpsc::Receiver<Asked>) -> String {
+    fn toast(&self, asked: &mut mpsc::Receiver<Asked>) -> String {
         self.effects.blocking_send(notify(SHOWN)).unwrap();
-        rig.runtime.block_on(asked.recv()).unwrap().summary
+        asked.blocking_recv().unwrap().summary
     }
 
     /// Shuts the component down, and answers how it ended, how many inputs it offered and every
@@ -265,14 +265,6 @@ fn config_on(bus: &PrivateBus, deadline: Deadline) -> ShellConfig {
         NotifierSettings { desktop_entry: DESKTOP_ENTRY.to_owned(), app_icon: ICON.to_owned() };
     let bridge = Some(Bridge::on_private_bus(bus).unwrap());
     ShellConfig { bridge, notifier, deadline, ..ShellConfig::default() }
-}
-
-/// A notification server on the rig's bus, and what it is asked.
-fn desktop_on_rig(rig: &mut Rig) -> mpsc::Receiver<Asked> {
-    let (desktop, asked) = Desktop::new();
-    let service = rig.runtime.block_on(serve(&rig.bus, NAME, PATH, desktop));
-    let _ignored = rig.keep(service);
-    asked
 }
 
 /// The one input the mute hotkey and the tray's mute item ask for.
@@ -511,24 +503,24 @@ fn a_full_queue_drops_toasts_and_shutdown_still_ends_the_component() {
 
 #[test]
 fn the_start_binds_the_mute_hotkey_and_each_press_mutes_once_without_a_tray() {
-    let mut rig = Rig::new();
+    let bus = PrivateBus::start();
+    let mut fakes = Fakes::new();
     let (fake, mut reports) = FakeShortcuts::new(Modes::GRANT);
-    let portal = rig.runtime.block_on(serve_portal(&rig.bus, fake));
-    let portal = rig.keep(portal);
-    let mut asked = desktop_on_rig(&mut rig);
-    let mut running = Running::start(config_on(&rig.bus, DEFAULT_DEADLINE), 0);
+    let portal = fakes.shortcuts(&bus, fake);
+    let mut asked = desktop_on(&bus, &mut fakes);
+    let mut running = Running::start(config_on(&bus, DEFAULT_DEADLINE), 0);
     let bind = bind_of(&mut reports, 1);
     let mute = listed(&[("hotkey-1", Some("Mute microphone"), Some("CTRL+ALT+m"))]);
     assert_eq!(bind.shortcuts, mute, "the configuration's default chord, as the mute hotkey");
     let send = |member: &str| {
-        rig.runtime.block_on(press(&portal, &bind.caller, member, &bind.session, "hotkey-1"));
+        fakes.runtime.block_on(press(&portal, &bind.caller, member, &bind.session, "hotkey-1"));
     };
     send("Activated");
     assert_eq!(running.taken.blocking_recv(), Some(muted()), "the press, as a mute");
     send("Deactivated");
     send("Activated");
     assert_eq!(running.taken.blocking_recv(), Some(muted()), "the next press, as a mute");
-    assert_eq!(running.toast(&rig, &mut asked), SHOWN, "toasts still show, with no tray");
+    assert_eq!(running.toast(&mut asked), SHOWN, "toasts still show, with no tray");
     let (outcome, offered, more) = running.end();
     assert_eq!(outcome, Ok(()), "a desktop without a tray watcher fails nothing");
     assert_eq!((offered, more), (2, vec![]), "one mute for each press, and nothing else");
@@ -538,7 +530,8 @@ fn the_start_binds_the_mute_hotkey_and_each_press_mutes_once_without_a_tray() {
 fn the_start_shows_the_tray_whose_mute_item_mutes_once_without_a_portal() {
     let mut rig = Rig::new();
     let mut registrations = rig.watcher();
-    let mut asked = desktop_on_rig(&mut rig);
+    let mut fakes = Fakes::new();
+    let mut asked = desktop_on(&rig.bus, &mut fakes);
     let mut running = Running::start(config_on(&rig.bus, DEFAULT_DEADLINE), 0);
     let Registration { service: item, icon, .. } = rig.registered(&mut registrations);
     let on = TraySettings::default().icon;
@@ -551,7 +544,7 @@ fn the_start_shows_the_tray_whose_mute_item_mutes_once_without_a_portal() {
     rig.menu_event(&item, 0, "opened").unwrap();
     rig.menu_event(&item, mute.id, "clicked").unwrap();
     assert_eq!(running.taken.blocking_recv(), Some(muted()), "the choice, as a mute");
-    assert_eq!(running.toast(&rig, &mut asked), SHOWN, "toasts still show, with no portal");
+    assert_eq!(running.toast(&mut asked), SHOWN, "toasts still show, with no portal");
     let (outcome, offered, more) = running.end();
     assert_eq!(outcome, Ok(()), "a desktop without the shortcuts portal fails nothing");
     assert_eq!((offered, more), (1, vec![]), "one mute for the one choice, and nothing else");
@@ -561,14 +554,15 @@ fn the_start_shows_the_tray_whose_mute_item_mutes_once_without_a_portal() {
 fn a_mute_the_core_refuses_is_offered_again_until_it_is_taken() {
     let mut rig = Rig::new();
     let mut registrations = rig.watcher();
-    let mut asked = desktop_on_rig(&mut rig);
+    let mut fakes = Fakes::new();
+    let mut asked = desktop_on(&rig.bus, &mut fakes);
     let mut running = Running::start(config_on(&rig.bus, DEFAULT_DEADLINE), 1);
     let Registration { service: item, .. } = rig.registered(&mut registrations);
     let (_revision, root) = rig.layout(&item, 0, -1);
     assert_eq!(root.children.len(), 1, "the mute item alone");
     rig.menu_event(&item, root.children[0].id, "clicked").unwrap();
     assert_eq!(running.taken.blocking_recv(), Some(muted()), "the mute, once the queue had room");
-    assert_eq!(running.toast(&rig, &mut asked), SHOWN, "the component went on meanwhile");
+    assert_eq!(running.toast(&mut asked), SHOWN, "the component went on meanwhile");
     let (outcome, offered, more) = running.end();
     assert_eq!(outcome, Ok(()), "a full queue fails nothing");
     assert_eq!((offered, more), (2, vec![]), "refused once, then taken, and nothing else");
