@@ -262,7 +262,9 @@ fn a_mute_press_whose_release_never_came_leaves_the_next_press_muting() {
             match events.blocking_recv().unwrap() {
                 LinuxShellEvent::Hotkey(2) => return heard,
                 LinuxShellEvent::Hotkey(id) => heard.push(id),
-                _answer => {}
+                LinuxShellEvent::ShortcutsBound(_)
+                | LinuxShellEvent::ShortcutsRefused(_)
+                | LinuxShellEvent::TrayChoice(_) => {}
             }
         }
     };

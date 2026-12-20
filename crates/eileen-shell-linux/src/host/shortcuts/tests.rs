@@ -165,7 +165,7 @@ fn a_hotkey_whose_release_never_came_is_pressed_again_once_its_signals_pause() {
         send(activated("dictation"), ms).unwrap();
     }
     let press = LinuxShellEvent::Hotkey(1);
-    assert_eq!(*reported.borrow(), [press.clone(), press.clone()], "at 0 and 1699 ms alone");
+    assert_eq!(*reported.borrow(), [press.clone(), press], "at 0 and 1699 ms alone");
     assert_eq!(heard.try_recv().ok(), Some(ShellInputEvent::DictationKey(KeyEdge::Down)));
     assert!(heard.try_recv().is_err(), "the dictation key went down once, its edges as before");
     send(ShortcutEvent::Deactivated("hotkey-1".to_owned()), 1_700).unwrap();
