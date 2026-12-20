@@ -89,7 +89,7 @@ mod options;
 mod pipe;
 mod session;
 
-/// The `eileen-shim` process: reads its [`Options`], then serves the CLI on stdin and stdout
+/// The `eileen-shim` process: reads its arguments, then serves the CLI on stdin and stdout
 /// until it closes them.
 #[must_use]
 pub fn main() -> ExitCode {
