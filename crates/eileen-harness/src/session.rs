@@ -489,7 +489,8 @@ fn mcp_config(
         }
         let command = path_text(Path::new(server.command.get()), "MCP server command")?;
         // A third-party server may inherit the CLI's environment, so Eileen's tokens are
-        // blanked for it: only Eileen's own shim may hold them.
+        // blanked for it: only Eileen's own shim may hold them. The core's process id is no
+        // secret and stays.
         let entry = json!({
             "type": "stdio",
             "command": command,

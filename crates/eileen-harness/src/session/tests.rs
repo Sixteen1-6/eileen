@@ -243,6 +243,7 @@ pub(super) fn host() -> HostEnv {
         ("NODE_EXTRA_CA_CERTS", "/etc/ssl/extra.pem"),
         ("ENABLE_CLAUDEAI_MCP_SERVERS", "true"),
         ("max_mcp_output_tokens", "5000"),
+        ("eileen_core_pid", "1"),
         ("Claude_Code_Disable_Background_Tasks", "0"),
         ("CLAUDE_AUTO_BACKGROUND_TASKS", "1"),
     ];
@@ -489,6 +490,8 @@ fn a_session_variable_replaces_the_users_in_every_spelling() {
         assert_eq!(spellings, 1, "{var} appears once, whatever case the user's copy had");
     }
     assert_eq!(files.env.get("ENABLE_CLAUDEAI_MCP_SERVERS"), Some("false"), "connectors are off");
+    let pid = std::process::id().to_string();
+    assert_eq!(files.env.get("EILEEN_CORE_PID"), Some(pid.as_str()), "not the user's");
 }
 
 #[test]

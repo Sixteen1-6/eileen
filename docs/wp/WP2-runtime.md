@@ -358,8 +358,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
       with the `SessionEndpoints` implementation in `eileen-cli`.
 
   WP3's #159 (`ClaudeWorker`, merged) spawns sessions with no job key and refuses a memory
-  limit; its key, limit and the core's process id follow `wp2/supervisor-callers` in a WP3 pull
-  request.
+  limit; its key and limit follow `wp2/supervisor-callers` in a WP3 pull request, and the core's
+  process id came with `wp3/core-pid`.
 - `wp2/input-tap` (feature, W2) completes acceptance 16. `Driver::record_inputs` attaches the
   flight recorder's in-memory lane. The driver puts each stamped `InputRecord` there just before
   stepping the core, including timers and the input of a step that panics. The caller chooses

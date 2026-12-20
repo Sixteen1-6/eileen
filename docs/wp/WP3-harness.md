@@ -177,11 +177,11 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   one sending `Bearer $EILEEN_HOOK_TOKEN` and `$EILEEN_SESSION_ID` through `allowedEnvVars`.
   The MCP config starts `eileen-shim` with the session's pipe and role and names its token as
   `${EILEEN_SHIM_TOKEN}` and, since `wp3/core-pid`, the core's process id as
-  `${EILEEN_CORE_PID}`, which the shim checks the pipe's server against; approved third-party servers follow with Eileen's tokens blanked,
-  and each one's rung comes back beside the files from `mcp.servers.<app>.rung`. A server
-  whose app has no entry there, or whose entry does not list the session's job kind, is
-  refused, and so is any third-party server on the brain. Every session gets
-  `ENABLE_CLAUDEAI_MCP_SERVERS=false`,
+  `${EILEEN_CORE_PID}`, which the shim checks the pipe's server against; approved third-party
+  servers follow with Eileen's tokens blanked, and each one's rung comes back beside the files
+  from `mcp.servers.<app>.rung`. A server whose app has no entry there, or whose entry does not
+  list the session's job kind, is refused, and so is any third-party server on the brain. Every
+  session gets `ENABLE_CLAUDEAI_MCP_SERVERS=false`,
   `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1`, its id,
   both tokens, `TRACEPARENT` and `MCP_TOOL_TIMEOUT=(hook_hold_s + 30) * 1000`.
   `CLAUDE_FLAGS` and `CLAUDE_UNLISTED_FLAGS` are the constants the nightly drift job reads.
