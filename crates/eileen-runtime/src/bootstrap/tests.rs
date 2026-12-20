@@ -76,6 +76,9 @@ fn a_phrase_is_known_as_people_say_it_and_a_recognizer_or_a_keyboard_writes_it()
         ("STOP!", CoreCommand::Stop),
         ("Stop, stop, stop!", CoreCommand::Stop),
         ("Stop-stop!", CoreCommand::Stop),
+        ("Stop! No! Stop!", CoreCommand::Stop),
+        ("Hey Eileen, stop.", CoreCommand::Stop),
+        ("Stop, Aileen, stop!", CoreCommand::Stop),
         ("Um, stop.", CoreCommand::Stop),
         ("No, stop.", CoreCommand::Stop),
         ("Hey, stop!", CoreCommand::Stop),
@@ -91,6 +94,7 @@ fn a_phrase_is_known_as_people_say_it_and_a_recognizer_or_a_keyboard_writes_it()
         ("Please go on.", CoreCommand::GoOn),
         ("Yeah, go on.", CoreCommand::GoOn),
         ("Cancel that, please.", CoreCommand::Cancel { job: None }),
+        ("No, cancel that.", CoreCommand::Cancel { job: None }),
         ("What\u{2019}s the time?", CoreCommand::WhatTime),
         ("whats the time", CoreCommand::WhatTime),
         ("  what time is it   right now? ", CoreCommand::WhatTime),
@@ -98,6 +102,17 @@ fn a_phrase_is_known_as_people_say_it_and_a_recognizer_or_a_keyboard_writes_it()
         ("Un-mute.", CoreCommand::Unmute),
     ] {
         assert_eq!(resolved(utterance), Some(command), "{utterance}");
+    }
+}
+
+#[test]
+fn a_filler_changes_nothing_anywhere_around_a_phrase() {
+    let fillers =
+        "um uh er erm ah oh hey hmm yes yeah well so okay ok alright right just please now";
+    for filler in fillers.split(' ') {
+        let said = format!("{filler}, cancel, {filler}, cancel {filler}");
+        assert_eq!(resolved(&said), Some(CoreCommand::Cancel { job: None }), "{said}");
+        assert_eq!(resolved(filler), None, "{filler}");
     }
 }
 
@@ -113,6 +128,11 @@ fn anything_more_or_less_than_a_phrase_is_for_the_brain() {
         "stop the render at noon",
         "stop by the store",
         "stop cancel",
+        "We'll stop.",
+        "we\u{2019}ll cancel that",
+        "Cancel that? No.",
+        "Unmute? No, no.",
+        "Eileen",
         "cancel it",
         "cancel the render",
         "cancel my dentist appointment",

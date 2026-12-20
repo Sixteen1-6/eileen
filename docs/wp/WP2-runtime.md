@@ -360,7 +360,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - `wp2/slice-resolver` (feature, the first part of W1 order item 13): `bootstrap::SliceResolver`,
   the resolver slice S1 runs with until WP7's. The whole utterance has to be one command, in any
   case and punctuation, said once or over and over in any of its phrases ("No, stop. Stop
-  talking!"), with fillers around them; anything else, a job cancelled by its name included, is
+  talking!"), with fillers and Eileen's name around them; a "no" after it takes back any command but
+  "stop"; anything else, a job cancelled by its name included, is
   the brain's, which hears it when it was said to Eileen. Evidence:
   `bootstrap::tests`. The wiring into `eileen run` comes with the rest of item 13.
 - `wp2/dispatcher-server` (feature, the server half of item 10): `dispatch::server`, the
