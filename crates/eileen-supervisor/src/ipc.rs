@@ -94,10 +94,10 @@
 //!   variable is unset, empty or relative, never a shared folder such as `/tmp`, so
 //!   `EILEEN_DATA_DIR` does not move the sockets; and a socket's address holds 108 bytes, so a
 //!   name longer than 85 bytes can fail at `bind` with `ENAMETOOLONG`.
-//! - On Linux a server whose `XDG_RUNTIME_DIR` is not `/run/user/<euid>`, as WSLg's
-//!   `/mnt/wslg/runtime-dir`, and a client started without the variable look in different
-//!   folders: the client gets [`IpcError::NoServer`] however often it retries, so whoever starts
-//!   a client of such a server hands it the variable.
+//! - On Linux a server whose `XDG_RUNTIME_DIR` is not `/run/user/<euid>`, as
+//!   `/mnt/wslg/runtime-dir` under Windows' WSL, and a client started without the variable look
+//!   in different folders: the client gets [`IpcError::NoServer`] however often it retries, so
+//!   whoever starts a client of such a server hands it the variable.
 //! - On Linux [`Peer::open`] opens a process by its number, as `SO_PEERCRED` gives it at the
 //!   client's connect, so one that took the number between the connect and `since`, or in the
 //!   clock tick after, passes; and [`tcp_client_pid`] reads every descriptor of every process
