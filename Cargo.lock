@@ -1217,6 +1217,7 @@ dependencies = [
  "global-hotkey",
  "keyring-core",
  "tauri-winrt-notification",
+ "thiserror 2.0.21",
  "tray-icon",
  "windows",
  "windows-native-keyring-store",
