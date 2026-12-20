@@ -905,9 +905,10 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   the table tests beside it, and
   `eileen-shell-linux::it::shell_shortcuts::a_chord_the_portal_cannot_name_is_invalid`).
   `eileen-platform`'s `chord.rs` and WP2's record still say the Linux shell has its own reader;
-  the pull request suggests their change. It advances BUILD.md 6.12 acceptance 3's mute piece
-  only in reading the mute hotkey's chord as the settings and the desktop server read it: the
-  default `ctrl+alt+m` gave the same trigger before.
+  the pull request suggests their change. Findings for other packages gains the chord whose
+  spelling the grammar does not read back, which the property found (point 34). It advances
+  BUILD.md 6.12 acceptance 3's mute piece only in reading the mute hotkey's chord as the
+  settings and the desktop server read it: the default `ctrl+alt+m` gave the same trigger before.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2612,6 +2613,18 @@ follow as a WP10 amendment.
     which a LibreOffice backend can serve, or a line on each op saying it is Windows' alone, so
     that a Linux `AppHost` answers `Unavailable` with that reason. Until then no Linux `AppHost`
     is planned past LINUX.md section 4's row.
+34. **A chord whose spelling the key chord grammar does not read back** (WP2). `Chord`'s
+    `Display` writes "the canonical spelling, which `Chord::parse` reads back to the same chord"
+    (`crates/eileen-platform/src/chord.rs:314`), but `win+lwin` and `super+metaleft` parse to the
+    Windows key held with itself, since `NAMED` gives `lwin` and `metaleft` the generic Windows
+    key's code, 0x5B, and that chord is written `win+win`, which `Chord::parse` refuses as a
+    repeated modifier. `wp10/shell-chord-grammar`'s property found it
+    (`eileen-shell-linux::shortcuts::trigger::tests::every_chord_the_grammar_reads_gives_a_trigger_or_a_named_refusal`,
+    which compares a chord's spelling only where it reads back), and the grammar's own
+    round-trip property draws no `lwin`. Neither shell registers it, since both refuse a chord
+    whose key is a modifier. Asked of WP2: write that chord in a spelling that reads back, or
+    refuse a key that is a modifier the chord already holds, and add `lwin` to that property's
+    words.
 
 ## Surprises
 
