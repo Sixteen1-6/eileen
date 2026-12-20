@@ -2,7 +2,8 @@
 //! the driver loop that owns `Core`, the store, the bus, the memory sampler, the machine profile,
 //! the loopback endpoint, path classification, the dispatcher pipe, the sidecar clients and the
 //! flight recorder wiring. Built so far: [`driver`], [`bus`], [`console`], [`sampler`],
-//! [`machine`], [`store`], [`sessions`], the hooks of [`loopback`] and part of [`paths`].
+//! [`machine`], [`store`], [`sessions`], the hooks of [`loopback`], the admission
+//! decisions of [`dispatch`] and part of [`paths`].
 //!
 //! # Owns
 //!
@@ -49,6 +50,10 @@
 //!   (`loopback::tests::the_guard_s_replies_are_the_recorded_shapes_and_never_allow`).
 //! - A hook reaches the core only from inside its own session's job, with its own token, and
 //!   never a brain's (`loopback::server::tests`).
+//! - A shim is admitted only with its own session's token and role, as Eileen's own
+//!   `eileen-shim`, from inside that session's job; the owner's only from outside every job
+//!   (`dispatch::tests::every_role_is_admitted_only_from_its_own_place`,
+//!   `dispatch::tests::a_token_opens_only_with_the_role_it_was_registered_with`).
 //! - No string of an `eileen.db` row holds a secret the redactor knows, and a purge reports done
 //!   only once no copy of its rows is left in the file or its WAL (section 2.10 item 12):
 //!   `store::db::tests::no_secret_reaches_any_row`,
@@ -119,6 +124,7 @@ pub use eileen_contracts::ports::Component;
 pub mod bus;
 pub mod cli;
 pub mod console;
+pub mod dispatch;
 pub mod driver;
 #[doc(hidden)]
 pub mod fuzz_entry;
