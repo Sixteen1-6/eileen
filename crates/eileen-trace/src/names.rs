@@ -202,6 +202,9 @@ names! {
     /// The time zone's rules could not be read at start, so "what time is it" speaks UTC until
     /// the next start.
     LOCAL_TIME_UNREAD = "local_time.unread", Event, "core", parents: [Any], outlives: false, fields: ["error"];
+    /// The OS would not deliver a stop signal, so only a component's failure or a kill from
+    /// outside ends the run.
+    SIGNAL_UNHEARD = "signal.unheard", Event, "core", parents: [Any], outlives: false, fields: ["signal", "error"];
 }
 
 /// The row for `name`, if it is declared.

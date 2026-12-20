@@ -10,8 +10,11 @@
 //!   and gives the components [`Limits::stop_within`] to end, then aborts the rest. A second
 //!   Ctrl+C drops the run at once, which aborts every component's task. A component that fails
 //!   ends the run the same way, and its name is the error.
-//! - **Flags not built yet.** `--audio-source`, `--audio-sink`, `--stub-harness`, `--console`
-//!   and `--test-harness` say they are not built rather than being ignored.
+//! - **Panics.** A panic in the core's step is caught, so the runtime still stops within its
+//!   deadline and the trace guard still writes the last lines; the run then fails.
+//! - **Flags not built yet.** `--audio-source`, `--audio-sink`, `--stub-harness`, `--muted`,
+//!   `--replay-models`, `--console` and `--test-harness` say they are not built rather than
+//!   being ignored.
 //!
 //! Prior art read: Vector's `src/app.rs` (commit d34b1fc3b6, MPL-2.0; nothing taken), which
 //! prepares the process (options, tracing, configuration), starts its topology, waits on the
@@ -23,6 +26,7 @@
 //! [`Limits::stop_within`]: crate::driver::Limits
 
 use std::future::Future;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::Arc;
@@ -33,7 +37,7 @@ use eileen_contracts::ports::Component;
 use eileen_core::{CoreConfig, CorePorts};
 use eileen_stdx::clock::{Clock, SystemClock};
 use eileen_stdx::rng::CoreRng;
-use eileen_trace::{ProcessKind, Redactor, TraceConfig};
+use eileen_trace::{ProcessKind, Redactor, TraceConfig, TraceError, names};
 
 use super::{CliError, RunArgs, incident};
 use crate::driver::{Driver, Limits, RunError, Setup, Shutdown};
@@ -93,7 +97,7 @@ pub fn run(
     };
     std::fs::create_dir_all(&data_dir).map_err(|e| CliError::Start("the data folder", e.kind()))?;
     let trace = eileen_trace::init(ProcessKind::Core, &TraceConfig::new(Some(logs(&data_dir))))
-        .map_err(|error| CliError::Tracing(error.to_string()))?;
+        .map_err(|error| CliError::Tracing(tracing_part(&error)))?;
     let runtime = eileen_rt::runtime::build(
         RUNTIME_NAME,
         None,
@@ -108,16 +112,33 @@ pub fn run(
     let Wired { config, ports, components } = wire(args, &root);
     let setup = Setup { data_dir, session, clock, rng, snapshot: None, limits: Limits::DEFAULT };
     let shutdown = Shutdown::new();
-    let ran = runtime.block_on(until_stopped(
-        Driver::new(config, ports, setup).run(components, shutdown.clone()),
-        &shutdown,
-        ctrl_c,
-    ));
+    // A panic in the core's step unwinds out of `block_on`. It is caught so the runtime still
+    // stops within its deadline and the trace guard still writes the last lines, which a plain
+    // drop of the runtime would hold up with no deadline while a blocking task runs.
+    let ran = panic::catch_unwind(AssertUnwindSafe(|| {
+        runtime.block_on(until_stopped(
+            Driver::new(config, ports, setup).run(components, shutdown.clone()),
+            &shutdown,
+            ctrl_c,
+        ))
+    }));
     // A blocking task cannot be cancelled, so the runtime waits a bounded time for any still
     // running. The trace guard outlives it, so the components' last lines are written.
     runtime.shutdown_timeout(RUNTIME_STOP_WITHIN);
     drop(trace);
-    ran.map_err(CliError::from)
+    match ran {
+        Ok(ran) => ran.map_err(CliError::from),
+        Err(_) => Err(CliError::Stopped("the core panicked".to_owned())),
+    }
+}
+
+/// What part of tracing failed, without the words of the error, which can quote the log folder.
+const fn tracing_part(error: &TraceError) -> &'static str {
+    match error {
+        TraceError::Filter { .. } => "a log filter",
+        TraceError::Logs { .. } => "the log folder",
+        TraceError::AlreadyInitialised => "tracing, started twice",
+    }
 }
 
 /// Runs `run` until it ends, triggering `shutdown` at the first `stop` and dropping `run` at
@@ -141,10 +162,11 @@ where
     }
 }
 
-/// Resolves at the next Ctrl+C. Where the OS will not deliver it, never: the run still ends
-/// when a component fails, and the process can be stopped from outside.
+/// Resolves at the next Ctrl+C. Where the OS will not deliver it, never, after a warning: the
+/// run still ends when a component fails, and the process can be stopped from outside.
 async fn ctrl_c() {
-    if tokio::signal::ctrl_c().await.is_err() {
+    if let Err(error) = tokio::signal::ctrl_c().await {
+        tracing::warn!(name: names::SIGNAL_UNHEARD, signal = "ctrl_c", error = %error);
         std::future::pending::<()>().await;
     }
 }
@@ -155,6 +177,10 @@ fn not_built_flag(args: &RunArgs) -> Result<(), CliError> {
         (args.audio_source.is_some(), "eileen run --audio-source"),
         (args.audio_sink.is_some(), "eileen run --audio-sink"),
         (args.stub_harness.is_some(), "eileen run --stub-harness"),
+        // The core starts unmuted until a run can start from a snapshot that says muted.
+        (args.muted, "eileen run --muted"),
+        // The responder accepts the brain's effects and reads no recording yet.
+        (args.replay_models.is_some(), "eileen run --replay-models"),
         (args.console, "eileen run --console"),
         (args.test_harness, "eileen run --test-harness"),
     ];
@@ -184,7 +210,13 @@ fn mint_session(clock: &dyn Clock, random: u128) -> SessionId {
 
 impl From<RunError> for CliError {
     fn from(error: RunError) -> Self {
-        Self::Stopped(error.to_string())
+        match error {
+            // Checked before any component starts.
+            RunError::FamilyClaimedTwice { .. } => Self::Wiring(error.to_string()),
+            RunError::Component { .. } | RunError::Panicked { .. } => {
+                Self::Stopped(error.to_string())
+            }
+        }
     }
 }
 

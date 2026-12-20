@@ -16,6 +16,8 @@ const COMMANDS: &[&[&str]] = &[
     &["run", "--data-dir", "d", "--audio-source", "wav:in.wav", "--audio-sink", "capture:out.wav"],
     &["run", "--stub-harness", "s.ndjson", "--replay-models", "models", "--muted", "--no-hud"],
     &["run", "--console", "--test-harness"],
+    &["run", "--muted"],
+    &["run", "--replay-models", "models"],
     &["say", "what time is it"],
     &["bench", "brain", "--backend", "claude"],
     &["status"],
@@ -109,7 +111,7 @@ const COMMANDS: &[&[&str]] = &[
 /// reads this PC's machine-wide files, and the crate that implements each one tests it.
 const BUILT: &[&[&str]] = &[
     &["run"],
-    &["run", "--data-dir", "d", "--replay-models", "models", "--muted", "--no-hud"],
+    &["run", "--data-dir", "d", "--no-hud"],
     &["doctor", "claude"],
     &["doctor", "machine"],
     &["incident", "show"],

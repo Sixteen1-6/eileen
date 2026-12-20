@@ -61,15 +61,18 @@ pub enum CliError {
     /// A part `eileen run` needs before the core runs could not be made.
     #[error("Eileen could not start: {0} ({1}).")]
     Start(&'static str, std::io::ErrorKind),
-    /// Tracing could not start. The words can name the log folder, so they reach only the
-    /// user's own terminal.
-    #[error("Eileen could not start its logs: {0}")]
-    Tracing(String),
+    /// Tracing could not start: which part, never the error's words, which can quote the log
+    /// folder.
+    #[error("Eileen could not start its logs: {0}.")]
+    Tracing(&'static str),
     /// The OS's random generator failed, so no session id was minted.
     #[error("Eileen could not start: the OS's random generator failed.")]
     Random,
-    /// A component ended the run. Names the component, never what it said.
-    #[error("Eileen stopped: {0}")]
+    /// The components cannot run together, found before any started: two claim one family.
+    #[error("Eileen could not start: {0}.")]
+    Wiring(String),
+    /// A component or the core ended the run. Names the component, never what it said.
+    #[error("Eileen stopped: {0}.")]
     Stopped(String),
 }
 

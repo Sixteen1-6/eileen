@@ -57,7 +57,7 @@ async fn a_command_says_it_is_not_built_yet_and_fails() {
 }
 
 #[tokio::test]
-async fn eileen_run_says_why_it_cannot_start_and_starts_nothing() {
+async fn eileen_run_says_why_it_cannot_start() {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("run-on-a-file");
     fs::create_dir_all(&root).unwrap();
     let file = root.join("not-a-folder");
@@ -67,7 +67,7 @@ async fn eileen_run_says_why_it_cannot_start_and_starts_nothing() {
         run_in(&["run", "--data-dir", data_dir.to_str().unwrap()], &root).await;
     assert!(!success, "a run that cannot start exits with a failure");
     assert!(stderr.contains("Eileen could not start: the data folder"), "it said: {stderr}");
-    assert!(!data_dir.exists(), "no log folder was made");
+    assert!(!stderr.contains("not-a-folder"), "the path stays out of the message: {stderr}");
 }
 
 const NEWEST: &str = "inc_01K82Q8V7T0J4X3M2N8A5B6C7D";

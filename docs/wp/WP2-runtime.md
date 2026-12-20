@@ -911,20 +911,25 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `Shutdown`, so the driver gives the components `Limits::stop_within` and aborts the rest; a
   second drops the run at once. Every step that can fail before the core runs is checked
   first and named in the error (`Eileen could not start: the data folder (...)`), so a run
-  that cannot start starts no component. `--audio-source`, `--audio-sink`, `--stub-harness`,
-  `--console` and `--test-harness` now say they are not built rather than being ignored. Prior
+  that cannot start starts no component; a panic in the core's step is caught, so the runtime
+  still stops within 2 s and the last log lines are written. `--audio-source`, `--audio-sink`,
+  `--stub-harness`, `--console`, `--test-harness`, `--muted` (the core starts unmuted until a
+  run can start from a snapshot) and `--replay-models` (the responder reads no recording yet)
+  now say they are not built rather than being ignored. If the OS will not deliver Ctrl+C,
+  `signal.unheard` says so. Not handled yet: Windows' console close, log off and shut down
+  events, which end the process without the driver's stop. Prior
   art read: Vector's `src/app.rs` (commit d34b1fc3b6), which prepares the process, starts its
   topology, waits on the first of a signal or a component's crash, and stops within a deadline,
   a second signal quitting at once. Eileen keeps the phases and the two signals; the deadline
   and the crash watch were already the driver's, so this part only joins the pieces, and the
   composition root gets what the runtime made instead of building beside it. Tests:
-  `cli::run::tests::the_first_ctrl_c_asks_the_run_to_stop_and_the_run_ends_by_itself`,
+  `cli::run::tests::the_first_ctrl_c_asks_the_run_to_stop_and_waits_for_it_to_end`,
   `a_second_ctrl_c_drops_a_run_that_will_not_end`,
   `a_component_that_fails_ends_the_run_with_its_name_and_no_press`,
   `a_flag_whose_part_is_not_built_is_refused_not_ignored` and
   `the_session_id_carries_the_wall_clock_and_the_random_bits`; in `eileen-cli`,
   `it::commands::eileen_run_wires_the_core_and_the_same_components` and
-  `it::process::eileen_run_says_why_it_cannot_start_and_starts_nothing`. Not here, in the next
+  `it::process::eileen_run_says_why_it_cannot_start`. Not here, in the next
   parts of item 13: the loopback, dispatcher and speech servers, the `SessionEndpoints`
   implementation over the registry, the harness wired with the `Redactor`, the stub scenario in
   CI and the live run.
