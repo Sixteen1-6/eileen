@@ -132,6 +132,34 @@ fn go_on_plays_the_rest_after_a_stop() {
     );
 }
 
+/// The user urges Eileen on while her answer is still streaming: with her words paused, and with
+/// nothing paused at all.
+#[test]
+fn go_on_during_an_answer_lets_it_finish() {
+    for paused in [true, false] {
+        let (mut h, speak) = answering();
+        h.step(Input::Playback(PlaybackEvent::Played { speak, clause: 0, samples_played: 400 }));
+        for window in 1..=if paused { 3 } else { 0 } {
+            h.step(Input::Voice(VoiceEvent::BargeInWindow { speak, window, prob_pct: 90 }));
+        }
+        let effects = h.say("go on");
+        let resumed = effects.contains(&Effect::Audio(AudioCmd::Resume { speak }));
+        assert_eq!(resumed, paused, "a pause is over: {effects:?}");
+        assert!(!effects.iter().any(|e| matches!(e, Effect::Brain(_))), "{paused}: {effects:?}");
+        assert_eq!(h.core.turns().speaking(), Some(speak), "{paused}: the same answer");
+    }
+}
+
+/// Nothing was cut, so there is nothing to play: the answer still being thought out is kept.
+#[test]
+fn go_on_before_an_answer_begins_leaves_it_alone() {
+    let mut h = Harness::new();
+    let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
+    let effects = h.say("go on");
+    assert!(!effects.iter().any(|e| matches!(e, Effect::Brain(_))), "{effects:?}");
+    assert_eq!(spoken(&h.step(delta(turn, "Rivers carry water to the sea. They "))).len(), 1);
+}
+
 #[test]
 fn a_missing_stop_report_releases_the_request_at_the_deadline() {
     let (mut h, speak) = answering();

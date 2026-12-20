@@ -706,6 +706,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - Muting or a call during a reply puts its unheard part on the HUD ahead of any more text
   from the same reply. A newer answer shown while muted keeps the line even if the user
   unmutes before playback reports the stop. The unheard part stays available for "go on".
+- "Go on" ends the reply in flight only when there is something to play instead, the rest of one
+  that was stopped (BUILD.md section 1, E9: "after a real interruption"). Said while Eileen is
+  speaking, pausing or still thinking, it lets that reply finish. Before `wp1/go-on-keeps-answer`
+  it interrupted the brain first, so the words already synthesized played on and the rest of the
+  answer never came. Tests: `tests::barge_in::go_on_during_an_answer_lets_it_finish` and
+  `tests::barge_in::go_on_before_an_answer_begins_leaves_it_alone`.
 - While speech is down announcements wait in their bounded queue, as they do while muted,
   rather than going to the HUD; a reply goes to the HUD because the user is waiting for it.
 - Simulator invariant 8 bounds each restart to 1 to 60 s after the child went down (its kill or
