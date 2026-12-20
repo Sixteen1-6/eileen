@@ -892,6 +892,16 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   (`eileen-apps-linux::thumbnail::tests::tumbler_thumbnails_must_match_to_the_microsecond`).
   This advances BUILD.md 6.12 acceptance 2 for `RecentSources`. The four cases that broke in
   #549's run 50410927007 remain unchecked without a thumbnailer until #549 runs with this fix.
+- `wp10/audioserver-crate-row` (amendment): the amendment that #522's audio-server proposal
+  puts first should the owner say yes (Decisions to record), so its merge is the yes. BUILD.md
+  section 3.1 gains `eileen-audioserver-linux` (lib, Linux, the core, speech and desktop
+  processes, unsafe forbidden, WP10, on platform, contracts, stdx and trace), which
+  `eileen-audio-linux` and `eileen-desktop-linux` may take, and a sentence in the note on
+  Eileen's own client of the PulseAudio protocol on tokio's `UnixStream`; section 4.7 the row of
+  its parser's fuzz target, `audioserver_packet`; section 6.12's Owns list both planned crates and
+  the target; `.github/CODEOWNERS` the crate's folder and the target's corpus. No code: the crate,
+  its codec, fuzz target and fake server come after the merge. It advances none of BUILD.md
+  6.12's acceptance items; acceptance 3's real microphone and speakers need the crate.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -3496,7 +3506,9 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
 
 - Date: 2026-12-18
 - Status: proposed (by the assistant, for the owner to accept, change or strike). It ends in one
-  recommendation, which the owner can answer yes or no.
+  recommendation, which the owner can answer yes or no. The amendment that puts the yes in BUILD.md
+  (sections 3.1, 4.7 and 6.12) is `wp10/audioserver-crate-row`: merging it accepts the
+  recommendation, and the owner numbers the record.
 - Amends: `eileen-audio-linux`'s endpoints doc (`src/endpoints.rs`) and LINUX.md section 4's
   `AudioEndpoints`, `SystemVolume` row, which leave the client to the owner's choice of crate
 - Needs: one client of the audio server, for six things in three processes. In the core and the
