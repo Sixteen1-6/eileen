@@ -2,8 +2,9 @@
 //! the driver loop that owns `Core`, the store, the bus, the memory sampler, the machine profile,
 //! the loopback endpoint, path classification, the dispatcher pipe, the sidecar clients and the
 //! flight recorder wiring. Built so far: [`driver`], [`bus`], [`console`], [`sampler`],
-//! [`machine`], [`store`], [`sessions`], the hooks of [`loopback`], the server of [`dispatch`]
-//! and part of [`paths`].
+//! [`machine`], [`store`], [`sessions`], the hooks of [`loopback`], the server of [`dispatch`],
+//! the speech process and its pipe ([`speech`]), the slice's resolver ([`bootstrap`]) and part of
+//! [`paths`].
 //!
 //! # Owns
 //!
@@ -56,6 +57,8 @@
 //!   `dispatch::tests::a_token_opens_only_with_the_role_it_was_registered_with`).
 //! - A tool its session is not served never reaches the core, a reply goes only to the connection
 //!   and role it names, and no connection outlives its session (`dispatch::server::tests`).
+//! - The audio side gets only connections of the speech process Eileen started last, and only the
+//!   core starts or ends that process (`speech::tests`).
 //! - No string of an `eileen.db` row holds a secret the redactor knows, and a purge reports done
 //!   only once no copy of its rows is left in the file or its WAL (section 2.10 item 12):
 //!   `store::db::tests::no_secret_reaches_any_row`,
@@ -123,6 +126,7 @@
 /// composition root reaches it through the crate that runs the components.
 pub use eileen_contracts::ports::Component;
 
+pub mod bootstrap;
 pub mod bus;
 pub mod cli;
 pub mod console;
@@ -133,7 +137,9 @@ pub mod fuzz_entry;
 pub mod loopback;
 pub mod machine;
 pub mod paths;
+pub mod pipes;
 pub mod sampler;
 pub mod sessions;
+pub mod speech;
 pub mod store;
 mod trouble;

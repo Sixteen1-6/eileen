@@ -524,12 +524,18 @@ fn a_call_while_a_stop_report_is_owed_keeps_the_exact_prefix_and_the_reply_silen
 }
 
 #[test]
-fn a_call_rejects_unnamed_and_trailing_name_commands_even_after_release() {
+fn a_call_rejects_unnamed_greeted_and_trailing_name_commands_even_after_release() {
     let mut world = world();
     step(&mut world, Input::Activity(ActivityEvent::MicInUseElsewhere(true)));
-    for (id, text) in [(1, "mute"), (2, "what time is it, Eileen?"), (3, "mute, Eileen")] {
+    let said = [
+        (1, "mute"),
+        (2, "what time is it, Eileen?"),
+        (3, "hey Eileen, mute"),
+        (4, "mute, Eileen"),
+    ];
+    for (id, text) in said {
         let turn = speech_started(&mut world, id);
-        if id == 3 {
+        if id == 4 {
             step(&mut world, Input::Activity(ActivityEvent::MicInUseElsewhere(false)));
         }
         end_of_turn(&mut world, turn, text);
@@ -540,7 +546,7 @@ fn a_call_rejects_unnamed_and_trailing_name_commands_even_after_release() {
             })
         );
     }
-    let live = speech_started(&mut world, 4);
+    let live = speech_started(&mut world, 5);
     end_of_turn(&mut world, live, "what time is it?");
     assert!(world.published().iter().any(|event| {
         event.ctx.turn == Some(live) && matches!(event.body, BusEvent::Heard { .. })

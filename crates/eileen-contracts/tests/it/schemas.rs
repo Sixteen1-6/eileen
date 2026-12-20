@@ -2,14 +2,14 @@
 //! stay `$ref`s, so a field added in one module changes only that module's file) and, for a
 //! toolset, the full input schema of each tool whose argument struct it holds. The desktop
 //! toolset also pins the output schema of every op, including the two tools shared with the
-//! brain. Keys are sorted, so a feature-unified `preserve_order` cannot change a snapshot.
+//! brain, and the brain's the output schemas it has. Keys are sorted, so a feature-unified `preserve_order` cannot change a snapshot.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use eileen_contracts::jobs::Toolset;
 use eileen_contracts::schema::{catalogue, module_names};
-use eileen_contracts::tools::{desktop, input_schemas, toolset_members};
+use eileen_contracts::tools::{brain, desktop, input_schemas, toolset_members};
 use serde_json::{Value, json};
 
 /// The snapshot file name of a module.
@@ -32,6 +32,9 @@ fn module_document(module: &str) -> Value {
     }
     if module == "tools/desktop" {
         document["tool_outputs"] = json!(desktop::output_schemas());
+    }
+    if module == "tools/brain" {
+        document["tool_outputs"] = json!(brain::output_schemas());
     }
     if module == "tools" {
         let toolsets: BTreeMap<_, _> = [

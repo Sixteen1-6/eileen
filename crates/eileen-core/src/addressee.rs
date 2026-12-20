@@ -21,6 +21,11 @@ const STOP_WORDS: &[&str] = &[
     "there", "they", "this", "to", "was", "were", "what", "when", "with", "you", "your",
 ];
 
+/// Words people say before the name to call someone ("hey Eileen") or while they start to speak.
+/// Words that also start talk about her ("so Eileen said", "yeah Eileen did that") are left out.
+const OPENERS: &[&str] =
+    &["hey", "hi", "hello", "okay", "ok", "alright", "um", "uh", "no", "please"];
+
 /// Nanoseconds in a second.
 const NS_PER_S: u64 = 1_000_000_000;
 
@@ -36,24 +41,37 @@ pub(crate) fn words(text: &str) -> Vec<String> {
 /// An utterance with the assistant's name taken off.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Stripped {
-    /// Whether it began or ended with the name (rule 1).
+    /// Whether it began, after any [`OPENERS`], or ended with the name (rule 1).
     pub(crate) named: bool,
     /// Its other words, lower case, for the resolver.
     pub(crate) rest: String,
 }
 
-/// Takes the name, or one of its aliases, off the start or, outside calls, the end of `text`.
+/// Takes the name, or one of its aliases, off the start or the end of `text`, with any
+/// [`OPENERS`] before it. With `leading_only`, in a call, nothing may come before the name: the
+/// others in the call greet each other that way.
 pub(crate) fn strip_name(text: &str, names: &[String], leading_only: bool) -> Stripped {
     let said = words(text);
+    let openers = if leading_only {
+        0
+    } else {
+        said.iter().take_while(|word| OPENERS.contains(&word.as_str())).count()
+    };
     for name in names {
         let name_words = words(name);
         let count = name_words.len();
         if count == 0 || said.len() < count {
             continue;
         }
-        let lead = said.get(..count).is_some_and(|lead| matches_name(lead, &name_words));
-        if lead {
-            return Stripped { named: true, rest: said.get(count..).unwrap_or_default().join(" ") };
+        // From the first word on, so an alias that begins like an opener ("hi lean") matches.
+        for start in 0..=openers {
+            let end = start.saturating_add(count);
+            if said.get(start..end).is_some_and(|lead| matches_name(lead, &name_words)) {
+                let after = said.get(end..).unwrap_or_default();
+                // Only openers and the name ("okay, Eileen"): the openers are what was said.
+                let rest = if after.is_empty() { said.get(..start) } else { Some(after) };
+                return Stripped { named: true, rest: rest.unwrap_or_default().join(" ") };
+            }
         }
         if leading_only {
             continue;
@@ -177,7 +195,7 @@ pub(crate) fn content_words(text: &str) -> Vec<String> {
 /// What the gate decided, and why.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Decision {
-    /// Rule 1: it began or ended with the name.
+    /// Rule 1: it began, after any [`OPENERS`], or ended with the name.
     Named,
     /// Rule 3: inside the conversation window, a full built-in command or a follow-up that
     /// resolves against Eileen's last turn.
@@ -222,7 +240,7 @@ impl Decision {
 /// What the gate knows about one spoken utterance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Facts {
-    /// It began or ended with the name.
+    /// It began, after any [`OPENERS`], or ended with the name.
     pub(crate) named: bool,
     /// The conversation window is open (or Eileen is speaking).
     pub(crate) in_window: bool,

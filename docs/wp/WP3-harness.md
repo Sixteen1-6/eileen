@@ -623,7 +623,48 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   spare on the same account after a `rate_limit` or `overloaded` retry, waits for the event or
   a stall reason that carries the cause to the core. Two seeds join the `stream_json_line`
   corpus, and the fuzz entry checks that a new cause is cut.
-
+- `wp3/component-brain`: the brain half of `wp3/worker-brain`. With `HarnessConfig.brain` set
+  (`BrainSetup`: the primary's route and full model id, and the fallback's when
+  `routing.fallback_brain` differs), the component keeps the brain's `Primary`, `Spare` and
+  `Fallback` slots (`component::brains`): the primary starts with the component, so it is warm
+  by the first turn, and every other start, stop, recycle and promotion is the core's command.
+  Each process gets the next instance number, from 1 and never reused, and a `ws_` id derived
+  from the runtime's session id and the instance, with no clock or randomness, under which
+  `run_brain` opens its endpoints; its spec is section 2.3's (the `brain` and `act` toolsets,
+  the constructed allowlist, low effort) with the brain's prompt (`component/brain-prompt.txt`,
+  under 1,500 tokens) and, after a recycle, the core's summary as a `[summary]` block after the
+  CLI's dynamic boundary, so the fixed part stays cached and the summary reads as data. One
+  task drives one process, with a channel of its own: commands queue in order while it starts,
+  and its `Exited` goes only after its endpoints are closed, its channel is closed and each
+  turn still queued in it has ended as an error `TurnDone`, so a command the core sends once it
+  has the `Exited` finds the slot empty and is never lost. A turn no process can take ends at
+  once the same way (instance 0 for an empty slot), and a stop while starting drops the start.
+  A recycle stops the old process and starts the fresh one at once, so a turn sent after it
+  waits for the fresh process. `Promote` hands the primary's place to the named process, which
+  keeps its instance and sends a fresh `Ready` as the `Primary`; a promoted spare is replaced.
+  Events reach the core under the trace context of the turn they answer, offered again every
+  20 ms while its queue is full. Prior art read: LiveKit Agents' `llm/fallback_adapter.py`
+  (commit 35ad2fe, Apache-2.0), which retries each request on the next model in a list, marks a
+  failed one unavailable and checks it again in a background task. Nothing was copied. Eileen's
+  split is different on purpose: the core, which sees the user and the clock, decides when to
+  restart, promote or fall back (section 2.3's crash recycle, the rate-limit fallback), and the
+  harness only carries it out, with an instance number on every event so a late answer from a
+  process the core moved away from is dropped rather than spoken. Keeping warm processes in
+  named slots, rather than retrying per request, is what lets a promotion answer the next turn
+  with no cold start. `eileen-stub-harness::it::component_brain` runs it against the stub: the
+  primary's two turns in their trace contexts, a turn for an empty slot and an unset fallback, a
+  recycle, a stop and a recycle of the empty slot, a turn sent right behind a recycle, a promoted
+  spare answering as the primary with a new spare and a fallback started, a stop while the brain
+  starts (`driver-pending.ndjson`) and a brain that dies mid-answer (`brain-crash.ndjson`, new),
+  the last two on worker threads as the runtime runs, each with the registry's `open` and
+  `close` calls checked. Left for later: the core's own use of these commands (it sends `Turn`
+  and `Interrupt` to the primary, and `Start` after a crash once `wp1/brain-recovery` merges);
+  a core recycle must stop stamping turns with the instance it recycles; the core does not yet
+  show the part of a reply after `---hud---` (it cuts it off) or write `[addressee: unsure]`,
+  both of which the prompt names; and `eileen-cli` building `BrainSetup` from `routing` with
+  `wp2/s1-live`. While a process is still starting, each merged utterance queues an interrupt
+  and a turn, so about eight of them in a cold start fill its channel of 16 and stop the start;
+  a queued interrupt with no turn running could be dropped instead.
 ## Surprises
 
 - CLI 2.1.316 writes nothing on stdout, not even `system/init`, until the first user line

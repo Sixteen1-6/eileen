@@ -10,8 +10,9 @@ use eileen_contracts::ids::WorkerSessionId;
 use eileen_contracts::tools::{DISPATCH_VERSION, ShimHello};
 use eileen_supervisor::ipc::{JobKey, PeerFacts};
 
-use super::{Claim, Refusal, ShimImage, claim, owner_claim, shim_caller};
+use super::{Claim, Refusal, claim, owner_claim, shim_caller};
 use crate::paths::place::Grounds;
+use crate::pipes::Image;
 use crate::sessions::{OsRandom, Role, Sessions};
 
 const SHIM: &str = r"C:\eileen\eileen-shim.exe";
@@ -135,7 +136,7 @@ fn facts(jobs: &[JobKey], in_any_job: bool) -> PeerFacts {
 
 #[test]
 fn every_role_is_admitted_only_from_its_own_place() {
-    let shim = ShimImage::new(SHIM.to_owned());
+    let shim = Image::new(SHIM.to_owned());
     let places = [
         ("its own job", facts(&[JobKey::Session(ws(1))], true), Ok(()), false),
         (
@@ -165,7 +166,7 @@ fn every_role_is_admitted_only_from_its_own_place() {
 
 #[test]
 fn only_the_installed_shim_is_admitted() {
-    let shim = ShimImage::new(SHIM.to_owned());
+    let shim = Image::new(SHIM.to_owned());
     let own = Claim::Session { session: ws(1), role: Role::Worker };
     let image = |image: Option<&str>| PeerFacts {
         image: image.map(str::to_owned),
