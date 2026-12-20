@@ -720,6 +720,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - Muting or a call during a reply puts its unheard part on the HUD ahead of any more text
   from the same reply. A newer answer shown while muted keeps the line even if the user
   unmutes before playback reports the stop. The unheard part stays available for "go on".
+- A clause that comes back ready with no samples has nothing to hear, and no `Drained` will come
+  for it, so a closed utterance ends with its last clause that has sound, or at once when none
+  has. The words of such a clause were not heard: they go to the HUD and are left out of
+  `heard_chars`, and on the HUD they go in front of any more of the same reply already shown there. Before `wp1/silent-clause` a reply whose last clause was silent held the floor
+  for good once the queue had run dry. The core relies on playback to drop a `Drained` that audio
+  queued since has made stale, as it already did. The simulator makes no silent clause yet. Tests:
+  `turn::tests::a_clause_with_no_sound_never_holds_the_floor`, the three after it,
+  `tests::a_reply_whose_last_clause_has_no_sound_still_ends` and
+  `tests::life::words_with_no_sound_go_before_the_rest_of_the_reply_on_the_hud`.
 - "Go on" ends the reply in flight only when there is something to play instead, the rest of one
   that was stopped (BUILD.md section 1, E9: "after a real interruption"). Said while Eileen is
   speaking, pausing or still thinking with no such rest, it lets that reply finish. Before
