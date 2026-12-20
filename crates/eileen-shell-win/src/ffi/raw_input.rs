@@ -89,8 +89,9 @@ pub(crate) fn read(lparam: LPARAM, chord: Option<Chord>) -> Option<Edge> {
     let mut input = RAWINPUT::default();
     let mut size = size_of_u32::<RAWINPUT>();
     // SAFETY: `input` is a writable RAWINPUT and `size` its size, so the call cannot write
-    // past it; a larger input (a HID report) fails instead. The handle is the one Windows
-    // sent with WM_INPUT, valid while that message is handled.
+    // past it; a larger input (a HID report) fails instead. The handle is the WM_INPUT
+    // message's; any program can post one, so the call checks it and fails on one that is not
+    // this process's live input.
     let copied = unsafe {
         GetRawInputData(
             handle,

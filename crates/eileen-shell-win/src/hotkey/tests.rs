@@ -48,10 +48,17 @@ fn a_typed_key_does_not_vouch_for_injected_modifiers() {
 }
 
 #[test]
-fn an_injected_release_does_not_take_a_held_modifier_away() {
+fn an_injected_release_lets_go_of_a_modifier_a_device_pressed() {
     let mut presses = held_from(1_000);
     presses.modifier_edge(CTRL, false, false, 1_005);
-    assert_eq!(presses.pressed(1_010, true), UserInput::ToggleMute, "the device still holds it");
+    presses.modifier_edge(CTRL, true, false, 1_008);
+    assert_eq!(
+        presses.pressed(1_010, true),
+        UserInput::SetMute(true),
+        "a hook swallowed the user's own release, and now a program holds the key"
+    );
+    presses.modifier_edge(CTRL, true, true, 1_020);
+    assert_eq!(presses.pressed(1_030, true), UserInput::ToggleMute, "the device's next press");
 }
 
 #[test]
@@ -93,13 +100,6 @@ fn the_times_may_wrap_between_the_keys() {
 }
 
 #[test]
-fn a_chord_without_modifiers_needs_only_the_keyboard() {
-    let presses = Presses::new(chord("f13").expect("a function key"));
-    assert_eq!(presses.pressed(1_000, true), UserInput::ToggleMute, "physical");
-    assert_eq!(presses.pressed(1_000, false), UserInput::SetMute(true), "injected");
-}
-
-#[test]
 fn only_the_chords_own_modifiers_leave_the_raw_input_module() {
     let chord = Chord::parse("ctrl+alt+m").expect("a chord");
     for (code, place) in [(0x11, CTRL), (0xA3, CTRL), (0x12, ALT), (0xA4, ALT)] {
@@ -112,11 +112,11 @@ fn only_the_chords_own_modifiers_leave_the_raw_input_module() {
 
 #[test]
 fn a_hotkey_needs_a_key_and_a_modifier_that_leaves_typing_alone() {
-    for good in ["ctrl+alt+m", "win+shift+f5", "alt+space", "F13", "shift+f9"] {
+    for good in ["ctrl+alt+m", "win+shift+f5", "alt+space", "Shift+F13", "shift+f9"] {
         assert!(chord(good).is_ok(), "{good}");
     }
     for bad in
-        ["m", "shift+m", "enter", "ctrl", "ctrl+alt", "ctrl+rshift", "", "ctrl+wibble", "ctrl+f12"]
+        ["m", "shift+m", "f13", "ctrl", "ctrl+alt", "ctrl+rshift", "", "ctrl+wibble", "ctrl+f12"]
     {
         let refused = chord(bad);
         assert!(

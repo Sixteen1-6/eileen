@@ -461,22 +461,24 @@ Every pull request also meets the rules section 6.1 sets for every package.
   again: the second click must unmute).
 - `wp2/shell-hotkey` (feature, the second half of W1 order item 12): the mute hotkey.
   `WinShell::register_hotkey(chord, MUTE_HOTKEY)` reads the chord with `eileen_platform::chord`,
-  refuses one that is only modifiers or would take a typing key from every app, and calls
+  refuses one that is only modifiers, has none, or would take a typing key from every app, and calls
   `RegisterHotKey` on the shell thread's window, with holding the chord down counted as one press. A
   new chord is registered before the old one is given back, so a chord another app has leaves the
   user the hotkey they had, with a typed refusal. A press is reported through `on_input` as
   `ToggleMute` when Windows says a keyboard caused the hotkey's message
   (`GetCurrentInputMessageSource`) while Raw Input saw a device hold each of the chord's modifiers,
   and otherwise as `SetMute(true)`. The modifiers are judged at the message's own time, so a tap let
-  go before the thread reads it still counts, and one counts as held for at most 3 s, because the
-  lock screen hides a release. The Raw Input module compares each key's code with the chord's
+  go before the thread reads it still counts, and one counts as held for at most 2 s, because the
+  lock screen or a keyboard hook can hide a release. A release counts whoever made it, and when a
+  flood of input is still waiting after 1,024 messages the press only mutes. The Raw Input module compares each key's code with the chord's
   modifiers and drops any other key at once, the chord's own included; what is kept is when a device
   last pressed and released each modifier (check 25), and the keyboard is watched only while a
   hotkey is registered. `RegisterHotKey` is called through `windows` and not through global-hotkey
   0.9.0, for the reasons in the tray's entry above; `amend/mute-hotkey-direct` takes that crate out
   of section 4.1 and gives section 2.9 this check. A mute nobody vouched for, from the tray or the
-  hotkey, makes the user's next toggle within 1 s a mute too, so a program that mutes as they reach
-  for the hotkey cannot turn their own press into an unmute.
+  hotkey, makes the user's next toggle a mute too, if they made it before that mute was judged or
+  within 1 s after, so a program that mutes as they reach for the hotkey cannot turn their own press
+  into an unmute.
   - **Measured** on the Windows runners (`wp2/input-replay`, #592, closed once read). Windows puts
     `WM_HOTKEY` at the head of the thread's queue, so the thread reads the waiting Raw Input before
     it judges the press. A registered hotkey's key press reaches nobody else: Raw Input gives the
@@ -487,11 +489,17 @@ Every pull request also meets the rules section 6.1 sets for every package.
     so a message it posts to this window is no edge at all, for the click check too.
   - **Tests** on a real desktop inject a chord no keyboard has, or post its message: it only mutes;
     it toggles when the test counts injected keys as a device's, which shows that Windows' order,
-    times and sources let a real press through; and a message posted just after such a press, with
-    the modifiers still down, only mutes, since it has no source.
+    times and sources let a real press through; and a message posted or sent just after such a press,
+    with the modifiers still down, only mutes, since it has no source.
   - **Still open.** Windows counts as hardware what a program with UI access injects; such a program
     is signed and was installed by an administrator, and Raw Input still names no device for the
-    modifiers it presses. While a window running as administrator has the focus, Raw Input may not
+    modifiers it presses. A program with a keyboard hook that swallows the release of Ctrl and Alt
+    and puts nothing in its place leaves them counted as held for up to 2 s, with the keys visibly
+    stuck. Some real presses only mute: one after holding the modifiers for more than 2 s, one whose
+    modifiers a key remapper injects, and any with Sticky Keys on, which lets the modifiers go
+    before the key is pressed. For someone who cannot use a mouse that leaves no way to unmute, so
+    the settings window needs one before release; a program can switch Sticky Keys on, so the shell
+    cannot simply trust it. While a window running as administrator has the focus, Raw Input may not
     reach Eileen, and then the hotkey only mutes. An app that takes the keyboard with
     `RIDEV_NOHOTKEYS` keeps every app's hotkeys from firing. The other hotkeys (report, approve,
     deny, hands off) answer `Unavailable`, and `wp2/s1-live` names the id each has across the shells

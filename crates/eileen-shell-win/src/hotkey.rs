@@ -21,9 +21,10 @@ const MODIFIERS: [Modifiers; 4] =
 
 /// How long a modifier counts as held after a device pressed it, in milliseconds. Windows
 /// reports no key while the lock screen or a consent prompt has the keyboard, so a release can
-/// be missed; without a bound that modifier would count as held until it was pressed again.
-/// Three seconds is longer than anyone holds Ctrl and Alt on the way to the M.
-const HELD_MS: u32 = 3_000;
+/// be missed, and a program with a keyboard hook can swallow one; without a bound that modifier
+/// would count as held until it was pressed again. Two seconds is longer than anyone holds Ctrl
+/// and Alt on the way to the M; a press after that only mutes.
+const HELD_MS: u32 = 2_000;
 
 /// Which modifier of `chord` the key with virtual-key code `code` is, as its place in
 /// [`MODIFIERS`]; a left or right key counts as the modifier. `None` for any other key, the
@@ -40,8 +41,9 @@ pub(crate) const fn modifier_of(chord: Chord, code: u16) -> Option<usize> {
 }
 
 /// The chord a hotkey's `text` names, when Eileen may register it. A chord whose key is itself
-/// a modifier would fire as the user reaches for any other shortcut, and a typing key without
-/// Ctrl, Alt or the Windows key would be taken away from every app.
+/// a modifier would fire as the user reaches for any other shortcut, a typing key without Ctrl,
+/// Alt or the Windows key would be taken away from every app, and a key with no modifier at all
+/// would have nothing but its message's source to vouch for it.
 pub(crate) fn chord(text: &str) -> Result<Chord, PlatformError> {
     let invalid =
         |detail: &str| PlatformError::Invalid { what: "hotkey", detail: detail.to_owned() };
@@ -55,8 +57,10 @@ pub(crate) fn chord(text: &str) -> Result<Chord, PlatformError> {
     if key == 0x7B {
         return Err(invalid("Windows keeps f12 for debuggers"));
     }
-    if !holds_one && !(0x70..=0x87).contains(&key) {
-        return Err(invalid("a hotkey must hold ctrl, alt or win, or be a function key"));
+    let shifted_function_key =
+        (0x70..=0x87).contains(&key) && chord.modifiers().contains(Modifiers::SHIFT);
+    if !holds_one && !shifted_function_key {
+        return Err(invalid("a hotkey must hold ctrl, alt or win, or shift with a function key"));
     }
     Ok(chord)
 }
@@ -94,12 +98,15 @@ impl Presses {
         self.chord
     }
 
-    /// Notes that the chord's modifier at `place` went down or up at message time `at`. An
-    /// injected edge leaves no trace: it neither presses a key nor releases one a device holds.
+    /// Notes that the chord's modifier at `place` went down or up at message time `at`. Only a
+    /// device presses a modifier, but anything lets go of it: a keyboard hook can swallow the
+    /// release of the user's Ctrl and inject another, and then nobody holds the key any more.
     pub(crate) fn modifier_edge(&mut self, place: usize, down: bool, from_device: bool, at: u32) {
-        let Some(held) = self.held.get_mut(place).filter(|_| from_device) else { return };
+        let Some(held) = self.held.get_mut(place) else { return };
         if down {
-            *held = Some(Press { down: at, up: None });
+            if from_device {
+                *held = Some(Press { down: at, up: None });
+            }
         } else if let Some(press) = held {
             press.up.get_or_insert(at);
         }

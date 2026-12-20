@@ -10,6 +10,7 @@ use std::ptr;
 
 use eileen_platform::PlatformError;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::{
     GetCurrentInputMessageSource, IMDT_KEYBOARD, IMO_HARDWARE, INPUT_MESSAGE_SOURCE,
@@ -19,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GUI_POPUPMENUMODE, GUITHREADINFO, GetGUIThreadInfo, GetMessageTime, GetMessageW, HWND_MESSAGE,
     ISMEX_NOSEND, InSendMessageEx, KillTimer, MSG, PM_REMOVE, PeekMessageW, PostMessageW,
     PostQuitMessage, RegisterClassW, SetTimer, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_HOTKEY,
-    WM_INPUT, WM_TIMER, WNDCLASSW,
+    WM_INPUT, WM_QUIT, WM_TIMER, WNDCLASSW,
 };
 use windows::core::{PCWSTR, w};
 
@@ -152,6 +153,12 @@ pub(crate) fn message_time() -> u32 {
     unsafe { GetMessageTime() }.cast_unsigned()
 }
 
+/// The time now, on the clock of [`message_time`].
+pub(crate) fn now() -> u32 {
+    // SAFETY: GetTickCount takes nothing and cannot fail.
+    unsafe { GetTickCount() }
+}
+
 /// Whether the calling thread is handling a message another thread sent rather than posted,
 /// by any of the send calls (`SendMessage`, `SendNotifyMessage`, `SendMessageCallback`).
 pub(crate) fn handling_sent_message() -> bool {
@@ -207,7 +214,8 @@ pub(crate) fn stop_retry(window: WindowRef) {
 
 /// Handles the Raw Input messages that wait for the window now. A posted command can
 /// overtake the input that caused it, so whoever judges a command by that input drains first.
-pub(crate) fn drain_input(window: WindowRef) {
+/// Says whether none is left: after [`DRAIN_MAX`] messages it stops, and the rest is not known.
+pub(crate) fn drain_input(window: WindowRef) -> bool {
     let mut msg = MSG::default();
     for _ in 0..DRAIN_MAX {
         // SAFETY: `msg` is a writable MSG that lives across the call, and the filter takes
@@ -216,11 +224,19 @@ pub(crate) fn drain_input(window: WindowRef) {
             PeekMessageW(&raw mut msg, Some(window.hwnd()), WM_INPUT, WM_INPUT, PM_REMOVE)
         };
         if !got.as_bool() {
-            return;
+            return true;
+        }
+        if msg.message == WM_QUIT {
+            // PeekMessage takes WM_QUIT whatever the filter, and the thread's loop still needs it.
+            // SAFETY: PostQuitMessage takes no pointer and only queues WM_QUIT for the calling
+            // thread, whose queue the message came from.
+            unsafe { PostQuitMessage(0) };
+            return false;
         }
         // SAFETY: `msg` was filled by PeekMessageW just above.
         let _answer = unsafe { DispatchMessageW(&raw const msg) };
     }
+    false
 }
 
 extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -274,7 +290,8 @@ pub(crate) mod outsider {
     };
     use windows::Win32::UI::Input::{IMO_INJECTED, INPUT_MESSAGE_ORIGIN_ID};
     use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowExW, GetWindowThreadProcessId, HWND_MESSAGE, PostMessageW, WM_COMMAND, WM_HOTKEY,
+        FindWindowExW, GetWindowThreadProcessId, HWND_MESSAGE, PostMessageW, SendNotifyMessageW,
+        WM_COMMAND, WM_HOTKEY,
     };
     use windows::core::{PCWSTR, w};
 
@@ -299,6 +316,15 @@ pub(crate) mod outsider {
         ours(Some(HWND_MESSAGE), super::CLASS).is_some_and(|window| {
             // SAFETY: PostMessageW checks the window; a hotkey's message carries no pointer.
             unsafe { PostMessageW(Some(window), WM_HOTKEY, WPARAM(os_id), LPARAM(0)) }.is_ok()
+        })
+    }
+
+    /// Sends that message instead, from the calling thread to the shell's.
+    pub(crate) fn send_hotkey(os_id: usize) -> bool {
+        ours(Some(HWND_MESSAGE), super::CLASS).is_some_and(|window| {
+            // SAFETY: SendNotifyMessageW checks the window and, for one of another thread, does not
+            // wait; a hotkey's message carries no pointer.
+            unsafe { SendNotifyMessageW(window, WM_HOTKEY, WPARAM(os_id), LPARAM(0)) }.is_ok()
         })
     }
 

@@ -88,8 +88,8 @@ fn a_hotkey_press_from_a_device_toggles_mute_each_time() {
     }
 }
 
-/// What a program can post without pressing anything: before a press of the user's, and just
-/// after one while they still hold its modifiers.
+/// What a program can post or send without pressing anything: before a press of the user's, and
+/// just after one while they still hold its modifiers.
 #[test]
 fn a_posted_hotkey_message_only_mutes_and_so_does_the_press_that_meant_to() {
     outsider::count_as_a_device();
@@ -107,8 +107,11 @@ fn a_posted_hotkey_message_only_mutes_and_so_does_the_press_that_meant_to() {
     assert_eq!(heard.recv_timeout(SOON), Ok(UserInput::ToggleMute), "their next press");
     assert!(outsider::post_hotkey(1), "this process has a shell window");
     let posted = heard.recv_timeout(SOON);
+    assert!(outsider::send_hotkey(1), "this process has a shell window");
+    let sent = heard.recv_timeout(SOON);
     assert!(outsider::send(up), "Windows took the keys");
     assert_eq!(posted, mute, "a posted message has no source, whatever came before it");
+    assert_eq!(sent, mute, "nor has one that is sent");
 }
 
 #[test]

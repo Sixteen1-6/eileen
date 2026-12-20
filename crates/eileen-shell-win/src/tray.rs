@@ -344,12 +344,12 @@ pub(crate) fn on_seen(seen: Seen) {
     });
 }
 
-/// The shell's window, once the Raw Input that waits for it has been handled. Input can
-/// reach the thread after a menu message the same click caused.
-fn caught_up() -> Option<WindowRef> {
+/// The shell's window, once the Raw Input that waits for it has been handled, and whether all of
+/// it was. Input can reach the thread after a menu message the same click caused.
+fn caught_up() -> Option<(WindowRef, bool)> {
     let window = SHELL.with(|cell| cell.try_borrow().ok()?.as_ref().map(|s| s.window))?;
-    window::drain_input(window);
-    Some(window)
+    let all = window::drain_input(window);
+    Some((window, all))
 }
 
 /// Called by the tray crate when the icon is clicked, just before it opens the menu.
@@ -371,12 +371,12 @@ fn on_menu(item: &str) {
     // Read before the drain, which makes its own messages the current ones.
     let at = window::message_time();
     let sent = window::handling_sent_message();
-    let Some(window) = caught_up() else { return };
+    let Some((window, _all)) = caught_up() else { return };
     let asked = SHELL.with(|cell| {
         let mut held = cell.try_borrow_mut().ok()?;
         let shell = held.as_mut()?;
         let input = shell.clicks.menu_click(item, at, sent)?;
-        Some((shell.doubt.settle(input, at), Arc::clone(&shell.sink)))
+        Some((shell.doubt.settle(input, at, window::now()), Arc::clone(&shell.sink)))
     });
     // The tray crate flips a check item's mark by itself on a click. The marks are drawn
     // again from the core's last word once that crate has finished with the click.
@@ -393,16 +393,15 @@ pub(crate) fn on_hotkey(os_id: i32) {
         // of the rest of the queue, so the modifiers' Raw Input may still wait behind it.
         let at = window::message_time();
         let from_a_keyboard = window::from_a_keyboard();
-        if caught_up().is_none() {
-            return;
-        }
+        let Some((_window, all)) = caught_up() else { return };
         let asked = SHELL.with(|cell| {
             let mut held = cell.try_borrow_mut().ok()?;
             let shell = held.as_mut()?;
             // The id of a chord just given back, or one another process made up, asks nothing.
             let mute = shell.mute.as_ref().filter(|mute| mute.os_id == os_id)?;
-            let input = mute.presses.pressed(at, from_a_keyboard);
-            Some((shell.doubt.settle(input, at), Arc::clone(&shell.sink)))
+            // With Raw Input still waiting, a modifier may have been let go unseen.
+            let input = mute.presses.pressed(at, from_a_keyboard && all);
+            Some((shell.doubt.settle(input, at, window::now()), Arc::clone(&shell.sink)))
         });
         if let Some((input, sink)) = asked {
             sink(input);

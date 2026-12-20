@@ -23,8 +23,8 @@
 //!
 //! - Windows only: the crate is `cfg(windows)`, an empty library with no dependencies elsewhere.
 //! - Unsafe code only in a private `ffi` module, one operation per block (check 10).
-//! - The Raw Input module stores no key code but the dictation key, and for the approve, deny
-//!   and unmute chords only a "came from a device" flag; never a pointer position (check 25).
+//! - The Raw Input module stores no key code but the dictation key, and of a registered chord passes
+//!   on only a modifier's edges and whether a device made each; no pointer position (check 25).
 //! - The tray's mute item unmutes only when Raw Input saw a device click, the mute hotkey only when
 //!   Windows says a keyboard pressed it and Raw Input saw a device hold its modifiers (`tray::tests`).
 //! - Its native libraries appear only under its Windows target table (section 4.1, check 15).
