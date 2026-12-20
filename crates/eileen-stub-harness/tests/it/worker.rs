@@ -55,7 +55,8 @@ const SHIM_TOKEN: &str = "shim-token-for-the-stub";
 const HOOK_TOKEN: &str = "hook-token-for-the-stub";
 
 /// The `PATH` the user's environment holds, which a worker gets as it is.
-const USER_PATH: &str = if cfg!(windows) { r"C:\eileen-test\bin" } else { "/eileen-test/bin" };
+pub(super) const USER_PATH: &str =
+    if cfg!(windows) { r"C:\eileen-test\bin" } else { "/eileen-test/bin" };
 
 /// Variables the user's environment holds that the worker denylist removes (section 2.12).
 pub(super) const DENIED: [(&str, &str); 6] = [

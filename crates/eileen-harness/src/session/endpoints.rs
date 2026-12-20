@@ -165,9 +165,9 @@ pub enum WorkerEnd {
 }
 
 /// Runs the worker session in `spec`, a worker's or the librarian's, from its first start to
-/// its last end. For each process it opens the session's endpoints with `grounds`, starts a driver from
-/// `new_driver` with them filled into a copy of `spec`, and hands the started session to
-/// `run`, which drives it until it ends or the core recycles it. The driver is dropped and the
+/// its last end. For each process it opens the session's endpoints with `grounds`, starts a
+/// driver from `new_driver` with them filled into a copy of `spec`, and hands the started
+/// session to `run`, which drives it until it ends or the core recycles it. The driver is dropped and the
 /// endpoints closed after every end, and when this future is dropped.
 ///
 /// Gives the last process's exit code, or why the last start had no process to drive.
@@ -206,8 +206,8 @@ where
 }
 
 /// Runs one brain instance, whose session the harness built in `spec` with a `ws_` id of its
-/// own. It opens the session's endpoints with `grounds`, then `spawn` starts the process with them filled
-/// into a copy of `spec` and drives it until it ends, giving its exit code. The endpoints are
+/// own. It opens the session's endpoints with `grounds`, then `spawn` starts the process with
+/// them filled into a copy of `spec` and drives it until it ends, giving its exit code. The endpoints are
 /// closed after the process ends, and when this future is dropped, after the process is.
 ///
 /// Gives the process's exit code, or why it had no process to drive.

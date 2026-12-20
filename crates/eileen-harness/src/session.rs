@@ -39,11 +39,11 @@ use eileen_contracts::harness::{Effort, EnvPolicy, SessionSpec};
 use eileen_contracts::jobs::{JobKind, Toolset};
 use serde_json::{Map, Value, json};
 
+use self::endpoints::SessionGrounds;
 pub use self::env::{
     BRAIN_ALLOWLIST, HostEnv, PASS_THROUGH, SessionEnv, is_denylisted, mcp_tool_timeout_ms,
 };
 pub(crate) use self::env::{probe_env, worker_env};
-use self::endpoints::SessionGrounds;
 use crate::models::is_full_id;
 use crate::{HarnessConfig, SUBAGENT_TOOLS};
 
@@ -247,16 +247,17 @@ fn working_folder(spec: &SessionSpec, cfg: &HarnessConfig) -> PathBuf {
 /// What the registry places the session's path arguments against (section 2.12's path
 /// classes), from the same rules [`session_files`] builds the process with: its working folder,
 /// its environment without its two tokens, and its job's folders. Built before `open`, so it
-/// holds no token. A path that is not UTF-8 is kept lossily and a relative one as
-/// it is: [`session_files`] refuses both before any spawn, and the classifier reads a path that
-/// is not a full one as `Unknown`.
+/// holds no token. A working folder that is not UTF-8 is kept lossily, which [`session_files`]
+/// refuses before any spawn; a worktree path is kept as written, and the driver refuses a
+/// worktree spec today. The classifier reads a path that is not a full one as `Unknown`.
 ///
 /// Not here yet: a temporary folder of the session's own (a worker gets the user's `TEMP`, so a
-/// path there is `Elsewhere`), and a worktree's git and common directories, which section 2.12
-/// finds by reading its `.git` file and `commondir` when the job starts, once the driver makes
-/// worktrees (it refuses a worktree spec today).
+/// path there is `Elsewhere`), and git and common directories, which section 2.12 finds by
+/// reading a `.git` file and `commondir` when the job starts: for a worktree Eileen makes, once
+/// the driver makes them, and for a user's checkout that is itself a linked worktree or a
+/// submodule, once a job's folder can be a repository (FIXME(#5) in `eileen-core`'s worker).
 #[must_use]
-pub fn session_grounds(spec: &SessionSpec, cfg: &HarnessConfig) -> SessionGrounds {
+pub(crate) fn session_grounds(spec: &SessionSpec, cfg: &HarnessConfig) -> SessionGrounds {
     let cwd = working_folder(spec, cfg).to_string_lossy().into_owned();
     let env = env::grounds_env(spec, cfg, &cfg.host);
     let mut job_folders = vec![cwd.clone()];

@@ -9,7 +9,7 @@ use eileen_contracts::harness::WorktreeSpec;
 use eileen_contracts::ids::Personal;
 use eileen_contracts::learn::SnapshotManifest;
 
-use super::super::{BRAIN_ALLOWLIST, session_files, session_grounds};
+use super::super::{BRAIN_ALLOWLIST, SessionGrounds, session_files, session_grounds};
 use super::{SESSION_VARS, abs, brain, coding_worker, config, host, off_switches};
 use crate::HarnessConfig;
 
@@ -40,6 +40,17 @@ fn the_grounds_hold_the_folders_and_environment_the_files_start_with_and_no_toke
     let kept: BTreeMap<&str, &str> =
         grounds.env.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
     assert_eq!(kept, process, "the process's environment but its two tokens");
+
+    let elsewhere = abs("/work/app-checkout");
+    spec.cwd.clone_from(&elsewhere);
+    let grounds = session_grounds(&spec, &cfg);
+    let cwd = session_files(&spec, &cfg, &cfg.host).unwrap().cwd;
+    assert_eq!(grounds.cwd, cwd.to_str().unwrap());
+    assert_eq!(
+        grounds.job_folders,
+        [elsewhere, abs("/data/eileen/worktrees/job-42")],
+        "a worktree apart from the working folder is a job folder too"
+    );
 }
 
 #[test]
@@ -47,17 +58,44 @@ fn the_grounds_of_a_relative_folder_lie_under_the_data_folder_with_the_snapshot_
     let cfg = HarnessConfig { host: host(), ..config() };
     let mut spec = coding_worker();
     spec.snapshot = Some(SnapshotManifest { session: spec.session, files: Vec::new() });
+    spec.plugin_dirs = vec![abs("/data/eileen/run/snapshot"), abs("/data/eileen/plugins/other")];
     let grounds = session_grounds(&spec, &cfg);
     let cwd = PathBuf::from(abs("/data/eileen")).join(&spec.cwd);
     assert_eq!(grounds.cwd, cwd.to_str().unwrap());
     assert_eq!(grounds.job_folders, std::slice::from_ref(&grounds.cwd));
-    assert_eq!(grounds.snapshot.as_ref(), spec.plugin_dirs.first(), "the first plugin folder");
+    assert_eq!(
+        grounds.snapshot,
+        Some(abs("/data/eileen/run/snapshot")),
+        "the first plugin folder is the snapshot"
+    );
 
-    let brain = session_grounds(&brain(), &cfg);
+    let brain_spec = brain();
+    let brain = session_grounds(&brain_spec, &cfg);
+    let files = session_files(&brain_spec, &cfg, &cfg.host).unwrap();
+    let mut process: BTreeMap<&str, &str> = files.env.vars().collect();
+    process.remove("EILEEN_HOOK_TOKEN");
+    process.remove("EILEEN_SHIM_TOKEN");
+    let kept: BTreeMap<&str, &str> =
+        brain.env.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+    assert_eq!(kept, process, "the brain process's environment but its two tokens");
     for (name, _) in &brain.env {
         let name = name.as_str();
         let allowed = BRAIN_ALLOWLIST.iter().any(|ok| ok.eq_ignore_ascii_case(name));
         let own = SESSION_VARS.contains(&name) || off_switches::BRAIN_VARS.contains(&name);
         assert!(allowed || own, "{name} is on the brain's allowlist or Eileen's own");
     }
+}
+
+#[test]
+fn the_grounds_debug_shows_counts_and_no_folder_or_value() {
+    let grounds = SessionGrounds {
+        cwd: abs("/home/sentinel-user/work"),
+        env: vec![("SECRET".to_owned(), "sentinel-value".to_owned())],
+        job_folders: vec![abs("/home/sentinel-user/work")],
+        job_temp: Vec::new(),
+        git_dirs: Vec::new(),
+        snapshot: Some(abs("/home/sentinel-user/snapshot")),
+    };
+    let shown = format!("{grounds:?}");
+    assert!(!shown.contains("sentinel"), "{shown}");
 }

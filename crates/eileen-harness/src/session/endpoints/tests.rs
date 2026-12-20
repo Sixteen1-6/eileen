@@ -213,9 +213,14 @@ async fn a_refused_reopen_after_a_recycle_closes_only_the_old_process() {
         Registry { refuse: Some(EndpointError::Random), refuse_after: 1, ..Registry::default() };
     let spec = spec();
     let id = spec.session;
-    let exit =
-        run_worker(&endpoints, &spec, &grounds(), || Worker(&endpoints), async |_, _| WorkerEnd::Recycle)
-            .await;
+    let exit = run_worker(
+        &endpoints,
+        &spec,
+        &grounds(),
+        || Worker(&endpoints),
+        async |_, _| WorkerEnd::Recycle,
+    )
+    .await;
     assert_eq!(exit, Err(StartError::Endpoints(EndpointError::Random)));
     assert_eq!(
         endpoints.history(),
@@ -336,9 +341,10 @@ async fn a_duplicate_open_neither_spawns_nor_closes_the_live_session() {
 #[tokio::test]
 async fn a_worker_and_a_brain_cannot_open_each_others_role() {
     let endpoints = Registry::default();
-    let exit =
-        run_brain(&endpoints, &spec(), &grounds(), async |_| panic!("a worker spec cannot start the brain"))
-            .await;
+    let exit = run_brain(&endpoints, &spec(), &grounds(), async |_| {
+        panic!("a worker spec cannot start the brain")
+    })
+    .await;
     assert_eq!(exit, Err(StartError::SpecKind));
 
     let exit = run_worker(
@@ -380,7 +386,8 @@ async fn a_refused_brain_open_spawns_nothing_and_closes_nothing() {
     let endpoints = Registry { refuse: Some(EndpointError::Random), ..Registry::default() };
     let spec = brain_spec();
     let exit =
-        run_brain(&endpoints, &spec, &grounds(), async |_| panic!("no spawn after a refused open")).await;
+        run_brain(&endpoints, &spec, &grounds(), async |_| panic!("no spawn after a refused open"))
+            .await;
     assert_eq!(exit, Err(StartError::Endpoints(EndpointError::Random)));
     assert_eq!(endpoints.history(), [Action::Open(spec.session, ShimRole::Brain)]);
 }

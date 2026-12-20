@@ -667,13 +667,15 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   a queued interrupt with no turn running could be dropped instead.
 - `wp3/session-grounds` (after the amendment `amend/session-grounds`): `SessionEndpoints::open`
   takes the session's `SessionGrounds`, which `session::session_grounds` builds from the same
-  rules as its files: the working folder they start the process in, the environment by its
-  policy before the session's own variables (so no token is kept twice), the job's folders (the
-  working folder and a worktree's folder, once) and the learned-skill snapshot, the first
-  plugin folder when the spec carries its manifest. The component builds them for each worker session and each
+  rules as its files: the working folder they start the process in, the environment the process
+  gets without its two tokens (the registry keeps those), the job's folders (the working folder
+  and a worktree's folder, once) and the learned-skill snapshot, the first plugin folder when
+  the spec carries its manifest. The component builds them for each worker session and each
   brain instance; `run_worker` and `run_brain` pass them to every `open`, a recycled process's
-  too. Built before `open`, they cannot fail: a path that is not UTF-8 or not full is kept as
-  it is, which `session_files` refuses before any spawn and the classifier reads as `Unknown`.
+  too. Built before `open`, they cannot fail: a working folder that is not UTF-8 is kept
+  lossily, which `session_files` refuses before any spawn, and a worktree path as written,
+  which the driver refuses today; the classifier reads a path that is not a full one as
+  `Unknown`.
   Prior art read: OpenAI Codex's permission profiles (`codex-rs/protocol/src/permissions.rs`,
   commit b758c4ec54, Apache-2.0), whose sandbox keeps the writable roots symbolic and resolves
   them against the turn's working folder at each check. Nothing was copied. Eileen hands the
@@ -683,11 +685,14 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `session::tests::grounds::the_grounds_of_a_relative_folder_lie_under_the_data_folder_with_the_snapshot_named`,
   `session::endpoints::tests::recycle_closes_before_reopening_the_same_worker_with_fresh_tokens`
   (both processes open with the same grounds) and
-  `eileen-stub-harness::it::component::a_worker_opens_with_the_folder_and_environment_its_process_starts_with`.
+  `eileen-stub-harness::it::component::a_worker_opens_with_the_folder_and_environment_its_process_starts_with`,
+  `it::component_brain::a_brain_opens_with_its_own_folder_and_the_brain_environment_without_tokens`
+  and `session::tests::grounds::the_grounds_debug_shows_counts_and_no_folder_or_value`.
   Not here: a temporary folder of the session's own (a worker gets the user's `TEMP`, so a path
-  there is `Elsewhere` and asked), and a worktree's git and common directories, which section
-  2.12 finds by reading its `.git` file and `commondir` when the job starts, once the driver
-  makes worktrees (it refuses a worktree spec today).
+  there is `Elsewhere` and asked), and git and common directories, which section 2.12 finds by
+  reading a `.git` file and `commondir` when the job starts: for a worktree Eileen makes, once
+  the driver makes them (it refuses a worktree spec today), and for a user's checkout that is
+  itself a linked worktree or a submodule, once a job's folder can be a repository (#5).
 ## Surprises
 
 - CLI 2.1.316 writes nothing on stdout, not even `system/init`, until the first user line
