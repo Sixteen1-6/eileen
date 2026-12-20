@@ -1,0 +1,145 @@
+//! The primary brain process's life through `Core::step`: a restart after an exit, the
+//! backoff and its reset after a minute up, a turn that starts a primary that is down at once,
+//! an exit before the first `Ready`, and the exits that are not the primary's.
+
+use eileen_contracts::core_io::{Effect, Input, TimerId};
+use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot};
+use eileen_contracts::ids::MonoTime;
+use eileen_contracts::ids::Untrusted;
+use eileen_contracts::jobs::{Cost, Route};
+
+use super::{Harness, ask_brain, brain_turn, delta, spoken};
+
+const START: Effect = Effect::Brain(BrainCmd::Start { slot: BrainSlot::Primary });
+
+fn ready(instance: u32) -> Input {
+    Input::Brain(BrainEvent::Ready {
+        which: BrainSlot::Primary,
+        instance,
+        route: Route::Claude,
+        model: "claude-haiku-5-5".to_owned(),
+    })
+}
+
+fn exited(which: BrainSlot, instance: u32) -> Input {
+    Input::Brain(BrainEvent::Exited { which, instance, code: Some(1) })
+}
+
+/// The timer set in `effects`, with when it fires in ms of virtual time.
+fn timer(effects: &[Effect]) -> Option<(TimerId, u64)> {
+    effects.iter().find_map(|effect| match effect {
+        Effect::SetTimer { id, at: MonoTime(at) } => Some((*id, at / 1_000_000)),
+        _ => None,
+    })
+}
+
+/// Lets time pass to `at_ms` and fires the timer `id`.
+fn fire(h: &mut Harness, id: TimerId, at_ms: u64) -> Vec<Effect> {
+    h.now_ms = at_ms;
+    h.step(Input::Timer(id))
+}
+
+/// A harness whose primary, instance 1, is ready.
+fn up() -> Harness {
+    let mut h = Harness::new();
+    h.step(ready(1));
+    h
+}
+
+#[test]
+fn an_exit_starts_the_primary_again_after_a_second() {
+    let mut h = up();
+    h.now_ms = 5_000;
+    let effects = h.step(exited(BrainSlot::Primary, 1));
+    assert!(!effects.contains(&START), "not at once: {effects:?}");
+    let (restart, at) = timer(&effects).expect("a backoff step");
+    assert_eq!(at, 6_000, "the first step is a second");
+    let effects = fire(&mut h, restart, 6_000);
+    assert_eq!(effects, [START], "started again");
+    h.step(ready(2));
+    let turn = ask_brain(&mut h, "Eileen, what is a river");
+    assert!(h.step(delta(turn, "Late words. ")).is_empty(), "the old instance is not heard");
+    let text = Untrusted::new("Water that flows.".to_owned());
+    let mut effects = h.step(Input::Brain(BrainEvent::TextDelta { instance: 2, turn, text }));
+    effects.extend(h.step(Input::Brain(BrainEvent::TurnDone {
+        instance: 2,
+        turn,
+        cost: Cost::default(),
+        context_tokens: 0,
+        is_error: false,
+    })));
+    let said: Vec<String> = spoken(&effects).into_iter().flat_map(|(_, clauses)| clauses).collect();
+    assert_eq!(said, ["Water that flows."], "the new instance answers");
+}
+
+#[test]
+fn the_backoff_doubles_while_it_keeps_exiting_and_starts_over_after_a_minute_up() {
+    let mut h = up();
+    let mut steps = Vec::new();
+    for instance in 1..=8 {
+        let down = h.now_ms;
+        let effects = h.step(exited(BrainSlot::Primary, instance));
+        let (restart, at) = timer(&effects).expect("a backoff step");
+        steps.push((at - down) / 1_000);
+        fire(&mut h, restart, at);
+        // Ready at once, then exits again a second later.
+        h.step(ready(instance + 1));
+        h.now_ms += 1_000;
+    }
+    assert_eq!(steps, [1, 2, 4, 8, 16, 32, 60, 60], "1 s doubling to 60 s");
+    h.now_ms += 60_000;
+    let down = h.now_ms;
+    let effects = h.step(exited(BrainSlot::Primary, 9));
+    let (_, at) = timer(&effects).expect("a backoff step");
+    assert_eq!(at - down, 1_000, "a minute up starts the steps over");
+}
+
+#[test]
+fn a_turn_while_the_primary_is_down_starts_it_at_once_and_waits_for_it() {
+    let mut h = up();
+    let effects = h.step(exited(BrainSlot::Primary, 1));
+    let (restart, at) = timer(&effects).expect("a backoff step");
+    h.wait(200);
+    let effects = h.say("Eileen, what is a river");
+    let start = effects.iter().position(|effect| *effect == START).expect("started now");
+    let sent =
+        effects.iter().position(|effect| matches!(effect, Effect::Brain(BrainCmd::Turn { .. })));
+    assert!(sent.is_some_and(|sent| start < sent), "the start goes before the turn: {effects:?}");
+    assert!(
+        effects.iter().any(|effect| matches!(effect, Effect::CancelTimer(id) if *id == restart)),
+        "the backoff step is cancelled: {effects:?}"
+    );
+    let effects = fire(&mut h, restart, at);
+    assert!(effects.is_empty(), "a late step starts nothing more: {effects:?}");
+    let turn = brain_turn(&h.say("Eileen, and a lake")).map(|(turn, _)| turn);
+    assert!(turn.is_some(), "turns go on while it starts");
+    assert!(!h.say("Eileen, and a pond").contains(&START), "started once");
+}
+
+#[test]
+fn an_exit_before_the_first_ready_counts_and_one_turn_is_ended() {
+    let mut h = Harness::new();
+    let turn = ask_brain(&mut h, "Eileen, what is a river");
+    let effects = h.step(exited(BrainSlot::Primary, 1));
+    assert!(timer(&effects).is_some(), "a restart is set: {effects:?}");
+    let said: Vec<String> = spoken(&effects).into_iter().flat_map(|(_, clauses)| clauses).collect();
+    assert!(
+        said.iter().any(|clause| clause.contains("could not get an answer"))
+            || h.hud_line().is_some_and(|line| line.contains("could not get an answer")),
+        "the turn in flight ends: {effects:?}"
+    );
+    let again = h.step(exited(BrainSlot::Primary, 1));
+    assert!(timer(&again).is_none(), "an exit already counted sets nothing: {again:?}");
+    assert!(h.step(delta(turn, "late")).is_empty(), "the ended turn takes no more text");
+}
+
+#[test]
+fn exits_that_are_not_the_primary_s_start_nothing() {
+    let mut h = up();
+    for input in
+        [exited(BrainSlot::Spare, 2), exited(BrainSlot::Fallback, 3), exited(BrainSlot::Primary, 7)]
+    {
+        let effects = h.step(input);
+        assert!(timer(&effects).is_none() && !effects.contains(&START), "{effects:?}");
+    }
+}

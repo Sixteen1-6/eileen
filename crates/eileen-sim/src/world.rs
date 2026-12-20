@@ -855,12 +855,14 @@ impl World {
             brain.dispatch_pct > 0 && self.parts_rng.chance(u32::from(brain.dispatch_pct), 100);
         let stall = fault!(self, "sim.brain.stall").then_some(u64::from(brain.stall_ms));
         let fail = fault!(self, "sim.brain.fail");
+        let crash = fault!(self, "sim.brain.crash");
         BrainTurn {
             first_ms: u64::from(brain.first_ms).saturating_add(jitter),
             delta_ms: u64::from(brain.delta_ms),
             dispatch,
             stall_ms: stall,
             fail,
+            crash,
         }
     }
 

@@ -23,7 +23,9 @@
 //!   ([`BrainTurn`]); `Interrupt` drops the rest of the slot's turn. A stalled turn sends
 //!   nothing for the stall, then its whole answer; its process hears no interrupt until then,
 //!   and a later turn to the same slot waits for it, as a stuck process would, while the other
-//!   slots answer at once. A failed turn ends in an error with no text.
+//!   slots answer at once. A failed turn ends in an error with no text, and a crashed one in its
+//!   process's `Exited` after its first text; a turn sent to a slot with no process ends at once
+//!   with an errored `TurnDone` from instance 0, as the harness ends it.
 //!   A reply nobody scripted dispatches a job when the user asked for a file or the profile
 //!   draws a dispatch: a deep answer for "tell me about", and the general hello file otherwise.
 //! - A worker session answers `Start` with `Ready`, `Bind` with the first turn's `Init`, one
@@ -621,6 +623,8 @@ pub struct BrainTurn {
     pub stall_ms: Option<u64>,
     /// The turn ends in an error with no text.
     pub fail: bool,
+    /// The process exits after the answer's first text, and nothing more of it comes.
+    pub crash: bool,
 }
 
 impl Default for BrainTurn {
@@ -632,6 +636,7 @@ impl Default for BrainTurn {
             dispatch: false,
             stall_ms: None,
             fail: false,
+            crash: false,
         }
     }
 }
@@ -751,6 +756,12 @@ impl Brain {
     pub fn command(&mut self, now_ms: u64, cmd: &BrainCmd, pace: BrainTurn, due: &mut Due) {
         match cmd {
             BrainCmd::Turn { slot, turn, message, authority } => {
+                // No process takes it: it ends at once, from instance 0, as in the harness.
+                let Some(mut instance) = self.slots.get(slot).copied() else {
+                    let refused = turn_done(0, *turn, true);
+                    due.schedule(now_ms.saturating_add(BRAIN_INTERRUPT_MS), Input::Brain(refused));
+                    return;
+                };
                 let mut reply = self
                     .script
                     .pop_front()
@@ -761,15 +772,31 @@ impl Brain {
                     reply.control = None;
                     reply.fail = true;
                 }
+                if pace.crash {
+                    reply.deltas.truncate(1);
+                    reply.dispatch = None;
+                    reply.control = None;
+                }
                 reply.stall_ms = reply.stall_ms.or(pace.stall_ms);
-                // A turn sent to a slot with no process starts one first, as the driver would.
-                let mut instance = match self.slots.get(slot) {
-                    Some(instance) => *instance,
-                    None => self.start(now_ms, *slot, due),
-                };
                 let start = now_ms.max(instance.ready_at).max(instance.busy_until);
                 let sent = Sent { number: instance.number, turn: *turn, authority: *authority };
                 let end = answer(start, sent, &reply, pace, due);
+                if pace.crash {
+                    // The process dies where its answer would have ended.
+                    let number = instance.number;
+                    due.drop_where(|input| {
+                        matches!(input, Input::Brain(BrainEvent::TurnDone { instance, .. })
+                            if *instance == number)
+                    });
+                    self.slots.remove(slot);
+                    let exited = BrainEvent::Exited {
+                        which: *slot,
+                        instance: number,
+                        code: Some(CRASH_CODE),
+                    };
+                    due.schedule(end, Input::Brain(exited));
+                    return;
+                }
                 instance.live = Some((*turn, end));
                 if reply.stall_ms.is_some() {
                     instance.busy_until = instance.busy_until.max(end);

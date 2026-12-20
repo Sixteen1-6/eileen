@@ -1,0 +1,92 @@
+//! The primary brain process's life (BUILD.md section 2.3, "Lifecycle": the core recycles the
+//! brain "after a crash"). The runtime starts the primary before the core's first step, so it
+//! begins as starting. Its `Ready` makes it up; its `Exited`, while starting or up, makes it
+//! down, and the core sends `BrainCmd::Start` for it after one backoff step: the speech
+//! process's, 1 s doubling to 60 s, starting again from 1 s once a process stayed up for a
+//! minute after its `Ready`. So a CLI that exits at once, signed out or broken, is retried a
+//! few times a minute, never in a tight loop.
+//!
+//! A turn sent while the primary is down starts it at once instead of waiting for the step,
+//! since someone is waiting for the answer; the harness holds the turn until the process is
+//! ready. The harness's own readiness deadline ends a start that never gets ready with an
+//! `Exited`, so the core needs no deadline of its own.
+//!
+//! Not here: the hot spare the machine profile may keep, which a crash would promote instead of
+//! starting cold, and the stall swap to the spare or the fallback, both of section 2.3. The core
+//! starts no spare yet.
+
+use eileen_contracts::core_io::Effect;
+use eileen_contracts::harness::{BrainCmd, BrainSlot};
+use eileen_contracts::ids::{MonoTime, TraceCtx};
+
+use crate::life::{STABLE_NS, backoff_ns};
+use crate::{Core, Cx, TimerKind};
+
+/// The primary process as the core sees it.
+#[derive(Debug, Default)]
+pub(crate) struct Life {
+    state: State,
+    /// Times it went down since it last stayed up for a minute, for the backoff.
+    failures: u32,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum State {
+    /// Sent a start, or started by the runtime, and not ready yet.
+    #[default]
+    Starting,
+    /// Ready since `since`.
+    Up { since: MonoTime },
+    /// Exited; a restart waits for the backoff timer or the next turn.
+    Down,
+}
+
+impl Life {
+    /// Whether the primary process is down, so an `Exited` from it was already counted.
+    pub(crate) fn down(&self) -> bool {
+        self.state == State::Down
+    }
+}
+
+impl Core {
+    /// The primary is ready.
+    pub(crate) fn primary_ready(&mut self, cx: &mut Cx<'_>) {
+        self.brain.life.state = State::Up { since: cx.now };
+        self.timers.cancel(cx, TimerKind::Brain);
+    }
+
+    /// The primary exited: a restart after one backoff step.
+    pub(crate) fn primary_exited(&mut self, cx: &mut Cx<'_>) {
+        let life = &mut self.brain.life;
+        if let State::Up { since } = life.state
+            && cx.now.0.saturating_sub(since.0) >= STABLE_NS
+        {
+            life.failures = 0;
+        }
+        life.failures = life.failures.saturating_add(1);
+        life.state = State::Down;
+        let at = MonoTime(cx.now.0.saturating_add(backoff_ns(life.failures)));
+        self.timers.set(cx, TimerKind::Brain, at);
+    }
+
+    /// The backoff step is over.
+    pub(crate) fn brain_timer(&mut self, cx: &mut Cx<'_>) {
+        if self.brain.life.down() {
+            self.start_primary(cx);
+        }
+    }
+
+    /// Before a turn goes to the primary: a primary that is down starts now.
+    pub(crate) fn primary_for_turn(&mut self, cx: &mut Cx<'_>) {
+        if self.brain.life.down() {
+            self.timers.cancel(cx, TimerKind::Brain);
+            self.start_primary(cx);
+        }
+    }
+
+    fn start_primary(&mut self, cx: &mut Cx<'_>) {
+        self.brain.life.state = State::Starting;
+        let start = BrainCmd::Start { slot: BrainSlot::Primary };
+        cx.push(TraceCtx::default(), Effect::Brain(start));
+    }
+}
