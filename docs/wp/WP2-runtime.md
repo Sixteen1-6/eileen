@@ -341,22 +341,23 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `<owner> pins this module`. The backstop and the catalogue follow in `wp2/tool-catalogue`.
 - `wp2/shell-local-time` (feature, W1 order item 6): the zone reader,
   `eileen_shell_win::zone::local_offsets(year)`. It names the system's zone with
-  `GetDynamicTimeZoneInformation`, reads `GetTimeZoneInformationForYear` for the year before and
-  the two after, since a local year's rules start and end up to a day away from the UTC year, and
+  `GetDynamicTimeZoneInformation`, reads `GetTimeZoneInformationForYear` for the year before and the
+  two after, since a local year's rules start and end up to a day away from the UTC year, and
   returns the offset in force just before 00:00 UTC on January 1 of `year`, with each change until
   the same instant two years later, as (`WallTime`, minutes east of UTC) pairs in order, one per
-  instant and none that changes nothing. The caller passes the year of its clock's wall time, so
-  the reader reads no clock. When the zone's dynamic rules are disabled, it uses the one fixed
-  rule Windows keeps for every year, as Windows' own documentation of
-  `DynamicDaylightTimeDisabled` says; with "Adjust for daylight saving time automatically" off
-  that rule has no change dates, so there are no changes, as section 3.3.3 asks. Rules that name
-  no real date, only one of the two, a date of one given year (which only an old tool that sets
-  its own rules writes) or an offset over a day are a typed `ZoneError`, for the caller's warning
-  and UTC. The pure conversion is tested over the rules of New York, London, Sydney, Lord Howe,
-  fixed zones, a bias change at the new year and malformed rules; Windows tests check every zone
-  the PC has, for 2007, 2026 and 2027, and with daylight time off, against Windows' own
-  `SystemTimeToTzSpecificLocalTimeEx` every third day and on both sides of each change. They found
-  that a year's rules take over when the clock, still on the year before's offset, reaches
+  instant and none that changes nothing. The caller passes the year of its clock's wall time, so the
+  reader reads no clock. When the zone's dynamic rules are disabled, it uses the one fixed rule
+  Windows keeps for every year, as Windows' own documentation of `DynamicDaylightTimeDisabled` says;
+  with "Adjust for daylight saving time automatically" off that rule has no change dates, so there
+  are no changes, as section 3.3.3 asks. Rules that name no real date, only one of the two, a date
+  of one given year (which only an old tool that sets its own rules writes) or an offset over a day
+  are a typed `ZoneError`, for the caller's warning and UTC. The pure conversion is tested over the
+  rules of New York, London, Sydney, Lord Howe, fixed zones, a bias change at the new year and
+  malformed rules; Windows tests check every zone the PC has, for 2007, 2026 and 2027, against
+  Windows' own `SystemTimeToTzSpecificLocalTimeEx` every third day and on both sides of each change.
+  With daylight time off they check it against `SystemTimeToTzSpecificLocalTime` and the fixed rule,
+  because the other call still applies the registry's daylight time to a zone marked disabled. They
+  found that a year's rules take over when the clock, still on the year before's offset, reaches
   midnight: Windows' Morocco rules end 2025 on UTC+1 and start 2026 on UTC+0, so Windows reads the
   last hour of 2025 in UTC as UTC+0, and the reader does too. There is no composition root that
   builds a `CoreConfig` yet, so the call from `eileen-cli` and its conversion to `LocalTime` land
@@ -364,60 +365,64 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - `wp2/shell-tray` (feature, the first half of W1 order item 12): the tray and its mute item in
   `eileen-shell-win`. Item 12 below names one pull request for the tray and the mute hotkey.
   Together they pass about 500 lines of logic, so `wp2/shell-tray` is the tray and
-  `wp2/shell-hotkey` follows it with `register_hotkey` and the Raw Input keyboard watch on the
-  same thread; the list below keeps BUILD.md's words. `WinShell::start(on_input)` starts the shell
-  thread (`eileen-shell`, through `eileen_stdx::thread::spawn_named`), which owns a message-only
-  window, the Raw Input mouse watch and the tray icon. `set_tray` reaches it through a queue of 8
-  commands and a posted wake, and waits 5 s for the answer. The thread draws `TrayState` with
-  tray-icon 0.26.1: a disc that is red when muted (a placeholder until WP8's artwork), the
-  tooltip, and the menu, whose labels and check marks are written in place while the items stay
-  the same, so an open menu keeps its items. A click on the item with the id `MUTE_ITEM` (`mute`)
-  is reported through `on_input` as section 3.3.3's `UserInput`: `ToggleMute` when Raw Input saw a
-  device's button edge on the open menu within 50 ms before the menu command, otherwise
-  `SetMute(true)`, which can never unmute; a click on the icon spends the edges before it, so the
-  click that opened the menu cannot vouch for a selection injected after it. The check keeps the
-  message times of a device's last four edges and no button or position (check 25), and any menu
-  command spends them. A default `WinShell`, and every call but `set_tray`, still answers
-  `Unavailable`; `component` and `ShellConfig` are unchanged, and `wp2/s1-live` wires `on_input`
-  to the input queue and the core's mute state to `set_tray`. Where BUILD.md leaves the check
-  open: section 3.3.3 guards only an unmuting `SetMute` or `ToggleMute`, so a click nothing
-  vouches for is reported as `SetMute(true)`, never dropped, and the shell keeps no mute state of
-  its own; section 2.9 gives 50 ms for the hotkey chords and no figure for a click, so the tray
-  takes the same 50 ms, from a device's last button edge (down or up) to the menu command, both in
-  message time; a menu item chosen with the keyboard has no button edge, so it can mute, and the
-  mute hotkey is the keyboard's way to unmute. Found on the way: `ShellHost` has no way to report
-  a tray click or a hotkey (`watch_input`'s sink carries only the dictation key and physical
-  activity), so `WinShell::start` takes the sink beside the trait instead of changing it; muda
-  0.21.2 flips a check item's mark itself on every click, so the thread writes the marks back from
-  the last `TrayState`; a new menu would destroy one the user has open and lose their click, so a
-  change of the menu's items waits for the menu to close (checked every 100 ms) while labels,
-  marks, the icon and the tooltip change at once; tray-icon and muda queue their events without a
-  bound unless a handler is set, so the thread sets both and drops the icon's own events; a menu
-  command can reach the thread before the `WM_INPUT` of its click, so the menu handler drains
-  waiting Raw Input first; a command another thread sends rather than posts never vouches
-  (`InSendMessageEx`, which also sees `SendNotifyMessage` and `SendMessageCallback`), because
-  `GetMessageTime` then gives an earlier message's time; and a process has one Raw Input mouse
-  target, so `WinShell::start` refuses a second shell while one runs. global-hotkey 0.9.0 starts
-  an unnamed thread with `std::thread::spawn` for every `WM_HOTKEY`, which sleeps in 50 ms steps
-  until the key is released, and queues its events without a bound unless a handler is set, so
+  `wp2/shell-hotkey` follows it with `register_hotkey` and the Raw Input keyboard watch on the same
+  thread; the list below keeps BUILD.md's words. `WinShell::start(on_input)` starts the shell thread
+  (`eileen-shell`, through `eileen_stdx::thread::spawn_named`), which owns a message-only window,
+  the Raw Input mouse watch and the tray icon. `set_tray` reaches it through a queue of 8 commands
+  and a posted wake, and waits 5 s for the answer. The thread draws `TrayState` with tray-icon
+  0.26.1: a disc that is red when muted (a placeholder until WP8's artwork), the tooltip, and the
+  menu, whose labels and check marks are written in place while the items stay the same, so an open
+  menu keeps its items. A click on the item with the id `MUTE_ITEM` (`mute`) is reported through
+  `on_input` as section 3.3.3's `UserInput`: `ToggleMute` when Raw Input saw a device's button edge
+  on the open menu within 50 ms before the menu command, otherwise `SetMute(true)`, which can never
+  unmute; a click on the icon spends the edges before it, so the click that opened the menu cannot
+  vouch for a selection injected after it. Edges count only from a click on the icon until a menu
+  command, or until the thread, which looks every 100 ms, finds the menu closed, so a command
+  another process posts after a click in some other app only mutes. The check keeps the message
+  times of a device's last four edges and no button or position (check 25), and any menu command
+  spends them. A default `WinShell`, and every call but `set_tray`, still answers `Unavailable`;
+  `component` and `ShellConfig` are unchanged, and `wp2/s1-live` wires `on_input` to the input queue
+  and the core's mute state to `set_tray`. Where BUILD.md leaves the check open: section 3.3.3
+  guards only an unmuting `SetMute` or `ToggleMute`, so a click nothing vouches for is reported as
+  `SetMute(true)`, never dropped, and the shell keeps no mute state of its own; section 2.9 gives 50
+  ms for the hotkey chords and no figure for a click, so the tray takes the same 50 ms, from a
+  device's last button edge (down or up) to the menu command, both in message time; a menu item
+  chosen with the keyboard has no button edge, so it can mute, and the mute hotkey is the keyboard's
+  way to unmute. Found on the way: `ShellHost` has no way to report a tray click or a hotkey
+  (`watch_input`'s sink carries only the dictation key and physical activity), so `WinShell::start`
+  takes the sink beside the trait instead of changing it; muda 0.21.2 flips a check item's mark
+  itself on every click, so the thread writes the marks back from the last `TrayState`; a new menu
+  would destroy one the user has open and lose their click, so a change of the menu's items waits
+  for the menu to close while labels, marks, the icon and the tooltip change at once; tray-icon adds
+  the icon it last drew when Explorer restarts, so a state the taskbar refused is offered again
+  every second, or the tray could show muted while the microphone is on; tray-icon and muda queue
+  their events without a bound unless a handler is set, so the thread sets both and drops the icon's
+  own events; a menu command can reach the thread before the `WM_INPUT` of its click, so the menu
+  handler drains waiting Raw Input first; a command another thread sends rather than posts never
+  vouches (`InSendMessageEx`, which also sees `SendNotifyMessage` and `SendMessageCallback`),
+  because `GetMessageTime` then gives an earlier message's time; and a process has one Raw Input
+  mouse target, so `WinShell::start` refuses a second shell while one runs. global-hotkey 0.9.0
+  starts an unnamed thread with `std::thread::spawn` for every `WM_HOTKEY`, which sleeps in 50 ms
+  steps until the key is released, and queues its events without a bound unless a handler is set, so
   `wp2/shell-hotkey` either accepts that thread behind a handler or calls `RegisterHotKey` through
   `windows`, which needs section 2.9 amended. Open: Raw Input names no device for a precision
   touchpad
   ([RAWINPUTHEADER](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-rawinputheader)),
-  and perhaps none for a touch screen, a pen or a remote session, so such a click can mute from
-  the tray but not unmute, until an amendment settles how all three physical checks (the tray, the
-  HUD's buttons and the desktop server's "the user's hands always win") read a touchpad; the edge
-  that vouches is any device's since the menu opened, not one known to be on the menu, so a
-  process of the same user that posts a menu command within 50 ms of a real click elsewhere while
-  the menu is open is read as physical, the window section 2.9's hotkey check has; and the 50 ms
-  runs from the input to the menu's posted command, so a shell thread held up longer than that (a
-  busy or paging PC) turns a real click into a mute, which the manual check below should look for.
-  The shell names no trace events yet. Unit tests cover what counts as a physical click; four
-  tests in `tests/it/desktop.rs` start the thread, draw and stop on a real desktop under
-  `desktop.lock`. Not checked by any test: that a real click's Raw Input arrives with a device
-  handle and within the 50 ms, which needs a hand on a mouse. It is a manual check for
-  `wp2/s1-live`'s run on the owner's PC (click Mute, then click it again: the second click must
-  unmute).
+  and perhaps none for a touch screen, a pen or a remote session, so such a click can mute from the
+  tray but not unmute, until an amendment settles how all three physical checks (the tray, the HUD's
+  buttons and the desktop server's "the user's hands always win") read a touchpad; the edge that
+  vouches is any device's since the menu opened, not one known to be on the menu, so a process of
+  the same user that posts a menu command within 50 ms of the real click that dismisses the menu is
+  read as physical, the window section 2.9's hotkey check has; whether Windows takes a Raw Input
+  handle that another process kept and posts again is not known; and the 50 ms runs from the input
+  to the menu's posted command, so a shell thread held up longer than that (a busy or paging PC)
+  turns a real click into a mute, which the manual check below should look for. The shell names no
+  trace events yet. Unit tests cover what counts as a physical click; on a real desktop, one posts
+  the menu commands as another process could and hears one `SetMute(true)`, and four in
+  `tests/it/desktop.rs` start the thread, draw and stop. Not checked by any test: that a real
+  click's Raw Input arrives with a device handle and within the 50 ms, which needs a hand on a
+  mouse. It is a manual check for `wp2/s1-live`'s run on the owner's PC (click Mute, then click it
+  again: the second click must unmute).
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (#178, merged).
