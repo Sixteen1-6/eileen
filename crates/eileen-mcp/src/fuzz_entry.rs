@@ -1,9 +1,14 @@
-//! Entry points for the MCP fuzz targets (BUILD.md section 4.7). The shim's handshake corpus
-//! replays through [`mcp_handshake`] in `it::fuzz_corpus`. Only a broken invariant returns
-//! `Err`. The other three entries stay stubs until WP2 builds their parsers.
+//! Entry points for the MCP fuzz targets (BUILD.md section 4.7). The corpora of the shim's
+//! handshake and of the dispatcher pipe's lines replay through [`mcp_handshake`] and
+//! [`dispatch_line`] in `it::fuzz_corpus`. Only a broken invariant returns `Err`. The other two
+//! entries stay stubs until WP2 builds their parsers.
 
+use eileen_contracts::tools::{DispatcherLine, ShimLine};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::dispatch::{self, HELLO_MAX_LINE_BYTES, LineError, Lines};
 use crate::handshake::{self, PROTOCOL_VERSION, SERVER_NAME};
 
 /// Read the client's lines as the shim does, including lossy UTF-8 and a final line cut short.
@@ -93,14 +98,58 @@ pub fn mcp_tool_arguments(_data: &[u8]) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// One line on the shim's pipe. The stub accepts every input.
-#[expect(
-    clippy::missing_const_for_fn,
-    clippy::unnecessary_wraps,
-    reason = "a stub until WP2's pipe server, whose checks can fail"
-)]
-pub fn dispatch_line(_data: &[u8]) -> Result<(), &'static str> {
+/// The bytes one end of the dispatcher's pipe reads. Cut into lines they give the same lines, and
+/// the same end, whole or one byte at a time; no line passes its bound; and a line either end's
+/// type reads is written back as one line that reads the same.
+pub fn dispatch_line(data: &[u8]) -> Result<(), &'static str> {
+    let (whole, ended) = cut(data, data.len().max(1));
+    if cut(data, 1) != (whole.clone(), ended) {
+        return Err("the same bytes gave other lines when they came one at a time");
+    }
+    for line in &whole {
+        if line.len() > HELLO_MAX_LINE_BYTES || line.contains(&b'\n') {
+            return Err("a line passed its bound or held a newline");
+        }
+        round_trips::<ShimLine>(line)?;
+        round_trips::<DispatcherLine>(line)?;
+    }
     Ok(())
+}
+
+/// Every line of `data`, pushed `size` bytes at a time, and the error that ended it.
+fn cut(data: &[u8], size: usize) -> (Vec<Vec<u8>>, Option<LineError>) {
+    let (mut lines, mut out) = (Lines::default(), Vec::new());
+    for chunk in data.chunks(size) {
+        lines.push(chunk);
+        loop {
+            match lines.next_line() {
+                Ok(Some(line)) => out.push(line),
+                Ok(None) => break,
+                Err(error) => return (out, Some(error)),
+            }
+        }
+    }
+    (out, None)
+}
+
+fn round_trips<T: DeserializeOwned + Serialize + PartialEq>(
+    line: &[u8],
+) -> Result<(), &'static str> {
+    let Ok(message) = dispatch::parse::<T>(line) else {
+        return Ok(());
+    };
+    let written = dispatch::encode(&message).map_err(|_| "a line that was read has no form")?;
+    let Some((b'\n', text)) = written.split_last() else {
+        return Err("a written line has no newline at its end");
+    };
+    if text.contains(&b'\n') {
+        return Err("a written line spans more than one");
+    }
+    if dispatch::parse::<T>(text) == Ok(message) {
+        Ok(())
+    } else {
+        Err("a line read otherwise once it was written back")
+    }
 }
 
 #[cfg(test)]

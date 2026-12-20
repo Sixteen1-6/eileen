@@ -1,0 +1,2 @@
+{"hello":{"v":1,"token":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","role":"session"}}
+{"call":{"id":1,"tool":"session_status","args":{},"meta":{"traceparent":null}}}
