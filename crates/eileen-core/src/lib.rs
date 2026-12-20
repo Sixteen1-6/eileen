@@ -581,7 +581,9 @@ impl Core {
                 self.apply(cx, out);
             }
             VoiceEvent::ClauseReady { speak, clause, samples, .. } => {
-                self.turns.clause_ready(speak, clause, samples);
+                let mut out = Vec::new();
+                self.turns.clause_ready(speak, clause, samples, &mut out);
+                self.apply(cx, out);
             }
             VoiceEvent::SpeakDone { speak } => {
                 let mut out = Vec::new();
