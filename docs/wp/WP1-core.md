@@ -736,6 +736,22 @@ Every pull request also meets the rules section 6.1 sets for every package.
   played on and the rest of the answer never came. Two cases still lose part of an answer: "go
   on" while a call or a mute has moved a streaming answer to the HUD, which drops what is there;
   and a "go on" that begins with the name and is slow to be recognized, since a partial that has the name but not yet "go on" stops Eileen at the 600 ms decision. Tests: the four `go_on` tests of `tests::barge_in`.
+- The part of a reply after its `---hud---` line (BUILD.md section 2.3, "Turn output") goes to
+  the HUD's panel as Markdown, a whole line at a time while it streams and the rest at the end,
+  and is never spoken. It replaces any panel shown before and any notice still to be spoken
+  about one; a reply that answered only on the panel counts as an answer, so a failed turn after
+  it gets no apology; a stopped reply shows nothing more. Before `wp1/hud-part` the cutter threw
+  it away. Read first: Pipecat's `utils/text/pattern_pair_aggregator.py` (commit a5dc0dd478,
+  BSD-2-Clause; nothing taken), which pulls delimited spans out of the stream to TTS by start
+  and end patterns, holding text while a span is open, and LiveKit Agents'
+  `voice/transcription/filters.py` (commit 35ad2fe, Apache-2.0), which strips Markdown from what
+  is spoken and shows the full text as the transcript. Eileen keeps section 2.3's single marker
+  line: the screen part is last, so no closing pattern exists to wait for and the spoken part is
+  never held for one (at most two dashes are). The screen part is kept to 64 KiB, more than the
+  32 KiB panel, where Pipecat's open span has no bound, and it goes out whole lines at a time,
+  so the HUD never draws a half table row and resends the state once a line rather than once a
+  token. `---ignore---` and `[addressee: unsure]` stay for later. Tests:
+  `tests::screen::*` and `clauses::tests::the_screen_part_*`.
 - While speech is down announcements wait in their bounded queue, as they do while muted,
   rather than going to the HUD; a reply goes to the HUD because the user is waiting for it.
 - Simulator invariant 8 bounds each restart to 1 to 60 s after the child went down (its kill or

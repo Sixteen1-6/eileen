@@ -65,6 +65,8 @@ pub(crate) struct Live {
     silenced: bool,
     /// The reply goes to the HUD's line from here to its end.
     on_hud: bool,
+    /// The reply's screen part is on the HUD's panel.
+    on_panel: bool,
 }
 
 impl Brain {
@@ -170,6 +172,7 @@ impl Core {
             speak: None,
             silenced: false,
             on_hud: false,
+            on_panel: false,
         };
         if self.turns.waiting_for_stop() {
             self.after_stop = Some(AfterStop::Brain(next));
@@ -254,6 +257,7 @@ impl Core {
                 if self.accepts(instance, turn) {
                     let clauses = self.brain.live.as_mut().map(|live| live.cutter.push(text.get()));
                     self.reply(cx, clauses.unwrap_or_default(), false);
+                    self.show_screen(false);
                 }
             }
             BrainEvent::TurnDone { instance, turn, is_error, .. } => {
@@ -291,8 +295,12 @@ impl Core {
     /// The turn ended: the last clause is spoken and the reply closed.
     fn brain_done(&mut self, cx: &mut Cx<'_>, turn: TurnId, is_error: bool) {
         let rest = self.brain.live.as_mut().and_then(|live| live.cutter.finish());
-        let answered =
-            self.brain.live.as_ref().is_some_and(|live| live.speak.is_some() || live.on_hud);
+        self.show_screen(true);
+        let answered = self
+            .brain
+            .live
+            .as_ref()
+            .is_some_and(|live| live.speak.is_some() || live.on_hud || live.on_panel);
         let mut clauses: Vec<String> = rest.into_iter().collect();
         if is_error && !answered && clauses.is_empty() {
             clauses.push(NO_ANSWER.to_owned());
@@ -301,6 +309,18 @@ impl Core {
         self.brain.live = None;
         self.turns.thought(turn);
         self.spans.close_brain(turn);
+    }
+
+    /// Shows the reply's screen part, the Markdown after its `---hud---` line, on the HUD's
+    /// panel (BUILD.md section 2.3, "Turn output"): line by line while it streams, all of it at
+    /// the end (`all`). It replaces any panel shown before and any notice still to be spoken
+    /// about one. A stopped reply shows no more.
+    fn show_screen(&mut self, all: bool) {
+        let Some(live) = self.brain.live.as_mut().filter(|live| !live.silenced) else { return };
+        let Some(text) = live.cutter.screen(all) else { return };
+        live.on_panel = true;
+        self.hud.show_answer(text);
+        self.announcements.panel_notice(None);
     }
 
     /// Speaks clauses of the reply: the first starts its utterance, the rest are added to it.
