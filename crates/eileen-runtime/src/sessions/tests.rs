@@ -17,7 +17,7 @@ use super::{
     hook_caller, other_caller,
 };
 
-const PIPE: &str = r"\\.\pipe\eileen-dispatch-test";
+const PIPE: &str = "eileen-dispatch-test";
 
 /// Gives the nth token the bytes `32 n`, `32 n + 1` and so on, so every position differs and
 /// two tokens never match.

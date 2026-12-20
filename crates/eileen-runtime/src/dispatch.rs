@@ -1,6 +1,7 @@
 //! Which shims the dispatcher admits (BUILD.md sections 2.12 and 3.3.9): two pure decisions, one
 //! over the hello a shim sends and one over the facts `eileen_supervisor::ipc` reports about the
-//! process that sent it. [`server`] applies them on the two pipes.
+//! process that sent it. [`server`] applies them on the two pipes and serves the tools
+//! [`catalogue`] lists.
 //!
 //! - **The hello first.** [`claim`] takes a hello on the sessions' pipe and answers the session
 //!   its token was registered with; [`owner_claim`] takes one on the owner's pipe and checks
@@ -24,6 +25,7 @@ use eileen_supervisor::ipc::{JobKey, PeerFacts};
 
 use crate::sessions::{Role, Sessions, same};
 
+pub mod catalogue;
 pub mod server;
 
 /// What a hello proved by its token: whose connection it says it is. It admits nothing until
