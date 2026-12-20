@@ -1,6 +1,6 @@
 //! Which key chords the desktop server refuses (BUILD.md section 2.6). The chord itself, its
-//! grammar and the events that press it are [`eileen_platform::chord`]'s, which the shell that
-//! registers Eileen's hotkeys reads them with too.
+//! grammar and the events that press it are [`eileen_platform::chord`]'s, so that a shell that
+//! registers Eileen's hotkeys can read them the same way.
 //!
 //! [`KeyPolicy`] holds the combos the server refuses: `Win+L`, `Win+R`, `Win+X`,
 //! `Ctrl+Shift+Esc`, `Win+Ctrl+Shift+B`, `Ctrl+Alt+Del` with its numeric keypad and remote

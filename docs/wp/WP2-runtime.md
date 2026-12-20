@@ -337,7 +337,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - `wp2/platform-chord` (refactor, before the mute hotkey of item 12): the key chord grammar moves
   from `eileen-desktop` to `eileen_platform::chord`, unchanged. The desktop server refuses to press
   Eileen's hotkeys, and the shell registers them; with a parser each, a spelling only one of them
-  reads would be a hotkey a worker can press. Both now read it with one.
+  reads could be a hotkey a worker can press. The desktop server reads it there now, and the
+  Windows shell will when `wp2/shell-hotkey` registers the mute hotkey; the Linux shell keeps its
+  own reader (`trigger_of_chord`), which takes fewer spellings with the same meanings.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (#178, merged).

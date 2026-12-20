@@ -12,8 +12,8 @@
 //!   [`MachineProbe`] has three fixtures, each with machine facts and a week of hourly memory
 //!   summaries in `memory-hours.jsonl` format (section 2.16).
 //! - [`machine`]: the OS id normalisation, the machine hash and [`machine::FileMachineIdentity`];
-//!   and [`chord`], the one grammar of a key chord, for the shell that registers Eileen's
-//!   hotkeys and the desktop server that refuses to press them.
+//!   and [`chord`], the grammar of a key chord, for shells that register Eileen's hotkeys and
+//!   the desktop server that refuses to press them.
 //!
 //! # Does not own
 //!
@@ -47,9 +47,9 @@
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-platform`.
-//! - Layers: unit tests for each fake and of the chord grammar, integration tests for [`machine`] with a temporary root
-//!   and for the fixture machines through `machine\facts.toml`'s format, and table tests of the
-//!   two path rules.
+//! - Layers: unit tests for each fake and of the chord grammar, integration tests for
+//!   [`machine`] with a temporary root and for the fixture machines through
+//!   `machine\facts.toml`'s format, and table tests of the two path rules.
 //! - A bug here starts as a fleet result whose machine hash changed between runs.
 //!
 //! # Traps
