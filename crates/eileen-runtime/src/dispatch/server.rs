@@ -152,6 +152,12 @@ pub struct Pipes {
     pub owner: Box<dyn Listener>,
 }
 
+impl std::fmt::Debug for Pipes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Pipes").finish_non_exhaustive()
+    }
+}
+
 /// What the server checks callers against and serves them.
 pub struct Setup {
     /// The registry of every session's tokens.
@@ -172,20 +178,22 @@ pub struct Setup {
     pub limits: Limits,
 }
 
+/// Shows how much it serves, and neither the token nor the shim's path.
+impl std::fmt::Debug for Setup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Setup")
+            .field("sessions", &self.sessions)
+            .field("tools", &self.tools.len())
+            .field("limits", &self.limits)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The dispatcher as a component: it claims [`EffectFamily::ToolReply`].
+#[derive(Debug)]
 pub struct Dispatcher {
     pipes: Pipes,
     setup: Setup,
-}
-
-impl std::fmt::Debug for Dispatcher {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Dispatcher")
-            .field("sessions", &self.setup.sessions)
-            .field("tools", &self.setup.tools.len())
-            .field("limits", &self.setup.limits)
-            .finish_non_exhaustive()
-    }
 }
 
 impl Dispatcher {
@@ -419,7 +427,15 @@ impl Shared {
         drop(place);
         match ended {
             Ended::Left | Ended::Closed => tracing::debug!(?claim, why = %ended, "a shim is done"),
-            _ => tracing::warn!(?claim, why = %ended, "a shim's connection was closed"),
+            Ended::NoHello
+            | Ended::Line(_)
+            | Ended::OutOfTurn
+            | Ended::Refused(_)
+            | Ended::Unchecked(_)
+            | Ended::TooMany
+            | Ended::Stuck => {
+                tracing::warn!(?claim, why = %ended, "a shim's connection was closed");
+            }
         }
     }
 

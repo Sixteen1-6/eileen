@@ -319,6 +319,13 @@ Every pull request also meets the rules section 6.1 sets for every package.
   server check, the toolsets per role, the held `approve`, and pinning `tools` and `tools/brain`;
   and the `dev` role, whose token `Sessions::open` gives to no session, so every `dev` hello is
   refused. The server has to close a connection whose session closes after its hello.
+- `wp2/dispatcher-server` (feature, the server half of item 10): `dispatch::server`, the
+  component on the two pipes that claims `ToolReply`. It admits by the decisions above, welcomes
+  each role with its toolsets' tools, sends every call to the core and returns the core's reply,
+  over a `Listener` trait so its tests run on in-memory streams on every OS. Still open for item
+  10: the rest of the list above but the server and the toolsets, the catalogue of `ToolSpec`s
+  it serves, a worker's `desktop` and `apps` toolsets by its job's kind, and the wiring in
+  `eileen-cli`, which answers `Origins` from what it last sent each session.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (#178, merged).
@@ -817,6 +824,34 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - The bus writes no log line of its own. Who lagged, and by how much, is known only to that
     subscriber; a `bus.lagged` name in `eileen_trace::names` is a question for the pull
     request that adds the first long-lived subscriber (the hook endpoint).
+- The dispatcher's server (`wp2/dispatcher-server`), after reading how four projects build the
+  same part:
+  - **Read.** OpenAI's Codex app server
+    ([transport](https://github.com/openai/codex/blob/9a02cfab4a2dfc574174b9b4ceff7aa2e6943575/codex-rs/app-server-transport/src/transport/mod.rs),
+    [gate](https://github.com/openai/codex/blob/1bff94edb6800974c3eed77e4716ba66804ed619/codex-rs/app-server/src/connection_rpc_gate.rs),
+    Apache-2.0), SPIFFE's SPIRE
+    ([peer tracker](https://github.com/spiffe/spire/blob/1e73d3d71d2787825db54a246372963022937e9d/pkg/common/peertracker/tracker_windows.go),
+    Apache-2.0) and Qwen's computer-use driver
+    ([server](https://github.com/QwenLM/qwen-code/blob/a791e47a5433db93018c218b7e254221ccd10afb/packages/cua-driver/rust/crates/cua-driver/src/serve.rs)).
+    Ideas only; no code was copied.
+  - **Taken.** From Codex: bounded queues, an "overloaded, try again" answer to the one call that
+    found no room instead of a reader that waits, a connection that stops reading is dropped, and
+    admission that ends when what it rested on does. From SPIRE: the calling process is opened
+    and its facts read before anything is served to it.
+  - **Better here.** Those servers trust any process of the same user, or ask who a caller is and
+    stop there. Eileen's holds each connection to one session: the token names it, the process
+    must be Eileen's own shim inside that session's job, the role decides the tools, and closing
+    the session closes the connection. A tool outside the role, a call from an idle session and a
+    changing tool in a turn nobody asked for are refused here, before the core sees them. Qwen's
+    driver gives up after 120 failed accepts; this one listens for as long as Eileen runs.
+  - **The origin of a call.** `jobs_dispatch` needs the live turn, and a shim cannot be trusted to
+    say it, so `Origins` asks the composition root, and the core still checks the answer against
+    its own record.
+  - **Limits.** `Limits::default` is a first choice, not measured: 5 s for a hello and for the
+    check, 30 s to write a line, 64 connections a pipe, 4 a session and 32 calls waiting.
+  - **Worth doing later, from SPIRE.** `GetProcessId` on the opened handle should equal the pipe's
+    client id, since `OpenProcess` rounds an id down to a multiple of four. Only a remote client
+    can claim such an id, and the pipes reject remote clients, so this is a second lock.
 - The console view (`wp2/driver-loop`), by the narrowest reading of section 3.5's "what is
   heard, what Eileen says and the jobs, one line each":
   - It lives in `eileen_runtime::console`, beside `run`, which the runtime implements;
