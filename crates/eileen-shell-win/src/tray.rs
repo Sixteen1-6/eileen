@@ -1,14 +1,14 @@
-//! The shell thread and its tray: an icon, a tooltip and a menu drawn from `TrayState`, and
-//! the mute item's click reported as a `UserInput`.
+//! The shell thread with its tray and the mute hotkey: an icon, a tooltip and a menu drawn from
+//! `TrayState`, and the mute item's click and the hotkey's press reported as a `UserInput`.
 //!
-//! One thread owns the hidden window, the Raw Input mouse watch and the tray icon, because
-//! Windows ties all three to the thread that made them. Other threads reach it through a
+//! One thread owns the hidden window, the Raw Input watches, the hotkey and the tray icon,
+//! because Windows ties them to the thread that made them. Other threads reach it through a
 //! bounded command queue and a posted wake, and wait for the answer with a deadline.
 //!
 //! The menu shows only what the core last said. A click never moves a check mark by itself:
 //! it becomes an input, and the mark changes when the core answers with a new `TrayState`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,14 +18,17 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use eileen_contracts::core_io::UserInput;
+use eileen_platform::chord::Chord;
 use eileen_platform::{PlatformError, TrayItem, TrayState};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use crate::WinShell;
 use crate::click::Clicks;
-use crate::ffi::raw_input;
+use crate::doubt::Doubt;
+use crate::ffi::raw_input::{self, Edge, What};
 use crate::ffi::window::{self, Note, Seen, WindowRef};
+use crate::hotkey::{self, MUTE_HOTKEY, Presses};
 
 /// How many commands may wait for the shell thread.
 const COMMANDS_MAX: usize = 8;
@@ -47,15 +50,18 @@ type Answer = SyncSender<Result<(), PlatformError>>;
 
 enum Command {
     SetTray(TrayState, Answer),
+    RegisterHotkey { chord: String, id: u32, answer: Answer },
 }
 
 impl WinShell {
-    /// Starts the shell thread. `on_input` gets what the user asks through the tray, on that
-    /// thread: it must hand the input on without blocking, and must not call the shell.
+    /// Starts the shell thread. `on_input` gets what the user asks through the tray and the
+    /// hotkey, on that thread: it must hand the input on without blocking, and must not call
+    /// the shell.
     ///
     /// The mute item ([`crate::MUTE_ITEM`]) reports `ToggleMute` when Raw Input saw a device
-    /// click just before the menu command, and otherwise `SetMute(true)`, which can never
-    /// unmute.
+    /// click just before the menu command, and the mute hotkey ([`crate::MUTE_HOTKEY`]) when
+    /// Windows says a keyboard pressed it while Raw Input saw a device hold its modifiers.
+    /// Otherwise each reports `SetMute(true)`, which can never unmute.
     pub fn start(
         on_input: impl Fn(UserInput) + Send + Sync + 'static,
     ) -> Result<Self, PlatformError> {
@@ -150,10 +156,25 @@ impl ShellThread {
     }
 
     pub(crate) fn set_tray(&self, state: TrayState) -> Result<(), PlatformError> {
+        self.ask("set_tray", |answer| Command::SetTray(state, answer))
+    }
+
+    pub(crate) fn register_hotkey(&self, chord: &str, id: u32) -> Result<(), PlatformError> {
+        let chord = chord.to_owned();
+        self.ask("register_hotkey", |answer| Command::RegisterHotkey { chord, id, answer })
+    }
+
+    /// Queues a command for the shell thread and waits for its answer. An error of the wait or
+    /// of the wake does not take the command back: the thread may still do it later.
+    fn ask(
+        &self,
+        call: &'static str,
+        command: impl FnOnce(Answer) -> Command,
+    ) -> Result<(), PlatformError> {
         let (answer, answered) = sync_channel(1);
-        self.commands.try_send(Command::SetTray(state, answer)).map_err(|e| match e {
+        self.commands.try_send(command(answer)).map_err(|e| match e {
             TrySendError::Full(_) => {
-                PlatformError::Refused { what: "set_tray", reason: "the shell thread is busy" }
+                PlatformError::Refused { what: call, reason: "the shell thread is busy" }
             }
             TrySendError::Disconnected(_) => {
                 PlatformError::Unavailable { what: "the shell thread" }
@@ -161,7 +182,7 @@ impl ShellThread {
         })?;
         window::post(self.window, Note::Wake)?;
         answered.recv_timeout(ANSWER_WITHIN).map_err(|e| match e {
-            RecvTimeoutError::Timeout => PlatformError::DeadlineExceeded { call: "set_tray" },
+            RecvTimeoutError::Timeout => PlatformError::DeadlineExceeded { call },
             RecvTimeoutError::Disconnected => {
                 PlatformError::Unavailable { what: "the shell thread" }
             }
@@ -194,10 +215,20 @@ struct Shell {
     queue: Receiver<Command>,
     sink: Sink,
     clicks: Clicks,
+    mute: Option<MuteHotkey>,
+    doubt: Doubt,
     drawn: Option<Drawn>,
     /// A state not drawn yet: a change of the menu's items that waits for the open menu to
     /// close, or one the taskbar refused.
     pending: Option<TrayState>,
+}
+
+/// The mute hotkey as it is registered now.
+struct MuteHotkey {
+    /// The id Windows has it under, 1 or 2: a new chord takes the other one, so both can be
+    /// registered at once.
+    os_id: i32,
+    presses: Presses,
 }
 
 /// The tray as it is drawn now.
@@ -214,6 +245,14 @@ enum Row {
 
 thread_local! {
     static SHELL: RefCell<Option<Shell>> = const { RefCell::new(None) };
+    /// The registered chord, apart from [`SHELL`] so the Raw Input module can be told it while
+    /// the shell is at work.
+    static WATCHED: Cell<Option<Chord>> = const { Cell::new(None) };
+}
+
+/// The chord whose keys the Raw Input module may report: the registered hotkey's, if any.
+pub(crate) fn watched_chord() -> Option<Chord> {
+    WATCHED.get()
 }
 
 /// How the shell thread tells its starter whether it started.
@@ -254,7 +293,16 @@ fn run(sink: Sink, queue: Receiver<Command>, ready: &Ready) {
         }
     }));
     let clicks = Clicks::default();
-    SHELL.set(Some(Shell { window, queue, sink, clicks, drawn: None, pending: None }));
+    SHELL.set(Some(Shell {
+        window,
+        queue,
+        sink,
+        clicks,
+        mute: None,
+        doubt: Doubt::default(),
+        drawn: None,
+        pending: None,
+    }));
     // Nobody could stop this thread for a starter that gave up waiting, so it skips the loop
     // and ends.
     if ready.tell(Ok(window)) {
@@ -262,7 +310,10 @@ fn run(sink: Sink, queue: Receiver<Command>, ready: &Ready) {
     }
     // Every loop has unwound here, a menu's modal one included, so nothing of the tray
     // crate's is on the stack while its icon and menu are dropped.
-    drop(SHELL.take());
+    if let Some(mute) = SHELL.take().and_then(|shell| shell.mute) {
+        crate::ffi::hotkey::unregister(window, mute.os_id);
+        raw_input::unwatch_keyboard();
+    }
     raw_input::unwatch_mouse();
     window::destroy(window);
 }
@@ -278,12 +329,13 @@ fn guarded(work: impl FnOnce()) {
 pub(crate) fn on_seen(seen: Seen) {
     guarded(|| {
         SHELL.with(|cell| {
-            // A sight that arrives while the shell is at work is dropped. A lost button edge
-            // only makes a click count as injected, which is the safe side.
+            // A sight that arrives while the shell is at work is dropped. A lost press or
+            // click only counts as injected, and a modifier whose release is lost stops
+            // counting as held by itself.
             let Ok(mut held) = cell.try_borrow_mut() else { return };
             let Some(shell) = held.as_mut() else { return };
             match seen {
-                Seen::Button { from_device, at } => shell.clicks.button_edge(from_device, at),
+                Seen::Edge { edge, at } => shell.edge(edge, at),
                 Seen::Wake => shell.serve(),
                 Seen::Redraw => shell.redraw(),
                 Seen::Retry => shell.retry(),
@@ -292,22 +344,28 @@ pub(crate) fn on_seen(seen: Seen) {
     });
 }
 
-/// The shell's window, once the Raw Input that waits for it has been handled. Input can
-/// reach the thread after a menu message the same click caused.
-fn caught_up() -> Option<WindowRef> {
+/// The shell's window, once the Raw Input that waits for it has been handled, and whether all of
+/// it was. Input can reach the thread after a menu message the same click caused.
+fn caught_up() -> Option<(WindowRef, bool)> {
     let window = SHELL.with(|cell| cell.try_borrow().ok()?.as_ref().map(|s| s.window))?;
-    window::drain_input(window);
-    Some(window)
+    let all = window::drain_input(window);
+    Some((window, all))
 }
 
 /// Called by the tray crate when the icon is clicked, just before it opens the menu.
 fn on_icon_click() {
-    if caught_up().is_some() {
+    if let Some((_window, all)) = caught_up() {
         SHELL.with(|cell| {
             if let Ok(mut held) = cell.try_borrow_mut()
                 && let Some(shell) = held.as_mut()
             {
-                shell.clicks.menu_opened();
+                if all {
+                    shell.clicks.menu_opened();
+                } else {
+                    // The click that opens the menu may still wait, and read later it would pass
+                    // for one in the menu.
+                    shell.clicks.menu_closed();
+                }
                 window::start_retry(shell.window, MENU_LOOK_MS);
             }
         });
@@ -319,12 +377,12 @@ fn on_menu(item: &str) {
     // Read before the drain, which makes its own messages the current ones.
     let at = window::message_time();
     let sent = window::handling_sent_message();
-    let Some(window) = caught_up() else { return };
+    let Some((window, _all)) = caught_up() else { return };
     let asked = SHELL.with(|cell| {
         let mut held = cell.try_borrow_mut().ok()?;
         let shell = held.as_mut()?;
         let input = shell.clicks.menu_click(item, at, sent)?;
-        Some((input, Arc::clone(&shell.sink)))
+        Some((shell.doubt.settle(input, at, window::now()), Arc::clone(&shell.sink)))
     });
     // The tray crate flips a check item's mark by itself on a click. The marks are drawn
     // again from the core's last word once that crate has finished with the click.
@@ -334,7 +392,41 @@ fn on_menu(item: &str) {
     }
 }
 
+/// Called by the window procedure when a hotkey's message arrives, on the shell thread.
+pub(crate) fn on_hotkey(os_id: i32) {
+    guarded(|| {
+        // Read before the drain, as for a menu command. Windows puts a hotkey's message ahead
+        // of the rest of the queue, so the modifiers' Raw Input may still wait behind it.
+        let at = window::message_time();
+        let from_a_keyboard = window::from_a_keyboard();
+        let Some((_window, all)) = caught_up() else { return };
+        let asked = SHELL.with(|cell| {
+            let mut held = cell.try_borrow_mut().ok()?;
+            let shell = held.as_mut()?;
+            // The id of a chord just given back, or one another process made up, asks nothing.
+            let mute = shell.mute.as_ref().filter(|mute| mute.os_id == os_id)?;
+            // With Raw Input still waiting, a modifier may have been let go unseen.
+            let input = mute.presses.pressed(at, from_a_keyboard && all);
+            Some((shell.doubt.settle(input, at, window::now()), Arc::clone(&shell.sink)))
+        });
+        if let Some((input, sink)) = asked {
+            sink(input);
+        }
+    });
+}
+
 impl Shell {
+    fn edge(&mut self, edge: Edge, at: u32) {
+        match edge.what {
+            What::Button => self.clicks.button_edge(edge.from_device, at),
+            What::Modifier { place, down } => {
+                if let Some(mute) = &mut self.mute {
+                    mute.presses.modifier_edge(place, down, edge.from_device, at);
+                }
+            }
+        }
+    }
+
     fn serve(&mut self) {
         while let Ok(command) = self.queue.try_recv() {
             match command {
@@ -342,8 +434,36 @@ impl Shell {
                     // The caller may have passed its deadline; then nobody reads this.
                     let _told = answer.try_send(self.set_tray(state));
                 }
+                Command::RegisterHotkey { chord, id, answer } => {
+                    let _told = answer.try_send(self.register_hotkey(&chord, id));
+                }
             }
         }
+    }
+
+    fn register_hotkey(&mut self, chord: &str, id: u32) -> Result<(), PlatformError> {
+        if id != MUTE_HOTKEY {
+            return Err(PlatformError::Unavailable { what: "a hotkey other than mute" });
+        }
+        let chord = hotkey::chord(chord)?;
+        if self.mute.as_ref().is_some_and(|mute| mute.presses.chord() == chord) {
+            return Ok(());
+        }
+        // The new chord is registered before the old one is given back, so a refusal leaves
+        // the user the hotkey they had.
+        let os_id = self.mute.as_ref().map_or(1, |mute| 3 - mute.os_id);
+        raw_input::watch_keyboard(self.window)?;
+        crate::ffi::hotkey::register(self.window, os_id, chord).inspect_err(|_| {
+            if self.mute.is_none() {
+                raw_input::unwatch_keyboard();
+            }
+        })?;
+        WATCHED.set(Some(chord));
+        let mute = MuteHotkey { os_id, presses: Presses::new(chord) };
+        if let Some(old) = self.mute.replace(mute) {
+            crate::ffi::hotkey::unregister(self.window, old.os_id);
+        }
+        Ok(())
     }
 
     fn set_tray(&mut self, state: TrayState) -> Result<(), PlatformError> {
@@ -497,68 +617,4 @@ fn icon_pixels(muted: bool) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::sync::mpsc::{RecvTimeoutError, sync_channel};
-    use std::time::Duration;
-
-    use eileen_contracts::core_io::UserInput;
-    use eileen_platform::{ShellHost, TrayItem, TrayState};
-
-    use super::{ICON_EDGE, icon_pixels, same_shape};
-    use crate::ffi::window::outsider;
-    use crate::{MUTE_ITEM, WinShell};
-
-    fn item(id: &str, label: &str, checked: Option<bool>) -> TrayItem {
-        TrayItem { id: id.to_owned(), label: label.to_owned(), checked }
-    }
-
-    #[test]
-    fn a_menu_keeps_its_shape_when_only_labels_and_marks_change() {
-        let drawn = [item("mute", "Mute", Some(false)), item("quit", "Quit", None)];
-        let relabelled = [item("mute", "Unmute", Some(true)), item("quit", "Quit Eileen", None)];
-        assert!(same_shape(&drawn, &relabelled), "labels and marks are written in place");
-        let reordered = [item("quit", "Quit", None), item("mute", "Mute", Some(false))];
-        assert!(!same_shape(&drawn, &reordered), "another order");
-        let unchecked = [item("mute", "Mute", None), item("quit", "Quit", None)];
-        assert!(!same_shape(&drawn, &unchecked), "a toggle became a plain item");
-        assert!(!same_shape(&drawn, &drawn[..1]), "an item fewer");
-    }
-
-    /// The whole path from the tray's window to the sink, on a real desktop: what another
-    /// process of the same user can post with no click and no open menu.
-    #[test]
-    fn a_posted_menu_command_reaches_the_sink_and_only_mutes() {
-        let (asked, heard) = sync_channel(4);
-        let shell = WinShell::start(move |input| {
-            let _full = asked.try_send(input);
-        })
-        .expect("the shell thread");
-        let menu = vec![item("about", "About", None), item(MUTE_ITEM, "Mute", Some(true))];
-        let muted = TrayState { muted: true, tooltip: "Eileen test".to_owned(), menu };
-        shell.set_tray(muted).expect("the icon and its menu");
-        assert!(outsider::post_menu_commands(), "this process has a tray window");
-        assert_eq!(
-            heard.recv_timeout(Duration::from_secs(10)),
-            Ok(UserInput::SetMute(true)),
-            "the mute item's command, which nothing vouches for"
-        );
-        drop(shell);
-        assert_eq!(
-            heard.recv_timeout(Duration::from_secs(10)),
-            Err(RecvTimeoutError::Disconnected),
-            "one input for the mute item and none for the others"
-        );
-    }
-
-    #[test]
-    fn the_icon_is_a_disc_that_turns_red_when_muted() {
-        let edge = usize::try_from(ICON_EDGE).unwrap();
-        let (live, muted) = (icon_pixels(false), icon_pixels(true));
-        assert_eq!(live.len(), edge * edge * 4, "four bytes a pixel");
-        assert_eq!(muted.len(), live.len(), "the same size muted");
-        let centre = (edge / 2 * edge + edge / 2) * 4;
-        assert_eq!(muted[centre..centre + 4], [0xD0, 0x30, 0x30, 0xFF], "red when muted");
-        assert_eq!(live[centre..centre + 4], [0xE0, 0xE0, 0xE0, 0xFF], "grey when listening");
-        assert_eq!(live[..4], [0; 4], "the corner is clear");
-    }
-}
+mod tests;

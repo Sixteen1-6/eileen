@@ -6,14 +6,13 @@
 //! `eileen` from this shim's own folder, gets the hello with the session's token.
 
 use std::future::Future;
-use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
 use eileen_contracts::tools::{DispatcherLine, ResultLine, ShimHello, ShimLine, Welcome};
 use eileen_mcp::dispatch::{LineError, Lines, encode, parse};
-use eileen_supervisor::ipc::{IpcError, Moment, Peer, PipeConn};
+use eileen_supervisor::ipc::{IpcError, PipeConn, ServerFacts};
 use tokio::io::{
     AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, ReadHalf, WriteHalf,
 };
@@ -54,23 +53,12 @@ pub(crate) trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
 
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
 
-/// What the OS says of the process that serves a connection.
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct Server {
-    /// Its process id.
-    pub(crate) pid: u32,
-    /// The full path of its executable, when the OS names one.
-    pub(crate) image: Option<String>,
-    /// The same of this process, named the same way.
-    pub(crate) ours: Option<String>,
-}
-
 /// A connection, and how to ask the OS who serves it, which can block.
 pub(crate) struct Found {
     /// The connection.
     pub(crate) stream: Box<dyn Stream>,
     /// Asks who serves it, on the blocking pool.
-    pub(crate) server: Box<dyn FnOnce() -> Result<Server, IpcError> + Send>,
+    pub(crate) server: Box<dyn FnOnce() -> Result<ServerFacts, IpcError> + Send>,
 }
 
 /// Where connections come from: the OS's pipe, or a test's stand-in.
@@ -85,25 +73,14 @@ pub(crate) struct OsPipe(pub(crate) String);
 impl Connect for OsPipe {
     fn connect(&self) -> Result<Found, IpcError> {
         let conn = PipeConn::connect(&self.0)?;
-        let (pid, since) = (conn.server_pid()?, conn.since());
-        let server = move || {
-            let ours = Peer::open(std::process::id(), Moment::now())?.image()?;
-            Ok(Server { pid, image: Peer::open(pid, since)?.image()?, ours })
-        };
+        let server = ServerFacts::ask(&conn)?;
         Ok(Found { stream: Box::new(conn), server: Box::new(server) })
     }
 }
 
 /// Whether `server` is the core: process `core`, running `eileen` from this shim's own folder.
-/// Windows paths are compared without regard to ASCII case, since a process may be started by
-/// any spelling of one; any other difference refuses.
-fn is_core(server: &Server, core: u32) -> bool {
-    let Server { pid, image: Some(image), ours: Some(ours) } = server else { return false };
-    let name = if cfg!(windows) { "eileen.exe" } else { "eileen" };
-    let expected = Path::new(ours).with_file_name(name);
-    let Some(expected) = expected.to_str() else { return false };
-    let same = if cfg!(windows) { expected.eq_ignore_ascii_case(image) } else { expected == image };
-    *pid == core && same
+fn is_core(server: &ServerFacts, core: u32) -> bool {
+    server.pid == core && server.runs_beside_us("eileen")
 }
 
 /// Why there is no pipe, for the log.

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use eileen_contracts::core_io::UserInput;
 use eileen_platform::{PlatformError, ShellHost, TrayItem, TrayState};
-use eileen_shell_win::{MUTE_ITEM, WinShell};
+use eileen_shell_win::{MUTE_HOTKEY, MUTE_ITEM, WinShell};
 
 fn tray(muted: bool) -> TrayState {
     TrayState {
@@ -63,8 +63,13 @@ fn a_second_shell_is_refused_while_one_runs() {
 fn a_started_shell_still_refuses_what_is_not_built() {
     let (shell, _asked) = shell();
     assert_eq!(
-        shell.register_hotkey("Ctrl+Alt+M", 1),
+        shell.register_hotkey("ctrl+alt+shift+f18", MUTE_HOTKEY + 1),
+        Err(PlatformError::Unavailable { what: "a hotkey other than mute" }),
+        "the others follow the mute hotkey"
+    );
+    assert_eq!(
+        shell.session_locked(),
         Err(PlatformError::Unavailable { what: "the Windows shell" }),
-        "the mute hotkey follows the tray"
+        "nor is the session watched yet"
     );
 }
