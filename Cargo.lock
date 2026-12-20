@@ -1102,6 +1102,7 @@ dependencies = [
  "eileen-contracts",
  "eileen-platform",
  "eileen-stdx",
+ "proptest",
  "secrecy",
  "serde_json",
  "thiserror 2.0.21",
