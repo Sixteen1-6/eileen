@@ -2127,8 +2127,8 @@ pub trait SessionEndpoints: Send + Sync {
 pub struct SessionGrounds {
     pub cwd: String,              // the folder the process starts in, a full path (a relative spec cwd under the data
                                   // folder, as the session's files place it)
-    pub env: Vec<(String, String)>, // the environment the process gets, before the session's own variables (its id,
-                                  // tokens, trace parent), so no token is kept twice
+    pub env: Vec<(String, String)>, // the environment the process gets, without its two tokens, which the registry
+                                  // keeps already
     pub job_folders: Vec<String>, // the job's repository or worktree and its scratch folder (run\<session>\cwd)
     pub job_temp: Vec<String>,    // the job's temporary folders
     pub git_dirs: Vec<String>,    // the job repository's git and common directories, which a worktree keeps elsewhere
