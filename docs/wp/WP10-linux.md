@@ -897,12 +897,15 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   variable names keep their case, Linux and macOS, starts with `BRAIN_ALLOWLIST_UNIX`: `HOME`,
   under which the claude CLI keeps its sign-in, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `LC_CTYPE`,
   `TMPDIR`, the four XDG base folders and `PATH`, and never `XDG_RUNTIME_DIR`,
-  `DBUS_SESSION_BUS_ADDRESS`, `DISPLAY`, `WAYLAND_DISPLAY` or `SSH_AUTH_SOCK`.
-  `HostEnv::names_ignore_case` picks the list, so both are tested on every OS, Windows' unchanged
-  (`eileen-harness::session::tests::brain_env`), and the owner-run
-  `eileen-harness::it::real_claude::the_cli_is_signed_in_under_the_brains_allowlist` asks `claude
-  auth status`, by its exit code, in the brain's environment. It advances acceptance 3 (L2's one
-  brain answer) by the brain's environment; it closes none.
+  `DBUS_SESSION_BUS_ADDRESS`, `DISPLAY`, `WAYLAND_DISPLAY` or `SSH_AUTH_SOCK`. The `eileen`
+  shim alone gets the host's `XDG_RUNTIME_DIR`, as text, in its own `env` in every session's MCP
+  config, so it finds the dispatcher's socket where the core bound it, WSLg's
+  `/mnt/wslg/runtime-dir` included. `HostEnv::names_ignore_case` picks the list, so both are
+  tested on every OS, Windows' unchanged (`eileen-harness::session::tests::brain_env`), and the
+  owner-run `eileen-harness::it::real_claude::the_cli_is_signed_in_under_the_brains_allowlist`
+  asks `claude auth status`, by its exit code, in the brain's environment. It advances
+  acceptance 3 (L2's one brain answer) by the brain's environment and its shim's folder; it
+  closes none.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2396,7 +2399,10 @@ paths is under #443, above, and the build guard under Still open.
     session: whether the CLI then finds the home folder from the account's passwd entry is not
     measured. Asked of WP3 and the owner: a list for hosts whose variable names keep their case,
     which the amendment #512 (`wp10/brain-env-unix`, open, above) proposes with section 2.12's
-    text. Until it merges, a brain on Linux gets `PATH` and Eileen's own variables alone.
+    text, with the host's `XDG_RUNTIME_DIR` written into the `eileen` shim's own `env` in the
+    MCP config, which answers the item WP2's record gives WP10 (`docs/wp/WP2-runtime.md:389`).
+    Until it merges, a brain on Linux gets `PATH` and Eileen's own variables alone, and its shim
+    finds no runtime folder.
 22. **An audio boost that does nothing off Windows** (WP4). `eileen_supervisor::qos`'s
     `boost_audio_thread` joins the calling thread to MMCSS on Windows, and off Windows returns
     `Ok` with an `AudioBoost` that does nothing, as its doc says, and logs nothing, so an audio
