@@ -7,9 +7,9 @@
 //! - **A thread of its own.** A bridge call blocks its caller until the job answers or passes
 //!   its deadline, so no runtime worker makes one: the component starts the named thread
 //!   `eileen-shell`, which makes every call, on the config's bridge or, with none, on a bridge
-//!   it starts. The component's task only takes effects and hands each toast to that thread
-//!   through a queue of 16, without waiting: a toast that finds the queue full is dropped, so a
-//!   server that answers slowly costs toasts, never room in the core's effect queue.
+//!   it starts. The component's task makes no bridge call: it sends the mutes (below), and hands
+//!   each toast to that thread through a queue of 16 without waiting, so a toast that finds the
+//!   queue full is dropped, and a slow server costs toasts, never room in the core's effect queue.
 //! - **The session bus at start.** The thread's first call connects the session bus within the
 //!   config's deadline. When that fails, as where no session bus runs, or the bridge does not
 //!   start, the thread ends and the component runs on idle: it takes every toast and drops it
@@ -50,13 +50,13 @@
 //! Muting needs no proof, so the hotkey and the tray's item mute alone, as the owner's Windows
 //! shell does for a press or a click nothing vouches for. Nothing on Linux unmutes: until WP2's
 //! store persists the core's snapshot (`CoreSnapshotV1::muted`), a restart unmutes, and after
-//! that nothing does until the device rule's Linux form (proposed as D98) is decided.
+//! that nothing does until the device rule's Linux form (a proposed decision record) is decided.
 //!
 //! Traps:
 //!
 //! - The tray's icon and tooltip keep the state shown at start, the microphone on, and its item
-//!   has no check mark: no `Effect` family carries the mute to a component (`Effect::family`), so
-//!   while Eileen is muted the icon still shows the microphone on.
+//!   has no check mark: the mute reaches only the one component that claims `Audio` and the one
+//!   that claims `Hud`, never the shell (WP10's record, point 34), so the icon cannot follow it.
 //! - The shell holds the process's `GlobalShortcuts` session, so a root that later needs
 //!   `watch_input`'s dictation key takes it from this shell: a second shell opens a second
 //!   session, binds its own set and shows the desktop's dialog again.
