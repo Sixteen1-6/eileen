@@ -1,12 +1,14 @@
 //! Eileen's one doorway to MCP (BUILD.md sections 2.1 and 3.3.9): the sidecars' servers and the
 //! core's clients over supervised stdio, and the protocol `eileen-shim` speaks to the claude CLI.
-//! A stub until WP2 builds it on rmcp; for now it holds the [`handshake`] the stub shim answers.
+//! A stub until WP2 builds it on rmcp; for now it holds the [`handshake`] the stub shim answers
+//! and the lines both ends of the dispatcher's pipe read and write ([`dispatch`]).
 //!
 //! # Owns
 //!
 //! - Everything that knows rmcp: the sidecar servers, the core's clients with deadlines,
 //!   heartbeats and restart with backoff, and the shim's side of section 3.3.9.
-//! - [`handshake`]: the stub shim's answers to `server/discover`, `initialize` and `tools/list`.
+//! - [`handshake`]: the stub shim's answers to `server/discover`, `initialize` and `tools/list`;
+//!   and [`dispatch`]: the dispatcher pipe's bounded lines, read and written.
 //! - The `fuzz_entry` functions for `mcp_handshake`, `mcp_client_message`, `mcp_tool_arguments`
 //!   and `dispatch_line`.
 //!
@@ -26,6 +28,10 @@
 //!   `handshake::tests::the_tool_list_is_empty`).
 //! - For a boolean, array or object id, the stub returns `-32600` with a null id
 //!   (`handshake::tests::malformed_ids_get_invalid_request_with_a_null_id`).
+//! - A pipe line longer than its bound is refused before its end arrives, the bound is small
+//!   until the caller is checked, and no error quotes a line
+//!   (`dispatch::tests::an_unchecked_caller_gets_a_small_bound_and_an_admitted_one_the_full`,
+//!   `dispatch::tests::no_error_quotes_the_line`).
 //!
 //! # Boundaries
 //!
@@ -41,9 +47,9 @@
 //!
 //! - Fast command: `cargo xtask test -p eileen-mcp`.
 //! - Layers: unit tests for the handshake and every byte prefix of each `mcp_handshake` seed.
-//!   `it::fuzz_corpus` replays the corpus and regressions through the fuzz entry on every OS.
-//!   WP2 adds the client against stand-in sidecars, the shuttle test of a dropped shim pipe
-//!   and the other three fuzz targets.
+//!   `it::fuzz_corpus` replays the corpora and regressions of `mcp_handshake` and
+//!   `dispatch_line` through their fuzz entries on every OS. WP2 adds the client against
+//!   stand-in sidecars, the shuttle test of a dropped shim pipe and the other two fuzz targets.
 //! - A bug here starts as a session whose `system/init` lists no `eileen` server.
 //!
 //! # Traps
@@ -64,6 +70,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod dispatch;
 #[doc(hidden)]
 pub mod fuzz_entry;
 pub mod handshake;

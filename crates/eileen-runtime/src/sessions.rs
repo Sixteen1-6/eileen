@@ -237,7 +237,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// Whether two tokens are equal, in a time that depends only on their lengths.
-fn same(expected: &str, given: &str) -> bool {
+pub(crate) fn same(expected: &str, given: &str) -> bool {
     let (expected, given) = (expected.as_bytes(), given.as_bytes());
     if expected.len() != given.len() {
         return false;

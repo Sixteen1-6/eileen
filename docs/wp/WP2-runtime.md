@@ -308,6 +308,16 @@ Every pull request also meets the rules section 6.1 sets for every package.
   status and control endpoints: `run\bus.json`, whose file needs a contracts type
   (rule 10), and its token. Off Windows every caller check is `Unsupported`, so no hook is
   taken there until WP10.
+- `wp2/dispatcher-callers` (feature, the decision half of W1 order item 10):
+  `eileen_runtime::dispatch` with `claim` (a hello on the sessions' pipe: the version, the token,
+  then the role its session was registered with), `owner_claim` (the owner's pipe) and
+  `shim_caller` (Eileen's own `eileen-shim`, inside its session's job, or for the owner outside
+  every job), table-tested for every role against its own job, another session's, a sidecar's,
+  an unkeyed job and none (acceptance 4's pure part); and `eileen_mcp::dispatch`, the pipe's
+  lines for both ends, held to 1 KiB until the caller is checked, with the `dispatch_line` entry
+  and corpus. Still open for item 10: the server on the two pipes, `eileen-shim`'s side with its
+  server check, the toolsets per role, the held `approve`, and pinning `tools` and `tools/brain`.
+  The server has to close a connection whose session closes after its hello.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (#178, merged).
