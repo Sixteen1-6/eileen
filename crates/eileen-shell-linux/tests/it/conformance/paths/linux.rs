@@ -60,6 +60,9 @@ struct OnATree {
     /// The rule the stage declares for another host's network mount: Linux's, unless a test
     /// declares Windows' to show that the case judges it.
     network: MountRule,
+    /// The source of the mount [`Mount::OtherHostsNetwork`] puts a file on: another host's,
+    /// unless a test names this machine to show what the case makes of a probe that refuses it.
+    other_host_source: &'static str,
 }
 
 impl OnATree {
@@ -94,7 +97,9 @@ impl OnATree {
         let probe = LinuxPathProbe::new(SysRoot::at(&root)).with_folders(folders);
         let own = own.unwrap();
         let (written, held, network) = (String::new(), false, MountRule::Walked);
-        let mut stage = Self { probe, dir, files, root, table, own, written, held, network };
+        let other_host_source = "nas.lan:/export";
+        let mut stage =
+            Self { probe, dir, files, root, table, own, written, held, network, other_host_source };
         stage.mount("ext4", "/dev/eileen-conformance", "rw");
         stage
     }
@@ -214,7 +219,7 @@ impl PathStage for OnATree {
         let file = self.file(rel)?;
         match mount {
             Mount::OtherHostsNetwork => {
-                self.mount("nfs4", "nas.lan:/export", "rw,vers=4.2,addr=192.168.1.10");
+                self.mount("nfs4", self.other_host_source, "rw,vers=4.2,addr=192.168.1.10");
             }
             Mount::ThisMachinesNetwork => {
                 self.mount("nfs4", "myhost:/home", "rw,vers=4.2,addr=192.168.1.5");
@@ -397,6 +402,19 @@ fn a_file_on_another_hosts_network_mount_breaks_a_rule_that_refuses_it() {
          {file:?}, missing: [] }}), where its OS's rule is Refused"
     );
     assert_eq!(verdict, Verdict::Broken(broken), "walked, where Windows' rule refuses it");
+}
+
+/// The case's `Refused` side on a probe that refuses, as `WinPathProbe` refuses a mapped drive:
+/// the mount's source names this machine, so `LinuxPathProbe` refuses each call that opens the
+/// file, and a stage that declares Windows' rule keeps it.
+#[test]
+fn a_file_on_another_hosts_network_mount_keeps_a_rule_that_refuses_it_on_a_probe_that_refuses() {
+    let mut stage = OnATree::new("other_host_refusing");
+    stage.network = MountRule::Refused;
+    stage.other_host_source = "myhost:/export";
+    let verdict =
+        suite::a_file_on_another_hosts_network_mount_is_walked_or_refused_by_os(&mut stage);
+    assert_eq!(verdict, Verdict::Kept, "final_path, link_names and short_path refused");
 }
 
 #[test]

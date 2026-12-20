@@ -40,8 +40,8 @@ pub enum Mount {
 /// and section 2.12 leave to each OS (CS21 in docs/wp/WP10-linux.md).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MountRule {
-    /// Read as any other file, within the call's deadline: Linux's rule for a network file
-    /// system that root mounted (LINUX.md section 5).
+    /// Read as any other file, within the call's deadline: Linux's rule for a kernel network
+    /// file system of another host, whose source no user can point elsewhere (LINUX.md section 5).
     Walked,
     /// `Refused`: Windows' rule, which enters a drive only when it names a local volume, so a
     /// drive letter mapped to another host's share is refused.
@@ -267,10 +267,12 @@ pub fn a_file_on_a_mount_that_renames_this_machines_files_is_refused<S: PathStag
 /// The other side of that rule: a network mount of another host shows no file of this machine,
 /// but whether a probe opens a file on it, which reaches that host, the trait's docs and section
 /// 2.12 leave to each OS (CS21 in docs/wp/WP10-linux.md), so the stage declares its OS's
-/// [`MountRule`]. Where the OS walks it, as Linux walks a network mount that root made,
+/// [`MountRule`]. Where the OS walks it, as Linux walks a kernel network mount of another host,
 /// `final_path` reads the file within its deadline, as any other: the file is its own final
 /// path. Where the OS refuses it, as Windows refuses a drive that is not a local volume, a drive
-/// mapped to a share among them, `final_path` answers `Refused`.
+/// mapped to a share among them, `final_path`, `link_names` and `short_path` answer `Refused`,
+/// since each would open the file and so reach the other host. `shortcut_target` is left out:
+/// `WinPathProbe` answers `Unavailable` there until its COM thread exists.
 pub fn a_file_on_another_hosts_network_mount_is_walked_or_refused_by_os<S: PathStage>(
     stage: &mut S,
 ) -> Verdict {
@@ -280,17 +282,29 @@ pub fn a_file_on_another_hosts_network_mount_is_walked_or_refused_by_os<S: PathS
         let answer = stage.probe().final_path(&file, WITHIN);
         // Compared rather than matched, so that a binary whose stages all walk, as the desktop
         // lane's does, still builds `Refused`.
-        let kept = if rule == MountRule::Refused {
-            refused(&answer)
-        } else {
-            answer == Ok(found(&file, &[]))
-        };
+        let refuses = rule == MountRule::Refused;
+        let kept = if refuses { refused(&answer) } else { answer == Ok(found(&file, &[])) };
         check(kept, || {
             format!(
                 "final_path of a file on another host's network mount answered {answer:?}, where \
                  its OS's rule is {rule:?}"
             )
-        })
+        })?;
+        if refuses {
+            let probe = stage.probe();
+            for (call, answer) in [
+                ("link_names", probe.link_names(&file, WITHIN).map(drop)),
+                ("short_path", probe.short_path(&file, WITHIN).map(drop)),
+            ] {
+                check(refused(&answer), || {
+                    format!(
+                        "{call} of a file on another host's network mount answered {answer:?}, \
+                         where its OS's rule is Refused"
+                    )
+                })?;
+            }
+        }
+        Ok(())
     })
 }
 
