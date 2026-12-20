@@ -28,8 +28,12 @@ clap.workspace = true
 # The frame codec both ends of the speech pipe use.
 eileen-contracts.workspace = true
 eileen-rt.workspace = true
+eileen-stdx.workspace = true
 # Only its `ipc` module: the pipe, and who serves it.
 eileen-supervisor.workspace = true
+eileen-trace.workspace = true
+# Where a process's turn IDs start.
+getrandom.workspace = true
 thiserror.workspace = true
 # The FFT under Smart Turn's log-mel (`mel`), the pin section 4.1 lists for audio and speech.
 realfft.workspace = true
