@@ -299,6 +299,15 @@ pub fn input_schemas() -> BTreeMap<&'static str, ToolInput> {
     out
 }
 
+/// The result schema of every op that has a result struct, by tool and op; the empty tag for a
+/// tool without ops, as in [`OpSpec::op`].
+#[must_use]
+pub fn output_schemas() -> BTreeMap<&'static str, BTreeMap<&'static str, Value>> {
+    let mut out = brain::output_schemas();
+    out.extend(desktop::output_schemas());
+    out
+}
+
 /// Adds the input schema of the argument struct `T` for one tool.
 fn input<T: JsonSchema>(
     out: &mut BTreeMap<&'static str, ToolInput>,

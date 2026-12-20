@@ -333,8 +333,12 @@ impl Rig {
 
     /// The core's reply to `call`.
     async fn reply(&self, caller: Caller, call: CallId, content: &str) {
+        self.reply_with(caller, call, text(content)).await;
+    }
+
+    async fn reply_with(&self, caller: Caller, call: CallId, content: Vec<Content>) {
         let result = ToolResult {
-            content: text(content),
+            content,
             is_error: false,
             verification: None,
             output: None,
