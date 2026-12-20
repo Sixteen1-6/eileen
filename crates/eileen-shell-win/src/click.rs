@@ -40,7 +40,7 @@ pub(crate) struct Clicks {
 impl Clicks {
     /// Notes a button edge seen at message time `at`. One without a device handle is
     /// injected and leaves no trace.
-    pub(crate) fn button_edge(&mut self, from_device: bool, at: u32) {
+    pub(crate) const fn button_edge(&mut self, from_device: bool, at: u32) {
         if from_device {
             self.device_edges.rotate_right(1);
             if let Some(newest) = self.device_edges.first_mut() {
@@ -52,7 +52,7 @@ impl Clicks {
     /// The tray icon was clicked, which opens its menu. The edges so far belong to that click,
     /// so they are spent: only a click made on the open menu can vouch for its command, and
     /// a selection injected right after a real click opened the menu cannot ride on it.
-    pub(crate) fn menu_opened(&mut self) {
+    pub(crate) const fn menu_opened(&mut self) {
         self.device_edges = [None; EDGES_KEPT];
     }
 
