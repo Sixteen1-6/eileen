@@ -2,8 +2,8 @@
 //! `ShellHost` (the tray with its data-driven menu, global hotkeys, Raw Input for the dictation
 //! key and physical activity, toasts, the Run entry, power requests, the session lock),
 //! `SystemMemory`, `MachineIdentity`, `SecretStore` and `PathProbe`, and the shell `component`.
-//! `PathProbe`, `zone` (the PC's offsets from UTC, D86) and the tray, which runs once
-//! `WinShell::start` has, are built; every other call answers `PlatformError::Unavailable`.
+//! Built: `PathProbe`, `zone` (the PC's offsets from UTC, D86), and from `WinShell::start` on
+//! the tray and the mute hotkey. Every other call answers `PlatformError::Unavailable`.
 //!
 //! # Owns
 //!
@@ -23,10 +23,10 @@
 //!
 //! - Windows only: the crate is `cfg(windows)`, an empty library with no dependencies elsewhere.
 //! - Unsafe code only in a private `ffi` module, one operation per block (check 10).
-//! - The Raw Input module stores no key code but the dictation key, and for the approve, deny
-//!   and unmute chords only a "came from a device" flag; never a pointer position (check 25).
-//! - The tray's mute item unmutes only after a click Raw Input saw a device make; any other
-//!   click can only mute (unit tests in `click`). No click moves a check mark by itself.
+//! - The Raw Input module stores no key code but the dictation key, and of a registered chord passes
+//!   on only a modifier's edges and whether a device made each; no pointer position (check 25).
+//! - The tray's mute item unmutes only when Raw Input saw a device click, the mute hotkey only when
+//!   Windows says a keyboard pressed it and Raw Input saw a device hold its modifiers (`tray::tests`).
 //! - Its native libraries appear only under its Windows target table (section 4.1, check 15).
 //! - `WinPathProbe` opens only paths on section 2.12's allow-list, and walks a path one
 //!   component at a time without following links, checking each link's target before it goes
@@ -60,9 +60,9 @@
 //! # Traps
 //!
 //! - The raw `MachineGuid` never reaches a file: only its hash with the install id does.
-//! - A process has one Raw Input target per kind of device: a second mouse watch in the core
-//!   would take the shell thread's, and every tray click would count as injected.
-//! - The tray's input sink runs on the shell thread; one that blocks stalls the tray.
+//! - A process has one Raw Input target per kind of device: a second watch in the core would
+//!   take the shell thread's, and every click or press would count as injected.
+//! - The input sink runs on the shell thread; one that blocks stalls the tray and the hotkey.
 //! - A tap on a precision touchpad names no device, as injected input does, so it can only mute.
 //! - A link changed between the path probe's walk and its last open can still lead that open
 //!   off the allow-list (BUILD.md section 7), and so can a drive letter redefined between its
@@ -82,8 +82,10 @@
 #![cfg(windows)]
 
 mod click;
+mod doubt;
 #[expect(unsafe_code, reason = "the crate's Win32 calls (BUILD.md section 4b.2)")]
 mod ffi;
+mod hotkey;
 mod paths;
 mod tray;
 pub mod zone;
@@ -96,13 +98,15 @@ use eileen_platform::{
     MachineIdentity, PlatformError, PowerRequest, SecretStore, SecretString, ShellHost,
     ShellInputEvent, Subscription, SystemMemory, TrayState, VirtualKey,
 };
+pub use hotkey::MUTE_HOTKEY;
 pub use paths::WinPathProbe;
 
 /// What every stub call answers.
 const NOT_BUILT: PlatformError = PlatformError::Unavailable { what: "the Windows shell" };
 
 /// The tray, hotkeys, Raw Input, toasts, the Run entry and the session. [`WinShell::start`]
-/// runs the tray; the default value, and every call but `set_tray`, is still the stub.
+/// runs the tray and the mute hotkey; the default value, and every other call, is still the
+/// stub.
 #[derive(Debug, Default)]
 pub struct WinShell {
     /// The shell thread, once started; dropping it stops the thread.
@@ -110,8 +114,10 @@ pub struct WinShell {
 }
 
 impl ShellHost for WinShell {
-    fn register_hotkey(&self, _chord: &str, _id: u32) -> Result<(), PlatformError> {
-        Err(NOT_BUILT)
+    /// Registers `chord` in the place of the one `id` had; only [`MUTE_HOTKEY`] is built. A
+    /// refusal, such as a chord another app has, leaves the one before it working.
+    fn register_hotkey(&self, chord: &str, id: u32) -> Result<(), PlatformError> {
+        self.thread.as_ref().ok_or(NOT_BUILT)?.register_hotkey(chord, id)
     }
 
     fn set_tray(&self, state: TrayState) -> Result<(), PlatformError> {
