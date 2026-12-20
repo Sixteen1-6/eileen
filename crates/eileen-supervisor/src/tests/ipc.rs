@@ -221,6 +221,33 @@ pub(super) mod win {
     }
 
     #[test]
+    fn a_dropped_connection_closes_whatever_its_client_has_not_read() {
+        current_thread().block_on(async {
+            let name = unique("unread");
+            let mut server = PipeServer::bind(&name).unwrap();
+
+            // Far more than the pipe holds, so most of it is still waiting in this process.
+            let much = vec![b'x'; 1024 * 1024];
+            let mut client = PipeConn::connect(&name).unwrap();
+            let mut served = soon("the first accept", server.accept()).await.unwrap();
+            served.write_all(&much).await.unwrap();
+            drop(served);
+            let mut got = Vec::new();
+            let _end = soon("the close", client.read_to_end(&mut got)).await;
+            assert!(got.len() < much.len(), "the unread write kept the pipe open and was read");
+
+            // What the pipe itself holds was sent, and the client still reads it.
+            let mut client = PipeConn::connect(&name).unwrap();
+            let mut served = soon("the second accept", server.accept()).await.unwrap();
+            served.write_all(b"last words").await.unwrap();
+            drop(served);
+            let mut got = Vec::new();
+            soon("the last words", client.read_to_end(&mut got)).await.unwrap();
+            assert_eq!(got, b"last words");
+        });
+    }
+
+    #[test]
     fn a_next_instance_that_cannot_be_made_is_an_error_and_keeps_the_connection() {
         current_thread().block_on(async {
             let name = unique("full");
