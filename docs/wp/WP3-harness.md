@@ -662,7 +662,9 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   a core recycle must stop stamping turns with the instance it recycles; the core does not yet
   show the part of a reply after `---hud---` (it cuts it off) or write `[addressee: unsure]`,
   both of which the prompt names; and `eileen-cli` building `BrainSetup` from `routing` with
-  `wp2/s1-live`.
+  `wp2/s1-live`. While a process is still starting, each merged utterance queues an interrupt
+  and a turn, so about eight of them in a cold start fill its channel of 16 and stop the start;
+  a queued interrupt with no turn running could be dropped instead.
 ## Surprises
 
 - CLI 2.1.316 writes nothing on stdout, not even `system/init`, until the first user line
