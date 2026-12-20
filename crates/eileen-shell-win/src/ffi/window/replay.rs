@@ -2,19 +2,21 @@
 //! pages do not say, and the checks of a click and a hotkey rest on it. One process plays the
 //! outsider: this test binary started again with [`ROLE`] set.
 
+use std::fmt::Write as _;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::process::{Command, Stdio};
 
+use eileen_platform::InputEvent;
 use eileen_stdx::clock::Clock as _;
 use windows::Win32::Foundation::LPARAM;
+use windows::Win32::UI::Input::{GetCurrentInputMessageSource, INPUT_MESSAGE_SOURCE};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetQueueStatus, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_NOREMOVE, PM_QS_INPUT,
-    QS_ALLINPUT,
+    MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, QS_ALLINPUT,
 };
 
 use super::{
-    DispatchMessageW, GetMessageW, MSG, PM_REMOVE, PeekMessageW, WM_INPUT, WindowRef, create,
-    outsider, raw_input,
+    DispatchMessageW, GetMessageW, MSG, PM_REMOVE, PeekMessageW, WM_INPUT, create, outsider,
+    raw_input,
 };
 use crate::hotkey;
 
@@ -84,81 +86,78 @@ fn another_process_s_raw_input_cannot_be_read_here() {
     let _ended = other.wait();
 }
 
-/// Looks at the queue without taking anything, each way there is, and says what it found.
-fn looks(window: WindowRef) -> String {
-    let ours = Some(window.hwnd());
-    let all = [
-        ("both", ours, WM_INPUT, PM_NOREMOVE),
-        ("both+input", ours, WM_INPUT, PM_NOREMOVE | PM_QS_INPUT),
-        ("message", None, WM_INPUT, PM_NOREMOVE),
-        ("window", ours, 0, PM_NOREMOVE),
-        ("any", None, 0, PM_NOREMOVE),
-        ("any+input", None, 0, PM_NOREMOVE | PM_QS_INPUT),
-    ];
-    let mut said = String::new();
-    for (name, of, message, how) in all {
-        let mut msg = MSG::default();
-        // SAFETY: `msg` is a writable MSG that lives across the call.
-        let found = unsafe { PeekMessageW(&raw mut msg, of, message, message, how) }.as_bool();
-        said.push_str(&format!(" {name}={:?}", found.then_some(msg.message)));
-    }
-    said
+/// What Windows says of where the message being handled came from.
+fn source() -> String {
+    let mut source = INPUT_MESSAGE_SOURCE::default();
+    // SAFETY: `source` is a writable INPUT_MESSAGE_SOURCE that lives across the call.
+    let asked = unsafe { GetCurrentInputMessageSource(&raw mut source) };
+    format!("device {} origin {} ok {}", source.deviceType.0, source.originId.0, asked.is_ok())
 }
 
-/// What the queue gives after one press of the chord, in order.
-fn account(registered: bool) -> String {
+/// What the queue gives while the chord is pressed as a hand does it: the modifiers one after
+/// the other, the key `downs` times without a release between them (as a held key repeats), its
+/// release, and the modifiers' release.
+fn account(registered: bool, downs: usize) -> String {
     let chord = hotkey::chord(CHORD).expect("a chord");
     let window = create().expect("a window");
     raw_input::watch_keyboard(window).expect("a keyboard watch");
     if registered {
         crate::ffi::hotkey::register(window, 1, chord).expect("a hotkey");
     }
+    let mut steps = chord.events();
+    let key = steps
+        .iter()
+        .position(|step| matches!(step, InputEvent::Key { key, .. } if *key == chord.key()))
+        .expect("the chord has its key");
+    let again = steps.get(key).cloned().expect("its place");
+    for _ in 1..downs {
+        steps.insert(key, again.clone());
+    }
     let clock = eileen_stdx::clock::system();
     let began = clock.mono().0;
     let us = || (clock.mono().0 - began) / 1_000;
-    assert!(outsider::press(chord), "Windows took the keys");
-    let mut said = format!("registered={registered} pressed at {}us", us());
-    for step in 0..40 {
-        if us() > 400_000 {
-            break;
+    let mut said = format!("registered={registered} downs={downs}");
+    for step in steps {
+        write!(said, "\n{}us send {step:?}", us()).expect("a string");
+        assert!(outsider::send(&[step]), "Windows took the key");
+        let until = us() + 40_000;
+        while us() < until {
+            // SAFETY: the call takes no handles and no pointer.
+            let _woke =
+                unsafe { MsgWaitForMultipleObjectsEx(None, 10, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+            let mut msg = MSG::default();
+            // SAFETY: `msg` is a writable MSG that lives across the call.
+            if !unsafe { PeekMessageW(&raw mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+                continue;
+            }
+            let edge = (msg.message == WM_INPUT).then(|| raw_input::read(msg.lParam, Some(chord)));
+            write!(
+                said,
+                "\n  {}us got {:#x} time {} {} {edge:?}",
+                us(),
+                msg.message,
+                msg.time,
+                source()
+            )
+            .expect("a string");
+            // SAFETY: `msg` was filled by PeekMessageW just above.
+            let _answer = unsafe { DispatchMessageW(&raw const msg) };
         }
-        // SAFETY: the call takes no handles and no pointer.
-        let woke =
-            unsafe { MsgWaitForMultipleObjectsEx(None, 100, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
-        // SAFETY: GetQueueStatus takes no pointer.
-        let status = unsafe { GetQueueStatus(QS_ALLINPUT) };
-        said.push_str(&format!("\n{}us woke {:#x} status {status:#x}", us(), woke.0));
-        if step < 4 {
-            said.push_str(&looks(window));
-        }
-        let mut msg = MSG::default();
-        // SAFETY: `msg` is a writable MSG that lives across the call.
-        let got = unsafe { PeekMessageW(&raw mut msg, None, 0, 0, PM_REMOVE) }.as_bool();
-        if !got {
-            continue;
-        }
-        let edge = (msg.message == WM_INPUT).then(|| raw_input::read(msg.lParam, Some(chord)));
-        said.push_str(&format!(
-            " got {:#x} time {} ours {} {edge:?}",
-            msg.message,
-            msg.time,
-            msg.hwnd == window.hwnd()
-        ));
-        if msg.message == super::WM_HOTKEY {
-            said.push_str(&format!(" then{}", looks(window)));
-        }
-        // SAFETY: `msg` was filled by PeekMessageW just above.
-        let _answer = unsafe { DispatchMessageW(&raw const msg) };
     }
     said
 }
 
 #[test]
-fn account_of_a_press_without_a_hotkey() {
-    panic!("MEASURED {}", account(false));
+fn account_of_a_held_key_without_a_hotkey() {
+    panic!("MEASURED {}", account(false, 3));
 }
 
 #[test]
-fn account_of_a_press_with_a_hotkey() {
-    panic!("MEASURED {}", account(true));
+fn account_of_a_held_key_with_a_hotkey() {
+    panic!("MEASURED {}", account(true, 3));
+}
+
+#[test]
+fn account_of_a_tap_with_a_hotkey() {
+    panic!("MEASURED {}", account(true, 1));
 }

@@ -343,11 +343,15 @@ pub(crate) mod outsider {
 
     /// Injects a press of `chord`, and says whether Windows took every key.
     pub(crate) fn press(chord: Chord) -> bool {
-        let inputs: Vec<INPUT> = chord
-            .events()
-            .into_iter()
+        send(&chord.events())
+    }
+
+    /// Injects the keys of `events`, and says whether Windows took every one.
+    pub(crate) fn send(events: &[InputEvent]) -> bool {
+        let inputs: Vec<INPUT> = events
+            .iter()
             .filter_map(|event| {
-                let InputEvent::Key { key, down } = event else { return None };
+                let &InputEvent::Key { key, down } = event else { return None };
                 let ki = KEYBDINPUT {
                     wVk: VIRTUAL_KEY(key.0),
                     dwFlags: if down { KEYBD_EVENT_FLAGS(0) } else { KEYEVENTF_KEYUP },
