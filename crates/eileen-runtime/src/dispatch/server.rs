@@ -17,6 +17,8 @@
 //!   names. A call the core has no room for is answered at once with an error result, so no shim
 //!   waits on a queue. A call counts against [`Limits::calls`] until its reply is written, so a
 //!   reply always has room and the core's effects never wait for a shim.
+//! - **Budgets.** A reply with more text than its tool declares never reaches the shim: the
+//!   model gets an error that names the tool, and the log a warning.
 //! - **End of a connection.** It closes when the shim leaves, breaks the protocol or stops
 //!   reading, and as soon as its session is closed in the registry, its calls' replies dropped.
 //!   At shutdown every connection is aborted.
@@ -37,7 +39,7 @@ use eileen_contracts::core_io::{
 };
 use eileen_contracts::harness::SessionToken;
 use eileen_contracts::ids::{
-    CallId, Envelope, MonoTime, TraceCtx, Untrusted, WallTime, WorkerSessionId,
+    CallId, Envelope, MonoTime, ToolName, TraceCtx, Untrusted, WallTime, WorkerSessionId,
 };
 use eileen_contracts::jobs::{CallOrigin, Toolset, TurnAuthority};
 use eileen_contracts::ports::{Component, ComponentCtx, ComponentError, InputSink};
@@ -45,6 +47,7 @@ use eileen_contracts::tools::{
     AMBIENT_BRAIN_TOOLS, CallLine, DispatcherLine, ResultLine, ShimLine, ToolSpec, Welcome,
     toolset_members,
 };
+use eileen_mcp::catalogue::within_budget;
 use eileen_mcp::dispatch::{Lines, encode, parse};
 use eileen_rt::channel::{self, Receiver, Sender};
 use eileen_stdx::clock::Clock;
@@ -225,8 +228,16 @@ struct Connection {
     /// Room for [`Limits::calls`] replies, one for every place in `room`.
     replies: Sender<Reply>,
     room: Arc<Semaphore>,
-    /// The calls waiting for the core, each with the shim's own number for it.
-    waiting: BTreeMap<CallId, (u64, OwnedSemaphorePermit)>,
+    /// The calls waiting for the core.
+    waiting: BTreeMap<CallId, Waiting>,
+}
+
+/// A call that waits for the core.
+struct Waiting {
+    /// The shim's own number for it.
+    id: u64,
+    tool: ToolName,
+    room: OwnedSemaphorePermit,
 }
 
 /// A reply on its way to the shim, with the place its call holds until it is written.
@@ -562,7 +573,7 @@ impl Shared {
         }
         let call = self.call_id().ok_or(BUSY)?;
         let ctx = trace_ctx(&origin, call);
-        if !self.waits(number, call, id) {
+        if !self.waits(number, call, id, &tool) {
             return Err(BUSY);
         }
         let request = ToolCallRequest {
@@ -591,11 +602,11 @@ impl Shared {
     }
 
     /// Notes that the shim's call `id` waits for the core as `call`, if it has room for one more.
-    fn waits(&self, number: u64, call: CallId, id: u64) -> bool {
+    fn waits(&self, number: u64, call: CallId, id: u64, tool: &ToolName) -> bool {
         let mut open = self.open();
         let Some(connection) = open.connections.get_mut(&number) else { return false };
         let Ok(room) = Arc::clone(&connection.room).try_acquire_owned() else { return false };
-        connection.waiting.insert(call, (id, room));
+        connection.waiting.insert(call, Waiting { id, tool: tool.clone(), room });
         drop(open);
         true
     }
@@ -609,7 +620,8 @@ impl Shared {
     }
 
     /// Queues the core's reply for the connection waiting for it, which always has room: the
-    /// reply takes the place its call held.
+    /// reply takes the place its call held. A reply with more text than its tool may send is
+    /// replaced by an error that says so.
     fn answer(&self, effect: Effect) {
         let Effect::ToolReply { caller, call, result } = effect else { return };
         let Caller::Shim { connection: number, role } = caller else { return };
@@ -619,11 +631,18 @@ impl Shared {
             tracing::warn!(%call, "a tool reply named another role's connection and was dropped");
             return;
         }
-        let Some((id, room)) = connection.waiting.remove(&call) else { return };
+        let Some(Waiting { id, tool, room }) = connection.waiting.remove(&call) else { return };
         let ToolResult { content, is_error, .. } = result;
+        let spec = self.setup.tools.iter().find(|spec| spec.name == tool);
+        let line = match spec.map_or(Ok(()), |spec| within_budget(spec, &content)) {
+            Ok(()) => ResultLine { id, content, is_error },
+            Err(over) => {
+                tracing::warn!(%call, %tool, over.tokens, "a tool answered over its budget");
+                failed(id, &over.to_string())
+            }
+        };
         // Refused only when the connection is ending.
-        let _sent =
-            connection.replies.try_send(Reply { line: ResultLine { id, content, is_error }, room });
+        let _sent = connection.replies.try_send(Reply { line, room });
     }
 }
 
