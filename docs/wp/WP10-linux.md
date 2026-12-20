@@ -892,7 +892,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   (`eileen-apps-linux::thumbnail::tests::tumbler_thumbnails_must_match_to_the_microsecond`).
   This advances BUILD.md 6.12 acceptance 2 for `RecentSources`. The four cases that broke in
   #549's run 50410927007 remain unchecked without a thumbnailer until #549 runs with this fix.
-- `wp10/shell-mute-inputs` (feature): `LinuxShell::with_inputs` hands the core `SetMute(true)`
+- `wp10/shell-mute-inputs` (feature): `LinuxShell::with_inputs` hands its sink `SetMute(true)`
   for each press of the mute hotkey and each choice of the tray's mute item (`MUTE_HOTKEY` 1 and
   `MUTE_ITEM` "mute", the ids `eileen-shell-win` uses), through the pure `mute_input`, and never
   an input that unmutes, approves or denies, as the owner's `WinShell::start` does for a press or

@@ -199,9 +199,12 @@
 //!   shell maps the mute hotkey's press to a mute alone ("Inputs"), and
 //!   [`LinuxShellEvent::Hotkey`] says what a root must not map it to, until the owner decides.
 //! - A hotkey held on a desktop whose key repeat delay is longer than [`PRESS_GAP`] is a press
-//!   again at its first repeat, and a press within [`PRESS_GAP`] of the last `Activated` of one
-//!   whose `Deactivated` GNOME dropped is none. For the mute hotkey neither changes anything: the
-//!   first press has muted already.
+//!   again at its first repeat, and so is one whose first repeat reaches the holder that late:
+//!   presses are timed when the holder reads `Activated`, not by the signal's own time, so a
+//!   portal, bus daemon or sink slowed by load lengthens the gap as a longer delay would. A
+//!   press within [`PRESS_GAP`] of the last `Activated` of one whose `Deactivated` GNOME dropped
+//!   is none. For the mute hotkey none of these changes anything: the first press has muted
+//!   already.
 //! - `PhysicalActivity` may not come from a physical device. Mutter counts input from virtual
 //!   devices as activity, the `RemoteDesktop` portal's and libei's among them, and passes over
 //!   only Clutter's own synthetic events (mutter 46's `src/core/events.c`), so another app's
