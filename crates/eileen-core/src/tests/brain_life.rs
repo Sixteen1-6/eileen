@@ -27,9 +27,12 @@ fn exited(which: BrainSlot, instance: u32) -> Input {
 
 /// The timer set in `effects`, with when it fires in ms of virtual time.
 fn timer(effects: &[Effect]) -> Option<(TimerId, u64)> {
-    effects.iter().find_map(|effect| match effect {
-        Effect::SetTimer { id, at: MonoTime(at) } => Some((*id, at / 1_000_000)),
-        _ => None,
+    effects.iter().find_map(|effect| {
+        if let Effect::SetTimer { id, at: MonoTime(at) } = effect {
+            Some((*id, at / 1_000_000))
+        } else {
+            None
+        }
     })
 }
 

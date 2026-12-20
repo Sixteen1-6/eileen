@@ -752,56 +752,65 @@ impl Brain {
         due.schedule(now_ms.saturating_add(BRAIN_INTERRUPT_MS), Input::Brain(exited));
     }
 
+    /// Answers a `Turn` sent to `slot`, from the slot's process, or refuses it at once when the
+    /// slot has none.
+    fn turn(
+        &mut self,
+        now_ms: u64,
+        (slot, turn, authority): (BrainSlot, TurnId, TurnAuthority),
+        message: &str,
+        pace: BrainTurn,
+        due: &mut Due,
+    ) {
+        // No process takes it: it ends at once, from instance 0, as in the harness.
+        let Some(mut instance) = self.slots.get(&slot).copied() else {
+            let refused = turn_done(0, turn, true);
+            due.schedule(now_ms.saturating_add(BRAIN_INTERRUPT_MS), Input::Brain(refused));
+            return;
+        };
+        let mut reply =
+            self.script.pop_front().unwrap_or_else(|| Self::default_reply(message, pace.dispatch));
+        if pace.fail {
+            reply.deltas.clear();
+            reply.dispatch = None;
+            reply.control = None;
+            reply.fail = true;
+        }
+        if pace.crash {
+            reply.deltas.truncate(1);
+            reply.dispatch = None;
+            reply.control = None;
+        }
+        reply.stall_ms = reply.stall_ms.or(pace.stall_ms);
+        let start = now_ms.max(instance.ready_at).max(instance.busy_until);
+        let sent = Sent { number: instance.number, turn, authority };
+        let end = answer(start, sent, &reply, pace, due);
+        if pace.crash {
+            // The process dies where its answer would have ended.
+            let number = instance.number;
+            due.drop_where(|input| {
+                matches!(input, Input::Brain(BrainEvent::TurnDone { instance, .. })
+                    if *instance == number)
+            });
+            self.slots.remove(&slot);
+            let exited =
+                BrainEvent::Exited { which: slot, instance: number, code: Some(CRASH_CODE) };
+            due.schedule(end, Input::Brain(exited));
+            return;
+        }
+        instance.live = Some((turn, end));
+        if reply.stall_ms.is_some() {
+            instance.busy_until = instance.busy_until.max(end);
+        }
+        self.slots.insert(slot, instance);
+    }
+
     /// Answers a brain command; `pace` says how a `Turn` is answered.
     pub fn command(&mut self, now_ms: u64, cmd: &BrainCmd, pace: BrainTurn, due: &mut Due) {
         match cmd {
             BrainCmd::Turn { slot, turn, message, authority } => {
-                // No process takes it: it ends at once, from instance 0, as in the harness.
-                let Some(mut instance) = self.slots.get(slot).copied() else {
-                    let refused = turn_done(0, *turn, true);
-                    due.schedule(now_ms.saturating_add(BRAIN_INTERRUPT_MS), Input::Brain(refused));
-                    return;
-                };
-                let mut reply = self
-                    .script
-                    .pop_front()
-                    .unwrap_or_else(|| Self::default_reply(message, pace.dispatch));
-                if pace.fail {
-                    reply.deltas.clear();
-                    reply.dispatch = None;
-                    reply.control = None;
-                    reply.fail = true;
-                }
-                if pace.crash {
-                    reply.deltas.truncate(1);
-                    reply.dispatch = None;
-                    reply.control = None;
-                }
-                reply.stall_ms = reply.stall_ms.or(pace.stall_ms);
-                let start = now_ms.max(instance.ready_at).max(instance.busy_until);
-                let sent = Sent { number: instance.number, turn: *turn, authority: *authority };
-                let end = answer(start, sent, &reply, pace, due);
-                if pace.crash {
-                    // The process dies where its answer would have ended.
-                    let number = instance.number;
-                    due.drop_where(|input| {
-                        matches!(input, Input::Brain(BrainEvent::TurnDone { instance, .. })
-                            if *instance == number)
-                    });
-                    self.slots.remove(slot);
-                    let exited = BrainEvent::Exited {
-                        which: *slot,
-                        instance: number,
-                        code: Some(CRASH_CODE),
-                    };
-                    due.schedule(end, Input::Brain(exited));
-                    return;
-                }
-                instance.live = Some((*turn, end));
-                if reply.stall_ms.is_some() {
-                    instance.busy_until = instance.busy_until.max(end);
-                }
-                self.slots.insert(*slot, instance);
+                let sent = (*slot, *turn, *authority);
+                self.turn(now_ms, sent, message, pace, due);
             }
             BrainCmd::Interrupt { slot } => {
                 // A stuck process hears nothing: its whole answer still comes, late. A turn
@@ -1089,13 +1098,13 @@ mod tests {
     use eileen_contracts::connectors::{SidecarCmd, SidecarEvent, SidecarId};
     use eileen_contracts::core_io::{AudioCmd, Input, PlaybackEvent};
     use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot};
-    use eileen_contracts::ids::{SpeakId, TurnId};
+    use eileen_contracts::ids::{SpeakId, TurnId, Untrusted};
     use eileen_contracts::jobs::{Route, TurnAuthority};
     use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
 
     use super::{
-        BRAIN_MODEL, BRAIN_START_MS, Brain, BrainReply, BrainTurn, CALLBACK_MS, Device, Due,
-        HEARTBEAT_MS, LOAD_MS, Process, SLOW_LOAD_MS, Speech,
+        BRAIN_MODEL, BRAIN_START_MS, Brain, BrainReply, BrainTurn, CALLBACK_MS, CRASH_CODE, Device,
+        Due, HEARTBEAT_MS, LOAD_MS, Process, SLOW_LOAD_MS, Speech, turn_done,
     };
 
     const fn speak() -> SpeakId {
@@ -1387,6 +1396,37 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn a_turn_for_an_empty_slot_is_refused_and_a_crash_ends_the_process_after_its_first_text() {
+        let mut due = Due::default();
+        let mut brain = Brain::default();
+        let pace = BrainTurn { first_ms: 300, delta_ms: 100, ..BrainTurn::default() };
+        let (one, cmd) = turn_to(BrainSlot::Fallback, 1);
+        brain.command(1_000, &cmd, pace, &mut due);
+        assert_eq!(brain.instance(BrainSlot::Fallback), None, "nothing started for it");
+        assert_eq!(
+            all(&mut due),
+            [(1_050, Input::Brain(turn_done(0, one, true)))],
+            "ended at once, from instance 0"
+        );
+        brain.script(BrainReply::text(&["First. ", "Second. "]));
+        let (two, cmd) = turn(2);
+        brain.command(2_000, &cmd, BrainTurn { crash: true, ..pace }, &mut due);
+        assert_eq!(brain.instance(BrainSlot::Primary), None, "the primary is gone");
+        let first = BrainEvent::TextDelta {
+            instance: 1,
+            turn: two,
+            text: Untrusted::new("First. ".to_owned()),
+        };
+        let exited =
+            BrainEvent::Exited { which: BrainSlot::Primary, instance: 1, code: Some(CRASH_CODE) };
+        assert_eq!(
+            all(&mut due),
+            [(2_300, Input::Brain(first)), (2_400, Input::Brain(exited))],
+            "its first text, then its exit, and no end of the turn"
+        );
     }
 
     #[test]
