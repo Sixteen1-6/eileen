@@ -3,10 +3,12 @@
 
 use std::sync::Arc;
 
-use eileen_contracts::core_io::{Caller, Input, ShimRole};
+use eileen_contracts::core_io::{Caller, Content, Input, ShimRole};
 use eileen_contracts::ids::{CallId, JobId, TurnId, Untrusted};
 use eileen_contracts::jobs::{CallOrigin, TurnAuthority};
-use eileen_contracts::tools::{DISPATCH_MAX_LINE_BYTES, DispatcherLine, ResultLine, ShimLine};
+use eileen_contracts::tools::{
+    DISPATCH_MAX_LINE_BYTES, DispatcherLine, ResultBudget, ResultLine, ShimLine,
+};
 use eileen_mcp::dispatch::{encode, parse};
 use eileen_supervisor::ipc::JobKey;
 use serde_json::json;
@@ -194,7 +196,9 @@ async fn a_result_too_large_to_send_is_said_to_be() {
     let mut brain = rig.brain(1).await;
     brain.call(1, "jobs_status").await;
     let (call, request) = rig.called().await;
-    rig.reply(request.caller, call, &"x".repeat(DISPATCH_MAX_LINE_BYTES)).await;
+    let base64 = "A".repeat(DISPATCH_MAX_LINE_BYTES);
+    let image = Content::Image { mime: "image/png".to_owned(), base64 };
+    rig.reply_with(request.caller, call, vec![image]).await;
     assert_eq!(brain.result().await, refused(1, TOO_LARGE));
     brain.call(2, "jobs_status").await;
     let _second = rig.called().await;
@@ -211,11 +215,11 @@ async fn a_shim_that_stops_reading_is_let_go() {
     let _tools = shim.welcomed().await;
     shim.call(1, "jobs_status").await;
     let (call, request) = rig.called().await;
-    rig.reply(request.caller.clone(), call, &"x".repeat(64 * 1024)).await;
+    rig.reply(request.caller.clone(), call, &"x".repeat(32 * 1024)).await;
     sleep(Limits::default().write_within + SETTLE).await;
     let mut line = Vec::new();
     let read = timeout(PATIENCE, shim.0.read_until(b'\n', &mut line)).await.unwrap().unwrap();
-    assert!(read < 64 * 1024 && !line.ends_with(b"\n"), "cut off, and the connection closed");
+    assert!(read < 32 * 1024 && !line.ends_with(b"\n"), "cut off, and the connection closed");
     let mut next = rig.shim(1, &token, ShimRole::Brain).await;
     next.call(1, "jobs_status").await;
     let _served = rig.called().await;
@@ -312,4 +316,22 @@ async fn only_a_well_formed_traceparent_is_passed_on() {
     ] {
         assert!(!is_traceparent(bad), "{bad:?}");
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_over_its_tool_s_budget_is_replaced_whole() {
+    let mut rig = rig(Options::default());
+    let mut brain = rig.brain(1).await;
+    let most = "x".repeat(2 * usize::from(ResultBudget::MAX.tokens()));
+    for (id, answer) in [(1, most.clone()), (2, format!("{most}x"))] {
+        brain.call(id, "jobs_status").await;
+        let (call, request) = rig.called().await;
+        rig.reply(request.caller, call, &answer).await;
+    }
+    assert_eq!(brain.result().await, ResultLine { id: 1, content: text(&most), is_error: false });
+    let ResultLine { id, content, is_error } = brain.result().await;
+    let [Content::Text(said)] = content.as_slice() else { panic!("{content:?}") };
+    assert!(said.get().starts_with("jobs_status answered with about"), "{said:?}");
+    assert!(!said.get().contains("xx"), "none of the answer itself");
+    assert_eq!((id, is_error), (2, true));
 }

@@ -339,6 +339,16 @@ Every pull request also meets the rules section 6.1 sets for every package.
   share, and `tools/brain` the output schema of `jobs_dispatch`. `tools` and `tools/brain` are
   pinned, so a change to either is an amendment from here on, and the provisional line reads
   `<owner> pins this module`. The backstop and the catalogue follow in `wp2/tool-catalogue`.
+- `wp2/tool-catalogue` (feature, item 10): `eileen_mcp::catalogue`, with which every connector
+  lists its tools. It reads the schemas, the selector, the ops and the toolset from the contracts
+  and refuses a declaration that does not match them, and `within_budget` is the backstop on a
+  result's text. `eileen_runtime::dispatch::catalogue` lists the two tools the core answers today,
+  `jobs_dispatch` and `jobs_control`, and a test drives the real core through every tool of the
+  contracts to hold the two together. The dispatcher replaces a result over its tool's budget.
+  The description of `jobs_dispatch` says which kinds of job can do their work today, and changes
+  with them. Still open: the core asks for nothing by tier yet, since it has no permission gate
+  (WP1, W2), so a held `approve` has no ask to match; and no binary builds the dispatcher with
+  this list before item 13.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (#178, merged).
@@ -953,6 +963,17 @@ Every pull request also meets the rules section 6.1 sets for every package.
     so it is never much under, and N tokens are at most 2 N characters. One number then holds both
     of Claude Code's limits. The price is that 1,500 tokens of plain prose is nearer 750, to be
     tuned from traces like the starting values.
+- The catalogue of tools (`wp2/tool-catalogue`), from the same reading as the result budget's:
+  - **Taken from GitHub's server.** A tool's definition is data, kept apart from the code that
+    serves it, so one walk can check them all.
+  - **Better here.** GitHub's definitions repeat the schema by hand or infer it from the handler's
+    type at start, and nothing says whether a listed tool works. Here a declaration holds only
+    what the contracts do not (the description, the tiers, the time and the budget); the rest is
+    read from the argument struct, and a test asks the real core for every tool there is, so one
+    that is listed and not built, or built and not listed, fails.
+  - **Where it lives.** `eileen-core` may not depend on `eileen-mcp`, so the core's own tools are
+    declared in the runtime, beside the server that offers them. `eileen-desktop` and
+    `eileen-apps` declare theirs beside their handlers.
 - The console view (`wp2/driver-loop`), by the narrowest reading of section 3.5's "what is
   heard, what Eileen says and the jobs, one line each":
   - It lives in `eileen_runtime::console`, beside `run`, which the runtime implements;

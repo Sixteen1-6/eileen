@@ -1,16 +1,18 @@
 //! Eileen's one doorway to MCP (BUILD.md sections 2.1 and 3.3.9): the sidecars' servers and the
 //! core's clients over supervised stdio, and the protocol `eileen-shim` speaks to the claude CLI.
 //! Built so far: the shim's side, which is the [`bridge`] between the claude CLI and the core's
-//! dispatcher with the [`handshake`] it answers on its own, and the lines both ends of the
-//! dispatcher's pipe read and write ([`dispatch`]).
+//! dispatcher with the [`handshake`] it answers on its own, the lines both ends of the
+//! dispatcher's pipe read and write ([`dispatch`]), and the [`catalogue`] every connector lists
+//! its tools with.
 //!
 //! # Owns
 //!
 //! - Everything that knows rmcp: the sidecar servers, the core's clients with deadlines,
 //!   heartbeats and restart with backoff, and the shim's side of section 3.3.9.
 //! - [`bridge`]: which line goes where between the claude CLI and the dispatcher, and the answer
-//!   when the dispatcher cannot give one; [`handshake`]: the answers that need no dispatcher; and
-//!   [`dispatch`]: the dispatcher pipe's bounded lines, read and written.
+//!   when the dispatcher cannot give one; [`handshake`]: the answers that need no dispatcher;
+//!   [`dispatch`]: the dispatcher pipe's bounded lines; and [`catalogue`]: the specs of a
+//!   connector's tools, checked against their contracts, and the backstop on their results.
 //! - The `fuzz_entry` functions for `mcp_handshake`, `mcp_client_message`, `mcp_tool_arguments`
 //!   and `dispatch_line`.
 //!
@@ -38,6 +40,8 @@
 //!   until the caller is checked, and no error quotes a line
 //!   (`dispatch::tests::an_unchecked_caller_gets_a_small_bound_and_an_admitted_one_the_full`,
 //!   `dispatch::tests::no_error_quotes_the_line`).
+//! - [`catalogue::specs`] gives no spec of a tool that does not match its contract, and a result
+//!   over its budget becomes an error that names the tool (`catalogue::tests`).
 //!
 //! # Boundaries
 //!
@@ -78,6 +82,7 @@
 #![forbid(unsafe_code)]
 
 pub mod bridge;
+pub mod catalogue;
 pub mod dispatch;
 #[doc(hidden)]
 pub mod fuzz_entry;
