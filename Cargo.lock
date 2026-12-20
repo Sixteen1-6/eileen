@@ -1149,6 +1149,7 @@ dependencies = [
  "eileen-buildguard",
  "eileen-contracts",
  "eileen-core",
+ "eileen-mcp",
  "eileen-platform",
  "eileen-record",
  "eileen-rt",
