@@ -4,12 +4,12 @@
 use eileen_contracts::core_io::{Input, UserInput};
 use eileen_contracts::harness::{BrainEvent, WorkerEvent};
 use eileen_contracts::hud::{HudInput, HudPanel};
-use eileen_contracts::ids::Untrusted;
+use eileen_contracts::ids::{MonoTime, Untrusted};
 use eileen_contracts::jobs::Cost;
 
 use super::jobs::worker_ready;
 use super::steering::start;
-use super::{Harness, ask_brain, brain_turn, delta, done, spoken};
+use super::{Harness, ask_brain, brain_turn, delta, done, spoken, timer_set};
 
 /// The Markdown on the HUD's panel, if any.
 fn panel(h: &Harness) -> Option<String> {
@@ -80,12 +80,36 @@ fn a_run_of_lines_changes_the_panel_at_most_ten_times_a_second() {
     let turn = ask_brain(&mut h, "Eileen, list the rivers");
     h.step(delta(turn, "Here.\n---hud---\n- Nile\n"));
     let shown = h.hud_sent;
-    h.step(delta(turn, "- Amazon\n"));
+    let effects = h.step(delta(turn, "- Amazon\n"));
     assert_eq!(panel(&h).as_deref(), Some("- Nile"), "the next line waits");
     assert_eq!(h.hud_sent, shown, "and nothing is resent for it");
+    let (timer, at) = timer_set(&effects).expect("a timer for the line held back");
+    assert_eq!(at, MonoTime(h.now_ms * 1_000_000 + 100_000_000), "a tenth of a second on");
+    h.wait(100);
+    // The brain stalls (a tool call mid-reply): the timer alone shows the held line.
+    h.step(Input::Timer(timer));
+    assert_eq!(panel(&h).as_deref(), Some("- Nile\n- Amazon"), "shown without another delta");
     h.wait(100);
     h.step(delta(turn, "- Yangtze\n"));
-    assert_eq!(panel(&h).as_deref(), Some("- Nile\n- Amazon\n- Yangtze"), "a tenth of a second on");
+    assert_eq!(panel(&h).as_deref(), Some("- Nile\n- Amazon\n- Yangtze"), "and the next at once");
+}
+
+#[test]
+fn a_deep_answer_that_lands_before_the_screen_part_keeps_the_panel() {
+    let mut h = Harness::new();
+    let (_, deep) = start(&mut h, "deep_answer", "the sky");
+    h.step(Input::Worker(deep, worker_ready()));
+    let turn = ask_brain(&mut h, "Eileen, why is the sky blue?");
+    h.step(delta(turn, "Rayleigh scattering. "));
+    let summary = Untrusted::new("Deep result about the sky.".to_owned());
+    h.step(Input::Worker(
+        deep,
+        WorkerEvent::TurnDone { cost: Cost::default(), is_error: false, summary },
+    ));
+    assert_eq!(panel(&h).as_deref(), Some("Deep result about the sky."), "the deep answer lands");
+    h.step(delta(turn, "\n---hud---\n| a |\n"));
+    h.step(done(turn));
+    assert_eq!(panel(&h).as_deref(), Some("Deep result about the sky."), "and keeps the panel");
 }
 
 #[test]

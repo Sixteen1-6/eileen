@@ -60,6 +60,9 @@ pub(crate) struct Hud {
     answer: Option<Untrusted<String>>,
     /// The turn whose reply's screen part the panel shows, while it shows one.
     answer_by: Option<TurnId>,
+    /// How many deep answers the panel has shown, so a reply knows whether one came after it
+    /// started.
+    answers: u64,
     /// One lookup hint beside the panel, independent of a reply still streaming in.
     hint: Option<String>,
     /// The latest job notice during a call, separate from the streamed reply.
@@ -107,6 +110,7 @@ impl Hud {
     pub(crate) fn show_answer(&mut self, text: &str) {
         self.hint = None;
         self.answer_by = None;
+        self.answers = self.answers.wrapping_add(1);
         self.set_answer(text);
     }
 
@@ -114,6 +118,12 @@ impl Hud {
     pub(crate) fn show_reply_part(&mut self, turn: TurnId, text: &str) {
         self.answer_by = Some(turn);
         self.set_answer(text);
+    }
+
+    /// How many deep answers the panel has shown: a reply that started before the latest leaves
+    /// it in place.
+    pub(crate) const fn answers(&self) -> u64 {
+        self.answers
     }
 
     /// Whether the panel still shows `turn`'s reply, not closed or taken by another answer.

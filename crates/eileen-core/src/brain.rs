@@ -23,7 +23,7 @@ use eileen_contracts::jobs::{Depth, TurnAuthority};
 use crate::clauses::Cutter;
 use crate::route::Routed;
 use crate::speech::{AfterStop, Owner};
-use crate::{Core, Cx, turn_ctx};
+use crate::{Core, Cx, TimerKind, turn_ctx};
 
 mod life;
 
@@ -76,6 +76,8 @@ pub(crate) struct Live {
     on_panel: bool,
     /// When the reply last changed the panel.
     panel_at: Option<MonoTime>,
+    /// The HUD's count of deep answers when the turn started: one shown since keeps the panel.
+    answers_at_start: u64,
 }
 
 impl Brain {
@@ -185,6 +187,7 @@ impl Core {
             on_hud: false,
             on_panel: false,
             panel_at: None,
+            answers_at_start: self.hud.answers(),
         };
         if self.turns.waiting_for_stop() {
             self.after_stop = Some(AfterStop::Brain(next));
@@ -271,7 +274,7 @@ impl Core {
                 if self.accepts(instance, turn) {
                     let clauses = self.brain.live.as_mut().map(|live| live.cutter.push(text.get()));
                     self.reply(cx, clauses.unwrap_or_default(), false);
-                    self.show_screen(cx.now, false);
+                    self.show_screen(cx, false);
                 }
             }
             BrainEvent::TurnDone { instance, turn, is_error, .. } => {
@@ -317,7 +320,8 @@ impl Core {
         let rest = self.brain.live.as_mut().and_then(|live| live.cutter.finish());
         // The reply first, as on each delta: it is what finds a stopped reply.
         self.reply(cx, rest.into_iter().collect(), true);
-        self.show_screen(cx.now, true);
+        self.show_screen(cx, true);
+        self.timers.cancel(cx, TimerKind::Panel);
         let answered = self
             .brain
             .live
@@ -334,16 +338,30 @@ impl Core {
     /// Shows the reply's screen part, the Markdown after its `---hud---` line, on the HUD's
     /// panel (BUILD.md section 2.3, "Turn output"): its whole lines while it streams, at most
     /// once every [`PANEL_EVERY_NS`], so a run of short lines does not resend the panel each
-    /// time, and all of it at the end (`all`). Its first lines replace any panel shown before
-    /// and any notice still to be spoken about one. A panel closed or taken by a deep answer
-    /// since stays so, and a stopped reply, like its speech, shows no more.
-    fn show_screen(&mut self, now: MonoTime, all: bool) {
+    /// time, and all of it at the end (`all`); a line held back that way is shown by the panel
+    /// timer once that time has passed, so a reply that stalls (a tool call mid-reply) still
+    /// shows it. Its first lines replace any panel shown before the turn started and any notice
+    /// still to be spoken about one. A deep answer shown since the turn started, or a panel
+    /// closed or taken after the reply's first lines, stays so, and a stopped reply, like its
+    /// speech, shows no more.
+    pub(crate) fn show_screen(&mut self, cx: &mut Cx<'_>, all: bool) {
+        let now = cx.now;
         let Some(live) = self.brain.live.as_mut().filter(|live| !live.silenced) else { return };
-        if live.on_panel && !self.hud.shows_reply_of(live.turn) {
+        let taken = if live.on_panel {
+            !self.hud.shows_reply_of(live.turn)
+        } else {
+            self.hud.answers() != live.answers_at_start
+        };
+        if taken {
             return;
         }
-        let recent = live.panel_at.is_some_and(|at| now.0.saturating_sub(at.0) < PANEL_EVERY_NS);
-        if recent && !all {
+        if let Some(at) = live.panel_at
+            && now.0.saturating_sub(at.0) < PANEL_EVERY_NS
+            && !all
+        {
+            // Nothing when no line is waiting: the timer finds none and does nothing.
+            let due = MonoTime(at.0.saturating_add(PANEL_EVERY_NS));
+            self.timers.set(cx, TimerKind::Panel, due);
             return;
         }
         let Some(text) = live.cutter.screen(all) else { return };

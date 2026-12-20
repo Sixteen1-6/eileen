@@ -265,6 +265,8 @@ enum TimerKind {
     Speech,
     /// The primary brain's restart after it exited.
     Brain,
+    /// The reply's screen lines held back by the panel's limit of ten changes a second.
+    Panel,
 }
 
 /// The core's timers.
@@ -654,6 +656,7 @@ impl Core {
             Some(TimerKind::Window) => self.window_deadline(cx),
             Some(TimerKind::Speech) => self.speech_timer(cx),
             Some(TimerKind::Brain) => self.brain_timer(cx),
+            Some(TimerKind::Panel) => self.show_screen(cx, false),
             Some(TimerKind::Announce | TimerKind::WorkerHooks) | None => {}
         }
     }

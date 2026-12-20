@@ -764,10 +764,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `invariants::brain::tests::*` and
   `it::world::a_brain_that_dies_mid_answer_is_started_again_and_answers_the_next_turn`.
 - The part of a reply after its `---hud---` line (BUILD.md section 2.3, "Turn output") goes to the
-  HUD's panel as Markdown, a whole line at a time while it streams, at most ten times a second,
-  and the rest at the end, and is never spoken. Its first lines replace any panel shown before and
-  any notice still to be spoken about one; a deep answer that lands mid-stream, or the user
-  closing the panel, takes the panel from it for good. A reply that answered only on the panel
+  HUD's panel as Markdown, a whole line at a time while it streams, at most ten times a second
+  (a line held back is shown by a timer once that time has passed, so a reply that stalls on a
+  tool call still shows it), and the rest at the end, and is never spoken. Its first lines replace
+  any panel shown before the turn started and any notice still to be spoken about one; a deep
+  answer that lands after the turn starts, or the user closing the panel once the reply's lines
+  are on it, keeps the panel from it for good. A reply that answered only on the panel
   counts as an answer: a failed turn after it gets no apology, and the user's next turn does not
   resend its request. A stopped reply shows nothing more, `---ignore---` shows nothing, and a
   Markdown rule before the marker ends the speech but keeps the screen part. Before `wp1/hud-part`
