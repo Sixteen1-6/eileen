@@ -14,6 +14,7 @@ use windows::Win32::Security::{
     SetSecurityDescriptorDacl, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows::Win32::Storage::FileSystem::{FILE_GENERIC_READ, FILE_GENERIC_WRITE};
+use windows::Win32::System::IO::CancelIoEx;
 use windows::Win32::System::Pipes::{GetNamedPipeClientProcessId, GetNamedPipeServerProcessId};
 use windows::Win32::System::SystemInformation::GetSystemTimePreciseAsFileTime;
 use windows::Win32::System::SystemServices::SECURITY_DESCRIPTOR_REVISION;
@@ -197,6 +198,15 @@ pub(crate) fn server_pid(pipe: BorrowedHandle<'_>) -> io::Result<u32> {
     unsafe { GetNamedPipeServerProcessId(HANDLE(pipe.as_raw_handle()), &raw mut pid) }
         .map_err(os_error)?;
     Ok(pid)
+}
+
+/// Cancels every read and write this process has waiting on `pipe`. Each ends with an error at
+/// its own completion, as if the OS had failed it; one that has already ended is left as it is.
+pub(crate) fn cancel_all(pipe: BorrowedHandle<'_>) -> io::Result<()> {
+    // SAFETY: the borrow keeps the pipe handle open across the call. With no OVERLAPPED named,
+    // the call reads no memory of ours, and whoever started each operation keeps its buffer
+    // until the completion arrives, cancelled or not.
+    unsafe { CancelIoEx(HANDLE(pipe.as_raw_handle()), None) }.map_err(os_error)
 }
 
 /// The system clock as a file time: 100 ns steps since 1601-01-01 UTC, the unit of a
