@@ -345,7 +345,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   result's text. `eileen_runtime::dispatch::catalogue` lists the two tools the core answers today,
   `jobs_dispatch` and `jobs_control`, and a test drives the real core through every tool of the
   contracts to hold the two together. The dispatcher replaces a result over its tool's budget.
-  Still open: the core asks for nothing by tier yet, since it has no permission gate (WP1, W2).
+  The description of `jobs_dispatch` says which kinds of job can do their work today, and changes
+  with them. Still open: the core asks for nothing by tier yet, since it has no permission gate
+  (WP1, W2), so a held `approve` has no ask to match; and no binary builds the dispatcher with
+  this list before item 13.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (#178, merged).

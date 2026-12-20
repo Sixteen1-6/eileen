@@ -40,8 +40,8 @@
 //!   until the caller is checked, and no error quotes a line
 //!   (`dispatch::tests::an_unchecked_caller_gets_a_small_bound_and_an_admitted_one_the_full`,
 //!   `dispatch::tests::no_error_quotes_the_line`).
-//! - No tool is served that does not match its contract or has no result budget, and a result
-//!   over the budget becomes an error that names the tool (`catalogue::tests`).
+//! - [`catalogue::specs`] gives no spec of a tool that does not match its contract, and a result
+//!   over its budget becomes an error that names the tool (`catalogue::tests`).
 //!
 //! # Boundaries
 //!

@@ -299,8 +299,9 @@ pub fn input_schemas() -> BTreeMap<&'static str, ToolInput> {
     out
 }
 
-/// The result schema of every op that has a result struct, by tool and op; the empty tag for a
-/// tool without ops, as in [`OpSpec::op`].
+/// The result schema of each op of the brain and desktop tools that has a result struct, by tool
+/// and op; the empty tag for a tool without ops, as in [`OpSpec::op`]. `apps` joins when its
+/// module gives its table, before any of its tools is served.
 #[must_use]
 pub fn output_schemas() -> BTreeMap<&'static str, BTreeMap<&'static str, Value>> {
     let mut out = brain::output_schemas();

@@ -25,7 +25,7 @@ pub struct Tool {
     /// What the model reads. Its first sentence says what the tool does, for a CLI that shows
     /// the model only that.
     pub description: &'static str,
-    /// Every op its argument struct has, or one named `""`.
+    /// Every op its argument struct has, in any order, or one named `""`.
     pub ops: Vec<Op>,
     /// The longest a call may take, a wait for the user included.
     pub timeout_ms: u32,
@@ -150,19 +150,20 @@ fn spec(
         Some((field, tags)) => (Some(field.to_owned()), tags),
         None => (None, vec![""]),
     };
-    // No tag is chosen twice, so as many declared ones that cover them all are the same ones.
-    let has = |tag: &&str| ops.iter().any(|op| op.tag == *tag);
-    if ops.len() != chosen.len() || !chosen.iter().all(has) {
+    // The contract's order, whatever the declaration's, so the hash follows the schemas alone.
+    let in_order: Vec<Op> =
+        chosen.iter().filter_map(|tag| ops.iter().find(|op| op.tag == *tag).copied()).collect();
+    if in_order.len() != chosen.len() || ops.len() != chosen.len() {
         return Err(Mistake::Ops {
             declared: ops.iter().map(|op| op.tag.to_owned()).collect(),
             chosen: chosen.into_iter().map(str::to_owned).collect(),
         });
     }
     let observes = TierRule::Fixed(Tier::Observe);
-    if let Some(op) = ops.iter().find(|op| op.read_only && op.tier != observes) {
+    if let Some(op) = in_order.iter().find(|op| op.read_only && op.tier != observes) {
         return Err(Mistake::ReadOnly(op.tag));
     }
-    let ops: Vec<OpSpec> = ops
+    let ops: Vec<OpSpec> = in_order
         .into_iter()
         .map(|op| OpSpec {
             op: op.tag.to_owned(),

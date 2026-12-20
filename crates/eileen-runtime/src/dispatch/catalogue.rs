@@ -42,13 +42,16 @@ pub fn core_tools() -> Result<Vec<ToolSpec>, CoreToolsError> {
 fn jobs_dispatch() -> Tool {
     Tool {
         name: "jobs_dispatch",
-        description: "Starts work in the background and answers at once with each job's id and \
-            name; what the job finds comes later. Write the whole task in plain words: the \
-            worker hears nothing of this conversation. kind is coding, computer_use, general, \
-            research, continue_session or deep_answer, a question worth more thought than you \
-            can give it now, for one worker. Set route or model only when the user named one. \
-            For several workers set fanout, 2 to 8, and mode: compete gives each the whole task, \
-            split needs one subtask for each.",
+        // What a worker can do today is `eileen_core`'s `session_tools` and its `PreToolUse`
+        // answers: whoever widens them says so here.
+        description: "Starts work in the background and answers at once with the job's name and \
+            id; what it finds comes later. The worker hears nothing of this conversation, so \
+            task says everything. Kinds that work today: deep_answer, a question worth more \
+            thought than you can give it, for one worker; coding and general, on files in the \
+            job's own new folder. No worker reaches the web, the screen or the user's files \
+            yet, and repo, skill, slots and subquestions do nothing. Set route or model only \
+            when the user named one. For several workers set fanout, 2 to 8; with mode split, \
+            each hears only its subtask.",
         // Tier 2 for a link nobody vouched for, and asks first for a large fan-out late in the
         // plan's window (section 2.12).
         ops: vec![Op::new("", TierRule::ByArgs, ObservesRule::None)],

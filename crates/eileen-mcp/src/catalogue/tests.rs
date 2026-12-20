@@ -120,6 +120,8 @@ fn the_hash_follows_every_schema_and_not_the_order_of_their_keys() {
         hash(r#"{"b":{"d":1,"c":2},"a":3}"#, &spec.ops),
         hash(r#"{"a":3,"b":{"c":2,"d":1}}"#, &spec.ops)
     );
+    let turned = one(tool("desktop_volume", &["get", "mute", "step", "set"])).unwrap();
+    assert_eq!(turned, spec, "the order of the declaration does not count");
     let mut ops = spec.ops.clone();
     ops[3].output_schema = Some(json!({}));
     assert_ne!(spec.schema_hash, schema_hash(&spec.input_schema, &ops), "an op's output");
