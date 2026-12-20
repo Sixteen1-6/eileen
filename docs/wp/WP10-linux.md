@@ -901,11 +901,11 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   by a clock port (`with_clock`): GNOME sends no `Deactivated` for a key let go after one of its
   chord's modifiers, which left the hotkey down and every later press of it unheard for the
   session's life. Each test failed when its part broke
-  (`eileen-shell-linux::it::shell_shortcuts::a_mute_press_whose_release_never_came_leaves_the_next_press_muting`
+  (`eileen-shell-linux::it::shell_inputs::a_mute_press_whose_release_never_came_leaves_the_next_press_muting`
   and `eileen-shell-linux::host::shortcuts::tests::a_hotkey_whose_release_never_came_is_pressed_again_once_its_signals_pause`
   on `main`'s rule;
-  `eileen-shell-linux::it::shell_shortcuts::the_mute_hotkey_mutes_once_for_each_press_and_no_other_hotkey_asks_anything`,
-  `eileen-shell-linux::it::shell_host::the_trays_mute_item_mutes_and_no_other_item_asks_anything`
+  `eileen-shell-linux::it::shell_inputs::the_mute_hotkey_mutes_once_for_each_press_and_no_other_hotkey_asks_anything`,
+  `eileen-shell-linux::it::shell_inputs::the_trays_mute_item_mutes_and_no_other_item_asks_anything`
   and the two `host::mute` tests with `mute_input` answering `ToggleMute`). The finding for the
   owner and its Still open bullet narrow to unmute, approve and deny, and CS15 notes the owner's
   constructor sink. It advances BUILD.md 6.12 acceptance 3, mute and the tray, as far as the
@@ -1866,7 +1866,7 @@ below).
     `eileen-desktop-linux::it::input`, six tests), the amendment #457 (the shell in `eileen run`)
     and #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
     nothing), and `wp10/shell-mute-inputs` (the tray's mute item and the mute hotkey as
-    mute-only inputs, `eileen-shell-linux::it::shell_shortcuts` and `::shell_host`, three tests),
+    mute-only inputs, `eileen-shell-linux::it::shell_inputs`, three tests),
     none of which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17 (#350), and

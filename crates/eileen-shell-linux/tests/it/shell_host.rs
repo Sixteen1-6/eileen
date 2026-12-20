@@ -13,13 +13,12 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use eileen_contracts::core_io::{Toast, UserInput};
+use eileen_contracts::core_io::Toast;
 use eileen_dbus_linux::testing::{PrivateBus, SilentBus, serve};
 use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE, Names, name_owner, owner_changes};
 use eileen_platform::{Deadline, PlatformError, ShellHost, TrayState};
 use eileen_shell_linux::{
-    LinuxShell, LinuxShellEvent, LinuxShellSettings, MUTE_ITEM, NotifierSettings, ShortcutNames,
-    TraySettings,
+    LinuxShell, LinuxShellEvent, LinuxShellSettings, NotifierSettings, ShortcutNames, TraySettings,
 };
 use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
@@ -633,33 +632,6 @@ fn set_tray_shows_the_mute_state_and_menu_and_reports_choices() {
     rig.menu_event(&item, root.children[0].id, "clicked").unwrap();
     assert_eq!(rig.event(&mut events), LinuxShellEvent::TrayChoice("mute".to_owned()), "chosen");
     assert!(registrations.try_recv().is_err(), "registered once");
-}
-
-#[test]
-fn the_trays_mute_item_mutes_and_no_other_item_asks_anything() {
-    let mut rig = Rig::new();
-    let mut registrations = rig.watcher();
-    let (shell, mut events) = rig.shell();
-    let (inputs, mut taken) = mpsc::channel(8);
-    let on_input = move |input| {
-        let _ignored = inputs.try_send(input);
-    };
-    let shell = shell.with_inputs(Arc::new(on_input));
-    shell.set_tray(state()).unwrap();
-    let Registration { service: item, .. } = rig.registered(&mut registrations);
-    let (_revision, root) = rig.layout(&item, 0, -1);
-    let (mute, quit) = (root.children[0].id, root.children[1].id);
-    for id in [quit, mute, quit, mute] {
-        rig.menu_event(&item, id, "clicked").unwrap();
-    }
-    let chosen: Vec<_> = (0..4).map(|_| rig.event(&mut events)).collect();
-    let choice = |id: &str| LinuxShellEvent::TrayChoice(id.to_owned());
-    let (mute, quit) = (choice(MUTE_ITEM), choice("quit"));
-    assert_eq!(chosen, [quit.clone(), mute.clone(), quit, mute], "each choice, as before");
-    // Each event reaches the inputs sink first, so the inputs of all four are in by now.
-    let muted = UserInput::SetMute(true);
-    let asked: Vec<_> = std::iter::from_fn(|| taken.try_recv().ok()).collect();
-    assert_eq!(asked, [muted.clone(), muted], "a mute for each choice of the mute item alone");
 }
 
 #[test]
