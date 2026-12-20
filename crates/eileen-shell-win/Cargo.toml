@@ -33,6 +33,7 @@ eileen-stdx.workspace = true
 global-hotkey.workspace = true
 keyring-core.workspace = true
 tauri-winrt-notification.workspace = true
+thiserror.workspace = true
 tray-icon.workspace = true
 windows-native-keyring-store.workspace = true
 windows.workspace = true
