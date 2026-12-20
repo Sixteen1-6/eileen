@@ -57,14 +57,16 @@
 
 use std::io::{self, BufRead, Write};
 
-use eileen_mcp::handshake;
+use eileen_contracts::ids::MonoTime;
+use eileen_mcp::bridge::{Bridge, Limits, Out};
 
 /// Answers each line the client writes on `input` with one line on `output`, until `input`
 /// ends. Blank lines are skipped, and a line that is not UTF-8 is read lossily (bad bytes
 /// become U+FFFD), so it is still answered, with a parse error when it is then not JSON,
-/// instead of ending the session.
+/// instead of ending the session. There is no pipe yet, so the bridge holds nothing.
 pub fn serve(mut input: impl BufRead, output: &mut impl Write) -> io::Result<()> {
-    let mut raw = Vec::new();
+    let mut bridge = Bridge::new(Limits { held: 0, ..Limits::default() });
+    let (mut raw, mut out) = (Vec::new(), Vec::new());
     loop {
         raw.clear();
         if input.read_until(b'\n', &mut raw)? == 0 {
@@ -74,9 +76,12 @@ pub fn serve(mut input: impl BufRead, output: &mut impl Write) -> io::Result<()>
         if line.trim().is_empty() {
             continue;
         }
-        if let Some(reply) = handshake::answer(line.trim_end()) {
-            writeln!(output, "{reply}")?;
-            output.flush()?;
+        bridge.client(MonoTime(0), line.trim_end(), &mut out);
+        for out in out.drain(..) {
+            if let Out::Client(reply) = out {
+                writeln!(output, "{reply}")?;
+                output.flush()?;
+            }
         }
     }
 }
@@ -106,6 +111,18 @@ mod tests {
         let mut output = Vec::new();
         serve(input.as_bytes(), &mut output).unwrap();
         assert!(output.is_empty(), "nothing written");
+    }
+
+    #[test]
+    fn a_call_is_answered_though_there_is_no_pipe_yet() {
+        let input = concat!(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"jobs_status"}}"#,
+            "\n",
+        );
+        let mut output = Vec::new();
+        serve(input.as_bytes(), &mut output).unwrap();
+        let reply: serde_json::Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
     }
 
     #[test]

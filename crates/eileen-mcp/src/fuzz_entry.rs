@@ -1,26 +1,110 @@
 //! Entry points for the MCP fuzz targets (BUILD.md section 4.7). The corpora of the shim's
-//! handshake and of the dispatcher pipe's lines replay through [`mcp_handshake`] and
+//! stdio requests and of the dispatcher pipe's lines replay through [`mcp_handshake`] and
 //! [`dispatch_line`] in `it::fuzz_corpus`. Only a broken invariant returns `Err`. The other two
 //! entries stay stubs until WP2 builds their parsers.
 
-use eileen_contracts::tools::{DispatcherLine, ShimLine};
+use eileen_contracts::ids::MonoTime;
+use eileen_contracts::tools::{DispatcherLine, ResultLine, ShimLine, Welcome};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::bridge::{Bridge, Limits, Out};
 use crate::dispatch::{self, HELLO_MAX_LINE_BYTES, LineError, Lines};
-use crate::handshake::{self, PROTOCOL_VERSION, SERVER_NAME};
+use crate::handshake::{PROTOCOL_VERSION, SERVER_NAME};
 
-/// Read the client's lines as the shim does, including lossy UTF-8 and a final line cut short.
-/// A bad request still needs one error reply. Notifications and responses need none.
+/// Reads the client's lines as the shim does, including lossy UTF-8 and a final line cut short.
+/// A bad request still needs one error reply. Notifications and responses need none. Each line
+/// alone gets the right reply, with a pipe and without one, and all of them together get one
+/// each while the pipe comes and goes.
 pub fn mcp_handshake(data: &[u8]) -> Result<(), &'static str> {
-    for line in String::from_utf8_lossy(data).lines() {
-        let line = line.trim_end();
-        if !line.is_empty() {
-            check_reply(line, handshake::answer(line).as_deref())?;
+    let text = String::from_utf8_lossy(data);
+    let lines: Vec<&str> =
+        text.lines().map(str::trim_end).filter(|line| !line.is_empty()).collect();
+    for line in &lines {
+        for piped in [false, true] {
+            let mut session = Session::default();
+            if piped {
+                session.bridge.welcomed(Welcome { tools: Vec::new() }, &mut session.out);
+            }
+            session.bridge.client(MonoTime(0), line, &mut session.out);
+            let replies = session.end();
+            if replies.len() > 1 {
+                return Err("the shim answered a request more than once");
+            }
+            check_reply(line, replies.first().map(String::as_str))?;
         }
     }
-    Ok(())
+    check_session(&lines)
+}
+
+/// A bridge and what it wrote.
+#[derive(Default)]
+struct Session {
+    bridge: Bridge,
+    out: Vec<Out>,
+}
+
+impl Session {
+    /// Every line for the client, once the pipe and all waiting are over.
+    fn end(mut self) -> Vec<String> {
+        self.bridge.expire(MonoTime(u64::MAX), &mut self.out);
+        self.bridge.lost(&mut self.out);
+        let to_client = |out| if let Out::Client(line) = out { Some(line) } else { None };
+        self.out.into_iter().filter_map(to_client).collect()
+    }
+}
+
+/// Plays `lines` as one session, whose pipe comes and goes and whose dispatcher answers every
+/// other call. Every request gets one reply, unless it was cancelled.
+fn check_session(lines: &[&str]) -> Result<(), &'static str> {
+    let limits = Limits { held: 2, ..Limits::default() };
+    let mut session = Session { bridge: Bridge::new(limits), out: Vec::new() };
+    let (mut asked, mut cancels) = (0_usize, false);
+    for (second, line) in (0_u64..).zip(lines) {
+        let now = MonoTime(second.saturating_mul(1_000_000_000));
+        let message = serde_json::from_str::<Value>(line).unwrap_or_default();
+        let method = message.get("method").and_then(Value::as_str);
+        cancels |= method == Some("notifications/cancelled");
+        asked += usize::from(!is_silent(&message));
+        let mut out = Vec::new();
+        session.bridge.expire(now, &mut out);
+        session.bridge.client(now, line, &mut out);
+        match second % 7 {
+            1 => session.bridge.welcomed(Welcome { tools: Vec::new() }, &mut out),
+            5 => session.bridge.lost(&mut out),
+            _ => {}
+        }
+        for id in out.iter().filter_map(numbered).filter(|id| id % 2 == 0) {
+            let result = ResultLine { id, content: Vec::new(), is_error: false };
+            session.bridge.answered(result, &mut session.out);
+        }
+        session.out.append(&mut out);
+    }
+    let replies = session.end().iter().filter(|line| has_id(line)).count();
+    if replies == asked || (cancels && replies < asked) {
+        Ok(())
+    } else {
+        Err("a session's requests did not get one reply each")
+    }
+}
+
+/// The number of a call for the dispatcher.
+const fn numbered(out: &Out) -> Option<u64> {
+    if let Out::Dispatcher(ShimLine::Call(call)) = out { Some(call.id) } else { None }
+}
+
+fn has_id(line: &str) -> bool {
+    serde_json::from_str::<Value>(line).is_ok_and(|reply| reply.get("id").is_some())
+}
+
+/// Whether `message` needs no reply: a notification, or a response.
+fn is_silent(message: &Value) -> bool {
+    if message.get("method").is_some_and(Value::is_string) {
+        message.get("id").is_none()
+    } else {
+        message.get("result").is_some() || message.get("error").is_some()
+    }
 }
 
 fn check_reply(line: &str, answer: Option<&str>) -> Result<(), &'static str> {
@@ -28,11 +112,7 @@ fn check_reply(line: &str, answer: Option<&str>) -> Result<(), &'static str> {
     let message = parsed.as_ref().unwrap_or(&Value::Null);
     let method = message.get("method").and_then(Value::as_str);
     let id = message.get("id");
-    let silent = match method {
-        Some(_) => id.is_none(),
-        None => message.get("result").is_some() || message.get("error").is_some(),
-    };
-    let text = match (answer, silent) {
+    let text = match (answer, is_silent(message)) {
         (None, true) => return Ok(()),
         (Some(_), true) => return Err("the shim answered a notification or response"),
         (None, false) => return Err("the shim dropped a request"),
@@ -69,6 +149,12 @@ fn check_reply(line: &str, answer: Option<&str>) -> Result<(), &'static str> {
         }
         (Some("tools/list"), _) => {
             reply.pointer("/result/tools").and_then(Value::as_array).is_some_and(Vec::is_empty)
+        }
+        // Without a pipe, or when one is lost, a call gets an error result. One that names no
+        // possible tool is an error of the protocol.
+        (Some("tools/call"), _) => {
+            code == Some(-32_602)
+                || reply.pointer("/result/isError").and_then(Value::as_bool) == Some(true)
         }
         (Some("ping"), _) => {
             reply.get("result").and_then(Value::as_object).is_some_and(serde_json::Map::is_empty)
