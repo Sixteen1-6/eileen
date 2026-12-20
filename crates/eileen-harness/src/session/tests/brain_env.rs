@@ -193,7 +193,12 @@ fn where_names_keep_their_case_the_shim_alone_gets_the_hosts_runtime_folder() {
     insta::assert_json_snapshot!("brain_mcp_unix", portable_json(&files.mcp_config));
     let mut windows = host;
     windows.names_ignore_case = true;
+    // Where names keep their case, `xdg_runtime_dir` is another variable, which the core
+    // never reads.
+    let mut lower_case = with_runtime_dir(None);
+    lower_case.vars.push(("xdg_runtime_dir".to_owned(), "/run/user/1000".to_owned()));
     let others = [
+        ("lower case", lower_case),
         ("unset", with_runtime_dir(None)),
         ("empty", with_runtime_dir(Some(""))),
         ("relative", with_runtime_dir(Some("relative/run"))),
