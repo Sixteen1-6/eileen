@@ -25,7 +25,8 @@ pub(crate) struct Options {
 /// Why the shim cannot start. No text here holds a value, which may be a token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum UsageError {
-    /// An argument the shim does not have, one given twice, or one without its value.
+    /// An argument the shim does not have, one given twice, one without its value, or a pipe
+    /// given as a path.
     #[error("usage: eileen-shim --pipe <name> --role brain|worker|librarian|dev [--session <id>]")]
     Arguments,
     /// A role the shim does not have, or a worker's without its session, or another's with one.
@@ -61,6 +62,11 @@ impl Options {
             }
         }
         let (Some(pipe), Some(role)) = (pipe, role) else { return Err(UsageError::Arguments) };
+        // The name alone, as `PipeConn::connect` takes it. With a path in its place every
+        // connect would fail, and the session would only ever hear that Eileen is not running.
+        if pipe.contains(['\\', '/']) {
+            return Err(UsageError::Arguments);
+        }
         let role = match (role.as_str(), session) {
             ("brain", None) => ShimRole::Brain,
             ("librarian", None) => ShimRole::Librarian,

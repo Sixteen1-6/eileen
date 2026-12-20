@@ -13,7 +13,9 @@ use eileen_contracts::tools::{
 use eileen_mcp::dispatch::{encode, parse};
 use eileen_supervisor::ipc::IpcError;
 use serde_json::json;
-use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream};
+use tokio::io::{
+    AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream,
+};
 use tokio::time::{Instant, sleep, timeout};
 
 use super::{Connect, Ends, Event, Found, Limits, Pipe, Server, is_core};
@@ -269,6 +271,38 @@ async fn a_dispatcher_that_stops_reading_leaves_no_room_until_it_reads() {
     assert!(pipe.has_room());
     assert!(pipe.send(&call(99, 17 * 1024 * 1024)).is_err(), "longer than a line may be");
     assert!(timeout(SETTLE, pipe.next()).await.is_err(), "and the pipe goes on");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dispatcher_that_takes_nothing_for_30_s_is_left() {
+    let pipes = Pipes::default();
+    let mut far = pipes.serve_as(Box::new(|| Ok(server(CORE, EILEEN))), 1024);
+    let mut pipe = pipes.pipe();
+    let (_welcomed, ()) = tokio::join!(pipe.next(), far.welcome(Welcome { tools: Vec::new() }));
+    sleep(Duration::from_secs(300)).await;
+    let since = Instant::now();
+    pipe.send(&call(1, 8 * 1024)).unwrap();
+    // It reads a little every 20 s, far too slowly but not stuck, then not at all.
+    let slow = async {
+        for _ in 0..3 {
+            sleep(Duration::from_secs(20)).await;
+            far.0.read_exact(&mut [0; 1024]).await.unwrap();
+        }
+        sleep(PATIENCE).await;
+    };
+    let event = async {
+        // The session cuts each wait short at every other thing that happens.
+        loop {
+            if let Ok(event) = timeout(Duration::from_secs(7), pipe.next()).await {
+                break event;
+            }
+        }
+    };
+    let (event, at) = tokio::select! {
+        event = event => (event, since.elapsed()),
+        () = slow => panic!("it was never left"),
+    };
+    assert_eq!((event, at), (Event::Lost, Duration::from_secs(90)), "30 s after the last read");
 }
 
 #[tokio::test(start_paused = true)]

@@ -116,6 +116,17 @@ async fn a_call_too_large_for_the_pipe_is_answered_here() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_cli_that_reads_no_reply_for_30_s_ends_the_session() {
+    let Cli { lines, replies, session } = start(&Pipes::default());
+    let since = Instant::now();
+    let asks = async { while lines.send("not json".to_owned()).await.is_ok() {} };
+    timeout(PATIENCE, asks).await.unwrap();
+    session.await.unwrap();
+    assert_eq!(since.elapsed(), super::REPLY_WITHIN);
+    drop(replies);
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_session_ends_with_the_cli() {
     let pipes = Pipes::default();
     let mut far = pipes.serve();

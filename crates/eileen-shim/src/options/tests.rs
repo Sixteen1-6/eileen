@@ -38,6 +38,7 @@ fn anything_else_is_refused_and_no_error_shows_a_value() {
         ("", "t", "42", UsageError::Arguments),
         ("--pipe p", "t", "42", UsageError::Arguments),
         ("--role brain", "t", "42", UsageError::Arguments),
+        (r"--pipe \\.\pipe\p --role brain", "t", "42", UsageError::Arguments),
         ("--pipe p --role", "t", "42", UsageError::Arguments),
         ("--pipe p --pipe q --role brain", "t", "42", UsageError::Arguments),
         ("--pipe p --role brain --verbose yes", "t", "42", UsageError::Arguments),

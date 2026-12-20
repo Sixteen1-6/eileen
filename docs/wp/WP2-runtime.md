@@ -336,12 +336,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - `wp2/shim-pipe` (feature, the rest of the shim for the sessions Eileen starts): `eileen-shim`
   reads `--pipe`, `--role` and `--session` with `EILEEN_SHIM_TOKEN` and `EILEEN_CORE_PID`,
   connects, asks the OS which process serves the pipe, and says hello only to the core's, running
-  `eileen` from its own folder. It connects again after 250 ms, doubling to 5 s. Tests run over
-  in-memory streams on every OS, and on Windows and Linux the binary runs against a real pipe
-  served once by a program named `eileen` and once by another. Still open for item 10: the
-  harness sets no `EILEEN_CORE_PID` yet (WP3), `--role session` and `--notify`, a log file (the
-  shim may not name the data folder, so it logs to stderr), the `_meta` of the first call, the
-  catalogue of `ToolSpec`s, the held `approve`, and the wiring in `eileen-cli`.
+  `eileen` from its own folder. It connects again after 250 ms, doubling to 5 s, and leaves a
+  dispatcher that takes nothing for 30 s. `--pipe` is the pipe's bare name, as `PipeConn::connect`
+  takes it; a path is refused at the start. Tests run over in-memory streams on every OS, and on
+  Windows and Linux the binary runs against a real pipe served once by a program named `eileen` and
+  once by another. Still open for item 10: the harness sets no `EILEEN_CORE_PID` yet (WP3), the
+  brain's environment on Linux lacks the `XDG_RUNTIME_DIR` its shim finds the socket by (WP10),
+  `--role session` and `--notify`, a log file (the shim may not name the data folder, so it logs to
+  stderr), the `_meta` of the first call, the catalogue of `ToolSpec`s, the held `approve`, and the
+  wiring in `eileen-cli`.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (#178, merged).

@@ -24,8 +24,10 @@
 //!   `it::core::the_shim_tells_a_server_that_is_not_the_core_nothing`).
 //! - It answers `initialize` within 100 ms once it is up, with or without a core
 //!   (`it::process::the_binary_answers_initialize_within_100_ms`).
-//! - Neither end can fill this process: calls stop being read while the dispatcher does not read
-//!   (`pipe::tests::a_dispatcher_that_stops_reading_leaves_no_room_until_it_reads`).
+//! - Neither end can fill or hold this process: calls stop being read while the dispatcher does
+//!   not read, and after 30 s of that it counts as gone
+//!   (`pipe::tests::a_dispatcher_that_stops_reading_leaves_no_room_until_it_reads`,
+//!   `pipe::tests::a_dispatcher_that_takes_nothing_for_30_s_is_left`).
 //! - A shim started inside a worker's Job Object with the session token is refused (WP2
 //!   acceptance 4); the dispatcher decides, not the shim.
 //!
@@ -52,6 +54,8 @@
 //!
 //! - The CLI reads only stdout for the protocol; anything else written there breaks the session.
 //! - A read of stdin cannot be ended, so the runtime is left behind at the end, not joined.
+//! - On Windows, a clock set back by more than the core has run makes the core look newer than
+//!   its own pipe, so every shim refuses it until the clock catches up.
 //!
 //! # Logs and tracing
 //!
@@ -68,6 +72,7 @@ use std::env;
 use std::io::{self, Read, Write};
 use std::num::NonZeroUsize;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use eileen_mcp::bridge::{self, Bridge};
 use eileen_mcp::dispatch::Lines;
@@ -75,6 +80,7 @@ use eileen_rt::channel::{Receiver, Sender, bounded};
 use eileen_rt::task::spawn_blocking;
 use eileen_trace::{Console, ProcessKind, TraceConfig};
 use tokio::runtime::Handle;
+use tokio::time::timeout;
 
 use crate::options::Options;
 use crate::pipe::{Ends, Limits, OsPipe, Pipe};
@@ -103,7 +109,11 @@ pub fn main() -> ExitCode {
 
 /// Runs the session. The log goes to stderr: stdout is the protocol's.
 fn serve(options: Options) -> io::Result<()> {
-    let config = TraceConfig { console: Console::Always, ..TraceConfig::new(None) };
+    let config = TraceConfig {
+        console: Console::Always,
+        console_filter: "info".to_owned(),
+        ..TraceConfig::new(None)
+    };
     let trace = eileen_trace::init(ProcessKind::Shim, &config).map_err(io::Error::other)?;
     let secret = trace.redactor().add_literal(options.hello.token.expose());
     // One thread each for stdin, stdout and the look at the pipe's server, and one to spare.
@@ -118,14 +128,19 @@ fn serve(options: Options) -> io::Result<()> {
         let connect = Box::new(OsPipe(pipe));
         let pipe = Pipe::new(Ends { hello, core, connect, limits: Limits::default() });
         session::run(Bridge::new(bridge::Limits::default()), pipe, taken, replies).await;
-        // Every reply is out before the process ends. One that cannot be written has no reader.
-        let _written = writing.await;
+        // Every reply is out before the process ends, unless the client does not read them.
+        if timeout(LAST_REPLIES_WITHIN, writing).await.is_err() {
+            tracing::warn!("the client left its last replies unread");
+        }
     });
     // A read of stdin cannot be ended from here, and when stdout closed first one still waits.
     runtime.shutdown_background();
     drop(secret);
     Ok(())
 }
+
+/// How long the last replies may take to write once the session is over.
+const LAST_REPLIES_WITHIN: Duration = Duration::from_secs(5);
 
 /// How many lines each way may wait between a blocking thread and the session.
 const QUEUED: NonZeroUsize = NonZeroUsize::new(16).expect("16 is not zero");

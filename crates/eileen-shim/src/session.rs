@@ -7,12 +7,14 @@ use eileen_contracts::ids::{MonoTime, Untrusted};
 use eileen_contracts::tools::{ResultLine, ShimLine};
 use eileen_mcp::bridge::{Bridge, Out};
 use eileen_rt::channel::{Receiver, Sender};
-use tokio::time::{Instant, sleep_until};
+use tokio::time::{Instant, sleep_until, timeout};
 
 use crate::pipe::{Event, Pipe};
 
 /// Serves the session until `lines` ends, which is the CLI closing the shim's stdin, or until
-/// nobody takes `replies`.
+/// nobody takes `replies`: at once when their reader is gone, and after [`REPLY_WITHIN`] when it
+/// is stuck, since a wait for it is a wait in which nothing else is seen, the end of `lines`
+/// included.
 ///
 /// Everything happens in this one task, so the bridge and the pipe always agree on whether
 /// there is a pipe. It stops taking lines while the pipe has no room, and waits for the CLI to
@@ -42,8 +44,13 @@ pub(crate) async fn run(
             () = sleep_until(due), if deadline.is_some() => bridge.expire(now(), &mut out),
         }
         for line in send(now(), &mut bridge, &mut pipe, &mut out) {
-            if replies.send(line).await.is_err() {
-                return;
+            match timeout(REPLY_WITHIN, replies.send(line)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) => return,
+                Err(_) => {
+                    tracing::warn!("the client stopped reading and the session ends");
+                    return;
+                }
             }
         }
     }
@@ -74,6 +81,9 @@ fn send(now: MonoTime, bridge: &mut Bridge, pipe: &mut Pipe, out: &mut Vec<Out>)
     }
     to_client
 }
+
+/// How long the CLI may leave no room for one more reply.
+const REPLY_WITHIN: Duration = Duration::from_secs(30);
 
 const TOO_LARGE: &str = "This call's arguments are too large to send, so it was not made.";
 

@@ -69,3 +69,20 @@ async fn the_binary_refuses_to_start_without_its_arguments() {
     let status = timeout(HANG, child.wait()).await.expect("the shim did not exit").unwrap();
     assert_eq!(status.code(), Some(1));
 }
+
+/// The shim's own log, which the CLI keeps, says why there is no pipe.
+#[tokio::test]
+async fn the_binary_says_on_stderr_why_it_has_no_pipe_and_never_its_token() {
+    let mut child = spawn(&ChildSpec { raw_stderr: true, ..alone() }).unwrap();
+    let mut stdin = child.take_stdin().unwrap();
+    let mut log = BufReader::new(child.take_stderr().unwrap()).lines();
+    stdin.write_all(PING.as_bytes()).await.unwrap();
+    let mut said = String::new();
+    while !said.contains("dispatcher pipe") {
+        said += &timeout(HANG, log.next_line()).await.expect("no word").unwrap().unwrap();
+    }
+    assert!(!said.contains("a-token"), "{said}");
+    drop(stdin);
+    let status = timeout(HANG, child.wait()).await.expect("it did not end").unwrap();
+    assert!(status.success(), "{status:?}");
+}

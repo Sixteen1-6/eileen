@@ -23,6 +23,8 @@ use tokio::time::timeout;
 const HANG: Duration = Duration::from_secs(20);
 /// Names the folder of the copies, for the copy that runs as the core.
 const FOLDER: &str = "EILEEN_SHIM_TEST_FOLDER";
+/// Where Linux's sockets go, in that folder.
+const RUN: &str = "run";
 const TOKEN: &str = "the-token-of-this-session";
 
 /// A folder with the shim and this test's executable as `name`, removed at the end.
@@ -34,9 +36,12 @@ impl Install {
         let dir = temp_dir().join(format!("e-shim-{}-{name}", id()));
         let _left_by_a_crash = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        // The runtime's folder for sockets is the user's alone.
+        // Linux's sockets go in a folder named `eileen` too, so not beside the executables, and
+        // in one that is the user's alone.
+        fs::create_dir_all(dir.join(RUN)).unwrap();
         #[cfg(unix)]
-        fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        fs::set_permissions(dir.join(RUN), std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .unwrap();
         let put = |from: &Path, name: &str| {
             fs::copy(from, dir.join(format!("{name}{EXE_SUFFIX}"))).unwrap();
         };
@@ -49,7 +54,7 @@ impl Install {
     async fn runs(&self, name: &str, entry: &str) {
         let spec = ChildSpec::new("test.core", self.0.join(format!("{name}{EXE_SUFFIX}")))
             .args([entry, "--exact", "--nocapture"])
-            .envs([(FOLDER, &self.0), ("XDG_RUNTIME_DIR", &self.0)]);
+            .envs([(FOLDER, &self.0), ("XDG_RUNTIME_DIR", &self.0.join(RUN))]);
         let mut child = spawn(&spec).unwrap();
         let mut said = String::new();
         let mut stdout = child.take_stdout().unwrap();

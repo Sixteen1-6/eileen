@@ -18,7 +18,7 @@ use tokio::io::{
     AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, ReadHalf, WriteHalf,
 };
 use tokio::sync::Semaphore;
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, sleep_until, timeout};
 
 /// How long each step of opening the pipe may take, and how long to wait between tries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +32,9 @@ pub(crate) struct Limits {
     pub(crate) again_after: Duration,
     /// The longest wait between two tries.
     pub(crate) again_at_most: Duration,
+    /// How long the dispatcher may take no byte of what waits for it before it counts as gone:
+    /// as long as it gives a shim.
+    pub(crate) write_within: Duration,
 }
 
 impl Default for Limits {
@@ -41,6 +44,7 @@ impl Default for Limits {
             welcome_within: Duration::from_secs(10),
             again_after: Duration::from_millis(250),
             again_at_most: Duration::from_secs(5),
+            write_within: Duration::from_secs(30),
         }
     }
 }
@@ -117,6 +121,8 @@ enum NoPipe {
     Line(#[from] LineError),
     #[error("a line out of turn")]
     OutOfTurn,
+    #[error("the dispatcher stopped reading")]
+    Stuck,
     #[error("the dispatcher closed the pipe")]
     Closed,
 }
@@ -235,7 +241,11 @@ impl Pipe {
     /// sent.
     pub(crate) fn send(&mut self, line: &ShimLine) -> Result<(), LineError> {
         if let State::Open(link) = &mut self.state {
-            link.out.extend(encode(line)?);
+            let line = encode(line)?;
+            if link.out.is_empty() {
+                link.moved = Instant::now();
+            }
+            link.out.extend(line);
         }
         Ok(())
     }
@@ -267,7 +277,7 @@ async fn open(
     if !is_core(&server, ends.core) {
         return Err(NoPipe::NotTheCore);
     }
-    let mut link = Link::new(stream);
+    let mut link = Link::new(stream, limits.write_within);
     link.out = encode(&ShimLine::Hello(ends.hello.clone()))?;
     match timeout(limits.welcome_within, link.next()).await {
         Ok(Ok(DispatcherLine::Welcome(welcome))) => Ok((link, welcome)),
@@ -286,24 +296,38 @@ struct Link {
     /// What waits to be written, from `written` on.
     out: Vec<u8>,
     written: usize,
+    /// When it last took some of `out`, or `out` began to wait. Kept here, since the waits of
+    /// [`Link::next`] are dropped and started again all the time.
+    moved: Instant,
+    write_within: Duration,
 }
 
 impl Link {
-    fn new(stream: Box<dyn Stream>) -> Self {
+    fn new(stream: Box<dyn Stream>, write_within: Duration) -> Self {
         let (read, write) = tokio::io::split(stream);
         let mut lines = Lines::default();
         lines.admit();
-        Self { read, write, lines, chunk: vec![0; 16 * 1024], out: Vec::new(), written: 0 }
+        Self {
+            read,
+            write,
+            lines,
+            chunk: vec![0; 16 * 1024],
+            out: Vec::new(),
+            written: 0,
+            moved: Instant::now(),
+            write_within,
+        }
     }
 
-    /// The dispatcher's next line, writing what is queued while it waits. Both calls it waits
-    /// on keep their place when dropped, so this does too.
+    /// The dispatcher's next line, writing what is queued while it waits. Everything it waits
+    /// on keeps its place when dropped, so this does too.
     async fn next(&mut self) -> Result<DispatcherLine, NoPipe> {
         loop {
             if let Some(line) = self.lines.next_line()? {
                 return Ok(parse(&line)?);
             }
             let rest = self.out.get(self.written..).unwrap_or_default();
+            let stuck = self.moved + self.write_within;
             tokio::select! {
                 read = self.read.read(&mut self.chunk) => match read {
                     Ok(0) | Err(_) => return Err(NoPipe::Closed),
@@ -312,6 +336,7 @@ impl Link {
                 written = self.write.write(rest), if !rest.is_empty() => match written {
                     Ok(0) | Err(_) => return Err(NoPipe::Closed),
                     Ok(written) => {
+                        self.moved = Instant::now();
                         self.written = self.written.saturating_add(written);
                         if self.written >= self.out.len() {
                             self.out.clear();
@@ -319,6 +344,7 @@ impl Link {
                         }
                     }
                 },
+                () = sleep_until(stuck), if !rest.is_empty() => return Err(NoPipe::Stuck),
             }
         }
     }
