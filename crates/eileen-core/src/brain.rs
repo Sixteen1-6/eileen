@@ -4,7 +4,8 @@
 //! only for the turn in flight and from the instance it was sent to. A reply Eileen cannot say
 //! aloud, because of a call, mute, a speech outage or the speech process making no clause
 //! of it, is shown on the HUD from there to its end (section 6.3); a reply muted while Eileen
-//! speaks it goes on there from what the user had not heard.
+//! speaks it goes on there from what the user had not heard. A primary process that exits is
+//! started again after a backoff step, or at once for the next turn (`life`).
 //!
 //! The core keeps the authority it sent each turn with: a job starts only from the turn in
 //! flight and with that authority, never with what a tool call claims (section 2.3). If a new
@@ -24,6 +25,8 @@ use crate::route::Routed;
 use crate::speech::{AfterStop, Owner};
 use crate::{Core, Cx, turn_ctx};
 
+mod life;
+
 /// What Eileen says when a brain turn fails before she said anything.
 const NO_ANSWER: &str = "Sorry, I could not get an answer to that.";
 /// The least time between two changes a streaming reply makes to the HUD's panel, ns.
@@ -35,6 +38,8 @@ pub(crate) struct Brain {
     /// The primary instance, from its `Ready`.
     instance: Option<u32>,
     live: Option<Live>,
+    /// Whether the primary process runs, and its restarts.
+    life: life::Life,
 }
 
 /// The core keeps no words from a call, even for a job override or a replacement turn. A call
@@ -199,6 +204,7 @@ impl Core {
             }
         };
         let Live { turn, authority, .. } = next;
+        self.primary_for_turn(cx);
         let turn_cmd = BrainCmd::Turn { slot: BrainSlot::Primary, turn, message, authority };
         cx.push(turn_ctx(turn), Effect::Brain(turn_cmd));
         self.spans.open_brain(turn);
@@ -258,6 +264,7 @@ impl Core {
             BrainEvent::Ready { which, instance, .. } => {
                 if which == BrainSlot::Primary {
                     self.brain.instance = Some(instance);
+                    self.primary_ready(cx);
                 }
             }
             BrainEvent::TextDelta { instance, turn, text } => {
@@ -273,8 +280,14 @@ impl Core {
                 }
             }
             BrainEvent::Exited { which, instance, .. } => {
-                if which == BrainSlot::Primary && self.brain.instance == Some(instance) {
+                // Before its `Ready` the core does not know the primary's instance, so any
+                // primary exit then is the starting process's.
+                if which == BrainSlot::Primary
+                    && !self.brain.life.down()
+                    && self.brain.instance.is_none_or(|primary| primary == instance)
+                {
                     self.brain.instance = None;
+                    self.primary_exited(cx);
                 }
                 let turn = self.brain.live.as_ref().map(|live| live.turn);
                 if let Some(turn) = turn
