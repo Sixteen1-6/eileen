@@ -892,6 +892,16 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   (`eileen-apps-linux::thumbnail::tests::tumbler_thumbnails_must_match_to_the_microsecond`).
   This advances BUILD.md 6.12 acceptance 2 for `RecentSources`. The four cases that broke in
   #549's run 50410927007 remain unchecked without a thumbnailer until #549 runs with this fix.
+- `wp10/ipc-runtime-dir-fallback` (fix): on Linux the `ipc` calls take `/run/user/<euid>` when
+  `XDG_RUNTIME_DIR` is unset, empty or relative, where they answered `IpcError::Os` with
+  `getenv`, and never a shared folder such as `/tmp`. The folder's owner and mode check is
+  unchanged, so a missing folder is `Os` (`open`) at `bind` and `NoServer` at `connect`
+  (`eileen-supervisor::ipc::linux::tests::the_folder_falls_back_to_run_user_when_xdg_runtime_dir_is_unset_empty_or_relative`,
+  and `tests::ipc::linux::bind_and_connect_find_the_folder_through_xdg_runtime_dir`, whose
+  helpers name the folder without binding there). A core whose folder is elsewhere, as under
+  WSLg, still needs its clients handed the variable (Surprises; #512's MCP config entry). It
+  advances BUILD.md 6.12 acceptance 3: an `eileen-shim` whose session lacks the variable finds
+  the dispatcher's socket of a core in a logind session.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1840,9 +1850,12 @@ below).
     `paths::handler` and `paths::entry` unit and property tests), #524 (merged on 2026-12-18 as
     45d80cf: `LinuxInput`'s idle time, which section 2.6's `Show` and lease read, from GNOME's
     idle monitor, tested against a fake monitor on the private bus,
-    `eileen-desktop-linux::it::input`, six tests), the amendment #457 (the shell in `eileen run`)
-    and #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
-    nothing), none of which makes the slice pass.
+    `eileen-desktop-linux::it::input`, six tests), the amendment #457 (the shell in `eileen run`),
+    #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
+    nothing) and `wp10/ipc-runtime-dir-fallback` (the `ipc` calls' fallback to
+    `/run/user/<euid>`, so a shim whose session lacks `XDG_RUNTIME_DIR` finds a core in a logind
+    session, `eileen-supervisor::tests::ipc::linux::bind_and_connect_find_the_folder_through_xdg_runtime_dir`),
+    none of which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17 (#350), and
     replay their corpora on Linux in `logic-linux`, all in run 50107321285. The three the item names:
@@ -2021,8 +2034,9 @@ for:
    `PipeConn::connect` takes as given: the pipe's name on Windows, the socket's full path on
    Linux. Fixed now, before WP2's pull requests merge, it costs Windows nothing.
 4. **An error for an unsafe folder.** Linux refuses to bind or write a token when its folder is
-   not the user's with mode 0700, or when `XDG_RUNTIME_DIR` is unset. An `IpcError` variant for
-   that, apart from `NameTaken`, keeps the incident plain.
+   not the user's with mode 0700, or when the runtime folder is missing (`XDG_RUNTIME_DIR`, or
+   `/run/user/<euid>` without it). An `IpcError` variant for that, apart from `NameTaken`, keeps
+   the incident plain.
 5. **`tcp_client_pid` may name no process.** After a `fork` several processes hold one socket,
    where Windows' table names one owner, so an `Option` lets the Linux form answer that no single
    process owns it, which the endpoint refuses. Optionally it can answer the owner as a `Peer`,
@@ -2231,11 +2245,14 @@ trait's docs and the fake leave the cases to step around, WP0's; it takes the nu
 For WP2, from building the Linux forms of the pipes on `main` (`wp10/ipc-linux-pipes`, D86),
 on the interface #213 and #438 merged with: what the code shows of the points above, and two
 more. Point 3 stands: `bind` and `connect` take a name only, so the Linux form reads
-`XDG_RUNTIME_DIR` itself (absolute, with no fallback), and `EILEEN_DATA_DIR` and `eileen run
+`XDG_RUNTIME_DIR` itself (absolute, or `/run/user/<euid>` when it is unset, empty or relative,
+since `wp10/ipc-runtime-dir-fallback`), and `EILEEN_DATA_DIR` and `eileen run
 --data-dir` do not move the sockets until the interface takes the folder and an opaque
-address, a change to WP2's signatures. Point 4 stands: an unset or relative `XDG_RUNTIME_DIR`
-is `Os { call: "getenv" }`, and a folder that is not the user's alone is `Os { call: "fstat" }`
-with `PermissionDenied`. Point 2 went the other way: #438 makes `Moment::now` count the wall
+address, a change to WP2's signatures. Point 4 stands: a missing runtime folder is
+`Os { call: "open" }` at `bind` and `NoServer` at `connect` (an unset or relative
+`XDG_RUNTIME_DIR` was `Os { call: "getenv" }` before that branch), and a folder that is not the
+user's alone is `Os { call: "fstat" }` with `PermissionDenied`. Point 2 went the other way:
+#438 makes `Moment::now` count the wall
 clock in Windows file time on every OS (`tests::callers::a_moment_counts_from_1601_in_100_ns_steps`),
 so on Linux `since` is that clock. A Linux process's start is in clock ticks since boot, so
 `wp10/ipc-linux-callers`' `Peer` bridges the two through the boot's wall time, which a step of
@@ -2737,7 +2754,10 @@ follow as a WP10 amendment.
 - Under WSLg, `XDG_RUNTIME_DIR` is `/mnt/wslg/runtime-dir`, a tmpfs of mode 0777 without the
   sticky bit on this machine (2026-11-10), where the XDG Base Directory specification asks for
   the user's own folder with mode 0700, so Eileen's socket and `run/` folders check their own
-  owner and mode and never rely on the parent's (LINUX.md section 5).
+  owner and mode and never rely on the parent's (LINUX.md section 5). And `/run/user/` there is
+  empty, root's with mode 0755 (2026-12-20), so the `ipc` calls' fallback to `/run/user/<euid>`
+  finds no folder under WSLg: a core there serves from `/mnt/wslg/runtime-dir/eileen/`, and a
+  client without the variable gets `NoServer`.
 - rustix 1.1.6, the workspace's since #214 (1.1.5 before), wraps `SO_PEERCRED` but not
   `SO_PEERPIDFD` (Linux 6.5), so the one call that gives a peer's pidfd from its socket needs
   `libc`, which BUILD.md section 4.1 does not pin (Planned).
@@ -3276,7 +3296,8 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
 
 ### On Linux, the ipc sockets and token files live under XDG_RUNTIME_DIR, and a job is a session until the cgroup scope
 
-- Date: 2026-11-10; narrowed on 2026-12-18 from all of `run/` to its token files
+- Date: 2026-11-10; narrowed on 2026-12-18 from all of `run/` to its token files; the
+  fallback to `/run/user/<euid>` added on 2026-12-20
 - Status: proposed (by the assistant, for the owner to accept, change or strike)
 - Decision: On Linux the `ipc` module's sockets and the guard's socket (section 2.15's `run\`
   lists it) live in `$XDG_RUNTIME_DIR/eileen/` and BUILD.md section 2.15's token files, `run/bus.json` and `run/session.json`, in
@@ -3286,8 +3307,11 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   (Findings for other packages, point 29). With
   `EILEEN_DATA_DIR` or `eileen run --data-dir` set both follow it, so the module takes its folder
   from the runtime and never reads the environment for it (Findings for other packages, point
-  3); with no `XDG_RUNTIME_DIR` the `ipc` calls answer an error and fall back to no shared
-  folder. Until the cgroup scope of LINUX.md section 5 exists, a caller's job on Linux is the
+  3); with no `XDG_RUNTIME_DIR`, or a relative one, the `ipc` calls take `/run/user/<euid>`,
+  the folder logind makes for the user in a `/run/user` only root can write, and never a shared
+  folder; that finds the core only where its own folder is that one, so where it is not (WSLg's
+  `/mnt/wslg/runtime-dir`) whoever starts a client hands it the variable. Until the cgroup scope
+  of LINUX.md section 5 exists, a caller's job on Linux is the
   session each child's `setsid` gives it: `PeerFacts.jobs` names the keys whose session the peer
   is in. Once the scope exists, `in_any_job` also counts a process under any entry's scope, and
   `jobs` stays by session. Neither closes the "outside every Eileen job" gap: a process can
