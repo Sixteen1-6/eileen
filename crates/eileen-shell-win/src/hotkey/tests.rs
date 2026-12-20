@@ -1,154 +1,112 @@
-//! What vouches for a press of the mute hotkey, with the times Raw Input would give.
+//! What vouches for a press of the mute hotkey, with the times Windows would give.
 
 use eileen_contracts::core_io::UserInput;
 use eileen_platform::PlatformError;
 use eileen_platform::chord::Chord;
 
-use super::{HELD_MS, Part, Presses, REPEAT_MS, chord};
-use crate::edges::VOUCH_MS;
+use super::{HELD_MS, Presses, chord, modifier_of};
 
-const CTRL: Part = Part::Modifier(0);
-const ALT: Part = Part::Modifier(1);
+const CTRL: usize = 0;
+const ALT: usize = 1;
 
 /// The default mute hotkey, with nothing pressed.
 fn mute() -> Presses {
     Presses::new(chord("ctrl+alt+m").expect("the default"))
 }
 
-/// Presses the chord from a device, its key at `at`.
-fn press(presses: &mut Presses, at: u32) {
-    presses.key_edge(CTRL, true, true, at.wrapping_sub(300));
-    presses.key_edge(ALT, true, true, at.wrapping_sub(200));
-    presses.key_edge(Part::Key, true, true, at);
+/// The default mute hotkey with its modifiers held by a device from `at` on.
+fn held_from(at: u32) -> Presses {
+    let mut presses = mute();
+    presses.modifier_edge(CTRL, true, true, at);
+    presses.modifier_edge(ALT, true, true, at);
+    presses
 }
 
 #[test]
-fn a_press_a_device_made_toggles_mute() {
-    let mut presses = mute();
-    press(&mut presses, 1_000);
-    assert_eq!(presses.pressed(1_000, false), UserInput::ToggleMute, "physical");
-    presses.key_edge(Part::Key, false, true, 1_080);
-    presses.key_edge(Part::Key, true, true, 1_500);
-    assert_eq!(presses.pressed(1_501, false), UserInput::ToggleMute, "the modifiers stayed down");
+fn a_press_on_a_keyboard_toggles_mute_each_time() {
+    let presses = held_from(1_000);
+    assert_eq!(presses.pressed(1_200, true), UserInput::ToggleMute, "physical");
+    assert_eq!(presses.pressed(1_700, true), UserInput::ToggleMute, "the modifiers stayed down");
 }
 
 #[test]
-fn an_injected_chord_can_mute_but_never_unmute() {
-    let mut presses = mute();
-    assert_eq!(presses.pressed(1_000, false), UserInput::SetMute(true), "no key at all");
-    presses.key_edge(CTRL, true, false, 2_000);
-    presses.key_edge(ALT, true, false, 2_000);
-    presses.key_edge(Part::Key, true, false, 2_000);
-    assert_eq!(presses.pressed(2_000, false), UserInput::SetMute(true), "every key injected");
+fn a_press_no_keyboard_made_can_mute_but_never_unmute() {
+    assert_eq!(held_from(1_000).pressed(1_200, false), UserInput::SetMute(true), "held by hand");
+    assert_eq!(mute().pressed(1_200, false), UserInput::SetMute(true), "nothing held");
 }
 
 #[test]
 fn a_typed_key_does_not_vouch_for_injected_modifiers() {
     let mut presses = mute();
-    presses.key_edge(CTRL, true, false, 1_000);
-    presses.key_edge(ALT, true, false, 1_000);
-    presses.key_edge(Part::Key, true, true, 1_010);
-    assert_eq!(presses.pressed(1_010, false), UserInput::SetMute(true), "the user typed an M");
-    presses.key_edge(CTRL, true, true, 2_000);
-    presses.key_edge(Part::Key, true, true, 2_010);
-    assert_eq!(presses.pressed(2_010, false), UserInput::SetMute(true), "Alt was still injected");
+    presses.modifier_edge(CTRL, true, false, 1_000);
+    presses.modifier_edge(ALT, true, false, 1_000);
+    assert_eq!(presses.pressed(1_010, true), UserInput::SetMute(true), "the user typed an M");
+    presses.modifier_edge(CTRL, true, true, 2_000);
+    assert_eq!(presses.pressed(2_010, true), UserInput::SetMute(true), "Alt was still injected");
+    presses.modifier_edge(ALT, true, true, 2_020);
+    assert_eq!(presses.pressed(2_030, true), UserInput::ToggleMute, "now a device holds both");
 }
 
 #[test]
 fn an_injected_release_does_not_take_a_held_modifier_away() {
-    let mut presses = mute();
-    presses.key_edge(CTRL, true, true, 1_000);
-    presses.key_edge(ALT, true, true, 1_000);
-    presses.key_edge(CTRL, false, false, 1_005);
-    presses.key_edge(Part::Key, true, true, 1_010);
-    assert_eq!(presses.pressed(1_010, false), UserInput::ToggleMute, "the device still holds it");
+    let mut presses = held_from(1_000);
+    presses.modifier_edge(CTRL, false, false, 1_005);
+    assert_eq!(presses.pressed(1_010, true), UserInput::ToggleMute, "the device still holds it");
 }
 
 #[test]
-fn a_released_modifier_no_longer_vouches() {
-    let mut presses = mute();
-    press(&mut presses, 1_000);
-    assert_eq!(presses.pressed(1_000, false), UserInput::ToggleMute, "the first press");
-    presses.key_edge(ALT, false, true, 1_050);
-    presses.key_edge(Part::Key, true, true, 1_100);
-    assert_eq!(presses.pressed(1_100, false), UserInput::SetMute(true), "Alt is up");
+fn a_tap_let_go_before_the_message_is_judged_still_toggles() {
+    let mut presses = held_from(1_000);
+    presses.modifier_edge(ALT, false, true, 1_025);
+    presses.modifier_edge(CTRL, false, true, 1_030);
+    assert_eq!(presses.pressed(1_020, true), UserInput::ToggleMute, "down as the key was pressed");
+    assert_eq!(presses.pressed(1_026, true), UserInput::SetMute(true), "Alt was up by then");
 }
 
 #[test]
-fn a_tap_let_go_before_the_message_is_handled_still_toggles() {
-    let mut presses = mute();
-    press(&mut presses, 1_000);
-    presses.key_edge(Part::Key, false, true, 1_020);
-    presses.key_edge(ALT, false, true, 1_025);
-    presses.key_edge(CTRL, false, true, 1_030);
-    assert_eq!(presses.pressed(1_001, false), UserInput::ToggleMute, "held as the key went down");
+fn a_second_release_does_not_move_the_first() {
+    let mut presses = held_from(1_000);
+    presses.modifier_edge(ALT, false, true, 1_100);
+    presses.modifier_edge(ALT, false, true, 1_500);
+    assert_eq!(presses.pressed(1_300, true), UserInput::SetMute(true), "it was up in between");
+}
+
+#[test]
+fn modifiers_pressed_after_the_key_do_not_vouch_for_it() {
+    assert_eq!(held_from(1_000).pressed(999, true), UserInput::SetMute(true), "too late");
 }
 
 #[test]
 fn a_modifier_whose_release_was_missed_stops_counting() {
-    let mut presses = mute();
-    presses.key_edge(CTRL, true, true, 1_000);
-    presses.key_edge(ALT, true, true, 1_000);
-    presses.key_edge(Part::Key, true, true, 1_000 + HELD_MS);
-    assert_eq!(presses.pressed(1_000 + HELD_MS, false), UserInput::ToggleMute, "at the bound");
-    presses.key_edge(Part::Key, false, true, 1_000 + HELD_MS);
-    presses.key_edge(Part::Key, true, true, 1_001 + HELD_MS);
-    assert_eq!(presses.pressed(1_001 + HELD_MS, false), UserInput::SetMute(true), "past it");
+    let presses = held_from(1_000);
+    assert_eq!(presses.pressed(1_000 + HELD_MS, true), UserInput::ToggleMute, "at the bound");
+    assert_eq!(presses.pressed(1_001 + HELD_MS, true), UserInput::SetMute(true), "past it");
 }
 
 #[test]
-fn a_press_vouches_once_and_only_just_before_its_message() {
-    let mut presses = mute();
-    press(&mut presses, 1_000);
-    assert_eq!(presses.pressed(1_001, false), UserInput::ToggleMute, "the press");
-    assert_eq!(presses.pressed(1_002, false), UserInput::SetMute(true), "a message riding on it");
-    press(&mut presses, 5_000);
-    assert_eq!(presses.pressed(5_001 + VOUCH_MS, false), UserInput::SetMute(true), "too late");
-    press(&mut presses, 9_000);
-    assert_eq!(presses.pressed(9_000, true), UserInput::SetMute(true), "sent by another thread");
-    assert_eq!(presses.pressed(9_001, false), UserInput::SetMute(true), "which spent the press");
+fn the_times_may_wrap_between_the_keys() {
+    let mut presses = held_from(u32::MAX - 3);
+    presses.modifier_edge(CTRL, false, true, 9);
+    assert_eq!(presses.pressed(5, true), UserInput::ToggleMute, "released after it");
+    presses.modifier_edge(ALT, false, true, u32::MAX);
+    assert_eq!(presses.pressed(5, true), UserInput::SetMute(true), "released before it");
 }
 
 #[test]
-fn two_quick_presses_toggle_twice_when_both_are_read_late() {
-    let mut presses = mute();
-    press(&mut presses, 1_000);
-    presses.key_edge(Part::Key, false, true, 1_020);
-    press(&mut presses, 1_030);
-    assert_eq!(presses.pressed(1_000, false), UserInput::ToggleMute, "the first");
-    assert_eq!(presses.pressed(1_030, false), UserInput::ToggleMute, "the second");
+fn a_chord_without_modifiers_needs_only_the_keyboard() {
+    let presses = Presses::new(chord("f13").expect("a function key"));
+    assert_eq!(presses.pressed(1_000, true), UserInput::ToggleMute, "physical");
+    assert_eq!(presses.pressed(1_000, false), UserInput::SetMute(true), "injected");
 }
 
 #[test]
-fn a_key_held_down_is_one_press() {
-    let mut presses = mute();
-    press(&mut presses, 1_000);
-    for at in [1_250, 1_280, 1_310, 1_340, 1_370] {
-        presses.key_edge(Part::Key, true, true, at);
-    }
-    assert_eq!(presses.pressed(1_000, false), UserInput::ToggleMute, "its repeats read first");
-    presses.key_edge(Part::Key, true, true, 1_400);
-    assert_eq!(presses.pressed(1_401, false), UserInput::SetMute(true), "a message on a repeat");
-}
-
-#[test]
-fn a_key_whose_release_was_missed_can_be_pressed_again() {
-    let mut presses = mute();
-    press(&mut presses, 1_000);
-    assert_eq!(presses.pressed(1_000, false), UserInput::ToggleMute, "then the screen locks");
-    press(&mut presses, 1_001 + REPEAT_MS);
-    assert_eq!(presses.pressed(1_001 + REPEAT_MS, false), UserInput::ToggleMute, "a new press");
-}
-
-#[test]
-fn a_key_is_matched_only_to_the_chords_own_parts() {
+fn only_the_chords_own_modifiers_leave_the_raw_input_module() {
     let chord = Chord::parse("ctrl+alt+m").expect("a chord");
-    for (code, part) in [(0x11, 0), (0xA3, 0), (0x12, 1), (0xA4, 1)] {
-        assert_eq!(Part::of(chord, code), Some(Part::Modifier(part)), "{code:#x}");
+    for (code, place) in [(0x11, CTRL), (0xA3, CTRL), (0x12, ALT), (0xA4, ALT)] {
+        assert_eq!(modifier_of(chord, code), Some(place), "{code:#x}");
     }
-    assert_eq!(Part::of(chord, u16::from(b'M')), Some(Part::Key), "its key");
-    for code in [0x10, 0x5B, u16::from(b'A'), 0x0D] {
-        assert_eq!(Part::of(chord, code), None, "{code:#x} is no part of it");
+    for code in [u16::from(b'M'), 0x10, 0x5B, u16::from(b'A'), 0x0D] {
+        assert_eq!(modifier_of(chord, code), None, "{code:#x}");
     }
 }
 

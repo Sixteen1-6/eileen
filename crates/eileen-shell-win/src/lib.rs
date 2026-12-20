@@ -25,8 +25,8 @@
 //! - Unsafe code only in a private `ffi` module, one operation per block (check 10).
 //! - The Raw Input module stores no key code but the dictation key, and for the approve, deny
 //!   and unmute chords only a "came from a device" flag; never a pointer position (check 25).
-//! - The tray's mute item and the mute hotkey unmute only when Raw Input saw a device make the
-//!   click or the press (unit tests in `click` and `hotkey`). No click moves a check mark.
+//! - The tray's mute item unmutes only when Raw Input saw a device click, the mute hotkey only when
+//!   Windows says a keyboard pressed it and Raw Input saw a device hold its modifiers (`tray::tests`).
 //! - Its native libraries appear only under its Windows target table (section 4.1, check 15).
 //! - `WinPathProbe` opens only paths on section 2.12's allow-list, and walks a path one
 //!   component at a time without following links, checking each link's target before it goes
@@ -82,7 +82,7 @@
 #![cfg(windows)]
 
 mod click;
-mod edges;
+mod doubt;
 #[expect(unsafe_code, reason = "the crate's Win32 calls (BUILD.md section 4b.2)")]
 mod ffi;
 mod hotkey;

@@ -1,25 +1,33 @@
 //! The MCP server the claude CLI starts as `eileen` (BUILD.md section 3.3.9): one shim per
 //! session, which says hello on the dispatcher's pipe with its role and token and forwards every
-//! call, so Claude sees `mcp__eileen__<tool>`. A lib and the `eileen-shim` binary. A stub until
-//! WP2 builds it: it answers the handshake and an empty `tools/list` ([`serve`]).
+//! call, so Claude sees `mcp__eileen__<tool>`. A lib whose [`main`] is the `eileen-shim` binary.
 //!
 //! # Owns
 //!
-//! - The stdio side of the protocol and the pipe side of `ShimLine` and `DispatcherLine`.
-//! - The `--notify <kind>` mode that posts to the loopback endpoint and always exits 0, and the
-//!   session role for the owner's own Claude sessions.
-//! - [`serve`], the stub's loop over stdin.
+//! - The process: its arguments and variables (`options`), stdin and stdout, and the one task
+//!   that tells the bridge of each line, pipe event and deadline (`session`).
+//! - Its end of the dispatcher's pipe (`pipe`): the check of who serves it, the hello, and
+//!   connecting again.
+//! - Still to come: the `--notify <kind>` mode that posts to the loopback endpoint and always
+//!   exits 0, and the session role for the owner's own Claude sessions.
 //!
 //! # Does not own
 //!
-//! - MCP itself and the handshake's answers (`eileen-mcp`), the dispatcher and caller
-//!   verification (`eileen-runtime`), or the tools (the core and the sidecars).
+//! - MCP, what is answered without a pipe and which line goes where (`eileen-mcp`'s `bridge`),
+//!   the dispatcher and caller verification (`eileen-runtime`), or the tools.
 //!
 //! # Invariants
 //!
-//! - The stub binary answers `initialize` within 100 ms once it is up and lists no tools
-//!   (integration tests `it::process::the_binary_answers_initialize_within_100_ms` and
-//!   `it::process::the_binary_answers_initialize_and_lists_no_tools`).
+//! - Nothing is written to a pipe, the token least of all, before the OS says that the core's
+//!   process serves it, running `eileen` from this shim's own folder
+//!   (`pipe::tests::a_server_that_is_not_the_core_or_cannot_be_checked_is_told_nothing`,
+//!   `it::core::the_shim_tells_a_server_that_is_not_the_core_nothing`).
+//! - It answers `initialize` within 100 ms once it is up, with or without a core
+//!   (`it::process::the_binary_answers_initialize_within_100_ms`).
+//! - Neither end can fill or hold this process: calls stop being read while the dispatcher does
+//!   not read, and after 30 s of that it counts as gone
+//!   (`pipe::tests::a_dispatcher_that_stops_reading_leaves_no_room_until_it_reads`,
+//!   `pipe::tests::a_dispatcher_that_takes_nothing_for_30_s_is_left`).
 //! - A shim started inside a worker's Job Object with the session token is refused (WP2
 //!   acceptance 4); the dispatcher decides, not the shim.
 //!
@@ -27,117 +35,159 @@
 //!
 //! - Started by the claude CLI from the generated `--mcp-config`, and by the plugin's
 //!   `.mcp.json` with `--role session`.
-//! - May depend on `eileen-mcp`, `eileen-rt`, `eileen-contracts`, `eileen-stdx` and
-//!   `eileen-trace`; its process test starts it through `eileen-supervisor`, a dev-dependency.
+//! - May depend on `eileen-mcp`, `eileen-rt`, `eileen-contracts`, `eileen-stdx`, `eileen-trace`
+//!   and, for its `ipc` module only, `eileen-supervisor`, which also starts it in tests.
 //! - Must not depend on `eileen-core` or `eileen-runtime`, which it reaches only over the
-//!   dispatcher's pipe, on `eileen-supervisor` outside its tests, or on rmcp except through
-//!   `eileen-mcp`, nor know vendor CLI flags (section 3.1); nor on a `-win` or `-linux` crate
-//!   (check 15).
+//!   dispatcher's pipe, or on rmcp except through `eileen-mcp`, nor know vendor CLI flags
+//!   (section 3.1); nor on a `-win` or `-linux` crate (check 15).
 //! - Wire types: MCP's JSON-RPC on stdio; `tools::ShimLine` and `DispatcherLine` on the pipe.
 //!
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-shim`.
-//! - Layers: a unit test of the loop, and the binary end to end through the supervisor.
-//! - A bug here starts as a session whose `system/init` lists `eileen` as failed.
+//! - Layers: unit tests of the pipe and the session over in-memory streams on paused time, and
+//!   the binary end to end, on Windows and Linux against a real pipe (`it::core`).
+//! - A bug here starts as a session whose `system/init` lists `eileen` as failed, or whose
+//!   calls all answer that Eileen is not running.
 //!
 //! # Traps
 //!
 //! - The CLI reads only stdout for the protocol; anything else written there breaks the session.
+//! - A read of stdin cannot be ended, so the runtime is left behind at the end, not joined.
+//! - On Windows, a clock set back by more than the core has run makes the core look newer than
+//!   its own pipe, so every shim refuses it until the clock catches up.
 //!
 //! # Logs and tracing
 //!
-//! - None yet; WP2 logs the `_meta` the CLI sends on its first call.
+//! - To stderr, which the CLI keeps in its own log, with the token redacted: each welcome, and
+//!   each new reason for having no pipe, once while it lasts.
 //!
 //! # Do not change without a decision record
 //!
-//! - The hello's fields and the token rules (section 2.12).
+//! - The hello's fields, the token rules and the server check (section 2.12).
 
 #![forbid(unsafe_code)]
 
-use std::io::{self, BufRead, Write};
+use std::env;
+use std::io::{self, Read, Write};
+use std::num::NonZeroUsize;
+use std::process::ExitCode;
+use std::time::Duration;
 
-use eileen_contracts::ids::MonoTime;
-use eileen_mcp::bridge::{Bridge, Limits, Out};
+use eileen_mcp::bridge::{self, Bridge};
+use eileen_mcp::dispatch::Lines;
+use eileen_rt::channel::{Receiver, Sender, bounded};
+use eileen_rt::task::spawn_blocking;
+use eileen_trace::{Console, ProcessKind, TraceConfig};
+use tokio::runtime::Handle;
+use tokio::time::timeout;
 
-/// Answers each line the client writes on `input` with one line on `output`, until `input`
-/// ends. Blank lines are skipped, and a line that is not UTF-8 is read lossily (bad bytes
-/// become U+FFFD), so it is still answered, with a parse error when it is then not JSON,
-/// instead of ending the session. There is no pipe yet, so the bridge holds nothing.
-pub fn serve(mut input: impl BufRead, output: &mut impl Write) -> io::Result<()> {
-    let mut bridge = Bridge::new(Limits { held: 0, ..Limits::default() });
-    let (mut raw, mut out) = (Vec::new(), Vec::new());
+use crate::options::Options;
+use crate::pipe::{Ends, Limits, OsPipe, Pipe};
+
+mod options;
+mod pipe;
+mod session;
+
+/// The `eileen-shim` process: reads its arguments, then serves the CLI on stdin and stdout
+/// until it closes them.
+#[must_use]
+pub fn main() -> ExitCode {
+    let args = env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned());
+    let started = Options::read(args, |name| env::var(name).ok())
+        .map_err(|error| error.to_string())
+        .and_then(|options| serve(options).map_err(|error| error.to_string()));
+    match started {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            // The CLI keeps a server's stderr in its own log. Nothing else can be told.
+            let _unheard = writeln!(io::stderr(), "eileen-shim: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Runs the session. The log goes to stderr: stdout is the protocol's.
+fn serve(options: Options) -> io::Result<()> {
+    let config = TraceConfig {
+        console: Console::Always,
+        console_filter: "info".to_owned(),
+        ..TraceConfig::new(None)
+    };
+    let trace = eileen_trace::init(ProcessKind::Shim, &config).map_err(io::Error::other)?;
+    let secret = trace.redactor().add_literal(options.hello.token.expose());
+    // One thread each for stdin, stdout and the look at the pipe's server, and one to spare.
+    let runtime = eileen_rt::runtime::build("eileen-shim", Some(1), 4)?;
+    runtime.block_on(async {
+        let (lines, taken) = bounded("shim.lines", QUEUED);
+        let (replies, given) = bounded("shim.replies", QUEUED);
+        let _reading = spawn_blocking("shim.stdin", move || read_lines(io::stdin().lock(), &lines));
+        let writing =
+            spawn_blocking("shim.stdout", move || write_lines(given, &mut io::stdout().lock()));
+        let Options { pipe, hello, core } = options;
+        let connect = Box::new(OsPipe(pipe));
+        let pipe = Pipe::new(Ends { hello, core, connect, limits: Limits::default() });
+        session::run(Bridge::new(bridge::Limits::default()), pipe, taken, replies).await;
+        // Every reply is out before the process ends, unless the client does not read them.
+        if timeout(LAST_REPLIES_WITHIN, writing).await.is_err() {
+            tracing::warn!("the client left its last replies unread");
+        }
+    });
+    // A read of stdin cannot be ended from here, and when stdout closed first one still waits.
+    runtime.shutdown_background();
+    drop(secret);
+    Ok(())
+}
+
+/// How long the last replies may take to write once the session is over.
+const LAST_REPLIES_WITHIN: Duration = Duration::from_secs(5);
+
+/// How many lines each way may wait between a blocking thread and the session.
+const QUEUED: NonZeroUsize = NonZeroUsize::new(16).expect("16 is not zero");
+
+/// Passes on each line the client writes until `input` ends, without blank ones. A line that is
+/// not UTF-8 is read lossily (bad bytes become U+FFFD), so it is still answered, with a parse
+/// error when it is then not JSON, instead of ending the session. One longer than any the
+/// dispatcher takes ends it, since no reply could name it.
+fn read_lines(mut input: impl Read, lines: &Sender<String>) {
+    let runtime = Handle::current();
+    let (mut cut, mut chunk) = (Lines::default(), vec![0; 16 * 1024]);
+    cut.admit();
     loop {
-        raw.clear();
-        if input.read_until(b'\n', &mut raw)? == 0 {
-            return Ok(());
-        }
-        let line = String::from_utf8_lossy(&raw);
-        if line.trim().is_empty() {
-            continue;
-        }
-        bridge.client(MonoTime(0), line.trim_end(), &mut out);
-        for out in out.drain(..) {
-            if let Out::Client(reply) = out {
-                writeln!(output, "{reply}")?;
-                output.flush()?;
+        loop {
+            match cut.next_line() {
+                Ok(Some(line)) => {
+                    let line = String::from_utf8_lossy(&line);
+                    let line = line.trim();
+                    if !line.is_empty() && runtime.block_on(lines.send(line.to_owned())).is_err() {
+                        return;
+                    }
+                }
+                Ok(None) => break,
+                Err(error) => {
+                    tracing::warn!(%error, "the client's line was not read and the session ends");
+                    return;
+                }
             }
+        }
+        match input.read(&mut chunk) {
+            Ok(0) => return,
+            Ok(read) => cut.push(chunk.get(..read).unwrap_or_default()),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => return,
+        }
+    }
+}
+
+/// Writes each reply as one line until there are no more or the client stops reading.
+fn write_lines(mut replies: Receiver<String>, output: &mut impl Write) {
+    let runtime = Handle::current();
+    while let Some(reply) = runtime.block_on(replies.recv()) {
+        if writeln!(output, "{reply}").and_then(|()| output.flush()).is_err() {
+            return;
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::serve;
-
-    #[test]
-    fn initialize_gets_one_answer_line() {
-        let request = concat!(
-            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"#,
-            r#""2025-11-25","capabilities":{},"clientInfo":{"name":"claude-code","version":"2.1.304"}}}"#,
-            "\n",
-        );
-        let mut output = Vec::new();
-        serve(request.as_bytes(), &mut output).unwrap();
-        assert_eq!(String::from_utf8(output.clone()).unwrap().lines().count(), 1, "one line");
-        let reply: serde_json::Value = serde_json::from_slice(&output).unwrap();
-        assert_eq!(reply["id"], 1, "the request's id");
-        assert_eq!(reply["result"]["protocolVersion"], "2025-11-25", "the protocol version");
-    }
-
-    #[test]
-    fn notifications_and_blank_lines_get_no_answer() {
-        let input = "\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n\n";
-        let mut output = Vec::new();
-        serve(input.as_bytes(), &mut output).unwrap();
-        assert!(output.is_empty(), "nothing written");
-    }
-
-    #[test]
-    fn a_call_is_answered_though_there_is_no_pipe_yet() {
-        let input = concat!(
-            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"jobs_status"}}"#,
-            "\n",
-        );
-        let mut output = Vec::new();
-        serve(input.as_bytes(), &mut output).unwrap();
-        let reply: serde_json::Value = serde_json::from_slice(&output).unwrap();
-        assert_eq!(reply["result"]["isError"], true, "{reply}");
-    }
-
-    #[test]
-    fn a_line_that_is_not_utf8_gets_a_parse_error_and_the_session_goes_on() {
-        let mut input = b"{\"id\":1,\"method\":\xff}\n".to_vec();
-        input.extend_from_slice(b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n");
-        let mut output = Vec::new();
-        serve(input.as_slice(), &mut output).unwrap();
-        let replies: Vec<serde_json::Value> = output
-            .split(|&b| b == b'\n')
-            .filter(|line| !line.is_empty())
-            .map(|line| serde_json::from_slice(line).unwrap())
-            .collect();
-        assert_eq!(replies.len(), 2, "both lines answered");
-        assert_eq!(replies[0]["error"]["code"], -32_700, "a parse error for the bad line");
-        assert_eq!(replies[1]["id"], 2, "the next request still answered");
-    }
-}
+mod tests;

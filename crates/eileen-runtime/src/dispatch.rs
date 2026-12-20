@@ -1,6 +1,7 @@
 //! Which shims the dispatcher admits (BUILD.md sections 2.12 and 3.3.9): two pure decisions, one
 //! over the hello a shim sends and one over the facts `eileen_supervisor::ipc` reports about the
-//! process that sent it. [`server`] applies them on the two pipes.
+//! process that sent it. [`server`] applies them on the two pipes and serves the tools
+//! [`catalogue`] lists.
 //!
 //! - **The hello first.** [`claim`] takes a hello on the sessions' pipe and answers the session
 //!   its token was registered with; [`owner_claim`] takes one on the owner's pipe and checks
@@ -14,16 +15,16 @@
 //! A [`Refusal`] says what was wrong for the log and holds no text from the hello. The shim is
 //! told nothing: the pipe closes.
 
-use std::fmt;
-
 use eileen_contracts::core_io::ShimRole;
 use eileen_contracts::harness::SessionToken;
 use eileen_contracts::ids::WorkerSessionId;
 use eileen_contracts::tools::{DISPATCH_VERSION, ShimHello};
 use eileen_supervisor::ipc::{JobKey, PeerFacts};
 
+use crate::pipes::Image;
 use crate::sessions::{Role, Sessions, same};
 
+pub mod catalogue;
 pub mod server;
 
 /// What a hello proved by its token: whose connection it says it is. It admits nothing until
@@ -111,33 +112,6 @@ pub fn owner_claim(hello: &ShimHello, expected: &SessionToken) -> Result<Claim, 
     if hello.role == ShimRole::Session { Ok(Claim::Owner) } else { Err(Refusal::Role) }
 }
 
-/// The full path of the one executable the dispatcher admits: `eileen-shim` in the folder the
-/// running `eileen` was installed in.
-#[derive(Clone, PartialEq, Eq)]
-pub struct ShimImage(String);
-
-impl ShimImage {
-    /// `path`, as the OS names the executable of a process that runs it.
-    #[must_use]
-    pub const fn new(path: String) -> Self {
-        Self(path)
-    }
-
-    /// Whether a process whose executable is `image` runs this one. Windows paths are compared
-    /// without regard to ASCII case, since a process may be started by any spelling of it;
-    /// any other difference refuses.
-    fn runs(&self, image: &str) -> bool {
-        if cfg!(windows) { self.0.eq_ignore_ascii_case(image) } else { self.0 == image }
-    }
-}
-
-/// Shows no path, which can hold the user's name.
-impl fmt::Debug for ShimImage {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ShimImage").finish_non_exhaustive()
-    }
-}
-
 /// Whether the process `facts` describes may hold the connection `claim` names.
 ///
 /// # Errors
@@ -145,8 +119,8 @@ impl fmt::Debug for ShimImage {
 /// [`Refusal::Image`] unless it runs `shim`; then [`Refusal::NotInSessionJob`] for a session's
 /// claim from outside that session's own job, or [`Refusal::InsideEileenJob`] for the owner's
 /// claim from inside any job Eileen started.
-pub fn shim_caller(facts: &PeerFacts, claim: Claim, shim: &ShimImage) -> Result<(), Refusal> {
-    if !facts.image.as_deref().is_some_and(|image| shim.runs(image)) {
+pub fn shim_caller(facts: &PeerFacts, claim: Claim, shim: &Image) -> Result<(), Refusal> {
+    if !shim.runs_in(facts) {
         return Err(Refusal::Image);
     }
     match claim {

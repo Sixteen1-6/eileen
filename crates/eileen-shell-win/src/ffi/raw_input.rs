@@ -1,7 +1,7 @@
-//! Raw Input for the shell thread: whether a mouse button edge, or an edge of the registered
-//! hotkey's own keys, came from a device.
+//! Raw Input for the shell thread: whether a mouse button edge, or an edge of one of the
+//! registered hotkey's modifiers, came from a device.
 //!
-//! Check 25 holds this module to that. A key's code is compared with the hotkey's chord in
+//! Check 25 holds this module to that. A key's code is compared with the chord's modifiers in
 //! [`read`] and goes no further: any other key is dropped there. The module keeps nothing
 //! between calls, and never looks at the pointer's position or which button moved.
 
@@ -19,7 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::RI_KEY_BREAK;
 
 use super::window::WindowRef;
 use crate::click::is_button_edge;
-use crate::hotkey::Part;
+use crate::hotkey::modifier_of;
 
 /// The HID usage page of mice and keyboards, and the usage of each.
 const GENERIC_DESKTOP: u16 = 0x01;
@@ -38,8 +38,8 @@ pub(crate) struct Edge {
 pub(crate) enum What {
     /// A mouse button went down or up.
     Button,
-    /// A key of the registered chord went down or up.
-    Key { part: Part, down: bool },
+    /// A modifier of the registered chord, by its place in the list of four, went down or up.
+    Modifier { place: usize, down: bool },
 }
 
 fn size_of_u32<T>() -> u32 {
@@ -83,7 +83,7 @@ pub(crate) fn unwatch_keyboard() {
 }
 
 /// For the `WM_INPUT` message whose `lparam` this is: `None` unless it is a mouse button or a
-/// key of `chord` going down or up.
+/// modifier of `chord` going down or up.
 pub(crate) fn read(lparam: LPARAM, chord: Option<Chord>) -> Option<Edge> {
     let handle = HRAWINPUT(ptr::with_exposed_provenance_mut(lparam.0.cast_unsigned()));
     let mut input = RAWINPUT::default();
@@ -114,8 +114,8 @@ pub(crate) fn read(lparam: LPARAM, chord: Option<Chord>) -> Option<Edge> {
     } else if input.header.dwType == RIM_TYPEKEYBOARD.0 {
         // SAFETY: the header says the input is a keyboard's, so `keyboard` is the live member.
         let key = unsafe { input.data.keyboard };
-        let part = Part::of(chord?, key.VKey)?;
-        What::Key { part, down: u32::from(key.Flags) & RI_KEY_BREAK == 0 }
+        let place = modifier_of(chord?, key.VKey)?;
+        What::Modifier { place, down: u32::from(key.Flags) & RI_KEY_BREAK == 0 }
     } else {
         return None;
     };

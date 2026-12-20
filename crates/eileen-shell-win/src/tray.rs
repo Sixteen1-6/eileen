@@ -25,7 +25,7 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use crate::WinShell;
 use crate::click::Clicks;
-use crate::edges::Doubt;
+use crate::doubt::Doubt;
 use crate::ffi::raw_input::{self, Edge, What};
 use crate::ffi::window::{self, Note, Seen, WindowRef};
 use crate::hotkey::{self, MUTE_HOTKEY, Presses};
@@ -60,8 +60,8 @@ impl WinShell {
     ///
     /// The mute item ([`crate::MUTE_ITEM`]) reports `ToggleMute` when Raw Input saw a device
     /// click just before the menu command, and the mute hotkey ([`crate::MUTE_HOTKEY`]) when
-    /// it saw a device press the chord. Otherwise each reports `SetMute(true)`, which can
-    /// never unmute.
+    /// Windows says a keyboard pressed it while Raw Input saw a device hold its modifiers.
+    /// Otherwise each reports `SetMute(true)`, which can never unmute.
     pub fn start(
         on_input: impl Fn(UserInput) + Send + Sync + 'static,
     ) -> Result<Self, PlatformError> {
@@ -390,9 +390,9 @@ fn on_menu(item: &str) {
 pub(crate) fn on_hotkey(os_id: i32) {
     guarded(|| {
         // Read before the drain, as for a menu command. Windows puts a hotkey's message ahead
-        // of the rest of the queue, so the key's own Raw Input may still wait behind it.
+        // of the rest of the queue, so the modifiers' Raw Input may still wait behind it.
         let at = window::message_time();
-        let sent = window::handling_sent_message();
+        let from_a_keyboard = window::from_a_keyboard();
         if caught_up().is_none() {
             return;
         }
@@ -400,8 +400,8 @@ pub(crate) fn on_hotkey(os_id: i32) {
             let mut held = cell.try_borrow_mut().ok()?;
             let shell = held.as_mut()?;
             // The id of a chord just given back, or one another process made up, asks nothing.
-            let mute = shell.mute.as_mut().filter(|mute| mute.os_id == os_id)?;
-            let input = mute.presses.pressed(at, sent);
+            let mute = shell.mute.as_ref().filter(|mute| mute.os_id == os_id)?;
+            let input = mute.presses.pressed(at, from_a_keyboard);
             Some((shell.doubt.settle(input, at), Arc::clone(&shell.sink)))
         });
         if let Some((input, sink)) = asked {
@@ -414,9 +414,9 @@ impl Shell {
     fn edge(&mut self, edge: Edge, at: u32) {
         match edge.what {
             What::Button => self.clicks.button_edge(edge.from_device, at),
-            What::Key { part, down } => {
+            What::Modifier { place, down } => {
                 if let Some(mute) = &mut self.mute {
-                    mute.presses.key_edge(part, down, edge.from_device, at);
+                    mute.presses.modifier_edge(place, down, edge.from_device, at);
                 }
             }
         }

@@ -268,6 +268,29 @@ Every pull request also meets the rules section 6.1 sets for every package.
   registry under its key, so the counts follow the children, and the memory limit is not
   applied yet. process-wrap's `job-object` feature is no longer used; dropping it from the
   root manifest's feature list is a separate amendment.
+- `wp2/shell-local-time` (feature, W1 order item 6): the zone reader,
+  `eileen_shell_win::zone::local_offsets(year)`. It names the system's zone with
+  `GetDynamicTimeZoneInformation`, reads `GetTimeZoneInformationForYear` for the year before and the
+  two after, since a local year's rules start and end up to a day away from the UTC year, and
+  returns the offset in force just before 00:00 UTC on January 1 of `year`, with each change until
+  the same instant two years later, as (`WallTime`, minutes east of UTC) pairs in order, one per
+  instant and none that changes nothing. The caller passes the year of its clock's wall time, so the
+  reader reads no clock. When the zone's dynamic rules are disabled, it uses the one fixed rule
+  Windows keeps for every year, as Windows' own documentation of `DynamicDaylightTimeDisabled` says;
+  with "Adjust for daylight saving time automatically" off that rule has no change dates, so there
+  are no changes, as section 3.3.3 asks. Rules that name no real date, only one of the two, a date
+  of one given year (which only an old tool that sets its own rules writes) or an offset over a day
+  are a typed `ZoneError`, for the caller's warning and UTC. The pure conversion is tested over the
+  rules of New York, London, Sydney, Lord Howe, fixed zones, a bias change at the new year and
+  malformed rules; Windows tests check every zone the PC has, for 2007, 2026 and 2027, against
+  Windows' own `SystemTimeToTzSpecificLocalTimeEx` every third day and on both sides of each change.
+  With daylight time off they check it against `SystemTimeToTzSpecificLocalTime` and the fixed rule,
+  because the other call still applies the registry's daylight time to a zone marked disabled. They
+  found that a year's rules take over when the clock, still on the year before's offset, reaches
+  midnight: Windows' Morocco rules end 2025 on UTC+1 and start 2026 on UTC+0, so Windows reads the
+  last hour of 2025 in UTC as UTC+0, and the reader does too. There is no composition root that
+  builds a `CoreConfig` yet, so the call from `eileen-cli` and its conversion to `LocalTime` land
+  with `wp2/s1-live`.
 - `wp2/hook-endpoint`, first part (feature, W1 order item 9): `eileen_runtime::sessions`, the
   session registry. `Sessions::open` mints a session's hook and shim tokens (32 bytes from
   `getrandom` through a `TokenSource`, as 64 lowercase hex digits) and registers them under its
@@ -308,6 +331,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
   status and control endpoints: `run\bus.json`, whose file needs a contracts type
   (rule 10), and its token. Off Windows every caller check is `Unsupported`, so no hook is
   taken there until WP10.
+- `wp2/platform-chord` (refactor, before the mute hotkey of item 12): the key chord grammar moves
+  from `eileen-desktop` to `eileen_platform::chord`, unchanged. The desktop server refuses to press
+  Eileen's hotkeys, and the shell registers them; with a parser each, a spelling only one of them
+  reads could be a hotkey a worker can press. The desktop server reads it there now, and the
+  Windows shell will when `wp2/shell-hotkey` registers the mute hotkey; the Linux shell keeps its
+  own reader (`trigger_of_chord`), which takes fewer spellings with the same meanings.
 - `wp2/dispatcher-callers` (feature, the decision half of W1 order item 10):
   `eileen_runtime::dispatch` with `claim` (a hello on the sessions' pipe: the version, the token,
   then the role its session was registered with), `owner_claim` (the owner's pipe) and
@@ -319,6 +348,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
   server check, the toolsets per role, the held `approve`, and pinning `tools` and `tools/brain`;
   and the `dev` role, whose token `Sessions::open` gives to no session, so every `dev` hello is
   refused. The server has to close a connection whose session closes after its hello.
+- `wp2/speech-transport` (feature, W1 order item 7): `eileen_runtime::speech`, the component
+  that claims `Sidecar` and starts and ends `eileen-speech` as the core says, and `Connections`,
+  which hands the audio side each verified connection with nothing read past its `Hello`. The
+  pipe's listener, its accept loop and the check of a caller's executable move from the
+  dispatcher to `eileen_runtime::pipes`, which both servers use. Acceptance 15 holds but for two
+  parts: a stand-in that finds another server sends no token, which is the speech process's own
+  end and comes with `wp4/s1-speech-pipe`; and the pipe's DACL is tested where the pipe is made,
+  in `eileen-supervisor`. Left for item 13: `eileen-cli`'s `SpeechTransport` over `Connections`.
+  Left for W2: the other sidecars' clients, and the hang dump before a kill.
 - `wp2/dispatcher-server` (feature, the server half of item 10): `dispatch::server`, the
   component on the two pipes that claims `ToolReply`. It admits by the decisions above, welcomes
   each role with its toolsets' tools, sends every call to the core and returns the core's reply,
@@ -332,36 +370,34 @@ Every pull request also meets the rules section 6.1 sets for every package.
   the handshake itself, holds requests for up to 10 s while there is no pipe, bounds every sent
   call by its tool's own time, and corrects the tool list once a welcome names other tools.
   `handshake` now answers JSON it cannot read under the request's own id. `eileen-shim` runs it
-  with no pipe yet, which lists no tools as before; `wp2/shim-pipe` connects the pipe, after
-  checking that the core serves it.
+  with no pipe yet, which lists no tools as before.
+- `wp2/shim-pipe` (feature, the rest of the shim for the sessions Eileen starts): `eileen-shim`
+  reads `--pipe`, `--role` and `--session` with `EILEEN_SHIM_TOKEN` and `EILEEN_CORE_PID`,
+  connects, asks the OS which process serves the pipe, and says hello only to the core's, running
+  `eileen` from its own folder. It connects again after 250 ms, doubling to 5 s, and leaves a
+  dispatcher that takes nothing for 30 s. `--pipe` is the pipe's bare name, as `PipeConn::connect`
+  takes it; a path is refused at the start. Tests run over in-memory streams on every OS, and on
+  Windows and Linux the binary runs against a real pipe served once by a program named `eileen` and
+  once by another. Still open for item 10: the
+  brain's environment on Linux lacks the `XDG_RUNTIME_DIR` its shim finds the socket by (WP10),
+  `--role session` and `--notify`, a log file (the shim may not name the data folder, so it logs to
+  stderr), the `_meta` of the first call, the catalogue of `ToolSpec`s, the held `approve`, and the
+  wiring in `eileen-cli`.
 - `wp2/result-budgets` (feature, item 10's pinning): `ToolSpec` gains `budget`, a `ResultBudget`
   of 1 to 20,000 tokens with the one count of a text's tokens that handlers and the backstop
   share, and `tools/brain` the output schema of `jobs_dispatch`. `tools` and `tools/brain` are
   pinned, so a change to either is an amendment from here on, and the provisional line reads
   `<owner> pins this module`. The backstop and the catalogue follow in `wp2/tool-catalogue`.
-- `wp2/shell-local-time` (feature, W1 order item 6): the zone reader,
-  `eileen_shell_win::zone::local_offsets(year)`. It names the system's zone with
-  `GetDynamicTimeZoneInformation`, reads `GetTimeZoneInformationForYear` for the year before and the
-  two after, since a local year's rules start and end up to a day away from the UTC year, and
-  returns the offset in force just before 00:00 UTC on January 1 of `year`, with each change until
-  the same instant two years later, as (`WallTime`, minutes east of UTC) pairs in order, one per
-  instant and none that changes nothing. The caller passes the year of its clock's wall time, so the
-  reader reads no clock. When the zone's dynamic rules are disabled, it uses the one fixed rule
-  Windows keeps for every year, as Windows' own documentation of `DynamicDaylightTimeDisabled` says;
-  with "Adjust for daylight saving time automatically" off that rule has no change dates, so there
-  are no changes, as section 3.3.3 asks. Rules that name no real date, only one of the two, a date
-  of one given year (which only an old tool that sets its own rules writes) or an offset over a day
-  are a typed `ZoneError`, for the caller's warning and UTC. The pure conversion is tested over the
-  rules of New York, London, Sydney, Lord Howe, fixed zones, a bias change at the new year and
-  malformed rules; Windows tests check every zone the PC has, for 2007, 2026 and 2027, against
-  Windows' own `SystemTimeToTzSpecificLocalTimeEx` every third day and on both sides of each change.
-  With daylight time off they check it against `SystemTimeToTzSpecificLocalTime` and the fixed rule,
-  because the other call still applies the registry's daylight time to a zone marked disabled. They
-  found that a year's rules take over when the clock, still on the year before's offset, reaches
-  midnight: Windows' Morocco rules end 2025 on UTC+1 and start 2026 on UTC+0, so Windows reads the
-  last hour of 2025 in UTC as UTC+0, and the reader does too. There is no composition root that
-  builds a `CoreConfig` yet, so the call from `eileen-cli` and its conversion to `LocalTime` land
-  with `wp2/s1-live`.
+- `wp2/tool-catalogue` (feature, item 10): `eileen_mcp::catalogue`, with which every connector
+  lists its tools. It reads the schemas, the selector, the ops and the toolset from the contracts
+  and refuses a declaration that does not match them, and `within_budget` is the backstop on a
+  result's text. `eileen_runtime::dispatch::catalogue` lists the two tools the core answers today,
+  `jobs_dispatch` and `jobs_control`, and a test drives the real core through every tool of the
+  contracts to hold the two together. The dispatcher replaces a result over its tool's budget.
+  The description of `jobs_dispatch` says which kinds of job can do their work today, and changes
+  with them. Still open: the core asks for nothing by tier yet, since it has no permission gate
+  (WP1, W2), so a held `approve` has no ask to match; and no binary builds the dispatcher with
+  this list before item 13.
 - `wp2/shell-tray` (feature, the first half of W1 order item 12): the tray and its mute item in
   `eileen-shell-win`. Item 12 below names one pull request for the tray and the mute hotkey.
   Together they pass about 500 lines of logic, so `wp2/shell-tray` is the tray and
@@ -404,16 +440,17 @@ Every pull request also meets the rules section 6.1 sets for every package.
   mouse target, so `WinShell::start` refuses a second shell while one runs. global-hotkey 0.9.0
   starts an unnamed thread with `std::thread::spawn` for every `WM_HOTKEY`, which sleeps in 50 ms
   steps until the key is released, and queues its events without a bound unless a handler is set, so
-  `wp2/shell-hotkey` calls `RegisterHotKey` through `windows`, which needs section 2.9 amended.
-  Open: Raw Input names no device for a precision touchpad
+  `wp2/shell-hotkey` either accepts that thread behind a handler or calls `RegisterHotKey` through
+  `windows`, which needs section 2.9 amended. Open: Raw Input names no device for a precision
+  touchpad
   ([RAWINPUTHEADER](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-rawinputheader)),
   and perhaps none for a touch screen, a pen or a remote session, so such a click can mute from the
   tray but not unmute, until an amendment settles how all three physical checks (the tray, the HUD's
   buttons and the desktop server's "the user's hands always win") read a touchpad; the edge that
   vouches is any device's since the menu opened, not one known to be on the menu, so a process of
   the same user that posts a menu command within 50 ms of the real click that dismisses the menu is
-  read as physical, the window section 2.9's hotkey check has; whether Windows takes a Raw Input
-  handle that another process kept and posts again is not known; and the 50 ms runs from the input
+  read as physical; a Raw Input handle of another process is no way around the check (measured in
+  `wp2/shell-hotkey`'s entry below); and the 50 ms runs from the input
   to the menu's posted command, so a shell thread held up longer than that (a busy or paging PC)
   turns a real click into a mute, which the manual check below should look for. The shell names no
   trace events yet. Unit tests cover what counts as a physical click; on a real desktop, one posts
@@ -422,45 +459,46 @@ Every pull request also meets the rules section 6.1 sets for every package.
   click's Raw Input arrives with a device handle and within the 50 ms, which needs a hand on a
   mouse. It is a manual check for `wp2/s1-live`'s run on the owner's PC (click Mute, then click it
   again: the second click must unmute).
-- `wp2/platform-chord` (refactor, before the mute hotkey of item 12): the key chord grammar moves
-  from `eileen-desktop` to `eileen_platform::chord`, unchanged. The desktop server refuses to press
-  Eileen's hotkeys, and the shell registers them; with a parser each, a spelling only one of them
-  reads could be a hotkey a worker can press. The desktop server reads it there now, and the
-  Windows shell will when `wp2/shell-hotkey` registers the mute hotkey; the Linux shell keeps its
-  own reader (`trigger_of_chord`), which takes fewer spellings with the same meanings.
 - `wp2/shell-hotkey` (feature, the second half of W1 order item 12): the mute hotkey.
   `WinShell::register_hotkey(chord, MUTE_HOTKEY)` reads the chord with `eileen_platform::chord`,
   refuses one that is only modifiers or would take a typing key from every app, and calls
   `RegisterHotKey` on the shell thread's window, with holding the chord down counted as one press. A
   new chord is registered before the old one is given back, so a chord another app has leaves the
   user the hotkey they had, with a typed refusal. A press is reported through `on_input` as
-  `ToggleMute` when Raw Input saw a device press the chord's key within 50 ms before the hotkey
-  message, while a device held each of its modifiers, and otherwise as `SetMute(true)`. The
-  modifiers are judged as the key goes down, so a tap let go before the thread reads it still
-  counts, and one counts as held for at most 3 s, because the lock screen hides a release. A key
-  held down is one press, however often it repeats. The Raw Input module compares each key's code
-  with the registered chord and drops any other key at once; what is kept is when a device pressed
-  the chord's own keys (check 25), and the keyboard is watched only while a hotkey is registered.
-  `RegisterHotKey` is called through `windows` and not through global-hotkey 0.9.0, for the reasons
-  in the tray's entry above; `amend/mute-hotkey-direct` takes that crate out of section 4.1. Where
-  BUILD.md leaves it open: section 2.9 says the keys must come from a device within 50 ms, and a
-  modifier is pressed earlier than that, so the 50 ms holds for the chord's key and the modifiers
-  must be down. A mute nobody vouched for, from the tray or the hotkey, makes the user's next toggle
-  within 1 s a mute too, so a program that mutes as they reach for the hotkey cannot turn their own
-  press into an unmute. Found on the way: Windows puts `WM_HOTKEY` at the head of the thread's
-  queue, so the thread reads the waiting Raw Input before it judges the press. Four tests on a real
-  desktop inject a chord no keyboard has or post its message: it only mutes; it toggles when the
-  test counts injected keys as a device's, which shows that Windows' order and times let a real
-  press through; a posted message only mutes; and a chord someone else has is refused. Still open,
-  and to settle before anything approves by a click or a hotkey: whether another process can post a
-  Raw Input handle of its own to the shell's window and have it count as a device, which Microsoft's
-  pages do not say and `wp2/input-replay` measures. Also open: while a window running as
-  administrator has the focus, Raw Input may not reach Eileen, and then the hotkey only mutes; an
-  app that takes the keyboard with `RIDEV_NOHOTKEYS` keeps every app's hotkeys from firing; the
-  other hotkeys (report, approve, deny, hands off), which answer `Unavailable`, and the id each has
-  across the shells, which `wp2/s1-live` names when it wires them; on layouts where AltGr sends Ctrl
-  and Alt, AltGr+M presses the default chord, as it does for every app that registers one. Not
-  checked by any test: a real key press, which is part of `wp2/s1-live`'s manual check.
+  `ToggleMute` when Windows says a keyboard caused the hotkey's message
+  (`GetCurrentInputMessageSource`) while Raw Input saw a device hold each of the chord's modifiers,
+  and otherwise as `SetMute(true)`. The modifiers are judged at the message's own time, so a tap let
+  go before the thread reads it still counts, and one counts as held for at most 3 s, because the
+  lock screen hides a release. The Raw Input module compares each key's code with the chord's
+  modifiers and drops any other key at once, the chord's own included; what is kept is when a device
+  last pressed and released each modifier (check 25), and the keyboard is watched only while a
+  hotkey is registered. `RegisterHotKey` is called through `windows` and not through global-hotkey
+  0.9.0, for the reasons in the tray's entry above; `amend/mute-hotkey-direct` takes that crate out
+  of section 4.1 and gives section 2.9 this check. A mute nobody vouched for, from the tray or the
+  hotkey, makes the user's next toggle within 1 s a mute too, so a program that mutes as they reach
+  for the hotkey cannot turn their own press into an unmute.
+  - **Measured** on the Windows runners (`wp2/input-replay`, #592, closed once read). Windows puts
+    `WM_HOTKEY` at the head of the thread's queue, so the thread reads the waiting Raw Input before
+    it judges the press. A registered hotkey's key press reaches nobody else: Raw Input gives the
+    modifiers' presses and every release, but never the chord's own key going down, nor its repeats,
+    so section 2.9's first check, a device's press of that key within 50 ms, could never pass. The
+    message of a chord injected with `SendInput` has the source "keyboard, injected". Another
+    process's Raw Input handle cannot be read here, even while that process still holds the message,
+    so a message it posts to this window is no edge at all, for the click check too.
+  - **Tests** on a real desktop inject a chord no keyboard has, or post its message: it only mutes;
+    it toggles when the test counts injected keys as a device's, which shows that Windows' order,
+    times and sources let a real press through; and a message posted just after such a press, with
+    the modifiers still down, only mutes, since it has no source.
+  - **Still open.** Windows counts as hardware what a program with UI access injects; such a program
+    is signed and was installed by an administrator, and Raw Input still names no device for the
+    modifiers it presses. While a window running as administrator has the focus, Raw Input may not
+    reach Eileen, and then the hotkey only mutes. An app that takes the keyboard with
+    `RIDEV_NOHOTKEYS` keeps every app's hotkeys from firing. The other hotkeys (report, approve,
+    deny, hands off) answer `Unavailable`, and `wp2/s1-live` names the id each has across the shells
+    when it wires them. On layouts where AltGr sends Ctrl and Alt, AltGr+M presses the default
+    chord, as it does for every app that registers one. Not checked by any test: that a real key
+    press has the source "keyboard, hardware", which is part of `wp2/s1-live`'s manual check; if it
+    had not, the hotkey would only ever mute.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (#178, merged).
@@ -966,6 +1004,19 @@ Every pull request also meets the rules section 6.1 sets for every package.
     with `write_user_only` in `wp2/supervisor-callers`, which item 4 names.
   - No trace event: the module returns `IpcError` and the runtime logs and raises the
     incident, so `eileen-trace` gains no name here.
+- The zone reader (`wp2/shell-local-time`), after reading how two libraries read a Windows zone:
+  - **Read.** chrono's
+    ([windows.rs](https://github.com/chronotope/chrono/blob/e7742ad343abc486d11655b2b8e1a6520e6e82ec/src/offset/local/windows.rs),
+    MIT or Apache-2.0) and jiff's
+    ([windows/mod.rs](https://github.com/BurntSushi/jiff/blob/86884adbdca23736c980aaf517ee9b7225ee2a74/crates/jiff/src/tz/system/windows/mod.rs),
+    Unlicense or MIT). Ideas only; no code was copied.
+  - **Taken.** From chrono: ask Windows for each year's rules, and check the result against
+    Windows' own conversion.
+  - **Better here.** chrono picks the rules by the UTC year, which its own comment calls
+    "technically wrong", so it can be an hour off around the new year where a zone's rules
+    change; this reader gives each local year its own rules. chrono checks the PC's one zone, this
+    one every zone Windows has. jiff maps the zone's name to a table built into the program, which
+    ages between releases; Windows' own rules arrive with its updates.
 - The bus (`wp2/driver-loop`), where BUILD.md leaves the shape open:
   - It is tokio's broadcast channel through `eileen_rt::channel::broadcast`, which WP0 built
     for it. `bus::CAPACITY` is 1,024 events, the input queue's number, since the plan names
@@ -994,6 +1045,41 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - The bus writes no log line of its own. Who lagged, and by how much, is known only to that
     subscriber; a `bus.lagged` name in `eileen_trace::names` is a question for the pull
     request that adds the first long-lived subscriber (the hook endpoint).
+- The speech transport (`wp2/speech-transport`), after reading how three projects start a child
+  process and make sure that it is the one that connects:
+  - **Read.** HashiCorp's go-plugin
+    ([client](https://github.com/hashicorp/go-plugin/blob/415e29b9562b51ba63782ecbd719927b022c43eb/client.go),
+    MPL-2.0), Chromium's
+    [child process launcher](https://github.com/chromium/chromium/blob/e459545efce9706a3dd70423df050e6b733a7619/content/browser/child_process_launcher_helper_win.cc)
+    (BSD-3-Clause) and termflow's elevated host
+    ([pipe server](https://github.com/PMTLabs/termflow-core/blob/12e00bd021f90db7c626eb796e3c56a0a4a2c3ff/src-tauri/src/elevated_host/pipe_server.rs),
+    no licence seen). Ideas only; no code was copied.
+  - **Taken.** From go-plugin: at the end the connection closes first, the child gets 2 s to leave
+    by itself, and only then is it killed. From termflow: a wrong caller is turned away and the
+    real one is still waited for.
+  - **Better here.** go-plugin's cookie is the same for every start and proves nothing, and
+    termflow serves one caller at a time, so a silent one keeps the real one out. Here callers
+    are heard side by side, a silent one is closed after 5 s, and one gets in only with the token
+    of the process that was started last, from that process's job, running Eileen's own
+    `eileen-speech`.
+  - **What a program of the same user can still do.** Get in the way, not in: it can fill the 8
+    silent places until the real process is turned out before its `Hello`, or, with the token,
+    which it can read from that process's environment, hold the 4 checks. It could as well kill
+    `eileen-speech`. The core then restarts the process with its usual backoff, and the log tells
+    each kind of refusal once a minute.
+  - **A token for each process.** BUILD.md section 6.4 says one token a session. A fresh one at
+    each start is stricter and costs nothing: a process the core has given up on can no longer
+    come back as its successor.
+  - **Not taken: Chromium's inherited handle.** A child given its end of the pipe has no name
+    anyone can take and needs no token. It is the better design for a child that is always
+    started by its parent, but section 3.3.7 names the pipe, the `Hello` frame is pinned, and the
+    supervisor hands down no handles. Worth an amendment if the pipe is ever reworked.
+  - **What the core hears.** `Ready` is sent as the audio side takes a process's first
+    connection, under the lock it takes it with, so no `Heartbeat` can come before it; `Exited`
+    under the same lock, so neither is ever about a process that was replaced. Both are kept and
+    sent again when the core's queue is full, since a lost `Exited` would leave Eileen deaf.
+  - **Limits.** A first choice, not measured: 8 silent callers, 4 checks at once, 5 s for a hello
+    and for the check.
 - The dispatcher's server (`wp2/dispatcher-server`), after reading how four projects build the
   same part:
   - **Read.** OpenAI's Codex app server
@@ -1054,6 +1140,21 @@ Every pull request also meets the rules section 6.1 sets for every package.
     An amendment to section 2.1's line follows.
   - **Limits.** A first choice, not measured: 10 s for a list or a call to wait, 64 waiting, 32 sent
     (what the dispatcher takes from one connection), and 30 s past the time a tool declares.
+- The shim's check of the pipe's server (`wp2/shim-pipe`), after reading how three projects check it:
+  - **Read.** Tailscale's
+    ([pipe_windows.go](https://github.com/tailscale/tailscale/blob/b4e3a5299c6f1716fbe2a5bd3c43f90fe53d97ce/safesocket/pipe_windows.go),
+    BSD-3-Clause), mcpproxy-go's stdio bridge
+    ([peer_windows.go](https://github.com/smart-mcp-proxy/mcpproxy-go/blob/d2269b9f9fdd8ff3b932d3c3dd4329004384336b/internal/stdiobridge/peer_windows.go),
+    MIT) and Cisco's DefenseClaw
+    ([client_windows.go](https://github.com/cisco-ai-defense/defenseclaw/blob/a64bfdb9319a41173da3da34e4e2f9c8ea6a2267/internal/managed/peerbroker/client_windows.go),
+    Apache-2.0). Ideas only; no code was copied.
+  - **Taken.** From DefenseClaw: compare the server's process id with one learned another way, look
+    at that process too, and do both before the first byte. Every failure refuses.
+  - **Better here.** The first two ask whether the server runs as the same user. Eileen's workers
+    run as that user too, so a worker could serve the pipe and collect another session's token.
+    This shim takes only the core's own process id, given by the core when it starts the session,
+    and only while that process runs `eileen` from the shim's folder. A check the OS never ends
+    holds one thread, however often the shim tries again.
 - A tool's result budget (`wp2/result-budgets`), after reading how three projects keep a tool
   result from flooding the model:
   - **Read.** Codex's
@@ -1075,19 +1176,17 @@ Every pull request also meets the rules section 6.1 sets for every package.
     so it is never much under, and N tokens are at most 2 N characters. One number then holds both
     of Claude Code's limits. The price is that 1,500 tokens of plain prose is nearer 750, to be
     tuned from traces like the starting values.
-- The zone reader (`wp2/shell-local-time`), after reading how two libraries read a Windows zone:
-  - **Read.** chrono's
-    ([windows.rs](https://github.com/chronotope/chrono/blob/e7742ad343abc486d11655b2b8e1a6520e6e82ec/src/offset/local/windows.rs),
-    MIT or Apache-2.0) and jiff's
-    ([windows/mod.rs](https://github.com/BurntSushi/jiff/blob/86884adbdca23736c980aaf517ee9b7225ee2a74/crates/jiff/src/tz/system/windows/mod.rs),
-    Unlicense or MIT). Ideas only; no code was copied.
-  - **Taken.** From chrono: ask Windows for each year's rules, and check the result against
-    Windows' own conversion.
-  - **Better here.** chrono picks the rules by the UTC year, which its own comment calls
-    "technically wrong", so it can be an hour off around the new year where a zone's rules
-    change; this reader gives each local year its own rules. chrono checks the PC's one zone, this
-    one every zone Windows has. jiff maps the zone's name to a table built into the program, which
-    ages between releases; Windows' own rules arrive with its updates.
+- The catalogue of tools (`wp2/tool-catalogue`), from the same reading as the result budget's:
+  - **Taken from GitHub's server.** A tool's definition is data, kept apart from the code that
+    serves it, so one walk can check them all.
+  - **Better here.** GitHub's definitions repeat the schema by hand or infer it from the handler's
+    type at start, and nothing says whether a listed tool works. Here a declaration holds only
+    what the contracts do not (the description, the tiers, the time and the budget); the rest is
+    read from the argument struct, and a test asks the real core for every tool there is, so one
+    that is listed and not built, or built and not listed, fails.
+  - **Where it lives.** `eileen-core` may not depend on `eileen-mcp`, so the core's own tools are
+    declared in the runtime, beside the server that offers them. `eileen-desktop` and
+    `eileen-apps` declare theirs beside their handlers.
 - The tray's physical-click check (`wp2/shell-tray`), after reading how two projects tell a
   device's input from an injected one:
   - **Read.** Threadlines'
@@ -1103,18 +1202,29 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **Better there.** Threadlines does not decide on an input that names no device: it asks a
     low-level hook, whose flags say whether the input was injected, since a precision touchpad
     names none either. That is the base of the amendment named above.
-- The mute hotkey (`wp2/shell-hotkey`), after reading how two projects register one:
+- The mute hotkey (`wp2/shell-hotkey`), after reading how other projects register one and tell a
+  device's press from a program's:
   - **Read.** azul's
     ([windows.rs](https://github.com/fschutt/azul/blob/7b9f1869b5a6f538c5c1d75d7b1b815052a8d142/dll/src/desktop/global_hotkey/windows.rs),
-    MIT) and espanso's
+    MIT), espanso's
     ([native.cpp](https://github.com/espanso/espanso/blob/67c06647ed818779f23c2e68c2a91db2b9acf9a4/espanso-detect/src/win32/native.cpp),
-    GPL-3.0). Ideas only; no code was copied.
-  - **The same.** Both call `RegisterHotKey` on a window of their own thread. From azul: holding
-    the chord is one press, and a chord another app has is told apart from any other failure.
-  - **Better here.** azul acts on a press whoever made it, and espanso only passes on whether a
-    key had a device. Here the press itself must be a device's, key and modifiers, so a program
-    that holds Ctrl and Alt by injection cannot wait for the user to type an M. Any other press
-    still mutes.
+    GPL-3.0), row-bot's
+    ([voice_hotkey.py](https://github.com/siddsachar/row-bot/blob/0e7fd357/src/row_bot/voice_hotkey.py),
+    Apache-2.0), NoMercy's
+    ([Watchdog.cpp](https://github.com/NoMercy-ac/NoMercy/blob/601ab74cb3db9b42f295cbfb709a9a359806bc01/source/Core/EngineR3/SelfProtection/Watchdog.cpp),
+    MIT) and Microsoft's own sample
+    ([InputSource.cpp](https://github.com/microsoft/Windows-classic-samples/blob/434f6002bdf9cf9829406c3ff2b33387982d6168/Samples/IdentifyInputSource/cpp/InputSource.cpp)).
+    Ideas only; no code was copied.
+  - **The same.** azul and espanso call `RegisterHotKey` on a window of their own thread. From azul:
+    holding the chord is one press, and a chord another app has is told apart from any other
+    failure. From Microsoft's sample and NoMercy: Windows can be asked what caused the message being
+    handled.
+  - **Better here.** azul acts on a press whoever made it, espanso only passes on whether a key had a
+    device, and row-bot polls the key's state, which a program sets as well as a hand does. The
+    sample and NoMercy ask only about typed keys and clicks; that a hotkey's message has a source
+    too is measured here, and nobody found documents it. Here the press must be a keyboard's, key
+    and modifiers, so a program that holds Ctrl and Alt by injection cannot wait for the user to
+    type an M. Any other press still mutes.
 - The console view (`wp2/driver-loop`), by the narrowest reading of section 3.5's "what is
   heard, what Eileen says and the jobs, one line each":
   - It lives in `eileen_runtime::console`, beside `run`, which the runtime implements;

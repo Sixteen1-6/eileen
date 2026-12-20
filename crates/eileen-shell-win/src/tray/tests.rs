@@ -73,8 +73,9 @@ fn an_injected_hotkey_press_only_mutes() {
 }
 
 /// The same path with the one thing no test has, a hand on a keyboard, made up: the keys
-/// count as a device's. It shows that Raw Input's account of a press is there by the time the
-/// hotkey's message is judged, and that Windows' times for the two lie close enough.
+/// count as a device's. It shows that Windows gives the hotkey's message a source, that Raw
+/// Input's account of the modifiers is there by the time the message is judged, and that the
+/// times of the two fit.
 #[test]
 fn a_hotkey_press_from_a_device_toggles_mute_each_time() {
     outsider::count_as_a_device();
@@ -87,7 +88,8 @@ fn a_hotkey_press_from_a_device_toggles_mute_each_time() {
     }
 }
 
-/// What a program can post without pressing anything, before and after a press of the user's.
+/// What a program can post without pressing anything: before a press of the user's, and just
+/// after one while they still hold its modifiers.
 #[test]
 fn a_posted_hotkey_message_only_mutes_and_so_does_the_press_that_meant_to() {
     outsider::count_as_a_device();
@@ -99,10 +101,14 @@ fn a_posted_hotkey_message_only_mutes_and_so_does_the_press_that_meant_to() {
     assert_eq!(heard.recv_timeout(SOON), mute, "nothing was pressed");
     assert!(outsider::press(chord), "Windows took the keys");
     assert_eq!(heard.recv_timeout(SOON), mute, "the microphone was on when they reached for it");
-    assert!(outsider::press(chord), "Windows took the keys");
+    let keys = chord.events();
+    let (down, up) = keys.split_at(keys.len() / 2);
+    assert!(outsider::send(down), "Windows took the keys");
     assert_eq!(heard.recv_timeout(SOON), Ok(UserInput::ToggleMute), "their next press");
     assert!(outsider::post_hotkey(1), "this process has a shell window");
-    assert_eq!(heard.recv_timeout(SOON), mute, "that press is spent");
+    let posted = heard.recv_timeout(SOON);
+    assert!(outsider::send(up), "Windows took the keys");
+    assert_eq!(posted, mute, "a posted message has no source, whatever came before it");
 }
 
 #[test]

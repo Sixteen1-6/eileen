@@ -11,6 +11,9 @@ use std::ptr;
 use eileen_platform::PlatformError;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Input::{
+    GetCurrentInputMessageSource, IMDT_KEYBOARD, IMO_HARDWARE, INPUT_MESSAGE_SOURCE,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EndMenu, GUI_INMENUMODE,
     GUI_POPUPMENUMODE, GUITHREADINFO, GetGUIThreadInfo, GetMessageTime, GetMessageW, HWND_MESSAGE,
@@ -39,7 +42,7 @@ const RETRY_TIMER: usize = 1;
 /// What the window saw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Seen {
-    /// A mouse button or a key of the registered chord went down or up.
+    /// A mouse button or a modifier of the registered chord went down or up.
     Edge {
         /// Which, and whether Raw Input named a device for it.
         edge: raw_input::Edge,
@@ -158,6 +161,19 @@ pub(crate) fn handling_sent_message() -> bool {
     how != ISMEX_NOSEND
 }
 
+/// Whether Windows says a keyboard, and no program, caused the message the calling thread is
+/// handling. A message a program posts or sends has no source. Windows counts the input of a
+/// program with UI access (signed, installed by an administrator) as hardware.
+pub(crate) fn from_a_keyboard() -> bool {
+    let mut source = INPUT_MESSAGE_SOURCE::default();
+    // SAFETY: `source` is a writable INPUT_MESSAGE_SOURCE that lives across the call.
+    let told = unsafe { GetCurrentInputMessageSource(&raw mut source) };
+    let hardware = source.originId == IMO_HARDWARE;
+    #[cfg(test)]
+    let hardware = hardware || outsider::passes_for_hardware(source.originId);
+    told.is_ok() && source.deviceType == IMDT_KEYBOARD && hardware && !handling_sent_message()
+}
+
 /// Whether the calling thread has a menu open, the tray's popup menu included.
 pub(crate) fn menu_open() -> bool {
     // SAFETY: GetCurrentThreadId takes nothing and cannot fail.
@@ -256,6 +272,7 @@ pub(crate) mod outsider {
         INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
         RegisterHotKey, SendInput, UnregisterHotKey, VIRTUAL_KEY,
     };
+    use windows::Win32::UI::Input::{IMO_INJECTED, INPUT_MESSAGE_ORIGIN_ID};
     use windows::Win32::UI::WindowsAndMessaging::{
         FindWindowExW, GetWindowThreadProcessId, HWND_MESSAGE, PostMessageW, WM_COMMAND, WM_HOTKEY,
     };
@@ -307,13 +324,17 @@ pub(crate) mod outsider {
 
     /// From now on this process reads injected input as if a device had made it. No test has a
     /// hand on a keyboard; this lets one check everything else on the way from a key press to
-    /// the sink, the order and the times of Windows' messages above all.
+    /// the sink, the order, the times and the sources of Windows' messages above all.
     pub(crate) fn count_as_a_device() {
         COUNTS_AS_A_DEVICE.store(true, Ordering::Release);
     }
 
     pub(crate) fn counts_as_a_device() -> bool {
         COUNTS_AS_A_DEVICE.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn passes_for_hardware(origin: INPUT_MESSAGE_ORIGIN_ID) -> bool {
+        origin == IMO_INJECTED && counts_as_a_device()
     }
 
     /// A hotkey the calling thread owns, as another app would, given back on drop.
@@ -340,11 +361,15 @@ pub(crate) mod outsider {
 
     /// Injects a press of `chord`, and says whether Windows took every key.
     pub(crate) fn press(chord: Chord) -> bool {
-        let inputs: Vec<INPUT> = chord
-            .events()
-            .into_iter()
+        send(&chord.events())
+    }
+
+    /// Injects the keys of `events`, and says whether Windows took every one.
+    pub(crate) fn send(events: &[InputEvent]) -> bool {
+        let inputs: Vec<INPUT> = events
+            .iter()
             .filter_map(|event| {
-                let InputEvent::Key { key, down } = event else { return None };
+                let &InputEvent::Key { key, down } = event else { return None };
                 let ki = KEYBDINPUT {
                     wVk: VIRTUAL_KEY(key.0),
                     dwFlags: if down { KEYBD_EVENT_FLAGS(0) } else { KEYEVENTF_KEYUP },
