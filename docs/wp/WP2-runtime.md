@@ -324,8 +324,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   each role with its toolsets' tools, sends every call to the core and returns the core's reply,
   over a `Listener` trait so its tests run on in-memory streams on every OS. Still open for item
   10: the rest of the list above but the server and the toolsets, the catalogue of `ToolSpec`s
-  it serves, a worker's `desktop` and `apps` toolsets by its job's kind, and the wiring in
-  `eileen-cli`, which answers `Origins` from what it last sent each session.
+  it serves, a worker's `desktop` and `apps` toolsets by its job's kind, the incident when a
+  pipe cannot make its next instance (section 2.12; today one warning), and the wiring in
+  `eileen-cli`, which answers `Origins`.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (#178, merged).
@@ -674,6 +675,41 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `sessions::tests::a_closed_session_s_tokens_open_nothing_and_it_can_open_again`. Still open:
   building each session's `Grounds` from its spec in `eileen-cli` (with `wp2/s1-live`), and
   `WinPathProbe` (W1 order item 5b), without which no Windows build can place a path.
+- `wp2/path-probe-win` (feature, W1 order item 5b): `WinPathProbe` in `eileen-shell-win`,
+  the first unsafe code there, in its private `ffi` module. Each call that opens a file takes
+  the path's full path again and checks the allow-list on it (a `\\?\` or `\??\` path as
+  written, so `GetFullPathNameW` never reads `\??\` as driveless), then opens under `\\?\` so
+  no component gets Win32's DOS device or trailing-dot rules. A drive letter or volume name
+  is entered only when `QueryDosDeviceW` says it names a local disk volume
+  (`\Device\HarddiskVolumeN`): it is a name in the user's own device map, which any process
+  of the user can point at a share or the pipe file system without privilege, so a mapped
+  network drive is refused unopened and a substituted drive is followed like a junction.
+  `final_path` walks from the root one component at a time with `FILE_FLAG_OPEN_REPARSE_POINT`, reads each symbolic
+  link's or junction's target with `FSCTL_GET_REPARSE_POINT`, refuses a target off the
+  allow-list, an absolute target not under `\??\` and any other name-surrogate reparse
+  point, and goes on along the target
+  (a relative target applied as Windows applies it, `..` leaving a folder); at most 63 links
+  and 1,024 opens a walk. Only then does it open the deepest existing part for
+  `GetFinalPathNameByHandleW`. `link_names` and `short_path`, whose Win32 calls follow
+  links, take only a path the walk finds unchanged, with no link, substituted drive or
+  missing part. `link_names` reads `FindFirstFileNameW` names (at most 64)
+  when the link count is above one, a folder answering its one name; `share` reads this
+  machine's names once and a share's type with `NetShareGetInfo` at level 1, which answers
+  for one share what section 3.4's `NetShareEnum` would; a loopback address counts in every
+  form Windows reads one (`127.1`, `0x7f.1`, `[::1]`, `0--1.ipv6-literal.net`). Deadlines are
+  kept on the probe's clock between opens. `shortcut_target` and `handler` answer
+  `Unavailable`, so a `.lnk` path stays `Unknown`, until the shell's COM thread exists.
+  Tests over files, folders, hard links and junctions in a scratch folder, Windows only:
+  `paths::tests::a_junction_is_walked_to_its_target`,
+  `a_junction_to_a_share_or_a_pipe_is_refused_unopened`,
+  `a_junction_that_leads_to_itself_is_refused`, `a_file_with_two_names_answers_both`,
+  `a_drive_letter_is_entered_only_when_it_names_a_local_volume` and thirteen others. Still
+  open: the COM thread with `shortcut_target` and `handler`; acceptance 10's tests in
+  `eileen-cli` over the runtime and this probe together; and fuzz targets for the probe's
+  parsers of reparse data and host names, which need them moved out of the Windows-only crate
+  to run under cargo-fuzz on Linux. Proposed for an amendment of section 2.12: the allow-list
+  admits a drive path only when its drive names a local volume, which is what the probe now
+  does and what keeps a mapped drive from starting an SMB connection.
 
 ## Surprises
 
@@ -845,10 +881,19 @@ Every pull request also meets the rules section 6.1 sets for every package.
     changing tool in a turn nobody asked for are refused here, before the core sees them. Qwen's
     driver gives up after 120 failed accepts; this one listens for as long as Eileen runs.
   - **The origin of a call.** `jobs_dispatch` needs the live turn, and a shim cannot be trusted to
-    say it, so `Origins` asks the composition root, and the core still checks the answer against
-    its own record.
+    say it, so `Origins` asks the composition root. The core checks that the turn is the live one,
+    which does not catch a call left over from an interrupted, ambient turn once the next,
+    addressed turn is sent. So `Origins` answers `None` from an interrupt until the session has
+    reported that turn's end, and whoever implements it tests exactly that.
   - **Limits.** `Limits::default` is a first choice, not measured: 5 s for a hello and for the
-    check, 30 s to write a line, 64 connections a pipe, 4 a session and 32 calls waiting.
+    check, 30 s to write a line, 16 silent connections and 64 with a good token on each pipe, 4 a
+    session and 32 calls.
+  - **No reply is lost for want of room.** A call holds one of its connection's 32 places until its
+    reply is written, and refusals wait in the reader, so the reply queue is never full and one
+    shim's reading never reaches the core.
+  - **What a program without a token can do.** Open pipes and stay silent, where it takes only the
+    places of other silent connections, or be refused, which the log tells once a minute for each
+    kind with the number left out.
   - **Worth doing later, from SPIRE.** `GetProcessId` on the opened handle should equal the pipe's
     client id, since `OpenProcess` rounds an id down to a multiple of four. Only a remote client
     can claim such an id, and the pipes reject remote clients, so this is a second lock.

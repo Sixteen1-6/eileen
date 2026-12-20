@@ -5,7 +5,9 @@
 //! - **Admission.** The first line is a hello, within [`Limits::hello_within`] of the accept.
 //!   Its token names the connection ([`claim`] or [`owner_claim`], by pipe), then the process
 //!   that sent it is checked ([`shim_caller`], over facts read on the blocking pool). A refusal
-//!   closes the pipe, says nothing to the caller and is logged.
+//!   closes the pipe, says nothing to the caller and is logged. Any process of the user can open
+//!   the pipe, so connections that have said nothing have few places of their own, and the one
+//!   silent the longest makes room for the next.
 //! - **Tools.** The welcome holds the tools of the role's toolsets ([`toolsets`]) that the
 //!   catalogue has. A call for any other tool gets an error result and never reaches the core,
 //!   and neither does one an ambient brain turn may not make.
@@ -13,7 +15,8 @@
 //!   origin [`Origins`] gives for its session, since a shim says nothing of its turn or job. The
 //!   core's `ToolReply` goes back under the shim's own number, only to the connection and role it
 //!   names. A call the core has no room for is answered at once with an error result, so no shim
-//!   waits on a queue.
+//!   waits on a queue. A call counts against [`Limits::calls`] until its reply is written, so a
+//!   reply always has room and the core's effects never wait for a shim.
 //! - **End of a connection.** It closes when the shim leaves, breaks the protocol or stops
 //!   reading, and as soon as its session is closed in the registry, its calls' replies dropped.
 //!   At shutdown every connection is aborted.
@@ -25,6 +28,7 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -41,20 +45,24 @@ use eileen_contracts::tools::{
     AMBIENT_BRAIN_TOOLS, CallLine, DispatcherLine, ResultLine, ShimLine, ToolSpec, Welcome,
     toolset_members,
 };
-use eileen_mcp::dispatch::{LineError, Lines, encode, parse};
-use eileen_rt::channel::{self, Receiver, Sender, TrySendError};
+use eileen_mcp::dispatch::{Lines, encode, parse};
+use eileen_rt::channel::{self, Receiver, Sender};
 use eileen_stdx::clock::Clock;
-use eileen_supervisor::ipc::{IpcError, Jobs, Peer, PeerFacts, PipeServer};
-use tokio::io::{
-    AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, ReadHalf, WriteHalf,
-};
-use tokio::sync::{Semaphore, watch};
+use eileen_supervisor::ipc::{IpcError, PeerFacts};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, ReadHalf, WriteHalf};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
-use super::{Claim, Refusal, ShimImage, claim, owner_claim, shim_caller};
+use super::{Claim, ShimImage, claim, owner_claim, shim_caller};
 use crate::sessions::{Sessions, TOKEN_BYTES, TokenSource};
 use crate::trouble::Trouble;
+
+mod doors;
+mod ended;
+
+pub use doors::{Incoming, Listener, OsPipe, Pipes, Stream};
+use ended::{Ended, Refusals};
 
 /// The name the server runs under, and claims `ToolReply` with.
 pub const NAME: &str = "dispatcher";
@@ -66,13 +74,19 @@ pub struct Limits {
     pub hello_within: Duration,
     /// How long the check of the calling process may take.
     pub check_within: Duration,
-    /// How long one line may take to write before the shim counts as gone.
+    /// How long one line may take to write before the shim counts as gone. A Windows pipe
+    /// takes a line whole, so there a shim that stops reading shows at the next one.
     pub write_within: Duration,
-    /// The most connections open at once on each pipe, so neither can fill the other's.
+    /// The most connections on each pipe that have said nothing valid yet.
+    pub silent: usize,
+    /// The most connections on each pipe whose token passed, so neither pipe can fill the
+    /// other's.
     pub connections: usize,
     /// The most connections one session may hold: its shim's, and room for one that restarts.
+    /// As many of one session's callers are checked at once.
     pub per_session: usize,
-    /// The most calls one connection may have waiting for the core.
+    /// The most calls one connection may have waiting for the core or for the shim to read
+    /// their replies.
     pub calls: NonZeroUsize,
 }
 
@@ -82,6 +96,7 @@ impl Default for Limits {
             hello_within: Duration::from_secs(5),
             check_within: Duration::from_secs(5),
             write_within: Duration::from_secs(30),
+            silent: 16,
             connections: 64,
             per_session: 4,
             calls: NonZeroUsize::MIN.saturating_add(32 - 1),
@@ -89,73 +104,19 @@ impl Default for Limits {
     }
 }
 
-/// A connection's bytes, whatever carries them.
-pub trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
-
-impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
-
-/// One accepted connection, with the check of the process at its other end.
-pub struct Incoming {
-    /// Its bytes.
-    pub stream: Box<dyn Stream>,
-    /// Reads the facts of the process that connected. It may block, so it runs on the blocking
-    /// pool, once the hello's token has passed.
-    pub facts: Box<dyn FnOnce() -> Result<PeerFacts, IpcError> + Send>,
-}
-
-impl std::fmt::Debug for Incoming {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Incoming").finish_non_exhaustive()
-    }
-}
-
-/// Where connections come from: a pipe in a running Eileen, the test's own ends in a test.
-pub trait Listener: Send + 'static {
-    /// The next connection. Dropping the future loses none.
-    fn accept(&mut self) -> Pin<Box<dyn Future<Output = Result<Incoming, IpcError>> + Send + '_>>;
-}
-
-/// A dispatcher pipe, whose callers are checked against the jobs of the supervisor's registry.
-#[derive(Debug)]
-pub struct OsPipe {
-    /// The pipe, made before the server starts.
-    pub server: PipeServer,
-    /// Every job Eileen started.
-    pub jobs: Jobs,
-}
-
-impl Listener for OsPipe {
-    fn accept(&mut self) -> Pin<Box<dyn Future<Output = Result<Incoming, IpcError>> + Send + '_>> {
-        Box::pin(async {
-            let conn = self.server.accept().await?;
-            let (pid, since, jobs) = (conn.client_pid(), conn.since(), self.jobs.clone());
-            let facts = move || Peer::open(pid?, since)?.facts(&jobs);
-            Ok(Incoming { stream: Box::new(conn), facts: Box::new(facts) })
-        })
-    }
-}
-
 /// What a session Eileen started is doing, which its shim cannot be asked: the composition root
-/// answers from what it last sent each session. The core checks the answer against its own
-/// record, so a call that crosses the start of the next turn is refused there.
+/// answers from what it sent each session and what the session has reported back.
+///
+/// The answer gives a call its authority, and the core can only check that the turn it names is
+/// the live one. So a turn's answer must not be given while a call of an earlier turn can still
+/// arrive: a brain that is interrupted may have a call on its way when the next turn is sent.
 pub trait Origins: Send + Sync + 'static {
-    /// The turn a brain's call belongs to, or the job a worker's or the librarian's does; `None`
-    /// when the session is doing nothing, and its call is refused.
+    /// The turn a brain's call belongs to, or the job a worker's or the librarian's does.
+    ///
+    /// `None`, and the call is refused, when the session is doing nothing, and from the moment
+    /// a turn is interrupted until the session has reported that turn's end, even when the next
+    /// one has been sent.
     fn origin(&self, session: WorkerSessionId) -> Option<CallOrigin>;
-}
-
-/// The two pipes.
-pub struct Pipes {
-    /// `eileen-dispatch-<session>`, for every session Eileen starts.
-    pub sessions: Box<dyn Listener>,
-    /// `eileen-dispatch-owner`, for the owner's own Claude sessions.
-    pub owner: Box<dyn Listener>,
-}
-
-impl std::fmt::Debug for Pipes {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Pipes").finish_non_exhaustive()
-    }
 }
 
 /// What the server checks callers against and serves them.
@@ -246,6 +207,10 @@ struct Shared {
     setup: Setup,
     inputs: Box<dyn InputSink>,
     open: Mutex<Open>,
+    /// The claim of every caller being checked now, a check that ran out of time included until
+    /// the OS lets it end.
+    checks: Arc<Mutex<Vec<Claim>>>,
+    refusals: Refusals,
 }
 
 /// The admitted connections, by the number the core knows each under.
@@ -257,38 +222,43 @@ struct Open {
 
 struct Connection {
     claim: Claim,
-    out: Sender<DispatcherLine>,
+    /// Room for [`Limits::calls`] replies, one for every place in `room`.
+    replies: Sender<Reply>,
+    room: Arc<Semaphore>,
     /// The calls waiting for the core, each with the shim's own number for it.
-    waiting: BTreeMap<CallId, u64>,
+    waiting: BTreeMap<CallId, (u64, OwnedSemaphorePermit)>,
 }
 
-/// Why a connection ended before or after it was admitted, for the log.
-#[derive(Debug, thiserror::Error)]
-enum Ended {
-    #[error("no hello in time")]
-    NoHello,
-    #[error("the shim left")]
-    Left,
-    #[error(transparent)]
-    Line(#[from] LineError),
-    #[error("a line the shim may not send here")]
-    OutOfTurn,
-    #[error(transparent)]
-    Refused(#[from] Refusal),
-    #[error("the caller could not be checked: {0}")]
-    Unchecked(String),
-    #[error("the session holds too many connections")]
-    TooMany,
-    #[error("the session closed")]
-    Closed,
-    #[error("the shim stopped reading")]
-    Stuck,
+/// A reply on its way to the shim, with the place its call holds until it is written.
+struct Reply {
+    line: ResultLine,
+    room: OwnedSemaphorePermit,
+}
+
+/// One connection's way in: its pipe, that pipe's places, and whether its token has passed.
+struct Gate {
+    door: Door,
+    room: Arc<Semaphore>,
+    spoke: Arc<AtomicBool>,
+}
+
+/// A caller whose hello and process have both passed.
+struct Admitted {
+    claim: Claim,
+    token: SessionToken,
+    room: OwnedSemaphorePermit,
 }
 
 impl Dispatcher {
     async fn run(self, ctx: ComponentCtx) -> Result<(), ComponentError> {
         let ComponentCtx { inputs, mut effects, shutdown, .. } = ctx;
-        let shared = Arc::new(Shared { setup: self.setup, inputs, open: Mutex::default() });
+        let shared = Arc::new(Shared {
+            setup: self.setup,
+            inputs,
+            open: Mutex::default(),
+            checks: Arc::default(),
+            refusals: Refusals::default(),
+        });
         let (stop, stopped) = watch::channel(false);
         let doors = [(self.pipes.sessions, Door::Sessions), (self.pipes.owner, Door::Owner)].map(
             |(pipe, door)| {
@@ -318,6 +288,12 @@ impl Dispatcher {
 /// How long the accept loop waits after the OS refuses an accept.
 const ACCEPT_AGAIN: Duration = Duration::from_millis(100);
 
+/// A connection's task, and whether its token has passed.
+struct Serving {
+    spoke: Arc<AtomicBool>,
+    task: JoinHandle<()>,
+}
+
 /// Accepts connections until told to stop, then aborts every one still open. An accept that
 /// fails is said once and tried again for as long as the server runs.
 async fn accept(
@@ -326,10 +302,11 @@ async fn accept(
     shared: Arc<Shared>,
     mut stopped: watch::Receiver<bool>,
 ) {
-    let room = Arc::new(Semaphore::new(shared.setup.limits.connections));
+    let Limits { silent, connections, .. } = shared.setup.limits;
+    let room = Arc::new(Semaphore::new(connections));
     let mut listening = Trouble::new("accepting on a dispatcher pipe", "in 100 ms");
-    let mut fitting = Trouble::new("room on a dispatcher pipe", "at the next connection");
-    let mut open: Vec<JoinHandle<()>> = Vec::new();
+    // In the order they came.
+    let mut open: Vec<Serving> = Vec::new();
     loop {
         let incoming = tokio::select! {
             _ = stopped.wait_for(|stop| *stop) => break,
@@ -341,16 +318,21 @@ async fn accept(
                 () = tokio::time::sleep(ACCEPT_AGAIN) => continue,
             }
         };
-        let Some(permit) = fitting.check(Arc::clone(&room).try_acquire_owned()) else { continue };
-        open.retain(|task| !task.is_finished());
-        let shared = Arc::clone(&shared);
-        open.push(eileen_rt::task::spawn("dispatcher.conn", async move {
-            shared.serve(incoming, door).await;
-            drop(permit);
-        }));
+        open.retain(|serving| !serving.task.is_finished());
+        let quiet = |serving: &Serving| !serving.spoke.load(Ordering::Relaxed);
+        if open.iter().filter(|serving| quiet(serving)).count() >= silent
+            && let Some(oldest) = open.iter().position(quiet)
+        {
+            tracing::debug!(?door, "the longest silent connection made room for another");
+            open.remove(oldest).task.abort();
+        }
+        let (shared, spoke) = (Arc::clone(&shared), Arc::new(AtomicBool::new(false)));
+        let gate = Gate { door, room: Arc::clone(&room), spoke: Arc::clone(&spoke) };
+        let serving = async move { shared.serve(incoming, gate).await };
+        open.push(Serving { spoke, task: eileen_rt::task::spawn("dispatcher.conn", serving) });
     }
-    for task in open {
-        task.abort();
+    for serving in open {
+        serving.task.abort();
     }
 }
 
@@ -388,54 +370,61 @@ impl Drop for Place<'_> {
     }
 }
 
+/// A caller's place among those being checked, given up when dropped: by the check itself, so a
+/// process whose facts the OS never gives holds its own session's places and no thread more.
+struct Checking {
+    all: Arc<Mutex<Vec<Claim>>>,
+    claim: Claim,
+}
+
+impl Drop for Checking {
+    fn drop(&mut self) {
+        let mut all = self.all.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(at) = all.iter().position(|claim| *claim == self.claim) {
+            all.swap_remove(at);
+        }
+    }
+}
+
 impl Shared {
     fn open(&self) -> MutexGuard<'_, Open> {
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Serves one connection to its end.
-    async fn serve(&self, incoming: Incoming, door: Door) {
+    async fn serve(&self, incoming: Incoming, gate: Gate) {
         let Incoming { stream, facts } = incoming;
         let (read, write) = tokio::io::split(stream);
         let mut reading = Reading { read, lines: Lines::default(), chunk: vec![0; 16 * 1024] };
-        let (claim, token) = match self.admit(&mut reading, facts, door).await {
+        let door = gate.door;
+        let Admitted { claim, token, room } = match self.admit(&mut reading, facts, &gate).await {
             Ok(admitted) => admitted,
-            Err(why @ (Ended::NoHello | Ended::Left)) => {
-                tracing::debug!(?door, %why, "a dispatcher connection ended before its hello");
-                return;
-            }
-            Err(why) => {
-                tracing::warn!(?door, %why, "a dispatcher connection was refused");
-                return;
-            }
+            Err(why) => return self.refused(door, None, &why),
         };
-        let (place, lines) = match self.place(claim) {
+        let (place, replies) = match self.place(claim) {
             Ok(placed) => placed,
-            Err(why) => {
-                tracing::warn!(?claim, %why, "a dispatcher connection was refused");
-                return;
-            }
+            Err(why) => return self.refused(door, Some(claim), &why),
         };
         reading.lines.admit();
+        let (refusals, refused) = channel::bounded("dispatcher.refusals", NonZeroUsize::MIN);
         // The session first, so nothing is read from one that has closed.
         let ended = tokio::select! {
             biased;
             () = self.session_closed(claim, &token) => Ended::Closed,
-            ended = write_lines(write, lines, self.setup.limits.write_within) => ended,
-            ended = self.read_calls(reading, claim, place.number) => ended,
+            ended = self.write_lines(write, claim, replies, refused) => ended,
+            ended = self.read_calls(reading, claim, place.number, refusals) => ended,
         };
-        drop(place);
-        match ended {
-            Ended::Left | Ended::Closed => tracing::debug!(?claim, why = %ended, "a shim is done"),
-            Ended::NoHello
-            | Ended::Line(_)
-            | Ended::OutOfTurn
-            | Ended::Refused(_)
-            | Ended::Unchecked(_)
-            | Ended::TooMany
-            | Ended::Stuck => {
-                tracing::warn!(?claim, why = %ended, "a shim's connection was closed");
-            }
+        drop((place, room));
+        self.refused(door, Some(claim), &ended);
+    }
+
+    /// Logs why a connection ended: a shim that left or whose session closed quietly, anything
+    /// else as a warning, when it is due one.
+    fn refused(&self, door: Door, claim: Option<Claim>, why: &Ended) {
+        if matches!(why, Ended::NoHello | Ended::Left | Ended::Closed) {
+            tracing::debug!(?door, ?claim, %why, "a dispatcher connection ended");
+        } else if let Some(untold) = self.refusals.tell(why) {
+            tracing::warn!(?door, ?claim, %why, untold, "a dispatcher connection was refused");
         }
     }
 
@@ -444,44 +433,58 @@ impl Shared {
         &self,
         reading: &mut Reading,
         facts: Box<dyn FnOnce() -> Result<PeerFacts, IpcError> + Send>,
-        door: Door,
-    ) -> Result<(Claim, SessionToken), Ended> {
+        gate: &Gate,
+    ) -> Result<Admitted, Ended> {
         let Setup { sessions, owner, shim, limits, .. } = &self.setup;
         let first = timeout(limits.hello_within, reading.line()).await;
         let ShimLine::Hello(hello) = first.map_err(|_| Ended::NoHello)?? else {
             return Err(Ended::OutOfTurn);
         };
-        let claim = match door {
+        let claim = match gate.door {
             Door::Sessions => claim(&hello, sessions)?,
             Door::Owner => owner_claim(&hello, owner)?,
         };
-        let check = eileen_rt::task::spawn_blocking("dispatcher.caller", facts);
+        gate.spoke.store(true, Ordering::Relaxed);
+        let room = Arc::clone(&gate.room).try_acquire_owned().map_err(|_| Ended::Full)?;
+        let checking = self.checking(claim)?;
+        let check = eileen_rt::task::spawn_blocking("dispatcher.caller", move || {
+            let facts = facts();
+            drop(checking);
+            facts
+        });
         let facts = match timeout(limits.check_within, check).await {
             Ok(Ok(facts)) => facts.map_err(|error| Ended::Unchecked(error.to_string()))?,
             Ok(Err(_)) | Err(_) => return Err(Ended::Unchecked("not in time".to_owned())),
         };
         shim_caller(&facts, claim, shim)?;
-        Ok((claim, hello.token))
+        Ok(Admitted { claim, token: hello.token, room })
     }
 
-    /// A number for an admitted connection and the lines to write to it, the welcome first.
-    fn place(&self, claim: Claim) -> Result<(Place<'_>, Receiver<DispatcherLine>), Ended> {
+    /// A place for one more check of `claim`'s callers.
+    fn checking(&self, claim: Claim) -> Result<Checking, Ended> {
+        let mut all = self.checks.lock().unwrap_or_else(PoisonError::into_inner);
+        if all.iter().filter(|other| **other == claim).count() >= self.setup.limits.per_session {
+            return Err(Ended::TooMany);
+        }
+        all.push(claim);
+        drop(all);
+        Ok(Checking { all: Arc::clone(&self.checks), claim })
+    }
+
+    /// A number for an admitted connection and the core's replies for it.
+    fn place(&self, claim: Claim) -> Result<(Place<'_>, Receiver<Reply>), Ended> {
         let limits = self.setup.limits;
-        // Room for every waiting call's reply and as many refusals.
-        let room = limits.calls.saturating_mul(NonZeroUsize::MIN.saturating_add(1));
-        let (out, lines) = channel::bounded("dispatcher.lines", room);
-        let tools = self.setup.tools.iter().filter(|tool| serves(claim.role(), tool)).cloned();
-        let welcome = DispatcherLine::Welcome(Welcome { tools: tools.collect() });
-        let _sent = out.try_send(welcome);
         let mut open = self.open();
-        let same = |other: &&Connection| other.claim == claim;
-        let held = open.connections.values().filter(same).count();
+        let held = open.connections.values().filter(|other| other.claim == claim).count();
         if claim != Claim::Owner && held >= limits.per_session {
             return Err(Ended::TooMany);
         }
         open.next = open.next.wrapping_add(1);
         let number = open.next;
-        open.connections.insert(number, Connection { claim, out, waiting: BTreeMap::new() });
+        let (replies, lines) = channel::bounded("dispatcher.replies", limits.calls);
+        let room = Arc::new(Semaphore::new(limits.calls.get()));
+        let connection = Connection { claim, replies, room, waiting: BTreeMap::new() };
+        open.connections.insert(number, connection);
         drop(open);
         Ok((Place { shared: self, number }, lines))
     }
@@ -494,8 +497,15 @@ impl Shared {
         }
     }
 
-    /// Takes every call of an admitted connection until it ends.
-    async fn read_calls(&self, mut reading: Reading, claim: Claim, number: u64) -> Ended {
+    /// Takes every call of an admitted connection until it ends. A refused call is answered
+    /// before the next is read, so a shim that sends without reading waits for itself.
+    async fn read_calls(
+        &self,
+        mut reading: Reading,
+        claim: Claim,
+        number: u64,
+        refusals: Sender<ResultLine>,
+    ) -> Ended {
         loop {
             let call = match reading.line().await {
                 Ok(ShimLine::Call(call)) => call,
@@ -503,13 +513,36 @@ impl Shared {
                 Err(ended) => return ended,
             };
             let id = call.id;
-            let Err(why) = self.forward(call, claim, number) else { continue };
-            let out = self.open().connections.get(&number).map(|open| open.out.clone());
-            let Some(out) = out else { return Ended::Stuck };
-            if out.send(DispatcherLine::Result(failed(id, why))).await.is_err() {
+            if let Err(why) = self.forward(call, claim, number)
+                && refusals.send(failed(id, why)).await.is_err()
+            {
                 return Ended::Stuck;
             }
         }
+    }
+
+    /// Writes the welcome, then every reply and refusal, until the shim stops taking them.
+    async fn write_lines(
+        &self,
+        mut write: WriteHalf<Box<dyn Stream>>,
+        claim: Claim,
+        mut replies: Receiver<Reply>,
+        mut refusals: Receiver<ResultLine>,
+    ) -> Ended {
+        let within = self.setup.limits.write_within;
+        let tools = self.setup.tools.iter().filter(|tool| serves(claim.role(), tool)).cloned();
+        let welcome = DispatcherLine::Welcome(Welcome { tools: tools.collect() });
+        let mut written = write_line(&mut write, &welcome, within).await;
+        while written.is_ok() {
+            let (line, room) = tokio::select! {
+                Some(Reply { line, room }) = replies.recv() => (line, Some(room)),
+                Some(line) = refusals.recv() => (line, None),
+                else => return Ended::Closed,
+            };
+            written = write_line(&mut write, &DispatcherLine::Result(line), within).await;
+            drop(room);
+        }
+        written.err().unwrap_or(Ended::Closed)
     }
 
     /// Sends one call to the core, or says why not in words for the model.
@@ -529,14 +562,9 @@ impl Shared {
         }
         let call = self.call_id().ok_or(BUSY)?;
         let ctx = trace_ctx(&origin, call);
-        let mut open = self.open();
-        // Gone only when its replies had no room, and then `read_calls` ends.
-        let connection = open.connections.get_mut(&number).ok_or(BUSY)?;
-        if connection.waiting.len() >= self.setup.limits.calls.get() {
+        if !self.waits(number, call, id) {
             return Err(BUSY);
         }
-        connection.waiting.insert(call, id);
-        drop(open);
         let request = ToolCallRequest {
             caller: Caller::Shim { connection: number, role },
             origin,
@@ -562,6 +590,16 @@ impl Shared {
         Ok(())
     }
 
+    /// Notes that the shim's call `id` waits for the core as `call`, if it has room for one more.
+    fn waits(&self, number: u64, call: CallId, id: u64) -> bool {
+        let mut open = self.open();
+        let Some(connection) = open.connections.get_mut(&number) else { return false };
+        let Ok(room) = Arc::clone(&connection.room).try_acquire_owned() else { return false };
+        connection.waiting.insert(call, (id, room));
+        drop(open);
+        true
+    }
+
     fn call_id(&self) -> Option<CallId> {
         let mut bytes = [0_u8; TOKEN_BYTES];
         self.setup.random.fill(&mut bytes).ok()?;
@@ -570,8 +608,8 @@ impl Shared {
         Some(CallId::from_parts(ms, random))
     }
 
-    /// Queues the core's reply for the connection waiting for it. A connection with no room has
-    /// stopped reading, so it is let go rather than held for.
+    /// Queues the core's reply for the connection waiting for it, which always has room: the
+    /// reply takes the place its call held.
     fn answer(&self, effect: Effect) {
         let Effect::ToolReply { caller, call, result } = effect else { return };
         let Caller::Shim { connection: number, role } = caller else { return };
@@ -581,43 +619,35 @@ impl Shared {
             tracing::warn!(%call, "a tool reply named another role's connection and was dropped");
             return;
         }
-        let Some(id) = connection.waiting.remove(&call) else { return };
+        let Some((id, room)) = connection.waiting.remove(&call) else { return };
         let ToolResult { content, is_error, .. } = result;
-        let line = DispatcherLine::Result(ResultLine { id, content, is_error });
-        if let Err(TrySendError::Full(_)) = connection.out.try_send(line) {
-            open.connections.remove(&number);
-        }
+        // Refused only when the connection is ending.
+        let _sent =
+            connection.replies.try_send(Reply { line: ResultLine { id, content, is_error }, room });
     }
 }
 
-/// Writes every line to the shim until it stops taking them or no more can come.
-async fn write_lines(
-    mut write: WriteHalf<Box<dyn Stream>>,
-    mut lines: Receiver<DispatcherLine>,
+/// Writes one line, within `within`. A result too large to send is replaced by one that says so.
+async fn write_line(
+    write: &mut WriteHalf<Box<dyn Stream>>,
+    line: &DispatcherLine,
     within: Duration,
-) -> Ended {
-    while let Some(line) = lines.recv().await {
-        let bytes = match (encode(&line), &line) {
-            (Ok(bytes), _) => bytes,
-            (Err(_), DispatcherLine::Result(result)) => {
-                match encode(&DispatcherLine::Result(failed(result.id, TOO_LARGE))) {
-                    Ok(bytes) => bytes,
-                    Err(error) => return error.into(),
-                }
-            }
-            (Err(error), DispatcherLine::Welcome(_)) => return error.into(),
-        };
-        let written = timeout(within, async {
-            write.write_all(&bytes).await?;
-            write.flush().await
-        });
-        match written.await {
-            Ok(Ok(())) => {}
-            Ok(Err(_)) => return Ended::Left,
-            Err(_) => return Ended::Stuck,
+) -> Result<(), Ended> {
+    let bytes = match (encode(line), line) {
+        (Err(_), DispatcherLine::Result(result)) => {
+            encode(&DispatcherLine::Result(failed(result.id, TOO_LARGE)))?
         }
+        (encoded, _) => encoded?,
+    };
+    let written = timeout(within, async {
+        write.write_all(&bytes).await?;
+        write.flush().await
+    });
+    match written.await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(_)) => Err(Ended::Left),
+        Err(_) => Err(Ended::Stuck),
     }
-    Ended::Stuck
 }
 
 /// Whether `role` is served `tool`.

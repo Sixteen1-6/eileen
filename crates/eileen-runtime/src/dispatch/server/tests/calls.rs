@@ -6,10 +6,11 @@ use std::sync::Arc;
 use eileen_contracts::core_io::{Caller, Input, ShimRole};
 use eileen_contracts::ids::{CallId, JobId, TurnId, Untrusted};
 use eileen_contracts::jobs::{CallOrigin, TurnAuthority};
-use eileen_contracts::tools::{DISPATCH_MAX_LINE_BYTES, ResultLine, ShimLine};
+use eileen_contracts::tools::{DISPATCH_MAX_LINE_BYTES, DispatcherLine, ResultLine, ShimLine};
+use eileen_mcp::dispatch::{encode, parse};
 use eileen_supervisor::ipc::JobKey;
 use serde_json::json;
-use tokio::io::AsyncBufReadExt as _;
+use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::time::{sleep, timeout};
 
 use super::super::{AMBIENT, BUSY, IDLE, Limits, NOT_SERVED, TOO_LARGE, is_traceparent};
@@ -230,18 +231,59 @@ async fn replies_a_shim_does_not_read_are_bounded() {
     let mut shim = rig.connect_with(&rig.from_sessions, 8 * 1024, Box::new(move || own)).await;
     shim.hello(&token, ShimRole::Brain).await;
     let _tools = shim.welcomed().await;
-    let mut answered = 0;
+    let mut passed = 0;
     for id in 1..=20 {
         shim.call(id, "jobs_status").await;
-        let Ok(input) = timeout(SETTLE, rig.inputs.recv()).await else { break };
+        let Ok(input) = timeout(SETTLE, rig.inputs.recv()).await else { continue };
         let input = input.unwrap();
         let Input::ToolCall(request) = input.body else { panic!("not a call") };
         rig.reply(request.caller, input.ctx.call.unwrap(), &"x".repeat(16 * 1024)).await;
-        sleep(SETTLE).await;
-        answered += 1;
+        passed += 1;
     }
-    // One reply being written, four waiting behind it, and the one that found no room.
-    assert_eq!(answered, 6, "then the connection was let go");
+    assert_eq!(passed, 2, "an unread reply still counts as its call");
+    sleep(limits.write_within).await;
+    let mut next = rig.shim(1, &token, ShimRole::Brain).await;
+    next.call(1, "jobs_status").await;
+    let _served = rig.called().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_burst_of_refused_calls_loses_no_reply() {
+    let mut rig = rig(Options::default());
+    let token = rig.open(1, ShimRole::Brain);
+    rig.doing.set(ws(1), turn(1, TurnAuthority::Addressed));
+    let own = Ok(facts(&[JobKey::Session(ws(1))], true));
+    let mut shim = rig.connect_with(&rig.from_sessions, 1024, Box::new(move || own)).await;
+    shim.hello(&token, ShimRole::Brain).await;
+    let _tools = shim.welcomed().await;
+    shim.call(1, "jobs_status").await;
+    let (first, request) = rig.called().await;
+
+    let (read, mut write) = tokio::io::split(shim.0.into_inner());
+    let sending = async {
+        for id in 2..=500 {
+            write.write_all(&encode(&call(id, "no_such")).unwrap()).await.unwrap();
+        }
+    };
+    let reading = async {
+        // Until nothing moves: both ways are full, and the refusals' room with them.
+        sleep(SETTLE).await;
+        rig.reply(request.caller, first, "done").await;
+        sleep(SETTLE).await;
+        let mut lines = BufReader::new(read).lines();
+        let mut got = Vec::new();
+        while got.len() < 500 {
+            let line = timeout(PATIENCE, lines.next_line()).await.unwrap().unwrap();
+            let line = parse(line.expect("the connection was closed").as_bytes()).unwrap();
+            let DispatcherLine::Result(result) = line else { panic!("not a result") };
+            got.push((result.id, result.is_error));
+        }
+        got
+    };
+    let ((), mut got) = tokio::join!(sending, reading);
+    got.sort_unstable();
+    let expected: Vec<(u64, bool)> = (1..=500).map(|id| (id, id != 1)).collect();
+    assert_eq!(got, expected, "each answered once");
 }
 
 #[tokio::test(start_paused = true)]

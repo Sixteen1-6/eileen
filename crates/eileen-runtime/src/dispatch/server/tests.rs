@@ -32,8 +32,9 @@ use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStrea
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 
+use super::ended::{Ended, Refusals, TELL_AGAIN};
 use super::{Dispatcher, Incoming, Limits, Listener, NAME, Origins, Pipes, Setup};
-use crate::dispatch::ShimImage;
+use crate::dispatch::{Refusal, ShimImage};
 use crate::driver::Shutdown;
 use crate::paths::place::Grounds;
 use crate::sessions::{OsRandom, Sessions, TokenSource};
@@ -474,6 +475,7 @@ async fn a_line_out_of_turn_ends_the_connection() {
         role: ShimRole::Brain,
     });
 
+    let since = Instant::now();
     let mut early = rig.inside(1).await;
     early.call(1, "jobs_status").await;
     assert_eq!(early.next().await, None, "a call before its hello");
@@ -481,6 +483,7 @@ async fn a_line_out_of_turn_ends_the_connection() {
     let mut long = rig.inside(1).await;
     long.0.get_mut().write_all(&[b' '; 2048]).await.unwrap();
     assert_eq!(long.next().await, None, "a first line past the first bound");
+    assert!(since.elapsed() < Limits::default().hello_within, "neither waited for the hello");
 
     for line in [encode(&hello).unwrap(), b"{}\n".to_vec(), b"not json\n".to_vec()] {
         let mut shim = rig.shim(1, &token, ShimRole::Brain).await;
@@ -525,6 +528,80 @@ async fn a_hello_must_come_whole_and_in_time() {
     }
 }
 
+/// Lets every task run until it waits. A blocking task holds paused time still, so a test with
+/// one cannot sleep, and moves the time itself.
+async fn turn_over() {
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn checks_that_hang_are_bounded_for_their_own_session_only() {
+    let limits = Limits { per_session: 2, ..Limits::default() };
+    let rig = rig(Options { limits, ..Options::default() });
+    let token = rig.open(1, ShimRole::Worker(ws(1)));
+    let started = Arc::new(Mutex::new(0));
+    let mut held = Vec::new();
+    let mut shims = Vec::new();
+    for _ in 0..4 {
+        let (release, wait) = std::sync::mpsc::sync_channel::<()>(1);
+        let started = Arc::clone(&started);
+        let look = move || {
+            *started.lock().unwrap() += 1;
+            let _released = wait.recv();
+            Err(IpcError::Unsupported)
+        };
+        let mut shim = rig.connect_with(&rig.from_sessions, 1024, Box::new(look)).await;
+        shim.hello(&token, ShimRole::Worker(ws(1))).await;
+        turn_over().await;
+        tokio::time::advance(limits.check_within + SETTLE).await;
+        turn_over().await;
+        held.push(release);
+        shims.push(shim);
+    }
+    let mut line = Vec::new();
+    for shim in &mut shims {
+        assert_eq!(shim.0.read_until(b'\n', &mut line).await.unwrap_or(0), 0, "each refused");
+    }
+    let token = rig.open(2, ShimRole::Brain);
+    let mut other = rig.inside(2).await;
+    other.hello(&token, ShimRole::Brain).await;
+    assert!(other.0.read_until(b'\n', &mut line).await.unwrap() > 0, "another session's is not");
+    assert!(*started.lock().unwrap() <= limits.per_session, "no more threads than its share");
+    drop(held);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_session_that_closes_during_the_check_is_not_welcomed() {
+    let rig = rig(Options::default());
+    let token = rig.open(1, ShimRole::Brain);
+    let sessions = rig.sessions.clone();
+    let look = move || {
+        sessions.close(ws(1));
+        Ok(facts(&[JobKey::Session(ws(1))], true))
+    };
+    let mut shim = rig.connect_with(&rig.from_sessions, 1024, Box::new(look)).await;
+    shim.hello(&token, ShimRole::Brain).await;
+    assert_eq!(shim.next().await, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_kind_of_refusal_is_told_once_a_minute_with_the_number_untold() {
+    let refusals = Refusals::default();
+    let token = Ended::Refused(Refusal::Token);
+    assert_eq!(refusals.tell(&token), Some(0));
+    for _ in 0..1_000 {
+        assert_eq!(refusals.tell(&token), None);
+    }
+    assert_eq!(refusals.tell(&Ended::Refused(Refusal::Image)), Some(0), "another reason");
+    assert_eq!(refusals.tell(&Ended::Unchecked("a".to_owned())), Some(0), "another kind");
+    assert_eq!(refusals.tell(&Ended::Unchecked("b".to_owned())), None, "whatever its text");
+    tokio::time::advance(TELL_AGAIN).await;
+    assert_eq!(refusals.tell(&token), Some(1_000));
+    assert_eq!(refusals.tell(&token), None);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_check_of_the_caller_that_hangs_refuses_it() {
     let rig = rig(Options::default());
@@ -536,10 +613,7 @@ async fn a_check_of_the_caller_that_hangs_refuses_it() {
     };
     let mut shim = rig.connect_with(&rig.from_sessions, 1024, Box::new(look)).await;
     shim.hello(&token, ShimRole::Brain).await;
-    // A blocking task holds paused time still, so the test moves it.
-    for _ in 0..50 {
-        tokio::task::yield_now().await;
-    }
+    turn_over().await;
     tokio::time::advance(Limits::default().check_within + SETTLE).await;
     let mut line = Vec::new();
     let read = shim.0.read_until(b'\n', &mut line).await.unwrap_or(0);
@@ -588,12 +662,32 @@ async fn a_full_pipe_turns_callers_away_and_leaves_the_other_pipe_open() {
     let limits = Limits { connections: 2, ..Limits::default() };
     let rig = rig(Options { limits, ..Options::default() });
     let (first, _second) = (rig.brain(1).await, rig.brain(2).await);
+    let token = rig.open(3, ShimRole::Brain);
     let mut third = rig.inside(3).await;
+    third.hello(&token, ShimRole::Brain).await;
     assert_eq!(third.next().await, None, "no room");
     let _owner = rig.owner().await;
     drop(first);
     sleep(SETTLE).await;
-    let _in_its_place = rig.brain(3).await;
+    let _in_its_place = rig.shim(3, &token, ShimRole::Brain).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn silent_callers_make_room_for_the_next_and_never_take_an_admitted_one_s() {
+    let limits = Limits { silent: 3, connections: 2, ..Limits::default() };
+    let rig = rig(Options { limits, ..Options::default() });
+    let mut brain = rig.brain(1).await;
+    let since = Instant::now();
+    let mut silent = Vec::new();
+    for _ in 0..4 {
+        silent.push(rig.inside(9).await);
+    }
+    assert_eq!(silent[0].next().await, None, "the one silent the longest");
+    assert!(since.elapsed() < limits.hello_within, "at once");
+    assert!(silent[1].is_quiet().await, "the rest have their time");
+    let mut late = rig.brain(2).await;
+    assert_eq!(silent[1].next().await, None, "gone for the newcomer");
+    assert!(brain.is_quiet().await && late.is_quiet().await, "the admitted stay");
 }
 
 #[tokio::test(start_paused = true)]
@@ -619,8 +713,10 @@ async fn shutting_down_ends_every_connection_and_the_server() {
             drop(rig.effects);
         }
         timeout(PATIENCE, rig.task).await.expect("it did not stop").unwrap().unwrap();
+        let since = Instant::now();
         for shim in [&mut brain, &mut owner, &mut silent] {
             assert_eq!(shim.next().await, None);
         }
+        assert!(since.elapsed() < Limits::default().hello_within, "with the server, not later");
     }
 }
