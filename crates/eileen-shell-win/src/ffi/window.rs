@@ -15,8 +15,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EndMenu, GUI_INMENUMODE,
     GUI_POPUPMENUMODE, GUITHREADINFO, GetGUIThreadInfo, GetMessageTime, GetMessageW, HWND_MESSAGE,
     ISMEX_NOSEND, InSendMessageEx, KillTimer, MSG, PM_REMOVE, PeekMessageW, PostMessageW,
-    PostQuitMessage, RegisterClassW, SetTimer, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_INPUT,
-    WM_TIMER, WNDCLASSW,
+    PostQuitMessage, RegisterClassW, SetTimer, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_HOTKEY,
+    WM_INPUT, WM_TIMER, WNDCLASSW,
 };
 use windows::core::{PCWSTR, w};
 
@@ -39,10 +39,10 @@ const RETRY_TIMER: usize = 1;
 /// What the window saw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Seen {
-    /// A mouse button went down or up at message time `at`.
-    Button {
-        /// Whether Raw Input named a device for it.
-        from_device: bool,
+    /// A mouse button or a key of the registered chord went down or up.
+    Edge {
+        /// Which, and whether Raw Input named a device for it.
+        edge: raw_input::Edge,
         /// Its message time.
         at: u32,
     },
@@ -210,8 +210,14 @@ pub(crate) fn drain_input(window: WindowRef) {
 extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_INPUT => {
-            if let Some(from_device) = raw_input::read_button(lparam) {
-                crate::tray::on_seen(Seen::Button { from_device, at: message_time() });
+            if let Some(edge) = raw_input::read(lparam, crate::tray::watched_chord()) {
+                crate::tray::on_seen(Seen::Edge { edge, at: message_time() });
+            }
+        }
+        // Windows gives its own hotkeys negative ids, and ours fit an i32.
+        WM_HOTKEY => {
+            if let Ok(os_id) = i32::try_from(wparam.0) {
+                crate::tray::on_hotkey(os_id);
             }
         }
         WM_WAKE => crate::tray::on_seen(Seen::Wake),
@@ -237,10 +243,19 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
-/// What the tests do to the tray's window as another process could.
+/// What the tests do to the shell as another process could: post to its windows, inject keys
+/// and own a hotkey.
 #[cfg(test)]
 pub(crate) mod outsider {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use eileen_platform::InputEvent;
+    use eileen_platform::chord::Chord;
     use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
+        RegisterHotKey, SendInput, UnregisterHotKey, VIRTUAL_KEY,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
         FindWindowExW, GetWindowThreadProcessId, PostMessageW, WM_COMMAND,
     };
@@ -273,5 +288,62 @@ pub(crate) mod outsider {
             }
             last = Some(window);
         }
+    }
+
+    static COUNTS_AS_A_DEVICE: AtomicBool = AtomicBool::new(false);
+
+    /// From now on this process reads injected input as if a device had made it. No test has a
+    /// hand on a keyboard; this lets one check everything else on the way from a key press to
+    /// the sink, the order and the times of Windows' messages above all.
+    pub(crate) fn count_as_a_device() {
+        COUNTS_AS_A_DEVICE.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn counts_as_a_device() -> bool {
+        COUNTS_AS_A_DEVICE.load(Ordering::Acquire)
+    }
+
+    /// A hotkey the calling thread owns, as another app would, given back on drop.
+    pub(crate) struct Owned;
+
+    impl Owned {
+        const ID: i32 = 7;
+
+        /// `None` when the chord is taken.
+        pub(crate) fn new(chord: Chord) -> Option<Self> {
+            let (held, key) = super::super::hotkey::as_windows_has_it(chord);
+            // SAFETY: with no window the hotkey belongs to the calling thread, and the call
+            // takes no pointer.
+            unsafe { RegisterHotKey(None, Self::ID, held, key) }.ok().map(|()| Self)
+        }
+    }
+
+    impl Drop for Owned {
+        fn drop(&mut self) {
+            // SAFETY: the hotkey belongs to this thread, and the call takes no pointer.
+            let _given_back = unsafe { UnregisterHotKey(None, Self::ID) };
+        }
+    }
+
+    /// Injects a press of `chord`, and says whether Windows took every key.
+    pub(crate) fn press(chord: Chord) -> bool {
+        let inputs: Vec<INPUT> = chord
+            .events()
+            .into_iter()
+            .filter_map(|event| {
+                let InputEvent::Key { key, down } = event else { return None };
+                let ki = KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(key.0),
+                    dwFlags: if down { KEYBD_EVENT_FLAGS(0) } else { KEYEVENTF_KEYUP },
+                    ..Default::default()
+                };
+                Some(INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki } })
+            })
+            .collect();
+        let size = i32::try_from(size_of::<INPUT>()).expect("the size of an INPUT");
+        // SAFETY: the slice holds whole INPUTs whose `ki` matches their type, and lives across
+        // the call; the size is one INPUT's.
+        let taken = unsafe { SendInput(&inputs, size) };
+        usize::try_from(taken).is_ok_and(|taken| taken == inputs.len())
     }
 }

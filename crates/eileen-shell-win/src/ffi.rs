@@ -1,11 +1,13 @@
 //! The crate's only unsafe code: the Win32 calls behind `WinPathProbe`, and in modules of their
-//! own the zone reader's ([`zone`]) and the shell thread's ([`window`], [`raw_input`]). Every
+//! own the zone reader's ([`zone`]) and the shell thread's ([`window`], [`raw_input`],
+//! [`hotkey`]). Every
 //! function here is safe to call; each unsafe block holds one operation and says why its
 //! preconditions hold.
 //!
 //! None of these functions checks a path's form: the caller passes only paths
 //! `eileen_platform::path_allow_listed` accepts to anything that opens a file.
 
+pub(crate) mod hotkey;
 pub(crate) mod raw_input;
 pub(crate) mod window;
 pub(crate) mod zone;

@@ -9,12 +9,10 @@
 
 use eileen_contracts::core_io::UserInput;
 
+use crate::edges::Edges;
+
 /// The id of the tray item whose click mutes or unmutes (`TrayItem::id`).
 pub const MUTE_ITEM: &str = "mute";
-
-/// How long before a menu command a device's button edge still vouches for it, in
-/// milliseconds: the bound section 2.9 gives the hotkey chords.
-pub(crate) const VOUCH_MS: u32 = 50;
 
 /// Raw Input's button flags for the five buttons going down or up. The wheel bits are left
 /// out: turning the wheel selects nothing.
@@ -25,20 +23,14 @@ pub(crate) const fn is_button_edge(button_flags: u16) -> bool {
     button_flags & BUTTON_EDGES != 0
 }
 
-/// How many of a device's latest button edges are kept: a click's down and up, and room for an
-/// edge that was handled after the command it would otherwise hide.
-const EDGES_KEPT: usize = 4;
-
-/// Whether the tray's menu is open, and the latest button edges a device made on it. Each is a
-/// time and nothing else: no button, no position (check 25).
+/// Whether the tray's menu is open, and the latest button edges a device made on it.
 #[derive(Debug, Default)]
 pub(crate) struct Clicks {
     /// From a click on the icon until a menu command or [`Self::menu_closed`]. Another process
     /// can post a menu command at any time, so without a menu that was open nothing vouches for
     /// one, however fresh the user's last click in some other app is.
     menu_open: bool,
-    /// Message times in the wrapping milliseconds of `GetMessageTime`, newest first.
-    device_edges: [Option<u32>; EDGES_KEPT],
+    device_edges: Edges,
 }
 
 impl Clicks {
@@ -46,10 +38,7 @@ impl Clicks {
     /// injected, and one with no menu open belongs to something else; neither leaves a trace.
     pub(crate) const fn button_edge(&mut self, from_device: bool, at: u32) {
         if from_device && self.menu_open {
-            self.device_edges.rotate_right(1);
-            if let Some(newest) = self.device_edges.first_mut() {
-                *newest = Some(at);
-            }
+            self.device_edges.note(at);
         }
     }
 
@@ -58,13 +47,13 @@ impl Clicks {
     /// a selection injected right after a real click opened the menu cannot ride on it.
     pub(crate) const fn menu_opened(&mut self) {
         self.menu_open = true;
-        self.device_edges = [None; EDGES_KEPT];
+        self.device_edges.clear();
     }
 
     /// The menu was found closed with no command from it: the user dismissed it.
     pub(crate) const fn menu_closed(&mut self) {
         self.menu_open = false;
-        self.device_edges = [None; EDGES_KEPT];
+        self.device_edges.clear();
     }
 
     /// What a click on the tray item `item`, whose command has message time `at`, asks of
@@ -76,7 +65,7 @@ impl Clicks {
     /// taken from the queue, so `at` is then the time of whatever message came before it,
     /// which may be the device's own edge.
     pub(crate) fn menu_click(&mut self, item: &str, at: u32, sent: bool) -> Option<UserInput> {
-        let physical = !sent && self.device_edges.iter().flatten().any(|&edge| vouches(edge, at));
+        let physical = self.device_edges.vouch(at) && !sent;
         self.menu_closed();
         if item != MUTE_ITEM {
             return None;
@@ -85,18 +74,12 @@ impl Clicks {
     }
 }
 
-/// Whether an edge at `edge` came within [`VOUCH_MS`] before a command at `at`. The times
-/// wrap every 49.7 days, so the age is taken by wrapping subtraction; an edge stamped after
-/// the command gives a huge age and does not vouch.
-const fn vouches(edge: u32, at: u32) -> bool {
-    at.wrapping_sub(edge) <= VOUCH_MS
-}
-
 #[cfg(test)]
 mod tests {
     use eileen_contracts::core_io::UserInput;
 
-    use super::{Clicks, MUTE_ITEM, VOUCH_MS, is_button_edge};
+    use super::{Clicks, MUTE_ITEM, is_button_edge};
+    use crate::edges::VOUCH_MS;
 
     /// With the menu open, as a click on the icon leaves it.
     fn opened() -> Clicks {
