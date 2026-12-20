@@ -96,7 +96,8 @@
 //!   name longer than 85 bytes can fail at `bind` with `ENAMETOOLONG`.
 //! - On Linux a server whose `XDG_RUNTIME_DIR` is not `/run/user/<euid>`, as
 //!   `/mnt/wslg/runtime-dir` under Windows' WSL, and a client started without the variable look
-//!   in different folders: the client gets [`IpcError::NoServer`] however often it retries, so
+//!   in different folders: however often it retries, the client gets [`IpcError::NoServer`]
+//!   where `/run/user/<euid>` exists, and [`IpcError::Os`] (`open`) where it does not, so
 //!   whoever starts a client of such a server hands it the variable.
 //! - On Linux [`Peer::open`] opens a process by its number, as `SO_PEERCRED` gives it at the
 //!   client's connect, so one that took the number between the connect and `since`, or in the
@@ -358,8 +359,9 @@ impl PipeConn {
     /// the one that made the pipe: check [`PipeConn::server_pid`] before sending anything.
     ///
     /// On Linux it connects to `<name>` in the folder `bind` uses and refuses a folder that is
-    /// not the user's alone; a missing folder or a socket file nothing listens on is
-    /// [`IpcError::NoServer`], and a full backlog is [`IpcError::Busy`].
+    /// not the user's alone; a missing `eileen` folder or socket file, or a socket file nothing
+    /// listens on, is [`IpcError::NoServer`], a missing runtime folder [`IpcError::Os`]
+    /// (`open`), and a full backlog [`IpcError::Busy`].
     pub fn connect(name: &str) -> Result<Self, IpcError> {
         sys::Conn::connect(name).map(|inner| Self { inner })
     }

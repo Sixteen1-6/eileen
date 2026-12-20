@@ -97,7 +97,7 @@ pub(crate) fn runtime_dir() -> PathBuf {
 /// `/run/user` that only root can write, so no other user can make it first. Never a shared
 /// folder such as `/tmp`, where another user could. [`Folder::open`] checks Eileen's folder in
 /// it either way, so one that is not the user's alone is refused, and a missing runtime folder
-/// fails closed: `bind` answers [`IpcError::Os`] (`open`) and `connect` [`IpcError::NoServer`].
+/// fails closed: `bind` and `connect` answer [`IpcError::Os`] (`open`).
 fn runtime_dir_of(value: Option<&OsStr>, euid: u32) -> PathBuf {
     match value.map(Path::new) {
         Some(dir) if dir.is_absolute() => dir.to_path_buf(),
@@ -394,15 +394,17 @@ impl Conn {
         Self::connect_in(&runtime_dir(), name)
     }
 
-    /// [`Conn::connect`] to a socket in `runtime_dir`'s `eileen` folder. A missing folder, a
-    /// missing file and a socket nothing listens on are [`IpcError::NoServer`]; a full backlog
-    /// is [`IpcError::Busy`]. A folder that is not the user's alone is refused as it is at
-    /// `bind`, so no client reaches a socket another user could have made.
+    /// [`Conn::connect`] to a socket in `runtime_dir`'s `eileen` folder. A missing `eileen`
+    /// folder, a missing file and a socket nothing listens on are [`IpcError::NoServer`], as a
+    /// core that has not started yet leaves them; a missing `runtime_dir` is [`IpcError::Os`]
+    /// (`open`), as at `bind`, since no server can be there; a full backlog is
+    /// [`IpcError::Busy`]. A folder that is not the user's alone is refused as it is at `bind`,
+    /// so no client reaches a socket another user could have made.
     pub(super) fn connect_in(runtime_dir: &Path, name: &str) -> Result<Self, IpcError> {
         ready(name)?;
         let no_server = || IpcError::NoServer { name: name.to_owned() };
         let folder = match Folder::open(runtime_dir, false) {
-            Err(IpcError::Os { call: "open" | "openat", source })
+            Err(IpcError::Os { call: "openat", source })
                 if source.kind() == io::ErrorKind::NotFound =>
             {
                 return Err(no_server());
