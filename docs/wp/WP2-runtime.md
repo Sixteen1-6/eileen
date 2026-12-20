@@ -268,6 +268,29 @@ Every pull request also meets the rules section 6.1 sets for every package.
   registry under its key, so the counts follow the children, and the memory limit is not
   applied yet. process-wrap's `job-object` feature is no longer used; dropping it from the
   root manifest's feature list is a separate amendment.
+- `wp2/shell-local-time` (feature, W1 order item 6): the zone reader,
+  `eileen_shell_win::zone::local_offsets(year)`. It names the system's zone with
+  `GetDynamicTimeZoneInformation`, reads `GetTimeZoneInformationForYear` for the year before and the
+  two after, since a local year's rules start and end up to a day away from the UTC year, and
+  returns the offset in force just before 00:00 UTC on January 1 of `year`, with each change until
+  the same instant two years later, as (`WallTime`, minutes east of UTC) pairs in order, one per
+  instant and none that changes nothing. The caller passes the year of its clock's wall time, so the
+  reader reads no clock. When the zone's dynamic rules are disabled, it uses the one fixed rule
+  Windows keeps for every year, as Windows' own documentation of `DynamicDaylightTimeDisabled` says;
+  with "Adjust for daylight saving time automatically" off that rule has no change dates, so there
+  are no changes, as section 3.3.3 asks. Rules that name no real date, only one of the two, a date
+  of one given year (which only an old tool that sets its own rules writes) or an offset over a day
+  are a typed `ZoneError`, for the caller's warning and UTC. The pure conversion is tested over the
+  rules of New York, London, Sydney, Lord Howe, fixed zones, a bias change at the new year and
+  malformed rules; Windows tests check every zone the PC has, for 2007, 2026 and 2027, against
+  Windows' own `SystemTimeToTzSpecificLocalTimeEx` every third day and on both sides of each change.
+  With daylight time off they check it against `SystemTimeToTzSpecificLocalTime` and the fixed rule,
+  because the other call still applies the registry's daylight time to a zone marked disabled. They
+  found that a year's rules take over when the clock, still on the year before's offset, reaches
+  midnight: Windows' Morocco rules end 2025 on UTC+1 and start 2026 on UTC+0, so Windows reads the
+  last hour of 2025 in UTC as UTC+0, and the reader does too. There is no composition root that
+  builds a `CoreConfig` yet, so the call from `eileen-cli` and its conversion to `LocalTime` land
+  with `wp2/s1-live`.
 - `wp2/hook-endpoint`, first part (feature, W1 order item 9): `eileen_runtime::sessions`, the
   session registry. `Sessions::open` mints a session's hook and shim tokens (32 bytes from
   `getrandom` through a `TokenSource`, as 64 lowercase hex digits) and registers them under its
@@ -854,6 +877,19 @@ Every pull request also meets the rules section 6.1 sets for every package.
     with `write_user_only` in `wp2/supervisor-callers`, which item 4 names.
   - No trace event: the module returns `IpcError` and the runtime logs and raises the
     incident, so `eileen-trace` gains no name here.
+- The zone reader (`wp2/shell-local-time`), after reading how two libraries read a Windows zone:
+  - **Read.** chrono's
+    ([windows.rs](https://github.com/chronotope/chrono/blob/e7742ad343abc486d11655b2b8e1a6520e6e82ec/src/offset/local/windows.rs),
+    MIT or Apache-2.0) and jiff's
+    ([windows/mod.rs](https://github.com/BurntSushi/jiff/blob/86884adbdca23736c980aaf517ee9b7225ee2a74/crates/jiff/src/tz/system/windows/mod.rs),
+    Unlicense or MIT). Ideas only; no code was copied.
+  - **Taken.** From chrono: ask Windows for each year's rules, and check the result against
+    Windows' own conversion.
+  - **Better here.** chrono picks the rules by the UTC year, which its own comment calls
+    "technically wrong", so it can be an hour off around the new year where a zone's rules
+    change; this reader gives each local year its own rules. chrono checks the PC's one zone, this
+    one every zone Windows has. jiff maps the zone's name to a table built into the program, which
+    ages between releases; Windows' own rules arrive with its updates.
 - The bus (`wp2/driver-loop`), where BUILD.md leaves the shape open:
   - It is tokio's broadcast channel through `eileen_rt::channel::broadcast`, which WP0 built
     for it. `bus::CAPACITY` is 1,024 events, the input queue's number, since the plan names
