@@ -72,9 +72,9 @@ impl Clicks {
     /// other than the mute item ask nothing yet.
     ///
     /// Any menu command closes the menu and spends the edges, so one physical click cannot
-    /// carry a second, injected one. A command another thread `sent` never vouches: a sent message is not
-    /// taken from the queue, so `at` is then the time of whatever message came before it,
-    /// which may be the device's own edge.
+    /// carry a second, injected one. A command another thread `sent` never vouches: a sent
+    /// message is not taken from the queue, so `at` is then the time of whatever message came
+    /// before it, which may be the device's own edge.
     pub(crate) fn menu_click(&mut self, item: &str, at: u32, sent: bool) -> Option<UserInput> {
         let physical = !sent && self.device_edges.iter().flatten().any(|&edge| vouches(edge, at));
         self.menu_closed();
