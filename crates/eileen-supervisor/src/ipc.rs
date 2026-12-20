@@ -15,8 +15,8 @@
 //! that grants only the current user. The DACL belongs to the pipe, so every later instance has
 //! it. That keeps another process from holding the name before the core starts, and nothing
 //! more: the user cannot be denied the right to add instances, so any process of the user can
-//! add one later and catch a client. Every client therefore reads [`PipeConn::server_pid`] and
-//! checks that process before it sends anything.
+//! add one later and catch a client. Every client therefore asks for the [`ServerFacts`] and checks
+//! that process before it sends anything.
 //!
 //! On Linux the folder is made with mode 0700, and its owner and mode are checked at every
 //! `bind` and `connect`, which keeps other users' processes from every socket and from a folder
@@ -116,6 +116,7 @@ mod jobs;
 pub(crate) mod linux;
 #[cfg(not(any(windows, target_os = "linux")))]
 mod other;
+mod server;
 #[cfg(windows)]
 mod win;
 
@@ -130,6 +131,7 @@ pub(crate) use jobs::JobEntry;
 #[cfg(target_os = "linux")]
 pub(crate) use jobs::Leader;
 pub use jobs::{JobKey, Jobs, PeerFacts};
+pub use server::ServerFacts;
 
 /// The longest pipe name [`PipeServer::bind`] and [`PipeConn::connect`] take, in bytes. Windows
 /// allows 256 characters for the whole path; Eileen's names are a fixed word and an id. On Linux
