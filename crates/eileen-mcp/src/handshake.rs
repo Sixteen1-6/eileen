@@ -3,6 +3,7 @@
 //! the tools capability and `ping` an empty result. Notifications get no answer. The
 //! [`bridge`](crate::bridge) answers `tools/list` and `tools/call`.
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 /// The MCP server name Claude sees, as `mcp__eileen__<tool>`.
@@ -21,11 +22,24 @@ const METHOD_NOT_FOUND: i64 = -32_601;
 /// JSON-RPC's code for a request whose parameters make no sense.
 pub(crate) const INVALID_PARAMS: i64 = -32_602;
 
-/// Reads one line from the client: the message, or the error reply a line that is not one gets.
+/// The id of a line that is JSON and yet no message this reads: one with half a surrogate pair
+/// in a string, or nested too deeply. Skipping the rest of it checks neither.
+#[derive(Deserialize)]
+struct OnlyId {
+    id: Value,
+}
+
+/// Reads one line from the client: the message, or the error reply a line that is not one gets,
+/// under its id whenever it has one, so the client's request does not wait for ever.
 /// A message has a method, or is a response, and its id, if any, is a string, a number or null.
 pub(crate) fn read(line: &str) -> Result<Value, String> {
     let Ok(message) = serde_json::from_str::<Value>(line) else {
-        return Err(failure(&Value::Null, PARSE_ERROR, "parse error"));
+        return Err(match serde_json::from_str(line) {
+            Ok(OnlyId { id }) if id.is_string() || id.is_number() => {
+                failure(&id, INVALID_REQUEST, "text that is not Unicode, or nested too deeply")
+            }
+            _ => failure(&Value::Null, PARSE_ERROR, "parse error"),
+        });
     };
     let has_method = message.get("method").is_some_and(Value::is_string);
     if !has_method && (message.get("result").is_some() || message.get("error").is_some()) {
@@ -128,6 +142,21 @@ mod tests {
         let initialized = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
         assert_eq!(answer(initialized), None, "a notification");
         assert_eq!(answer(r#"{"jsonrpc":"2.0","id":3,"result":{}}"#), None, "a response");
+    }
+
+    #[test]
+    fn json_that_cannot_be_read_is_refused_under_its_own_id() {
+        let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+        for args in [r#""\ud83d""#, &deep] {
+            let reply = reply(&format!(
+                r#"{{"jsonrpc":"2.0","method":"tools/call","params":{{"of":{args}}},"id":7}}"#
+            ));
+            assert_eq!(reply["id"], 7, "{args}");
+            assert_eq!(reply["error"]["code"], -32_600, "{args}");
+        }
+        let reply = reply(r#"{"id":[],"params":"\ud83d"}"#);
+        assert_eq!(reply["error"]["code"], -32_700, "an id no request can have");
+        assert!(reply["id"].is_null(), "{reply}");
     }
 
     #[test]

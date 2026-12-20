@@ -32,6 +32,7 @@
 //! - Every request gets one reply within its bound, whatever the pipe does, and no call is sent
 //!   twice (`bridge::tests::calls_wait_for_the_pipe_in_order_then_give_up`,
 //!   `bridge::tests::a_lost_pipe_answers_what_was_sent_and_never_sends_it_again`,
+//!   `bridge::tests::a_sent_call_has_its_tool_s_time_and_the_grace_then_is_given_up`,
 //!   `it::fuzz_corpus`).
 //! - A pipe line longer than its bound is refused before its end arrives, the bound is small
 //!   until the caller is checked, and no error quotes a line
