@@ -159,6 +159,26 @@ fn a_closed_session_s_tokens_open_nothing_and_it_can_open_again() {
     assert_eq!(sessions.hook_role(ws(1), hook.token.expose()), None, "the old one stays dead");
 }
 
+#[tokio::test(start_paused = true)]
+async fn waiting_for_a_session_to_close_ends_with_that_session_only() {
+    use std::time::Duration;
+    use tokio::time::timeout;
+
+    let sessions = registry();
+    let first = sessions.open(ws(1), ShimRole::Brain, Grounds::default()).unwrap().1.token;
+    let _second = sessions.open(ws(2), ShimRole::Brain, Grounds::default()).unwrap();
+    let waiting = sessions.shim_closed(first.expose());
+    tokio::pin!(waiting);
+    let brief = Duration::from_secs(1);
+    assert!(timeout(brief, &mut waiting).await.is_err(), "while it is open");
+    sessions.close(ws(2));
+    assert!(timeout(brief, &mut waiting).await.is_err(), "when another closes");
+    sessions.close(ws(1));
+    let _again = sessions.open(ws(1), ShimRole::Brain, Grounds::default()).unwrap();
+    assert!(timeout(brief, &mut waiting).await.is_ok(), "even opened again under a new token");
+    assert!(timeout(brief, sessions.shim_closed("0")).await.is_ok(), "a token nobody holds");
+}
+
 #[test]
 fn a_failed_generator_registers_nothing() {
     let sessions = Sessions::new(47_615, PIPE.to_owned(), Arc::new(Broken));
