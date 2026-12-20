@@ -908,6 +908,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
     are heard side by side, a silent one is closed after 5 s, and one gets in only with the token
     of the process that was started last, from that process's job, running Eileen's own
     `eileen-speech`.
+  - **What a program of the same user can still do.** Get in the way, not in: it can fill the 8
+    silent places until the real process is turned out before its `Hello`, or, with the token,
+    which it can read from that process's environment, hold the 4 checks. It could as well kill
+    `eileen-speech`. The core then restarts the process with its usual backoff, and the log tells
+    each kind of refusal once a minute.
   - **A token for each process.** BUILD.md section 6.4 says one token a session. A fresh one at
     each start is stricter and costs nothing: a process the core has given up on can no longer
     come back as its successor.

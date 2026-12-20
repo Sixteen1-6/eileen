@@ -14,6 +14,7 @@
 //! replaced.
 
 use std::future::Future;
+use std::mem::Discriminant;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -29,12 +30,14 @@ use tokio::sync::{Notify, Semaphore, watch};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
+use crate::pipes::refusals::Refusals;
 use crate::pipes::{self, Entrance, Image, Listener, Stream};
 use crate::sessions::TokenSource;
 
 mod door;
 mod process;
 
+use door::Refused;
 use process::Running;
 pub use process::{Launch, OsLaunch, Process};
 
@@ -103,20 +106,22 @@ pub fn new(pipe: Box<dyn Listener>, setup: Setup) -> (Sidecars, Connections) {
         state: Mutex::default(),
         changed: watch::Sender::new(()),
         owing: Notify::new(),
+        refusals: Refusals::default(),
     });
-    (Sidecars { pipe, shared: Arc::clone(&shared) }, Connections(shared))
+    (Sidecars { pipe, closing: Closing(Arc::clone(&shared)) }, Connections(shared))
 }
 
 /// The sidecars as a component: it claims [`EffectFamily::Sidecar`], and runs the speech process.
 /// No other sidecar has a client yet.
 pub struct Sidecars {
     pipe: Box<dyn Listener>,
-    shared: Arc<Shared>,
+    /// From the start, so the audio side's wait ends even if the component never runs.
+    closing: Closing,
 }
 
 impl std::fmt::Debug for Sidecars {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Sidecars").field("setup", &self.shared.setup).finish_non_exhaustive()
+        f.debug_struct("Sidecars").field("setup", &self.closing.0.setup).finish_non_exhaustive()
     }
 }
 
@@ -165,6 +170,7 @@ struct Shared {
     /// A place for each caller being checked, a check that ran out of time included until the
     /// OS lets it end.
     checks: Arc<Semaphore>,
+    refusals: Refusals<Discriminant<Refused>>,
 }
 
 #[derive(Default)]
@@ -177,8 +183,8 @@ struct State {
     waiting: Option<Box<dyn Stream>>,
     /// Where the core's inputs go, once the component has started.
     inputs: Option<Box<dyn InputSink>>,
-    /// Inputs the core's queue refused, oldest first: at most a `Ready` and an `Exited` for each
-    /// time the core asked for a process.
+    /// Inputs about the process there is that the core's queue refused, oldest first: at most its
+    /// `Ready` and its `Exited`.
     owed: Vec<Input>,
     closed: bool,
 }
@@ -191,8 +197,9 @@ struct Expected {
 }
 
 impl State {
-    /// The waiting connection, for the audio side. Its process is reported ready first, so
-    /// nothing the audio side says of it can reach the core before that.
+    /// The waiting connection, for the audio side. Its process is reported ready first, so the
+    /// core hears of it before anything the audio side says, unless its queue is full just then:
+    /// the core leaves alone a heartbeat that comes before its `Ready`.
     fn hand_over(&mut self, owing: &Notify) -> Option<Box<dyn Stream>> {
         let stream = self.waiting.take()?;
         if let Some(expected) = &mut self.expected
@@ -326,10 +333,10 @@ impl Component for Sidecars {
 
 impl Sidecars {
     async fn run(self, ctx: ComponentCtx) -> Result<(), ComponentError> {
-        let Self { pipe, shared } = self;
+        let Self { pipe, closing } = self;
+        let shared = Arc::clone(&closing.0);
         let ComponentCtx { inputs, mut effects, shutdown, .. } = ctx;
         shared.state().inputs = Some(inputs);
-        let closing = Closing(Arc::clone(&shared));
         let (stop, stopped) = watch::channel(false);
         let door = eileen_rt::task::spawn("speech.accept", {
             let silent = shared.setup.limits.silent;
@@ -388,6 +395,9 @@ impl Processes {
     /// Starts a process, in place of any there is.
     fn start(&mut self, shared: &Shared) {
         self.replaced.retain(|task| !task.is_finished());
+        // The core asked for this one without waiting for what it is still owed about the last,
+        // and would take that for news of this one.
+        shared.state().owed.clear();
         if let Some(mut old) = self.current.take() {
             tracing::warn!("a speech process was still there when another was asked for");
             old.kill();

@@ -56,6 +56,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::timeout;
 
 use super::{Claim, claim, owner_claim, shim_caller};
+use crate::pipes::refusals::Refusals;
 use crate::pipes::{self, Entrance, Image, Incoming, Listener, Spoke, Stream};
 use crate::sessions::{Sessions, TOKEN_BYTES, TokenSource};
 
@@ -63,7 +64,7 @@ mod doors;
 mod ended;
 
 pub use doors::Pipes;
-use ended::{Ended, Refusals};
+use ended::{Ended, Kind};
 
 /// The name the server runs under, and claims `ToolReply` with.
 pub const NAME: &str = "dispatcher";
@@ -211,7 +212,7 @@ struct Shared {
     /// The claim of every caller being checked now, a check that ran out of time included until
     /// the OS lets it end.
     checks: Arc<Mutex<Vec<Claim>>>,
-    refusals: Refusals,
+    refusals: Refusals<Kind>,
 }
 
 /// The admitted connections, by the number the core knows each under.
@@ -303,8 +304,11 @@ async fn accept(
 ) {
     let Limits { silent, connections, .. } = shared.setup.limits;
     let room = Arc::new(Semaphore::new(connections));
-    let entrance =
-        Entrance { what: "accepting on a dispatcher pipe", task: "dispatcher.conn", silent };
+    let what = match door {
+        Door::Sessions => "accepting on the sessions' dispatcher pipe",
+        Door::Owner => "accepting on the owner's dispatcher pipe",
+    };
+    let entrance = Entrance { what, task: "dispatcher.conn", silent };
     let one = move |incoming, spoke| {
         let shared = Arc::clone(&shared);
         let gate = Gate { door, room: Arc::clone(&room), spoke };
@@ -400,7 +404,7 @@ impl Shared {
     fn refused(&self, door: Door, claim: Option<Claim>, why: &Ended) {
         if matches!(why, Ended::NoHello | Ended::Left | Ended::Closed) {
             tracing::debug!(?door, ?claim, %why, "a dispatcher connection ended");
-        } else if let Some(untold) = self.refusals.tell(why) {
+        } else if let Some(untold) = self.refusals.tell(why.kind()) {
             tracing::warn!(?door, ?claim, %why, untold, "a dispatcher connection was refused");
         }
     }

@@ -27,17 +27,17 @@ const HANG: Duration = Duration::from_secs(20);
 /// Set for the copy that runs as the core.
 const CORE: &str = "EILEEN_SPEECH_TEST_CORE";
 
-/// Runs the test `entry` in a copy of this binary, where Linux's sockets go in a folder of the
+/// Runs the test `core_of_one_that_<what>` in a copy of this binary, where Linux's sockets go in a folder of the
 /// user's own, and expects it to pass.
-async fn as_the_core(entry: &str) {
+async fn as_the_core_of_one_that(what: &str) {
     // Short, since a Linux socket's path under it holds 108 bytes.
-    let dir = temp_dir().join(format!("e-speech-{}", id()));
+    let dir = temp_dir().join(format!("e-speech-{}-{what}", id()));
     let _left_by_a_crash = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     #[cfg(unix)]
     std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
     let spec = ChildSpec::new("test.core", current_exe().unwrap())
-        .args([entry, "--exact", "--nocapture"])
+        .args([&*format!("speech::tests::os::core_of_one_that_{what}"), "--exact", "--nocapture"])
         .envs([(CORE, "1".into()), ("XDG_RUNTIME_DIR", OsString::from(&dir))]);
     let mut child = spawn(&spec).unwrap();
     let mut said = String::new();
@@ -111,7 +111,7 @@ async fn speech_process() {
 
 #[tokio::test]
 async fn a_real_speech_process_connects_and_is_followed_to_its_end() {
-    as_the_core("speech::tests::os::core_of_one_that_connects").await;
+    as_the_core_of_one_that("connects").await;
 }
 
 #[tokio::test]
@@ -132,7 +132,7 @@ async fn core_of_one_that_connects() {
 
 #[tokio::test]
 async fn a_real_process_eileen_did_not_start_is_refused_with_the_right_token() {
-    as_the_core("speech::tests::os::core_of_one_that_stays").await;
+    as_the_core_of_one_that("stays").await;
 }
 
 /// The core itself plays the other process: the right program, with the right token, and outside

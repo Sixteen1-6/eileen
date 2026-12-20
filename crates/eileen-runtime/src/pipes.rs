@@ -1,5 +1,6 @@
 //! What the servers of Eileen's own pipes share, the dispatcher's two and the speech pipe: where
-//! their connections come from, the loop that accepts them, and the one executable each admits.
+//! their connections come from, the loop that accepts them, the one executable each admits, and
+//! how often a refusal is logged.
 //! Who may hold a connection stays each server's own decision.
 
 use std::fmt;
@@ -18,6 +19,7 @@ use crate::trouble::Trouble;
 
 #[cfg(test)]
 pub(crate) mod fakes;
+pub(crate) mod refusals;
 
 /// A connection's bytes, whatever carries them.
 pub trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
@@ -100,7 +102,7 @@ const ACCEPT_AGAIN: Duration = Duration::from_millis(100);
 /// What [`serve`] needs to know of a pipe beside its listener.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Entrance {
-    /// What it does, for the log when an accept fails.
+    /// What it does and on which pipe, for the log.
     pub(crate) what: &'static str,
     /// The name of each connection's task.
     pub(crate) task: &'static str,

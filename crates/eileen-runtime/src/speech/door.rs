@@ -1,6 +1,7 @@
 //! Who may hold the speech pipe (BUILD.md section 2.12): the process Eileen started last, and no
 //! other.
 
+use std::mem::discriminant;
 use std::sync::Arc;
 
 use eileen_contracts::connectors::SidecarId;
@@ -77,7 +78,11 @@ impl Shared {
             Err(why @ (Refused::NoHello | Refused::Left | Refused::Ended)) => {
                 tracing::debug!(%why, "a speech connection ended");
             }
-            Err(why) => tracing::warn!(%why, "a speech connection was refused"),
+            Err(why) => {
+                if let Some(untold) = self.refusals.tell(discriminant(&why)) {
+                    tracing::warn!(%why, untold, "a speech connection was refused");
+                }
+            }
         }
     }
 

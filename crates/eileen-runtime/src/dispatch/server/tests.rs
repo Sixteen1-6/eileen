@@ -29,12 +29,13 @@ use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStrea
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 
-use super::ended::{Ended, Refusals, TELL_AGAIN};
+use super::ended::Ended;
 use super::{Dispatcher, Limits, NAME, Origins, Pipes, Setup};
 use crate::dispatch::Refusal;
 use crate::driver::Shutdown;
 use crate::paths::place::Grounds;
 use crate::pipes::fakes::{Door, Inputs, Queue};
+use crate::pipes::refusals::{Refusals, TELL_AGAIN};
 use crate::pipes::{Image, Incoming};
 use crate::sessions::{OsRandom, Sessions, TokenSource};
 
@@ -562,16 +563,16 @@ async fn a_session_that_closes_during_the_check_is_not_welcomed() {
 async fn a_kind_of_refusal_is_told_once_a_minute_with_the_number_untold() {
     let refusals = Refusals::default();
     let token = Ended::Refused(Refusal::Token);
-    assert_eq!(refusals.tell(&token), Some(0));
+    assert_eq!(refusals.tell(token.kind()), Some(0));
     for _ in 0..1_000 {
-        assert_eq!(refusals.tell(&token), None);
+        assert_eq!(refusals.tell(token.kind()), None);
     }
-    assert_eq!(refusals.tell(&Ended::Refused(Refusal::Image)), Some(0), "another reason");
-    assert_eq!(refusals.tell(&Ended::Unchecked("a".to_owned())), Some(0), "another kind");
-    assert_eq!(refusals.tell(&Ended::Unchecked("b".to_owned())), None, "whatever its text");
+    assert_eq!(refusals.tell(Ended::Refused(Refusal::Image).kind()), Some(0), "another reason");
+    assert_eq!(refusals.tell(Ended::Unchecked("a".to_owned()).kind()), Some(0), "another kind");
+    assert_eq!(refusals.tell(Ended::Unchecked("b".to_owned()).kind()), None, "whatever its text");
     tokio::time::advance(TELL_AGAIN).await;
-    assert_eq!(refusals.tell(&token), Some(1_000));
-    assert_eq!(refusals.tell(&token), None);
+    assert_eq!(refusals.tell(token.kind()), Some(1_000));
+    assert_eq!(refusals.tell(token.kind()), None);
 }
 
 #[tokio::test(start_paused = true)]
