@@ -706,6 +706,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - Muting or a call during a reply puts its unheard part on the HUD ahead of any more text
   from the same reply. A newer answer shown while muted keeps the line even if the user
   unmutes before playback reports the stop. The unheard part stays available for "go on".
+- A clause that comes back ready with no samples has nothing to hear, and no `Drained` will come
+  for it, so the utterance ends with its last clause that has sound; a closed one with no sound at
+  all ends unheard, with its text on the HUD. Before `wp1/silent-clause` a reply whose last clause
+  was silent held the floor for good once the queue had run dry. Tests:
+  `turn::tests::a_clause_with_no_sound_never_holds_the_floor` and the two beside it.
 - While speech is down announcements wait in their bounded queue, as they do while muted,
   rather than going to the HUD; a reply goes to the HUD because the user is waiting for it.
 - Simulator invariant 8 bounds each restart to 1 to 60 s after the child went down (its kill or
