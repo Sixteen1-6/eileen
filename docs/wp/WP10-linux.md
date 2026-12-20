@@ -898,8 +898,11 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   Linux against Windows: 34 of the 67 counted trait methods answer on Linux against Windows' 7,
   with the counting rule and the rows where each OS leads. Point 28 of Findings for other
   packages narrows to real recognition and Kokoro's voice, since the speech process runs on
-  #603's stand-in on Linux as on Windows. The time zone lines say #584 settled the reader's
-  signature in Linux's shape, and Decisions to record takes D98. LINUX.md's section 7 says the
+  #603's stand-in on Linux as on Windows, and point 31 records that WP10's machine has no
+  `claude` Eileen can use, so an L2 run there first needs a native install. The time zone lines
+  say #584 settled the reader's signature in Linux's shape, with a `ZoneOffsets` of the same
+  shape in each crate, the dispatcher line says the runtime folder fallback does not cover
+  WSLg, and Decisions to record takes D98. LINUX.md's section 7 says the
   first live run's speech needs no models on Linux, and gains a status line of 2026-12-20 and
   an L3 rule: an upgrade restarts a running core, or tells the user to. Section 5's server
   check names `ServerFacts`. It advances none of BUILD.md 6.12's acceptance items; acceptance
@@ -1116,14 +1119,19 @@ WP10's work; each item says what it changes for Linux:
   does not hold, since its environment comes from an allowlist without it. So a brain's shim on
   Linux cannot reach the dispatcher, and a worker's can only if the claude CLI passes its own
   environment on, which is not measured. WP10's fix is in that Linux form, its own code under
-  D86: a fallback to the user's `/run/user/<uid>` (`wp10/ipc-runtime-dir-fallback`).
+  D86: a fallback to the user's `/run/user/<uid>` (`wp10/ipc-runtime-dir-fallback`). That
+  fallback covers only a session whose runtime folder is `/run/user/<uid>`, not WSLg's
+  `/mnt/wslg/runtime-dir` (measured on 2026-12-20 on WSL2 Ubuntu 24.04, where
+  `/run/user/1000` does not exist); the rest needs `mcp_config` to pass the core's folder to
+  the shim, through #512 or a WP3 amendment.
 - #584 (`wp2/shell-local-time`, as 562f730): Windows' zone reader,
   `eileen_shell_win::zone::local_offsets(year)`, in the shape the Linux reader already had
-  (#202): the same signature and the same `ZoneOffsets`, `initial_min` and `changes`, with a
-  `ZoneError` of each crate's own. So the signature the Linux reader was to follow is settled,
-  with no change to it. Neither reader is called: no composition root builds a `CoreConfig`
-  yet, and the call, with its conversion to `LocalTime`, lands with `wp2/s1-live` (WP2's
-  record), where the Linux root calls `eileen_shell_linux::zone::local_offsets` the same way.
+  (#202): the same signature and a `ZoneOffsets` of the same shape (`initial_min` and
+  `changes`), each crate's own like its `ZoneError`. So the signature the Linux reader was to
+  follow is settled, with no change to it. Neither reader is called: no composition root builds
+  a `CoreConfig` yet, and the call, with a conversion to `LocalTime` for each crate's struct,
+  lands with `wp2/s1-live` (WP2's record), where the Linux root calls
+  `eileen_shell_linux::zone::local_offsets` the same way.
 - #586 and #590 (`wp2/shell-tray` and `wp2/shell-hotkey`, as a2bcdb4 and f5f77d7): the tray and
   the mute hotkey on Windows, run by `WinShell::start(on_input)`, a sink of the shell's own and
   not a `ShellHost` method. The tray's mute item unmutes only when Raw Input saw a device click,
@@ -1607,9 +1615,10 @@ the user's later changes, on 2026-12-13. Still open:
   and #486). Those tests do not run the fuzz targets.
 - The local time zone (#202): `eileen-cli` does not call `zone::local_offsets` yet, so Linux
   keeps UTC with the start-up warning. #584 (`wp2/shell-local-time`) settled the signature in the
-  Linux reader's shape, `local_offsets(year)` answering the same `ZoneOffsets` on both OSes, and
-  wired neither reader: what remains is the composition root's call and its conversion to
-  `LocalTime`, which WP2's record puts in `wp2/s1-live`, with the same call on Linux.
+  Linux reader's shape, `local_offsets(year)` answering on both OSes a `ZoneOffsets` of the same
+  shape (`initial_min` and `changes`), each crate's own like its `ZoneError`, and wired neither
+  reader: what remains is the composition root's call and its conversion to `LocalTime` from
+  each crate's struct, which WP2's record puts in `wp2/s1-live`, with the same call on Linux.
 - The desktop lane (#83): tests that need input or a clipboard need a compositor with a seat; and
   the owner profile's `all()` filter takes the `linux_session` tests, so it must not run on a
   Linux desktop (it is harmless on the owner's Windows PC, where that binary is empty). Since
@@ -2736,7 +2745,11 @@ follow as a WP10 amendment.
     `%APPDATA%\npm` is on Windows, or a `NotFound` report that names the native installer as the
     Linux route; and the test's layout taken from a real Linux npm install. Until then the native
     installer's `~/.local/bin/claude` is the one Linux install found off `PATH`. To measure on a
-    desktop, with each install.
+    desktop, with each install. WP10's own machine (WSL2 Ubuntu 24.04) has no `claude` Eileen can
+    use, measured on 2026-12-20: none on `PATH` and no `~/.local/bin/claude`, only the desktop
+    app's managed copy under `~/.claude/remote/`, which #295's probe refuses as under a `.claude`
+    folder. So an L2 brain or job run there first needs a native install, a download that waits
+    for Ayham's approval.
 32. **Dictation's focus checks have no Linux source** (WP5, WP0). The owner's draft #240
     (`wp5/dictation-insertion`, at 5c2085d) checks focus again before each insertion attempt
     through `eileen-desktop`'s `Focus` (`insertion.rs`): `SecureDesktop` and `ExcludedWindow`
