@@ -199,6 +199,9 @@ names! {
     /// quote a path, so it goes in `pii.message`.
     COMPONENT_ENDED = "component.ended", Event, "core", parents: [Any], outlives: false,
         fields: ["component", "outcome", "pii.message"];
+    /// The time zone's rules could not be read at start, so "what time is it" speaks UTC until
+    /// the next start.
+    LOCAL_TIME_UNREAD = "local_time.unread", Event, "core", parents: [Any], outlives: false, fields: ["error"];
 }
 
 /// The row for `name`, if it is declared.

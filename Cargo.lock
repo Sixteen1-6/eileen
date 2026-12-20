@@ -887,6 +887,9 @@ dependencies = [
  "clap",
  "eileen-audio",
  "eileen-config",
+ "eileen-contracts",
+ "eileen-core",
+ "eileen-dictation",
  "eileen-fleet",
  "eileen-harness",
  "eileen-learn",
@@ -895,9 +898,13 @@ dependencies = [
  "eileen-runtime",
  "eileen-scenarios",
  "eileen-shell-win",
+ "eileen-skills",
+ "eileen-stdx",
  "eileen-supervisor",
+ "eileen-trace",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
