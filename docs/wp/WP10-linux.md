@@ -892,6 +892,22 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   (`eileen-apps-linux::thumbnail::tests::tumbler_thumbnails_must_match_to_the_microsecond`).
   This advances BUILD.md 6.12 acceptance 2 for `RecentSources`. The four cases that broke in
   #549's run 50410927007 remain unchecked without a thumbnailer until #549 runs with this fix.
+- `wp10/shell-chord-grammar` (refactor): `trigger_of_chord` reads a hotkey chord with
+  `eileen_platform::chord`'s grammar (#588), as the Windows shell and the desktop server do, in
+  place of a reader of its own that refused `ctrl+alt+enter`, `ctrl+,`, `cmdorctrl+m`,
+  `ctrl+KeyM` and `ctrl+alt+del`, and offered `7`, `shift+a`, `f5` and chords of any length. It
+  admits what the Windows shell's `hotkey::chord` admits, less its F12 rule: no chord whose key
+  is a modifier, generic or sided, and none without Ctrl, Alt or Super but an F-key with Shift.
+  Every key the grammar names but the modifiers has a keysym, the keypad, Num Lock, the media
+  keys and the US layout's punctuation among the new ones, and a key without one stays
+  `Invalid`. `register_hotkey` is unchanged and refuses such a chord before the holder hears of
+  it (`eileen-shell-linux::shortcuts::trigger::tests::every_chord_the_grammar_reads_gives_a_trigger_or_a_named_refusal`,
+  the table tests beside it, and
+  `eileen-shell-linux::it::shell_shortcuts::a_chord_the_portal_cannot_name_is_invalid`).
+  `eileen-platform`'s `chord.rs` and WP2's record still say the Linux shell has its own reader;
+  the pull request suggests their change. It advances BUILD.md 6.12 acceptance 3's mute piece
+  only in reading the mute hotkey's chord as the settings and the desktop server read it: the
+  default `ctrl+alt+m` gave the same trigger before.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
