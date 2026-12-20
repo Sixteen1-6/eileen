@@ -413,6 +413,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   handle and within the 50 ms, which needs a hand on a mouse. It is a manual check for
   `wp2/s1-live`'s run on the owner's PC (click Mute, then click it again: the second click must
   unmute).
+- `wp2/platform-chord` (refactor, before the mute hotkey of item 12): the key chord grammar moves
+  from `eileen-desktop` to `eileen_platform::chord`, unchanged. The desktop server refuses to press
+  Eileen's hotkeys, and the shell registers them; with a parser each, a spelling only one of them
+  reads would be a hotkey a worker can press. Both now read it with one.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (#178, merged).
@@ -444,8 +448,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
       with the `SessionEndpoints` implementation in `eileen-cli`.
 
   WP3's #159 (`ClaudeWorker`, merged) spawns sessions with no job key and refuses a memory
-  limit; its key, limit and the core's process id follow `wp2/supervisor-callers` in a WP3 pull
-  request.
+  limit; its key and limit follow `wp2/supervisor-callers` in a WP3 pull request, and the core's
+  process id came with `wp3/core-pid`.
 - `wp2/input-tap` (feature, W2) completes acceptance 16. `Driver::record_inputs` attaches the
   flight recorder's in-memory lane. The driver puts each stamped `InputRecord` there just before
   stepping the core, including timers and the input of a step that panics. The caller chooses
