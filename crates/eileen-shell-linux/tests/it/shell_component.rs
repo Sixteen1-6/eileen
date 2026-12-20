@@ -6,8 +6,9 @@
 //! one is held, a full queue drops toasts without holding the component; without a session bus
 //! the component takes every toast and runs until shutdown; at start it binds the mute hotkey
 //! and shows the tray, each without the other's service, and each one's mute reaches the core
-//! once, after a refusal too; and at shutdown, or once the source closes, it ends with `Ok`, its
-//! bridge's connection leaving the bus. The component runs inside the fakes' runtime or one of
+//! once, after a refusal too, while one never taken is offered on a timer until shutdown; and at
+//! shutdown, or once the source closes, it ends with `Ok`, its bridge's connection leaving the
+//! bus. The component runs inside the fakes' runtime or one of
 //! the test's own, on the test's thread or, while the test plays the desktop, on a thread of its
 //! own, in real time, since its own thread and the bridge's wait in real time.
 
@@ -16,7 +17,6 @@ use std::future::{Future, pending};
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -157,11 +157,11 @@ impl ShutdownSignal for Shutdown {
     }
 }
 
-/// The core's input queue as the component sees it: it counts every input offered, refuses the
-/// first `refusals` with `Backpressure`, and passes on what it takes.
+/// The core's input queue as the component sees it: it keeps when each input was offered,
+/// refuses the first `refusals` with `Backpressure`, and passes on what it takes.
 #[derive(Clone)]
 struct Inputs {
-    offered: Arc<AtomicUsize>,
+    offered: Arc<watch::Sender<Vec<Instant>>>,
     refusals: usize,
     taken: mpsc::Sender<Input>,
 }
@@ -170,18 +170,31 @@ impl Inputs {
     /// A queue that refuses the first `refusals` inputs, and what it takes.
     fn refusing(refusals: usize) -> (Self, mpsc::Receiver<Input>) {
         let (taken, received) = mpsc::channel(16);
-        (Self { offered: Arc::default(), refusals, taken }, received)
+        let offered = Arc::new(watch::Sender::new(Vec::new()));
+        (Self { offered, refusals, taken }, received)
     }
 
     /// How many inputs the component has offered, taken or not.
     fn count(&self) -> usize {
-        self.offered.load(Ordering::SeqCst)
+        self.offered.borrow().len()
+    }
+
+    /// When each of the first `offers` inputs was offered, once that many have been.
+    async fn offered(&self, offers: usize) -> Vec<Instant> {
+        let mut offered = self.offered.subscribe();
+        let times = offered.wait_for(|times| times.len() >= offers).await.unwrap();
+        times[..offers].to_vec()
     }
 }
 
 impl InputSink for Inputs {
     fn send(&self, input: Envelope<Input>) -> Result<(), Backpressure> {
-        if self.offered.fetch_add(1, Ordering::SeqCst) < self.refusals {
+        let mut before = 0;
+        self.offered.send_modify(|times| {
+            before = times.len();
+            times.push(Instant::now());
+        });
+        if before < self.refusals {
             return Err(Backpressure { capacity: 1 });
         }
         let _ignored = self.taken.try_send(input.body);
@@ -566,4 +579,35 @@ fn a_mute_the_core_refuses_is_offered_again_until_it_is_taken() {
     let (outcome, offered, more) = running.end();
     assert_eq!(outcome, Ok(()), "a full queue fails nothing");
     assert_eq!((offered, more), (2, vec![]), "refused once, then taken, and nothing else");
+}
+
+/// A queue that never takes the mute: the component offers it again only after each
+/// [`RETRY`]'s wait, goes on with its toasts meanwhile, and still ends at once at shutdown. A
+/// loop that offered again without a wait would never yield, so the toast and the shutdown would
+/// never be seen, and nextest would end the test.
+#[test]
+fn a_mute_the_core_always_refuses_is_offered_every_20_ms_until_shutdown() {
+    /// The component's wait between two offers.
+    const RETRY: Duration = Duration::from_millis(20);
+    let mut rig = Rig::new();
+    let mut registrations = rig.watcher();
+    let mut fakes = Fakes::new();
+    let mut asked = desktop_on(&rig.bus, &mut fakes);
+    let running = Running::start(config_on(&rig.bus, DEFAULT_DEADLINE), usize::MAX);
+    let Registration { service: item, .. } = rig.registered(&mut registrations);
+    let (_revision, root) = rig.layout(&item, 0, -1);
+    rig.menu_event(&item, root.children[0].id, "clicked").unwrap();
+    let offers = fakes.runtime.block_on(running.inputs.offered(3));
+    for pair in offers.windows(2) {
+        let gap = pair[1] - pair[0];
+        assert!(gap >= RETRY, "each offer waited for the retry's timer: {gap:?}");
+    }
+    assert_eq!(running.toast(&mut asked), SHOWN, "the component went on while it retried");
+    let shut_down = Instant::now();
+    let (outcome, offered, taken) = running.end();
+    let ending = shut_down.elapsed();
+    assert_eq!(outcome, Ok(()), "a queue that stays full fails nothing");
+    assert!(ending < COMPONENT_STOP_WAIT, "shutdown ended the retries at once: {ending:?}");
+    assert!(offered >= 3, "offered again and again: {offered}");
+    assert_eq!(taken, vec![], "and never taken");
 }
