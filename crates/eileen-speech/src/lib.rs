@@ -89,6 +89,11 @@ mod mel;
 mod turn;
 
 pub mod cli;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the binary connects once it has stages to serve")
+)]
+mod connect;
 #[doc(hidden)]
 pub mod fuzz_entry;
 #[cfg_attr(not(test), expect(dead_code, reason = "the binary serves the pipe through it later"))]

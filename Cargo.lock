@@ -1270,11 +1270,14 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "eileen-contracts",
+ "eileen-rt",
+ "eileen-supervisor",
  "ort",
  "realfft",
  "sherpa-onnx",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
