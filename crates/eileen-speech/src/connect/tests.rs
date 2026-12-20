@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::future::{pending, ready};
 use std::sync::Mutex;
 
+use eileen_trace::test_support::capture;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
 
 use super::*;
@@ -89,8 +90,9 @@ async fn a_server_that_is_not_the_core_is_told_nothing_and_the_core_is_found_aft
     let mut stream = connect(&pipes, &core()).await.unwrap();
     for other in &mut others {
         let mut heard = Vec::new();
-        other.read_to_end(&mut heard).await.unwrap();
-        assert!(heard.is_empty(), "closed with nothing said");
+        let closed = timeout_at(Instant::now() + CONNECT_WITHIN, other.read_to_end(&mut heard));
+        closed.await.expect("a wrong server's connection is closed").unwrap();
+        assert!(heard.is_empty(), "with nothing said");
     }
     stream.write_all(b"hello").await.unwrap();
     let mut heard = [0; 5];
@@ -112,7 +114,9 @@ async fn a_check_that_never_answers_ends_in_time_and_closes_the_connection() {
     let start = Instant::now();
     let pipes = Pipes::default();
     let mut far = pipes.serve(Box::pin(pending()));
-    assert!(matches!(connect(&pipes, &core()).await, Err(NoCore::Unchecked)));
+    let core = core();
+    let tried = timeout_at(start + CONNECT_WITHIN * 2, connect(&pipes, &core));
+    assert!(matches!(tried.await.expect("it gives up"), Err(NoCore::Unchecked)));
     assert_eq!(start.elapsed(), CONNECT_WITHIN);
     assert_eq!(far.read(&mut [0; 1]).await.unwrap(), 0, "it was told nothing");
 }
@@ -120,11 +124,27 @@ async fn a_check_that_never_answers_ends_in_time_and_closes_the_connection() {
 #[tokio::test]
 async fn the_os_s_pipe_has_no_server_while_no_core_listens() {
     let pipe = OsPipe(format!("eileen-speech-none-{}", std::process::id()));
-    assert!(matches!(once(&pipe, &core()).await, Err(NoCore::Pipe(_))));
+    let Err(NoCore::Pipe(why)) = once(&pipe, &core()).await else { panic!("a connection") };
+    // Linux may have no folder for sockets here, and this pipe exists on no other system.
+    assert!(!cfg!(windows) || matches!(why, IpcError::NoServer { .. }), "{why}");
+}
+
+#[test]
+fn each_reason_is_logged_once_and_a_wrong_server_as_a_warning() {
+    let pipes = Pipes::default();
+    for _ in 0..3 {
+        pipes.serve(says(CORE, OTHER));
+    }
+    let mut builder = tokio::runtime::Builder::new_current_thread();
+    let runtime = builder.enable_time().start_paused(true).build().unwrap();
+    let (found, log) = capture(|| runtime.block_on(connect(&pipes, &core())));
+    assert!(found.is_err_and(|why| why.usual()), "the last tries found nobody");
+    let levels: Vec<_> = log.events.iter().map(|event| event.level.as_str()).collect();
+    assert_eq!(levels, ["WARN", "INFO"]);
 }
 
 #[tokio::test(start_paused = true)]
-async fn what_no_later_try_can_change_ends_at_once() {
+async fn a_system_or_a_name_with_no_pipe_ends_it_at_once() {
     let start = Instant::now();
     for never in [IpcError::Unsupported, IpcError::NoRuntime, IpcError::BadName] {
         let pipes = Pipes::default();

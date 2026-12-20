@@ -935,13 +935,14 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   model was trained on. The reference file keeps each clip's 80 row means, 800 frame means and
   every 97th value (35 KB), not all 64,000 values, and its clips are integer signals the test
   rebuilds, so no audio is committed.
-- The speech process connects once and does not come back (`wp4/speech-process`). Section 3.3.7
-  has the core accept the process it spawned, and the core replaces that process when its
-  connection ends, so a reconnect here would race its successor. Before the one connection it
-  tries for 10 s, 100 ms apart, because another program of the user can add an instance to the
-  core's pipe and answer first. A wrong server is closed, told nothing, and the pipe tried again:
-  the core's own instance listens as long as the core lives. The shim instead keeps trying for as
-  long as its session lasts, since a session outlives a core.
+- The speech process exits when the core closes its connection (`wp4/speech-process`), as "The
+  core end of the speech pipe" in section 6.6 says, since the core then starts another process.
+  Only the speech process itself closes a connection to make another, around a reload that stops
+  recognition (section 6.6); that comes with the models. For each connection it tries for 10 s,
+  100 ms apart, because another program of the user can add an instance to the core's pipe and
+  answer first. A wrong server is closed, told nothing, logged as a warning, and the pipe tried
+  again: the core's own instance listens as long as the core lives. The shim instead keeps trying
+  for as long as its session lasts, since a session outlives a core.
 
 Open questions the speech series has raised, each proposed in its pull request:
 

@@ -1,5 +1,5 @@
 //! The speech process's way to the core (BUILD.md section 3.3.7): what the core started it with,
-//! and the one connection it makes, told nothing before its server is known to be the core.
+//! and a connection that is told nothing before its server is known to be the core.
 //!
 //! Every process of the user can add an instance to the core's pipe, so the one that answered
 //! is asked of the OS first. A wrong one is closed and the pipe tried again, since the core's
@@ -69,9 +69,16 @@ pub(crate) enum NoCore {
 }
 
 impl NoCore {
-    /// Whether a later try can end another way.
+    /// Whether a later try can end another way, as far as the error itself says: a missing
+    /// folder for Linux's sockets is only an OS error here, and is tried to the end.
     const fn passes(&self) -> bool {
         !matches!(self, Self::Pipe(IpcError::Unsupported | IpcError::NoRuntime | IpcError::BadName))
+    }
+
+    /// Whether nobody served the pipe just then, as while a core ends. Anything else means a
+    /// program that is not the core may have answered, which the log should keep.
+    const fn usual(&self) -> bool {
+        matches!(self, Self::Pipe(IpcError::NoServer { .. } | IpcError::Busy { .. }))
     }
 }
 
@@ -110,11 +117,16 @@ impl Connect for OsPipe {
 
 /// Connects to `core`, trying again for [`CONNECT_WITHIN`].
 ///
+/// The question about the server can outlast that on its blocking thread, when the file system
+/// it asks does not answer. A caller that gives up must end its runtime without waiting for
+/// such a thread (`Runtime::shutdown_background`), or the process stays.
+///
 /// # Errors
 ///
 /// [`NoCore`], the last try's.
 pub(crate) async fn connect(door: &dyn Connect, core: &Core) -> Result<Box<dyn Stream>, NoCore> {
     let by = Instant::now() + CONNECT_WITHIN;
+    let mut told = None;
     loop {
         let why = match timeout_at(by, once(door, core)).await {
             Ok(Ok(stream)) => return Ok(stream),
@@ -124,7 +136,16 @@ pub(crate) async fn connect(door: &dyn Connect, core: &Core) -> Result<Box<dyn S
         if !why.passes() || Instant::now() + AGAIN_AFTER >= by {
             return Err(why);
         }
-        tracing::debug!(error = %why, "no connection to the core yet");
+        // The same reason comes back a hundred times, so it is logged when it changes.
+        let text = why.to_string();
+        if told.as_ref() != Some(&text) {
+            if why.usual() {
+                tracing::info!(%why, "no connection to the core yet");
+            } else {
+                tracing::warn!(%why, "refused what serves the speech pipe, trying again");
+            }
+            told = Some(text);
+        }
         sleep(AGAIN_AFTER).await;
     }
 }

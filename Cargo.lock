@@ -1274,6 +1274,7 @@ dependencies = [
  "eileen-contracts",
  "eileen-rt",
  "eileen-supervisor",
+ "eileen-trace",
  "ort",
  "realfft",
  "sherpa-onnx",

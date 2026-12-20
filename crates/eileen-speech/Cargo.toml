@@ -42,6 +42,7 @@ ort.workspace = true
 sherpa-onnx.workspace = true
 
 [dev-dependencies]
+eileen-trace = { workspace = true, features = ["testing"] }
 # The pipe's deadlines run on a paused clock in its unit tests.
 tokio = { workspace = true, features = ["test-util"] }
 
