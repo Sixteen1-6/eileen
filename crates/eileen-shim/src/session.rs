@@ -17,7 +17,7 @@ use crate::pipe::{Event, Pipe};
 /// Everything happens in this one task, so the bridge and the pipe always agree on whether
 /// there is a pipe. It stops taking lines while the pipe has no room, and waits for the CLI to
 /// take a reply before it reads another from the pipe, so neither side can fill this process.
-pub async fn run(
+pub(crate) async fn run(
     mut bridge: Bridge,
     mut pipe: Pipe,
     mut lines: Receiver<String>,
@@ -31,8 +31,8 @@ pub async fn run(
         let due = start + Duration::from_nanos(deadline.unwrap_or_default().0);
         tokio::select! {
             event = pipe.next() => match event {
-                Event::Welcomed(welcome) => bridge.welcomed(welcome, &mut out),
-                Event::Answered(result) => bridge.answered(result, &mut out),
+                Event::Welcomed(welcome) => bridge.welcomed(now(), welcome, &mut out),
+                Event::Answered(result) => bridge.answered(now(), result, &mut out),
                 Event::Lost => bridge.lost(&mut out),
             },
             line = lines.recv(), if pipe.has_room() => match line {
@@ -41,7 +41,7 @@ pub async fn run(
             },
             () = sleep_until(due), if deadline.is_some() => bridge.expire(now(), &mut out),
         }
-        for line in send(&mut bridge, &mut pipe, &mut out) {
+        for line in send(now(), &mut bridge, &mut pipe, &mut out) {
             if replies.send(line).await.is_err() {
                 return;
             }
@@ -50,33 +50,28 @@ pub async fn run(
 }
 
 /// Queues the dispatcher's lines on the pipe and gives back the client's. A call too large for
-/// the pipe is answered here.
-fn send(bridge: &mut Bridge, pipe: &mut Pipe, out: &mut Vec<Out>) -> Vec<String> {
-    let mut unsent = Vec::new();
+/// the pipe is answered here, which can make room for one that waited.
+fn send(now: MonoTime, bridge: &mut Bridge, pipe: &mut Pipe, out: &mut Vec<Out>) -> Vec<String> {
     let mut to_client = Vec::new();
-    for line in out.drain(..) {
-        match line {
-            Out::Client(line) => to_client.push(line),
-            Out::Dispatcher(line) => {
-                if pipe.send(&line).is_err()
-                    && let ShimLine::Call(call) = line
-                {
-                    unsent.push(call.id);
+    while !out.is_empty() {
+        let mut unsent = Vec::new();
+        for line in out.drain(..) {
+            match line {
+                Out::Client(line) => to_client.push(line),
+                Out::Dispatcher(line) => {
+                    if pipe.send(&line).is_err()
+                        && let ShimLine::Call(call) = line
+                    {
+                        unsent.push(call.id);
+                    }
                 }
             }
         }
+        for id in unsent {
+            let content = vec![Content::Text(Untrusted::new(TOO_LARGE.to_owned()))];
+            bridge.answered(now, ResultLine { id, content, is_error: true }, out);
+        }
     }
-    for id in unsent {
-        let content = vec![Content::Text(Untrusted::new(TOO_LARGE.to_owned()))];
-        bridge.answered(ResultLine { id, content, is_error: true }, out);
-    }
-    to_client.extend(
-        out.drain(..).filter_map(
-            |line| {
-                if let Out::Client(line) = line { Some(line) } else { None }
-            },
-        ),
-    );
     to_client
 }
 

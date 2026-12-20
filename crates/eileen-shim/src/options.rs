@@ -7,24 +7,24 @@ use eileen_contracts::ids::WorkerSessionId;
 use eileen_contracts::tools::{DISPATCH_VERSION, ShimHello};
 
 /// The shim's token for the dispatcher pipe.
-pub const SHIM_TOKEN: &str = "EILEEN_SHIM_TOKEN";
+pub(crate) const SHIM_TOKEN: &str = "EILEEN_SHIM_TOKEN";
 /// The process id of the core that started the session.
-pub const CORE_PID: &str = "EILEEN_CORE_PID";
+pub(crate) const CORE_PID: &str = "EILEEN_CORE_PID";
 
 /// What a shim of a session Eileen started needs to reach the core.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Options {
+pub(crate) struct Options {
     /// The dispatcher pipe's name.
-    pub pipe: String,
+    pub(crate) pipe: String,
     /// The first line to send on it.
-    pub hello: ShimHello,
+    pub(crate) hello: ShimHello,
     /// The core's process id.
-    pub core: u32,
+    pub(crate) core: u32,
 }
 
 /// Why the shim cannot start. No text here holds a value, which may be a token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum UsageError {
+pub(crate) enum UsageError {
     /// An argument the shim does not have, one given twice, or one without its value.
     #[error("usage: eileen-shim --pipe <name> --role brain|worker|librarian|dev [--session <id>]")]
     Arguments,
@@ -42,7 +42,7 @@ impl Options {
     /// # Errors
     ///
     /// [`UsageError`], naming what is wrong.
-    pub fn read(
+    pub(crate) fn read(
         args: impl IntoIterator<Item = String>,
         var: impl Fn(&str) -> Option<String>,
     ) -> Result<Self, UsageError> {

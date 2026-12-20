@@ -22,16 +22,16 @@ use tokio::time::{sleep, timeout};
 
 /// How long each step of opening the pipe may take, and how long to wait between tries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Limits {
+pub(crate) struct Limits {
     /// How long the OS may take to say who serves the pipe.
-    pub check_within: Duration,
+    pub(crate) check_within: Duration,
     /// How long the welcome may take after the hello: the dispatcher checks this process
     /// first, for up to 5 s.
-    pub welcome_within: Duration,
+    pub(crate) welcome_within: Duration,
     /// The wait after the first failure, doubled after each that follows.
-    pub again_after: Duration,
+    pub(crate) again_after: Duration,
     /// The longest wait between two tries.
-    pub again_at_most: Duration,
+    pub(crate) again_at_most: Duration,
 }
 
 impl Default for Limits {
@@ -46,37 +46,37 @@ impl Default for Limits {
 }
 
 /// A pipe's bytes, whatever carries them.
-pub trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
+pub(crate) trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
 
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
 
 /// What the OS says of the process that serves a connection.
 #[derive(Clone, PartialEq, Eq)]
-pub struct Server {
+pub(crate) struct Server {
     /// Its process id.
-    pub pid: u32,
+    pub(crate) pid: u32,
     /// The full path of its executable, when the OS names one.
-    pub image: Option<String>,
+    pub(crate) image: Option<String>,
     /// The same of this process, named the same way.
-    pub ours: Option<String>,
+    pub(crate) ours: Option<String>,
 }
 
 /// A connection, and how to ask the OS who serves it, which can block.
-pub struct Found {
+pub(crate) struct Found {
     /// The connection.
-    pub stream: Box<dyn Stream>,
+    pub(crate) stream: Box<dyn Stream>,
     /// Asks who serves it, on the blocking pool.
-    pub server: Box<dyn FnOnce() -> Result<Server, IpcError> + Send>,
+    pub(crate) server: Box<dyn FnOnce() -> Result<Server, IpcError> + Send>,
 }
 
 /// Where connections come from: the OS's pipe, or a test's stand-in.
-pub trait Connect: Send + Sync + 'static {
+pub(crate) trait Connect: Send + Sync + 'static {
     /// Connects without waiting.
     fn connect(&self) -> Result<Found, IpcError>;
 }
 
 /// The dispatcher's pipe, by its name.
-pub struct OsPipe(pub String);
+pub(crate) struct OsPipe(pub(crate) String);
 
 impl Connect for OsPipe {
     fn connect(&self) -> Result<Found, IpcError> {
@@ -122,20 +122,20 @@ enum NoPipe {
 }
 
 /// Who this shim is and whom it talks to.
-pub struct Ends {
+pub(crate) struct Ends {
     /// The first line, with the session's token.
-    pub hello: ShimHello,
+    pub(crate) hello: ShimHello,
     /// The core's process id.
-    pub core: u32,
+    pub(crate) core: u32,
     /// Where connections come from.
-    pub connect: Box<dyn Connect>,
+    pub(crate) connect: Box<dyn Connect>,
     /// The bounds on opening one.
-    pub limits: Limits,
+    pub(crate) limits: Limits,
 }
 
 /// What happened on the pipe.
 #[derive(Debug, PartialEq)]
-pub enum Event {
+pub(crate) enum Event {
     /// A new connection was welcomed.
     Welcomed(Welcome),
     /// The dispatcher answered a call.
@@ -145,7 +145,7 @@ pub enum Event {
 }
 
 /// The pipe, open or on its way to be.
-pub struct Pipe {
+pub(crate) struct Pipe {
     ends: Arc<Ends>,
     state: State,
     /// How long to wait before the next try.
@@ -167,7 +167,7 @@ enum State {
 impl Pipe {
     /// Starts opening the pipe at the first [`Pipe::next`].
     #[must_use]
-    pub fn new(ends: Ends) -> Self {
+    pub(crate) fn new(ends: Ends) -> Self {
         let (ends, looking) = (Arc::new(ends), Arc::new(Semaphore::new(1)));
         let opening = open(Arc::clone(&ends), Arc::clone(&looking), Duration::ZERO);
         let wait = ends.limits.again_after;
@@ -176,7 +176,7 @@ impl Pipe {
 
     /// Waits for the next thing to happen on the pipe, and moves its bytes meanwhile. Dropping
     /// the future loses nothing: the next call goes on from there.
-    pub async fn next(&mut self) -> Event {
+    pub(crate) async fn next(&mut self) -> Event {
         let why = match &mut self.state {
             State::Opening(opening) => match opening.as_mut().await {
                 Ok((link, welcome)) => {
@@ -207,11 +207,14 @@ impl Pipe {
         if self.told.as_ref() == Some(&text) {
             return;
         }
-        match why {
-            NoPipe::Connect(IpcError::NoServer { .. } | IpcError::Busy { .. }) | NoPipe::Closed => {
-                tracing::info!(%why, "no dispatcher pipe");
-            }
-            _ => tracing::warn!(%why, "the dispatcher pipe was refused"),
+        let usual = matches!(
+            why,
+            NoPipe::Connect(IpcError::NoServer { .. } | IpcError::Busy { .. }) | NoPipe::Closed
+        );
+        if usual {
+            tracing::info!(%why, "no dispatcher pipe");
+        } else {
+            tracing::warn!(%why, "the dispatcher pipe was refused");
         }
         self.told = Some(text);
     }
@@ -219,7 +222,7 @@ impl Pipe {
     /// Whether the pipe takes more lines without piling them up here: it does until
     /// [`QUEUED`] bytes wait, so a dispatcher that stops reading stops this shim's reading too.
     #[must_use]
-    pub fn has_room(&self) -> bool {
+    pub(crate) const fn has_room(&self) -> bool {
         if let State::Open(link) = &self.state { link.out.len() < QUEUED } else { true }
     }
 
@@ -230,7 +233,7 @@ impl Pipe {
     ///
     /// [`LineError::TooLong`] when the line is longer than the protocol has, and then it is not
     /// sent.
-    pub fn send(&mut self, line: &ShimLine) -> Result<(), LineError> {
+    pub(crate) fn send(&mut self, line: &ShimLine) -> Result<(), LineError> {
         if let State::Open(link) = &mut self.state {
             link.out.extend(encode(line)?);
         }
