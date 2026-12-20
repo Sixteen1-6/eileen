@@ -332,8 +332,19 @@ Every pull request also meets the rules section 6.1 sets for every package.
   the handshake itself, holds requests for up to 10 s while there is no pipe, bounds every sent
   call by its tool's own time, and corrects the tool list once a welcome names other tools.
   `handshake` now answers JSON it cannot read under the request's own id. `eileen-shim` runs it
-  with no pipe yet, which lists no tools as before; `wp2/shim-pipe` connects the pipe, after
-  checking that the core serves it.
+  with no pipe yet, which lists no tools as before.
+- `wp2/shim-pipe` (feature, the rest of the shim for the sessions Eileen starts): `eileen-shim`
+  reads `--pipe`, `--role` and `--session` with `EILEEN_SHIM_TOKEN` and `EILEEN_CORE_PID`,
+  connects, asks the OS which process serves the pipe, and says hello only to the core's, running
+  `eileen` from its own folder. It connects again after 250 ms, doubling to 5 s, and leaves a
+  dispatcher that takes nothing for 30 s. `--pipe` is the pipe's bare name, as `PipeConn::connect`
+  takes it; a path is refused at the start. Tests run over in-memory streams on every OS, and on
+  Windows and Linux the binary runs against a real pipe served once by a program named `eileen` and
+  once by another. Still open for item 10: the
+  brain's environment on Linux lacks the `XDG_RUNTIME_DIR` its shim finds the socket by (WP10),
+  `--role session` and `--notify`, a log file (the shim may not name the data folder, so it logs to
+  stderr), the `_meta` of the first call, the catalogue of `ToolSpec`s, the held `approve`, and the
+  wiring in `eileen-cli`.
 - `wp2/result-budgets` (feature, item 10's pinning): `ToolSpec` gains `budget`, a `ResultBudget`
   of 1 to 20,000 tokens with the one count of a text's tokens that handlers and the backstop
   share, and `tools/brain` the output schema of `jobs_dispatch`. `tools` and `tools/brain` are
@@ -942,6 +953,21 @@ Every pull request also meets the rules section 6.1 sets for every package.
     An amendment to section 2.1's line follows.
   - **Limits.** A first choice, not measured: 10 s for a list or a call to wait, 64 waiting, 32 sent
     (what the dispatcher takes from one connection), and 30 s past the time a tool declares.
+- The shim's check of the pipe's server (`wp2/shim-pipe`), after reading how three projects check it:
+  - **Read.** Tailscale's
+    ([pipe_windows.go](https://github.com/tailscale/tailscale/blob/b4e3a5299c6f1716fbe2a5bd3c43f90fe53d97ce/safesocket/pipe_windows.go),
+    BSD-3-Clause), mcpproxy-go's stdio bridge
+    ([peer_windows.go](https://github.com/smart-mcp-proxy/mcpproxy-go/blob/d2269b9f9fdd8ff3b932d3c3dd4329004384336b/internal/stdiobridge/peer_windows.go),
+    MIT) and Cisco's DefenseClaw
+    ([client_windows.go](https://github.com/cisco-ai-defense/defenseclaw/blob/a64bfdb9319a41173da3da34e4e2f9c8ea6a2267/internal/managed/peerbroker/client_windows.go),
+    Apache-2.0). Ideas only; no code was copied.
+  - **Taken.** From DefenseClaw: compare the server's process id with one learned another way, look
+    at that process too, and do both before the first byte. Every failure refuses.
+  - **Better here.** The first two ask whether the server runs as the same user. Eileen's workers
+    run as that user too, so a worker could serve the pipe and collect another session's token.
+    This shim takes only the core's own process id, given by the core when it starts the session,
+    and only while that process runs `eileen` from the shim's folder. A check the OS never ends
+    holds one thread, however often the shim tries again.
 - A tool's result budget (`wp2/result-budgets`), after reading how three projects keep a tool
   result from flooding the model:
   - **Read.** Codex's
