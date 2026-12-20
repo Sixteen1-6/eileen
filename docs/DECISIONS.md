@@ -1054,3 +1054,26 @@ Architecture decision log for Eileen. One entry per decision, in the order they 
   - OWNER-DIRECTION.md's entry of 2026-12-13 records that it replaces "the code copied fully" and "easily merge in their changes" of 2026-12-12.
   - The branch `wp12/mesh-import` is kept for 60 days as the gate's fallback, then deleted.
 - Source: [the Mesh decision study](research/2026-12-mesh-core.md) of 2026-12-13; `docs/wp/WP12-mesh.md` on the branch `wp12/mesh-import`; `crates/eileen-harness/src/lib.rs` and `crates/eileen-mesh/src/` at f0495a10; OpenHarness at e03f8ba3 (`cli/src/lib/questionController.ts`, `cli/src/lib/e2ee/core.ts`, `cli/src/engines/`); herdr at fc0f99a5 (`Cargo.toml`, `src/pane/osc.rs`, `CONTRIBUTING.md`); [Owner direction of 2026-12-13](OWNER-DIRECTION.md#2026-12-13).
+
+## D97. Eileen hands tasks to any model that can drive the screen, keeps working beside it, and can always stop it
+
+- Date: 2026-12-20
+- Status: proposed (from the owner's direction of 2026-12-20; accepted when the owner merges this amendment)
+- Amends: D21 (Eileen's desktop server is no longer the only thing that may move the pointer for a job)
+- Decision:
+  - **Driver.** A screen driver is any installed product that takes a task in words and controls the computer itself. Each has a manifest: its name, how to start it, hand it a task, ask it to stop and tell whether it is acting, the processes that make it up, and what is known of its limits. Skydive, in the ChatGPT desktop app, is the first. A new driver is a manifest and a test run, not a change to the core.
+  - **Choice.** Eileen picks the route by the task's best past results: its own app routes and learned skills first, then a worker, then a driver for screen work neither does well. "Use Skydive for this" picks the driver, and "never use it for mail" is a setting.
+  - **Never blocks.** A handoff is a job like any other. Eileen keeps listening, answers, and runs other jobs. While a driver has the pointer, Eileen's own jobs use only routes that move no pointer and type nothing, since a driver can take Eileen's input for the user's and pause; a job that needs the pointer waits for the input lock or runs on another machine through Mesh. Two drivers never share one desktop.
+  - **Stop.** "Stop", "silence", the mute key's long press or the phone stops every driver at once, with no model in the path. Eileen asks in the driver's own way first. If the driver is still acting after 2 seconds, it ends the driver's processes. If they are still there 3 seconds later, it says so aloud and on the phone, with the name of the process. It reports "stopped" only once it has checked.
+  - **Away.** While the user is away, Eileen adds no pauses and no time limits to a driver. Every run leaves a receipt: the request, the driver, start and end, the windows and files Eileen saw change, how it ended and whether a stop was needed. What Eileen could not see is named as not seen.
+  - **What does not change.** Eileen's own workers, skills and tools keep section 2.12's tiers and the user's physical approval, at the desk or away. Eileen never answers a driver's own confirmation, never enters credentials for it, and puts no private facts in the task beyond what the user said. Screen text never starts a handoff.
+  - **Getting better.** Eileen records each handoff as a trajectory from its own view of the desktop. When the same kind of task succeeds twice, the librarian drafts a skill over Eileen's own app routes, which is tried and promoted on the usual ladder. The share of requests that still need a driver is the measure, and should fall.
+- Why: The owner wants the best tool for each task without choosing it each time, and an Eileen that stays in charge. Skydive has no published API, command line or scripting interface, only a window, a keyboard shortcut and a text field, so the stop has to work from outside it. Its help page says that moving the mouse or typing can pause it, "but some actions may continue", so input alone is not a stop. Its time is capped by the week and it pauses to ask at half of an allowance, so a driver cannot be the only route.
+  - Skydive as a built-in special case. Declined: the owner wants the category, and the product is a week old.
+  - Giving up the microphone and pointer during a handoff. Declined by the owner.
+  - Pauses or a time limit while the user is away. Declined by the owner.
+- Consequences:
+  - While the user is away, a driver can do something that cannot be undone and that Eileen's own jobs would have asked about. The owner accepted this for drivers; the receipt reports it, and does not prevent it.
+  - Ending the ChatGPT app to stop Skydive also closes the user's other chats in it. The manifest says so, and Eileen says it when it happens.
+  - BUILD.md gains section 2.18 and work package WP15 in section 6.16. Slice S1 stays first.
+- Source: [Owner direction of 2026-12-20](OWNER-DIRECTION.md#2026-12-20); [OpenAI's Skydive page](https://openai.com/index/meet-skydive/) and [its help page](https://help.openai.com/articles/20001745), read 2026-12-20; BUILD.md sections 2.5, 2.10 and 2.12.
