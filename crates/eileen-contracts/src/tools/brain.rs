@@ -1,6 +1,4 @@
 //! The brain toolset's arguments and results.
-//!
-//! Provisional: WP2 pins this module in its first pull request (BUILD.md section 3.3).
 
 use std::collections::BTreeMap;
 
@@ -8,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{ToolInput, input};
+use super::{ToolInput, input, tool_schema};
 use crate::config::SettingChange;
 use crate::ids::{JobId, ProposalId, SkillId, TurnId};
 use crate::jobs::{Depth, FanoutMode, JobKind, Route};
@@ -383,6 +381,13 @@ pub(super) fn inputs(out: &mut BTreeMap<&'static str, ToolInput>) {
     input::<ScenarioSave>(out, MODULE, "scenario_save");
     input::<AskUser>(out, MODULE, "ask_user");
     input::<HudShow>(out, MODULE, "hud_show");
+}
+
+/// The result schema of every op that has a result struct, by tool and op. A tool with no ops
+/// uses the empty tag, matching [`super::OpSpec::op`].
+#[must_use]
+pub fn output_schemas() -> BTreeMap<&'static str, BTreeMap<&'static str, Value>> {
+    BTreeMap::from([("jobs_dispatch", BTreeMap::from([("", tool_schema::<JobsDispatchOutput>())]))])
 }
 
 pub(crate) fn register(r: &mut Registry) {

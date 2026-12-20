@@ -8,7 +8,7 @@ use eileen_contracts::core_io::{Content, Rung};
 use eileen_contracts::ids::{ConnectorId, MonoTime, ToolName, Untrusted};
 use eileen_contracts::jobs::{Tier, Toolset};
 use eileen_contracts::tools::{
-    CallLine, ObservesRule, OpSpec, ResultLine, ShimLine, TierRule, ToolSpec, Welcome,
+    CallLine, ObservesRule, OpSpec, ResultBudget, ResultLine, ShimLine, TierRule, ToolSpec, Welcome,
 };
 use serde_json::{Value, json};
 
@@ -46,6 +46,7 @@ fn tool(name: &str, read_only: bool) -> ToolSpec {
         }],
         selector: None,
         timeout_ms: 1_000,
+        budget: ResultBudget::MAX,
         input_schema: json!({"type": "object"}),
         schema_hash: String::new(),
         rung: Rung::AppApi,

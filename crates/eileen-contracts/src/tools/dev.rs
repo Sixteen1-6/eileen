@@ -1,7 +1,7 @@
 //! The developer toolset (`dev`): read-only and redacted, for coding workers in an Eileen
 //! worktree and for "explain that" jobs.
 //!
-//! Provisional: WP2 pins this module in its first pull request (BUILD.md section 3.3).
+//! Provisional: WP2 pins this module (BUILD.md section 3.3).
 
 use std::collections::BTreeMap;
 

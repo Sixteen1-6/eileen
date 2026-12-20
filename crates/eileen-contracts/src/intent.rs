@@ -1,7 +1,7 @@
 //! The intent resolver's inputs and answers (BUILD.md section 3.3.10). `eileen_intent::Resolver`
 //! implements the `IntentResolver` port over these types.
 //!
-//! Provisional: WP7 pins this module in its first pull request (BUILD.md section 3.3).
+//! Provisional: WP7 pins this module (BUILD.md section 3.3).
 
 use std::collections::BTreeMap;
 
