@@ -469,8 +469,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   (`GetCurrentInputMessageSource`) while Raw Input saw a device hold each of the chord's modifiers,
   and otherwise as `SetMute(true)`. The modifiers are judged at the message's own time, so a tap let
   go before the thread reads it still counts, and one counts as held for at most 2 s, because the
-  lock screen or a keyboard hook can hide a release. A release counts whoever made it, and when a
-  flood of input is still waiting after 1,024 messages the press only mutes. The Raw Input module compares each key's code with the chord's
+  lock screen or a keyboard hook can hide a release. An injected release forgets the press, since
+  its sender chooses its time stamp, and when a flood of input is still waiting after 1,024 messages the press only mutes. The Raw Input module compares each key's code with the chord's
   modifiers and drops any other key at once, the chord's own included; what is kept is when a device
   last pressed and released each modifier (check 25), and the keyboard is watched only while a
   hotkey is registered. `RegisterHotKey` is called through `windows` and not through global-hotkey
@@ -496,8 +496,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
     modifiers it presses. A program with a keyboard hook that swallows the release of Ctrl and Alt
     and puts nothing in its place leaves them counted as held for up to 2 s, with the keys visibly
     stuck. Some real presses only mute: one after holding the modifiers for more than 2 s, one whose
-    modifiers a key remapper injects, and any with Sticky Keys on, which lets the modifiers go
-    before the key is pressed. For someone who cannot use a mouse that leaves no way to unmute, so
+    modifiers a key remapper injects, and one tapped a key at a time with Sticky Keys on, when the
+    modifiers are up again before the key is pressed. For someone who cannot use a mouse that leaves no way to unmute, so
     the settings window needs one before release; a program can switch Sticky Keys on, so the shell
     cannot simply trust it. While a window running as administrator has the focus, Raw Input may not
     reach Eileen, and then the hotkey only mutes. An app that takes the keyboard with

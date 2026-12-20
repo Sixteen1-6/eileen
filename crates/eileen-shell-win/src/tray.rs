@@ -354,12 +354,18 @@ fn caught_up() -> Option<(WindowRef, bool)> {
 
 /// Called by the tray crate when the icon is clicked, just before it opens the menu.
 fn on_icon_click() {
-    if caught_up().is_some() {
+    if let Some((_window, all)) = caught_up() {
         SHELL.with(|cell| {
             if let Ok(mut held) = cell.try_borrow_mut()
                 && let Some(shell) = held.as_mut()
             {
-                shell.clicks.menu_opened();
+                if all {
+                    shell.clicks.menu_opened();
+                } else {
+                    // The click that opens the menu may still wait, and read later it would pass
+                    // for one in the menu.
+                    shell.clicks.menu_closed();
+                }
                 window::start_retry(shell.window, MENU_LOOK_MS);
             }
         });

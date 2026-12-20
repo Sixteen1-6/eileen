@@ -62,6 +62,17 @@ fn an_injected_release_lets_go_of_a_modifier_a_device_pressed() {
 }
 
 #[test]
+fn an_injected_release_cannot_hide_the_devices_own_by_claiming_a_later_time() {
+    let mut presses = held_from(1_000);
+    for place in [CTRL, ALT] {
+        presses.modifier_edge(place, false, false, 61_000);
+        presses.modifier_edge(place, false, true, 1_100);
+        presses.modifier_edge(place, true, false, 1_200);
+    }
+    assert_eq!(presses.pressed(1_300, true), UserInput::SetMute(true), "only a program holds them");
+}
+
+#[test]
 fn a_tap_let_go_before_the_message_is_judged_still_toggles() {
     let mut presses = held_from(1_000);
     presses.modifier_edge(ALT, false, true, 1_025);

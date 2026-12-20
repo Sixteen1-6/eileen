@@ -100,13 +100,17 @@ impl Presses {
 
     /// Notes that the chord's modifier at `place` went down or up at message time `at`. Only a
     /// device presses a modifier, but anything lets go of it: a keyboard hook can swallow the
-    /// release of the user's Ctrl and inject another, and then nobody holds the key any more.
+    /// release of the user's Ctrl and inject another, and then nobody holds the key any more. An
+    /// injected release forgets the press altogether, because the program that injects it also
+    /// chooses its time stamp, and a later one would hide the user's own release.
     pub(crate) fn modifier_edge(&mut self, place: usize, down: bool, from_device: bool, at: u32) {
         let Some(held) = self.held.get_mut(place) else { return };
         if down {
             if from_device {
                 *held = Some(Press { down: at, up: None });
             }
+        } else if !from_device {
+            *held = None;
         } else if let Some(press) = held {
             press.up.get_or_insert(at);
         }

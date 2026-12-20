@@ -88,7 +88,7 @@ fn a_hotkey_press_from_a_device_toggles_mute_each_time() {
     }
 }
 
-/// What a program can post or send without pressing anything: before a press of the user's, and
+/// What a program can post without pressing anything: before a press of the user's, and
 /// just after one while they still hold its modifiers.
 #[test]
 fn a_posted_hotkey_message_only_mutes_and_so_does_the_press_that_meant_to() {
@@ -107,11 +107,24 @@ fn a_posted_hotkey_message_only_mutes_and_so_does_the_press_that_meant_to() {
     assert_eq!(heard.recv_timeout(SOON), Ok(UserInput::ToggleMute), "their next press");
     assert!(outsider::post_hotkey(1), "this process has a shell window");
     let posted = heard.recv_timeout(SOON);
+    assert!(outsider::send(up), "Windows took the keys");
+    assert_eq!(posted, mute, "a posted message has no source, whatever came before it");
+}
+
+/// On its own, since a mute nobody vouched for would make the next message a mute anyway.
+#[test]
+fn a_sent_hotkey_message_only_mutes_while_the_modifiers_are_held() {
+    outsider::count_as_a_device();
+    let (shell, heard) = shell();
+    shell.register_hotkey(CHORD, MUTE_HOTKEY).expect("the chord is free");
+    let keys = hotkey::chord(CHORD).expect("a chord").events();
+    let (down, up) = keys.split_at(keys.len() / 2);
+    assert!(outsider::send(down), "Windows took the keys");
+    assert_eq!(heard.recv_timeout(SOON), Ok(UserInput::ToggleMute), "the user's own press");
     assert!(outsider::send_hotkey(1), "this process has a shell window");
     let sent = heard.recv_timeout(SOON);
     assert!(outsider::send(up), "Windows took the keys");
-    assert_eq!(posted, mute, "a posted message has no source, whatever came before it");
-    assert_eq!(sent, mute, "nor has one that is sent");
+    assert_eq!(sent, Ok(UserInput::SetMute(true)), "a sent message has no source");
 }
 
 #[test]
