@@ -894,15 +894,16 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   #549's run 50410927007 remain unchecked without a thumbnailer until #549 runs with this fix.
 - `wp10/measure-cli-mcp-session` (docs): the claude CLI 2.1.353, measured on this WSL2 machine
   on 2026-12-20 with a stand-in `/bin/sh` server and no sign-in, network or model call, starts
-  each stdio MCP server as its own child in its process group and session, with a brain's flags
-  and a worker's under three environments, so a shim it starts is in its session's job
-  (Measured, and not yet verified). It passes its servers the environment it has: a worker's
-  shim gets `XDG_RUNTIME_DIR` and needs no fallback to find the core's folder, and a brain's
-  under #512's list gets none (point 21). LINUX.md section 5's `Jobs` bullet gives the result in place of its
-  [inferred] sentence, point 31 says that an L2 run on this machine first needs a native
-  install, and acceptance 3's record gains the measurement. It advances BUILD.md 6.12
-  acceptance 3 by evidence that the dispatcher can admit a Linux session's shim; the hooks'
-  connections, Ubuntu 26.04 and `eileen-shim` itself are not measured.
+  each stdio MCP server as its own child in its process group and session, with a subset of a
+  brain's flags and of a worker's under three environments, so a shim it starts is in its
+  session's job (Measured, and not yet verified). It passes its servers the environment it has:
+  a worker's shim gets `XDG_RUNTIME_DIR` and needs no fallback to find the core's folder, and a
+  brain's under #512's list gets none (point 21). LINUX.md section 5's `Jobs` bullet gives the
+  result in place of its [inferred] sentence, point 31 says that an L2 run on this machine
+  first needs a native install, and acceptance 3's record gains the measurement. It advances
+  BUILD.md 6.12 acceptance 3 by evidence that the dispatcher can admit a Linux session's shim;
+  the hooks' connections, Ubuntu 26.04, the full argv and `eileen-shim` itself are not
+  measured.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -3854,8 +3855,14 @@ Measured so far, each where it is recorded:
   session of its own (one number for its PID, process group and session), and it ran `claude
   -p --output-format stream-json --verbose --setting-sources "" --strict-mcp-config
   --mcp-config <file> --no-session-persistence probe`, with `--tools ""` before
-  `--no-session-persistence` for a brain's flags and the default tools for a worker's. The
-  file named one stdio server, `eileen`, a `/bin/sh` script, with the `env` the harness
+  `--no-session-persistence` for a brain's flags and the default tools for a worker's. These
+  are a subset of `argv`'s (`session.rs`): its output, MCP config and session-persistence
+  flags, and the brain's `--tools ""`. Left out were `--input-format stream-json` (a positional
+  prompt took its place), `--include-partial-messages`, `--include-hook-events`, `--model`,
+  `--system-prompt` or `--append-system-prompt`, `--settings` (which carries the `http`
+  hooks), a worker's `--tools` list, `--allowedTools`, `--disallowedTools`,
+  `--permission-mode`, `--permission-prompt-tool`, `--plugin-dir` and `--no-chrome`. The file
+  named one stdio server, `eileen`, a `/bin/sh` script, with the `env` the harness
   writes (`EILEEN_SHIM_TOKEN` and `EILEEN_CORE_PID` as `${...}`; `session.rs`,
   `mcp_config`) and, for the brain, `alwaysLoad`. The script appended one line and exited; in
   a second set of runs it also answered `initialize` and `tools/list`, with no tools, and
@@ -3880,13 +3887,15 @@ Measured so far, each where it is recorded:
   CLI's `init` message listed it as `connected`, and it was still in the CLI's session when it
   had listed the tools. A control run, the `env -i` set with a brain's flags and the config
   starting the script through `setsid`, gave each start a session and process group of its own
-  (its own PID) under the same parent, so the probe tells a server that left apart. So the CLI passes its servers the environment it has, with variables of
-  its own (12 more under each `env -i` set, 9 under the shell's; names not logged), not a
-  default set: a worker, whose environment keeps `XDG_RUNTIME_DIR`, passes it to its shim,
-  which then needs no fallback to `/run/user/<uid>` (`wp10/ipc-runtime-dir-fallback`) wherever
-  the core has the variable, while a brain under #512's list gives its shim none (point 21).
-  Not measured: the hooks' connections, which Eileen's `http` hooks make from the CLI's own
-  process [inferred]. Not yet verified: on Ubuntu 26.04, with a native or npm install, with
+  (its own PID) under the same parent, so the probe tells a server that left apart. So the CLI
+  passes its servers the environment it has, with some variables added (12 more at the server
+  under each `env -i` set and 9 under the shell's, of which one may be the `PWD` that dash adds
+  where it was missing; names not logged), not a default set: a worker, whose environment
+  keeps `XDG_RUNTIME_DIR`, passes it to its shim, which then needs no fallback to
+  `/run/user/<uid>` (`wp10/ipc-runtime-dir-fallback`) wherever the core has the variable, while
+  a brain under #512's list gives its shim none (point 21). Not measured: the hooks'
+  connections, which Eileen's `http` hooks make from the CLI's own process [inferred]. Not yet
+  verified: with the full argv, on Ubuntu 26.04, with a native or npm install, with
   `eileen-shim` in the script's place, and on later CLI versions.
 
 Not yet verified:
