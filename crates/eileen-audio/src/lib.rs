@@ -54,8 +54,9 @@
 //!   interpolator gives it; `Duck`, `Unduck`, `Pause`, `Resume` and `Stop` reach playback from
 //!   their effect, and `Played`, `Paused`, `Stopped` and `Drained` reach the core as
 //!   `Input::Playback`, a `Stopped` with the exact samples played (`tests/it/playback_link.rs`).
-//!   No `Drained` reaches the core between a clause's `ClauseReady` and its audio, and one held
-//!   for audio that never comes reaches it when the connection closes. A sink that was given and
+//!   No `Drained` reaches the core between a clause's `ClauseReady` and its audio while that
+//!   utterance is the newest, and one held for audio that never comes reaches it when the
+//!   connection closes. A sink that was given and
 //!   did not start reports `Stalled` at each utterance's first PCM and answers each `Stop` with
 //!   `Stopped` at the first sample, so no reply holds the floor unheard. `PlayPhrase` and
 //!   `Record`, W2 work, fail a `never!` soft assertion and are dropped with a logged reason,
@@ -178,12 +179,14 @@
 //! - The component's pending accept, read and effect are owned futures kept across its loop's
 //!   turns, so none is dropped part way; a read in flight when a write fails is awaited within
 //!   its deadline, so the two halves rejoin before the connection goes back.
-//! - A mute and the playback commands never wait on the speech pipe. While a write, or a closing
+//! - A mute and the playback commands do not wait on the speech pipe. While a write, or a closing
 //!   connection's last read, waits, the component keeps taking effects: a mute stops capture at
 //!   once and drops any `SetCapture` parked before it, `Duck`, `Unduck`, `Pause`, `Resume` and
 //!   `Stop` go to the player at once while playback runs (each an atomic store or a bounded queue
 //!   operation, never parked, so they keep their order), and any other effect is parked, at most
-//!   64, for the loop to serve in order after the wait. Audio goes a frame at a time under one
+//!   64, for the loop to serve in order after the wait; past 64 the loop takes no more effects
+//!   until the wait ends, at most a write's 2 s deadline, mute and playback commands included.
+//!   Audio goes a frame at a time under one
 //!   deadline for the batch, so after a mute only the frame already begun is finished. A new wait
 //!   on the pipe goes through the same race.
 //! - A speech command frame's `span` is 0: an effect's envelope carries no span id, so the
@@ -230,8 +233,10 @@
 //!   audio already queued. Should a `ClauseReady` come first, or its PCM span reads the pump runs
 //!   between, the component holds a `Drained` for that utterance until the announced samples have
 //!   come, then drops it (the renderer reports the next dry spell) unless no audio was queued
-//!   since; a later utterance, a refused frame or a closed connection ends that wait, and a `Stop`
-//!   drops the held `Drained`, since `Stopped` ends the utterance in the core.
+//!   since; a later live utterance's audio or `ClauseReady`, a refused frame or a closed
+//!   connection ends that wait, and a `Stop` drops the held `Drained`, since `Stopped` ends the
+//!   utterance in the core. A `ClauseReady` of an utterance that takes no more audio, such as a
+//!   late one of a stopped utterance, is ignored, and one with no samples is never waited for.
 //!
 //! # Logs and tracing
 //!

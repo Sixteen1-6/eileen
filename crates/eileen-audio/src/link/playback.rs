@@ -15,10 +15,11 @@
 //! stale `Drained` is enough. Should a `ClauseReady` come first anyway, or its PCM span reads the
 //! pump runs between, the component holds a `Drained` for that utterance until the announced
 //! samples have all come. It then drops it, since the renderer reports the next dry spell once
-//! they have played, or passes it on if no audio was queued since. A later utterance's audio, a
-//! refusal of the clause's PCM or the connection closing ends the wait the same way, and a `Stop`
-//! drops a held `Drained`, since the renderer then reports `Stopped`, which ends the utterance in
-//! the core.
+//! they have played, or passes it on if no audio was queued since. A later live utterance's audio
+//! or `ClauseReady`, a refusal of the clause's PCM or the connection closing ends the wait the
+//! same way, and a `Stop` drops a held `Drained`, since the renderer then reports `Stopped`,
+//! which ends the utterance in the core. A `ClauseReady` of a stopped or overtaken utterance is
+//! ignored.
 //!
 //! A sink that was given and did not start cannot sound, so the core hears that rather than
 //! nothing: the first PCM of each utterance is answered with `Stalled`, which the core turns into
@@ -271,10 +272,15 @@ impl Playback {
     }
 
     /// Notes a `ClauseReady` passed to the core, unless its audio has all come already, as the
-    /// contract orders it, or it has no sound, so that none will. One for another utterance ends
-    /// the wait for the last.
+    /// contract orders it, it has no sound, so that none will, or its utterance takes no more
+    /// audio, as a late one of a stopped utterance does. One for another live utterance ends the
+    /// wait for the last. A closed reply whose last clause has no sound needs no `Drained`: the
+    /// core ends it at that `ClauseReady` once the queue has run dry.
     fn announce(&mut self, clause: ClauseSamples) {
-        if clause.samples == 0 || self.received.is_some_and(|last| last.covers(clause)) {
+        if clause.samples == 0
+            || self.player.has_ended(clause.speak)
+            || self.received.is_some_and(|last| last.covers(clause))
+        {
             return;
         }
         if self.announced.is_some_and(|waiting| waiting.speak != clause.speak) {

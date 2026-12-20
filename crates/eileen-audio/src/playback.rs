@@ -429,6 +429,14 @@ impl Player {
         tracing::warn!(name: names::CHANNEL_FULL, channel = queue.channel(), capacity, times);
     }
 
+    /// Whether `speak` takes no more audio: it was stopped, or a later utterance overtook it.
+    pub(crate) fn has_ended(&self, speak: SpeakId) -> bool {
+        match self.utterances.get(&speak).and_then(|u| u.ordinal) {
+            Some(_) => self.newest != Some(speak),
+            None => self.ended.contains(&speak),
+        }
+    }
+
     /// Whether audio is queued that the renderer has not yet handed to the device.
     pub(crate) fn has_audio(&self) -> bool {
         self.samples.slots() < self.capacity

@@ -293,8 +293,8 @@ The audio series after the amendment:
    does not start, leaves the component without playback, logged at warn, and the core hears
    `Stalled` at each utterance's first PCM and `Stopped` at the first sample for each `Stop`. The
    five playback commands are served as they arrive, even while a write on the pipe waits, and a
-   `Drained` never reaches the core between a clause's `ClauseReady` and its audio (decisions
-   below). `fake::played` gives what playback hands a device for given samples, so a test
+   `Drained` never reaches the core between a clause's `ClauseReady` and its audio while that
+   utterance is the newest (decisions below). `fake::played` gives what playback hands a device for given samples, so a test
    compares a capture bit for bit, and the integration tests' shared plumbing moved to
    `tests/it/support.rs`. The resampler's two accessors that only tests use are now `cfg(test)`,
    which retires the module's `dead_code` expectation, as playback's is. To keep modules under
@@ -307,7 +307,10 @@ The audio series after the amendment:
    `ClauseReady` and `SpeakDone`; a dry spell before an announced clause's audio, which comes
    after its `ClauseReady` and across two writes, never reaches the core, and the one after that
    clause has played does, once; a `Drained` held for audio that never comes reaches the core when
-   the connection closes, not before; a clause that comes back ready with no samples is not waited for; a duck takes effect from the next output callback
+   the connection closes, not before; a clause that comes back ready with no samples is not waited
+   for, which leaves a closed reply's end to the core (since #607 the core ends such a reply at
+   that `ClauseReady` once the queue has run dry); a late `ClauseReady` of a stopped utterance does
+   not release a `Drained` held for the newest one; a duck takes effect from the next output callback
    (invariant 2) and an unduck lifts it; a duck and a stop take effect from the next output
    callback while a `Speak`'s write waits on a pipe the stand-in does not read; a pause holds at a
    sample and a resume continues from exactly that sample, with `Played` counted across the
@@ -616,8 +619,10 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   `ClauseReady` that came first, or PCM split across reads, would let a dry spell from before the
   clause reach the core after its `ClauseReady` and end a closed reply with that clause unplayed.
   Once the clause's samples have come the held `Drained` is dropped, since the renderer reports
-  the next dry spell, unless no audio was queued since. A later utterance's audio, a refusal of
-  the clause's PCM and a closed connection end the wait and pass it on; a `Stop` drops it, since
+  the next dry spell, unless no audio was queued since. A later live utterance's audio or
+  `ClauseReady`, a refusal of the clause's PCM and a closed connection end the wait and pass it
+  on, and a `ClauseReady` of an utterance that takes no more audio is ignored (from the review of
+  2026-12-20); a `Stop` drops it, since
   the renderer then reports `Stopped`, which ends the utterance in the core, and a `Drained`
   before that `Stopped` could only confuse the stopped utterance's accounting #151 adds.
 - `SpeechTransport::accept` takes a deadline, as rule 7 asks of every wait on another process,

@@ -420,6 +420,37 @@ async fn a_drained_never_waits_for_a_clause_with_no_sound() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_late_clause_ready_of_a_stopped_utterance_keeps_the_wait() {
+    let mut rig = Rig::start("stale");
+    let mut stand_in = rig.connect();
+    let (old, one) = (speak(1), speak(2));
+    sleep(ms(6)).await;
+    stand_in.pcm(old, 0, &tone(0, 600)).await;
+    rig.audio(AudioCmd::Stop { speak: old }).await;
+    sleep(ms(10)).await;
+    let first = tone(0, 1_200);
+    let second = tone(1_200, 1_500);
+    stand_in.pcm(one, 0, &first).await;
+    stand_in.event(clause_ready(one, 0, &first)).await;
+    stand_in.event(clause_ready(one, 1, &second)).await;
+    sleep(ms(80)).await;
+    // A clause of the stopped utterance, synthesized ahead, reports late.
+    stand_in.event(clause_ready(old, 1, &tone(600, 1_200))).await;
+    sleep(ms(40)).await;
+    let drained = PlaybackEvent::Drained { speak: one };
+    assert!(
+        !playback(&rig.inputs()).contains(&drained),
+        "the dry spell before clause 1's audio still waits for it"
+    );
+    stand_in.pcm(one, 1, &second).await;
+    sleep(ms(100)).await;
+    let inputs = rig.inputs();
+    let _played = rig.finish().await;
+    let drains = playback(&inputs).iter().filter(|event| **event == drained).count();
+    assert_eq!(drains, 1, "once clause 1 has played: {:?}", playback(&inputs));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_drained_held_for_audio_that_never_comes_reaches_the_core_when_the_connection_closes() {
     let mut rig = Rig::start("closed");
     let mut stand_in = rig.connect();
