@@ -40,8 +40,8 @@ fn alone() -> ChildSpec {
         .envs([("EILEEN_SHIM_TOKEN", "a-token"), ("EILEEN_CORE_PID", "1")])
 }
 
-/// WP0 acceptance 3: the shim answers `initialize` within 100 ms, with or without a core. A `ping` first shows the
-/// process is up, so the timed round trip is the answer, not the process start.
+/// WP0 acceptance 3: the shim answers `initialize` within 100 ms, here without a core. A `ping`
+/// first shows the process is up, so the timed round trip is the answer, not the process start.
 #[tokio::test]
 async fn the_binary_answers_initialize_within_100_ms() {
     let mut child = spawn(&alone()).unwrap();

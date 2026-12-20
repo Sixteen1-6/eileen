@@ -1,25 +1,31 @@
 //! The MCP server the claude CLI starts as `eileen` (BUILD.md section 3.3.9): one shim per
 //! session, which says hello on the dispatcher's pipe with its role and token and forwards every
-//! call, so Claude sees `mcp__eileen__<tool>`. A lib and the `eileen-shim` binary. A stub until
-//! WP2 builds it: it answers the handshake and an empty `tools/list` ([`serve`]).
+//! call, so Claude sees `mcp__eileen__<tool>`. A lib whose [`main`] is the `eileen-shim` binary.
 //!
 //! # Owns
 //!
-//! - The stdio side of the protocol and the pipe side of `ShimLine` and `DispatcherLine`.
-//! - The `--notify <kind>` mode that posts to the loopback endpoint and always exits 0, and the
-//!   session role for the owner's own Claude sessions.
-//! - [`serve`], the stub's loop over stdin.
+//! - The process: its arguments and variables (`options`), stdin and stdout, and the one task
+//!   that tells the bridge of each line, pipe event and deadline (`session`).
+//! - Its end of the dispatcher's pipe (`pipe`): the check of who serves it, the hello, and
+//!   connecting again.
+//! - Still to come: the `--notify <kind>` mode that posts to the loopback endpoint and always
+//!   exits 0, and the session role for the owner's own Claude sessions.
 //!
 //! # Does not own
 //!
-//! - MCP itself and the handshake's answers (`eileen-mcp`), the dispatcher and caller
-//!   verification (`eileen-runtime`), or the tools (the core and the sidecars).
+//! - MCP, what is answered without a pipe and which line goes where (`eileen-mcp`'s `bridge`),
+//!   the dispatcher and caller verification (`eileen-runtime`), or the tools.
 //!
 //! # Invariants
 //!
-//! - The stub binary answers `initialize` within 100 ms once it is up and lists no tools
-//!   (integration tests `it::process::the_binary_answers_initialize_within_100_ms` and
-//!   `it::process::the_binary_answers_initialize_and_lists_no_tools`).
+//! - Nothing is written to a pipe, the token least of all, before the OS says that the core's
+//!   process serves it, running `eileen` from this shim's own folder
+//!   (`pipe::tests::a_server_that_is_not_the_core_or_cannot_be_checked_is_told_nothing`,
+//!   `it::core::the_shim_tells_a_server_that_is_not_the_core_nothing`).
+//! - It answers `initialize` within 100 ms once it is up, with or without a core
+//!   (`it::process::the_binary_answers_initialize_within_100_ms`).
+//! - Neither end can fill this process: calls stop being read while the dispatcher does not read
+//!   (`pipe::tests::a_dispatcher_that_stops_reading_leaves_no_room_until_it_reads`).
 //! - A shim started inside a worker's Job Object with the session token is refused (WP2
 //!   acceptance 4); the dispatcher decides, not the shim.
 //!
@@ -27,31 +33,34 @@
 //!
 //! - Started by the claude CLI from the generated `--mcp-config`, and by the plugin's
 //!   `.mcp.json` with `--role session`.
-//! - May depend on `eileen-mcp`, `eileen-rt`, `eileen-contracts`, `eileen-stdx` and
-//!   `eileen-trace`; its process test starts it through `eileen-supervisor`, a dev-dependency.
+//! - May depend on `eileen-mcp`, `eileen-rt`, `eileen-contracts`, `eileen-stdx`, `eileen-trace`
+//!   and, for its `ipc` module only, `eileen-supervisor`, which also starts it in tests.
 //! - Must not depend on `eileen-core` or `eileen-runtime`, which it reaches only over the
-//!   dispatcher's pipe, on `eileen-supervisor` outside its tests, or on rmcp except through
-//!   `eileen-mcp`, nor know vendor CLI flags (section 3.1); nor on a `-win` or `-linux` crate
-//!   (check 15).
+//!   dispatcher's pipe, or on rmcp except through `eileen-mcp`, nor know vendor CLI flags
+//!   (section 3.1); nor on a `-win` or `-linux` crate (check 15).
 //! - Wire types: MCP's JSON-RPC on stdio; `tools::ShimLine` and `DispatcherLine` on the pipe.
 //!
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-shim`.
-//! - Layers: a unit test of the loop, and the binary end to end through the supervisor.
-//! - A bug here starts as a session whose `system/init` lists `eileen` as failed.
+//! - Layers: unit tests of the pipe and the session over in-memory streams on paused time, and
+//!   the binary end to end, on Windows and Linux against a real pipe (`it::core`).
+//! - A bug here starts as a session whose `system/init` lists `eileen` as failed, or whose
+//!   calls all answer that Eileen is not running.
 //!
 //! # Traps
 //!
 //! - The CLI reads only stdout for the protocol; anything else written there breaks the session.
+//! - A read of stdin cannot be ended, so the runtime is left behind at the end, not joined.
 //!
 //! # Logs and tracing
 //!
-//! - None yet; WP2 logs the `_meta` the CLI sends on its first call.
+//! - To stderr, which the CLI keeps in its own log, with the token redacted: each welcome, and
+//!   each new reason for having no pipe, once while it lasts.
 //!
 //! # Do not change without a decision record
 //!
-//! - The hello's fields and the token rules (section 2.12).
+//! - The hello's fields, the token rules and the server check (section 2.12).
 
 #![forbid(unsafe_code)]
 
