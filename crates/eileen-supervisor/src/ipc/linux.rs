@@ -1,15 +1,16 @@
 //! The `ipc` types on Linux (LINUX.md section 5). The pipes are a stream Unix socket in
-//! `$XDG_RUNTIME_DIR/eileen/`, over tokio's `UnixListener` and `UnixStream`, with the folder and
-//! the socket made through rustix's safe calls. No unsafe code. The caller checks are in
-//! `callers` ([`Peer`] on a `/proc/<pid>` descriptor, [`write_user_only`]) and `diag`
-//! ([`tcp_client_pid`] through `sock_diag`), over the parser of `/proc/<pid>/stat` in `stat`.
+//! `eileen/` in the user's runtime folder ([`runtime_dir`]), over tokio's `UnixListener` and
+//! `UnixStream`, with the folder and the socket made through rustix's safe calls. No unsafe
+//! code. The caller checks are in `callers` ([`Peer`] on a `/proc/<pid>` descriptor,
+//! [`write_user_only`]) and `diag` ([`tcp_client_pid`] through `sock_diag`), over the parser of
+//! `/proc/<pid>/stat` in `stat`.
 //! Both parse untrusted input, so the whole crate sees `stat` and `diag`: `crate::fuzz_entry`
 //! calls their parsers for the fuzz targets `linux_proc_stat` and `linux_sock_diag`.
 //!
 //! The folder is opened once per call, without following a link, and its owner and mode are
 //! checked on that descriptor; every later step names the socket through the same descriptor,
 //! as `/proc/self/fd/<n>/<name>`, so a folder renamed or replaced after the check is not the one
-//! used, and the address never depends on how deep `$XDG_RUNTIME_DIR` is. Abstract sockets are
+//! used, and the address never depends on how deep the runtime folder is. Abstract sockets are
 //! not used: their names have no permissions, so any user could take one first.
 //!
 //! A server holds its name with an exclusive `flock` on `<name>.lock` in the same folder, for as
@@ -20,6 +21,7 @@
 //! `<name>.lock`, opening it again when it is not, so two servers never lock two different
 //! files. The lock's descriptor closes on exec, so no child holds the name after its server.
 
+use std::ffi::OsStr;
 use std::io;
 use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::path::{Path, PathBuf};
@@ -43,7 +45,7 @@ pub(super) use callers::file_grants_only_user;
 pub(super) use callers::{Peer, write_user_only};
 pub(super) use diag::tcp_client_pid;
 
-/// The folder in `$XDG_RUNTIME_DIR` that holds Eileen's sockets.
+/// The folder in the user's runtime folder ([`runtime_dir`]) that holds Eileen's sockets.
 const FOLDER: &str = "eileen";
 
 /// The backlog a server's socket listens with, the one tokio's own `UnixListener::bind` sets.
@@ -81,19 +83,25 @@ fn ready(name: &str) -> Result<(), IpcError> {
     tokio::runtime::Handle::try_current().map(drop).map_err(|_none| IpcError::NoRuntime)
 }
 
-/// `$XDG_RUNTIME_DIR`, which must name an absolute path: the XDG Base Directory specification
-/// ignores a relative one. There is no fallback to a shared folder such as `/tmp`, where another
-/// user could make the folder first.
-fn runtime_dir() -> Result<PathBuf, IpcError> {
-    match std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) {
-        Some(dir) if dir.is_absolute() => Ok(dir),
-        _ => Err(IpcError::Os {
-            call: "getenv",
-            source: io::Error::new(
-                io::ErrorKind::NotFound,
-                "XDG_RUNTIME_DIR is unset, empty or not an absolute path",
-            ),
-        }),
+/// The user's runtime folder, which holds [`FOLDER`]: [`runtime_dir_of`] this process's
+/// `XDG_RUNTIME_DIR` and effective user.
+pub(crate) fn runtime_dir() -> PathBuf {
+    let euid = rustix::process::geteuid().as_raw();
+    runtime_dir_of(std::env::var_os("XDG_RUNTIME_DIR").as_deref(), euid)
+}
+
+/// The runtime folder for a value of `XDG_RUNTIME_DIR` and the effective user `euid`. An
+/// absolute path is taken as it is. The XDG Base Directory specification ignores a relative
+/// one and asks for a replacement when the variable is unset, so an unset, empty or relative
+/// value gives `/run/user/<euid>`, the folder logind makes for the user's sessions in a
+/// `/run/user` that only root can write, so no other user can make it first. Never a shared
+/// folder such as `/tmp`, where another user could. [`Folder::open`] checks Eileen's folder in
+/// it either way, so a missing or foreign one fails closed: `bind` answers [`IpcError::Os`]
+/// and `connect` [`IpcError::NoServer`].
+fn runtime_dir_of(value: Option<&OsStr>, euid: u32) -> PathBuf {
+    match value.map(Path::new) {
+        Some(dir) if dir.is_absolute() => dir.to_path_buf(),
+        _ => PathBuf::from(format!("/run/user/{euid}")),
     }
 }
 
@@ -302,7 +310,7 @@ pub(super) struct Server {
 impl Server {
     pub(super) fn bind(name: &str, backlog: Option<i32>) -> Result<Self, IpcError> {
         ready(name)?;
-        Self::bind_in(&runtime_dir()?, name, backlog)
+        Self::bind_in(&runtime_dir(), name, backlog)
     }
 
     /// [`Server::bind`] in `runtime_dir`'s `eileen` folder.
@@ -383,7 +391,7 @@ pub(super) struct Conn {
 impl Conn {
     pub(super) fn connect(name: &str) -> Result<Self, IpcError> {
         ready(name)?;
-        Self::connect_in(&runtime_dir()?, name)
+        Self::connect_in(&runtime_dir(), name)
     }
 
     /// [`Conn::connect`] to a socket in `runtime_dir`'s `eileen` folder. A missing folder, a
@@ -487,11 +495,13 @@ impl AsyncWrite for Conn {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::path::{Path, PathBuf};
 
     use rustix::fs::{AtFlags, Mode, OFlags};
 
-    use super::{Folder, IpcError, peer_pid, users_alone};
+    use super::{Folder, IpcError, peer_pid, runtime_dir_of, users_alone};
 
     /// A runtime folder for one test, removed however the test ends.
     struct Runtime(PathBuf);
@@ -568,6 +578,26 @@ mod tests {
             "a name whose file is never the one it locked is taken"
         );
         assert_eq!(opens, 4, "after four tries");
+    }
+
+    #[test]
+    fn the_folder_falls_back_to_run_user_when_xdg_runtime_dir_is_unset_empty_or_relative() {
+        // WSLg's folder, outside /run/user, and one whose name is not UTF-8.
+        for set in [OsStr::new("/mnt/wslg/runtime-dir"), OsStr::from_bytes(b"/run/\xff")] {
+            assert_eq!(
+                runtime_dir_of(Some(set), 1000),
+                Path::new(set),
+                "{set:?} is taken as it is"
+            );
+        }
+        for value in [None, Some(""), Some("relative/run"), Some("run/user/1000"), Some(".")] {
+            assert_eq!(
+                runtime_dir_of(value.map(OsStr::new), 1000),
+                Path::new("/run/user/1000"),
+                "{value:?} names no absolute path, so the folder is the effective user's own"
+            );
+        }
+        assert_eq!(runtime_dir_of(None, 0), Path::new("/run/user/0"), "and root's for root");
     }
 
     #[test]

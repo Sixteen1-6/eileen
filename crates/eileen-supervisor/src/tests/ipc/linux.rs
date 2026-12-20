@@ -1,10 +1,10 @@
 //! Tests of the `ipc` module's Linux forms against real Unix sockets. Each test serves from a
 //! runtime folder of its own, a temporary folder in place of `$XDG_RUNTIME_DIR`, so no test
 //! depends on the session it runs in or meets another test's socket. The helper children, this
-//! test binary run again, get that folder as `XDG_RUNTIME_DIR` and use the public calls. Every
-//! wait has a bound, and nothing sleeps.
+//! test binary run again, get that folder as `XDG_RUNTIME_DIR` and use the public calls; one
+//! that would fall back to `/run/user/<euid>` only names the folder, so no test makes anything
+//! there. Every wait has a bound, and nothing sleeps.
 
-use std::ffi::OsStr;
 use std::fs;
 use std::os::fd::{AsFd as _, AsRawFd as _};
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _};
@@ -22,7 +22,7 @@ use super::super::{
     EXITS_WITHIN, TempDir, current_thread, helper, hold_block, read_ready, say_ready,
 };
 use crate::ipc::{IpcError, MAX_PIPE_NAME, Moment, PipeConn, PipeServer};
-use crate::spawn;
+use crate::{ChildSpec, spawn};
 
 /// The helpers' variable for the socket's name.
 const PIPE_ENV: &str = "EILEEN_SV_PIPE";
@@ -83,6 +83,9 @@ pub(in crate::tests) fn helper_entry(mode: &str, dir: &Path) {
                 let client = PipeConn::connect(&name);
                 say_ready(&format!("{} {}", outcome(&server), outcome(&client)));
             }
+            // Says which runtime folder `bind` and `connect` would use, binding nothing, so no
+            // test makes anything in the real `/run/user`.
+            "pipe-folder" => say_ready(&crate::ipc::linux::runtime_dir().display().to_string()),
             "pipe-out-of-fds" => helper_out_of_fds(dir).await,
             other => panic!("unknown helper {other}"),
         }
@@ -505,25 +508,38 @@ fn a_client_that_left_before_the_accept_does_not_stop_the_server() {
     });
 }
 
+/// Runs the helper `spec` and answers what it said, once it has exited with success.
+async fn helper_says(spec: &ChildSpec) -> String {
+    let mut child = spawn(spec).unwrap();
+    let (said, _lines) = soon("the helper's report", read_ready(&mut child)).await;
+    let status = soon("the helper's exit", child.wait()).await.unwrap();
+    assert!(status.success(), "{status:?}");
+    said
+}
+
 #[test]
 fn bind_and_connect_find_the_folder_through_xdg_runtime_dir() {
     let runtime = TempDir::new("ipc-env");
+    let own = format!("/run/user/{}", rustix::process::geteuid().as_raw());
     current_thread().block_on(async {
-        let cases = [
-            (runtime.0.as_os_str(), "ok ok"),
-            (OsStr::new(""), "getenv getenv"),
-            (OsStr::new("relative/run"), "getenv getenv"),
-        ];
-        for (value, expected) in cases {
-            let spec = helper("pipe-env", &runtime.0).envs([("XDG_RUNTIME_DIR", value)]);
-            let mut child = spawn(&spec).unwrap();
-            let (said, _lines) = soon("the helper's report", read_ready(&mut child)).await;
-            assert_eq!(said, expected, "with XDG_RUNTIME_DIR set to {value:?}");
-            let status = soon("the helper's exit", child.wait()).await.unwrap();
-            assert!(status.success(), "{status:?}");
-        }
+        let spec = helper("pipe-env", &runtime.0).envs([("XDG_RUNTIME_DIR", &runtime.0)]);
+        assert_eq!(helper_says(&spec).await, "ok ok", "a server and a client in that folder");
         assert!(folder(&runtime).is_dir(), "the helper served from the folder the variable named");
         assert!(!folder(&runtime).join(NAME).exists(), "and removed its socket's file as it left");
+
+        let named = helper("pipe-folder", &runtime.0).envs([("XDG_RUNTIME_DIR", &runtime.0)]);
+        assert_eq!(helper_says(&named).await, runtime.0.display().to_string(), "the one it names");
+        // Without an absolute path the folder is the user's own under /run/user, which these
+        // helpers only name.
+        for value in ["", "relative/run"] {
+            let spec = helper("pipe-folder", &runtime.0).envs([("XDG_RUNTIME_DIR", value)]);
+            assert_eq!(helper_says(&spec).await, own, "with XDG_RUNTIME_DIR set to {value:?}");
+        }
+        // An environment that holds only the helper's own variables, as a session given no
+        // XDG_RUNTIME_DIR has.
+        let mut unset = helper("pipe-folder", &runtime.0);
+        unset.env_clear = true;
+        assert_eq!(helper_says(&unset).await, own, "with no XDG_RUNTIME_DIR at all");
     });
 }
 

@@ -183,9 +183,10 @@ fn helper_entry() {
         #[cfg(windows)]
         "allocate" => jobs::win::helper_allocate(),
         // The Linux pipe tests' helpers: a client, a server and client found through
-        // `XDG_RUNTIME_DIR`, and a server whose accepts run out of descriptors.
+        // `XDG_RUNTIME_DIR`, the folder they would use, and a server whose accepts run out of
+        // descriptors.
         #[cfg(target_os = "linux")]
-        name @ ("pipe-client" | "pipe-env" | "pipe-out-of-fds") => {
+        name @ ("pipe-client" | "pipe-env" | "pipe-folder" | "pipe-out-of-fds") => {
             ipc::linux::helper_entry(name, &dir);
         }
         // The Linux caller checks' helpers: processes that leave their session or group, or are
