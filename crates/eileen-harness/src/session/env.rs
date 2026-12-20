@@ -277,7 +277,10 @@ fn brain_base(host: &HostEnv) -> SessionEnv {
 /// The host's `XDG_RUNTIME_DIR` for the `eileen` shim's own `env` in the MCP config, on a host
 /// whose names keep their case, when it is an absolute path with no `$` (section 2.12). It is
 /// written as it is: the CLI would expand `${XDG_RUNTIME_DIR}`, or a `$` in the value, from its
-/// own environment, which the brain's list leaves without it.
+/// own environment, which the brain's list leaves without it. With no value written, the shim
+/// reaches the dispatcher only where the core's own rule (`eileen_supervisor::ipc`) gives the
+/// same folder without the variable: a core bound under an absolute folder holding a `$` is out
+/// of its reach.
 pub(super) fn shim_runtime_dir(host: &HostEnv) -> Option<&str> {
     if host.names_ignore_case {
         return None;

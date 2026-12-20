@@ -20,7 +20,8 @@
 //!   `${EILEEN_SHIM_TOKEN}`, so neither file holds a secret. The core's process id, which the
 //!   shim checks the pipe's server against, travels as `${EILEEN_CORE_PID}` the same way.
 //!   Where names keep their case, the shim's `env` also holds the host's `XDG_RUNTIME_DIR` as
-//!   written, which the brain's environment leaves out (section 2.12).
+//!   written when it is an absolute path with no `$` (`env::shim_runtime_dir`), a variable the
+//!   brain's environment leaves out (section 2.12).
 //! - Vendor memory and file checkpointing are off in every session (D77), through the
 //!   environment and the settings file both.
 //! - No path the harness generates or passes lies under a `.claude` folder, and every path it
