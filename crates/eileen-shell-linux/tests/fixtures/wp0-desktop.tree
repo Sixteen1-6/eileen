@@ -1,0 +1,97 @@
+# Synthetic: WP0's fixture machine "desktop" (eileen_platform::FixtureMachine::desktop) as a
+# Linux PC shows it. 32 GB, a hybrid Intel processor with 8 performance cores of two threads and
+# 12 efficient cores of one, 28 threads, and no GPU of its own; a discrete AMD GPU as amdgpu
+# reports it (12,282 MB of VRAM, 16,300 MB of GTT) driving two displays, an NVMe disk, and no
+# battery. The PCI ID database names the vendor "Fixture", so the probe's name is the fixture's
+# made-up one.
+
+proc/sys/kernel/osrelease = 7.0.0-14-generic
+
+<<< etc/os-release
+NAME="Ubuntu"
+VERSION_ID="26.04"
+ID=ubuntu
+>>>
+
+<<< proc/meminfo
+MemTotal:       33382400 kB
+MemAvailable:   28311552 kB
+CommitLimit:    38297600 kB
+Committed_AS:   12582912 kB
+>>>
+
+<<< proc/cpuinfo
+processor	: 0
+vendor_id	: GenuineIntel
+model name	: Fixture desktop processor, 8 performance and 12 efficient cores
+flags		: fpu sse sse2 ssse3 sse4_1 sse4_2 avx avx2 fma avx_vnni
+
+processor	: 1
+processor	: 2
+processor	: 3
+processor	: 4
+processor	: 5
+processor	: 6
+processor	: 7
+processor	: 8
+processor	: 9
+processor	: 10
+processor	: 11
+processor	: 12
+processor	: 13
+processor	: 14
+processor	: 15
+processor	: 16
+processor	: 17
+processor	: 18
+processor	: 19
+processor	: 20
+processor	: 21
+processor	: 22
+processor	: 23
+processor	: 24
+processor	: 25
+processor	: 26
+processor	: 27
+>>>
+
+sys/devices/system/cpu/online = 0-27
+sys/devices/system/cpu/cpu{0,1}/topology/core_cpus_list = 0-1
+sys/devices/system/cpu/cpu{2,3}/topology/core_cpus_list = 2-3
+sys/devices/system/cpu/cpu{4,5}/topology/core_cpus_list = 4-5
+sys/devices/system/cpu/cpu{6,7}/topology/core_cpus_list = 6-7
+sys/devices/system/cpu/cpu{8,9}/topology/core_cpus_list = 8-9
+sys/devices/system/cpu/cpu{10,11}/topology/core_cpus_list = 10-11
+sys/devices/system/cpu/cpu{12,13}/topology/core_cpus_list = 12-13
+sys/devices/system/cpu/cpu{14,15}/topology/core_cpus_list = 14-15
+sys/devices/system/cpu/cpu{16-27}/topology/core_cpus_list = $n
+sys/bus/event_source/devices/cpu_core/cpus = 0-15
+sys/bus/event_source/devices/cpu_atom/cpus = 16-27
+
+<<< sys/class/drm/card0/device/uevent
+DRIVER=amdgpu
+PCI_CLASS=30000
+PCI_ID=1002:744C
+PCI_SLOT_NAME=0000:03:00.0
+>>>
+sys/class/drm/card0/device/mem_info_vram_total = 12878610432
+sys/class/drm/card0/device/mem_info_gtt_total = 17091788800
+sys/class/drm/card0-DP-1/status = connected
+sys/class/drm/card0-DP-1/enabled = enabled
+sys/class/drm/card0-HDMI-A-1/status = connected
+sys/class/drm/card0-HDMI-A-1/enabled = enabled
+sys/class/drm/card0-DP-2/status = disconnected
+
+<<< usr/share/misc/pci.ids
+1002  Fixture
+	744c  discrete GPU
+>>>
+
+sys/block/nvme0n1/dev = 259:0
+sys/block/nvme0n1/queue/rotational = 0
+sys/block/nvme0n1/nvme0n1p2/dev = 259:2
+
+<<< var/lib/power-profiles-daemon/state.ini
+[State]
+Profile=balanced
+>>>

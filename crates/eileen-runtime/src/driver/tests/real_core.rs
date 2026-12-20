@@ -1,14 +1,19 @@
-//! The real core behind the driver, with ports that fail the test if the core calls them: the
-//! core the driver owns gets its own timers back.
+//! The real core behind the driver, with stand-in ports for speech startup and recording.
 
+mod recording;
+
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use eileen_contracts::config::{Config, Proposal, SettingChange, SettingSpecView, ValidationError};
 use eileen_contracts::connectors::{AppCapability, ConnectorManifest, SidecarCmd, SidecarId};
-use eileen_contracts::core_io::{ActivityEvent, Effect, EffectFamily, Input};
+use eileen_contracts::core_io::{
+    ActivityEvent, Caller, Content, Effect, EffectFamily, Input, ShimRole, ToolCallRequest,
+};
 use eileen_contracts::desktop::FieldCategory;
-use eileen_contracts::ids::SkillId;
+use eileen_contracts::ids::{SkillId, ToolName, TurnId, Untrusted};
 use eileen_contracts::intent::{Capabilities, FollowUp, Resolution, ResolveCtx, SlotValues};
+use eileen_contracts::jobs::{CallOrigin, TurnAuthority};
 use eileen_contracts::learn::{
     CheckPlan, Outcome, PhrasingFact, Recipe, ReplayRefusal, ReplayState, ReplayStep, RouteStat,
     ShadowVerdict, SkillMeta, SkillRef, StepResult, TrajectoryStep, Transition, UseRecord,
@@ -17,29 +22,44 @@ use eileen_contracts::learn::{
 use eileen_contracts::ports::{
     Cleaned, DictationCleaner, IntentResolver, SettingsValidator, SkillEngine,
 };
-use eileen_contracts::tools::ToolSpec;
-use eileen_core::{CoreConfig, CorePorts};
+use eileen_contracts::tools::{ToolSpec, input_schemas};
+use eileen_core::{Core, CoreConfig, CorePorts};
+use eileen_stdx::rng::CoreRng;
+use serde_json::Value;
 use tokio::time::timeout;
 
-use super::{Driver, Limits, Probes, Shutdown, envelope, next_seen, secs, setup};
+use crate::dispatch::catalogue::core_tools;
+
+use super::{Driver, Limits, Probes, Shutdown, envelope, next_seen, nz, recorded, secs, setup};
 
 /// The ports the core does not call while it starts the speech process and waits for it.
 struct Uncalled;
 
 const UNCALLED: &str = "the core does not call this port while speech loads";
 
-impl IntentResolver for Uncalled {
+enum Resolver {
+    Unused,
+    NoMatch,
+}
+
+impl IntentResolver for Resolver {
     fn rebuild(&mut self, _: &[SkillMeta], _: &[PhrasingFact]) {
         panic!("{UNCALLED}");
     }
     fn resolve(&self, _: &str, _: &ResolveCtx) -> Resolution {
-        panic!("{UNCALLED}");
+        match self {
+            Self::Unused => panic!("{UNCALLED}"),
+            Self::NoMatch => Resolution::Brain { depth: None, addressee_unsure: false },
+        }
     }
     fn resolve_semantic(&self, _: &str, _: &[f32], _: &ResolveCtx) -> Resolution {
         panic!("{UNCALLED}");
     }
     fn follow_up(&self, _: &str, _: &ResolveCtx) -> FollowUp {
-        panic!("{UNCALLED}");
+        match self {
+            Self::Unused => panic!("{UNCALLED}"),
+            Self::NoMatch => FollowUp::None,
+        }
     }
     fn introspect(
         &self,
@@ -94,15 +114,19 @@ impl SkillEngine for Uncalled {
     }
 }
 
-#[tokio::test(start_paused = true)]
-async fn the_core_it_owns_kills_a_speech_process_that_never_gets_ready() {
-    let ports = CorePorts {
-        resolver: Box::new(Uncalled),
+fn ports() -> CorePorts {
+    CorePorts {
+        resolver: Box::new(Resolver::Unused),
         cleaner: Box::new(Uncalled),
         settings: Box::new(Uncalled),
         skills: Box::new(Uncalled),
-    };
-    let driver = Driver::new(CoreConfig::default(), ports, setup(Limits::default()));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_core_it_owns_kills_a_speech_process_that_never_gets_ready() {
+    let mut driver = Driver::new(CoreConfig::default(), ports(), setup(Limits::default()));
+    let lane = driver.record_inputs(nz(2));
     let (probes, mut seen) = Probes::new();
     let (sidecars, sink) = probes.feeder("sidecars", &[EffectFamily::Sidecar]);
     let shutdown = Shutdown::new();
@@ -123,4 +147,50 @@ async fn the_core_it_owns_kills_a_speech_process_that_never_gets_ready() {
 
     shutdown.trigger();
     assert_eq!(run.await.unwrap(), Ok(()), "the run ends well");
+
+    // Replay from the same starting state. Only the recording can fire the timer here.
+    let mut core = Core::new(CoreConfig::default(), ports(), None);
+    let mut rng = setup(Limits::default()).rng;
+    let mut effects = Vec::new();
+    for step in recorded(&lane) {
+        core.step(step.now, &mut rng, step.input, &mut effects);
+    }
+    effects.retain(|effect| effect.body.family() == EffectFamily::Sidecar);
+    assert_eq!(effects, [start, kill], "the same speech commands with the same stamps");
+}
+
+/// What the core answers when the brain calls `tool` with nothing to say.
+fn answer(core: &mut Core, rng: &mut CoreRng, tool: &'static str) -> String {
+    let turn = TurnId::from_parts(1, 1);
+    let request = ToolCallRequest {
+        caller: Caller::Shim { connection: 1, role: ShimRole::Brain },
+        origin: CallOrigin::Brain { turn, authority: TurnAuthority::Addressed },
+        tool: ToolName::new(tool).unwrap(),
+        args: Untrusted::new(Value::Null),
+        paths: Vec::new(),
+        urls: Vec::new(),
+        traceparent: None,
+    };
+    let mut effects = Vec::new();
+    core.step(secs(1), rng, envelope(Input::ToolCall(request)), &mut effects);
+    let said = effects.into_iter().find_map(|effect| {
+        let Effect::ToolReply { result, .. } = effect.body else { return None };
+        result.content.into_iter().next()
+    });
+    let Some(Content::Text(said)) = said else { panic!("{tool}: {said:?}") };
+    said.into_inner()
+}
+
+/// The catalogue offers a tool as soon as the core answers it, and none before.
+#[test]
+fn the_core_answers_exactly_the_tools_the_catalogue_lists() {
+    let listed = core_tools().unwrap();
+    let listed: BTreeSet<&str> = listed.iter().map(|spec| spec.name.as_str()).collect();
+    let mut core = Core::new(CoreConfig::default(), ports(), None);
+    let mut rng = setup(Limits::default()).rng;
+    let answered: BTreeSet<&str> = input_schemas()
+        .into_keys()
+        .filter(|tool| !answer(&mut core, &mut rng, tool).ends_with("is not available yet."))
+        .collect();
+    assert_eq!(answered, listed);
 }

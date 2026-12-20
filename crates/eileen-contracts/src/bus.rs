@@ -15,6 +15,7 @@ use crate::desktop::Rect;
 use crate::ids::{ApprovalId, IncidentId, JobId, Personal, SpeakId, Untrusted, WallTime};
 use crate::jobs::{JobKind, PlanUsage, Route, Tier, TurnAuthority, TurnSource};
 use crate::learn::LearnBusEvent;
+use crate::machine::MachinePlan;
 use crate::schema::Registry;
 
 /// What happened, for everyone listening.
@@ -260,6 +261,14 @@ pub enum BusEvent {
         /// How many.
         missed: u64,
     },
+    /// The machine profile's plan changed (section 2.16); the announcement table's row for it
+    /// speaks a change the user would notice.
+    MachinePlanChanged {
+        /// The new plan.
+        plan: MachinePlan,
+        /// The keys of the choices that changed.
+        changed: Vec<String>,
+    },
 }
 
 /// Where a turn went.
@@ -372,12 +381,16 @@ pub enum ApprovalSource {
     JobEnded,
 }
 
-/// Who cancelled a job.
+/// Who cancelled a job. A cancel asked for in a turn takes the variant of the turn's
+/// [`TurnSource`] with the same name; the core maps the sources that stand in for the user to
+/// `Voice` and refuses a cancel from the others (BUILD.md section 3.3.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CancelSource {
     /// The user, by voice.
     Voice,
+    /// The user, typing in Eileen's own UI.
+    Typed,
     /// The user, on the HUD.
     Hud,
     /// The user, with a hotkey.
@@ -480,4 +493,26 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<UserErrorKind>();
     r.add::<FixAction>();
     r.add::<FirstRunPhase>();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CancelSource, TurnSource};
+
+    #[test]
+    fn a_cancel_by_the_user_has_the_wire_name_of_its_turn_source() {
+        let pairs = [
+            (CancelSource::Voice, TurnSource::Voice),
+            (CancelSource::Typed, TurnSource::Typed),
+            (CancelSource::Hud, TurnSource::Hud),
+            (CancelSource::Hotkey, TurnSource::Hotkey),
+            (CancelSource::Tray, TurnSource::Tray),
+            (CancelSource::Cli, TurnSource::Cli),
+        ];
+        for (cancel, turn) in pairs {
+            let by = serde_json::to_value(cancel).unwrap();
+            assert_eq!(by, serde_json::to_value(&turn).unwrap(), "{cancel:?}");
+            assert_eq!(serde_json::from_value::<CancelSource>(by).unwrap(), cancel, "read back");
+        }
+    }
 }

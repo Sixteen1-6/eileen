@@ -4,7 +4,7 @@ Eileen ships in small, demonstrable steps. Each v0.1 milestone on this page is a
 
 The milestones are the spine. The October 2026 direction ([OWNER-DIRECTION.md](OWNER-DIRECTION.md)) changed what is inside them: the core is Rust, Claude on the owner's plan is the only v0.1 route, Eileen drives the PC through its own desktop server, and the learning loop, the HUD, dictation, voices (including Chatterbox per voice), the first-run surprise path and settings by voice are part of v0.1. The full specification, contracts and the ten work packages that build these milestones are in [BUILD.md](BUILD.md); the demo scripts referenced below are in its section 1. Research and measurements are in [docs/research/](research/) and [RESEARCH.md](RESEARCH.md).
 
-Numbers in acceptance criteria are targets we set for our own code, to be measured on the owner's PC (Windows 11 Home, Core Ultra 7 155H, 16 GB, no NVIDIA GPU, one 1920x1200 monitor) and then tightened or loosened with evidence.
+Numbers in acceptance criteria are targets we set for our own code, to be measured on the owner's PC (Windows 11 Home, Core Ultra 7 155H, 16 GB, no NVIDIA GPU, one 1920x1200 monitor) and, from 2026-12-12, on the owner's Mac (MacBook Pro, Apple M5 Max, 64 GB, macOS 27), and then tightened or loosened with evidence.
 
 ## v0.1: the whole PC, by voice, learning as it goes
 
@@ -13,6 +13,7 @@ One sentence: talk to it with no wake word, it knows what is on the Windows desk
 | Milestone | Area | Work packages (BUILD.md section 6) | Depends on | Status |
 |---|---|---|---|---|
 | M0: Foundation | workspace, contracts, gates | WP0 | nothing | not started |
+| M0b: Agents on every computer (Mesh) | multi-computer | WP12 | M0 (WP0 phase A) | not started |
 | M1: Desktop grounding | desktop | WP5 (DesktopState, windows, app index) | M0, slice S1 | not started |
 | M2: Action layer and app hooks | actions, apps | WP5 (tools), WP6 (Resolve, media, Office, Explorer, recent work) | M1 | not started |
 | M3: Voice loop and the HUD | voice, HUD | WP1 (turn-taking), WP2 (runtime, mute key and tray, slice S1), WP4 (speech, dictation, voices), WP8 (HUD, first run) | M0 | not started |
@@ -42,6 +43,14 @@ The build order is not the milestone order. The thin slice comes first and is li
 | Gemini | v0.2 | removed | No permitted subscription route; no Gemini key |
 | Linux | non-goal | v0.2 target | "Windows first, not Windows only"; neutral crates are tested on Linux from day one |
 
+### What changed in December, and why
+
+| Item | Was | Now | Why |
+|---|---|---|---|
+| macOS | non-goal for v0.1 and v0.2 | A v0.1 platform beside Windows 11, built as `-mac` crates behind the same platform traits (WP13) | Owner direction 2026-12-12; the owner's main computer is now a Mac (D90) |
+| Agents on other computers | not planned | Mesh, first from 2026-12-12: from 2026-12-13 (D96) Eileen's own Rust node and Noise link, with OpenHarness as a pluggable backend, linking the owner's machines through Eileen's own relay, so Claude on one machine drives Claude Code, Codex and DeepSeek on another (WP12) | Owner direction 2026-12-12 (D91, D92) |
+| Screen-driving models | Eileen's own desktop server only | A task can also go to any installed model that drives the screen, Skydive first, with a stop that always works and a receipt (WP15) | Owner direction 2026-12-20 (D97) |
+
 ### M0: Foundation
 
 **Goal.** The workspace, the contracts and every quality gate exist before any feature, so every later package inherits them.
@@ -49,6 +58,14 @@ The build order is not the milestone order. The thin slice comes first and is li
 **Scope.** WP0 in BUILD.md section 6.2. Phase A: the Cargo workspace with pinned dependencies and the native libraries declared under Windows target tables, the contracts crate, tracing, the task wrapper, platform traits, the supervisor, the memory-admitting build guard, the simulator skeleton, the basic CI lanes on Windows and Linux with `all-green` replacing the Python checks, the guidance files, and every crate as a documented stub. Phase B, alongside the first features: all 30 repository checks, the generated code map and references, the scenario checks, the nightly, weekly, long-run and release workflows, and `docs/PLAYBOOK.md` with `templates/`, the project-agnostic, fully cited record of how this repository is built, for any other project to adopt.
 
 **Acceptance.** `cargo xtask ci` is green on the owner's PC and `all-green` on GitHub; `main` requires `all-green` and `pr-meta`; every repository check has a test proving it fails on a seeded violation; contract snapshots pin every wire shape.
+
+### M0b: Agents on every computer (Mesh)
+
+**Goal.** Claude on the owner's Mac starts and drives coding agents (Claude Code, Codex, DeepSeek) on the owner's other computers, with no account on, and no traffic to, another company's servers.
+
+**Scope.** WP12 in BUILD.md section 6.13 (decision D96): Eileen's own Rust node on each computer behind a backend trait an OpenHarness daemon can also serve; a Noise link with QR pairing; Eileen's own relay on the Mac; a phone client; `eileen-mesh` and its MCP tools, usable from a Claude Code session before the runtime exists.
+
+**Acceptance.** From a Claude Code session on the Mac: pair with another computer by QR code, start Claude and Codex there, give each a task, answer a permission request from each on the Mac, read the recaps and stop both, directly and through the relay, with the timings recorded; no vendor file changed; the phone client lists jobs and reads a recap; the gate's quality bars met.
 
 ### M1: Desktop grounding
 
@@ -110,13 +127,21 @@ The build order is not the milestone order. The thin slice comes first and is li
 | "Eileen, what have you learned today?" | The Resolve sharpen skill drafted from this session, one sentence, with the full list on the HUD |
 | "Eileen, save that as a test." | A scenario saved locally, previewed on the HUD |
 
+### M7: Handoffs to screen-driving models
+
+**Goal.** "Do this on my screen" goes to whichever model does it best, and Eileen stays in charge and keeps working.
+
+**Scope.** WP15 (BUILD.md sections 2.18 and 6.16): driver manifests, the stop with its process check, receipts, the stop from the phone, and skills drafted from handoffs. It follows slice S1; only its pure state machine may land earlier.
+
+**Acceptance.** BUILD.md section 6.16's list: a stop that ends a live Skydive task or says plainly that it could not, a second driver added with a manifest alone, and a receipt for every run.
+
 ## v0.2
 
 | Item | What it adds |
 |---|---|
 | Codex, Grok and DeepSeek routes | The designed driver slots: Codex app-server, ACP for Grok, the Claude driver on DeepSeek's endpoint with the one permitted key |
 | Phone connector | Telegram and ntfy with presence-aware announcements and approvals with a nonce, then voice from anywhere |
-| Home connector | Home Assistant over its local WebSocket API, Matter through it; room-sensing devices opt-in per device, local only |
+| Home connector | Home Assistant over its local WebSocket API, Matter through it; room-sensing devices opt-in per device, local only. Room sensing starts with which room the user's own phone or watch is in (Bluetooth, through Bermuda) and which rooms have movement (Wi-Fi, through ESPectre), so Eileen can answer in the right room and know that nobody is home. Both run in Home Assistant, not in Eileen: ESPectre is GPL-3.0. Everyone in the home agrees first |
 | Containment and storage | A real sandbox for workers and encryption at rest with a DPAPI-wrapped key (D40) |
 | ML projects on the user's Colab | A connector that runs a model project end to end on the user's own Google Colab account (owner direction of 2026-10-20): parallel research on what already exists, an evidence-first go or no-go, data collection with licence checks and AI-assisted labelling, training with narrated, steerable progress, honest evaluation, and export to ONNX so the result becomes one of Eileen's own skills. The user signs in to Google; the route (Google's Colab CLI or its Colab MCP server) is chosen at v0.2 design time with a live test. v0.1 keeps it possible: job kinds and connectors are plug-ins |
 | Adobe | Premiere and Photoshop UXP plugins connecting out to a loopback WebSocket; the Photoshop benchmark run for real |
@@ -149,13 +174,17 @@ The build order is not the milestone order. The thin slice comes first and is li
 
 The owner's direction of 2026-10-20 makes keeping Eileen current a built-in loop, after the main product ships: a weekly scout of new models, CLIs, speech and voice models, MCP servers and research, with a digest and an issue per worthwhile upgrade; bold ideas tried as small measured experiments; every candidate adopted only if it wins the same benchmarks; failing scenarios triaged and drafted into fix pull requests that the owner approves. v0.1 keeps this possible with what it needs anyway: plug-in interfaces for the brain, workers, every speech stage, voices, the intent matcher and the app routes; model names as aliases in config; the benchmark suite, including the brain benchmark, with its public results table (`RESULTS.md` on the repository's `devhub` branch) and results page; and nightly runs against the latest Claude CLI, both the credential-free flag check and the owner's behavioural contract test.
 
+Two parts start sooner, as soon as slice S1 passes, because they keep the build itself current (owner direction of 2026-12-20):
+
+- **Drivers and models are entries, not code.** Each vendor CLI, voice engine and screen driver is a named entry with a canary that runs when its version changes. A failed canary turns that entry off, says so and falls back to the next route.
+- **The core is proved, not only tested.** Claude writes proof harnesses for a bounded model checker (Kani) over the core's pure decisions, starting with the ones where a miss hurts most: a stop always ends speech and every handoff, nothing consequential runs without physical input, and no shim is admitted outside its session's job. The proofs run nightly beside the simulator. The tool's pin and its CI job come in their own amendment, after a trial on one function shows what a proof costs.
+
 ## Non-goals for now
 
 | Not doing | Why |
 |---|---|
-| macOS in v0.1 or v0.2 | Windows first, Linux next; the platform traits keep macOS a new set of crates later |
 | A polished settings GUI | Settings are spoken, shown and clickable on the HUD, and written to commented TOML |
-| A mobile app of our own | The phone connector covers it in v0.2 |
+| A general mobile app of our own | The phone connector covers it in v0.2; the one phone client is Mesh's (D96) |
 | Training Eileen's own models | Eileen composes models and adapts no weights of its own in v0.1; a later model trained on the user's own data stays on the PC and is disabled when data it was trained on is forgotten, until it is retrained (decision D79); running the user's own training projects on the user's Colab account is a v0.2 connector (above), which is the user's work, not Eileen training itself |
 | API keys other than DeepSeek's | Subscriptions through each vendor's own signed-in tool; Gemini stays out until a permitted route exists |
 

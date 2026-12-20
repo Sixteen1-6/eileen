@@ -103,16 +103,8 @@ The parts of the audio series, in merge order, as each opens:
    an audio frame from a borrowed window, so the ring needs no copy. The `Hello`'s token is a
    `SessionToken`, like the dispatcher pipe's. Evidence: the unit and property tests in
    `eileen_contracts::speech::codec`.
-   The `speech_frame` fuzz entry stays a stub in this part, since the target is `eileen-speech`'s
-   and this part changes only the contracts. Whichever WP4 part lands first after it, from either
-   series, points `eileen_speech::fuzz_entry::speech_frame` at `FrameReader` (all three readers,
-   reporting `Err` when one takes more than it was given, needs more than a PCM body, or returns
-   a different error after its first), with a seed corpus. The entry stays
-   in `eileen-speech`, as BUILD.md section 4.7's table gives the target to WP4, though the parser
-   is in `eileen-contracts`; `fuzz/AGENTS.md` said "the neutral crate that owns the parser", and
-   `amend/wp4-audio-settled` writes there the rule #136 proposed. The audio series' parts changed
-   only `eileen-audio`, so the entry is still WP0's stub; the speech series' first part, which
-   changes `eileen-speech`, points it at `FrameReader` with the seed corpus.
+   The codec stays in `eileen-contracts`. WP4 owns its fuzz target in `eileen-speech`
+   (BUILD.md section 4.7).
 2. `wp4/s1-audio-transport` (#140, merged 2026-11-01): defines what WP2's
    `wp2/speech-transport` builds against, so it merges early. In `eileen-audio`: the `SpeechTransport` trait (`accept` a verified connection
    within a deadline, `close` one the component is done with), with std types only, as section
@@ -215,6 +207,10 @@ The parts of the audio series, in merge order, as each opens:
    `eileen_audio::energy::tests` (the window assembly, the detector's rules, and both inside
    `allocation_counter::measure`). Acceptance 1's transcript-level check needs the recognizer
    and comes after both series (W2).
+   In `wp4/s1-audio-barge-windows` (acceptance 15), `EnergyFallback` returns one `BargeInWindow`
+   per speech window over playback while disconnected. `energy::tests` checks runs across and
+   after window 255, and `aec::tests` checks a command over a long reply in `RoomMixer`. The
+   component still needs to pass in the playing utterance and forward the events to the core.
 8. `wp4/s1-audio-link` (#164, merged 2026-11-07): the connection half of the component.
    `eileen_audio::component` now returns the audio component, which takes the audio and speech
    effect families, captures
@@ -272,6 +268,14 @@ The amendment after the connection part:
   (`fuzz/AGENTS.md` and `fuzz/README.md`, #136). Evidence: the sources each change cites, read
   on `main`, listed in its pull request.
 
+`wp4/fuzz-speech-frame` feeds each input to all three `FrameReader` modes in pieces. At each
+accepted header it checks the declared length against the kind's limit before feeding any
+body bytes. Audio must be exactly 1024 bytes and heartbeats must be empty. The reader must
+make progress within the bytes supplied and keep its first error. Each complete frame must
+encode and decode to the same value, since JSON spacing can change. In `eileen-speech`,
+`it::fuzz_corpus` replays the seeds and any regressions and checks a byte-for-byte round trip
+for one seed of every kind. The ten-minute Linux fuzz run for acceptance 8 is still due.
+
 The audio series after the amendment:
 
 9. `wp4/s1-audio-commands` (#183, open): playback through the component (BUILD.md section 6.6,
@@ -324,7 +328,172 @@ that clause's `ClauseReady`, as `VoiceEvent::ClauseReady` documents: the audio c
 with the other order (part 9), but only the contract's order lets the player's own filter of a
 stale `Drained` do the work.
 
+Since that planning note, work has begun on five parts of the speech series.
+
+- The speech pipe part (#289, merged 2026-12-13; begun on `wp4/s1-speech-pipe`, whose fuzz entry and
+  corpus merged on their own as #229): the protocol half of the speech process's end of the
+  pipe. In `eileen-speech`, crate-private until the binary runs it: `pipe::PipeEnd`, the
+  protocol of one connection with no I/O and no clock (the `Hello` first, the core's frames
+  read with `FrameReader::for_speech`, the newest audio frame read, one `Pong` for the `Ping`s
+  of a read with that frame's number and the open turn, its own `Ping`); `pipe::Stages`, what
+  sits behind the pipe (the models or the transcript stub), which takes each audio frame and
+  command in order and answers through `Replies` with events and PCM stamped with the audio
+  frame they follow; and `pipe::serve`, which runs one connection over any byte stream,
+  reading and writing on one task so neither waits for the other, with a `Ping` every second,
+  writes of at most 64 KiB, at most 2 MiB waiting for the core before the stages take no more
+  frames, reading stops, no `Ping` is added and `Replies` refuses more, and a typed end
+  (`PipeError`) when the codec refuses a frame, when the core takes no byte for 2 s while some
+  wait, when it sends nothing for 5 s while the speech end reads, or when it closes partway
+  through a frame. Evidence: the unit tests in
+  `eileen_speech::pipe::tests`, over an in-memory duplex on paused tokio time, the test
+  playing the core with the contracts' codec. Still to come, in the order planned: the
+  binary's run (the token and the core's process id from the environment, the check of the
+  pipe's server through `eileen_supervisor::ipc`, connecting once it listens, serving, and
+  exiting when the core closes the connection); the transcript-injection stub as the first
+  `Stages`, which waits for the plan to give `eileen-speech --stub <file>` a format (below);
+  then the engines behind the listening part below (Silero, Nemotron, Smart Turn), barge-in
+  windows, and Kokoro with its front end, the last of them as `wp4/s1-speech`.
+- `wp4/s1-speech-turn` (#231, merged 2026-12-12) covers the neutral part of acceptance 4
+  (sections 2.2 and 2.8).
+  In `eileen-speech`, one `turn::Turn` per source keeps up to eight seconds of audio. It
+  asks a `TurnDetector` once per pause after 200 ms of silence. The vote can end a turn
+  only when the latest partial contains words and ends without a continuation cue.
+  A missing partial gets up to 1.2 s to arrive. The silence cap is 1.2 s, or 2.5 s
+  after a continuation. A revision can change the cap without restarting the pause.
+  With 32 ms frames the first eligible windows end at 224, 1,216 and 2,528 ms.
+  In `turn::tests`, 14 synthetic partials, including "Save that as" and "What's the best
+  place to eat near", stay open through 2,496 ms with a scripted 98 percent vote and
+  finish 224 ms after speech stops again. With the same vote, "What am I looking at?"
+  and "open the file I was working on" finish at 224 ms. "I was working on" still waits
+  for an object. A word needs a letter or number, so `___` gets the ordinary cap,
+  `jump to _` keeps the longer cap and `save_as` stays one word. The tests also cover
+  late words, resumed speech, a capture break and the eight-second limit. The detector
+  and recognizer still need wiring to the models and the pipe. The synthetic audio
+  check with real models and the owner's consented recordings remain open. Recordings
+  stay on the owner's PC.
+- The listening part (#318, merged 2026-12-13): one source's listening, crate-private in
+  `eileen-speech` (`listen`) until the stages behind the pipe use it. `listen::Listener` scores
+  every window with a `VoiceActivity` (speech from a probability of 0.5, quiet again under
+  0.35) and opens a turn once 8 speech windows come in a row (256 ms). The turn's ID is minted
+  through `MintTurn` at the run's first window and `open_turn` reports it from then on, so each
+  `Pong` keeps the run's audio in the core's ring; a run that falls short drops its ID unsent.
+  `SpeechStarted` goes out at the opening window and at each later onset inside the turn with
+  the same ID, `replayed` when the opening run began in a replayed window, and `SpeechEnded` at
+  each offset. The `Recognizer` hears only speech windows, as section 2.2 step 2 says, each
+  onset after up to 10 windows before it (320 ms, the section's 300 ms pre-roll), and nothing
+  between turns. At each offset it settles the words it holds (`Recognizer::settle`), and its
+  partial is read on every window of the turn, so each change goes out as `Partial` and reaches
+  the vote, pauses included. `turn::Turn` hears the turn from its first speech window and
+  decides the end, which goes out as `EndOfTurn` with the recognizer's final words and
+  confidence and the level: the median of the turn's speech windows' RMS in whole dBFS, from a
+  bounded count per dB. A capture break resets both engines and the turn, drops the open turn
+  or the pending ID without an end and empties the pre-roll. Evidence: the unit tests in
+  `eileen_speech::listen::tests`, with scripted voice activity, a recognizer that gains a word
+  every few windows and settles a part chunk as a word, and a detector that votes as told. They
+  include a unit-level stand-in for acceptance 12's measurement: constant windows 12 dB apart
+  report -18 and -30 dBFS; the acceptance itself needs the committed clip and the calibration
+  on the owner's PC. Barge-in windows, the stricter threshold while Eileen speaks, `SetMode`,
+  the calibration's input gain and VAD offset, and the engines themselves come later; the
+  stages that route each source to its listener are the listening stages below.
+- Smart Turn's log-mel (#330, merged 2026-12-13): the features the end-of-turn model reads,
+  crate-private in `eileen-speech` (`mel`) until Smart Turn's engine lands. `mel::LogMel::features` takes a
+  turn's samples and returns 80 rows of 800 Whisper log-mel values, prepared as Smart Turn's
+  own `inference.py` prepares them: the newest 8 s with zeros before a shorter turn, scaled to
+  zero mean and unit variance, then `WhisperFeatureExtractor` with `chunk_length` 8 (25 ms
+  periodic Hann frames every 10 ms with reflected edges, 80 Slaney mel filters to 8 kHz,
+  each mel value floored at 1e-10 before its log10, raised to 8 below the clip's largest,
+  (x + 4) / 4, the last frame dropped). The FFT is `realfft`, the pin section 4.1 lists, now a dependency of this crate.
+  Evidence: `eileen_speech::mel::tests` compares two synthetic clips (3.2 s, and 9.4 s so the
+  oldest audio is cut) with `transformers` 4.57.3's extractor, which
+  `crates/eileen-speech/tools/mel_reference.py` runs on the extractor's numpy path (the script
+  refuses to run with torch installed, whose float32 path lands about 1e-5 away). The compared
+  means and values are within 1e-6, and the tests hold them to 1e-5, under the 1.1e-5 section
+  2.8 records. Silence gives the floor,
+  -1.5, everywhere.
+- The listening stages (#343, merged 2026-12-13): the stages behind the pipe for listening,
+  crate-private in `eileen-speech` (`stages`) until the binary serves the pipe.
+  `stages::Listening` implements `pipe::Stages` with one `listen::Listener` per audio source,
+  each on its own voice activity and recognizer streams from an `Engines` (section 3.3.7: "VAD,
+  ASR and barge-in state are keyed by `source`"), one shared `TurnDetector` and one `MintTurn`.
+  Each event goes out stamped with the audio frame that caused it, with an empty trace context
+  and span 0 until the speech spans land. `open_turn`, which each `Pong` reports, gives a turn
+  while any source has one open or opening. At most 8 sources are heard; a further source's
+  frames are dropped unheard, and a `Listening` serves one connection. Commands are taken and
+  answered with nothing until the parts that serve them land. The pipe now lets an event go up
+  to 1 MiB past the 2 MiB that stops PCM, so the two events one frame can cause (a `Partial`
+  and the `EndOfTurn` after it) are never split by that cap and a turn's end is not lost.
+  Evidence: `eileen_speech::stages::tests`, with fake engines and the replies read back
+  through the core's codec, and `eileen_speech::pipe::tests` for the event room.
+
+The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
+
+- Typed-slot self-corrections (#366, merged 2026-12-13): step 5 of the dictation research's section
+  6.1, in `eileen-dictation` (`correct`). `Cleaner` applies them in every field but code and
+  terminal ones, which get the text as said, and counts them in `Cleaned::corrections`. A correction
+  is a value, a cue and a second value of the same kind in one sentence: a number or a time (digits
+  with an optional currency sign, number words, "noon" and "midnight", with "am", "pm" or "o'clock"
+  after them), a weekday or a month. The cues are "no", "no wait", "wait", "sorry", "actually", "I
+  mean", "or rather", "make that" and "correction". A missed correction costs the user one edit and
+  a wrong one changes what they meant, so the rules keep ordinary sentences out: the first value
+  ends with a comma and a cue of one word has one after it ("Out of 30, no one."); the second value
+  ends its clause and is not followed by "no." or "yes." ("Can't make Friday, sorry, Saturday
+  works."); the values differ ("When I say 10, I mean 10.") and the first has no more words than the
+  second ("My number is 555 1234, no, 1235."); the sentence has no "yes" ("1, yes, 2, no, 3."); no
+  "not", "never" or "n't" comes before the first value in its clause ("It's not 3, no, 4.") and no
+  "a" or "an" just before it ("I got an 8, no, 9."); and a number run stops at "am", "pm" or
+  "o'clock" and at a line break, so "at 9 a.m. Two, no, three." keeps the time. The first value,
+  with any leading sign but not an opening bracket or quote, and the cue are deleted; the second
+  value stays as said, raised to a capital when the dropped value began a sentence, a line or a
+  quote and not with a small letter ("3, no, four." becomes "Four."), where a dot after "e.g." or
+  "Mr." ends no sentence. Corrections repeat until none is left, so "3, no, 4, no, 5." becomes "5.".
+  A noun phrase ("the red room, no, the blue room") is left for the scribe. Evidence:
+  `eileen_dictation::correct::tests` (44 corrections and 56 texts left alone, each rule pinned by a
+  case that fails without it), `eileen_dictation::tests` through the port, and the
+  `dictation_cleanup` fuzz entry, which now checks that the cleaned text is the transcript with
+  parts left out (ignoring ASCII case), that a counted correction removed something, that a
+  transcript with no cue word comes back as said, that cleaning twice changes nothing more, and that
+  code and terminal fields are untouched; its seed corpus is replayed by
+  `eileen_dictation::it::fuzz_corpus`. Acceptance 8's 79 `SpeakoFlow` cases are not in the
+  repository yet and remain open.
+- "Scratch that" (#388, open): step 2 of the research's section 6.1, in `eileen-dictation`
+  (`scratch`), run before the self-corrections as the research orders them. "Scratch that", said
+  as a sentence of its own, drops the sentence before it: "Add milk to the list. Scratch that. Add
+  oat milk." becomes "Add oat milk.". Text the user meant to keep costs more than a phrase left
+  in, which takes one edit, so the phrase counts only as two bare words after a sentence end or
+  line break, or after lead-ins such as "oh," or "no," that follow one, with a "." or "!" that
+  ends the sentence or the end of the text after them ("Scratch that itch.", "Scratch that?
+  Really?" and "Scratch that! she yelled." stay). The form inside a sentence ("We need eggs,
+  flour, scratch that, sugar.") stays as said, since it may mean the sentence or only its last
+  words. The sentence before must have a clear start: the way back crosses no dot after an
+  abbreviation ("Dr.", "St.", "Blvd."), a single letter ("John F. Kennedy"), a bare number ("2."
+  in a list) or a dotted short form ("the U.S. Army"), and none before a digit ("No. 4471"). It
+  may hold no quote or bracket, none may still be open before it, it may not open with a greeting
+  ("Hi Sam, I'll send it Monday."), and it may not be a bare "scratch that" itself. A dot or "?"
+  before a small letter ends no sentence ("etc. for the party"). Between what stays, the gap after
+  the phrase is kept unless the one before has more line breaks. Since a correction can make a
+  "scratch that" clear ("Add milk. 3, no, four. Scratch that."), `Cleaner` repeats the two steps
+  until neither changes the text. "Delete that" and "strike that", which the research also lists,
+  are left out because people dictate them as instructions ("See the old file? Delete that.", "The
+  second bullet is wrong. Strike that."), and a phrase with no sentence before it stays as said,
+  since it means an earlier insertion that only the core's escape grammar (section 2.8) can take
+  back. Removals are not counted in `Cleaned::corrections`, which counts self-corrections. The
+  words of a transcript, split with their punctuation and offsets, moved to their own module
+  (`words`) so both steps read them the same way. Fillers, stutters, spoken punctuation,
+  vocabulary and formatting still leave the text as it was. Evidence:
+  `eileen_dictation::scratch::tests` (34 cases dropped and 59 left alone, each rule pinned by a
+  case that fails without it),
+  `eileen_dictation::tests::scratch_that_comes_before_the_self_corrections` and
+  `the_steps_repeat_until_neither_changes_the_text`, and three new seeds for the
+  `dictation_cleanup` fuzz entry.
+
 ## Surprises
+
+- The `speech_frame` target found a `Hello` that reads but cannot be written (#227). Serde accepts
+  a one-element JSON array as the body. With 245 ASCII bytes in the token the array takes
+  249 bytes, but the object the encoder writes takes 257, one over `HELLO_BODY_MAX`.
+  `it::fuzz_corpus::the_entry_reports_a_hello_that_outgrows_its_limit` pins both decodes,
+  the 256-byte object for a 244-byte token and the encoder's `BadLength` for 245 bytes.
+  The target reports the latter as a failed round trip. The codec is unchanged.
 
 - `assert_no_alloc`, the observability report's reference design, is BSD-1-Clause, which
   `deny.toml`'s allow list lacks, and the allocator the report proposed writing instead needs the
@@ -729,6 +898,142 @@ stale `Drained` do the work.
   the workspace that compiles test targets, clippy over `--all-targets` included, so #174
   amends section 4.6 with a clippy run over libraries and binaries alone, the one check of the
   configuration that ships.
+
+- The speech series' first part is the pipe's protocol alone. Section 6.6 lists the series'
+  scope and names no part; "the speech process's end of the pipe" comes first in that list and
+  everything else in the series sits behind it. The binary's run needs the check of the pipe's
+  server, and the stub needs a file format the plan does not give, so the part is the piece
+  that needs neither: the protocol over any byte stream, tested over an in-memory duplex.
+- The speech end is split as the codec is: `PipeEnd` holds the protocol with no I/O and no
+  clock, and `serve` adds the reads, the writes and the deadlines from tokio's timer, so the
+  protocol's rules are plain functions and the deadlines run on paused time in tests. Both are
+  crate-private until the binary runs them, so the part adds no public item. It adds `tokio`
+  from the workspace's table to `eileen-speech`, with `test-util` for the tests alone.
+- "The newest audio frame it has read" (D81), which every frame the speech process sends
+  carries, is the newest one handed to the stages: `serve` gives every frame of a read to the
+  stages before it answers that read's `Ping`s, and asks them for the open turn only then. A
+  `Pong` with no turn open lets the core's ring drop audio up to its number, so a number ahead
+  of what voice activity has taken could drop the start of a turn at the next restart. A stage
+  that later moves voice activity off the connection's task has to keep this.
+- One `Pong` answers all the `Ping`s of a read, as the core's end does, and it carries the
+  place after the whole read. A reply carries the audio frame it follows, not the newest of its
+  read, so an `EndOfTurn` confirms exactly the audio that ended the turn.
+- The stages' calls are synchronous and run on the connection's task, which fits voice activity
+  (under a millisecond a window) and the transcript stub. Synthesis and recognition take longer
+  and will run on threads of their own; the part that adds the first of them adds the bounded
+  queue their frames come back through, as one more arm of `serve`'s loop. It is not built
+  ahead of its first user.
+- `serve` reads and writes on one task and never waits for one to do the other: each turn of
+  its loop takes whichever is ready of the `Ping` tick, the write deadline, a write and a read.
+  Writing a reply to the end before reading again was weighed and not taken: a megabyte of PCM
+  does not fit a pipe's buffer, the core reads only between its own batches of audio, and with
+  each end blocked in a write both would wait out their 2 s deadlines and the connection would
+  break in the middle of a reply. What waits for the core is bounded instead: over 2 MiB (two
+  of the largest frames) the stages take no more frames, even the rest of a read already in,
+  and reading stops; the core then takes a byte within 2 s or the connection ends. `Replies`
+  refuses a reply once over 2 MiB waits (`ReplyError::Full`, the stage's to handle, as a reply
+  the codec refuses is), and no `Ping` is added then, so what waits is at most 2 MiB, one
+  reply, one `Ping` and one `Pong`.
+  Reading on while over the bound was weighed and not taken: what it read would have to wait
+  somewhere, and that store would need its own bound.
+- Holding reads back couples the two ends: the core's audio component does not read while one
+  of its writes waits (`eileen-audio`'s `write_pieces`), so if the core also stopped reading
+  PCM for long enough that over 2 MiB waited here, its audio would fill the pipe, both ends
+  would wait in a write, and the write deadlines would end the connection. On `main` the core
+  reads every frame as it comes, so this cannot happen; the audio series' part that plays PCM
+  (#183) has to keep reading it as it comes rather than at playback's pace, or this bound has
+  to change with it.
+- The write deadline is the core's own 2 s, counted from when bytes began to wait and again
+  from each byte the core takes, not from when a frame was queued: synthesis ahead of playback
+  can keep bytes waiting for longer than 2 s while the core reads steadily. Each write offers
+  at most 64 KiB: mio's named pipe client copies a whole write aside and reports it taken at
+  once, then refuses the next until the copy has gone, so offering all that waits would make
+  the deadline stand for megabytes on the real pipe and for a byte on the tests' duplex. In
+  pieces it stands for 64 KiB on both.
+- The speech end gives up on a core that sends nothing for 5 s. BUILD.md says only that the
+  speech process exits when the core closes its connection, and rule 7 asks a deadline of
+  every wait on another process; a core that hangs with the pipe open would otherwise hold the
+  speech process on a dead connection for as long as the pipe's buffer takes its `Ping`s. The
+  core sends a `Ping` every second and answers each of the speech end's, so 5 s, the time
+  after which the core counts a heartbeat missed (D83), is five missed in a row. The cost is
+  open: a core stalled for 5 s by memory pressure loses its speech process and pays a model
+  reload, where a longer deadline would ride it out. The silence counts only while the speech
+  end reads: while it holds back over 2 MiB, what the core sent waits unread in the pipe, so
+  the count starts again when reading does. It is judged after any read that is ready, so a
+  speech process held up for longer than 5 s (by memory pressure, or a stage that blocks)
+  reads what the core sent meanwhile before it counts the core silent.
+- A core that closes the connection partway through a frame ends it with `PipeError::Cut`, not
+  as the ordinary close, so a broken stream does not read as a clean shutdown in the logs.
+- A frame the codec refuses ends the connection with `PipeError::Refused`, and nothing after it
+  is taken: the reader is out of step. A reply the codec refuses to write (an event over
+  256 KiB, PCM over 1 MiB) is the stage's error to handle and is not sent in part; only a
+  frame of the pipe's own that does not encode, a `Hello` whose token is over its 256 bytes,
+  ends the connection, before any byte goes.
+
+- A turn opens only after 8 speech windows in a row, Silero's own 250 ms minimum speech rounded
+  up to whole windows, so a click or a cough opens none, and `SpeechStarted` comes 256 ms after
+  the speech began. The core takes a turn's partials only after its `SpeechStarted`, and its
+  barge-in verdict reads that partial, so the delay reaches barge-in too, and speech shorter
+  than the run is never heard (see the open questions). The ID is minted at the run's first
+  window, which section 2.2 calls the first speech onset, so the core's ring keeps the run while
+  it is still being judged, and the recognizer and `turn::Turn` hear the turn from its first
+  speech window once it opens. The thresholds are Silero's defaults (0.5 to start, 0.15 lower
+  to stop); acceptance 4 and the first-run calibration's VAD offset are where they get measured.
+- The recognizer hears only speech, with up to 300 ms before each onset, including onsets
+  inside a turn: the quiet windows of a pause wait in a bounded pre-roll (17 windows), and the
+  newest 10 go to the recognizer when speech resumes. After a break, or when a turn starts just
+  after the last one ended, fewer windows are there to give. Between turns it is fed nothing,
+  which keeps idle listening to voice activity alone (acceptance 3). `turn::Turn` hears every
+  window of the turn, pauses included, since its silence count and its vote's audio need them.
+- A recognizer fed only during speech still holds the end of the last chunk when speech stops
+  (Nemotron decodes 560 ms at a time), and the vote 200 ms on needs those words: a missing
+  continuation cue would end a turn early, and a short command with no word yet would wait for
+  the 1.2 s cap. So the recognizer settles at each offset, as `turn::Turn`'s note on a partial
+  revised while the recognizer flushes expects, and its partial is read on quiet windows too.
+- A capture break drops the open turn with no `EndOfTurn`: its audio is gone. The core's `hear`
+  in `eileen-core` forgets a turn once a new ID arrives, so until the next speech the core stays
+  in its hearing phase; mute and a speech restart already clear it on the core's side, a ring
+  overflow on a live connection does not. The next onset mints a new ID.
+- Each turn's level counts its speech windows per whole dB, 121 counters, so a turn of any
+  length keeps a fixed size; the median of an even count is the louder middle window.
+- A `Pong` sent before an onset lets the core's ring drop the frames up to it, the next turn's
+  pre-roll included. After a restart, a turn whose speech began just after that `Pong` loses
+  that part of its pre-roll in the replay. The window is at most 320 ms, and only at a restart.
+
+- Smart Turn's preparation puts the zeros before a short turn first and normalises after, so
+  the variance scaling covers the zeros too; the log-mel does the same, since that is what the
+  model was trained on. The reference file keeps each clip's 80 row means, 800 frame means and
+  every 97th value (35 KB), not all 64,000 values, and its clips are integer signals the test
+  rebuilds, so no audio is committed.
+
+Open questions the speech series has raised, each proposed in its pull request:
+
+- The stub's file. Section 6.6 builds `eileen-speech --stub <file>` and section 4.7 has the
+  stub replace the models for pull requests, but no section says what the file holds (which
+  transcripts, when each is injected against the audio frames, and whether it also scripts
+  `ClauseReady` and PCM for a `Speak`). Its parser reads a file a scenario supplies, so it
+  wants a fuzz target, and section 4.7's table has none for it.
+- The 5 s of silence above.
+- A turn's maximum length. `TurnEndReason::MaxLength` exists, but no section gives the limit,
+  so a voice that never pauses (or noise that voice activity scores as speech) keeps a turn
+  open until it stops, and each `Partial` repeats the whole growing text, up to the codec's
+  256 KiB event cap. The listening part ends turns only through `turn::Turn`; a limit, once the
+  plan names one, is one more check there.
+- The run that opens a turn. Section 2.2 mints the ID at the first onset and says nothing of a
+  minimum, and the listening part waits for 8 speech windows (256 ms) so clicks open no turn. A
+  short answer whose voice activity lasts under 256 ms ("no", "stop") is then never heard, and
+  every first partial, which the core's barge-in verdict reads, comes 256 ms later. Acceptance
+  4's clips and the calibration's VAD offset are where the run's length should be measured
+  before the engines land; a shorter run is a one-line change.
+- A turn dropped by a capture break. The contract has no event for it, so the core stays in
+  its hearing phase until the next speech brings a new ID (above). An `EndOfTurn` reason for a
+  lost turn, or a rule that the core leaves hearing on a ring overflow, would close it.
+- A turn's audio when the core sends more than one source. The core's ring confirms through
+  the frame an `EndOfTurn` carries, whichever source's turn ended, so a second source with a
+  turn open would lose the audio before that frame on a restart. Only the PC microphone is
+  sent today; per-source confirmation is the core's change once a second source arrives.
+- Whether the core may pace its reads of PCM to playback. The speech end's 2 MiB bound above
+  assumes it does not; the audio series' PCM part (#183, open) settles it on the core's side.
 
 ## Outcome
 

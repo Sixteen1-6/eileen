@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 
 use eileen_contracts::core_io::EffectFamily;
+use eileen_contracts::ids::TurnId;
 use eileen_contracts::jobs::Route;
 use eileen_contracts::speech::LanguageSupport;
 use eileen_trace::Redactor;
@@ -45,19 +46,44 @@ fn a_claude_worker_without_a_session_reports_any_language_and_no_events() {
 }
 
 #[test]
-fn the_stub_claude_brain_answers_not_built_and_measures_nothing() {
+fn the_claude_brain_needs_a_session_before_its_first_turn() {
     let mut brain = brain_for(Route::Claude, &HarnessConfig::default()).unwrap();
-    let not_built = Err(DriverError::NotBuilt { route: Route::Claude });
-    assert_eq!(at_once(brain.interrupt()), not_built, "nothing to interrupt until WP3");
+    assert_eq!(brain.route(), Route::Claude, "the selected route");
+    assert_eq!(brain.languages(), LanguageSupport::Any, "Claude reports any language");
+    let turn = brain.turn(TurnId::from_parts(1, 1), "Hello".to_owned());
+    assert_eq!(at_once(turn), Err(DriverError::NoSession), "no session for the turn");
+    assert_eq!(at_once(brain.interrupt()), Err(DriverError::NoSession), "nothing to interrupt");
+    assert_eq!(at_once(brain.next_event()), None, "no event before start");
     let result = at_once(brain_benchmark(&mut brain, &BrainSuite::default()));
     assert_eq!(result.route, Route::Claude, "the benchmarked route");
     assert_eq!(result.first_word_p50_ms, None, "the stub measures nothing");
-    assert!(brain_for(Route::Local, &HarnessConfig::default()).is_err(), "a local brain is a slot");
+    for route in Route::ALL.into_iter().filter(|route| *route != Route::Claude) {
+        let unavailable = brain_for(route, &HarnessConfig::default()).err();
+        assert_eq!(unavailable, Some(DriverError::RouteUnavailable { route }), "a designed slot");
+    }
 }
 
 #[test]
-fn the_stub_component_takes_the_brain_and_worker_families() {
-    let harness = component(&HarnessConfig::default());
-    assert_eq!(harness.name(), "harness", "its name");
-    assert_eq!(harness.accepts(), [EffectFamily::Brain, EffectFamily::Worker], "its families");
+fn the_component_and_its_unwired_stand_in_take_the_brain_and_worker_families() {
+    struct Closed;
+    impl crate::SessionEndpoints for Closed {
+        fn open(
+            &self,
+            _session: eileen_contracts::ids::WorkerSessionId,
+            _role: eileen_contracts::core_io::ShimRole,
+        ) -> Result<
+            (eileen_contracts::harness::HookEndpoint, eileen_contracts::harness::ShimEndpoint),
+            crate::EndpointError,
+        > {
+            Err(crate::EndpointError::Role)
+        }
+        fn close(&self, _session: eileen_contracts::ids::WorkerSessionId) {}
+    }
+    let redactor = Arc::new(Redactor::new());
+    let harness = component(&HarnessConfig::default(), Arc::new(Closed), redactor);
+    for harness in [harness, crate::unwired()] {
+        assert_eq!(harness.name(), "harness", "its name");
+        let families = [EffectFamily::Brain, EffectFamily::Worker];
+        assert_eq!(harness.accepts(), families, "its families");
+    }
 }

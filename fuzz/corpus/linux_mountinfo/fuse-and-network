@@ -1,0 +1,8 @@
+41 25 0:51 / /home/u/job/m rw,nosuid,nodev - fuse.bindfs /home/u/.ssh rw,user_id=1000,group_id=1000
+42 25 0:52 / /run/user/1000/doc rw,nosuid,nodev - fuse.portal portal rw,user_id=1000,group_id=1000
+43 24 8:33 / /media/u/WIN rw,nosuid,nodev - fuseblk /dev/sdc1 rw,user_id=0,group_id=0,allow_other
+44 24 0:53 / /mnt/legacy rw - fuse sshfs#u@nas: rw,group_id=1000
+45 24 0:54 / /mnt/data rw,relatime - autofs systemd-1 rw,fd=54,pgrp=1,timeout=0,direct
+46 24 0:55 / /mnt/nas rw,relatime - nfs4 [::1]:/export rw,vers=4.2,addr=::1
+48 24 0:57 / /mnt/share rw,relatime - cifs //127.0.0.1/my\040share rw,vers=3.1.1,addr=127.0.0.1
+51 24 0:26 /@home/u /mnt/wslg/u ro,relatime - btrfs /dev/nvme0n1p3 ro,ssd,subvol=/@home

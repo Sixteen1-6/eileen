@@ -20,6 +20,9 @@ pub(super) const SESSION_ID: &str = "EILEEN_SESSION_ID";
 pub(super) const HOOK_TOKEN: &str = "EILEEN_HOOK_TOKEN";
 /// The shim's token for the dispatcher pipe.
 pub(super) const SHIM_TOKEN: &str = "EILEEN_SHIM_TOKEN";
+/// The core's process id, which the shim holds the process behind the dispatcher's pipe to
+/// (section 2.12).
+pub(super) const CORE_PID: &str = "EILEEN_CORE_PID";
 
 /// What the brain's environment may hold besides the session's own variables (section 2.12).
 pub const BRAIN_ALLOWLIST: [&str; 16] = [
@@ -168,6 +171,10 @@ pub fn is_denylisted(name: &str) -> bool {
         || DENIED_SUFFIXES.iter().any(|suffix| upper.ends_with(suffix))
 }
 
+/// `MAX_MCP_OUTPUT_TOKENS` in every session: the CLI's default spill line, above every result
+/// budget of section 3.3.9.
+pub(super) const MAX_MCP_OUTPUT_TOKENS: u32 = 25_000;
+
 /// `MCP_TOOL_TIMEOUT` for a hold of `hook_hold_s`: the hold plus 30 s, in milliseconds, the
 /// backstop on an `approve` call held while the user decides (contract report, finding 8).
 #[must_use]
@@ -236,16 +243,47 @@ fn brain_base(host: &HostEnv) -> SessionEnv {
     env
 }
 
-/// The session's own variables, which every policy adds last, so a user's variable of the same
-/// name never survives.
-fn add_session_vars(env: &mut SessionEnv, spec: &SessionSpec, cfg: &HarnessConfig) {
+/// The model-alias probe's environment (`crate::models`): the brain's allowlist, since the
+/// probe has no tools either, with connectors, vendor memory, file checkpointing, workflows and
+/// background tasks off, the output limit set, and `run_folder` as its session id. It holds no
+/// token, since the probe has no hook and no MCP server.
+pub(crate) fn probe_env(host: &HostEnv, run_folder: &str) -> SessionEnv {
+    let mut env = brain_base(host);
+    add_off_switches(&mut env);
+    env.set(SESSION_ID, run_folder.to_owned());
+    env
+}
+
+/// What every Claude process Eileen starts turns off, set after the policy has run.
+fn add_off_switches(env: &mut SessionEnv) {
     env.set("ENABLE_CLAUDEAI_MCP_SERVERS", "false".to_owned());
     // D77: vendor memory stays off in every session until the memory gate passes.
     env.set("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1".to_owned());
     env.set("CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING", "1".to_owned());
+    // Workflows start subagents, which no session gets in v0.1 (`SUBAGENT_TOOLS`).
+    env.set("CLAUDE_CODE_DISABLE_WORKFLOWS", "1".to_owned());
+    // A `result` must stay the end of the work the core counts it as, so nothing runs on in the
+    // background after it (section 3.3.8, "Claude CLI 2.1.346").
+    env.set("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1".to_owned());
+    // The CLI's own spill line, set so a user's lower value cannot push it under the result
+    // budgets of section 3.3.9.
+    env.set("MAX_MCP_OUTPUT_TOKENS", MAX_MCP_OUTPUT_TOKENS.to_string());
+}
+
+/// The session's own variables, which every policy adds last, so a user's variable of the same
+/// name never survives.
+fn add_session_vars(env: &mut SessionEnv, spec: &SessionSpec, cfg: &HarnessConfig) {
+    add_off_switches(env);
+    if super::is_brain(spec) {
+        // The core's recycle is the only thing that shortens the brain's context, so the vendor
+        // never compacts it in the middle of an answer.
+        env.set("DISABLE_AUTO_COMPACT", "1".to_owned());
+    }
     env.set(SESSION_ID, spec.session.to_string());
     env.set(HOOK_TOKEN, spec.hook_endpoint.token.expose().to_owned());
     env.set(SHIM_TOKEN, spec.shim.token.expose().to_owned());
+    // The harness is a library of the core, so this process is the core.
+    env.set(CORE_PID, std::process::id().to_string());
     env.set("MCP_TOOL_TIMEOUT", mcp_tool_timeout_ms(cfg.hook_hold_s).to_string());
     // The span of the spawn is the session's own: the low 64 bits of its ULID.
     let span = u64::try_from(spec.session.ulid().0 & u128::from(u64::MAX)).unwrap_or(u64::MAX);

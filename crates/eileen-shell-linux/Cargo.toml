@@ -20,14 +20,29 @@ eileen-contracts.workspace = true
 eileen-dbus-linux.workspace = true
 eileen-platform.workspace = true
 eileen-stdx.workspace = true
-rustix.workspace = true
+# rustix's net feature gives the kernel's uevent socket (NETLINK_KOBJECT_UEVENT) that the display
+# changes are heard on, and its event feature the poll its reader waits in.
+rustix = { workspace = true, features = ["event", "net"] }
 thiserror.workspace = true
 tokio.workspace = true
-zbus.workspace = true
+# Why a watch reports no display changes, or none until a count past its deadline returns, and
+# why an input watch reports no physical activity: what the crate logs.
+tracing.workspace = true
+# zbus 6 puts its client API behind `proxy` and its object server, which the tray serves on,
+# behind `service`; the workspace entry turns its default features off.
+zbus = { workspace = true, features = ["proxy", "service"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 eileen-dbus-linux = { workspace = true, features = ["private-bus"] }
+# WP0's fixture machines, which the integration tests read as Linux trees
+# (tests/it/fixture_shapes.rs), and the trait's fake, which the ShellHost conformance suite runs
+# on too (tests/it/conformance/fake.rs).
+eileen-platform = { workspace = true, features = ["fake"] }
+# The capture layer, to see what the probe logs.
+eileen-trace = { workspace = true, features = ["testing"] }
 proptest.workspace = true
+# ExposeSecret, through which the SecretStore suite reads back the values it stores.
+secrecy.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints]

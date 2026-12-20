@@ -50,18 +50,19 @@ fn the_name_matches_close_spellings_and_not_other_names() {
 
 #[test]
 fn the_name_is_taken_off_the_start_or_the_end() {
-    let led = strip_name("Eileen, what time is it?", &names());
+    let led = strip_name("Eileen, what time is it?", &names(), false);
     assert!(led.named, "name first");
     assert_eq!(led.rest, "what time is it", "the rest");
-    let trailed = strip_name("What time is it, Aileen?", &names());
+    let trailed = strip_name("What time is it, Aileen?", &names(), false);
     assert!(trailed.named, "name last, misheard");
     assert_eq!(trailed.rest, "what time is it", "the rest");
-    let unnamed = strip_name("I told Eileen about it", &names());
+    let unnamed = strip_name("I told Eileen about it", &names(), false);
     assert!(!unnamed.named, "a mention in the middle does not address her");
     let aliases = vec!["Eileen".to_owned(), "Ay Lean".to_owned()];
-    let alias = strip_name("ay lean stop", &aliases);
+    let alias = strip_name("ay lean stop", &aliases, true);
     assert!(alias.named, "a two-word calibration alias");
     assert_eq!(alias.rest, "stop", "the rest");
+    assert!(!strip_name("stop, Ay Lean", &aliases, true).named, "a call needs the name first");
 }
 
 #[test]
