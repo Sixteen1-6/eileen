@@ -1,9 +1,13 @@
 //! The brain's allowlist on each kind of host (BUILD.md section 2.12): Windows' where variable
-//! names ignore case, the Unix list where they keep it. `HostEnv::names_ignore_case` picks it,
-//! so both lists are tested on every OS.
+//! names ignore case, the Unix list where they keep it, and the runtime folder that the `eileen`
+//! shim alone gets on the second. `HostEnv::names_ignore_case` picks it, so both lists are
+//! tested on every OS.
+
+use eileen_contracts::harness::SessionSpec;
+use serde_json::Value;
 
 use super::off_switches::BRAIN_VARS;
-use super::{SESSION_VARS, brain, config, librarian};
+use super::{SESSION_VARS, brain, coding_worker, config, librarian, portable_json};
 use crate::session::{
     BRAIN_ALLOWLIST, BRAIN_ALLOWLIST_UNIX, HostEnv, SessionEnv, probe_env, session_files,
 };
@@ -151,5 +155,58 @@ fn where_names_ignore_case_the_brain_holds_the_windows_list_alone() {
     assert_eq!(env.get("USERPROFILE"), Some(r"C:\Users\someone"), "the Windows home folder");
     for name in BRAIN_ALLOWLIST_UNIX.iter().filter(|name| **name != "PATH").chain(&LEFT_OUT) {
         assert!(env.get(name).is_none(), "{name} is not on Windows' list");
+    }
+}
+
+/// `linux_host()` with `XDG_RUNTIME_DIR` set to `folder`, or unset.
+fn with_runtime_dir(folder: Option<&str>) -> HostEnv {
+    let mut host = linux_host();
+    host.vars.retain(|(name, _)| name != "XDG_RUNTIME_DIR");
+    if let Some(folder) = folder {
+        host.vars.push(("XDG_RUNTIME_DIR".to_owned(), folder.to_owned()));
+    }
+    host
+}
+
+/// The `env` that the MCP config gives Eileen's own server, the `eileen` shim.
+fn shim_env(spec: &SessionSpec, host: &HostEnv) -> Value {
+    let files = session_files(spec, &config(), host).unwrap();
+    files.mcp_config["mcpServers"]["eileen"]["env"].clone()
+}
+
+#[test]
+fn where_names_keep_their_case_the_shim_alone_gets_the_hosts_runtime_folder() {
+    // WSLg's folder, which no fallback to `/run/user/<uid>` would find.
+    let host = with_runtime_dir(Some("/mnt/wslg/runtime-dir"));
+    for (kind, spec) in
+        [("brain", brain()), ("librarian", librarian()), ("coding worker", coding_worker())]
+    {
+        assert_eq!(
+            shim_env(&spec, &host)["XDG_RUNTIME_DIR"],
+            "/mnt/wslg/runtime-dir",
+            "{kind}: the host's folder as written, never ${{XDG_RUNTIME_DIR}}, which the CLI \
+             would expand from its own environment"
+        );
+    }
+    let files = session_files(&brain(), &config(), &host).unwrap();
+    assert!(files.env.get("XDG_RUNTIME_DIR").is_none(), "never in the brain's environment");
+    insta::assert_json_snapshot!("brain_mcp_unix", portable_json(&files.mcp_config));
+    let mut windows = host.clone();
+    windows.names_ignore_case = true;
+    let others = [
+        ("unset", with_runtime_dir(None)),
+        ("empty", with_runtime_dir(Some(""))),
+        ("relative", with_runtime_dir(Some("relative/run"))),
+        ("expandable", with_runtime_dir(Some("/run/user/${EILEEN_SHIM_TOKEN}"))),
+        ("names that ignore case", windows),
+    ];
+    for (case, host) in others {
+        let env = shim_env(&brain(), &host);
+        assert_eq!(env.get("XDG_RUNTIME_DIR"), None, "{case}: the shim gets no runtime folder");
+        assert_eq!(
+            env.as_object().map(serde_json::Map::len),
+            Some(2),
+            "{case}: the shim's token and the core's id alone"
+        );
     }
 }

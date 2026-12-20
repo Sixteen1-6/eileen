@@ -24,6 +24,8 @@ pub(super) const SHIM_TOKEN: &str = "EILEEN_SHIM_TOKEN";
 /// The core's process id, which the shim holds the process behind the dispatcher's pipe to
 /// (section 2.12).
 pub(super) const CORE_PID: &str = "EILEEN_CORE_PID";
+/// The folder of the user's sockets on Linux, the dispatcher's among them (section 2.12).
+pub(super) const RUNTIME_DIR: &str = "XDG_RUNTIME_DIR";
 
 /// What the brain's environment may hold on Windows besides the session's own variables
 /// (section 2.12).
@@ -51,7 +53,8 @@ pub const BRAIN_ALLOWLIST: [&str; 16] = [
 /// CLI keeps its sign-in, the user's names, the locale, the temporary folder, the XDG base
 /// folders and `PATH`. `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `DISPLAY`,
 /// `WAYLAND_DISPLAY` and `SSH_AUTH_SOCK` stay out: they would reach the user's sockets, Eileen's
-/// among them, the session bus, the display servers and the SSH agent.
+/// among them, the session bus, the display servers and the SSH agent. The `eileen` shim gets
+/// the first in its own `env` in the MCP config instead.
 pub const BRAIN_ALLOWLIST_UNIX: [&str; 12] = [
     "HOME",
     "USER",
@@ -268,6 +271,18 @@ fn brain_base(host: &HostEnv) -> SessionEnv {
         env.set("PATH", path.clone());
     }
     env
+}
+
+/// The host's `XDG_RUNTIME_DIR` for the `eileen` shim's own `env` in the MCP config, on a host
+/// whose names keep their case, when it is an absolute path with no `$` (section 2.12). It is
+/// written as it is: the CLI would expand `${XDG_RUNTIME_DIR}`, or a `$` in the value, from its
+/// own environment, which the brain's list leaves without it.
+pub(super) fn shim_runtime_dir(host: &HostEnv) -> Option<&str> {
+    if host.names_ignore_case {
+        return None;
+    }
+    let (_, folder) = host.vars.iter().find(|(name, _)| name == RUNTIME_DIR)?;
+    Some(folder.as_str()).filter(|folder| folder.starts_with('/') && !folder.contains('$'))
 }
 
 /// The model-alias probe's environment (`crate::models`): the brain's allowlist, since the
