@@ -1,10 +1,13 @@
-//! The crate's only unsafe code: the Win32 calls behind `WinPathProbe`, and in [`zone`] the zone
-//! reader's. Every function here is safe to call; each unsafe block holds one operation and says
-//! why its preconditions hold.
+//! The crate's only unsafe code: the Win32 calls behind `WinPathProbe`, and in modules of their
+//! own the zone reader's ([`zone`]) and the shell thread's ([`window`], [`raw_input`]). Every
+//! function here is safe to call; each unsafe block holds one operation and says why its
+//! preconditions hold.
 //!
 //! None of these functions checks a path's form: the caller passes only paths
 //! `eileen_platform::path_allow_listed` accepts to anything that opens a file.
 
+pub(crate) mod raw_input;
+pub(crate) mod window;
 pub(crate) mod zone;
 
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
