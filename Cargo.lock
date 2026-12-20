@@ -1078,6 +1078,7 @@ dependencies = [
 name = "eileen-mcp"
 version = "0.0.0"
 dependencies = [
+ "blake3",
  "eileen-contracts",
  "serde",
  "serde_json",
@@ -1101,6 +1102,7 @@ dependencies = [
  "eileen-contracts",
  "eileen-platform",
  "eileen-stdx",
+ "proptest",
  "secrecy",
  "serde_json",
  "thiserror 2.0.21",
@@ -1215,6 +1217,7 @@ dependencies = [
  "eileen-stdx",
  "keyring-core",
  "tauri-winrt-notification",
+ "thiserror 2.0.21",
  "tray-icon",
  "windows",
  "windows-native-keyring-store",
@@ -1226,10 +1229,14 @@ version = "0.0.0"
 dependencies = [
  "eileen-contracts",
  "eileen-mcp",
+ "eileen-rt",
  "eileen-stdx",
  "eileen-supervisor",
+ "eileen-trace",
  "serde_json",
+ "thiserror 2.0.21",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

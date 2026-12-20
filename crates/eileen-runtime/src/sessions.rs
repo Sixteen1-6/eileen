@@ -236,10 +236,15 @@ impl Sessions {
     }
 
     fn mint(&self) -> Result<SessionToken, OpenError> {
-        let mut bytes = [0_u8; TOKEN_BYTES];
-        self.random.fill(&mut bytes).map_err(|RandomFailed| OpenError::Random)?;
-        Ok(SessionToken::new(hex(&bytes)))
+        mint(&*self.random).map_err(|RandomFailed| OpenError::Random)
     }
+}
+
+/// A fresh token of `random`'s.
+pub(crate) fn mint(random: &dyn TokenSource) -> Result<SessionToken, RandomFailed> {
+    let mut bytes = [0_u8; TOKEN_BYTES];
+    random.fill(&mut bytes)?;
+    Ok(SessionToken::new(hex(&bytes)))
 }
 
 /// `bytes` as lowercase hex digits.

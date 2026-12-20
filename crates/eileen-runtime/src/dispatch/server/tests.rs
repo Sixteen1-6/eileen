@@ -1,10 +1,8 @@
 //! The dispatcher's server on paused tokio time, over in-memory streams: the session registry
 //! is real, and the test plays the shims, the facts of their processes and the core's ends.
 
-use std::future::Future;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
-use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -17,9 +15,7 @@ use eileen_contracts::ids::{
     Untrusted, WallTime, WorkerSessionId,
 };
 use eileen_contracts::jobs::{CallOrigin, Route, Toolset, TurnAuthority};
-use eileen_contracts::ports::{
-    Backpressure, Component, ComponentCtx, ComponentError, EffectSource, InputSink,
-};
+use eileen_contracts::ports::{Component, ComponentCtx, ComponentError};
 use eileen_contracts::tools::{
     CallLine, CallMeta, DISPATCH_VERSION, DispatcherLine, ResultBudget, ResultLine, ShimHello,
     ShimLine, ToolSpec,
@@ -33,11 +29,14 @@ use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStrea
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 
-use super::ended::{Ended, Refusals, TELL_AGAIN};
-use super::{Dispatcher, Incoming, Limits, Listener, NAME, Origins, Pipes, Setup};
-use crate::dispatch::{Refusal, ShimImage};
+use super::ended::Ended;
+use super::{Dispatcher, Limits, NAME, Origins, Pipes, Setup};
+use crate::dispatch::Refusal;
 use crate::driver::Shutdown;
 use crate::paths::place::Grounds;
+use crate::pipes::fakes::{Door, Inputs, Queue};
+use crate::pipes::refusals::{Refusals, TELL_AGAIN};
+use crate::pipes::{Image, Incoming};
 use crate::sessions::{OsRandom, Sessions, TokenSource};
 
 const SHIM: &str = r"C:\eileen\eileen-shim.exe";
@@ -84,20 +83,6 @@ fn tool((name, toolset): (&str, Toolset)) -> ToolSpec {
     }
 }
 
-/// A pipe whose connections the test makes.
-struct Door(Receiver<Result<Incoming, IpcError>>);
-
-impl Listener for Door {
-    fn accept(&mut self) -> Pin<Box<dyn Future<Output = Result<Incoming, IpcError>> + Send + '_>> {
-        Box::pin(async {
-            match self.0.recv().await {
-                Some(incoming) => incoming,
-                None => std::future::pending().await,
-            }
-        })
-    }
-}
-
 /// What every session is doing, as the test last set it.
 #[derive(Default)]
 struct Doing(Mutex<Vec<(WorkerSessionId, CallOrigin)>>);
@@ -112,24 +97,6 @@ impl Origins for Doing {
     fn origin(&self, session: WorkerSessionId) -> Option<CallOrigin> {
         let all = self.0.lock().unwrap();
         all.iter().rev().find(|(of, _)| *of == session).map(|(_, origin)| origin.clone())
-    }
-}
-
-/// The core's input queue.
-struct Inputs(Sender<Envelope<Input>>);
-
-impl InputSink for Inputs {
-    fn send(&self, input: Envelope<Input>) -> Result<(), Backpressure> {
-        self.0.try_send(input).map_err(|_| Backpressure { capacity: self.0.capacity() })
-    }
-}
-
-/// The effects the driver routes to the server.
-struct Queue(Receiver<Envelope<Effect>>);
-
-impl EffectSource for Queue {
-    fn recv(&mut self) -> Pin<Box<dyn Future<Output = Option<Envelope<Effect>>> + Send + '_>> {
-        Box::pin(self.0.recv())
     }
 }
 
@@ -174,7 +141,7 @@ fn rig(options: Options) -> Rig {
         Setup {
             sessions: sessions.clone(),
             owner: owner.clone(),
-            shim: ShimImage::new(SHIM.to_owned()),
+            shim: Image::new(SHIM.to_owned()),
             origins: Arc::<Doing>::clone(&doing),
             tools: CATALOGUE.into_iter().map(tool).collect(),
             clock: Arc::new(ManualClock::new(WallTime(1_790_000_000_000_000))),
@@ -333,8 +300,12 @@ impl Rig {
 
     /// The core's reply to `call`.
     async fn reply(&self, caller: Caller, call: CallId, content: &str) {
+        self.reply_with(caller, call, text(content)).await;
+    }
+
+    async fn reply_with(&self, caller: Caller, call: CallId, content: Vec<Content>) {
         let result = ToolResult {
-            content: text(content),
+            content,
             is_error: false,
             verification: None,
             output: None,
@@ -378,7 +349,7 @@ async fn it_claims_tool_replies_under_its_name_and_shows_no_secret() {
         Setup {
             sessions: rig.sessions.clone(),
             owner: rig.owner.clone(),
-            shim: ShimImage::new(SHIM.to_owned()),
+            shim: Image::new(SHIM.to_owned()),
             origins: Arc::new(Doing::default()),
             tools: Vec::new(),
             clock: Arc::new(ManualClock::new(WallTime(0))),
@@ -592,16 +563,16 @@ async fn a_session_that_closes_during_the_check_is_not_welcomed() {
 async fn a_kind_of_refusal_is_told_once_a_minute_with_the_number_untold() {
     let refusals = Refusals::default();
     let token = Ended::Refused(Refusal::Token);
-    assert_eq!(refusals.tell(&token), Some(0));
+    assert_eq!(refusals.tell(token.kind()), Some(0));
     for _ in 0..1_000 {
-        assert_eq!(refusals.tell(&token), None);
+        assert_eq!(refusals.tell(token.kind()), None);
     }
-    assert_eq!(refusals.tell(&Ended::Refused(Refusal::Image)), Some(0), "another reason");
-    assert_eq!(refusals.tell(&Ended::Unchecked("a".to_owned())), Some(0), "another kind");
-    assert_eq!(refusals.tell(&Ended::Unchecked("b".to_owned())), None, "whatever its text");
+    assert_eq!(refusals.tell(Ended::Refused(Refusal::Image).kind()), Some(0), "another reason");
+    assert_eq!(refusals.tell(Ended::Unchecked("a".to_owned()).kind()), Some(0), "another kind");
+    assert_eq!(refusals.tell(Ended::Unchecked("b".to_owned()).kind()), None, "whatever its text");
     tokio::time::advance(TELL_AGAIN).await;
-    assert_eq!(refusals.tell(&token), Some(1_000));
-    assert_eq!(refusals.tell(&token), None);
+    assert_eq!(refusals.tell(token.kind()), Some(1_000));
+    assert_eq!(refusals.tell(token.kind()), None);
 }
 
 #[tokio::test(start_paused = true)]
