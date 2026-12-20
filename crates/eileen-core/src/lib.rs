@@ -49,7 +49,8 @@
 //!   600 ms of the pause (invariant 2); the brain is told exactly the heard prefix (invariant 3).
 //! - Mute and calls silence speech and earcons (invariant 9). During a call only speech that
 //!   begins with the name is addressed, and its transcript stays off the bus. Replies go to
-//!   the HUD during calls, on mute and when speech is down.
+//!   the HUD during calls, on mute and when speech is down. The Markdown after a reply's
+//!   `---hud---` line is never spoken: it goes to the HUD's panel a whole line at a time.
 //! - A deep answer goes to the HUD's panel and replaces its turn's fast reply when no clause of
 //!   that reply has arrived. It is spoken at most once, as up to two sentences at arrival, and
 //!   only when the conversation is quiet, speech is available and the topic has not moved;
@@ -264,6 +265,8 @@ enum TimerKind {
     Speech,
     /// The primary brain's restart after it exited.
     Brain,
+    /// The reply's screen lines held back by the panel's limit of ten changes a second.
+    Panel,
 }
 
 /// The core's timers.
@@ -653,6 +656,7 @@ impl Core {
             Some(TimerKind::Window) => self.window_deadline(cx),
             Some(TimerKind::Speech) => self.speech_timer(cx),
             Some(TimerKind::Brain) => self.brain_timer(cx),
+            Some(TimerKind::Panel) => self.show_screen(cx, false),
             Some(TimerKind::Announce | TimerKind::WorkerHooks) | None => {}
         }
     }
