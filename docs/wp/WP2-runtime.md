@@ -928,11 +928,36 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `a_component_that_fails_ends_the_run_with_its_name_and_no_press`,
   `a_flag_whose_part_is_not_built_is_refused_not_ignored` and
   `the_session_id_carries_the_wall_clock_and_the_random_bits`; in `eileen-cli`,
-  `it::commands::eileen_run_wires_the_core_and_the_same_components` and
+  `it::commands::eileen_run_wires_the_core_and_the_same_components` (now
+  `eileen_run_wires_the_core_the_components_and_the_servers`) and
   `it::process::eileen_run_says_why_it_cannot_start`. Not here, in the next
   parts of item 13: the loopback, dispatcher and speech servers, the `SessionEndpoints`
   implementation over the registry, the harness wired with the `Redactor`, the stub scenario in
   CI and the live run.
+- `wp2/run-servers` (feature, the second part of W1 order item 13): `eileen run` makes the
+  servers every Claude session reaches. `eileen_runtime::cli::servers` binds the loopback
+  listener, makes this run's dispatcher pipe (`eileen-dispatch-<session>`) and the owner's
+  (`eileen-dispatch-owner`), the session registry over the bound port and the run's pipe, and
+  the loopback server and the dispatcher over that one registry, with the core's tools and a
+  fresh owner token; callers are checked against the run's `Jobs`, which `Root` now carries
+  with the process's clock. `wire` runs inside the process's runtime, since a pipe needs one,
+  and may fail: a port or pipe that cannot be made, or a second Eileen holding the owner's
+  pipe, ends the run at its start with the part named and no component started. `eileen-cli`
+  brings the parts the runtime cannot know: `WinPathProbe` on Windows (elsewhere a probe that
+  reads nothing, so a worker's paths are unknown and never allowed, until WP10), the shim
+  beside `eileen`, and an `Origins` that knows of nothing sent yet, so the dispatcher refuses
+  every call until the harness reports what it sent each session. On an OS with no pipes for
+  Eileen (macOS) `eileen run` now stops at its start and says so. Prior art read: Vector's
+  topology (`src/topology/running.rs`, `start_init_validated`, commit d34b1fc3b6), which builds
+  every piece, listeners bound, and runs the health checks before any task starts. Eileen does
+  the same and makes the one registry both servers share in the same place, so neither can
+  hold a registry the other does not see. Tests:
+  `cli::run::servers::tests::the_servers_share_one_registry_and_a_second_owner_pipe_is_refused`
+  (Windows and Linux) or `an_os_with_no_pipes_says_so_and_makes_no_server` (elsewhere), and in
+  `eileen-cli` `it::commands::eileen_run_wires_the_core_the_components_and_the_servers`. Not
+  here: the `SessionEndpoints` over the registry and the harness, the harness entering its
+  sessions in the run's `Jobs`, the origins the harness reports, the owner's token file for
+  `--role session`, and the speech pipe.
 
 ## Surprises
 

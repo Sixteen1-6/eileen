@@ -5,6 +5,9 @@
 //! - **Ports.** The intent resolver is slice S1's `SliceResolver` until WP7 builds
 //!   `eileen-intent`; the dictation cleaner, the settings validator and the skill engine are
 //!   their crates' own.
+//! - **Servers.** The runtime's loopback endpoint and dispatcher, made through
+//!   `eileen_runtime::cli::servers` with the parts of [`servers`] (module `servers`): the
+//!   platform's path probe, no session origins yet, and the shim beside `eileen`.
 //! - **Local time.** On Windows the PC's offsets from UTC for this year and the next come from
 //!   `eileen-shell-win`'s zone reader; when it cannot read them, and off Windows until WP10, the
 //!   core speaks UTC, and on Windows a `local_time.unread` warning says so.
@@ -14,13 +17,22 @@ use eileen_core::{CoreConfig, CorePorts, LocalTime};
 use eileen_learn::LearnConfig;
 use eileen_runtime::Component;
 use eileen_runtime::bootstrap::SliceResolver;
-use eileen_runtime::cli::{Root, RunArgs, Wired};
+use eileen_runtime::cli::{CliError, Root, RunArgs, Wired, servers};
 
-/// Everything a run with these arguments runs.
-#[must_use]
-pub fn wire(args: &RunArgs, _root: &Root<'_>) -> Wired {
+mod servers;
+
+/// Everything a run with these arguments runs: the components of [`components`] and the
+/// runtime's servers, all made and none started.
+///
+/// # Errors
+///
+/// A part that could not be made, named: a server's port or pipe, or the install folder.
+pub fn wire(args: &RunArgs, root: &Root<'_>) -> Result<Wired, CliError> {
     let config = CoreConfig { local_time: local_time(), ..CoreConfig::default() };
-    Wired { config, ports: ports(), components: components(args) }
+    let made = servers(root, servers::parts(root)?)?;
+    let mut components = components(args);
+    components.extend(made.components);
+    Ok(Wired { config, ports: ports(), components })
 }
 
 /// The core's pure parts.
