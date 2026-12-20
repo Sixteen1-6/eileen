@@ -233,9 +233,8 @@ impl Bridge {
 
     /// Passes a request on, or holds it until it can be.
     fn ask(&mut self, now: MonoTime, id: Value, ask: Ask, out: &mut Vec<Out>) {
-        // A call waits behind those already held, so calls go out in the order they came.
-        let first = matches!(ask, Ask::List) || self.held.is_empty();
-        if first && self.passes(&ask) {
+        // No call is held while one can pass: whatever makes room releases those held first.
+        if self.passes(&ask) {
             return self.pass(now, id, ask, out);
         }
         if self.held.len() >= self.limits.held {
