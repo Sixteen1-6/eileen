@@ -243,6 +243,10 @@ mod tests {
         for (chord, reason) in cases {
             assert_eq!(trigger_of_chord(chord), refused(reason), "{chord:?}");
         }
+        for code in [0x10, 0x11, 0x12, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5] {
+            let chord = Chord::new(Modifiers::CTRL, VirtualKey(code));
+            assert_eq!(trigger_of(chord), refused(MODIFIER_KEY), "{code:#04X}");
+        }
         assert_eq!(trigger_of_chord("ctrl+f12").as_deref(), Ok("CTRL+F12"), "F12 is Windows' own");
     }
 
