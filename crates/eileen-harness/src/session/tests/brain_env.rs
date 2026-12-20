@@ -191,7 +191,7 @@ fn where_names_keep_their_case_the_shim_alone_gets_the_hosts_runtime_folder() {
     let files = session_files(&brain(), &config(), &host).unwrap();
     assert!(files.env.get("XDG_RUNTIME_DIR").is_none(), "never in the brain's environment");
     insta::assert_json_snapshot!("brain_mcp_unix", portable_json(&files.mcp_config));
-    let mut windows = host.clone();
+    let mut windows = host;
     windows.names_ignore_case = true;
     let others = [
         ("unset", with_runtime_dir(None)),
