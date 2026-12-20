@@ -132,6 +132,32 @@ fn go_on_plays_the_rest_after_a_stop() {
     );
 }
 
+/// With the rest of a stopped reply waiting, "go on" asks for that and not for the newer answer,
+/// whether the answer was sent to the brain already or waits for the stop's report.
+#[test]
+fn go_on_after_a_stop_plays_the_rest_instead_of_a_newer_answer() {
+    let rest = Some(vec!["water to the sea.".to_owned()]);
+    let interrupt = Effect::Brain(BrainCmd::Interrupt { slot: BrainSlot::Primary });
+    let stopped =
+        |speak| Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 500 });
+
+    let (mut h, speak) = answering();
+    h.say("stop");
+    h.step(stopped(speak));
+    ask_brain(&mut h, "Eileen, what about lakes?");
+    let effects = h.say("go on");
+    assert!(effects.contains(&interrupt), "the newer answer ends: {effects:?}");
+    assert_eq!(spoken(&effects).first().map(|s| s.1.clone()), rest);
+
+    let (mut h, speak) = answering();
+    h.say("Eileen, what about lakes?");
+    h.say("go on");
+    let effects = h.step(stopped(speak));
+    assert!(brain_turn(&effects).is_none(), "the question is dropped: {effects:?}");
+    assert_eq!(spoken(&effects).first().map(|s| s.1.clone()), rest);
+    assert_eq!(h.core.turns().thinking(), None, "nothing is being thought out");
+}
+
 /// The user urges Eileen on while her answer is still streaming: with her words paused, and with
 /// nothing paused at all.
 #[test]
