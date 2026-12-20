@@ -922,16 +922,17 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   tray still mutes, without a watcher the hotkey does, and without a session bus the component
   stays idle. Each new test failed when its part broke
   (`eileen-shell-linux::it::shell_component::the_start_binds_the_mute_hotkey_and_each_press_mutes_once_without_a_tray`,
-  `eileen-shell-linux::it::shell_component::the_start_shows_the_tray_whose_mute_item_mutes_once_without_a_portal`
-  and `eileen-shell-linux::it::shell_component::a_mute_the_core_refuses_is_offered_again_until_it_is_taken`,
+  `eileen-shell-linux::it::shell_component::the_start_shows_the_tray_whose_mute_item_mutes_once_without_a_portal`,
+  `eileen-shell-linux::it::shell_component::a_mute_the_core_refuses_is_offered_again_until_it_is_taken`
+  and `eileen-shell-linux::it::shell_component::a_mute_the_core_always_refuses_is_offered_every_20_ms_until_shutdown`,
   with the sink dropping each mute, with `SetMute(false)` or each mute sent twice, with a refused
-  mute dropped, with no default chord or a check mark on the item, and with the tray shown only
-  after a hotkey that bound). The finding for the owner narrows again, points 34 and 35 of
-  Findings for other packages say that no component hears the mute and why a Linux unmute
-  becomes a blocker once WP2's store persists the core's snapshot, and LINUX.md section 7 runs
-  the hotkey's check and the tray's with a restart between them. It advances BUILD.md 6.12
-  acceptance 3, mute and the tray, as far as `eileen run`'s shell component: `eileen-cli` does
-  not start it yet (#457), and no GNOME 50 desktop has run it.
+  mute dropped or offered again with no wait, with no default chord or a check mark on the item,
+  and with the tray shown only after a hotkey that bound). The finding for the owner narrows
+  again, points 34 and 35 of Findings for other packages say why the shell component cannot
+  follow the mute and why a Linux unmute becomes a blocker once WP2's store persists the core's
+  snapshot, and LINUX.md section 7 runs the hotkey's check and the tray's with a restart between
+  them. It advances BUILD.md 6.12 acceptance 3, mute and the tray, as far as `eileen run`'s
+  shell component: `eileen-cli` does not start it yet (#457), and no GNOME 50 desktop has run it.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1438,8 +1439,8 @@ the user's later changes, on 2026-12-13. Still open:
   its queue of 16 full, while a server holds each toast to its deadline, is dropped unlogged; it
   registers the mute hotkey once, at start, so a shortcuts session the portal closes leaves the
   hotkey off until the next run, and drops the hotkey's and the tray's answers unlogged; and its
-  tray's icon keeps the microphone-on state shown at start, since no effect carries the mute
-  (point 34).
+  tray's icon keeps the microphone-on state shown at start, since the mute reaches only the
+  components that claim `Audio` and `Hud`, and the shell claims neither (point 34).
 - The AT-SPI2 client (#87): the first reads of a just-launched app get 800 ms where libatspi
   allows up to 15 s (the AT-SPI2 record below). Its connect ends within `call_timeout` since
   `wp10/bus-connect-bound`, its handshake and `Hello` included.
@@ -2658,17 +2659,21 @@ follow as a WP10 amendment.
 For WP2 and the owner, from the shell component's mutes (`wp10/shell-component-mute`), which
 reach the core's input queue in `eileen run` on Linux:
 
-34. **No component hears the mute** (WP2, WP0). The core's mute leaves it as
-    `Effect::Emit(BusEvent::MuteChanged)`, which the runtime's bus claims (`EffectFamily::Emit`,
-    `eileen-runtime`'s `bus.rs`) and publishes to its own subscribers; no other `Effect` family
-    carries it (`Effect::family`, `crates/eileen-contracts/src/core_io.rs`), and `ComponentCtx`
-    gives a component no subscription. So neither OS's shell component can keep the tray's icon,
-    tooltip or check mark true: `WinShell::start` draws the `TrayState` it is given, and Linux's
-    component shows the microphone on for the whole run. Asked of WP2, for `wp2/s1-live`, which
-    wires the shell on both OSes: a way for the shell component to follow the core's mute, such
-    as an `Effect` family for the tray or a bus subscription in `ComponentCtx` (WP0's contracts,
-    by amendment). Until then the tray's icon says nothing of the mute on either OS, as the Linux
-    component's Traps say.
+34. **The shell component cannot follow the mute** (WP2, WP0). The core's mute reaches two
+    components: the one that claims `Audio`, as `AudioCmd::SetCapture(false)`, "the mute
+    control" (`crates/eileen-contracts/src/core_io.rs`), and the one that claims `Hud`, in every
+    snapshot's `HudState::mic` (`MicState::Muted` while muted; `eileen-core`'s `hud.rs` and
+    `life.rs`), besides `Effect::Emit(BusEvent::MuteChanged)` to the runtime's bus. Each family
+    has one claimant (`eileen-runtime`'s invariants: a second claim refuses to start), the audio
+    component and the HUD hold those two, and `ComponentCtx` gives a component no subscription to
+    the bus. So neither OS's shell component can keep the tray's icon, tooltip or check mark
+    true: `WinShell::start` draws the `TrayState` it is given, and Linux's component shows the
+    microphone on for the whole run. Asked of WP2, for `wp2/s1-live`, which wires the shell on
+    both OSes: a way for the shell component to follow the core's mute, such as an `Effect`
+    family for the tray or a bus subscription in `ComponentCtx` (WP0's contracts, by amendment).
+    Meanwhile a Linux build with no HUD could have the shell claim `Hud` and read `mic` from it,
+    at the cost of a claim that conflicts with a later Linux HUD. Until then the tray's icon says
+    nothing of the mute on either OS, as the Linux component's Traps say.
 35. **A Linux mute that nothing undoes once the snapshot persists** (WP2, the owner).
     `CoreSnapshotV1::muted` (`crates/eileen-contracts/src/record.rs`) keeps the mute, a core
     restarted muted turns capture off at its first step (`eileen-core`'s crate doc, invariant 9),
@@ -2679,10 +2684,11 @@ reach the core's input queue in `eileen run` on Linux:
     or tray click is vouched for by a device. Since `wp10/shell-component-mute`, a press of the
     mute hotkey or a choice of the tray's mute item, the user's or any program's on the session
     bus, mutes Eileen in `eileen run`. So the day WP2's store persists the snapshot, a Linux mute
-    lasts until the device rule's Linux form lets something unmute, and that rule, proposed as
-    D98 (the next number free on `main`), becomes a blocker for Linux. WP10 takes it as its next
-    wave's first work, and asks of the owner a decision on it before or with the store; asked of
-    WP2: the store's pull request says that Linux has no unmute, so that the two land together.
+    lasts until the device rule's Linux form lets something unmute, and that rule, a proposed
+    record numbered when its pull request is published (Decisions to record), becomes a blocker
+    for Linux. WP10 takes it as its next wave's first work, and asks of the owner a decision on
+    it before or with the store; asked of WP2: the store's pull request says that Linux has no
+    unmute, so that the two land together.
     Until then S1-L's hotkey and tray checks run with a restart between them (LINUX.md section 7).
 
 ## Surprises
