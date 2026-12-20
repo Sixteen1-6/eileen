@@ -1,0 +1,271 @@
+//! The harness component's brain slots against this stub (BUILD.md section 6.5, acceptance 2's
+//! run through the component): the core's `BrainCmd`s go in as effects, its `BrainEvent`s come
+//! out as inputs, and a fake registry records each brain instance's `open` and `close` and puts
+//! the stub's script in the instance's scratch folder, since a brain's allowlist leaves out the
+//! script variable.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use eileen_contracts::core_io::{Effect, Input, ShimRole};
+use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot, HookEndpoint, ShimEndpoint};
+use eileen_contracts::ids::WorkerSessionId;
+use eileen_contracts::ids::{Envelope, MonoTime, SessionId, TraceCtx, TurnId, WallTime};
+use eileen_contracts::jobs::{Route, TurnAuthority};
+use eileen_contracts::ports::{ComponentCtx, ComponentError};
+use eileen_harness::{BrainModel, BrainSetup, EndpointError, SessionEndpoints, component};
+use eileen_trace::Redactor;
+use tokio::sync::{mpsc, watch};
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
+
+use super::component::{Effects, Inputs, Shutdown};
+use super::worker::{HANG, Scratch, config, spec};
+
+const MODEL: &str = "claude-haiku-5-5";
+const TURNS: &str = include_str!("../../../../tests/harness-scripts/brain-two-turns.ndjson");
+const TURN_ONE: TurnId = TurnId::from_parts(1, 1);
+const TURN_TWO: TurnId = TurnId::from_parts(1, 2);
+
+/// The fake registry: each instance's `open` and `close`, numbered by the order of first open.
+struct Endpoints {
+    data_dir: PathBuf,
+    calls: Mutex<Vec<String>>,
+    seen: Mutex<Vec<WorkerSessionId>>,
+}
+
+impl Endpoints {
+    fn number(&self, session: WorkerSessionId) -> usize {
+        let mut seen = self.seen.lock().unwrap();
+        if let Some(at) = seen.iter().position(|known| *known == session) {
+            return at + 1;
+        }
+        seen.push(session);
+        seen.len()
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl SessionEndpoints for Endpoints {
+    fn open(
+        &self,
+        session: WorkerSessionId,
+        role: ShimRole,
+    ) -> Result<(HookEndpoint, ShimEndpoint), EndpointError> {
+        assert_eq!(role, ShimRole::Brain, "a brain instance opens as the brain");
+        let n = self.number(session);
+        self.calls.lock().unwrap().push(format!("open {n}"));
+        let cwd = self.data_dir.join("run").join(session.to_string()).join("cwd");
+        fs::create_dir_all(&cwd).unwrap();
+        fs::write(cwd.join("stub.ndjson"), TURNS).unwrap();
+        let filled = spec();
+        Ok((filled.hook_endpoint, filled.shim))
+    }
+
+    fn close(&self, session: WorkerSessionId) {
+        let n = self.number(session);
+        self.calls.lock().unwrap().push(format!("close {n}"));
+    }
+}
+
+/// The component with a brain whose fallback is `fallback`, running against the stub.
+struct Harness {
+    effects: mpsc::Sender<Envelope<Effect>>,
+    inputs: mpsc::Receiver<Envelope<Input>>,
+    stop: watch::Sender<bool>,
+    run: JoinHandle<Result<(), ComponentError>>,
+    endpoints: Arc<Endpoints>,
+}
+
+/// Each turn's own trace context, which the events answering it must carry.
+fn turn_ctx(turn: TurnId) -> TraceCtx {
+    TraceCtx { turn: Some(turn), ..TraceCtx::default() }
+}
+
+impl Harness {
+    fn new(dir: &Path, fallback: Option<&str>) -> Self {
+        let mut cfg = config(dir, "brain-two-turns.ndjson", HANG);
+        let brain = |model: &str| BrainModel { route: Route::Claude, model: model.to_owned() };
+        cfg.brain = Some(BrainSetup { primary: brain(MODEL), fallback: fallback.map(brain) });
+        let endpoints = Arc::new(Endpoints {
+            data_dir: cfg.data_dir.clone(),
+            calls: Mutex::default(),
+            seen: Mutex::default(),
+        });
+        let registry: Arc<dyn SessionEndpoints> = Arc::<Endpoints>::clone(&endpoints);
+        let harness = component(&cfg, registry, Arc::new(Redactor::new()));
+        let (effects, effect_rx) = mpsc::channel(16);
+        let (input_tx, inputs) = mpsc::channel(64);
+        let (stop, stop_rx) = watch::channel(false);
+        let ctx = ComponentCtx {
+            inputs: Box::new(Inputs(input_tx)),
+            effects: Box::new(Effects(effect_rx)),
+            data_dir: dir.join("data"),
+            session: SessionId::from_parts(1_700_000_000_000, 1),
+            shutdown: Box::new(Shutdown(stop_rx)),
+        };
+        let run = eileen_rt::task::spawn("test.harness", harness.start(ctx));
+        Self { effects, inputs, stop, run, endpoints }
+    }
+
+    async fn send(&self, command: BrainCmd, ctx: TraceCtx) {
+        let effect = Envelope {
+            seq: 1,
+            at: WallTime(1),
+            mono: MonoTime(1),
+            ctx,
+            body: Effect::Brain(command),
+        };
+        self.effects.send(effect).await.unwrap();
+    }
+
+    async fn turn(&self, slot: BrainSlot, turn: TurnId, message: &str) {
+        let message = message.to_owned();
+        let command = BrainCmd::Turn { slot, turn, message, authority: TurnAuthority::Addressed };
+        self.send(command, turn_ctx(turn)).await;
+    }
+
+    /// The next input, a brain event, with its trace context.
+    async fn next(&mut self) -> (BrainEvent, TraceCtx) {
+        let input = timeout(HANG, self.inputs.recv()).await.expect("the harness hung").unwrap();
+        assert_eq!((input.seq, input.at, input.mono), (0, WallTime(0), MonoTime(0)), "unstamped");
+        let Input::Brain(event) = input.body else {
+            panic!("a brain's input: {:?}", input.body);
+        };
+        (event, input.ctx)
+    }
+
+    /// The next input, written short: `ready Primary 1`, `exited Spare 2`, `text 1 It is`,
+    /// `done 1 error=false`.
+    async fn next_short(&mut self) -> String {
+        let (event, ctx) = self.next().await;
+        match event {
+            BrainEvent::Ready { which, instance, route, model } => {
+                assert_eq!(
+                    (route, model.as_str(), ctx),
+                    (Route::Claude, MODEL, TraceCtx::default())
+                );
+                format!("ready {which:?} {instance}")
+            }
+            BrainEvent::Exited { which, instance, .. } => {
+                assert_eq!(ctx, TraceCtx::default(), "an exit answers no turn");
+                format!("exited {which:?} {instance}")
+            }
+            BrainEvent::TextDelta { instance, turn, text } => {
+                assert_eq!(ctx, turn_ctx(turn), "the turn's own context");
+                format!("text {instance} {}", text.get())
+            }
+            BrainEvent::TurnDone { instance, turn, is_error, .. } => {
+                assert_eq!(ctx, turn_ctx(turn), "the turn's own context");
+                format!("done {instance} error={is_error}")
+            }
+            BrainEvent::RateLimit(usage) => format!("rate limit {usage:?}"),
+        }
+    }
+
+    async fn expect(&mut self, inputs: &[&str]) {
+        for expected in inputs {
+            assert_eq!(self.next_short().await, *expected);
+        }
+    }
+
+    /// Stops the component, checks that no input came after the last one read, and gives the
+    /// registry's calls.
+    async fn stop(mut self) -> Vec<String> {
+        self.stop.send(true).unwrap();
+        timeout(HANG, self.run).await.expect("the component hung").unwrap().unwrap();
+        if let Ok(input) = self.inputs.try_recv() {
+            panic!("an input after the last one read: {:?}", input.body);
+        }
+        self.endpoints.calls()
+    }
+}
+
+#[tokio::test]
+async fn the_primary_starts_with_the_component_and_answers_turns_in_their_context() {
+    let dir = Scratch::new();
+    let mut harness = Harness::new(&dir, None);
+    harness.expect(&["ready Primary 1"]).await;
+    assert_eq!(harness.endpoints.calls(), ["open 1"], "opened before the spawn");
+    harness.turn(BrainSlot::Primary, TURN_ONE, "What time is it?").await;
+    harness.expect(&["text 1 It is ", "text 1 half past three.", "done 1 error=false"]).await;
+    harness.turn(BrainSlot::Primary, TURN_TWO, "What's next?").await;
+    harness
+        .expect(&[
+            "text 1 You have ",
+            "text 1 one meeting ",
+            "text 1 at four.",
+            "done 1 error=false",
+        ])
+        .await;
+    assert_eq!(harness.stop().await, ["open 1", "close 1"], "closed once the process went");
+}
+
+#[tokio::test]
+async fn a_turn_nobody_can_take_ends_at_once_and_an_unset_fallback_only_exits() {
+    let dir = Scratch::new();
+    let mut harness = Harness::new(&dir, None);
+    harness.expect(&["ready Primary 1"]).await;
+    harness.turn(BrainSlot::Fallback, TURN_ONE, "What time is it?").await;
+    harness.expect(&["done 0 error=true"]).await;
+    harness.send(BrainCmd::Start { slot: BrainSlot::Fallback }, TraceCtx::default()).await;
+    harness.expect(&["exited Fallback 2"]).await;
+    harness.send(BrainCmd::Interrupt { slot: BrainSlot::Spare }, TraceCtx::default()).await;
+    harness.send(BrainCmd::Stop { slot: BrainSlot::Spare }, TraceCtx::default()).await;
+    assert_eq!(harness.stop().await, ["open 1", "close 1"], "nothing else spawned");
+}
+
+#[tokio::test]
+async fn a_recycle_ends_the_instance_and_starts_a_fresh_one_under_a_new_session() {
+    let dir = Scratch::new();
+    let mut harness = Harness::new(&dir, None);
+    harness.expect(&["ready Primary 1"]).await;
+    let summary = "The user asked the time.".to_owned();
+    harness
+        .send(BrainCmd::Recycle { slot: BrainSlot::Primary, summary }, TraceCtx::default())
+        .await;
+    harness.expect(&["exited Primary 1", "ready Primary 2"]).await;
+    assert_eq!(harness.endpoints.calls(), ["open 1", "close 1", "open 2"], "closed, then fresh");
+    harness.turn(BrainSlot::Primary, TURN_ONE, "What time is it?").await;
+    harness.expect(&["text 2 It is ", "text 2 half past three.", "done 2 error=false"]).await;
+    harness.send(BrainCmd::Stop { slot: BrainSlot::Primary }, TraceCtx::default()).await;
+    harness.expect(&["exited Primary 2"]).await;
+    harness.turn(BrainSlot::Primary, TURN_TWO, "What's next?").await;
+    harness.expect(&["done 0 error=true"]).await;
+    harness
+        .send(
+            BrainCmd::Recycle { slot: BrainSlot::Primary, summary: String::new() },
+            TraceCtx::default(),
+        )
+        .await;
+    harness.expect(&["ready Primary 3"]).await;
+    let calls = ["open 1", "close 1", "open 2", "close 2", "open 3", "close 3"];
+    assert_eq!(harness.stop().await, calls, "a recycle of an empty slot starts one");
+}
+
+#[tokio::test]
+async fn a_promoted_spare_answers_as_the_primary_and_a_new_spare_takes_its_place() {
+    let dir = Scratch::new();
+    let mut harness = Harness::new(&dir, Some(MODEL));
+    harness.expect(&["ready Primary 1"]).await;
+    harness.send(BrainCmd::Start { slot: BrainSlot::Spare }, TraceCtx::default()).await;
+    harness.expect(&["ready Spare 2"]).await;
+    harness.send(BrainCmd::Promote { slot: BrainSlot::Spare }, TraceCtx::default()).await;
+    let mut seen = vec![harness.next_short().await, harness.next_short().await];
+    seen.sort();
+    assert_eq!(seen, ["exited Primary 1", "ready Spare 3"], "the old primary goes, a spare comes");
+    harness.turn(BrainSlot::Primary, TURN_ONE, "What time is it?").await;
+    harness.expect(&["text 2 It is ", "text 2 half past three.", "done 2 error=false"]).await;
+    harness.send(BrainCmd::Start { slot: BrainSlot::Fallback }, TraceCtx::default()).await;
+    harness.expect(&["ready Fallback 4"]).await;
+    harness.send(BrainCmd::Stop { slot: BrainSlot::Primary }, TraceCtx::default()).await;
+    harness.expect(&["exited Primary 2"]).await;
+    let mut calls = harness.stop().await;
+    calls.sort();
+    let all = ["close 1", "close 2", "close 3", "close 4", "open 1", "open 2", "open 3", "open 4"];
+    assert_eq!(calls, all, "every instance opened once and closed once");
+}
