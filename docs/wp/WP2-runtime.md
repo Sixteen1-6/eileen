@@ -334,6 +334,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `handshake` now answers JSON it cannot read under the request's own id. `eileen-shim` runs it
   with no pipe yet, which lists no tools as before; `wp2/shim-pipe` connects the pipe, after
   checking that the core serves it.
+- `wp2/platform-chord` (refactor, before the mute hotkey of item 12): the key chord grammar moves
+  from `eileen-desktop` to `eileen_platform::chord`, unchanged. The desktop server refuses to press
+  Eileen's hotkeys, and the shell registers them; with a parser each, a spelling only one of them
+  reads would be a hotkey a worker can press. Both now read it with one.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (#178, merged).
