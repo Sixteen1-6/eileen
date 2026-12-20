@@ -119,14 +119,8 @@ pub(crate) fn read(lparam: LPARAM, chord: Option<Chord>) -> Option<Edge> {
     } else {
         return None;
     };
-    Some(Edge { what, from_device: from_device(&input.header) })
-}
-
-/// Whether Raw Input named the device an input came from.
-fn from_device(header: &RAWINPUTHEADER) -> bool {
+    let from_device = !input.header.hDevice.0.is_null();
     #[cfg(test)]
-    if super::window::outsider::counts_as_a_device() {
-        return true;
-    }
-    !header.hDevice.0.is_null()
+    let from_device = from_device || super::window::outsider::counts_as_a_device();
+    Some(Edge { what, from_device })
 }
