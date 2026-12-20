@@ -394,6 +394,31 @@ async fn a_dry_spell_before_an_announced_clause_has_its_audio_never_reaches_the_
     );
 }
 
+/// No PCM follows a clause with nothing to hear, so the dry spell after the last sound counts.
+#[tokio::test(start_paused = true)]
+async fn a_drained_never_waits_for_a_clause_with_no_sound() {
+    let mut rig = Rig::start("silent");
+    let mut stand_in = rig.connect();
+    let one = speak(1);
+    let first = tone(0, 1_200);
+    sleep(ms(6)).await;
+    stand_in.pcm(one, 0, &first).await;
+    stand_in.event(clause_ready(one, 0, &first)).await;
+    stand_in.event(clause_ready(one, 1, &[])).await;
+    sleep(ms(200)).await;
+    let inputs = rig.inputs();
+    let _played = rig.finish().await;
+
+    assert_eq!(
+        playback(&inputs),
+        [
+            PlaybackEvent::Played { speak: one, clause: 0, samples_played: 1_200 },
+            PlaybackEvent::Drained { speak: one },
+        ],
+        "with the speech process still connected"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_drained_held_for_audio_that_never_comes_reaches_the_core_when_the_connection_closes() {
     let mut rig = Rig::start("closed");

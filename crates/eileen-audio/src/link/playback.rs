@@ -271,9 +271,10 @@ impl Playback {
     }
 
     /// Notes a `ClauseReady` passed to the core, unless its audio has all come already, as the
-    /// contract orders it. One for another utterance ends the wait for the last.
+    /// contract orders it, or it has no sound, so that none will. One for another utterance ends
+    /// the wait for the last.
     fn announce(&mut self, clause: ClauseSamples) {
-        if self.received.is_some_and(|last| last.covers(clause)) {
+        if clause.samples == 0 || self.received.is_some_and(|last| last.covers(clause)) {
             return;
         }
         if self.announced.is_some_and(|waiting| waiting.speak != clause.speak) {

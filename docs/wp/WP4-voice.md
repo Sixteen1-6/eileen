@@ -307,7 +307,7 @@ The audio series after the amendment:
    `ClauseReady` and `SpeakDone`; a dry spell before an announced clause's audio, which comes
    after its `ClauseReady` and across two writes, never reaches the core, and the one after that
    clause has played does, once; a `Drained` held for audio that never comes reaches the core when
-   the connection closes, not before; a duck takes effect from the next output callback
+   the connection closes, not before; a clause that comes back ready with no samples is not waited for; a duck takes effect from the next output callback
    (invariant 2) and an unduck lifts it; a duck and a stop take effect from the next output
    callback while a `Speak`'s write waits on a pipe the stand-in does not read; a pause holds at a
    sample and a resume continues from exactly that sample, with `Played` counted across the
