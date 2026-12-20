@@ -1,9 +1,9 @@
 //! Eileen's speech process (BUILD.md sections 2.8, 3.3.7 and 4.2): voice activity, streaming
 //! recognition, end of turn, synthesis with the phrase cache, voices and cloning, the speaker
 //! check, the embedding model, and the speech pipe to the core. A lib and the `eileen-speech`
-//! binary. WP4 builds it in parts: the pipe's protocol (`pipe`), the listening stages behind it
-//! (`stages`, one `listen::Listener` per source), the end-of-turn rules (`turn`), Smart Turn's
-//! log-mel (`mel`) and the `speech_frame` fuzz entry are real; the binary is not built yet.
+//! binary. WP4 builds it in parts; so far finding the core (`connect`), the pipe (`pipe`), the
+//! listening stages (`stages`, one `listen::Listener` per source), the end-of-turn rules
+//! (`turn`) and Smart Turn's log-mel (`mel`), but not the binary.
 //!
 //! # Owns
 //!
@@ -21,6 +21,7 @@
 //!
 //! # Invariants
 //!
+//! - Nothing is sent before the OS has named the pipe's server as the core (`connect::tests`).
 //! - On every connection the `Hello` goes first, each frame sent carries the newest audio frame
 //!   read, and a `Pong` goes only after the stages took the audio read with its `Ping`; it
 //!   reports a turn while any source has one open or opening (`pipe::tests`, `stages::tests`).
@@ -71,9 +72,8 @@
 //!
 //! # Logs and tracing
 //!
-//! - None yet. WP4's spans are `speech.segment`, `turn.detect` and `tts.synth` from
-//!   `eileen_trace::names`, each with its remote parent from the pipe's `TraceCtx`; no
-//!   `tts.synth` span until the command frame carries the core's span id (docs/wp/WP4-voice.md).
+//! - No spans yet: WP4's are in `eileen_trace::names`, each with its remote parent from the
+//!   pipe's `TraceCtx` (docs/wp/WP4-voice.md says what `tts.synth` waits for).
 //!
 //! # Do not change without a decision record
 //!
@@ -89,6 +89,11 @@ mod mel;
 mod turn;
 
 pub mod cli;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the binary connects once it has stages to serve")
+)]
+mod connect;
 #[doc(hidden)]
 pub mod fuzz_entry;
 #[cfg_attr(not(test), expect(dead_code, reason = "the binary serves the pipe through it later"))]
