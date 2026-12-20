@@ -3,7 +3,7 @@
 use eileen_contracts::intent::{CoreCommand, FollowUp, LastTurnRefs, Resolution, ResolveCtx};
 use eileen_contracts::ports::IntentResolver;
 
-use super::{PHRASES, SliceResolver};
+use super::SliceResolver;
 
 fn ctx() -> ResolveCtx {
     ResolveCtx {
@@ -50,61 +50,84 @@ fn resolved(utterance: &str) -> Option<CoreCommand> {
 }
 
 #[test]
-fn every_phrase_is_its_command_and_no_other() {
-    let mut all: Vec<&str> = PHRASES.iter().flat_map(|(_, ways)| ways.iter().copied()).collect();
-    for (command, ways) in PHRASES {
-        for way in *ways {
-            assert_eq!(resolved(way).as_ref(), Some(command), "{way}");
+fn every_phrase_is_its_command() {
+    for (command, phrases) in [
+        (CoreCommand::Mute, "mute, mute yourself, mute the mic, mute the microphone"),
+        (CoreCommand::Unmute, "unmute, un mute, unmute yourself, unmute the mic"),
+        (CoreCommand::Unmute, "unmute the microphone"),
+        (CoreCommand::Stop, "stop, stop it, stop that, stop talking, stop speaking"),
+        (CoreCommand::Stop, "silence, quiet, be quiet, never mind, nevermind"),
+        (CoreCommand::Cancel { job: None }, "cancel, cancel that, cancel the job, cancel that job"),
+        (CoreCommand::Cancel { job: None }, "cancel the task, cancel that task"),
+        (CoreCommand::GoOn, "go on, continue"),
+        (CoreCommand::WhatTime, "what time is it, what's the time, what is the time"),
+        (CoreCommand::WhatTime, "tell me the time"),
+    ] {
+        for phrase in phrases.split(", ") {
+            assert_eq!(resolved(phrase).as_ref(), Some(&command), "{phrase}");
         }
     }
-    let count = all.len();
-    all.sort_unstable();
-    all.dedup();
-    assert_eq!(all.len(), count, "a phrase names one command");
 }
 
 #[test]
-fn a_phrase_is_known_as_a_recognizer_or_a_keyboard_writes_it() {
+fn a_phrase_is_known_as_people_say_it_and_a_recognizer_or_a_keyboard_writes_it() {
     for (utterance, command) in [
         ("Stop.", CoreCommand::Stop),
         ("STOP!", CoreCommand::Stop),
         ("Stop, stop, stop!", CoreCommand::Stop),
+        ("Stop-stop!", CoreCommand::Stop),
+        ("Um, stop.", CoreCommand::Stop),
+        ("No, stop.", CoreCommand::Stop),
+        ("Hey, stop!", CoreCommand::Stop),
+        ("Just stop.", CoreCommand::Stop),
+        ("Stop. Stop talking.", CoreCommand::Stop),
+        ("Stop it, stop!", CoreCommand::Stop),
+        ("Stop, please, stop.", CoreCommand::Stop),
+        ("Oh, never mind.", CoreCommand::Stop),
         ("Okay, stop talking, please.", CoreCommand::Stop),
         ("stop right now", CoreCommand::Stop),
+        ("'Stop'", CoreCommand::Stop),
         ("Silence!", CoreCommand::Stop),
         ("Please go on.", CoreCommand::GoOn),
+        ("Yeah, go on.", CoreCommand::GoOn),
         ("Cancel that, please.", CoreCommand::Cancel { job: None }),
         ("What\u{2019}s the time?", CoreCommand::WhatTime),
-        ("  what time is it   now? ", CoreCommand::WhatTime),
+        ("whats the time", CoreCommand::WhatTime),
+        ("  what time is it   right now? ", CoreCommand::WhatTime),
         ("Mute.", CoreCommand::Mute),
         ("Un-mute.", CoreCommand::Unmute),
-        ("un mute", CoreCommand::Unmute),
     ] {
         assert_eq!(resolved(utterance), Some(command), "{utterance}");
     }
 }
 
 #[test]
-fn anything_more_or_less_than_a_phrase_goes_to_the_brain() {
+fn anything_more_or_less_than_a_phrase_is_for_the_brain() {
     for utterance in [
         "",
         "please",
         "okay",
+        "no, no, no",
         "right now",
         "don't stop",
         "stop the render at noon",
+        "stop by the store",
         "stop cancel",
+        "cancel it",
         "cancel the render",
         "cancel my dentist appointment",
         "mute the music",
         "continue the story about the fox",
+        "keep going",
         "go on a trip",
         "keep it quiet",
         "what time is it in Tokyo",
         "what time is the meeting",
+        "what's the right time",
         "how late is it",
         "what is the time complexity of a merge sort",
         "create a file called hello dot txt",
+        "\u{441}\u{442}\u{43e}\u{43f}",
     ] {
         assert_eq!(resolved(utterance), None, "{utterance}");
     }

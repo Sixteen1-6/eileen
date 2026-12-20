@@ -358,9 +358,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   in `eileen-supervisor`. Left for item 13: `eileen-cli`'s `SpeechTransport` over `Connections`.
   Left for W2: the other sidecars' clients, and the hang dump before a kill.
 - `wp2/slice-resolver` (feature, the first part of W1 order item 13): `bootstrap::SliceResolver`,
-  the resolver slice S1 runs with until WP7's. The whole utterance has to be one of its phrases,
-  in any case and punctuation, with "please", "okay" or "now" around it or said several times over;
-  anything else, a job cancelled by its name included, goes to the brain. Evidence:
+  the resolver slice S1 runs with until WP7's. The whole utterance has to be one command, in any
+  case and punctuation, said once or over and over in any of its phrases ("No, stop. Stop
+  talking!"), with fillers around them; anything else, a job cancelled by its name included, is
+  the brain's, which hears it when it was said to Eileen. Evidence:
   `bootstrap::tests`. The wiring into `eileen run` comes with the rest of item 13.
 - `wp2/dispatcher-server` (feature, the server half of item 10): `dispatch::server`, the
   component on the two pipes that claims `ToolReply`. It admits by the decisions above, welcomes
@@ -1056,12 +1057,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
     them, as in Home Assistant.
   - **Better here.** A command here is obeyed without Eileen's name (section 2.8, rule 4), so a
     phrase is matched whole and never by likeness: "stop the render at noon" and "mute the music"
-    reach the brain. The same word said three times over, which is how people say "stop" when they
-    mean it, still counts.
+    are not commands, and reach the brain when they name Eileen. What people say around "stop" when
+    they mean it ("um, stop", "no, stop it, stop!") still counts, because an unnamed "stop" that is
+    not understood leaves Eileen talking.
   - **Which words.** Section 2.4 gives mute, unmute, stop, cancel, "go on" and "continue".
     "Silence" is the owner's own word for it (decision D97), and the rest are the ways people say
-    the same six things. "Cancel the render" stays the brain's, which has `jobs_control` and can
-    tell a job from an appointment.
+    the same six things. Two are left out because people say them to each other: "cancel it",
+    which could end a job an hour old, and "keep going", which needs no command, since Eileen
+    resumes by herself after a pause nobody meant for her. "Cancel the render" stays the brain's,
+    which has `jobs_control` and can tell a job from an appointment.
 - The dispatcher's server (`wp2/dispatcher-server`), after reading how four projects build the
   same part:
   - **Read.** OpenAI's Codex app server

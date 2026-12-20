@@ -11,9 +11,10 @@ use eileen_contracts::learn::{PhrasingFact, RouteStat, SkillMeta};
 use eileen_contracts::ports::IntentResolver;
 use eileen_contracts::tools::ToolSpec;
 
-/// What the minimal core answers without the brain, and the ways to say each. The whole
-/// utterance has to be one of them, because a full command needs no name to be obeyed
-/// (section 2.8, rule 4): one word more ("stop the render at noon") and the brain hears it.
+/// What the minimal core answers without the brain, and the ways to say each, without
+/// apostrophes. The utterance has to be nothing else, because a full command needs no name to be
+/// obeyed (section 2.8, rule 4): one word more ("stop the render at noon") and it is for the
+/// brain, if it is for Eileen at all.
 const PHRASES: &[(CoreCommand, &[&str])] = &[
     (CoreCommand::Mute, &["mute", "mute yourself", "mute the mic", "mute the microphone"]),
     (
@@ -39,32 +40,30 @@ const PHRASES: &[(CoreCommand, &[&str])] = &[
         CoreCommand::Cancel { job: None },
         &[
             "cancel",
-            "cancel it",
             "cancel that",
-            "cancel this",
             "cancel the job",
             "cancel that job",
             "cancel the task",
             "cancel that task",
         ],
     ),
-    (CoreCommand::GoOn, &["go on", "continue", "carry on", "keep going"]),
+    (CoreCommand::GoOn, &["go on", "continue"]),
     (
         CoreCommand::WhatTime,
-        &["what time is it", "what's the time", "what is the time", "tell me the time"],
+        &["what time is it", "whats the time", "what is the time", "tell me the time"],
     ),
 ];
 
-/// Words that may come before a phrase and change nothing.
-const BEFORE: &[&[&str]] = &[&["please"], &["okay"], &["ok"]];
-
-/// Words that may come after one.
-const AFTER: &[&[&str]] = &[&["please"], &["right", "now"], &["now"]];
+/// Words that mean nothing before, after or between a command's phrases (section 2.4's fillers).
+const FILLERS: &[&str] = &[
+    "um", "uh", "er", "erm", "ah", "oh", "hey", "hmm", "no", "yes", "yeah", "well", "so", "okay",
+    "ok", "alright", "right", "just", "please", "now",
+];
 
 /// Slice S1's resolver: the safety and control phrases the minimal core handles and "what time
-/// is it". Everything else goes to the brain, a job cancelled by its name included, because
-/// only the brain can tell "cancel the render" from "cancel my appointment". It keeps nothing
-/// and finds no follow-up.
+/// is it". Everything else is the brain's, which the core asks when it was said to Eileen; a job
+/// cancelled by its name is too, because only the brain can tell "cancel the render" from "cancel
+/// my appointment". It keeps nothing and finds no follow-up.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SliceResolver;
 
@@ -97,33 +96,38 @@ impl IntentResolver for SliceResolver {
     }
 }
 
-/// The command `utterance` is, in any case and punctuation, with a courtesy around it or said
-/// several times over ("stop, stop, stop"). A hyphen joins its word ("un-mute").
+/// The command `utterance` is, in any case and punctuation, however often and in however many
+/// ways it is said ("No, stop. Stop talking!"). Two commands at once are none.
 fn command(utterance: &str) -> Option<CoreCommand> {
-    let text = utterance.replace('\u{2019}', "'").replace('-', "").to_lowercase();
-    let said: Vec<&str> = text
-        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
-        .map(|word| word.trim_matches('\''))
-        .filter(|word| !word.is_empty())
-        .collect();
-    let said = bare(&said);
-    let is_said = |phrase: &&str| {
-        let phrase: Vec<&str> = phrase.split(' ').collect();
-        !said.is_empty()
-            && said.len().is_multiple_of(phrase.len())
-            && said.chunks(phrase.len()).all(|part| part == phrase)
-    };
-    PHRASES.iter().find(|(_, ways)| ways.iter().any(is_said)).map(|(it, _)| it.clone())
+    let text = utterance.replace(['\'', '\u{2019}'], "").to_lowercase();
+    let said: Vec<&str> =
+        text.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
+    PHRASES.iter().find(|(_, ways)| is_only(&said, ways)).map(|(it, _)| it.clone())
 }
 
-/// `said` without the courtesies at either end.
-fn bare<'a, 'b>(mut said: &'a [&'b str]) -> &'a [&'b str] {
-    loop {
-        let before = BEFORE.iter().find_map(|words| said.strip_prefix(*words));
-        let shorter = before.or_else(|| AFTER.iter().find_map(|words| said.strip_suffix(*words)));
-        let Some(shorter) = shorter else { return said };
-        said = shorter;
+/// Whether `said` is one or more of `ways`, with nothing but fillers around them.
+fn is_only(mut said: &[&str], ways: &[&str]) -> bool {
+    let mut found = false;
+    while let [word, rest @ ..] = said {
+        let after = ways.iter().filter_map(|way| without(said, way)).min_by_key(|rest| rest.len());
+        if let Some(after) = after {
+            found = true;
+            said = after;
+        } else if FILLERS.contains(word) {
+            said = rest;
+        } else {
+            return false;
+        }
     }
+    found
+}
+
+/// `said` after the words of `way`, if it begins with them.
+fn without<'a, 'b>(said: &'a [&'b str], way: &str) -> Option<&'a [&'b str]> {
+    way.split(' ').try_fold(said, |said, word| {
+        let (first, rest) = said.split_first()?;
+        (*first == word).then_some(rest)
+    })
 }
 
 #[cfg(test)]
