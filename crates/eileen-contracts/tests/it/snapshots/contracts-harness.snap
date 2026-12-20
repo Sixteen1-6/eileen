@@ -935,6 +935,28 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         }
       ]
     },
+    "ResolvedModels": {
+      "additionalProperties": false,
+      "description": "`run/models.json` (section 2.15): the vendor model aliases the Claude harness resolved to\nfull ids under one CLI version (section 2.3). The harness probes each alias that\n`routing.models` names with a one-turn session and keeps the model its `system/init`\nreports; when the installed CLI's version differs from `cli_version`, it probes every alias\nagain, since aliases have moved between CLI builds.",
+      "properties": {
+        "cli_version": {
+          "description": "The CLI version the aliases were resolved under, as the harness found it installed.",
+          "type": "string"
+        },
+        "models": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Each alias (`haiku`) to the full id the CLI reported for it (`claude-haiku-5-5`).",
+          "type": "object"
+        }
+      },
+      "required": [
+        "cli_version",
+        "models"
+      ],
+      "type": "object"
+    },
     "SessionSpec": {
       "description": "Everything a driver needs to spawn a session.",
       "properties": {
@@ -1246,7 +1268,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "The session started; from its `system/init` event.",
+          "description": "The first turn's checked `system/init`, after the job was bound.",
           "properties": {
             "init": {
               "properties": {
@@ -1267,12 +1289,6 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "model": {
                   "description": "The resolved model id.",
                   "type": "string"
-                },
-                "pid": {
-                  "description": "The process id.",
-                  "format": "uint32",
-                  "minimum": 0,
-                  "type": "integer"
                 },
                 "plugins": {
                   "description": "The plugins loaded.",
@@ -1295,7 +1311,6 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               },
               "required": [
                 "session_id",
-                "pid",
                 "model",
                 "tools",
                 "mcp_servers",
@@ -1590,6 +1605,67 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "exited"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The session passed the readiness check and can take its first user turn.",
+          "properties": {
+            "ready": {
+              "properties": {
+                "pid": {
+                  "description": "The process id.",
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "pid"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "ready"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A policy check failed. The session's exit follows.",
+          "properties": {
+            "refused": {
+              "properties": {
+                "reason": {
+                  "$ref": "#/$defs/WorkerRefusal",
+                  "description": "Why the driver killed the session."
+                }
+              },
+              "required": [
+                "reason"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "refused"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "WorkerRefusal": {
+      "description": "Why the harness refused a worker, without any vendor text or paths.",
+      "oneOf": [
+        {
+          "const": "eileen_not_connected",
+          "description": "Eileen's MCP server failed at startup or was disconnected at a turn's init.",
+          "type": "string"
+        },
+        {
+          "const": "memory_path_reported",
+          "description": "The CLI reported a notes folder outside the session's memory policy.",
+          "type": "string"
         }
       ]
     },

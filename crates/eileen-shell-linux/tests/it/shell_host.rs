@@ -22,6 +22,7 @@ use eileen_shell_linux::{
 };
 use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
+use zbus::fdo::{RequestNameFlags, RequestNameReply};
 
 use crate::autostart::Scratch;
 use crate::keep_awake::{
@@ -30,7 +31,7 @@ use crate::keep_awake::{
 };
 use crate::notifications::{FakeServer, Hint, NAME, PATH};
 use crate::session_lock::{FakeSession, SESSION_PATH};
-use crate::shortcuts::{FakeShortcuts, serve_portal};
+use crate::shortcuts::{FakeShortcuts, serve_portal, serve_portal_with};
 use crate::tray::{ITEM, ITEM_PATH, Registration, Rig, state, tray_item};
 
 /// The deadline of a call that cannot answer in time, its fake being silent: it passes whatever
@@ -94,6 +95,28 @@ impl Fakes {
         service
     }
 
+    /// Serves `iface` at `path` on a connection of its own, which then asks for `name` with
+    /// `flag`, until the fakes drop, and answers the connection: the object is there before the
+    /// name's owner changes, as a service's is.
+    pub(super) fn serve_with<I: zbus::object_server::Interface>(
+        &mut self,
+        bus: &PrivateBus,
+        name: &str,
+        path: &str,
+        iface: I,
+        flag: RequestNameFlags,
+    ) -> zbus::Connection {
+        let service = self.runtime.block_on(async {
+            let service = bus.connect().await;
+            service.object_server().at(path, iface).await.unwrap();
+            let reply = service.request_name_with_flags(name, flag).await.unwrap();
+            assert_eq!(reply, RequestNameReply::PrimaryOwner, "the fake owns {name}");
+            service
+        });
+        self.services.push(service.clone());
+        service
+    }
+
     /// Serves `fake` as the `GlobalShortcuts` portal, with its host registry, until the fakes drop,
     /// and answers the portal's connection.
     pub(super) fn shortcuts(&mut self, bus: &PrivateBus, fake: FakeShortcuts) -> zbus::Connection {
@@ -102,8 +125,39 @@ impl Fakes {
         service
     }
 
+    /// Serves `fake` as [`Self::shortcuts`] does, asking for the portal's name with `flag`
+    /// ([`serve_portal_with`]).
+    pub(super) fn shortcuts_with(
+        &mut self,
+        bus: &PrivateBus,
+        fake: FakeShortcuts,
+        flag: RequestNameFlags,
+    ) -> zbus::Connection {
+        let service = self.runtime.block_on(serve_portal_with(bus, fake, flag));
+        self.services.push(service.clone());
+        service
+    }
+
+    /// Takes `name` with `flag` on a connection of its own that serves nothing, as a portal
+    /// backend's process holds its name, until the fakes drop, and answers the connection.
+    pub(super) fn owner(
+        &mut self,
+        bus: &PrivateBus,
+        name: &str,
+        flag: RequestNameFlags,
+    ) -> zbus::Connection {
+        let owner = self.runtime.block_on(async {
+            let owner = bus.connect().await;
+            let reply = owner.request_name_with_flags(name, flag).await.unwrap();
+            assert_eq!(reply, RequestNameReply::PrimaryOwner, "the fake owns {name}");
+            owner
+        });
+        self.services.push(owner.clone());
+        owner
+    }
+
     /// Serves logind: its `manager`, and `session` as the caller's.
-    fn logind(&mut self, bus: &PrivateBus, manager: FakeManager, session: FakeSession) {
+    pub(super) fn logind(&mut self, bus: &PrivateBus, manager: FakeManager, session: FakeSession) {
         let service = self.runtime.block_on(async {
             let service = serve(bus, LOGIND, MANAGER_PATH, manager).await;
             service.object_server().at(SESSION_PATH, session).await.unwrap();
@@ -556,7 +610,8 @@ fn run_at_sign_in_maps_its_errors_and_needs_a_folder() {
 fn set_tray_shows_the_mute_state_and_menu_and_reports_choices() {
     let mut rig = Rig::new();
     let mut registrations = rig.watcher();
-    let tray = TraySettings { icon: "eileen-on".to_owned(), muted_icon: "eileen-muted".to_owned() };
+    let (icon, muted_icon) = ("eileen-on".to_owned(), "eileen-muted".to_owned());
+    let tray = TraySettings { icon, muted_icon, ..TraySettings::default() };
     let (shell, mut events) =
         rig.shell_with(LinuxShellSettings { tray, ..settings(DEFAULT_DEADLINE, None) });
     // No D-Bus string may hold U+0000, and the bus would drop the tray's connection for one.

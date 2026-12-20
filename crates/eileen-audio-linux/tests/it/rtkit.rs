@@ -7,16 +7,22 @@
 //! suspend. And like rtkit, whose one thread serves every call in turn and waits for polkit inside
 //! a call, the fake serves its methods in order: a call it holds keeps every later one waiting.
 //! zbus answers `Properties.GetAll` for it, which rtkit 0.13 does not, so the fake counts the
-//! reads that come that way.
+//! reads that come that way. Its grants are `SCHED_RR`, rtkit's default, or `SCHED_FIFO` in its
+//! FIFO mode ([`FakeRtkit::fifo`]), as rtkit-daemon grants when started with
+//! `--scheduling-policy=FIFO`, which none of rtkit's properties reports.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use eileen_audio_linux::{DbusError, Promoted, Promotion, RealtimeKit, RealtimePolicy, ThreadId};
+use eileen_audio_linux::{
+    Changed, DbusError, Promoted, Promotion, RealtimeKit, RealtimePolicy, Scheduling, ThreadId,
+};
 use eileen_dbus_linux::METHOD_TIMEOUT;
 use eileen_dbus_linux::testing::{PrivateBus, serve};
+use eileen_platform::PlatformError;
+use eileen_trace::test_support::capture;
 use rustix::process::{Resource, getrlimit};
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::{Notify, mpsc};
@@ -33,6 +39,10 @@ pub(super) const DEFAULTS: Limits =
 /// The nice level the client's tests say their thread has: not 0, so that a revert to nice 0
 /// cannot pass for one to it.
 const NICE: i32 = 3;
+
+/// The policy the client's tests say their thread has, as a read of it gives: the default,
+/// `SCHED_OTHER`, which the test's thread has too.
+const OTHER: Option<Scheduling> = Some(Scheduling::Other);
 
 /// A call the fake reports, refused or not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,7 +74,7 @@ pub(super) struct Limits {
 
 /// How the fake has scheduled a thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Scheduling {
+enum Scheduled {
     Realtime(u32),
     Nice(i32),
 }
@@ -74,7 +84,7 @@ enum Scheduling {
 #[derive(Debug, Clone, Copy)]
 struct Record {
     priority: Option<u32>,
-    now: Scheduling,
+    now: Scheduled,
 }
 
 /// A fake rtkit that reports each `MakeThread` call, and each property read once asked to. It
@@ -88,6 +98,10 @@ pub(super) struct FakeRtkit {
     /// any error but a refusal (`EPERM`, `EACCES`, `EBUSY`) or `ENOMEM`.
     pub(super) fail_realtime: Arc<AtomicBool>,
     pub(super) refuse_high_priority: Arc<AtomicBool>,
+    /// Grants `SCHED_FIFO` in place of `SCHED_RR`, its requests and its resume alike, as
+    /// rtkit-daemon does when started with `--scheduling-policy=FIFO` (its `sched_policy`, which
+    /// `process_set_realtime` uses in rtkit 0.13 and 0.14): [`Self::scheduling`] reports so.
+    pub(super) fifo: Arc<AtomicBool>,
     /// Reports each property read as a [`Call::Read`], after its garbage collection.
     pub(super) report_reads: Arc<AtomicBool>,
     gate: Option<Gate>,
@@ -106,6 +120,7 @@ impl FakeRtkit {
             refuse_realtime: Arc::default(),
             fail_realtime: Arc::default(),
             refuse_high_priority: Arc::default(),
+            fifo: Arc::default(),
             report_reads: Arc::default(),
             gate,
             calls,
@@ -126,7 +141,7 @@ impl FakeRtkit {
         let mut records = self.records.lock().unwrap();
         let resumed = records.iter_mut().filter_map(|(&thread, record)| {
             let priority = record.priority?;
-            record.now = Scheduling::Realtime(priority);
+            record.now = Scheduled::Realtime(priority);
             Some((thread, priority))
         });
         let resumed = resumed.collect();
@@ -134,12 +149,69 @@ impl FakeRtkit {
         resumed
     }
 
+    /// Records `thread` as real-time at `priority`, as rtkit records a thread it made so: one that
+    /// registered before, or one that another library made real-time through rtkit.
+    pub(super) fn grant(&self, thread: u64, priority: u32) {
+        let record = Record { priority: Some(priority), now: Scheduled::Realtime(priority) };
+        self.records.lock().unwrap().insert(thread, record);
+    }
+
+    /// Puts `thread` on `SCHED_OTHER` at nice level `nice`, keeping the priority recorded, as
+    /// another client's `MakeThreadHighPriority` does, or a call that takes the thread off
+    /// real-time, such as rtkit's canary after a starved system.
+    pub(super) fn demote(&self, thread: u64, nice: i32) {
+        let fresh = Record { priority: None, now: Scheduled::Nice(0) };
+        self.records.lock().unwrap().entry(thread).or_insert(fresh).now = Scheduled::Nice(nice);
+    }
+
+    /// How the fake has scheduled `thread`, if it records it.
+    fn now(&self, thread: u64) -> Option<Scheduled> {
+        self.records.lock().unwrap().get(&thread).map(|record| record.now)
+    }
+
+    /// The policy the kernel would give `thread` had the fake's calls acted on it, which they
+    /// cannot without privilege: `SCHED_RR` at a grant's priority, or `SCHED_FIFO` in the FIFO
+    /// mode ([`Self::fifo`]), `SCHED_OTHER` after `MakeThreadHighPriority`, and the thread's own
+    /// while the fake records none.
+    pub(super) fn scheduling(&self, thread: ThreadId) -> Result<Scheduling, PlatformError> {
+        match self.now(thread.get()) {
+            Some(Scheduled::Realtime(priority)) if self.fifo.load(Ordering::SeqCst) => {
+                Ok(Scheduling::Fifo { priority })
+            }
+            Some(Scheduled::Realtime(priority)) => Ok(Scheduling::RoundRobin { priority }),
+            Some(Scheduled::Nice(_)) => Ok(Scheduling::Other),
+            None => thread.scheduling(),
+        }
+    }
+
+    /// The nice level the kernel would give `thread` had the fake's calls acted on it: the one
+    /// `MakeThreadHighPriority` set, else the thread's own, which a real-time policy keeps aside.
+    pub(super) fn nice(&self, thread: ThreadId) -> Result<i32, PlatformError> {
+        match self.now(thread.get()) {
+            Some(Scheduled::Nice(nice)) => Ok(nice),
+            Some(Scheduled::Realtime(_)) | None => thread.nice(),
+        }
+    }
+
+    /// The threads the fake has raised and not put back: each real-time, or at a negative nice
+    /// level, as a grant or the fallback leaves it. A revert ends either, at the thread's own nice
+    /// level, which a test's thread cannot make negative without privilege.
+    pub(super) fn raised(&self) -> BTreeSet<u64> {
+        let records = self.records.lock().unwrap();
+        let raised = records.iter().filter_map(|(&thread, record)| match record.now {
+            Scheduled::Realtime(_) => Some(thread),
+            Scheduled::Nice(nice) => (nice < 0).then_some(thread),
+        });
+        let raised = raised.collect();
+        drop(records);
+        raised
+    }
+
     /// rtkit 0.14's garbage collection, at the start of each call to its object: it forgets the
     /// threads that are neither real-time nor at a negative nice level.
     fn collect(&self) {
         let mut records = self.records.lock().unwrap();
-        records
-            .retain(|_thread, record| !matches!(record.now, Scheduling::Nice(nice) if nice >= 0));
+        records.retain(|_thread, record| !matches!(record.now, Scheduled::Nice(nice) if nice >= 0));
     }
 
     /// How many property reads came through `GetAll`.
@@ -197,7 +269,7 @@ impl FakeRtkit {
         {
             return Err(refused());
         }
-        let record = Record { priority: Some(priority), now: Scheduling::Realtime(priority) };
+        let record = Record { priority: Some(priority), now: Scheduled::Realtime(priority) };
         self.records.lock().unwrap().insert(thread, record);
         Ok(())
     }
@@ -218,9 +290,9 @@ impl FakeRtkit {
         {
             return Err(refused());
         }
-        let fresh = Record { priority: None, now: Scheduling::Nice(0) };
+        let fresh = Record { priority: None, now: Scheduled::Nice(0) };
         self.records.lock().unwrap().entry(thread).or_insert(fresh).now =
-            Scheduling::Nice(nice_level);
+            Scheduled::Nice(nice_level);
         Ok(())
     }
 
@@ -283,8 +355,10 @@ async fn every_property_is_read_alone_since_rtkit_0_13_answers_no_get_all() {
     let client = client(&bus).await;
     let thread = ThreadId::current();
     client.limits().await.unwrap();
-    let promoted =
-        client.promote(thread, NICE, RealtimePolicy::default(), || fresh(&bus)).await.unwrap();
+    let promoted = client
+        .promote(thread, NICE, OTHER, RealtimePolicy::default(), || fresh(&bus))
+        .await
+        .unwrap();
     client.revert(thread, promoted.restore).await.unwrap();
     assert_eq!(
         fake.get_alls(),
@@ -331,8 +405,9 @@ async fn a_thread_is_made_real_time_within_the_maximum_after_the_rttime_bound() 
     let (fake, mut calls) = FakeRtkit::new(limits, None);
     let _rtkit = serve(&bus, RTKIT, RTKIT_PATH, fake).await;
     let client = client(&bus).await;
-    let promoted =
-        client.promote(ThreadId::current(), NICE, RealtimePolicy::default(), || fresh(&bus)).await;
+    let promoted = client
+        .promote(ThreadId::current(), NICE, OTHER, RealtimePolicy::default(), || fresh(&bus))
+        .await;
     assert_eq!(
         promoted,
         Ok(Promoted { promotion: Promotion::Realtime { priority: 8 }, restore: NICE }),
@@ -356,8 +431,9 @@ async fn a_refused_real_time_request_falls_back_to_high_priority() {
     fake.refuse_realtime.store(true, Ordering::SeqCst);
     let _rtkit = serve(&bus, RTKIT, RTKIT_PATH, fake).await;
     let client = client(&bus).await;
-    let promoted =
-        client.promote(ThreadId::current(), NICE, RealtimePolicy::default(), || fresh(&bus)).await;
+    let promoted = client
+        .promote(ThreadId::current(), NICE, OTHER, RealtimePolicy::default(), || fresh(&bus))
+        .await;
     assert_eq!(
         promoted,
         Ok(Promoted { promotion: Promotion::HighPriority { nice: -8 }, restore: NICE }),
@@ -379,7 +455,8 @@ async fn a_refused_request_never_lowers_a_thread_that_already_runs_higher() {
     // Below rtkit's minimum, -15; between it and the fallback, -11; and the fallback itself.
     for (nice, restore) in [(-16, -15), (-13, -13), (-11, -11)] {
         let policy = RealtimePolicy::default();
-        let promoted = client.promote(ThreadId::current(), nice, policy, || fresh(&bus)).await;
+        let promoted =
+            client.promote(ThreadId::current(), nice, OTHER, policy, || fresh(&bus)).await;
         assert_eq!(
             promoted,
             Ok(Promoted { promotion: Promotion::Unchanged { nice }, restore }),
@@ -394,6 +471,88 @@ async fn a_refused_request_never_lowers_a_thread_that_already_runs_higher() {
     }
 }
 
+/// The real-time policies a read can report, at priorities below, at and above the default
+/// policy's 10, which a test cannot give its thread without privilege.
+const REALTIME: [Scheduling; 4] = [
+    Scheduling::Fifo { priority: 5 },
+    Scheduling::RoundRobin { priority: 10 },
+    Scheduling::RoundRobin { priority: 20 },
+    Scheduling::Deadline,
+];
+
+#[tokio::test]
+async fn a_thread_already_real_time_is_asked_nothing_and_keeps_its_policy_when_rtkit_refuses() {
+    let bus = PrivateBus::start();
+    let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
+    fake.refuse_realtime.store(true, Ordering::SeqCst);
+    fake.report_reads.store(true, Ordering::SeqCst);
+    let _rtkit = serve(&bus, RTKIT, RTKIT_PATH, fake.clone()).await;
+    let client = client(&bus).await;
+    let thread = this_thread();
+    // rtkit's record of a thread that registered before; whatever policy the read reports, rtkit
+    // hears nothing, so the record stays.
+    fake.grant(thread, 10);
+    for scheduling in REALTIME {
+        let policy = RealtimePolicy::default();
+        let promoted =
+            client.promote(ThreadId::current(), NICE, Some(scheduling), policy, || fresh(&bus));
+        assert_eq!(
+            promoted.await,
+            Ok(Promoted { promotion: Promotion::Unchanged { nice: NICE }, restore: NICE }),
+            "{scheduling:?} is left as it is, with nothing to revert"
+        );
+        assert_eq!(
+            calls.try_recv(),
+            Err(TryRecvError::Empty),
+            "no call at all, a limit's read included, so no fallback to SCHED_OTHER: \
+             {scheduling:?}"
+        );
+        assert_eq!(fake.now(thread), Some(Scheduled::Realtime(10)), "still real-time");
+    }
+}
+
+#[tokio::test]
+async fn a_thread_already_real_time_below_the_asked_priority_is_not_raised() {
+    let bus = PrivateBus::start();
+    let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
+    let _rtkit = serve(&bus, RTKIT, RTKIT_PATH, fake).await;
+    let client = client(&bus).await;
+    let scheduling = Some(Scheduling::Fifo { priority: 5 });
+    let promoted = client
+        .promote(ThreadId::current(), NICE, scheduling, RealtimePolicy::default(), || fresh(&bus))
+        .await;
+    assert_eq!(
+        promoted.map(|promoted| promoted.promotion),
+        Ok(Promotion::Unchanged { nice: NICE }),
+        "a grant of 10 would make it real-time at 10, its revert SCHED_OTHER, not SCHED_FIFO at 5"
+    );
+    assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "nothing asked");
+}
+
+#[tokio::test]
+async fn a_thread_not_real_time_or_of_unknown_policy_is_promoted_as_before() {
+    let bus = PrivateBus::start();
+    let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
+    let _rtkit = serve(&bus, RTKIT, RTKIT_PATH, fake).await;
+    let client = client(&bus).await;
+    let thread = ThreadId::current();
+    let batch = Scheduling::Another { policy: 3 };
+    let idle = Scheduling::Another { policy: 5 };
+    // None: a read that failed, which asks as for any thread that is not real-time.
+    for scheduling in [Some(Scheduling::Other), Some(batch), Some(idle), None] {
+        let policy = RealtimePolicy::default();
+        let promoted = client.promote(thread, NICE, scheduling, policy, || fresh(&bus)).await;
+        assert_eq!(
+            promoted,
+            Ok(Promoted { promotion: Promotion::Realtime { priority: 10 }, restore: NICE }),
+            "{scheduling:?}"
+        );
+        assert_eq!(calls.try_recv(), Ok(Call::Realtime(this_thread(), 10)), "{scheduling:?}");
+        client.revert(thread, NICE).await.unwrap();
+        assert_eq!(calls.try_recv(), Ok(Call::HighPriority(this_thread(), NICE)), "reverted");
+    }
+}
+
 #[tokio::test]
 async fn a_real_time_request_that_fails_otherwise_answers_its_error_with_no_fallback() {
     let bus = PrivateBus::start();
@@ -401,8 +560,9 @@ async fn a_real_time_request_that_fails_otherwise_answers_its_error_with_no_fall
     fake.fail_realtime.store(true, Ordering::SeqCst);
     let _rtkit = serve(&bus, RTKIT, RTKIT_PATH, fake).await;
     let client = client(&bus).await;
-    let promoted =
-        client.promote(ThreadId::current(), NICE, RealtimePolicy::default(), || fresh(&bus)).await;
+    let promoted = client
+        .promote(ThreadId::current(), NICE, OTHER, RealtimePolicy::default(), || fresh(&bus))
+        .await;
     assert_eq!(
         promoted,
         Err(DbusError::Invalid {
@@ -427,8 +587,9 @@ async fn refusing_both_is_refused_not_authorized() {
     fake.refuse_high_priority.store(true, Ordering::SeqCst);
     let _rtkit = serve(&bus, RTKIT, RTKIT_PATH, fake).await;
     let client = client(&bus).await;
-    let promoted =
-        client.promote(ThreadId::current(), NICE, RealtimePolicy::default(), || fresh(&bus)).await;
+    let promoted = client
+        .promote(ThreadId::current(), NICE, OTHER, RealtimePolicy::default(), || fresh(&bus))
+        .await;
     assert_eq!(
         promoted,
         Err(DbusError::Refused {
@@ -443,8 +604,9 @@ async fn refusing_both_is_refused_not_authorized() {
 async fn no_realtimekit_on_the_bus_is_unavailable() {
     let bus = PrivateBus::start();
     let client = client(&bus).await;
-    let promoted =
-        client.promote(ThreadId::current(), NICE, RealtimePolicy::default(), || fresh(&bus)).await;
+    let promoted = client
+        .promote(ThreadId::current(), NICE, OTHER, RealtimePolicy::default(), || fresh(&bus))
+        .await;
     assert_eq!(
         promoted,
         Err(DbusError::Unavailable { what: "org.freedesktop.RealtimeKit1.RTTimeUSecMax" }),
@@ -459,8 +621,10 @@ async fn a_reverted_thread_is_forgotten_so_a_resume_leaves_it_alone() {
     let _rtkit = serve(&bus, RTKIT, RTKIT_PATH, fake.clone()).await;
     let client = client(&bus).await;
     let thread = ThreadId::current();
-    let promoted =
-        client.promote(thread, NICE, RealtimePolicy::default(), || fresh(&bus)).await.unwrap();
+    let promoted = client
+        .promote(thread, NICE, OTHER, RealtimePolicy::default(), || fresh(&bus))
+        .await
+        .unwrap();
     assert_eq!(
         fake.resume(),
         [(this_thread(), 10)],
@@ -472,6 +636,45 @@ async fn a_reverted_thread_is_forgotten_so_a_resume_leaves_it_alone() {
     assert_eq!(fake.resume(), [], "forgotten, so a resume after a suspend leaves it alone");
 }
 
+#[test]
+fn leaving_a_thread_logs_why_and_sends_only_the_read_that_lets_rtkit_forget_it() {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let thread = this_thread();
+    // The capture is this thread's, so the fake and the client run on it too.
+    let ((), captured) = capture(|| {
+        runtime.block_on(async {
+            let bus = PrivateBus::start();
+            let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
+            fake.report_reads.store(true, Ordering::SeqCst);
+            let _rtkit = serve(&bus, RTKIT, RTKIT_PATH, fake.clone()).await;
+            // Granted 10 by its promotion, then taken off real-time at nice 0 by something else.
+            fake.grant(thread, 10);
+            fake.demote(thread, 0);
+            let (promotion, changed) =
+                (Promotion::Realtime { priority: 10 }, Changed::Policy(Scheduling::Other));
+            let left = client(&bus).await.leave(ThreadId::current(), promotion, changed).await;
+            assert_eq!(left, Ok(()), "rtkit answered the read");
+            assert_eq!(calls.try_recv(), Ok(Call::Read("RTTimeUSecMax")), "the read");
+            assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "and no revert");
+            assert_eq!(fake.resume(), [], "so rtkit forgets a grant the thread no longer holds");
+        });
+    });
+    let lines: Vec<_> = captured
+        .events
+        .iter()
+        .filter(|event| event.target == "eileen_audio_linux::rtkit")
+        .collect();
+    assert_eq!(lines.len(), 1, "one line: {lines:?}");
+    let field = |name: &str| lines[0].fields.get(name).and_then(|value| value.as_str());
+    assert_eq!(lines[0].level, "INFO", "{lines:?}");
+    assert_eq!(
+        field("why"),
+        Some("something else took it off its promotion's policy since"),
+        "it says why: {lines:?}"
+    );
+    assert_eq!(field("promotion"), Some("RealtimeKit real-time"), "and what it left");
+}
+
 #[tokio::test]
 async fn the_revert_asks_for_the_nice_level_the_thread_had_floored_at_the_minimum() {
     let bus = PrivateBus::start();
@@ -479,7 +682,8 @@ async fn the_revert_asks_for_the_nice_level_the_thread_had_floored_at_the_minimu
     let _rtkit = serve(&bus, RTKIT, RTKIT_PATH, fake.clone()).await;
     let client = client(&bus).await;
     let thread = ThreadId::current();
-    let promoted = client.promote(thread, NICE, RealtimePolicy::default(), || fresh(&bus)).await;
+    let promoted =
+        client.promote(thread, NICE, OTHER, RealtimePolicy::default(), || fresh(&bus)).await;
     assert_eq!(
         promoted,
         Ok(Promoted { promotion: Promotion::Realtime { priority: 10 }, restore: NICE + 2 }),
@@ -501,8 +705,13 @@ async fn a_request_answered_after_its_method_timeout_is_reverted_behind_it() {
     let (fake, mut calls) = FakeRtkit::new(limits, Some(Gate::Realtime(Arc::clone(&gate))));
     let _rtkit = serve(&bus, RTKIT, RTKIT_PATH, fake.clone()).await;
     let client = RealtimeKit::new(&bus.connect_within(METHOD_TIMEOUT).await);
-    let mut promoted =
-        pin!(client.promote(ThreadId::current(), NICE, RealtimePolicy::default(), || fresh(&bus)));
+    let mut promoted = pin!(client.promote(
+        ThreadId::current(),
+        NICE,
+        OTHER,
+        RealtimePolicy::default(),
+        || fresh(&bus)
+    ));
     // In real time until the fake holds the request, so the three limit reads before it have the
     // default 5 s method timeout, not a short one they must beat. From then on the fake answers
     // nothing until its gate opens, so only method timeouts are left to fire (the request's, the
@@ -546,7 +755,8 @@ async fn a_request_whose_connection_failed_is_reverted_over_a_fresh_one() {
     let connection = bus.connect().await;
     let rtkit = RealtimeKit::new(&connection);
     let policy = RealtimePolicy::default();
-    let mut promoted = pin!(rtkit.promote(ThreadId::current(), NICE, policy, || fresh(&bus)));
+    let mut promoted =
+        pin!(rtkit.promote(ThreadId::current(), NICE, OTHER, policy, || fresh(&bus)));
     tokio::select! {
         held = calls.recv() => {
             assert_eq!(held, Some(Call::Realtime(this_thread(), 10)), "the request it holds");

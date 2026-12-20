@@ -26,7 +26,6 @@ const COMMANDS: &[&[&str]] = &[
     &["doctor", "resolve", "--route", "mcp"],
     &["doctor", "resolve", "--route", "bridge"],
     &["doctor", "desktop"],
-    &["doctor", "machine"],
     &["doctor", "machine", "--bench"],
     &["config"],
     &["config", "explain"],
@@ -80,7 +79,6 @@ const COMMANDS: &[&[&str]] = &[
     &["logs"],
     &["incident"],
     &["incident", "list"],
-    &["incident", "show"],
     &["incident", "capture"],
     &["incident", "pack"],
     &["record", "start"],
@@ -102,8 +100,14 @@ const COMMANDS: &[&[&str]] = &[
 ];
 
 /// The forms whose command is built. They are parsed here and not run: `eileen doctor claude`
-/// starts the installed claude CLI, and the crate that implements each one tests it.
-const BUILT: &[&[&str]] = &[&["doctor", "claude"]];
+/// starts the installed claude CLI, `eileen doctor machine` reads this PC's machine-wide
+/// files, and the crate that implements each one tests it.
+const BUILT: &[&[&str]] = &[
+    &["doctor", "claude"],
+    &["doctor", "machine"],
+    &["incident", "show"],
+    &["incident", "show", "last"],
+];
 
 #[test]
 fn every_built_command_parses() {
@@ -112,6 +116,7 @@ fn every_built_command_parses() {
         let parsed = Cli::try_parse_from(std::iter::once("eileen").chain(args.iter().copied()));
         assert!(parsed.is_ok(), "`eileen {line}` does not parse: {:?}", parsed.err());
     }
+    assert!(Cli::try_parse_from(["eileen", "incident", "show", "../other"]).is_err());
 }
 
 #[test]

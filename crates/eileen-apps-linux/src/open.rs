@@ -1,8 +1,8 @@
 //! Opening web addresses, URIs, files and folders for the user, and starting apps over D-Bus:
 //! the Linux side of the `Apps` trait's `open_url`, `open_uri` and `open_path`, and of `launch`
-//! for an app whose desktop entry says `DBusActivatable=true` (BUILD.md section 3.4;
-//! docs/LINUX.md section 4). The desktop starts each app, so none is Eileen's child, as BUILD.md
-//! section 2.1 asks of every app Eileen opens for the user.
+//! for an app whose desktop entry says `DBusActivatable=true` from a file named as a bus name
+//! (BUILD.md section 3.4; docs/LINUX.md section 4). The desktop starts each app, so none is
+//! Eileen's child, as BUILD.md section 2.1 asks of every app Eileen opens for the user.
 //!
 //! # What the portal is asked
 //!
@@ -31,13 +31,15 @@
 //! `Response` before the call, its handle followed when an older portal names another, and its
 //! `Response` taken only from the connection that answered the call. The caller's `deadline` is
 //! one budget for the request and its `Response`, which may wait on the user's choice in a
-//! dialog: the wait gets what the calls before it leave, and past it the request is closed,
-//! which dismisses that dialog. Each call keeps the connection's method timeout, as
-//! `eileen-dbus-linux`'s deadline model has it, so a call slower than what is left runs past the
-//! budget, by up to that timeout. The `Response`'s codes ([the Request documentation][request]):
+//! dialog: each call before the wait gets what the steps before it leave ([`Request::call`]),
+//! the wait gets the rest, and a request the deadline ends is closed, which dismisses that
+//! dialog: one whose portal has not named it yet is closed once it does, from a local task when
+//! the opener runs as a bridge job. The `Response`'s codes ([the Request documentation][request]):
 //! 0 opened, 1 cancelled by the user, 2 not opened (no handler, an invalid target, or an app that
-//! failed to start). A call dropped before its answer leaves the request open, since a future
-//! cannot send `Close` as it drops: bound the wait with `deadline`, not by dropping the call.
+//! failed to start). A call dropped once its portal call is sent leaves the request open off a
+//! bridge job, since a future cannot send `Close` as it drops; a bridge job that drops it has the
+//! request closed from a local task, as the deadline's end does. Bound the wait with `deadline`,
+//! not by dropping the call.
 //!
 //! [`Opener::open_path`]'s `deadline` bounds the checks of the path and the file too, and the
 //! request gets what they leave of it. [`Opener::open_path_with`], which waits for no
@@ -46,17 +48,24 @@
 //! portal the open and a stat of the descriptor) wait on another process when a FUSE daemon or a
 //! network file server holds the file, and either can hang: BUILD.md section 2.1 (rule 2) gives
 //! every call to another process a deadline. Checks past their bound are left to their thread,
-//! and the answer is a [`FileError::Io`] that says they timed out. Each runs on a thread of its
+//! and the answer is [`OpenError::DeadlineExceeded`] naming the file check, which becomes
+//! `PlatformError::DeadlineExceeded`, as BUILD.md section 3.4 has a file method answer when it
+//! abandons its helper thread at the deadline. Each runs on a thread of its
 //! own, not on the runtime's blocking pool, which a hung check would hold for good: on
-//! `eileen-dbus-linux`'s bridge, whose two blocking threads zbus connects a bus with, two such
-//! checks would leave no bus able to connect. [`Opener::checking_files_on`] gives them a pool.
+//! `eileen-dbus-linux`'s bridge, whose two blocking threads are zbus's alone, two such checks
+//! would leave none for zbus. [`Opener::checking_files_on`] gives them a pool. Either way at most
+//! four checks hold a thread at once, for an opener and its clones and for every opener that
+//! [`LinuxApps`](crate::LinuxApps) makes: a hung check keeps its thread until it returns, so a call
+//! that finds all four held waits for one within its bound, and past it answers the same
+//! [`OpenError::DeadlineExceeded`] without starting its check (the `checks` module).
 //!
 //! # D-Bus activation
 //!
 //! [`Opener::launch`] calls `org.freedesktop.Application.Activate` on the app's well-known name,
-//! its desktop file ID without `.desktop`, at the object path made from that name: a `/` before
-//! it, each `.` as `/` and each `-` as `_` ([the desktop entry specification][activation]). The
-//! bus starts the app if it is not running. The process ID is that of the connection that
+//! its desktop entry file's own name less `.desktop` (not its desktop file ID, which names a
+//! subfolder too), at the object path made from that name: a `/` before it, each `.` as `/` and
+//! each `-` as `_` ([the desktop entry specification][activation]), as `GLib` 2.80 calls it.
+//! The bus starts the app if it is not running. The process ID is that of the connection that
 //! answered, from the bus's `GetConnectionUnixProcessID`. A Flatpak app whose bus access is
 //! filtered reaches the bus through `xdg-dbus-proxy`, so its ID is probably the proxy's, which
 //! is yet to be measured on Ubuntu 26.04. [`Opener::open_path_with`] checks the path as
@@ -65,27 +74,32 @@
 //! path is. The trait names the app by its `AppEntry`, whose indexed entry
 //! [`entry_for`](crate::entry_for) finds.
 //!
-//! An app that is not D-Bus activatable starts from its `Exec` line, which needs
-//! `eileen_supervisor::user_launch` (docs/LINUX.md section 5), so these calls answer
-//! `Unavailable` for it. So does opening a file with a packaged app: a sandboxed app reads files
-//! through the document portal, which the `Exec` line's file forwarding arranges and a plain
-//! `Open` does not.
+//! An app that is not D-Bus activatable, as an entry whose file's name is no well-known name is
+//! not (`GLib` starts it from `Exec` too), starts from its `Exec` line, which
+//! [`LinuxApps`](crate::LinuxApps) asks the user's systemd manager to run (the `launch` module),
+//! so these calls answer `Unavailable` for it, and `LinuxApps` opens a file with it on that route,
+//! the file in the `Exec` line. So it does with a packaged app, and [`Opener::open_path_with`]
+//! answers `Unavailable` for one: a sandboxed app reads files through the document portal, which
+//! the `Exec` line's file forwarding arranges and a plain `Open` does not.
 //!
 //! # Errors
 //!
-//! A failed request or call is a [`DbusError`], and so is an address, a URI or a desktop file ID
+//! A failed request or call is a [`DbusError`], and so is an address, a URI or a bus name
 //! refused before it. The path and the file it names fail as the crate's other local files do,
-//! with a [`FileError`]; [`OpenError`] holds one or the other. None carries the address, the URI
-//! or the path, nor a service's message text.
+//! with a [`FileError`]; [`OpenError`] holds one or the other, or says the checks passed their
+//! bound. None carries the address, the URI
+//! or the path, nor a service's message text, nor an error name an app chose in answer to
+//! `Activate` or `Open` ([`DbusError::from_app`]).
 //!
 //! [openuri]: https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.OpenURI.html
 //! [request]: https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Request.html
 //! [activation]: https://specifications.freedesktop.org/desktop-entry/latest/dbus.html
 
+pub(crate) mod checks;
+
 use std::collections::HashMap;
 use std::fmt::{self, Write as _};
 use std::fs::File;
-use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
@@ -95,11 +109,11 @@ use eileen_dbus_linux::{DbusError, METHOD_TIMEOUT, Request};
 use eileen_platform::PlatformError;
 use rustix::fs::OFlags;
 use tokio::runtime::Handle;
-use tokio::sync::oneshot;
 use tokio::time::Instant;
 use zbus::names::WellKnownName;
-use zbus::zvariant::{Fd, OwnedObjectPath, Value};
+use zbus::{Fd, Message, OwnedObjectPath, Variant};
 
+use self::checks::Checks;
 use crate::{AppKind, DesktopEntry, FileError};
 
 /// The portal's bus name.
@@ -124,10 +138,6 @@ const OPEN_CALL: &str = "app Open call";
 const PROCESS_ID_LOOKUP: &str = "process ID lookup";
 /// The file or folder being opened, as errors name it.
 const FILE: &str = "file to open";
-/// The name of the threads the checks of paths and files run on.
-const CHECK_THREAD: &str = "eileen-file-chk";
-/// What a check that ended without answering (it panicked) says.
-const CHECK_ENDED: &str = "the check ended without answering";
 
 /// The flags the file to open, `recently-used.xbel` and the desktop entries are opened with
 /// beside read-only: `O_NONBLOCK`, so the open returns at once where it would wait for a FIFO's
@@ -136,21 +146,29 @@ const CHECK_ENDED: &str = "the check ended without answering";
 pub(crate) const OPEN_FLAGS: i32 = OFlags::NONBLOCK.union(OFlags::NOCTTY).bits().cast_signed();
 
 /// Why a file or folder was not opened: the path or the file it names, or the request to open
-/// it. Each holds an error that maps one to one onto `eileen-platform`'s `PlatformError`.
+/// it, or the checks passing their bound. Each maps one to one onto `eileen-platform`'s
+/// `PlatformError`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenError {
     /// The path, or the file or folder it names.
     File(FileError),
     /// The request to open it.
     Bus(DbusError),
+    /// The checks of the path and the file passed their bound, their wait for a thread included,
+    /// and were left to their thread before the request: `PlatformError::DeadlineExceeded`.
+    DeadlineExceeded {
+        /// What passed its bound, the file check.
+        call: &'static str,
+    },
 }
 
-/// The text of the error it holds.
+/// The text of the error it holds, or `PlatformError`'s for a passed deadline.
 impl fmt::Display for OpenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::File(error) => error.fmt(f),
             Self::Bus(error) => error.fmt(f),
+            Self::DeadlineExceeded { call } => write!(f, "{call} passed its deadline"),
         }
     }
 }
@@ -169,12 +187,13 @@ impl From<DbusError> for OpenError {
     }
 }
 
-/// The `PlatformError` twin of the error it holds.
+/// The `PlatformError` twin of the error it holds, or `DeadlineExceeded`.
 impl From<OpenError> for PlatformError {
     fn from(error: OpenError) -> Self {
         match error {
             OpenError::File(error) => error.into(),
             OpenError::Bus(error) => error.into(),
+            OpenError::DeadlineExceeded { call } => Self::DeadlineExceeded { call },
         }
     }
 }
@@ -184,28 +203,38 @@ impl From<OpenError> for PlatformError {
 #[derive(Debug, Clone)]
 pub struct Opener {
     conn: zbus::Connection,
-    /// The runtime whose blocking pool checks paths and files, if not a thread for each.
-    pool: Option<Handle>,
+    /// Where the checks of paths and files run, and the places on their threads, which the
+    /// opener's clones share.
+    checks: Checks,
 }
 
 impl Opener {
     /// An opener on `conn`, the user's session bus, whose checks of paths and files each run on
-    /// a thread of their own.
+    /// a thread of their own, at most four at once for it and its clones.
     #[must_use]
     pub fn new(conn: &zbus::Connection) -> Self {
-        Self { conn: conn.clone(), pool: None }
+        Self { conn: conn.clone(), checks: Checks::new() }
     }
 
-    /// The same opener, its checks of paths and files run on `pool`'s blocking pool instead: it
-    /// caps the threads that checks hung on a file system hold, at the cost of every later check
-    /// waiting once they hold them all, and tokio's paused time stands still while a check runs
-    /// there, as it does not for a thread of its own. Dropping that runtime, as `#[tokio::main]`
-    /// does on return, waits for each check it is running, a hung one included: end it with
-    /// `Runtime::shutdown_background` or `shutdown_timeout`. Never the D-Bus bridge's runtime,
-    /// whose blocking threads zbus needs to connect a bus.
+    /// The same opener, its checks of paths and files run on `pool`'s blocking pool instead, still
+    /// at most four at once: a pool of fewer blocking threads caps the threads that checks hung on
+    /// a file system hold further, at the cost of every later check waiting once they hold them
+    /// all, and tokio's paused time stands still while a check runs there, as it does not for a
+    /// thread of its own. Dropping that runtime, as `#[tokio::main]` does on return, waits for
+    /// each check it is running, a hung one included: end it with `Runtime::shutdown_background`
+    /// or `shutdown_timeout`. Never the D-Bus bridge's runtime, whose blocking threads are zbus's
+    /// alone.
     #[must_use]
     pub fn checking_files_on(mut self, pool: Handle) -> Self {
-        self.pool = Some(pool);
+        self.checks = self.checks.on(pool);
+        self
+    }
+
+    /// The same opener, its checks of paths and files run within `checks`' places, which every
+    /// opener given them shares, as `LinuxApps`' openers, one per call, do.
+    #[must_use]
+    pub(crate) fn checking_files_with(mut self, checks: &Checks) -> Self {
+        self.checks = checks.clone();
         self
     }
 
@@ -230,22 +259,24 @@ impl Opener {
     /// `deadline` for the checks of the path and the file, the request and the portal's answer
     /// together. A path that is not absolute, or that names neither a file nor a folder, is
     /// [`FileError::Invalid`], one that cannot be opened is the [`FileError`] its I/O error
-    /// gives, and checks past the deadline are a [`FileError::Io`] that says they timed out,
-    /// before the portal is asked.
+    /// gives, and checks past the deadline, their wait for a thread included, are
+    /// [`OpenError::DeadlineExceeded`] naming the file check, before the portal is asked.
     pub async fn open_path(&self, path: &Path, deadline: Duration) -> Result<(), OpenError> {
         let started = Instant::now();
         let path = path.to_owned();
-        let file = self.checked(deadline, move || open_read_only(&path)).await?;
+        let file = self.checks.run(deadline, move || open_read_only(&path)).await?;
         let left = deadline.saturating_sub(started.elapsed());
         Ok(self.ask_portal(Target::File(&file), left).await?)
     }
 
     /// Opens a file or folder with `app` (`Apps::open_path` with an app) through the app's
     /// `Open`, when the app is D-Bus activatable and not packaged; any other app is
-    /// [`DbusError::Unavailable`], as it needs `eileen_supervisor::user_launch`. The path is
+    /// [`DbusError::Unavailable`] here: [`LinuxApps`](crate::LinuxApps) has the user's systemd
+    /// manager start it with the file instead (the `launch` module). The path is
     /// checked as [`Self::open_path`] checks it, but not opened: the app opens it. The check is
     /// bounded as the call is, by the connection's method timeout ([`METHOD_TIMEOUT`] when it
-    /// has none); past it, a [`FileError::Io`] that says it timed out.
+    /// has none), its wait for a thread included; past it, [`OpenError::DeadlineExceeded`]
+    /// naming the file check.
     pub async fn open_path_with(&self, path: &Path, app: &DesktopEntry) -> Result<(), OpenError> {
         let address = address(app, "opening files with apps that are not D-Bus activatable")?;
         if app.kind == AppKind::Packaged {
@@ -254,7 +285,7 @@ impl Opener {
         }
         let bound = self.conn.method_timeout().unwrap_or(METHOD_TIMEOUT);
         let checked = path.to_owned();
-        self.checked(bound, move || check_path(&checked)).await?;
+        self.checks.run(bound, move || check_path(&checked)).await?;
         let uris = [file_uri(path)];
         let body = (uris.as_slice(), platform_data());
         self.conn
@@ -266,13 +297,14 @@ impl Opener {
                 &body,
             )
             .await
-            .map_err(|error| DbusError::from_zbus(OPEN_CALL, &error))?;
+            .map_err(|error| DbusError::from_app(OPEN_CALL, &error))?;
         Ok(())
     }
 
     /// Starts a D-Bus-activatable app, or brings it forward when it runs already, and returns
     /// its process ID (`Apps::launch`). An app that is not D-Bus activatable is
-    /// [`DbusError::Unavailable`]: it needs `eileen_supervisor::user_launch`.
+    /// [`DbusError::Unavailable`] here: [`LinuxApps`](crate::LinuxApps) starts it through the
+    /// user's systemd manager instead.
     pub async fn launch(&self, app: &DesktopEntry) -> Result<u32, DbusError> {
         let address = address(app, "launching apps that are not D-Bus activatable")?;
         let body = (platform_data(),);
@@ -286,13 +318,13 @@ impl Opener {
                 &body,
             )
             .await
-            .map_err(|error| DbusError::from_zbus(ACTIVATE_CALL, &error))?;
+            .map_err(|error| DbusError::from_app(ACTIVATE_CALL, &error))?;
         self.process_id(&reply).await
     }
 
     /// The process ID of the connection that sent `reply`, from the bus, which sets the sender
     /// of every message it routes, so a later change of the name's owner cannot race it.
-    async fn process_id(&self, reply: &zbus::Message) -> Result<u32, DbusError> {
+    async fn process_id(&self, reply: &Message) -> Result<u32, DbusError> {
         let fail = |error: zbus::Error| DbusError::from_zbus(PROCESS_ID_LOOKUP, &error);
         let header = reply.header();
         let sender = header.sender().ok_or_else(|| DbusError::Invalid {
@@ -309,57 +341,20 @@ impl Opener {
     }
 
     /// One portal request for `target`, and what its `Response` says, within `deadline` for
-    /// both: the wait for the `Response` gets what the calls before it leave.
+    /// both: each step gets what the steps before it leave ([`Request::call`], then the wait).
     async fn ask_portal(&self, target: Target<'_>, deadline: Duration) -> Result<(), DbusError> {
         let started = Instant::now();
         let what = target.what();
         let mut request = Request::new(&self.conn)?;
-        request.responses().await?;
-        let options = HashMap::from([("handle_token", Value::from(request.token()))]);
-        let (conn, portal, interface) = (&self.conn, Some(PORTAL), Some(OPEN_URI));
-        let reply = match target {
-            Target::Uri(uri) => {
-                let body = ("", uri, &options);
-                conn.call_method(portal, PORTAL_PATH, interface, "OpenURI", &body).await
-            }
-            Target::File(file) => {
-                let body = ("", Fd::from(file), &options);
-                conn.call_method(portal, PORTAL_PATH, interface, "OpenFile", &body).await
-            }
+        let options = HashMap::from([("handle_token", Variant::from(request.token()))]);
+        let call = match target {
+            Target::Uri(uri) => portal_call("OpenURI").build(&("", uri, &options)),
+            Target::File(file) => portal_call("OpenFile").build(&("", Fd::from(file), &options)),
         }
         .map_err(|error| DbusError::from_zbus(what, &error))?;
-        let portal = request.follow(&reply).await?;
+        let portal = request.call(what, call, deadline).await?;
         let left = deadline.saturating_sub(started.elapsed());
         outcome(what, request.wait(&portal, left).await?)
-    }
-
-    /// Runs `check`, of a path and the file it names, on a thread of its own, or on the pool
-    /// that [`Self::checking_files_on`] gave, and waits at most `bound` for its answer. Past it
-    /// the check is left to finish there, and the answer is a [`FileError::Io`] that says it
-    /// timed out.
-    async fn checked<T: Send + 'static>(
-        &self,
-        bound: Duration,
-        check: impl FnOnce() -> Result<T, FileError> + Send + 'static,
-    ) -> Result<T, FileError> {
-        let (answer, answered) = oneshot::channel();
-        let job = move || {
-            let _ignored = answer.send(check());
-        };
-        // Detached either way: the check answers through `answered`, or no one waits for it.
-        match &self.pool {
-            Some(pool) => drop(pool.spawn_blocking(job)),
-            None => drop(
-                eileen_stdx::thread::spawn_named(CHECK_THREAD, job)
-                    .map_err(|error| FileError::io(FILE, &error))?,
-            ),
-        }
-        match tokio::time::timeout(bound, answered).await {
-            Ok(answer) => answer.unwrap_or_else(|_ended| {
-                Err(FileError::Io { what: FILE, detail: CHECK_ENDED.to_owned() })
-            }),
-            Err(_elapsed) => Err(FileError::io(FILE, &io::Error::from(io::ErrorKind::TimedOut))),
-        }
     }
 }
 
@@ -380,6 +375,11 @@ impl Target<'_> {
             Self::File(_) => OPEN_FILE_REQUEST,
         }
     }
+}
+
+/// The `OpenURI` portal's method `member`, as a message to build with its body.
+fn portal_call(member: &'static str) -> zbus::message::Builder<'static> {
+    Message::method_call(PORTAL_PATH, member).destination(PORTAL).interface(OPEN_URI)
 }
 
 /// What a request's `Response` code means.
@@ -448,7 +448,7 @@ fn open_read_only(path: &Path) -> Result<File, FileError> {
 }
 
 /// Refuses `path` unless it is absolute and names a file or a folder, without opening it.
-fn check_path(path: &Path) -> Result<(), FileError> {
+pub(crate) fn check_path(path: &Path) -> Result<(), FileError> {
     if !path.is_absolute() {
         return Err(not_a_target("not absolute"));
     }
@@ -487,15 +487,12 @@ struct Address {
     path: OwnedObjectPath,
 }
 
-/// Where `app` answers on the bus, when its entry says it is D-Bus activatable; otherwise
-/// [`DbusError::Unavailable`] for `unavailable`. Its desktop file ID without `.desktop` must be
-/// a well-known name, as the specification requires of such an app.
+/// Where `app` answers on the bus, when it is D-Bus activatable: at its entry's bus name;
+/// otherwise [`DbusError::Unavailable`] for `unavailable`. A bus name that is not a well-known
+/// name, which the index never gives, is [`DbusError::Invalid`].
 fn address(app: &DesktopEntry, unavailable: &'static str) -> Result<Address, DbusError> {
-    if !app.dbus_activatable {
-        return Err(DbusError::Unavailable { what: unavailable });
-    }
-    let name = app.id.strip_suffix(".desktop").unwrap_or(&app.id);
-    let not_a_name = || invalid("desktop file ID", "not a D-Bus well-known name");
+    let name = app.bus_name.as_deref().ok_or(DbusError::Unavailable { what: unavailable })?;
+    let not_a_name = || invalid("bus name", "not a D-Bus well-known name");
     WellKnownName::try_from(name).map_err(|_error| not_a_name())?;
     let path = OwnedObjectPath::try_from(object_path(name)).map_err(|_error| not_a_name())?;
     Ok(Address { name: name.to_owned(), path })
@@ -516,14 +513,14 @@ fn object_path(name: &str) -> String {
 
 /// The `platform_data` sent with `Activate` and `Open`: empty, as Eileen has no startup
 /// notification ID or activation token to pass on.
-fn platform_data() -> HashMap<&'static str, Value<'static>> {
+fn platform_data() -> HashMap<&'static str, Variant<'static>> {
     HashMap::new()
 }
 
 /// The `file:` URI of the absolute path `path`, with every byte outside RFC 3986's unreserved
 /// characters and `/` percent-encoded, so a name with spaces, `#`, `%` or bytes that are not
 /// UTF-8 stays one path.
-fn file_uri(path: &Path) -> String {
+pub(crate) fn file_uri(path: &Path) -> String {
     let mut uri = String::from("file://");
     for &byte in path.as_os_str().as_bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') {
@@ -632,6 +629,9 @@ mod tests {
         assert_eq!(OpenError::from(file.clone()).to_string(), file.to_string(), "a file's");
         let bus = DbusError::Unavailable { what: "OpenFile request" };
         assert_eq!(OpenError::from(bus.clone()).to_string(), bus.to_string(), "a request's");
+        let late = PlatformError::DeadlineExceeded { call: "file check" };
+        let checks = OpenError::DeadlineExceeded { call: "file check" };
+        assert_eq!(checks.to_string(), late.to_string(), "checks past their bound, as the trait's");
     }
 
     #[test]
@@ -647,6 +647,11 @@ mod tests {
             PlatformError::from(OpenError::Bus(bus.clone())),
             PlatformError::from(bus),
             "a request's"
+        );
+        assert_eq!(
+            PlatformError::from(OpenError::DeadlineExceeded { call: "file check" }),
+            PlatformError::DeadlineExceeded { call: "file check" },
+            "checks past their bound: the trait's passed deadline, not an I/O failure"
         );
     }
 
