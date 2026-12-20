@@ -2,11 +2,13 @@
 //! PC without the models. The audio decides when someone speaks, the file decides what they say,
 //! and Eileen's voice is a tone.
 //!
-//! The file holds one turn a line, taken in the order the turns open; a blank line is skipped. A
-//! turn is sound louder than [`SPEECH_WITHIN_DB`], so the same file works with a recorded WAV and
-//! with a real microphone. Everything from there on is the real process: the stub only stands in
-//! for the engines behind [`Listening`], so the turns, the partials, the pipe and its heartbeat
-//! are the ones the models will run under.
+//! The file holds one turn a line, taken in the order the turns open; a blank line is skipped, and
+//! a process that is started again begins at the first. A turn is sound louder than
+//! [`SPEECH_WITHIN_DB`] and goes on until the silence cap of section 2.8, since no pause tells the
+//! stub that a sentence is over. So the same file works with a recorded WAV and, in a quiet room,
+//! with a real microphone; noise over that level is heard as someone speaking. Everything from
+//! there on is the real process: the stub only stands in for the engines behind [`Listening`], so
+//! the turns, the partials, the pipe and its heartbeat are the ones the models will run under.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -22,7 +24,7 @@ use eileen_contracts::speech::{
 };
 
 use crate::listen::{Heard, MintTurn, Recognizer, VoiceActivity, level_below_full_scale};
-use crate::pipe::{AudioIn, Replies, ReplyError, Stages};
+use crate::pipe::{AudioIn, Replies, Stages};
 use crate::stages::{Engines, Listening};
 use crate::turn::{TurnDetector, Vote};
 
@@ -35,6 +37,9 @@ const WINDOWS_PER_WORD: u32 = 6;
 
 /// How sure the stub is of every turn, percent.
 const SURE_PCT: u8 = 95;
+
+/// The longest line, in bytes: minutes of talk, and an `EndOfTurn` with it still fits its frame.
+const LINE_MAX: usize = 4_096;
 
 /// The rate playback takes.
 const SAMPLE_RATE: u32 = 24_000;
@@ -54,14 +59,29 @@ impl Script {
     ///
     /// # Errors
     ///
-    /// When it cannot be read or is not UTF-8.
+    /// When it is no regular file, cannot be read, is not UTF-8, or has a line over
+    /// [`LINE_MAX`].
     pub(crate) fn load(path: &Path) -> io::Result<Self> {
-        Ok(Self::new(&fs::read_to_string(path)?))
+        // Reading a named pipe would wait for a writer before the core hears anything.
+        if !fs::metadata(path)?.is_file() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "it is not a file"));
+        }
+        Self::new(&fs::read_to_string(path)?).map_err(|line| {
+            let why = format!("line {line} is longer than {LINE_MAX} bytes");
+            io::Error::new(io::ErrorKind::InvalidData, why)
+        })
     }
 
-    fn new(text: &str) -> Self {
-        let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
-        Self(Rc::new(RefCell::new(lines.map(str::to_owned).collect())))
+    /// The script `text` holds, or the number of a line that is too long.
+    fn new(text: &str) -> Result<Self, usize> {
+        // Windows' Notepad can put a byte order mark first.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        let lines = text.lines().map(str::trim);
+        if let Some(long) = lines.clone().position(|line| line.len() > LINE_MAX) {
+            return Err(long + 1);
+        }
+        let said = lines.filter(|line| !line.is_empty()).map(str::to_owned).collect();
+        Ok(Self(Rc::new(RefCell::new(said))))
     }
 
     fn next(&self) -> String {
@@ -167,13 +187,15 @@ impl Engines for Script {
     }
 }
 
-/// Every pause ends a turn that has its words.
+/// Never says that a turn is over, so each ends with the silence cap. People pause for a quarter
+/// of a second inside a sentence ("Eileen, what time is it?"), and a turn that ended there would
+/// use up the next line for the rest of it.
 #[derive(Debug)]
-pub(crate) struct EveryPause;
+pub(crate) struct OnlySilence;
 
-impl TurnDetector for EveryPause {
+impl TurnDetector for OnlySilence {
     fn vote(&mut self, _audio: &[i16], _partial: &str) -> Vote {
-        Vote { complete: true, smart_turn_pct: SURE_PCT }
+        Vote { complete: false, smart_turn_pct: 0 }
     }
 
     fn languages(&self) -> LanguageSupport {
@@ -187,7 +209,7 @@ impl TurnDetector for EveryPause {
 
 /// The stages of `--stub`: the script behind the real listening, and the tone.
 pub(crate) struct Stub<M> {
-    listening: Listening<Script, EveryPause, M>,
+    listening: Listening<Script, OnlySilence, M>,
     /// The utterance last spoken, and its next clause's number: the core numbers a reply's
     /// clauses on across the commands that bring them.
     speaking: Option<(SpeakId, u16)>,
@@ -195,22 +217,21 @@ pub(crate) struct Stub<M> {
 
 impl<M: MintTurn> Stub<M> {
     pub(crate) const fn new(script: Script, mint: M) -> Self {
-        Self { listening: Listening::new(script, EveryPause, mint), speaking: None }
+        Self { listening: Listening::new(script, OnlySilence, mint), speaking: None }
     }
 
     /// Answers a `Speak` as an engine does: each clause's sound, then that it is ready, and at
-    /// the end that all of them are. About 40 s of sound can wait for the core; a clause past
-    /// that is not spoken and nor is any after it, which the core then shows instead.
+    /// the end that all of them are. About 40 s of sound can wait for the core. A clause past that
+    /// is ready with nothing to hear, so the core still comes to the end of the reply: it waits for
+    /// every clause it sent. A command's first clause always has its sound, because the pipe hands
+    /// over no command while that much waits.
     fn speak(&mut self, ctx: TraceCtx, speak: SpeakId, clauses: &[String], to: &mut Replies<'_>) {
         let mut clause = match self.speaking {
             Some((last, next)) if last == speak => next,
             _ => 0,
         };
         for text in clauses {
-            if let Err(why) = say(ctx, speak, clause, text, to) {
-                tracing::warn!(%why, "the stub leaves the rest of the reply unspoken");
-                break;
-            }
+            say(ctx, speak, clause, text, to);
             clause = clause.saturating_add(1);
         }
         self.speaking = Some((speak, clause));
@@ -219,20 +240,20 @@ impl<M: MintTurn> Stub<M> {
 }
 
 /// Sends the sound of one clause, then that it is ready.
-fn say(
-    ctx: TraceCtx,
-    speak: SpeakId,
-    clause: u16,
-    text: &str,
-    to: &mut Replies<'_>,
-) -> Result<(), ReplyError> {
+fn say(ctx: TraceCtx, speak: SpeakId, clause: u16, text: &str, to: &mut Replies<'_>) {
     let chars = text.chars().count();
-    let tone = tone(chars.saturating_mul(SAMPLES_PER_CHAR).clamp(1, CLAUSE_MAX));
+    let samples = chars.saturating_mul(SAMPLES_PER_CHAR).clamp(1, CLAUSE_MAX);
+    let header = PcmHeader { speak, clause, sample_rate: SAMPLE_RATE };
+    let samples = match to.pcm(header, tone(samples)) {
+        Ok(()) => samples,
+        Err(why) => {
+            tracing::warn!(%why, clause, "the stub leaves a clause of the reply unspoken");
+            0
+        }
+    };
     let count = |count: usize| u32::try_from(count).unwrap_or(u32::MAX);
-    let event =
-        VoiceEvent::ClauseReady { speak, clause, chars: count(chars), samples: count(tone.len()) };
-    to.pcm(PcmHeader { speak, clause, sample_rate: SAMPLE_RATE }, tone)?;
-    to.event(SpeechEventFrame { ctx, span: 0, event })
+    let (chars, samples) = (count(chars), count(samples));
+    answer(ctx, VoiceEvent::ClauseReady { speak, clause, chars, samples }, to);
 }
 
 fn answer(ctx: TraceCtx, event: VoiceEvent, to: &mut Replies<'_>) {

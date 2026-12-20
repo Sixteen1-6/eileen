@@ -88,7 +88,7 @@ fn start(folder: &Path) -> (PipeServer, Child) {
     let spec = ChildSpec::new("eileen-speech", program)
         .args(["--pipe".into(), name.into(), "--stub".into(), said])
         .envs([("EILEEN_SPEECH_TOKEN", TOKEN.to_owned()), ("EILEEN_CORE_PID", id().to_string())]);
-    (server, spawn(&spec).unwrap())
+    (server, spawn(&ChildSpec { raw_stderr: true, ..spec }).unwrap())
 }
 
 /// The core's end of the connection.
@@ -140,7 +140,7 @@ async fn as_the_core() {
     assert_eq!(hello.token.expose(), TOKEN);
 
     // Someone speaks for 0.8 s and stops.
-    for seq in 1..=35 {
+    for seq in 1..=75 {
         let level = if seq <= 25 { 3_000 } else { 0 };
         core.say(FrameBody::Audio(Box::new([level; AUDIO_FRAME_SAMPLES])), seq).await;
     }
@@ -163,8 +163,13 @@ async fn as_the_core() {
     assert_eq!(core.event().await, VoiceEvent::SpeakDone { speak });
 
     drop(core);
+    let mut log = String::new();
+    let mut stderr = child.take_stderr().unwrap();
+    timeout(HANG, stderr.read_to_string(&mut log)).await.expect("a hang").unwrap();
     let status = timeout(HANG, child.wait()).await.expect("a hang").unwrap();
-    assert!(status.success(), "it ends with its connection: {status:?}");
+    assert!(status.success(), "it ends with its connection: {status:?}: {log}");
+    assert!(log.contains("connected to the core"), "the core's log is told: {log}");
+    assert!(!log.contains(TOKEN), "{log}");
 }
 
 /// The other program's side of the second test; nothing unless that test started it.

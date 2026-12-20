@@ -446,13 +446,17 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
 - `wp4/speech-stub` (the second part of the binary's run, and the transcript stub): `eileen-speech
   --pipe <name> --stub <file>` runs. It logs to stderr, which the core's supervisor takes into the
   core's log, connects (above), and serves the connection with `stub::Stub`. It exits 0 when the
-  core closes the connection and 1 on anything else, and says what is missing when it is started by
-  hand. The stub stands in only for the engines: sound within 45 dB of full scale is speech, each
-  turn says the file's next line, word by word while the sound lasts, and every pause can end a
-  turn, all behind the real `stages::Listening`, so the turn rules, the pre-roll, the partials, the
+  core closes the connection with nothing left to send it and 1 on anything else (the core reads
+  neither), and says what is missing when it is started by hand. The stub stands in only for the
+  engines: sound within 45 dB of full scale is speech, each turn says the file's next line, word by
+  word while the sound lasts, and the silence cap ends a turn, because a quarter of a second's pause
+  inside a spoken sentence would otherwise use up two lines. A process that is started again begins
+  at the first line. All of it runs behind the real `stages::Listening`, so the turn rules, the pre-roll, the partials, the
   IDs, the breaks and the heartbeat are the ones the models will run under. A `Speak` is answered
   with a 240 Hz tone as long as its words take to say, at the 24 kHz playback takes, each clause
-  with its `ClauseReady`, and `SpeakDone` at the end; a `Check` is `Unavailable`. Evidence:
+  with its `ClauseReady`, and `SpeakDone` at the end; past the 40 s of sound that may wait, a clause
+  is ready with nothing to hear, since the core waits for every clause it sent. A `Check` is
+  `Unavailable`. Evidence:
   `stub::tests`, and on Windows and Linux `tests/it/core.rs`, where a copy of the test program plays
   the core over the OS's own pipe: the process hears a line and speaks a reply, ends with the
   connection, and tells a server that is not the core nothing. Not in it: barge-in windows, which
@@ -969,8 +973,8 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   - **Better here.** LiveKit's script gives each utterance a start and an end on the wall clock and
     ignores the audio, so a test must keep the two in step, and nothing between the microphone and
     the recognizer is tested. Here the sound itself opens and ends the turns, so a run depends on
-    the WAV alone, the same file works for a person at a real microphone before the models exist,
-    and the frames' numbers, the pre-roll, mute and a break in capture are all really exercised.
+    the WAV alone, the same file works for a person at a real microphone in a quiet room before the
+    models exist, and the frames' numbers, the pre-roll, mute and a break in capture are all really exercised.
   - A file of plain lines needs no parser of its own, so it needs no fuzz target. Scripting times,
     confidence or synthesis would need a format; a scenario that needs one can add it then.
 
