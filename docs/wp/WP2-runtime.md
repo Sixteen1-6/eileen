@@ -316,8 +316,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   an unkeyed job and none (acceptance 4's pure part); and `eileen_mcp::dispatch`, the pipe's
   lines for both ends, held to 1 KiB until the caller is checked, with the `dispatch_line` entry
   and corpus. Still open for item 10: the server on the two pipes, `eileen-shim`'s side with its
-  server check, the toolsets per role, the held `approve`, and pinning `tools` and `tools/brain`.
-  The server has to close a connection whose session closes after its hello.
+  server check, the toolsets per role, the held `approve`, and pinning `tools` and `tools/brain`;
+  and the `dev` role, whose token `Sessions::open` gives to no session, so every `dev` hello is
+  refused. The server has to close a connection whose session closes after its hello.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (#178, merged).

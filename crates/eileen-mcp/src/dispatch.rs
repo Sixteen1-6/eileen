@@ -11,7 +11,7 @@
 //! [`ShimLine`]: eileen_contracts::tools::ShimLine
 //! [`DispatcherLine`]: eileen_contracts::tools::DispatcherLine
 
-use std::io;
+use std::{fmt, io};
 
 use eileen_contracts::tools::DISPATCH_MAX_LINE_BYTES;
 use serde::Serialize;
@@ -36,17 +36,31 @@ pub enum LineError {
 
 /// Cuts a stream of bytes into lines, holding at most one line past the bytes of the last
 /// [`Lines::push`].
-#[derive(Debug)]
 pub struct Lines {
     buffer: Vec<u8>,
-    /// How much of `buffer` is known to hold no newline.
+    /// Where the next line starts: the bytes before it are lines already taken.
+    start: usize,
+    /// Up to where `buffer` is known to hold no newline after `start`.
     searched: usize,
     max: usize,
+    /// Set by the first line past the bound, for good.
+    ended: Option<LineError>,
 }
 
 impl Default for Lines {
     fn default() -> Self {
-        Self { buffer: Vec::new(), searched: 0, max: HELLO_MAX_LINE_BYTES }
+        Self { buffer: Vec::new(), start: 0, searched: 0, max: HELLO_MAX_LINE_BYTES, ended: None }
+    }
+}
+
+/// Shows how much is buffered and never the bytes, which can hold a token.
+impl fmt::Debug for Lines {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Lines")
+            .field("buffered", &self.buffer.len().saturating_sub(self.start))
+            .field("max", &self.max)
+            .field("ended", &self.ended)
+            .finish_non_exhaustive()
     }
 }
 
@@ -59,6 +73,10 @@ impl Lines {
     /// Adds bytes read from the pipe. Take every line with [`Lines::next_line`] before the
     /// next push, which is what keeps the buffer bounded.
     pub fn push(&mut self, bytes: &[u8]) {
+        // Once a push, not once a line, so many short lines in one push stay cheap.
+        self.buffer.drain(..self.start);
+        self.searched = self.searched.saturating_sub(self.start);
+        self.start = 0;
         self.buffer.extend_from_slice(bytes);
     }
 
@@ -67,20 +85,26 @@ impl Lines {
     /// # Errors
     ///
     /// [`LineError::TooLong`] for a line past the bound, as soon as that many bytes came
-    /// without a newline. The same error comes back until the [`Lines`] is dropped.
+    /// without a newline. The same error comes back from then on, even after
+    /// [`Lines::admit`].
     pub fn next_line(&mut self) -> Result<Option<Vec<u8>>, LineError> {
+        if let Some(error) = self.ended {
+            return Err(error);
+        }
         let fresh = self.buffer.get(self.searched..).unwrap_or_default();
         let end = fresh.iter().position(|&byte| byte == b'\n').map(|at| self.searched + at);
-        if end.unwrap_or(self.buffer.len()) > self.max {
-            return Err(LineError::TooLong { max: self.max });
+        if end.unwrap_or(self.buffer.len()).saturating_sub(self.start) > self.max {
+            let error = LineError::TooLong { max: self.max };
+            self.ended = Some(error);
+            return Err(error);
         }
         let Some(end) = end else {
             self.searched = self.buffer.len();
             return Ok(None);
         };
-        let mut line: Vec<u8> = self.buffer.drain(..=end).collect();
-        line.pop();
-        self.searched = 0;
+        let line = self.buffer.get(self.start..end).unwrap_or_default().to_vec();
+        self.start = end + 1;
+        self.searched = self.start;
         Ok(Some(line))
     }
 }
@@ -197,6 +221,7 @@ mod tests {
             let refused = Err(LineError::TooLong { max });
             assert_eq!(lines.next_line(), refused, "refused before its newline");
             lines.push(b"\nok\n");
+            lines.admit();
             assert_eq!(lines.next_line(), refused, "and for good");
         }
     }
@@ -214,6 +239,15 @@ mod tests {
             assert!(!format!("{error} {error:?}").contains(secret), "{error}");
         }
         assert_eq!(parse::<DispatcherLine>(b"\xff"), Err(LineError::Malformed), "not UTF-8");
+    }
+
+    #[test]
+    fn debug_shows_no_byte_of_a_line() {
+        let mut lines = Lines::default();
+        lines.push(b"abc");
+        let shown = format!("{lines:?}");
+        assert!(shown.contains("buffered: 3"), "{shown}");
+        assert!(!shown.contains("abc") && !shown.contains("97"), "{shown}");
     }
 
     #[test]

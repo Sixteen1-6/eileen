@@ -110,6 +110,9 @@ fn the_owner_s_pipe_takes_only_the_session_role_with_this_boot_s_token() {
             assert_eq!(answer, Err(Refusal::Token), "{role:?} as {named:?}");
         }
     }
+    let unset = SessionToken::new(String::new());
+    let empty = owner_claim(&hello(&unset, ShimRole::Session), &unset);
+    assert_eq!(empty, Err(Refusal::Token), "no token is no match for none");
     let on_the_other_pipe = claim(&hello(&expected, ShimRole::Session), &sessions);
     assert_eq!(on_the_other_pipe, Err(Refusal::Token), "the session token on the sessions' pipe");
 }

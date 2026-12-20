@@ -98,12 +98,12 @@ pub fn claim(hello: &ShimHello, sessions: &Sessions) -> Result<Claim, Refusal> {
 /// # Errors
 ///
 /// [`Refusal::Version`], [`Refusal::Token`] for any other token, a brain's or a worker's
-/// included, and [`Refusal::Role`] for any other role.
+/// included, or while `expected` is empty, and [`Refusal::Role`] for any other role.
 pub fn owner_claim(hello: &ShimHello, expected: &SessionToken) -> Result<Claim, Refusal> {
     if hello.v != DISPATCH_VERSION {
         return Err(Refusal::Version);
     }
-    if !same(expected.expose(), hello.token.expose()) {
+    if expected.expose().is_empty() || !same(expected.expose(), hello.token.expose()) {
         return Err(Refusal::Token);
     }
     if hello.role == ShimRole::Session { Ok(Claim::Owner) } else { Err(Refusal::Role) }
