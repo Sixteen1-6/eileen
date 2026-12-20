@@ -84,7 +84,7 @@ mod oracle {
     use windows::Win32::Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, SYSTEMTIME, WIN32_ERROR};
     use windows::Win32::System::Time::{
         DYNAMIC_TIME_ZONE_INFORMATION, EnumDynamicTimeZoneInformation,
-        SystemTimeToTzSpecificLocalTimeEx,
+        SystemTimeToTzSpecificLocalTime, SystemTimeToTzSpecificLocalTimeEx, TIME_ZONE_INFORMATION,
     };
 
     use super::{Zone, os_error, rule_date};
@@ -125,6 +125,19 @@ mod oracle {
             self
         }
 
+        /// The one rule kept beside the rules per year, without the key name that leads to them.
+        const fn fixed_rule(&self) -> TIME_ZONE_INFORMATION {
+            TIME_ZONE_INFORMATION {
+                Bias: self.0.Bias,
+                StandardName: self.0.StandardName,
+                StandardDate: self.0.StandardDate,
+                StandardBias: self.0.StandardBias,
+                DaylightName: self.0.DaylightName,
+                DaylightDate: self.0.DaylightDate,
+                DaylightBias: self.0.DaylightBias,
+            }
+        }
+
         /// The zone's key name in the registry, such as `Eastern Standard Time`.
         pub(crate) fn key_name(&self) -> String {
             let name = &self.0.TimeZoneKeyName;
@@ -132,8 +145,11 @@ mod oracle {
             String::from_utf16_lossy(name.get(..length).unwrap_or_default())
         }
 
-        /// The zone's local time at the UTC time `utc`, as Windows converts it with the
-        /// zone's rules for that year. `day_of_week` is not read.
+        /// The zone's local time at the UTC time `utc`, as Windows converts it: with the zone's
+        /// rules for that year, or with its one fixed rule when those are disabled. Then the
+        /// conversion is given only the fixed rule, because `SystemTimeToTzSpecificLocalTimeEx`
+        /// still applies the registry's daylight time to a zone marked disabled, which the
+        /// system's own clock does not. `day_of_week` is not read.
         pub(crate) fn local_time(&self, utc: &RuleDate) -> Result<RuleDate, ZoneError> {
             let utc = SYSTEMTIME {
                 wYear: utc.year,
@@ -146,6 +162,20 @@ mod oracle {
                 wMilliseconds: utc.millisecond,
             };
             let mut local = SYSTEMTIME::default();
+            if self.0.DynamicDaylightTimeDisabled {
+                let fixed = self.fixed_rule();
+                // SAFETY: `fixed` is a TIME_ZONE_INFORMATION, `utc` a SYSTEMTIME and `local` a
+                // writable one; all three live across the call, which keeps none of them.
+                unsafe {
+                    SystemTimeToTzSpecificLocalTime(
+                        Some(&raw const fixed),
+                        &raw const utc,
+                        &raw mut local,
+                    )
+                }
+                .map_err(|error| os_error("SystemTimeToTzSpecificLocalTime", &error))?;
+                return Ok(rule_date(&local));
+            }
             // SAFETY: the zone is a DYNAMIC_TIME_ZONE_INFORMATION that Windows filled, `utc` a
             // SYSTEMTIME and `local` a writable one; all three live across the call, which
             // keeps none of them.
