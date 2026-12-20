@@ -14,6 +14,7 @@ owns = "WP2"
 unsafe = "forbid"
 
 [dependencies]
+blake3.workspace = true
 eileen-contracts.workspace = true
 serde.workspace = true
 serde_json.workspace = true
