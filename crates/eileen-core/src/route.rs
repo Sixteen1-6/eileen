@@ -298,7 +298,14 @@ impl Core {
         if refused.is_some() {
             return;
         }
-        if fast != Fast::Unmute {
+        // "Go on" replaces the reply in flight only when it has something to play instead: the rest
+        // of one that was stopped. Otherwise it urges that reply on, and the brain finishes it.
+        let keeps_reply = match fast {
+            Fast::Unmute => true,
+            Fast::GoOn => !self.turns.waiting_for_stop() && self.turns.rest().is_none(),
+            Fast::Mute | Fast::Stop | Fast::Cancel(_) | Fast::WhatTime => false,
+        };
+        if !keeps_reply {
             self.interrupt_reply(cx);
         }
         match fast {
