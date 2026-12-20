@@ -17,7 +17,9 @@ use super::super::linux::Watched;
 use super::super::{
     EXITS_WITHIN, TempDir, current_thread, helper, hold_block, lock_file, read_ready, say_ready,
 };
-use crate::ipc::{IpcError, Moment, Peer, file_grants_only_user, tcp_client_pid, write_user_only};
+use crate::ipc::{
+    IpcError, Moment, Peer, ServerFacts, file_grants_only_user, tcp_client_pid, write_user_only,
+};
 use crate::spawn;
 
 /// The helper's variable for the port it connects to.
@@ -135,6 +137,15 @@ fn a_process_created_after_the_connection_is_refused() {
         assert!(
             matches!(Peer::open(pid, before), Err(IpcError::PeerTooNew { pid: p }) if p == pid),
             "a process made after the moment cannot be the one that connected"
+        );
+        assert!(
+            matches!(ServerFacts::look(pid, before), Err(IpcError::PeerTooNew { .. })),
+            "nor the one that serves it"
+        );
+        assert_eq!(
+            ServerFacts::look(pid, Moment::now()).unwrap().pid,
+            pid,
+            "but any before it can be"
         );
         let peer = Peer::open(pid, Moment::from_filetime(created + TICK)).unwrap();
         assert_eq!(peer.pid(), pid, "one made before the moment is opened");

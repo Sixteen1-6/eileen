@@ -300,6 +300,17 @@ fn bind_and_connect_outside_a_runtime_are_errors() {
 }
 
 #[test]
+fn a_client_is_told_who_serves_it() {
+    let runtime = TempDir::new("ipc-facts");
+    current_thread().block_on(async {
+        let mut server = PipeServer::bind_in(&runtime.0, NAME, None).unwrap();
+        let client = PipeConn::connect_in(&runtime.0, NAME).unwrap();
+        let _served = soon("accept", server.accept()).await.unwrap();
+        super::assert_names_this_process(&client);
+    });
+}
+
+#[test]
 fn a_connection_names_the_process_at_each_end() {
     let runtime = TempDir::new("ipc-pids");
     current_thread().block_on(async {
