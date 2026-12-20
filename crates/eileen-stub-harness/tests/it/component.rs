@@ -69,7 +69,7 @@ impl SessionEndpoints for Endpoints {
     }
 }
 
-struct Effects(mpsc::Receiver<Envelope<Effect>>);
+pub(super) struct Effects(pub(super) mpsc::Receiver<Envelope<Effect>>);
 
 impl EffectSource for Effects {
     fn recv(&mut self) -> Pin<Box<dyn Future<Output = Option<Envelope<Effect>>> + Send + '_>> {
@@ -77,7 +77,7 @@ impl EffectSource for Effects {
     }
 }
 
-struct Inputs(mpsc::Sender<Envelope<Input>>);
+pub(super) struct Inputs(pub(super) mpsc::Sender<Envelope<Input>>);
 
 impl InputSink for Inputs {
     fn send(&self, input: Envelope<Input>) -> Result<(), Backpressure> {
@@ -85,7 +85,7 @@ impl InputSink for Inputs {
     }
 }
 
-struct Shutdown(watch::Receiver<bool>);
+pub(super) struct Shutdown(pub(super) watch::Receiver<bool>);
 
 impl ShutdownSignal for Shutdown {
     fn wait(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
@@ -107,7 +107,7 @@ struct Harness {
 }
 
 /// The trace context every effect here carries, which every input must carry back.
-fn trace() -> TraceCtx {
+pub(super) fn trace() -> TraceCtx {
     TraceCtx { job: Some(JobId::from_parts(1_700_000_000_000, 9)), ..TraceCtx::default() }
 }
 
