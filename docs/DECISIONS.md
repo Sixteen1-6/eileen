@@ -1069,7 +1069,6 @@ Architecture decision log for Eileen. One entry per decision, in the order they 
   - **What does not change.** Eileen's own workers, skills and tools keep section 2.12's tiers and the user's physical approval, at the desk or away. Eileen never answers a driver's own confirmation, never enters credentials for it, and puts no private facts in the task beyond what the user said. Screen text never starts a handoff.
   - **Getting better.** Eileen records each handoff as a trajectory from its own view of the desktop. When the same kind of task succeeds twice, the librarian drafts a skill over Eileen's own app routes, which is tried and promoted on the usual ladder. The share of requests that still need a driver is the measure, and should fall.
 - Why: The owner wants the best tool for each task without choosing it each time, and an Eileen that stays in charge. Skydive has no published API, command line or scripting interface, only a window, a keyboard shortcut and a text field, so the stop has to work from outside it. Its help page says that moving the mouse or typing can pause it, "but some actions may continue", so input alone is not a stop. Its time is capped by the week and it pauses to ask at half of an allowance, so a driver cannot be the only route.
-- Alternatives considered:
   - Skydive as a built-in special case. Declined: the owner wants the category, and the product is a week old.
   - Giving up the microphone and pointer during a handoff. Declined by the owner.
   - Pauses or a time limit while the user is away. Declined by the owner.
