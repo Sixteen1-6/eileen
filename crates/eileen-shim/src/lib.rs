@@ -55,89 +55,115 @@
 
 #![forbid(unsafe_code)]
 
-use std::io::{self, BufRead, Write};
+use std::env;
+use std::io::{self, Read, Write};
+use std::num::NonZeroUsize;
+use std::process::ExitCode;
 
-use eileen_contracts::ids::MonoTime;
-use eileen_mcp::bridge::{Bridge, Limits, Out};
+use eileen_mcp::bridge::{self, Bridge};
+use eileen_mcp::dispatch::Lines;
+use eileen_rt::channel::{Receiver, Sender, bounded};
+use eileen_rt::task::spawn_blocking;
+use eileen_trace::{Console, ProcessKind, TraceConfig};
+use tokio::runtime::Handle;
 
-/// Answers each line the client writes on `input` with one line on `output`, until `input`
-/// ends. Blank lines are skipped, and a line that is not UTF-8 is read lossily (bad bytes
-/// become U+FFFD), so it is still answered, with a parse error when it is then not JSON,
-/// instead of ending the session. There is no pipe yet, so the bridge holds nothing.
-pub fn serve(mut input: impl BufRead, output: &mut impl Write) -> io::Result<()> {
-    let mut bridge = Bridge::new(Limits { held: 0, ..Limits::default() });
-    let (mut raw, mut out) = (Vec::new(), Vec::new());
+use crate::options::Options;
+use crate::pipe::{Ends, Limits, OsPipe, Pipe};
+
+mod options;
+mod pipe;
+mod session;
+
+/// The `eileen-shim` process: reads its [`Options`], then serves the CLI on stdin and stdout
+/// until it closes them.
+#[must_use]
+pub fn main() -> ExitCode {
+    let args = env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned());
+    let started = Options::read(args, |name| env::var(name).ok())
+        .map_err(|error| error.to_string())
+        .and_then(|options| serve(options).map_err(|error| error.to_string()));
+    match started {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            // The CLI keeps a server's stderr in its own log. Nothing else can be told.
+            let _unheard = writeln!(io::stderr(), "eileen-shim: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Runs the session. The log goes to stderr: stdout is the protocol's.
+fn serve(options: Options) -> io::Result<()> {
+    let config = TraceConfig { console: Console::Always, ..TraceConfig::new(None) };
+    let trace = eileen_trace::init(ProcessKind::Shim, &config).map_err(io::Error::other)?;
+    let secret = trace.redactor().add_literal(options.hello.token.expose());
+    // One thread each for stdin, stdout and the look at the pipe's server, and one to spare.
+    let runtime = eileen_rt::runtime::build("eileen-shim", Some(1), 4)?;
+    runtime.block_on(async {
+        let (lines, taken) = bounded("shim.lines", QUEUED);
+        let (replies, given) = bounded("shim.replies", QUEUED);
+        let _reading = spawn_blocking("shim.stdin", move || read_lines(io::stdin().lock(), &lines));
+        let writing =
+            spawn_blocking("shim.stdout", move || write_lines(given, &mut io::stdout().lock()));
+        let Options { pipe, hello, core } = options;
+        let connect = Box::new(OsPipe(pipe));
+        let pipe = Pipe::new(Ends { hello, core, connect, limits: Limits::default() });
+        session::run(Bridge::new(bridge::Limits::default()), pipe, taken, replies).await;
+        // Every reply is out before the process ends. One that cannot be written has no reader.
+        let _written = writing.await;
+    });
+    // A read of stdin cannot be ended from here, and when stdout closed first one still waits.
+    runtime.shutdown_background();
+    drop(secret);
+    Ok(())
+}
+
+/// How many lines each way may wait between a blocking thread and the session.
+const QUEUED: NonZeroUsize = NonZeroUsize::new(16).expect("16 is not zero");
+
+/// Passes on each line the client writes until `input` ends, without blank ones. A line that is
+/// not UTF-8 is read lossily (bad bytes become U+FFFD), so it is still answered, with a parse
+/// error when it is then not JSON, instead of ending the session. One longer than any the
+/// dispatcher takes ends it, since no reply could name it.
+fn read_lines(mut input: impl Read, lines: &Sender<String>) {
+    let runtime = Handle::current();
+    let (mut cut, mut chunk) = (Lines::default(), vec![0; 16 * 1024]);
+    cut.admit();
     loop {
-        raw.clear();
-        if input.read_until(b'\n', &mut raw)? == 0 {
-            return Ok(());
-        }
-        let line = String::from_utf8_lossy(&raw);
-        if line.trim().is_empty() {
-            continue;
-        }
-        bridge.client(MonoTime(0), line.trim_end(), &mut out);
-        for out in out.drain(..) {
-            if let Out::Client(reply) = out {
-                writeln!(output, "{reply}")?;
-                output.flush()?;
+        loop {
+            match cut.next_line() {
+                Ok(Some(line)) => {
+                    let line = String::from_utf8_lossy(&line);
+                    let line = line.trim();
+                    if !line.is_empty() && runtime.block_on(lines.send(line.to_owned())).is_err() {
+                        return;
+                    }
+                }
+                Ok(None) => break,
+                Err(error) => {
+                    tracing::warn!(%error, "the client's line was not read and the session ends");
+                    return;
+                }
             }
+        }
+        match input.read(&mut chunk) {
+            Ok(0) => return,
+            Ok(read) => cut.push(chunk.get(..read).unwrap_or_default()),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => return,
+        }
+    }
+}
+
+/// Writes each reply as one line until there are no more or the client stops reading.
+fn write_lines(mut replies: Receiver<String>, output: &mut impl Write) {
+    let runtime = Handle::current();
+    while let Some(reply) = runtime.block_on(replies.recv()) {
+        if writeln!(output, "{reply}").and_then(|()| output.flush()).is_err() {
+            return;
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::serve;
-
-    #[test]
-    fn initialize_gets_one_answer_line() {
-        let request = concat!(
-            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"#,
-            r#""2025-11-25","capabilities":{},"clientInfo":{"name":"claude-code","version":"2.1.304"}}}"#,
-            "\n",
-        );
-        let mut output = Vec::new();
-        serve(request.as_bytes(), &mut output).unwrap();
-        assert_eq!(String::from_utf8(output.clone()).unwrap().lines().count(), 1, "one line");
-        let reply: serde_json::Value = serde_json::from_slice(&output).unwrap();
-        assert_eq!(reply["id"], 1, "the request's id");
-        assert_eq!(reply["result"]["protocolVersion"], "2025-11-25", "the protocol version");
-    }
-
-    #[test]
-    fn notifications_and_blank_lines_get_no_answer() {
-        let input = "\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n\n";
-        let mut output = Vec::new();
-        serve(input.as_bytes(), &mut output).unwrap();
-        assert!(output.is_empty(), "nothing written");
-    }
-
-    #[test]
-    fn a_call_is_answered_though_there_is_no_pipe_yet() {
-        let input = concat!(
-            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"jobs_status"}}"#,
-            "\n",
-        );
-        let mut output = Vec::new();
-        serve(input.as_bytes(), &mut output).unwrap();
-        let reply: serde_json::Value = serde_json::from_slice(&output).unwrap();
-        assert_eq!(reply["result"]["isError"], true, "{reply}");
-    }
-
-    #[test]
-    fn a_line_that_is_not_utf8_gets_a_parse_error_and_the_session_goes_on() {
-        let mut input = b"{\"id\":1,\"method\":\xff}\n".to_vec();
-        input.extend_from_slice(b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n");
-        let mut output = Vec::new();
-        serve(input.as_slice(), &mut output).unwrap();
-        let replies: Vec<serde_json::Value> = output
-            .split(|&b| b == b'\n')
-            .filter(|line| !line.is_empty())
-            .map(|line| serde_json::from_slice(line).unwrap())
-            .collect();
-        assert_eq!(replies.len(), 2, "both lines answered");
-        assert_eq!(replies[0]["error"]["code"], -32_700, "a parse error for the bad line");
-        assert_eq!(replies[1]["id"], 2, "the next request still answered");
-    }
-}
+mod tests;
