@@ -1,0 +1,552 @@
+//! The transport over in-memory connections and stand-in processes, on paused time; `os` runs
+//! it on the OS's own pipe and processes.
+
+use std::future::Future;
+use std::io;
+use std::num::NonZeroUsize;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use eileen_contracts::connectors::{SidecarCmd, SidecarEvent, SidecarId};
+use eileen_contracts::core_io::{Effect, Input};
+use eileen_contracts::harness::SessionToken;
+use eileen_contracts::ids::{Envelope, MonoTime, SessionId, TraceCtx, WallTime};
+use eileen_contracts::ports::{Component as _, ComponentCtx, ComponentError};
+use eileen_contracts::speech::{Frame, FrameBody, SpeechHelloFrame};
+use eileen_rt::channel::{self, Receiver, Sender};
+use eileen_supervisor::SupervisorError;
+use eileen_supervisor::ipc::{IpcError, JobKey, PeerFacts};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, sleep, timeout};
+
+use super::door::{Refused, speech_caller};
+use super::{Connections, Launch, Limits, Process, Setup, new, ready};
+use crate::driver::Shutdown;
+use crate::pipes::fakes::{Door, Inputs, Queue};
+use crate::pipes::{Image, Incoming, Stream};
+use crate::sessions::{OsRandom, RandomFailed, TOKEN_BYTES, TokenSource};
+
+#[cfg(any(windows, target_os = "linux"))]
+mod os;
+
+const SPEECH: &str = r"C:\eileen\eileen-speech.exe";
+
+/// Longer than every bound of the transport; on paused time a wait that fails costs nothing.
+const PATIENCE: Duration = Duration::from_secs(120);
+
+/// Long enough for everything already sent to be handled, and shorter than every bound.
+const SETTLE: Duration = Duration::from_millis(10);
+
+const fn nz(n: usize) -> NonZeroUsize {
+    NonZeroUsize::new(n).unwrap()
+}
+
+/// What the test sees of one stand-in process, and how it makes it end.
+#[derive(Clone)]
+struct Standing {
+    token: SessionToken,
+    /// Its exit code, once it has ended.
+    end: watch::Sender<Option<i32>>,
+    /// Whether it was killed.
+    killed: watch::Sender<bool>,
+    /// Whether a kill ends it.
+    obeys: bool,
+}
+
+struct StandIn(Standing);
+
+impl Process for StandIn {
+    fn kill(&mut self) -> io::Result<()> {
+        self.0.killed.send_replace(true);
+        if self.0.obeys {
+            self.0.end.send_replace(Some(1));
+        }
+        Ok(())
+    }
+
+    fn wait(&mut self) -> Pin<Box<dyn Future<Output = io::Result<Option<i32>>> + Send + '_>> {
+        let mut end = self.0.end.subscribe();
+        Box::pin(async move {
+            let code = end.wait_for(Option::is_some).await.map(|code| *code);
+            Ok(code.unwrap_or_default())
+        })
+    }
+}
+
+impl Drop for StandIn {
+    fn drop(&mut self) {
+        self.0.killed.send_if_modified(|killed| {
+            !std::mem::replace(killed, self.0.end.borrow().is_none() || *killed)
+        });
+    }
+}
+
+/// Starts stand-ins, or refuses to.
+#[derive(Default)]
+struct Stand {
+    all: Mutex<Vec<Standing>>,
+    refuses: bool,
+    /// Whether its processes go on after a kill.
+    stubborn: bool,
+}
+
+impl Launch for Stand {
+    fn launch(&self, token: &SessionToken) -> Result<Box<dyn Process>, SupervisorError> {
+        if self.refuses {
+            let source = io::Error::from(io::ErrorKind::NotFound);
+            return Err(SupervisorError::Spawn { program: "eileen-speech".to_owned(), source });
+        }
+        let standing = Standing {
+            token: token.clone(),
+            end: watch::Sender::new(None),
+            killed: watch::Sender::new(false),
+            obeys: !self.stubborn,
+        };
+        self.all.lock().unwrap().push(standing.clone());
+        Ok(Box::new(StandIn(standing)))
+    }
+}
+
+/// A running transport, with the ends the rest of Eileen would hold.
+struct Rig {
+    stand: Arc<Stand>,
+    connections: Connections,
+    door: Sender<Result<Incoming, IpcError>>,
+    inputs: Receiver<Envelope<Input>>,
+    effects: Sender<Envelope<Effect>>,
+    shutdown: Shutdown,
+    task: JoinHandle<Result<(), ComponentError>>,
+}
+
+struct Options {
+    stand: Stand,
+    /// How many inputs the core has room for.
+    inputs: usize,
+    random: Arc<dyn TokenSource>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self { stand: Stand::default(), inputs: 64, random: Arc::new(OsRandom) }
+    }
+}
+
+fn rig(options: Options) -> Rig {
+    let stand = Arc::new(options.stand);
+    let (door, from_door) = channel::bounded("test.speech", nz(64));
+    let (to_core, inputs) = channel::bounded("test.inputs", nz(options.inputs));
+    let (effects, queue) = channel::bounded("test.effects", nz(64));
+    let shutdown = Shutdown::new();
+    let setup = Setup {
+        image: Image::new(SPEECH.to_owned()),
+        launch: Arc::<Stand>::clone(&stand),
+        random: options.random,
+        limits: Limits::default(),
+    };
+    let (sidecars, connections) = new(Box::new(Door(from_door)), setup);
+    let ctx = ComponentCtx {
+        inputs: Box::new(Inputs(to_core)),
+        effects: Box::new(Queue(queue)),
+        data_dir: PathBuf::from("data"),
+        session: SessionId::from_parts(1, 1),
+        shutdown: Box::new(shutdown.clone()),
+    };
+    let task = eileen_rt::task::spawn("test.sidecars", Box::new(sidecars).start(ctx));
+    Rig { stand, connections, door, inputs, effects, shutdown, task }
+}
+
+/// What the OS says of the speech process Eileen started.
+fn own() -> PeerFacts {
+    let jobs = vec![JobKey::Sidecar(SidecarId::Speech)];
+    PeerFacts { image: Some(SPEECH.to_owned()), jobs, in_any_job: true }
+}
+
+fn hello(token: &SessionToken) -> Vec<u8> {
+    Frame::new(FrameBody::Hello(SpeechHelloFrame { token: token.clone() })).encode().unwrap()
+}
+
+impl Rig {
+    async fn tell(&self, cmd: SidecarCmd) {
+        self.effect(Effect::Sidecar(SidecarId::Speech, cmd)).await;
+    }
+
+    async fn effect(&self, body: Effect) {
+        let effect =
+            Envelope { seq: 0, at: WallTime(0), mono: MonoTime(0), ctx: TraceCtx::default(), body };
+        self.effects.send(effect).await.unwrap();
+        sleep(SETTLE).await;
+    }
+
+    /// Starts a process, and returns what the test sees of it.
+    async fn started(&self, cmd: SidecarCmd) -> Standing {
+        let before = self.count();
+        self.tell(cmd).await;
+        assert_eq!(self.count(), before + 1, "one process was started");
+        self.stand.all.lock().unwrap().last().unwrap().clone()
+    }
+
+    /// How many processes were ever started.
+    fn count(&self) -> usize {
+        self.stand.all.lock().unwrap().len()
+    }
+
+    /// Connects a process with these `facts`, which sends `bytes` at once.
+    async fn connect(&self, facts: PeerFacts, bytes: &[u8]) -> DuplexStream {
+        let (mut ours, theirs) = tokio::io::duplex(64 * 1024);
+        ours.write_all(bytes).await.unwrap();
+        let facts = Box::new(move || Ok(facts));
+        self.door.send(Ok(Incoming { stream: Box::new(theirs), facts })).await.unwrap();
+        // A caller's facts are read on the blocking pool, which paused time does not wait for.
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        ours
+    }
+
+    /// The next connection the audio side is given.
+    async fn taken(&self) -> Box<dyn Stream> {
+        let next = timeout(PATIENCE, self.connections.next());
+        next.await.expect("no connection came").expect("the transport has ended")
+    }
+
+    /// Whether no connection waits for the audio side.
+    async fn nothing_to_take(&self) -> bool {
+        timeout(SETTLE, self.connections.next()).await.is_err()
+    }
+
+    /// The next thing the core hears.
+    async fn heard(&mut self) -> Heard {
+        let input = timeout(PATIENCE, self.inputs.recv()).await.expect("the core heard nothing");
+        let input = input.unwrap();
+        assert_eq!((input.seq, input.at, input.mono), (0, WallTime(0), MonoTime(0)));
+        match input.body {
+            Input::Sidecar(SidecarId::Speech, SidecarEvent::Ready { .. }) => Heard::Ready,
+            Input::Sidecar(SidecarId::Speech, SidecarEvent::Exited { code }) => Heard::Exited(code),
+            other => panic!("not about the speech process: {other:?}"),
+        }
+    }
+
+    /// Whether the core hears nothing more.
+    async fn core_is_idle(&mut self) -> bool {
+        timeout(SETTLE, self.inputs.recv()).await.is_err()
+    }
+
+    async fn stop(self) {
+        self.shutdown.trigger();
+        timeout(PATIENCE, self.task).await.expect("it stops").unwrap().unwrap();
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Heard {
+    Ready,
+    Exited(Option<i32>),
+}
+
+/// Whether the transport has closed this connection.
+async fn is_closed(stream: &mut DuplexStream) -> bool {
+    matches!(timeout(SETTLE, stream.read(&mut [0; 1])).await, Ok(Ok(0) | Err(_)))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_process_is_ready_once_the_audio_side_takes_its_first_connection() {
+    let mut rig = rig(Options::default());
+    let process = rig.started(SidecarCmd::Start).await;
+    let mut speech = rig.connect(own(), &hello(&process.token)).await;
+    assert!(rig.core_is_idle().await, "not before the audio side has it");
+    let mut taken = rig.taken().await;
+    assert_eq!(rig.heard().await, Heard::Ready);
+    speech.write_all(b"after").await.unwrap();
+    let mut after = [0; 5];
+    taken.read_exact(&mut after).await.unwrap();
+    assert_eq!(&after, b"after");
+
+    let _second = rig.connect(own(), &hello(&process.token)).await;
+    let _taken = rig.taken().await;
+    assert!(rig.core_is_idle().await, "only its first connection makes it ready");
+    rig.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn bytes_sent_with_the_hello_are_left_for_the_audio_side() {
+    let rig = rig(Options::default());
+    let process = rig.started(SidecarCmd::Start).await;
+    let pong = Frame::new(FrameBody::Pong).encode().unwrap();
+    let both = [hello(&process.token), pong.clone()].concat();
+    let _speech = rig.connect(own(), &both).await;
+    let mut taken = rig.taken().await;
+    let mut rest = vec![0; pong.len()];
+    taken.read_exact(&mut rest).await.unwrap();
+    assert_eq!(rest, pong);
+    rig.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_the_process_eileen_started_with_its_own_token_is_taken() {
+    let mut rig = rig(Options::default());
+    let process = rig.started(SidecarCmd::Start).await;
+    let right = hello(&process.token);
+    let wrong = hello(&SessionToken::new("0".repeat(64)));
+    let pong = Frame::new(FrameBody::Pong).encode().unwrap();
+    let outside = PeerFacts { jobs: Vec::new(), in_any_job: false, ..own() };
+    let other = PeerFacts { image: Some(r"C:\else\eileen-speech.exe".to_owned()), ..own() };
+    for (what, facts, bytes) in [
+        ("a wrong token", own(), &wrong),
+        ("a first frame that is no hello", own(), &pong),
+        ("a process Eileen did not start", outside, &right),
+        ("another program", other, &right),
+    ] {
+        let mut caller = rig.connect(facts, bytes).await;
+        assert!(is_closed(&mut caller).await, "{what} is closed");
+        assert!(rig.nothing_to_take().await, "{what} never reaches the audio side");
+    }
+    assert!(rig.core_is_idle().await, "and the core hears of none");
+    let _speech = rig.connect(own(), &right).await;
+    let _taken = rig.taken().await;
+    assert_eq!(rig.heard().await, Heard::Ready, "the real one still gets in");
+    rig.stop().await;
+}
+
+#[test]
+fn a_caller_needs_the_speech_process_s_image_and_job() {
+    let image = Image::new(SPEECH.to_owned());
+    assert!(speech_caller(&own(), &image).is_ok());
+    let with = |image: Option<&str>, jobs: &[JobKey]| PeerFacts {
+        image: image.map(str::to_owned),
+        jobs: jobs.to_vec(),
+        in_any_job: !jobs.is_empty(),
+    };
+    let (speech, hud) = (JobKey::Sidecar(SidecarId::Speech), JobKey::Sidecar(SidecarId::Hud));
+    for (facts, image_is_wrong) in [
+        (with(None, &[speech]), true),
+        (with(Some(r"C:\eileen\eileen.exe"), &[speech]), true),
+        (with(Some(SPEECH), &[]), false),
+        (with(Some(SPEECH), &[hud]), false),
+    ] {
+        match speech_caller(&facts, &image) {
+            Err(Refused::Image) => assert!(image_is_wrong, "{facts:?}"),
+            Err(Refused::Job) => assert!(!image_is_wrong, "{facts:?}"),
+            other => panic!("{facts:?}: {other:?}"),
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_caller_that_says_nothing_is_closed_after_five_seconds() {
+    let rig = rig(Options::default());
+    let _process = rig.started(SidecarCmd::Start).await;
+    let mut caller = rig.connect(own(), &[]).await;
+    sleep(Duration::from_millis(4_900)).await;
+    assert!(!is_closed(&mut caller).await);
+    sleep(Duration::from_millis(200)).await;
+    assert!(is_closed(&mut caller).await);
+    rig.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_that_never_connects_is_killed_and_replaced_when_the_core_says_so() {
+    let mut rig = rig(Options::default());
+    let stuck = rig.started(SidecarCmd::Start).await;
+    sleep(PATIENCE).await;
+    assert!(rig.core_is_idle().await, "it is never ready");
+    assert_eq!(rig.count(), 1, "and nothing replaces it unasked");
+
+    rig.tell(SidecarCmd::HangDumpThenKill).await;
+    assert!(*stuck.killed.borrow());
+    assert_eq!(rig.heard().await, Heard::Exited(Some(1)));
+    assert_eq!(rig.count(), 1, "a kill starts nothing");
+
+    let next = rig.started(SidecarCmd::Restart).await;
+    assert_ne!(stuck.token.expose(), next.token.expose(), "each has a token of its own");
+    let mut late = rig.connect(own(), &hello(&stuck.token)).await;
+    assert!(is_closed(&mut late).await, "the old one's opens nothing");
+    let _speech = rig.connect(own(), &hello(&next.token)).await;
+    let _taken = rig.taken().await;
+    assert_eq!(rig.heard().await, Heard::Ready);
+    rig.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_process_being_killed_cannot_connect_any_more() {
+    let stand = Stand { stubborn: true, ..Stand::default() };
+    let mut rig = rig(Options { stand, ..Options::default() });
+    let process = rig.started(SidecarCmd::Start).await;
+    let mut waiting = rig.connect(own(), &hello(&process.token)).await;
+    rig.tell(SidecarCmd::HangDumpThenKill).await;
+    assert!(is_closed(&mut waiting).await, "the connection nobody had taken is closed");
+    let mut late = rig.connect(own(), &hello(&process.token)).await;
+    assert!(is_closed(&mut late).await);
+    assert!(rig.nothing_to_take().await);
+    assert!(rig.core_is_idle().await, "it is still there, and not ready");
+    process.end.send_replace(Some(7));
+    assert_eq!(rig.heard().await, Heard::Exited(Some(7)));
+    rig.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_exit_is_reported_and_its_waiting_connection_dropped() {
+    let mut rig = rig(Options::default());
+    let process = rig.started(SidecarCmd::Start).await;
+    let mut speech = rig.connect(own(), &hello(&process.token)).await;
+    process.end.send_replace(Some(3));
+    assert_eq!(rig.heard().await, Heard::Exited(Some(3)));
+    assert!(is_closed(&mut speech).await);
+    assert!(rig.nothing_to_take().await, "a dead process's connection is no use to anyone");
+    assert!(rig.core_is_idle().await);
+    assert_eq!(rig.count(), 1, "and only the core starts another");
+    rig.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_connection_handed_back_is_closed_and_starts_nothing() {
+    let mut rig = rig(Options::default());
+    let process = rig.started(SidecarCmd::Start).await;
+    let mut speech = rig.connect(own(), &hello(&process.token)).await;
+    drop(rig.taken().await);
+    assert!(is_closed(&mut speech).await);
+    assert_eq!(rig.heard().await, Heard::Ready);
+    assert!(rig.core_is_idle().await);
+    assert_eq!((rig.count(), *process.killed.borrow()), (1, false));
+    rig.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_process_that_cannot_start_is_reported_as_gone() {
+    let stand = Stand { refuses: true, ..Stand::default() };
+    let mut rig = rig(Options { stand, ..Options::default() });
+    for cmd in [SidecarCmd::Start, SidecarCmd::Restart] {
+        rig.tell(cmd).await;
+        assert_eq!(rig.heard().await, Heard::Exited(None));
+    }
+    rig.stop().await;
+}
+
+/// A random generator that gives nothing.
+struct NoRandom;
+
+impl TokenSource for NoRandom {
+    fn fill(&self, _bytes: &mut [u8; TOKEN_BYTES]) -> Result<(), RandomFailed> {
+        Err(RandomFailed)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_a_token_no_process_is_started() {
+    let mut rig = rig(Options { random: Arc::new(NoRandom), ..Options::default() });
+    rig.tell(SidecarCmd::Start).await;
+    assert_eq!(rig.heard().await, Heard::Exited(None));
+    assert_eq!(rig.count(), 0);
+    rig.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_end_of_a_replaced_process_is_not_taken_for_its_successor_s() {
+    let stand = Stand { stubborn: true, ..Stand::default() };
+    let mut rig = rig(Options { stand, ..Options::default() });
+    let old = rig.started(SidecarCmd::Start).await;
+    let new = rig.started(SidecarCmd::Restart).await;
+    assert!(*old.killed.borrow(), "there is never a second one on purpose");
+    let _speech = rig.connect(own(), &hello(&new.token)).await;
+    old.end.send_replace(Some(9));
+    assert!(rig.core_is_idle().await, "the old one's end is old news");
+    let _taken = rig.taken().await;
+    assert_eq!(rig.heard().await, Heard::Ready, "and took nothing of the new one's with it");
+    new.end.send_replace(Some(0));
+    assert_eq!(rig.heard().await, Heard::Exited(Some(0)));
+    rig.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_a_full_queue_refuses_reaches_the_core_later_and_in_order() {
+    let mut rig = rig(Options { inputs: 1, ..Options::default() });
+    let process = rig.started(SidecarCmd::Start).await;
+    let _first = rig.connect(own(), &hello(&process.token)).await;
+    let _taken = rig.taken().await;
+    process.end.send_replace(Some(4));
+    sleep(SETTLE).await;
+    let next = rig.started(SidecarCmd::Restart).await;
+    let _second = rig.connect(own(), &hello(&next.token)).await;
+    let _taken = rig.taken().await;
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(rig.heard().await, Heard::Ready);
+    assert_eq!(rig.heard().await, Heard::Exited(Some(4)));
+    assert_eq!(rig.heard().await, Heard::Ready);
+    assert!(rig.core_is_idle().await);
+    rig.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn waiting_for_a_connection_and_giving_up_takes_none() {
+    let rig = rig(Options::default());
+    let process = rig.started(SidecarCmd::Start).await;
+    for _ in 0..3 {
+        assert!(rig.nothing_to_take().await);
+    }
+    let _speech = rig.connect(own(), &hello(&process.token)).await;
+    let _taken = rig.taken().await;
+    rig.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn at_the_end_the_process_may_leave_by_itself_and_is_killed_if_it_does_not() {
+    for leaves in [true, false] {
+        let rig = rig(Options::default());
+        let process = rig.started(SidecarCmd::Start).await;
+        let mut waiting = rig.connect(own(), &hello(&process.token)).await;
+        let connections = rig.connections.clone();
+        let since = Instant::now();
+        rig.shutdown.trigger();
+        sleep(Duration::from_secs(1)).await;
+        assert!(connections.next().await.is_none(), "there are no more connections");
+        assert!(is_closed(&mut waiting).await);
+        if leaves {
+            process.end.send_replace(Some(0));
+        }
+        timeout(PATIENCE, rig.task).await.expect("it stops").unwrap().unwrap();
+        assert_eq!(*process.killed.borrow(), !leaves);
+        assert!(since.elapsed() < Duration::from_secs(3), "{:?}", since.elapsed());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_process_no_kill_ends_holds_nobody_up_at_the_end() {
+    let stand = Stand { stubborn: true, ..Stand::default() };
+    let rig = rig(Options { stand, ..Options::default() });
+    let old = rig.started(SidecarCmd::Start).await;
+    let new = rig.started(SidecarCmd::Restart).await;
+    let since = Instant::now();
+    rig.stop().await;
+    assert!(since.elapsed() < Duration::from_secs(5), "the driver gives 5 s");
+    assert!(*old.killed.borrow() && *new.killed.borrow());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_component_that_is_dropped_ends_the_process_and_the_audio_side_s_wait() {
+    let rig = rig(Options::default());
+    let process = rig.started(SidecarCmd::Start).await;
+    rig.task.abort();
+    let next = timeout(PATIENCE, rig.connections.next()).await;
+    assert!(next.expect("it is told").is_none());
+    sleep(SETTLE).await;
+    assert!(*process.killed.borrow());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_command_for_another_sidecar_starts_nothing() {
+    let rig = rig(Options::default());
+    rig.effect(Effect::Sidecar(SidecarId::Hud, SidecarCmd::Start)).await;
+    assert_eq!(rig.count(), 0);
+    rig.stop().await;
+}
+
+#[test]
+fn the_manifest_is_the_speech_process_s_with_no_tools() {
+    let Some(Input::Sidecar(SidecarId::Speech, SidecarEvent::Ready { manifest })) = ready() else {
+        panic!("no manifest");
+    };
+    assert_eq!((manifest.id.as_str(), manifest.tools.len()), ("pc.speech", 0));
+}

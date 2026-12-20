@@ -30,7 +30,6 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -54,17 +53,16 @@ use eileen_stdx::clock::Clock;
 use eileen_supervisor::ipc::{IpcError, PeerFacts};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, ReadHalf, WriteHalf};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
-use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
-use super::{Claim, ShimImage, claim, owner_claim, shim_caller};
+use super::{Claim, claim, owner_claim, shim_caller};
+use crate::pipes::{self, Entrance, Image, Incoming, Listener, Spoke, Stream};
 use crate::sessions::{Sessions, TOKEN_BYTES, TokenSource};
-use crate::trouble::Trouble;
 
 mod doors;
 mod ended;
 
-pub use doors::{Incoming, Listener, OsPipe, Pipes, Stream};
+pub use doors::Pipes;
 use ended::{Ended, Refusals};
 
 /// The name the server runs under, and claims `ToolReply` with.
@@ -129,7 +127,7 @@ pub struct Setup {
     /// This boot's session token.
     pub owner: SessionToken,
     /// The one executable that may connect.
-    pub shim: ShimImage,
+    pub shim: Image,
     /// What each session is doing.
     pub origins: Arc<dyn Origins>,
     /// Every tool this build serves.
@@ -250,7 +248,7 @@ struct Reply {
 struct Gate {
     door: Door,
     room: Arc<Semaphore>,
-    spoke: Arc<AtomicBool>,
+    spoke: Spoke,
 }
 
 /// A caller whose hello and process have both passed.
@@ -296,55 +294,23 @@ impl Dispatcher {
     }
 }
 
-/// How long the accept loop waits after the OS refuses an accept.
-const ACCEPT_AGAIN: Duration = Duration::from_millis(100);
-
-/// A connection's task, and whether its token has passed.
-struct Serving {
-    spoke: Arc<AtomicBool>,
-    task: JoinHandle<()>,
-}
-
-/// Accepts connections until told to stop, then aborts every one still open. An accept that
-/// fails is said once and tried again for as long as the server runs.
+/// Accepts a pipe's connections until told to stop, then aborts every one still open.
 async fn accept(
-    mut pipe: Box<dyn Listener>,
+    pipe: Box<dyn Listener>,
     door: Door,
     shared: Arc<Shared>,
-    mut stopped: watch::Receiver<bool>,
+    stopped: watch::Receiver<bool>,
 ) {
     let Limits { silent, connections, .. } = shared.setup.limits;
     let room = Arc::new(Semaphore::new(connections));
-    let mut listening = Trouble::new("accepting on a dispatcher pipe", "in 100 ms");
-    // In the order they came.
-    let mut open: Vec<Serving> = Vec::new();
-    loop {
-        let incoming = tokio::select! {
-            _ = stopped.wait_for(|stop| *stop) => break,
-            incoming = pipe.accept() => incoming,
-        };
-        let Some(incoming) = listening.check(incoming) else {
-            tokio::select! {
-                _ = stopped.wait_for(|stop| *stop) => break,
-                () = tokio::time::sleep(ACCEPT_AGAIN) => continue,
-            }
-        };
-        open.retain(|serving| !serving.task.is_finished());
-        let quiet = |serving: &Serving| !serving.spoke.load(Ordering::Relaxed);
-        if open.iter().filter(|serving| quiet(serving)).count() >= silent
-            && let Some(oldest) = open.iter().position(quiet)
-        {
-            tracing::debug!(?door, "the longest silent connection made room for another");
-            open.remove(oldest).task.abort();
-        }
-        let (shared, spoke) = (Arc::clone(&shared), Arc::new(AtomicBool::new(false)));
-        let gate = Gate { door, room: Arc::clone(&room), spoke: Arc::clone(&spoke) };
-        let serving = async move { shared.serve(incoming, gate).await };
-        open.push(Serving { spoke, task: eileen_rt::task::spawn("dispatcher.conn", serving) });
-    }
-    for serving in open {
-        serving.task.abort();
-    }
+    let entrance =
+        Entrance { what: "accepting on a dispatcher pipe", task: "dispatcher.conn", silent };
+    let one = move |incoming, spoke| {
+        let shared = Arc::clone(&shared);
+        let gate = Gate { door, room: Arc::clone(&room), spoke };
+        async move { shared.serve(incoming, gate).await }
+    };
+    pipes::serve(pipe, entrance, stopped, one).await;
 }
 
 /// A connection's reading half, with the lines cut from it so far.
@@ -455,7 +421,7 @@ impl Shared {
             Door::Sessions => claim(&hello, sessions)?,
             Door::Owner => owner_claim(&hello, owner)?,
         };
-        gate.spoke.store(true, Ordering::Relaxed);
+        gate.spoke.set();
         let room = Arc::clone(&gate.room).try_acquire_owned().map_err(|_| Ended::Full)?;
         let checking = self.checking(claim)?;
         let check = eileen_rt::task::spawn_blocking("dispatcher.caller", move || {
