@@ -31,6 +31,11 @@ use crate::ffi::window::{self, Note, Seen, WindowRef};
 const COMMANDS_MAX: usize = 8;
 /// How long a caller waits for the shell thread to start or to answer a command.
 const ANSWER_WITHIN: Duration = Duration::from_secs(5);
+/// How often the thread looks whether the open menu has closed, in milliseconds.
+const MENU_LOOK_MS: u32 = 100;
+/// How often it offers the tray again after a refusal, in milliseconds. A sign-in or a
+/// restarting Explorer leaves no taskbar for a few seconds.
+const REFUSED_MS: u32 = 1_000;
 /// The icon's edge in pixels.
 const ICON_EDGE: u32 = 32;
 
@@ -190,7 +195,8 @@ struct Shell {
     sink: Sink,
     clicks: Clicks,
     drawn: Option<Drawn>,
-    /// A change of the menu's items that waits for the open menu to close.
+    /// A state not drawn yet: a change of the menu's items that waits for the open menu to
+    /// close, or one the taskbar refused.
     pending: Option<TrayState>,
 }
 
@@ -302,6 +308,7 @@ fn on_icon_click() {
                 && let Some(shell) = held.as_mut()
             {
                 shell.clicks.menu_opened();
+                window::start_retry(shell.window, MENU_LOOK_MS);
             }
         });
     }
@@ -340,31 +347,43 @@ impl Shell {
     }
 
     fn set_tray(&mut self, state: TrayState) -> Result<(), PlatformError> {
-        let Some(drawn) = &mut self.drawn else {
-            self.drawn = Some(Drawn::new(state)?);
-            return Ok(());
-        };
-        if !same_shape(&drawn.state.menu, &state.menu) && window::menu_open() {
+        let menu_open = window::menu_open();
+        if menu_open
+            && let Some(drawn) = &self.drawn
+            && !same_shape(&drawn.state.menu, &state.menu)
+        {
             // A new menu would destroy the one the user has open, and the click they are
             // making would be lost. The change waits for the menu to close, and a later one
             // replaces it.
             self.pending = Some(state);
-            window::start_retry(self.window);
+            window::start_retry(self.window, MENU_LOOK_MS);
             return Ok(());
         }
-        self.pending = None;
-        drawn.update(state)
+        let shown = match &mut self.drawn {
+            Some(drawn) => drawn.update(&state),
+            None => Drawn::new(&state).map(|drawn| self.drawn = Some(drawn)),
+        };
+        // A refused state is offered again until the taskbar takes it. Without that, an icon
+        // that comes back with a restarted Explorer could show muted while the microphone is
+        // on, until the next change.
+        self.pending = if shown.is_err() {
+            window::start_retry(self.window, if menu_open { MENU_LOOK_MS } else { REFUSED_MS });
+            Some(state)
+        } else {
+            None
+        };
+        shown
     }
 
-    /// Draws a change that waited for the menu to close, once it has.
+    /// The timer fired: once the menu has closed, notes that and draws what waits.
     fn retry(&mut self) {
         if window::menu_open() {
             return;
         }
         window::stop_retry(self.window);
+        self.clicks.menu_closed();
         if let Some(state) = self.pending.take() {
-            // Its caller has had its answer. A refusal leaves the tray as it was drawn, and
-            // the next change tries the refused parts again.
+            // Its caller has had its answer. A refusal starts the timer again.
             let _drawn = self.set_tray(state);
         }
     }
@@ -377,7 +396,7 @@ impl Shell {
 }
 
 impl Drawn {
-    fn new(state: TrayState) -> Result<Self, PlatformError> {
+    fn new(state: &TrayState) -> Result<Self, PlatformError> {
         let (menu, rows) = build_menu(&state.menu)?;
         let icon = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
@@ -385,19 +404,19 @@ impl Drawn {
             .with_icon(icon(state.muted)?)
             .build()
             .map_err(|e| tray_error(&e))?;
-        Ok(Self { icon, rows, state })
+        Ok(Self { icon, rows, state: state.clone() })
     }
 
     /// Draws `state`. The menu always follows; the icon and the tooltip are recorded as
     /// drawn only once the taskbar took them, so after a refusal (no taskbar yet, say) the
     /// next call tries them again.
-    fn update(&mut self, state: TrayState) -> Result<(), PlatformError> {
+    fn update(&mut self, state: &TrayState) -> Result<(), PlatformError> {
         if !same_shape(&self.state.menu, &state.menu) {
             let (menu, rows) = build_menu(&state.menu)?;
             self.icon.set_menu(Some(Box::new(menu)));
             self.rows = rows;
         }
-        self.state.menu = state.menu;
+        self.state.menu.clone_from(&state.menu);
         self.mark();
         if self.state.muted != state.muted {
             self.icon.set_icon(Some(icon(state.muted)?)).map_err(|e| tray_error(&e))?;
@@ -405,7 +424,7 @@ impl Drawn {
         }
         if self.state.tooltip != state.tooltip {
             self.icon.set_tooltip(Some(&state.tooltip)).map_err(|e| tray_error(&e))?;
-            self.state.tooltip = state.tooltip;
+            self.state.tooltip.clone_from(&state.tooltip);
         }
         Ok(())
     }
@@ -481,9 +500,15 @@ fn icon_pixels(muted: bool) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use eileen_platform::TrayItem;
+    use std::sync::mpsc::{RecvTimeoutError, sync_channel};
+    use std::time::Duration;
+
+    use eileen_contracts::core_io::UserInput;
+    use eileen_platform::{ShellHost, TrayItem, TrayState};
 
     use super::{ICON_EDGE, icon_pixels, same_shape};
+    use crate::ffi::window::outsider;
+    use crate::{MUTE_ITEM, WinShell};
 
     fn item(id: &str, label: &str, checked: Option<bool>) -> TrayItem {
         TrayItem { id: id.to_owned(), label: label.to_owned(), checked }
@@ -499,6 +524,32 @@ mod tests {
         let unchecked = [item("mute", "Mute", None), item("quit", "Quit", None)];
         assert!(!same_shape(&drawn, &unchecked), "a toggle became a plain item");
         assert!(!same_shape(&drawn, &drawn[..1]), "an item fewer");
+    }
+
+    /// The whole path from the tray's window to the sink, on a real desktop: what another
+    /// process of the same user can post with no click and no open menu.
+    #[test]
+    fn a_posted_menu_command_reaches_the_sink_and_only_mutes() {
+        let (asked, heard) = sync_channel(4);
+        let shell = WinShell::start(move |input| {
+            let _full = asked.try_send(input);
+        })
+        .expect("the shell thread");
+        let menu = vec![item("about", "About", None), item(MUTE_ITEM, "Mute", Some(true))];
+        let muted = TrayState { muted: true, tooltip: "Eileen test".to_owned(), menu };
+        shell.set_tray(muted).expect("the icon and its menu");
+        assert!(outsider::post_menu_commands(), "this process has a tray window");
+        assert_eq!(
+            heard.recv_timeout(Duration::from_secs(10)),
+            Ok(UserInput::SetMute(true)),
+            "the mute item's command, which nothing vouches for"
+        );
+        drop(shell);
+        assert_eq!(
+            heard.recv_timeout(Duration::from_secs(10)),
+            Err(RecvTimeoutError::Disconnected),
+            "one input for the mute item and none for the others"
+        );
     }
 
     #[test]

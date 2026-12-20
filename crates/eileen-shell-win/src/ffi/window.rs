@@ -32,9 +32,9 @@ const WM_STOP: u32 = WM_APP + 3;
 /// about a second of moves queued ahead of a click.
 const DRAIN_MAX: u32 = 1_024;
 
-/// The timer that tries a deferred tray change again, and how often, in milliseconds.
+/// The timer that looks whether the tray's menu has closed and whether a tray change that
+/// waits can be drawn.
 const RETRY_TIMER: usize = 1;
-const RETRY_MS: u32 = 100;
 
 /// What the window saw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,12 +174,13 @@ pub(crate) fn menu_open() -> bool {
     read.is_err() || info.flags.0 & (GUI_INMENUMODE.0 | GUI_POPUPMENUMODE.0) != 0
 }
 
-/// Starts the retry timer, or restarts it if it runs. If Windows has no timer to give, the
-/// next change to the tray is where the deferred one is overtaken.
-pub(crate) fn start_retry(window: WindowRef) {
+/// Starts the retry timer, which fires every `every_ms`, or restarts it if it runs. If Windows
+/// has no timer to give, the next change to the tray is where a waiting one is overtaken, and
+/// the next menu command is where the menu counts as closed.
+pub(crate) fn start_retry(window: WindowRef, every_ms: u32) {
     // SAFETY: the handle is this thread's own window, which outlives the timer (destroying
     // it kills the timer), and no timer procedure is given, so WM_TIMER goes to the window.
-    let _id = unsafe { SetTimer(Some(window.hwnd()), RETRY_TIMER, RETRY_MS, None) };
+    let _id = unsafe { SetTimer(Some(window.hwnd()), RETRY_TIMER, every_ms, None) };
 }
 
 /// Stops the retry timer.
@@ -234,4 +235,43 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
     // SAFETY: the arguments are the ones Windows gave this procedure, passed on unchanged;
     // for WM_INPUT this call also frees the input's buffer.
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
+/// What the tests do to the tray's window as another process could.
+#[cfg(test)]
+pub(crate) mod outsider {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowExW, GetWindowThreadProcessId, PostMessageW, WM_COMMAND,
+    };
+    use windows::core::w;
+
+    /// The menu crate numbers its items from here, in the order they are made.
+    const FIRST_COMMAND: usize = 1_000;
+    /// More items than one test makes.
+    const COMMANDS: usize = 32;
+
+    /// Posts the menu command of every item this process may have made to its tray window, and
+    /// says whether there is one.
+    pub(crate) fn post_menu_commands() -> bool {
+        let mut last = None;
+        loop {
+            // SAFETY: the class name is a NUL-terminated static, and FindWindowExW checks the
+            // window it continues after.
+            let found = unsafe { FindWindowExW(None, last, w!("tray_icon_app"), None) };
+            let Ok(window) = found else { return false };
+            let mut process = 0;
+            // SAFETY: `process` is a writable u32 that lives across the call, which checks the
+            // window.
+            let _thread = unsafe { GetWindowThreadProcessId(window, Some(&raw mut process)) };
+            if process == std::process::id() {
+                return (FIRST_COMMAND..FIRST_COMMAND + COMMANDS).all(|command| {
+                    // SAFETY: PostMessageW checks the window; a menu command carries no pointer.
+                    unsafe { PostMessageW(Some(window), WM_COMMAND, WPARAM(command), LPARAM(0)) }
+                        .is_ok()
+                });
+            }
+            last = Some(window);
+        }
+    }
 }
