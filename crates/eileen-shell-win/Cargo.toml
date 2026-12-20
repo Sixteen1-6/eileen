@@ -17,7 +17,6 @@ unsafe = "ffi"
 # before WP2 uses them; the stub does not use them yet.
 [package.metadata.cargo-machete]
 ignored = [
-  "global-hotkey",
   "keyring-core",
   "tauri-winrt-notification",
   "tray-icon",
@@ -30,7 +29,6 @@ ignored = [
 eileen-contracts.workspace = true
 eileen-platform.workspace = true
 eileen-stdx.workspace = true
-global-hotkey.workspace = true
 keyring-core.workspace = true
 tauri-winrt-notification.workspace = true
 tray-icon.workspace = true
