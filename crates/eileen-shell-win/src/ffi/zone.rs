@@ -116,6 +116,15 @@ mod oracle {
             Ok(zones)
         }
 
+        /// This zone as Windows keeps it with "Adjust for daylight saving time automatically"
+        /// off: the rules per year disabled, and a fixed rule with no change dates.
+        pub(crate) fn with_daylight_off(mut self) -> Self {
+            self.0.DynamicDaylightTimeDisabled = true;
+            self.0.StandardDate = SYSTEMTIME::default();
+            self.0.DaylightDate = SYSTEMTIME::default();
+            self
+        }
+
         /// The zone's key name in the registry, such as `Eastern Standard Time`.
         pub(crate) fn key_name(&self) -> String {
             let name = &self.0.TimeZoneKeyName;

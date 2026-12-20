@@ -364,7 +364,8 @@ fn windows_offset(zone: &Zone, at: WallTime) -> i32 {
 }
 
 /// Where the reader's `offsets` for `zone` and `year` differ from Windows' own conversion:
-/// at each change and the second before it, and once a day through the two years.
+/// each hour of the first day, at each change and the second before it, and every third day
+/// through the two years.
 fn differences(zone: &Zone, year: u16, differences: &mut Vec<String>) {
     let name = zone.key_name();
     let read = match offsets(year, &zone.now(), |of| zone.rules_for(of)) {
@@ -375,10 +376,12 @@ fn differences(zone: &Zone, year: u16, differences: &mut Vec<String>) {
         }
     };
     let from = utc(year, 1, 1, 0).0;
-    // Daily at 13:07 UTC, an hour no zone changes at, so a missed change shows the next day.
-    let daily = (0..730).map(|day| from + day * DAY + 13 * HOUR + 7 * MINUTE);
+    let first_day = (0..24).map(|hour| from + hour * HOUR);
+    // At 13:07 UTC, an hour no zone changes at, and often enough that a missed change shows:
+    // no zone changes and changes back within three days.
+    let through = (0..730).step_by(3).map(|day| from + day * DAY + 13 * HOUR + 7 * MINUTE);
     let around_changes = read.changes.iter().flat_map(|&(at, _)| [at.0 - SECOND, at.0]);
-    for at in daily.chain(around_changes).map(WallTime) {
+    for at in first_day.chain(through).chain(around_changes).map(WallTime) {
         let (ours, windows) = (offset_at(&read, at), windows_offset(zone, at));
         if ours != windows {
             differences.push(format!("{name} {year} at {}: {ours}, Windows {windows}", at.0));
@@ -397,6 +400,18 @@ fn every_zone_of_this_pc_reads_as_windows_converts() {
         for year in [2007, 2026, 2027] {
             differences(zone, year, &mut found);
         }
+    }
+    assert!(found.is_empty(), "{} differences:\n{}", found.len(), found.join("\n"));
+}
+
+#[test]
+fn every_zone_with_daylight_time_off_reads_as_windows_converts() {
+    let mut found = Vec::new();
+    for zone in Zone::all().expect("Windows lists its zones") {
+        let zone = zone.with_daylight_off();
+        differences(&zone, 2026, &mut found);
+        let read = offsets(2026, &zone.now(), |of| zone.rules_for(of)).expect("it reads");
+        assert!(read.changes.is_empty(), "{} has no changes", zone.key_name());
     }
     assert!(found.is_empty(), "{} differences:\n{}", found.len(), found.join("\n"));
 }
