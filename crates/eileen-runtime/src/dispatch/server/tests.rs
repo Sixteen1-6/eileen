@@ -21,7 +21,8 @@ use eileen_contracts::ports::{
     Backpressure, Component, ComponentCtx, ComponentError, EffectSource, InputSink,
 };
 use eileen_contracts::tools::{
-    CallLine, CallMeta, DISPATCH_VERSION, DispatcherLine, ResultLine, ShimHello, ShimLine, ToolSpec,
+    CallLine, CallMeta, DISPATCH_VERSION, DispatcherLine, ResultBudget, ResultLine, ShimHello,
+    ShimLine, ToolSpec,
 };
 use eileen_mcp::dispatch::{encode, parse};
 use eileen_rt::channel::{self, Receiver, Sender};
@@ -76,6 +77,7 @@ fn tool((name, toolset): (&str, Toolset)) -> ToolSpec {
         ops: Vec::new(),
         selector: None,
         timeout_ms: 1_000,
+        budget: ResultBudget::MAX,
         input_schema: json!({"type": "object"}),
         schema_hash: String::new(),
         rung: Rung::AppApi,

@@ -20,6 +20,9 @@ pub(super) const SESSION_ID: &str = "EILEEN_SESSION_ID";
 pub(super) const HOOK_TOKEN: &str = "EILEEN_HOOK_TOKEN";
 /// The shim's token for the dispatcher pipe.
 pub(super) const SHIM_TOKEN: &str = "EILEEN_SHIM_TOKEN";
+/// The core's process id, which the shim holds the process behind the dispatcher's pipe to
+/// (section 2.12).
+pub(super) const CORE_PID: &str = "EILEEN_CORE_PID";
 
 /// What the brain's environment may hold besides the session's own variables (section 2.12).
 pub const BRAIN_ALLOWLIST: [&str; 16] = [
@@ -279,6 +282,8 @@ fn add_session_vars(env: &mut SessionEnv, spec: &SessionSpec, cfg: &HarnessConfi
     env.set(SESSION_ID, spec.session.to_string());
     env.set(HOOK_TOKEN, spec.hook_endpoint.token.expose().to_owned());
     env.set(SHIM_TOKEN, spec.shim.token.expose().to_owned());
+    // The harness is a library of the core, so this process is the core.
+    env.set(CORE_PID, std::process::id().to_string());
     env.set("MCP_TOOL_TIMEOUT", mcp_tool_timeout_ms(cfg.hook_hold_s).to_string());
     // The span of the spawn is the session's own: the low 64 bits of its ULID.
     let span = u64::try_from(spec.session.ulid().0 & u128::from(u64::MAX)).unwrap_or(u64::MAX);
