@@ -2195,5 +2195,72 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "title": "SettingsUndo",
       "type": "object"
     }
+  },
+  "tool_outputs": {
+    "jobs_dispatch": {
+      "": {
+        "$defs": {
+          "DispatchedJob": {
+            "description": "One job `jobs_dispatch` started.",
+            "properties": {
+              "job": {
+                "$ref": "#/$defs/JobId",
+                "description": "The job."
+              },
+              "name": {
+                "description": "Its spoken name.",
+                "type": "string"
+              },
+              "ordinal": {
+                "description": "Its ordinal.",
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "queued": {
+                "description": "Whether it waits for admission.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "job",
+              "name",
+              "queued"
+            ],
+            "type": "object"
+          },
+          "JobId": {
+            "description": "A ULID with the prefix `job_`, upper-case Crockford base32",
+            "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `jobs_dispatch` returns.",
+        "properties": {
+          "ack": {
+            "description": "What Eileen says to acknowledge them.",
+            "type": "string"
+          },
+          "jobs": {
+            "description": "The jobs it started.",
+            "items": {
+              "$ref": "#/$defs/DispatchedJob"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "jobs",
+          "ack"
+        ],
+        "title": "JobsDispatchOutput",
+        "type": "object"
+      }
+    }
   }
 }

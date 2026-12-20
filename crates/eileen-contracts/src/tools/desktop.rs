@@ -8,7 +8,7 @@
 //! The model receives just text and image content (BUILD.md section 2.6).
 //! Result serialization clears private windows' hosts, which the cache keeps for the URL rule.
 //!
-//! Provisional: WP5 pins this module in its first pull request (BUILD.md section 3.3).
+//! Provisional: WP5 pins this module (BUILD.md section 3.3).
 
 use std::collections::BTreeMap;
 
