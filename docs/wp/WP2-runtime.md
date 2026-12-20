@@ -327,6 +327,13 @@ Every pull request also meets the rules section 6.1 sets for every package.
   it serves, a worker's `desktop` and `apps` toolsets by its job's kind, the incident when a
   pipe cannot make its next instance (section 2.12; today one warning), and the wiring in
   `eileen-cli`, which answers `Origins`.
+- `wp2/shim-bridge` (feature, the pure part of the shim's side of item 10): `eileen_mcp::bridge`,
+  which decides for every line of the claude CLI and of the dispatcher what goes where. It answers
+  the handshake itself, holds requests for up to 10 s while there is no pipe, bounds every sent
+  call by its tool's own time, and corrects the tool list once a welcome names other tools.
+  `handshake` now answers JSON it cannot read under the request's own id. `eileen-shim` runs it
+  with no pipe yet, which lists no tools as before; `wp2/shim-pipe` connects the pipe, after
+  checking that the core serves it.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (#178, merged).
@@ -897,6 +904,29 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **Worth doing later, from SPIRE.** `GetProcessId` on the opened handle should equal the pipe's
     client id, since `OpenProcess` rounds an id down to a multiple of four. Only a remote client
     can claim such an id, and the pipes reject remote clients, so this is a second lock.
+- The shim's bridge (`wp2/shim-bridge`), after reading how two projects keep a stdio MCP server up
+  while what it forwards to comes and goes:
+  - **Read.** Punt Labs' mcp-proxy
+    ([reconnect](https://github.com/punt-labs/mcp-proxy/blob/b9d7e9350372721653fe80b1f70130d82d7f90ee/internal/reconnect/reconnect.go),
+    [held](https://github.com/punt-labs/mcp-proxy/blob/b9d7e9350372721653fe80b1f70130d82d7f90ee/internal/reconnect/held.go),
+    MIT) and Tidewave's
+    [mcp_proxy_rust](https://github.com/tidewave-ai/mcp_proxy_rust/tree/e5c51af0980ab0e3185fa1c911348de82d93e6b6)
+    (no licence file seen, so ideas only). No code was copied.
+  - **Taken.** From mcp-proxy: requests wait in order for a bounded time while there is no
+    connection, then get an error the model can read, and the waits between connects grow.
+  - **Better here.** In both, a request already sent when the connection drops is never answered,
+    so the model waits until its CLI gives up. This bridge answers it at once, says that it may
+    have run, and never sends it again, so no effect happens twice. A dispatcher that keeps the
+    connection and goes quiet is bounded too. The handshake is answered here, so a session starts
+    at once with no core, and needs no replay. A tool list given without a pipe is put right by
+    `notifications/tools/list_changed`.
+  - **No rmcp in the shim.** BUILD.md section 2.1 calls the shim an rmcp server. rmcp owns its
+    transport, its tasks and the request ids, and the rules above are about exactly those. The
+    bridge is a state machine with no I/O and no clock, so its tests and the `mcp_handshake` fuzz
+    entry reach every order of events. rmcp stays for the sidecars' servers and the core's clients.
+    An amendment to section 2.1's line follows.
+  - **Limits.** A first choice, not measured: 10 s for a list or a call to wait, 64 waiting, 32 sent
+    (what the dispatcher takes from one connection), and 30 s past the time a tool declares.
 - The console view (`wp2/driver-loop`), by the narrowest reading of section 3.5's "what is
   heard, what Eileen says and the jobs, one line each":
   - It lives in `eileen_runtime::console`, beside `run`, which the runtime implements;
