@@ -737,11 +737,14 @@ Every pull request also meets the rules section 6.1 sets for every package.
   on" while a call or a mute has moved a streaming answer to the HUD, which drops what is there;
   and a "go on" that begins with the name and is slow to be recognized, since a partial that has the name but not yet "go on" stops Eileen at the 600 ms decision. Tests: the four `go_on` tests of `tests::barge_in`.
 - The part of a reply after its `---hud---` line (BUILD.md section 2.3, "Turn output") goes to
-  the HUD's panel as Markdown, a whole line at a time while it streams and the rest at the end,
-  and is never spoken. It replaces any panel shown before and any notice still to be spoken
-  about one; a reply that answered only on the panel counts as an answer, so a failed turn after
-  it gets no apology; a stopped reply shows nothing more. Before `wp1/hud-part` the cutter threw
-  it away. Read first: Pipecat's `utils/text/pattern_pair_aggregator.py` (commit a5dc0dd478,
+  the HUD's panel as Markdown, a whole line at a time while it streams, at most ten times a
+  second, and the rest at the end, and is never spoken. Its first lines replace any panel shown
+  before and any notice still to be spoken about one; a deep answer that lands mid-stream, or the
+  user closing the panel, takes the panel from it for good. A reply that answered only on the
+  panel counts as an answer: a failed turn after it gets no apology, and the user's next turn
+  does not resend its request. A stopped reply shows nothing more, `---ignore---` shows nothing,
+  and a Markdown rule before the marker ends the speech but keeps the screen part. Before
+  `wp1/hud-part` the cutter threw it away. Read first: Pipecat's `utils/text/pattern_pair_aggregator.py` (commit a5dc0dd478,
   BSD-2-Clause; nothing taken), which pulls delimited spans out of the stream to TTS by start
   and end patterns, holding text while a span is open, and LiveKit Agents'
   `voice/transcription/filters.py` (commit 35ad2fe, Apache-2.0), which strips Markdown from what
@@ -749,7 +752,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   line: the screen part is last, so no closing pattern exists to wait for and the spoken part is
   never held for one (at most two dashes are). The screen part is kept to 64 KiB, more than the
   32 KiB panel, where Pipecat's open span has no bound, and it goes out whole lines at a time,
-  so the HUD never draws a half table row and resends the state once a line rather than once a
+  so the HUD never draws a half table row, and at most ten times a second rather than once a
   token. `---ignore---` and `[addressee: unsure]` stay for later. Tests:
   `tests::screen::*` and `clauses::tests::the_screen_part_*`.
 - While speech is down announcements wait in their bounded queue, as they do while muted,

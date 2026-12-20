@@ -16,6 +16,8 @@ const LATER_MAX_WORDS: usize = 30;
 const MAX_BUFFER: usize = 4_096;
 /// The marker line that starts the part for the screen.
 const HUD_MARKER: &str = "---hud---";
+/// The answer that says the utterance was not for Eileen: nothing of it is shown.
+const IGNORE_MARKER: &str = "---ignore---";
 /// The most of the marker and the screen part kept, in bytes: more than the HUD's panel takes
 /// once escaped, so the panel's own cut marks a longer one.
 const SCREEN_MAX: usize = 64 * 1024;
@@ -32,11 +34,16 @@ pub(crate) struct Cutter {
     tail: String,
     /// How much of the screen part was given out already, in bytes.
     shown: usize,
+    /// The reply ended: text pushed after it is dropped.
+    finished: bool,
 }
 
 impl Cutter {
     /// Adds streamed text and returns the clauses it completed.
     pub(crate) fn push(&mut self, text: &str) -> Vec<String> {
+        if self.finished {
+            return Vec::new();
+        }
         if self.ended {
             self.keep(text);
             return Vec::new();
@@ -67,14 +74,24 @@ impl Cutter {
         let rest = self.buffer.get(..held).unwrap_or_default().trim().to_owned();
         self.buffer.clear();
         self.ended = true;
+        self.finished = true;
         (!rest.is_empty()).then_some(rest)
     }
 
     /// The screen part when it changed since it was last given out: its complete lines while
     /// the reply streams, and all of it at the end (`all`). `None` for a reply with no
-    /// `---hud---` part.
+    /// `---hud---` line or one that answered `---ignore---`. Another `---` line before the
+    /// marker, a Markdown rule, ends the speech but not the screen part after it.
     pub(crate) fn screen(&mut self, all: bool) -> Option<&str> {
-        let part = self.tail.strip_prefix(HUD_MARKER)?;
+        if self.tail.starts_with(IGNORE_MARKER) {
+            return None;
+        }
+        let at = if self.tail.starts_with(HUD_MARKER) {
+            0
+        } else {
+            self.tail.find(&format!("\n{HUD_MARKER}"))?.saturating_add(1)
+        };
+        let part = self.tail.get(at..)?.strip_prefix(HUD_MARKER)?;
         let end = if all { part.len() } else { part.rfind('\n').map_or(0, |at| at + 1) };
         if end <= self.shown {
             return None;
@@ -233,8 +250,17 @@ mod tests {
         );
         assert_eq!(cutter.screen(true), None, "and only once");
         let mut other = Cutter::default();
-        assert_eq!(other.push("---ignore---\nNot for me.\n"), Vec::<String>::new());
-        assert_eq!(other.screen(true), None, "only a `---hud---` part is for the screen");
+        assert_eq!(
+            other.push("---ignore---\nNot for me.\n---hud---\nNor this.\n"),
+            Vec::<String>::new()
+        );
+        assert_eq!(other.screen(true), None, "an answer not for Eileen shows nothing");
+        let mut ruled = Cutter::default();
+        assert_eq!(ruled.push("Hi there.\n---\nMore.\n---hud---\n| a |\n"), ["Hi there."]);
+        assert_eq!(ruled.screen(false), Some("| a |"), "a rule before the marker keeps it");
+        assert_eq!(ruled.finish(), None);
+        assert_eq!(ruled.push("---hud---\nlate\n"), Vec::<String>::new(), "after the end");
+        assert_eq!(ruled.screen(true), None, "nothing comes after the end");
     }
 
     #[test]

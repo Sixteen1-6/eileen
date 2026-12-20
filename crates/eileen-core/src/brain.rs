@@ -16,7 +16,7 @@ use eileen_contracts::bus::{CancelSource, SpeakCause};
 use eileen_contracts::config::{Humor, Verbosity};
 use eileen_contracts::core_io::{AudioCmd, Earcon, Effect};
 use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot};
-use eileen_contracts::ids::{JobId, SpeakId, TurnId};
+use eileen_contracts::ids::{JobId, MonoTime, SpeakId, TurnId};
 use eileen_contracts::jobs::{Depth, TurnAuthority};
 
 use crate::clauses::Cutter;
@@ -26,6 +26,8 @@ use crate::{Core, Cx, turn_ctx};
 
 /// What Eileen says when a brain turn fails before she said anything.
 const NO_ANSWER: &str = "Sorry, I could not get an answer to that.";
+/// The least time between two changes a streaming reply makes to the HUD's panel, ns.
+const PANEL_EVERY_NS: u64 = 100_000_000;
 
 /// The brain as the core sees it.
 #[derive(Debug, Default)]
@@ -67,6 +69,8 @@ pub(crate) struct Live {
     on_hud: bool,
     /// The reply's screen part is on the HUD's panel.
     on_panel: bool,
+    /// When the reply last changed the panel.
+    panel_at: Option<MonoTime>,
 }
 
 impl Brain {
@@ -134,7 +138,9 @@ impl Core {
         depth: Option<Depth>,
     ) {
         let Routed { turn, text, authority, during_call, by } = routed;
-        let unanswered = self.interrupt_reply(cx).filter(|old| old.speak.is_none() && !old.on_hud);
+        let unanswered = self
+            .interrupt_reply(cx)
+            .filter(|old| old.speak.is_none() && !old.on_hud && !old.on_panel);
         // `Ambient` orders after `Addressed`, so the larger is the weaker. A part whose source
         // cannot cancel keeps the merged turn from cancelling, as the weaker authority wins.
         let (words, authority, by, depth, announced) = if let Some(old) = unanswered
@@ -173,6 +179,7 @@ impl Core {
             silenced: false,
             on_hud: false,
             on_panel: false,
+            panel_at: None,
         };
         if self.turns.waiting_for_stop() {
             self.after_stop = Some(AfterStop::Brain(next));
@@ -257,7 +264,7 @@ impl Core {
                 if self.accepts(instance, turn) {
                     let clauses = self.brain.live.as_mut().map(|live| live.cutter.push(text.get()));
                     self.reply(cx, clauses.unwrap_or_default(), false);
-                    self.show_screen(false);
+                    self.show_screen(cx.now, false);
                 }
             }
             BrainEvent::TurnDone { instance, turn, is_error, .. } => {
@@ -295,32 +302,45 @@ impl Core {
     /// The turn ended: the last clause is spoken and the reply closed.
     fn brain_done(&mut self, cx: &mut Cx<'_>, turn: TurnId, is_error: bool) {
         let rest = self.brain.live.as_mut().and_then(|live| live.cutter.finish());
-        self.show_screen(true);
+        // The reply first, as on each delta: it is what finds a stopped reply.
+        self.reply(cx, rest.into_iter().collect(), true);
+        self.show_screen(cx.now, true);
         let answered = self
             .brain
             .live
             .as_ref()
             .is_some_and(|live| live.speak.is_some() || live.on_hud || live.on_panel);
-        let mut clauses: Vec<String> = rest.into_iter().collect();
-        if is_error && !answered && clauses.is_empty() {
-            clauses.push(NO_ANSWER.to_owned());
+        if is_error && !answered {
+            self.reply(cx, vec![NO_ANSWER.to_owned()], true);
         }
-        self.reply(cx, clauses, true);
         self.brain.live = None;
         self.turns.thought(turn);
         self.spans.close_brain(turn);
     }
 
     /// Shows the reply's screen part, the Markdown after its `---hud---` line, on the HUD's
-    /// panel (BUILD.md section 2.3, "Turn output"): line by line while it streams, all of it at
-    /// the end (`all`). It replaces any panel shown before and any notice still to be spoken
-    /// about one. A stopped reply shows no more.
-    fn show_screen(&mut self, all: bool) {
+    /// panel (BUILD.md section 2.3, "Turn output"): its whole lines while it streams, at most
+    /// once every [`PANEL_EVERY_NS`], so a run of short lines does not resend the panel each
+    /// time, and all of it at the end (`all`). Its first lines replace any panel shown before
+    /// and any notice still to be spoken about one. A panel closed or taken by a deep answer
+    /// since stays so, and a stopped reply, like its speech, shows no more.
+    fn show_screen(&mut self, now: MonoTime, all: bool) {
         let Some(live) = self.brain.live.as_mut().filter(|live| !live.silenced) else { return };
+        if live.on_panel && !self.hud.shows_reply_of(live.turn) {
+            return;
+        }
+        let recent = live.panel_at.is_some_and(|at| now.0.saturating_sub(at.0) < PANEL_EVERY_NS);
+        if recent && !all {
+            return;
+        }
         let Some(text) = live.cutter.screen(all) else { return };
+        let first = !live.on_panel;
         live.on_panel = true;
-        self.hud.show_answer(text);
-        self.announcements.panel_notice(None);
+        live.panel_at = Some(now);
+        self.hud.show_reply_part(live.turn, text);
+        if first {
+            self.announcements.panel_notice(None);
+        }
     }
 
     /// Speaks clauses of the reply: the first starts its utterance, the rest are added to it.

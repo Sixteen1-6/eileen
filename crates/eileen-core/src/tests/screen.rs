@@ -1,12 +1,15 @@
 //! The part of a reply after its `---hud---` line, through `Core::step`: shown on the HUD's
 //! panel a whole line at a time and never spoken (BUILD.md section 2.3, "Turn output").
 
-use eileen_contracts::core_io::Input;
-use eileen_contracts::harness::BrainEvent;
-use eileen_contracts::hud::HudPanel;
+use eileen_contracts::core_io::{Input, UserInput};
+use eileen_contracts::harness::{BrainEvent, WorkerEvent};
+use eileen_contracts::hud::{HudInput, HudPanel};
+use eileen_contracts::ids::Untrusted;
 use eileen_contracts::jobs::Cost;
 
-use super::{Harness, ask_brain, delta, done, spoken};
+use super::jobs::worker_ready;
+use super::steering::start;
+use super::{Harness, ask_brain, brain_turn, delta, done, spoken};
 
 /// The Markdown on the HUD's panel, if any.
 fn panel(h: &Harness) -> Option<String> {
@@ -69,4 +72,58 @@ fn a_stopped_reply_adds_nothing_more_to_the_panel() {
     h.step(delta(turn, "| Amazon |\n"));
     h.step(done(turn));
     assert_eq!(panel(&h).as_deref(), Some("| Nile |"), "what was shown stays, and no more");
+}
+
+#[test]
+fn a_run_of_lines_changes_the_panel_at_most_ten_times_a_second() {
+    let mut h = Harness::new();
+    let turn = ask_brain(&mut h, "Eileen, list the rivers");
+    h.step(delta(turn, "Here.\n---hud---\n- Nile\n"));
+    let shown = h.hud_sent;
+    h.step(delta(turn, "- Amazon\n"));
+    assert_eq!(panel(&h).as_deref(), Some("- Nile"), "the next line waits");
+    assert_eq!(h.hud_sent, shown, "and nothing is resent for it");
+    h.wait(100);
+    h.step(delta(turn, "- Yangtze\n"));
+    assert_eq!(panel(&h).as_deref(), Some("- Nile\n- Amazon\n- Yangtze"), "a tenth of a second on");
+}
+
+#[test]
+fn a_deep_answer_or_a_close_takes_the_panel_from_a_streaming_reply() {
+    let mut h = Harness::new();
+    let (_, deep) = start(&mut h, "deep_answer", "the sky");
+    h.step(Input::Worker(deep, worker_ready()));
+    let turn = ask_brain(&mut h, "Eileen, why is the sky blue?");
+    h.step(delta(turn, "Rayleigh scattering.\n---hud---\n| a |\n"));
+    assert_eq!(panel(&h).as_deref(), Some("| a |"));
+    let summary = Untrusted::new("Deep result about the sky.".to_owned());
+    h.step(Input::Worker(
+        deep,
+        WorkerEvent::TurnDone { cost: Cost::default(), is_error: false, summary },
+    ));
+    assert_eq!(panel(&h).as_deref(), Some("Deep result about the sky."), "the deep answer lands");
+    h.wait(200);
+    h.step(delta(turn, "| b |\n"));
+    h.step(done(turn));
+    assert_eq!(panel(&h).as_deref(), Some("Deep result about the sky."), "and keeps the panel");
+    let turn = ask_brain(&mut h, "Eileen, which rivers are longest?");
+    h.step(delta(turn, "The Nile.\n---hud---\n| Nile |\n"));
+    assert_eq!(panel(&h).as_deref(), Some("| Nile |"), "a newer reply takes it");
+    let close = UserInput::Hud { input: HudInput::DismissPanel, physical: true };
+    h.step(Input::User(close));
+    assert_eq!(panel(&h), None, "closed");
+    h.wait(200);
+    h.step(delta(turn, "| Amazon |\n"));
+    h.step(done(turn));
+    assert_eq!(panel(&h), None, "and stays closed");
+}
+
+#[test]
+fn a_reply_answered_only_on_the_panel_is_not_asked_again() {
+    let mut h = Harness::new();
+    let turn = ask_brain(&mut h, "Eileen, show me the rivers");
+    h.step(delta(turn, "---hud---\n| Nile |\n"));
+    let (_, message) = brain_turn(&h.say("Eileen, and lakes")).expect("a new brain turn");
+    assert!(message.contains("[heard] Eileen, and lakes"), "{message}");
+    assert!(!message.contains("rivers"), "the answered request is not sent again: {message}");
 }
