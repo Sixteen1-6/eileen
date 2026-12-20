@@ -1,7 +1,7 @@
 //! Settings and configuration (BUILD.md section 3.3.11): the whole configuration as types, and
 //! the data of the settings flow (propose, check, confirm, apply, version, undo).
 //!
-//! Provisional: WP7 pins this module in its first pull request (BUILD.md section 3.3).
+//! Provisional: WP7 pins this module (BUILD.md section 3.3).
 //!
 //! The doc comments become the commented default file. Every section defaults when it is
 //! missing, so a config file names only what it changes. `eileen-config` holds the registry of

@@ -340,11 +340,16 @@ Every pull request also meets the rules section 6.1 sets for every package.
   dispatcher that takes nothing for 30 s. `--pipe` is the pipe's bare name, as `PipeConn::connect`
   takes it; a path is refused at the start. Tests run over in-memory streams on every OS, and on
   Windows and Linux the binary runs against a real pipe served once by a program named `eileen` and
-  once by another. Still open for item 10: the harness sets no `EILEEN_CORE_PID` yet (WP3), the
+  once by another. Still open for item 10: the
   brain's environment on Linux lacks the `XDG_RUNTIME_DIR` its shim finds the socket by (WP10),
   `--role session` and `--notify`, a log file (the shim may not name the data folder, so it logs to
   stderr), the `_meta` of the first call, the catalogue of `ToolSpec`s, the held `approve`, and the
   wiring in `eileen-cli`.
+- `wp2/result-budgets` (feature, item 10's pinning): `ToolSpec` gains `budget`, a `ResultBudget`
+  of 1 to 20,000 tokens with the one count of a text's tokens that handlers and the backstop
+  share, and `tools/brain` the output schema of `jobs_dispatch`. `tools` and `tools/brain` are
+  pinned, so a change to either is an amendment from here on, and the provisional line reads
+  `<owner> pins this module`. The backstop and the catalogue follow in `wp2/tool-catalogue`.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (#178, merged).
@@ -376,8 +381,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
       with the `SessionEndpoints` implementation in `eileen-cli`.
 
   WP3's #159 (`ClaudeWorker`, merged) spawns sessions with no job key and refuses a memory
-  limit; its key, limit and the core's process id follow `wp2/supervisor-callers` in a WP3 pull
-  request.
+  limit; its key and limit follow `wp2/supervisor-callers` in a WP3 pull request, and the core's
+  process id came with `wp3/core-pid`.
 - `wp2/input-tap` (feature, W2) completes acceptance 16. `Driver::record_inputs` attaches the
   flight recorder's in-memory lane. The driver puts each stamped `InputRecord` there just before
   stepping the core, including timers and the input of a step that panics. The caller chooses
@@ -749,9 +754,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - `Cargo.lock` holds three `getrandom` versions. 0.3.4 arrives only as a build dependency of
   `zip` 2.6.1 on Windows, while 0.4.3 is already in every binary through `ulid`'s `rand`, so
   the token pin is 0.4.3.
-- The six provisional modules WP2 owns each carry the doc line "Provisional: WP2 pins this
+- The six provisional modules WP2 owned each carried the doc line "Provisional: WP2 pins this
   module in its first pull request", whose wording `eileen-contracts`' `it::modules` test
-  checks. Section 3.3 now pins each with its first producer, so `wp2/dispatcher` rewords the
+  checks. Section 3.3 pins each with its first producer, so `wp2/result-budgets` reworded the
   line, the test, the `modules.toml` header and the crate doc to `<owner> pins this module`,
   with WP0 reviewing, and each later pinning pull request removes its module's line.
 - The brain's settings file carries a blocking `PreToolUse` hook with no matcher, so every
@@ -938,6 +943,27 @@ Every pull request also meets the rules section 6.1 sets for every package.
     An amendment to section 2.1's line follows.
   - **Limits.** A first choice, not measured: 10 s for a list or a call to wait, 64 waiting, 32 sent
     (what the dispatcher takes from one connection), and 30 s past the time a tool declares.
+- A tool's result budget (`wp2/result-budgets`), after reading how three projects keep a tool
+  result from flooding the model:
+  - **Read.** Codex's
+    [output-truncation](https://github.com/openai/codex/blob/b2dc2010bb93944f34e71fba130861423eb08ebd/codex-rs/utils/output-truncation/src/lib.rs)
+    (Apache-2.0), FastMCP's
+    [response limiter](https://github.com/PrefectHQ/fastmcp/blob/c1226f866c93288b7df4188db106719e0c350468/fastmcp_slim/fastmcp/server/middleware/response_limiting.py)
+    (Apache-2.0) and GitHub's MCP server's
+    [tool inventory](https://github.com/github/github-mcp-server/blob/eb47a99ddb866ca2b8a162920e6bda9521f33ebb/pkg/inventory/server_tool.go)
+    (MIT). No code was copied.
+  - **What they do.** Codex and FastMCP apply one limit to every tool and cut the text to fit,
+    Codex out of the middle and FastMCP at the end, with a line saying so. GitHub's server keeps
+    each tool's definition beside its handler and has no limit.
+  - **Better here.** The limit is part of each tool's own declaration, so a short answer to the
+    brain and a window's tree are not held to the same number, and the model is never given half
+    a JSON document. The handler, which knows what matters, leaves things out and says what; a
+    result still over the limit is a bug and becomes an error that names the tool.
+  - **The count.** Codex takes four bytes for a token, which prose allows and JSON full of ids
+    does not. This one counts two ASCII characters to a token and one for every other character,
+    so it is never much under, and N tokens are at most 2 N characters. One number then holds both
+    of Claude Code's limits. The price is that 1,500 tokens of plain prose is nearer 750, to be
+    tuned from traces like the starting values.
 - The shim's check of the pipe's server (`wp2/shim-pipe`), after reading how three projects check it:
   - **Read.** Tailscale's
     ([pipe_windows.go](https://github.com/tailscale/tailscale/blob/b4e3a5299c6f1716fbe2a5bd3c43f90fe53d97ce/safesocket/pipe_windows.go),

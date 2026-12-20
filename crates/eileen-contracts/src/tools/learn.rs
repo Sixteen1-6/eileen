@@ -1,6 +1,6 @@
 //! The librarian's toolset (`learn`): arguments only; the results are the learn module's types.
 //!
-//! Provisional: WP7 pins this module in its first pull request (BUILD.md section 3.3).
+//! Provisional: WP7 pins this module (BUILD.md section 3.3).
 
 use std::collections::BTreeMap;
 
