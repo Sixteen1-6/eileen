@@ -10,7 +10,10 @@
 //!   reaches the core, a recording or the next process of the session.
 //! - `open` runs before each spawn with the role [`shim_role`] gives the spec, the role the
 //!   shim's hello names, and only once the spec is checked to be for that kind of process: a
-//!   brain spec never opens as a worker, nor a worker's spec as a brain instance.
+//!   brain spec never opens as a worker, nor a worker's spec as a brain instance. It also gets
+//!   the session's [`SessionGrounds`], which the caller builds with
+//!   [`session_grounds`](super::session_grounds) from the same rules as the session's files,
+//!   so the registry places a path against the folder and environment the process starts with.
 //! - A refused `open` spawns nothing and closes nothing, since the `ws_` id may belong to a live
 //!   process whose endpoints the registry holds ([`EndpointError::AlreadyOpen`]).
 //! - After a successful `open`, `close` runs once that process has ended, on every path: a
@@ -36,20 +39,58 @@ use eileen_trace::names;
 use super::shim_role;
 use crate::{DriverError, WorkerDriver, WorkerSession};
 
+/// What one session's path arguments are placed against (section 2.12's path classes), as only
+/// the harness knows it, since it builds the process's working folder, environment and
+/// worktree. The run-wide folders (Eileen's data folder, the toolchains, credential stores and
+/// browser profiles) are not here: `eileen-cli` reads them once at start and adds them when it
+/// registers the session.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct SessionGrounds {
+    /// The folder the process starts in: a full path, a relative spec `cwd` placed under the
+    /// data folder as the session's files place it.
+    pub cwd: String,
+    /// The environment the process gets, without its two tokens, which the registry keeps
+    /// already. Names as the host spells them.
+    pub env: Vec<(String, String)>,
+    /// The job's repository or worktree and its scratch folder (`run\<session>\cwd`).
+    pub job_folders: Vec<String>,
+    /// The job's temporary folders.
+    pub job_temp: Vec<String>,
+    /// The job repository's git and common directories, which a worktree keeps elsewhere.
+    pub git_dirs: Vec<String>,
+    /// The session's learned-skill snapshot (`run\<session>\plugin`).
+    pub snapshot: Option<String>,
+}
+
+/// Shows how much it holds, and no path or value, which can name the user.
+impl std::fmt::Debug for SessionGrounds {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionGrounds")
+            .field("env", &self.env.len())
+            .field("job_folders", &self.job_folders.len())
+            .field("job_temp", &self.job_temp.len())
+            .field("git_dirs", &self.git_dirs.len())
+            .field("snapshot", &self.snapshot.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 /// Where every Claude session the harness starts gets its endpoints: a worker's, whose core
 /// `SessionSpec` leaves them empty, and each brain instance's, which has no core spec.
 /// `eileen-cli` implements it over the runtime's session registry, since only the composition
 /// root sees both crates (sections 3.1 and 3.3.15).
 pub trait SessionEndpoints: Send + Sync {
-    /// Before each spawn, with the role [`shim_role`] gives the session's spec: mints its hook
-    /// and shim tokens and registers them, with its `ws_` id and role, with the loopback
-    /// endpoint and the dispatcher, all or nothing. Returns the hook endpoint (the loopback
-    /// port, the path `v1/hooks/claude/<ws_id>`, the hook token) and the shim endpoint (the
-    /// runtime's one dispatcher pipe, the shim token). Opens no pipe.
+    /// Before each spawn, with the role [`shim_role`] gives the session's spec and the grounds
+    /// the harness built for it: mints its hook and shim tokens and registers them, with its
+    /// `ws_` id, role and grounds, with the loopback endpoint and the dispatcher, all or
+    /// nothing. Returns the hook endpoint (the loopback port, the path
+    /// `v1/hooks/claude/<ws_id>`, the hook token) and the shim endpoint (the runtime's one
+    /// dispatcher pipe, the shim token). Opens no pipe.
     fn open(
         &self,
         session: WorkerSessionId,
         role: ShimRole,
+        grounds: &SessionGrounds,
     ) -> Result<(HookEndpoint, ShimEndpoint), EndpointError>;
 
     /// After every end of a process whose `open` succeeded: a failed spawn or readiness check,
@@ -124,7 +165,7 @@ pub enum WorkerEnd {
 }
 
 /// Runs the worker session in `spec`, a worker's or the librarian's, from its first start to
-/// its last end. For each process it opens the session's endpoints, starts a driver from
+/// its last end. For each process it opens the session's endpoints with `grounds`, starts a driver from
 /// `new_driver` with them filled into a copy of `spec`, and hands the started session to
 /// `run`, which drives it until it ends or the core recycles it. The driver is dropped and the
 /// endpoints closed after every end, and when this future is dropped.
@@ -133,6 +174,7 @@ pub enum WorkerEnd {
 pub async fn run_worker<E, D>(
     endpoints: &E,
     spec: &SessionSpec,
+    grounds: &SessionGrounds,
     mut new_driver: impl FnMut() -> D,
     mut run: impl AsyncFnMut(&mut D, WorkerSession) -> WorkerEnd,
 ) -> Result<Option<i32>, StartError>
@@ -146,7 +188,7 @@ where
         return Err(not_opened(session, StartError::SpecKind));
     }
     loop {
-        let launch = open(endpoints, spec, role)?;
+        let launch = open(endpoints, spec, role, grounds)?;
         // Declared before the driver, so the driver is dropped first on every path.
         let _opened = Opened { endpoints, session };
         let mut driver = new_driver();
@@ -164,7 +206,7 @@ where
 }
 
 /// Runs one brain instance, whose session the harness built in `spec` with a `ws_` id of its
-/// own. It opens the session's endpoints, then `spawn` starts the process with them filled
+/// own. It opens the session's endpoints with `grounds`, then `spawn` starts the process with them filled
 /// into a copy of `spec` and drives it until it ends, giving its exit code. The endpoints are
 /// closed after the process ends, and when this future is dropped, after the process is.
 ///
@@ -172,6 +214,7 @@ where
 pub async fn run_brain<E>(
     endpoints: &E,
     spec: &SessionSpec,
+    grounds: &SessionGrounds,
     spawn: impl AsyncFnOnce(SessionSpec) -> Result<Option<i32>, DriverError>,
 ) -> Result<Option<i32>, StartError>
 where
@@ -182,18 +225,23 @@ where
     if role != ShimRole::Brain {
         return Err(not_opened(session, StartError::SpecKind));
     }
-    let launch = open(endpoints, spec, role)?;
+    let launch = open(endpoints, spec, role, grounds)?;
     let _opened = Opened { endpoints, session };
     Ok(spawn(launch).await?)
 }
 
 /// Opens the session's endpoints and fills them into a copy of `spec` for one spawn. A refusal
 /// is logged.
-fn open<E>(endpoints: &E, spec: &SessionSpec, role: ShimRole) -> Result<SessionSpec, StartError>
+fn open<E>(
+    endpoints: &E,
+    spec: &SessionSpec,
+    role: ShimRole,
+    grounds: &SessionGrounds,
+) -> Result<SessionSpec, StartError>
 where
     E: SessionEndpoints + ?Sized,
 {
-    match endpoints.open(spec.session, role) {
+    match endpoints.open(spec.session, role, grounds) {
         Ok((hook_endpoint, shim)) => Ok(SessionSpec { hook_endpoint, shim, ..spec.clone() }),
         Err(error) => Err(not_opened(spec.session, error.into())),
     }

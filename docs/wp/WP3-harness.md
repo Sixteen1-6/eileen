@@ -665,6 +665,29 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `wp2/s1-live`. While a process is still starting, each merged utterance queues an interrupt
   and a turn, so about eight of them in a cold start fill its channel of 16 and stop the start;
   a queued interrupt with no turn running could be dropped instead.
+- `wp3/session-grounds` (after the amendment `amend/session-grounds`): `SessionEndpoints::open`
+  takes the session's `SessionGrounds`, which `session::session_grounds` builds from the same
+  rules as its files: the working folder they start the process in, the environment by its
+  policy before the session's own variables (so no token is kept twice), the job's folders (the
+  working folder and a worktree's folder, once) and the learned-skill snapshot, the first
+  plugin folder when the spec carries its manifest. The component builds them for each worker session and each
+  brain instance; `run_worker` and `run_brain` pass them to every `open`, a recycled process's
+  too. Built before `open`, they cannot fail: a path that is not UTF-8 or not full is kept as
+  it is, which `session_files` refuses before any spawn and the classifier reads as `Unknown`.
+  Prior art read: OpenAI Codex's permission profiles (`codex-rs/protocol/src/permissions.rs`,
+  commit b758c4ec54, Apache-2.0), whose sandbox keeps the writable roots symbolic and resolves
+  them against the turn's working folder at each check. Nothing was copied. Eileen hands the
+  concrete folders over once, from the code that builds the process, so the classifier stays
+  pure and no second copy of the folder and environment rules can drift. Tests:
+  `session::tests::grounds::the_grounds_hold_the_folders_and_environment_the_files_start_with_and_no_token`,
+  `session::tests::grounds::the_grounds_of_a_relative_folder_lie_under_the_data_folder_with_the_snapshot_named`,
+  `session::endpoints::tests::recycle_closes_before_reopening_the_same_worker_with_fresh_tokens`
+  (both processes open with the same grounds) and
+  `eileen-stub-harness::it::component::a_worker_opens_with_the_folder_and_environment_its_process_starts_with`.
+  Not here: a temporary folder of the session's own (a worker gets the user's `TEMP`, so a path
+  there is `Elsewhere` and asked), and a worktree's git and common directories, which section
+  2.12 finds by reading its `.git` file and `commondir` when the job starts, once the driver
+  makes worktrees (it refuses a worktree spec today).
 ## Surprises
 
 - CLI 2.1.316 writes nothing on stdout, not even `system/init`, until the first user line

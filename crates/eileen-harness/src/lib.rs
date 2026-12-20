@@ -63,8 +63,9 @@
 //!   takes the id from its first `system/init` and kills the process there, and
 //!   `run/models.json` counts only for the CLI version it was written under
 //!   (`models::tests`, `eileen-stub-harness::it::models`).
-//! - A session's endpoints are opened before each spawn with the role `shim_role` gives, into
-//!   a copy of its spec; a refused `open` spawns and closes nothing, and `close` follows every
+//! - A session's endpoints are opened before each spawn with the role `shim_role` gives and the
+//!   grounds `session::session_grounds` builds from the same rules as its files, into a copy of
+//!   its spec; a refused `open` spawns and closes nothing, and `close` follows every
 //!   end of a process whose `open` succeeded (`session::endpoints` and its tests). The
 //!   component runs each worker session the core starts on a task of its own and gives the
 //!   core one `Exited` for each session it starts or refuses: a cancel ends a session still
@@ -248,7 +249,7 @@ use eileen_contracts::core_io::EffectFamily;
 use eileen_contracts::jobs::Route;
 use eileen_contracts::ports::{Component, IdleComponent};
 use eileen_trace::Redactor;
-pub use session::endpoints::{EndpointError, SessionEndpoints};
+pub use session::endpoints::{EndpointError, SessionEndpoints, SessionGrounds};
 pub use worker::{
     AcpWorker, AnyWorker, ClaudeWorker, CodexWorker, WorkerDriver, WorkerSession, worker_for,
 };

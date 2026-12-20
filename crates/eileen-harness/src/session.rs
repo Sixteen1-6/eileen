@@ -43,6 +43,7 @@ pub use self::env::{
     BRAIN_ALLOWLIST, HostEnv, PASS_THROUGH, SessionEnv, is_denylisted, mcp_tool_timeout_ms,
 };
 pub(crate) use self::env::{probe_env, worker_env};
+use self::endpoints::SessionGrounds;
 use crate::models::is_full_id;
 use crate::{HarnessConfig, SUBAGENT_TOOLS};
 
@@ -216,8 +217,7 @@ pub fn session_files(
     let mcp_path = run_dir.join(MCP_FILE);
     let settings_text = path_text(&settings_path, "settings file")?;
     let mcp_text = path_text(&mcp_path, "MCP config")?;
-    // `join` keeps an absolute `cwd` as it is and puts a relative one under the data folder.
-    let cwd = cfg.data_dir.join(&spec.cwd);
+    let cwd = working_folder(spec, cfg);
     path_text(&cwd, "working folder")?;
     let plugin_dirs = spec
         .plugin_dirs
@@ -236,6 +236,38 @@ pub fn session_files(
         settings_path,
         mcp_path,
     })
+}
+
+/// The folder the session's process starts in. `join` keeps an absolute `cwd` as it is and puts
+/// a relative one under the data folder.
+fn working_folder(spec: &SessionSpec, cfg: &HarnessConfig) -> PathBuf {
+    cfg.data_dir.join(&spec.cwd)
+}
+
+/// What the registry places the session's path arguments against (section 2.12's path
+/// classes), from the same rules [`session_files`] builds the process with: its working folder,
+/// its environment without its two tokens, and its job's folders. Built before `open`, so it
+/// holds no token. A path that is not UTF-8 is kept lossily and a relative one as
+/// it is: [`session_files`] refuses both before any spawn, and the classifier reads a path that
+/// is not a full one as `Unknown`.
+///
+/// Not here yet: a temporary folder of the session's own (a worker gets the user's `TEMP`, so a
+/// path there is `Elsewhere`), and a worktree's git and common directories, which section 2.12
+/// finds by reading its `.git` file and `commondir` when the job starts, once the driver makes
+/// worktrees (it refuses a worktree spec today).
+#[must_use]
+pub fn session_grounds(spec: &SessionSpec, cfg: &HarnessConfig) -> SessionGrounds {
+    let cwd = working_folder(spec, cfg).to_string_lossy().into_owned();
+    let env = env::grounds_env(spec, cfg, &cfg.host);
+    let mut job_folders = vec![cwd.clone()];
+    if let Some(worktree) = &spec.worktree
+        && *worktree.path.get() != cwd
+    {
+        job_folders.push(worktree.path.get().clone());
+    }
+    // The session's learned-skill snapshot is its first plugin folder (`SessionSpec::plugin_dirs`).
+    let snapshot = spec.snapshot.as_ref().and_then(|_| spec.plugin_dirs.first()).cloned();
+    SessionGrounds { cwd, env, job_folders, job_temp: Vec::new(), git_dirs: Vec::new(), snapshot }
 }
 
 /// Whether `spec` is the brain's session: the one with the brain's toolset.

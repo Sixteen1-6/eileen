@@ -58,7 +58,7 @@ const HOOK_TOKEN: &str = "hook-token-for-the-stub";
 const USER_PATH: &str = if cfg!(windows) { r"C:\eileen-test\bin" } else { "/eileen-test/bin" };
 
 /// Variables the user's environment holds that the worker denylist removes (section 2.12).
-const DENIED: [(&str, &str); 6] = [
+pub(super) const DENIED: [(&str, &str); 6] = [
     ("ANTHROPIC_API_KEY", "not-a-real-key"),
     ("CLAUDE_CONFIG_DIR", "/nowhere/claude-config"),
     ("GH_TOKEN", "not-a-real-token"),

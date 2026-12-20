@@ -15,7 +15,9 @@ use eileen_contracts::ids::WorkerSessionId;
 use eileen_contracts::ids::{Envelope, MonoTime, SessionId, TraceCtx, TurnId, WallTime};
 use eileen_contracts::jobs::{Route, TurnAuthority};
 use eileen_contracts::ports::{ComponentCtx, ComponentError};
-use eileen_harness::{BrainModel, BrainSetup, EndpointError, SessionEndpoints, component};
+use eileen_harness::{
+    BrainModel, BrainSetup, EndpointError, SessionEndpoints, SessionGrounds, component,
+};
 use eileen_trace::Redactor;
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinHandle;
@@ -62,6 +64,7 @@ impl SessionEndpoints for Endpoints {
         &self,
         session: WorkerSessionId,
         role: ShimRole,
+        _grounds: &SessionGrounds,
     ) -> Result<(HookEndpoint, ShimEndpoint), EndpointError> {
         assert_eq!(role, ShimRole::Brain, "a brain instance opens as the brain");
         let n = self.number(session);
