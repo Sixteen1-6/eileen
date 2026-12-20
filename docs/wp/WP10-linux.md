@@ -1029,7 +1029,7 @@ is WP10's work; each item says what it changes for WP10's files or plans:
   against a Linux working folder `/home/<user>/x` is `None`, so `Unknown`) and joins a relative
   one to the folder with `\`, and `place_one` applies `path_allow_listed` to the written path,
   after `full_path` and before `final_path`, so no Linux path reaches the probe's walk;
-  `expand` looks a variable up by its upper-case name, Windows' rule. Three more read Windows'
+  `expand` looks a variable up by its upper-case name, Windows' rule. Four more read Windows'
   grammar on `main` at 5a1a72e5, so a Linux path that passed those would still be `Unknown`:
   `joined` (`place.rs:400`) writes a final path back with `\` before each missing part
   (`/home/u/job` with `new` missing reads `/home/u/job\new`), `git_dir_above` (`:414`) fails for
