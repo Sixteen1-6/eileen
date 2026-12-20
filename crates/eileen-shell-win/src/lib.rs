@@ -1,13 +1,18 @@
 //! Eileen's shell on Windows (BUILD.md sections 2.1, 2.5, 2.12 and 3.4): `eileen-platform`'s
 //! `ShellHost` (the tray with its data-driven menu, global hotkeys, Raw Input for the dictation
 //! key and physical activity, toasts, the Run entry, power requests, the session lock),
-//! `SystemMemory`, `MachineIdentity` and `SecretStore`, and the shell `component`. A stub until
-//! WP2 builds it: every call answers `PlatformError::Unavailable`.
+//! `SystemMemory`, `MachineIdentity`, `SecretStore` and `PathProbe`, and the shell `component`.
+//! `PathProbe` is built; the rest is a stub until WP2 builds it, and every call of it answers
+//! `PlatformError::Unavailable`.
 //!
 //! # Owns
 //!
-//! - `WinShell`, `WinSystemMemory`, `WinMachineIdentity` and `WinSecretStore`, the
-//!   Windows implementations of those traits; from WP0 phase B, `MachineProbe` too.
+//! - `WinShell`, `WinSystemMemory`, `WinMachineIdentity`, `WinSecretStore` and
+//!   `WinPathProbe`, the Windows implementations of those traits; from WP0 phase B,
+//!   `MachineProbe` too. The path probe reads full paths, final paths by its own link walk,
+//!   hard-link names, short names and this machine's shares (section 2.12, decision D86);
+//!   shortcut targets and file handlers answer `PlatformError::Unavailable` until the shell's
+//!   COM thread exists.
 //! - The shell `component`, which shows toasts and runs the tray and hotkeys on the core's
 //!   shell thread.
 //! - The Start menu shortcut with the `AppUserModelID`, and the `HKCU` Run entry.
@@ -25,6 +30,11 @@
 //! - The Raw Input module stores no key code but the dictation key, and for the approve, deny
 //!   and unmute chords only a "came from a device" flag; never a pointer position (check 25).
 //! - Its native libraries appear only under its Windows target table (section 4.1, check 15).
+//! - `WinPathProbe` opens only paths on section 2.12's allow-list, and walks a path one
+//!   component at a time without following links, checking each link's target before it goes
+//!   on, so a link to a UNC path or a pipe is refused unopened (unit test
+//!   `paths::tests::a_junction_to_a_share_or_a_pipe_is_refused_unopened`). Naming a share
+//!   never contacts its host (`paths::tests::a_host_is_this_machine_only_by_loopback_or_its_own_names`).
 //! - The stub answers `PlatformError::Unavailable` and takes toasts (unit test
 //!   `tests::the_stub_shell_answers_unavailable_and_takes_toasts`, run on Windows).
 //!
@@ -32,8 +42,8 @@
 //!
 //! - Called by `eileen-cli` (under its Windows target table), the composition root.
 //! - May depend on `eileen-platform`, `eileen-contracts`, `eileen-stdx` and `eileen-trace`, and
-//!   on `keyring-core`, `windows-native-keyring-store`, `tray-icon`, `global-hotkey` and
-//!   `tauri-winrt-notification`.
+//!   on `windows`, `keyring-core`, `windows-native-keyring-store`, `tray-icon`, `global-hotkey`
+//!   and `tauri-winrt-notification`.
 //! - Must not depend on `eileen-cli` or `eileen-runtime`, another `-win` crate, `eileen-rt` or
 //!   rmcp, nor know vendor CLI flags (section 3.1); nor on a native library that section 4.1
 //!   keeps for other crates, such as `cpal` or `ort` (check 15).
@@ -42,13 +52,22 @@
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-shell-win`.
-//! - Layers: the few tray and hotkey tests in the `desktop` group under `desktop.lock`, and
-//!   `owner_pc::` tests of the machine id.
+//! - Layers: the few tray and hotkey tests in the `desktop` group under `desktop.lock`,
+//!   `owner_pc::` tests of the machine id, and the path probe's tests over files, folders and
+//!   junctions it makes in a scratch folder (junctions need no privilege; symbolic links do,
+//!   so their reparse data is tested as bytes).
 //! - A bug here starts as a hotkey another app took, or an unmute from a synthetic click.
 //!
 //! # Traps
 //!
 //! - The raw `MachineGuid` never reaches a file: only its hash with the install id does.
+//! - A link changed between the path probe's walk and its last open can still lead that open
+//!   off the allow-list (BUILD.md section 7), and so can a drive letter redefined between its
+//!   check and its open; `link_names` and `short_path` take only a path the walk finds
+//!   unchanged, so the same races are their only way off it.
+//! - The path probe checks its deadline between Win32 calls; one call that blocks (a stuck
+//!   filter driver, the share query) runs past it on the runtime's blocking pool, which stops
+//!   waiting for it.
 //!
 //! # Logs and tracing
 //!
@@ -60,6 +79,10 @@
 
 #![cfg(windows)]
 
+#[expect(unsafe_code, reason = "the Win32 calls behind the path probe")]
+mod ffi;
+mod paths;
+
 use eileen_contracts::core_io::{EffectFamily, Toast};
 use eileen_contracts::jobs::MemoryPressure;
 use eileen_contracts::ports::{Component, IdleComponent};
@@ -67,6 +90,7 @@ use eileen_platform::{
     MachineIdentity, PlatformError, PowerRequest, SecretStore, SecretString, ShellHost,
     ShellInputEvent, Subscription, SystemMemory, TrayState, VirtualKey,
 };
+pub use paths::WinPathProbe;
 
 /// What every stub call answers.
 const NOT_BUILT: PlatformError = PlatformError::Unavailable { what: "the Windows shell" };

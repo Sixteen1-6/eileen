@@ -656,6 +656,41 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `sessions::tests::a_closed_session_s_tokens_open_nothing_and_it_can_open_again`. Still open:
   building each session's `Grounds` from its spec in `eileen-cli` (with `wp2/s1-live`), and
   `WinPathProbe` (W1 order item 5b), without which no Windows build can place a path.
+- `wp2/path-probe-win` (feature, W1 order item 5b): `WinPathProbe` in `eileen-shell-win`,
+  the first unsafe code there, in its private `ffi` module. Each call that opens a file takes
+  the path's full path again and checks the allow-list on it (a `\\?\` or `\??\` path as
+  written, so `GetFullPathNameW` never reads `\??\` as driveless), then opens under `\\?\` so
+  no component gets Win32's DOS device or trailing-dot rules. A drive letter or volume name
+  is entered only when `QueryDosDeviceW` says it names a local disk volume
+  (`\Device\HarddiskVolumeN`): it is a name in the user's own device map, which any process
+  of the user can point at a share or the pipe file system without privilege, so a mapped
+  network drive is refused unopened and a substituted drive is followed like a junction.
+  `final_path` walks from the root one component at a time with `FILE_FLAG_OPEN_REPARSE_POINT`, reads each symbolic
+  link's or junction's target with `FSCTL_GET_REPARSE_POINT`, refuses a target off the
+  allow-list, an absolute target not under `\??\` and any other name-surrogate reparse
+  point, and goes on along the target
+  (a relative target applied as Windows applies it, `..` leaving a folder); at most 63 links
+  and 1,024 opens a walk. Only then does it open the deepest existing part for
+  `GetFinalPathNameByHandleW`. `link_names` and `short_path`, whose Win32 calls follow
+  links, take only a path the walk finds unchanged, with no link, substituted drive or
+  missing part. `link_names` reads `FindFirstFileNameW` names (at most 64)
+  when the link count is above one, a folder answering its one name; `share` reads this
+  machine's names once and a share's type with `NetShareGetInfo` at level 1, which answers
+  for one share what section 3.4's `NetShareEnum` would; a loopback address counts in every
+  form Windows reads one (`127.1`, `0x7f.1`, `[::1]`, `0--1.ipv6-literal.net`). Deadlines are
+  kept on the probe's clock between opens. `shortcut_target` and `handler` answer
+  `Unavailable`, so a `.lnk` path stays `Unknown`, until the shell's COM thread exists.
+  Tests over files, folders, hard links and junctions in a scratch folder, Windows only:
+  `paths::tests::a_junction_is_walked_to_its_target`,
+  `a_junction_to_a_share_or_a_pipe_is_refused_unopened`,
+  `a_junction_that_leads_to_itself_is_refused`, `a_file_with_two_names_answers_both`,
+  `a_drive_letter_is_entered_only_when_it_names_a_local_volume` and thirteen others. Still
+  open: the COM thread with `shortcut_target` and `handler`; acceptance 10's tests in
+  `eileen-cli` over the runtime and this probe together; and fuzz targets for the probe's
+  parsers of reparse data and host names, which need them moved out of the Windows-only crate
+  to run under cargo-fuzz on Linux. Proposed for an amendment of section 2.12: the allow-list
+  admits a drive path only when its drive names a local volume, which is what the probe now
+  does and what keeps a mapped drive from starting an SMB connection.
 
 ## Surprises
 
