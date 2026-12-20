@@ -3878,7 +3878,9 @@ Measured so far, each where it is recorded:
   started twice in each run, the CLI's own MCP log saying that it respawns, "pinned legacy", a
   stdio server that closes before `initialize`; the one that answered was started once, the
   CLI's `init` message listed it as `connected`, and it was still in the CLI's session when it
-  had listed the tools. So the CLI passes its servers the environment it has, with variables of
+  had listed the tools. A control run, the `env -i` set with a brain's flags and the config
+  starting the script through `setsid`, gave each start a session and process group of its own
+  (its own PID) under the same parent, so the probe tells a server that left apart. So the CLI passes its servers the environment it has, with variables of
   its own (12 more under each `env -i` set, 9 under the shell's; names not logged), not a
   default set: a worker, whose environment keeps `XDG_RUNTIME_DIR`, passes it to its shim,
   which then needs no fallback to `/run/user/<uid>` (`wp10/ipc-runtime-dir-fallback`) wherever
