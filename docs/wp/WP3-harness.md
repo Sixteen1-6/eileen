@@ -176,7 +176,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   10 s timeout, the `PermissionRequest` tripwire, and the seven bus hooks at 5 s each, every
   one sending `Bearer $EILEEN_HOOK_TOKEN` and `$EILEEN_SESSION_ID` through `allowedEnvVars`.
   The MCP config starts `eileen-shim` with the session's pipe and role and names its token as
-  `${EILEEN_SHIM_TOKEN}`; approved third-party servers follow with Eileen's tokens blanked,
+  `${EILEEN_SHIM_TOKEN}` and, since `wp3/core-pid`, the core's process id as
+  `${EILEEN_CORE_PID}`, which the shim checks the pipe's server against; approved third-party servers follow with Eileen's tokens blanked,
   and each one's rung comes back beside the files from `mcp.servers.<app>.rung`. A server
   whose app has no entry there, or whose entry does not list the session's job kind, is
   refused, and so is any third-party server on the brain. Every session gets

@@ -17,7 +17,8 @@
 //!   mcp__eileen__approve`, the route WP3's approval contract test picked.
 //! - The hook and shim tokens travel only in the environment: the settings file names them as
 //!   `$EILEEN_HOOK_TOKEN` through `allowedEnvVars`, and the MCP config as
-//!   `${EILEEN_SHIM_TOKEN}`, so neither file holds a secret.
+//!   `${EILEEN_SHIM_TOKEN}`, so neither file holds a secret. The core's process id, which the
+//!   shim checks the pipe's server against, travels as `${EILEEN_CORE_PID}` the same way.
 //! - Vendor memory and file checkpointing are off in every session (D77), through the
 //!   environment and the settings file both.
 //! - No path the harness generates or passes lies under a `.claude` folder, and every path it
@@ -456,7 +457,12 @@ fn mcp_config(
     eileen.insert("args".to_owned(), json!(args));
     eileen.insert(
         "env".to_owned(),
-        json!({ (env::SHIM_TOKEN): format!("${{{}}}", env::SHIM_TOKEN) }),
+        Value::Object(
+            [env::SHIM_TOKEN, env::CORE_PID]
+                .map(|name| (name.to_owned(), json!(format!("${{{name}}}"))))
+                .into_iter()
+                .collect(),
+        ),
     );
     if is_brain(spec) {
         // Tool search must never hide the brain's tools behind a search step (section 3.3.8).

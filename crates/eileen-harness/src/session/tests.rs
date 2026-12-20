@@ -35,7 +35,7 @@ const HOOK_TOKEN: &str = "hook-token-c0ffee-0123456789";
 const SHIM_TOKEN: &str = "shim-token-decaf-9876543210";
 
 /// The variables Eileen sets in every session, whatever the user's environment held.
-pub(super) const SESSION_VARS: [&str; 11] = [
+pub(super) const SESSION_VARS: [&str; 12] = [
     "ENABLE_CLAUDEAI_MCP_SERVERS",
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
     "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING",
@@ -45,6 +45,7 @@ pub(super) const SESSION_VARS: [&str; 11] = [
     "EILEEN_SESSION_ID",
     "EILEEN_HOOK_TOKEN",
     "EILEEN_SHIM_TOKEN",
+    "EILEEN_CORE_PID",
     "MCP_TOOL_TIMEOUT",
     "TRACEPARENT",
 ];
@@ -552,6 +553,9 @@ fn no_token_appears_in_either_file_or_the_command_line() {
         assert_eq!(files.env.get("EILEEN_SHIM_TOKEN"), Some(SHIM_TOKEN), "{kind}: shim token");
         assert!(settings.contains("Bearer $EILEEN_HOOK_TOKEN"), "{kind}: interpolated");
         assert!(mcp.contains("${EILEEN_SHIM_TOKEN}"), "{kind}: interpolated by the CLI");
+        let core = std::process::id().to_string();
+        assert_eq!(files.env.get("EILEEN_CORE_PID"), Some(core.as_str()), "{kind}: this process");
+        assert!(mcp.contains("${EILEEN_CORE_PID}"), "{kind}: interpolated by the CLI");
         let debug = format!("{files:?}");
         assert!(!debug.contains(HOOK_TOKEN) && !debug.contains(SHIM_TOKEN), "{kind}: Debug");
     }
