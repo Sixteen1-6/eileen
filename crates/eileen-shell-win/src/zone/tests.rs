@@ -1,3 +1,5 @@
+use std::cmp::Ordering;
+
 use eileen_contracts::ids::{Date, WallTime};
 
 use super::{
@@ -213,13 +215,12 @@ fn a_change_dated_midnight_on_january_1_holds_from_the_years_first_instant() {
         daylight_bias_min: -30,
     };
     let zone = offsets(2007, &ZoneNow::default(), |year| {
-        Ok(if year == 2007 {
-            in_2007
-        } else if year > 2007 {
-            fixed(270)
-        } else {
-            fixed(240)
+        Ok(match year.cmp(&2007) {
+            Ordering::Less => fixed(240),
+            Ordering::Equal => in_2007,
+            Ordering::Greater => fixed(270),
         })
+    })
     })
     .expect("the rules read");
     assert_eq!(zone.initial_min, -240, "UTC-4 through the new year");

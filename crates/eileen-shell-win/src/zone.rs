@@ -283,7 +283,7 @@ fn in_window(mut timeline: Vec<(i64, i32)>, from: i64, until: i64) -> ZoneOffset
     let before = timeline.iter().take_while(|&&(at, _)| at < from).last();
     // The timeline starts a year before `from`; with nothing before it, the first entry is
     // the nearest reading.
-    let initial_min = before.or(timeline.first()).map_or(0, |&(_, offset)| offset);
+    let initial_min = before.or_else(|| timeline.first()).map_or(0, |&(_, offset)| offset);
     let mut changes: Vec<(WallTime, i32)> = Vec::new();
     for &(at, offset) in timeline.iter().filter(|&&(at, _)| from <= at && at < until) {
         if changes.last().is_some_and(|&(last, _)| last == WallTime(at)) {
