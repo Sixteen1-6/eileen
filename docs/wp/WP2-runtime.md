@@ -953,6 +953,21 @@ Every pull request also meets the rules section 6.1 sets for every package.
     An amendment to section 2.1's line follows.
   - **Limits.** A first choice, not measured: 10 s for a list or a call to wait, 64 waiting, 32 sent
     (what the dispatcher takes from one connection), and 30 s past the time a tool declares.
+- The shim's check of the pipe's server (`wp2/shim-pipe`), after reading how three projects check it:
+  - **Read.** Tailscale's
+    ([pipe_windows.go](https://github.com/tailscale/tailscale/blob/b4e3a5299c6f1716fbe2a5bd3c43f90fe53d97ce/safesocket/pipe_windows.go),
+    BSD-3-Clause), mcpproxy-go's stdio bridge
+    ([peer_windows.go](https://github.com/smart-mcp-proxy/mcpproxy-go/blob/d2269b9f9fdd8ff3b932d3c3dd4329004384336b/internal/stdiobridge/peer_windows.go),
+    MIT) and Cisco's DefenseClaw
+    ([client_windows.go](https://github.com/cisco-ai-defense/defenseclaw/blob/a64bfdb9319a41173da3da34e4e2f9c8ea6a2267/internal/managed/peerbroker/client_windows.go),
+    Apache-2.0). Ideas only; no code was copied.
+  - **Taken.** From DefenseClaw: compare the server's process id with one learned another way, look
+    at that process too, and do both before the first byte. Every failure refuses.
+  - **Better here.** The first two ask whether the server runs as the same user. Eileen's workers
+    run as that user too, so a worker could serve the pipe and collect another session's token.
+    This shim takes only the core's own process id, given by the core when it starts the session,
+    and only while that process runs `eileen` from the shim's folder. A check the OS never ends
+    holds one thread, however often the shim tries again.
 - A tool's result budget (`wp2/result-budgets`), after reading how three projects keep a tool
   result from flooding the model:
   - **Read.** Codex's
@@ -985,21 +1000,6 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **Where it lives.** `eileen-core` may not depend on `eileen-mcp`, so the core's own tools are
     declared in the runtime, beside the server that offers them. `eileen-desktop` and
     `eileen-apps` declare theirs beside their handlers.
-- The shim's check of the pipe's server (`wp2/shim-pipe`), after reading how three projects check it:
-  - **Read.** Tailscale's
-    ([pipe_windows.go](https://github.com/tailscale/tailscale/blob/b4e3a5299c6f1716fbe2a5bd3c43f90fe53d97ce/safesocket/pipe_windows.go),
-    BSD-3-Clause), mcpproxy-go's stdio bridge
-    ([peer_windows.go](https://github.com/smart-mcp-proxy/mcpproxy-go/blob/d2269b9f9fdd8ff3b932d3c3dd4329004384336b/internal/stdiobridge/peer_windows.go),
-    MIT) and Cisco's DefenseClaw
-    ([client_windows.go](https://github.com/cisco-ai-defense/defenseclaw/blob/a64bfdb9319a41173da3da34e4e2f9c8ea6a2267/internal/managed/peerbroker/client_windows.go),
-    Apache-2.0). Ideas only; no code was copied.
-  - **Taken.** From DefenseClaw: compare the server's process id with one learned another way, look
-    at that process too, and do both before the first byte. Every failure refuses.
-  - **Better here.** The first two ask whether the server runs as the same user. Eileen's workers
-    run as that user too, so a worker could serve the pipe and collect another session's token.
-    This shim takes only the core's own process id, given by the core when it starts the session,
-    and only while that process runs `eileen` from the shim's folder. A check the OS never ends
-    holds one thread, however often the shim tries again.
 - The console view (`wp2/driver-loop`), by the narrowest reading of section 3.5's "what is
   heard, what Eileen says and the jobs, one line each":
   - It lives in `eileen_runtime::console`, beside `run`, which the runtime implements;
