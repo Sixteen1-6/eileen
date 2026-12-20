@@ -348,6 +348,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
   server check, the toolsets per role, the held `approve`, and pinning `tools` and `tools/brain`;
   and the `dev` role, whose token `Sessions::open` gives to no session, so every `dev` hello is
   refused. The server has to close a connection whose session closes after its hello.
+- `wp2/speech-transport` (feature, W1 order item 7): `eileen_runtime::speech`, the component
+  that claims `Sidecar` and starts and ends `eileen-speech` as the core says, and `Connections`,
+  which hands the audio side each verified connection with nothing read past its `Hello`. The
+  pipe's listener, its accept loop and the check of a caller's executable move from the
+  dispatcher to `eileen_runtime::pipes`, which both servers use. Acceptance 15 holds but for two
+  parts: a stand-in that finds another server sends no token, which is the speech process's own
+  end and comes with `wp4/s1-speech-pipe`; and the pipe's DACL is tested where the pipe is made,
+  in `eileen-supervisor`. Left for item 13: `eileen-cli`'s `SpeechTransport` over `Connections`.
+  Left for W2: the other sidecars' clients, and the hang dump before a kill.
 - `wp2/dispatcher-server` (feature, the server half of item 10): `dispatch::server`, the
   component on the two pipes that claims `ToolReply`. It admits by the decisions above, welcomes
   each role with its toolsets' tools, sends every call to the core and returns the core's reply,
@@ -935,6 +944,41 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - The bus writes no log line of its own. Who lagged, and by how much, is known only to that
     subscriber; a `bus.lagged` name in `eileen_trace::names` is a question for the pull
     request that adds the first long-lived subscriber (the hook endpoint).
+- The speech transport (`wp2/speech-transport`), after reading how three projects start a child
+  process and make sure that it is the one that connects:
+  - **Read.** HashiCorp's go-plugin
+    ([client](https://github.com/hashicorp/go-plugin/blob/415e29b9562b51ba63782ecbd719927b022c43eb/client.go),
+    MPL-2.0), Chromium's
+    [child process launcher](https://github.com/chromium/chromium/blob/e459545efce9706a3dd70423df050e6b733a7619/content/browser/child_process_launcher_helper_win.cc)
+    (BSD-3-Clause) and termflow's elevated host
+    ([pipe server](https://github.com/PMTLabs/termflow-core/blob/12e00bd021f90db7c626eb796e3c56a0a4a2c3ff/src-tauri/src/elevated_host/pipe_server.rs),
+    no licence seen). Ideas only; no code was copied.
+  - **Taken.** From go-plugin: at the end the connection closes first, the child gets 2 s to leave
+    by itself, and only then is it killed. From termflow: a wrong caller is turned away and the
+    real one is still waited for.
+  - **Better here.** go-plugin's cookie is the same for every start and proves nothing, and
+    termflow serves one caller at a time, so a silent one keeps the real one out. Here callers
+    are heard side by side, a silent one is closed after 5 s, and one gets in only with the token
+    of the process that was started last, from that process's job, running Eileen's own
+    `eileen-speech`.
+  - **What a program of the same user can still do.** Get in the way, not in: it can fill the 8
+    silent places until the real process is turned out before its `Hello`, or, with the token,
+    which it can read from that process's environment, hold the 4 checks. It could as well kill
+    `eileen-speech`. The core then restarts the process with its usual backoff, and the log tells
+    each kind of refusal once a minute.
+  - **A token for each process.** BUILD.md section 6.4 says one token a session. A fresh one at
+    each start is stricter and costs nothing: a process the core has given up on can no longer
+    come back as its successor.
+  - **Not taken: Chromium's inherited handle.** A child given its end of the pipe has no name
+    anyone can take and needs no token. It is the better design for a child that is always
+    started by its parent, but section 3.3.7 names the pipe, the `Hello` frame is pinned, and the
+    supervisor hands down no handles. Worth an amendment if the pipe is ever reworked.
+  - **What the core hears.** `Ready` is sent as the audio side takes a process's first
+    connection, under the lock it takes it with, so no `Heartbeat` can come before it; `Exited`
+    under the same lock, so neither is ever about a process that was replaced. Both are kept and
+    sent again when the core's queue is full, since a lost `Exited` would leave Eileen deaf.
+  - **Limits.** A first choice, not measured: 8 silent callers, 4 checks at once, 5 s for a hello
+    and for the check.
 - The dispatcher's server (`wp2/dispatcher-server`), after reading how four projects build the
   same part:
   - **Read.** OpenAI's Codex app server
