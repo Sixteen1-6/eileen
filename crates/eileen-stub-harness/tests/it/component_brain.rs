@@ -7,6 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use eileen_contracts::core_io::{Effect, Input, ShimRole};
 use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot, HookEndpoint, ShimEndpoint};
@@ -16,7 +17,7 @@ use eileen_contracts::jobs::{Route, TurnAuthority};
 use eileen_contracts::ports::{ComponentCtx, ComponentError};
 use eileen_harness::{BrainModel, BrainSetup, EndpointError, SessionEndpoints, component};
 use eileen_trace::Redactor;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
@@ -25,13 +26,19 @@ use super::worker::{HANG, Scratch, config, spec};
 
 const MODEL: &str = "claude-haiku-5-5";
 const TURNS: &str = include_str!("../../../../tests/harness-scripts/brain-two-turns.ndjson");
+const CRASH: &str = include_str!("../../../../tests/harness-scripts/brain-crash.ndjson");
+const PENDING: &str = include_str!("../../../../tests/harness-scripts/driver-pending.ndjson");
+/// Longer than any test, so a start held by `PENDING` is ended only by the test.
+const LONG_START: Duration = Duration::from_secs(60);
 const TURN_ONE: TurnId = TurnId::from_parts(1, 1);
 const TURN_TWO: TurnId = TurnId::from_parts(1, 2);
 
 /// The fake registry: each instance's `open` and `close`, numbered by the order of first open.
 struct Endpoints {
     data_dir: PathBuf,
+    script: &'static str,
     calls: Mutex<Vec<String>>,
+    opened: Notify,
     seen: Mutex<Vec<WorkerSessionId>>,
 }
 
@@ -61,7 +68,8 @@ impl SessionEndpoints for Endpoints {
         self.calls.lock().unwrap().push(format!("open {n}"));
         let cwd = self.data_dir.join("run").join(session.to_string()).join("cwd");
         fs::create_dir_all(&cwd).unwrap();
-        fs::write(cwd.join("stub.ndjson"), TURNS).unwrap();
+        fs::write(cwd.join("stub.ndjson"), self.script).unwrap();
+        self.opened.notify_one();
         let filled = spec();
         Ok((filled.hook_endpoint, filled.shim))
     }
@@ -88,12 +96,24 @@ fn turn_ctx(turn: TurnId) -> TraceCtx {
 
 impl Harness {
     fn new(dir: &Path, fallback: Option<&str>) -> Self {
-        let mut cfg = config(dir, "brain-two-turns.ndjson", HANG);
+        Self::playing(dir, fallback, TURNS, HANG)
+    }
+
+    /// The component whose brain processes play `script`, each ready within `init_deadline`.
+    fn playing(
+        dir: &Path,
+        fallback: Option<&str>,
+        script: &'static str,
+        init_deadline: Duration,
+    ) -> Self {
+        let mut cfg = config(dir, "brain-two-turns.ndjson", init_deadline);
         let brain = |model: &str| BrainModel { route: Route::Claude, model: model.to_owned() };
         cfg.brain = Some(BrainSetup { primary: brain(MODEL), fallback: fallback.map(brain) });
         let endpoints = Arc::new(Endpoints {
             data_dir: cfg.data_dir.clone(),
+            script,
             calls: Mutex::default(),
+            opened: Notify::new(),
             seen: Mutex::default(),
         });
         let registry: Arc<dyn SessionEndpoints> = Arc::<Endpoints>::clone(&endpoints);
@@ -268,4 +288,32 @@ async fn a_promoted_spare_answers_as_the_primary_and_a_new_spare_takes_its_place
     calls.sort();
     let all = ["close 1", "close 2", "close 3", "close 4", "open 1", "open 2", "open 3", "open 4"];
     assert_eq!(calls, all, "every instance opened once and closed once");
+}
+
+#[tokio::test]
+async fn a_stop_while_the_brain_starts_ends_it_at_once_and_closes_its_endpoints() {
+    let dir = Scratch::new();
+    // The stub keeps `eileen` pending, so the readiness check would wait out `LONG_START`.
+    let mut harness = Harness::playing(&dir, None, PENDING, LONG_START);
+    timeout(HANG, harness.endpoints.opened.notified()).await.expect("the brain never opened");
+    harness.turn(BrainSlot::Primary, TURN_ONE, "What time is it?").await;
+    harness.send(BrainCmd::Stop { slot: BrainSlot::Primary }, TraceCtx::default()).await;
+    harness.expect(&["exited Primary 1"]).await;
+    assert_eq!(harness.endpoints.calls(), ["open 1", "close 1"], "closed before the exit");
+    assert_eq!(harness.stop().await, ["open 1", "close 1"]);
+}
+
+#[tokio::test]
+async fn a_brain_that_dies_mid_answer_exits_once_and_waits_for_the_core_to_restart_it() {
+    let dir = Scratch::new();
+    let mut harness = Harness::playing(&dir, None, CRASH, HANG);
+    harness.expect(&["ready Primary 1"]).await;
+    harness.turn(BrainSlot::Primary, TURN_ONE, "What time is it?").await;
+    harness.expect(&["text 1 It is ", "exited Primary 1"]).await;
+    assert_eq!(harness.endpoints.calls(), ["open 1", "close 1"], "nothing restarts on its own");
+    harness.turn(BrainSlot::Primary, TURN_TWO, "What's next?").await;
+    harness.expect(&["done 0 error=true"]).await;
+    harness.send(BrainCmd::Start { slot: BrainSlot::Primary }, TraceCtx::default()).await;
+    harness.expect(&["ready Primary 2"]).await;
+    assert_eq!(harness.stop().await, ["open 1", "close 1", "open 2", "close 2"]);
 }

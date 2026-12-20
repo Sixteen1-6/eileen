@@ -11,7 +11,11 @@
 //!   [`MAX_COMMANDS`], while its process starts too: a turn sent before `Ready` waits for it. A
 //!   turn with no process to take it (an empty slot, a full queue, or one the process refuses)
 //!   ends at once with `TurnDone` marked as an error, so the core never waits on a turn nobody
-//!   holds; one for an empty slot names instance 0, which no process has.
+//!   holds; one for an empty slot names instance 0, which no process has. A turn still queued
+//!   when its process exits on its own is ended by that `Exited`, which the core treats as the
+//!   end of the turn in flight; after a `Recycle` the queue carries over to the fresh process.
+//! - The core matches every `Exited` against the instance it holds for the slot, so a retired
+//!   primary's exit after a `Promote` never clears the promoted one.
 //! - `Recycle` stops the slot's process and starts a fresh one carrying the summary after the
 //!   prompt's dynamic boundary, or starts one in an empty slot. `Stop` ends the process. Either
 //!   way the core gets the old instance's `Exited`, with its code.

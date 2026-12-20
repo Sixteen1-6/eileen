@@ -4,9 +4,8 @@
 //! files, the CLI's location, `eileen doctor claude`, the single-session [`ClaudeWorker`] and
 //! [`ClaudeBrain`], the session endpoints' lifecycle ([`session::endpoints`]), the model
 //! aliases resolved per CLI version ([`models`]), the event shape comparison ([`contract`]),
-//! coding jobs' worktrees and snapshots ([`git`]) and the component's worker sessions
-//! ([`component()`]) are built. The component's brain slots, the pool and the benchmark are
-//! still to come.
+//! coding jobs' worktrees and snapshots ([`git`]) and the component's worker sessions and brain
+//! slots ([`component()`]) are built. The pool and the benchmark are still to come.
 //!
 //! # Owns
 //!
@@ -209,8 +208,8 @@
 //!   with Eileen's session id and the driver's reason. `worker.fault` (warn) covers other
 //!   start failures, failed writes, a silent brain turn, a control reply that matched nothing
 //!   or carried an error, requests left unanswered until the next turn, a kill whose exit was
-//!   not seen, a recycle's failed cancel, and a start that ended before any spawn (a worker's
-//!   or a brain instance's, under its `ws_` id). Neither carries CLI text or a path
+//!   not seen, a recycle's failed cancel, a start that ended before any spawn (a worker's or a
+//!   brain instance's, under its `ws_` id), and a brain command no slot could carry out. Neither carries CLI text or a path
 //!   (`worker::claude::tests::the_initialize_reply_is_dropped_unread_and_never_logged`, and the
 //!   refusal tests in `eileen-stub-harness::it::worker` and `it::brain`). The rest of WP3's
 //!   spans come with the pool and the brain. Tool inputs are redacted in the
