@@ -8,6 +8,8 @@ mod brain;
 #[cfg(test)]
 mod component;
 #[cfg(test)]
+mod component_brain;
+#[cfg(test)]
 mod corpus;
 #[cfg(test)]
 mod fuzz_corpus;
