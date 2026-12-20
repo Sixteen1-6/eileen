@@ -13,7 +13,8 @@
 //!   and cancelled by name or pronoun, and app tasks that track an app's render with its
 //!   progress), mute, the completion announcement, the speech process's life (`life`: started
 //!   on the first step, hang-dumped, killed and restarted with a bounded backoff when it stops
-//!   answering), deep answers and the HUD's microphone state, reply line, hint and panel
+//!   answering) and the primary brain process's (restarted after an exit with the same
+//!   backoff), deep answers and the HUD's microphone state, reply line, hint and panel
 //!   (`hud`). Later: the rest of section 6.3's list, turns heard late first (`wp1/speech-late`).
 //! - [`turn`]: the pure, cloneable turn-taking machine `Core::step` delegates to.
 //! - [`lifecycle`]: the job registry `Core::step` keeps, pure and cloneable: the job states and
@@ -261,6 +262,8 @@ enum TimerKind {
     WorkerHooks,
     /// The speech process: its load deadline, its heartbeat check, or its restart.
     Speech,
+    /// The primary brain's restart after it exited.
+    Brain,
 }
 
 /// The core's timers.
@@ -649,6 +652,7 @@ impl Core {
             }
             Some(TimerKind::Window) => self.window_deadline(cx),
             Some(TimerKind::Speech) => self.speech_timer(cx),
+            Some(TimerKind::Brain) => self.brain_timer(cx),
             Some(TimerKind::Announce | TimerKind::WorkerHooks) | None => {}
         }
     }
