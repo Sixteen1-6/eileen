@@ -35,8 +35,8 @@
 //!   place exists; when that instance cannot be made it says so and keeps the connection for
 //!   the next call (`tests::ipc::win::an_instance_listens_while_connections_are_open`,
 //!   `tests::ipc::win::a_next_instance_that_cannot_be_made_is_an_error_and_keeps_the_connection`).
-//! - A dropped connection closes, whatever the other end has not read: what the OS already holds
-//!   still reaches it, and the rest is dropped
+//! - A dropped connection closes, whatever the other end has not read: writes the OS had finished
+//!   still reach it, and what is unread of an unfinished one may be lost
 //!   (`tests::ipc::win::a_dropped_connection_closes_whatever_its_client_has_not_read`).
 //! - A connection names the process at each end
 //!   (`tests::ipc::win::a_connection_names_the_process_at_each_end`,

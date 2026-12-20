@@ -231,8 +231,10 @@ pub(super) mod win {
             let mut client = PipeConn::connect(&name).unwrap();
             let mut accepted = soon("the first accept", server.accept()).await.unwrap();
             accepted.write_all(&much).await.unwrap();
+            // Reading some of it leaves the write under way, part delivered and part not.
+            let mut got = vec![0; 4096];
+            soon("the first bytes", client.read_exact(&mut got)).await.unwrap();
             drop(accepted);
-            let mut got = Vec::new();
             let _end = soon("the close", client.read_to_end(&mut got)).await;
             assert!(got.len() < much.len(), "the unread write kept the pipe open and was read");
 
