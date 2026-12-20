@@ -354,9 +354,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   its own rules writes) or an offset over a day are a typed `ZoneError`, for the caller's warning
   and UTC. The pure conversion is tested over the rules of New York, London, Sydney, Lord Howe,
   fixed zones, a bias change at the new year and malformed rules; Windows tests check every zone
-  the PC has, for 2007, 2026 and 2027, and with daylight time off, against Windows' own
-  `SystemTimeToTzSpecificLocalTimeEx` every third day and on both sides of each change. They found
-  that a year's rules take over when the clock, still on the year before's offset, reaches
+  the PC has, for 2007, 2026 and 2027, against Windows' own `SystemTimeToTzSpecificLocalTimeEx`
+  every third day and on both sides of each change. With daylight time off they check it against
+  `SystemTimeToTzSpecificLocalTime` and the fixed rule, because the other call still applies the
+  registry's daylight time to a zone marked disabled. They found that a year's rules take over when the clock, still on the year before's offset, reaches
   midnight: Windows' Morocco rules end 2025 on UTC+1 and start 2026 on UTC+0, so Windows reads the
   last hour of 2025 in UTC as UTC+0, and the reader does too. There is no composition root that
   builds a `CoreConfig` yet, so the call from `eileen-cli` and its conversion to `LocalTime` land
