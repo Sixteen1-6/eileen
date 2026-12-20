@@ -437,22 +437,30 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `ToggleMute` when Raw Input saw a device press the chord's key within 50 ms before the hotkey
   message, while a device held each of its modifiers, and otherwise as `SetMute(true)`. The
   modifiers are judged as the key goes down, so a tap let go before the thread reads it still
-  counts, and one counts as held for at most 10 s, because the lock screen hides a release. The Raw
-  Input module compares each key's code with the registered chord and drops any other key at once;
-  what is kept is when a device pressed the chord's own keys (check 25), and the keyboard is watched
-  only while a hotkey is registered. `RegisterHotKey` is called through `windows` and not through
-  global-hotkey 0.9.0, for the reasons in the tray's entry above; `amend/mute-hotkey-direct` takes
-  that crate out of section 4.1. Where BUILD.md leaves it open: section 2.9 says the keys must come
-  from a device within 50 ms, and a modifier is pressed earlier than that, so the 50 ms holds for
-  the chord's key and the modifiers must be down. Found on the way: Windows puts `WM_HOTKEY` at the
-  head of the thread's queue, so the thread reads the waiting Raw Input before it judges the press.
-  Three tests on a real desktop inject a chord no keyboard has: it only mutes; it toggles when the
+  counts, and one counts as held for at most 3 s, because the lock screen hides a release. A key
+  held down is one press, however often it repeats. The Raw Input module compares each key's code
+  with the registered chord and drops any other key at once; what is kept is when a device pressed
+  the chord's own keys (check 25), and the keyboard is watched only while a hotkey is registered.
+  `RegisterHotKey` is called through `windows` and not through global-hotkey 0.9.0, for the reasons
+  in the tray's entry above; `amend/mute-hotkey-direct` takes that crate out of section 4.1. Where
+  BUILD.md leaves it open: section 2.9 says the keys must come from a device within 50 ms, and a
+  modifier is pressed earlier than that, so the 50 ms holds for the chord's key and the modifiers
+  must be down. A mute nobody vouched for, from the tray or the hotkey, makes the user's next toggle
+  within 1 s a mute too, so a program that mutes as they reach for the hotkey cannot turn their own
+  press into an unmute. Found on the way: Windows puts `WM_HOTKEY` at the head of the thread's
+  queue, so the thread reads the waiting Raw Input before it judges the press. Four tests on a real
+  desktop inject a chord no keyboard has or post its message: it only mutes; it toggles when the
   test counts injected keys as a device's, which shows that Windows' order and times let a real
-  press through; and a chord someone else has is refused. Still open: the other hotkeys (report,
-  approve, deny, hands off), which answer `Unavailable`, and the id each has across the shells,
-  which `wp2/s1-live` names when it wires them; on layouts where AltGr sends Ctrl and Alt, AltGr+M
-  presses the default chord, as it does for every app that registers one. Not checked by any test: a
-  real key press, which is part of `wp2/s1-live`'s manual check.
+  press through; a posted message only mutes; and a chord someone else has is refused. Still open,
+  and to settle before anything approves by a click or a hotkey: whether another process can post a
+  Raw Input handle of its own to the shell's window and have it count as a device, which Microsoft's
+  pages do not say and `wp2/input-replay` measures. Also open: while a window running as
+  administrator has the focus, Raw Input may not reach Eileen, and then the hotkey only mutes; an
+  app that takes the keyboard with `RIDEV_NOHOTKEYS` keeps every app's hotkeys from firing; the
+  other hotkeys (report, approve, deny, hands off), which answer `Unavailable`, and the id each has
+  across the shells, which `wp2/s1-live` names when it wires them; on layouts where AltGr sends Ctrl
+  and Alt, AltGr+M presses the default chord, as it does for every app that registers one. Not
+  checked by any test: a real key press, which is part of `wp2/s1-live`'s manual check.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (#178, merged).

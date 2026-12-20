@@ -87,6 +87,24 @@ fn a_hotkey_press_from_a_device_toggles_mute_each_time() {
     }
 }
 
+/// What a program can post without pressing anything, before and after a press of the user's.
+#[test]
+fn a_posted_hotkey_message_only_mutes_and_so_does_the_press_that_meant_to() {
+    outsider::count_as_a_device();
+    let (shell, heard) = shell();
+    shell.register_hotkey(CHORD, MUTE_HOTKEY).expect("the chord is free");
+    let chord = hotkey::chord(CHORD).expect("a chord");
+    let mute = Ok(UserInput::SetMute(true));
+    assert!(outsider::post_hotkey(1), "this process has a shell window");
+    assert_eq!(heard.recv_timeout(SOON), mute, "nothing was pressed");
+    assert!(outsider::press(chord), "Windows took the keys");
+    assert_eq!(heard.recv_timeout(SOON), mute, "the microphone was on when they reached for it");
+    assert!(outsider::press(chord), "Windows took the keys");
+    assert_eq!(heard.recv_timeout(SOON), Ok(UserInput::ToggleMute), "their next press");
+    assert!(outsider::post_hotkey(1), "this process has a shell window");
+    assert_eq!(heard.recv_timeout(SOON), mute, "that press is spent");
+}
+
 #[test]
 fn a_new_chord_takes_over_and_one_another_app_has_leaves_the_old_one() {
     let (shell, heard) = shell();

@@ -25,6 +25,7 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use crate::WinShell;
 use crate::click::Clicks;
+use crate::edges::Doubt;
 use crate::ffi::raw_input::{self, Edge, What};
 use crate::ffi::window::{self, Note, Seen, WindowRef};
 use crate::hotkey::{self, MUTE_HOTKEY, Presses};
@@ -163,7 +164,8 @@ impl ShellThread {
         self.ask("register_hotkey", |answer| Command::RegisterHotkey { chord, id, answer })
     }
 
-    /// Queues a command for the shell thread and waits for its answer.
+    /// Queues a command for the shell thread and waits for its answer. An error of the wait or
+    /// of the wake does not take the command back: the thread may still do it later.
     fn ask(
         &self,
         call: &'static str,
@@ -214,6 +216,7 @@ struct Shell {
     sink: Sink,
     clicks: Clicks,
     mute: Option<MuteHotkey>,
+    doubt: Doubt,
     drawn: Option<Drawn>,
     /// A state not drawn yet: a change of the menu's items that waits for the open menu to
     /// close, or one the taskbar refused.
@@ -290,7 +293,16 @@ fn run(sink: Sink, queue: Receiver<Command>, ready: &Ready) {
         }
     }));
     let clicks = Clicks::default();
-    SHELL.set(Some(Shell { window, queue, sink, clicks, mute: None, drawn: None, pending: None }));
+    SHELL.set(Some(Shell {
+        window,
+        queue,
+        sink,
+        clicks,
+        mute: None,
+        doubt: Doubt::default(),
+        drawn: None,
+        pending: None,
+    }));
     // Nobody could stop this thread for a starter that gave up waiting, so it skips the loop
     // and ends.
     if ready.tell(Ok(window)) {
@@ -317,8 +329,9 @@ fn guarded(work: impl FnOnce()) {
 pub(crate) fn on_seen(seen: Seen) {
     guarded(|| {
         SHELL.with(|cell| {
-            // A sight that arrives while the shell is at work is dropped. A lost button edge
-            // only makes a click count as injected, which is the safe side.
+            // A sight that arrives while the shell is at work is dropped. A lost press or
+            // click only counts as injected, and a modifier whose release is lost stops
+            // counting as held by itself.
             let Ok(mut held) = cell.try_borrow_mut() else { return };
             let Some(shell) = held.as_mut() else { return };
             match seen {
@@ -363,7 +376,7 @@ fn on_menu(item: &str) {
         let mut held = cell.try_borrow_mut().ok()?;
         let shell = held.as_mut()?;
         let input = shell.clicks.menu_click(item, at, sent)?;
-        Some((input, Arc::clone(&shell.sink)))
+        Some((shell.doubt.settle(input, at), Arc::clone(&shell.sink)))
     });
     // The tray crate flips a check item's mark by itself on a click. The marks are drawn
     // again from the core's last word once that crate has finished with the click.
@@ -388,7 +401,8 @@ pub(crate) fn on_hotkey(os_id: i32) {
             let shell = held.as_mut()?;
             // The id of a chord just given back, or one another process made up, asks nothing.
             let mute = shell.mute.as_mut().filter(|mute| mute.os_id == os_id)?;
-            Some((mute.presses.pressed(at, sent), Arc::clone(&shell.sink)))
+            let input = mute.presses.pressed(at, sent);
+            Some((shell.doubt.settle(input, at), Arc::clone(&shell.sink)))
         });
         if let Some((input, sink)) = asked {
             sink(input);

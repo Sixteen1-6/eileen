@@ -251,15 +251,15 @@ pub(crate) mod outsider {
 
     use eileen_platform::InputEvent;
     use eileen_platform::chord::Chord;
-    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
         RegisterHotKey, SendInput, UnregisterHotKey, VIRTUAL_KEY,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowExW, GetWindowThreadProcessId, PostMessageW, WM_COMMAND,
+        FindWindowExW, GetWindowThreadProcessId, HWND_MESSAGE, PostMessageW, WM_COMMAND, WM_HOTKEY,
     };
-    use windows::core::w;
+    use windows::core::{PCWSTR, w};
 
     /// The menu crate numbers its items from here, in the order they are made.
     const FIRST_COMMAND: usize = 1_000;
@@ -269,22 +269,35 @@ pub(crate) mod outsider {
     /// Posts the menu command of every item this process may have made to its tray window, and
     /// says whether there is one.
     pub(crate) fn post_menu_commands() -> bool {
+        let Some(window) = ours(None, w!("tray_icon_app")) else { return false };
+        (FIRST_COMMAND..FIRST_COMMAND + COMMANDS).all(|command| {
+            // SAFETY: PostMessageW checks the window; a menu command carries no pointer.
+            unsafe { PostMessageW(Some(window), WM_COMMAND, WPARAM(command), LPARAM(0)) }.is_ok()
+        })
+    }
+
+    /// Posts the message of the hotkey Windows has under `os_id` to the shell's window, and says
+    /// whether there is one.
+    pub(crate) fn post_hotkey(os_id: usize) -> bool {
+        ours(Some(HWND_MESSAGE), super::CLASS).is_some_and(|window| {
+            // SAFETY: PostMessageW checks the window; a hotkey's message carries no pointer.
+            unsafe { PostMessageW(Some(window), WM_HOTKEY, WPARAM(os_id), LPARAM(0)) }.is_ok()
+        })
+    }
+
+    /// This process's window of `class` under `parent`.
+    fn ours(parent: Option<HWND>, class: PCWSTR) -> Option<HWND> {
         let mut last = None;
         loop {
-            // SAFETY: the class name is a NUL-terminated static, and FindWindowExW checks the
-            // window it continues after.
-            let found = unsafe { FindWindowExW(None, last, w!("tray_icon_app"), None) };
-            let Ok(window) = found else { return false };
+            // SAFETY: every caller gives a class name that is a NUL-terminated static, and
+            // FindWindowExW checks the parent and the window it continues after.
+            let window = unsafe { FindWindowExW(parent, last, class, None) }.ok()?;
             let mut process = 0;
             // SAFETY: `process` is a writable u32 that lives across the call, which checks the
             // window.
             let _thread = unsafe { GetWindowThreadProcessId(window, Some(&raw mut process)) };
             if process == std::process::id() {
-                return (FIRST_COMMAND..FIRST_COMMAND + COMMANDS).all(|command| {
-                    // SAFETY: PostMessageW checks the window; a menu command carries no pointer.
-                    unsafe { PostMessageW(Some(window), WM_COMMAND, WPARAM(command), LPARAM(0)) }
-                        .is_ok()
-                });
+                return Some(window);
             }
             last = Some(window);
         }

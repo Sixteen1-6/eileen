@@ -23,7 +23,13 @@ const MODIFIERS: [Modifiers; 4] =
 /// How long a modifier counts as held after a device pressed it, in milliseconds. Windows
 /// reports no key while the lock screen or a consent prompt has the keyboard, so a release can
 /// be missed; without a bound that modifier would count as held until it was pressed again.
-const HELD_MS: u32 = 10_000;
+/// Three seconds is longer than anyone holds Ctrl and Alt on the way to the M.
+const HELD_MS: u32 = 3_000;
+
+/// How soon a key that stays down is reported again at the latest, in milliseconds: the
+/// Filter Keys setting can slow the first repeat and each one after it to two seconds. A down that follows another
+/// within this long, with no release between them, is the same press.
+const REPEAT_MS: u32 = 2_500;
 
 /// The part of the registered chord a key is. It names no other key, so nothing the user types
 /// leaves the Raw Input module (check 25).
@@ -64,6 +70,9 @@ pub(crate) fn chord(text: &str) -> Result<Chord, PlatformError> {
     }
     let commands = [Modifiers::CTRL, Modifiers::ALT, Modifiers::WIN];
     let holds_one = commands.into_iter().any(|modifier| chord.modifiers().contains(modifier));
+    if key == 0x7B {
+        return Err(invalid("Windows keeps f12 for debuggers"));
+    }
     if !holds_one && !(0x70..=0x87).contains(&key) {
         return Err(invalid("a hotkey must hold ctrl, alt or win, or be a function key"));
     }
@@ -77,13 +86,15 @@ pub(crate) struct Presses {
     chord: Chord,
     /// When a device last pressed each of [`MODIFIERS`] that it has not released.
     held: [Option<u32>; MODIFIERS.len()],
+    /// When a device last said the chord's key was down, if it has not released it since.
+    key_down: Option<u32>,
     /// When a device pressed the chord's key while it held all the chord's modifiers.
     chord_edges: Edges,
 }
 
 impl Presses {
     pub(crate) fn new(chord: Chord) -> Self {
-        Self { chord, held: [None; MODIFIERS.len()], chord_edges: Edges::default() }
+        Self { chord, held: [None; MODIFIERS.len()], key_down: None, chord_edges: Edges::default() }
     }
 
     pub(crate) const fn chord(&self) -> Chord {
@@ -94,7 +105,9 @@ impl Presses {
     /// leaves no trace: it neither presses a key nor releases one a device holds.
     ///
     /// The modifiers are judged here, as the key goes down, and not when the hotkey message is
-    /// handled: by then the user may have let go of a chord they only tapped.
+    /// handled: by then the user may have let go of a chord they only tapped. A key held down
+    /// says so again and again and Windows sends one hotkey message for all of it, so only the
+    /// first down is an edge: the others would each vouch for a message a program posts.
     pub(crate) fn key_edge(&mut self, part: Part, down: bool, from_device: bool, at: u32) {
         if !from_device {
             return;
@@ -105,8 +118,13 @@ impl Presses {
                     *held = down.then_some(at);
                 }
             }
-            Part::Key if down && self.modifiers_held(at) => self.chord_edges.note(at),
-            Part::Key => {}
+            Part::Key => {
+                let last = std::mem::replace(&mut self.key_down, down.then_some(at));
+                let repeats = last.is_some_and(|last| at.wrapping_sub(last) <= REPEAT_MS);
+                if down && !repeats && self.modifiers_held(at) {
+                    self.chord_edges.note(at);
+                }
+            }
         }
     }
 

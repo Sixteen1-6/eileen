@@ -4,7 +4,7 @@ use eileen_contracts::core_io::UserInput;
 use eileen_platform::PlatformError;
 use eileen_platform::chord::Chord;
 
-use super::{HELD_MS, Part, Presses, chord};
+use super::{HELD_MS, Part, Presses, REPEAT_MS, chord};
 use crate::edges::VOUCH_MS;
 
 const CTRL: Part = Part::Modifier(0);
@@ -91,6 +91,7 @@ fn a_modifier_whose_release_was_missed_stops_counting() {
     presses.key_edge(ALT, true, true, 1_000);
     presses.key_edge(Part::Key, true, true, 1_000 + HELD_MS);
     assert_eq!(presses.pressed(1_000 + HELD_MS, false), UserInput::ToggleMute, "at the bound");
+    presses.key_edge(Part::Key, false, true, 1_000 + HELD_MS);
     presses.key_edge(Part::Key, true, true, 1_001 + HELD_MS);
     assert_eq!(presses.pressed(1_001 + HELD_MS, false), UserInput::SetMute(true), "past it");
 }
@@ -112,9 +113,31 @@ fn a_press_vouches_once_and_only_just_before_its_message() {
 fn two_quick_presses_toggle_twice_when_both_are_read_late() {
     let mut presses = mute();
     press(&mut presses, 1_000);
+    presses.key_edge(Part::Key, false, true, 1_020);
     press(&mut presses, 1_030);
     assert_eq!(presses.pressed(1_000, false), UserInput::ToggleMute, "the first");
     assert_eq!(presses.pressed(1_030, false), UserInput::ToggleMute, "the second");
+}
+
+#[test]
+fn a_key_held_down_is_one_press() {
+    let mut presses = mute();
+    press(&mut presses, 1_000);
+    for at in [1_250, 1_280, 1_310, 1_340, 1_370] {
+        presses.key_edge(Part::Key, true, true, at);
+    }
+    assert_eq!(presses.pressed(1_000, false), UserInput::ToggleMute, "its repeats read first");
+    presses.key_edge(Part::Key, true, true, 1_400);
+    assert_eq!(presses.pressed(1_401, false), UserInput::SetMute(true), "a message on a repeat");
+}
+
+#[test]
+fn a_key_whose_release_was_missed_can_be_pressed_again() {
+    let mut presses = mute();
+    press(&mut presses, 1_000);
+    assert_eq!(presses.pressed(1_000, false), UserInput::ToggleMute, "then the screen locks");
+    press(&mut presses, 1_001 + REPEAT_MS);
+    assert_eq!(presses.pressed(1_001 + REPEAT_MS, false), UserInput::ToggleMute, "a new press");
 }
 
 #[test]
@@ -134,7 +157,9 @@ fn a_hotkey_needs_a_key_and_a_modifier_that_leaves_typing_alone() {
     for good in ["ctrl+alt+m", "win+shift+f5", "alt+space", "F13", "shift+f9"] {
         assert!(chord(good).is_ok(), "{good}");
     }
-    for bad in ["m", "shift+m", "enter", "ctrl", "ctrl+alt", "ctrl+rshift", "", "ctrl+wibble"] {
+    for bad in
+        ["m", "shift+m", "enter", "ctrl", "ctrl+alt", "ctrl+rshift", "", "ctrl+wibble", "ctrl+f12"]
+    {
         let refused = chord(bad);
         assert!(
             matches!(refused, Err(PlatformError::Invalid { what: "hotkey", .. })),
