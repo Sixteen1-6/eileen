@@ -21,7 +21,8 @@ impl ServerFacts {
     /// and the answer is found when the question is called.
     ///
     /// Calling it can block for as long as a file system does ([`Peer::image`]), so call it on
-    /// the blocking pool and bound the wait.
+    /// the blocking pool, bound the wait, and end the runtime without waiting for the pool
+    /// (`Runtime::shutdown_background`).
     ///
     /// # Errors
     ///
@@ -31,10 +32,14 @@ impl ServerFacts {
         conn: &PipeConn,
     ) -> Result<impl FnOnce() -> Result<Self, IpcError> + Send + 'static, IpcError> {
         let (pid, since) = (conn.server_pid()?, conn.since());
-        Ok(move || {
-            let ours = Peer::open(std::process::id(), Moment::now())?.image()?;
-            Ok(Self { pid, image: Peer::open(pid, since)?.image()?, ours })
-        })
+        Ok(move || Self::look(pid, since))
+    }
+
+    /// The facts of the process `pid`, which must have run since before `since`: an id can pass
+    /// to a new process while the connection of the old one is still open.
+    pub(crate) fn look(pid: u32, since: Moment) -> Result<Self, IpcError> {
+        let ours = Peer::open(std::process::id(), Moment::now())?.image()?;
+        Ok(Self { pid, image: Peer::open(pid, since)?.image()?, ours })
     }
 
     /// Whether it runs `program` (a name without `.exe`) from this process's own folder, and

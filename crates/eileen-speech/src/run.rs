@@ -1,8 +1,9 @@
 //! The speech process as the core starts it: it reads what it was given, connects to the core,
 //! and serves that one connection until it ends.
 //!
-//! It ends with its connection and never makes a second. The core sees the process go and
-//! decides whether another starts (BUILD.md sections 6.4 and 6.6).
+//! It ends when the core closes the connection: the core sees the process go and decides whether
+//! another starts (BUILD.md section 6.6). Closing one itself to make another, around a reload of
+//! the models, comes with them.
 
 use std::path::Path;
 use std::{env, io};

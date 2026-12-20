@@ -348,6 +348,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
   server check, the toolsets per role, the held `approve`, and pinning `tools` and `tools/brain`;
   and the `dev` role, whose token `Sessions::open` gives to no session, so every `dev` hello is
   refused. The server has to close a connection whose session closes after its hello.
+- `wp2/speech-transport` (feature, W1 order item 7): `eileen_runtime::speech`, the component
+  that claims `Sidecar` and starts and ends `eileen-speech` as the core says, and `Connections`,
+  which hands the audio side each verified connection with nothing read past its `Hello`. The
+  pipe's listener, its accept loop and the check of a caller's executable move from the
+  dispatcher to `eileen_runtime::pipes`, which both servers use. Acceptance 15 holds but for two
+  parts: a stand-in that finds another server sends no token, which is the speech process's own
+  end and comes with `wp4/s1-speech-pipe`; and the pipe's DACL is tested where the pipe is made,
+  in `eileen-supervisor`. Left for item 13: `eileen-cli`'s `SpeechTransport` over `Connections`.
+  Left for W2: the other sidecars' clients, and the hang dump before a kill.
 - `wp2/dispatcher-server` (feature, the server half of item 10): `dispatch::server`, the
   component on the two pipes that claims `ToolReply`. It admits by the decisions above, welcomes
   each role with its toolsets' tools, sends every call to the core and returns the core's reply,
@@ -389,6 +398,67 @@ Every pull request also meets the rules section 6.1 sets for every package.
   with them. Still open: the core asks for nothing by tier yet, since it has no permission gate
   (WP1, W2), so a held `approve` has no ask to match; and no binary builds the dispatcher with
   this list before item 13.
+- `wp2/shell-tray` (feature, the first half of W1 order item 12): the tray and its mute item in
+  `eileen-shell-win`. Item 12 below names one pull request for the tray and the mute hotkey.
+  Together they pass about 500 lines of logic, so `wp2/shell-tray` is the tray and
+  `wp2/shell-hotkey` follows it with `register_hotkey` and the Raw Input keyboard watch on the same
+  thread; the list below keeps BUILD.md's words. `WinShell::start(on_input)` starts the shell thread
+  (`eileen-shell`, through `eileen_stdx::thread::spawn_named`), which owns a message-only window,
+  the Raw Input mouse watch and the tray icon. `set_tray` reaches it through a queue of 8 commands
+  and a posted wake, and waits 5 s for the answer. The thread draws `TrayState` with tray-icon
+  0.26.1: a disc that is red when muted (a placeholder until WP8's artwork), the tooltip, and the
+  menu, whose labels and check marks are written in place while the items stay the same, so an open
+  menu keeps its items. A click on the item with the id `MUTE_ITEM` (`mute`) is reported through
+  `on_input` as section 3.3.3's `UserInput`: `ToggleMute` when Raw Input saw a device's button edge
+  on the open menu within 50 ms before the menu command, otherwise `SetMute(true)`, which can never
+  unmute; a click on the icon spends the edges before it, so the click that opened the menu cannot
+  vouch for a selection injected after it. Edges count only from a click on the icon until a menu
+  command, or until the thread, which looks every 100 ms, finds the menu closed, so a command
+  another process posts after a click in some other app only mutes. The check keeps the message
+  times of a device's last four edges and no button or position (check 25), and any menu command
+  spends them. A default `WinShell`, and every call but `set_tray`, still answers `Unavailable`;
+  `component` and `ShellConfig` are unchanged, and `wp2/s1-live` wires `on_input` to the input queue
+  and the core's mute state to `set_tray`. Where BUILD.md leaves the check open: section 3.3.3
+  guards only an unmuting `SetMute` or `ToggleMute`, so a click nothing vouches for is reported as
+  `SetMute(true)`, never dropped, and the shell keeps no mute state of its own; section 2.9 gives 50
+  ms for the hotkey chords and no figure for a click, so the tray takes the same 50 ms, from a
+  device's last button edge (down or up) to the menu command, both in message time; a menu item
+  chosen with the keyboard has no button edge, so it can mute, and the mute hotkey is the keyboard's
+  way to unmute. Found on the way: `ShellHost` has no way to report a tray click or a hotkey
+  (`watch_input`'s sink carries only the dictation key and physical activity), so `WinShell::start`
+  takes the sink beside the trait instead of changing it; muda 0.21.2 flips a check item's mark
+  itself on every click, so the thread writes the marks back from the last `TrayState`; a new menu
+  would destroy one the user has open and lose their click, so a change of the menu's items waits
+  for the menu to close while labels, marks, the icon and the tooltip change at once; tray-icon adds
+  the icon it last drew when Explorer restarts, so a state the taskbar refused is offered again
+  every second, or the tray could show muted while the microphone is on; tray-icon and muda queue
+  their events without a bound unless a handler is set, so the thread sets both and drops the icon's
+  own events; a menu command can reach the thread before the `WM_INPUT` of its click, so the menu
+  handler drains waiting Raw Input first; a command another thread sends rather than posts never
+  vouches (`InSendMessageEx`, which also sees `SendNotifyMessage` and `SendMessageCallback`),
+  because `GetMessageTime` then gives an earlier message's time; and a process has one Raw Input
+  mouse target, so `WinShell::start` refuses a second shell while one runs. global-hotkey 0.9.0
+  starts an unnamed thread with `std::thread::spawn` for every `WM_HOTKEY`, which sleeps in 50 ms
+  steps until the key is released, and queues its events without a bound unless a handler is set, so
+  `wp2/shell-hotkey` either accepts that thread behind a handler or calls `RegisterHotKey` through
+  `windows`, which needs section 2.9 amended. Open: Raw Input names no device for a precision
+  touchpad
+  ([RAWINPUTHEADER](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-rawinputheader)),
+  and perhaps none for a touch screen, a pen or a remote session, so such a click can mute from the
+  tray but not unmute, until an amendment settles how all three physical checks (the tray, the HUD's
+  buttons and the desktop server's "the user's hands always win") read a touchpad; the edge that
+  vouches is any device's since the menu opened, not one known to be on the menu, so a process of
+  the same user that posts a menu command within 50 ms of the real click that dismisses the menu is
+  read as physical, the window section 2.9's hotkey check has; whether Windows takes a Raw Input
+  handle that another process kept and posts again is not known; and the 50 ms runs from the input
+  to the menu's posted command, so a shell thread held up longer than that (a busy or paging PC)
+  turns a real click into a mute, which the manual check below should look for. The shell names no
+  trace events yet. Unit tests cover what counts as a physical click; on a real desktop, one posts
+  the menu commands as another process could and hears one `SetMute(true)`, and four in
+  `tests/it/desktop.rs` start the thread, draw and stop. Not checked by any test: that a real
+  click's Raw Input arrives with a device handle and within the 50 ms, which needs a hand on a
+  mouse. It is a manual check for `wp2/s1-live`'s run on the owner's PC (click Mute, then click it
+  again: the second click must unmute).
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (#178, merged).
@@ -935,6 +1005,41 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - The bus writes no log line of its own. Who lagged, and by how much, is known only to that
     subscriber; a `bus.lagged` name in `eileen_trace::names` is a question for the pull
     request that adds the first long-lived subscriber (the hook endpoint).
+- The speech transport (`wp2/speech-transport`), after reading how three projects start a child
+  process and make sure that it is the one that connects:
+  - **Read.** HashiCorp's go-plugin
+    ([client](https://github.com/hashicorp/go-plugin/blob/415e29b9562b51ba63782ecbd719927b022c43eb/client.go),
+    MPL-2.0), Chromium's
+    [child process launcher](https://github.com/chromium/chromium/blob/e459545efce9706a3dd70423df050e6b733a7619/content/browser/child_process_launcher_helper_win.cc)
+    (BSD-3-Clause) and termflow's elevated host
+    ([pipe server](https://github.com/PMTLabs/termflow-core/blob/12e00bd021f90db7c626eb796e3c56a0a4a2c3ff/src-tauri/src/elevated_host/pipe_server.rs),
+    no licence seen). Ideas only; no code was copied.
+  - **Taken.** From go-plugin: at the end the connection closes first, the child gets 2 s to leave
+    by itself, and only then is it killed. From termflow: a wrong caller is turned away and the
+    real one is still waited for.
+  - **Better here.** go-plugin's cookie is the same for every start and proves nothing, and
+    termflow serves one caller at a time, so a silent one keeps the real one out. Here callers
+    are heard side by side, a silent one is closed after 5 s, and one gets in only with the token
+    of the process that was started last, from that process's job, running Eileen's own
+    `eileen-speech`.
+  - **What a program of the same user can still do.** Get in the way, not in: it can fill the 8
+    silent places until the real process is turned out before its `Hello`, or, with the token,
+    which it can read from that process's environment, hold the 4 checks. It could as well kill
+    `eileen-speech`. The core then restarts the process with its usual backoff, and the log tells
+    each kind of refusal once a minute.
+  - **A token for each process.** BUILD.md section 6.4 says one token a session. A fresh one at
+    each start is stricter and costs nothing: a process the core has given up on can no longer
+    come back as its successor.
+  - **Not taken: Chromium's inherited handle.** A child given its end of the pipe has no name
+    anyone can take and needs no token. It is the better design for a child that is always
+    started by its parent, but section 3.3.7 names the pipe, the `Hello` frame is pinned, and the
+    supervisor hands down no handles. Worth an amendment if the pipe is ever reworked.
+  - **What the core hears.** `Ready` is sent as the audio side takes a process's first
+    connection, under the lock it takes it with, so no `Heartbeat` can come before it; `Exited`
+    under the same lock, so neither is ever about a process that was replaced. Both are kept and
+    sent again when the core's queue is full, since a lost `Exited` would leave Eileen deaf.
+  - **Limits.** A first choice, not measured: 8 silent callers, 4 checks at once, 5 s for a hello
+    and for the check.
 - The dispatcher's server (`wp2/dispatcher-server`), after reading how four projects build the
   same part:
   - **Read.** OpenAI's Codex app server
@@ -1042,6 +1147,21 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **Where it lives.** `eileen-core` may not depend on `eileen-mcp`, so the core's own tools are
     declared in the runtime, beside the server that offers them. `eileen-desktop` and
     `eileen-apps` declare theirs beside their handlers.
+- The tray's physical-click check (`wp2/shell-tray`), after reading how two projects tell a
+  device's input from an injected one:
+  - **Read.** Threadlines'
+    ([inputMonitor.h](https://github.com/Threadlines/threadlines/blob/3511143331a9b8f07183777032b3c6dd6f2e466b/apps/desktop/native/windows/computer-use/inputMonitor.h),
+    MIT) and NoMercy's
+    ([AntiInputInjection.cpp](https://github.com/NoMercy-ac/NoMercy/blob/601ab74cb3db9b42f295cbfb709a9a359806bc01/source/Core/EngineR3/Anti/AntiInputInjection.cpp),
+    MIT). Ideas only; no code was copied.
+  - **The same.** Both take Raw Input's device handle as the sign of a device, as section 2.9 does.
+  - **Better here.** A click must be vouched for in the 50 ms before its own command, on the open
+    menu, once, and not for a message another thread sent; neither project ties a command to the
+    click that caused it. What nothing vouches for still mutes, so a mistake only ever closes the
+    microphone.
+  - **Better there.** Threadlines does not decide on an input that names no device: it asks a
+    low-level hook, whose flags say whether the input was injected, since a precision touchpad
+    names none either. That is the base of the amendment named above.
 - The console view (`wp2/driver-loop`), by the narrowest reading of section 3.5's "what is
   heard, what Eileen says and the jobs, one line each":
   - It lives in `eileen_runtime::console`, beside `run`, which the runtime implements;
