@@ -98,7 +98,7 @@ impl Rig {
     }
 
     /// The lines for the client since the last look, when there are no others.
-    fn to_client(&mut self) -> Vec<Value> {
+    fn client_got(&mut self) -> Vec<Value> {
         std::mem::take(&mut self.out)
             .into_iter()
             .map(|out| match out {
@@ -112,12 +112,12 @@ impl Rig {
     }
 
     /// The calls for the dispatcher since the last look, when there are no other lines.
-    fn to_dispatcher(&mut self) -> Vec<CallLine> {
+    fn dispatcher_got(&mut self) -> Vec<CallLine> {
         std::mem::take(&mut self.out)
             .into_iter()
             .map(|out| match out {
                 Out::Dispatcher(ShimLine::Call(call)) => call,
-                other => panic!("not a call: {other:?}"),
+                other @ (Out::Client(_) | Out::Dispatcher(_)) => panic!("not a call: {other:?}"),
             })
             .collect()
     }
@@ -144,7 +144,7 @@ fn the_handshake_needs_no_pipe() {
     rig.client(at(0), &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}));
     rig.client(at(0), &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
     rig.client(at(0), &json!({"jsonrpc": "2.0", "id": 2, "method": "ping"}));
-    let replies = rig.to_client();
+    let replies = rig.client_got();
     assert_eq!(replies.len(), 3, "{replies:?}");
     assert_eq!(replies[0]["error"]["code"], -32_601);
     assert_eq!(replies[1]["result"]["capabilities"]["tools"]["listChanged"], true);
@@ -163,7 +163,7 @@ fn a_tool_is_shown_with_its_schema_and_whether_it_only_reads() {
             "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": read_only}})
     };
     let tools = json!([shown("jobs_status", true), shown("jobs_dispatch", false)]);
-    assert_eq!(rig.to_client(), [json!({"jsonrpc": "2.0", "id": 1, "result": {"tools": tools}})]);
+    assert_eq!(rig.client_got(), [json!({"jsonrpc": "2.0", "id": 1, "result": {"tools": tools}})]);
 }
 
 #[test]
@@ -175,7 +175,7 @@ fn a_list_waits_for_the_welcome() {
     rig.bridge.expire(at(10), &mut rig.out);
     assert!(rig.out.is_empty(), "still held");
     rig.bridge.welcomed(at(10), welcome(&["jobs_status"]), &mut rig.out);
-    assert_eq!(listed(&rig.to_client(), 1), ["jobs_status"]);
+    assert_eq!(listed(&rig.client_got(), 1), ["jobs_status"]);
     assert_eq!(rig.bridge.deadline(), None);
 }
 
@@ -184,29 +184,29 @@ fn a_list_given_up_on_is_empty_and_put_right_by_the_welcome() {
     let mut rig = Rig::new();
     rig.list(at(0), 1);
     rig.bridge.expire(at(10), &mut rig.out);
-    assert!(listed(&rig.to_client(), 1).is_empty());
+    assert_eq!(listed(&rig.client_got(), 1), Vec::<&str>::new());
     rig.bridge.welcomed(at(10), welcome(&["jobs_status"]), &mut rig.out);
     let changed = json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"});
-    assert_eq!(rig.to_client(), [changed]);
+    assert_eq!(rig.client_got(), [changed]);
     rig.list(at(11), 2);
-    assert_eq!(listed(&rig.to_client(), 2), ["jobs_status"]);
+    assert_eq!(listed(&rig.client_got(), 2), ["jobs_status"]);
 }
 
 #[test]
 fn a_new_pipe_says_the_list_changed_only_when_it_did() {
     let mut rig = Rig::up(&["jobs_status"]);
     rig.list(at(0), 1);
-    let _given = rig.to_client();
+    let _given = rig.client_got();
     for (names, told) in
         [(&["jobs_status"][..], false), (&["jobs_status", "hud_show"], true), (&[], true)]
     {
         rig.bridge.lost(&mut rig.out);
         rig.list(at(1), 2);
-        assert_eq!(rig.to_client().len(), 1, "the list known is given while the pipe is down");
+        assert_eq!(rig.client_got().len(), 1, "the list known is given while the pipe is down");
         rig.bridge.welcomed(at(1), welcome(names), &mut rig.out);
-        assert_eq!(!rig.to_client().is_empty(), told, "{names:?}");
+        assert_eq!(!rig.client_got().is_empty(), told, "{names:?}");
         rig.list(at(2), 3);
-        assert_eq!(listed(&rig.to_client(), 3), names);
+        assert_eq!(listed(&rig.client_got(), 3), names);
     }
 }
 
@@ -215,7 +215,7 @@ fn a_call_goes_out_under_a_number_and_comes_back_under_its_id() {
     let mut rig = Rig::up(&["jobs_status"]);
     rig.call(at(0), "a", "jobs_status");
     rig.call(at(0), "b", "jobs_status");
-    let calls = rig.to_dispatcher();
+    let calls = rig.dispatcher_got();
     assert_eq!(calls.iter().map(|call| call.id).collect::<Vec<_>>(), [1, 2]);
     assert_eq!(calls[0].args, Untrusted::new(json!({"of": "a"})));
     rig.answer(2, "two");
@@ -225,19 +225,19 @@ fn a_call_goes_out_under_a_number_and_comes_back_under_its_id() {
         json!({"jsonrpc": "2.0", "id": id,
             "result": {"content": [{"type": "text", "text": text}], "isError": false}})
     };
-    assert_eq!(rig.to_client(), [reply("b", "two"), reply("a", "one")], "each once");
+    assert_eq!(rig.client_got(), [reply("b", "two"), reply("a", "one")], "each once");
 }
 
 #[test]
 fn an_image_and_a_failure_reach_the_client_as_mcp_has_them() {
     let mut rig = Rig::up(&["desktop_look"]);
     rig.call(at(0), "a", "desktop_look");
-    let _call = rig.to_dispatcher();
+    let _call = rig.dispatcher_got();
     let image = Content::Image { mime: "image/jpeg".to_owned(), base64: "AAAA".to_owned() };
     let result = ResultLine { id: 1, content: vec![image], is_error: true };
     rig.bridge.answered(at(0), result, &mut rig.out);
     let image = json!({"type": "image", "data": "AAAA", "mimeType": "image/jpeg"});
-    assert_eq!(rig.to_client()[0]["result"], json!({"content": [image], "isError": true}));
+    assert_eq!(rig.client_got()[0]["result"], json!({"content": [image], "isError": true}));
 }
 
 #[test]
@@ -248,7 +248,7 @@ fn a_call_passes_on_its_traceparent_and_empty_arguments() {
         &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
             "name": "jobs_status", "_meta": {"traceparent": "00-a-b-01", "progressToken": 3}}}),
     );
-    let [call] = &rig.to_dispatcher()[..] else { panic!("not one call") };
+    let [call] = &rig.dispatcher_got()[..] else { panic!("not one call") };
     assert_eq!(call.meta.traceparent.as_deref(), Some("00-a-b-01"));
     assert_eq!(call.args, Untrusted::new(json!({})));
 }
@@ -261,7 +261,7 @@ fn a_call_that_names_no_possible_tool_is_an_error() {
             at(0),
             &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}),
         );
-        assert_eq!(rig.to_client()[0]["error"]["code"], -32_602, "{params}");
+        assert_eq!(rig.client_got()[0]["error"]["code"], -32_602, "{params}");
     }
 }
 
@@ -273,15 +273,15 @@ fn calls_wait_for_the_pipe_in_order_then_give_up() {
     rig.list(at(1), 3);
     assert!(rig.out.is_empty(), "held");
     rig.call(at(2), "d", "jobs_status");
-    assert_eq!(rig.to_client(), [refused("d", NOT_MADE)], "no room for a fourth");
+    assert_eq!(rig.client_got(), [refused("d", NOT_MADE)], "no room for a fourth");
     assert_eq!(rig.bridge.deadline(), Some(at(5)));
     rig.bridge.expire(at(5), &mut rig.out);
-    assert_eq!(rig.to_client(), [refused("a", NOT_MADE)], "only the first has waited enough");
+    assert_eq!(rig.client_got(), [refused("a", NOT_MADE)], "only the first has waited enough");
 
     rig.bridge.welcomed(at(5), welcome(&["jobs_status"]), &mut rig.out);
     let Out::Dispatcher(ShimLine::Call(call)) = rig.out.remove(0) else { panic!("not b's call") };
     assert_eq!(call.args, Untrusted::new(json!({"of": "b"})));
-    assert_eq!(listed(&rig.to_client(), 3), ["jobs_status"]);
+    assert_eq!(listed(&rig.client_got(), 3), ["jobs_status"]);
 }
 
 #[test]
@@ -289,17 +289,17 @@ fn a_lost_pipe_answers_what_was_sent_and_never_sends_it_again() {
     let mut rig = Rig::up(&["jobs_dispatch"]);
     rig.call(at(0), "a", "jobs_dispatch");
     rig.call(at(0), "b", "jobs_dispatch");
-    let _calls = rig.to_dispatcher();
+    let _calls = rig.dispatcher_got();
     rig.answer(1, "done");
-    let _answer = rig.to_client();
+    let _answer = rig.client_got();
     rig.bridge.lost(&mut rig.out);
-    assert_eq!(rig.to_client(), [refused("b", LOST)]);
+    assert_eq!(rig.client_got(), [refused("b", LOST)]);
     rig.bridge.lost(&mut rig.out);
     assert!(rig.out.is_empty(), "said once");
 
     rig.call(at(1), "c", "jobs_dispatch");
     rig.bridge.welcomed(at(1), welcome(&["jobs_dispatch"]), &mut rig.out);
-    let calls = rig.to_dispatcher();
+    let calls = rig.dispatcher_got();
     assert_eq!(calls.len(), 1, "only the call made since");
     assert_eq!(calls[0].id, 3, "under a number no earlier pipe had");
     rig.answer(2, "late");
@@ -311,7 +311,7 @@ fn a_call_held_past_its_time_is_not_sent_by_a_late_welcome() {
     let mut rig = Rig::new();
     rig.call(at(0), "a", "jobs_dispatch");
     rig.bridge.welcomed(at(5), welcome(&["jobs_dispatch"]), &mut rig.out);
-    assert_eq!(rig.to_client(), [refused("a", NOT_MADE)]);
+    assert_eq!(rig.client_got(), [refused("a", NOT_MADE)]);
 }
 
 #[test]
@@ -319,7 +319,7 @@ fn a_lost_pipe_takes_back_the_lines_not_yet_written() {
     let mut rig = Rig::up(&["jobs_dispatch"]);
     rig.call(at(0), "a", "jobs_dispatch");
     rig.bridge.lost(&mut rig.out);
-    assert_eq!(rig.to_client(), [refused("a", LOST)], "and no line for the next pipe");
+    assert_eq!(rig.client_got(), [refused("a", LOST)], "and no line for the next pipe");
 }
 
 #[test]
@@ -329,7 +329,7 @@ fn calls_past_the_dispatcher_s_room_wait_for_an_answer() {
     for id in ["a", "b", "c", "d"] {
         rig.call(at(0), id, "jobs_status");
     }
-    assert_eq!(ids(&rig.to_dispatcher()), [1, 2], "two at once");
+    assert_eq!(ids(&rig.dispatcher_got()), [1, 2], "two at once");
     rig.client(
         at(0),
         &json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
@@ -337,11 +337,11 @@ fn calls_past_the_dispatcher_s_room_wait_for_an_answer() {
     );
     assert!(rig.out.is_empty(), "a cancelled call keeps its place, since it still runs");
     rig.answer(2, "done");
-    let calls = rig.to_dispatcher();
+    let calls = rig.dispatcher_got();
     assert_eq!(calls[0].args, Untrusted::new(json!({"of": "c"})), "the first that waited");
     assert_eq!(ids(&calls), [3]);
     rig.bridge.expire(at(5), &mut rig.out);
-    assert_eq!(rig.to_client(), [refused("d", NOT_MADE)], "with a pipe too, not for ever");
+    assert_eq!(rig.client_got(), [refused("d", NOT_MADE)], "with a pipe too, not for ever");
 }
 
 #[test]
@@ -349,13 +349,13 @@ fn a_sent_call_has_its_tool_s_time_and_the_grace_then_is_given_up() {
     let mut rig = Rig::up(&["jobs_dispatch"]);
     rig.call(at(1), "a", "jobs_dispatch");
     rig.call(at(1), "b", "no_such_tool");
-    let _calls = rig.to_dispatcher();
+    let _calls = rig.dispatcher_got();
     assert_eq!(rig.bridge.deadline(), Some(at(21)), "a tool with no time of its own");
     rig.bridge.expire(at(21), &mut rig.out);
-    assert_eq!(rig.to_client(), [refused("b", LATE)]);
+    assert_eq!(rig.client_got(), [refused("b", LATE)]);
     assert_eq!(rig.bridge.deadline(), Some(at(22)), "the second the tool declares");
     rig.bridge.expire(at(22), &mut rig.out);
-    assert_eq!(rig.to_client(), [refused("a", LATE)]);
+    assert_eq!(rig.client_got(), [refused("a", LATE)]);
     rig.answer(1, "done");
     assert!(rig.out.is_empty(), "said once");
     assert_eq!(rig.bridge.deadline(), None);
@@ -369,7 +369,7 @@ fn a_cancelled_call_gets_no_answer() {
             "params": {"requestId": id, "reason": "the user stopped it"}})
     };
     rig.call(at(0), "a", "jobs_status");
-    let _call = rig.to_dispatcher();
+    let _call = rig.dispatcher_got();
     rig.client(at(0), &cancel("a"));
     rig.answer(1, "done");
     assert!(rig.out.is_empty(), "already sent");
