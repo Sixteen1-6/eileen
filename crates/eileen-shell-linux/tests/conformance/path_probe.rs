@@ -278,9 +278,12 @@ pub fn a_file_on_another_hosts_network_mount_is_walked_or_refused_by_os<S: PathS
         let file = stage.on_a_mount("mounts/remote.txt", Mount::OtherHostsNetwork)?;
         let rule = stage.another_hosts_network_mount();
         let answer = stage.probe().final_path(&file, WITHIN);
-        let kept = match rule {
-            MountRule::Walked => answer == Ok(found(&file, &[])),
-            MountRule::Refused => refused(&answer),
+        // Compared rather than matched, so that a binary whose stages all walk, as the desktop
+        // lane's does, still builds `Refused`.
+        let kept = if rule == MountRule::Refused {
+            refused(&answer)
+        } else {
+            answer == Ok(found(&file, &[]))
         };
         check(kept, || {
             format!(
