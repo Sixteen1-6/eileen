@@ -1,9 +1,9 @@
-//! The handshake the stub shim answers (BUILD.md section 3.3.9): the claude CLI's
-//! `server/discover` probe gets method-not-found, `initialize` gets
-//! [`PROTOCOL_VERSION`] with the tools capability, `tools/list` gets no tools and `ping` an
-//! empty result. Notifications get no answer. WP2 replaces this with rmcp's server, which
-//! forwards calls to the core's dispatcher.
+//! The part of MCP the shim answers on its own (BUILD.md section 3.3.9): the claude CLI's
+//! `server/discover` probe gets method-not-found, `initialize` gets [`PROTOCOL_VERSION`] with
+//! the tools capability and `ping` an empty result. Notifications get no answer. The
+//! [`bridge`](crate::bridge) answers `tools/list` and `tools/call`.
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 /// The MCP server name Claude sees, as `mcp__eileen__<tool>`.
@@ -19,46 +19,66 @@ const PARSE_ERROR: i64 = -32_700;
 const INVALID_REQUEST: i64 = -32_600;
 /// JSON-RPC's code for a method the server does not have.
 const METHOD_NOT_FOUND: i64 = -32_601;
+/// JSON-RPC's code for a request whose parameters make no sense.
+pub(crate) const INVALID_PARAMS: i64 = -32_602;
 
-/// The answer to one line from the client, as one line of JSON, or `None` when the line needs
-/// no answer (a notification, or a response to a request the shim never sends).
-#[must_use]
-pub fn answer(line: &str) -> Option<String> {
+/// The id of a line that is JSON and yet no message this reads: one with half a surrogate pair
+/// in a string, or nested too deeply. Skipping the rest of it checks neither.
+#[derive(Deserialize)]
+struct OnlyId {
+    id: Value,
+}
+
+/// Reads one line from the client: the message, or the error reply a line that is not one gets,
+/// under its id whenever it has one, so the client's request does not wait for ever.
+/// A message has a method, or is a response, and its id, if any, is a string, a number or null.
+pub(crate) fn read(line: &str) -> Result<Value, String> {
     let Ok(message) = serde_json::from_str::<Value>(line) else {
-        return Some(failure(&Value::Null, PARSE_ERROR, "parse error"));
+        return Err(match serde_json::from_str(line) {
+            Ok(OnlyId { id }) if id.is_string() || id.is_number() => {
+                failure(&id, INVALID_REQUEST, "text that is not Unicode, or nested too deeply")
+            }
+            _ => failure(&Value::Null, PARSE_ERROR, "parse error"),
+        });
     };
-    let method = message.get("method").and_then(Value::as_str);
-    if method.is_none() && (message.get("result").is_some() || message.get("error").is_some()) {
-        return None;
+    let has_method = message.get("method").is_some_and(Value::is_string);
+    if !has_method && (message.get("result").is_some() || message.get("error").is_some()) {
+        return Ok(message);
     }
-    let id = message.get("id");
-    if matches!(id, Some(Value::Bool(_) | Value::Array(_) | Value::Object(_))) {
-        return Some(failure(&Value::Null, INVALID_REQUEST, "invalid request"));
+    let id = message.get("id").unwrap_or(&Value::Null);
+    if matches!(id, Value::Bool(_) | Value::Array(_) | Value::Object(_)) {
+        return Err(failure(&Value::Null, INVALID_REQUEST, "invalid request"));
     }
-    let Some(method) = method else {
-        return Some(failure(id.unwrap_or(&Value::Null), INVALID_REQUEST, "invalid request"));
-    };
-    let id = id?;
+    if !has_method {
+        return Err(failure(id, INVALID_REQUEST, "invalid request"));
+    }
+    Ok(message)
+}
+
+/// The answer to a message [`read`] gave, or `None` when it needs none (a notification, or a
+/// response to a request the shim never sends).
+pub(crate) fn answer(message: &Value) -> Option<String> {
+    let method = message.get("method").and_then(Value::as_str)?;
+    let id = message.get("id")?;
     Some(match method {
         "initialize" => success(
             id,
             &json!({
                 "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": { "tools": { "listChanged": false } },
+                "capabilities": { "tools": { "listChanged": true } },
                 "serverInfo": { "name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION") },
             }),
         ),
-        "tools/list" => success(id, &json!({ "tools": [] })),
         "ping" => success(id, &json!({})),
         _ => failure(id, METHOD_NOT_FOUND, "method not found"),
     })
 }
 
-fn success(id: &Value, result: &Value) -> String {
+pub(crate) fn success(id: &Value, result: &Value) -> String {
     json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string()
 }
 
-fn failure(id: &Value, code: i64, message: &str) -> String {
+pub(crate) fn failure(id: &Value, code: i64, message: &str) -> String {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }).to_string()
 }
 
@@ -66,7 +86,12 @@ fn failure(id: &Value, code: i64, message: &str) -> String {
 mod tests {
     use serde_json::Value;
 
-    use super::{PROTOCOL_VERSION, SERVER_NAME, answer};
+    use super::{PROTOCOL_VERSION, SERVER_NAME};
+
+    /// The reply to `line`, as the shim gives it.
+    fn answer(line: &str) -> Option<String> {
+        super::read(line).map_or_else(Some, |message| super::answer(&message))
+    }
 
     fn reply(line: &str) -> Value {
         serde_json::from_str(&answer(line).expect("an answer")).expect("JSON")
@@ -81,13 +106,6 @@ mod tests {
         assert_eq!(reply["result"]["protocolVersion"], PROTOCOL_VERSION, "the version");
         assert_eq!(reply["result"]["serverInfo"]["name"], SERVER_NAME, "the server name");
         assert!(reply["result"]["capabilities"]["tools"].is_object(), "the tools capability");
-    }
-
-    #[test]
-    fn the_tool_list_is_empty() {
-        let reply = reply(r#"{"jsonrpc":"2.0","id":"a","method":"tools/list"}"#);
-        assert_eq!(reply["id"], "a", "the request's id");
-        assert_eq!(reply["result"]["tools"], serde_json::json!([]), "no tools");
     }
 
     #[test]
@@ -124,6 +142,21 @@ mod tests {
         let initialized = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
         assert_eq!(answer(initialized), None, "a notification");
         assert_eq!(answer(r#"{"jsonrpc":"2.0","id":3,"result":{}}"#), None, "a response");
+    }
+
+    #[test]
+    fn json_that_cannot_be_read_is_refused_under_its_own_id() {
+        let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+        for args in [r#""\ud83d""#, &deep] {
+            let reply = reply(&format!(
+                r#"{{"jsonrpc":"2.0","method":"tools/call","params":{{"of":{args}}},"id":7}}"#
+            ));
+            assert_eq!(reply["id"], 7, "{args}");
+            assert_eq!(reply["error"]["code"], -32_600, "{args}");
+        }
+        let reply = reply(r#"{"id":[],"params":"\ud83d"}"#);
+        assert_eq!(reply["error"]["code"], -32_700, "an id no request can have");
+        assert!(reply["id"].is_null(), "{reply}");
     }
 
     #[test]
