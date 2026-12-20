@@ -145,4 +145,10 @@ fn exits_that_are_not_the_primary_s_start_nothing() {
         let effects = h.step(input);
         assert!(timer(&effects).is_none() && !effects.contains(&START), "{effects:?}");
     }
+    // Before the first `Ready` no instance is known, so only the slot tells them apart.
+    let mut h = Harness::new();
+    for input in [exited(BrainSlot::Spare, 1), exited(BrainSlot::Fallback, 1)] {
+        let effects = h.step(input);
+        assert!(timer(&effects).is_none() && !effects.contains(&START), "{effects:?}");
+    }
 }

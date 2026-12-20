@@ -13,7 +13,10 @@
 //!
 //! Not here: the hot spare the machine profile may keep, which a crash would promote instead of
 //! starting cold, and the stall swap to the spare or the fallback, both of section 2.3. The core
-//! starts no spare yet.
+//! starts no spare yet. A turn the crash ended unanswered is apologised for rather than sent
+//! again, to the spare or the fresh process. And the fresh process starts with a plain `Start`,
+//! not section 2.3's `Recycle` with a summary of the conversation, since the core keeps no
+//! summary yet: it knows nothing said before the crash.
 
 use eileen_contracts::core_io::Effect;
 use eileen_contracts::harness::{BrainCmd, BrainSlot};

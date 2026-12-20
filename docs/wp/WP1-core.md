@@ -752,9 +752,17 @@ Every pull request also meets the rules section 6.1 sets for every package.
   simulator's fake brain now refuses a turn for an empty slot from instance 0, as the harness
   does (it used to start a process for it), and a new fault site, `sim.brain.crash`, ends the
   process after its answer's first text. Not here: the hot spare a crash would promote, and
-  the stall swap, both of section 2.3. Tests: `tests::brain_life::*`,
-  `parts::tests::a_turn_for_an_empty_slot_is_refused_and_a_crash_ends_the_process_after_its_first_text`
-  and `it::world::a_brain_that_dies_mid_answer_is_started_again_and_answers_the_next_turn`.
+  the stall swap, both of section 2.3; sending again a turn the crash ended unanswered (it gets
+  the usual apology); and a `Recycle` with a summary, since the core keeps none yet, so the fresh
+  process knows nothing said before the crash. The simulator's first primary and each one after a
+  core restart now send `Ready` at once, as the harness does, and a crashing process keeps its
+  slot until its `Exited` is delivered, ending a turn sent to it meanwhile just before. Invariant 8
+  gains `the_primary_brain_restarts`: once the primary exits, the core starts it again within
+  60 s, before any turn it sends it, and never while one runs; with the restart taken out, 10 of
+  the pull request seeds fail on it. Tests: `tests::brain_life::*`,
+  `parts::tests::a_turn_for_an_empty_slot_is_refused_and_a_crash_ends_the_process_after_its_first_text`,
+  `invariants::brain::tests::*` and
+  `it::world::a_brain_that_dies_mid_answer_is_started_again_and_answers_the_next_turn`.
 - While speech is down announcements wait in their bounded queue, as they do while muted,
   rather than going to the HUD; a reply goes to the HUD because the user is waiting for it.
 - Simulator invariant 8 bounds each restart to 1 to 60 s after the child went down (its kill or

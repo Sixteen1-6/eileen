@@ -28,7 +28,7 @@ use eileen_contracts::bus::BusEvent;
 use eileen_contracts::config::{Config, Proposal, SettingChange, SettingSpecView, ValidationError};
 use eileen_contracts::connectors::{SidecarCmd, SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{ActivityEvent, Effect, Input, PlaybackEvent, TimerId};
-use eileen_contracts::harness::{BrainCmd, WorkerCmd, WorkerEvent};
+use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot, WorkerCmd, WorkerEvent};
 use eileen_contracts::hud::HudState;
 use eileen_contracts::ids::{Envelope, MonoTime, SpeakId, TraceCtx, WallTime, WorkerSessionId};
 use eileen_contracts::jobs::MemoryPressure;
@@ -175,6 +175,8 @@ pub struct World {
     sessions: BTreeSet<WorkerSessionId>,
     /// Job deadlines, terminal states and time without a live worker (invariant 4).
     jobs: invariants::JobWatch,
+    /// The primary brain's life (invariant 8).
+    brain_life: invariants::BrainWatch,
     /// Each job's latest saved state, the IDs each core minted, and the jobs a restarted
     /// core must interrupt (invariants 5 and 12).
     rows: invariants::RowWatch,
@@ -268,6 +270,7 @@ impl World {
         if profile.media_at_start {
             due.schedule(0, Input::Activity(ActivityEvent::OtherAudio { playing: true }));
         }
+        let brain = BrainPart::started(&mut due);
         let pc = Pc::new(&profile.pc, profile.eileen);
         let bus = Bus::new(
             usize::try_from(profile.bus_subscriber_capacity).unwrap_or(usize::MAX),
@@ -285,12 +288,13 @@ impl World {
             due,
             speech: Speech::default(),
             device: Device::new(),
-            brain: BrainPart::default(),
+            brain,
             workers: Workers::default(),
             pc,
             next_reading_ms: MEMORY_SAMPLE_MS,
             sessions: BTreeSet::new(),
             jobs: invariants::JobWatch::default(),
+            brain_life: invariants::BrainWatch::default(),
             rows: invariants::RowWatch::default(),
             seed,
             config,
@@ -689,6 +693,10 @@ impl World {
             Input::Sidecar(child, SidecarEvent::Exited { .. }) => {
                 self.child(*child, ChildEvent::Down);
             }
+            Input::Brain(event @ BrainEvent::Exited { which, instance, .. }) => {
+                self.brain_life.event(self.now_ms, event);
+                self.brain.exited(*which, *instance);
+            }
             Input::Sidecar(SidecarId::Speech, event) => {
                 self.speech.delivered(self.now_ms, input, &mut self.due);
                 if matches!(event, SidecarEvent::Heartbeat) && self.speech.process() == Process::Up
@@ -773,6 +781,7 @@ impl World {
                     | BrainCmd::Start { .. }
                     | BrainCmd::Stop { .. } => BrainTurn::default(),
                 };
+                self.brain_life.command(now, cmd, self.brain.instance(BrainSlot::Primary));
                 self.brain.command(now, cmd, pace, &mut self.due);
             }
             Effect::Worker(session, cmd) => self.worker_command(*session, cmd),
@@ -888,6 +897,7 @@ impl World {
             .and_then(|()| {
                 invariants::children_restart_with_bounded_backoff(&self.children, self.now_ms)
             })
+            .and_then(|()| self.brain_life.check(self.now_ms))
             .and_then(|()| self.sound.broke(&[9]))
             .and_then(|()| self.calls.call_turns_require_a_leading_name(step))
             .and_then(|()| {
@@ -1036,6 +1046,8 @@ mod tests {
     #[test]
     fn timers_fire_when_virtual_time_reaches_them() {
         let mut world = World::new(Profile::default_profile().unwrap(), 1);
+        // Only the timers here: not the primary brain's `Ready`, due at once.
+        world.due.drop_where(|input| matches!(input, Input::Brain(_)));
         world.timers.insert(9, eileen_contracts::ids::MonoTime(50_000_000));
         assert_eq!(world.advance(10), None, "10 ms: not yet");
         assert_eq!(world.advance(40), Some(Input::Timer(TimerId(9))), "50 ms: due");
@@ -1045,6 +1057,8 @@ mod tests {
     #[test]
     fn a_timer_between_callbacks_fires_at_its_own_millisecond() {
         let mut world = World::new(Profile::default_profile().unwrap(), 1);
+        // Only the timers here: not the primary brain's `Ready`, due at once.
+        world.due.drop_where(|input| matches!(input, Input::Brain(_)));
         // The decision on a pause at 51 ms is due 600 ms later, at 651 ms, between the callbacks
         // at 650 and 660 ms; invariant 2 allows it no later.
         world.timers.insert(4, eileen_contracts::ids::MonoTime(651_000_000));

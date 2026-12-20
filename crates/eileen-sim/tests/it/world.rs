@@ -169,7 +169,14 @@ fn media_plays_from_the_start_of_a_media_playing_run() {
         "the video is already playing"
     );
     let mut quiet = World::new(Profile::default_profile().unwrap(), 1);
-    assert_eq!(quiet.advance(10), None, "the default profile starts in silence");
+    let mut first = Vec::new();
+    while let Some(input) = quiet.advance(10) {
+        first.push(input);
+    }
+    assert!(
+        !first.iter().any(|input| matches!(input, Input::Activity(_))),
+        "the default profile starts in silence: {first:?}"
+    );
 }
 
 #[test]
