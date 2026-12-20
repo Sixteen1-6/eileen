@@ -1621,8 +1621,9 @@ Not started yet:
   `PathProbe`'s since #479, `MachineIdentity`'s on `FileMachineIdentity` since
   `wp10/identity-suite`);
 - the default audio endpoints, the endpoint list and its watch, and `SystemVolume` and #94's
-  microphone use elsewhere in `eileen-desktop-linux`, which wait for the owner's answer on the
-  audio-server proposal (Decisions to record);
+  microphone use elsewhere in `eileen-desktop-linux`, which wait for the amendment
+  `wp10/audioserver-crate-row`, whose merge answers the audio-server proposal (Decisions to
+  record), and then for the crate;
 - wiring `eileen-desktop-linux` and `eileen-audio-linux` into their processes, which waits for
   WP5's and WP4's composition;
 - the rest of L2 (`TextInsertion`, synthetic input and capture through the portals, the HUD,
@@ -1833,7 +1834,8 @@ below).
     2026-12-18 as 1b7e926 (`eileen-audio-linux::it::conformance::linux`, ten tests, in `main`'s
     run 50312908705 at 31dca73).
   - Missing: the default audio endpoints on PipeWire and `SystemVolume`, which wait for the
-    owner's answer on the audio-server proposal (Decisions to record), `eileen-audio`'s capture
+    amendment `wp10/audioserver-crate-row` (whose merge answers the audio-server proposal in
+    Decisions to record) and then for the crate, `eileen-audio`'s capture
     and playback streams on Linux (the sentence before point 28, which joins #515's point 22)
     and the speech process's model runtime there (point 28, both in Findings for other
     packages), wiring the `-linux` crates into their processes (the shell's is #457, and
