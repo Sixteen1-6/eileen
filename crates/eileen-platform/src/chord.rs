@@ -1,7 +1,8 @@
-//! Key chords, read the same way by everything that registers, refuses or presses one: the shell
-//! that registers Eileen's hotkeys, and the desktop server that refuses to press them (BUILD.md
-//! sections 2.6 and 2.9). With one grammar, no spelling of a hotkey in the settings means one key
-//! to the shell and another to the server.
+//! Key chords, in one grammar for a shell that registers Eileen's hotkeys and the desktop server
+//! that refuses to press them (BUILD.md sections 2.6 and 2.9), so no spelling of a hotkey in the
+//! settings means one key to the shell and another to the server. The desktop server reads it;
+//! the Windows shell will once it registers hotkeys. The Linux shell still has its own reader
+//! (`trigger_of_chord`), which takes fewer spellings, each with the same meaning.
 //!
 //! A chord is written the way Eileen's settings write a hotkey (`ctrl+alt+m`): parts split on
 //! `+`, trimmed, in any case, with `_` and inner spaces ignored. The modifiers are `ctrl` (or
