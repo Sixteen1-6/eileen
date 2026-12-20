@@ -895,10 +895,12 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
 - `wp10/ipc-runtime-dir-fallback` (fix): on Linux the `ipc` calls take `/run/user/<euid>` when
   `XDG_RUNTIME_DIR` is unset, empty or relative, where they answered `IpcError::Os` with
   `getenv`, and never a shared folder such as `/tmp`. The folder's owner and mode check is
-  unchanged, so a missing folder is `Os` (`open`) at `bind` and `NoServer` at `connect`
+  unchanged, and a missing runtime folder is `Os` (`open`) at `connect` as at `bind`, where it
+  was `NoServer`, so `eileen-shim` warns of it rather than take it for a core not yet started
   (`eileen-supervisor::ipc::linux::tests::the_folder_falls_back_to_run_user_when_xdg_runtime_dir_is_unset_empty_or_relative`,
-  and `tests::ipc::linux::bind_and_connect_find_the_folder_through_xdg_runtime_dir`, whose
-  helpers name the folder without binding there). A core whose folder is elsewhere, as under
+  `tests::ipc::linux::connect_tells_a_missing_server_from_a_busy_one`, and
+  `tests::ipc::linux::bind_and_connect_find_the_folder_through_xdg_runtime_dir`, whose helpers
+  name the folder and connect there without binding). A core whose folder is elsewhere, as under
   WSLg, still needs its clients handed the variable (Surprises; #512's MCP config entry). It
   advances BUILD.md 6.12 acceptance 3: an `eileen-shim` whose session lacks the variable finds
   the dispatcher's socket of a core in a logind session.
@@ -2249,7 +2251,7 @@ more. Point 3 stands: `bind` and `connect` take a name only, so the Linux form r
 since `wp10/ipc-runtime-dir-fallback`), and `EILEEN_DATA_DIR` and `eileen run
 --data-dir` do not move the sockets until the interface takes the folder and an opaque
 address, a change to WP2's signatures. Point 4 stands: a missing runtime folder is
-`Os { call: "open" }` at `bind` and `NoServer` at `connect` (an unset or relative
+`Os { call: "open" }` at `bind` and at `connect` (an unset or relative
 `XDG_RUNTIME_DIR` was `Os { call: "getenv" }` before that branch), and a folder that is not the
 user's alone is `Os { call: "fstat" }` with `PermissionDenied`. Point 2 went the other way:
 #438 makes `Moment::now` count the wall
@@ -2754,10 +2756,12 @@ follow as a WP10 amendment.
 - Under WSLg, `XDG_RUNTIME_DIR` is `/mnt/wslg/runtime-dir`, a tmpfs of mode 0777 without the
   sticky bit on this machine (2026-11-10), where the XDG Base Directory specification asks for
   the user's own folder with mode 0700, so Eileen's socket and `run/` folders check their own
-  owner and mode and never rely on the parent's (LINUX.md section 5). And `/run/user/` there is
-  empty, root's with mode 0755 (2026-12-20), so the `ipc` calls' fallback to `/run/user/<euid>`
-  finds no folder under WSLg: a core there serves from `/mnt/wslg/runtime-dir/eileen/`, and a
-  client without the variable gets `NoServer`.
+  owner and mode and never rely on the parent's (LINUX.md section 5). And a core there serves
+  from `/mnt/wslg/runtime-dir/eileen/`, so a client without the variable, which falls back to
+  `/run/user/<euid>`, looks in `/run/user/<euid>/eileen`, where the core is not: `NoServer`
+  where logind made that folder (WSL with systemd), `Os` (`open`) where it is missing, as on
+  this machine, WSL without systemd, whose `/run/user/` is empty, root's with mode 0755
+  (2026-12-20).
 - rustix 1.1.6, the workspace's since #214 (1.1.5 before), wraps `SO_PEERCRED` but not
   `SO_PEERPIDFD` (Linux 6.5), so the one call that gives a peer's pidfd from its socket needs
   `libc`, which BUILD.md section 4.1 does not pin (Planned).
