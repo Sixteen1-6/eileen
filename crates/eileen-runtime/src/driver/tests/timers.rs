@@ -5,10 +5,12 @@ use std::time::Duration;
 
 use eileen_contracts::core_io::{AudioCmd, Effect, EffectFamily, Input, TimerId};
 use eileen_contracts::ids::MonoTime;
-use tokio::time::{Instant, advance, sleep, sleep_until};
+use tokio::sync::broadcast::error::RecvError;
+use tokio::time::{Instant, advance, sleep, sleep_until, timeout};
 
 use super::{
-    Limits, Probes, Shutdown, envelope, next_seen, physical, scripted, secs, steps_of, toggle,
+    Limits, PATIENCE, Probes, Shutdown, envelope, next_seen, nz, physical, recorded, scripted,
+    secs, steps_of, toggle,
 };
 
 #[tokio::test(start_paused = true)]
@@ -100,7 +102,8 @@ async fn a_timer_due_before_an_input_is_stepped_first() {
     let (probes, mut seen) = Probes::new();
     let (feeder, sink) = probes.feeder("feeder", &[EffectFamily::Audio]);
     let mut set = false;
-    let (driver, steps) = scripted(Limits::default(), move |input| {
+    let limits = Limits { inputs: nz(1), ..Limits::default() };
+    let (mut driver, steps) = scripted(limits, move |input| {
         if set || !matches!(input, Input::User(_)) {
             return Vec::new();
         }
@@ -112,20 +115,25 @@ async fn a_timer_due_before_an_input_is_stepped_first() {
             Effect::Audio(AudioCmd::Unduck),
         ]
     });
+    let lane = driver.record_inputs(nz(3));
+    let mut tap = driver.tap_inputs();
     let shutdown = Shutdown::new();
     let run = eileen_rt::task::spawn("test.driver", driver.run(vec![feeder], shutdown.clone()));
     let sink = sink.await.unwrap();
     sink.send(envelope(toggle())).unwrap();
     next_seen(&mut seen).await.expect("the first step's audio");
+    assert_eq!(tap.try_recv().unwrap().seq, 1, "the observer has caught up");
+    assert_eq!(recorded(&lane), steps_of(&steps), "the first step is already recorded");
 
     // An input arrives at 1.0007 s, past the timer's time but before tokio wakes it.
     advance(Duration::from_micros(1_000_700)).await;
     sink.send(envelope(physical())).unwrap();
+    let next = timeout(PATIENCE, tap.recv()).await.unwrap();
     sleep(Duration::from_millis(10)).await;
     shutdown.trigger();
     assert_eq!(run.await.unwrap(), Ok(()), "the run ends well");
 
-    let late = MonoTime(1_000_700_000);
+    let arrival = MonoTime(1_000_700_000);
     let stepped: Vec<(u64, MonoTime, MonoTime, Input)> = steps_of(&steps)
         .into_iter()
         .map(|step| (step.input.seq, step.now, step.input.mono, step.input.body))
@@ -134,9 +142,13 @@ async fn a_timer_due_before_an_input_is_stepped_first() {
         stepped,
         [
             (1, secs(0), secs(0), toggle()),
-            (2, late, late, Input::Timer(TimerId(1))),
-            (3, late, late, physical()),
+            (2, arrival, arrival, Input::Timer(TimerId(1))),
+            (3, arrival, arrival, physical()),
         ],
         "the timer due first is stepped first, both at the input's time, and fires only once"
     );
+    // Both steps ran before the waiting observer could read its one slot.
+    assert_eq!(next, Err(RecvError::Lagged(1)), "the broadcast lost the timer");
+    assert_eq!(tap.try_recv().unwrap().input, physical(), "the queued input took its place");
+    assert_eq!(recorded(&lane), steps_of(&steps), "replay keeps the timer and queued input");
 }

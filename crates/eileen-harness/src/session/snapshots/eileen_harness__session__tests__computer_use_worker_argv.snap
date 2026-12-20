@@ -27,7 +27,7 @@ expression: portable_argv(&files)
   "--allowedTools",
   "mcp__eileen__*,mcp__playwright__*",
   "--disallowedTools",
-  "Task,Agent",
+  "Task,Agent,Workflow",
   "--permission-mode",
   "dontAsk",
   "--permission-prompt-tool",

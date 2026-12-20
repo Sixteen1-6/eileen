@@ -8,16 +8,18 @@ use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{Context, Poll};
 use std::time::Duration;
 
 use eileen_contracts::core_io::KeyEdge;
 use eileen_contracts::ids::Untrusted;
-use eileen_dbus_linux::{Buses, Stream};
-use eileen_platform::Deadline;
+use eileen_dbus_linux::{Buses, Names, OwnerChange, OwnerChanges, owner_changes};
+use eileen_platform::{Deadline, ShellInputEvent};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
+use zbus::Connection;
+use zbus::names::UniqueName;
 
+use crate::shortcuts::{BACKEND_NAMESPACE, BACKENDS, PORTAL};
 use crate::{BoundShortcut, DbusError, Shortcut, ShortcutEvent, ShortcutEvents, ShortcutsSession};
 
 /// How long the set waits after a change for the next one before it is bound, so that the
@@ -32,7 +34,8 @@ pub const CONSENT_WAIT: Duration = Duration::from_secs(300);
 
 /// How many asks wait for the holder, at most.
 pub(super) const ASKS: usize = 8;
-/// How many key edges wait for a listener, at most: one that falls this far behind is dropped.
+/// How many input events, the dictation key's edges and the activity beside them, wait for a
+/// listener, at most: one that falls this far behind is dropped.
 pub(super) const EDGES: usize = 32;
 
 /// The ID the desktop keeps the dictation key's trigger under, and the prefix of each hotkey's.
@@ -41,8 +44,11 @@ const HOTKEY: &str = "hotkey-";
 /// What the holder's own errors name.
 const HOLDER: &str = "GlobalShortcuts holder";
 const SESSION: &str = "GlobalShortcuts session";
-/// Why the holder ended when the portal closed its session.
+/// Why the holder ended when the portal closed its session, the shell dropped, or the holder's
+/// connection closed.
 const CLOSED: &str = "the portal closed it";
+const SHELL_GONE: &str = "the shell is gone";
+const CONNECTION_GONE: &str = "its connection closed";
 
 /// What the shell reports beyond `ShellHost`'s answers, to the sink of
 /// [`LinuxShell::with_events`](super::LinuxShell::with_events).
@@ -60,16 +66,19 @@ pub enum LinuxShellEvent {
     /// `Deny` or an unmuting `SetMute` or `ToggleMute` until the owner decides how Linux meets
     /// it.
     Hotkey(u32),
-    /// The shortcuts the desktop bound, as a bind's answer, each with its trigger. A change the
-    /// user makes later in the desktop's settings is not reported yet.
+    /// The shortcuts the desktop binds, each with its trigger: a bind's answer, and again the
+    /// whole list each time the portal's `ShortcutsChanged` changes it, as when the user changes
+    /// a trigger in the desktop's settings. The latest replaces any before.
     ShortcutsBound(Vec<BoundHotkey>),
     /// The desktop bound none: the user dismissed its dialog or the portal refused, both of
     /// which GNOME answers with 2 ("refused or cancelled"), no answer came within
-    /// [`CONSENT_WAIT`], or a new session could not open. A changed set is bound in a new
+    /// [`CONSENT_WAIT`], a new session could not open, or the portal left the bus
+    /// (`Unavailable`), which its name's next owner binds again. A changed set is bound in a new
     /// session once the one before has closed, so the shortcuts bound before are off while its
     /// dialog waits. Once the desktop refuses the changed set, the holder binds the set it had
     /// again, which GNOME answers from what it stored, without a dialog, and the new shortcut
-    /// waits for the next call.
+    /// waits for the next call. When a call came while the refused dialog waited, the holder
+    /// binds the whole set instead, with its dialog, as it does for a call after the refusal.
     ShortcutsRefused(DbusError),
     /// The user chose the tray menu's item with this `TrayItem::id` (dbusmenu's `clicked`).
     ///
@@ -157,7 +166,7 @@ impl fmt::Debug for EventSink {
 #[derive(Debug)]
 pub(super) struct Ask {
     shortcut: Shortcut,
-    edges: Option<mpsc::Sender<KeyEdge>>,
+    edges: Option<mpsc::Sender<ShellInputEvent>>,
     answer: oneshot::Sender<Result<(), DbusError>>,
 }
 
@@ -173,18 +182,6 @@ pub(super) struct Holder {
     pub(super) sink: Option<EventSink>,
 }
 
-/// One `watch_input`'s dictation-key edges, as the bridge's watch takes them.
-#[derive(Debug)]
-pub(super) struct Edges(pub(super) mpsc::Receiver<KeyEdge>);
-
-impl Stream for Edges {
-    type Item = KeyEdge;
-
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<KeyEdge>> {
-        self.0.poll_recv(cx)
-    }
-}
-
 /// Asks the holder to bind `shortcut` and send its edges to `edges`, first starting the holder
 /// on `buses` when `holder` is a new one, and waits for the answer.
 pub(super) async fn put(
@@ -192,7 +189,7 @@ pub(super) async fn put(
     asks: mpsc::Sender<Ask>,
     holder: Option<Holder>,
     shortcut: Shortcut,
-    edges: Option<mpsc::Sender<KeyEdge>>,
+    edges: Option<mpsc::Sender<ShellInputEvent>>,
 ) -> Result<(), DbusError> {
     if let Some(holder) = holder {
         drop(tokio::task::spawn_local(hold(buses, holder)));
@@ -204,63 +201,273 @@ pub(super) async fn put(
 }
 
 /// The holder: on a session connection of its own, so that its close ends the session and the
-/// registry's call is the connection's first, it opens a session and serves it, and a new one
-/// each time a set must be bound again, the old one closed first so that its grabs stand in no
-/// new one's way. It ends when the shell's end of the asks drops, when the portal ends the
-/// session, or when a session cannot open, which every ask then waiting is answered with; the
-/// next ask starts a new holder.
+/// registry's call is the connection's first, it follows the portal's name and its backends' and
+/// opens a session and serves it, and a new one each time a set must be bound again, the name
+/// has a new owner, or a backend loses its owner. The old one is closed first, when its portal
+/// still owns the name, so that its grabs stand in no new one's way. It ends when the shell's
+/// end of the asks drops, when the portal ends the session, or when a session cannot open,
+/// which every ask then waiting is answered with; the next ask starts a new holder.
 async fn hold(buses: Buses, holder: Holder) {
-    let Holder { mut asks, deadline, app_id, sink } = holder;
-    let report = |event: LinuxShellEvent| {
-        if let Some(EventSink(sink)) = &sink {
-            sink(event);
-        }
-    };
-    // zbus bounds no connect, so the holder bounds its own, as the keep-awake holder does.
+    let Holder { asks, deadline, app_id, sink } = holder;
+    // A connect gives up on its own only at its method timeout, so the holder bounds its own by
+    // the deadline, as the keep-awake holder does.
     let until = Instant::now().checked_add(deadline.budget());
     let conn = match super::within(until, super::SESSION_BUS, buses.unshared_session()).await {
         Ok(conn) => conn,
         Err(error) => return refuse(asks, &error),
     };
     drop(buses);
-    // What a new session binds at once, when the holder opened it to bind again.
-    let (mut wanted, mut rebind) = (Wanted::default(), None);
-    loop {
-        // The portal's answer waits the shell's deadline; its events come before any bind.
-        let open = async {
-            let session = ShortcutsSession::open(&conn, &app_id, deadline.budget()).await?;
-            let events = session.events().await?;
-            Ok::<_, DbusError>((session, events))
-        };
-        let (session, mut events) = match open.await {
-            Ok(opened) => opened,
-            Err(error) => {
-                // The session before is closed, so the desktop now binds none of the set.
-                if rebind.is_some() {
-                    report(LinuxShellEvent::ShortcutsRefused(error.clone()));
+    // Followed before the first session opens, so that no new owner goes unseen.
+    let owners = match owner_changes(&conn, Names::Name(PORTAL)).await {
+        Ok(owners) => owners,
+        Err(error) => return refuse(asks, &error),
+    };
+    let backends = match owner_changes(&conn, Names::Namespace(BACKEND_NAMESPACE)).await {
+        Ok(backends) => backends,
+        Err(error) => return refuse(asks, &error),
+    };
+    let wanted = Wanted::default();
+    Holding { conn, app_id, deadline, asks, owners, backends, sink, wanted }.run().await;
+}
+
+/// A started holder: its connection, the asks, the owner changes of the portal and its backends,
+/// the sink, and the set.
+struct Holding {
+    conn: Connection,
+    /// The app ID the portal's host registry is given.
+    app_id: String,
+    /// The shell's deadline, which bounds opening each session.
+    deadline: Deadline,
+    asks: mpsc::Receiver<Ask>,
+    /// The owner changes of the portal's name, from before the first session.
+    owners: OwnerChanges,
+    /// The owner changes of every backend's name, from before the first session: the portal
+    /// keeps a session whose backend has gone, and tells no one (`crate::shortcuts`' Traps).
+    backends: OwnerChanges,
+    sink: Option<EventSink>,
+    wanted: Wanted,
+}
+
+/// A session the holder opened, or why it could not, with what it binds at once and the ask
+/// whose call opened it, when one did.
+struct Opening {
+    opened: Result<(ShortcutsSession, ShortcutEvents), DbusError>,
+    rebind: Option<Rebind>,
+    ask: Option<Ask>,
+}
+
+impl Holding {
+    /// Opens a session and serves it, then the next one, as [`hold`] says, until the holder
+    /// ends.
+    async fn run(mut self) {
+        let mut next = Opening { opened: self.open().await, rebind: None, ask: None };
+        loop {
+            let Opening { opened, rebind, ask } = next;
+            let (session, mut events) = match opened {
+                Ok(opened) => opened,
+                Err(error) => {
+                    // The session before is gone, so the desktop now binds none of the set.
+                    if rebind.is_some() {
+                        self.report(LinuxShellEvent::ShortcutsRefused(error.clone()));
+                    }
+                    if let Some(ask) = ask {
+                        let _ignored = ask.answer.send(Err(error.clone()));
+                    }
+                    return refuse(self.asks, &error);
                 }
-                return refuse(asks, &error);
+            };
+            if let Some(ask) = ask {
+                let _taken = self.wanted.take(ask);
+            }
+            let served = self.serve(&session, &mut events, rebind).await;
+            drop(events);
+            self.wanted.session_ended();
+            next = match served {
+                // After a backend's restart too: the portal keeps the dead session until closed.
+                Ok(Next::Again(rebind)) => {
+                    let _ignored = session.close().await;
+                    match self.reopen(rebind).await {
+                        Ok(next) => next,
+                        Err(ended) => return refuse(self.asks, &ended),
+                    }
+                }
+                // The session went with its portal: a `Close` would only reach the new one.
+                Ok(Next::Moved(rebind)) => Opening { opened: self.open().await, rebind, ask: None },
+                Ok(Next::Lost(rebind)) => {
+                    let off = DbusError::Unavailable { what: SESSION };
+                    self.report(LinuxShellEvent::ShortcutsRefused(off));
+                    match self.without_portal(rebind).await {
+                        Ok(next) => next,
+                        Err(ended) => return refuse(self.asks, &ended),
+                    }
+                }
+                Err(ended) => {
+                    let _ignored = session.close().await;
+                    return refuse(self.asks, &ended);
+                }
+            };
+        }
+    }
+
+    /// A session on the holder's connection, whose portal's answer waits the shell's deadline,
+    /// and its events, subscribed before any bind.
+    async fn open(&self) -> Result<(ShortcutsSession, ShortcutEvents), DbusError> {
+        let session =
+            ShortcutsSession::open(&self.conn, &self.app_id, self.deadline.budget()).await?;
+        let events = session.events().await?;
+        Ok((session, events))
+    }
+
+    /// A new session on the same portal, which binds `rebind`. When the portal's name has no
+    /// owner by then, as when the portal went at the same time as its backend and the holder
+    /// heard the backend's change first, it waits for the name's next owner as after `Lost`,
+    /// once the sink hears the shortcuts are off; so which change it heard first does not
+    /// decide whether the holder ends. `Err` ends the holder.
+    async fn reopen(&mut self, rebind: Option<Rebind>) -> Result<Opening, DbusError> {
+        match self.open().await {
+            Err(error @ DbusError::Unavailable { .. }) => {
+                if rebind.is_some() {
+                    self.report(LinuxShellEvent::ShortcutsRefused(error));
+                }
+                self.without_portal(rebind).await
+            }
+            opened => Ok(Opening { opened, rebind, ask: None }),
+        }
+    }
+
+    /// Passes `event` to the sink, if there is one.
+    fn report(&self, event: LinuxShellEvent) {
+        if let Some(EventSink(sink)) = &self.sink {
+            sink(event);
+        }
+    }
+
+    /// Waits while no portal owns its name for the name's next owner, whose new session binds
+    /// `rebind`, or for an ask. Its call opens a session at once, which lets the bus start the
+    /// portal where it can, and that session binds the whole set with the ask's shortcut. An
+    /// ask whose open still finds no portal is answered so (`Unavailable`), its shortcut not
+    /// taken, and the holder waits on. `Err` ends the holder.
+    async fn without_portal(&mut self, rebind: Option<Rebind>) -> Result<Opening, DbusError> {
+        loop {
+            tokio::select! {
+                ask = self.asks.recv() => {
+                    let ask = ask.ok_or_else(|| ended(HOLDER, SHELL_GONE))?;
+                    match self.open().await {
+                        Err(error @ DbusError::Unavailable { .. }) => {
+                            let _ignored = ask.answer.send(Err(error));
+                        }
+                        opened => {
+                            return Ok(Opening { opened, rebind: Some(Rebind::Whole), ask: Some(ask) });
+                        }
+                    }
+                }
+                change = self.owners.next() => {
+                    let change = change.ok_or_else(|| ended(HOLDER, CONNECTION_GONE))?;
+                    if change.new.is_some() {
+                        return Ok(Opening { opened: self.open().await, rebind, ask: None });
+                    }
+                }
+                // Passed over: no session is open, and the next opens on the backend of then.
+                change = self.backends.next() => {
+                    let _change = change.ok_or_else(|| ended(HOLDER, CONNECTION_GONE))?;
+                }
+            }
+        }
+    }
+
+    /// Serves `session`: takes each ask in, binds the whole set [`SETTLE`] after the last ask
+    /// that finds the session holding another, hands the session's events on, and follows the
+    /// names of the portal and its backends; a session opened to bind again binds `first` at
+    /// once, or the whole set once an ask taken before that bind settles. A session takes one
+    /// bind, so a set that changes once it has had one, a changed set the desktop refuses, or a
+    /// backend that loses its owner asks for a new session ([`Next::Again`]). So after a
+    /// refusal any call binds again, and shows the dialog again, as one made while the refused
+    /// dialog waited does. `Err` ends the holder, with what the asks still waiting are answered.
+    async fn serve(
+        &mut self,
+        session: &ShortcutsSession,
+        events: &mut ShortcutEvents,
+        first: Option<Rebind>,
+    ) -> Result<Next, DbusError> {
+        let mut turn =
+            Turn { bind_at: first.is_some().then(Instant::now), first, ..Turn::default() };
+        let mut binding: Option<Binding> = None;
+        let sink = self.sink.clone();
+        let report = move |event: LinuxShellEvent| {
+            if let Some(EventSink(sink)) = &sink {
+                sink(event);
             }
         };
-        let first = rebind.take();
-        let served = serve(&session, &mut events, &mut asks, &mut wanted, &report, first).await;
-        drop(events);
-        wanted.session_ended();
-        let _ignored = session.close().await;
-        match served {
-            Ok(next) => rebind = Some(next),
-            Err(ended) => return refuse(asks, &ended),
+        loop {
+            tokio::select! {
+                ask = self.asks.recv() => {
+                    let ask = ask.ok_or_else(|| ended(HOLDER, SHELL_GONE))?;
+                    turn.take(&mut self.wanted, ask);
+                }
+                event = events.next() => self.wanted.hand_on(event, &report)?,
+                change = self.owners.next() => {
+                    let change = change.ok_or_else(|| ended(HOLDER, CONNECTION_GONE))?;
+                    if let Some(next) = turn.after(session.portal(), &change) {
+                        return Ok(next);
+                    }
+                }
+                change = self.backends.next() => {
+                    let change = change.ok_or_else(|| ended(HOLDER, CONNECTION_GONE))?;
+                    if let Some(next) = turn.after_backend(&change) {
+                        return Ok(next);
+                    }
+                }
+                () = tokio::time::sleep_until(turn.bind_at.unwrap_or_else(Instant::now)),
+                    if turn.bind_at.is_some() && binding.is_none() =>
+                {
+                    if turn.had_bind {
+                        return Ok(Next::Again(Some(Rebind::Whole)));
+                    }
+                    let list = turn.start(&self.wanted);
+                    let session = session.clone();
+                    binding = Some(Box::pin(async move {
+                        let answer = session.bind(&list, CONSENT_WAIT).await;
+                        (list, answer)
+                    }));
+                }
+                (list, answer) = async {
+                    match binding.as_mut() {
+                        Some(bind) => bind.await,
+                        None => std::future::pending().await,
+                    }
+                }, if binding.is_some() => {
+                    binding = None;
+                    if let Some(next) = turn.answered(&mut self.wanted, list, answer, &report) {
+                        return Ok(next);
+                    }
+                }
+            }
         }
     }
 }
 
-/// What a session the holder opened to bind again binds at once.
-#[derive(Debug, Clone, Copy)]
+/// What a new session binds at once, when the holder opened it to bind again.
+#[derive(Debug, Clone)]
 enum Rebind {
     /// The whole set, as it then stands.
     Whole,
-    /// The set the desktop bound last, which the close of the session that held it unbound.
-    Accepted,
+    /// This set: the one the desktop bound last, which the close of the session that held it
+    /// unbound, or the one the session before held or was binding when its portal went.
+    These(Vec<Shortcut>),
+}
+
+/// Why a session's service ended without ending the holder.
+#[derive(Debug)]
+enum Next {
+    /// The session cannot bind what the holder wants, or went with its backend: once it is
+    /// closed, a new session on the same portal binds this, when there is anything to bind.
+    Again(Option<Rebind>),
+    /// The portal's name has a new owner: the session went with the old one, and a new session
+    /// there binds this, when the old one held or was binding anything.
+    Moved(Option<Rebind>),
+    /// The portal's name has no owner: the session went with it, and the next owner's session
+    /// binds this.
+    Lost(Option<Rebind>),
 }
 
 /// A bind under way: the set it sent, and the desktop's answer once the user has seen its
@@ -268,75 +475,100 @@ enum Rebind {
 type Binding =
     Pin<Box<dyn Future<Output = (Vec<Shortcut>, Result<Vec<BoundShortcut>, DbusError>)>>>;
 
-/// Serves `session`: takes each ask in, binds the whole set [`SETTLE`] after the last ask that
-/// finds the session holding another, and hands the session's events on; a session opened to
-/// bind again binds `first` at once. A session takes one bind, so `Ok` asks for a new session
-/// that binds again: the whole set, for an ask that came once this session had had its bind,
-/// or the set the desktop bound last, once it refuses a changed set. So after a refusal any
-/// call binds again, and shows the dialog again. `Err` ends the holder, with what the asks
-/// still waiting are answered.
-async fn serve(
-    session: &ShortcutsSession,
-    events: &mut ShortcutEvents,
-    asks: &mut mpsc::Receiver<Ask>,
-    wanted: &mut Wanted,
-    report: &impl Fn(LinuxShellEvent),
-    mut first: Option<Rebind>,
-) -> Result<Rebind, DbusError> {
-    let mut bind_at = first.is_some().then(Instant::now);
-    let mut binding: Option<Binding> = None;
-    // Whether this session has had its bind, and what it sent, unless the desktop refused it.
-    let (mut had_bind, mut held) = (false, None::<Vec<Shortcut>>);
-    loop {
-        tokio::select! {
-            ask = asks.recv() => {
-                let ask = ask.ok_or_else(|| ended(HOLDER, "the shell is gone"))?;
-                if wanted.take(ask) && held.as_ref() != Some(&wanted.whole()) {
-                    bind_at = Instant::now().checked_add(SETTLE);
-                }
+/// Where one session's bind stands.
+#[derive(Debug, Default)]
+struct Turn {
+    /// What the session binds at once, until its bind starts.
+    first: Option<Rebind>,
+    /// When the session binds, or asks for a new session once it has had its bind.
+    bind_at: Option<Instant>,
+    /// Whether this session has had its bind.
+    had_bind: bool,
+    /// What its bind sent, unless the desktop refused it.
+    held: Option<Vec<Shortcut>>,
+}
+
+impl Turn {
+    /// Takes `ask` into `wanted`. When that leaves a set other than the one the session's bind
+    /// sent, the session binds the whole set [`SETTLE`] from now, not `first`'s, which lacks the
+    /// ask's shortcut, or asks then for a new session once it has had its bind.
+    fn take(&mut self, wanted: &mut Wanted, ask: Ask) {
+        if wanted.take(ask) && self.held.as_ref() != Some(&wanted.whole()) {
+            (self.first, self.bind_at) = (None, Instant::now().checked_add(SETTLE));
+        }
+    }
+
+    /// Starts the session's one bind: answers what it sends, `first`'s set or else the whole of
+    /// `wanted`.
+    fn start(&mut self, wanted: &Wanted) -> Vec<Shortcut> {
+        (self.bind_at, self.had_bind) = (None, true);
+        let list = match self.first.take() {
+            Some(Rebind::These(list)) => list,
+            Some(Rebind::Whole) | None => wanted.whole(),
+        };
+        self.held = Some(list.clone());
+        list
+    }
+
+    /// Takes the desktop's `answer` to the bind of `list`, reporting it; answers a new session
+    /// that binds again the set the desktop bound last, once it refuses a changed set, since the
+    /// session before, which held that set, is closed. A change asked while the dialog waited
+    /// is owed a bind of the whole set instead, as a call after the refusal is, which `serve`
+    /// gives it once the change settles.
+    fn answered(
+        &mut self,
+        wanted: &mut Wanted,
+        list: Vec<Shortcut>,
+        answer: Result<Vec<BoundShortcut>, DbusError>,
+        report: &impl Fn(LinuxShellEvent),
+    ) -> Option<Next> {
+        match answer {
+            Ok(bound) => {
+                let bound = hotkeys(bound);
+                report(LinuxShellEvent::ShortcutsBound(bound.clone()));
+                (wanted.bound, wanted.accepted) = (Some(bound), list);
+                None
             }
-            event = events.next() => wanted.hand_on(event, report)?,
-            () = tokio::time::sleep_until(bind_at.unwrap_or_else(Instant::now)),
-                if bind_at.is_some() && binding.is_none() =>
-            {
-                if had_bind {
-                    return Ok(Rebind::Whole);
-                }
-                (bind_at, had_bind) = (None, true);
-                let list = match first.take() {
-                    Some(Rebind::Accepted) => wanted.accepted.clone(),
-                    Some(Rebind::Whole) | None => wanted.whole(),
-                };
-                held = Some(list.clone());
-                let session = session.clone();
-                binding = Some(Box::pin(async move {
-                    let answer = session.bind(&list, CONSENT_WAIT).await;
-                    (list, answer)
-                }));
-            }
-            (list, answer) = async {
-                match binding.as_mut() {
-                    Some(bind) => bind.await,
-                    None => std::future::pending().await,
-                }
-            }, if binding.is_some() => {
-                binding = None;
-                match answer {
-                    Ok(bound) => {
-                        report(LinuxShellEvent::ShortcutsBound(hotkeys(bound)));
-                        wanted.accepted = list;
-                    }
-                    Err(error) => {
-                        held = None;
-                        report(LinuxShellEvent::ShortcutsRefused(error));
-                        // The session before, which held them, is closed: bind them again.
-                        if !wanted.accepted.is_empty() && list != wanted.accepted {
-                            return Ok(Rebind::Accepted);
-                        }
-                    }
-                }
+            Err(error) => {
+                self.held = None;
+                report(LinuxShellEvent::ShortcutsRefused(error));
+                let changed = !wanted.accepted.is_empty() && list != wanted.accepted;
+                let again = changed && self.bind_at.is_none();
+                again.then(|| Next::Again(Some(Rebind::These(wanted.accepted.clone()))))
             }
         }
+    }
+
+    /// What follows `change` of the portal's owner for a session that `portal` serves: `None`
+    /// unless the change takes the name from that portal. The session opened on the name's
+    /// owner of the time, and a unique name is never given twice, so every change after it
+    /// starts from `portal`, and one that does not is from before the session opened.
+    fn after(&self, portal: &UniqueName<'_>, change: &OwnerChange) -> Option<Next> {
+        match (&change.old, &change.new) {
+            (Some(old), _) if old.as_str() != portal.as_str() => None,
+            (Some(_), Some(_)) => Some(Next::Moved(self.rebind())),
+            (Some(_), None) => Some(Next::Lost(self.rebind())),
+            (None, _) => None,
+        }
+    }
+
+    /// What follows `change` of a backend's owner: a new session, once a backend of `BACKENDS`
+    /// loses the owner it had, whether another took the name or none did. In the second case
+    /// the new session's call lets the bus start the backend again, which nothing else does:
+    /// GNOME's systemd unit has no `Restart=`. A restart takes the name from an owner once, so
+    /// it binds again once, and the name's next owner ends nothing. The portal names no
+    /// session's backend, so a change from before the session opened counts too, once.
+    fn after_backend(&self, change: &OwnerChange) -> Option<Next> {
+        let followed = BACKENDS.contains(&change.name.as_str());
+        (followed && change.old.is_some()).then(|| Next::Again(self.rebind()))
+    }
+
+    /// What a session that follows this one binds: this one's `first` set, the whole set when a
+    /// change waits, or else what its bind sent, unless the desktop refused it.
+    fn rebind(&self) -> Option<Rebind> {
+        let waiting = self.bind_at.map(|_at| Rebind::Whole);
+        let first = self.first.clone().or(waiting);
+        first.or_else(|| self.held.clone().map(Rebind::These))
     }
 }
 
@@ -346,18 +578,24 @@ async fn serve(
 struct Wanted {
     /// The shortcuts, by their portal IDs.
     shortcuts: BTreeMap<String, Shortcut>,
-    /// One sender for each `watch_input` that is still subscribed.
-    listeners: Vec<mpsc::Sender<KeyEdge>>,
+    /// One sender for each `watch_input` that is still subscribed, or ended since the last ask
+    /// or edge, each of which lets the ended ones go.
+    listeners: Vec<mpsc::Sender<ShellInputEvent>>,
     /// The shortcuts that went down in this session and have not come up.
     down: BTreeSet<ShortcutId>,
     /// The set the desktop bound last, which a refused change of it binds again.
     accepted: Vec<Shortcut>,
+    /// What the desktop has bound in this session, each with its trigger, as the sink last
+    /// heard it; `None` until the session's bind is answered.
+    bound: Option<Vec<BoundHotkey>>,
 }
 
 impl Wanted {
-    /// Takes `ask` in and answers it; says whether it was taken. A caller that has stopped
-    /// waiting was answered `DeadlineExceeded` by the bridge, so its ask is passed over.
+    /// Takes `ask` in and answers it, once the listeners whose watch has ended are let go; says
+    /// whether it was taken. A caller that has stopped waiting was answered `DeadlineExceeded`
+    /// by the bridge, so its ask is passed over.
     fn take(&mut self, ask: Ask) -> bool {
+        self.listeners.retain(|listener| !listener.is_closed());
         let Ask { shortcut, edges, answer } = ask;
         if answer.send(Ok(())).is_err() {
             return false;
@@ -372,11 +610,11 @@ impl Wanted {
         self.shortcuts.values().cloned().collect()
     }
 
-    /// Hands `event`, the session's next, on: a hotkey's press to `report`, and the dictation
-    /// key's edges to each listener. Only a change is an edge: GNOME repeats `Activated` while a
-    /// key is held, so one that is down already says nothing, nor does a hotkey's release. `Err`
-    /// once the session has ended, the portal having closed it or its signals having stopped,
-    /// which the asks still waiting are answered with.
+    /// Hands `event`, the session's next, on: a hotkey's press and a change of what the desktop
+    /// binds to `report`, and the dictation key's edges to each listener. Only a change is an
+    /// edge: GNOME repeats `Activated` while a key is held, so one that is down already says
+    /// nothing, nor does a hotkey's release. `Err` once the session has ended, the portal having
+    /// closed it or its signals having stopped, which the asks still waiting are answered with.
     fn hand_on(
         &mut self,
         event: Option<ShortcutEvent>,
@@ -385,6 +623,10 @@ impl Wanted {
         let (id, down) = match event.ok_or_else(|| ended(SESSION, "its signals ended"))? {
             ShortcutEvent::Activated(id) => (id, true),
             ShortcutEvent::Deactivated(id) => (id, false),
+            ShortcutEvent::Changed(list) => {
+                self.changed(hotkeys(list), report);
+                return Ok(());
+            }
             ShortcutEvent::Closed => return Err(ended(SESSION, CLOSED)),
         };
         let Some(shortcut) = ShortcutId::of(&id) else { return Ok(()) };
@@ -398,18 +640,33 @@ impl Wanted {
         Ok(())
     }
 
+    /// Takes the desktop's `list` of what the session now binds (`ShortcutsChanged`), and
+    /// reports it as [`LinuxShellEvent::ShortcutsBound`] when it differs from what the sink last
+    /// heard. One before the session's bind is answered is passed over: GNOME sends one just
+    /// before its answer, which says the same.
+    fn changed(&mut self, list: Vec<BoundHotkey>, report: &impl Fn(LinuxShellEvent)) {
+        let Some(bound) = self.bound.as_mut() else { return };
+        if *bound != list {
+            bound.clone_from(&list);
+            report(LinuxShellEvent::ShortcutsBound(list));
+        }
+    }
+
     /// Ends the session's part: a dictation key still down is released, since the session's
-    /// `Deactivated` can no longer come, and the next session starts with every key up.
+    /// `Deactivated` can no longer come, and the next session starts with every key up and
+    /// nothing bound.
     fn session_ended(&mut self) {
         if self.down.remove(&ShortcutId::Dictation) {
             self.send(KeyEdge::Up);
         }
         self.down.clear();
+        self.bound = None;
     }
 
     /// Sends `edge` to each listener, dropping one that is full or gone.
     fn send(&mut self, edge: KeyEdge) {
-        self.listeners.retain(|listener| listener.try_send(edge).is_ok());
+        let event = ShellInputEvent::DictationKey(edge);
+        self.listeners.retain(|listener| listener.try_send(event).is_ok());
     }
 }
 
@@ -436,20 +693,4 @@ fn refuse(mut asks: mpsc::Receiver<Ask>, error: &DbusError) {
 }
 
 #[cfg(test)]
-mod tests {
-    use eileen_platform::PlatformError;
-
-    use super::{ShortcutEvent, Wanted};
-
-    #[test]
-    fn a_session_that_ends_reaches_a_waiting_call_as_no_missing_portal() {
-        for event in [Some(ShortcutEvent::Closed), None] {
-            let ended = Wanted::default().hand_on(event.clone(), &|_event| {}).unwrap_err();
-            let answered = super::super::unavailable("global hotkey")(ended);
-            assert!(
-                matches!(answered, PlatformError::Io { what: "GlobalShortcuts session", .. }),
-                "{event:?} reached a waiting call as {answered:?}, not as Unavailable"
-            );
-        }
-    }
-}
+mod tests;

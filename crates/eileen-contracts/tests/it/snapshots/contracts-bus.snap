@@ -1024,15 +1024,50 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "lagged"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The machine profile's plan changed (section 2.16); the announcement table's row for it\nspeaks a change the user would notice.",
+          "properties": {
+            "machine_plan_changed": {
+              "properties": {
+                "changed": {
+                  "description": "The keys of the choices that changed.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "plan": {
+                  "$ref": "#/$defs/MachinePlan",
+                  "description": "The new plan."
+                }
+              },
+              "required": [
+                "plan",
+                "changed"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "machine_plan_changed"
+          ],
+          "type": "object"
         }
       ]
     },
     "CancelSource": {
-      "description": "Who cancelled a job.",
+      "description": "Who cancelled a job. A cancel asked for in a turn takes the variant of the turn's\n[`TurnSource`] with the same name; the core maps the sources that stand in for the user to\n`Voice` and refuses a cancel from the others (BUILD.md section 3.3.4).",
       "oneOf": [
         {
           "const": "voice",
           "description": "The user, by voice.",
+          "type": "string"
+        },
+        {
+          "const": "typed",
+          "description": "The user, typing in Eileen's own UI.",
           "type": "string"
         },
         {

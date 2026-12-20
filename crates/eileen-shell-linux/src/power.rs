@@ -9,11 +9,24 @@
 //! `power-saver` profile and the ACPI platform profile `low-power` that profile usually sets;
 //! either counts. The daemon's saved state (`[State]`, `Profile=`) records what the user or the
 //! daemon chose, not a program's hold, so GNOME's low-battery power saver shows only where it
-//! reaches the platform profile. Phase L1 reads the active profile over D-Bus instead
-//! (`org.freedesktop.UPower.PowerProfiles`, which tuned-ppd serves too).
+//! reaches the platform profile. So while a profiles daemon runs, its active profile, read over
+//! D-Bus ([`RunningSaver`], from `LinuxPower::running_saver`), wins over these files, which
+//! stand in when none runs.
+
+use eileen_contracts::machine::PowerState;
 
 use crate::SysRoot;
-use crate::facts::PowerState;
+
+/// What the profiles daemon that runs now said of battery saver, which wins over the files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RunningSaver {
+    /// It answered that battery saver is on, or off.
+    Answered(bool),
+    /// No daemon runs, there is no system bus, or the probe has no bridge: the files answer.
+    NotRunning,
+    /// One runs and gave no answer, as this `degraded` entry says: the files answer.
+    Failed(String),
+}
 
 /// power-profiles-daemon's saved state, readable by every user.
 const PPD_STATE: &str = "var/lib/power-profiles-daemon/state.ini";
@@ -21,8 +34,14 @@ const PPD_STATE: &str = "var/lib/power-profiles-daemon/state.ini";
 /// The ACPI platform profile, where the firmware has one.
 const PLATFORM_PROFILE: &str = "sys/firmware/acpi/platform_profile";
 
-/// Reads the power state; what cannot be read is named in `degraded`.
-pub(crate) fn read_power(root: &SysRoot, wsl: bool, degraded: &mut Vec<String>) -> PowerState {
+/// Reads the power state, battery saver from `running` when it answered; what cannot be read is
+/// named in `degraded`.
+pub(crate) fn read_power(
+    root: &SysRoot,
+    wsl: bool,
+    running: RunningSaver,
+    degraded: &mut Vec<String>,
+) -> PowerState {
     let mut has_battery = false;
     let mut discharging = false;
     let mut external = false;
@@ -48,6 +67,19 @@ pub(crate) fn read_power(root: &SysRoot, wsl: bool, degraded: &mut Vec<String>) 
         degraded.push("power: under WSL the host's battery is not visible".to_owned());
     }
     let on_battery = has_battery && if external { !external_online } else { discharging };
+    let battery_saver = match running {
+        RunningSaver::Answered(on) => on,
+        RunningSaver::NotRunning => saver_from_files(root, has_battery, degraded),
+        RunningSaver::Failed(entry) => {
+            degraded.push(entry);
+            saver_from_files(root, has_battery, degraded)
+        }
+    };
+    PowerState { has_battery, on_battery, battery_saver }
+}
+
+/// Battery saver from the platform profile and the profiles daemon's saved state.
+fn saver_from_files(root: &SysRoot, has_battery: bool, degraded: &mut Vec<String>) -> bool {
     let platform = root.read_trimmed(PLATFORM_PROFILE);
     let daemon = root.read(PPD_STATE).ok().and_then(|text| ppd_profile(&text));
     if has_battery && platform.is_none() && daemon.is_none() {
@@ -56,9 +88,7 @@ pub(crate) fn read_power(root: &SysRoot, wsl: bool, degraded: &mut Vec<String>) 
                 .to_owned(),
         );
     }
-    let battery_saver =
-        platform.as_deref() == Some("low-power") || daemon.as_deref() == Some("power-saver");
-    PowerState { has_battery, on_battery, battery_saver }
+    platform.as_deref() == Some("low-power") || daemon.as_deref() == Some("power-saver")
 }
 
 /// The `Profile` key of the `[State]` group in power-profiles-daemon's `state.ini`.

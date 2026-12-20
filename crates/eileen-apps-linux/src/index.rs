@@ -6,6 +6,15 @@
 //! with a desktop file ID decides it: a user's copy replaces the system's, and a user's
 //! `Hidden=true` copy removes the app.
 //!
+//! An app's name is its entry's `Name` for the session's locales, which any package, app or
+//! user may write, cleaned by the `app_name` module's rule: whitespace one space between words,
+//! no control character, no format or other default ignorable character (the bidirectional
+//! controls, the zero width space, the tags, the Hangul fillers and the rest) but a zero width
+//! joiner or non-joiner where Unicode gives it a job (after a virama, in a word of a script whose
+//! letters join, in an emoji sequence) and one variation selector after a character outside
+//! ASCII, and at most 256 characters, cut at a character. An entry whose name nothing is left of
+//! is not an app, and does not decide its desktop file ID.
+//!
 //! [`entry_for`] finds the indexed entry of the trait's [`AppEntry`], for `Apps::launch` and
 //! `Apps::open_path` with an app.
 
@@ -17,10 +26,10 @@ use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 
 use eileen_contracts::ids::Personal;
+use eileen_dbus_linux::keyfile::{locale_keys, messages_locale, parse};
 
 use crate::FileError;
 use crate::entry::{DesktopEntry, Meaning, interpret};
-use crate::keyfile::{locale_keys, messages_locale, parse};
 use crate::open::OPEN_FLAGS;
 
 /// How deep the index looks below an `applications/` folder (`kde4/kate.desktop` is one deep).
@@ -56,7 +65,9 @@ pub enum AppKind {
 pub struct AppEntry {
     /// The desktop file ID.
     pub id: String,
-    /// The name the menu shows.
+    /// The name the menu shows, cleaned: one line of at most 256 characters, with no control,
+    /// format or default ignorable character but a joiner with a job or a variation selector
+    /// after a character outside ASCII.
     pub name: String,
     /// How it is installed.
     pub kind: AppKind,
@@ -81,6 +92,9 @@ pub struct Session {
     /// The user's data folder, `XDG_DATA_HOME`, else `$HOME/.local/share`; `None` when neither
     /// is an absolute path. It leads [`Self::data_dirs`] and holds the recent files.
     pub data_home: Option<PathBuf>,
+    /// The user's cache folder, `XDG_CACHE_HOME`, else `$HOME/.cache`; `None` when neither is an
+    /// absolute path. It holds the thumbnails.
+    pub cache_home: Option<PathBuf>,
     /// The data folders in precedence order.
     pub data_dirs: Vec<PathBuf>,
     /// The locale keys to try for localized values, most specific first.
@@ -98,9 +112,10 @@ impl Session {
         Self::from_vars(|name| std::env::var_os(name))
     }
 
-    /// The session the variables describe: `XDG_DATA_HOME`, `XDG_DATA_DIRS`, `HOME`, `LANGUAGE`,
-    /// `LC_ALL`, `LC_MESSAGES`, `LANG`, `XDG_CURRENT_DESKTOP` and `PATH`. As gettext does,
-    /// `LANGUAGE`'s list comes before the messages locale, and is ignored under the C locale.
+    /// The session the variables describe: `XDG_DATA_HOME`, `XDG_DATA_DIRS`, `XDG_CACHE_HOME`,
+    /// `HOME`, `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`, `XDG_CURRENT_DESKTOP` and `PATH`. As
+    /// gettext does, `LANGUAGE`'s list comes before the messages locale, and is ignored under the
+    /// C locale.
     #[must_use]
     pub fn from_vars(var: impl Fn(&str) -> Option<OsString>) -> Self {
         let text = |name: &str| var(name).and_then(|value| value.into_string().ok());
@@ -109,7 +124,11 @@ impl Session {
         let data_home = var("XDG_DATA_HOME")
             .map(PathBuf::from)
             .and_then(absolute)
-            .or_else(|| home.map(|home| home.join(".local").join("share")));
+            .or_else(|| home.as_ref().map(|home| home.join(".local").join("share")));
+        let cache_home = var("XDG_CACHE_HOME")
+            .map(PathBuf::from)
+            .and_then(absolute)
+            .or_else(|| home.map(|home| home.join(".cache")));
         let configured: Vec<PathBuf> = text("XDG_DATA_DIRS")
             .filter(|dirs| !dirs.is_empty())
             .unwrap_or_else(|| "/usr/local/share:/usr/share".to_owned())
@@ -148,6 +167,7 @@ impl Session {
         }
         Self {
             data_home,
+            cache_home,
             data_dirs,
             locales,
             desktops: text("XDG_CURRENT_DESKTOP")

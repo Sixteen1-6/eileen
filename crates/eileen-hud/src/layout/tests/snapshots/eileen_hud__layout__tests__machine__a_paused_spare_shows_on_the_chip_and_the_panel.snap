@@ -1,0 +1,53 @@
+---
+source: crates/eileen-hud/src/layout/tests/machine.rs
+expression: frames(cases)
+---
+# the chip
+overlay 1584,944 320x26 opacity 90%
+  fill 1584,944 320x26 r10 #18181ce6
+  icon 1592,948 18x18 Machine #ffb020ff
+  text 1616,948 280x18 12px #f2f2f2ff lines 1 "spare paused: Resolve, 6 GB"
+strip 1584,976 320x48 opacity 90%
+  fill 1584,976 320x48 r10 #18181ce6
+  fill 1592,984 32x32 r16 #3a3a44ff
+  icon 1598,990 20x20 Mic #f2f2f2ff
+  hit 1592,984 32x32 "toggle_mute"
+  text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+
+# the chip and the panel
+overlay 1104,1882 320x26 opacity 90%
+  fill 1104,1882 320x26 r10 #18181ce6
+  icon 1112,1886 18x18 Machine #ffb020ff
+  text 1136,1886 280x18 12px #f2f2f2ff lines 1 "spare paused: Resolve, 6 GB"
+strip 1104,1914 320x590 opacity 90%
+  fill 1104,1914 320x590 r10 #18181ce6
+  fill 1112,2464 32x32 r16 #3a3a44ff
+  icon 1118,2470 20x20 Mic #f2f2f2ff
+  hit 1112,2464 32x32 "toggle_mute"
+  text 1150,2464 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1112,1922 234x32 14px bold #f2f2f2ff lines 1 "This PC: standard"
+  fill 1352,1922 64x32 r6 #3a3a44ff
+  text 1352,1922 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1352,1922 64x32 "dismiss_panel"
+  text 1112,1960 304x36 14px #f2f2f2ff lines 2 "This PC has room: a spare brain and two computer-use sessions."
+  text 1112,2002 304x16 12px bold #a0a0a8ff lines 1 "Paused now"
+  text 1112,2024 304x18 14px bold #ffb020ff lines 1 "routing.hot_spare paused"
+  text 1112,2042 304x32 12px #a0a0a8ff lines 2 "Memory is low; Resolve uses 6 GB. Paused for 5 min."
+  text 1112,2080 304x16 12px bold #a0a0a8ff lines 1 "The plan"
+  text 1112,2102 304x18 14px bold #f2f2f2ff lines 1 "routing.hot_spare: on"
+  text 1112,2120 304x16 12px #a0a0a8ff lines 1 "Automatic. The budget covers it."
+  text 1112,2142 304x18 14px bold #f2f2f2ff lines 1 "memory.pool_computer_use: 2"
+  text 1112,2160 304x16 12px #a0a0a8ff lines 1 "Automatic. Roomy, so two."
+  fill 1112,2222 128x32 r6 #3a3a44ff
+  text 1112,2222 128x32 12px bold centre #f2f2f2ff lines 1 "Back to automatic"
+  hit 1112,2222 128x32 {"set_setting":{"key":"memory.max_workers","value":"auto"}}
+  text 1112,2182 304x18 14px bold #f2f2f2ff lines 1 "memory.max_workers: 4"
+  text 1112,2200 304x16 12px #a0a0a8ff lines 1 "Your choice. You chose four."
+  text 1112,2260 304x18 14px bold #f2f2f2ff lines 1 "speech.embed: minilm"
+  text 1112,2278 304x32 12px #a0a0a8ff lines 2 "Automatic. Its round trip stays within 20 ms."
+  text 1112,2316 304x16 12px bold #a0a0a8ff lines 1 "Facts"
+  text 1112,2338 304x16 12px #f2f2f2ff lines 1 "32 GB of memory, usually 14 GB free"
+  text 1112,2360 304x16 12px bold #a0a0a8ff lines 1 "Audio"
+  text 1112,2382 304x16 12px #f2f2f2ff lines 1 "USB headset, default"
+  text 1112,2404 304x16 12px bold #a0a0a8ff lines 1 "Last measurements"
+  text 1112,2426 304x32 12px #f2f2f2ff lines 2 "Embedding minilm: 6 ms median, 11 ms at p95"

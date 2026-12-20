@@ -21,7 +21,6 @@ use eileen_platform::{Deadline, PlatformError, Subscription};
 use eileen_stdx::clock::{self, Clock};
 use tokio::sync::{mpsc, oneshot};
 use zbus::MatchRule;
-use zbus::match_rule::Builder;
 use zbus::message::Type;
 
 /// The fake service's name.
@@ -118,11 +117,8 @@ async fn bus_id(bus: &zbus::Connection) -> Result<String, PlatformError> {
 fn watch_ticks(bridge: &Bridge) -> (Subscription, mpsc::Receiver<u32>) {
     let (sink, ticks) = mpsc::channel(8);
     let open = |buses: Buses| async move {
-        let rule = MatchRule::builder()
-            .msg_type(Type::Signal)
-            .interface(INTERFACE)
-            .and_then(|rule| rule.member("Tick"))
-            .map(Builder::build);
+        let rule =
+            MatchRule::builder().msg_type(Type::Signal).interface(INTERFACE).member("Tick").build();
         let bus = buses.session().await?;
         Ok(subscribe(&bus, rule, "the ticks").await?)
     };
@@ -537,4 +533,112 @@ fn a_call_or_watch_made_on_the_bridge_thread_is_refused_at_once() {
         matches!(watch, Some(PlatformError::Refused { what: "the nested watch", .. })),
         "not waited out: {watch:?}"
     );
+}
+
+#[test]
+fn a_bus_connects_while_the_blocking_threads_are_taken() {
+    let bus = PrivateBus::start();
+    let bridge = Bridge::on_private_bus(&bus).unwrap();
+    let _taken = take_blocking_threads(&bridge);
+    let id = bridge.call("connect", DEFAULT_DEADLINE, |buses| async move {
+        bus_id(&buses.session().await?).await
+    });
+    assert!(id.is_ok(), "zbus connects a Unix socket on tokio's reactor, not a blocking thread");
+}
+
+#[test]
+fn a_job_cut_off_in_the_middle_of_a_send_leaves_the_kept_bus_whole() {
+    /// Ten times a Unix socket's send buffer by default (`net.core.wmem_default`, 208 KiB), all
+    /// that a stopped daemon's socket takes, and little enough that the next call writes the rest
+    /// through a busy daemon well within its deadline.
+    const BIG: usize = 2 << 20;
+    let bus = PrivateBus::start();
+    let bridge = Bridge::on_private_bus(&bus).unwrap();
+    let kept = bridge.call("connect", DEFAULT_DEADLINE, |buses| async move {
+        let bus = buses.session().await?;
+        bus_id(&bus).await?;
+        Ok(bus.unique_name().unwrap().to_string())
+    });
+    let first = kept.unwrap();
+    // A job past its deadline is dropped wherever it stands. This one stands in a send: polled
+    // until the socket has taken part of the message, then the job drops it. The daemon stays
+    // stopped meanwhile, so the socket takes no more than its buffer holds: a daemon that read
+    // as fast as the kernel copied, as it can on a loaded machine, would leave nothing to cut.
+    let stopped = Stopped::daemon_of(&bus);
+    let cut = bridge.call("a send cut off", DEFAULT_DEADLINE, |buses| async move {
+        let bus = buses.session().await?;
+        let big = zbus::Message::signal(PATH, INTERFACE, "Big");
+        let big = big.build(&("x".repeat(BIG),)).unwrap();
+        let mut send = Box::pin(bus.send(&big));
+        // A poll can wait before it writes anything, for the socket's write lock or for tokio
+        // to see the socket writable: only a pending send with bytes left counts as cut.
+        let cut = std::future::poll_fn(|cx| match send.as_mut().poll(cx) {
+            Poll::Pending if bus.unwritten_len() == 0 => Poll::Pending,
+            Poll::Pending => Poll::Ready(Ok(())),
+            Poll::Ready(ended) => Poll::Ready(Err(format!("the send ended first: {ended:?}"))),
+        })
+        .await;
+        drop(send);
+        Ok((cut, bus.unwritten_len(), bus.unique_name().unwrap().to_string()))
+    });
+    drop(stopped);
+    let (cut, unwritten, name) = cut.unwrap();
+    assert_eq!(cut, Ok(()), "cut off in the middle of the message");
+    assert!(unwritten > 0, "cut off with {unwritten} bytes of the message unwritten");
+    assert_eq!(name, first, "on the kept connection");
+    // zbus writes the rest of the message ahead of the next one, so the bus never reads a torn
+    // message, and the kept connection serves the next job, whose deadline leaves room to write
+    // that rest first on a loaded machine too.
+    let roomy = Deadline::after(Duration::from_secs(20));
+    let after = bridge.call("the next call", roomy, |buses| async move {
+        let bus = buses.session().await?;
+        bus_id(&bus).await?;
+        Ok((bus.unique_name().unwrap().to_string(), bus.unwritten_len()))
+    });
+    assert_eq!(after, Ok((first, 0)), "the same connection answered, with nothing left to write");
+}
+
+/// A private bus's daemon stopped, as `kill -STOP` stops it, until this drops: meanwhile it
+/// reads nothing from its sockets, which take no more than their buffers hold. It borrows the
+/// bus, so the daemon it signals is still the bus's, unreaped.
+struct Stopped<'b> {
+    daemon: rustix::process::Pid,
+    _bus: &'b PrivateBus,
+}
+
+impl<'b> Stopped<'b> {
+    fn daemon_of(bus: &'b PrivateBus) -> Self {
+        let id = i32::try_from(bus.daemon_id()).unwrap();
+        let daemon = rustix::process::Pid::from_raw(id).unwrap();
+        rustix::process::kill_process(daemon, rustix::process::Signal::STOP).unwrap();
+        Self { daemon, _bus: bus }
+    }
+}
+
+impl Drop for Stopped<'_> {
+    fn drop(&mut self) {
+        // A daemon left stopped is still killed as its bus drops.
+        let _ignored = rustix::process::kill_process(self.daemon, rustix::process::Signal::CONT);
+    }
+}
+
+/// Takes the bridge's two blocking threads (`BLOCKING_THREADS`), as two jobs stuck on a hung
+/// file system would, until the returned senders drop: each job starts a blocking task that
+/// holds its thread until released, and answers once it runs.
+fn take_blocking_threads(bridge: &Bridge) -> Vec<oneshot::Sender<()>> {
+    const TAKE: &str = "taking a blocking thread";
+    let take = |_n| {
+        let (release, released) = oneshot::channel::<()>();
+        let held = bridge.call(TAKE, DEFAULT_DEADLINE, move |_buses| async move {
+            let (running, runs) = oneshot::channel();
+            let _held = tokio::runtime::Handle::current().spawn_blocking(move || {
+                let _ignored = running.send(());
+                released.blocking_recv()
+            });
+            runs.await.map_err(|_ended| PlatformError::Io { what: TAKE, detail: String::new() })
+        });
+        assert_eq!(held, Ok(()), "a blocking thread taken");
+        release
+    };
+    (0..2).map(take).collect()
 }

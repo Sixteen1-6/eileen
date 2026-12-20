@@ -19,6 +19,7 @@ path = "src/main.rs"
 doc = false
 
 [dependencies]
+eileen-contracts.workspace = true
 eileen-mcp.workspace = true
 
 [dev-dependencies]

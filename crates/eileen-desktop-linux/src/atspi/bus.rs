@@ -4,7 +4,8 @@
 //! The launcher is a process on the session bus like any other, so its answer is checked before
 //! it is followed: `eileen_dbus_linux::bus_at_within` follows only a Unix socket's address, at a
 //! path or an abstract name, where zbus would also follow one that starts a program (`unixexec:`,
-//! or `ibus:`, which runs `ibus address`) or reaches the network (`tcp:`).
+//! or `ibus:`, which runs `ibus address`, once any crate in the build turns on zbus's feature of
+//! that name) or reaches the network (`tcp:`).
 
 use std::time::Duration;
 
@@ -29,6 +30,9 @@ const STATUS: &str = "accessibility status";
 ///   any connect: `eileen_dbus_linux::bus_at_within` refuses it.
 /// - A socket where no bus listens, as a launcher whose bus has gone gives, is
 ///   [`DbusError::Unavailable`].
+/// - A bus that has not finished the connect within `call_timeout`, its handshake and `Hello`
+///   included, is [`DbusError::DeadlineExceeded`]: `bus_at_within` bounds the connect by the
+///   timeout it gives the connection, which zbus would not.
 pub async fn accessibility_bus(
     session: &Connection,
     call_timeout: Duration,
