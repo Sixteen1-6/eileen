@@ -2,7 +2,7 @@
 //! `ShellHost` (the tray with its data-driven menu, global hotkeys, Raw Input for the dictation
 //! key and physical activity, toasts, the Run entry, power requests, the session lock),
 //! `SystemMemory`, `MachineIdentity`, `SecretStore` and `PathProbe`, and the shell `component`.
-//! `PathProbe`, [`zone`] (the PC's offsets from UTC, D86) and the tray, which runs once
+//! `PathProbe`, `zone` (the PC's offsets from UTC, D86) and the tray, which runs once
 //! `WinShell::start` has, are built; every other call answers `PlatformError::Unavailable`.
 //!
 //! # Owns
