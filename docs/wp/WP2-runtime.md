@@ -308,6 +308,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
   status and control endpoints: `run\bus.json`, whose file needs a contracts type
   (rule 10), and its token. Off Windows every caller check is `Unsupported`, so no hook is
   taken there until WP10.
+- `wp2/platform-chord` (refactor, before the mute hotkey of item 12): the key chord grammar moves
+  from `eileen-desktop` to `eileen_platform::chord`, unchanged. The desktop server refuses to press
+  Eileen's hotkeys, and the shell registers them; with a parser each, a spelling only one of them
+  reads could be a hotkey a worker can press. The desktop server reads it there now, and the
+  Windows shell will when `wp2/shell-hotkey` registers the mute hotkey; the Linux shell keeps its
+  own reader (`trigger_of_chord`), which takes fewer spellings with the same meanings.
 - `wp2/dispatcher-callers` (feature, the decision half of W1 order item 10):
   `eileen_runtime::dispatch` with `claim` (a hello on the sessions' pipe: the version, the token,
   then the role its session was registered with), `owner_claim` (the owner's pipe) and
@@ -349,12 +355,6 @@ Every pull request also meets the rules section 6.1 sets for every package.
   with them. Still open: the core asks for nothing by tier yet, since it has no permission gate
   (WP1, W2), so a held `approve` has no ask to match; and no binary builds the dispatcher with
   this list before item 13.
-- `wp2/platform-chord` (refactor, before the mute hotkey of item 12): the key chord grammar moves
-  from `eileen-desktop` to `eileen_platform::chord`, unchanged. The desktop server refuses to press
-  Eileen's hotkeys, and the shell registers them; with a parser each, a spelling only one of them
-  reads could be a hotkey a worker can press. The desktop server reads it there now, and the
-  Windows shell will when `wp2/shell-hotkey` registers the mute hotkey; the Linux shell keeps its
-  own reader (`trigger_of_chord`), which takes fewer spellings with the same meanings.
 - W1 order (BUILD.md section 6.4, "W1 order"), each pull request once those it names have merged:
   1. `amend/wp2-ipc-home` (#171, merged).
   2. `amend/wp2-session-wiring` (#178, merged).
