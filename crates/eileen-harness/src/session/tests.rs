@@ -88,7 +88,7 @@ fn base_spec(session: WorkerSessionId, kind: JobKind, toolsets: Vec<Toolset>) ->
             token: SessionToken::new(HOOK_TOKEN.to_owned()),
         },
         shim: ShimEndpoint {
-            pipe: format!(r"\\.\pipe\eileen-dispatch-{session}"),
+            pipe: format!("eileen-dispatch-{session}"),
             token: SessionToken::new(SHIM_TOKEN.to_owned()),
         },
     }
