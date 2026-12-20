@@ -1,6 +1,6 @@
 //! The harness component (sections 3.3.8 and 3.3.15): the worker sessions the core starts,
-//! each driven by its own task from `WorkerCmd::Start` to its last exit. The brain's slots are
-//! not built yet: brain effects are logged as unserved and dropped.
+//! each driven by its own task from `WorkerCmd::Start` to its last exit, and the brain's slots
+//! (`brains`), whose primary starts with the component when the config names a brain.
 //!
 //! - Each `Start` runs the session through [`run_worker`], so its endpoints are opened before
 //!   every spawn and closed after every end, and a recycle opens fresh ones under the same `ws_`
@@ -29,7 +29,8 @@
 //! - At shutdown, or once the effect source closes, every task is aborted first, which drops
 //!   each driver (killing the process's Job Object) and closes its endpoints, then the
 //!   component waits up to [`STOP_DEADLINE`] for all of them to finish.
-//! - Brain effects are logged as `effect.unserved` once, then dropped.
+//! - With no brain in the config, brain effects are logged as `effect.unserved` once, then
+//!   dropped.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -46,7 +47,11 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 use crate::session::endpoints::{SessionEndpoints, StartError, WorkerEnd, run_worker};
+
+mod brains;
 use crate::{ClaudeWorker, DriverError, HarnessConfig, WorkerDriver, WorkerSession};
+use brains::Brains;
+use eileen_contracts::harness::BrainSlot;
 
 /// The most worker sessions running at once, and the most refusals waiting to reach the core.
 pub const MAX_SESSIONS: usize = 64;
@@ -60,7 +65,7 @@ pub const RETRY_EVERY: Duration = Duration::from_millis(20);
 /// How long the component waits, in all, for its aborted tasks to finish at shutdown.
 pub const STOP_DEADLINE: Duration = Duration::from_secs(5);
 
-/// The harness component: the workers now, the brain's slots later.
+/// The harness component: the workers and the brain's slots.
 pub(crate) struct HarnessComponent {
     cfg: HarnessConfig,
     endpoints: Arc<dyn SessionEndpoints>,
@@ -79,7 +84,9 @@ struct Session {
 struct Tasks {
     sessions: BTreeMap<WorkerSessionId, Session>,
     refusals: Vec<JoinHandle<()>>,
-    /// Whether an effect the harness does not carry out yet was logged.
+    /// The brain's slots, when the config names a brain.
+    brains: Option<Brains>,
+    /// Whether an effect the harness does not carry out was logged.
     unserved: bool,
 }
 
@@ -93,9 +100,16 @@ impl HarnessComponent {
     }
 
     async fn run(self, ctx: ComponentCtx) -> Result<(), ComponentError> {
-        let ComponentCtx { inputs, mut effects, shutdown, .. } = ctx;
+        let ComponentCtx { inputs, mut effects, shutdown, session, .. } = ctx;
         let inputs: Arc<dyn InputSink> = Arc::from(inputs);
-        let mut tasks = Tasks::default();
+        let mut tasks = Tasks {
+            brains: Brains::new(&self.cfg, &self.endpoints, &self.redactor, &inputs, session),
+            ..Tasks::default()
+        };
+        // Started before the first effect, so the brain is warm by the first turn.
+        if let Some(brains) = &mut tasks.brains {
+            brains.start(BrainSlot::Primary, "");
+        }
         let mut stop = shutdown.wait();
         loop {
             let effect = tokio::select! {
@@ -116,9 +130,14 @@ impl HarnessComponent {
         for refusal in &tasks.refusals {
             refusal.abort();
         }
-        let Tasks { sessions, refusals, .. } = tasks;
-        let handles: Vec<JoinHandle<()>> =
-            sessions.into_values().map(|session| session.task).chain(refusals).collect();
+        let Tasks { sessions, refusals, brains, .. } = tasks;
+        let brains = brains.map(Brains::abort).unwrap_or_default();
+        let handles: Vec<JoinHandle<()>> = sessions
+            .into_values()
+            .map(|session| session.task)
+            .chain(refusals)
+            .chain(brains)
+            .collect();
         // An aborted task ends at its next await; its error says only that it was aborted.
         let _stopped = tokio::time::timeout(STOP_DEADLINE, async {
             for handle in handles {
@@ -133,6 +152,13 @@ impl HarnessComponent {
     fn route(&self, effect: Envelope<Effect>, tasks: &mut Tasks, inputs: &Arc<dyn InputSink>) {
         let Envelope { ctx, body, .. } = effect;
         let family = body.family();
+        let body = match (body, &mut tasks.brains) {
+            (Effect::Brain(command), Some(brains)) => {
+                brains.command(command, ctx);
+                return;
+            }
+            (body, _) => body,
+        };
         // Logged without its content, which can hold what the user said.
         let Effect::Worker(ws, command) = body else {
             if !tasks.unserved {

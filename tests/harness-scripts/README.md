@@ -34,6 +34,10 @@ never the CLI's, and `eileen-stub-harness::it::corpus` fails on one in any `even
 | `worker-crash.ndjson` | A worker narrates, starts a Bash call and the process exits with code 3 before the result | `stream-pt-allow.json`'s `system/init` and `tool_use`, cut where the CLI would be waiting for the tool, then a `crash` line |
 | `worker-malformed.ndjson` | A truncated assistant line between `system/init` and a normal answer | `stream-pt-allow.json`'s `system/init`, closing assistant text and `result`; the malformed line is the first bytes of an assistant line |
 | `brain-two-turns.ndjson` | A brain conversation of two turns, each streamed as text deltas and ended by a `result` | `stream-events.json`'s `system/init` (with no tools, as the brain runs) and `result`, and the assistant message shape of `stream-pt-allow.json`. The approval runs did not pass `--include-partial-messages`, so no `stream_event` line was recorded; those lines follow the Anthropic streaming events the CLI wraps (`message_start`, `content_block_start`, `content_block_delta` with `text_delta`, `content_block_stop`, `message_delta`, `message_stop`), as `docs/research/2026-10-subscription-harnesses.md` describes them. The owner-run recording replaces them |
+| `brain-crash.ndjson` | A brain that streams the start of its first answer and exits with code 3 before the turn ends | `brain-two-turns.ndjson`'s first turn, cut after its first text delta, then a `crash` line |
+
+The harness component's brain slots (`eileen-stub-harness::it::component_brain`) play
+`brain-two-turns.ndjson`, `brain-crash.ndjson` and `driver-pending.ndjson`.
 
 `ClaudeWorker` runs jobs (`eileen-stub-harness::it::worker`) against `worker-hello.ndjson`,
 `worker-skill.ndjson` and `worker-crash.ndjson`, and against the `driver-` scripts below, which
