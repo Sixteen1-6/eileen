@@ -366,12 +366,10 @@ impl Shell {
         // A refused state is offered again until the taskbar takes it. Without that, an icon
         // that comes back with a restarted Explorer could show muted while the microphone is
         // on, until the next change.
-        self.pending = if shown.is_err() {
+        self.pending = shown.is_err().then(|| {
             window::start_retry(self.window, if menu_open { MENU_LOOK_MS } else { REFUSED_MS });
-            Some(state)
-        } else {
-            None
-        };
+            state
+        });
         shown
     }
 
