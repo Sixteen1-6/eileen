@@ -898,7 +898,10 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   stages, and refused on the fake, which stands in for Windows, where `WinPathProbe` (#445)
   refuses every drive that is not a local volume. A Linux test shows that the case breaks a
   refusing rule on a probe that walks
-  (`eileen-shell-linux::it::conformance::paths::linux::a_file_on_another_hosts_network_mount_breaks_a_rule_that_refuses_it`).
+  (`eileen-shell-linux::it::conformance::paths::linux::a_file_on_another_hosts_network_mount_breaks_a_rule_that_refuses_it`),
+  and another that it keeps one on a probe that refuses `final_path`, `link_names` and
+  `short_path` there
+  (`eileen-shell-linux::it::conformance::paths::linux::a_file_on_another_hosts_network_mount_keeps_a_rule_that_refuses_it_on_a_probe_that_refuses`).
   Findings for other packages gains CS21 (another host's network storage) and CS22 (the error
   `link_names` and `short_path` give for a missing part, which the missing-file case still asks
   as `NotFound`) for WP2, and point 34 for the owner, on wording WP2's proposed local-volume
@@ -2225,7 +2228,7 @@ where the Windows probe would break a case written for Linux's answers:
 
 | Finding | What the suite found | Suggested |
 |---|---|---|
-| CS21 | Another host's network storage. The trait's doc keeps a probe to the allow-list "because ... opening a UNC path starts a connection with the user's credentials", and neither it nor section 2.12 says what a drive or mount that reaches another host answers. `LinuxPathProbe` walks a network file system that root mounted, within the call's deadline, and refuses one whose source names this machine and every FUSE mount a user made (LINUX.md section 5). `WinPathProbe` enters a drive only when it names a local volume and refuses every other, a drive mapped to another host's share among them, as "the drive is not a local volume" (`crates/eileen-shell-win/src/paths.rs:264-293`, `NOT_LOCAL` at `:335-337`). The mount case asked every probe to walk it | The owner settles it in the amendment of section 2.12 that WP2's record proposes (`docs/wp/WP2-runtime.md`, under its path probe: "the allow-list admits a drive path only when its drive names a local volume"), worded per OS or as point 34 below suggests. Until then each stage declares its OS's rule (`MountRule`) and the mount case checks it: `Walked` on both Linux stages, `Refused` on the fake, which lacks the mount |
+| CS21 | Another host's network storage. The trait's doc keeps a probe to the allow-list "because ... opening a UNC path starts a connection with the user's credentials", and neither it nor section 2.12 says what a drive or mount that reaches another host answers. `LinuxPathProbe` walks a kernel network file system whose source names another host, within the call's deadline, whoever mounted it (its source is root's or root's fstab's, so no user can point it elsewhere), and refuses one whose source names this machine and every FUSE mount a user made (LINUX.md section 5). `WinPathProbe` enters a drive only when it names a local volume and refuses every other, a drive mapped to another host's share among them, as "the drive is not a local volume" (`crates/eileen-shell-win/src/paths.rs:264-293`, `NOT_LOCAL` at `:335-337`). The mount case asked every probe to walk it | The owner settles it in the amendment of section 2.12 that WP2's record proposes (`docs/wp/WP2-runtime.md`, under its path probe: "the allow-list admits a drive path only when its drive names a local volume"), worded per OS or as point 34 below suggests. Until then each stage declares its OS's rule (`MountRule`) and the mount case checks it: `Walked` on both Linux stages, `Refused` on the fake, which lacks the mount |
 | CS22 | `link_names` ("every name of an existing file") and `short_path` ("the short (8.3) form of an existing path") do not say which error a path with a missing part answers, nor whether a path with a link on it is answered for the file it reaches. `WinPathProbe` takes only a path its walk finds unchanged and answers `Refused` ("not a final path") for a missing part, a link or a substituted drive (`exact`, `paths.rs:339-351`, which both call at `:117-140`); `LinuxPathProbe` answers `NotFound` for a missing part, as `PlatformError::NotFound` reads, and follows the links. `shortcut_target` is `Unavailable` on Windows until the shell's COM thread (`:160-166`) | The docs name the error for a missing part and say whether a link on the path is followed or refused. Until then the missing-file case asks `NotFound` of all three, as `PlatformError`'s doc reads, so a Windows stage's test asserts its break at `link_names` |
 
 The `RecentSources` suite's `thumbnail` cases (`wp10/conformance-recent-thumbnail`) found no WP10
@@ -2639,13 +2642,14 @@ follow as a WP10 amendment.
     names a local volume" (`docs/wp/WP2-runtime.md`, under its path probe), which `WinPathProbe`
     does since #445 and which keeps a mapped drive from starting an SMB connection. Linux has no
     drives, and "a local volume" read on Linux would refuse every network mount, which
-    `LinuxPathProbe` walks within the call's deadline when root made it (LINUX.md section 5; CS21
-    is the suite's side). Asked of the owner, before the amendment is written: word it per OS, or
+    `LinuxPathProbe` walks within the call's deadline when its source names another host, a
+    source no user can repoint (LINUX.md section 5; CS21 is the suite's side). Asked of the
+    owner, before the amendment is written: word it per OS, or
     as the neutral rule "never open a root or mount a user can repoint without privilege, or one
     that shows this machine's files under another name". That rule keeps Windows' refusals, a
     drive letter being the user's own name (`DefineDosDeviceW`, `net use`) and a share of this
     machine a second name, and Linux's, a FUSE mount a user made and a network mount of this
-    machine. Linux keeps its walks of root-mounted network storage either way; whether a cifs
+    machine. Linux keeps its walks of another host's network storage either way; whether a cifs
     `multiuser` mount, which reaches the server with each user's own credentials, joins the
     refusals is LINUX.md section 5's caveat, for the same decision.
 
