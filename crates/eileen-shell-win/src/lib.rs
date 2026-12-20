@@ -2,8 +2,8 @@
 //! `ShellHost` (the tray with its data-driven menu, global hotkeys, Raw Input for the dictation
 //! key and physical activity, toasts, the Run entry, power requests, the session lock),
 //! `SystemMemory`, `MachineIdentity`, `SecretStore` and `PathProbe`, and the shell `component`.
-//! `PathProbe` is built; the rest is a stub until WP2 builds it, and every call of it answers
-//! `PlatformError::Unavailable`.
+//! `PathProbe` and `zone`, the PC's offsets from UTC (D86), are built; the rest is a stub until
+//! WP2 builds it, and every call of it answers `PlatformError::Unavailable`.
 //!
 //! # Owns
 //!
@@ -35,6 +35,8 @@
 //!   on, so a link to a UNC path or a pipe is refused unopened (unit test
 //!   `paths::tests::a_junction_to_a_share_or_a_pipe_is_refused_unopened`). Naming a share
 //!   never contacts its host (`paths::tests::a_host_is_this_machine_only_by_loopback_or_its_own_names`).
+//! - The zone reader's offsets are the ones Windows itself converts with, for every zone the PC
+//!   has (unit test `zone::tests::every_zone_of_this_pc_reads_as_windows_converts`).
 //! - The stub answers `PlatformError::Unavailable` and takes toasts (unit test
 //!   `tests::the_stub_shell_answers_unavailable_and_takes_toasts`, run on Windows).
 //!
@@ -42,7 +44,7 @@
 //!
 //! - Called by `eileen-cli` (under its Windows target table), the composition root.
 //! - May depend on `eileen-platform`, `eileen-contracts`, `eileen-stdx` and `eileen-trace`, and
-//!   on `windows`, `keyring-core`, `windows-native-keyring-store`, `tray-icon`, `global-hotkey`
+//!   on `windows`, `thiserror`, `keyring-core`, `windows-native-keyring-store`, `tray-icon`, `global-hotkey`
 //!   and `tauri-winrt-notification`.
 //! - Must not depend on `eileen-cli` or `eileen-runtime`, another `-win` crate, `eileen-rt` or
 //!   rmcp, nor know vendor CLI flags (section 3.1); nor on a native library that section 4.1
@@ -79,9 +81,10 @@
 
 #![cfg(windows)]
 
-#[expect(unsafe_code, reason = "the Win32 calls behind the path probe")]
+#[expect(unsafe_code, reason = "the Win32 calls behind the path probe and the zone reader")]
 mod ffi;
 mod paths;
+pub mod zone;
 
 use eileen_contracts::core_io::{EffectFamily, Toast};
 use eileen_contracts::jobs::MemoryPressure;
