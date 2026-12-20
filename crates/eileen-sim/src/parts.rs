@@ -806,8 +806,7 @@ impl Brain {
         if let Some(dies_at) = instance.dies_at {
             // The harness ends a turn still queued for a process as it exits, before its exit.
             let number = instance.number;
-            let exit = |input: &Input| matches!(input, Input::Brain(BrainEvent::Exited { instance, .. }) if *instance == number);
-            due.drop_where(exit);
+            due.drop_where(|input| exit_of(input, number));
             let at = dies_at.max(now_ms);
             due.schedule(at, Input::Brain(turn_done(number, turn, true)));
             let exited =
@@ -917,6 +916,15 @@ impl Brain {
                 }
             }
         }
+    }
+}
+
+/// Whether `input` is the `Exited` of brain instance `number`.
+const fn exit_of(input: &Input, number: u32) -> bool {
+    if let Input::Brain(BrainEvent::Exited { instance, .. }) = input {
+        *instance == number
+    } else {
+        false
     }
 }
 
