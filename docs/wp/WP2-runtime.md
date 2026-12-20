@@ -357,6 +357,13 @@ Every pull request also meets the rules section 6.1 sets for every package.
   end and comes with `wp4/s1-speech-pipe`; and the pipe's DACL is tested where the pipe is made,
   in `eileen-supervisor`. Left for item 13: `eileen-cli`'s `SpeechTransport` over `Connections`.
   Left for W2: the other sidecars' clients, and the hang dump before a kill.
+- `wp2/slice-resolver` (feature, the first part of W1 order item 13): `bootstrap::SliceResolver`,
+  the resolver slice S1 runs with until WP7's. The whole utterance has to be one command, in any
+  case and punctuation, said once or over and over in any of its phrases ("No, stop. Stop
+  talking!"), with fillers and Eileen's name around them; a "no" after it takes back any command but
+  "stop"; anything else, a job cancelled by its name included, is
+  the brain's, which hears it when it was said to Eileen. Evidence:
+  `bootstrap::tests`. The wiring into `eileen run` comes with the rest of item 13.
 - `wp2/dispatcher-server` (feature, the server half of item 10): `dispatch::server`, the
   component on the two pipes that claims `ToolReply`. It admits by the decisions above, welcomes
   each role with its toolsets' tools, sends every call to the core and returns the core's reply,
@@ -1088,6 +1095,26 @@ Every pull request also meets the rules section 6.1 sets for every package.
     sent again when the core's queue is full, since a lost `Exited` would leave Eileen deaf.
   - **Limits.** A first choice, not measured: 8 silent callers, 4 checks at once, 5 s for a hello
     and for the check.
+- The slice's resolver (`wp2/slice-resolver`), after reading how two assistants match the words that
+  stop them:
+  - **Read.** Open Voice OS's stop service
+    ([stop.voc](https://github.com/OpenVoiceOS/ovos-core/blob/5ea542f4e2834a57f4dbf1447e770b81cb1952ee/ovos_core/intent_services/locale/en-us/stop.voc),
+    Apache-2.0) and Home Assistant's sentences
+    ([HassNevermind and HassGetCurrentTime](https://github.com/home-assistant/intents/tree/021f612481de20dba704c16645dca4e1cfb240ed/sentences/en),
+    CC-BY-4.0). Ideas only; no list was copied.
+  - **The same.** A short list of whole sentences, matched with no model; "never mind" is one of
+    them, as in Home Assistant.
+  - **Better here.** A command here is obeyed without Eileen's name (section 2.8, rule 4), so a
+    phrase is matched whole and never by likeness: "stop the render at noon" and "mute the music"
+    are not commands, and reach the brain when they name Eileen. What people say around "stop" when
+    they mean it ("um, stop", "no, stop it, stop!") still counts, because an unnamed "stop" that is
+    not understood leaves Eileen talking.
+  - **Which words.** Section 2.4 gives mute, unmute, stop, cancel, "go on" and "continue".
+    "Silence" is the owner's own word for it (decision D97), and the rest are the ways people say
+    the same six things. Two are left out because people say them to each other: "cancel it",
+    which could end a job an hour old, and "keep going", which needs no command, since Eileen
+    resumes by herself after a pause nobody meant for her. "Cancel the render" stays the brain's,
+    which has `jobs_control` and can tell a job from an appointment.
 - The dispatcher's server (`wp2/dispatcher-server`), after reading how four projects build the
   same part:
   - **Read.** OpenAI's Codex app server

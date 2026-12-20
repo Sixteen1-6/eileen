@@ -3,7 +3,8 @@
 //! the loopback endpoint, path classification, the dispatcher pipe, the sidecar clients and the
 //! flight recorder wiring. Built so far: [`driver`], [`bus`], [`console`], [`sampler`],
 //! [`machine`], [`store`], [`sessions`], the hooks of [`loopback`], the server of [`dispatch`],
-//! the speech process and its pipe ([`speech`]) and part of [`paths`].
+//! the speech process and its pipe ([`speech`]), the slice's resolver ([`bootstrap`]) and part of
+//! [`paths`].
 //!
 //! # Owns
 //!
@@ -125,6 +126,7 @@
 /// composition root reaches it through the crate that runs the components.
 pub use eileen_contracts::ports::Component;
 
+pub mod bootstrap;
 pub mod bus;
 pub mod cli;
 pub mod console;
