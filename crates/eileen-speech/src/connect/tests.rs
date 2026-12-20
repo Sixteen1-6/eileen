@@ -114,9 +114,13 @@ async fn a_check_that_never_answers_ends_in_time_and_closes_the_connection() {
     let mut far = pipes.serve(Box::pin(pending()));
     assert!(matches!(connect(&pipes, &core()).await, Err(NoCore::Unchecked)));
     assert_eq!(start.elapsed(), CONNECT_WITHIN);
-    let mut heard = Vec::new();
-    far.read_to_end(&mut heard).await.unwrap();
-    assert!(heard.is_empty());
+    assert_eq!(far.read(&mut [0; 1]).await.unwrap(), 0, "it was told nothing");
+}
+
+#[tokio::test]
+async fn the_os_s_pipe_has_no_server_while_no_core_listens() {
+    let pipe = OsPipe(format!("eileen-speech-none-{}", std::process::id()));
+    assert!(matches!(once(&pipe, &core()).await, Err(NoCore::Pipe(_))));
 }
 
 #[tokio::test(start_paused = true)]

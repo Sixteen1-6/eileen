@@ -437,6 +437,13 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   `eileen_dictation::tests::scratch_that_comes_before_the_self_corrections` and
   `the_steps_repeat_until_neither_changes_the_text`, and three new seeds for the
   `dictation_cleanup` fuzz entry.
+- `wp4/speech-process` (the first part of the binary's run): `eileen_speech::connect`, the speech
+  process's half of section 3.3.7's mutual check. It reads the token and the core's process id
+  from the environment, opens the core's pipe, and asks the OS who serves it before a byte is
+  sent: that process, running `eileen` from the speech process's own folder. The shim did the same
+  check with its own copy; both now ask `eileen_supervisor::ipc::ServerFacts`. Still open: the
+  binary's run on it (`--pipe <name>`, the exit codes) comes with the transcript stub, the first
+  stages it can serve.
 
 ## Surprises
 
@@ -928,6 +935,13 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   model was trained on. The reference file keeps each clip's 80 row means, 800 frame means and
   every 97th value (35 KB), not all 64,000 values, and its clips are integer signals the test
   rebuilds, so no audio is committed.
+- The speech process connects once and does not come back (`wp4/speech-process`). Section 3.3.7
+  has the core accept the process it spawned, and the core replaces that process when its
+  connection ends, so a reconnect here would race its successor. Before the one connection it
+  tries for 10 s, 100 ms apart, because another program of the user can add an instance to the
+  core's pipe and answer first. A wrong server is closed, told nothing, and the pipe tried again:
+  the core's own instance listens as long as the core lives. The shim instead keeps trying for as
+  long as its session lasts, since a session outlives a core.
 
 Open questions the speech series has raised, each proposed in its pull request:
 
