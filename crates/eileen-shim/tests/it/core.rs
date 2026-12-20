@@ -33,12 +33,10 @@ impl Install {
         // Short, since a Linux socket's path under it holds 108 bytes.
         let dir = temp_dir().join(format!("e-shim-{}-{name}", id()));
         let _left_by_a_crash = fs::remove_dir_all(&dir);
-        fs::create_dir(&dir).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        // The runtime's folder for sockets is the user's alone.
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
-        }
+        fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
         let put = |from: &Path, name: &str| {
             fs::copy(from, dir.join(format!("{name}{EXE_SUFFIX}"))).unwrap();
         };
