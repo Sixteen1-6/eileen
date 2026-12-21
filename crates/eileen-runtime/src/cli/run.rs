@@ -15,7 +15,9 @@
 //!   --user stop` and `kill` send, and SIGHUP, which the terminal the run started in sends as
 //!   it closes: by default each would end the process at once, with no stop for the components
 //!   and the last log lines unwritten. SIGQUIT keeps its default, which ends a run that hangs
-//!   at once, with a core dump where the system keeps them.
+//!   at once, with a core dump where the system keeps them. They are listened for from before
+//!   the wiring, so one that comes while the run starts stops it once it runs, and
+//!   `signal.received` names each one heard.
 //! - **Panics.** A panic in the core's step is caught, so the runtime still stops within its
 //!   deadline and the trace guard still writes the last lines; the run then fails.
 //! - **Flags not built yet.** `--audio-source`, `--audio-sink`, `--stub-harness`, `--muted`,
@@ -138,6 +140,9 @@ pub fn run(
         jobs: &jobs,
     };
     let entered = runtime.enter();
+    // Listened for before the wiring, so a stop signal that comes while the run starts is
+    // heard once it runs, and from here on none ends the process at once.
+    let mut first_stop = Some(stop_asked());
     let Wired { config, ports, components } = wire(args, &root)?;
     drop(entered);
     let setup = Setup { data_dir, session, clock, rng, snapshot: None, limits: Limits::DEFAULT };
@@ -149,7 +154,7 @@ pub fn run(
         runtime.block_on(until_stopped(
             Driver::new(config, ports, setup).run(components, shutdown.clone()),
             &shutdown,
-            stop_asked,
+            move || first_stop.take().unwrap_or_else(stop_asked),
         ))
     }));
     // A blocking task cannot be cancelled, so the runtime waits a bounded time for any still
@@ -192,10 +197,10 @@ where
     }
 }
 
-/// Resolves at the next stop signal: SIGINT (Ctrl+C), SIGTERM or SIGHUP. Each is listened for
-/// from this call on, before the future is first polled, so one that comes as the run starts
-/// is heard. One the OS will not deliver is never heard, after a warning: the run still ends
-/// at another, or when a component fails.
+/// Resolves at the next stop signal: SIGINT (Ctrl+C), SIGTERM or SIGHUP, which
+/// `signal.received` names. Each is listened for from this call on, before the future is first
+/// polled, so one that comes before the run is polled is heard. One the OS will not deliver is
+/// never heard, after a warning: the run still ends at another, or when a component fails.
 #[cfg(unix)]
 fn stop_asked() -> impl Future<Output = ()> {
     use tokio::signal::unix::SignalKind;
@@ -204,12 +209,13 @@ fn stop_asked() -> impl Future<Output = ()> {
     let mut terminate = listen(SignalKind::terminate(), "sigterm");
     let mut hangup = listen(SignalKind::hangup(), "sighup");
     async move {
-        tokio::select! {
+        let signal = tokio::select! {
             biased;
-            () = heard(interrupt.as_mut()) => {}
-            () = heard(terminate.as_mut()) => {}
-            () = heard(hangup.as_mut()) => {}
-        }
+            () = heard(interrupt.as_mut()) => "sigint",
+            () = heard(terminate.as_mut()) => "sigterm",
+            () = heard(hangup.as_mut()) => "sighup",
+        };
+        tracing::info!(name: names::SIGNAL_RECEIVED, signal);
     }
 }
 
@@ -244,13 +250,17 @@ fn stop_asked() -> impl Future<Output = ()> {
     ctrl_c()
 }
 
-/// Resolves at the next Ctrl+C. Where the OS will not deliver it, never, after a warning: the
-/// run still ends when a component fails, and the process can be stopped from outside.
+/// Resolves at the next Ctrl+C, which `signal.received` names. Where the OS will not deliver
+/// it, never, after a warning: the run still ends when a component fails, and the process can
+/// be stopped from outside.
 #[cfg(not(unix))]
 async fn ctrl_c() {
-    if let Err(error) = tokio::signal::ctrl_c().await {
-        tracing::warn!(name: names::SIGNAL_UNHEARD, signal = "ctrl_c", error = %error);
-        std::future::pending::<()>().await;
+    match tokio::signal::ctrl_c().await {
+        Ok(()) => tracing::info!(name: names::SIGNAL_RECEIVED, signal = "ctrl_c"),
+        Err(error) => {
+            tracing::warn!(name: names::SIGNAL_UNHEARD, signal = "ctrl_c", error = %error);
+            std::future::pending::<()>().await;
+        }
     }
 }
 

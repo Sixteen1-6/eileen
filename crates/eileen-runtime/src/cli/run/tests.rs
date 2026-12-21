@@ -9,6 +9,10 @@ use eileen_contracts::core_io::EffectFamily;
 use eileen_contracts::ids::{MonoTime, SessionId, WallTime};
 use eileen_contracts::ports::ShutdownSignal;
 use eileen_stdx::clock::Clock;
+#[cfg(unix)]
+use eileen_trace::names;
+#[cfg(unix)]
+use eileen_trace::test_support::{Captured, capture};
 use tokio::time::timeout;
 
 #[cfg(unix)]
@@ -73,15 +77,17 @@ fn send(signal: rustix::process::Signal) {
 }
 
 /// Real signals, so real time: the OS delivers them through tokio's I/O driver, and paused
-/// time would reach the guard the moment the runtime waited on it.
+/// time would reach the guard the moment the runtime waited on it. Each signal heard is a
+/// `signal.received` that names it.
 #[cfg(unix)]
-#[tokio::test]
-async fn sigterm_and_sighup_stop_the_run_as_ctrl_c_does() {
+#[test]
+fn sigterm_and_sighup_stop_the_run_as_ctrl_c_does() {
     use rustix::process::Signal;
 
-    let pairs =
-        [(Signal::INT, Signal::TERM), (Signal::TERM, Signal::HUP), (Signal::HUP, Signal::INT)];
-    for (first, second) in pairs {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let signals = [(Signal::INT, "sigint"), (Signal::TERM, "sigterm"), (Signal::HUP, "sighup")];
+    for (i, &(first, first_name)) in signals.iter().enumerate() {
+        let (second, second_name) = signals[(i + 1) % signals.len()];
         // The run sends each signal once it is polled, after `stop_asked` listened.
         let shutdown = Shutdown::new();
         let watched = shutdown.clone();
@@ -90,10 +96,14 @@ async fn sigterm_and_sighup_stop_the_run_as_ctrl_c_does() {
             ShutdownSignal::wait(&watched).await;
             Err(RunError::Panicked { component: "late" })
         };
-        let ended = timeout(HANG, until_stopped(run, &shutdown, stop_asked)).await;
-        let ended = ended.unwrap_or_else(|_| panic!("{first:?} was not heard"));
+        let (ended, captured) = capture(|| {
+            runtime
+                .block_on(async { timeout(HANG, until_stopped(run, &shutdown, stop_asked)).await })
+        });
+        let ended = ended.unwrap_or_else(|_| panic!("{first_name} was not heard"));
         assert_eq!(ended, Err(RunError::Panicked { component: "late" }), "the run's own end");
-        assert!(shutdown.is_triggered(), "{first:?} triggers the shutdown");
+        assert!(shutdown.is_triggered(), "{first_name} triggers the shutdown");
+        assert_eq!(received(&captured), [first_name]);
 
         let shutdown = Shutdown::new();
         let watched = shutdown.clone();
@@ -103,10 +113,25 @@ async fn sigterm_and_sighup_stop_the_run_as_ctrl_c_does() {
             send(second);
             pending::<Result<(), RunError>>().await
         };
-        let ended = timeout(HANG, until_stopped(run, &shutdown, stop_asked)).await;
-        let ended = ended.unwrap_or_else(|_| panic!("{second:?} after {first:?} was not heard"));
-        assert_eq!(ended, Ok(()), "{second:?} drops a run that will not end");
+        let (ended, captured) = capture(|| {
+            runtime
+                .block_on(async { timeout(HANG, until_stopped(run, &shutdown, stop_asked)).await })
+        });
+        let ended =
+            ended.unwrap_or_else(|_| panic!("{second_name} after {first_name} was not heard"));
+        assert_eq!(ended, Ok(()), "{second_name} drops a run that will not end");
+        assert_eq!(received(&captured), [first_name, second_name]);
     }
+}
+
+/// The signals each `signal.received` names, in order.
+#[cfg(unix)]
+fn received(captured: &Captured) -> Vec<&str> {
+    captured
+        .events_named(names::SIGNAL_RECEIVED)
+        .into_iter()
+        .map(|event| event.fields["signal"].as_str().unwrap())
+        .collect()
 }
 
 #[tokio::test]

@@ -46,5 +46,9 @@ eileen-stdx.workspace = true
 eileen-supervisor.workspace = true
 tokio.workspace = true
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# rustix's process feature gives kill, with which the process test sends `eileen run` SIGTERM.
+rustix = { workspace = true, features = ["process"] }
+
 [lints]
 workspace = true

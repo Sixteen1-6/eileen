@@ -2,9 +2,10 @@
 
 use std::fs;
 use std::path::Path;
+use std::process::ExitStatus;
 use std::time::Duration;
 
-use eileen_supervisor::{ChildSpec, spawn};
+use eileen_supervisor::{Child, ChildSpec, spawn};
 use tokio::io::AsyncReadExt as _;
 use tokio::time::timeout;
 
@@ -26,7 +27,12 @@ async fn run_in(args: &[&str], root: &Path) -> (bool, String, String) {
             .args(args.iter().copied())
             .envs([("EILEEN_DATA_DIR", root)])
     };
-    let mut child = spawn(&spec).unwrap();
+    let (status, stdout, stderr) = ended(spawn(&spec).unwrap()).await;
+    (status.success(), stdout, stderr)
+}
+
+/// Reads `child`'s stdout and stderr to their end, then waits for it to exit.
+async fn ended(mut child: Child) -> (ExitStatus, String, String) {
     let mut stdout_pipe = child.take_stdout().unwrap();
     let mut stderr_pipe = child.take_stderr().unwrap();
     let mut stdout = String::new();
@@ -39,7 +45,7 @@ async fn run_in(args: &[&str], root: &Path) -> (bool, String, String) {
     };
     timeout(HANG, reads).await.expect("eileen hung").unwrap();
     let status = timeout(HANG, child.wait()).await.expect("eileen did not exit").unwrap();
-    (status.success(), stdout, stderr)
+    (status, stdout, stderr)
 }
 
 #[tokio::test]
@@ -68,6 +74,59 @@ async fn eileen_run_says_why_it_cannot_start() {
     assert!(!success, "a run that cannot start exits with a failure");
     assert!(stderr.contains("Eileen could not start: the data folder"), "it said: {stderr}");
     assert!(!stderr.contains("not-a-folder"), "the path stays out of the message: {stderr}");
+}
+
+/// A log out, `systemctl --user stop` and `kill` send SIGTERM: `eileen run` stops at it as at
+/// Ctrl+C, so the components get the driver's stop, the process exits 0 and the log's last
+/// lines are written, the signal's own among them. The run has its own runtime folder, whose
+/// owner's socket says the run is wired, and so listening, and a `PATH` and home with no
+/// `claude` in them, so it starts no Claude session. Linux only: elsewhere the run makes no
+/// sockets.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn eileen_run_stops_at_sigterm_and_writes_its_last_lines() {
+    use std::ffi::OsStr;
+
+    use rustix::process::{Pid, Signal, kill_process};
+
+    let root =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("sigterm-{}", std::process::id()));
+    let (runtime_dir, data_dir, empty) =
+        (root.join("runtime"), root.join("data"), root.join("bin"));
+    for dir in [&runtime_dir, &empty] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let spec = ChildSpec {
+        raw_stderr: true,
+        env_clear: true,
+        ..ChildSpec::new("eileen", env!("CARGO_BIN_EXE_eileen"))
+            .args([OsStr::new("run"), OsStr::new("--data-dir"), data_dir.as_os_str()])
+            .envs([("XDG_RUNTIME_DIR", &runtime_dir), ("HOME", &root), ("PATH", &empty)])
+    };
+    let mut child = spawn(&spec).unwrap();
+    let socket = runtime_dir.join("eileen").join("eileen-dispatch-owner");
+    let wired = async {
+        while !socket.exists() {
+            assert_eq!(child.try_wait().unwrap(), None, "the run ended before it was wired");
+            tokio::task::yield_now().await;
+        }
+    };
+    timeout(HANG, wired).await.expect("the run made no owner's socket");
+    let pid = Pid::from_raw(child.id().unwrap().try_into().unwrap()).unwrap();
+    kill_process(pid, Signal::TERM).unwrap();
+
+    let (status, _, stderr) = ended(child).await;
+    assert!(status.success(), "SIGTERM stops the run, not the process: {status:?} {stderr}");
+    let mut lines = String::new();
+    for file in fs::read_dir(data_dir.join("logs")).unwrap() {
+        lines.push_str(&fs::read_to_string(file.unwrap().path()).unwrap());
+    }
+    // `signal.received`: the files keep an event's fields and level, not its name.
+    let received = |line: &str| {
+        line.contains(r#""fields":{"signal":"sigterm"}"#) && line.contains(r#""level":"INFO""#)
+    };
+    assert!(lines.lines().any(received), "the log says what stopped the run: {lines}");
+    fs::remove_dir_all(root).unwrap();
 }
 
 const NEWEST: &str = "inc_01K82Q8V7T0J4X3M2N8A5B6C7D";

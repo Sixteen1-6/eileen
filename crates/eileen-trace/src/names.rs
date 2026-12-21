@@ -202,9 +202,12 @@ names! {
     /// The time zone's rules could not be read at start, so "what time is it" speaks UTC until
     /// the next start.
     LOCAL_TIME_UNREAD = "local_time.unread", Event, "core", parents: [Any], outlives: false, fields: ["error"];
-    /// The OS would not deliver a stop signal, so only a component's failure or a kill from
-    /// outside ends the run.
+    /// The OS would not deliver the stop signal `signal` names, so the run does not stop at it:
+    /// another stop signal, a component's failure or a kill from outside still ends it.
     SIGNAL_UNHEARD = "signal.unheard", Event, "core", parents: [Any], outlives: false, fields: ["signal", "error"];
+    /// The run heard a stop signal: `sigint`, `sigterm` or `sighup` on Unix, `ctrl_c` elsewhere.
+    /// The first asks the components to stop, and a second drops the run at once.
+    SIGNAL_RECEIVED = "signal.received", Event, "core", parents: [Any], outlives: false, fields: ["signal"];
     /// The OS has no pipes for Eileen, so the run serves no dispatcher and no session's shim
     /// can connect.
     DISPATCHER_UNSERVED = "dispatcher.unserved", Event, "core", parents: [Any], outlives: false, fields: ["reason"];
