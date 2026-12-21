@@ -1,10 +1,32 @@
-//! The `speech_frame` fuzz target and its corpus replay (`it::fuzz_corpus`) share this entry.
-//! A partial or refused frame is ordinary input. Only a broken invariant returns `Err`.
+//! The fuzz targets `speech_frame` and `download_head` and their corpus replays
+//! (`it::fuzz_corpus`) share these entries. A partial or refused input is ordinary. Only a broken
+//! invariant returns `Err`.
 
 use eileen_contracts::speech::{
     AUDIO_FRAME_BYTES, Frame, FrameHeader, FrameKind, FrameReader, HELLO_BODY_MAX, JSON_BODY_MAX,
     PCM_BODY_MAX,
 };
+
+use crate::setup::Head;
+
+/// Read the bytes as the head of a server's answer to setup's download. One that is taken has a
+/// status HTTP knows and reads the same once it is written out again.
+pub fn download_head(data: &[u8]) -> Result<(), &'static str> {
+    let Some(head) = Head::parse(data) else { return Ok(()) };
+    if !(100..=599).contains(&head.status) {
+        return Err("a head was taken with a status that is none");
+    }
+    let length = head.length.map(|length| format!("Content-Length: {length}\r\n"));
+    let range = head.range.map(|(from, size)| format!("Content-Range: bytes {from}-/{size}\r\n"));
+    let location = head.location.as_ref().map(|to| format!("Location: {to}\r\n"));
+    let fields: String = [length, range, location].into_iter().flatten().collect();
+    let again = format!("HTTP/1.1 {}\r\n{fields}\r\n", head.status);
+    if Head::parse(again.as_bytes()) == Some(head) {
+        Ok(())
+    } else {
+        Err("a head changed when it was written out and read again")
+    }
+}
 
 /// Read the stream at both ends of the pipe, including the core after the transport has
 /// taken the opening `Hello`. Each reader must stay bounded and every complete frame must

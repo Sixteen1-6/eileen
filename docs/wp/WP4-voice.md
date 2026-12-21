@@ -567,8 +567,30 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   committed. That test has not run on Windows. On the owner's Mac, with `ort` moved out of the
   Windows table for the trial only, it passed against ONNX Runtime 1.30.0 and 1.32.0, at most
   5e-7 from the reference. The model came from a package cache already on that Mac and has the
-  pinned hash. Still to come: the run that loads it, `eileen-speech setup`, the start-up check of
-  `onnxruntime.dll`, the time per window, and what the process does when the model keeps failing.
+  pinned hash. Still to come: the run that loads it, the start-up check of `onnxruntime.dll`, the
+  time per window, and what the process does when the model keeps failing.
+
+- `wp4/s1-speech-setup` (the download of the models): `eileen-speech setup` lists every model of
+  `models.toml` with its size, its license, its address and the hosts it may be sent on to, asks
+  once (or takes `--yes`), and puts each missing file into the data folder's `models` folder when
+  its size and SHA-256 are the listed ones. A license whose entry has `terms` is accepted by a yes
+  of its own or `--accept-license <name>`; none in the list has them yet. The exit code is 0 when
+  every model is in place, 1 when something failed, 2 for a wrong command line and 3 when only the
+  user's yes is missing, as it is when the question or the answer would not be on a terminal. The
+  data folder is `EILEEN_DATA_DIR`, else `%LOCALAPPDATA%\eileen`.
+  `setup::fetch` holds the rules over a small `Transport` trait and `setup::curl` is the OS's own
+  `curl` behind it, so there is no new dependency. The entries gained `redirects` and `terms`.
+  Evidence: `setup::fetch::tests` (scripted answers on paused time), `setup::curl::tests` (the real
+  `curl` against a server on the same machine, with made-up bytes), `setup::tests`,
+  `it::process::setup_with_nobody_to_ask_says_what_it_would_fetch_and_makes_nothing` and the fuzz
+  target `download_head`. No model was downloaded: the answers for the Silero and Smart Turn files
+  were read by their heads only, and have the listed sizes and hosts. Hugging Face picks the host
+  it sends a download on to: from the Mac this was built on it is `us.aws.cdn.hf.co`. A user sent
+  elsewhere gets a refusal that names the host, which then goes on the list. On Windows and Linux only the tests
+  have run, in CI. Still to come: the other models' entries, unpacking an archive, choosing models
+  by the machine's plan, the self-test and the timing of voice cloning, and `eileen setup` starting
+  this command, which has to hand it `EILEEN_DATA_DIR` outside Windows: there setup has no folder
+  of its own accord, while `eileen run` falls back to one.
 
 - `wp4/s1-speech-transducer` (the recognizer's search): `transducer::Transducer` turns log-mel
   frames into words and a confidence over the three networks of Nemotron speech streaming 0.6B,
@@ -618,9 +640,8 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     runs), the same for a turn of 1 s and of 8 s, and the copy of 8 s of audio 3 microseconds,
     which is all that is left on the connection's task. The model itself is unmeasured here:
     section 4.3's 70 to 100 ms, up to about 250 ms on a busy PC, stand until the test above runs.
-  - **Still to come.** The run that loads it, `eileen-speech setup`, the `turn.detect` span, votes
-    that keep up with a replay (decision below), and acceptance 4, on the synthetic set and on real
-    sentences. `tests/fixtures/smart-turn.txt`, the reference the real-model test reads, is
+  - **Still to come.** The run that loads it, the `turn.detect` span, votes that keep up with a
+    replay (decision below), and acceptance 4, on the synthetic set and on real sentences. `tests/fixtures/smart-turn.txt`, the reference the real-model test reads, is
     committed with the first run of the model; until then that test fails by saying so.
 
 - `wp4/s1-speech-seams` (how slow engines meet the pipe): the joints the recognizer's and the
@@ -1480,6 +1501,36 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   - **What these numbers do not say.** LiveKit ran the model's full-precision build, not the 8-bit
     one Eileen ships, on conversations and not on commands to a PC. The owner's recordings
     (acceptance 4) still decide.
+- How setup fetches (`wp4/s1-speech-setup`): the OS's `curl`, checked by Eileen.
+  - **Read.** rustup's
+    [download/mod.rs](https://github.com/rust-lang/rustup/blob/8a5817139a439da992c1e28a65fb3fd94352dae0/src/download/mod.rs)
+    and `dist/download.rs` (Apache-2.0 or MIT), Ollama's
+    [download.go](https://github.com/ollama/ollama/blob/8a71c43b48a2f3adc89651b62d0ee95060f08cea/server/download.go)
+    and `transfer/redirect.go` (MIT), and huggingface_hub's
+    [file_download.py](https://github.com/huggingface/huggingface_hub/blob/be0facfca4a5ef2237a728ae1a51cdfc7e623465/src/huggingface_hub/file_download.py)
+    (Apache-2.0). Ideas only; no code was copied.
+  - **The client.** Section 4.1 does not use `hyper`, which rules out `reqwest`; `ureq` is in the
+    lock only for a build script, and `deny.toml` bans it elsewhere. Section 2.5 already runs
+    `curl.exe` through the supervisor for its registry query, so setup does the same: no HTTP or
+    TLS crate to pin, and the OS keeps `curl` patched. Its price is a process for each request and
+    an answer's head to read, which is why `download_head` exists.
+  - **The same.** From rustup, hashing a partial file again before going on, starting once more when
+    a resumed file has the wrong hash, and 1 MiB as the progress a try has to make. rustup does not
+    count a try that made it; here the count of five starts again, but a try that threw bytes away
+    stays in it, so a server that serves no ranges and keeps cutting is given up after five
+    requests. From Ollama, giving up a silent connection and judging a redirect before following it.
+  - **Better here.** The size is known beforehand, so a wrong one is refused before the first byte
+    and no byte over it is written. Each entry names the hosts it may be sent on to, compared
+    exactly; rustup and huggingface_hub follow a redirect to any host. Each MiB has 64 s to come,
+    which is 16 KiB/s, so a server that sends a little now and then is given up after five tries,
+    with what came kept for the next run. A connection just above that is not, nor one that breaks
+    off after each MiB, so 464 MB can still take 8 hours or more. `curl` also ends itself after 30 s
+    under that speed, since on macOS Ctrl+C leaves it running. One lock covers the folder: after its
+    yes, a second run says so and touches nothing.
+  - **Refused, not worked with.** An answer that names no length, since the size could then be judged
+    only after the bytes. A proxy that strips the length is told so in plain words.
+  - `curl` gets no configuration file and only the variables for the proxy, the certificates and
+    Windows' own TLS. All a server learns is the user agent `eileen-setup`.
 
 - How slow engines meet the pipe (`wp4/s1-speech-seams`): each on a thread of its own, heard
   through a bell, and watched from the connection's task.
@@ -1515,6 +1566,10 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
 
 Open questions the speech series has raised, each proposed in its pull request:
 
+- Setup's fuzz target (`wp4/s1-speech-setup`). Section 4.7's table does not list `download_head`;
+  an amendment should add it, and section 4.2 could name `curl` as what fetches the models.
+- The Silero entry's revision. `v6.2` is a tag, which its owner can move. The SHA-256 makes a moved
+  one fail, not pass, but a commit in the address would keep the download working.
 - The stub's file (`wp4/speech-stub`). Section 6.6 builds `eileen-speech --stub <file>` and no
   section says what the file holds. It is plain UTF-8 text, one turn a line (decision below);
   section 6.6 should say so in an amendment.

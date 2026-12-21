@@ -29,7 +29,7 @@ clap.workspace = true
 eileen-contracts.workspace = true
 eileen-rt.workspace = true
 eileen-stdx.workspace = true
-# Only its `ipc` module: the pipe, and who serves it.
+# Its `ipc` module (the pipe, and who serves it), and `spawn` for the `curl` setup fetches with.
 eileen-supervisor.workspace = true
 eileen-trace.workspace = true
 # Where a process's turn IDs start.
