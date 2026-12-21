@@ -945,6 +945,24 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   snapshot, and LINUX.md section 7 runs the hotkey's check and the tray's with a restart between
   them. It advances BUILD.md 6.12 acceptance 3, mute and the tray, as far as `eileen run`'s
   shell component: `eileen-cli` does not start it yet (#457), and no GNOME 50 desktop has run it.
+- `wp10/shell-chord-grammar` (refactor): `trigger_of_chord` reads a hotkey chord with
+  `eileen_platform::chord`'s grammar (#588), as the Windows shell and the desktop server do, in
+  place of a reader of its own that refused `ctrl+alt+enter`, `ctrl+,`, `cmdorctrl+m`,
+  `ctrl+KeyM` and `ctrl+alt+del`, and offered `7`, `shift+a`, `f5` and chords of any length. It
+  admits what the Windows shell's `hotkey::chord` admits, less its F12 rule: no chord whose key
+  is a modifier, generic or sided, and none without Ctrl, Alt or Super but an F-key with Shift.
+  Every key the grammar names but the modifiers has a keysym, the keypad, Num Lock, the media
+  keys and the US layout's punctuation among the new ones, and a key without one stays
+  `Invalid`. `register_hotkey` is unchanged and refuses such a chord before the holder hears of
+  it (`eileen-shell-linux::shortcuts::trigger::tests::every_chord_the_grammar_reads_gives_a_trigger_or_a_named_refusal`,
+  the table tests beside it, and
+  `eileen-shell-linux::it::shell_shortcuts::a_chord_the_portal_cannot_name_is_invalid`).
+  `eileen-platform`'s `chord.rs` and WP2's record still say the Linux shell has its own reader;
+  the pull request suggests their change. Findings for other packages gains the chord whose
+  spelling the grammar does not read back, which the property found (point 36). It advances
+  BUILD.md 6.12 acceptance 3's mute piece only in reading the mute hotkey's chord, which the
+  shell component registers from `ShellConfig::mute_chord`, as the settings and the desktop
+  server read it: the default `ctrl+alt+m` gave the same trigger before.
 - `wp10/shell-linux-platform` (feature): `eileen-shell-linux`'s `LinuxPlatform`, what Linux's
   composition root takes from the crate on the process's one D-Bus bridge. `start(data_dir)`
   starts the bridge (`Bridge::start`) and reads under `/` with the session's XDG folders;
@@ -2738,6 +2756,25 @@ reach the core's input queue in `eileen run` on Linux:
     it before or with the store; asked of WP2: the store's pull request says that Linux has no
     unmute, so that the two land together.
     Until then S1-L's hotkey and tray checks run with a restart between them (LINUX.md section 7).
+
+For WP2, from reading the Linux shell's hotkey chords with the key chord grammar
+(`wp10/shell-chord-grammar`):
+
+36. **A chord whose spelling the key chord grammar does not read back** (WP2). `Chord`'s
+    `Display` writes "the canonical spelling, which `Chord::parse` reads back to the same chord"
+    (`crates/eileen-platform/src/chord.rs:314`), but `win+lwin` and `super+metaleft` parse to the
+    Windows key held with itself, since `NAMED` gives `lwin` and `metaleft` the generic Windows
+    key's code, 0x5B, and that chord is written `win+win`, which `Chord::parse` refuses as a
+    repeated modifier. `wp10/shell-chord-grammar`'s property found it
+    (`eileen-shell-linux::shortcuts::trigger::tests::every_chord_the_grammar_reads_gives_a_trigger_or_a_named_refusal`,
+    which compares a chord's spelling only where it reads back). The grammar's own round-trip
+    property draws no `lwin`, and the desktop server's `key_chord` fuzz target, which guards the
+    same read-back (`crates/eileen-desktop/src/fuzz_entry.rs:19-21`), would report this input,
+    but its seed corpus (`fuzz/corpus/key_chord/`) holds no such entry. Neither shell registers
+    it, since both refuse a chord whose key is a modifier. Asked of WP2: write that chord in a
+    spelling that reads back, or refuse a key that is a modifier the chord already holds, add
+    `lwin` to that property's words, and add a `win+lwin` seed to `key_chord`'s corpus with the
+    fix.
 
 ## Surprises
 

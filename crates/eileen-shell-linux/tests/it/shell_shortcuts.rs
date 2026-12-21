@@ -10,6 +10,7 @@ use eileen_contracts::core_io::KeyEdge;
 use eileen_contracts::ids::Untrusted;
 use eileen_dbus_linux::testing::PrivateBus;
 use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE, Names, owner_changes};
+use eileen_platform::chord::ChordError;
 use eileen_platform::{PlatformError, ShellHost, ShellInputEvent, VirtualKey};
 use eileen_shell_linux::{BoundHotkey, DbusError, LinuxShell, LinuxShellEvent, ShortcutId};
 use eileen_stdx::clock::ManualClock;
@@ -723,17 +724,22 @@ fn a_chord_the_portal_cannot_name_is_invalid() {
     let (fake, mut reports) = FakeShortcuts::new(Modes::GRANT);
     let _portal = fakes.shortcuts(&bus, fake);
     let shell = shell_on(&bus, DEFAULT_DEADLINE);
-    let detail = "a key no trigger can name".to_owned();
+    let invalid = |detail: String| Err(PlatformError::Invalid { what: "hotkey chord", detail });
     assert_eq!(
         shell.register_hotkey("ctrl+hyper+m", 1),
-        Err(PlatformError::Invalid { what: "hotkey chord", detail }),
-        "no keysym is called hyper"
+        invalid(ChordError::UnknownKey.to_string()),
+        "the chord grammar names no key hyper"
+    );
+    assert_eq!(
+        shell.register_hotkey("shift+a", 3),
+        invalid("a hotkey must hold ctrl, alt or super, or shift with a function key".to_owned()),
+        "a typing key with Shift alone, which every app would lose"
     );
     shell.register_hotkey("ctrl+alt+m", 2).unwrap();
     assert_eq!(
         ids(&bind_of(&mut reports, 1)),
         ["hotkey-2"],
-        "the first bind holds the valid chord alone: the other never reached the holder"
+        "the first bind holds the valid chord alone: the others never reached the holder"
     );
 }
 
