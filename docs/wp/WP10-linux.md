@@ -913,14 +913,17 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   lane installs `pipewire-pulse` and `pulseaudio-utils` (for `pactl`), starts `pipewire-pulse`
   after WirePlumber, and gives the session a second null sink, `eileen-mic-feed`, below the
   speakers' `priority.session`, whose monitor `pactl` makes the default source; where the server
-  will not take a monitor within 5 s, the default source is one that `module-remap-source` makes
-  from it. The step fails when the socket, the feed's monitor or that default source does not come
-  within 20 s, and the run's summary records the socket, `pactl info`'s server and defaults, and
-  both packages. A harness that ran `session.sh`'s audio lines as committed on a
-  `dbus-run-session` bus here, with Ubuntu 24.04's PipeWire 1.0.5, WirePlumber 0.4.17 and pactl
-  16.1, came up in about 1 s with `eileen-mic-feed.monitor` the default source; without
-  `pipewire-pulse`, the feed or the remap module it failed at the check for each, and with the
-  monitor refused the remapped source served (Measured). What Ubuntu 26.04's PipeWire 1.6.2 and
+  refuses it (after 5 s, PipeWire's default metadata holds the feed as the configured default
+  source and another node as the default), the default source is one that `module-remap-source`
+  makes from it, and the log and the summary say which way it went and why. The step fails when
+  the socket, the feed's monitor or that default source does not come within 20 s (25 s for the
+  default source), and the run's summary records the socket, `pactl info`'s server and defaults,
+  and both packages. A harness that ran `session.sh`'s audio lines on a `dbus-run-session` bus
+  here, with Ubuntu 24.04's PipeWire 1.0.5, WirePlumber 0.4.17 and pactl 16.1, came up in about
+  1 s with `eileen-mic-feed.monitor` the default source, and without `pipewire-pulse` or the feed
+  it failed at the check for each. With stubs for `pactl` and `pw-metadata`, a refusing server got
+  the remapped source, or failed at the default source's check without the remap module, and a
+  slow one got the monitor (Measured). What Ubuntu 26.04's PipeWire 1.6.2 and
   WirePlumber 0.5.13 do is the lane's run on the pull request to show. It advances no acceptance
   item by itself: it gives the lane the server that the audio-server client's session tests need,
   toward BUILD.md 6.12 acceptance 3's fast-path command and barge-in, and narrows the Not yet
@@ -3864,7 +3867,11 @@ Measured so far, each where it is recorded:
   2026-12-21), lists `Audio/Sink` among the classes a default source may have and adds 30000 to
   the configured node's priority (`default-nodes/rescan.lua` and `find-selected-default-node.lua`
   at tag 0.5.13, read on 2026-12-21), so 26.04 should take the monitor too, which the lane's run
-  is to show.
+  is to show. With `session.sh`'s functions sourced and `pactl` and `pw-metadata` replaced by
+  shell stubs, its choice after the 5 s try went as meant: a server that wrote the feed into
+  `default.configured.audio.source` while `default.audio.source` stayed on the speakers' sink got
+  `eileen-microphone`; one that wrote nothing in those 5 s and took the monitor later kept the
+  monitor, where the script before the review took the remap for it, saying nothing.
 
 Not yet verified:
 
