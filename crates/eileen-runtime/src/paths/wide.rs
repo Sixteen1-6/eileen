@@ -351,6 +351,16 @@ fn final_of(path: &str, probe: &dyn PathProbe, deadline: Deadline) -> Option<Str
     full(&joined).then_some(joined)
 }
 
+/// How long one folder's final path may take to read when a run starts.
+pub const AT_START: Deadline = Deadline::after(std::time::Duration::from_millis(500));
+
+/// The final path of the folder `path` through `probe`, or `path` itself when the probe cannot
+/// read one: for Eileen's data folder, which the scope holds once.
+#[must_use]
+pub fn final_or_written(probe: &dyn PathProbe, path: String) -> String {
+    final_of(&path, probe, AT_START).unwrap_or(path)
+}
+
 /// A full drive or share path with no `.` or `..` component.
 fn full(path: &str) -> bool {
     !Parsed::new(path).malformed()

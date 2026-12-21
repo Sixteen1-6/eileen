@@ -1,6 +1,7 @@
 //! Every command form of BUILD.md section 3.5 parses, every one not built yet reaches a crate
 //! that says so, and `eileen run` wires every component.
 
+use std::ffi::OsString;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -9,6 +10,7 @@ use eileen_cli::{Cli, run, wiring};
 use eileen_contracts::ids::SessionId;
 use eileen_core::{CoreConfig, LocalTime};
 use eileen_runtime::cli::{OWNER_PIPE, Root, RunArgs};
+use eileen_runtime::sessions::{OsRandom, Sessions};
 use eileen_stdx::clock::{Clock, SystemClock};
 use eileen_supervisor::ipc::Jobs;
 use eileen_trace::Redactor;
@@ -149,11 +151,12 @@ fn an_unknown_command_is_refused() {
 
 #[test]
 fn eileen_run_wires_the_core_and_brings_the_servers_their_parts() {
-    let args = RunArgs::default();
-    let wired = wiring::core(&args);
+    let wired = wiring::core(eileen_harness::unwired());
     let names: Vec<&str> = wired.components.iter().map(|component| component.name()).collect();
-    let alone: Vec<&str> =
-        wiring::components(&args).iter().map(|component| component.name()).collect();
+    let alone: Vec<&str> = wiring::components(eileen_harness::unwired())
+        .iter()
+        .map(|component| component.name())
+        .collect();
     assert_eq!(names, alone);
     if cfg!(not(windows)) {
         assert_eq!(wired.config.local_time, LocalTime::default(), "UTC until WP10's zone reader");
@@ -165,6 +168,50 @@ fn eileen_run_wires_the_core_and_brings_the_servers_their_parts() {
     );
 
     // The servers themselves are made by the runtime's tests, over pipes of their own.
+    with_root(|root| {
+        let parts = wiring::server_parts(root);
+        assert_eq!(parts.owner_pipe, OWNER_PIPE, "one owner's pipe per machine");
+    });
+}
+
+#[test]
+fn eileen_run_wires_every_component() {
+    let names = wiring::components(eileen_harness::unwired())
+        .iter()
+        .map(|component| component.name())
+        .collect::<Vec<_>>();
+    let mut expected = vec!["harness", "audio", "learn"];
+    if cfg!(windows) {
+        expected.push("shell");
+    }
+    assert_eq!(names, expected, "the components of a normal run");
+
+    with_root(|root| {
+        let sessions = || Sessions::new(0, "eileen-dispatch-test".to_owned(), Arc::new(OsRandom));
+        let normal = wiring::models(&RunArgs::default(), root, sessions());
+        assert_eq!(normal.name(), "harness", "the harness over the run's registry");
+        let replay = RunArgs { replay_models: Some("models".into()), ..RunArgs::default() };
+        let replay = wiring::models(&replay, root, sessions());
+        assert_eq!(replay.name(), "responder", "the responder stands in for the harness");
+    });
+}
+
+#[test]
+fn the_harness_is_configured_from_the_run_and_the_environment() {
+    with_root(|root| {
+        let vars = [("PATH", ""), ("EILEEN_TEST_VAR", "1")]
+            .map(|(name, value)| (OsString::from(name), OsString::from(value)));
+        let config = wiring::harness::config(root, vars);
+        assert_eq!(config.data_dir, Path::new("data"));
+        assert!(config.brain.is_none(), "no brain until its models are resolved at start");
+        assert!(config.claude_exe.as_os_str().is_empty(), "no claude on an empty PATH");
+        assert!(config.host.vars.iter().any(|(name, _)| name == "EILEEN_TEST_VAR"));
+        assert_eq!(config.host.names_ignore_case, cfg!(windows));
+    });
+}
+
+/// A run's root over the data folder `data`.
+fn with_root(use_root: impl FnOnce(&Root<'_>)) {
     let redactor = Arc::new(Redactor::new());
     let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
     let jobs = Jobs::new();
@@ -175,24 +222,7 @@ fn eileen_run_wires_the_core_and_brings_the_servers_their_parts() {
         clock: &clock,
         jobs: &jobs,
     };
-    let parts = wiring::server_parts(&root);
-    assert_eq!(parts.owner_pipe, OWNER_PIPE, "one owner's pipe per machine");
-}
-
-#[test]
-fn eileen_run_wires_every_component() {
-    let names = |args: &RunArgs| -> Vec<&'static str> {
-        wiring::components(args).iter().map(|component| component.name()).collect()
-    };
-    let mut expected = vec!["harness", "audio", "learn"];
-    if cfg!(windows) {
-        expected.push("shell");
-    }
-    assert_eq!(names(&RunArgs::default()), expected, "the components of a normal run");
-
-    let replay = RunArgs { replay_models: Some("models".into()), ..RunArgs::default() };
-    expected[0] = "responder";
-    assert_eq!(names(&replay), expected, "the responder stands in for the harness");
+    use_root(&root);
 }
 
 #[test]

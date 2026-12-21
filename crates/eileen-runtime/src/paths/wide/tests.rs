@@ -224,3 +224,14 @@ fn a_final_path_that_is_no_full_path_or_too_wide_is_not_taken_and_is_counted() {
     assert!(!wide.toolchains.iter().any(|path| path.contains("rustup")), "dropped");
     assert!(format!("{wide:?}").contains("unresolved: 2"));
 }
+
+#[test]
+fn the_data_folder_is_its_final_path_or_as_written() {
+    let probe = FakePathProbe::default();
+    let at = |existing: &str| Ok(FinalPath { existing: existing.to_owned(), missing: Vec::new() });
+    probe.set_final_path(r"C:\Users\u\AppData\Local\eileen", at(r"E:\eileen"));
+    probe.set_final_path(r"D:\data", Err(PlatformError::Unavailable { what: "a test's refusal" }));
+    let final_of = |path: &str| super::final_or_written(&probe, path.to_owned());
+    assert_eq!(final_of(r"C:\Users\u\AppData\Local\eileen"), r"E:\eileen");
+    assert_eq!(final_of(r"D:\data"), r"D:\data", "unread, as written");
+}

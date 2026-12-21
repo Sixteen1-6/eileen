@@ -31,7 +31,7 @@
 //! same with its servers, and goes further on one point: the registry the two servers share is
 //! made once here and passed to both, so no server can hold a registry the other does not see.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eileen_contracts::harness::SessionToken;
@@ -177,11 +177,26 @@ fn owner_token(random: &dyn TokenSource) -> Result<SessionToken, CliError> {
     sessions::mint(random).map_err(|_| CliError::Random)
 }
 
-/// `eileen-shim` beside this process's image, as the OS names the image.
+/// `eileen-shim` beside this process's image, as the OS names the image: the path the harness
+/// starts each session's shim from, and the one image the dispatcher admits.
+///
+/// # Errors
+///
+/// [`CliError::Wiring`] when the OS cannot name this process's image.
+pub fn shim_path() -> Result<PathBuf, CliError> {
+    shim().map(PathBuf::from)
+}
+
+/// The image the dispatcher admits: [`shim_path`].
 fn shim_image() -> Result<Image, CliError> {
+    shim().map(Image::new)
+}
+
+/// `eileen-shim` beside this process's image, as the OS names the image.
+fn shim() -> Result<String, CliError> {
     let own = Peer::open(std::process::id(), Moment::now()).and_then(|peer| peer.image());
     match own {
-        Ok(Some(image)) => Ok(Image::new(shim_beside(&image))),
+        Ok(Some(image)) => Ok(shim_beside(&image)),
         Ok(None) => {
             Err(CliError::Wiring("the shim's folder: Eileen's image has no name".to_owned()))
         }
