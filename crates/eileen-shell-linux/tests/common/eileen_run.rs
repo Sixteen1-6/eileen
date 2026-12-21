@@ -21,15 +21,20 @@
 //!   then waits until a connection of the helper's is on the session bus, which only the shell's
 //!   thread makes in this run, and until the helper catches SIGINT (`SigCgt` in
 //!   `/proc/<pid>/status`): the run's `ctrl_c` listens from the first poll of its stop, and a
-//!   SIGINT before that would end the process at once. Then it sends SIGINT. The run must exit
-//!   0 within the driver's bound for the components to stop and the runtime's bound for its
-//!   blocking tasks ([`STOP_WITHIN`]), with both sockets and their lock files gone (the `ipc`
-//!   servers remove them as they drop) and the line the helper logged as the run was wired in
-//!   the core's log under the data folder. The waits before the signal are bounded by
-//!   [`START_WITHIN`], so a run that never wires or never connects fails with its reason.
+//!   SIGINT before that would end the process at once. By then the run is wired and its
+//!   components started, so the test connects to each pipe and shuts its writing half: the
+//!   dispatcher, finding no hello, closes the connection, which a pipe whose server is not
+//!   running would leave open. Then it sends SIGINT. The run must exit 0 within the driver's
+//!   bound for the components to stop and the runtime's bound for its blocking tasks
+//!   ([`STOP_WITHIN`]), with both sockets and their lock files gone (the `ipc` servers remove
+//!   them as they drop) and the line the helper logged as the run was wired in the core's log
+//!   under the data folder. Every step before the signal is bounded by one deadline,
+//!   [`START_WITHIN`] from the helper's start, so a run that never wires, connects or serves
+//!   fails with its reason within the default profile's slow-timeout.
 
 use std::env::{current_exe, var_os};
 use std::fs;
+use std::os::fd::AsRawFd as _;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, id};
 use std::sync::Arc;
@@ -45,9 +50,10 @@ use eileen_runtime::driver::Limits;
 use eileen_shell_linux::{LinuxPlatform, ShellConfig, component};
 use eileen_supervisor::{Child, ChildSpec, spawn};
 use rustix::process::{Pid, Signal, getppid, kill_process};
-use tokio::io::{AsyncBufReadExt as _, BufReader, Lines};
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, Lines};
+use tokio::net::UnixStream;
 use tokio::process::ChildStdout;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout, timeout_at};
 use zbus::MatchRule;
 use zbus::fdo::DBusProxy;
 use zbus::names::BusName;
@@ -60,9 +66,11 @@ const SAID: &str = "said: ";
 const MARK: &str = "the run's test helper wired the run";
 /// The data folder, in the helper's home.
 const DATA: &str = "data";
-/// How long the run may take from the helper's start to each step of its start the test waits
-/// for: a cold start of the test binary on a loaded runner, then its wiring.
-const START_WITHIN: Duration = Duration::from_secs(20);
+/// How long the run may take from the helper's start to the end of every step of its start the
+/// test waits for: a cold start of the test binary on a loaded runner, its wiring, the shell's
+/// connection and the signal's handler. With [`STOP_WITHIN`] it stays under the default
+/// profile's slow-timeout (`.config/nextest.toml`, 30 s), so a failure prints its reason.
+const START_WITHIN: Duration = Duration::from_secs(15);
 /// `eileen-runtime`'s `RUNTIME_STOP_WITHIN` (`src/cli/run.rs`), private there: how long the run
 /// waits for blocking tasks still running once the driver has stopped.
 const RUNTIME_STOP_WITHIN: Duration = Duration::from_secs(2);
@@ -164,6 +172,8 @@ pub(super) struct Running {
     printed: Vec<String>,
     /// Its data folder.
     data: PathBuf,
+    /// When every step of its start must be done: [`START_WITHIN`] after it was started.
+    started_by: Instant,
 }
 
 impl Running {
@@ -182,10 +192,11 @@ impl Running {
         if let Some(dir) = runtime_dir {
             spec = spec.envs([("XDG_RUNTIME_DIR", dir)]);
         }
+        let started_by = Instant::now() + START_WITHIN;
         let mut child = spawn(&spec).unwrap();
         let pid = child.id().unwrap();
         let lines = BufReader::new(child.take_stdout().unwrap()).lines();
-        Self { child, pid, lines, printed: Vec::new(), data: home.join(DATA) }
+        Self { child, pid, lines, printed: Vec::new(), data: home.join(DATA), started_by }
     }
 
     /// The next line the helper says, or, when its stdout ends first, what it printed.
@@ -202,14 +213,14 @@ impl Running {
     /// Waits until the run is wired, and answers its two pipes, the sessions' and the owner's,
     /// once their sockets and lock files are in `runtime_dir`'s `eileen` folder.
     pub(super) async fn wired(&mut self, runtime_dir: &Path) -> [String; 2] {
-        let said = timeout(START_WITHIN, self.said()).await;
+        let said = timeout_at(self.started_by, self.said()).await;
         let said = said.unwrap_or_else(|_| panic!("the run said nothing in {START_WITHIN:?}"));
         let Some(sessions) = said.strip_prefix("wired ") else {
             panic!("the run was not wired: {said}");
         };
         let pipes = [sessions.to_owned(), owner_pipe(id())];
         for file in files(runtime_dir, &pipes) {
-            assert!(file.exists(), "the run serves {} before it is stopped", file.display());
+            assert!(file.exists(), "the run made {} as it was wired", file.display());
         }
         pipes
     }
@@ -225,9 +236,9 @@ impl Running {
             .interface(BUS)
             .member("NameOwnerChanged")
             .build();
-        let mut joins = subscribe(bus, rule, "owner changes").await.unwrap();
-        let proxy = DBusProxy::new(bus).await.unwrap();
         let found = async {
+            let mut joins = subscribe(bus, rule, "owner changes").await.unwrap();
+            let proxy = DBusProxy::new(bus).await.unwrap();
             for name in proxy.list_names().await.unwrap() {
                 if helpers(&proxy, name.inner(), self.pid).await {
                     return;
@@ -245,14 +256,15 @@ impl Running {
         };
         let failed =
             || format!("no connection of the helper's {} on the bus in {START_WITHIN:?}", self.pid);
-        timeout(START_WITHIN, found).await.unwrap_or_else(|_| panic!("{}", failed()));
+        timeout_at(self.started_by, found).await.unwrap_or_else(|_| panic!("{}", failed()));
     }
 
-    /// Waits until the helper catches SIGINT, sends it SIGINT, and expects the run to end well
-    /// within [`STOP_WITHIN`], leaving neither of `pipes`' sockets or lock files in
-    /// `runtime_dir`, and its log under the data folder.
+    /// Waits until the helper catches SIGINT and serves `pipes` in `runtime_dir`, sends it
+    /// SIGINT, and expects the run to end well within [`STOP_WITHIN`], leaving neither of
+    /// `pipes`' sockets or lock files, and its log under the data folder.
     pub(super) async fn stops_at_sigint(mut self, runtime_dir: &Path, pipes: &[String; 2]) {
         self.catching_sigint().await;
+        self.serving(runtime_dir, pipes).await;
         let pid = Pid::from_raw(i32::try_from(self.pid).unwrap()).unwrap();
         kill_process(pid, Signal::INT).unwrap();
         let ended = timeout(STOP_WITHIN, self.ends()).await;
@@ -277,8 +289,15 @@ impl Running {
     }
 
     /// Waits until `SigCgt` in the helper's `/proc/<pid>/status`, the mask of the signals it
-    /// catches, holds SIGINT, as it does once the run's `ctrl_c` has been polled.
+    /// catches, holds SIGINT, as it does from the run's first poll of `ctrl_c`. Not quite from
+    /// the moment it listens: tokio 1.53's `signal_with_handle` installs the handler
+    /// (`signal_enable`) a few instructions before it subscribes the listener
+    /// (`register_listener`), and a SIGINT broadcast between the two is lost, so the run never
+    /// stops. A failure at [`STOP_WITHIN`] can be that, though very rarely; sending SIGINT again
+    /// is no cure, since a second `ctrl_c` ends `until_stopped` at once and would hide a run that
+    /// does not stop.
     async fn catching_sigint(&mut self) {
+        let started_by = self.started_by;
         let status = PathBuf::from(format!("/proc/{}/status", self.pid));
         let bit = 1_u64 << (Signal::INT.as_raw() - 1);
         let catching = async {
@@ -290,8 +309,33 @@ impl Running {
                 tokio::task::yield_now().await;
             }
         };
-        let caught = timeout(START_WITHIN, catching).await;
+        let caught = timeout_at(started_by, catching).await;
         caught.unwrap_or_else(|_| panic!("the run did not catch SIGINT in {START_WITHIN:?}"));
+    }
+
+    /// Expects both of `pipes` in `runtime_dir` served: each one's lock file still there, and a
+    /// connection to its socket that sends nothing closed by the far end, as the dispatcher
+    /// closes one whose hello never comes. A server dropped unstarted has removed its files; one
+    /// bound but not accepting would leave the connection open.
+    async fn serving(&self, runtime_dir: &Path, pipes: &[String; 2]) {
+        for file in files(runtime_dir, pipes) {
+            assert!(file.exists(), "the run no longer holds {} as it runs", file.display());
+        }
+        // Through the folder's descriptor, as `ipc` does, since the path can be longer than a
+        // socket address holds.
+        let folder = fs::File::open(runtime_dir.join("eileen")).unwrap();
+        for pipe in pipes {
+            let socket = format!("/proc/self/fd/{}/{pipe}", folder.as_raw_fd());
+            let heard = async {
+                let mut conn = UnixStream::connect(&socket).await?;
+                conn.shutdown().await?;
+                conn.read_to_end(&mut Vec::new()).await
+            };
+            let heard = timeout_at(self.started_by, heard).await;
+            let heard =
+                heard.unwrap_or_else(|_| panic!("{pipe} was not served in {START_WITHIN:?}"));
+            heard.unwrap_or_else(|error| panic!("{pipe} was not served: {error}"));
+        }
     }
 
     /// Reads the rest of the helper's stdout, waits for it to exit, and answers how it exited
