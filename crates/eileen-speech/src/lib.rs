@@ -90,6 +90,7 @@ mod listen;
 mod mel;
 #[cfg_attr(not(test), expect(dead_code, reason = "the engines load through it once wired"))]
 mod models;
+mod nemo_mel;
 #[cfg(windows)]
 mod onnx;
 mod pipe;
