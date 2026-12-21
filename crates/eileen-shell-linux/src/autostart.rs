@@ -345,7 +345,8 @@ mod tests {
             arguments in prop::collection::vec(word(), 0..4),
         ) {
             // The program is checked first, then each argument.
-            let refused = if program.to_str().is_none_or(|path| !path.starts_with('/') || trapped(path)) {
+            let path = program.to_str();
+            let refused = if path.is_none_or(|path| !path.starts_with('/') || trapped(path)) {
                 Some(PROGRAM)
             } else if arguments.iter().any(|argument| trapped(argument)) {
                 Some(ARGUMENT)
@@ -362,7 +363,7 @@ mod tests {
                 prop_assert_eq!(written, Err(what));
             } else {
                 // Every word comes back in double quotes, where a launcher expands no field code.
-                let words = program.to_str().into_iter().chain(arguments.iter().map(String::as_str));
+                let words = path.into_iter().chain(arguments.iter().map(String::as_str));
                 let quoted: Vec<ExecArg> =
                     words.map(|text| ExecArg { text: text.to_owned(), quoted: true }).collect();
                 prop_assert_eq!(written.map(|text| read_back(&text)), Ok(Ok(quoted)));
