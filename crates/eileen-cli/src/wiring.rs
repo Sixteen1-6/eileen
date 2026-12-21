@@ -9,6 +9,8 @@
 //!   `eileen_runtime::cli::servers` with the parts of [`server_parts`]: the platform's path
 //!   probe, the harness's record of what each session is doing, and the machine's owner pipe.
 //!   They are made first, since the harness registers its sessions in their registry.
+//! - **Speech.** [`speech::parts`]: the component that runs `eileen-speech`, and its connections
+//!   for the audio component, or neither where the OS has no pipes for Eileen.
 //! - **Harness.** [`harness::component`]: its configuration from this machine and the core's
 //!   `routing` (the brain's slots and the model names), and the registry as its
 //!   [`endpoints::Endpoints`]. The core's configuration is made before the harness, so the two
@@ -30,23 +32,26 @@ use eileen_runtime::sessions::Sessions;
 pub mod endpoints;
 pub mod harness;
 mod servers;
+pub mod speech;
 
 pub use servers::parts as server_parts;
+use speech::Speech;
 
-/// Everything a run with these arguments runs: the runtime's servers, then the core of
-/// [`core()`] with the models of [`models`] over the servers' session registry and the core's
-/// `routing`, all made and none started.
+/// Everything a run with these arguments runs: the runtime's servers and the speech process's
+/// pipe, then the core of [`core()`] with the models of [`models`] over the servers' session
+/// registry and the core's `routing`, all made and none started.
 ///
 /// # Errors
 ///
-/// A part that could not be made, named: a server's port or pipe, Eileen's own executable, or
-/// the OS's random generator.
+/// A part that could not be made, named: a server's port or pipe, the speech pipe, Eileen's own
+/// executable, or the OS's random generator.
 pub fn wire(args: &RunArgs, root: &Root<'_>) -> Result<Wired, CliError> {
     let (parts, doing) = server_parts(root);
     let made = servers(root, parts)?;
+    let speech = speech::parts(root)?;
     let config = core_config();
     let models = models(args, root, made.sessions, &config.config.routing, &doing);
-    let mut wired = core(config, models);
+    let mut wired = core(config, models, speech);
     wired.components.extend(made.components);
     Ok(wired)
 }
@@ -75,10 +80,11 @@ pub fn core_config() -> CoreConfig {
     CoreConfig { local_time: local_time(), ..CoreConfig::default() }
 }
 
-/// The core with `config`, its ports and the components of [`components`] around `models`.
+/// The core with `config`, its ports and the components of [`components`] around `models` and
+/// `speech`.
 #[must_use]
-pub fn core(config: CoreConfig, models: Box<dyn Component>) -> Wired {
-    Wired { config, ports: ports(), components: components(models) }
+pub fn core(config: CoreConfig, models: Box<dyn Component>, speech: Speech) -> Wired {
+    Wired { config, ports: ports(), components: components(models, speech) }
 }
 
 /// The core's pure parts.
@@ -92,14 +98,14 @@ pub fn ports() -> CorePorts {
     }
 }
 
-/// The components of every run, `models` first.
+/// The components of every run, `models` first, with the audio component over `speech`'s
+/// connections. It has no microphone and no speakers yet: WP4 builds the endpoints.
 #[must_use]
-pub fn components(models: Box<dyn Component>) -> Vec<Box<dyn Component>> {
-    let mut components = vec![
-        models,
-        eileen_audio::component(&AudioConfig::default()),
-        eileen_learn::component(&LearnConfig),
-    ];
+pub fn components(models: Box<dyn Component>, speech: Speech) -> Vec<Box<dyn Component>> {
+    let audio = AudioConfig { speech: speech.transport, ..AudioConfig::default() };
+    let mut components =
+        vec![models, eileen_audio::component(&audio), eileen_learn::component(&LearnConfig)];
+    components.extend(speech.sidecars);
     components.extend(platform_components());
     components
 }
