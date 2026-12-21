@@ -4669,10 +4669,100 @@ Measured so far, each where it is recorded:
   where it was missing; names not logged), not a default set: a worker, whose environment
   keeps `XDG_RUNTIME_DIR`, passes it to its shim, which then needs no fallback to
   `/run/user/<uid>` (`wp10/ipc-runtime-dir-fallback`) wherever the core has the variable, while
-  a brain under #512's list gives its shim none (point 21). Not measured: the hooks'
-  connections, which Eileen's `http` hooks make from the CLI's own process [inferred]. Not yet
+  a brain under #512's list gives its shim none (point 21). The hooks' connections come from
+  the CLI's own process, measured since by `wp10/measure-cli-bash-session` (below). Not yet
   verified: with the full argv, on Ubuntu 26.04, with a native or npm install, with
   `eileen-shim` in the script's place, and on later CLI versions.
+- For `wp10/measure-cli-bash-session`, on this WSL2 machine (Ubuntu 24.04.4, kernel
+  6.18.33.2-microsoft-standard-WSL2) on 2026-12-21: the claude CLI starts each Bash command's
+  shell in a session and process group of its own, so on Linux a worker's commands, and what
+  they start, are outside its job from their start (LINUX.md section 5, the `Jobs` registry;
+  Findings for other packages, point 44), while it posts every hook from its own process,
+  inside its session. The CLI was 2.1.353 (`--version`), installed from npm for this
+  measurement alone, not the desktop app's managed copy: `npm install --prefix <scratch>
+  --ignore-scripts @anthropic-ai/claude-code@2.1.353`, with a scratch npm cache, fetched the
+  package and its platform package `@anthropic-ai/claude-code-linux-x64` 2.1.353, and the
+  package's own install script, `install.cjs`, run by hand, hard-linked that package's native
+  executable over the package's `bin/claude.exe`, a placeholder shell script until then (point
+  31). It ran by its full path, with a scratch `CLAUDE_CONFIG_DIR` and `HOME` under the
+  worktree's `target/scratch/`, a dummy `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` at a fake
+  model endpoint on `127.0.0.1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and
+  `DISABLE_AUTOUPDATER=1`, in a user and network namespace of its own whose one interface was
+  its loopback: `unshare --user --map-current-user --keep-caps --net` (util-linux 2.39.3), `ip
+  link set lo up`, then `setpriv --inh-caps=-all --ambient-caps=-all`, so neither the CLI nor
+  anything it started had a capability (`--keep-caps` alone hands them on as ambient ones, and
+  without it `ip` cannot bring the loopback up: "Operation not permitted"). No credential or
+  settings file was read, and nothing left the namespace. The fake, a scratch Node script (Node
+  26.15.0), answered each `POST /v1/messages` whose `tools` held `Bash` with one `Bash`
+  `tool_use` until a `tool_result` had come, and every other one with an `end_turn` text,
+  streaming when asked; each run sent two model requests, both streaming, both with `Bash`
+  among their tools. As `eileen-supervisor` starts a `ClaudeSession` child, `setsid -w` ran a
+  `/bin/sh` script that recorded its PID, process group and session, one number in every run,
+  and exec'd the CLI. Two flag sets: the subset `-p probe --output-format stream-json --verbose
+  --setting-sources "" --settings <file> --strict-mcp-config --allowedTools Bash`, and a
+  worker's `argv` as `session.rs` writes it (`argv`, :347), with the user message on stdin,
+  `--model` a full id, `--append-system-prompt`, `--tools Bash`, `--allowedTools Bash`,
+  `--disallowedTools Task,Agent,Workflow`, `--permission-mode dontAsk`,
+  `--permission-prompt-tool mcp__eileen__approve`, `--no-session-persistence`, `--no-chrome` and
+  an `--mcp-config` naming one stdio server, `eileen`, a scratch Node script with one tool,
+  `approve`; it left out `--effort`, `--plugin-dir`, `--resume` and `--fork-session`. The
+  settings file had `settings`'s shape (`session.rs:454`): an `http` hook for `PreToolUse` and
+  `PermissionRequest` (10 s, `onFailure` `block`) and for each of `BUS_HOOKS` (5 s), with
+  Eileen's two headers and `allowedEnvVars`, and one more for `PostToolUse`, which Eileen does
+  not set, all to a second listener of the fake's on `127.0.0.1`, which allowed the
+  `PreToolUse`. Two environments: the probe shell's less what section 2.12's worker denylist
+  removes and two vendor sign-in switches, with the git configuration and the session's own
+  variables from `env.rs` (`add_off_switches` and `add_session_vars`, with
+  `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` among them) with dummy tokens; and `env -i` with
+  `PATH` and the two variables the hooks' headers name. The fake's one `Bash` command was
+  `sleep 60 </dev/null >/dev/null 2>&1 & /bin/sh <probe> $$ $! <folder>`: the probe wrote
+  fields 4 to 6 of `/proc/<pid>/stat` (parent, process group, session) for the command's shell
+  (`$$`) and each of its ancestors up to the CLI, and for the sleeper (`$!`). At each
+  connection to the hook listener, and again at each request on it, the fake found the client
+  socket's inode in the namespace's `/proc/net/tcp` and every process with a `/proc/<pid>/fd`
+  link to it, the walk `tcp_client_pid` makes after its sock_diag query
+  (`crates/eileen-supervisor/src/ipc/linux/diag.rs:79`), and recorded each holder's PID,
+  process group and session. Each flag set ran under each environment with three ends, twelve
+  runs in all:
+
+  | End of the run | Runs | The sleeper after it | Hooks, all on one connection |
+  |---|---|---|---|
+  | `kill -KILL -<the CLI's process group>` (#106's cancel) while the CLI waits for the model's answer to the `tool_result` | 4 | alive | `PreToolUse`, `PostToolUse` |
+  | `SIGKILL` to every process in the CLI's session, at the same point | 4 | alive | `PreToolUse`, `PostToolUse` |
+  | The turn ends, the CLI exits 0, then the same group kill, as `try_wait` makes it | 4 | alive | `PreToolUse`, `PostToolUse`, `Stop` |
+
+  In all twelve the command's shell was the CLI's child and led a session and process group of
+  its own (its PID, process group and session one number, not the CLI's), and the sleeper was
+  in that shell's session and group. The CLI's session held the CLI and, with a worker's flags,
+  its MCP server, in the CLI's process group and session as #622 measured, now with the full
+  argv, so the probe told a process in the CLI's session from one outside it within each run;
+  the command's shell and the sleeper were never in it. After each end the CLI's session was
+  empty and the sleeper ran on, reparented to PID 2758, a WSL init process, once its shell had
+  exited. Four more runs, both flag sets under both environments, ran `<probe> $$ $$ <folder>;
+  sleep 60` and killed the CLI's group while the `sleep` ran: the command's shell and its
+  `sleep` both ran on. Four more, with a worker's flags under both environments, sent `SIGTERM`
+  to the CLI's group instead, two during that foreground `sleep` and two once the first command
+  had finished: in the first two the CLI ended on the signal (status 143) and the command's
+  shell and `sleep` were gone with it, and in the other two the sleeper the command left ran on.
+  The hooks: in all twenty-two runs the CLI opened one connection to the listener at its first
+  hook and sent each later hook of the run on it; every walk, at the connection and at each
+  request, found one holder, the CLI itself, in its own process group and session, so neither a
+  command's shell nor the sleeper held the socket; and the `Authorization` and
+  `X-Eileen-Session` headers came expanded from `$EILEEN_HOOK_TOKEN` and `$EILEEN_SESSION_ID`.
+  Two of the twenty-two, one with each flag set, were controls whose command also connected to
+  the listener from `bash` under `setsid` and from a plain `bash`: the walk named each
+  connection's `bash`, the first in a session of its own and the second in the command shell's,
+  so it tells the CLI's connection from another process's. So a Linux cancel of a Claude session
+  misses every command its worker runs: #106's kill of the group, a kill of the whole session
+  and the CLI's own exit leave a command that runs and anything a command started in the
+  background, where a Windows worker's Job Object, which never allows breakaway, holds them; the
+  cgroup scope would hold them, since `setsid` leaves a session and not a cgroup (Planned). And
+  the hook check admits the real CLI: its hooks come from its own process, in the session's job,
+  over a connection whose one holder is the CLI [inferred: Eileen's own `tcp_client_pid` and
+  `hook_caller` were not run on these connections]. Not yet verified: on Ubuntu 26.04, with a
+  native install, on later CLI versions, with the Bash tool's `run_in_background`, which
+  `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` turns off in Eileen's sessions, with a subagent's
+  commands, and against Eileen's own hooks endpoint in the fake's place.
 
 Not yet verified:
 
@@ -4708,8 +4798,7 @@ Not yet verified:
 - The points of LINUX.md section 5's `ipc` and `PathProbe` plan marked [inferred], which their
   pull requests test first, among them: that the kernel frees a PID number only when no task
   holds it as a PID, a process group or a session, on which the jobs-by-session check rests;
-  that the claude CLI's hooks' connections come from its own process (its MCP servers are in its
-  session, measured above); whether the CLI's Read, Write and Edit
+  whether the CLI's Read, Write and Edit
   tools read `..` by string; that
   `fusermount3` sets a mount's `user_id` to its caller's; the cost of the `/proc` walk behind
   `tcp_client_pid`; the owner of a user scope's files on Ubuntu 26.04 (on 24.04 they are the
