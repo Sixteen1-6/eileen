@@ -2,8 +2,8 @@
 //! `ShellHost` (the tray with its data-driven menu, global hotkeys, Raw Input for the dictation
 //! key and physical activity, toasts, the Run entry, power requests, the session lock),
 //! `SystemMemory`, `MachineIdentity`, `SecretStore` and `PathProbe`, and the shell `component`.
-//! Built: `PathProbe`, `zone` (the PC's offsets from UTC, D86), and from `WinShell::start` on
-//! the tray and the mute hotkey. Every other call answers `PlatformError::Unavailable`.
+//! Built: `PathProbe`, `zone` (the PC's offsets from UTC, D86), and the tray and the mute hotkey,
+//! which `component` runs. Every other call answers `PlatformError::Unavailable`.
 //!
 //! # Owns
 //!
@@ -11,13 +11,13 @@
 //!   Windows implementations of those traits; from WP0 phase B, `MachineProbe` too. Of section
 //!   2.12's path facts (D86), shortcut targets and file handlers answer
 //!   `PlatformError::Unavailable` until the shell's COM thread exists.
-//! - The shell `component`: toasts, and the tray and hotkeys on the core's shell thread.
+//! - The shell `component`: toasts, and the tray and the mute hotkey on the core's shell thread.
 //! - The Start menu shortcut with the `AppUserModelID`, and the `HKCU` Run entry.
 //!
 //! # Does not own
 //!
-//! - The traits (`eileen-platform`), what a hotkey or a tray click means (`eileen-core`), or the
-//!   sampler that turns memory figures into inputs (`eileen-runtime`).
+//! - The traits and the component's rules (`eileen-platform`), what a hotkey or a tray click means
+//!   (`eileen-core`), or the sampler that turns memory figures into inputs (`eileen-runtime`).
 //!
 //! # Invariants
 //!
@@ -35,14 +35,14 @@
 //!   never contacts its host (`paths::tests::a_host_is_this_machine_only_by_loopback_or_its_own_names`).
 //! - The zone reader's offsets are the ones Windows itself converts with, for every zone
 //!   (`zone::tests::every_zone_of_this_pc_reads_as_windows_converts`).
-//! - What is not built answers `PlatformError::Unavailable`, and toasts are taken (`tests`).
+//! - What is not built answers `Unavailable`; a component that ended leaves no icon or hotkey.
 //!
 //! # Boundaries
 //!
 //! - Called by `eileen-cli` (under its Windows target table), the composition root.
 //! - May depend on `eileen-platform`, `eileen-contracts`, `eileen-stdx` and `eileen-trace`, and
-//!   on `windows`, `thiserror`, `keyring-core`, `windows-native-keyring-store`, `tray-icon` and
-//!   `tauri-winrt-notification`.
+//!   on `windows`, `thiserror`, `tracing`, `keyring-core`, `windows-native-keyring-store`,
+//!   `tray-icon` and `tauri-winrt-notification`.
 //! - Must not depend on `eileen-cli` or `eileen-runtime`, another `-win` crate, `eileen-rt` or
 //!   rmcp, nor know vendor CLI flags (section 3.1); nor on a native library that section 4.1
 //!   keeps for other crates, such as `cpal` or `ort` (check 15).
@@ -73,7 +73,7 @@
 //!
 //! # Logs and tracing
 //!
-//! - None yet; WP2 names its events from `eileen_trace::names`.
+//! - `shell.mutes`: which of the hotkey and the tray work; `shell.unserved`: what the run lacks.
 //!
 //! # Do not change without a decision record
 //!
@@ -82,6 +82,7 @@
 #![cfg(windows)]
 
 mod click;
+mod component;
 mod doubt;
 #[expect(unsafe_code, reason = "the crate's Win32 calls (BUILD.md section 4b.2)")]
 mod ffi;
@@ -91,9 +92,9 @@ mod tray;
 pub mod zone;
 
 pub use click::MUTE_ITEM;
-use eileen_contracts::core_io::{EffectFamily, Toast};
+use eileen_contracts::core_io::Toast;
 use eileen_contracts::jobs::MemoryPressure;
-use eileen_contracts::ports::{Component, IdleComponent};
+use eileen_contracts::ports::Component;
 use eileen_platform::{
     MachineIdentity, PlatformError, PowerRequest, SecretStore, SecretString, ShellHost,
     ShellInputEvent, Subscription, SystemMemory, TrayState, VirtualKey,
@@ -192,18 +193,20 @@ impl SecretStore for WinSecretStore {
     }
 }
 
-/// What the shell component reads at start. WP2 adds its fields (the hotkeys, the tray menu).
+/// What the shell component reads at start: nothing until settings load, when the mute chord
+/// comes from them. Until then it is the settings' default.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ShellConfig;
 
-/// The shell component. The stub accepts toasts and does nothing.
+/// The shell component: the tray and the mute hotkey, for as long as the run lasts. A shell that
+/// does not start is logged and tried again, and the run goes on without it.
 #[must_use]
 #[expect(
     clippy::trivially_copy_pass_by_ref,
-    reason = "section 3.3.15's signature; ShellConfig has no fields until WP2"
+    reason = "section 3.3.15's signature; ShellConfig has no fields until settings load"
 )]
 pub fn component(_cfg: &ShellConfig) -> Box<dyn Component> {
-    Box::new(IdleComponent::new("shell", &[EffectFamily::Notify]))
+    component::component()
 }
 
 #[cfg(test)]
@@ -214,13 +217,14 @@ mod tests {
     use super::{ShellConfig, WinMachineIdentity, WinShell, component};
 
     #[test]
-    fn the_stub_shell_answers_unavailable_and_takes_toasts() {
+    fn what_is_not_built_answers_unavailable_and_the_component_takes_toasts() {
         let unavailable = PlatformError::Unavailable { what: "the Windows shell" };
         let shell = WinShell::default();
         assert_eq!(shell.session_locked(), Err(unavailable.clone()), "the session");
         assert_eq!(shell.set_tray(TrayState::default()), Err(unavailable.clone()), "not started");
         assert_eq!(WinMachineIdentity.os_machine_id(), Err(unavailable), "the machine id");
         let shell = component(&ShellConfig);
-        assert_eq!(shell.accepts(), [EffectFamily::Notify], "toasts");
+        let claims = [EffectFamily::Notify, EffectFamily::Hud];
+        assert_eq!(shell.accepts(), claims, "toasts, and the snapshots that carry the mute");
     }
 }

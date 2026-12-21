@@ -12,8 +12,9 @@
 //!   [`MachineProbe`] has three fixtures, each with machine facts and a week of hourly memory
 //!   summaries in `memory-hours.jsonl` format (section 2.16).
 //! - [`machine`]: the OS id normalisation, the machine hash and [`machine::FileMachineIdentity`];
-//!   and [`chord`], the grammar of a key chord, for shells that register Eileen's hotkeys and
-//!   the desktop server that refuses to press them.
+//!   [`chord`], the grammar of a key chord, for shells that register Eileen's hotkeys and the
+//!   desktop server that refuses to press them; and [`shell_component`], the rules of the
+//!   shell component over any [`ShellHost`].
 //!
 //! # Does not own
 //!
@@ -90,6 +91,7 @@ mod memory;
 mod paths;
 mod secrets;
 mod shell;
+pub mod shell_component;
 
 pub use apps::{
     AppEntry, AppHost, AppKind, AppOp, AppProcess, Apps, MediaSessions, RecentItem, RecentSources,

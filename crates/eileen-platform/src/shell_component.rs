@@ -1,0 +1,529 @@
+//! The shell component's rules (BUILD.md sections 2.4, 2.9 and 3.3.15) over any [`ShellHost`]:
+//! what the core is asked, what the tray says, what is asked again, and how the shell ends. An
+//! operating system's crate brings the host, the thread and the log ([`ShellParts`]) and keeps
+//! nothing to decide, so every rule here is compiled and tested on every OS.
+//!
+//! - **Threads.** A host's call may block, so a thread of the component's own opens the host,
+//!   makes every call and drops it. The component's task only hands that thread the latest
+//!   mute and the toasts, never waiting. What the user asks reaches the core straight from the
+//!   thread that heard it; one the core's full queue refuses waits for the component's thread,
+//!   and so for a call of the host's that is under way.
+//! - **Mute and unmute.** The host has already decided whether a device made a press or a click:
+//!   `ToggleMute` when one did, `SetMute(true)` when nothing vouches for it. A toggle goes on only
+//!   when the core last said it was muted; any other press goes on as `SetMute(true)`. A press
+//!   made to mute can reach the core after another mute, a spoken one say, and a toggle would then
+//!   open the microphone. A core whose input queue is full gets the press again every
+//!   [`OFFER_AGAIN`]. Presses that wait together become one mute: the user pressed twice without
+//!   seeing an answer, and stopping the microphone is the reading that is always safe.
+//! - **The tray's truth.** The tray shows the mute of the core's last `Hud` snapshot and nothing
+//!   of its own: a click moves nothing until the core answers, and a core that starts again is
+//!   followed from its first snapshot. Until one arrives the tooltip says Eileen is starting. The
+//!   menu has the mute item alone, and the tooltip names the chord only while it is registered.
+//! - **Keeping them alive.** Neither the hotkey nor the tray stops the other or the run. Every
+//!   [`KEEP_EVERY`] a host that did not open is opened again, a refused hotkey is asked for again
+//!   and the tray is drawn again, refused or not: a PC too busy at sign-in, a chord another app
+//!   gives back and an icon the taskbar lost unnoticed all mend by themselves. A hotkey that was
+//!   registered is not asked for twice, since a host may refuse a chord it already has.
+//! - **Bounds.** One waiting press, one mute, [`TOASTS_MAX`] toasts; a toast past them, or with no
+//!   host to show it, is dropped.
+//! - **The end.** The host is dropped, and the thread joined, before the component's future ends.
+//!   A future dropped unfinished stops the thread too. Once told to stop, the thread begins no
+//!   other call of the host's, but one under way ends first. How long that and the host's drop may
+//!   take is the host's to bound, and the runtime aborts the future after its own
+//!   (`Limits::stop_within`).
+//!
+//! Prior art, read for this design:
+//!
+//! - Handy (`src-tauri/src/tray.rs`, da0efb5e) keeps one desired snapshot, lets one applier
+//!   draw the difference and records it as drawn only once the call worked. Taken; it offers a
+//!   failed drawing again only with the next change, and here a pause does.
+//! - `EarTrumpet` (`UI/Helpers/ShellNotifyIcon.cs`, 3e76d912) adds the icon again when changing it
+//!   fails, and draws once more 5 s after the taskbar returns. Its `HotkeyManager.cs` ignores
+//!   what `RegisterHotKey` answers.
+//! - `PowerToys` (`src/runner/tray_icon.cpp` and `centralized_hotkeys.cpp`, 6cd20357) remembers
+//!   whether the icon was added and tries again on a window message Explorer's start happens to
+//!   send; a refused hotkey is logged once and never tried again.
+//! - Espanso (`espanso-ui/src/win32/native.cpp`, 67c06647) adds the icon on `TaskbarCreated` and
+//!   drops the answer.
+
+use std::collections::VecDeque;
+use std::fmt;
+use std::future::{Future, poll_fn};
+use std::io;
+use std::pin::Pin;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll, Waker};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use eileen_contracts::core_io::{Effect, EffectFamily, Input, Toast, UserInput};
+use eileen_contracts::hud::MicState;
+use eileen_contracts::ids::{Envelope, MonoTime, TraceCtx, WallTime};
+use eileen_contracts::ports::{Component, ComponentCtx, ComponentError, InputSink};
+
+use crate::{PlatformError, ShellHost, TrayItem, TrayState};
+
+/// How long a press the core's full queue refused waits before it is offered again.
+pub const OFFER_AGAIN: Duration = Duration::from_millis(20);
+/// How often the tray, and a host or a hotkey that was refused, are asked for again while nothing
+/// changes.
+pub const KEEP_EVERY: Duration = Duration::from_secs(30);
+/// The most toasts that wait for the thread.
+pub const TOASTS_MAX: usize = 16;
+
+/// What the component claims.
+const CLAIMS: &[EffectFamily] = &[EffectFamily::Notify, EffectFamily::Hud];
+/// The component's name.
+const NAME: &str = "shell";
+/// The name of the thread that makes the host's calls.
+const THREAD: &str = "eileen-shell-run";
+/// What the mute item says; its check mark says whether it is so.
+const MUTE_LABEL: &str = "Mute microphone";
+/// Why there is no hotkey when the settings name no chord.
+const UNBOUND: PlatformError = PlatformError::Unavailable { what: "a chord for mute" };
+
+/// Takes what the user asked of the shell, on whichever thread heard it. It never blocks.
+pub type AskSink = Box<dyn Fn(UserInput) + Send + Sync>;
+/// Opens the host, on the component's own thread; called again only after a refusal.
+pub type OpenShell<H> = Box<dyn FnMut(AskSink) -> Result<H, PlatformError> + Send>;
+/// What a thread of the component does.
+pub type ThreadWork = Box<dyn FnOnce() + Send>;
+/// Starts a named thread: `eileen_stdx::thread::spawn_named`, which this crate may not call
+/// itself (BUILD.md section 3.1).
+pub type SpawnThread = fn(&'static str, ThreadWork) -> io::Result<JoinHandle<()>>;
+/// Writes a [`ShellReport`] to the log.
+pub type Report = Arc<dyn Fn(ShellReport) + Send + Sync>;
+
+/// What an operating system's crate brings to its shell component.
+pub struct ShellParts<H> {
+    /// Opens the host.
+    pub open: OpenShell<H>,
+    /// Starts the component's thread.
+    pub spawn: SpawnThread,
+    /// Writes the log.
+    pub report: Report,
+    /// How the user mutes.
+    pub mute: MuteControls,
+}
+
+impl<H> fmt::Debug for ShellParts<H> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ShellParts").field("mute", &self.mute).finish_non_exhaustive()
+    }
+}
+
+/// How the user mutes and unmutes through the shell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MuteControls {
+    /// The hotkey's chord, the settings' `hotkeys.mute`; `None` leaves it unbound.
+    pub chord: Option<String>,
+    /// The id the host takes for the mute hotkey.
+    pub hotkey: u32,
+    /// The id the host takes for the tray's mute item.
+    pub item: &'static str,
+}
+
+/// What the log should say about the shell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShellReport {
+    /// The shell did not start, told again only for another reason: until it does, the run has no
+    /// tray and no mute hotkey.
+    NotStarted(PlatformError),
+    /// The ways to mute and unmute besides speech, at start and after each change.
+    Mutes(Mutes),
+    /// A toast could not be shown; told again only after one could.
+    NoToasts(PlatformError),
+}
+
+/// The ways the user has to mute and unmute besides speech. No input carries them to the core,
+/// so only the log knows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mutes {
+    /// The mute hotkey.
+    pub hotkey: Way,
+    /// The tray's mute item.
+    pub tray: Way,
+}
+
+/// One way to mute and unmute.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Way {
+    /// It works.
+    Ready,
+    /// It does not, and why.
+    Missing(PlatformError),
+}
+
+impl From<Result<(), PlatformError>> for Way {
+    fn from(answer: Result<(), PlatformError>) -> Self {
+        answer.map_or_else(Self::Missing, |()| Self::Ready)
+    }
+}
+
+impl fmt::Display for Way {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Ready => f.write_str("ready"),
+            Self::Missing(why) => why.fmt(f),
+        }
+    }
+}
+
+/// The shell component over the host `parts` opens. It starts nothing until the runtime
+/// starts it, and never ends the run: without a host it takes its effects and drops them.
+#[must_use]
+pub fn component<H: ShellHost + 'static>(parts: ShellParts<H>) -> Box<dyn Component> {
+    Box::new(Shell { parts })
+}
+
+struct Shell<H> {
+    parts: ShellParts<H>,
+}
+
+impl<H: ShellHost + 'static> Component for Shell<H> {
+    fn name(&self) -> &'static str {
+        NAME
+    }
+
+    fn accepts(&self) -> &'static [EffectFamily] {
+        CLAIMS
+    }
+
+    fn start(
+        self: Box<Self>,
+        ctx: ComponentCtx,
+    ) -> Pin<Box<dyn Future<Output = Result<(), ComponentError>> + Send>> {
+        Box::pin(run(self.parts, ctx))
+    }
+}
+
+/// Hands the thread the effects until shutdown or the source's close, then waits for it to end.
+async fn run<H: ShellHost + 'static>(
+    parts: ShellParts<H>,
+    ctx: ComponentCtx,
+) -> Result<(), ComponentError> {
+    let ComponentCtx { inputs, mut effects, shutdown, .. } = ctx;
+    let desk = Arc::new(Desk::new(inputs));
+    let stopping = StopOnDrop(Arc::clone(&desk));
+    let thread = start_thread(parts, &desk);
+    let mut stop = shutdown.wait();
+    loop {
+        let mut next = effects.recv();
+        let effect = poll_fn(|cx| match stop.as_mut().poll(cx) {
+            Poll::Ready(()) => Poll::Ready(None),
+            Poll::Pending => next.as_mut().poll(cx),
+        });
+        let Some(effect) = effect.await else { break };
+        desk.take(effect.body);
+    }
+    drop(stopping);
+    poll_fn(|cx| desk.poll_ended(cx)).await;
+    // It has said it is ending, so this is short. A panic on it was reported by the panic hook.
+    let _joined = thread.map(JoinHandle::join);
+    Ok(())
+}
+
+/// Starts the thread that opens the host, keeps it and drops it.
+fn start_thread<H: ShellHost + 'static>(
+    parts: ShellParts<H>,
+    desk: &Arc<Desk>,
+) -> Option<JoinHandle<()>> {
+    let (spawn, report) = (parts.spawn, Arc::clone(&parts.report));
+    let ended = EndOnDrop(Arc::clone(desk));
+    let work = move || {
+        // Dropped last, after the host, or with the closure when no thread takes it.
+        let ended = ended;
+        let mut keeper = Keeper::new(parts, Arc::clone(&ended.0));
+        while let Some(work) = ended.0.next() {
+            keeper.act(work);
+        }
+    };
+    spawn(THREAD, Box::new(work))
+        .inspect_err(|error| report(ShellReport::NotStarted(PlatformError::io(THREAD, error))))
+        .ok()
+}
+
+/// What passes between the component's task, its thread and the host's own threads.
+struct Desk {
+    inputs: Box<dyn InputSink>,
+    state: Mutex<State>,
+    changed: Condvar,
+}
+
+/// Held only for moments: no call of the host's is made under it.
+#[derive(Default)]
+struct State {
+    /// A press the core's queue has not taken yet.
+    waiting: Option<UserInput>,
+    /// The mute of the core's last snapshot; `None` before the first.
+    muted: Option<bool>,
+    toasts: VecDeque<Toast>,
+    /// The mute or the toasts changed since the thread last looked.
+    news: bool,
+    /// What is missing, and the tray, have been asked for since the last pause ended.
+    kept: bool,
+    phase: Phase,
+    /// Wakes the component's task when its thread ends.
+    waker: Option<Waker>,
+}
+
+/// Where the component's thread is.
+#[derive(Debug, Default, PartialEq, Eq)]
+enum Phase {
+    #[default]
+    Running,
+    /// Told to stop.
+    Stopping,
+    /// Done with the host, or never had one.
+    Ended,
+}
+
+/// What the thread has to do now.
+struct Work {
+    muted: Option<bool>,
+    toasts: VecDeque<Toast>,
+    /// Whether to ask for what is missing, and for the tray, though nothing changed.
+    keep: bool,
+}
+
+impl State {
+    /// What there is to do, if anything.
+    fn work(&mut self) -> Option<Work> {
+        let (news, kept) = (self.news, self.kept);
+        (self.news, self.kept) = (false, true);
+        (news || !kept).then(|| Work {
+            muted: self.muted,
+            toasts: std::mem::take(&mut self.toasts),
+            keep: !kept,
+        })
+    }
+
+    /// How long the thread waits when there is nothing to do.
+    const fn pause(&self) -> Duration {
+        if self.waiting.is_some() { OFFER_AGAIN } else { KEEP_EVERY }
+    }
+}
+
+impl Desk {
+    fn new(inputs: Box<dyn InputSink>) -> Self {
+        Self { inputs, state: Mutex::default(), changed: Condvar::new() }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What the user asked, from the thread that heard it. Only a press at a mute the core has
+    /// told of may go on as a toggle.
+    fn ask(&self, asked: UserInput) {
+        let mut state = self.lock();
+        let may_toggle = state.muted == Some(true) && state.waiting.is_none();
+        self.offer(&mut state, if may_toggle { asked } else { UserInput::SetMute(true) });
+        drop(state);
+        self.changed.notify_one();
+    }
+
+    /// Offers the core `input`, which waits when the queue is full. Under the lock, so that two
+    /// presses keep their order.
+    fn offer(&self, state: &mut State, input: UserInput) {
+        let body = Input::User(input.clone());
+        // The driver stamps it.
+        let envelope =
+            Envelope { seq: 0, at: WallTime(0), mono: MonoTime(0), ctx: TraceCtx::default(), body };
+        state.waiting = self.inputs.send(envelope).is_err().then_some(input);
+    }
+
+    /// An effect from the core. The runtime routes only the families in [`CLAIMS`].
+    fn take(&self, effect: Effect) {
+        let mut state = self.lock();
+        if let Effect::Hud(hud) = effect {
+            let muted = Some(hud.mic == MicState::Muted);
+            state.news |= state.muted != muted;
+            state.muted = muted;
+        } else if let Effect::Notify(toast) = effect
+            && state.toasts.len() < TOASTS_MAX
+        {
+            state.toasts.push_back(toast);
+            state.news = true;
+        }
+        drop(state);
+        self.changed.notify_one();
+    }
+
+    fn running(&self) -> bool {
+        self.lock().phase == Phase::Running
+    }
+
+    /// The thread's next work, once there is some; `None` when the component stops.
+    fn next(&self) -> Option<Work> {
+        loop {
+            let mut state = self.lock();
+            if state.phase != Phase::Running {
+                return None;
+            }
+            let work = state.work();
+            if work.is_some() {
+                return work;
+            }
+            self.wait(state);
+        }
+    }
+
+    /// Waits for something to do, or for the pause to end. A wake that brings nothing, such as
+    /// a snapshot with the same mute, does not start the pause again.
+    fn wait(&self, state: MutexGuard<'_, State>) {
+        let pause = state.pause();
+        let idle = |state: &mut State| {
+            state.phase == Phase::Running && !state.news && state.pause() == pause
+        };
+        let (mut state, waited) = self
+            .changed
+            .wait_timeout_while(state, pause, idle)
+            .unwrap_or_else(PoisonError::into_inner);
+        if waited.timed_out() {
+            self.lapse(&mut state);
+        }
+    }
+
+    /// A pause ended with nothing new in it.
+    fn lapse(&self, state: &mut State) {
+        match state.waiting.take() {
+            Some(input) => self.offer(state, input),
+            None => state.kept = false,
+        }
+    }
+
+    fn poll_ended(&self, cx: &Context<'_>) -> Poll<()> {
+        let mut state = self.lock();
+        if state.phase == Phase::Ended {
+            return Poll::Ready(());
+        }
+        state.waker = Some(cx.waker().clone());
+        Poll::Pending
+    }
+}
+
+/// Tells the thread to stop, however the component's future goes.
+struct StopOnDrop(Arc<Desk>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        let mut state = self.0.lock();
+        if state.phase == Phase::Running {
+            state.phase = Phase::Stopping;
+        }
+        drop(state);
+        self.0.changed.notify_one();
+    }
+}
+
+/// Tells the component that its thread is done with the host, by returning or by a panic.
+struct EndOnDrop(Arc<Desk>);
+
+impl Drop for EndOnDrop {
+    fn drop(&mut self) {
+        let mut state = self.0.lock();
+        state.phase = Phase::Ended;
+        let waker = state.waker.take();
+        drop(state);
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+}
+
+/// Keeps the host, its hotkey and its tray as they should be, on the component's thread.
+struct Keeper<H> {
+    parts: ShellParts<H>,
+    desk: Arc<Desk>,
+    host: Option<H>,
+    /// Why the host did not open, as last told.
+    unopened: Option<PlatformError>,
+    hotkey: Way,
+    /// What the tray shows, once the host took it.
+    drawn: Option<TrayState>,
+    /// What was last told.
+    told: Option<Mutes>,
+    toasts: Way,
+}
+
+impl<H: ShellHost> Keeper<H> {
+    const fn new(parts: ShellParts<H>, desk: Arc<Desk>) -> Self {
+        Self {
+            parts,
+            desk,
+            host: None,
+            unopened: None,
+            hotkey: Way::Missing(UNBOUND),
+            drawn: None,
+            told: None,
+            toasts: Way::Ready,
+        }
+    }
+
+    /// Does `work`. Each call of the host's may block, so none begins once the component stops.
+    fn act(&mut self, work: Work) {
+        if self.host.is_none() && work.keep {
+            self.open();
+        }
+        let Some(host) = self.host.as_ref().filter(|_| self.desk.running()) else { return };
+        if work.keep
+            && self.hotkey != Way::Ready
+            && let Some(chord) = &self.parts.mute.chord
+        {
+            self.hotkey = host.register_hotkey(chord, self.parts.mute.hotkey).into();
+        }
+        let wanted = self.tray(work.muted);
+        if (work.keep || self.drawn.as_ref() != Some(&wanted)) && self.desk.running() {
+            let shown = host.set_tray(wanted.clone());
+            self.drawn = shown.is_ok().then_some(wanted);
+            let ways = Mutes { hotkey: self.hotkey.clone(), tray: shown.into() };
+            if self.told.as_ref() != Some(&ways) {
+                (self.parts.report)(ShellReport::Mutes(ways.clone()));
+                self.told = Some(ways);
+            }
+        }
+        for toast in work.toasts.into_iter().take_while(|_| self.desk.running()) {
+            let shown = Way::from(host.toast(&toast));
+            if let Way::Missing(why) = &shown
+                && self.toasts == Way::Ready
+            {
+                (self.parts.report)(ShellReport::NoToasts(why.clone()));
+            }
+            self.toasts = shown;
+        }
+    }
+
+    fn open(&mut self) {
+        let desk = Arc::clone(&self.desk);
+        match (self.parts.open)(Box::new(move |asked| desk.ask(asked))) {
+            Ok(host) => self.host = Some(host),
+            Err(why) if self.unopened.as_ref() == Some(&why) => {}
+            Err(why) => {
+                (self.parts.report)(ShellReport::NotStarted(why.clone()));
+                self.unopened = Some(why);
+            }
+        }
+    }
+
+    /// The tray for the core's `muted`.
+    fn tray(&self, muted: Option<bool>) -> TrayState {
+        let chord = self.parts.mute.chord.as_ref().filter(|_| self.hotkey == Way::Ready);
+        let (now, press) = match muted {
+            None => ("Eileen is starting", None),
+            Some(false) => ("Eileen: not muted", chord.map(|chord| format!(" ({chord} mutes)"))),
+            Some(true) => ("Eileen: muted", chord.map(|chord| format!(" ({chord} unmutes)"))),
+        };
+        let muted = muted.unwrap_or(false);
+        let item = TrayItem {
+            id: self.parts.mute.item.to_owned(),
+            label: MUTE_LABEL.to_owned(),
+            checked: Some(muted),
+        };
+        let tooltip = format!("{now}{}", press.unwrap_or_default());
+        TrayState { muted, tooltip, menu: vec![item] }
+    }
+}
+
+#[cfg(test)]
+mod tests;

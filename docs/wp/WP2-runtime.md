@@ -1117,6 +1117,73 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `cli::run::speech::speech` itself: `speech::tests::os` proves the same path with a `Setup` of
     its own, so a launch given another `Jobs` or pipe name here would pass today's tests. The
     machine link's channels (section 6.6).
+- `wp2/shell-win-component` (feature, a part of W1 order item 13, after `wp2/shell-hotkey`):
+  `eileen run` on Windows starts the tray and the mute hotkey, so a spoken mute can be undone by
+  hand. `eileen_shell_win::component` is the real component, with the same `ShellConfig` and no
+  change in `eileen-cli`.
+  - **Where the rules live.** In `eileen_platform::shell_component`, over any `ShellHost`, so every
+    OS compiles and tests them; `eileen-shell-win` brings the host (`WinShell`), the thread and the
+    log. `eileen-platform` may use `eileen-stdx` only for its fakes and knows neither tracing nor
+    tokio (section 3.1), so the caller hands it `spawn_named` and the function that logs, and it
+    waits with a condition variable. It is a new module in a WP0 crate, as `chord` was.
+  - **What it does.** One thread (`eileen-shell-run`) opens the shell, makes its blocking calls and
+    drops it. Presses and clicks go from the shell's own thread straight to the core's input queue,
+    `ToggleMute` when a device made them and `SetMute(true)` when nothing vouches for them. A
+    device's press toggles only when the core last said it was muted, and before that, or at "not
+    muted", it is `SetMute(true)`: another mute, a spoken one say, can reach the core first, and the
+    driver holds the snapshot that tells of it for up to 100 ms, so a toggle meant to mute could
+    open the microphone. A quick second press, made before the first one's answer, therefore mutes
+    too. One the full queue refuses is offered again every 20 ms, and several that wait become one
+    mute. The component claims `Notify` and `Hud`: the tray draws the mute of each snapshot that
+    changes it, also of a core that starts again, and until the first one says "Eileen is starting".
+    The tooltip names the chord only while it is registered.
+  - **Kept alive.** A hotkey or a tray that is refused stops neither the other nor the run. Every
+    30 s a refused hotkey is asked for again, so a chord another app gives back returns by itself,
+    and the tray is drawn again. A chord that is registered is not asked for again, not even after
+    sleep or a restart of Explorer: Microsoft's page names no end to a registration but
+    `UnregisterHotKey`, and neither PowerToys nor EarTrumpet does it. Not checked on a PC that
+    slept.
+  - **An icon that was lost.** tray-icon 0.26.1 ignores a refused `NIM_ADD`, at first and on
+    `TaskbarCreated`, so `set_tray` used to answer `Ok` with no icon on the taskbar, and after a
+    refused add every later change failed. `set_tray` now writes the tooltip each time, which fails
+    without an icon, and then makes the icon again. The timer of every second only waits for the
+    taskbar, because tray-icon prints a line for each missing icon it removes.
+  - **When it cannot start** (no window, no Raw Input, more than 5 s on a PC still busy with the
+    sign-in), the log has one `shell.unserved` for each new reason, the run goes on, and the shell
+    is tried again every 30 s. Only a component thread that does not start is not tried again.
+    `shell.mutes` says at start, and after each change, which of the hotkey and the tray work.
+  - **At shutdown** the shell is dropped and the thread joined before the component ends. The thread
+    begins no other call once told to stop. With a hung Explorer the call already under way waits up
+    to 5 s and then the drop up to 5 s more, while the driver gives a component 5 s: it logs the
+    component as aborted, and the icon can stay until Explorer notices that its process is gone.
+  - **Missing contracts**, for amendments:
+    - Quit. Section 2.9's menu has it, but `UserInput` has no such variant, `ComponentCtx` lets a
+      component wait for the shutdown and not ask for it, and `Root` does not hand its `Shutdown` to
+      the wiring. Until one does, the menu has no Quit item. Proposed: `UserInput::Quit`, answered
+      by an effect the driver carries out as Ctrl+C.
+    - Which mutes exist. No `Input` says it, so the core cannot refuse, or warn about, a spoken
+      mute that nothing here could undo; only the log knows. Proposed: an `Input` with `Mutes`'
+      two facts, sent where the component logs `shell.mutes`.
+    - The mute beside a HUD. A family has one claimant, so once WP8's client claims `Hud` the tray
+      needs another way to the mute, as WP10's record (point 34) also asks. That point's last
+      sentence, "Until then Windows' tray says nothing of the mute", is no longer so: the tray
+      follows the mute while nothing else claims `Hud`. The record is WP10's merged file, so the
+      sentence changes there, by amendment.
+  - **Repeated on Linux.** `eileen-shell-linux`'s component has the same rules in its own words: the
+    claim, the tray's state, the refused press. It can move onto `shell_component` once that takes a
+    shell whose item only mutes and whose refused hotkey is not asked for again, since GNOME would
+    show its dialog each time; it is WP10's merged file, so it stays as it is here.
+  - **Tests.** `shell_component::tests` in `eileen-platform` (23), and
+    `driver::tests::real_core::shell` in `eileen-runtime`, where, through the driver and the real
+    core, a press made to mute keeps the microphone off when another mute came first, and a physical
+    press at a tray that says muted turns it on. On Windows' desktop,
+    `component::tests::the_component_runs_the_shell_and_leaves_nothing_of_it`.
+  - **Not verified.** Written on macOS, so the Windows lines have been compiled only against a
+    pretend Windows (the crate's own files over stand-ins for tray-icon and the `ffi` module, not
+    in the repository). There an icon Explorer refused came back; no test in the repository shows
+    it, nor reads what the component logs. The manual check of
+    `wp2/shell-tray` and `wp2/shell-hotkey` stands: with a real mouse and keyboard, mute by voice,
+    then unmute from the tray and with Ctrl+Alt+M; end Explorer and start it again.
 
 ## Surprises
 
@@ -1480,6 +1547,29 @@ Every pull request also meets the rules section 6.1 sets for every package.
     too is measured here, and nobody found documents it. Here the press must be a keyboard's, key
     and modifiers, so a program that holds Ctrl and Alt by injection cannot wait for the user to
     type an M. Any other press still mutes.
+- Keeping the tray true and the hotkey alive (`wp2/shell-win-component`), after reading how four
+  projects do it:
+  - **Read.** Handy's
+    ([tray.rs](https://github.com/cjpais/Handy/blob/da0efb5e43273ce8bd5901362079726b9843d62d/src-tauri/src/tray.rs),
+    MIT), PowerToys'
+    ([tray_icon.cpp](https://github.com/microsoft/PowerToys/blob/6cd203570ef41754ef5f34e799ced0bd14e78771/src/runner/tray_icon.cpp)
+    and
+    [centralized_hotkeys.cpp](https://github.com/microsoft/PowerToys/blob/6cd203570ef41754ef5f34e799ced0bd14e78771/src/runner/centralized_hotkeys.cpp),
+    MIT), EarTrumpet's
+    ([ShellNotifyIcon.cs](https://github.com/File-New-Project/EarTrumpet/blob/3e76d9128c4d6279edcbcc421396dd8cd0097d85/EarTrumpet/UI/Helpers/ShellNotifyIcon.cs)
+    and
+    [HotkeyManager.cs](https://github.com/File-New-Project/EarTrumpet/blob/3e76d9128c4d6279edcbcc421396dd8cd0097d85/EarTrumpet/Interop/Helpers/HotkeyManager.cs))
+    and Espanso's
+    ([native.cpp](https://github.com/espanso/espanso/blob/67c06647ed818779f23c2e68c2a91db2b9acf9a4/espanso-ui/src/win32/native.cpp),
+    GPL-3.0). Ideas only; no code was copied.
+  - **Taken.** From Handy: one wanted state, one place that draws it, and a drawing that counts only
+    once the call worked. From EarTrumpet: a change the taskbar refuses means the icon is gone, so
+    it is added again.
+  - **Better here.** When Windows refuses to add the icon after Explorer's restart, Espanso never
+    knows, EarTrumpet looks once more after 5 s, and PowerToys waits for a window message that
+    happens to come. PowerToys logs a refused hotkey and EarTrumpet ignores one, and neither asks
+    for it again. Here either is asked for again every 30 s once refused, the log says which way to
+    mute is missing, and the tooltip does not promise a chord that is not there.
 - The console view (`wp2/driver-loop`), by the narrowest reading of section 3.5's "what is
   heard, what Eileen says and the jobs, one line each":
   - It lives in `eileen_runtime::console`, beside `run`, which the runtime implements;

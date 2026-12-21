@@ -211,6 +211,13 @@ names! {
     /// The OS has no pipes for Eileen, so the run starts no speech process, hears nothing and
     /// speaks nothing.
     SPEECH_UNSERVED = "speech.unserved", Event, "core", parents: [Any], outlives: false, fields: ["reason"];
+    /// A part of the shell the run goes on without, and why: the `shell` itself, which did not
+    /// start, so there is no tray and no hotkey, logged again only for another reason while it is
+    /// tried again; or `toasts`, logged once until one is shown.
+    SHELL_UNSERVED = "shell.unserved", Event, "core", parents: [Any], outlives: false, fields: ["part", "reason"];
+    /// The ways the user has to mute and unmute besides speech, at start and after each change:
+    /// `ready`, or why not.
+    SHELL_MUTES = "shell.mutes", Event, "core", parents: [Any], outlives: false, fields: ["hotkey", "tray"];
     /// A part of the harness's configuration could not be found at start (the shim or the
     /// `claude` executable), so a session's start refuses until it is.
     HARNESS_UNSET = "harness.unset", Event, "core", parents: [Any], outlives: false, fields: ["part", "error"];
