@@ -1003,6 +1003,42 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `classify`). Not here: the call at start in `eileen-cli` and its log of `unread` and
   `unresolved`, the Arc browser (an MSIX package whose folder name carries a publisher hash),
   and Linux's names (WP10).
+- `wp2/run-endpoints` (feature, a part of W1 order item 13): `eileen run` starts the harness
+  over the servers' session registry instead of the idle stand-in. `eileen-cli`'s
+  `wiring::endpoints::Endpoints` implements the harness's `SessionEndpoints` over
+  `eileen_runtime::sessions::Sessions`: a session registers with the grounds the harness built
+  (its folder, its environment with names in ASCII upper case, its job folders, temporary
+  folders, git directories and snapshot) and the run's (Eileen's data folder and the run-wide
+  lists), and each refusal of the registry is the harness's own. `wiring::harness` makes Eileen's
+  data folder one string for both sides, a full path and on Windows its final path
+  (`RunWide::data_folder`, which counts a folder it cannot read), so a session's own folders,
+  which the harness builds from it, never read as Eileen's data; it reads the run-wide lists once
+  at start on Windows and logs `paths.partial` when it could not use a variable or read a
+  folder. It builds the `HarnessConfig` from that folder, `eileen-shim` beside `eileen`
+  (`eileen_runtime::cli::shim_path`, the same path the dispatcher admits), the `claude`
+  executable `locate_claude` finds from the process's `PATH`, `%APPDATA%` and profile, and the
+  process's environment; a shim or CLI that cannot be found is left empty, which the harness
+  refuses at a session's start, and `harness.unset` names it. No brain yet. `wire` now makes
+  the servers first, since the harness registers in their registry; `wiring::core` and
+  `wiring::components` take the models component. Tests:
+  `wiring::endpoints::tests::a_session_registers_with_its_own_grounds_and_the_runs_folders`,
+  `the_registrys_refusals_are_the_harnesss_and_a_closed_session_opens_again`,
+  `a_failed_random_generator_is_the_harnesss_random_refusal`,
+  `paths::wide::tests::the_data_folder_is_its_final_path_or_as_written_and_counted`, and in
+  `eileen-cli` `it::commands::eileen_run_wires_every_component` and
+  `the_harness_is_configured_from_the_run_and_the_environment`. Not here: the brain's models
+  resolved at start (`models::resolve`, then `BrainSetup`), the harness entering its sessions
+  in the run's `Jobs` before any owner's token file exists (until then the dispatcher refuses a
+  session's shim, which is in no job of the run), the registry `PATH` and the toolchain folders
+  of `HostEnv`, the origins the harness reports, and one time limit over all the start's
+  final-path reads (each has its own).
+- `wp2/jobs-debug` (fix, after `wp2/supervisor-callers`): the registry of jobs prints as
+  `Jobs { .. }`, none of its entries and without taking its lock. The harness's config and
+  each session's files are about to hold the run's registry (`wp3/session-jobs`), so a
+  derived `Debug` would have printed every other session's id and its job's handle wherever
+  either was printed; a `Child`, which holds its entry, printed them too. `ChildSpec` already
+  printed only whether it held one. Test:
+  `eileen-supervisor::tests::jobs::the_registry_prints_none_of_its_entries`.
 
 ## Surprises
 
