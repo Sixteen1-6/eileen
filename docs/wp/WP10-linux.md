@@ -1012,6 +1012,20 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   tells the user to. Section 5's server check names `ServerFacts`. It advances none of BUILD.md
   6.12's acceptance items; acceptance 3's record gains the speech pieces now on `main` and
   tested in `logic-linux`.
+- `wp10/run-stops-on-sigterm` (amendment of WP2's `eileen-runtime` and `eileen-cli`, with one
+  name in WP0's `eileen-trace`): on Unix `eileen run` stops at SIGTERM and SIGHUP as at Ctrl+C
+  (SIGINT), so a log out, `systemctl --user stop` or a closed terminal gives the components the
+  driver's stop within `Limits::stop_within` and the trace guard writes the last lines, where
+  each ended the process by the signal's default action before. The run listens from before
+  its wiring, so a signal that comes while it starts stops it once it runs, and it logs each
+  signal it hears as `signal.received` with the signal's name; Windows keeps Ctrl+C alone and
+  logs it the same way. Tests: `eileen-runtime cli::run::tests::sigterm_and_sighup_stop_the_run_as_ctrl_c_does`
+  and, on Linux, `eileen-cli::it process::eileen_run_stops_at_sigterm_and_writes_its_last_lines`,
+  which sends a running `eileen run` SIGTERM and sees exit 0 and the signal's line in its log.
+  The core's log files keep an event's fields and level but not its name (`eileen-trace`'s
+  `file.rs`), so that test matches the line by its field. It advances BUILD.md 6.12
+  acceptance 3 only in that an S1-L session a log out ends goes through the driver's stop;
+  nothing is checked on Ubuntu 26.04.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
