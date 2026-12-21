@@ -1,12 +1,16 @@
 //! Every command form of BUILD.md section 3.5 parses, every one not built yet reaches a crate
 //! that says so, and `eileen run` wires every component.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
 use clap::Parser as _;
 use eileen_cli::{Cli, run, wiring};
+use eileen_contracts::core_io::EffectFamily;
 use eileen_contracts::ids::SessionId;
+#[cfg(target_os = "linux")]
+use eileen_core::LocalOffset;
 use eileen_core::{CoreConfig, LocalTime};
 use eileen_runtime::cli::{OWNER_PIPE, Root, RunArgs};
 use eileen_stdx::clock::{Clock, SystemClock};
@@ -155,8 +159,8 @@ fn eileen_run_wires_the_core_and_brings_the_servers_their_parts() {
     let alone: Vec<&str> =
         wiring::components(&args).iter().map(|component| component.name()).collect();
     assert_eq!(names, alone);
-    if cfg!(not(windows)) {
-        assert_eq!(wired.config.local_time, LocalTime::default(), "UTC until WP10's zone reader");
+    if cfg!(not(any(windows, target_os = "linux"))) {
+        assert_eq!(wired.config.local_time, LocalTime::default(), "UTC with no zone reader");
     }
     assert_eq!(
         wired.config.config,
@@ -195,6 +199,56 @@ fn eileen_run_wires_every_component() {
     let replay = RunArgs { replay_models: Some("models".into()), ..RunArgs::default() };
     expected[0] = "responder";
     assert_eq!(names(&replay), expected, "the responder stands in for the harness");
+}
+
+/// The driver refuses to start a run in which two components claim one family.
+#[test]
+fn eileen_run_claims_each_effect_family_once() {
+    let replay = RunArgs { replay_models: Some("models".into()), ..RunArgs::default() };
+    for args in [RunArgs::default(), replay] {
+        let mut claimed = BTreeSet::new();
+        for component in wiring::components(&args) {
+            for family in component.accepts() {
+                let name = component.name();
+                assert!(claimed.insert(*family), "{name} claims {family:?}, already claimed");
+            }
+        }
+        if cfg!(any(windows, target_os = "linux")) {
+            assert!(claimed.contains(&EffectFamily::Notify), "the shell takes the toasts");
+        }
+    }
+}
+
+/// On Linux the core's local time is what `eileen-shell-linux`'s zone reader reads from
+/// `/etc/localtime` for this year and the next, as `wire` gives it through `core`.
+#[cfg(target_os = "linux")]
+#[test]
+fn eileen_run_gives_the_core_the_linux_zones_offsets() {
+    let year = || eileen_stdx::clock::system().wall().date().y;
+    let before = year();
+    let local = wiring::core(&RunArgs::default()).config.local_time;
+    let after = year();
+    // A year that turned while the core was wired leaves the offsets of either year.
+    if local != linux_local_time(before) {
+        assert_eq!(local, linux_local_time(after), "the zone reader's offsets, converted");
+    }
+}
+
+/// The zone reader's offsets from the start of `year` as the core's `LocalTime`, or UTC when
+/// it reads none.
+#[cfg(target_os = "linux")]
+fn linux_local_time(year: u16) -> LocalTime {
+    match eileen_shell_linux::zone::local_offsets(year) {
+        Ok(zone) => LocalTime {
+            initial_offset_min: zone.initial_min,
+            changes: zone
+                .changes
+                .into_iter()
+                .map(|(from, offset_min)| LocalOffset { from, offset_min })
+                .collect(),
+        },
+        Err(_) => LocalTime::default(),
+    }
 }
 
 #[test]

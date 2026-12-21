@@ -42,12 +42,15 @@ tracing.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 eileen-shell-linux.workspace = true
+eileen-stdx.workspace = true
+eileen-trace.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 eileen-contracts.workspace = true
 eileen-stdx.workspace = true
 eileen-supervisor.workspace = true
-eileen-trace.workspace = true
+eileen-trace = { workspace = true, features = ["testing"] }
 tokio.workspace = true
 
 [lints]

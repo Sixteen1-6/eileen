@@ -8,9 +8,10 @@
 //! - **Servers.** The runtime's loopback endpoint and dispatcher, made through
 //!   `eileen_runtime::cli::servers` with the parts of [`server_parts`]: the platform's path
 //!   probe, no session origins yet, and the machine's owner pipe.
-//! - **Local time.** On Windows the PC's offsets from UTC for this year and the next come from
-//!   `eileen-shell-win`'s zone reader; when it cannot read them, and off Windows until WP10, the
-//!   core speaks UTC, and on Windows a `local_time.unread` warning says so.
+//! - **Local time.** The PC's offsets from UTC for this year and the next come from the shell
+//!   crate's zone reader, `eileen-shell-win`'s on Windows and `eileen-shell-linux`'s
+//!   (`/etc/localtime`) on Linux; when it cannot read them, the core speaks UTC and a
+//!   `local_time.unread` warning says so. On any other OS the core speaks UTC.
 
 use eileen_audio::AudioConfig;
 use eileen_core::{CoreConfig, CorePorts, LocalTime};
@@ -78,8 +79,23 @@ fn platform_components() -> Vec<Box<dyn Component>> {
     vec![eileen_shell_win::component(&eileen_shell_win::ShellConfig)]
 }
 
-/// None yet: WP10 wires `eileen-shell-linux` here.
-#[cfg(not(windows))]
+/// The shell: toasts, and the tray's mute item and the mute hotkey, each of which only mutes.
+/// Its module doc says what it leaves out (unmute, approve, deny) and why.
+#[cfg(target_os = "linux")]
+fn platform_components() -> Vec<Box<dyn Component>> {
+    let config = eileen_shell_linux::ShellConfig {
+        // The component starts a bridge of its own until `wp10/shell-linux-platform` gives the
+        // process one bridge for the shell and the probes to share.
+        bridge: None,
+        // `wp2/s1-live` passes the loaded configuration's `hotkeys.mute`; until settings load,
+        // the mute chord is the default configuration's, as the core's `config` is.
+        ..eileen_shell_linux::ShellConfig::default()
+    };
+    vec![eileen_shell_linux::component(&config)]
+}
+
+/// None: no shell crate exists for this OS.
+#[cfg(not(any(windows, target_os = "linux")))]
 const fn platform_components() -> Vec<Box<dyn Component>> {
     Vec::new()
 }
@@ -108,8 +124,45 @@ fn local_time() -> LocalTime {
     }
 }
 
-/// UTC: `eileen-shell-linux` has no zone reader yet (WP10).
-#[cfg(not(windows))]
+/// The PC's offsets from UTC from the start of this year to the end of the next, read from
+/// `/etc/localtime`, the system's time zone.
+#[cfg(target_os = "linux")]
+fn local_time() -> LocalTime {
+    use eileen_stdx::clock::Clock as _;
+
+    let year = eileen_stdx::clock::system().wall().date().y;
+    local_time_of(eileen_shell_linux::zone::local_offsets(year))
+}
+
+/// What Linux's zone reader read, as the core takes it and as the Windows form converts
+/// Windows' reader: the same offsets, or UTC and a `local_time.unread` warning when it read none.
+#[cfg(target_os = "linux")]
+fn local_time_of(
+    read: Result<eileen_shell_linux::zone::ZoneOffsets, eileen_shell_linux::zone::ZoneError>,
+) -> LocalTime {
+    use eileen_core::LocalOffset;
+
+    match read {
+        Ok(zone) => LocalTime {
+            initial_offset_min: zone.initial_min,
+            changes: zone
+                .changes
+                .into_iter()
+                .map(|(from, offset_min)| LocalOffset { from, offset_min })
+                .collect(),
+        },
+        Err(error) => {
+            tracing::warn!(name: eileen_trace::names::LOCAL_TIME_UNREAD, error = %error);
+            LocalTime::default()
+        }
+    }
+}
+
+/// UTC: no zone reader exists for this OS.
+#[cfg(not(any(windows, target_os = "linux")))]
 fn local_time() -> LocalTime {
     LocalTime::default()
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests;
