@@ -220,6 +220,20 @@ pub(super) fn session_env(spec: &SessionSpec, cfg: &HarnessConfig, host: &HostEn
     env
 }
 
+/// The environment the session's process gets, without its two tokens: what its path arguments
+/// are placed against, kept by the registry beside the tokens themselves.
+pub(super) fn grounds_env(
+    spec: &SessionSpec,
+    cfg: &HarnessConfig,
+    host: &HostEnv,
+) -> Vec<(String, String)> {
+    session_env(spec, cfg, host)
+        .vars()
+        .filter(|(name, _)| ![HOOK_TOKEN, SHIM_TOKEN].contains(name))
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect()
+}
+
 /// A worker's environment for a job of `kind`, before the session's own variables: the user's
 /// without the denylist, `PATH` from the registry when the runtime read it, the toolchain
 /// folders in front for a coding job, and the git configuration. `eileen doctor claude` checks

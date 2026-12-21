@@ -27,7 +27,7 @@ use crate::HarnessConfig;
 const ROOT: &str = if cfg!(windows) { "C:" } else { "" };
 
 /// `path`, which starts with a slash, made absolute on this OS.
-fn abs(path: &str) -> String {
+pub(super) fn abs(path: &str) -> String {
     format!("{ROOT}{path}")
 }
 
@@ -142,7 +142,7 @@ pub(super) fn brain() -> SessionSpec {
 /// The approved browser server's command, under the data folder.
 const BROWSER_SERVER: &str = "/data/eileen/mcp/browser/node_modules/.bin/mcp-server";
 
-fn config() -> HarnessConfig {
+pub(super) fn config() -> HarnessConfig {
     let browser = McpServerConfig {
         registry_id: "io.example/browser-mcp".to_owned(),
         package_type: PackageType::Npm,
@@ -794,4 +794,5 @@ fn the_denylist_matches_any_case_and_spares_the_pass_through_list() {
 }
 
 mod brain_env;
+mod grounds;
 mod off_switches;
