@@ -71,6 +71,7 @@ fn the_component_and_its_unwired_stand_in_take_the_brain_and_worker_families() {
             &self,
             _session: eileen_contracts::ids::WorkerSessionId,
             _role: eileen_contracts::core_io::ShimRole,
+            _grounds: &crate::SessionGrounds,
         ) -> Result<
             (eileen_contracts::harness::HookEndpoint, eileen_contracts::harness::ShimEndpoint),
             crate::EndpointError,
