@@ -530,6 +530,15 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   pinned hash. Still to come: the run that loads it, `eileen-speech setup`, the start-up check of
   `onnxruntime.dll`, the time per window, and what the process does when the model keeps failing.
 
+- `wp4/s1-speech-transducer` (the recognizer's search): `transducer::Transducer` turns log-mel
+  frames into words and a confidence over the three networks of Nemotron speech streaming 0.6B,
+  which stand behind the `transducer::Network` trait. `Shape::read` checks the encoder's metadata
+  and `Tokens::read` the token list; loading also runs each network once. A `State` is one turn,
+  about 7.7 MB with the real model's caches, and `flush` decodes it to its end, on a copy when the
+  turn may go on, giving up between encoder runs when told to. Evidence: `transducer::tests`, on
+  a toy network whose words are written into its mel frames. No real model has run in it:
+  Nemotron's files wait for the owner's yes. Still to come: the three sessions on `ort`, which
+  also have to check the graphs' own input shapes, and the word error rate of the whole recognizer.
 - `wp4/s1-speech-nemo-mel` (the recognizer's log-mel): what Nemotron reads, made from the
   microphone's windows as they come, crate-private in `eileen-speech` (`nemo_mel`) until its engine
   lands. `nemo_mel::NemoMel::feed` takes a stream's next samples and adds each frame of 128 values
@@ -1172,6 +1181,57 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   - These are synthetic voices in clean audio. The owner's consented recordings (acceptance 4)
     still decide the thresholds, the 5 s and the run of 8.
 
+- The recognizer's search and its confidence (`wp4/s1-speech-transducer`): greedy, begun and ended
+  in silence, and as certain as its least certain word.
+  - **Read.** NVIDIA NeMo's
+    [rnnt_greedy_decoding.py](https://github.com/NVIDIA-NeMo/NeMo/blob/8e1deee609bf5cbf59f993c51c7d15378ec9d5f9/nemo/collections/asr/parts/submodules/rnnt_greedy_decoding.py),
+    `streaming_utils.py`, `conformer_encoder.py`, `features.py` and `asr_confidence_utils.py`
+    (Apache-2.0); sherpa-onnx's
+    [greedy search](https://github.com/k2-fsa/sherpa-onnx/blob/bf08db5e635a17e2b16fb44fddc115a0c7b87dff/sherpa-onnx/csrc/online-transducer-greedy-search-nemo-decoder.cc),
+    `online-transducer-nemo-model.cc`, `symbol-table.cc` and the model's `export_onnx.py`
+    (Apache-2.0); NVIDIA's
+    [NeMo-Speech.cpp](https://github.com/NVIDIA/NeMo-Speech.cpp/blob/6315159a53bb17472d36e0e08b38c805aa45a30d/src/asr/runner.cpp)
+    (Apache-2.0); parakeet-rs's
+    [nemotron.rs](https://github.com/altunenes/parakeet-rs/blob/ddf25e46963f8defea4ffe3170f0852abd5c52f0/src/nemotron.rs)
+    (MIT). Ideas only; no code was copied.
+  - **The same.** 56 new mel frames behind 9 old ones, 7 encoder frames a run, 10 tokens a frame at
+    most, the blank as the last token and as the prediction network's first input.
+  - **The first window.** The exported graph always drops the two encoder frames its old mel frames
+    make. sherpa-onnx starts a stream with real sound in their place, so the first 80 ms or more
+    of a word have no encoder frame of their own, and parakeet-rs fills it with 0.0, which is loud
+    in this mel. Here it is the mel's own silence, -16.6355, as NeMo pads.
+  - **The end.** A word can come out some encoder frames after its sound. sherpa-onnx pads once, by
+    a length that differs: 0.3 s in this model's C example, 0.4 s in its Node one, 0.66 s in
+    `online-decode-files.py`, 0.8 s in the command line tool and 1 s in the test script of this
+    model's QNN export. NeMo-Speech.cpp pads 121 mel frames, enough for two runs, at the end of
+    the stream only, because words can come out in them alone; it leaves a pause unpadded, since
+    padding there can delete words from the next sentence. Here the late words come at a pause
+    too, because a copy is padded. They have at least a whole run of silence, 560 ms, to come out
+    in: a flush ends when a run of silence alone gave nothing, after two runs at most. So nearly
+    every pause costs two encoder runs. Whether one would do has to be measured with the real
+    model.
+  - **The confidence** is not a mean of the tokens' probabilities. Laptev and Ginsburg
+    ([arXiv 2212.08703](https://arxiv.org/abs/2212.08703), the basis of NeMo's confidence)
+    measured a Conformer transducer on LibriSpeech's test-other. The area under the curve for
+    telling a wrong word is 21 with probabilities, multiplied, and 47 with entropy of order 1/3
+    and the minimum. At a cost of 5 percent of the right words, that finds 39 percent of the
+    words heard in noise, against 18. NeMo offers the entropy in forms that rank a token the same.
+    Its default, Tsallis with an exponential, reads low: a calibration error of 29 percent and a
+    normalised cross entropy of -2.2, where 0 is a guess. Rényi's, linear, has 0.14, the best of
+    the eight forms compared, and 6 percent, so it is used here. Its price is that the useful
+    thresholds lie closer together.
+  - **The minimum, not a mean.** In that paper the minimum (47) also beats the mean of the same
+    entropy (33). In a short command the reason is plain: six tokens with the probabilities .99,
+    .98, .99, .35, .99 and .98 have a geometric mean of .83, and one of them is the wrong word.
+    Punctuation is left out, since a doubtful comma says nothing about the words.
+  - **What it cannot say.** Words the model left out leave no trace. A long turn scores lower than
+    a short one, having more tokens to be the least. The number depends on how the int8 joiner
+    spreads its smallest scores: a token of 0.9999 reads 88 when the other thousand stand 22 below
+    it, and 55 when they stand 15 below. So a threshold has to be measured with this model and
+    this measure.
+  - **Trust.** Softmax takes the highest score off first and sums in f64, so no score overflows;
+    one that is not finite ends the turn with an error, as does a turn of over 2,000 tokens, so
+    the text of any turn fits its `EndOfTurn` event. As read, none of the others checks its scores.
 - The recognizer's log-mel (`wp4/s1-speech-nemo-mel`) follows NeMo, which trained the model, where
   sherpa-onnx, which exported it, differs.
   - **Read.** NeMo's
@@ -1287,6 +1347,11 @@ Open questions the speech series has raised, each proposed in its pull request:
   First numbers (`wp4/s1-speech-vad`, clean synthetic voices): every "no", "stop" and "yes" from
   a warm memory gave a run of at least 8 windows, but some only just, so a quick or quiet word
   can fall short. That speaks for a run of 5 or 6 once real recordings can confirm it.
+- What the recognizer's confidence is compared with (`wp4/s1-speech-transducer`). BUILD.md
+  section 2.8's accent check records the "mean token confidence" and has 0.80 as a placeholder.
+  The recognizer gives its least certain token instead (decision above), whose usual values are
+  not known yet, so an amendment should say "the recognizer's confidence" and drop the 0.80. Until
+  the 10th percentile is measured with the real model, nothing should act on the percent.
 - What a middling end-of-turn score does (`wp4/s1-speech-smart-turn`). Section 2.8 knows only
   "complete" and "not complete". On the same eot-bench file, ending at once from 95 and after 600 ms
   of silence from 50 cuts off about as many hesitations as one bar at 90 (21.6% and 21.7%) with
