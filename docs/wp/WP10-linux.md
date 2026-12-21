@@ -1059,6 +1059,32 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `ShellHost`'s sign-in entry, and section 1's first E1 row on Linux, Eileen starting from the
   sign-in entry, as far as the entry: nothing writes it yet, since no composition root gives
   `LinuxShell` an autostart folder and `eileen setup` is not built.
+- `wp10/shell-follows-mute` (feature, built on `wp10/shell-component-mute`, above):
+  `ShellConfig::follow_hud`, `false` by default, has the shell component claim `Hud` beside
+  `Notify` and show each snapshot's mute on the tray: `MicState::Muted` draws the muted icon with
+  the tooltip "Microphone off" and the mute item alone, any other state the microphone on, as at
+  start, and every other field is dropped. The task keeps the latest mute in a watch channel and
+  hands the thread a job only when it changed, so a new `Hearing` level draws nothing and takes
+  no toast's room; the thread reads the mute at start and before each job and calls `set_tray`
+  within the config's deadline, so a first snapshot that is already muted shows from the tray's
+  first draw, and of the changes that come while a toast holds the thread only the latest is
+  drawn. Each new test failed when its part broke
+  (`eileen-shell-linux::it::shell_component::the_tray_shows_each_snapshots_mute_and_a_new_level_draws_nothing`
+  with the task handing the thread no job,
+  `eileen-shell-linux::it::shell_component::a_first_snapshot_that_is_muted_shows_the_tray_muted_from_the_start`
+  with the start drawing the microphone on whatever the snapshot said,
+  `eileen-shell-linux::it::shell_component::a_held_thread_shows_only_the_latest_mute_and_unchanged_snapshots_cost_no_toast`
+  with every snapshot handed over as a job and with each change drawn in turn,
+  `eileen-shell-linux::it::shell_component::by_default_the_component_claims_toasts_alone` with
+  `follow_hud` on by default or `Hud` claimed without it, and
+  `eileen-shell-linux::component::tests::a_snapshot_reaches_the_tray_only_with_follow_hud_and_otherwise_fails_a_soft_assertion`
+  with a snapshot taken without `follow_hud`). Point 34 of Findings for other
+  packages narrows to the general route beside a HUD, and point 39 asks WP1 where a reply's
+  screen part goes with no HUD and WP2 to read `--no-hud`. It advances BUILD.md 6.12
+  acceptance 3, mute and the tray: once a root sets `follow_hud` (#457) the tray shows the
+  core's mute, and a first snapshot that is already muted from the tray's first draw, which a
+  core gives only once WP2's store resumes `CoreSnapshotV1::muted` (#634 refuses `--muted`
+  until then). No GNOME 50 desktop has run it.
 - `wp10/fix-shell-activity-barrier` (fix): four checks of `shell_activity` that fired an idle
   watch and pressed the dictation key at once take the firing's `PhysicalActivity` first, and the
   key's next edge, with no activity before it, shows that the firing sent one (Surprises). The
@@ -1752,8 +1778,8 @@ the user's later changes, on 2026-12-13. Still open:
   its queue of 16 full, while a server holds each toast to its deadline, is dropped unlogged; it
   registers the mute hotkey once, at start, so a shortcuts session the portal closes leaves the
   hotkey off until the next run, and drops the hotkey's and the tray's answers unlogged; and its
-  tray's icon keeps the microphone-on state shown at start, since the mute reaches only the
-  components that claim `Audio` and `Hud`, and the shell claims neither (point 34).
+  tray's icon keeps the microphone-on state shown at start unless a root sets `follow_hud`, which
+  has it claim `Hud` in place of a HUD (`wp10/shell-follows-mute`, point 34).
 - The AT-SPI2 client (#87): the first reads of a just-launched app get 800 ms where libatspi
   allows up to 15 s (the AT-SPI2 record below). Its connect ends within `call_timeout` since
   `wp10/bus-connect-bound`, its handshake and `Hello` included.
@@ -2229,10 +2255,13 @@ below).
     where a client with no variable reaches a server in `/run/user/<uid>` and misses one in the
     lane's own folder, `eileen-shell-linux::session::linux_session::runtime_dir`, two tests),
     `wp10/shell-mute-inputs` (the tray's mute item and the mute hotkey as mute-only inputs,
-    `eileen-shell-linux::it::shell_inputs`, three tests) and `wp10/shell-component-mute` (the
+    `eileen-shell-linux::it::shell_inputs`, three tests), `wp10/shell-component-mute` (the
     shell component sends those mutes to the core's input queue,
-    `eileen-shell-linux::it::shell_component`, four tests more), none of which makes the slice
-    pass.
+    `eileen-shell-linux::it::shell_component`, four tests more) and `wp10/shell-follows-mute`
+    (with `follow_hud` the tray shows the core's mute where no HUD runs, from its first draw
+    when the first snapshot is muted, `eileen-shell-linux::it::shell_component`, four tests more,
+    and one in `component`), none of which makes
+    the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17 (#350), and
     replay their corpora on Linux in `logic-linux`, all in run 50107321285. The three the item names:
@@ -3030,21 +3059,24 @@ follow as a WP10 amendment.
 For WP2 and the owner, from the shell component's mutes (`wp10/shell-component-mute`), which
 reach the core's input queue in `eileen run` on Linux:
 
-34. **The shell component cannot follow the mute** (WP2, WP0). The core's mute reaches two
-    components: the one that claims `Audio`, as `AudioCmd::SetCapture(false)`, "the mute
-    control" (`crates/eileen-contracts/src/core_io.rs`), and the one that claims `Hud`, in every
-    snapshot's `HudState::mic` (`MicState::Muted` while muted; `eileen-core`'s `hud.rs` and
-    `life.rs`), besides `Effect::Emit(BusEvent::MuteChanged)` to the runtime's bus. Each family
-    has one claimant (`eileen-runtime`'s invariants: a second claim refuses to start), the audio
-    component and the HUD hold those two, and `ComponentCtx` gives a component no subscription to
-    the bus. So neither OS's shell component can keep the tray's icon, tooltip or check mark
-    true: `WinShell::start` draws the `TrayState` it is given, and Linux's component shows the
-    microphone on for the whole run. Asked of WP2, for `wp2/s1-live`, which wires the shell on
-    both OSes: a way for the shell component to follow the core's mute, such as an `Effect`
-    family for the tray or a bus subscription in `ComponentCtx` (WP0's contracts, by amendment).
-    Meanwhile a Linux build with no HUD could have the shell claim `Hud` and read `mic` from it,
-    at the cost of a claim that conflicts with a later Linux HUD. Until then the tray's icon says
-    nothing of the mute on either OS, as the Linux component's Traps say.
+34. **The shell component follows the mute only in place of a HUD** (WP2, WP0). The core's
+    mute reaches two components: the one that claims `Audio`, as `AudioCmd::SetCapture(false)`,
+    "the mute control" (`crates/eileen-contracts/src/core_io.rs`), and the one that claims
+    `Hud`, in every snapshot's `HudState::mic` (`MicState::Muted` while muted; `eileen-core`'s
+    `hud.rs` and `life.rs`), besides `Effect::Emit(BusEvent::MuteChanged)` to the runtime's bus.
+    Each family has one claimant (`eileen-runtime`'s invariants: a second claim refuses to
+    start), the audio component and the HUD hold those two, and `ComponentCtx` gives a component
+    no subscription to the bus. So a shell component keeps the tray's icon, tooltip or check mark
+    true only where it claims `Hud` itself: `WinShell::start` draws the `TrayState` it is given.
+    Since `wp10/shell-follows-mute`, Linux follows the mute where no HUD runs: with
+    `ShellConfig::follow_hud`, `false` by default, the shell component claims `Hud` and the tray
+    shows each snapshot's `mic` (its icon and tooltip; the item still has no check mark), and
+    #457's refresh turns it on only while nothing else in `wiring::wire` claims `Hud`, as nothing
+    does on Linux today. A Linux HUD (the planned `eileen-hud-linux`) would take the claim back,
+    and the tray would stop following. Asked of WP2, for `wp2/s1-live`, which wires the shell on
+    both OSes: a general way for the shell component to follow the core's mute beside a HUD, such
+    as an `Effect` family for the tray or a bus subscription in `ComponentCtx` (WP0's contracts,
+    by amendment). Until then Windows' tray says nothing of the mute.
 35. **A Linux mute that nothing undoes once the snapshot persists** (WP2, the owner).
     `CoreSnapshotV1::muted` (`crates/eileen-contracts/src/record.rs`) keeps the mute, a core
     restarted muted turns capture off at its first step (`eileen-core`'s crate doc, invariant 9),
@@ -3119,6 +3151,22 @@ For WP2 and the owner, from the Linux sign-in entry's command line (`wp10/autost
     `--data-dir` for a data folder that `EILEEN_DATA_DIR` names, since a variable set in a
     terminal does not reach what the session starts at sign-in, and neither entry carries the
     flag today.
+
+For WP1 and WP2, from the shell component's claim of `Hud` (`wp10/shell-follows-mute`):
+
+39. **With no HUD, a reply's screen part is lost, and `--no-hud` is not read** (WP1, WP2). The
+    core puts the part of a reply meant for the screen on the HUD's panel (`eileen-core`'s
+    `brain.rs`, `show_screen`) and counts a reply that reached the panel as answered
+    (`brain.rs:150` and `:329`), so an error after it adds no "no answer" line and a new
+    utterance is not merged into the turn. Where nothing claims `Hud`, as on Linux today, the
+    driver drops each snapshot with its panel (`eileen-runtime`'s `driver.rs`, `route`), and
+    the shell component's `follow_hud` claim reads `mic` alone and drops the panel the same way:
+    the user never sees that part, and nothing says so. `eileen run --no-hud`
+    (`RunArgs::no_hud`) has been accepted since #634, but `wiring::wire` does not read it, so it
+    can switch neither a HUD off nor `follow_hud` on. Asked of WP1: where no HUD runs, the
+    panel's text goes where the user sees it, such as a toast (`Effect::Notify`), or a reply
+    shown only there does not count as answered. Asked of WP2: `wire` reads `--no-hud` and
+    gives `Hud` to the HUD, or with none to the shell component.
 
 ## Surprises
 
