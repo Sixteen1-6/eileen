@@ -19,7 +19,7 @@ use eileen_shell_linux::{LinuxPathProbe, XdgFolders};
 
 use super::judged;
 use super::verdict::{self, Lacks, Verdict};
-use suite::{Mount, PathStage};
+use suite::{Mount, MountRule, PathStage};
 
 #[path = "../../../conformance/path_probe.rs"]
 #[expect(unreachable_pub, reason = "the suites' items are public in eileen-platform, their home")]
@@ -151,6 +151,10 @@ impl PathStage for ThisMachine {
 
     fn on_a_mount(&mut self, _rel: &str, _mount: Mount) -> Result<String, Lacks> {
         Err(Lacks(NO_MOUNT))
+    }
+
+    fn another_hosts_network_mount(&self) -> MountRule {
+        MountRule::Walked
     }
 
     fn shortcut(&mut self, rel: &str, target: &str) -> Result<String, Lacks> {
@@ -289,9 +293,9 @@ fn a_file_on_a_mount_that_renames_this_machines_files_is_refused() {
 }
 
 #[test]
-fn a_file_on_another_hosts_network_mount_is_its_own_final_path() {
+fn a_file_on_another_hosts_network_mount_is_walked_or_refused_by_os() {
     let mut stage = ThisMachine::new("other_host_mount");
-    let found = suite::a_file_on_another_hosts_network_mount_is_its_own_final_path(&mut stage);
+    let found = suite::a_file_on_another_hosts_network_mount_is_walked_or_refused_by_os(&mut stage);
     judged(&found, &Verdict::Unchecked(NO_MOUNT));
 }
 
