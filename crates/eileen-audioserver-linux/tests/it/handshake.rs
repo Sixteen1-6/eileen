@@ -9,7 +9,7 @@ use eileen_audioserver_linux::{AudioServer, AudioServerError};
 use eileen_platform::{Deadline, PlatformError};
 use eileen_stdx::clock::{self, Clock};
 
-use crate::fake::{Client, FakeServer};
+use crate::fake::{Client, FakeServer, Stale};
 
 /// A deadline no handshake with a fake server comes near.
 const DEADLINE: Deadline = Deadline::after(Duration::from_secs(5));
@@ -160,6 +160,61 @@ fn a_server_older_than_version_13_is_refused_before_its_name_is_sent() {
         "too old to take a property list: {refused:?}"
     );
     assert!(server.finish(), "closed with nothing more sent");
+}
+
+#[test]
+fn a_server_of_version_13_the_oldest_taken_is_given_the_name() {
+    let server = FakeServer::start(|client| {
+        let _auth = read_auth(client);
+        client.reply(0, &[Value::U32(13)]);
+        let _name = read_name(client);
+        client.reply(1, &[Value::U32(3)]);
+    });
+    let audio = AudioServer::connect_to(server.socket(), DEADLINE).unwrap();
+    assert_eq!((audio.version(), audio.client_index()), (13, 3), "version 13 is spoken to");
+    drop(audio);
+    server.finish();
+}
+
+#[test]
+fn the_flags_above_auths_version_are_not_the_version() {
+    let server = FakeServer::start(|client| {
+        let _auth = read_auth(client);
+        // Version 35 with the shared-memory and memfd flags (bits 31 and 30) set.
+        client.reply(0, &[Value::U32(0xC000_0023)]);
+        let _name = read_name(client);
+        client.reply(1, &[Value::U32(7)]);
+    });
+    let audio = AudioServer::connect_to(server.socket(), DEADLINE).unwrap();
+    assert_eq!(audio.version(), 35, "the low 16 bits alone");
+    drop(audio);
+    server.finish();
+}
+
+#[test]
+fn a_reply_with_bytes_after_its_last_value_is_invalid() {
+    let server = FakeServer::start(|client| {
+        let _auth = read_auth(client);
+        client.reply(0, &[Value::U32(35), Value::U32(0)]);
+        client.hung_up()
+    });
+    let refused = AudioServer::connect_to(server.socket(), DEADLINE).unwrap_err();
+    assert_eq!(
+        refused,
+        AudioServerError::Invalid {
+            what: "the audio server's AUTH",
+            detail: "bytes left after the last value".to_owned(),
+        },
+        "a reply is read in full"
+    );
+    assert!(server.finish(), "and the connection closed");
+}
+
+#[test]
+fn a_socket_file_with_no_server_behind_it_is_unavailable() {
+    let stale = Stale::new();
+    let refused = AudioServer::connect_to(stale.socket(), DEADLINE).unwrap_err();
+    assert_eq!(refused, AudioServerError::Unavailable { what: "the audio server" }, "refused");
 }
 
 #[test]

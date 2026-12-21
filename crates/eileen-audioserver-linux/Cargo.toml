@@ -20,6 +20,9 @@ unsafe = "forbid"
 eileen-platform.workspace = true
 # The client's named thread and the soft assertion on its end.
 eileen-stdx.workspace = true
+# rustix's net feature turns SO_PASSCRED on for the client's socket, so the kernel attaches its
+# uid to AUTH whenever the server accepts (src/client.rs).
+rustix = { workspace = true, features = ["net"] }
 thiserror.workspace = true
 # The client's current-thread runtime and its Unix socket, with the workspace's features: its
 # net and rt-multi-thread (which brings rt) are what the client needs, and members add none.

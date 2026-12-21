@@ -7,14 +7,18 @@
 //! (`pulse/context.c`, 17.0), each tagged, and takes as its reply only the packet with its tag:
 //! a reply to another tag, a command the server sends unasked and a stream's audio are dropped.
 //! Past the deadline the caller answers [`AudioServerError::DeadlineExceeded`] and drops its half,
-//! which stops the thread; the socket closes with it.
+//! which stops the thread at its next await, and does not wait for it: the socket's connect looks
+//! the path up synchronously, which a FUSE or network folder can hold as long as it likes, so a
+//! late thread is left to end on its own, closing the socket, when that call returns.
 //!
 //! `AUTH` offers no shared memory, so audio comes on the socket and nothing is mapped, and sends a
 //! cookie of zeros: the client never reads `~/.config/pulse/cookie`. A server that checks the
-//! cookie lets a client in by its uid instead (`pulsecore/protocol-native.c`), which Linux
-//! attaches to a write when either end has turned on `SO_PASSCRED`, as `PulseAudio` does on every
-//! connection, or before the server has accepted it (`unix_maybe_add_creds` in
-//! `net/unix/af_unix.c`, 6.18), so the client sends no `SCM_CREDENTIALS` of its own.
+//! cookie lets a client in by its uid first (`pulsecore/protocol-native.c`), from the credentials
+//! Linux attaches to a write when either end has `SO_PASSCRED` on, or before the server has
+//! accepted the connection (`unix_maybe_add_creds` in `net/unix/af_unix.c`, 6.18). `PulseAudio`
+//! turns it on for each connection only after accepting it, so an `AUTH` written in between would
+//! carry no uid and be refused. libpulse sends `SCM_CREDENTIALS` with its `AUTH`; this client
+//! turns `SO_PASSCRED` on for its own socket before its first write, so every write carries them.
 
 use std::convert::Infallible;
 use std::ffi::OsStr;
@@ -77,7 +81,8 @@ pub fn socket_path(pulse_server: Option<&OsStr>, runtime_dir: Option<&OsStr>) ->
 }
 
 /// A connection to the audio server, which a thread of its own holds. Dropping it closes the
-/// connection and waits for the thread, a short wait, since nothing there blocks.
+/// connection and waits for the thread, a short wait, since past the handshake nothing there
+/// blocks.
 #[derive(Debug)]
 pub struct AudioServer {
     hello: Hello,
@@ -117,13 +122,17 @@ impl AudioServer {
             runtime.block_on(serve(&socket, ready, stopped));
         })
         .map_err(AudioServerError::io(CONNECT))?;
-        // Dropped on every error below, which stops the thread and waits for it.
+        // Dropped on every error below, which stops the thread and joins it, except past the
+        // deadline.
         let mut server = Self { hello: Hello::default(), stop: Some(stop), thread: Some(thread) };
         server.hello = match answer.recv_timeout(deadline.budget()) {
             Ok(hello) => hello?,
             Err(RecvTimeoutError::Timeout) => {
+                // Not joined: the thread may be in the socket's connect (the module's doc).
+                drop(server.thread.take());
                 return Err(AudioServerError::DeadlineExceeded { call: CONNECT });
             }
+            // Joined: the thread's work has ended, so only its runtime is left to drop.
             Err(RecvTimeoutError::Disconnected) => {
                 let detail = "its thread ended without answering".to_owned();
                 return Err(AudioServerError::Io { what: CONNECT, detail });
@@ -193,8 +202,7 @@ async fn session(socket: &Path, ready: SyncSender<Result<Hello, AudioServerError
 
 /// Connects to `socket`, then sends `AUTH` and `SET_CLIENT_NAME`.
 async fn handshake(socket: &Path) -> Result<(Connection, Hello), AudioServerError> {
-    let stream =
-        UnixStream::connect(socket).await.map_err(|error| AudioServerError::connecting(&error))?;
+    let stream = connecting(socket).await?;
     let mut connection = Connection { stream, next_tag: 0 };
     let auth = [Value::U32(PROTOCOL_VERSION), Value::Arbitrary(vec![0; COOKIE])];
     let version = connection.call(AUTH_CALL, packet::AUTH, &auth, read_u32).await?;
@@ -208,6 +216,16 @@ async fn handshake(socket: &Path) -> Result<(Connection, Hello), AudioServerErro
     let name = [Value::Proplist(properties)];
     let client = connection.call(NAME_CALL, packet::SET_CLIENT_NAME, &name, read_u32).await?;
     Ok((connection, Hello { version, client }))
+}
+
+/// Connects to `socket` and turns `SO_PASSCRED` on before anything is written, so the kernel
+/// attaches the client's uid to every write, `AUTH` included (the module's doc says why).
+async fn connecting(socket: &Path) -> Result<UnixStream, AudioServerError> {
+    let stream =
+        UnixStream::connect(socket).await.map_err(|error| AudioServerError::connecting(&error))?;
+    rustix::net::sockopt::set_socket_passcred(&stream, true)
+        .map_err(|errno| AudioServerError::io(SERVER)(errno.into()))?;
+    Ok(stream)
 }
 
 /// The body of both handshake replies: one `u32`.
@@ -316,5 +334,30 @@ mod tests {
         for (pulse_server, runtime_dir, expected, case) in table {
             assert_eq!(path(pulse_server, runtime_dir), expected.map(PathBuf::from), "{case}");
         }
+    }
+
+    /// A folder of the test's own under the temporary folder, removed when the guard drops.
+    struct Scratch(PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ignored = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn the_socket_has_so_passcred_on_once_connected() {
+        let dir = Scratch(std::env::temp_dir().join(format!("eileen-cred-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let socket = dir.0.join("native");
+        // Never accepted: the connect completes in the listener's backlog, as before a server's
+        // accept, and the option must be on then already.
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_io().build().unwrap();
+        let stream = runtime.block_on(connecting(&socket)).unwrap();
+        assert!(
+            rustix::net::sockopt::socket_passcred(&stream).unwrap(),
+            "the kernel attaches the client's uid to every write, whenever the server accepts"
+        );
     }
 }

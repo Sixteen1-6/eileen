@@ -128,6 +128,14 @@ mod tests {
             (2, AudioServerError::Unavailable { what }),
             (5, AudioServerError::NotFound { what }),
             (8, AudioServerError::DeadlineExceeded { call: what }),
+            (
+                17,
+                AudioServerError::Refused {
+                    what,
+                    reason: "the protocol versions are incompatible",
+                },
+            ),
+            (26, AudioServerError::Refused { what, reason: "busy" }),
             (19, AudioServerError::Unavailable { what }),
             (10, AudioServerError::Io { what, detail: "the server's error 10".to_owned() }),
             (99, AudioServerError::Io { what, detail: "the server's error 99".to_owned() }),
@@ -138,6 +146,9 @@ mod tests {
         let gone = io::Error::from(io::ErrorKind::NotFound);
         let what = SERVER;
         assert_eq!(AudioServerError::connecting(&gone), AudioServerError::Unavailable { what });
+        let stale = io::Error::from(io::ErrorKind::ConnectionRefused);
+        let unavailable = AudioServerError::Unavailable { what };
+        assert_eq!(AudioServerError::connecting(&stale), unavailable, "nothing listening");
         let denied = io::Error::from(io::ErrorKind::PermissionDenied);
         let refused = AudioServerError::Refused { what, reason: "the socket's permissions" };
         assert_eq!(

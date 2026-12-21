@@ -71,6 +71,27 @@ impl<T: Send + 'static> FakeServer<T> {
     }
 }
 
+/// A socket file that nothing listens at, as a server that has died leaves behind.
+pub(super) struct Stale {
+    socket: PathBuf,
+    _dir: Scratch,
+}
+
+impl Stale {
+    /// Binds `native` in a fresh folder and closes the listener, which leaves the file.
+    pub(super) fn new() -> Self {
+        let dir = Scratch::new();
+        let socket = dir.0.join("native");
+        drop(UnixListener::bind(&socket).unwrap());
+        Self { socket, _dir: dir }
+    }
+
+    /// The socket file.
+    pub(super) fn socket(&self) -> &Path {
+        &self.socket
+    }
+}
+
 /// The client's end, as the script sees it.
 pub(super) struct Client(UnixStream);
 
