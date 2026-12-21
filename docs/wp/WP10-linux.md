@@ -923,11 +923,12 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   1 s with `eileen-mic-feed.monitor` the default source, and without `pipewire-pulse` or the feed
   it failed at the check for each. With stubs for `pactl` and `pw-metadata`, a refusing server got
   the remapped source, or failed at the default source's check without the remap module, and a
-  slow one got the monitor (Measured). What Ubuntu 26.04's PipeWire 1.6.2 and
-  WirePlumber 0.5.13 do is the lane's run on the pull request to show. It advances no acceptance
-  item by itself: it gives the lane the server that the audio-server client's session tests need,
-  toward BUILD.md 6.12 acceptance 3's fast-path command and barge-in, and narrows the Not yet
-  verified bullet on `pipewire-pulse`.
+  slow one got the monitor (Measured). On Ubuntu 26.04 the lane's run on #689 (50740037123)
+  installed the session's 184 packages in 26 s with no cache, and `pipewire-pulse` 1.6.2 took
+  `eileen-mic-feed.monitor` as the default source within the 5 s try, so the remap went unused.
+  It advances no acceptance item by itself: it gives the lane the server that the audio-server
+  client's session tests need, toward BUILD.md 6.12 acceptance 3's fast-path command and
+  barge-in, and narrows the Not yet verified bullet on `pipewire-pulse`.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -3866,12 +3867,14 @@ Measured so far, each where it is recorded:
   WirePlumber 0.5.13, which Ubuntu 26.04 ships with PipeWire 1.6.2 (Launchpad, read on
   2026-12-21), lists `Audio/Sink` among the classes a default source may have and adds 30000 to
   the configured node's priority (`default-nodes/rescan.lua` and `find-selected-default-node.lua`
-  at tag 0.5.13, read on 2026-12-21), so 26.04 should take the monitor too, which the lane's run
-  is to show. With `session.sh`'s functions sourced and `pactl` and `pw-metadata` replaced by
-  shell stubs, its choice after the 5 s try went as meant: a server that wrote the feed into
-  `default.configured.audio.source` while `default.audio.source` stayed on the speakers' sink got
-  `eileen-microphone`; one that wrote nothing in those 5 s and took the monitor later kept the
-  monitor, where the script before the review took the remap for it, saying nothing.
+  at tag 0.5.13, read on 2026-12-21), so 26.04 should take the monitor too. It did: #689's lane
+  run, 50740037123, gave `Server Name: PulseAudio (on PipeWire 1.6.2); Default Source:
+  eileen-mic-feed.monitor` and wrote no line for the 5 s try. With `session.sh`'s functions
+  sourced and `pactl` and `pw-metadata` replaced by shell stubs, its choice after the 5 s try went
+  as meant: a server that wrote the feed into `default.configured.audio.source` while
+  `default.audio.source` stayed on the speakers' sink got `eileen-microphone`; one that wrote
+  nothing in those 5 s and took the monitor later kept the monitor, where the script before the
+  review took the remap for it, saying nothing.
 
 Not yet verified:
 
@@ -3904,8 +3907,9 @@ Not yet verified:
   `$XDG_RUNTIME_DIR/pulse/native`, whether it checks the cookie, which form factor and bus it
   gives real devices, that its source outputs include native PipeWire clients' capture, and
   whether it gives a stream that declares no `media.role` one.
-  The desktop lane runs it since `wp10/lane-pulse-server`, whose run's summary gives its
-  version, socket and default sink and source; the rest waits for the client's session tests.
+  The desktop lane runs it since `wp10/lane-pulse-server` (#689), whose run's summary gives
+  its version (1.6.2), socket and default sink and source (the feed's monitor); the rest waits
+  for the client's session tests.
 - The points of LINUX.md section 5's `ipc` and `PathProbe` plan marked [inferred], which their
   pull requests test first, among them: that the kernel frees a PID number only when no task
   holds it as a PID, a process group or a session, on which the jobs-by-session check rests;
