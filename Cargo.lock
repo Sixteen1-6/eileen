@@ -928,6 +928,7 @@ dependencies = [
  "eileen-rt",
  "eileen-runtime",
  "eileen-scenarios",
+ "eileen-shell-mac",
  "eileen-shell-win",
  "eileen-skills",
  "eileen-stdx",
@@ -1247,6 +1248,8 @@ dependencies = [
  "eileen-contracts",
  "eileen-platform",
  "eileen-stdx",
+ "eileen-supervisor",
+ "tokio",
 ]
 
 [[package]]

@@ -114,6 +114,14 @@ the user restores access and requests a fresh check that verifies the same proce
 main window. This partial result needs separate owner-reviewed amendments to
 [section 2.6](BUILD.md#26-computer-use-eileens-own-desktop-server) and the WP5 tool contract.
 
+**Local time.** `CoreConfig.local_time` (BUILD.md section 3.3.3) is not a trait. At start
+`eileen-cli` reads the zone's offsets for this year and the next from
+`eileen_shell_mac::zone::local_offsets`, which asks libSystem's `localtime_r` and needs no
+framework and no file format. A zone it cannot read, or not within 2 s, gives UTC and a
+`local_time.unread` warning. It follows the `TZ` variable, unlike the Windows and Linux
+readers: started from a terminal that sets one, Eileen speaks that zone, as `date` there does.
+The [module](../crates/eileen-shell-mac/src/zone.rs) says why, and what would end it.
+
 **Clipboard transaction.** Take a [full-format snapshot](BUILD.md#28-voice) before
 clearing or writing anything. If the read is refused, incomplete or ambiguous, leave
 the clipboard untouched and use the fallback in section 3. Abort if the pasteboard's

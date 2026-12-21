@@ -42,8 +42,8 @@
 //!
 //! - Nothing calls it: it is the binary.
 //! - May depend on every crate that makes up the core process (section 3.1's table), with
-//!   `eileen-shell-win` under the Windows target table and `eileen-shell-linux` under the Linux
-//!   one.
+//!   `eileen-shell-win` under the Windows target table, `eileen-shell-mac` under the Apple
+//!   silicon one and `eileen-shell-linux` under the Linux one.
 //! - Must not depend on `eileen-speech`, `eileen-desktop`, `eileen-apps` or `eileen-hud`, which
 //!   run as their own processes, on the development-only `eileen-sim`, `eileen-e2e` and
 //!   `eileen-stub-harness`, or on rmcp except through `eileen-mcp`, nor know vendor CLI flags
