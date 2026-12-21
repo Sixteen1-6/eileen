@@ -4,8 +4,10 @@
 //! and `MachineProbe` through `LinuxMachineProbe`. On the system bus: logind, `UPower` and
 //! power-profiles-daemon; on the session bus: the notification server and the Inhibit portal;
 //! and the session's autostart folder, where the conformance stage puts back the entry it found.
-//! What the tests share: the shell they test, a runtime of the test's own with a connection to the
-//! system bus, to see what logind did, and a guard that sets the power profile back.
+//! Beside the crate, the core's sockets in the user's runtime folders (`runtime_dir`), whose
+//! helpers are this binary run again through `eileen-supervisor`.
+//! What the other tests share: the shell they test, a runtime of the test's own with a connection
+//! to the system bus, to see what logind did, and a guard that sets the power profile back.
 //!
 //! - A test of the shell makes its own bridge with `Bridge::start()`, as the core makes one, and
 //!   a test of a client gives it connections of the test's own. The profile runs the tests one at
@@ -35,6 +37,7 @@ mod lock;
 mod machine;
 mod notifications;
 mod power;
+mod runtime_dir;
 mod toast;
 
 /// logind's name, its manager's object and the manager's interface.

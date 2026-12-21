@@ -1026,6 +1026,22 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   watch's overflow branch). It advances BUILD.md 6.12 acceptance 1, the pull request lane's
   Linux checks passing, and keeps the desktop lane's nights from failing on a test the lane's
   load slowed.
+- `wp10/session-runtime-dir-fallback` (feature): the desktop lane checks #624's fallback in a
+  real logind session, whose `/run/user/<uid>` no earlier test bound in. Two `linux_session`
+  tests run their binary again through `eileen-supervisor`'s `spawn`, as a server and as clients
+  from an empty environment: a client with no `XDG_RUNTIME_DIR` reaches a server in
+  `/run/user/<euid>`
+  (`eileen-shell-linux::session::linux_session::runtime_dir::a_client_without_xdg_runtime_dir_reaches_a_server_in_run_user`),
+  and gets `NoServer` from a server in the lane's own runtime folder, the shape of a core under
+  WSLg, until it is given the variable
+  (`eileen-shell-linux::session::linux_session::runtime_dir::a_client_without_the_variable_misses_a_server_in_another_runtime_folder`).
+  Each failed when its part of the fallback broke, run on this machine in a user namespace with a
+  `/run/user/0` of its own, since this WSL has no `/run/user/1000`; here they skip, saying why.
+  In a logind session (`XDG_SESSION_ID` set) a missing `/run/user/<euid>` fails them, and in the
+  lane (`EILEEN_SESSION_STEP` set) so does a runtime folder that is not elsewhere. A guard
+  removes the sockets, their locks and any `eileen` folder the test made. `eileen-supervisor`
+  joins the crate's Linux dev-dependencies, beyond its BUILD.md 3.1 row, as `eileen-stub-harness`
+  takes crates beyond its own. It advances BUILD.md 6.12 acceptance 3 by evidence for #624.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2179,9 +2195,12 @@ below).
     idle monitor, tested against a fake monitor on the private bus,
     `eileen-desktop-linux::it::input`, six tests), the amendment #457 (the shell in `eileen run`),
     #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
-    nothing), `wp10/ipc-runtime-dir-fallback` (the `ipc` calls' fallback to
+    nothing), #624 (merged on 2026-12-20 as c9939059: the `ipc` calls' fallback to
     `/run/user/<euid>`, so a shim whose session lacks `XDG_RUNTIME_DIR` finds a core in a logind
-    session, `eileen-supervisor::tests::ipc::linux::bind_and_connect_find_the_folder_through_xdg_runtime_dir`),
+    session, `eileen-supervisor::tests::ipc::linux::bind_and_connect_find_the_folder_through_xdg_runtime_dir`;
+    since `wp10/session-runtime-dir-fallback` the desktop lane checks it in its logind session,
+    where a client with no variable reaches a server in `/run/user/<uid>` and misses one in the
+    lane's own folder, `eileen-shell-linux::session::linux_session::runtime_dir`, two tests),
     `wp10/shell-mute-inputs` (the tray's mute item and the mute hotkey as mute-only inputs,
     `eileen-shell-linux::it::shell_inputs`, three tests) and `wp10/shell-component-mute` (the
     shell component sends those mutes to the core's input queue,
