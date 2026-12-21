@@ -925,7 +925,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   them.
 - `wp10/device-rule-linux` (docs): a proposed record for the owner, "The device rule on Linux:
   what may unmute, approve and deny" (Decisions to record), the work point 35 of Findings for
-  other packages names as WP10's next. It says what can make each Linux input (the
+  other packages (#629) names as WP10's next. It says what can make each Linux input (the
   `GlobalShortcuts` portal's `Activated`, the tray's dbusmenu `Event`, a later Linux HUD's
   `wl_pointer` click): the user's devices, libei through the `RemoteDesktop` portal with and
   without its restore token, uinput, Xwayland's XTest and any program on the session bus, each
@@ -1437,8 +1437,9 @@ the user's later changes, on 2026-12-13. Still open:
   item into `SetMute(true)` alone, as the owner's `WinShell::start(on_input)` does; the shell
   component (`wp10/shell-linux-component`) still sends no input at all (Findings for other
   packages).
-  The rule's Linux form is proposed since `wp10/device-rule-linux` (Decisions to record, "The
-  device rule on Linux"), and the owner's yes or no to it closes this point but for `ShellHost`.
+  The rule's Linux form is proposed under Decisions to record ("The device rule on Linux",
+  `wp10/device-rule-linux`), and the owner's yes or no to it closes this point but for
+  `ShellHost`.
 - The shell component (`wp10/shell-linux-component`): `eileen-cli` does not start it yet, which
   the amendment #457 to WP2's `wiring.rs` does, once the owner takes it (open, above); it asks for
   the session bus once, at start, so a bus that comes up later waits for the next run; it reads
@@ -2441,9 +2442,10 @@ Eileen sends no synthetic input on Linux yet, so nothing misreads it today. `Lin
     physical input (section 2.6, WP5's, with its Linux backend WP10's) needs a source on Linux
     that tells its own injected events apart, such as passing over the activity that comes
     while it sends, before it rests on this one. The same fact meets the portal's hotkey press:
-    mutter fires a keybinding from a virtual device's key as from a keyboard's, which the
-    proposed record "The device rule on Linux" (Decisions to record) weighs for unmute, approve
-    and deny.
+    mutter 50.7's keybindings ask the key's device nothing that tells a virtual one apart
+    (`src/core/keybindings.c`), so a virtual device's key fires a shortcut as a keyboard's does
+    [inferred], which the proposed record "The device rule on Linux" (Decisions to record) weighs
+    for unmute, approve and deny.
 
 From reading where Linux lags in other packages' neutral crates, on `main` at 37c1f94
 (`wp10/neutral-crate-findings`): seven more, each with what it asks of whom and what holds until
