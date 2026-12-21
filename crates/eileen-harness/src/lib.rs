@@ -63,6 +63,10 @@
 //!   takes the id from its first `system/init` and kills the process there, and
 //!   `run/models.json` counts only for the CLI version it was written under
 //!   (`models::tests`, `eileen-stub-harness::it::models`).
+//! - A session's process enters the run's registry of jobs (`HarnessConfig::jobs`) under the
+//!   session's own key while it lives, so the hook server and the dispatcher take its calls
+//!   and its children's as that session's (`eileen-stub-harness::it::worker`, the session
+//!   that enters the run's jobs under its key).
 //! - A session's endpoints are opened before each spawn with the role `shim_role` gives and the
 //!   grounds `session::session_grounds` builds from the same rules as its files, into a copy of
 //!   its spec; a refused `open` spawns and closes nothing, and `close` follows every
@@ -248,6 +252,7 @@ use eileen_contracts::config::{ApprovalsConfig, McpConfig};
 use eileen_contracts::core_io::EffectFamily;
 use eileen_contracts::jobs::Route;
 use eileen_contracts::ports::{Component, IdleComponent};
+use eileen_supervisor::ipc::Jobs;
 use eileen_trace::Redactor;
 pub use session::endpoints::{EndpointError, SessionEndpoints, SessionGrounds};
 pub use worker::{
@@ -286,6 +291,11 @@ pub struct HarnessConfig {
     /// What the runtime read from the user's machine, from which each session's environment is
     /// built (section 2.12).
     pub host: session::HostEnv,
+    /// The run's registry of jobs, which each session's process enters under its own key
+    /// (`JobKey::Session`) for as long as it lives, so the run's hook server and dispatcher
+    /// know it and its children as that session's (section 3.1, decision D86). `None` for the
+    /// stub drivers and tools that serve no session.
+    pub jobs: Option<Jobs>,
     /// How long a session may take from its spawn to being ready for its job
     /// ([`INIT_DEADLINE`]).
     pub init_deadline: Duration,
@@ -325,6 +335,7 @@ impl Default for HarnessConfig {
             mcp: McpConfig::default(),
             claude_exe: PathBuf::new(),
             host: session::HostEnv::default(),
+            jobs: None,
             init_deadline: INIT_DEADLINE,
             brain: None,
         }

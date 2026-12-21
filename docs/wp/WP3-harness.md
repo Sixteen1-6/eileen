@@ -693,6 +693,15 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   reading a `.git` file and `commondir` when the job starts: for a worktree Eileen makes, once
   the driver makes them (it refuses a worktree spec today), and for a user's checkout that is
   itself a linked worktree or a submodule, once a job's folder can be a repository (#5).
+- `wp3/session-jobs`: `HarnessConfig` gains `jobs`, the run's registry of jobs, which
+  `session_files` puts in `SessionFiles::job` with the session's key (`JobKey::Session`), and the
+  Claude driver starts each session's process with it,
+  so the run's hook server and dispatcher, which check a caller against the registry, take the
+  session's calls and its shim's as the session's own; the entry goes when the process does.
+  `None` (the default) enters nothing, as for the stub drivers and the model probes, which
+  serve no session. The runtime passes the run's registry in `wp2/run-brain`. Test:
+  `eileen-stub-harness::it::worker::a_sessions_process_is_in_the_runs_jobs_under_its_key_while_it_lives`.
+
 ## Surprises
 
 - CLI 2.1.316 writes nothing on stdout, not even `system/init`, until the first user line
