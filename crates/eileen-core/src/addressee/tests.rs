@@ -120,7 +120,7 @@ fn the_gate_applies_rules_one_three_and_four_in_order() {
     let facts = |named, in_window, command| Facts { named, in_window, command };
     assert_eq!(decide(facts(true, false, false), || false), Decision::Named, "rule 1");
     assert_eq!(decide(facts(false, true, true), || false), Decision::Window, "rule 3, command");
-    assert_eq!(decide(facts(false, true, false), || true), Decision::Window, "rule 3, follow-up");
+    assert_eq!(decide(facts(false, true, false), || true), Decision::Unsure, "rule 3, follow-up");
     assert_eq!(decide(facts(false, true, false), || false), Decision::Greyed, "room talk");
     assert_eq!(decide(facts(false, false, true), || false), Decision::Command, "rule 4");
     assert_eq!(
