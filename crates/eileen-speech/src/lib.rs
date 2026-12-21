@@ -3,8 +3,8 @@
 //! check, the embedding model, and the speech pipe to the core. A lib and the `eileen-speech`
 //! binary. WP4 builds it in parts; so far the process (`run`) with its connection (`connect`,
 //! `pipe`), listening (`stages`, `listen`), voice activity (`silero`), the end-of-turn rules
-//! (`turn`), their model (`smart_turn`, `mel`), the model list (`models`), a stand-in (`stub`) and
-//! the joints for slow engines (`lane`, `decoder`, `synth`). The other modules hold a plan only.
+//! (`turn`), their model (`smart_turn`, `mel`), the model list (`models`), a stand-in (`stub`), slow
+//! engines' joints (`lane`, `decoder`, `synth`), the recognizer's `nemo_mel` and `transducer`, plans.
 //!
 //! # Owns
 //!

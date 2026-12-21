@@ -8,7 +8,7 @@
 
 #![expect(dead_code, reason = "the recognizer's thread uses it once it lands")]
 
-use eileen_contracts::speech::AUDIO_FRAME_SAMPLES;
+use eileen_contracts::speech::{AUDIO_FRAME_SAMPLES, LanguageSupport};
 use tokio::sync::oneshot;
 
 use crate::listen::Heard;
@@ -49,6 +49,8 @@ pub(crate) trait Decoder: Send + 'static {
     ) -> Result<Flushed, DecodeError>;
     /// The words so far, and how sure they are.
     fn heard(&self, state: &Self::State) -> Heard;
+    /// The languages the engine hears, which each source's `Recognizer` passes on.
+    fn languages(&self) -> LanguageSupport;
 }
 
 /// One thing a source sends the recognizer's thread, in the order it happened.

@@ -650,9 +650,9 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     when a turn counts as open for `turn`, are in `FrameHeader`'s comments by
     `amend/speech-through-ort` (decision D98). No field, type or byte changed.
   - **For the parts that follow.** Each later module is in `lib.rs` as a file that holds its plan
-    only (`outbox`, `asr`, `nemo_mel`, `transducer`, `nemotron`, `speaking`, `voice`, `kokoro`,
-    `phonemes`, `engines`), so none of them edits `lib.rs`. `lane`, `decoder` and `synth` each
-    expect `dead_code` at their top, and the part that first uses one takes that line out.
+    only (`outbox`, `asr`, `nemotron`, `speaking`, `voice`, `kokoro`, `phonemes`, `engines`), so
+    none of them edits `lib.rs`. `lane`, `decoder` and `synth` each expect `dead_code` at their
+    top, and the part that first uses one takes that line out.
   - **Evidence.** `pipe::tests::engines` (paused time, one of them with a real thread inside a
     real call that hangs), `stages::tests::deaf` (voice activity that breaks in a full replay and
     at each point of live speech, over a real connection), `lane::tests`, `synth::tests`, and new

@@ -103,7 +103,8 @@ pub(crate) struct Partial {
 pub(crate) enum Final {
     Ready(Heard),
     /// Dropping it tells the recognizer that nobody waits any more. One that closes without an
-    /// answer is a recognizer that heard nothing.
+    /// answer has no words to give: the turn was lost, or the recognizer's thread is gone, which
+    /// [`Stages::fit`](crate::pipe::Stages::fit) then has to say.
     #[cfg_attr(not(test), expect(dead_code, reason = "a recognizer's thread answers so"))]
     Awaited(oneshot::Receiver<Heard>),
 }

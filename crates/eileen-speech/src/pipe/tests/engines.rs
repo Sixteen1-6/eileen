@@ -400,3 +400,23 @@ async fn a_pump_that_says_failing_ends_the_connection_at_once() {
     .await;
     assert_eq!((ended, lasted), (failed(), Duration::from_millis(300)));
 }
+
+#[tokio::test(start_paused = true)]
+async fn what_an_engine_that_is_gone_left_behind_never_reaches_the_core() {
+    let mut stages = Hands::default();
+    let hands = stages.clone();
+    let (ended, lasted) = run(4096, &mut stages, |mut core| async move {
+        core.hello().await;
+        sleep(Duration::from_millis(300)).await;
+        // The recognizer's thread died: the pump finds its answer closed, takes that for a turn
+        // without words, and sends its end.
+        *hands.unfit.borrow_mut() = Some(failing());
+        hands.to_send.borrow_mut().push(Some(4));
+        hands.bell.ring();
+        let mut left = core.unread;
+        core.pipe.read_to_end(&mut left).await.unwrap();
+        assert!(left.is_empty(), "the next process has to hear that turn again");
+    })
+    .await;
+    assert_eq!((ended, lasted), (failed(), Duration::from_millis(300)));
+}

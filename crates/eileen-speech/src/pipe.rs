@@ -318,8 +318,8 @@ pub(crate) trait Stages {
     /// read.
     fn pump(&mut self, replies: &mut Replies<'_>) -> Result<(), Unfit>;
     /// Whether the engines still work. [`serve`] asks on its own clock, once a second, so that an
-    /// engine that hangs is noticed though it never rings; and after each audio frame, before a
-    /// `Pong` or an event lets the core drop audio that an engine only failed on.
+    /// engine that hangs is noticed though it never rings; and after each audio frame and each
+    /// pump, before a `Pong` or an event lets the core drop audio that an engine only failed on.
     fn fit(&self) -> Result<(), Unfit>;
 }
 
@@ -408,7 +408,10 @@ where
         if rang {
             pumped = true;
             let said = stages.pump(&mut Replies { seq: end.heard(), out: &mut out });
-            said.or_else(|unfit| end.judge(Err(unfit)))?;
+            // Asked before what was said can leave: the end of a turn whose engine failed would let
+            // the core drop audio that the next process has to hear. That the engines are well now
+            // does not free the `Pong`s of a stuck one; the next tick does.
+            said.and_then(|()| stages.fit()).or_else(|unfit| end.judge(Err(unfit)))?;
         }
         if !unread.is_empty() && out.len() <= WAITING_MAX {
             let bytes = buf.get(unread.clone()).unwrap_or_default();

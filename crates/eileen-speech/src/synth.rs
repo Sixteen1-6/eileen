@@ -14,6 +14,8 @@ use std::time::Duration;
 use eileen_contracts::speech::LanguageSupport;
 use eileen_rt::channel::{Receiver, Sender, bounded};
 
+use crate::lane::Beat;
+
 /// The runs of sound one clause may have; it is cut off after them.
 const RUNS_MAX: usize = 32;
 
@@ -28,15 +30,15 @@ pub(crate) enum SynthError {
 
 /// A voice engine. Its calls take as long as the model does, so they run on its thread.
 pub(crate) trait Synth: Send + 'static {
-    /// Speaks `clause` in `voice`: 24 kHz mono, in order, one run of the model at a time, each of
-    /// at most `ids_max` phoneme ids. `sink` takes a run's sound and whether it is the last, and
-    /// says whether anyone wants more. A clause that `stop` or `sink` cut short is no failure,
-    /// also when the model reports the run it had to abandon as one.
+    /// Speaks `clause`: 24 kHz mono, in order, one run of the model at a time. `sink` takes a
+    /// run's sound and whether it is the last, and says whether anyone wants more. A clause that
+    /// `stop` or `sink` cut short is no failure, also when the model reports the run it had to
+    /// abandon as one. Each run is one [`Beat::call`] of `beat`, made here and not around `say`: a
+    /// long clause is many runs, each within the limit, and only the engine knows where one ends.
     fn say(
         &mut self,
-        clause: &str,
-        voice: &str,
-        ids_max: usize,
+        clause: &Clause,
+        beat: &Beat,
         stop: &Stop,
         sink: &mut dyn FnMut(Vec<i16>, bool) -> bool,
     ) -> Result<(), SynthError>;
@@ -46,12 +48,17 @@ pub(crate) trait Synth: Send + 'static {
     fn measured_cost(&self) -> Option<Duration>;
 }
 
+/// What to say, and how.
+pub(crate) struct Clause {
+    pub(crate) text: String,
+    pub(crate) voice: String,
+    /// The longest run of the model in phoneme ids, from [`run_ids`].
+    pub(crate) ids_max: usize,
+}
+
 /// One clause for the voice's thread.
 pub(crate) struct Say {
-    pub(crate) clause: String,
-    pub(crate) voice: String,
-    /// The longest run of the model, from [`run_ids`].
-    pub(crate) ids_max: usize,
+    pub(crate) clause: Clause,
     pub(crate) stop: Stop,
     /// Where the sound goes.
     pub(crate) out: Pieces,
@@ -59,7 +66,11 @@ pub(crate) struct Say {
 
 /// The voice's thread's end of one clause's own channel, which has a place for every run of
 /// [`RUNS_MAX`] and one for the end: nothing is said after a clause that never ends, so no sound
-/// takes that place. Nothing here waits, and dropping the receiver takes the clause back.
+/// takes that place. Nothing here waits.
+///
+/// [`Stop::stop`] takes a clause back, not dropping the receiver: the next `Say` has to wait for
+/// this one's [`Piece::End`], so whoever takes it back reads on and throws away what comes. A
+/// receiver is dropped only when the process ends.
 pub(crate) struct Pieces {
     out: Sender<Piece>,
     runs: usize,
@@ -73,13 +84,17 @@ impl Pieces {
     }
 
     /// Sends one run's sound, and says whether anyone wants more, as [`Synth::say`]'s `sink` does.
+    /// The last run there is a place for goes out as the clause's last, whatever was to follow.
     pub(crate) fn sound(&mut self, samples: Vec<i16>, last: bool) -> bool {
         if self.runs == RUNS_MAX {
-            tracing::warn!(runs = RUNS_MAX, "a clause goes on for too long and is cut off");
             return false;
         }
         self.runs += 1;
-        self.out.try_send(Piece::Sound { samples, last }).is_ok()
+        let cut = self.runs == RUNS_MAX && !last;
+        if cut {
+            tracing::warn!(runs = RUNS_MAX, "a clause goes on for too long and is cut off");
+        }
+        self.out.try_send(Piece::Sound { samples, last: last || cut }).is_ok() && !cut
     }
 
     /// Ends the clause.
@@ -99,7 +114,10 @@ pub(crate) enum Piece {
         /// word that the clause is done, and need not keep back that of any run before it.
         last: bool,
     },
-    /// The clause is over. A channel that closes without one is a thread that died.
+    /// The clause is over. A channel that closes without one is a thread that died. A clause that
+    /// was stopped, or whose model failed in a later run, ends with no sound marked `last`: all of
+    /// it may have played by then, so whoever kept no end back sends a little silence of the clause
+    /// before the word that it is done, or the core may never see the reply end.
     End(Result<(), SynthError>),
 }
 
@@ -242,8 +260,9 @@ mod tests {
         let taken = (0..40).map(|run| out.sound(vec![run], false)).filter(|&more| more).count();
         out.end(Ok(()));
         let got: Vec<Piece> = std::iter::from_fn(|| pieces.try_recv().ok()).collect();
-        assert_eq!((taken, got.len()), (32, 33));
-        assert_eq!(got[31], Piece::Sound { samples: vec![31], last: false });
+        assert_eq!((taken, got.len()), (31, 33), "no run is made only to be thrown away");
+        assert_eq!(got[30], Piece::Sound { samples: vec![30], last: false });
+        assert_eq!(got[31], Piece::Sound { samples: vec![31], last: true });
         assert_eq!(got[32], Piece::End(Ok(())));
     }
 
