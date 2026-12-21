@@ -10,7 +10,9 @@
 //! monitor for `watch_input`'s physical activity (`shell_activity`), with the mutes it hands
 //! the core (`shell_inputs`), and the shell component there, driven as the runtime drives it,
 //! and with the real core behind `eileen-runtime`'s driver (`core_mute`, on the stand-in ports
-//! of `tests/common/`); the `ShellHost`, `SystemMemory`, `MachineProbe`, `PathProbe` and
+//! of `tests/common/`), and inside `eileen run` itself, as the Linux arm of `eileen-cli`'s wiring
+//! composes it, in this binary run again and stopped at SIGINT (`run_stop`, beside the same
+//! test's desktop lane form); the `ShellHost`, `SystemMemory`, `MachineProbe`, `PathProbe` and
 //! `MachineIdentity` suites of `tests/conformance/` on the fakes and the Linux backends, the
 //! last on `eileen-platform`'s `FileMachineIdentity`, the `SecretStore` suite on its fake alone,
 //! and this machine's own id, read only (`conformance`, `live`); `MachineProbe` through
@@ -56,6 +58,8 @@ mod memory;
 mod notifications;
 #[cfg(test)]
 mod paths;
+#[cfg(test)]
+mod run_stop;
 #[cfg(test)]
 mod session_lock;
 #[cfg(test)]
