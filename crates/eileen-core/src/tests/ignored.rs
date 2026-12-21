@@ -20,7 +20,12 @@ const MARK: &str = "[addressee: unsure]";
 
 /// A core whose conversation window has just opened, after it told the time.
 fn talking() -> Harness {
-    let mut h = Harness::with(CoreConfig::default(), vec!["and streams", "and lakes"]);
+    talking_about("and lakes")
+}
+
+/// The same, where `words` are a follow-up too.
+fn talking_about(words: &'static str) -> Harness {
+    let mut h = Harness::with(CoreConfig::default(), vec!["and streams", words]);
     let speak = spoken(&h.say("Eileen, what time is it?"))[0].0;
     h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause: 0, chars: 13, samples: 1_000 }));
     h.step(Input::Playback(PlaybackEvent::Drained { speak }));
@@ -63,6 +68,30 @@ fn failed(turn: TurnId) -> Input {
     })
 }
 
+/// How a brain turn ends: it fails, the brain's process exits, or it is done.
+const ENDS: [fn(TurnId) -> Input; 3] = [failed, |_| exited(), done];
+
+/// The brain answers "and streams" with `reply`, whole or `split` into characters, until `end`:
+/// the turn, and what came of it since it was sent.
+fn replied(
+    h: &mut Harness,
+    reply: &str,
+    split: bool,
+    end: fn(TurnId) -> Input,
+) -> (TurnId, Vec<Effect>) {
+    let turn = ask_brain(h, "and streams");
+    let mut effects = Vec::new();
+    if split {
+        for c in reply.chars() {
+            effects.extend(h.step(delta(turn, &c.to_string())));
+        }
+    } else {
+        effects.extend(h.step(delta(turn, reply)));
+    }
+    effects.extend(h.step(end(turn)));
+    (turn, effects)
+}
+
 #[test]
 fn only_a_turn_the_gate_passed_on_a_score_is_marked_unsure() {
     let mut h = talking();
@@ -100,6 +129,8 @@ fn an_ignored_turn_is_never_spoken_shown_or_known_and_its_words_are_greyed() {
         "Not for me. `---ignore---`",
         "Not for me ---ignore---",
         "Not for me.\n```\n---ignore---\n```",
+        "Not for me. ---IGNORE---",
+        "**---Ignore---**",
         "---ignore--- That was not for me.",
         "I answer only ---ignore--- and stay quiet.",
         "Not me.\n---\n---ignore---\nSo a b c d e f g h i j k l m n o p q r s t u v w x y z then on.",
@@ -107,16 +138,7 @@ fn an_ignored_turn_is_never_spoken_shown_or_known_and_its_words_are_greyed() {
     ] {
         for split in [false, true] {
             let mut h = talking();
-            let turn = ask_brain(&mut h, "and streams");
-            let mut effects = Vec::new();
-            if split {
-                for c in reply.chars() {
-                    effects.extend(h.step(delta(turn, &c.to_string())));
-                }
-            } else {
-                effects.extend(h.step(delta(turn, reply)));
-            }
-            effects.extend(h.step(done(turn)));
+            let (turn, effects) = replied(&mut h, reply, split, done);
             assert!(spoken(&effects).is_empty(), "{reply:?} {split}: {effects:?}");
             assert!(heard(&effects).is_empty(), "{reply:?} {split}: {effects:?}");
             assert!(ignored(&effects), "{reply:?} {split}: {effects:?}");
@@ -151,40 +173,73 @@ fn the_marker_counts_the_moment_it_is_complete() {
     }
 }
 
-/// A failure says nothing about whom the words were for.
+/// The brain was about to ignore it, so what came before is no answer.
 #[test]
-fn an_unsure_turn_with_no_answer_is_not_ignored_and_a_failure_is_apologised_for() {
-    let end: [fn(TurnId) -> Input; 3] = [failed, |_| exited(), done];
-    for (which, end) in end.into_iter().enumerate() {
-        let mut h = talking();
-        let turn = ask_brain(&mut h, "and streams");
-        let effects = h.step(end(turn));
-        let said: Vec<_> = spoken(&effects).into_iter().flat_map(|(_, clauses)| clauses).collect();
-        let sorry = ["Sorry, I could not get an answer to that."];
-        assert_eq!(said, if which < 2 { &sorry[..] } else { &[] }, "{which}, as a sure turn");
-        assert!(!ignored(&effects) && heard(&effects).is_empty(), "{which}: {effects:?}");
-        let reasons = events(&effects).into_iter().filter_map(|e| {
-            if let BusEvent::TurnRouted { reason, .. } = e { Some(reason.as_str()) } else { None }
-        });
-        assert_eq!(reasons.collect::<Vec<_>>(), ["no_answer"], "{which}");
-        // A failure is said. Otherwise the words show, or the turn would leave no trace.
-        assert_eq!(greyed(&h).is_some(), which == 2, "{which}");
+fn a_reply_cut_off_inside_the_marker_is_ignored() {
+    for reply in [
+        "---ign",
+        "`---ign",
+        "\u{201c}---ignore--",
+        "```\n---i",
+        "Not for me. ---ign",
+        "Not for me. ---ignore--",
+        "Not for me.\n---Ignore--",
+    ] {
+        for end in ENDS {
+            let mut h = talking();
+            let (turn, effects) = replied(&mut h, reply, true, end);
+            assert!(ignored(&effects) && heard(&effects).is_empty(), "{reply:?}: {effects:?}");
+            assert!(spoken(&effects).is_empty(), "{reply:?}: {effects:?}");
+            assert_eq!(greyed(&h), Some((turn, "and streams")), "{reply:?}");
+        }
     }
 }
 
-/// The text after a Markdown rule is neither spoken nor shown, and a refused request says nothing.
+/// Punctuation, an empty screen part and the text after a Markdown rule say nothing, and neither
+/// does a failure, about whom the words were for: they show, or the turn would leave no trace.
 #[test]
-fn an_unsure_turn_that_says_nothing_shows_its_words_greyed() {
+fn an_unsure_turn_with_no_answer_is_not_ignored_and_its_words_are_greyed() {
     let long = format!("---\n{}", "word ".repeat(40));
-    for reply in ["---\nText", long.as_str()] {
-        let mut h = talking();
-        let turn = ask_brain(&mut h, "and streams");
-        let mut effects = h.step(delta(turn, reply));
-        effects.extend(h.step(done(turn)));
-        assert!(heard(&effects).is_empty() && spoken(&effects).is_empty(), "{effects:?}");
-        assert_eq!(greyed(&h), Some((turn, "and streams")), "{reply:?}");
+    for reply in [
+        "",
+        "...",
+        "\u{2026}",
+        "(",
+        "```\n",
+        "\u{201c}---",
+        "---\nText",
+        &long,
+        "---hud---",
+        "```\n---hud---\n",
+        "---hud---\n---\n",
+    ] {
+        for (which, end) in ENDS.into_iter().enumerate() {
+            for split in [false, true] {
+                let mut h = talking();
+                let (turn, effects) = replied(&mut h, reply, split, end);
+                let said: Vec<_> =
+                    spoken(&effects).into_iter().flat_map(|(_, clauses)| clauses).collect();
+                let sorry = ["Sorry, I could not get an answer to that."];
+                let expected = if which < 2 { &sorry[..] } else { &[] };
+                assert_eq!(said, expected, "{reply:?} {which}: as a sure turn");
+                assert!(heard(&effects).is_empty(), "{reply:?} {which}: {effects:?}");
+                let reasons = events(&effects).into_iter().filter_map(|e| {
+                    if let BusEvent::TurnRouted { reason, .. } = e {
+                        Some(reason.as_str())
+                    } else {
+                        None
+                    }
+                });
+                assert_eq!(reasons.collect::<Vec<_>>(), ["no_answer"], "{reply:?} {which}");
+                assert_eq!(greyed(&h), Some((turn, "and streams")), "{reply:?} {which}");
+                assert!(h.hud.as_ref().unwrap().panel.is_none(), "{reply:?} {which}");
+            }
+        }
     }
+}
 
+#[test]
+fn an_unsure_turn_whose_request_was_refused_shows_its_words_greyed() {
     let mut h = talking();
     let turn = ask_brain(&mut h, "and streams");
     let refused = control(turn, json!({ "job": { "name": "it" }, "action": "cancel" }));
@@ -225,6 +280,26 @@ fn a_turn_that_acted_can_not_be_ignored_after() {
     }
 }
 
+/// Sent again with the next words, its request would start the job a second time.
+#[test]
+fn a_turn_that_acted_is_not_asked_again_with_the_next_words() {
+    for first in ["Eileen, make the hello file", "and streams"] {
+        for (next, mark) in [("and lakes", MARK), ("Eileen, and a readme", "")] {
+            let mut h = talking();
+            let turn = ask_brain(&mut h, first);
+            assert!(!tool_reply(&h.step(dispatch(turn))).unwrap().0, "{first}: accepted");
+            let (turn, message) = brain_turn(&h.say(next)).unwrap();
+            let sent = format!("[heard] {next}\n        {mark}");
+            assert!(message.ends_with(sent.trim_end()), "{first}: {message}");
+            let mut effects = h.step(delta(turn, "---ignore---"));
+            effects.extend(h.step(done(turn)));
+            let unsure = !mark.is_empty();
+            assert_eq!(spoken(&effects).is_empty(), unsure, "{first}: {effects:?}");
+            assert_eq!(greyed(&h), unsure.then_some((turn, next)), "{first}");
+        }
+    }
+}
+
 /// The brain that was told to ignore, and then failed, still said so.
 #[test]
 fn an_ignored_turn_that_fails_gets_no_apology() {
@@ -251,7 +326,18 @@ fn a_sure_turn_can_not_be_ignored() {
     let left = "I answer only and stay quiet.";
     assert_eq!(say(&mut h, "what do you say to others", text), left, "it is left out");
     let sorry = "Sorry, I could not get an answer to that.";
-    for alone in ["---ignore---", "**---ignore---**.", "\u{201c}---ignore---\u{201d}\n"] {
+    for alone in [
+        "---ignore---",
+        "**---ignore---**.",
+        "\u{201c}---ignore---\u{201d}\n",
+        "(---ignore---)",
+        "[---ignore---]",
+        "---ignore---!",
+        "- ---ignore---",
+        "> ---ignore---",
+        "---ignore---,",
+        "(---ign",
+    ] {
         assert_eq!(say(&mut talking(), "tell me about streams", alone), sorry, "{alone:?}");
     }
     let more = "---ignore---\nThey feed rivers.";
@@ -516,6 +602,21 @@ fn merged_unsure_words_are_greyed_and_run_whole() {
     let turn = brain_turn(&h.say("and lakes")).unwrap().0;
     h.step(delta(turn, "They feed them."));
     assert_eq!(heard(&h.step(done(turn))), ["and lakes"], "each turn is heard as its own");
+}
+
+/// The HUD's pipe has room for only so much of them.
+#[test]
+fn long_greyed_words_are_cut_on_the_hud_and_a_click_runs_them_whole() {
+    let words = ["and \"streams\""; 200].join(" ");
+    let mut h = talking_about(words.replace('"', "").leak());
+    let turn = ask_brain(&mut h, &words);
+    h.step(delta(turn, "---ignore---"));
+    let (_, shown) = greyed(&h).unwrap();
+    assert!(words.starts_with(shown.strip_suffix(" ...").unwrap()), "{shown}");
+    assert!(serde_json::to_string(shown).unwrap().len() <= 1_024 + 2, "with its quotes: {shown}");
+    let click = UserInput::Hud { input: HudInput::RunHeardLine { turn }, physical: true };
+    let message = brain_turn(&h.step(Input::User(click))).unwrap().1;
+    assert!(message.ends_with(&format!("[heard] {words}")), "{message}");
 }
 
 #[test]

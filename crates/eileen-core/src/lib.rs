@@ -49,7 +49,9 @@
 //!   its `Heard` waits until the brain answers or acts. Only there does `---ignore---`, never
 //!   spoken on any turn, say that the words were not for Eileen: nothing is shown, no job starts,
 //!   the window and the topic stay as they were, and the words show greyed on the HUD for 30 s,
-//!   where the user's own click runs them. Words a command cut off unanswered show the same way.
+//!   where the user's own click runs them. A marker that comes after the answer began only stops
+//!   it: the window and the topic have moved. The words of an unsure turn that ended, failed or
+//!   was cut off by a command with nothing said show the same way.
 //! - Barge-in ducks at the first window, pauses at the third consecutive one and resolves within
 //!   600 ms of the pause (invariant 2); the brain is told exactly the heard prefix (invariant 3).
 //! - Mute and calls silence speech and earcons (invariant 9). During a call only speech that

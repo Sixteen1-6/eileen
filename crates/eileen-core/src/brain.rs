@@ -147,9 +147,10 @@ impl Core {
     }
 
     /// Sends `turn` to the primary brain, with the depth the user's words set, if any. A turn
-    /// still in flight is interrupted, and when it had not answered yet and kept its transcript
-    /// the new turn holds both utterances, with the weaker authority, either one's depth, the
-    /// job the first utterance referred to, and the newer one's cancel source if both had one.
+    /// still in flight is interrupted, and when it had not answered or acted yet and kept its
+    /// transcript the new turn holds both utterances, with the weaker authority, either one's
+    /// depth, the job the first utterance referred to, and the newer one's cancel source if both
+    /// had one. A turn that acted is not sent again, since its request could start its job twice.
     /// It is marked unsure only when every utterance in it was, since an ignored reply would
     /// drop the request that was surely for Eileen; unsure words that join one stay off the bus.
     pub(crate) fn send_brain_turn(
@@ -162,7 +163,11 @@ impl Core {
         let unanswered = self
             .interrupt_reply(cx)
             .filter(|old| old.speak.is_none() && !old.on_hud && !old.on_panel)
-            .filter(|old| old.addressee != Addressee::NotEileen);
+            .filter(|old| match old.addressee {
+                Addressee::Unsure { .. } => true,
+                Addressee::Sure { acted } | Addressee::Taken { acted } => !acted,
+                Addressee::NotEileen => false,
+            });
         // `Ambient` orders after `Addressed`, so the larger is the weaker. A part whose source
         // cannot cancel keeps the merged turn from cancelling, as the weaker authority wins.
         let mut known = text.to_owned();
@@ -366,7 +371,7 @@ impl Core {
             self.reply(cx, clauses, true);
             self.show_screen(cx, true);
         }
-        self.unsure_unanswered(cx, !is_error);
+        self.unsure_unanswered(cx);
         self.timers.cancel(cx, TimerKind::Panel);
         let (answered, refused) = self.brain.live.as_ref().map_or((false, false), |live| {
             let idle = live.addressee == (Addressee::Sure { acted: false });

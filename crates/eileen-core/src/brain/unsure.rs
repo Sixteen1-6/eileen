@@ -6,22 +6,25 @@
 //! marker aloud. On any other turn, and once the brain acted on a job, it is only left out.
 //!
 //! An unsure turn's reply is kept back until it is clearly an answer: its first sentence is over
-//! and more follows, it has a part for the screen, the core accepts a job request from it, it
-//! ended with something to say, or [`HELD_MAX_WORDS`] words came with none of these. Only then
-//! do its words reach the bus, the conversation window and the topic, and the reply is spoken.
-//! Waiting for one sentence, not the first clause, catches a model that explains itself before
+//! and more follows, its part for the screen says something, the core accepts a job request from
+//! it, it ended with something to say, or [`HELD_MAX_WORDS`] words came with none of these.
+//! Punctuation alone, such as "..." or a code fence, says nothing. Only then do its words reach
+//! the bus, the conversation window and the topic, and the reply is spoken. Waiting for one
+//! sentence, not the first clause, catches a model that explains itself in one sentence before
 //! the marker, and costs a real follow-up only the time the brain takes to write that sentence.
+//! Once a second sentence began, the words are known, and only the speech stops.
 //!
-//! A turn the brain ignored was not for Eileen: nothing is spoken, and its words show greyed.
-//! When the marker comes after the answer began, the reply stops there: speech is cut and its
-//! line on the HUD taken back. Words already on the bus stay there, so no `Ignored` route
-//! follows them.
+//! A turn the brain ignored was not for Eileen: nothing is spoken, and its words show greyed. A
+//! reply cut off inside the marker is ignored too. When the marker comes after the answer began,
+//! the reply stops there: speech is cut and its line on the HUD taken back. Words already on the
+//! bus stay there, so no `Ignored` route follows them, and the window and the topic stay moved.
+//! What a mute had cut from that answer can still be asked for with "go on".
 //!
 //! What ends or replaces an unsure turn before that, and what becomes of its words, which stay
 //! off the bus:
-//! - The brain ends it with nothing said: greyed, so that a click can run them.
-//! - It fails, or the brain's process exits: apologised for as on any turn. Text kept back is
-//!   spoken instead, and the words are then known.
+//! - It ends or fails, or the brain's process exits, with nothing said: greyed, so that a click
+//!   can run them. A failure is apologised for too, as on any turn. Text kept back is spoken
+//!   instead, and the words are then known.
 //! - A command stops it, sent or not (`drop_reply`: the time, stop, cancel, mute, "go on" with
 //!   something to play, one not built yet): greyed, even with a whole answer kept back.
 //! - A new turn for the brain, sent or not, takes them on: both are asked as one.
@@ -33,12 +36,14 @@
 //!
 //! So one unsure turn can publish two `TurnRouted`: `Brain` with `addressee_unsure` when it is
 //! sent, and then `Ignored` with `not_for_eileen`, or `Brain` with `no_answer` for the first
-//! three above when nothing was said. The later one holds. A turn that was taken, or taken on by
+//! two above when nothing was said. The later one holds. A turn that was taken, or taken on by
 //! the next, publishes only the first.
 //!
 //! Accepted: unsure words merged into a turn with words surely for Eileen are not marked, since
 //! an ignored reply would lose the sure request. So room talk can ride along with a request; its
-//! words then stay off the bus and out of a job's row (`Live::known`).
+//! words then stay off the bus and out of a job's row (`Live::known`). It never rides with a
+//! request the brain acted on: that one is not sent again, or its job could start twice, so the
+//! new words go out alone, marked when unsure.
 
 use eileen_contracts::bus::{BusEvent, TurnRoute};
 use eileen_contracts::ids::{MonoTime, Personal, TurnId};
@@ -57,7 +62,7 @@ const HELD_MAX_WORDS: usize = 30;
 pub(super) enum Addressee {
     /// Eileen: the gate was sure. Whether the brain asked for a job, or to change one.
     Sure { acted: bool },
-    /// The brain was asked and has not said yet: the reply's clauses so far.
+    /// The brain was asked and has not said yet: the reply's clauses so far that say something.
     Unsure { held: Vec<String> },
     /// Eileen: the brain was asked, and answered or acted. Whether it acted, as above.
     Taken { acted: bool },
@@ -70,8 +75,7 @@ pub(super) enum Addressee {
 /// too many words to wait any longer. Not while the text ends in what may be the marker.
 fn is_answer(clauses: &[String], cutter: &Cutter) -> bool {
     let first = clauses.iter().position(|clause| clause.ends_with(['.', '!', '?']));
-    let says = |text: &str| text.contains(char::is_alphanumeric);
-    let more = |at| clauses.iter().skip(at + 1).any(|c| says(c)) || says(cutter.pending());
+    let more = |at| at + 1 < clauses.len() || cutter.pending().contains(char::is_alphanumeric);
     let words = clauses.iter().flat_map(|clause| clause.split_whitespace()).count();
     let long = !clauses.is_empty() && words + cutter.pending_words() >= HELD_MAX_WORDS;
     !cutter.may_be_ignored() && (long || first.is_some_and(more))
@@ -88,8 +92,8 @@ impl Live {
 }
 
 impl Core {
-    /// The clauses to speak now that `clauses` came, or `None` while the reply is kept back or
-    /// once the turn was not for Eileen. `done` when the turn ended.
+    /// The clauses to speak now that `clauses` came, or `None` while the reply is kept back, when
+    /// it ended with nothing said and once the turn was not for Eileen. `done` when the turn ended.
     pub(super) fn for_eileen(
         &mut self,
         cx: &mut Cx<'_>,
@@ -106,11 +110,11 @@ impl Core {
             }
             Addressee::Sure { .. } | Addressee::Taken { .. } => Some(clauses),
             Addressee::Unsure { held } => {
-                held.extend(clauses);
-                if cutter.has_screen() || is_answer(held, cutter) || (done && !held.is_empty()) {
-                    return Some(self.brain_took(cx));
-                }
-                done.then(Vec::new)
+                // Punctuation alone, such as a code fence or "...", answers nothing.
+                held.extend(clauses.into_iter().filter(|c| c.contains(char::is_alphanumeric)));
+                let answer =
+                    cutter.has_screen() || is_answer(held, cutter) || (done && !held.is_empty());
+                answer.then(|| self.brain_took(cx))
             }
         }
     }
@@ -118,13 +122,13 @@ impl Core {
     /// Stops the reply in flight, or the turn waiting to be sent, for something that takes
     /// nothing on from it.
     pub(crate) fn drop_reply(&mut self, cx: &mut Cx<'_>) {
-        self.unsure_unanswered(cx, true);
+        self.unsure_unanswered(cx);
         drop(self.interrupt_reply(cx));
     }
 
-    /// The newest turn is over. Still unsure, it got no answer: its words stay off the bus, and
-    /// show greyed (`grey`) unless it failed, which is apologised for.
-    pub(super) fn unsure_unanswered(&mut self, cx: &mut Cx<'_>, grey: bool) {
+    /// The newest turn is over. Still unsure, it got no answer: its words stay off the bus and
+    /// show greyed.
+    pub(super) fn unsure_unanswered(&mut self, cx: &mut Cx<'_>) {
         let live = match &mut self.after_stop {
             Some(AfterStop::Brain(waiting)) => Some(waiting.as_mut()),
             _ => self.brain.live.as_mut(),
@@ -133,9 +137,7 @@ impl Core {
         let Some(live) = unsure else { return };
         let (turn, words) = (live.turn, live.take_words());
         self.unsure_routed(cx, turn, TurnRoute::Brain, "no_answer");
-        if grey {
-            self.grey_words(cx, turn, words);
-        }
+        self.grey_words(cx, turn, words);
     }
 
     /// The brain acts on a job for the turn in flight: the core has accepted its request and is

@@ -2,8 +2,9 @@
 //! and section 2.3, "Turn output"): a first clause of three to six words, so speech starts
 //! early, then whole clauses. A line starting with `---` ends the spoken part. What follows
 //! `---hud---` is for the screen, kept up to [`SCREEN_MAX`] and given out a whole line at a
-//! time, so a half-written table row is never shown. `---ignore---` before that part is never
-//! spoken, wherever it stands: it is taken out and noted, for `brain::unsure` to honour.
+//! time, so a half-written table row is never shown. `---ignore---` before that part, in capitals
+//! too, is never spoken, wherever it stands: it is taken out and noted, for `brain::unsure` to
+//! honour.
 
 /// Words after which the first clause is cut even with no punctuation.
 const FIRST_MAX_WORDS: usize = 6;
@@ -17,7 +18,7 @@ const LATER_MAX_WORDS: usize = 30;
 const MAX_BUFFER: usize = 4_096;
 /// The marker line that starts the part for the screen.
 const HUD_MARKER: &str = "---hud---";
-/// The answer that says the utterance was not for Eileen: nothing of it is shown.
+/// The answer that says the utterance was not for Eileen. It is never spoken itself.
 const IGNORE_MARKER: &str = "---ignore---";
 /// What the brain may put around the ignore marker, and is not spoken once that is taken out.
 const AROUND: [char; 10] =
@@ -74,7 +75,8 @@ impl Cutter {
         clauses
     }
 
-    /// `text` as a clause, if it says something: what stood around an ignore marker does not.
+    /// `text` as a clause, if it says something: what stood around an ignore marker, such as
+    /// quotes or brackets, does not.
     fn clause(&self, text: &str) -> Option<String> {
         let clause = if self.ignored {
             let words =
@@ -83,11 +85,13 @@ impl Cutter {
         } else {
             text.trim().to_owned()
         };
-        (!clause.is_empty()).then_some(clause)
+        clause.contains(|c: char| !self.ignored || c.is_alphanumeric()).then_some(clause)
     }
 
-    /// The text left at the end of the turn, as a last clause.
+    /// The text left at the end of the turn, as a last clause. A reply cut off inside
+    /// `---ignore---`, past the dashes every marker starts with, was being ignored.
     pub(crate) fn finish(&mut self) -> Option<String> {
+        self.ignored |= held(&self.buffer) > "---".len();
         let rest = self.clause(self.pending());
         self.buffer.clear();
         self.finished = true;
@@ -99,8 +103,7 @@ impl Cutter {
     /// `---hud---` line. Another `---` line before the marker, a Markdown rule, ends the speech
     /// but not the screen part after it.
     pub(crate) fn screen(&mut self, all: bool) -> Option<&str> {
-        let at = line_with(&self.tail, HUD_MARKER)?;
-        let part = self.tail.get(at..)?.strip_prefix(HUD_MARKER)?;
+        let part = screen_part(&self.tail)?;
         let end = if all { part.len() } else { part.rfind('\n').map_or(0, |at| at + 1) };
         if end <= self.shown {
             return None;
@@ -120,9 +123,9 @@ impl Cutter {
         held(&self.buffer) + held(&self.tail) > 0
     }
 
-    /// Whether the reply has a screen part.
+    /// Whether the reply has a screen part that says something.
     pub(crate) fn has_screen(&self) -> bool {
-        line_with(&self.tail, HUD_MARKER).is_some()
+        screen_part(&self.tail).is_some_and(|part| part.contains(char::is_alphanumeric))
     }
 
     /// The text not cut into a clause yet, without what may become a marker.
@@ -198,15 +201,21 @@ fn line_with(text: &str, marker: &str) -> Option<usize> {
     None
 }
 
+/// What follows the first line that starts with `---hud---`.
+fn screen_part(text: &str) -> Option<&str> {
+    text.get(line_with(text, HUD_MARKER)? + HUD_MARKER.len()..)
+}
+
 /// Where the first `---ignore---` is; none from the screen part, which may name it.
 fn ignore_marker(text: &str) -> Option<usize> {
-    let at = text.find(IGNORE_MARKER)?;
-    line_with(text.get(..at)?, HUD_MARKER).is_none().then_some(at)
+    let spoken = text.get(..line_with(text, HUD_MARKER).unwrap_or(text.len()))?;
+    spoken.to_ascii_lowercase().find(IGNORE_MARKER)
 }
 
 /// How much of the end of `text` may be the start of `---ignore---`, or of another marker, in
 /// bytes. It waits for what comes next, and is dropped if nothing does.
 fn held(text: &str) -> usize {
+    let text = text.to_ascii_lowercase();
     let starts = |len: &usize| IGNORE_MARKER.get(..*len).is_some_and(|start| text.ends_with(start));
     (1..IGNORE_MARKER.len()).rev().find(starts).unwrap_or(0)
 }
@@ -293,6 +302,8 @@ mod tests {
             ("**---ignore---**.\n", true, ""),
             ("\u{201c}---ignore---.\u{201d}", true, ""),
             ("Not for me `---ignore---`. Yes.", true, "Not for me Yes."),
+            ("Not for me `---Ignore---`. Yes.", true, "Not for me Yes."),
+            ("[---IGNORE---]\n!", true, ""),
             ("---ignore--- 2 + 2 = 4", true, "2 + 2 = 4"),
             // Not the marker, or on the screen.
             ("Well. - and -- too.", false, "Well. - and -- too."),

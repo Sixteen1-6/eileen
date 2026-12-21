@@ -2,7 +2,7 @@
 //! microphone, the line Eileen shows during a call, while speech is down or the microphone is
 //! muted, or when the speech process made no clause of what she was saying, a job notice
 //! during a call, a lookup hint, the deep answer panel, and for 30 s the greyed words
-//! the brain said were not for Eileen. Speech clears only the line. The full core fills the
+//! not taken as meant for Eileen. Speech clears only the line. The full core fills the
 //! rest of `HudState`. The state goes out only when it changed.
 
 use eileen_contracts::config::HudConfig;
@@ -94,7 +94,7 @@ impl Hud {
         self.request.map(|request| request.turn)
     }
 
-    /// Shows `turn`'s words greyed: heard, but not for Eileen.
+    /// Shows `turn`'s words greyed: heard, but not taken as meant for Eileen.
     pub(crate) fn grey(&mut self, turn: TurnId, words: String) {
         self.greyed = Some((turn, words));
     }
