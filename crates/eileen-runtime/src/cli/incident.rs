@@ -45,7 +45,11 @@ pub(super) fn show() -> Result<(), CliError> {
     .map_err(|e| CliError::IncidentOutput(e.kind()))
 }
 
-fn data_dir(var: impl Fn(&'static str) -> Option<OsString>) -> Result<PathBuf, CliError> {
+/// Eileen's data folder: `EILEEN_DATA_DIR`, else `%LOCALAPPDATA%\eileen`, else (off Windows)
+/// the XDG state folder's `eileen`.
+pub(super) fn data_dir(
+    var: impl Fn(&'static str) -> Option<OsString>,
+) -> Result<PathBuf, CliError> {
     let set = |key| var(key).filter(|v| !v.is_empty()).map(PathBuf::from);
     if let Some(dir) = set("EILEEN_DATA_DIR") {
         return Ok(dir);
