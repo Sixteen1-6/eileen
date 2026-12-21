@@ -1,19 +1,24 @@
-//! The Linux zone reader's answer as the core's `LocalTime`, and the reader called on the root's
-//! `etc/localtime`.
+//! The Linux zone reader's answer as the core's `LocalTime`, the reader called on the root's
+//! `etc/localtime`, and the platform's path probe in the servers' parts.
 
 #![cfg(target_os = "linux")]
 
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use eileen_contracts::ids::WallTime;
+use eileen_contracts::ids::{SessionId, WallTime};
 use eileen_core::{LocalOffset, LocalTime};
+use eileen_runtime::cli::Root as RunRoot;
+use eileen_runtime::paths::wide::AT_START;
 use eileen_shell_linux::SysRoot;
 use eileen_shell_linux::zone::{ZoneError, ZoneOffsets};
-use eileen_trace::{names, test_support};
+use eileen_stdx::clock::{Clock, SystemClock};
+use eileen_supervisor::ipc::Jobs;
+use eileen_trace::{Redactor, names, test_support};
 
-use super::{local_time_of, local_time_under};
+use super::{local_time_of, local_time_under, platform, server_parts};
 
 /// A root of one test's own under the temporary folder, removed when the guard drops, a failing
 /// test included.
@@ -75,4 +80,35 @@ fn an_unread_zone_gives_utc_and_says_why() {
     assert_eq!(warnings.len(), 1, "one warning: {:?}", captured.events);
     assert_eq!(warnings[0].level, "WARN");
     assert_eq!(warnings[0].fields["error"].as_str(), Some("/etc/localtime does not exist"));
+}
+
+/// The servers' path probe on Linux is the platform's `LinuxPathProbe`, where it was `NoProbe`,
+/// which answers `Unavailable` for every path: it reads the final path of a folder that exists.
+#[test]
+fn the_servers_probe_reads_a_final_path_on_linux() {
+    let data = Root::new("final-path");
+    let platform = platform(&data.0).unwrap();
+    let redactor = Arc::new(Redactor::new());
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+    let jobs = Jobs::new();
+    let root = RunRoot {
+        data_dir: &data.0,
+        session: SessionId::from_parts(0, 1),
+        redactor: &redactor,
+        clock: &clock,
+        jobs: &jobs,
+    };
+    let etc = data.0.join("etc");
+
+    let parts = server_parts(&root, &platform);
+    let answer = parts.probe.final_path(etc.to_str().unwrap(), AT_START);
+
+    let expected = fs::canonicalize(&etc).unwrap();
+    match answer {
+        Ok(read) => {
+            assert_eq!(read.existing, expected.to_str().unwrap(), "the folder's final path");
+            assert!(read.missing.is_empty(), "every part exists: {:?}", read.missing);
+        }
+        Err(error) => panic!("the platform's probe reads the folder, not NoProbe: {error}"),
+    }
 }

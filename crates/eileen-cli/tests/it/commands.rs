@@ -1,7 +1,7 @@
 //! Every command form of BUILD.md section 3.5 parses, every one not built yet reaches a crate
 //! that says so, and `eileen run` wires every component.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::Path;
 use std::sync::Arc;
@@ -155,9 +155,9 @@ fn an_unknown_command_is_refused() {
 
 #[test]
 fn eileen_run_wires_the_core_and_brings_the_servers_their_parts() {
-    let wired = wiring::core(eileen_harness::unwired());
+    let wired = wiring::core(&platform(), eileen_harness::unwired());
     let names: Vec<&str> = wired.components.iter().map(|component| component.name()).collect();
-    let alone: Vec<&str> = wiring::components(eileen_harness::unwired())
+    let alone: Vec<&str> = wiring::components(&platform(), eileen_harness::unwired())
         .iter()
         .map(|component| component.name())
         .collect();
@@ -173,14 +173,14 @@ fn eileen_run_wires_the_core_and_brings_the_servers_their_parts() {
 
     // The servers themselves are made by the runtime's tests, over pipes of their own.
     with_root(|root| {
-        let parts = wiring::server_parts(root);
+        let parts = wiring::server_parts(root, &platform());
         assert_eq!(parts.owner_pipe, OWNER_PIPE, "one owner's pipe per machine");
     });
 }
 
 #[test]
 fn eileen_run_wires_every_component() {
-    let names = wiring::components(eileen_harness::unwired())
+    let names = wiring::components(&platform(), eileen_harness::unwired())
         .iter()
         .map(|component| component.name())
         .collect::<Vec<_>>();
@@ -202,22 +202,33 @@ fn eileen_run_wires_every_component() {
     });
 }
 
-/// The driver refuses to start a run in which two components claim one family.
+/// The driver refuses to start a run in which two components claim one family. On Linux, where
+/// no HUD runs, the shell claims the HUD's snapshots too, to show the core's mute on its tray.
 #[test]
 fn eileen_run_claims_each_effect_family_once() {
+    let platform = platform();
     let responder = eileen_replay::responder(Path::new("models"));
     for models in [eileen_harness::unwired(), responder] {
-        let mut claimed = BTreeSet::new();
-        for component in wiring::components(models) {
+        let mut claimed = BTreeMap::new();
+        for component in wiring::components(&platform, models) {
+            let name = component.name();
             for family in component.accepts() {
-                let name = component.name();
-                assert!(claimed.insert(*family), "{name} claims {family:?}, already claimed");
+                let first = claimed.insert(*family, name);
+                assert!(first.is_none(), "{name} claims {family:?}, already claimed: {first:?}");
             }
         }
         if cfg!(any(windows, target_os = "linux")) {
-            assert!(claimed.contains(&EffectFamily::Notify), "the shell takes the toasts");
+            assert_eq!(claimed.get(&EffectFamily::Notify), Some(&"shell"), "the toasts");
+        }
+        if cfg!(target_os = "linux") {
+            assert_eq!(claimed.get(&EffectFamily::Hud), Some(&"shell"), "the mute on the tray");
         }
     }
+}
+
+/// The platform of a run over the data folder `data`, as `wire` starts it first.
+fn platform() -> wiring::Platform {
+    wiring::platform(Path::new("data")).unwrap()
 }
 
 /// On Linux the core's local time is what `eileen-shell-linux`'s zone reader reads from
@@ -229,7 +240,7 @@ fn eileen_run_claims_each_effect_family_once() {
 fn eileen_run_gives_the_core_the_linux_zones_offsets() {
     let year = || eileen_stdx::clock::system().wall().date().y;
     let before = year();
-    let local = wiring::core(eileen_harness::unwired()).config.local_time;
+    let local = wiring::core(&platform(), eileen_harness::unwired()).config.local_time;
     let after = year();
     // A year that turned while the core was wired leaves the offsets of either year.
     if local != linux_local_time(before) {
