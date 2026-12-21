@@ -4496,9 +4496,11 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   - Classifying (`crates/eileen-runtime/src/paths.rs`). `Parsed::new` reads every `/` as `\`
     (:264) and splits at `\` (:275-276), and `split_root` knows a drive letter, a volume or
     nothing (:339-352), so `/home/u/job/hello.txt` has `Root::Other` and is unclear (:105). Every
-    scope entry has that root too, so `malformed` (:281-284) holds for each, and
-    `PathScope::problem` (:165-187) makes every path `Unknown`, or tier 3 for an entry of a tier 3
-    list (:34-40), whatever the path.
+    scope entry has that root too, so `malformed` (:281-284) holds for each and
+    `PathScope::problem` (:165-187) finds one; and since Eileen's data folder is always in the
+    scope and never a full path in this grammar, `tier_three` gives every path `EileenData`,
+    tier 3, whatever the path (:34-40, :114-134). Placing refuses first, so the core sees
+    `Unknown`.
   - The session's environment. `eileen-cli` stores its names upper-cased
     (`crates/eileen-cli/src/wiring/endpoints.rs:42-46`), so on Linux two names that differ only
     in case collide and the later wins (:7-9); `expand` looks names up upper-cased (place.rs:287),
