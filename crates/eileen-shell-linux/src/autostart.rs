@@ -210,9 +210,15 @@ fn check_id(id: &str) -> Result<(), AutostartError> {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
     use std::path::{Path, PathBuf};
 
-    use super::{SIGN_IN_ARGUMENTS, autostart_dir_from, entry, exec_value};
+    use eileen_dbus_linux::keyfile::{self, ExecArg};
+    use proptest::prelude::*;
+
+    use super::{ARGUMENT, PROGRAM, SIGN_IN_ARGUMENTS, autostart_dir_from, entry, exec_value};
+    use crate::AutostartError;
 
     #[test]
     fn the_autostart_folder_follows_the_xdg_rules() {
@@ -283,5 +289,84 @@ mod tests {
             "\"/usr/bin/eileen\" \"run\" \"a b\" \"\\\\$c\"",
             "each argument quoted on its own, a space between them"
         );
+    }
+
+    /// A word: most often one the entry takes, with what its quoting must carry (a double quote,
+    /// a space, characters the specification reserves, a `~` that does not lead, characters
+    /// beyond ASCII), sometimes one with a character the Traps refuse, sometimes any text.
+    fn word() -> impl Strategy<Value = String> {
+        prop_oneof![
+            6 => "[a/ \"'~;#&|<>*?()=\u{e9}\u{a0}\u{2028}]{0,8}",
+            2 => "[a/ \"~%$`\\\\\\t\\n\\r\\x00\\x7f\\x{85}]{0,4}",
+            1 => any::<String>(),
+        ]
+    }
+
+    /// A program path: most often absolute, sometimes relative, sometimes bytes that need not be
+    /// UTF-8.
+    fn program() -> impl Strategy<Value = PathBuf> {
+        prop_oneof![
+            8 => word().prop_map(|word| PathBuf::from(format!("/{word}"))),
+            1 => word().prop_map(PathBuf::from),
+            1 => prop::collection::vec(any::<u8>(), 0..8).prop_map(|bytes| {
+                PathBuf::from(OsString::from_vec([b"/".as_slice(), &bytes].concat()))
+            }),
+        ]
+    }
+
+    /// Whether the module's Traps refuse `word`, a program path or an argument: a `%`, a
+    /// backslash, `$`, `` ` `` or a control character in it, or a leading `~`.
+    fn trapped(word: &str) -> bool {
+        word.starts_with('~')
+            || word.chars().any(|c| matches!(c, '%' | '\\' | '$' | '`') || c.is_control())
+    }
+
+    /// The words a desktop reads from the `Exec` line of the entry `text`: the file parsed, the
+    /// value's string escapes resolved, and the value split by `exec_args`, from which
+    /// `eileen-apps-linux`'s launcher starts an app. A string escape the specification does not
+    /// define is refused too, since `unescape` keeps one as written and would not show it.
+    fn read_back(text: &str) -> Result<Vec<ExecArg>, &'static str> {
+        let file = keyfile::parse(text).ok_or("not a desktop entry")?;
+        let lines = file.group("Desktop Entry").ok_or("no Desktop Entry group")?;
+        let exec = lines.iter().find(|line| line.key == "Exec").ok_or("no Exec line")?;
+        let mut chars = exec.raw.chars();
+        while let Some(c) = chars.next() {
+            if c == '\\' && !matches!(chars.next(), Some('s' | 'n' | 't' | 'r' | '\\')) {
+                return Err("a string escape the specification does not define");
+            }
+        }
+        keyfile::exec_args(&keyfile::unescape(&exec.raw))
+    }
+
+    proptest! {
+        #[test]
+        fn the_exec_line_reads_back_to_its_words_and_every_trap_is_refused(
+            program in program(),
+            arguments in prop::collection::vec(word(), 0..4),
+        ) {
+            // The program is checked first, then each argument.
+            let refused = if program.to_str().is_none_or(|path| !path.starts_with('/') || trapped(path)) {
+                Some(PROGRAM)
+            } else if arguments.iter().any(|argument| trapped(argument)) {
+                Some(ARGUMENT)
+            } else {
+                None
+            };
+            let written = entry(&program, &arguments).map_err(|error| {
+                let AutostartError::Invalid { what, .. } = error else {
+                    panic!("only a word is refused: {error}");
+                };
+                what
+            });
+            if let Some(what) = refused {
+                prop_assert_eq!(written, Err(what));
+            } else {
+                // Every word comes back in double quotes, where a launcher expands no field code.
+                let words = program.to_str().into_iter().chain(arguments.iter().map(String::as_str));
+                let quoted: Vec<ExecArg> =
+                    words.map(|text| ExecArg { text: text.to_owned(), quoted: true }).collect();
+                prop_assert_eq!(written.map(|text| read_back(&text)), Ok(Ok(quoted)));
+            }
+        }
     }
 }
