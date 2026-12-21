@@ -1127,21 +1127,21 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   device-rule finding for the owner point to it, as do LINUX.md sections 3 and 7. It builds nothing, and
   advances BUILD.md 6.12 acceptance 3, mute and the tray, only to a question the owner can answer
   yes or no: unmute on Linux waits for the answer.
-- `wp10/measure-cli-bash-session` (docs): the claude CLI 2.1.353, installed from npm into a
-  scratch folder and run on this WSL2 machine on 2026-12-21 against a fake model endpoint on
-  loopback, with no sign-in or network, starts each Bash command's shell as its own child in a
-  session and process group of its own, with a worker's full `argv` and a subset under two
-  environments, twenty-six runs. So a Linux worker's commands are outside its job: #106's kill
-  of the group and a kill of the whole session each left a running command, and a background
-  `sleep` a command started, running, the CLI's own exit left that `sleep` too, and a `SIGTERM`
-  to the CLI ended a running command with it but not that `sleep`. The CLI sent every `http`
-  hook of a run from its own process, in its session, over one connection only it held, so the
-  hook check can admit the real CLI (Measured, and not yet verified). Findings for other
-  packages gains point 44 for WP3 and the owner; the cgroup scope's Planned and Still open
-  entries say a routine cancel needs it; point 31 gains the npm package's layout on Linux; and
-  LINUX.md section 5 gives both results, in place of the hooks' [inferred] sentence. It
-  advances BUILD.md 6.12 acceptance 3, the Claude job, by evidence that the hooks' caller check
-  holds on Linux and that a cancel does not reach the job's commands until the cgroup scope.
+- `wp10/measure-cli-bash-session` (docs): the claude CLI 2.1.353, installed from npm into a scratch
+  folder and run on this WSL2 machine on 2026-12-21 against a fake model endpoint on loopback, with
+  no sign-in or network, starts each Bash command's shell as its own child in a session and process
+  group of its own, with a worker's `argv` (less `--effort` and `--plugin-dir`) and a subset under
+  two environments, twenty-six runs. So a Linux worker's commands are outside its job: #106's kill
+  of the group and a kill of the whole session each left a running command, and a background `sleep`
+  a command started, running, the CLI's own exit left that `sleep` too, and a `SIGTERM` to the CLI
+  ended a running command with it but not that `sleep`. The CLI sent every `http` hook of a run from
+  its own process, in its session, over one connection only it held, so the hook check can admit the
+  real CLI (Measured, and not yet verified). Findings for other packages gains point 44 for WP3 and
+  the owner; the cgroup scope's Planned and Still open entries say a routine cancel needs it; point
+  31 gains the npm package's layout on Linux; and LINUX.md section 5 gives both results, in place of
+  the hooks' [inferred] sentence. It advances BUILD.md 6.12 acceptance 3, the Claude job, by
+  evidence that the hooks' caller check holds on Linux and that a cancel does not reach the job's
+  commands until the cgroup scope.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -3077,28 +3077,29 @@ follow as a WP10 amendment.
     user prefix the `bin/` under it [inferred]. The search adds neither, so a `claude` there that
     is off the `PATH` Eileen started with (point 30) is `NotFound`. And the one Unix npm test,
     `an_npm_link_on_unix_resolves_to_the_package_binary` (`locate/tests.rs:348-367`), links to
-    `@anthropic-ai/claude-code/bin/claude.exe`, Windows' name: what npm's link leads to on Linux
-    is not measured, and a target ending in `.js` is refused as `ShimWithoutBinary`
+    `@anthropic-ai/claude-code/bin/claude.exe`, Windows' name, which a local npm install on Linux
+    uses too (measured below, with `npm install --prefix`; a global install's `<prefix>/bin/claude`
+    link is not measured), and a target ending in `.js` is refused as `ShimWithoutBinary`
     (`locate.rs:241-243`). Asked of WP3: npm's prefix among the Linux search folders, as
     `%APPDATA%\npm` is on Windows, or a `NotFound` report that names the native installer as the
-    Linux route; and the test's layout taken from a real Linux npm install. Until then the native
-    installer's `~/.local/bin/claude` is the one Linux install found off `PATH`. To measure on a
-    desktop, with each install. WP10's own machine (WSL2 Ubuntu 24.04) has no claude CLI Eileen
-    can use, measured on 2026-12-20: none is on `PATH`, there is no `~/.local/bin/claude`, and
-    the one binary is the desktop app's managed copy under `~/.claude/remote/ccd-cli/`, where the
-    locator does not look and which it would refuse by name (`refuse_by_name`,
-    `locate.rs:300-304`), as the model probe refuses anything under a `.claude` folder
-    (`models.rs:287`, #295). So an L2 brain or job run there first needs a native install in
-    `~/.local/bin`, which `search_dirs` finds, a download that waits for Ayham's approval;
+    Linux route; and the test's layout checked against a global Linux npm install. Until then
+    the native installer's `~/.local/bin/claude` is the one Linux install found off
+    `PATH`. To measure on a desktop, with each install. WP10's own machine (WSL2 Ubuntu
+    24.04) has no claude CLI Eileen can use, measured on 2026-12-20: none is on `PATH`, there
+    is no `~/.local/bin/claude`, and the one binary is the desktop app's managed copy under
+    `~/.claude/remote/ccd-cli/`, where the locator does not look and which it would refuse by name
+    (`refuse_by_name`, `locate.rs:300-304`), as the model probe refuses anything under a `.claude`
+    folder (`models.rs:287`, #295). So an L2 brain or job run there first needs a native install
+    in `~/.local/bin`, which `search_dirs` finds, a download that waits for Ayham's approval;
     `wp10/measure-cli-mcp-session` ran the managed copy by hand, with scratch folders, for its
-    measurement alone (Measured, and not yet verified). `wp10/measure-cli-bash-session` ran
-    the npm package 2.1.353 instead, installed in a scratch folder with `npm install --prefix`,
-    not globally, for its measurement alone: there npm's link, `node_modules/.bin/claude`, leads
-    to `@anthropic-ai/claude-code/bin/claude.exe` on Linux too, the test's name, which the
-    package ships as a shell script that prints how to finish the install and exits 126, until
-    its install script, `install.cjs`, hard-links the native executable of
-    `@anthropic-ai/claude-code-linux-x64` over it (the script's own text says npm 12 and later
-    skip install scripts by default).
+    measurement alone (Measured, and not yet verified). `wp10/measure-cli-bash-session` ran the
+    npm package 2.1.353 instead, installed in a scratch folder with `npm install --prefix`,
+    not globally, for its measurement alone: there npm's link, `node_modules/.bin/claude`,
+    leads to `@anthropic-ai/claude-code/bin/claude.exe` on Linux too, the test's name,
+    which the package ships as a shell script that prints how to finish the install and
+    exits 126, until its install script, `install.cjs`, hard-links the native executable of
+    `@anthropic-ai/claude-code-linux-x64` over it (the script's own text says npm 12 and later skip
+    install scripts by default).
 32. **Dictation's focus checks have no Linux source** (WP5, WP0). The owner's draft #240
     (`wp5/dictation-insertion`, at 5c2085d) checks focus again before each insertion attempt
     through `eileen-desktop`'s `Focus` (`insertion.rs`): `SecureDesktop` and `ExcludedWindow`
@@ -3250,38 +3251,37 @@ For WP1 and WP2, from the shell component's claim of `Hud` (`wp10/shell-follows-
 
 For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-bash-session`):
 
-44. **The claude CLI starts each Bash command in a session of its own** (WP3, the owner).
-    Measured with the CLI 2.1.353 from npm on this WSL2 machine, with a worker's full `argv` and
-    under a worker's environment among others (Measured, and not yet verified): the Bash tool's
-    shell is the CLI's child but leads a session and process group of its own, and what a
-    command starts stays there, while the CLI's MCP servers and its hook connection stay in the
-    CLI's session. A Linux job is the session its child leads (LINUX.md section 5, the `Jobs`
-    registry), so every command a worker runs, and all it starts, is outside the worker's job
-    from its start, where a Windows worker's Job Object, which never allows breakaway
-    (`docs/BUILD.md:1072`), holds them. Until the cgroup scope (Planned) two things follow. A
-    cancel misses them: the supervisor kills the CLI's process group (`start_kill` and
-    `try_wait`, `crates/eileen-supervisor/src/linux.rs:158-167`), so a command that runs at the
-    cancel runs on with its children, and what a command left in the background outlives the
-    session, after the CLI's own exit too; a kill of every process in the CLI's session misses
-    them as well. And they pass the "outside every Eileen job" check of the state, control,
-    `say` and `handoff` endpoints and of the session role (`docs/BUILD.md:1062-1063`;
-    `other_caller`, `crates/eileen-runtime/src/sessions.rs:302`), so on Linux a worker's own
-    commands meet the endpoints' rule for a process Eileen did not start, routinely and not
-    only when one leaves on purpose (LINUX.md section 5's open risk). A hook or a shim's role
-    that a command claims, with whatever tokens it holds, fails closed (`hook_caller`,
-    `sessions.rs:288-294`). The hooks hold: the CLI posts every hook from its own process, in
-    its session, over one connection it reuses and holds alone. A `SIGTERM` to the CLI ends a
-    command that is running with it, but not a process a finished command left behind. Asked of
-    the owner: whether S1-L's Claude job (BUILD.md 6.12 acceptance 3) waits for the cgroup
-    scope, which holds what calls `setsid`, since that leaves a session and not a cgroup; and
-    that section 2.12's Linux bullet (`docs/BUILD.md:1073`) says a worker's commands are
-    outside its job until then. Asked of WP3: a session's stop that asks the CLI to end first,
-    by `SIGTERM` within a bound, before the supervisor's kill, so that a running command ends on
-    Linux before the scope; and the Bash tool's session among what the credential-free CLI
-    drift job checks (section 4.6, which already installs the CLI from npm), against a fake
-    model endpoint on loopback as here, since a later CLI that kept its commands in its session
-    would change this point. Until then a cancel of a Linux worker leaves its commands running,
-    and its commands pass the endpoints' check.
+44. **The claude CLI starts each Bash command in a session of its own** (WP3, the owner). Measured
+    with the CLI 2.1.353 from npm on this WSL2 machine, with a worker's `argv` (less `--effort` and
+    `--plugin-dir`) and under a worker's environment among others (Measured, and not yet verified):
+    the Bash tool's shell is the CLI's child but leads a session and process group of its own, and
+    what a command starts stays there, while the CLI's MCP servers and its hook connection stay in
+    the CLI's session. A Linux job is the session its child leads (LINUX.md section 5, the `Jobs`
+    registry), so every command a worker runs, and all it starts, is outside the worker's job from
+    its start, where a Windows worker's Job Object, which never allows breakaway
+    (`docs/BUILD.md:1072`), holds them. Until the cgroup scope (Planned) two things follow. A cancel
+    misses them: the supervisor kills the CLI's process group (`start_kill` and `try_wait`,
+    `crates/eileen-supervisor/src/linux.rs:158-167`), so a command that runs at the cancel runs on
+    with its children, and what a command left in the background outlives the session, after the
+    CLI's own exit too; a kill of every process in the CLI's session misses them as well. And they
+    pass the "outside every Eileen job" check of the state, control, `say` and `handoff` endpoints
+    and of the session role (`docs/BUILD.md:1062-1063`; `other_caller`,
+    `crates/eileen-runtime/src/sessions.rs:302`), so on Linux a worker's own commands meet the
+    endpoints' rule for a process Eileen did not start, routinely and not only when one leaves on
+    purpose (LINUX.md section 5's open risk). A hook or a shim's role that a command claims, with
+    whatever tokens it holds, fails closed (`hook_caller`, `sessions.rs:288-294`). The hooks hold:
+    the CLI posts every hook from its own process, in its session, over one connection it reuses and
+    holds alone. A `SIGTERM` to the CLI ends a command that is running with it, but not a process a
+    finished command left behind. Asked of the owner: whether S1-L's Claude job (BUILD.md 6.12
+    acceptance 3) waits for the cgroup scope, which holds what calls `setsid`, since that leaves a
+    session and not a cgroup; and that section 2.12's Linux bullet (`docs/BUILD.md:1073`) says a
+    worker's commands are outside its job until then. Asked of WP3: a session's stop that asks the
+    CLI to end first, by `SIGTERM` within a bound, before the supervisor's kill, so that a running
+    command ends on Linux before the scope; and the Bash tool's session among what the
+    credential-free CLI drift job checks (section 4.6, which already installs the CLI from npm),
+    against a fake model endpoint on loopback as here, since a later CLI that kept its commands in
+    its session would change this point. Until then a cancel of a Linux worker leaves its commands
+    running, and its commands pass the endpoints' check.
 
 ## Surprises
 
@@ -4735,9 +4735,11 @@ Measured so far, each where it is recorded:
   keeps `XDG_RUNTIME_DIR`, passes it to its shim, which then needs no fallback to
   `/run/user/<uid>` (`wp10/ipc-runtime-dir-fallback`) wherever the core has the variable, while
   a brain under #512's list gives its shim none (point 21). The hooks' connections come from
-  the CLI's own process, measured since by `wp10/measure-cli-bash-session` (below). Not yet
-  verified: with the full argv, on Ubuntu 26.04, with a native or npm install, with
-  `eileen-shim` in the script's place, and on later CLI versions.
+  the CLI's own process, measured since by `wp10/measure-cli-bash-session` (below), which also
+  saw the MCP server in the CLI's session with a worker's argv (without `--effort` and
+  `--plugin-dir`) and from an npm install. Not yet verified: with `--effort` and `--plugin-dir`,
+  on Ubuntu 26.04, with a native install, with `eileen-shim` in the script's place, and on later
+  CLI versions.
 - For `wp10/measure-cli-bash-session`, on this WSL2 machine (Ubuntu 24.04.4, kernel
   6.18.33.2-microsoft-standard-WSL2) on 2026-12-21: the claude CLI starts each Bash command's
   shell in a session and process group of its own, so on Linux a worker's commands, and what
@@ -4797,41 +4799,39 @@ Measured so far, each where it is recorded:
   | `SIGKILL` to every process in the CLI's session, at the same point | 4 | alive | `PreToolUse`, `PostToolUse` |
   | The turn ends, the CLI exits 0, then the same group kill, as `try_wait` makes it | 4 | alive | `PreToolUse`, `PostToolUse`, `Stop` |
 
-  In all twelve the command's shell was the CLI's child and led a session and process group of
-  its own (its PID, process group and session one number, not the CLI's), and the sleeper was
-  in that shell's session and group. The CLI's session held the CLI and, with a worker's flags,
-  its MCP server, in the CLI's process group and session as #622 measured, now with the full
-  argv, so the probe told a process in the CLI's session from one outside it within each run;
-  the command's shell and the sleeper were never in it. After each end the CLI's session was
-  empty and the sleeper ran on, reparented to PID 2758, a WSL init process, once its shell had
-  exited. Eight more runs, two with each flag set and environment, ran `<probe> $$ $$ <folder>;
-  sleep 60` and, while the `sleep` ran, killed the CLI's group in four and every process in the
-  CLI's session in the other four: in all eight the command's shell and its `sleep` ran on.
+  In all twelve the command's shell was the CLI's child and led a session and process group of its
+  own (its PID, process group and session one number, not the CLI's), and the sleeper was in that
+  shell's session and group. The CLI's session held the CLI and, with a worker's flags, its MCP
+  server, in the CLI's process group and session as #622 measured, now with a worker's argv less
+  `--effort` and `--plugin-dir`, so the probe told a process in the CLI's session from one outside
+  it within each run; the command's shell and the sleeper were never in it. After each end the
+  CLI's session was empty and the sleeper ran on, reparented to PID 2758, a WSL init process, once
+  its shell had exited. Eight more runs, two with each flag set and environment, ran `<probe> $$
+  $$ <folder>; sleep 60` and, while the `sleep` ran, killed the CLI's group in four and every process
+  in the CLI's session in the other four: in all eight the command's shell and its `sleep` ran on.
   Four more, with a worker's flags under both environments, sent `SIGTERM` to the CLI's group
-  instead, two during that foreground `sleep` and two once the first command had finished: in
-  the first two the CLI ended on the signal (status 143) and the command's shell and `sleep`
-  were gone with it, and in the other two the sleeper the command left ran on.
-  The hooks: in all twenty-six runs the CLI opened one connection to the listener at its first
-  hook and sent each later hook of the run on it; every walk, at the connection and at each
-  request, found one holder, the CLI itself, in its own process group and session, so neither a
-  command's shell nor the sleeper held the socket; and the `Authorization` and
-  `X-Eileen-Session` headers came expanded from `$EILEEN_HOOK_TOKEN` and `$EILEEN_SESSION_ID`.
-  Two of the twenty-six, one with each flag set, were controls whose command also connected to
-  the listener from `bash` under `setsid` and from a plain `bash`: the walk named each
-  connection's `bash`, the first in a session of its own and the second in the command shell's,
-  so it tells the CLI's connection from another process's. So a Linux cancel of a Claude session
-  misses every command its worker runs: #106's kill of the group and a kill of the whole session
-  leave a command that runs and anything a command started in the background, and the CLI's own
-  exit leaves the latter, where a Windows worker's Job Object, which never allows breakaway,
-  holds them; the cgroup scope would hold them, since `setsid` leaves a session and not a cgroup
-  (Planned). And the hook check admits the real CLI: its hooks come from its own process, in the
-  session's job, over a connection whose one holder is the CLI [inferred: Eileen's own
-  `tcp_client_pid` and `hook_caller` were not run on these connections]. Not yet verified: on
-  Ubuntu 26.04, with a native install, on later CLI versions, with the Bash tool's
-  `run_in_background`, which `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` turns off in Eileen's
-  sessions, with a subagent's commands, and against Eileen's own hooks endpoint in the fake's
-  place.
-
+  instead, two during that foreground `sleep` and two once the first command had finished: in the
+  first two the CLI ended on the signal (status 143) and the command's shell and `sleep` were gone
+  with it, and in the other two the sleeper the command left ran on. The hooks: in all twenty-six
+  runs the CLI opened one connection to the listener at its first hook and sent each later hook of
+  the run on it; every walk on the CLI's hook connection, at its opening and at each request, found
+  one holder, the CLI itself, in its own process group and session, so neither a command's shell
+  nor the sleeper held the socket; and the `Authorization` and `X-Eileen-Session` headers came
+  expanded from `$EILEEN_HOOK_TOKEN` and `$EILEEN_SESSION_ID`. Two of the twenty-six, one with each
+  flag set, were controls whose command also connected to the listener from `bash` under `setsid`
+  and from a plain `bash`: the walk named each connection's `bash`, the first in a session of its
+  own and the second in the command shell's, so it tells the CLI's connection from another
+  process's. So a Linux cancel of a Claude session misses every command its worker runs: #106's
+  kill of the group and a kill of the whole session leave a command that runs and anything a
+  command started in the background, and the CLI's own exit leaves the latter, where a Windows
+  worker's Job Object, which never allows breakaway, holds them; the cgroup scope would hold them,
+  since `setsid` leaves a session and not a cgroup (Planned). And the hook check admits the real
+  CLI: its hooks come from its own process, in the session's job, over a connection whose one
+  holder is the CLI [inferred: Eileen's own `tcp_client_pid` and `hook_caller` were not run on
+  these connections]. Not yet verified: on Ubuntu 26.04, with a native install, on later CLI
+  versions, with the Bash tool's `run_in_background`, which
+  `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` turns off in Eileen's sessions, with a subagent's
+  commands, and against Eileen's own hooks endpoint in the fake's place.
 Not yet verified:
 
 - A real Ubuntu desktop. WSL2 has no GNOME, no portals and no PipeWire by default, and WSLg's
