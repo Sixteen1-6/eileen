@@ -1127,6 +1127,22 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   device-rule finding for the owner point to it, as do LINUX.md sections 3 and 7. It builds nothing, and
   advances BUILD.md 6.12 acceptance 3, mute and the tray, only to a question the owner can answer
   yes or no: unmute on Linux waits for the answer.
+- `wp10/measure-cli-bash-session` (docs): the claude CLI 2.1.353, installed from npm into a
+  scratch folder and run on this WSL2 machine on 2026-12-21 against a fake model endpoint on
+  loopback, with no sign-in or network, starts each Bash command's shell as its own child in a
+  session and process group of its own, with a worker's full `argv` and a subset under two
+  environments, twenty-six runs. So a Linux worker's commands are outside its job: #106's kill
+  of the group and a kill of the whole session each left a running command, and a background
+  `sleep` a command started, running, the CLI's own exit left that `sleep` too, and a `SIGTERM`
+  to the CLI ended a running command with it but not that `sleep`. The CLI sent every `http`
+  hook of a run from its own process, in its session, over one connection only it held, so the
+  hook check can admit the real CLI (Measured, and not yet verified). Findings for other
+  packages gains point 44 for WP3 and the
+  owner; the cgroup scope's Planned and Still open entries say a routine cancel needs it;
+  point 31 gains the npm package's layout on Linux; and LINUX.md section 5 gives both results,
+  in place of the hooks' [inferred] sentence. It advances BUILD.md 6.12 acceptance 3, the Claude
+  job, by evidence that the hooks' caller check holds on Linux and that a cancel does not reach
+  the job's commands until the cgroup scope.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -4788,31 +4804,33 @@ Measured so far, each where it is recorded:
   argv, so the probe told a process in the CLI's session from one outside it within each run;
   the command's shell and the sleeper were never in it. After each end the CLI's session was
   empty and the sleeper ran on, reparented to PID 2758, a WSL init process, once its shell had
-  exited. Four more runs, both flag sets under both environments, ran `<probe> $$ $$ <folder>;
-  sleep 60` and killed the CLI's group while the `sleep` ran: the command's shell and its
-  `sleep` both ran on. Four more, with a worker's flags under both environments, sent `SIGTERM`
-  to the CLI's group instead, two during that foreground `sleep` and two once the first command
-  had finished: in the first two the CLI ended on the signal (status 143) and the command's
-  shell and `sleep` were gone with it, and in the other two the sleeper the command left ran on.
-  The hooks: in all twenty-two runs the CLI opened one connection to the listener at its first
+  exited. Eight more runs, two with each flag set and environment, ran `<probe> $$ $$ <folder>;
+  sleep 60` and, while the `sleep` ran, killed the CLI's group in four and every process in the
+  CLI's session in the other four: in all eight the command's shell and its `sleep` ran on.
+  Four more, with a worker's flags under both environments, sent `SIGTERM` to the CLI's group
+  instead, two during that foreground `sleep` and two once the first command had finished: in
+  the first two the CLI ended on the signal (status 143) and the command's shell and `sleep`
+  were gone with it, and in the other two the sleeper the command left ran on.
+  The hooks: in all twenty-six runs the CLI opened one connection to the listener at its first
   hook and sent each later hook of the run on it; every walk, at the connection and at each
   request, found one holder, the CLI itself, in its own process group and session, so neither a
   command's shell nor the sleeper held the socket; and the `Authorization` and
   `X-Eileen-Session` headers came expanded from `$EILEEN_HOOK_TOKEN` and `$EILEEN_SESSION_ID`.
-  Two of the twenty-two, one with each flag set, were controls whose command also connected to
+  Two of the twenty-six, one with each flag set, were controls whose command also connected to
   the listener from `bash` under `setsid` and from a plain `bash`: the walk named each
   connection's `bash`, the first in a session of its own and the second in the command shell's,
   so it tells the CLI's connection from another process's. So a Linux cancel of a Claude session
-  misses every command its worker runs: #106's kill of the group, a kill of the whole session
-  and the CLI's own exit leave a command that runs and anything a command started in the
-  background, where a Windows worker's Job Object, which never allows breakaway, holds them; the
-  cgroup scope would hold them, since `setsid` leaves a session and not a cgroup (Planned). And
-  the hook check admits the real CLI: its hooks come from its own process, in the session's job,
-  over a connection whose one holder is the CLI [inferred: Eileen's own `tcp_client_pid` and
-  `hook_caller` were not run on these connections]. Not yet verified: on Ubuntu 26.04, with a
-  native install, on later CLI versions, with the Bash tool's `run_in_background`, which
-  `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` turns off in Eileen's sessions, with a subagent's
-  commands, and against Eileen's own hooks endpoint in the fake's place.
+  misses every command its worker runs: #106's kill of the group and a kill of the whole session
+  leave a command that runs and anything a command started in the background, and the CLI's own
+  exit leaves the latter, where a Windows worker's Job Object, which never allows breakaway,
+  holds them; the cgroup scope would hold them, since `setsid` leaves a session and not a cgroup
+  (Planned). And the hook check admits the real CLI: its hooks come from its own process, in the
+  session's job, over a connection whose one holder is the CLI [inferred: Eileen's own
+  `tcp_client_pid` and `hook_caller` were not run on these connections]. Not yet verified: on
+  Ubuntu 26.04, with a native install, on later CLI versions, with the Bash tool's
+  `run_in_background`, which `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` turns off in Eileen's
+  sessions, with a subagent's commands, and against Eileen's own hooks endpoint in the fake's
+  place.
 
 Not yet verified:
 
