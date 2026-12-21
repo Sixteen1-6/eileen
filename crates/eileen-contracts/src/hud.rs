@@ -1,6 +1,6 @@
 //! HUD state (BUILD.md section 3.3.6) and the HUD's line protocol.
 //!
-//! Provisional: WP8 pins this module in its first pull request (BUILD.md section 3.3).
+//! Provisional: WP8 pins this module (BUILD.md section 3.3).
 //!
 //! Wire: core to HUD `{"v":1,"state":{...}}` per line ([`HudStateLine`]); HUD to core
 //! `{"v":1,"input":{...},"physical":true}` per line ([`HudInputLine`]); at most

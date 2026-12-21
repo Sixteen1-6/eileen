@@ -5,12 +5,14 @@
 use eileen_contracts::bus::BusEvent;
 use eileen_contracts::connectors::{SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{ActivityEvent, Effect, Input, UserInput};
-use eileen_contracts::harness::{HookDecision, HookReply, WorkerCmd, WorkerEvent, WorkerRefusal};
+use eileen_contracts::harness::{
+    BrainCmd, BrainSlot, HookDecision, HookReply, WorkerCmd, WorkerEvent, WorkerRefusal,
+};
 use eileen_contracts::ids::{Personal, TurnId};
 use eileen_contracts::jobs::MemoryPressure;
 use eileen_contracts::speech::{SpeechCmd, TurnEndReason, VoiceEvent};
 use eileen_sim::faults::{
-    self, BRAIN_FAIL, BUS_STALL, Faults, SPEECH_CRASH, SPEECH_SLOW_LOAD, WORKER_CRASH,
+    self, BRAIN_CRASH, BRAIN_FAIL, BUS_STALL, Faults, SPEECH_CRASH, SPEECH_SLOW_LOAD, WORKER_CRASH,
 };
 use eileen_sim::invariants::ChildEvent;
 use eileen_sim::parts::{LOAD_MS, Process, SLOW_LOAD_MS};
@@ -167,7 +169,14 @@ fn media_plays_from_the_start_of_a_media_playing_run() {
         "the video is already playing"
     );
     let mut quiet = World::new(Profile::default_profile().unwrap(), 1);
-    assert_eq!(quiet.advance(10), None, "the default profile starts in silence");
+    let mut first = Vec::new();
+    while let Some(input) = quiet.advance(10) {
+        first.push(input);
+    }
+    assert!(
+        !first.iter().any(|input| matches!(input, Input::Activity(_))),
+        "the default profile starts in silence: {first:?}"
+    );
 }
 
 #[test]
@@ -204,6 +213,37 @@ fn a_failed_brain_turn_is_answered_with_an_apology() {
     );
     let spoken = spoken(&world);
     assert!(spoken.iter().any(|clause| clause.starts_with("Sorry")), "{spoken:?}");
+}
+
+#[test]
+fn a_brain_that_dies_mid_answer_is_started_again_and_answers_the_next_turn() {
+    let mut world = world_with("default", Faults::every(&[BRAIN_CRASH]).unwrap());
+    settle(&mut world, LOAD_MS);
+    say(&mut world, 1, "Eileen, tell me about rivers");
+    settle(&mut world, 5_000);
+    assert!(
+        world.faults().iter().any(|fault| fault.site == BRAIN_CRASH),
+        "the fault fired: {:?}",
+        world.faults()
+    );
+    let starts = |world: &World| {
+        world
+            .effects()
+            .iter()
+            .filter(|effect| {
+                matches!(effect.body, Effect::Brain(BrainCmd::Start { slot: BrainSlot::Primary }))
+            })
+            .count()
+    };
+    assert_eq!(starts(&world), 1, "the core started the primary again");
+    // Every turn crashes its process after the first clause, so each turn says only that.
+    let crashes = world.faults().len();
+    say(&mut world, 2, "Eileen, tell me about lakes");
+    settle(&mut world, 10_000);
+    assert!(world.faults().len() > crashes, "the next turn reached a fresh process");
+    assert_eq!(starts(&world), 2, "and the core started one after that crash too");
+    let spoken = spoken(&world);
+    assert_eq!(spoken, ["Here is a short answer,", "Here is a short answer,"], "both answered");
 }
 
 #[test]

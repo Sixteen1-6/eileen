@@ -45,11 +45,11 @@
 //!
 //! - Fast command: `cargo nextest run -p eileen-audio-linux`.
 //! - Layers: unit and property tests for the limits, the bound and the promoter's hand-over;
-//!   integration tests in `tests/it/` against a fake `RealtimeKit` on `eileen-dbus-linux`'s
-//!   private bus, which serves its calls in order, checks the caller's `RLIMIT_RTTIME` and keeps
-//!   rtkit 0.14's record of each thread, and [`LinuxAudioEndpoints`] through
-//!   `Bridge::on_private_bus`, whose reads hidden seams set. Live tests read this thread's
-//!   policy and an ended thread's (an error). WSL2 has no `RealtimeKit`; desktops check `chrt -p`.
+//!   integration tests in `tests/it/` against a fake `RealtimeKit` on the private bus, which serves
+//!   its calls in order, checks the caller's `RLIMIT_RTTIME` and keeps rtkit 0.14's record of each
+//!   thread, and [`LinuxAudioEndpoints`] through `Bridge::on_private_bus`, whose reads hidden seams
+//!   set, also in the `AudioEndpoints` suite (`tests/conformance/`). Live tests read this thread's
+//!   policy and an ended one's (an error). WSL2 has no `RealtimeKit`; desktops check `chrt -p`.
 //!
 //! # Traps
 //!
@@ -62,11 +62,11 @@
 //!   thread real-time again. So does a suspend between a revert's two calls, or once a ticket
 //!   leaves its thread at a negative nice level, the one it had or one set by whatever took it
 //!   off real-time. A thread that ends with its ticket escapes them all: rtkit checks start times.
-//! - A thread already real-time (registered twice, or made so by another library) is left as it
-//!   is: rtkit has no call that puts a real-time policy back. Its policy is read from procfs
-//!   before the request and the revert, and one that cannot be read is taken as before, which
-//!   costs a rare real-time thread its policy, not every thread its priority. A change after the
-//!   revert's read is undone, as is a nice level set while the thread was real-time.
+//! - A thread already real-time (registered twice, or made so by another library) is left as it is:
+//!   rtkit has no call that puts a real-time policy back. Its policy is read from procfs before the
+//!   request, after a grant (`SCHED_FIFO` under `--scheduling-policy=FIFO`) and at the revert; one
+//!   unread errs toward acting, costing a rare real-time thread its policy, not every thread its
+//!   priority. A change after the revert's read is undone, as is a nice level set while real-time.
 //! - rtkit's canary demotes every real-time thread when the system starves, which no ticket sees.
 //! - Under Flatpak the Realtime portal replaces `RealtimeKit` (phase L3).
 //!
