@@ -1127,6 +1127,18 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   device-rule finding for the owner point to it, as do LINUX.md sections 3 and 7. It builds nothing, and
   advances BUILD.md 6.12 acceptance 3, mute and the tray, only to a question the owner can answer
   yes or no: unmute on Linux waits for the answer.
+- `wp10/autostart-exec-roundtrip` (feature): a property test writes the sign-in entry for any
+  program path and arguments and reads its `Exec` line back as a desktop does, with
+  `eileen-dbus-linux`'s `keyfile::parse`, `unescape` and `exec_args`, the reader
+  `eileen-apps-linux`'s launcher starts an app from. What the entry takes comes back as the same
+  words, each in double quotes and with only the string escapes the specification defines; every
+  path or argument the module's Traps name (a relative or non-UTF-8 path, `%`, a backslash, `$`,
+  `` ` ``, a control character, a leading `~`) is refused, naming the program or the argument
+  (`eileen-shell-linux::autostart::tests::the_exec_line_reads_back_to_its_words_and_every_trap_is_refused`).
+  It fails when the quoting stops escaping `"` or stops doubling the backslash before it, or when
+  `$` or a leading `~` is no longer refused. It advances BUILD.md 6.12 acceptance 2 for
+  `ShellHost`'s sign-in entry only in what CI checks: the launcher's reader agrees with the entry
+  for any input the generator makes, where the tests checked a few by hand.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
