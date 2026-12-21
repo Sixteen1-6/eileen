@@ -20,12 +20,14 @@ use eileen_contracts::ports::{
     Backpressure, ComponentCtx, ComponentError, EffectSource, InputSink, ShutdownSignal,
 };
 use eileen_harness::component::MAX_COMMANDS;
-use eileen_harness::{EndpointError, SessionEndpoints, SessionGrounds, component};
+use eileen_harness::{EndpointError, HarnessConfig, SessionEndpoints, SessionGrounds, component};
+use eileen_supervisor::ipc::{JobKey, Jobs};
 use eileen_trace::Redactor;
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
+use super::models::hanging_probe;
 use super::worker::{
     DENIED, HANG, Scratch, VENDOR_SESSION, binding, config, faults, recorded_envs, spec, summary,
     with_logs,
@@ -110,6 +112,8 @@ struct Harness {
     stop: watch::Sender<bool>,
     run: JoinHandle<Result<(), ComponentError>>,
     endpoints: Arc<Endpoints>,
+    /// The run's registry of jobs the sessions' processes enter.
+    jobs: Jobs,
 }
 
 /// The trace context every effect here carries, which every input must carry back.
@@ -125,7 +129,8 @@ impl Harness {
     /// [`Harness::new`], with `init_deadline` as each session's readiness deadline.
     fn within(dir: &Path, script: &str, endpoints: Endpoints, init_deadline: Duration) -> Self {
         let endpoints = Arc::new(endpoints);
-        let cfg = config(dir, script, init_deadline);
+        let jobs = Jobs::new();
+        let cfg = HarnessConfig { jobs: Some(jobs.clone()), ..config(dir, script, init_deadline) };
         let registry: Arc<dyn SessionEndpoints> = Arc::<Endpoints>::clone(&endpoints);
         let harness = component(&cfg, registry, Arc::new(Redactor::new()));
         let (effects, effect_rx) = mpsc::channel(16);
@@ -139,7 +144,7 @@ impl Harness {
             shutdown: Box::new(Shutdown(stop_rx)),
         };
         let run = eileen_rt::task::spawn("test.harness", harness.start(ctx));
-        Self { effects, inputs, stop, run, endpoints }
+        Self { effects, inputs, stop, run, endpoints, jobs }
     }
 
     async fn send(&self, command: WorkerCmd) {
@@ -223,6 +228,8 @@ async fn a_job_runs_through_the_component_with_endpoints_open_only_while_its_pro
     };
     assert_ne!(pid, 0);
     assert_eq!(harness.endpoints.calls(), [format!("open {}", ws())], "open before the spawn");
+    let key = JobKey::Session(spec().session);
+    assert_eq!(harness.jobs.count(key), 1, "in the run's jobs under the id it opened with");
     harness.send(WorkerCmd::Bind(binding())).await;
     let events = harness.until(|event| matches!(event, WorkerEvent::TurnDone { .. })).await;
     assert_eq!(
@@ -243,6 +250,7 @@ async fn a_job_runs_through_the_component_with_endpoints_open_only_while_its_pro
     assert!(exit.len() == 1 && exit[0].starts_with("exited "), "{exit:?}");
     let both = [format!("open {}", ws()), format!("close {}", ws())];
     assert_eq!(harness.endpoints.calls(), both, "closed once the process ended");
+    assert!(harness.jobs.is_empty(), "out of the run's jobs with its process");
     assert_eq!(recorded_envs(&dir).len(), 1, "one process");
     assert_eq!(harness.stop().await, both);
 }
@@ -284,6 +292,34 @@ async fn a_refused_open_or_another_route_gives_only_an_exit_and_spawns_nothing()
     assert!(recorded_envs(&dir).is_empty(), "no process ran");
     let calls = harness.stop().await;
     assert_eq!(calls, [format!("open {}", ws())], "a refused open is never closed");
+}
+
+#[tokio::test]
+async fn a_model_no_name_or_alias_resolves_gives_only_an_exit_and_opens_nothing() {
+    let dir = Scratch::new();
+    let mut harness = Harness::new(&dir, "worker-hello.ndjson", Endpoints::default());
+    let mut unknown = core_spec();
+    unknown.model = "fastest".to_owned();
+    harness.send(WorkerCmd::Start(unknown)).await;
+    assert_eq!(harness.next().await, WorkerEvent::Exited { code: None });
+    assert!(recorded_envs(&dir).is_empty(), "no process ran");
+    assert_eq!(harness.stop().await, Vec::<String>::new(), "no endpoints opened");
+}
+
+#[tokio::test]
+async fn a_cancel_while_the_model_resolves_ends_the_session_with_no_endpoints() {
+    let dir = Scratch::new();
+    // The probe never answers, so the resolution would wait out `LONG_START`.
+    hanging_probe(&dir);
+    let mut harness =
+        Harness::within(&dir, "worker-hello.ndjson", Endpoints::default(), LONG_START);
+    let mut fast = core_spec();
+    fast.model = "fast".to_owned();
+    harness.send(WorkerCmd::Start(fast)).await;
+    harness.send(WorkerCmd::Cancel).await;
+    assert_eq!(harness.next().await, WorkerEvent::Exited { code: None });
+    assert!(recorded_envs(&dir).is_empty(), "no session process ran");
+    assert_eq!(harness.stop().await, Vec::<String>::new(), "no endpoints opened");
 }
 
 #[test]
