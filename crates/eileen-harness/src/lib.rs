@@ -454,8 +454,8 @@ pub enum DriverError {
 
 /// The harness component (section 3.3.15): the worker sessions the core starts and the brain's
 /// slots `cfg.brain` sets, each process opening its endpoints through `endpoints` before every
-/// spawn and registering its tokens with `redactor`, the process's own, while it lives. The
-/// core's `Jobs` joins the arguments with `wp2/supervisor-callers`, which adds the registry.
+/// spawn and registering its tokens with `redactor`, the process's own, while it lives, and
+/// entering the run's registry of jobs (`cfg.jobs`) under its own key.
 #[must_use]
 pub fn component(
     cfg: &HarnessConfig,
