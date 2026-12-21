@@ -44,9 +44,9 @@
 //!
 //! # Traps
 //!
-//! - A server that checks the cookie lets the client in by its credentials, which the kernel
-//!   attaches once the server turns on `SO_PASSCRED`. `WSLg`'s `$XDG_RUNTIME_DIR/pulse/native`
-//!   refuses the client (access denied); the socket `$PULSE_SERVER` names takes it.
+//! - A server that checks the cookie lets the client in by the uid Linux attaches to its writes,
+//!   which it sends none of itself. `WSLg`'s `PulseAudio` took it at both its sockets on
+//!   2026-12-21, where it refused `pulse/native` on 2026-12-18 (WP10's record, Measured).
 //! - A frame over the cap ends the connection: the stream would be out of step after it.
 //! - The thread is the connection's: one per [`AudioServer`], which a process keeps one of.
 //!

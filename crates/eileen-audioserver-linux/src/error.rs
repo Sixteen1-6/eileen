@@ -115,3 +115,35 @@ impl From<AudioServerError> for PlatformError {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_server_code_means_its_platform_error() {
+        let what = "a call";
+        let cases = [
+            (1, AudioServerError::Refused { what, reason: "access denied" }),
+            (2, AudioServerError::Unavailable { what }),
+            (5, AudioServerError::NotFound { what }),
+            (8, AudioServerError::DeadlineExceeded { call: what }),
+            (19, AudioServerError::Unavailable { what }),
+            (10, AudioServerError::Io { what, detail: "the server's error 10".to_owned() }),
+            (99, AudioServerError::Io { what, detail: "the server's error 99".to_owned() }),
+        ];
+        for (code, expected) in cases {
+            assert_eq!(AudioServerError::from_code(what, code), expected, "code {code}");
+        }
+        let gone = io::Error::from(io::ErrorKind::NotFound);
+        let what = SERVER;
+        assert_eq!(AudioServerError::connecting(&gone), AudioServerError::Unavailable { what });
+        let denied = io::Error::from(io::ErrorKind::PermissionDenied);
+        let refused = AudioServerError::Refused { what, reason: "the socket's permissions" };
+        assert_eq!(
+            AudioServerError::connecting(&denied),
+            refused,
+            "a socket the user may not open"
+        );
+    }
+}

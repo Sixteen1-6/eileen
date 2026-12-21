@@ -131,7 +131,7 @@ fn an_oversize_frame_is_refused_at_its_descriptor() {
 fn an_error_reply_answers_its_code() {
     let server = FakeServer::start(|client| {
         let _auth = read_auth(client);
-        // What WSLg's $XDG_RUNTIME_DIR/pulse/native answers a cookie of zeros: PA_ERR_ACCESS.
+        // PA_ERR_ACCESS: `PulseAudio`'s answer to a client it does not let in.
         client.error(0, 1);
         client.hung_up()
     });

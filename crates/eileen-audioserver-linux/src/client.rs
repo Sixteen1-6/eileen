@@ -11,9 +11,10 @@
 //!
 //! `AUTH` offers no shared memory, so audio comes on the socket and nothing is mapped, and sends a
 //! cookie of zeros: the client never reads `~/.config/pulse/cookie`. A server that checks the
-//! cookie lets a client in by its credentials instead, which the kernel attaches to each write
-//! once the server has turned on `SO_PASSCRED` on its end, as `PulseAudio` does on every connection
-//! (`pulsecore/protocol-native.c`), so the client sends none itself.
+//! cookie lets a client in by its uid instead (`pulsecore/protocol-native.c`), which Linux
+//! attaches to a write when either end has turned on `SO_PASSCRED`, as `PulseAudio` does on every
+//! connection, or before the server has accepted it (`unix_maybe_add_creds` in
+//! `net/unix/af_unix.c`, 6.18), so the client sends no `SCM_CREDENTIALS` of its own.
 
 use std::convert::Infallible;
 use std::ffi::OsStr;
