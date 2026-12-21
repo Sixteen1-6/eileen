@@ -3,7 +3,7 @@
 //! check, the embedding model, and the speech pipe to the core. A lib and the `eileen-speech`
 //! binary. WP4 builds it in parts; so far the process (`run`) with its connection (`connect`,
 //! `pipe`), listening (`stages`, `listen`), voice activity (`silero`), the end-of-turn rules
-//! (`turn`), their model (`smart_turn`, `mel`), Kokoro's text step (`phonemes`), the model list
+//! (`turn`), their model (`smart_turn`, `mel`), Kokoro's front end (`phonemes`), the model list
 //! (`models`) and a stand-in (`stub`).
 //!
 //! # Owns

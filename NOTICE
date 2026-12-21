@@ -39,6 +39,10 @@ sonora (WebRTC AEC3 echo cancellation in Rust), planned for WP4
 ONNX Runtime (Microsoft), native library shipped beside the binaries
   License: MIT.
 
+CMUdict (https://github.com/cmusphinx/cmudict), an excerpt as a test fixture
+  License: BSD-2-Clause. The copyright notice and license text are at the head of the excerpt,
+  crates/eileen-speech/tests/fixtures/cmudict-excerpt.dict.
+
 
 Voices
 ------
@@ -63,8 +67,8 @@ Silero VAD v6.2 (snakers4/silero-vad): MIT.
 Nemotron streaming EN 0.6B, 560 ms, int8 (NVIDIA, via sherpa-onnx): NVIDIA Open Model License.
 Smart Turn v3.2 CPU: BSD-2-Clause.
 Kokoro v1.0, fp32 and int8: Apache-2.0.
-Kokoro front end: CMUdict lexicon, BSD-2-Clause; the grapheme-to-phoneme model's license is to
-  confirm by WP4 before it ships.
+Kokoro front end: CMUdict pronouncing dictionary (Carnegie Mellon University), BSD-2-Clause. No
+  grapheme-to-phoneme model: the rest is Eileen's own code (crates/eileen-speech/src/phonemes).
 Pocket TTS int8 (sherpa-onnx export): CC-BY-4.0, see Voices above.
 WeSpeaker CAM++ (wespeaker_en_voxceleb_CAM++): to confirm, per the WeSpeaker repository (WP4).
 Parakeet TDT 0.6B v3 int8 (NVIDIA, via sherpa-onnx): CC-BY-4.0.
