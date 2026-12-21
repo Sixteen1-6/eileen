@@ -1166,6 +1166,25 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `cli::run::view::tests` (three), `cli::run::tests` and
     `cli::run::speech::tests::the_speech_process_is_given_a_stub_only_when_the_run_names_one` in
     `eileen-runtime`.
+  - **The conversation** (`it::run::e2e` in `eileen-cli`, which every pull request runs on Windows
+    and Linux; a commit of its own). The real `eileen` starts with these flags, an emptied
+    environment and a folder of its own, and hears a recording of two sounds. Its console prints
+    "Eileen, what time is it?", the time, "Eileen, when is my next meeting?" and the first answer
+    of the brain's script, so the time took no turn of the brain's. Then the signal of Ctrl+C
+    ends it, the capture is a whole WAV with a voice in it, and the log names each route. Each
+    line is waited for with a deadline, never for a length of time, where LiveKit's sessions wait
+    out a fixed delay. A second test, on every Unix, starts a muted run with the scripted
+    `claude` and stops it.
+  - **macOS.** The conversation's test asks whether this OS can say who a pipe's caller is. Where
+    Eileen has no pipes at all it checks that a run with scripted words refuses to start, and
+    where it has them but cannot name a caller yet it says so; the day it can, the conversation
+    runs there with no change.
+  - **Not here.** A clean stop on Windows: Ctrl+C goes to a whole console there, so the test kills
+    the run and does not read its capture. A way for another process to end a run (the tray's
+    Quit, or a command) closes that. The shim and the hooks: the stub harness plays neither yet
+    (WP3's list), so acceptance 1's tool calls and approvals wait for it. A worker's job and an
+    interruption: the same flags carry them, each with a recording and a script of its own. The
+    room's echo: `RoomMixer` has no flag.
 
 ## Surprises
 

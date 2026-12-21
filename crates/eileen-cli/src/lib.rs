@@ -53,7 +53,9 @@
 //!
 //! - Fast command: `cargo xtask test -p eileen-cli`.
 //! - Layers: every command form parsed and dispatched in-process, and the binary run through
-//!   the supervisor.
+//!   the supervisor, slice S1's conversation included (`it::run::e2e`). That one needs
+//!   `eileen-speech` and `eileen-stub-harness` beside `eileen`, which `cargo xtask test -p
+//!   eileen-cli -p eileen-speech -p eileen-stub-harness e2e` builds first.
 //! - A bug here starts as a subcommand that reaches the wrong crate, or a component not wired.
 //!
 //! # Traps

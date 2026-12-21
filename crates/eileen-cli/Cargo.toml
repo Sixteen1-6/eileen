@@ -53,5 +53,9 @@ eileen-trace = { workspace = true, features = ["testing"] }
 # The speech transport's deadlines run on a paused clock in its unit tests.
 tokio = { workspace = true, features = ["test-util"] }
 
+[target.'cfg(unix)'.dev-dependencies]
+# rustix's process feature gives kill, which stops a run as Ctrl+C does.
+rustix = { workspace = true, features = ["process"] }
+
 [lints]
 workspace = true

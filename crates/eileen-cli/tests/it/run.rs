@@ -60,3 +60,5 @@ fn a_run_started_muted_first_tells_the_microphone_to_stop() {
     assert!(ended.is_err(), "the stand-in ended the run");
     assert_eq!(first.get(), Some(&Effect::Audio(AudioCmd::SetCapture(false))));
 }
+
+mod e2e;
