@@ -30,7 +30,7 @@ use zbus::fdo::RequestNameFlags;
 
 use super::suite::{self, ShellStage};
 use super::verdict::{Lacks, Verdict};
-use crate::autostart::Scratch;
+use crate::autostart::{Scratch, exec_line};
 use crate::keep_awake::{FakeGnome, FakeManager, GNOME, GNOME_PATH, still_held};
 use crate::notifications::{FakeServer, NAME, PATH, Recorder};
 use crate::session_lock::FakeSession;
@@ -80,9 +80,10 @@ struct OnFakeServices {
     items: Vec<String>,
     /// The tray's icon while muted, which the stage reads the mute state by.
     muted_icon: String,
-    /// The autostart folder, and the program its entry is to start.
+    /// The autostart folder, and the `Exec` line of an entry that starts the settings' program
+    /// with their arguments.
     autostart: PathBuf,
-    program: PathBuf,
+    exec: String,
     _scratch: Scratch,
     /// The bus, the watcher and the tray's host, last.
     rig: Rig,
@@ -113,7 +114,8 @@ impl OnFakeServices {
         let stage = NEXT_STAGE.fetch_add(1, Ordering::SeqCst);
         let scratch = Scratch::new(&format!("conformance-{}-{stage}", std::process::id()));
         let settings = settings(deadline, Some(scratch.autostart()));
-        let (autostart, program) = (scratch.autostart(), settings.program.clone());
+        let (autostart, exec) =
+            (scratch.autostart(), exec_line(&settings.program, &settings.arguments));
         let muted_icon = TraySettings::default().muted_icon;
         let (shell, events) = rig.shell_with(settings);
         Self {
@@ -135,7 +137,7 @@ impl OnFakeServices {
             items: Vec::new(),
             muted_icon,
             autostart,
-            program,
+            exec,
             _scratch: scratch,
             rig,
         }
@@ -316,10 +318,10 @@ impl ShellStage for OnFakeServices {
     }
 
     fn runs_at_sign_in(&mut self) -> Result<bool, Lacks> {
-        // An entry that a session's autostart reads, and that starts the settings' program.
-        let exec = format!("Exec=\"{}\"", self.program.display());
+        // An entry that a session's autostart reads, and that starts the settings' program with
+        // their arguments, `run` for Eileen's.
         match fs::read_to_string(self.autostart.join("eileen.desktop")) {
-            Ok(entry) => Ok(entry.lines().any(|line| line == exec)),
+            Ok(entry) => Ok(entry.lines().any(|line| line == self.exec)),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
             Err(error) => panic!("the autostart entry could not be read: {error}"),
         }
