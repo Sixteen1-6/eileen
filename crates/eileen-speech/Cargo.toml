@@ -13,11 +13,6 @@ process = "speech"
 owns = "WP4"
 unsafe = "forbid"
 
-# sherpa-onnx and ort are native libraries of BUILD.md section 4.1, declared from W0 so their
-# build failures show up before WP4 uses them. `silero` and `smart_turn` use ort, on Windows only.
-[package.metadata.cargo-machete]
-ignored = ["ort", "sherpa-onnx"]
-
 [[bin]]
 name = "eileen-speech"
 path = "src/main.rs"
@@ -45,9 +40,9 @@ tokio.workspace = true
 toml.workspace = true
 tracing.workspace = true
 
-[target.'cfg(windows)'.dependencies]
+# ONNX Runtime, opened at run time and never linked (`onnx`). BUILD.md section 4.1 ships it on these.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 ort.workspace = true
-sherpa-onnx.workspace = true
 
 [dev-dependencies]
 eileen-trace = { workspace = true, features = ["testing"] }

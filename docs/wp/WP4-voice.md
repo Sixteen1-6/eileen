@@ -557,7 +557,7 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
 - `wp4/s1-speech-vad` (the voice activity engine): Silero VAD v6.2 behind `listen::VoiceActivity`,
   crate-private in `eileen-speech` until the run has every engine. `silero::Silero` holds one
   source's 64 samples of context and its memory, and is tested without a model through the
-  `silero::Network` trait; `silero::session` is that trait on `ort`, Windows only, one session
+  `silero::Network` trait; `silero::session` is that trait on `ort` (Windows only then), one session
   shared by every source. `models.toml` opens with the Silero entry of section 4.2, and
   `models::Model::read` hands an engine a file's bytes only when their number and SHA-256 are the
   listed ones (`sha2` 0.11.1 and `toml`, both pinned in section 4.1). Evidence: `silero::tests` and
@@ -623,8 +623,8 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   `smart_turn::SmartTurn` puts each question to a thread of its own, which makes the log-mel and
   runs the model; `TurnDetector::vote` now returns a `turn::Ballot`, a vote or the place it will
   come to, and `turn::Turn` looks there at each quiet window. The rules around the vote are as
-  they were. `smart_turn::session` is the model on `ort`, Windows only. What the two ONNX engines
-  share (the environment with telemetry off, sleeping threads, the check of input and output
+  they were. `smart_turn::session` is the model on `ort` (Windows only then). What the two ONNX
+  engines share (the environment with telemetry off, sleeping threads, the check of input and output
   names, the read of an output) moved from `silero::session` to `onnx`; Silero does what it did.
   `models.toml` has the entry of section 4.2, with a download address that names a commit.
   - **Evidence.** `smart_turn::tests`, three new tests in `turn::tests`, and
@@ -686,6 +686,46 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     open, a `Pong` or the end of a turn already in its pause can still free the windows that failed
     before the 30th, under a second of audio, with the start of a sentence if one began just then.
 
+- `wp4/s1-speech-native` (one ONNX Runtime on Windows and macOS, and no sherpa-onnx): decision D98
+  in the build.
+  - **No sherpa-onnx.** The dependency is gone, and with it 77 packages of `Cargo.lock`, the eleven
+    advisory ignores of `deny.toml`, the bans that kept those crates on one path and the license
+    exception for `webpki-roots`. One crate came in: `libloading` 0.9.1 (ISC, 2026-11-13), which
+    `ort`'s `load-dynamic` uses. `zstd` 0.14.3, `zstd-safe` 8.2.0 and `zstd-sys` 2.1.2 stay for
+    `eileen-record`, each at the release that patched its advisory.
+  - **Opened, never linked.** `onnx::start` opens the library by its full path, checks that its
+    build text names the commit of v1.28.2, and makes the environment with its reports off. What
+    makes a session asks for the `onnx::Runtime` it returns, so no engine can come before it.
+    `silero::session` and `smart_turn::session` compile and are linted on macOS too.
+  - **Large models.** `Model::check` hashes a file as a stream and `onnx::open_file` has ONNX
+    Runtime read it by its path. `CheckedFile` says what that leaves open.
+  - **`cargo xtask fetch-native`** has an archive for each system, and gives cargo runs
+    `ORT_DYLIB_PATH` and nothing else. `setup` runs it on Windows only, as section 4.1 has it; on
+    a Mac it is asked for by name. The Windows clippy job no longer fetches anything;
+    `windows-test` and `logic-macos` fetch right before their tests. Every worktree of a computer
+    shares the native folder, so a fetch holds `fetch-native.lock` there and a second one stops
+    with exit code 75 rather than take the first one's download for an older pin's. A file that
+    cannot be read, moved or removed is named in the error, and an archive whose folder is not
+    the pinned name says what it holds instead.
+  - **Evidence.** `onnx::tests`, `models::tests` and, in xtask, `native::tests` and
+    `workflows::tests::native`. Two of `onnx::tests` open the pinned library: eight threads that
+    start it at once, and a graph of one node, written by hand, that runs from its bytes and from
+    its file. Where nobody fetched the library they pass at once, and `cargo xtask test`,
+    `pre-push` and `ci` each say that they did nothing whenever their run takes in eileen-speech;
+    under CI they fail. No test binary is a release build, so `library_asks_choose_as_the_build_it_is`
+    holds the one line that keeps a release from reading `ORT_DYLIB_PATH`.
+  - **Seen on the Mac, by hand.** Both passed on Microsoft's 1.30.0, which a package cache held,
+    with the commit changed for the trial. Without that change it was refused with its build text,
+    which names `f2c39fe`, and that is the commit the v1.30.0 tag points to: Microsoft's macOS
+    builds name their tag's commit, in seven digits. A library for another processor, and one that
+    is no ONNX Runtime, were each refused with the full path and the reason.
+  - **Not verified.** The two pinned files have never been opened by this code, and nobody has read
+    their build texts: the first CI run does, and a wrong one fails with the path and the whole
+    text. The Windows code was read, not compiled. `cargo deny` is not on that Mac.
+  - **Still to come.** The process calls `start` once its engines are wired (`engines`), and exits
+    with the error (acceptance 9). `eileen-apps` moves `ort` to the same target table with its
+    first tool that uses it. The release lane copies the library beside the binaries.
+
 ## Surprises
 
 - sherpa-onnx 1.13.8 cannot serve `VoiceActivity`. Its Rust `VoiceActivityDetector` says only
@@ -693,12 +733,16 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   score exists in its C++ `Compute`, which neither the C nor the Rust interface offers. The
   listening part's two thresholds and `BargeInWindow.prob_pct` need the score, so the engine runs
   the same model file through `ort`, which `amend/silero-through-ort` writes into BUILD.md.
-- `ort` turns ONNX Runtime's Windows telemetry on by default. `silero::session` turns it off when
-  it makes the process's one environment. sherpa-onnx has no switch for it in its Rust crates, so
-  the run has to load Silero before any engine that runs through sherpa-onnx.
-- `ort`'s `copy-dylibs` links the DLL beside every test binary where links are allowed (Developer
-  Mode). Elsewhere it copies it to one folder and stops, and an older `onnxruntime.dll` of
-  `System32` may load. The model test checks the version first.
+- `ort` turns ONNX Runtime's Windows telemetry on by default. `onnx::start` turns it off as it makes
+  the process's one environment. One event, that a process started, comes before anything can turn
+  it off. ONNX Runtime from 1.31 on is said to report from macOS and Linux as well
+  ([headroom](https://github.com/headroomlabs-ai/headroom/blob/33b1fbfd908631b030f1267ac5aa5b04977f6bd5/crates/headroom-core/src/transforms/magika_detector.rs)),
+  so whoever moves the pin past it has to look first.
+- `ort` 2.0.0-rc.13 takes a library that did not open for open: its own `OnceLock` marks a failed
+  try as done, and the next call reads memory nobody wrote. Of eight threads that asked for a file
+  that was no ONNX Runtime, the first got the error and seven panicked inside `ort`, until
+  `onnx::start` asked it only once. Cap met the same in `ort`'s DirectML part, where it ended the
+  process. The code was replaced after rc.13.
 
 - The `speech_frame` target found a `Hello` that reads but cannot be written (#227). Serde accepts
   a one-element JSON array as the body. With 245 ASCII bytes in the token the array takes
@@ -1563,6 +1607,53 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   - **Asked by the clock.** The question whether the engines work is asked on the one second tick
     and never waits for a bell: an engine that hangs does not ring. It is asked after each audio
     frame too, because a replay brings minutes of audio between two ticks.
+
+- How ONNX Runtime is opened (`wp4/s1-speech-native`): by its full path, once, before anything else,
+  and only the pinned build.
+  - **Read.** `ort`'s
+    [loader](https://github.com/pykeio/ort/blob/002f41a8e175eac7f6695ff361d2e51a50874c48/src/lib.rs)
+    and [linking
+    guide](https://github.com/pykeio/ort/blob/002f41a8e175eac7f6695ff361d2e51a50874c48/docs/content/setup/linking.mdx);
+    libloading 0.9.1's
+    [Windows](https://github.com/nagisa/rust_libloading/blob/617bf5f2f348be8f7df7ed6b5ab8ce2c6289ae82/src/os/windows/mod.rs)
+    and unix parts; Chromium's
+    [native_library_win.cc](https://github.com/chromium/chromium/blob/89442c8acc1480608e5aafbf3554e6d26f05b7b9/base/native_library_win.cc)
+    and the
+    [holder](https://github.com/chromium/chromium/blob/89442c8acc1480608e5aafbf3554e6d26f05b7b9/services/on_device_model/ml/chrome_ml_holder.cc)
+    of its on-device models; Cap's
+    [segmentation.rs](https://github.com/CapSoftware/Cap/blob/992c850f8dfd15cd28855019c95cefead19e5d52/crates/camera-effects/src/segmentation.rs);
+    Maple's
+    [onnxruntime.rs](https://github.com/MaplePrivacyLabs/Maple/blob/61b3be5febc915b2896e643e7c8a698efc852140/apps/maple-research/frontend/src-tauri/src/onnxruntime.rs);
+    VOICEVOX's
+    [onnxruntime.rs](https://github.com/VOICEVOX/voicevox_core/blob/252197e92659be5f9145fa13b6d8a4d88f86b801/crates/voicevox_core/src/core/infer/runtimes/onnxruntime.rs);
+    and headroom's `magika_detector.rs` (above). ONNX Runtime 1.28.2's own `telemetry.cc`,
+    `environment.cc` and `CMakeLists.txt`. Ideas only; no code was copied.
+  - **Taken.** From Chromium: the file beside the program, by a path made from the program's own,
+    and an override that only a test may use. From VOICEVOX: checking the library before an engine
+    sees it, and making the environment at once.
+  - **Better here.** Maple falls back to the bare name, Cap goes on to three more places, one of
+    them a path of the computer it was built on, and headroom looks through Python's folders; all
+    three read `ORT_DYLIB_PATH` in a release, so whoever sets a variable chooses the code that
+    runs. Here a release has one path and no fallback. Cap and VOICEVOX check the version for a
+    range that will do; here it is one commit. Cap opens the library itself first, because an older
+    `ort` hung when a file was wrong. Here the file is looked at first, and what then fails is
+    never tried again, which needs no unsafe code. And each error names the full path and the
+    system's own reason, which `ort` drops.
+  - **Dependencies on Windows.** Chromium asks Windows to look in the library's own folder for what
+    the library needs. libloading does not, so Windows looks in the program's folder, then in its
+    own, and last in the current folder and `PATH`. In a release the first is the library's folder
+    too. The archive's build has the C runtime in it, so nothing should be looked for beyond
+    Windows' own.
+  - **macOS.** A signed app with the hardened runtime opens only a library signed by Apple or by
+    its own team, so the release signs the dylib again (MACOS.md section 5); a wrong signature
+    comes out as the loader's reason. A build on a developer's Mac or in CI has no hardened
+    runtime.
+  - **A file, not its bytes, for a large model.** Between the hash and ONNX Runtime's own read, a
+    program that runs as the same user could swap the file on macOS. On Windows the file is held
+    open so that none can. Holding 653 MB twice was judged worse.
+  - **The archives in CI.** Nothing caches them: 8 MB and 32 MB from GitHub's own release store
+    cost a second or two, a cache entry would have to be fetched as well, and the hash is checked
+    either way.
 
 Open questions the speech series has raised, each proposed in its pull request:
 

@@ -10,6 +10,7 @@ use std::process::{Command, ExitCode};
 
 use crate::cli::{CargoCommand, CargoTool, GuardOptions, PrePushOptions, SimOptions};
 use crate::guard::{self, Ran, Step};
+use crate::native;
 
 /// The filter of the `desktop` test group in `.config/nextest.toml`.
 pub(crate) const DESKTOP_FILTER: &str = "test(/::desktop::/) | package(eileen-desktop-win) | \
@@ -45,7 +46,47 @@ pub(crate) fn cargo(command: &CargoCommand, out: &mut dyn Write) -> io::Result<E
              counted as skipped above; `cargo xtask test --owner` runs them"
         )?;
     }
+    if matches!(command.tool, CargoTool::Test { .. }) && ran != Ran::NoSlot {
+        say_library_tests_skipped(&command.args, out)?;
+    }
     finish(&ran, out)
+}
+
+/// What the tests of eileen-speech that open ONNX Runtime do without one: they pass at once.
+const LIBRARY_TESTS_SKIPPED: &str = "the tests of eileen-speech that open ONNX Runtime did \
+     nothing, since this computer has no verified copy; `cargo xtask fetch-native` fetches it";
+
+/// nextest shows nothing of a test that passed, so a run of `nextest_args` that selected the
+/// library tests while there is no library says here that they did nothing.
+fn say_library_tests_skipped(nextest_args: &[String], out: &mut dyn Write) -> io::Result<()> {
+    if selects_speech(nextest_args) && native::runtime_missing() {
+        writeln!(out, "xtask: {LIBRARY_TESTS_SKIPPED}")?;
+    }
+    Ok(())
+}
+
+/// Whether nextest, given `args`, runs eileen-speech's tests: the whole workspace, or that package
+/// named among others.
+fn selects_speech(args: &[String]) -> bool {
+    let mut named = false;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        if arg == "--workspace" {
+            return true;
+        }
+        let package = if arg == "-p" || arg == "--package" {
+            args.next().map(String::as_str)
+        } else {
+            arg.strip_prefix("--package=")
+        };
+        if let Some(package) = package {
+            if package == "eileen-speech" {
+                return true;
+            }
+            named = true;
+        }
+    }
+    !named
 }
 
 /// Whether `args` ask cargo for the release profile: `--release`, `-r` or `--profile release`.
@@ -166,9 +207,11 @@ fn has_cargo_tool(tool: &str) -> bool {
 
 /// The steps of the pull request lane that `cargo xtask ci` runs locally, in the lanes'
 /// order, with what it skipped and why.
+/// `runtime_missing` says that the tests of eileen-speech that open ONNX Runtime will do nothing.
 pub(crate) fn ci_steps(
     windows: bool,
     installed: &dyn Fn(&str) -> bool,
+    runtime_missing: bool,
 ) -> (Vec<Step>, Vec<String>) {
     let mut steps = vec![
         Step::cargo("fmt", ["fmt", "--all", "--check"]),
@@ -181,6 +224,9 @@ pub(crate) fn ci_steps(
     if installed("nextest") {
         let base = with(&["nextest", "run", "--workspace", "--locked", "--profile", "ci"], &[]);
         steps.extend(nextest_steps("nextest", base, &[], windows));
+        if runtime_missing {
+            skipped.push(LIBRARY_TESTS_SKIPPED.to_owned());
+        }
     } else {
         skipped.push("nextest: cargo-nextest is not installed (`cargo xtask setup`)".to_owned());
     }
@@ -238,7 +284,7 @@ pub(crate) fn ci_steps(
 /// `cargo xtask ci`: what the pull request lane runs, through the guard, then `lint-repo`, then
 /// the CI-only steps it skipped and why.
 pub(crate) fn ci(guard_options: GuardOptions, out: &mut dyn Write) -> io::Result<ExitCode> {
-    let (steps, skipped) = ci_steps(cfg!(windows), &has_cargo_tool);
+    let (steps, skipped) = ci_steps(cfg!(windows), &has_cargo_tool, native::runtime_missing());
     let ran = guard::run("cargo xtask ci", guard_options, steps, true, out)?;
     if ran == Ran::NoSlot {
         return finish(&ran, out);
@@ -303,28 +349,38 @@ pub(crate) fn pre_push(options: &PrePushOptions, out: &mut dyn Write) -> io::Res
         Step::cargo("fmt", ["fmt", "--all", "--check"]),
         Step::cargo("clippy", ["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"]),
     ];
-    match changed_packages(&files) {
-        None => steps.extend(nextest_steps(
-            "nextest",
-            with(&["nextest", "run", "--workspace"], &[]),
-            &[],
-            cfg!(windows),
-        )),
+    // The packages nextest was given, if it runs.
+    let tested = match changed_packages(&files) {
+        None => {
+            let selection = vec!["--workspace".to_owned()];
+            steps.extend(nextest_steps(
+                "nextest",
+                with(&["nextest", "run"], &selection),
+                &[],
+                cfg!(windows),
+            ));
+            Some(selection)
+        }
         Some(packages) if packages.is_empty() => {
             writeln!(out, "pre-push: no crate changed since {}, so no tests", options.base)?;
+            None
         }
         Some(packages) => {
-            let mut args = vec!["nextest".to_owned(), "run".to_owned()];
+            let mut selection = Vec::new();
             for package in &packages {
-                args.extend(["-p".to_owned(), package.clone()]);
+                selection.extend(["-p".to_owned(), package.clone()]);
             }
-            let selection: Vec<String> = args.iter().skip(2).cloned().collect();
+            let args = with(&["nextest", "run"], &selection);
             steps.extend(nextest_steps("nextest", args, &selection, cfg!(windows)));
+            Some(selection)
         }
-    }
+    };
     let ran = guard::run("cargo xtask pre-push", options.guard, steps, false, out)?;
     if !ran.passed() {
         return finish(&ran, out);
+    }
+    if let Some(selection) = tested {
+        say_library_tests_skipped(&selection, out)?;
     }
     // Phase A: CI does not run `lint-repo` yet and `main` still has findings in WP10's crates
     // (docs/wp/WP0-foundation.md), so the hook reports them without blocking the push. It blocks
@@ -463,7 +519,7 @@ mod tests {
 
     #[test]
     fn ci_runs_the_lanes_steps_and_says_what_it_skipped() {
-        let (steps, skipped) = ci_steps(true, &|_| true);
+        let (steps, skipped) = ci_steps(true, &|_| true, false);
         let labels: Vec<&str> = steps.iter().map(|s| s.label.as_str()).collect();
         assert_eq!(
             labels,
@@ -491,13 +547,13 @@ mod tests {
                 .all(|part| reason.contains(part))),
             "name the Mesh checks and why they run in CI: {skipped:?}"
         );
-        let (_, without_tools) = ci_steps(false, &|_| false);
+        let (_, without_tools) = ci_steps(false, &|_| false, false);
         assert!(without_tools.iter().any(|s| s.contains("cargo-deny")), "a missing tool is named");
     }
 
     #[test]
     fn machete_only_scans_eileens_rust_directories() {
-        let (steps, _) = ci_steps(false, &|_| true);
+        let (steps, _) = ci_steps(false, &|_| true, false);
         let machete = steps.iter().find(|step| step.label == "cargo-machete").unwrap();
         let args = args_of(machete);
         assert_eq!(args, ["machete", "crates", "xtask", "fuzz"], "omit the imported manifests");
@@ -525,5 +581,32 @@ mod tests {
         );
         assert_eq!(changed_packages(&files(&[".config/nextest.toml"])), None, "so does .config/");
         assert_eq!(changed_packages(&files(&["README.md"])), Some(Vec::new()), "docs touch none");
+    }
+
+    #[test]
+    fn every_test_run_that_selects_speech_says_its_library_tests_did_nothing() {
+        let args = |list: &[&str]| list.iter().map(|&a| a.to_owned()).collect::<Vec<_>>();
+        for speech in [
+            &[][..],
+            &["--workspace"],
+            &["-E", "test(/onnx::tests/)"],
+            &["-p", "eileen-core", "-p", "eileen-speech"],
+            &["--package=eileen-speech"],
+            &["-p", "eileen-core", "--workspace"],
+        ] {
+            assert!(selects_speech(&args(speech)), "{speech:?} runs eileen-speech's tests");
+        }
+        for other in [&["-p", "eileen-core"][..], &["--package", "xtask"], &["--package=xtask"]] {
+            assert!(!selects_speech(&args(other)), "{other:?} runs none of them");
+        }
+        let notice = |missing| ci_steps(false, &|_| true, missing).1;
+        assert!(
+            notice(true).iter().any(|reason| reason.contains("ONNX Runtime")),
+            "ci lists the library tests among what it skipped"
+        );
+        assert!(
+            !notice(false).iter().any(|reason| reason.contains("ONNX Runtime")),
+            "and only when the library is missing"
+        );
     }
 }

@@ -1,4 +1,4 @@
-//! The network on ONNX Runtime. Windows only, as BUILD.md section 4.1 keeps `ort`.
+//! The network on ONNX Runtime, on the systems BUILD.md section 4.1 ships it on.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -8,7 +8,7 @@ use ort::value::TensorRef;
 
 use super::{INPUT, MEMORY, Network, NetworkError};
 use crate::models::Checked;
-use crate::onnx;
+use crate::onnx::{self, Runtime};
 
 /// The model loaded once and shared by every source, each with its own memory.
 #[derive(Debug, Clone)]
@@ -20,8 +20,9 @@ impl OnnxSilero {
     /// # Errors
     ///
     /// When ONNX Runtime refuses it, or it is not a graph with v6's inputs and outputs.
-    pub(crate) fn load(model: &Checked) -> Result<Self, NetworkError> {
-        let session = onnx::session(model, 1, &["input", "state", "sr"], &["output", "stateN"])?;
+    pub(crate) fn load(runtime: Runtime, model: &Checked) -> Result<Self, NetworkError> {
+        let session =
+            onnx::session(runtime, model, 1, &["input", "state", "sr"], &["output", "stateN"])?;
         Ok(Self(Rc::new(RefCell::new(session))))
     }
 }

@@ -23,14 +23,15 @@ commands:
   sim        the simulator's pull request seeds, or the eileen-sim arguments given
   lint-repo  the fast repository checks, or --check mesh-hosts for Mesh alone
   pr-meta    check a pull request's title, description and changed files (checks 7, 8, 19, 30)
-  setup      the pinned toolchain, the prebuilt tools and the git hooks
+  setup      the pinned toolchain, the prebuilt tools, the git hooks and, on Windows,
+             fetch-native
   slots      list the build slots' holders; --kill-stale, --baseline [--hours <n>],
              --pressure <GB>
   desktop-lock --hold
              hold desktop.lock until Enter or until stopped, for manual desktop work
   fetch-native
-             fetch and verify the pinned native libraries (Windows); --print-env prints the
-             variables cargo needs, one NAME=value per line
+             fetch and verify the pinned ONNX Runtime (Windows on x64, macOS on Apple
+             silicon); --print-env prints the variable cargo runs need, as NAME=value
   lock       cargo update --workspace, failing if any third-party version changed
   deps-age   fail on a crates.io version Cargo.lock gains that is under 14 days old or yanked,
              unless it is the fix a RustSec advisory against the version it replaces lists, or
@@ -141,7 +142,7 @@ pub(crate) enum Command {
     Slots(SlotsCommand),
     /// Hold `desktop.lock`.
     DesktopLock(DesktopLockOptions),
-    /// The pinned native libraries.
+    /// The pinned ONNX Runtime.
     FetchNative(FetchNativeOptions),
     /// Update the lockfile within the pins.
     Lock,

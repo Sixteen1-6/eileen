@@ -11,7 +11,7 @@
 //!   `xtask/tidy/*.toml`, and `mesh-hosts` with `xtask/data/mesh-denied-hosts.txt`) and
 //!   `pr-meta` (checks 7, 8, 30 and the fix half of 19), with the path classes of section 4.6.
 //! - `check`, `test`, `clippy`, `build`, `insta`, `ci`, `pre-push`, `sim`, `setup`, `slots`,
-//!   `desktop-lock`, `fetch-native` (the native table), `lock`, `deps-age` and `tidy denylist-add`.
+//!   `desktop-lock`, `fetch-native` (`native`), `lock`, `deps-age` and `tidy denylist-add`.
 //!
 //! # Does not own
 //!
@@ -70,7 +70,7 @@
 //!   command xtask starts removes them.
 //! - A `## ` line inside a fenced code block is not a heading, and HTML comments outside code
 //!   are removed before anything is read.
-//! - Under `fetch-native --print-env`, standard output carries only the variables.
+//! - Under `fetch-native --print-env`, standard output carries only the variable.
 //!
 //! # Logs and tracing
 //!
@@ -90,6 +90,7 @@ mod deps_age;
 mod guard;
 mod lint_repo;
 mod machine;
+mod native;
 mod pr_meta;
 mod repo;
 mod sha256;
@@ -164,7 +165,7 @@ where
         Ok(cli::Command::Setup) => machine::setup(out),
         Ok(cli::Command::Slots(command)) => machine::slots(command, out),
         Ok(cli::Command::DesktopLock(options)) => machine::desktop_lock(options, out),
-        Ok(cli::Command::FetchNative(options)) => machine::fetch_native(options, out),
+        Ok(cli::Command::FetchNative(options)) => native::fetch_native(options, out),
         Ok(cli::Command::Lock) => machine::lock(out),
         Ok(cli::Command::DepsAge { base }) => deps_age::main(&repo_root(), &base, out),
         Ok(cli::Command::TidyDenylistAdd) => {

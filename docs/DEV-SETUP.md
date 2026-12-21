@@ -12,11 +12,11 @@ disagree, BUILD.md wins.
 | Windows 11, or Ubuntu 24.04 or later | current | Windows for everything; Linux for the neutral crates, the `-linux` crates and fuzzing |
 | git | recent | Cloning, pull requests, the pre-push hook |
 | rustup | current | The toolchain itself is pinned to 1.99.0 in `rust-toolchain.toml`; `rustup toolchain install` below installs it |
-| Visual Studio 2022 Build Tools, "Desktop development with C++" (MSVC and a Windows 11 SDK) | 17.12 or later (17.12 with MSVC 14.42 builds the native libraries on the owner's PC) | Windows: the MSVC target and the vendored C in SQLite, zstd and ring |
+| Visual Studio 2022 Build Tools, "Desktop development with C++" (MSVC and a Windows 11 SDK) | 17.12 or later (17.12 with MSVC 14.42 works on the owner's PC) | Windows: the MSVC target and the vendored C in SQLite and zstd |
 | A C compiler (`build-essential`) | distribution's | Linux: the same vendored C |
 | cargo-binstall | 1.26.0, prebuilt | Installing the other tools prebuilt. GPL-3.0-only, a tool we run and never link |
 | sccache | 0.18.0, prebuilt | Optional local compile cache |
-| curl and tar | ship with Windows 11 | `cargo xtask fetch-native` |
+| curl and tar | ship with Windows 11 and macOS | `cargo xtask fetch-native` |
 
 Install cargo-binstall and sccache from their release pages as prebuilt binaries. Never `cargo
 install` a tool from source: four tools built that way took 59 minutes on the owner's PC
@@ -37,7 +37,8 @@ cargo xtask setup
 0.20.2, cargo-machete 0.9.2, cargo-insta 1.49.0 and typos 1.51.1 with cargo-binstall (each
 project's own prebuilt release only, with no token lookup in credential files and no telemetry),
 points git's `core.hooksPath` at `.githooks` so `cargo xtask pre-push` runs before every
-push, and on Windows fetches and verifies the native libraries (below). It is safe to run again.
+push, and on Windows fetches and verifies ONNX Runtime (below); on a Mac, run `cargo xtask
+fetch-native` yourself. It is safe to run again.
 
 Then check the install:
 
@@ -66,21 +67,28 @@ priority, so a killed command leaves no compiler running. When no slot comes wit
 - On the owner's PC, `cargo xtask slots --baseline` samples a typical working day and writes the
   thresholds the guard uses; until then the code defaults apply.
 
+## ONNX Runtime
+
+ONNX Runtime 1.28.2 is the one native library, and nothing links it: `ort` opens it at run time
+(BUILD.md section 4.1). Everything builds, lints and tests without it. Only two tests of
+`eileen-speech` open it: without it they pass at once, `cargo xtask test`, `pre-push` and `ci`
+say that they did nothing, and under CI they fail.
+
+`cargo xtask fetch-native` downloads the pinned archive for Windows on x64 (8 MB) or macOS on Apple
+silicon (32 MB) into the machine folder, checks its size and SHA256, and unpacks it. Every cargo
+run through `cargo xtask` then gets `ORT_DYLIB_PATH`, the full path of the verified library, which
+debug builds open. A release build never reads that variable and opens the file beside itself.
+
 ## Windows notes
 
 - The workspace builds for `x86_64-pc-windows-msvc` with the static C runtime
   (`.cargo/config.toml`).
-- `cargo xtask fetch-native` downloads the pinned sherpa-onnx archive into the machine folder,
-  checks its size and SHA256, and unpacks it. Every cargo run through `cargo xtask` then gets
-  `SHERPA_ONNX_ARCHIVE_DIR`, `ORT_LIB_LOCATION` and `ORT_PREFER_DYNAMIC_LINK`, so nothing
-  downloads unchecked binaries, and test binaries load the right `onnxruntime.dll` from beside
-  themselves (`System32` holds an older copy the loader would find first).
 - Each worktree keeps its own target folder; delete it when the branch merges.
 - Developer Mode is optional; symlink tests need it, and you turn it on yourself.
 
 ## Linux notes
 
-- Linux never builds the Windows native libraries: they sit under Windows target tables.
+- Eileen ships no ONNX Runtime for Linux yet, so `ort` is not built there.
 - Fuzzing runs here, with the nightly pinned in `fuzz/rust-toolchain.toml` and cargo-fuzz 0.13.2
   (see `fuzz/README.md`).
 - What the `-linux` crates' tests need (a D-Bus session, the desktop's services) is in
@@ -102,8 +110,9 @@ holder died.
 **cargo says a workspace member has no manifest.** Every folder under `crates/` is a member; a
 folder there without a `Cargo.toml` breaks the workspace.
 
-**A test binary loads the wrong `onnxruntime.dll`.** Run `cargo xtask fetch-native` and build
-through `cargo xtask`, which points `ort` at the verified copy.
+**"ONNX Runtime is missing", or it is not the one Eileen ships.** The message gives the full path
+that was tried. Run `cargo xtask fetch-native`, and build and test through `cargo xtask`, which
+points debug builds at the verified copy.
 
 **A slow or hung build on a busy PC.** Close heavy apps, and if you use WSL, `wsl --shutdown`
 frees about 4 GB; the guard then admits a second slot on its own.

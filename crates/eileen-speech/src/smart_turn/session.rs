@@ -1,4 +1,4 @@
-//! The network on ONNX Runtime. Windows only, as BUILD.md section 4.1 keeps `ort`.
+//! The network on ONNX Runtime, on the systems BUILD.md section 4.1 ships it on.
 
 use ort::session::Session;
 use ort::value::TensorRef;
@@ -6,7 +6,7 @@ use ort::value::TensorRef;
 use super::{Network, NetworkError};
 use crate::mel::{FRAMES, MELS};
 use crate::models::Checked;
-use crate::onnx;
+use crate::onnx::{self, Runtime};
 
 /// The threads one run takes, as BUILD.md section 4.3 measured it.
 const THREADS: usize = 4;
@@ -21,8 +21,8 @@ impl OnnxSmartTurn {
     /// # Errors
     ///
     /// When ONNX Runtime refuses it, or it is not a graph with v3's input and output.
-    pub(crate) fn load(model: &Checked) -> Result<Self, NetworkError> {
-        Ok(Self(onnx::session(model, THREADS, &["input_features"], &["logits"])?))
+    pub(crate) fn load(runtime: Runtime, model: &Checked) -> Result<Self, NetworkError> {
+        Ok(Self(onnx::session(runtime, model, THREADS, &["input_features"], &["logits"])?))
     }
 }
 

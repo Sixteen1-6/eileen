@@ -195,7 +195,7 @@ fn a_thread_that_dies_leaves_every_vote_not_complete_and_is_logged_once() {
 /// The real model, from Eileen's model folder: `cargo xtask test --owner --exclusive
 /// --success-output final -p eileen-speech smart_turn::tests::owner_pc::`, once `tools/smart_turn_reference.py` has
 /// written the reference.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod owner_pc {
     use eileen_stdx::clock;
 
@@ -217,8 +217,8 @@ mod owner_pc {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/smart-turn.txt");
         let reference = std::fs::read_to_string(path)
             .expect("no reference yet: run tools/smart_turn_reference.py");
-        let (model, file) = on_this_pc(SMART_TURN);
-        let network = OnnxSmartTurn::load(&file).unwrap();
+        let (runtime, model, file) = on_this_pc(SMART_TURN);
+        let network = OnnxSmartTurn::load(runtime, &file).unwrap();
         let mut judge = Judge { mel: LogMel::new(), network, unsettled: 0 };
         let mut worst = 0.0_f32;
         let mut scored = 0;
@@ -236,8 +236,11 @@ mod owner_pc {
             worst = worst.max((score - expected.parse::<f32>().unwrap()).abs());
             scored += 1;
         }
-        let smart_turn =
-            SmartTurn::start(OnnxSmartTurn::load(&file).unwrap(), model.languages, clock::system());
+        let smart_turn = SmartTurn::start(
+            OnnxSmartTurn::load(runtime, &file).unwrap(),
+            model.languages,
+            clock::system(),
+        );
         println!("a vote takes {:?}", smart_turn.unwrap().measured_cost());
         assert_eq!(scored, 8);
         assert!(worst < TOLERANCE, "{worst}");

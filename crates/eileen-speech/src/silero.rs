@@ -21,7 +21,7 @@ use eileen_contracts::speech::{AUDIO_FRAME_SAMPLES, LanguageSupport};
 
 use crate::listen::VoiceActivity;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod session;
 
 /// The samples before a window that the network also reads, at 16 kHz.

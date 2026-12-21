@@ -10,7 +10,7 @@
 //!
 //! - The speech pipe of section 3.3.7 (length checked before any allocation), the plug-in
 //!   traits `VoiceActivity`, `Recognizer`, `TurnDetector` and `Synth`, and every engine behind
-//!   them, through `sherpa-onnx` and `ort` under the Windows target table.
+//!   them, on ONNX Runtime through `ort` (`onnx`), on Windows and macOS.
 //! - `models.toml`, `eileen-speech setup`, `bench`, `voice ...`, the transcript-injection stub
 //!   mode ([`cli`]), and the fuzz entries `speech_frame` and `download_head` (`fuzz_entry`).
 //!
@@ -30,8 +30,9 @@
 //!   While over 2 MiB waits for it, nothing is read, handed to the stages or pumped from them.
 //! - Engines and reads take turns, and an engine's call that hangs stops the `Pong`s alone.
 //! - The shipped `eileen` binary never links ONNX Runtime but runs this one (3.1, check 15).
-//! - At start it checks that the loaded `onnxruntime.dll` sits beside this binary and is 1.28.2 (by
-//!   its commit, all its build text names), and exits with a clear error if not (acceptance 9).
+//! - ONNX Runtime is opened by the full path of the file beside this binary, never by name, before
+//!   any other call of `ort`, and only as 1.28.2 (by its commit, all its build text names); the
+//!   error gives the path. Release builds never read `ORT_DYLIB_PATH` (`onnx`, acceptance 9).
 //! - No watermark stage runs with default settings (WP4 acceptance 11).
 //! - No GPL component in a release build (owner answer 12; check 13's license list for crates,
 //!   WP4 acceptance 11 for the native libraries).
@@ -49,11 +50,11 @@
 //!
 //! - Called by the core through the pipe; started by `eileen-runtime` through the supervisor.
 //! - May depend on `eileen-supervisor`, `eileen-rt`, `eileen-contracts`, `eileen-stdx` and
-//!   `eileen-trace`; `eileen-audio-win`, `sherpa-onnx` and `ort` under the Windows target table.
+//!   `eileen-trace`; `ort` under the Windows and macOS target table; `eileen-audio-win` under the
+//!   Windows one.
 //! - Must not depend on `eileen-core`, `eileen-runtime` or `eileen-audio`, which it reaches only
 //!   over the pipe, or on rmcp, nor know vendor CLI flags (section 3.1); nor on any other `-win`
-//!   or `-linux` crate, or on `sherpa-onnx`, `ort` or `eileen-audio-win` outside the Windows
-//!   target table (check 15).
+//!   or `-linux` crate, or on `ort` or `eileen-audio-win` outside those tables (check 15).
 //! - Wire types: the speech pipe's frames and JSON bodies (`eileen-contracts::speech`).
 //!
 //! # Testing
@@ -65,9 +66,8 @@
 //!
 //! # Traps
 //!
-//! - `System32` holds an older `onnxruntime.dll`, which loads when the right one is not beside the
-//!   binary (AGENTS.md says when that is); a model test checks `ort::info()` first.
-//! - `ort` turns ONNX Runtime's telemetry on: the engine that starts first turns it off (`onnx`).
+//! - `ort`, called before `onnx::start`, looks for a library by itself, and `System32` holds an
+//!   older `onnxruntime.dll`; asked for a second library, it answers with the first (`onnx`).
 //! - Model tests and benchmarks take the exclusive build slot (section 6.1 rule 2).
 //! - A stage call that blocks holds back the heartbeat: slow work goes on a thread (`lane`).
 //!
@@ -77,7 +77,7 @@
 //!
 //! # Do not change without a decision record
 //!
-//! - The pipe's frame header, the model pins in `models.toml`, and the espeak-free build.
+//! - The pipe's frame header, the model pins in `models.toml`, and the pinned ONNX Runtime.
 
 #![forbid(unsafe_code)]
 
@@ -96,7 +96,8 @@ mod mel;
 mod models;
 mod nemo_mel;
 mod nemotron;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "the run starts it once every engine is there"))]
 mod onnx;
 mod outbox;
 mod phonemes;
