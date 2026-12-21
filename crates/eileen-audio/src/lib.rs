@@ -9,7 +9,9 @@
 //! - The audio [`component`]: capture, render and loopback (cpal only under the Windows target
 //!   table, the logic around it neutral), sonora's AEC, resampling, the ring buffer, and every
 //!   frame of the speech pipe, over connections taken from a [`SpeechTransport`].
-//! - [`AudioSource`] and [`AudioSink`] with [`WavSource`], [`CaptureSink`] and [`RoomMixer`] on
+//! - [`AudioSource`] and [`AudioSink`]: over the default devices (`device`; on Windows
+//!   `microphone`, `speakers` and `loopback`), each with a device thread that keeps a stream open
+//!   on whichever device is the default; and [`WavSource`], [`CaptureSink`] and [`RoomMixer`] on
 //!   paced virtual time ([`Pace`]), and the in-memory speech transport (`fake`), so the end-to-end
 //!   tests run without a sound card.
 //! - Samples-played accounting, the energy barge-in fallback and the audio heartbeat.
@@ -27,6 +29,17 @@
 //! - Mute stops the capture stream within one buffer (WP4 acceptance 9 tests it), even while a
 //!   write on the speech pipe waits: the component takes effects during every wait on the pipe,
 //!   and after a mute writes no audio frame it had not begun (`tests/it/speech_pipe.rs`).
+//! - A stopped device stream gives the component's callback nothing more, even if the driver
+//!   hangs, and is closed, not only silenced: the microphone is let go of on a mute, and one that
+//!   was still opening is never started. A stop waits at most 50 ms for that (`device::tests`).
+//! - A device that is lost, changed, failed, or quiet for a second is opened again with the same
+//!   callback: at once, then after 0.25 s, doubling to 4 s, for as long as the stream is wanted.
+//!   Every call into cpal is made on the device thread, a panic there is a failed open, and a
+//!   start never waits for a device (`device::tests`).
+//! - The core hears `Stalled` once when the speakers' device is lost and at the first PCM of each
+//!   utterance until one is back, and `DeviceChanged` when the sink runs on another device;
+//!   nothing of a stopped reply plays on it, and a reply that was not stopped plays on
+//!   (`tests/it/lost_device.rs`).
 //! - Every accept, read and write on a speech connection has a deadline, and every queue of the
 //!   memory transport a maximum (tests in `fake::tests`). A shipped binary never enables `fake`.
 //! - On each new speech connection the component sends the latest `SetMode` and `SetHotwords`
@@ -87,8 +100,9 @@
 //! - Called by `eileen-cli`, which builds the component and implements [`SpeechTransport`] over
 //!   WP2's transport; WP2's tests use `fake`. Cross-crate items: [`SpeechTransport`],
 //!   [`SpeechConnection`] and its halves and byte traits, [`AudioSource`], [`AudioSink`],
-//!   [`AudioConfig`] with its [`SharedSource`] and [`SharedSink`], [`SetupError`], and the test
-//!   audio `eileen run --audio-source wav:<file> --audio-sink capture:<file>` selects and other
+//!   [`AudioStream`] with its [`StreamHealth`], `microphone`, `speakers` and `loopback` (Windows
+//!   only), [`AudioConfig`] with its [`SharedSource`] and [`SharedSink`], [`SetupError`], and the
+//!   test audio `eileen run --audio-source wav:<file> --audio-sink capture:<file>` selects and other
 //!   crates' tests use: [`WavClip`], [`WavSource`], [`CaptureSink`], [`RoomMixer`] with its
 //!   speaker, microphone and loopback, [`RoomConfig`], [`Bed`] and [`BedSource`], [`Pace`], and
 //!   `fake::played`, what playback hands a device for given synthesized samples. The component
@@ -123,7 +137,13 @@
 //!   its way and one released when the connection closes, a duck from the next output callback, a
 //!   duck and a stop while a write waits, a pause and resume, a stop's exact position and the PCM
 //!   refused after it, `PlayPhrase` and `Record` dropped and logged, and speakers that do not
-//!   start reporting `Stalled` and `Stopped`); unit tests for the capture framing
+//!   start reporting `Stalled` and `Stopped`), and in `tests/it/lost_device.rs` on the same rig (a
+//!   device lost mid-reply, lost while nothing plays, and changed mid-reply); unit tests for the
+//!   devices over a host the tests play, on every OS (`device::tests`: each rate and the refused
+//!   ones, a changed, lost, quiet, late, hanging and panicking device, the waits between opens on
+//!   a manual clock, a mute and unmute, and the callbacks inside `allocation_counter::measure`),
+//!   while `device::wasapi`, the thin layer over cpal, runs only on Windows and has no test yet;
+//!   unit tests for the capture framing
 //!   (`capture::tests`, a buffer that ends inside a device frame among them, and the callback
 //!   inside `allocation_counter::measure`), the DSP, the ring's rules and the memory transport
 //!   (paused tokio time), loom for the ring's shared atomics (`RUSTFLAGS="--cfg loom"`, with
@@ -170,7 +190,16 @@
 //!   next source may start its own at zero.
 //! - cpal opens WASAPI capture and loopback streams only at the endpoint's own rate, so a 44.1 kHz
 //!   endpoint's microphone and echo reference both take Eileen's 160:441; only render streams get
-//!   Windows' converter, and synthesis keeps its own 147:80. Other rates are unsupported for now.
+//!   Windows' converter. The device sink always renders at 48 kHz through it, 44.1 kHz endpoints
+//!   included, so a queued reply outlives a change of device (`device`'s doc has the reasons); the
+//!   147:80 conversion serves sinks at 44.1 kHz, which only tests have. A microphone at any other
+//!   rate is refused, logged, and tried again.
+//! - A device source's format never changes: it converts in its own callback, so a framer behind
+//!   it sees 16 kHz mono from every device. A change of device leaves a gap in capture that
+//!   nothing marks: the frame being filled then holds samples from both sides of it.
+//! - A device source's or sink's start succeeds with no device there. What the component sees of
+//!   it is the stream's health, which counts buffers, so it also catches a driver call that never
+//!   returns. Such a call holds that device's thread for good, and only a restart frees it.
 //! - A speech connection's halves need a tokio runtime with its timer; a failed write leaves the
 //!   stream inside a frame, so the writer refuses every later write and the connection goes back.
 //! - A read on the speech connection that misses its deadline is not a failure, and the component
@@ -221,13 +250,14 @@
 //!   (audio queued, an event, a frame or a command) in the last 200 ms; the once-a-second report
 //!   takes any later one. So a reply heard while muted still reaches the core within a pump, and
 //!   a muted, silent component wakes once a second.
-//! - The render stream runs from the component's start to its stop, silent while nothing is
-//!   queued; whether a real endpoint's stream rests while idle, for section 4.5's idle budget, is
-//!   the device part's choice. A sink at a rate playback cannot convert to, or one that does not
-//!   start, leaves the component without playback, logged at warn: its PCM is dropped, the core
-//!   hears `Stalled` at each utterance's first PCM (it stops the utterance) and `Stopped` at the
-//!   first sample for each `Stop`. With no sink given at all, as in the stub runs, PCM is dropped
-//!   and nothing is reported.
+//! - The render stream runs from the component's start to its stop, silent while nothing is queued.
+//!   A real endpoint's does too, so a reply's first sample waits for no device and every `Stop` is
+//!   answered by the next callback; its cost is a callback each 10 ms, and an idle PC may not sleep
+//!   while an audio stream runs (to be measured). A sink at a rate playback cannot convert to, or
+//!   one that does not start, leaves the component without playback, logged at warn: its PCM is
+//!   dropped, the core hears `Stalled` at each utterance's first PCM (it stops the utterance) and
+//!   `Stopped` at the first sample for each `Stop`. With no sink given at all, as in the stub runs,
+//!   PCM is dropped and nothing is reported.
 //! - The component relies on the speech process sending a clause's PCM before its `ClauseReady`,
 //!   as `VoiceEvent::ClauseReady` says, since the player's filter of a stale `Drained` sees only
 //!   audio already queued. Should a `ClauseReady` come first, or its PCM span reads the pump runs
@@ -252,6 +282,12 @@
 //!   failed) at warn, with the error and the format; PCM refused for its rate at warn; PCM for an
 //!   utterance that takes no more audio (stopped, or overtaken by a later one), PCM with no
 //!   playback, and a playback command with no playback, each at debug.
+//! - Each device by its kind (`device`: `microphone`, `speakers` or `loopback`), never by its
+//!   endpoint's name: opened at info; lost at warn with the reason; not opened at warn with the
+//!   error, once until the error changes or a device opens; and one that did not close within a
+//!   stop's 50 ms at warn. A microphone that gives nothing for 2 s, at warn, and one that is back,
+//!   at info, come from the component, which a stuck driver does not hold. None from an audio
+//!   callback.
 //! - A `PlayPhrase` or `Record` effect, which the audio series does not serve, at warn with the
 //!   command and the reason, beside the failed `never!` (`soft_assert.failed` once tracing runs).
 //! - `channel.full` when playback drops something for want of room, each `channel` with its own
@@ -285,6 +321,11 @@ use eileen_contracts::ports::Component;
 mod aec;
 mod capture;
 #[cfg_attr(
+    not(any(test, windows)),
+    expect(dead_code, reason = "only Windows has devices behind it so far")
+)]
+mod device;
+#[cfg_attr(
     not(test),
     expect(dead_code, reason = "the component wires the energy fallback in a later part")
 )]
@@ -304,11 +345,13 @@ mod testing;
 pub mod transport;
 pub mod wav;
 
+#[cfg(windows)]
+pub use device::{loopback, microphone, speakers};
 pub use pace::Pace;
 pub use room::{Bed, BedSource, RoomConfig, RoomLoopback, RoomMixer, RoomSink, RoomSource};
 pub use stream::{
     AudioError, AudioSink, AudioSource, AudioStream, CaptureCallback, CaptureInfo, RenderCallback,
-    RenderInfo, SetupError, StreamFormat,
+    RenderInfo, SetupError, StreamFormat, StreamHealth,
 };
 pub use transport::{
     AcceptError, ByteRead, ByteWrite, ConnectionError, ConnectionId, SpeechConnection,
@@ -331,11 +374,12 @@ pub struct AudioConfig {
     /// The speech process's connections; `None` runs without the speech pipe, as the stub and
     /// tests that need no speech process do.
     pub speech: Option<Arc<dyn SpeechTransport>>,
-    /// Where the microphone's audio comes from: the endpoint, or a test's [`WavSource`] or
-    /// [`RoomMixer`] microphone. `None` captures nothing.
+    /// Where the microphone's audio comes from: the endpoint (`microphone`, on Windows), or a
+    /// test's [`WavSource`] or [`RoomMixer`] microphone. `None` captures nothing.
     pub capture: Option<SharedSource>,
-    /// Where Eileen's speech plays: the endpoint, or a test's [`CaptureSink`] or [`RoomMixer`]
-    /// speaker. `None` plays nothing, and the speech process's PCM is dropped.
+    /// Where Eileen's speech plays: the endpoint (`speakers`, on Windows), or a test's
+    /// [`CaptureSink`] or [`RoomMixer`] speaker. `None` plays nothing, and the speech process's
+    /// PCM is dropped.
     pub playback: Option<SharedSink>,
 }
 

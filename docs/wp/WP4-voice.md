@@ -320,8 +320,40 @@ The audio series after the amendment:
    soft assertion and a warning each; and speakers at 96 kHz get no render stream, say why, report
    `Stalled` once per utterance and answer a `Stop`. Still to come: earcons (the next part), echo
    cancellation and the capture flags, the energy fallback while no connection is up, and the
-   cpal device streams, whose part reports a render device lost mid-reply as `Stalled` or
-   `DeviceChanged`.
+   cpal device streams (part 10), whose part reports a render device lost mid-reply as `Stalled`
+   or `DeviceChanged`.
+10. `wp4/s1-audio-devices`: the real microphone, speakers and loopback on Windows. The crate root
+   gains `microphone()`, `loopback()` and `speakers()` (Windows only), two `SharedSource`s and a
+   `SharedSink`, ready for `AudioConfig`. Each is a `device::Device` with a device thread of its
+   own that opens the default endpoint through cpal, watches its buffers and
+   opens the next one when the device changes, is lost, fails or goes quiet. The source always
+   gives 16 kHz mono, converted in its callback from 48, 44.1 or 16 kHz; the sink always takes
+   48 kHz stereo. A mute closes the endpoint. `AudioStream` gains `health()`, which playback reads
+   with its events: the core hears `Stalled` when no buffer has moved for 2 s, and `DeviceChanged`
+   when the sink runs on another device. `capture.rs` gives its 16 kHz conversion its own type,
+   `ToSpeech`, which the source and the framer share. `eileen-audio-win` gains its `ffi` module and
+   `AudioThreadBoost`, MMCSS for the threads cpal starts; its endpoints stay a stub.
+   Everything but `device/wasapi.rs` is neutral and tested on every OS over a host the tests play,
+   with a manual clock (`device::tests`), and through the component in `tests/it/lost_device.rs`:
+   a device lost mid-reply stalls it once and none of it plays when a device is back; while it is
+   lost each utterance is stalled once and not kept; a change mid-reply leaves the queue as it was,
+   so all the reply loses is what the old endpoint had been handed and not played, some 10 ms,
+   which counts as played; and a lost device with audio queued wakes the component once a second,
+   not once a pump.
+   Prior art, read in the code: cpal 0.18.2's WASAPI host, OBS Studio (`8057a2e642bd`,
+   `plugins/win-wasapi/win-wasapi.cpp`), `RustDesk` (`0d0ed8b3ebaf`, `src/server/audio_service.rs`
+   and its `audio_capture_error.rs`), Zed (`424843ec7fd8`,
+   `crates/livekit_client/src/livekit_client/playback.rs`), `LiveKit`'s Rust SDK (`3e9c6ef26537`,
+   `examples/local_audio`) and Pipecat (`f5ebf3e39d0d`, `src/pipecat/transports/local/audio.py`).
+   The module doc of `device.rs` says what was taken from each and what is better here.
+   Not verified: every line under `cfg(windows)` (`device/wasapi.rs` and `eileen-audio-win`), read
+   against cpal 0.18.2's and `windows` 0.62.2's source and type-checked against a hand-written
+   copy of the signatures it uses, on a Mac; no Windows compiler and no device has run it.
+   Left: the wiring in `eileen-cli`; the `owner_pc::` test that decision D82 asks for, on the real
+   callbacks; the loopback's consumer, which comes with echo cancellation; the Communications
+   category and ducking opt-out, which cpal does not offer; a break flag for the gap a change of
+   device leaves in capture; a HUD notice for a microphone that is gone, which no contract
+   carries; and resting the render stream (decisions below).
 
 The speech series has not opened yet. When it does, `tts.synth` cannot take its remote `speak`
 parent from the command frame, since the audio component sends `span` 0 until the plan settles
@@ -631,6 +663,16 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
 - `AudioConfig` was a unit struct, which `eileen-cli`'s wiring named as a value. Giving it its
   first field changed that one call to `AudioConfig::default()`, a line in WP2's crate.
 
+- cpal 0.18.2 keeps a stream on the old default device running after it reports the new one, waits
+  for buffers without a limit, and joins its audio thread when a stream drops, also without one.
+  So a stream is closed and opened again on any report but an `Xrun`, its buffers are counted and
+  watched, and every cpal call is made on a thread the component never waits for unbounded.
+- cpal's `default_input_config` and `default_output_config` activate the endpoint with no timeout,
+  and its set-up has `expect` calls that a failing driver could reach. The device thread takes a
+  panic there as a failed open.
+- cpal raises its audio threads' priority only with its `realtime` feature, which brings another
+  dependency. Joining MMCSS from the first callback needs neither.
+
 ## Decisions
 
 - D81: the audio component owns every frame of the speech pipe, WP2 the transport, and the core
@@ -717,6 +759,41 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   endpoint needs Eileen's 160:441 conversion. A render stream could be opened at 48 kHz through
   Windows' converter at its default quality, which CI cannot measure, so the synthesis path
   keeps Eileen's own 147:80 conversion as well; the render part chooses between them.
+- The render part's choice (part 10) is 48 kHz through Windows' converter on every endpoint.
+  Playback converts a reply as it queues it, up to 30 s ahead, so a queue at the endpoint's own
+  rate would be wrong after a change to a device at another, and the sink would have to ask a
+  device for its rate before the component starts. How Windows' converter sounds on a 44.1 kHz
+  endpoint is for the owner's ears; 147:80 stays, tested, should it not be good enough.
+- A device that changes does not restart the component (part 10): the source and the sink keep one
+  format for life, and the component's callback, with a reply's queued audio in it, moves from
+  stream to stream. The callback comes back when the audio thread drops its closure, so no callback
+  takes a lock. The other way, a component that rebuilds its framer and player for each device,
+  would lose the queued reply or convert it again.
+- What the core hears of a lost device (part 10): `Stalled` after 2 s without a buffer, which ends
+  the reply unheard, and `DeviceChanged` once the sink runs on another device. The device thread
+  sees a quiet device within 1.5 s and opens it again at once, so a reply survives a device that
+  comes back in the half second after; past that the user has heard two seconds of nothing. A
+  device that opens and takes no buffer is not reported as a change. The component tells time
+  without a buffer itself, from a count, so a driver call that never returns is a stall like any
+  other. For the microphone the same count only logs, since no contract carries its loss.
+- Retries (part 10): at once after a first loss, since most losses are a new default that is
+  already there, then 0.25 s, doubling to 4 s, for as long as the stream is wanted; ten seconds of
+  running count as a success, and a changed default counts as no failure once its stream ran for
+  one. OBS waits a fixed 3 s.
+- A stop holds the component's task for at most 50 ms while the device closes (part 10), half of
+  what the core waits for a `Stopped`; the gate has shut by then either way. A stream opens and
+  starts in two steps with a look at the stop between them, so a mute while the microphone is still
+  opening leaves it unstarted; one that lands between the look and the start closes it at once.
+- The render stream does not rest while Eileen is silent (part 10): a reply's first sample then
+  waits for no device, and a `Stop` is answered by the next callback. The cost is a callback each
+  10 ms, the device thread's look twice a second, and, to be confirmed with `powercfg /requests`
+  on the owner's PC, that Windows does not let an idle PC sleep while an audio stream runs. An
+  open microphone would do the same, so the speakers make a difference only while muted. Resting
+  them after some minutes of silence and a mute is the suggested next step, with section 4.5's
+  idle budget measured first.
+- `AudioThreadBoost` stands beside `AudioEndpoints::register_audio_thread` (part 10): that one's
+  `ThreadTicket` is not `Send` and boxes its revert, and a cpal callback must be `Send` and may not
+  allocate. The boost carries its thread's ID instead and leaves MMCSS only on that thread.
 - The loopback is a capture stream too: cpal opens it as an input stream on the render endpoint
   with `AUDCLNT_STREAMFLAGS_LOOPBACK` and no converter, so a 44.1 kHz endpoint's echo reference
   also arrives at 44.1 kHz and takes the 160:441 conversion, even when playback runs at 48 kHz

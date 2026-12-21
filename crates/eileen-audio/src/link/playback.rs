@@ -24,6 +24,15 @@
 //! A sink that was given and did not start cannot sound, so the core hears that rather than
 //! nothing: the first PCM of each utterance is answered with `Stalled`, which the core turns into
 //! a stop, and each `Stop` with `Stopped` at the first sample.
+//!
+//! A sink whose device was lost while it ran is asked how it does
+//! ([`AudioStream::health`](crate::AudioStream::health)) with each look at the events. The core
+//! hears `Stalled` once, which stops the reply being heard, and again at the first PCM of each
+//! utterance that comes while the device is away; none of that PCM is kept, so a device that comes
+//! back has nothing old to play but the end of what was stopped, which its first callback drops.
+//! A sink that moved to another device keeps its queue, so its reply plays on, and the core hears
+//! `DeviceChanged`. While the device is away nothing here changes by itself, so its queued audio
+//! does not keep the pump running.
 
 use std::sync::PoisonError;
 use std::time::Duration;
@@ -36,7 +45,7 @@ use tokio::time::Instant;
 
 use crate::SharedSink;
 use crate::playback::{self, PlayError, Player};
-use crate::stream::{AudioStream, RenderInfo};
+use crate::stream::{AudioStream, RenderInfo, StreamHealth};
 
 /// How long after playback last had something to do (audio queued, an event reported, a frame or
 /// a command taken) the pump still takes its events every 10 ms while capture is off: longer than
@@ -77,23 +86,24 @@ impl Speakers {
     }
 
     /// Plays a PCM frame from the speech process. Returns `Stalled` for the first frame of each
-    /// utterance when the sink did not start.
+    /// utterance when the sink did not start or its device is lost.
     pub(super) fn play(&mut self, header: PcmHeader, samples: &[i16]) -> Option<PlaybackEvent> {
-        if let Self::Running(playback) = self {
-            playback.play(header, samples);
-            return None;
-        }
+        let stalled = match self {
+            Self::Absent => None,
+            Self::Failed { stalled } => Some(stalled),
+            Self::Running(playback) if playback.lost => Some(&mut playback.stalled),
+            Self::Running(playback) => {
+                playback.play(header, samples);
+                return None;
+            }
+        };
         tracing::debug!(
             speak = %header.speak,
             clause = header.clause,
             "there is no playback; PCM dropped"
         );
-        let Self::Failed { stalled } = self else { return None };
-        if *stalled == Some(header.speak) {
-            return None;
-        }
-        *stalled = Some(header.speak);
-        Some(PlaybackEvent::Stalled)
+        let before = stalled?.replace(header.speak);
+        (before != Some(header.speak)).then_some(PlaybackEvent::Stalled)
     }
 
     /// Notes a `ClauseReady` the component passes to the core, so no `Drained` from before that
@@ -185,6 +195,12 @@ pub(super) struct Playback {
     held: Option<SpeakId>,
     /// The utterance of a held `Drained` the core is owed, passed on before any later event.
     owed: Option<SpeakId>,
+    /// The sink's device was lost at the last look, and the core has heard so.
+    lost: bool,
+    /// The utterance last reported `Stalled` for a lost device.
+    stalled: Option<SpeakId>,
+    /// The devices the sink had run on at the last look.
+    devices: u32,
 }
 
 impl Playback {
@@ -213,6 +229,9 @@ impl Playback {
                 announced: None,
                 held: None,
                 owed: None,
+                lost: false,
+                stalled: None,
+                devices: 0,
             }),
             Err(error) => {
                 tracing::warn!(%error, ?format, "playback did not start");
@@ -316,15 +335,39 @@ impl Playback {
         true
     }
 
-    /// The next event playback reports, if one waits: a `Drained` the core is owed first. An
-    /// event, or audio still queued, counts as something to do.
+    /// What became of the sink's device since the last look, if anything did: it was lost, or the
+    /// sink runs on another. A device that comes back is another one to the sink, which opened it;
+    /// it is news once it takes buffers, not each time it is tried.
+    fn device_event(&mut self) -> Option<PlaybackEvent> {
+        let StreamHealth { stalled, devices } = self.stream.health();
+        let was_lost = std::mem::replace(&mut self.lost, stalled);
+        if stalled {
+            if was_lost {
+                return None;
+            }
+            // The core stops this utterance on the report, so its later PCM is not reported.
+            self.stalled = self.received.map(|last| last.speak);
+            return Some(PlaybackEvent::Stalled);
+        }
+        // The first device is no change.
+        let before = std::mem::replace(&mut self.devices, devices).max(1);
+        (devices > before).then_some(PlaybackEvent::DeviceChanged)
+    }
+
+    /// The next event playback reports, if one waits: the device's first, then a `Drained` the
+    /// core is owed. An event, or audio still queued for a device that plays, counts as something
+    /// to do.
     fn next_event(&mut self) -> Option<PlaybackEvent> {
+        if let Some(event) = self.device_event() {
+            self.touch();
+            return Some(event);
+        }
         if let Some(speak) = self.owed.take() {
             return Some(PlaybackEvent::Drained { speak });
         }
         loop {
             let event = self.player.next_event();
-            if event.is_some() || self.player.has_audio() {
+            if event.is_some() || (!self.lost && self.player.has_audio()) {
                 self.touch();
             }
             let event = event?;

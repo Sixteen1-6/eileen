@@ -2,7 +2,7 @@
 //! opens the WASAPI endpoints through cpal, and tests use a WAV file, a capture to a WAV and a
 //! mixer that feeds playback back into the input, so the end-to-end tests run without a sound
 //! card: [`WavSource`](crate::WavSource), [`CaptureSink`](crate::CaptureSink) and
-//! [`RoomMixer`](crate::RoomMixer). A later part of WP4's audio series builds the cpal ones.
+//! [`RoomMixer`](crate::RoomMixer). The cpal ones, on Windows, are in `device`.
 //!
 //! A source or sink owns its timing, as cpal's streams do, and calls the component's callback
 //! once per buffer: a device on its own audio thread, a test source or sink on a tokio task while
@@ -78,6 +78,22 @@ pub trait AudioStream: Send {
     /// Stops the stream. Once this returns its callback is never called again, so a mute takes
     /// effect within the buffer in progress.
     fn stop(self: Box<Self>);
+
+    /// How its device does, for a stream whose device can be lost and come back. A test source's
+    /// or sink's stream has nothing to lose, so the default says it runs.
+    fn health(&mut self) -> StreamHealth {
+        StreamHealth::default()
+    }
+}
+
+/// How a stream's device does ([`AudioStream::health`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct StreamHealth {
+    /// No buffer has moved for a while: the device is gone, failed or stuck, and the stream has
+    /// not come back on another yet. It keeps trying. True as well of a loopback nothing plays on.
+    pub stalled: bool,
+    /// Devices the stream has run on, one after the other.
+    pub devices: u32,
 }
 
 /// Why a stream did not start.
