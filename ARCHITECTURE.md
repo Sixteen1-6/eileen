@@ -111,7 +111,7 @@ The drivers that carry out effects and turn the world into inputs, and the binar
 ### Sidecars: `eileen-speech`, `eileen-desktop`, `eileen-apps`, `eileen-hud`
 
 **Architecture invariant:** each may crash or be killed at any time and holds no state that is not rebuilt on start.
-**Architecture invariant:** server logic is platform-neutral and tested on Linux; operating-system calls and native libraries live in the `-win` crates and Windows target tables behind `eileen-platform` traits.
+**Architecture invariant:** server logic is platform-neutral and tested on Linux; operating-system calls and native libraries live in the `-win`, `-mac` and `-linux` crates and in target tables for one OS, or, for `ort`, for Windows and macOS, behind `eileen-platform` traits.
 **Architecture invariant:** the user's hands win. The desktop server stops synthetic input within one event when physical input arrives, and the HUD counts only physical clicks.
 **API boundary:** the speech pipe frames, the MCP tool contracts, the HUD lines.
 

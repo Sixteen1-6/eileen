@@ -108,7 +108,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "integer"
         },
         "seq": {
-          "description": "On an audio frame, its number among the frames captured since the core started, from 1\n(decision D81). It never restarts with a connection, so a replayed frame keeps the number\nit was captured with, and a gap in the numbers is frames the ring dropped. On every frame\nthe speech process sends, the number of the newest audio frame it has read, or 0 before\nthe first. Zero on the core's other frames.",
+          "description": "On an audio frame, its number among the frames captured since the core started, from 1\n(decision D81). It never restarts with a connection, so a replayed frame keeps the number\nit was captured with, and a gap in the numbers is frames the ring dropped. On a frame the\nspeech process sends, the number of the newest audio frame it has read, or 0 before the\nfirst; but an event that waited for an engine, as an `EndOfTurn` waits for its last words,\ncarries the number of the audio frame that caused it, since the frames read after that one\ncan be the next turn's (decision D98). Zero on the core's other frames.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -121,7 +121,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "integer"
         },
         "turn": {
-          "description": "On a `Pong` from the speech process, the ULID bytes of the turn open at the audio frame\nits `seq` names, or zeros when none is open (decision D81). Zeros on every other frame.",
+          "description": "On a `Pong` from the speech process, the ULID bytes of the turn open at the audio frame\nits `seq` names, or zeros when none is open (decision D81). A turn is open from its first\nspeech window until its `EndOfTurn` is sent, or until it is dropped because its speech was\ntoo short or capture broke. With more than one open this names the oldest (decision D98).\nZeros on every other frame.",
           "items": {
             "format": "uint8",
             "maximum": 255,
