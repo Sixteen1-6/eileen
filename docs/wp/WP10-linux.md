@@ -904,6 +904,47 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   WSLg, still needs its clients handed the variable (Surprises; #512's MCP config entry). It
   advances BUILD.md 6.12 acceptance 3: an `eileen-shim` whose session lacks the variable finds
   the dispatcher's socket of a core in a logind session.
+- `wp10/shell-mute-inputs` (feature): `LinuxShell::with_inputs` hands its sink `SetMute(true)`
+  for each press of the mute hotkey and each choice of the tray's mute item (`MUTE_HOTKEY` 1 and
+  `MUTE_ITEM` "mute", the ids `eileen-shell-win` uses), through the pure `mute_input`, and never
+  an input that unmutes, approves or denies, as the owner's `WinShell::start` does for a press or
+  a click nothing vouches for (#586, #590). The shortcuts holder counts a hotkey's `Activated` as
+  a press when the hotkey was up or when none came for it in the last 600 ms (`PRESS_GAP`), timed
+  by a clock port (`with_clock`): GNOME sends no `Deactivated` for a key let go after one of its
+  chord's modifiers, which left the hotkey down and every later press of it unheard for the
+  session's life. Each test failed when its part broke
+  (`eileen-shell-linux::it::shell_inputs::a_mute_press_whose_release_never_came_leaves_the_next_press_muting`
+  and `eileen-shell-linux::host::shortcuts::tests::a_hotkey_whose_release_never_came_is_pressed_again_once_its_signals_pause`
+  on `main`'s rule;
+  `eileen-shell-linux::it::shell_inputs::the_mute_hotkey_mutes_once_for_each_press_and_no_other_hotkey_asks_anything`,
+  `eileen-shell-linux::it::shell_inputs::the_trays_mute_item_mutes_and_no_other_item_asks_anything`
+  and the two `host::mute` tests with `mute_input` answering `ToggleMute`). The finding for the
+  owner and its Still open bullet narrow to unmute, approve and deny, and CS15 notes the owner's
+  constructor sink. It advances BUILD.md 6.12 acceptance 3, mute and the tray, as far as the
+  shell: the shell component does not send these inputs yet, and no GNOME 50 desktop has run
+  them.
+- `wp10/shell-component-mute` (feature, built on `wp10/shell-mute-inputs`, above): the shell
+  component for `eileen run` keeps one `LinuxShell` with `with_inputs` on its thread, now
+  `eileen-shell`, registers the configured mute chord (`ShellConfig::mute_chord`, `ctrl+alt+m`
+  from `HotkeysConfig`'s default) as `MUTE_HOTKEY`, shows the tray with the mute item alone
+  ("Mute microphone", no check mark), and hands the core's input queue
+  `Input::User(SetMute(true))` for each press and each choice. The sink on the bridge's thread
+  leaves one mute pending in a channel of one, and the component's task sends it, offered again
+  every 20 ms while the queue answers `Backpressure`. Without the portal's `GlobalShortcuts` the
+  tray still mutes, without a watcher the hotkey does, and without a session bus the component
+  stays idle. Each new test failed when its part broke
+  (`eileen-shell-linux::it::shell_component::the_start_binds_the_mute_hotkey_and_each_press_mutes_once_without_a_tray`,
+  `eileen-shell-linux::it::shell_component::the_start_shows_the_tray_whose_mute_item_mutes_once_without_a_portal`,
+  `eileen-shell-linux::it::shell_component::a_mute_the_core_refuses_is_offered_again_until_it_is_taken`
+  and `eileen-shell-linux::it::shell_component::a_mute_the_core_always_refuses_is_offered_every_20_ms_until_shutdown`,
+  with the sink dropping each mute, with `SetMute(false)` or each mute sent twice, with a refused
+  mute dropped or offered again with no wait, with no default chord or a check mark on the item,
+  and with the tray shown only after a hotkey that bound). The finding for the owner narrows
+  again, points 34 and 35 of Findings for other packages say why the shell component cannot
+  follow the mute and why a Linux unmute becomes a blocker once WP2's store persists the core's
+  snapshot, and LINUX.md section 7 runs the hotkey's check and the tray's with a restart between
+  them. It advances BUILD.md 6.12 acceptance 3, mute and the tray, as far as `eileen run`'s
+  shell component: `eileen-cli` does not start it yet (#457), and no GNOME 50 desktop has run it.
 - `wp10/audioserver-crate-row` (amendment): the amendment that #522's audio-server proposal
   puts first should the owner say yes (Decisions to record), so its merge is the yes. BUILD.md
   section 3.1 gains `eileen-audioserver-linux` (lib, Linux, the core, speech and desktop
@@ -1424,13 +1465,20 @@ the user's later changes, on 2026-12-13. Still open:
 - For the owner, from #107 and #110: a hotkey's press and a tray choice carry no device on Linux
   (any program on the session bus can send dbusmenu an `Event`), so they cannot meet BUILD.md
   sections 2.5 and 2.9's rule for approve, deny and unmute; and `ShellHost` has no way to return
-  a press or a tray click to the core on any OS (section 3.4). The shell component
-  (`wp10/shell-linux-component`) therefore sends no input at all (Findings for other packages).
+  a press or a tray click to the core on any OS (section 3.4). Muting needs no proof, so since
+  `wp10/shell-mute-inputs` `LinuxShell::with_inputs` turns the mute hotkey and the tray's mute
+  item into `SetMute(true)` alone, as the owner's `WinShell::start(on_input)` does, and since
+  `wp10/shell-component-mute` the shell component sends those mutes and no other input; nothing
+  on Linux unmutes (Findings for other packages, points 34 and 35).
 - The shell component (`wp10/shell-linux-component`): `eileen-cli` does not start it yet, which
   the amendment #457 to WP2's `wiring.rs` does, once the owner takes it (open, above); it asks for
   the session bus once, at start, so a bus that comes up later waits for the next run; it reads
-  the server's capabilities for every toast, as `LinuxShell::toast` does; and a toast that finds
-  its queue of 16 full, while a server holds each toast to its deadline, is dropped unlogged.
+  the server's capabilities for every toast, as `LinuxShell::toast` does; a toast that finds
+  its queue of 16 full, while a server holds each toast to its deadline, is dropped unlogged; it
+  registers the mute hotkey once, at start, so a shortcuts session the portal closes leaves the
+  hotkey off until the next run, and drops the hotkey's and the tray's answers unlogged; and its
+  tray's icon keeps the microphone-on state shown at start, since the mute reaches only the
+  components that claim `Audio` and `Hud`, and the shell claims neither (point 34).
 - The AT-SPI2 client (#87): the first reads of a just-launched app get 800 ms where libatspi
   allows up to 15 s (the AT-SPI2 record below). Its connect ends within `call_timeout` since
   `wp10/bus-connect-bound`, its handshake and `Hello` included.
@@ -1857,11 +1905,12 @@ below).
     dispatcher's roles, the hooks' loopback endpoint and the speech transport decide over (#456,
     #463), over real sockets and processes in `eileen-supervisor` (`tests::ipc::linux`,
     `tests::callers::linux`, `tests::jobs::linux` and the `ipc::linux` modules' unit tests); and
-    the shell's component for `eileen run`, which shows toasts only, tested as the runtime drives
-    it against a fake notification server (#455, `eileen-shell-linux::it::shell_component`, six
-    tests). The `AudioEndpoints` suite checks `register_audio_thread` too, since #527 merged on
-    2026-12-18 as 1b7e926 (`eileen-audio-linux::it::conformance::linux`, ten tests, in `main`'s
-    run 50312908705 at 31dca73).
+    the shell's component for `eileen run`, which shows toasts, tested as the runtime drives it
+    against a fake notification server (#455, six of `eileen-shell-linux::it::shell_component`'s
+    ten tests; its four others are its mutes, under Advanced by). The `AudioEndpoints` suite
+    checks `register_audio_thread` too, since #527 merged on 2026-12-18 as 1b7e926
+    (`eileen-audio-linux::it::conformance::linux`, ten tests, in `main`'s run 50312908705 at
+    31dca73).
   - Missing: the default audio endpoints on PipeWire and `SystemVolume`, which wait for the
     amendment `wp10/audioserver-crate-row` (whose merge answers the audio-server proposal in
     Decisions to record) and then for the crate, whose codec and handshake are
@@ -1870,9 +1919,11 @@ below).
     and the speech process's model runtime there (point 28, both in Findings for other
     packages), wiring the `-linux` crates into their processes (the shell's is #457, and
     `eileen run` itself is not built yet), a Linux
-    form of the runtime's path placement, which reads Windows' grammar (#443, above), the tray
-    and mute as inputs, which wait for the owner's answer on the device rule (Findings for other
-    packages), a check of the tray and the shortcuts against GNOME 50 (LINUX.md section 6's
+    form of the runtime's path placement, which reads Windows' grammar (#443, above), the mutes
+    the tray and the mute hotkey give sent to the core in a running `eileen run`, which the shell
+    component does since `wp10/shell-component-mute` and `eileen-cli` does not start yet (#457),
+    unmute, approve and deny as inputs, which wait for
+    the owner's answer on the device rule (Findings for other packages), a check of the tray and the shortcuts against GNOME 50 (LINUX.md section 6's
     attended steps), and slice S1 itself, which has not passed on any OS (WP2's acceptance 1);
     LINUX.md section 7 outlines what each of the slice's pieces waits for on Linux.
   - Advanced by: the drafts #94 and #112 (`Grounding` and `Automation` on AT-SPI2),
@@ -1886,10 +1937,14 @@ below).
     `wp10/audioserver-client` (the client's codec and handshake against a fake server,
     `eileen-audioserver-linux::it::handshake`),
     #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
-    nothing) and `wp10/ipc-runtime-dir-fallback` (the `ipc` calls' fallback to
+    nothing), `wp10/ipc-runtime-dir-fallback` (the `ipc` calls' fallback to
     `/run/user/<euid>`, so a shim whose session lacks `XDG_RUNTIME_DIR` finds a core in a logind
     session, `eileen-supervisor::tests::ipc::linux::bind_and_connect_find_the_folder_through_xdg_runtime_dir`),
-    none of which makes the slice pass.
+    `wp10/shell-mute-inputs` (the tray's mute item and the mute hotkey as mute-only inputs,
+    `eileen-shell-linux::it::shell_inputs`, three tests) and `wp10/shell-component-mute` (the
+    shell component sends those mutes to the core's input queue,
+    `eileen-shell-linux::it::shell_component`, four tests more), none of which makes the slice
+    pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17 (#350), and
     replay their corpora on Linux in `logic-linux`, all in run 50107321285. The three the item names:
@@ -2168,10 +2223,15 @@ actions and mute. Each of them would reach the core as an input (`Input::User`: 
 approve, deny and unmute only when they came from a device, which nothing on Linux shows: any
 program on the session bus can call the tray menu's `Event` or the tray item's `Activate`, a
 `GlobalShortcuts` press names no device, and input injected through libei fires a shortcut as a
-keyboard does. So the component sends no input at all, and nothing on Linux is a way to unmute.
-What the rule's Linux form is, which of these inputs may then reach the core and from which
-source, is the owner's decision; `ShellHost` also has no way to hand a press or a click to the
-core on any OS yet (Still open, above).
+keyboard does. Muting needs no proof: the owner's `WinShell::start` reports `SetMute(true)` for
+a press or a click nothing vouches for (#586, #590), and since `wp10/shell-mute-inputs`
+`LinuxShell::with_inputs` turns the mute hotkey's press and the tray's mute item into
+`SetMute(true)` alone in the same way, which the shell component sends to the core since
+`wp10/shell-component-mute`. So the finding is
+now about unmute, approve and deny: nothing on Linux is a way to unmute, and what the rule's Linux
+form is, which of those inputs may then reach the core and from which source, is the owner's
+decision. `ShellHost` still hands no press or click to the core: the owner's Windows answer is a
+sink given to the shell's constructor, not a trait method (CS15, below).
 
 For WP2, from `LinuxPathProbe` (#298): `FakePathProbe` applies Windows' rules of form
 (`path_fully_qualified`, `path_allow_listed`) to every path, so it refuses `/home/u/job/x`, and
@@ -2260,7 +2320,7 @@ CS9 (#466), CS10 to CS12 (#479) and CS13 and CS14 (#487).
 
 | Finding | What the suite found | Suggested |
 |---|---|---|
-| CS15 | `FakeShellHost` records each hotkey and gives a test no way to read one or to press its chord, and refuses only a chord registered through itself, so on the fake no case can show a hotkey heard, nor one refused for a chord another app owns. `ShellHost` itself hands no press to anyone: no method takes a sink for it (Still open, above), so a stage reads a press where its implementation reports it, `LinuxShell::with_events` on Linux | The fake takes a press of a chord from a test and reports the hotkey's id to a sink the test reads, and takes a chord as another app's; the trait says where a press goes. Until then the two hotkey cases and the input watch's case that presses a chord are unchecked on the fake, with `FIXME(CS15)` |
+| CS15 | `FakeShellHost` records each hotkey and gives a test no way to read one or to press its chord, and refuses only a chord registered through itself, so on the fake no case can show a hotkey heard, nor one refused for a chord another app owns. `ShellHost` itself hands no press to anyone: no method takes a sink for it (Still open, above), so a stage reads a press where its implementation reports it, `LinuxShell::with_events` on Linux. The owner answered this for Windows with a sink given to the shell's constructor, `WinShell::start(on_input)` (#586, #590), not with the trait, and `LinuxShell::with_inputs` is Linux's twin (`wp10/shell-mute-inputs`); the fake still takes no press | The fake takes a press of a chord from a test and reports the hotkey's id to a sink the test reads, and takes a chord as another app's; the trait says where a press goes. Until then the two hotkey cases and the input watch's case that presses a chord are unchecked on the fake, with `FIXME(CS15)` |
 | CS16 | `register_hotkey` "fails if another app owns the chord", which no Linux desktop lets it do: the `GlobalShortcuts` portal settles a clash in its dialog and tells the app nothing, so `LinuxShell` answers `Ok` (LINUX.md section 4) | The doc says that a desktop which settles a clash itself answers `Ok`, the user's choice reaching the implementation's own report of what is bound (`LinuxShellEvent::ShortcutsBound` on Linux). Until then the case is unchecked on both Linux stages, with `FIXME(CS16)` |
 
 The `MachineIdentity` suite (`wp10/identity-suite`) found no case that `FileMachineIdentity` or
@@ -2653,6 +2713,41 @@ follow as a WP10 amendment.
     which a LibreOffice backend can serve, or a line on each op saying it is Windows' alone, so
     that a Linux `AppHost` answers `Unavailable` with that reason. Until then no Linux `AppHost`
     is planned past LINUX.md section 4's row.
+
+For WP2 and the owner, from the shell component's mutes (`wp10/shell-component-mute`), which
+reach the core's input queue in `eileen run` on Linux:
+
+34. **The shell component cannot follow the mute** (WP2, WP0). The core's mute reaches two
+    components: the one that claims `Audio`, as `AudioCmd::SetCapture(false)`, "the mute
+    control" (`crates/eileen-contracts/src/core_io.rs`), and the one that claims `Hud`, in every
+    snapshot's `HudState::mic` (`MicState::Muted` while muted; `eileen-core`'s `hud.rs` and
+    `life.rs`), besides `Effect::Emit(BusEvent::MuteChanged)` to the runtime's bus. Each family
+    has one claimant (`eileen-runtime`'s invariants: a second claim refuses to start), the audio
+    component and the HUD hold those two, and `ComponentCtx` gives a component no subscription to
+    the bus. So neither OS's shell component can keep the tray's icon, tooltip or check mark
+    true: `WinShell::start` draws the `TrayState` it is given, and Linux's component shows the
+    microphone on for the whole run. Asked of WP2, for `wp2/s1-live`, which wires the shell on
+    both OSes: a way for the shell component to follow the core's mute, such as an `Effect`
+    family for the tray or a bus subscription in `ComponentCtx` (WP0's contracts, by amendment).
+    Meanwhile a Linux build with no HUD could have the shell claim `Hud` and read `mic` from it,
+    at the cost of a claim that conflicts with a later Linux HUD. Until then the tray's icon says
+    nothing of the mute on either OS, as the Linux component's Traps say.
+35. **A Linux mute that nothing undoes once the snapshot persists** (WP2, the owner).
+    `CoreSnapshotV1::muted` (`crates/eileen-contracts/src/record.rs`) keeps the mute, a core
+    restarted muted turns capture off at its first step (`eileen-core`'s crate doc, invariant 9),
+    and the driver resumes from `Setup::snapshot` (`eileen-runtime`'s `driver.rs`), so the mute
+    is meant to outlive a restart. Nothing persists the snapshot yet, so today a restart unmutes.
+    On Linux nothing else does: no HUD sends `Typed` or a device's `Hud` click there, `eileen
+    say` never unmutes (`eileen-core`'s `tests::eileen_say_cannot_unmute`), and no hotkey press
+    or tray click is vouched for by a device. Since `wp10/shell-component-mute`, a press of the
+    mute hotkey or a choice of the tray's mute item, the user's or any program's on the session
+    bus, mutes Eileen in `eileen run`. So the day WP2's store persists the snapshot, a Linux mute
+    lasts until the device rule's Linux form lets something unmute, and that rule, a proposed
+    record numbered when its pull request is published (Decisions to record), becomes a blocker
+    for Linux. WP10 takes it as its next wave's first work, and asks of the owner a decision on
+    it before or with the store; asked of WP2: the store's pull request says that Linux has no
+    unmute, so that the two land together.
+    Until then S1-L's hotkey and tray checks run with a restart between them (LINUX.md section 7).
 
 ## Surprises
 
