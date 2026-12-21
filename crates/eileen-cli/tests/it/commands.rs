@@ -2,6 +2,7 @@
 //! that says so, and `eileen run` wires every component.
 
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -13,6 +14,7 @@ use eileen_contracts::ids::SessionId;
 use eileen_core::LocalOffset;
 use eileen_core::{CoreConfig, LocalTime};
 use eileen_runtime::cli::{OWNER_PIPE, Root, RunArgs};
+use eileen_runtime::sessions::{OsRandom, Sessions};
 use eileen_stdx::clock::{Clock, SystemClock};
 use eileen_supervisor::ipc::Jobs;
 use eileen_trace::Redactor;
@@ -153,11 +155,12 @@ fn an_unknown_command_is_refused() {
 
 #[test]
 fn eileen_run_wires_the_core_and_brings_the_servers_their_parts() {
-    let args = RunArgs::default();
-    let wired = wiring::core(&args);
+    let wired = wiring::core(eileen_harness::unwired());
     let names: Vec<&str> = wired.components.iter().map(|component| component.name()).collect();
-    let alone: Vec<&str> =
-        wiring::components(&args).iter().map(|component| component.name()).collect();
+    let alone: Vec<&str> = wiring::components(eileen_harness::unwired())
+        .iter()
+        .map(|component| component.name())
+        .collect();
     assert_eq!(names, alone);
     if cfg!(not(any(windows, target_os = "linux"))) {
         assert_eq!(wired.config.local_time, LocalTime::default(), "UTC with no zone reader");
@@ -169,45 +172,43 @@ fn eileen_run_wires_the_core_and_brings_the_servers_their_parts() {
     );
 
     // The servers themselves are made by the runtime's tests, over pipes of their own.
-    let redactor = Arc::new(Redactor::new());
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
-    let jobs = Jobs::new();
-    let root = Root {
-        data_dir: Path::new("data"),
-        session: SessionId::from_parts(0, 1),
-        redactor: &redactor,
-        clock: &clock,
-        jobs: &jobs,
-    };
-    let parts = wiring::server_parts(&root);
-    assert_eq!(parts.owner_pipe, OWNER_PIPE, "one owner's pipe per machine");
+    with_root(|root| {
+        let parts = wiring::server_parts(root);
+        assert_eq!(parts.owner_pipe, OWNER_PIPE, "one owner's pipe per machine");
+    });
 }
 
 #[test]
 fn eileen_run_wires_every_component() {
-    let names = |args: &RunArgs| -> Vec<&'static str> {
-        wiring::components(args).iter().map(|component| component.name()).collect()
-    };
+    let names = wiring::components(eileen_harness::unwired())
+        .iter()
+        .map(|component| component.name())
+        .collect::<Vec<_>>();
     let mut expected = vec!["harness", "audio", "learn"];
     // Each OS with a shell crate starts its shell: `eileen-shell-win`'s on Windows,
     // `eileen-shell-linux`'s on Linux.
     if cfg!(any(windows, target_os = "linux")) {
         expected.push("shell");
     }
-    assert_eq!(names(&RunArgs::default()), expected, "the components of a normal run");
+    assert_eq!(names, expected, "the components of a normal run");
 
-    let replay = RunArgs { replay_models: Some("models".into()), ..RunArgs::default() };
-    expected[0] = "responder";
-    assert_eq!(names(&replay), expected, "the responder stands in for the harness");
+    // The harness itself reads the machine (its CLI, its folders), so only the responder is
+    // made here; `wiring::endpoints` and `harness::config` are tested on their own.
+    with_root(|root| {
+        let sessions = Sessions::new(0, "eileen-dispatch-test".to_owned(), Arc::new(OsRandom));
+        let replay = RunArgs { replay_models: Some("models".into()), ..RunArgs::default() };
+        let replay = wiring::models(&replay, root, sessions);
+        assert_eq!(replay.name(), "responder", "the responder stands in for the harness");
+    });
 }
 
 /// The driver refuses to start a run in which two components claim one family.
 #[test]
 fn eileen_run_claims_each_effect_family_once() {
-    let replay = RunArgs { replay_models: Some("models".into()), ..RunArgs::default() };
-    for args in [RunArgs::default(), replay] {
+    let responder = eileen_replay::responder(Path::new("models"));
+    for models in [eileen_harness::unwired(), responder] {
         let mut claimed = BTreeSet::new();
-        for component in wiring::components(&args) {
+        for component in wiring::components(models) {
             for family in component.accepts() {
                 let name = component.name();
                 assert!(claimed.insert(*family), "{name} claims {family:?}, already claimed");
@@ -226,7 +227,7 @@ fn eileen_run_claims_each_effect_family_once() {
 fn eileen_run_gives_the_core_the_linux_zones_offsets() {
     let year = || eileen_stdx::clock::system().wall().date().y;
     let before = year();
-    let local = wiring::core(&RunArgs::default()).config.local_time;
+    let local = wiring::core(eileen_harness::unwired()).config.local_time;
     let after = year();
     // A year that turned while the core was wired leaves the offsets of either year.
     if local != linux_local_time(before) {
@@ -249,6 +250,40 @@ fn linux_local_time(year: u16) -> LocalTime {
         },
         Err(_) => LocalTime::default(),
     }
+}
+
+#[test]
+fn the_harness_is_configured_from_the_run_and_the_environment() {
+    let data = std::env::temp_dir().join("eileen-data");
+    let vars = [("PATH", ""), ("EILEEN_TEST_VAR", "1")]
+        .map(|(name, value)| (OsString::from(name), OsString::from(value)));
+    let config = wiring::harness::config(data.clone(), vars);
+    assert_eq!(config.data_dir, data, "the data folder the registry places paths with");
+    assert!(config.brain.is_none(), "no brain until its models are resolved at start");
+    assert!(config.claude_exe.as_os_str().is_empty(), "no claude on an empty PATH");
+    let shim = format!("eileen-shim{}", std::env::consts::EXE_SUFFIX);
+    if cfg!(any(windows, target_os = "linux")) {
+        assert!(config.shim_exe.ends_with(shim), "beside eileen, as the OS names its image");
+    } else {
+        assert!(config.shim_exe.as_os_str().is_empty(), "this OS names no process's image");
+    }
+    assert!(config.host.vars.iter().any(|(name, _)| name == "EILEEN_TEST_VAR"));
+    assert_eq!(config.host.names_ignore_case, cfg!(windows));
+}
+
+/// A run's root over the data folder `data`.
+fn with_root(use_root: impl FnOnce(&Root<'_>)) {
+    let redactor = Arc::new(Redactor::new());
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+    let jobs = Jobs::new();
+    let root = Root {
+        data_dir: Path::new("data"),
+        session: SessionId::from_parts(0, 1),
+        redactor: &redactor,
+        clock: &clock,
+        jobs: &jobs,
+    };
+    use_root(&root);
 }
 
 #[test]
