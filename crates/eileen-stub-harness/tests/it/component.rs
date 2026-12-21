@@ -15,12 +15,14 @@ use eileen_contracts::harness::{
 };
 use eileen_contracts::ids::WorkerSessionId;
 use eileen_contracts::ids::{Envelope, JobId, MonoTime, SessionId, TraceCtx, WallTime};
-use eileen_contracts::jobs::Route;
+use eileen_contracts::jobs::{CallOrigin, Route};
 use eileen_contracts::ports::{
     Backpressure, ComponentCtx, ComponentError, EffectSource, InputSink, ShutdownSignal,
 };
 use eileen_harness::component::MAX_COMMANDS;
-use eileen_harness::{EndpointError, HarnessConfig, SessionEndpoints, SessionGrounds, component};
+use eileen_harness::{
+    Doing, EndpointError, HarnessConfig, SessionEndpoints, SessionGrounds, component,
+};
 use eileen_supervisor::ipc::{JobKey, Jobs};
 use eileen_trace::Redactor;
 use tokio::sync::{Notify, mpsc, watch};
@@ -114,6 +116,8 @@ struct Harness {
     endpoints: Arc<Endpoints>,
     /// The run's registry of jobs the sessions' processes enter.
     jobs: Jobs,
+    /// The record of what each session is doing, as the dispatcher reads it.
+    doing: Doing,
 }
 
 /// The trace context every effect here carries, which every input must carry back.
@@ -130,7 +134,12 @@ impl Harness {
     fn within(dir: &Path, script: &str, endpoints: Endpoints, init_deadline: Duration) -> Self {
         let endpoints = Arc::new(endpoints);
         let jobs = Jobs::new();
-        let cfg = HarnessConfig { jobs: Some(jobs.clone()), ..config(dir, script, init_deadline) };
+        let doing = Doing::default();
+        let cfg = HarnessConfig {
+            jobs: Some(jobs.clone()),
+            doing: doing.clone(),
+            ..config(dir, script, init_deadline)
+        };
         let registry: Arc<dyn SessionEndpoints> = Arc::<Endpoints>::clone(&endpoints);
         let harness = component(&cfg, registry, Arc::new(Redactor::new()));
         let (effects, effect_rx) = mpsc::channel(16);
@@ -144,7 +153,7 @@ impl Harness {
             shutdown: Box::new(Shutdown(stop_rx)),
         };
         let run = eileen_rt::task::spawn("test.harness", harness.start(ctx));
-        Self { effects, inputs, stop, run, endpoints, jobs }
+        Self { effects, inputs, stop, run, endpoints, jobs, doing }
     }
 
     async fn send(&self, command: WorkerCmd) {
@@ -228,8 +237,10 @@ async fn a_job_runs_through_the_component_with_endpoints_open_only_while_its_pro
     };
     assert_ne!(pid, 0);
     assert_eq!(harness.endpoints.calls(), [format!("open {}", ws())], "open before the spawn");
-    let key = JobKey::Session(spec().session);
+    let session = spec().session;
+    let key = JobKey::Session(session);
     assert_eq!(harness.jobs.count(key), 1, "in the run's jobs under the id it opened with");
+    assert_eq!(harness.doing.origin(session, None), None, "no job yet");
     harness.send(WorkerCmd::Bind(binding())).await;
     let events = harness.until(|event| matches!(event, WorkerEvent::TurnDone { .. })).await;
     assert_eq!(
@@ -245,8 +256,11 @@ async fn a_job_runs_through_the_component_with_endpoints_open_only_while_its_pro
         "the job's events, as the driver gives them"
     );
     assert_eq!(harness.endpoints.calls(), [format!("open {}", ws())], "open while it runs");
+    let origin = CallOrigin::Worker { job: binding().job, session, route: Route::Claude };
+    assert_eq!(harness.doing.origin(session, None), Some(origin), "its calls are its job's");
     harness.send(WorkerCmd::Cancel).await;
     let exit = harness.until(|event| matches!(event, WorkerEvent::Exited { .. })).await;
+    assert_eq!(harness.doing.origin(session, None), None, "no job once it is cancelled");
     assert!(exit.len() == 1 && exit[0].starts_with("exited "), "{exit:?}");
     let both = [format!("open {}", ws()), format!("close {}", ws())];
     assert_eq!(harness.endpoints.calls(), both, "closed once the process ended");

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use eileen_contracts::harness::{BrainEvent, BrainSlot, SessionSpec};
-use eileen_contracts::ids::TurnId;
+use eileen_contracts::ids::{TurnId, WorkerSessionId};
 use eileen_contracts::jobs::{Route, Toolset};
 use eileen_contracts::speech::LanguageSupport;
 use eileen_contracts::tools::toolset_members;
@@ -17,7 +17,7 @@ use tokio::time::Instant;
 use crate::session::{is_brain, mcp_tool_timeout_ms};
 use crate::stream::{self, Block, BrainAt, Line};
 use crate::worker::claude::{ClaudeSession, Output};
-use crate::{DriverError, HarnessConfig};
+use crate::{Doing, DriverError, HarnessConfig};
 
 /// Silence during a brain turn (section 2.3). An idle session has no turn deadline.
 const SILENCE: Duration = Duration::from_secs(30);
@@ -58,6 +58,9 @@ pub struct ClaudeBrain {
 
 #[derive(Debug)]
 struct Active {
+    /// Where the ids of this session's tool calls go, for the origin of each.
+    doing: Doing,
+    session: WorkerSessionId,
     cli: ClaudeSession,
     redactor: Arc<Redactor>,
     which: BrainSlot,
@@ -163,6 +166,15 @@ impl Active {
         {
             return Err(DriverError::UnexpectedMcpServer);
         }
+        // Before the guard below: a call read between turns belongs to none that is still to come.
+        if let Line::Assistant(blocks) = &line {
+            let turn = self.turn.as_ref().map(|turn| turn.id);
+            for block in blocks {
+                if let Block::ToolUse(call) = block {
+                    self.doing.called(self.session, turn, &call.id);
+                }
+            }
+        }
         let Some(turn) = &mut self.turn else { return Ok(None) };
         if turn.awaiting_init
             && matches!(
@@ -215,6 +227,8 @@ impl ClaudeBrain {
         }
         let tool_timeout_ms = mcp_tool_timeout_ms(self.cfg.hook_hold_s);
         self.active = Some(Box::new(Active {
+            doing: self.cfg.doing.clone(),
+            session: spec.session,
             cli,
             redactor: Arc::clone(redactor),
             which,
@@ -518,14 +532,47 @@ pub fn brain_benchmark(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::time::Duration;
 
-    use eileen_contracts::ids::TurnId;
+    use eileen_contracts::harness::BrainSlot;
+    use eileen_contracts::ids::{TurnId, WorkerSessionId};
+    use eileen_contracts::jobs::TurnAuthority;
     use eileen_trace::Redactor;
     use tokio::time::{Instant, advance};
 
-    use super::Turn;
+    use super::{Active, Turn};
+    use crate::doing::Doing;
     use crate::stream::{Line, parse};
+    use crate::worker::claude::ClaudeSession;
+
+    /// The CLI's order for an interrupted turn is not recorded, so its call's block may come
+    /// after its `result`.
+    #[tokio::test]
+    async fn a_call_read_between_turns_is_not_the_next_ones() {
+        let (doing, session) = (Doing::default(), WorkerSessionId::from_parts(1, 1));
+        let entry = doing.enter(session);
+        entry.turn(TurnId::from_parts(1, 1), TurnAuthority::Ambient);
+        entry.ended(TurnId::from_parts(1, 1));
+        let mut active = Active {
+            doing: doing.clone(),
+            session,
+            cli: ClaudeSession::new(),
+            redactor: Arc::new(Redactor::new()),
+            which: BrainSlot::Primary,
+            instance: 1,
+            tool_timeout: Duration::from_secs(150),
+            turn: None,
+        };
+        let call = parse(
+            br#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_late","name":"mcp__eileen__jobs_control","input":{}}]},"parent_tool_use_id":null}"#,
+            &Redactor::new(),
+        );
+        assert!(matches!(active.on_line(call), Ok(None)), "it says nothing to the core");
+        entry.turn(TurnId::from_parts(1, 2), TurnAuthority::Addressed);
+        assert_eq!(doing.origin(session, Some("toolu_late")), None);
+        assert!(doing.origin(session, Some("toolu_new")).is_some(), "the next turn's own");
+    }
 
     #[tokio::test(start_paused = true)]
     async fn the_deadline_runs_from_the_prompt_then_the_last_stream_event() {

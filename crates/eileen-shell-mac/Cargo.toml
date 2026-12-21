@@ -1,6 +1,6 @@
 [package]
 name = "eileen-shell-mac"
-description = "Eileen's shell on macOS: memory figures and the machine id, then the menu-bar item, hotkeys and the machine probe"
+description = "Eileen's shell on macOS: memory figures, the machine id and the time zone, then the menu-bar item, hotkeys and the machine probe"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -20,6 +20,12 @@ unsafe = "ffi"
 eileen-contracts.workspace = true
 eileen-platform.workspace = true
 eileen-stdx.workspace = true
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dev-dependencies]
+# The zone tests run `date`, and this test binary again with `TZ` set, through `spawn`: a test may
+# not set a variable of its own process.
+eileen-supervisor.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true

@@ -263,6 +263,10 @@ pub struct CallLine {
 pub struct CallMeta {
     /// The caller's W3C `traceparent`, when it sent one.
     pub traceparent: Option<String>,
+    /// The CLI's own id for the tool use, from `_meta["claudecode/toolUseId"]`, when it sent
+    /// one: the id of a `tool_use` block on its output. The shim passes it on unchecked, so it
+    /// can only take an origin from a call, never give one.
+    pub tool_use_id: Option<String>,
 }
 
 /// A call's result, as the shim returns it to the model.
