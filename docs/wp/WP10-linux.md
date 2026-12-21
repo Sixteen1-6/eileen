@@ -997,13 +997,17 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `eileen-shell-linux::it::shell_component::a_first_snapshot_that_is_muted_shows_the_tray_muted_from_the_start`
   with the start drawing the microphone on whatever the snapshot said,
   `eileen-shell-linux::it::shell_component::a_held_thread_shows_only_the_latest_mute_and_unchanged_snapshots_cost_no_toast`
-  with every snapshot handed over as a job and with each change drawn in turn, and
+  with every snapshot handed over as a job and with each change drawn in turn,
   `eileen-shell-linux::it::shell_component::by_default_the_component_claims_toasts_alone` with
-  `follow_hud` on by default or `Hud` claimed without it). Point 34 of Findings for other
+  `follow_hud` on by default or `Hud` claimed without it, and
+  `eileen-shell-linux::component::tests::a_snapshot_reaches_the_tray_only_with_follow_hud_and_otherwise_fails_a_soft_assertion`
+  with a snapshot taken without `follow_hud`). Point 34 of Findings for other
   packages narrows to the general route beside a HUD, and point 38 asks WP1 where a reply's
   screen part goes with no HUD and WP2 to read `--no-hud`. It advances BUILD.md 6.12
-  acceptance 3, mute and the tray: the tray shows the core's mute, a muted start included, once
-  a root sets `follow_hud` (#457), and no GNOME 50 desktop has run it.
+  acceptance 3, mute and the tray: once a root sets `follow_hud` (#457) the tray shows the
+  core's mute, and a first snapshot that is already muted from the tray's first draw, which a
+  core gives only once WP2's store resumes `CoreSnapshotV1::muted` (#634 refuses `--muted`
+  until then). No GNOME 50 desktop has run it.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1982,8 +1986,9 @@ below).
     `eileen-shell-linux::it::shell_inputs`, three tests), `wp10/shell-component-mute` (the
     shell component sends those mutes to the core's input queue,
     `eileen-shell-linux::it::shell_component`, four tests more) and `wp10/shell-follows-mute`
-    (with `follow_hud` the tray shows the core's mute where no HUD runs, a muted start
-    included, `eileen-shell-linux::it::shell_component`, four tests more), none of which makes
+    (with `follow_hud` the tray shows the core's mute where no HUD runs, from its first draw
+    when the first snapshot is muted, `eileen-shell-linux::it::shell_component`, four tests more,
+    and one in `component`), none of which makes
     the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17 (#350), and
