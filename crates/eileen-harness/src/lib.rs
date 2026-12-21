@@ -61,16 +61,6 @@
 //!   own exit; `next_event` is cancel-safe; a spec asking for what the driver does not carry out
 //!   yet (snapshots, worktrees, build slots, a job memory limit) is refused
 //!   (`eileen-stub-harness::it::worker`, `worker::claude::tests`).
-<<<<<<< HEAD
-//! - `--model` carries only a full id: `session_files` refuses any other model text, the probe
-//!   takes the id from its first `system/init` and kills the process there, and
-//!   `run/models.json` counts only for the CLI version it was written under
-//!   (`models::tests`, `eileen-stub-harness::it::models`).
-//! - A session's process enters the run's registry of jobs (`HarnessConfig::jobs`) under the
-//!   session's own key while it lives, so the hook server and the dispatcher take its calls
-//!   and its children's as that session's (`eileen-stub-harness::it::worker`, the session
-//!   that enters the run's jobs under its key).
-=======
 //! - `--model` carries only a full id: `session_files` refuses any other model text; the
 //!   component resolves a session's model name in that session's task, before its spawn, one
 //!   resolution at a time and only for that session's alias, while a name already resolved
@@ -81,7 +71,10 @@
 //!   first `system/init` and kills the process there; and `run/models.json` counts only for the
 //!   CLI version it was written under (`models::tests`, `component::model_ids::tests`,
 //!   `eileen-stub-harness::it::models`, `it::component`, `it::component_brain`).
->>>>>>> origin/main
+//! - A session's process enters the run's registry of jobs (`HarnessConfig::jobs`) under the
+//!   session's own key while it lives, so the hook server and the dispatcher take its calls
+//!   and its children's as that session's (`eileen-stub-harness::it::worker`, the session
+//!   that enters the run's jobs under its key).
 //! - A session's endpoints are opened before each spawn with the role `shim_role` gives and the
 //!   grounds `session::session_grounds` builds from the same rules as its files, into a copy of
 //!   its spec; a refused `open` spawns and closes nothing, and `close` follows every
