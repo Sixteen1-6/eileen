@@ -1222,6 +1222,28 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `core_ports.rs` alone would not run the session case: adding `crates/*-linux/tests/common/**`
   is a WP0 `.github` amendment (#83). It advances BUILD.md 6.12 acceptance 3 with the start and
   stop that S1-L's checks rest on.
+- `wp10/machine-probe-primed` (fix): `LinuxMachineProbe::new` reads `/proc/stat`'s `cpu` line
+  once, on its caller's thread, and keeps it as the load's baseline, as `MacMachineProbe::new`
+  primes its ticks, so the first `load` gives the CPU's busy share since the probe was made, where
+  it gave the boot's average, which the `MachineProbe` suite's interim rule for CS19 discards. The
+  read is the one `load` makes, its errors named the same (`ReadError`'s `/proc/stat`); a read that
+  fails primes nothing, the first share then covering the time since boot, and `new` still cannot
+  fail. A call before another clock tick repeats the previous share, 0 before the first. No
+  deadline changes: `/proc/stat` is a kernel file no other process serves, read on the caller's
+  thread as `load` reads it, and nothing reaches the bridge. Each new or changed test failed with
+  the priming removed
+  (`eileen-shell-linux::it::machines::the_first_load_is_the_busy_share_since_the_probe_was_made`,
+  59 where 55,
+  `eileen-shell-linux::it::machines::the_load_is_the_busy_share_since_the_previous_call_with_the_power_state`
+  and
+  `eileen-shell-linux::it::machine_probe::a_power_file_that_never_answers_holds_the_load_only_to_its_deadline`),
+  and the unprimed probe's case
+  (`eileen-shell-linux::it::machines::a_probe_made_without_proc_stat_gives_the_share_since_boot_first`)
+  with a failed priming taking the first read as the baseline; the held-load test also failed with
+  `load_within` storing its `/proc/stat` sample before the power read (19 where 25). CS19's Linux
+  side is done, its ask of `MachineProbe::load`'s doc stays WP0's, and the suite keeps its interim
+  rule for every stage. It advances none of BUILD.md 6.12's acceptance items directly: it fixes the
+  load's first figure within L0's tests over fixture trees.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2740,7 +2762,7 @@ below, since #511 merged first.
 |---|---|---|
 | CS7 | `MemoryPressure::paging_kb_s` is "the hard-fault paging rate over the last 30 s", but the runtime's sampler takes a sample every 5 s and averages its own 30 s windows from them (`eileen-runtime`'s `sampler`), and `LinuxSystemMemory` and `MacSystemMemory` give the rate since the sample before. And `paging_limit_kb_s`, "the effective `memory.max_paging_kb_s`", is the runtime's, which the sampler sets over whatever the implementation gave, though neither the field's doc nor `SystemMemory::sample`'s says so | `paging_kb_s`'s doc says what one sample covers, and `SystemMemory::sample`'s that `paging_limit_kb_s` is left to the runtime. Until then the paging case samples 30 s apart, where both readings agree, and no case checks the limit |
 | CS8 | `MachineFacts::degraded`, "The facts that could not be read: unknown, never reported as zero", sets no form for an entry and no value for the field it names: `LinuxMachineProbe` starts each entry with the fact's name ("commit limit: ...") and leaves the field 0. And `MachineProbe::load` takes no deadline, though its power state can wait on a battery's `status`, which runs the embedded controller's ACPI methods; `LinuxMachineProbe` bounds it at `eileen-dbus-linux`'s `DEFAULT_DEADLINE` itself | `degraded`'s doc says how an entry names its fact and what the field holds meanwhile; `load` takes the caller's `Deadline` as `facts` does, or its doc says the implementation bounds it. Until then the degraded case takes an entry to name a fact when it holds the fact's name, and no case holds `load` |
-| CS19 | `MachineProbe::load` is "CPU busy percent since the last call (`GetSystemTimes` deltas)", which leaves the first call's span open: `LinuxMachineProbe` gives the share since boot, from `/proc/stat`'s counters with nothing before them, and `MacMachineProbe` the share since the probe was made, since `MacMachineProbe::new` primes its ticks | The doc says what the first call covers: the time since the probe was made, as on macOS, which keeps a probe made long after boot from giving the boot's average as the load, or no reading at all. Until then the busy-share case makes a first call that the next counts from and judges the later ones alone, and the other load case judges the first only as a percent from 0 to 100 |
+| CS19 | `MachineProbe::load` is "CPU busy percent since the last call (`GetSystemTimes` deltas)", which leaves the first call's span open. `MacMachineProbe` gives the share since the probe was made, since `MacMachineProbe::new` primes its ticks, and so does `LinuxMachineProbe` since `wp10/machine-probe-primed`, whose `new` reads `/proc/stat`'s counters once as the first call's baseline, where it gave the share since boot; a Linux probe made where that read failed primes nothing, and its first share still covers the time since boot (`eileen-shell-linux::it::machines::the_first_load_is_the_busy_share_since_the_probe_was_made`, `eileen-shell-linux::it::machines::a_probe_made_without_proc_stat_gives_the_share_since_boot_first`). `FakeMachineProbe` gives the load a test sets | The doc says what the first call covers: the time since the probe was made, as on macOS and Linux, which keeps a probe made long after boot from giving the boot's average as the load, or no reading at all. Until then the busy-share case makes a first call that the next counts from and judges the later ones alone, and the other load case judges the first only as a percent from 0 to 100, on every stage, since the case is the trait's and not Linux's |
 
 On `FakeSystemMemory`, which gives back the samples a test queues, the stage stands in for an OS
 and queues the sample its state gives, and on `FakeMachineProbe` it sets the load, the power state
