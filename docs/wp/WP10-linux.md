@@ -1150,6 +1150,30 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   did in `wp10/session-runtime-dir-fallback`. It advances BUILD.md 6.12 acceptance 3, mute and
   the tray, with the real core as evidence for point 34's `follow_hud` route; `eileen run`
   shows the mute on the tray only once #457 sets `follow_hud`.
+- `wp10/run-hook-admission` (feature, built on `wp10/shell-mute-through-core`, above): the
+  hooks' loopback endpoint of `eileen run` tested on Linux with its real caller check. The
+  integration tests make `eileen-runtime`'s `Loopback` as the run's servers make it since #641
+  (`OsCallers` over the run's `Jobs`, tokens from `OsRandom`, `NoProbe`), run it as a component
+  under a context of the test's own, and start this test binary again through
+  `eileen_supervisor::spawn`, from an empty environment, as the client that posts a worker's
+  `Stop` hook. From inside its session's job the hook is acknowledged and reaches the core as one
+  `Input::Hook` naming the session
+  (`eileen-shell-linux::it::run_admission::a_hook_from_inside_its_sessions_job_reaches_the_core`);
+  from no job
+  (`eileen-shell-linux::it::run_admission::the_same_hook_from_outside_every_job_is_refused`) and
+  from another session's job with this session's token
+  (`eileen-shell-linux::it::run_admission::the_hook_from_another_sessions_job_with_this_sessions_token_is_refused`)
+  it is refused with 403, with its head alone and whole, and nothing reaches the core. Each
+  failed when its part broke: with `hook_caller` admitting any process both refusals failed, the
+  head alone waiting for a body and the whole hook taken; with it admitting any process in any
+  job the other session's client was taken; and with the client entered in the registry under no
+  key the session's own hook was refused. The hook is a `Stop`, since a `PostToolUse` reaches no
+  core. No dependency is added: `eileen-runtime` and `eileen-supervisor` joined the crate's
+  Linux dev-dependencies in `wp10/shell-mute-through-core` and
+  `wp10/session-runtime-dir-fallback`, and their comments name the new test. It advances BUILD.md
+  6.12 acceptance 3, one Claude job: every worker hook on Linux must pass this check, and where
+  the claude CLI's own hook connections come from is still to be measured (Measured, and not yet
+  verified).
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2271,8 +2295,12 @@ below).
     the Linux transport of the speech and dispatcher pipes and the caller checks that the
     dispatcher's roles, the hooks' loopback endpoint and the speech transport decide over (#456,
     #463), over real sockets and processes in `eileen-supervisor` (`tests::ipc::linux`,
-    `tests::callers::linux`, `tests::jobs::linux` and the `ipc::linux` modules' unit tests); and
-    the shell's component for `eileen run`, which shows toasts, tested as the runtime drives it
+    `tests::callers::linux`, `tests::jobs::linux` and the `ipc::linux` modules' unit tests); the
+    hooks' loopback endpoint as `eileen run`'s servers make it (#641), which takes a worker's hook
+    only from a process in that session's job, for a client the test starts in that job, in
+    another session's or in none (`wp10/run-hook-admission`, three tests of
+    `eileen-shell-linux::it::run_admission`); and the shell's component for `eileen run`, which
+    shows toasts, tested as the runtime drives it
     against a fake notification server (#455, six of `eileen-shell-linux::it::shell_component`'s
     ten tests; its four others are its mutes, under Advanced by). The `AudioEndpoints` suite
     checks `register_audio_thread` too, since #527 merged on 2026-12-18 as 1b7e926
@@ -3027,10 +3055,11 @@ job take on Ubuntu (acceptance 3), on `main` at 242712c (`wp10/record-harness-fi
 more, each with what it asks of whom and what holds until then. A claim marked [inferred] rests
 on how a real desktop behaves and stays so until measured there (Measured, and not yet verified).
 Points 21 to 27, above, are #515's, and point 28, above, is #522's
-(`wp10/audio-server-proposal`). One more thing is no gap yet: `OsCallers`, the loopback
-server's caller check (`crates/eileen-runtime/src/loopback/server.rs:147`), is composed nowhere
-and no test runs it on any OS, so once WP2 composes it a Linux test of it in `eileen-runtime` can
-follow as a WP10 amendment.
+(`wp10/audio-server-proposal`). One more thing was no gap: `OsCallers`, the loopback server's
+caller check (`crates/eileen-runtime/src/loopback/server.rs:147`), which no test ran on any OS.
+`eileen run`'s servers compose it since #641, and since `wp10/run-hook-admission` a Linux test
+runs it as they make it (`eileen-shell-linux::it::run_admission`), in WP10's crate, whose tests
+take both `eileen-runtime` and `eileen-supervisor`, so no amendment of `eileen-runtime` is needed.
 
 29. **The sessions' folders stay out of the runtime folder** (WP2, WP3). The harness writes what
     it keeps of section 2.15's `run/` under `<data_dir>/run`: each session's folder with its
