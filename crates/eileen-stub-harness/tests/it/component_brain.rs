@@ -14,10 +14,10 @@ use eileen_contracts::core_io::{Effect, Input, ShimRole};
 use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot, HookEndpoint, ShimEndpoint};
 use eileen_contracts::ids::WorkerSessionId;
 use eileen_contracts::ids::{Envelope, MonoTime, SessionId, TraceCtx, TurnId, WallTime};
-use eileen_contracts::jobs::{Route, TurnAuthority};
+use eileen_contracts::jobs::{CallOrigin, Route, TurnAuthority};
 use eileen_contracts::ports::{ComponentCtx, ComponentError};
 use eileen_harness::{
-    BrainModel, BrainSetup, EndpointError, SessionEndpoints, SessionGrounds, component,
+    BrainModel, BrainSetup, Doing, EndpointError, SessionEndpoints, SessionGrounds, component,
 };
 use eileen_stub_harness::ENV_FILE_ENV;
 use eileen_supervisor::ipc::{JobKey, Jobs};
@@ -99,6 +99,8 @@ struct Harness {
     endpoints: Arc<Endpoints>,
     /// The run's registry of jobs the brain's processes enter.
     jobs: Jobs,
+    /// The record of the turn each brain is in, as the dispatcher reads it.
+    doing: Doing,
 }
 
 /// Each turn's own trace context, which the events answering it must carry.
@@ -134,6 +136,7 @@ impl Harness {
         cfg.brain = Some(BrainSetup { primary: brain(model), fallback: fallback.map(brain) });
         let jobs = Jobs::new();
         cfg.jobs = Some(jobs.clone());
+        let doing = cfg.doing.clone();
         let endpoints = Arc::new(Endpoints {
             data_dir: cfg.data_dir.clone(),
             script,
@@ -155,7 +158,7 @@ impl Harness {
             shutdown: Box::new(Shutdown(stop_rx)),
         };
         let run = eileen_rt::task::spawn("test.harness", harness.start(ctx));
-        Self { effects, inputs, stop, run, endpoints, jobs }
+        Self { effects, inputs, stop, run, endpoints, jobs, doing }
     }
 
     async fn send(&self, command: BrainCmd, ctx: TraceCtx) {
@@ -170,8 +173,17 @@ impl Harness {
     }
 
     async fn turn(&self, slot: BrainSlot, turn: TurnId, message: &str) {
-        let message = message.to_owned();
-        let command = BrainCmd::Turn { slot, turn, message, authority: TurnAuthority::Addressed };
+        self.turn_as(slot, turn, message, TurnAuthority::Addressed).await;
+    }
+
+    async fn turn_as(
+        &self,
+        slot: BrainSlot,
+        turn: TurnId,
+        message: &str,
+        authority: TurnAuthority,
+    ) {
+        let command = BrainCmd::Turn { slot, turn, message: message.to_owned(), authority };
         self.send(command, turn_ctx(turn)).await;
     }
 
@@ -254,6 +266,56 @@ async fn the_primary_starts_with_the_component_and_answers_turns_in_their_contex
     let jobs = harness.jobs.clone();
     assert_eq!(harness.stop().await, ["open 1", "close 1"], "closed once the process went");
     assert!(jobs.is_empty(), "out of the run's jobs with its process");
+}
+
+/// Turn one stops after its first words until another user line comes, and turn two after its
+/// first words for good, so the test can look while each is running.
+fn held_turns() -> &'static str {
+    let lines: Vec<&str> = TURNS.lines().collect();
+    let first_words = |from: usize| {
+        let found = lines.iter().skip(from).position(|line| line.contains("text_delta"));
+        from + found.expect("each turn answers in words")
+    };
+    let second = lines.iter().rposition(|line| line.contains("await_user")).unwrap();
+    let one = first_words(0);
+    let hold = r#"{"kind":"delay","ms":600000}"#;
+    let mut script = lines[..=one].to_vec();
+    script.push(lines[second]);
+    script.push(lines[second - 1]);
+    script.extend(&lines[second + 1..=first_words(second)]);
+    script.push(hold);
+    script.join("\n").leak()
+}
+
+#[tokio::test]
+async fn a_brains_calls_are_its_turns_and_nobodys_from_an_interrupt_until_that_turn_ends() {
+    let dir = Scratch::new();
+    let mut harness = Harness::playing(&dir, None, held_turns(), HANG);
+    harness.expect(&["ready Primary 1"]).await;
+    let session = harness.endpoints.seen.lock().unwrap()[0];
+    let doing = harness.doing.clone();
+    let origin = |turn, authority| Some(CallOrigin::Brain { turn, authority });
+    assert_eq!(doing.origin(session), None, "ready and idle");
+    let (ambient, addressed) = (TurnAuthority::Ambient, TurnAuthority::Addressed);
+    harness.turn_as(BrainSlot::Primary, TURN_ONE, "A job finished.", ambient).await;
+    harness.expect(&["text 1 It is "]).await;
+    assert_eq!(doing.origin(session), origin(TURN_ONE, ambient), "with its own authority");
+    // Refused, since turn one is still running: it must leave no trace in the record.
+    harness.turn_as(BrainSlot::Primary, TURN_TWO, "Yes, push it.", addressed).await;
+    harness.expect(&["done 1 error=true"]).await;
+    assert_eq!(doing.origin(session), origin(TURN_ONE, ambient), "a refused turn changes nothing");
+    harness.send(BrainCmd::Interrupt { slot: BrainSlot::Primary }, TraceCtx::default()).await;
+    let interrupted = async {
+        while doing.origin(session).is_some() {
+            tokio::task::yield_now().await;
+        }
+    };
+    timeout(HANG, interrupted).await.expect("an interrupted turn still had an origin");
+    harness.turn_as(BrainSlot::Primary, TURN_TWO, "Yes, push it.", addressed).await;
+    harness.expect(&["done 1 error=false", "text 1 You have "]).await;
+    assert_eq!(doing.origin(session), origin(TURN_TWO, addressed), "once turn one has ended");
+    harness.stop().await;
+    assert_eq!(doing.origin(session), None, "gone with its process");
 }
 
 #[tokio::test]
