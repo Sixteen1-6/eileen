@@ -1,0 +1,406 @@
+//! The folders every session's [`PathScope`] shares (BUILD.md section 2.12's `Toolchain`,
+//! `Credential` and `BrowserProfile` classes), read once when `eileen run` starts: the
+//! harness's `SessionGrounds` holds only what one session's job has, and `eileen-cli` adds
+//! these when it registers the session.
+//!
+//! - **Where they come from.** [`RunWide::read`] takes the process's environment as a function,
+//!   so the lists are pure and tested on every OS: the user's profile (`USERPROFILE`), roaming
+//!   and local application data (`APPDATA`, `LOCALAPPDATA`), and the variables a tool reads to
+//!   move its own folder (`CARGO_HOME`, `GH_CONFIG_DIR` and the others below). The layout is
+//!   Windows's; Linux's names wait for WP10.
+//! - **Errs toward more.** A credential or browser folder a variable moves is listed both where
+//!   the variable points and where the tool keeps it by default, since a file can be left in
+//!   either, and a profile `HOME` names apart from `USERPROFILE` gets the profile's list too. A
+//!   toolchain folder, whose class is the one that lowers a tier, is listed only where the tool
+//!   keeps it now, and never when it is a drive's or share's root or holds a profile folder or
+//!   a tier 3 entry: such a variable is a mistake that would lower every file under it.
+//! - **What is left out.** A base variable that is unset, or any variable that is not a full
+//!   drive or share path, gives no entry and is named in [`RunWide::unread`] for the caller to
+//!   log, since one entry that is not a full path would make every path `Unknown` or tier 3
+//!   (see the classifier's module doc); a toolchain variable that is set but unusable lists
+//!   nothing rather than the default. A credential the list does not name reads as `Elsewhere`.
+//! - **Final paths.** The classifier compares final paths, so [`RunWide::finals`] adds each
+//!   folder's final path through the platform's `PathProbe`: beside the written one for the
+//!   tier 3 lists, in its place for the toolchains. A folder the probe cannot read keeps its
+//!   written form and is counted in [`RunWide::unresolved`], since a junction it hides would
+//!   read as `Elsewhere`.
+//!
+//! Prior art read: nono's built-in policy (`crates/nono-cli/data/policy.json` at commit
+//! 2568fb93bb, groups `deny_credentials`, `deny_browser_data_linux` and `_macos`,
+//! `rust_runtime`, `node_runtime`), which lists the same kinds of folders for macOS and Linux
+//! but none for Windows, and gives every folder one spelling under the home folder. Eileen
+//! takes its credential list and adds Windows's own stores (DPAPI keys, the Credential Manager
+//! folders, `_netrc`, Terraform's roaming folder), the vendor CLIs' credential files, the
+//! folders each variable moves a tool to as well as its default, every channel of the Chromium
+//! browsers it lists and the Store's Firefox, and matches each by its final path as well as its
+//! spelling. Where tools read `XDG_CONFIG_HOME` and `HOME` on Windows (git's credential store,
+//! GitHub CLI's go-gh), those count too.
+
+use std::ffi::OsString;
+
+use eileen_platform::{Deadline, PathProbe};
+
+use super::{Match, Parsed, PathScope};
+
+/// The run-wide lists of one run, with what could not be used.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct RunWide {
+    /// Toolchain folders: the cargo registry and git checkouts, rustup's toolchains, npm's
+    /// global modules, uv's cache.
+    pub toolchains: Vec<String>,
+    /// Credential stores, folders and files.
+    pub credentials: Vec<String>,
+    /// Browser profile folders.
+    pub browser_profiles: Vec<String>,
+    /// The variables that were unset where a list needed them, not a full path, or a toolchain
+    /// folder that would hold a profile folder or a tier 3 entry.
+    pub unread: Vec<&'static str>,
+    /// The folders [`RunWide::finals`] could not read, or whose final path a list could not
+    /// take.
+    pub unresolved: usize,
+    /// The profile folders the toolchains may not hold.
+    bases: Vec<String>,
+}
+
+/// Shows how much it holds and which variables it could not use, and no path.
+impl std::fmt::Debug for RunWide {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RunWide")
+            .field("toolchains", &self.toolchains.len())
+            .field("credentials", &self.credentials.len())
+            .field("browser_profiles", &self.browser_profiles.len())
+            .field("unread", &self.unread)
+            .field("unresolved", &self.unresolved)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Credential folders and files under the user's profile.
+const PROFILE_CREDENTIALS: &[&str] = &[
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".azure",
+    ".kube",
+    ".docker",
+    ".git-credentials",
+    ".config\\git\\credentials",
+    ".netrc",
+    "_netrc",
+    ".npmrc",
+    ".pypirc",
+    ".vault-token",
+    ".terraform.d",
+    ".terraformrc",
+    ".config\\gh",
+    ".config\\gcloud",
+    ".config\\op",
+    ".cargo\\credentials",
+    ".cargo\\credentials.toml",
+    ".claude\\.credentials.json",
+    ".codex\\auth.json",
+];
+
+/// Credential folders and files under roaming application data.
+const ROAMING_CREDENTIALS: &[&str] = &[
+    "GitHub CLI",
+    "gcloud",
+    "gnupg",
+    "terraform.d",
+    "terraform.rc",
+    "Microsoft\\Credentials",
+    "Microsoft\\Crypto",
+    "Microsoft\\Protect",
+    "Microsoft\\SystemCertificates",
+    "Microsoft\\Vault",
+];
+
+/// Credential folders under local application data.
+const LOCAL_CREDENTIALS: &[&str] =
+    &["Microsoft\\Credentials", "Microsoft\\Vault", ".IdentityService"];
+
+/// Variables that move credential folders or files, each with what it names under it (nothing:
+/// the variable names the folder or file itself). Each is listed beside the defaults.
+const MOVED_CREDENTIALS: &[(&str, &[&str])] = &[
+    ("GH_CONFIG_DIR", &[]),
+    ("GNUPGHOME", &[]),
+    ("AWS_SHARED_CREDENTIALS_FILE", &[]),
+    ("AWS_CONFIG_FILE", &[]),
+    ("AZURE_CONFIG_DIR", &[]),
+    ("DOCKER_CONFIG", &[]),
+    ("CLOUDSDK_CONFIG", &[]),
+    ("GOOGLE_APPLICATION_CREDENTIALS", &[]),
+    ("TF_CLI_CONFIG_FILE", &[]),
+    ("CARGO_HOME", &["credentials", "credentials.toml"]),
+    ("CLAUDE_CONFIG_DIR", &[".credentials.json"]),
+    ("CODEX_HOME", &["auth.json"]),
+    ("XDG_CONFIG_HOME", &["gh", "git\\credentials", "gcloud"]),
+];
+
+/// Variables that hold a list of credential files, split at `;` as Windows lists paths.
+const LISTED_CREDENTIALS: &[&str] = &["KUBECONFIG"];
+
+/// Browser profile folders under local application data.
+const LOCAL_BROWSERS: &[&str] = &[
+    "Google\\Chrome\\User Data",
+    "Google\\Chrome Beta\\User Data",
+    "Google\\Chrome Dev\\User Data",
+    "Google\\Chrome SxS\\User Data",
+    "Chromium\\User Data",
+    "Microsoft\\Edge\\User Data",
+    "Microsoft\\Edge Beta\\User Data",
+    "Microsoft\\Edge Dev\\User Data",
+    "Microsoft\\Edge SxS\\User Data",
+    "BraveSoftware",
+    "Vivaldi\\User Data",
+    "Mozilla\\Firefox",
+    "Packages\\Mozilla.Firefox_n80bbvh6b1yt2\\LocalCache\\Roaming\\Mozilla\\Firefox",
+];
+
+/// Browser profile folders under roaming application data.
+const ROAMING_BROWSERS: &[&str] = &["Mozilla\\Firefox", "Opera Software"];
+
+/// One variable, as a list can use it.
+enum Var {
+    /// Not set.
+    Unset,
+    /// Set, but not a full drive or share path, or not Unicode.
+    Unusable,
+    /// A full path.
+    Path(String),
+}
+
+/// The environment as the lists read it, with the variables it could not use.
+struct Env<F> {
+    var: F,
+    unread: Vec<&'static str>,
+}
+
+impl<F: Fn(&str) -> Option<OsString>> Env<F> {
+    fn unread(&mut self, name: &'static str) {
+        if !self.unread.contains(&name) {
+            self.unread.push(name);
+        }
+    }
+
+    fn read(&mut self, name: &'static str) -> Var {
+        match (self.var)(name).map(OsString::into_string) {
+            None => Var::Unset,
+            Some(Ok(value)) if full(&value) => Var::Path(value),
+            Some(Ok(_) | Err(_)) => {
+                self.unread(name);
+                Var::Unusable
+            }
+        }
+    }
+
+    fn path(&mut self, name: &'static str) -> Option<String> {
+        match self.read(name) {
+            Var::Path(path) => Some(path),
+            Var::Unset | Var::Unusable => None,
+        }
+    }
+
+    /// The full paths of the `;` list `name` holds.
+    fn list(&mut self, name: &'static str) -> Vec<String> {
+        let Some(value) = (self.var)(name) else { return Vec::new() };
+        let Ok(value) = value.into_string() else {
+            self.unread(name);
+            return Vec::new();
+        };
+        let (paths, rest): (Vec<&str>, Vec<&str>) =
+            value.split(';').filter(|path| !path.is_empty()).partition(|path| full(path));
+        if !rest.is_empty() {
+            self.unread(name);
+        }
+        paths.into_iter().map(str::to_owned).collect()
+    }
+}
+
+impl RunWide {
+    /// The lists for the environment `var` reads, as Windows lays the folders out.
+    #[must_use]
+    pub fn read(var: impl Fn(&str) -> Option<OsString>) -> Self {
+        let mut env = Env { var, unread: Vec::new() };
+        let profile = env.path("USERPROFILE");
+        let roaming = env.path("APPDATA");
+        let local = env.path("LOCALAPPDATA");
+        for (name, value) in
+            [("USERPROFILE", &profile), ("APPDATA", &roaming), ("LOCALAPPDATA", &local)]
+        {
+            if value.is_none() {
+                env.unread(name);
+            }
+        }
+        let home =
+            env.path("HOME").filter(|home| profile.as_deref().is_none_or(|p| !same(home, p)));
+        let mut credentials = under(profile.as_deref(), PROFILE_CREDENTIALS);
+        credentials.extend(under(home.as_deref(), PROFILE_CREDENTIALS));
+        credentials.extend(under(roaming.as_deref(), ROAMING_CREDENTIALS));
+        credentials.extend(under(local.as_deref(), LOCAL_CREDENTIALS));
+        for &(name, files) in MOVED_CREDENTIALS {
+            if let Some(folder) = env.path(name) {
+                if files.is_empty() {
+                    credentials.push(folder);
+                } else {
+                    credentials.extend(under(Some(&folder), files));
+                }
+            }
+        }
+        for &name in LISTED_CREDENTIALS {
+            credentials.extend(env.list(name));
+        }
+        let mut browser_profiles = under(local.as_deref(), LOCAL_BROWSERS);
+        browser_profiles.extend(under(roaming.as_deref(), ROAMING_BROWSERS));
+        let bases: Vec<String> =
+            [&profile, &home, &roaming, &local].into_iter().flatten().cloned().collect();
+        let tools: [(&'static str, Option<&str>, &str, &[&str]); 4] = [
+            ("CARGO_HOME", profile.as_deref(), ".cargo", &["registry", "git"]),
+            ("RUSTUP_HOME", profile.as_deref(), ".rustup", &["toolchains"]),
+            ("NPM_CONFIG_PREFIX", roaming.as_deref(), "npm", &["node_modules"]),
+            ("UV_CACHE_DIR", local.as_deref(), "uv\\cache", &[]),
+        ];
+        let mut toolchains = Vec::new();
+        for (name, default_base, default, parts) in tools {
+            let folder = match env.read(name) {
+                Var::Unset => default_base.map(|base| join(base, default)),
+                Var::Unusable => None,
+                Var::Path(path) => Some(path),
+            };
+            let Some(folder) = folder else { continue };
+            let folders = if parts.is_empty() { vec![folder] } else { under(Some(&folder), parts) };
+            let wide = |folder: &String| too_wide(folder, &bases, &credentials, &browser_profiles);
+            if folders.iter().any(wide) {
+                env.unread(name);
+            } else {
+                toolchains.extend(folders);
+            }
+        }
+        Self { toolchains, credentials, browser_profiles, unread: env.unread, unresolved: 0, bases }
+    }
+
+    /// The lists with each folder's final path through `probe`: added beside the written path
+    /// for credentials and browser profiles, in its place for toolchains. A folder the probe
+    /// cannot read keeps its written path and is counted in [`RunWide::unresolved`]; so is a
+    /// toolchain whose final path is too wide to lower, which is dropped.
+    #[must_use]
+    pub fn finals(self, probe: &dyn PathProbe, deadline: Deadline) -> Self {
+        let mut unresolved = self.unresolved;
+        let credentials = beside(self.credentials, probe, deadline, &mut unresolved);
+        let browser_profiles = beside(self.browser_profiles, probe, deadline, &mut unresolved);
+        let mut toolchains = Vec::with_capacity(self.toolchains.len());
+        for path in self.toolchains {
+            match final_of(&path, probe, deadline) {
+                Some(found) if too_wide(&found, &self.bases, &credentials, &browser_profiles) => {
+                    unresolved += 1;
+                }
+                Some(found) => toolchains.push(found),
+                None => {
+                    unresolved += 1;
+                    toolchains.push(path);
+                }
+            }
+        }
+        Self {
+            toolchains,
+            credentials,
+            browser_profiles,
+            unread: self.unread,
+            unresolved,
+            bases: self.bases,
+        }
+    }
+
+    /// Eileen's data folder `path`, a full path, as the scope holds it: its final path through
+    /// `probe`, or as written when the probe cannot read one, which counts in
+    /// [`RunWide::unresolved`].
+    #[must_use]
+    pub fn data_folder(
+        &mut self,
+        path: String,
+        probe: &dyn PathProbe,
+        deadline: Deadline,
+    ) -> String {
+        final_of(&path, probe, deadline).unwrap_or_else(|| {
+            self.unresolved += 1;
+            path
+        })
+    }
+
+    /// `scope` with these lists in it.
+    #[must_use]
+    pub fn into_scope(self, scope: PathScope) -> PathScope {
+        PathScope {
+            toolchains: self.toolchains,
+            credentials: self.credentials,
+            browser_profiles: self.browser_profiles,
+            ..scope
+        }
+    }
+}
+
+/// Each of `paths` with its final path beside it where that differs; `unresolved` counts the
+/// ones the probe could not read.
+fn beside(
+    paths: Vec<String>,
+    probe: &dyn PathProbe,
+    deadline: Deadline,
+    unresolved: &mut usize,
+) -> Vec<String> {
+    let mut out = Vec::with_capacity(paths.len() * 2);
+    for path in paths {
+        let found = final_of(&path, probe, deadline);
+        if found.is_none() {
+            *unresolved += 1;
+        }
+        let found = found.filter(|found| !same(found, &path));
+        out.push(path);
+        out.extend(found);
+    }
+    out
+}
+
+/// The final path of `path`, when the probe reads one that is a full path.
+fn final_of(path: &str, probe: &dyn PathProbe, deadline: Deadline) -> Option<String> {
+    let at = probe.final_path(path, deadline).ok()?;
+    let joined = at.missing.iter().fold(at.existing, |path, part| join(&path, part));
+    full(&joined).then_some(joined)
+}
+
+/// How long one folder's final path may take to read when a run starts.
+pub const AT_START: Deadline = Deadline::after(std::time::Duration::from_millis(500));
+
+/// A full drive or share path with no `.` or `..` component.
+fn full(path: &str) -> bool {
+    !Parsed::new(path).malformed()
+}
+
+/// `a` and `b` name the same folder, by the broad rule tier 3 matches with.
+fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (Parsed::new(a), Parsed::new(b));
+    a.within(&b, Match::Broad) && b.within(&a, Match::Broad)
+}
+
+/// A toolchain `folder` that is a root, or holds one of `bases` or a tier 3 entry.
+fn too_wide(folder: &str, bases: &[String], credentials: &[String], browsers: &[String]) -> bool {
+    let parsed = Parsed::new(folder);
+    parsed.parts.is_empty()
+        || bases
+            .iter()
+            .chain(credentials)
+            .chain(browsers)
+            .any(|guarded| Parsed::new(guarded).within(&parsed, Match::Broad))
+}
+
+/// Each of `names` under `base`, or none when there is no base.
+fn under(base: Option<&str>, names: &[&str]) -> Vec<String> {
+    base.map(|base| names.iter().map(|name| join(base, name)).collect()).unwrap_or_default()
+}
+
+/// `name` under `base`, with one separator between.
+fn join(base: &str, name: &str) -> String {
+    format!("{}\\{name}", base.trim_end_matches(['\\', '/']))
+}
+
+#[cfg(test)]
+mod tests;

@@ -12,20 +12,20 @@
 //! - `PathProbe` for [`LinuxPathProbe`]: paths as Linux writes them, walked from `/` under the
 //!   mount rules of `mountinfo`, a file's names, a desktop entry's target and a file type's
 //!   default application under [`XdgFolders`] (the trait's docs say Windows' forms of each).
-//! - `ShellHost` for [`LinuxShell`] and `SecretStore` for [`LinuxSecretStore`], whose D-Bus calls
-//!   run on `eileen-dbus-linux`'s `Bridge`, and their clients: the XDG autostart entry
-//!   ([`set_run_at_sign_in`]), logind's lock state ([`SessionLock`]), keeping the session awake
-//!   ([`LinuxPowerRequest`]), toasts ([`Notifier`], [`NotificationEvents`]), the `GlobalShortcuts`
-//!   portal's shortcuts ([`ShortcutsSession`], [`ShortcutEvents`], [`trigger_of_chord`]), GNOME's
-//!   idle monitor's activity, the tray's item and menu ([`TraySettings`]) and the Secret Service;
-//!   and the shell's [`component()`] for `eileen run`, showing toasts.
+//! - `ShellHost` for [`LinuxShell`], `SecretStore` for [`LinuxSecretStore`] (the Secret Service)
+//!   and their clients: the XDG autostart entry ([`set_run_at_sign_in`]), logind's lock state
+//!   ([`SessionLock`]), keeping the session awake ([`LinuxPowerRequest`]), toasts ([`Notifier`],
+//!   [`NotificationEvents`]), the portal's shortcuts ([`ShortcutsSession`], [`ShortcutEvents`],
+//!   [`trigger_of_chord`]), GNOME's idle monitor's activity, the tray ([`TraySettings`]);
+//!   `eileen run`'s shell [`component()`]: toasts, and the mute hotkey's and tray's mutes;
+//!   [`LinuxPlatform`], the root's pieces on one [`Bridge`].
 //!
 //! # Does not own
 //!
 //! - The traits (`eileen-platform`, WP0) and the facts' shapes (`eileen-contracts::machine`).
 //! - The plan that reads the facts (`eileen_core::fit`, WP1); the runtime's sampler and path
 //!   classifier (WP2); the build guard's memory readings (WP0); the audio endpoints.
-//! - `eileen-dbus-linux`'s D-Bus plumbing and the probes' file reads ([`DbusError`] re-exported).
+//! - `eileen-dbus-linux`'s D-Bus plumbing and file reads ([`DbusError`], [`Bridge`] re-exported).
 //!
 //! # Invariants
 //!
@@ -93,6 +93,7 @@ mod error;
 pub mod fuzz_entry;
 mod host;
 mod keep_awake;
+mod kit;
 mod load;
 mod machine_changes;
 mod memory;
@@ -114,16 +115,17 @@ mod uevent;
 mod upower;
 pub mod zone;
 
-pub use autostart::{default_autostart_dir, set_run_at_sign_in};
+pub use autostart::{SIGN_IN_ARGUMENTS, default_autostart_dir, set_run_at_sign_in};
 pub use component::{COMPONENT_STOP_WAIT, ShellConfig, component};
 pub use disk::{Volume, read_volume};
-pub use eileen_dbus_linux::DbusError;
+pub use eileen_dbus_linux::{Bridge, DbusError};
 pub use error::{AutostartError, ReadError};
 pub use host::{
     ACTIVITY_PAUSE, BoundHotkey, CONSENT_WAIT, LinuxShell, LinuxShellEvent, LinuxShellSettings,
-    RELEASE_WAIT, SETTLE, ShortcutId, ShortcutNames,
+    MUTE_HOTKEY, MUTE_ITEM, PRESS_GAP, RELEASE_WAIT, SETTLE, ShortcutId, ShortcutNames, mute_input,
 };
 pub use keep_awake::{DesktopHolder, LinuxPowerRequest};
+pub use kit::LinuxPlatform;
 pub use machine_changes::MachineChanges;
 pub use notifications::{
     NotificationCapabilities, NotificationCloseReason, NotificationEvent, NotificationEvents,

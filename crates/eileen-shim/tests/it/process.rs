@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use eileen_stdx::clock::{Clock as _, SystemClock};
 use eileen_supervisor::{ChildSpec, spawn};
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, Lines};
 use tokio::process::{ChildStdin, ChildStdout};
 use tokio::time::timeout;
@@ -15,8 +15,6 @@ const INITIALIZE: &str = concat!(
     r#""capabilities":{},"clientInfo":{"name":"claude-code","version":"2.1.304"}}}"#,
     "\n",
 );
-
-const TOOLS_LIST: &str = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n";
 
 const PING: &str = "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"ping\"}\n";
 
@@ -35,31 +33,18 @@ async fn ask(
     serde_json::from_str(&reply).unwrap()
 }
 
-#[tokio::test]
-async fn the_binary_answers_initialize_and_lists_no_tools() {
-    let spec = ChildSpec::new("eileen-shim", env!("CARGO_BIN_EXE_eileen-shim"));
-    let mut child = spawn(&spec).unwrap();
-    let mut stdin = child.take_stdin().unwrap();
-    let mut lines = BufReader::new(child.take_stdout().unwrap()).lines();
-
-    let hello = ask(&mut stdin, &mut lines, INITIALIZE).await;
-    assert_eq!(hello["id"], 1, "the request's id");
-    assert_eq!(hello["result"]["serverInfo"]["name"], "eileen", "the server name");
-
-    let tools = ask(&mut stdin, &mut lines, TOOLS_LIST).await;
-    assert_eq!(tools["result"]["tools"], json!([]), "no tools");
-
-    drop(stdin);
-    let status = timeout(HANG, child.wait()).await.expect("the shim did not exit").unwrap();
-    assert!(status.success(), "it exits cleanly when its stdin closes");
+/// The shim as the harness starts it for the brain, with a pipe nothing serves.
+fn alone() -> ChildSpec {
+    ChildSpec::new("eileen-shim", env!("CARGO_BIN_EXE_eileen-shim"))
+        .args(["--pipe", "eileen-shim-test-nobody", "--role", "brain"])
+        .envs([("EILEEN_SHIM_TOKEN", "a-token"), ("EILEEN_CORE_PID", "1")])
 }
 
-/// WP0 acceptance 3: the stub shim answers `initialize` within 100 ms. A `ping` first shows the
-/// process is up, so the timed round trip is the answer, not the process start.
+/// WP0 acceptance 3: the shim answers `initialize` within 100 ms, here without a core. A `ping`
+/// first shows the process is up, so the timed round trip is the answer, not the process start.
 #[tokio::test]
 async fn the_binary_answers_initialize_within_100_ms() {
-    let spec = ChildSpec::new("eileen-shim", env!("CARGO_BIN_EXE_eileen-shim"));
-    let mut child = spawn(&spec).unwrap();
+    let mut child = spawn(&alone()).unwrap();
     let mut stdin = child.take_stdin().unwrap();
     let mut lines = BufReader::new(child.take_stdout().unwrap()).lines();
 
@@ -76,4 +61,28 @@ async fn the_binary_answers_initialize_within_100_ms() {
     drop(stdin);
     let status = timeout(HANG, child.wait()).await.expect("the shim did not exit").unwrap();
     assert!(status.success(), "it exits cleanly when its stdin closes");
+}
+
+#[tokio::test]
+async fn the_binary_refuses_to_start_without_its_arguments() {
+    let mut child = spawn(&alone().args(["--session", "nobody"])).unwrap();
+    let status = timeout(HANG, child.wait()).await.expect("the shim did not exit").unwrap();
+    assert_eq!(status.code(), Some(1));
+}
+
+/// The shim's own log, which the CLI keeps, says why there is no pipe.
+#[tokio::test]
+async fn the_binary_says_on_stderr_why_it_has_no_pipe_and_never_its_token() {
+    let mut child = spawn(&ChildSpec { raw_stderr: true, ..alone() }).unwrap();
+    let mut stdin = child.take_stdin().unwrap();
+    let mut log = BufReader::new(child.take_stderr().unwrap()).lines();
+    stdin.write_all(PING.as_bytes()).await.unwrap();
+    let mut said = String::new();
+    while !said.contains("dispatcher pipe") {
+        said += &timeout(HANG, log.next_line()).await.expect("no word").unwrap().unwrap();
+    }
+    assert!(!said.contains("a-token"), "{said}");
+    drop(stdin);
+    let status = timeout(HANG, child.wait()).await.expect("it did not end").unwrap();
+    assert!(status.success(), "{status:?}");
 }

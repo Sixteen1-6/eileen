@@ -1,7 +1,7 @@
 //! Fleet formats (BUILD.md section 3.3.16): one JSON line per scenario run on a contributor's
 //! PC, in `fleet\results\<date>.jsonl`, and the run that groups them.
 //!
-//! Provisional: WP9 pins this module in its first pull request (BUILD.md section 3.3).
+//! Provisional: WP9 pins this module (BUILD.md section 3.3).
 //!
 //! A result carries the machine hash and anonymous measurements only: no name, path or
 //! account. `devhub.yml` validates every arrival with the `fleet_result` parser.

@@ -665,6 +665,20 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - The core strips the assistant's name before it calls the resolver and passes the lower-cased
   words that remain. A spoken turn during a call needs the name first. Otherwise the name can
   come first or last.
+- The name may follow a greeting or a filler ("hey Eileen", "okay, Eileen", "no, Eileen, stop"),
+  which is how people call an assistant: the wake words that openWakeWord ships are "hey jarvis",
+  "hey mycroft" and "hey rhasspy" beside "alexa"
+  ([its README](https://github.com/dscripka/openWakeWord/blob/368c03716d1e92591906a84949bc477f3a834455/README.md);
+  its code is Apache-2.0, its models CC BY-NC-SA, and Eileen takes neither). Those engines listen
+  for one fixed phrase; here the words before the name are a short list and the name is the
+  user's own, so "I told Eileen about it" still does not call her. Words that also start talk
+  about her ("so", "well", "oh", "yes", "yeah") are not on the list: "so Eileen said it would
+  rain" stays room talk. The name is tried from the first word on, so a calibration alias that
+  begins like a greeting ("hi lean") still matches, and "okay, Eileen" with nothing after it
+  leaves "okay" for the resolver. During a call nothing may come before the name, since the
+  people in it greet each other that way (BUILD.md section 2.8, "an utterance that begins with
+  the assistant's name"). Tests: `addressee::tests::a_greeting_or_a_filler_may_come_before_the_name`,
+  `tests::hey_and_the_name_address_a_request` and the simulator's `it::barge_in::a_call_rejects_unnamed_greeted_and_trailing_name_commands_even_after_release`.
 - A dropped speech start can leave a partial or speech end as the first sign of a call turn.
   The core remembers its ID alone. Mute, speech loss and a newer turn retire the open ID.
   A final with no matching open turn is discarded because its origin is unknown. The speech
@@ -706,6 +720,70 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - Muting or a call during a reply puts its unheard part on the HUD ahead of any more text
   from the same reply. A newer answer shown while muted keeps the line even if the user
   unmutes before playback reports the stop. The unheard part stays available for "go on".
+- A clause that comes back ready with no samples has nothing to hear, and no `Drained` will come
+  for it, so a closed utterance ends with its last clause that has sound, or at once when none
+  has. The words of such a clause were not heard: they go to the HUD and are left out of
+  `heard_chars`, and on the HUD they go in front of any more of the same reply already shown there. Before `wp1/silent-clause` a reply whose last clause was silent held the floor
+  for good once the queue had run dry. The core relies on playback to drop a `Drained` that audio
+  queued since has made stale, as it already did. The simulator makes no silent clause yet. Tests:
+  `turn::tests::a_clause_with_no_sound_never_holds_the_floor`, the three after it,
+  `tests::a_reply_whose_last_clause_has_no_sound_still_ends` and
+  `tests::life::words_with_no_sound_go_before_the_rest_of_the_reply_on_the_hud`.
+- "Go on" ends the reply in flight only when there is something to play instead, the rest of one
+  that was stopped (BUILD.md section 1, E9: "after a real interruption"). Said while Eileen is
+  speaking, pausing or still thinking with no such rest, it lets that reply finish. Before
+  `wp1/go-on-keeps-answer` it interrupted the brain first, so the words already synthesized
+  played on and the rest of the answer never came. Two cases still lose part of an answer: "go
+  on" while a call or a mute has moved a streaming answer to the HUD, which drops what is there;
+  and a "go on" that begins with the name and is slow to be recognized, since a partial that has the name but not yet "go on" stops Eileen at the 600 ms decision. Tests: the four `go_on` tests of `tests::barge_in`.
+- A primary brain process that exits, while starting or once ready, is started again with
+  `BrainCmd::Start` after one backoff step, the speech process's own (1 s doubling to 60 s, from
+  1 s again once a process stayed up a minute after its `Ready`), or at once when a turn is sent
+  while it is down, since someone waits for that answer; the harness holds the turn until the
+  process is ready, and its own readiness deadline ends a start that never gets ready. Before
+  `wp1/brain-recovery` nothing started it again, so every turn after a crash went unanswered for
+  the rest of the run. An exit before the first `Ready` counts, since the core does not know
+  the primary's instance until then; an exit of another slot or of an instance the core moved
+  away from does not. Read first: LiveKit Agents' `llm/fallback_adapter.py` (commit 35ad2fe,
+  Apache-2.0; nothing taken), whose recovery task retries a failed model in the background
+  while requests go to the next one. Eileen has no second brain running in the owner's usual
+  setup, so it restarts the same slot, bounded by the backoff so a CLI that exits at once
+  (signed out, say) is not respawned in a loop, and a waiting user skips the wait. The
+  simulator's fake brain now refuses a turn for an empty slot from instance 0, as the harness
+  does (it used to start a process for it), and a new fault site, `sim.brain.crash`, ends the
+  process after its answer's first text. Not here: the hot spare a crash would promote, and
+  the stall swap, both of section 2.3; sending again a turn the crash ended unanswered (it gets
+  the usual apology); and a `Recycle` with a summary, since the core keeps none yet, so the fresh
+  process knows nothing said before the crash. The simulator's first primary and each one after a
+  core restart now send `Ready` at once, as the harness does, and a crashing process keeps its
+  slot until its `Exited` is delivered, ending a turn sent to it meanwhile just before. Invariant 8
+  gains `the_primary_brain_restarts`: once the primary exits, the core starts it again within
+  60 s, before any turn it sends it, and never while one runs; with the restart taken out, 10 of
+  the pull request seeds fail on it. Tests: `tests::brain_life::*`,
+  `parts::tests::a_turn_for_an_empty_slot_is_refused_and_a_crash_ends_the_process_after_its_first_text`,
+  `invariants::brain::tests::*` and
+  `it::world::a_brain_that_dies_mid_answer_is_started_again_and_answers_the_next_turn`.
+- The part of a reply after its `---hud---` line (BUILD.md section 2.3, "Turn output") goes to the
+  HUD's panel as Markdown, a whole line at a time while it streams, at most ten times a second
+  (a line held back is shown by a timer once that time has passed, so a reply that stalls on a
+  tool call still shows it), and the rest at the end, and is never spoken. Its first lines replace
+  any panel shown before the turn started and any notice still to be spoken about one; a deep
+  answer that lands after the turn starts, or the user closing the panel once the reply's lines
+  are on it, keeps the panel from it for good. A reply that answered only on the panel
+  counts as an answer: a failed turn after it gets no apology, and the user's next turn does not
+  resend its request. A stopped reply shows nothing more, `---ignore---` shows nothing, and a
+  Markdown rule before the marker ends the speech but keeps the screen part. Before `wp1/hud-part`
+  the cutter threw it away. Read first: Pipecat's `utils/text/pattern_pair_aggregator.py` (commit
+  a5dc0dd478, BSD-2-Clause; nothing taken), which pulls delimited spans out of the stream to TTS
+  by start and end patterns, holding text while a span is open, and LiveKit Agents'
+  `voice/transcription/filters.py` (commit 35ad2fe, Apache-2.0), which strips Markdown from what
+  is spoken and shows the full text as the transcript. Eileen keeps section 2.3's single marker
+  line: the screen part is last, so no closing pattern exists to wait for and the spoken part is
+  never held for one (at most two dashes are). The screen part is kept to 64 KiB, more than the 32
+  KiB panel, where Pipecat's open span has no bound, and it goes out whole lines at a time, so the
+  HUD never draws a half table row, and at most ten times a second rather than once a token.
+  `---ignore---` and `[addressee: unsure]` stay for later. Tests: `tests::screen::*` and
+  `clauses::tests::the_screen_part_*`.
 - While speech is down announcements wait in their bounded queue, as they do while muted,
   rather than going to the HUD; a reply goes to the HUD because the user is waiting for it.
 - Simulator invariant 8 bounds each restart to 1 to 60 s after the child went down (its kill or
