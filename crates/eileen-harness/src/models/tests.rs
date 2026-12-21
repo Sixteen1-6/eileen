@@ -2,8 +2,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use super::{
-    MAX_FILE_BYTES, MAX_MODEL_BYTES, ModelError, PROBE_FOLDER, Resolution, ResolvedModels, full_id,
-    is_alias, is_full_id, load, models_path, probe, probe_argv, resolve, store, to_probe,
+    LIST_REQUEST_ID, MAX_FILE_BYTES, MAX_MODEL_BYTES, ModelError, PROBE_FOLDER, Resolution,
+    ResolvedModels, full_id, is_alias, is_full_id, list_argv, listed, load, models_path, probe,
+    probe_argv, probe_list, read_list, resolve, store, to_probe,
 };
 use crate::HarnessConfig;
 use crate::locate::ClaudeVersion;
@@ -218,7 +219,7 @@ async fn a_cached_version_needs_no_probe_and_drops_aliases_the_config_no_longer_
     store(&data, &cached).await.unwrap();
     // No executable: a probe would fail with `NoExecutable`.
     let cfg = cfg(data.clone());
-    let got = resolve(&cfg, &routing(), CLI).await;
+    let got = resolve(&cfg, &routing(), Some(CLI), &none(), None).await;
     let mut expected = cached.clone();
     expected.models.remove("retired");
     assert_eq!(
@@ -228,7 +229,7 @@ async fn a_cached_version_needs_no_probe_and_drops_aliases_the_config_no_longer_
     );
     assert_eq!(load(&data, CLI).await, expected, "the file follows the config");
     assert_eq!(
-        resolve(&cfg, &routing(), NEXT_CLI).await,
+        resolve(&cfg, &routing(), Some(NEXT_CLI), &none(), None).await,
         Resolution { models: resolved(NEXT_CLI, &[]), error: Some(ModelError::NoExecutable) },
         "a new CLI version needs a probe"
     );
@@ -244,7 +245,7 @@ async fn a_failed_write_keeps_every_alias_resolved() {
     // A folder where the file's partial copy goes makes the write fail on every OS.
     std::fs::create_dir_all(models_path(&data).with_extension("json.partial")).unwrap();
     let routing = BTreeMap::from([("fast".to_owned(), "haiku".to_owned())]);
-    let got = resolve(&cfg(data.clone()), &routing, CLI).await;
+    let got = resolve(&cfg(data.clone()), &routing, Some(CLI), &none(), None).await;
     assert_eq!(got.models, resolved(CLI, &[("haiku", "claude-haiku-5-5")]), "still usable");
     assert!(matches!(got.error, Some(ModelError::Files { .. })), "the write: {:?}", got.error);
 }
@@ -261,4 +262,108 @@ async fn a_probe_refuses_what_it_cannot_start_safely() {
     assert_eq!(probe(&cfg, "claude-haiku-5-5").await, Err(ModelError::BadModel), "a full id");
     cfg.data_dir = PathBuf::from("data");
     assert_eq!(probe(&cfg, "haiku").await, Err(ModelError::DataDir), "a relative data folder");
+    assert_eq!(probe_list(&cfg).await, Err(ModelError::DataDir), "the list's checks are the same");
+}
+
+#[tokio::test]
+async fn with_no_cli_version_nothing_is_read_or_written() {
+    let scratch = Scratch::new();
+    let data = scratch.path().join("data");
+    store(&data, &resolved(CLI, &[("haiku", "claude-haiku-5-5")])).await.unwrap();
+    let got = resolve(&cfg(data.clone()), &routing(), None, &none(), None).await;
+    assert_eq!(got.models, ResolvedModels::default(), "the file is not read");
+    assert_eq!(got.error, Some(ModelError::NoExecutable), "so a probe was needed");
+    assert_eq!(load(&data, CLI).await, resolved(CLI, &[("haiku", "claude-haiku-5-5")]), "kept");
+}
+
+/// Nothing resolved in memory yet.
+fn none() -> ResolvedModels {
+    ResolvedModels::default()
+}
+
+#[tokio::test]
+async fn what_the_run_knows_counts_and_only_the_alias_asked_for_is_probed() {
+    let scratch = Scratch::new();
+    let data = scratch.path().join("data");
+    let cfg = cfg(data.clone());
+    let known = resolved(CLI, &[("haiku", "claude-haiku-5-5"), ("retired", "claude-old-1")]);
+    // No executable: a probe or the list would fail with `NoExecutable`.
+    let got = resolve(&cfg, &routing(), None, &known, Some("haiku")).await;
+    let haiku = BTreeMap::from([("haiku".to_owned(), "claude-haiku-5-5".to_owned())]);
+    assert_eq!(got.models.models, haiku, "known, and nothing asked of the CLI");
+    assert_eq!(got.error, None, "the other aliases were not asked for");
+    let got = resolve(&cfg, &routing(), None, &known, Some("sonnet")).await;
+    assert_eq!(got.models.models, haiku, "kept when another alias fails");
+    assert_eq!(got.error, Some(ModelError::NoExecutable), "sonnet was asked for");
+    assert!(!models_path(&data).exists(), "no version, no file");
+
+    store(&data, &resolved(CLI, &[("sonnet", "claude-sonnet-5-5")])).await.unwrap();
+    let got = resolve(&cfg, &routing(), Some(CLI), &known, Some("sonnet")).await;
+    assert_eq!(got.error, None, "from the file");
+    let expected = resolved(CLI, &[("haiku", "claude-haiku-5-5"), ("sonnet", "claude-sonnet-5-5")]);
+    assert_eq!(got.models, expected, "the file and what the run knew");
+    assert_eq!(load(&data, CLI).await, expected, "written back with what the run knew");
+}
+
+#[test]
+fn the_model_list_starts_as_the_probe_does_with_no_model() {
+    let mut expected = probe_argv("haiku");
+    let at = expected.iter().position(|arg| arg == "--model").unwrap();
+    expected.drain(at..=at + 1);
+    assert_eq!(list_argv(), expected, "every other flag the same");
+}
+
+#[test]
+fn the_list_keeps_each_alias_row_with_a_full_id_and_nothing_else() {
+    let response = serde_json::json!({
+        "models": [
+            { "value": "haiku", "resolvedModel": "claude-haiku-5-5", "displayName": "Haiku" },
+            { "value": "opus", "resolvedModel": "claude-opus-5-5" },
+            { "value": "sonnet" },
+            { "value": "--verbose", "resolvedModel": "claude-x-1" },
+            { "value": "odd", "resolvedModel": "--model" },
+            { "value": "claude-fable-5-2", "resolvedModel": "claude-fable-5-2" },
+            "not a row",
+        ],
+        "account": { "email": "someone@example.com" },
+    });
+    let expected = [("haiku", "claude-haiku-5-5"), ("opus", "claude-opus-5-5")]
+        .map(|(alias, id)| (alias.to_owned(), id.to_owned()));
+    assert_eq!(listed(&response), BTreeMap::from(expected));
+    assert_eq!(listed(&serde_json::json!({})), BTreeMap::new(), "no rows");
+    assert_eq!(listed(&serde_json::json!({ "models": "none" })), BTreeMap::new(), "no array");
+}
+
+#[tokio::test]
+async fn the_list_is_read_from_the_initialize_reply_alone() {
+    let reply = |body: serde_json::Value| format!("{body}\n");
+    let ours = |subtype: &str| {
+        serde_json::json!({ "type": "control_response", "response": {
+            "subtype": subtype, "request_id": LIST_REQUEST_ID,
+            "response": { "models": [{ "value": "haiku", "resolvedModel": "claude-haiku-5-5" }] },
+        }})
+    };
+    let other = serde_json::json!({ "type": "control_response", "response": {
+        "subtype": "success", "request_id": "eileen_other",
+        "response": { "models": [{ "value": "haiku", "resolvedModel": "claude-wrong-1" }] },
+    }});
+    let stdout = [
+        "{\"type\":\"system\",\"subtype\":\"status\"}\n".to_owned(),
+        "not json\n".to_owned(),
+        reply(other),
+        reply(ours("success")),
+    ]
+    .concat();
+    let mut stdin = Vec::new();
+    let got = read_list(&mut stdin, stdout.as_bytes()).await;
+    assert_eq!(got, Ok(BTreeMap::from([("haiku".to_owned(), "claude-haiku-5-5".to_owned())])));
+    let written: serde_json::Value = serde_json::from_slice(&stdin).unwrap();
+    assert_eq!(written["request"]["subtype"], "initialize");
+    assert_eq!(written["request_id"], LIST_REQUEST_ID);
+
+    let refused = reply(ours("error"));
+    assert_eq!(read_list(&mut Vec::new(), refused.as_bytes()).await, Err(ModelError::ListRefused));
+    assert_eq!(read_list(&mut Vec::new(), &b"{}\n"[..]).await, Err(ModelError::Ended), "closed");
+    let long = format!("{}\n", "x".repeat(2 * 1024 * 1024));
+    assert_eq!(read_list(&mut Vec::new(), long.as_bytes()).await, Err(ModelError::LineTooLong));
 }

@@ -2,25 +2,39 @@
 //!
 //! `routing.models` maps Eileen's names (`fast`) to a vendor alias (`haiku`) or a full id
 //! (`claude-haiku-5-5`). Aliases have moved between CLI builds, so the harness resolves each alias
-//! the config names with a one-turn probe whose `system/init` reports the full id, keeps the
-//! answers per CLI version in `run/models.json` ([`ResolvedModels`]), probes every alias again
-//! once the installed CLI's version differs, and passes only full ids on command lines:
+//! the config names when a session first needs it, keeps the answers per CLI version in
+//! `run/models.json` ([`ResolvedModels`]), resolves an alias again once the installed CLI's
+//! version differs, and passes only full ids on command lines:
 //! [`crate::session::session_files`] refuses a model that is not one.
 //!
+//! - **The model list first.** One CLI start answers the stream-json `initialize` request with
+//!   every model it knows, each alias row with the full id it resolves to (`resolvedModel`):
+//!   [`probe_list`] asks for it and reads only the alias and full id of each row, so no turn
+//!   runs and no model is called. The reply also names the signed-in account: it is parsed
+//!   with the rest of the reply into a value dropped once the rows are read, and never kept,
+//!   logged or traced. Prior art: Zed's Claude Code adapter
+//!   (`zed-industries/claude-code-acp`, `src/known-models.ts`, commit 37be4f3713) reads the
+//!   same rows through the Agent SDK's `initializationResult()`.
+//! - **One alias at a time after that.** A CLI that lists no full id for an alias (before
+//!   `resolvedModel`, or an alias it does not list) is asked with a one-turn [`probe`] whose
+//!   `system/init` reports the full id.
 //! - A full id starts with [`FULL_ID_PREFIX`]; any other model text is an alias. So a config
 //!   value that starts with `claude-` is passed as written and never probed. Both are checked
 //!   before they reach a command line or the file: ASCII letters, digits, `-`, `.`, `_` and
 //!   brackets only, at most [`MAX_MODEL_BYTES`], and never a leading `-`, which the CLI would read
 //!   as a flag rather than the value of `--model`.
-//! - The probe starts the CLI through `eileen_supervisor` in the Claude class with no tools, no
-//!   MCP server, no settings source and no session persistence, in the brain's environment
-//!   allowlist with vendor memory, file checkpointing and connectors off. It writes one user line,
-//!   reads stdout to that turn's `system/init` within the init deadline, and kills the process
-//!   there, before the model's answer, with its stdin still open, then waits up to 10 s for it to
-//!   go. Probes run one at a time and share one run folder, so one `resolve` runs at a time.
+//! - Both probes start the CLI through `eileen_supervisor` in the Claude class with no tools,
+//!   no MCP server, no settings source and no session persistence, in the brain's environment
+//!   allowlist with vendor memory, file checkpointing and connectors off, read stdout within the
+//!   init deadline, and kill the process there with its stdin still open, then wait up to 10 s
+//!   for it to go. The one-turn probe writes one user line and is killed at that turn's
+//!   `system/init`, before the model's answer. Probes run one at a time and share one run
+//!   folder, so one `resolve` runs at a time.
 //! - The file is read with a size cap. A file that is missing, too large, malformed or written
 //!   under another CLI version counts as no cache, and an entry that fails the checks above is
-//!   probed again. Nothing under a `.claude` folder is read, written or given to the probe.
+//!   probed again. With no CLI version known, nothing is read or written: the aliases are
+//!   resolved for this run only. Nothing under a `.claude` folder is read, written or given to
+//!   the probe.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -31,13 +45,16 @@ pub use eileen_contracts::harness::ResolvedModels;
 use eileen_supervisor::watch::with_deadline;
 use eileen_supervisor::{Child, ChildClass, ChildSpec, SupervisorError, spawn};
 use eileen_trace::Redactor;
-use serde_json::json;
-use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
+use serde_json::{Value, json};
+use tokio::io::{
+    AsyncBufRead, AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader,
+};
 use tokio::process::{ChildStdin, ChildStdout};
 
 use crate::locate::ClaudeVersion;
 use crate::session::{probe_env, under_claude_folder};
 use crate::stream::{self, Line};
+use crate::worker::claude::reply_to;
 use crate::{HarnessConfig, SUBAGENT_TOOLS};
 
 /// The resolved aliases' file in the data folder's `run` folder (section 2.15).
@@ -60,8 +77,11 @@ pub const PROBE_FOLDER: &str = "model-probe";
 /// rarely sees it; when the kill comes late, the answer is a word.
 pub const PROBE_PROMPT: &str = "Reply with the single word ready.";
 
-/// The longest stdout line the probe reads. Its `system/init` lists no tool and no server, so it
-/// is far smaller.
+/// The `request_id` of the model list probe's `initialize` request.
+pub const LIST_REQUEST_ID: &str = "eileen_models_1";
+
+/// The longest stdout line a probe reads. Its `system/init` lists no tool and no server, and
+/// the `initialize` reply a few dozen models and commands, so both are far smaller.
 const MAX_PROBE_LINE_BYTES: u64 = 1024 * 1024;
 
 /// How long the probe's process has to exit after the kill.
@@ -104,14 +124,15 @@ pub enum ModelError {
         /// The OS's error.
         kind: io::ErrorKind,
     },
-    /// No `system/init` came within the init deadline.
-    #[error("the model probe gave no system/init within {secs} s")]
+    /// No `system/init`, or no answer to the model list's `initialize`, came within the init
+    /// deadline.
+    #[error("the model probe gave no answer within {secs} s")]
     Deadline {
         /// The deadline, seconds.
         secs: u64,
     },
-    /// The probe's stdout closed or failed before its `system/init`.
-    #[error("the model probe ended before its system/init")]
+    /// The probe's stdout closed or failed before its answer.
+    #[error("the model probe ended before its answer")]
     Ended,
     /// A stdout line passed the probe's size cap.
     #[error("a line of the model probe's output passed its size cap")]
@@ -119,6 +140,9 @@ pub enum ModelError {
     /// The probe's `system/init` named no full id.
     #[error("the model probe's system/init named no full id")]
     NotFullId,
+    /// The CLI answered the model list's `initialize` with an error.
+    #[error("the claude CLI refused the model list's initialize request")]
+    ListRefused,
 }
 
 /// Whether `model` is a Claude full id: [`FULL_ID_PREFIX`] and more, in the safe characters.
@@ -233,44 +257,152 @@ pub async fn store(data_dir: &Path, resolved: &ResolvedModels) -> Result<(), Mod
 /// What [`resolve`] found: every alias it could resolve, and what stopped it, if anything.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Resolution {
-    /// The aliases resolved, from the file or a probe, usable whatever `error` says.
+    /// The aliases resolved, from `known`, the file, the list or a probe, usable whatever
+    /// `error` says.
     pub models: ResolvedModels,
-    /// The first probe that failed, after which no other alias was probed, or else the write of
-    /// [`MODELS_FILE`] that failed.
+    /// What left an alias asked for unresolved: the list's failure when a probe would only
+    /// fail the same way, else the first probe that failed, else the write of [`MODELS_FILE`]
+    /// that failed.
     pub error: Option<ModelError>,
 }
 
-/// Resolves every alias `routing` names under `cli`: those [`MODELS_FILE`] holds for that
-/// version as they are, the rest by [`probe`], one at a time, writing the file again when
-/// anything changed, a failed probe included, so the next start does not probe again what this
-/// one resolved. Aliases the config no longer names are dropped from it.
+/// Resolves under `cli` the aliases `routing` names: `only` when given, else all of them. It
+/// starts from `known` and, under a known version, what [`MODELS_FILE`] holds for it. An alias
+/// still missing comes from one [`probe_list`], which fills every missing alias it lists, and
+/// one asked for and still missing after that from its own [`probe`]. The probes are skipped
+/// when the list failed in a way they would repeat (the executable, the data folder, the start
+/// or the deadline), and a probe that fails does not stop the next. The file is written again
+/// when anything changed, so the next start does not ask again what this one resolved. Aliases
+/// the config no longer names are dropped. With no `cli`, no file is read or written.
 pub async fn resolve(
     cfg: &HarnessConfig,
     routing: &BTreeMap<String, String>,
-    cli: ClaudeVersion,
+    cli: Option<ClaudeVersion>,
+    known: &ResolvedModels,
+    only: Option<&str>,
 ) -> Resolution {
-    let mut resolved = load(&cfg.data_dir, cli).await;
+    let mut resolved = match cli {
+        Some(cli) => load(&cfg.data_dir, cli).await,
+        None => ResolvedModels::default(),
+    };
     let named: BTreeSet<&str> = routing.values().map(String::as_str).collect();
-    let cached = resolved.models.len();
+    let cached = resolved.models.clone();
+    for (alias, id) in &known.models {
+        if is_full_id(id) {
+            resolved.models.entry(alias.clone()).or_insert_with(|| id.clone());
+        }
+    }
     resolved.models.retain(|alias, _| named.contains(alias.as_str()));
-    let mut changed = resolved.models.len() != cached;
+    let mut changed = resolved.models != cached;
+    let asked = |resolved: &ResolvedModels| -> BTreeSet<String> {
+        let missing = to_probe(routing, resolved);
+        missing
+            .into_iter()
+            .filter(|alias| only.is_none_or(|one| one == *alias))
+            .map(str::to_owned)
+            .collect()
+    };
     let mut failed = None;
-    for alias in to_probe(routing, &resolved) {
-        match probe(cfg, alias).await {
-            Ok(id) => {
-                resolved.models.insert(alias.to_owned(), id);
-                changed = true;
+    if !asked(&resolved).is_empty() {
+        match probe_list(cfg).await {
+            Ok(listed) => {
+                for alias in to_probe(routing, &resolved) {
+                    if let Some(id) = listed.get(alias) {
+                        resolved.models.insert(alias.to_owned(), id.clone());
+                        changed = true;
+                    }
+                }
             }
-            Err(error) => {
-                failed = Some(error);
-                break;
+            Err(error) if probes_repeat(&error) => failed = Some(error),
+            // A CLI from before the list, or one that refused it: each alias gets its probe.
+            Err(_) => {}
+        }
+    }
+    if failed.is_none() {
+        for alias in asked(&resolved) {
+            match probe(cfg, &alias).await {
+                Ok(id) => {
+                    resolved.models.insert(alias, id);
+                    changed = true;
+                }
+                Err(error) => failed = failed.or(Some(error)),
             }
         }
     }
-    if changed && let Err(error) = store(&cfg.data_dir, &resolved).await {
+    if changed
+        && cli.is_some()
+        && let Err(error) = store(&cfg.data_dir, &resolved).await
+    {
         failed = failed.or(Some(error));
     }
     Resolution { models: resolved, error: failed }
+}
+
+/// Whether a probe would fail as the list did: both start the same executable in the same
+/// folder with the same deadline.
+const fn probes_repeat(error: &ModelError) -> bool {
+    matches!(
+        error,
+        ModelError::NoExecutable
+            | ModelError::DataDir
+            | ModelError::Spawn { .. }
+            | ModelError::Deadline { .. }
+    )
+}
+
+/// Every alias the installed CLI lists with its full id: one CLI start whose `initialize`
+/// reply must come within `HarnessConfig::init_deadline`, killed there and waited for up to
+/// 10 s. Only the alias and full id of each row are read; a row that fails their checks is
+/// left out.
+///
+/// # Errors
+///
+/// A [`ModelError`] naming the check, the spawn, the write or the read that failed.
+pub async fn probe_list(cfg: &HarnessConfig) -> Result<BTreeMap<String, String>, ModelError> {
+    let mut started = start_probe(cfg, list_argv()).await?;
+    let deadline = cfg.init_deadline;
+    let read = read_list(&mut started.stdin, BufReader::new(started.stdout));
+    let found = with_deadline("claude.model_probe", deadline, read).await;
+    // Stdin stays open through the kill: the kill, not the end of its input, ends the CLI.
+    end(&mut started.child).await;
+    drop(started.stdin);
+    found.map_err(|_| ModelError::Deadline { secs: deadline.as_secs() })?
+}
+
+/// The aliases and full ids of the model rows in an `initialize` reply's `response`: each
+/// row's `value` that is an alias, with its `resolvedModel` when that is a full id.
+pub(crate) fn listed(response: &Value) -> BTreeMap<String, String> {
+    let rows = response.get("models").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    rows.iter()
+        .filter_map(|row| {
+            let alias = row.get("value").and_then(Value::as_str)?;
+            let id = row.get("resolvedModel").and_then(Value::as_str)?;
+            (is_alias(alias) && is_full_id(id)).then(|| (alias.to_owned(), id.to_owned()))
+        })
+        .collect()
+}
+
+/// Writes the model list's `initialize` request, then reads stdout to its reply and gives the
+/// listed models. A read that fails counts as the end of stdout.
+pub(crate) async fn read_list(
+    stdin: &mut (impl tokio::io::AsyncWrite + Unpin),
+    mut stdout: impl AsyncBufRead + Unpin,
+) -> Result<BTreeMap<String, String>, ModelError> {
+    let line = json!({
+        "type": "control_request",
+        "request_id": LIST_REQUEST_ID,
+        "request": { "subtype": "initialize" },
+    });
+    write_line(stdin, &line).await?;
+    let mut buf = Vec::new();
+    loop {
+        let body = next_line(&mut stdout, &mut buf).await?;
+        match reply_to(body, LIST_REQUEST_ID) {
+            Some(Ok(response)) => return Ok(listed(&response)),
+            Some(Err(())) => return Err(ModelError::ListRefused),
+            None => {}
+        }
+    }
 }
 
 /// The full id the installed CLI gives `alias`: one probe session whose first `system/init`
@@ -283,6 +415,26 @@ pub async fn probe(cfg: &HarnessConfig, alias: &str) -> Result<String, ModelErro
     if !is_alias(alias) {
         return Err(ModelError::BadModel);
     }
+    let mut started = start_probe(cfg, probe_argv(alias)).await?;
+    let deadline = cfg.init_deadline;
+    let read = read_init(&mut started.stdin, started.stdout);
+    let found = with_deadline("claude.model_probe", deadline, read).await;
+    // Stdin stays open through the kill: the kill, not the end of its input, ends the CLI.
+    end(&mut started.child).await;
+    drop(started.stdin);
+    let model = found.map_err(|_| ModelError::Deadline { secs: deadline.as_secs() })??;
+    if is_full_id(&model) { Ok(model) } else { Err(ModelError::NotFullId) }
+}
+
+/// A probe's process and its pipes.
+struct Started {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: ChildStdout,
+}
+
+/// Starts a probe with `argv`, after the checks every probe makes.
+async fn start_probe(cfg: &HarnessConfig, argv: Vec<String>) -> Result<Started, ModelError> {
     check_data_dir(&cfg.data_dir)?;
     if !cfg.claude_exe.is_absolute() || under_claude_folder(&cfg.claude_exe) {
         return Err(ModelError::NoExecutable);
@@ -296,7 +448,7 @@ pub async fn probe(cfg: &HarnessConfig, alias: &str) -> Result<String, ModelErro
         env_clear: true,
         cwd: Some(cwd),
         ..ChildSpec::new("claude.model_probe", &cfg.claude_exe)
-            .args(probe_argv(alias))
+            .args(argv)
             .envs(env.vars())
             .class(ChildClass::ClaudeSession)
     };
@@ -304,18 +456,21 @@ pub async fn probe(cfg: &HarnessConfig, alias: &str) -> Result<String, ModelErro
         ModelError::Spawn { kind: source.kind() }
     })?;
     let _stderr = child.forward_stderr();
-    let (Some(mut stdin), Some(stdout)) = (child.take_stdin(), child.take_stdout()) else {
+    if let (Some(stdin), Some(stdout)) = (child.take_stdin(), child.take_stdout()) {
+        Ok(Started { child, stdin, stdout })
+    } else {
         end(&mut child).await;
-        return Err(ModelError::Spawn { kind: io::ErrorKind::BrokenPipe });
-    };
-    let deadline = cfg.init_deadline;
-    let read = read_init(&mut stdin, stdout);
-    let found = with_deadline("claude.model_probe", deadline, read).await;
-    // Stdin stays open through the kill: the kill, not the end of its input, ends the CLI.
-    end(&mut child).await;
-    drop(stdin);
-    let model = found.map_err(|_| ModelError::Deadline { secs: deadline.as_secs() })??;
-    if is_full_id(&model) { Ok(model) } else { Err(ModelError::NotFullId) }
+        Err(ModelError::Spawn { kind: io::ErrorKind::BrokenPipe })
+    }
+}
+
+/// The model list's command line: the one-turn probe's, with no model named.
+pub(crate) fn list_argv() -> Vec<String> {
+    let mut argv = probe_argv("");
+    if let Some(at) = argv.iter().position(|arg| arg == "--model") {
+        argv.drain(at..at.saturating_add(2));
+    }
+    argv
 }
 
 /// The probe's command line: the stream-json protocol, the alias, and nothing to load or run.
@@ -350,34 +505,51 @@ pub(crate) fn probe_argv(alias: &str) -> Vec<String> {
 /// model. A read that fails counts as the end of stdout.
 async fn read_init(stdin: &mut ChildStdin, stdout: ChildStdout) -> Result<String, ModelError> {
     let line = json!({ "type": "user", "message": { "role": "user", "content": PROBE_PROMPT } });
+    write_line(stdin, &line).await?;
+    let mut reader = BufReader::new(stdout);
+    let redactor = Redactor::new();
+    let mut buf = Vec::new();
+    loop {
+        let body = next_line(&mut reader, &mut buf).await?;
+        if let Line::Init(init) = stream::parse(body, &redactor) {
+            return Ok(init.model);
+        }
+    }
+}
+
+/// Writes `line` and its line ending to a probe's stdin.
+async fn write_line(
+    stdin: &mut (impl tokio::io::AsyncWrite + Unpin),
+    line: &Value,
+) -> Result<(), ModelError> {
     let written = async {
         stdin.write_all(line.to_string().as_bytes()).await?;
         stdin.write_all(b"\n").await?;
         stdin.flush().await
     };
-    written.await.map_err(|error| ModelError::Write { kind: error.kind() })?;
-    let mut reader = BufReader::new(stdout);
-    let redactor = Redactor::new();
-    let mut buf = Vec::new();
-    loop {
-        buf.clear();
-        let read = (&mut reader)
-            .take(MAX_PROBE_LINE_BYTES + 1)
-            .read_until(b'\n', &mut buf)
-            .await
-            .map_err(|_| ModelError::Ended)?;
-        if read == 0 {
-            return Err(ModelError::Ended);
-        }
-        let body = buf.strip_suffix(b"\n").unwrap_or(&buf);
-        if u64::try_from(body.len()).unwrap_or(u64::MAX) > MAX_PROBE_LINE_BYTES {
-            return Err(ModelError::LineTooLong);
-        }
-        let body = body.strip_suffix(b"\r").unwrap_or(body);
-        if let Line::Init(init) = stream::parse(body, &redactor) {
-            return Ok(init.model);
-        }
+    written.await.map_err(|error| ModelError::Write { kind: error.kind() })
+}
+
+/// The next line of a probe's stdout, without its line ending, read into `buf` with the size
+/// cap. A read that fails counts as the end of stdout.
+async fn next_line<'b>(
+    reader: &mut (impl AsyncBufRead + Unpin),
+    buf: &'b mut Vec<u8>,
+) -> Result<&'b [u8], ModelError> {
+    buf.clear();
+    let read = reader
+        .take(MAX_PROBE_LINE_BYTES + 1)
+        .read_until(b'\n', buf)
+        .await
+        .map_err(|_| ModelError::Ended)?;
+    if read == 0 {
+        return Err(ModelError::Ended);
     }
+    let body = buf.strip_suffix(b"\n").unwrap_or(buf);
+    if u64::try_from(body.len()).unwrap_or(u64::MAX) > MAX_PROBE_LINE_BYTES {
+        return Err(ModelError::LineTooLong);
+    }
+    Ok(body.strip_suffix(b"\r").unwrap_or(body))
 }
 
 /// Kills the probe's process tree and waits, within [`EXIT_DEADLINE`], for it to be gone.
