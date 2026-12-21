@@ -212,11 +212,12 @@ impl Component for Shell {
 async fn run(config: ShellConfig, ctx: ComponentCtx) -> Result<(), ComponentError> {
     let ComponentCtx { inputs, mut effects, shutdown, .. } = ctx;
     let (mutes, mut pending) = mpsc::channel(1);
+    let follow_hud = config.follow_hud;
     let thread = ShellThread::start(config, mutes);
     tokio::select! {
         biased;
         () = shutdown.wait() => {}
-        () = take_effects(&mut *effects, &thread) => {}
+        () = take_effects(&mut *effects, &thread, follow_hud) => {}
         () = send_mutes(&*inputs, &mut pending) => {}
     }
     thread.end().await;
@@ -231,13 +232,15 @@ enum Job {
     Tray,
 }
 
-/// Hands each toast `effects` brings to the thread, and each snapshot's mute when it changes,
-/// until the source closes.
-async fn take_effects(effects: &mut dyn EffectSource, thread: &ShellThread) {
+/// Hands each toast `effects` brings to the thread, and with `follow_hud` each snapshot's mute
+/// when it changes, until the source closes.
+async fn take_effects(effects: &mut dyn EffectSource, thread: &ShellThread, follow_hud: bool) {
     while let Some(effect) = effects.recv().await {
         let job = if let Effect::Notify(toast) = effect.body {
             Job::Toast(toast)
-        } else if let Effect::Hud(state) = effect.body {
+        } else if let Effect::Hud(state) = effect.body
+            && follow_hud
+        {
             let muted = state.mic == MicState::Muted;
             // The latest wins, and a snapshot that leaves the mute as it was, such as a new
             // `Hearing` level, hands the thread nothing.
@@ -436,5 +439,81 @@ async fn unless_ended(
         // Nothing is ever sent, so this resolves only once the sender has gone.
         _ended = stop.changed() => Err(ENDED),
         answer = work => answer,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::task::{Context, Waker};
+
+    use eileen_contracts::hud::{Corner, HudLayout, HudState, Indicators};
+    use eileen_stdx::soft_assert::{self, Mode};
+
+    use super::*;
+
+    /// Brings each of its effects in turn, then closes.
+    struct Source(Vec<Envelope<Effect>>);
+
+    impl EffectSource for Source {
+        fn recv(&mut self) -> Pin<Box<dyn Future<Output = Option<Envelope<Effect>>> + Send + '_>> {
+            Box::pin(std::future::ready(self.0.pop()))
+        }
+    }
+
+    /// The core's snapshot with the microphone muted and nothing else to show.
+    fn muted() -> Envelope<Effect> {
+        let layout = HudLayout {
+            corner: Corner::default(),
+            scale_pct: 100,
+            opacity_pct: 100,
+            show_transcript: true,
+            high_contrast: false,
+        };
+        let state = HudState {
+            v: 1,
+            layout,
+            mic: MicState::Muted,
+            conversation: None,
+            heard: None,
+            speaking: None,
+            jobs: Vec::new(),
+            approvals: Vec::new(),
+            intent: None,
+            input_lock: None,
+            lease: None,
+            watch: None,
+            panel: None,
+            suggestions: Vec::new(),
+            first_run: None,
+            indicators: Indicators::default(),
+        };
+        let body = Effect::Hud(Box::new(state));
+        Envelope { seq: 0, at: WallTime(0), mono: MonoTime(0), ctx: TraceCtx::default(), body }
+    }
+
+    /// Takes one muted snapshot with `follow_hud`, the soft assertions reporting: whether the
+    /// mute the thread reads changed, whether the thread was handed a job, and how many soft
+    /// assertions failed.
+    fn take_muted(follow_hud: bool) -> (bool, bool, u64) {
+        let (queue, mut jobs) = mpsc::channel(QUEUE);
+        let (mic, shown) = watch::channel(false);
+        let (stop, _stopped) = watch::channel(());
+        let (_ending, ended) = oneshot::channel();
+        let thread = ShellThread { queue, mic, stop, ended };
+        let mut source = Source(vec![muted()]);
+        let before = soft_assert::failures();
+        let taken = soft_assert::with_mode(Mode::Report, || {
+            let taking = std::pin::pin!(take_effects(&mut source, &thread, follow_hud));
+            taking.poll(&mut Context::from_waker(Waker::noop()))
+        });
+        assert!(taken.is_ready(), "the source closes after its one snapshot");
+        let failed = soft_assert::failures().saturating_sub(before);
+        (*shown.borrow(), jobs.try_recv().is_ok(), failed)
+    }
+
+    #[test]
+    fn a_snapshot_reaches_the_tray_only_with_follow_hud_and_otherwise_fails_a_soft_assertion() {
+        assert_eq!(take_muted(true), (true, true, 0), "followed: the mute changes, one job");
+        assert_eq!(take_muted(false), (false, false, 1), "not claimed: refused, as before");
     }
 }
