@@ -199,6 +199,28 @@ names! {
     /// quote a path, so it goes in `pii.message`.
     COMPONENT_ENDED = "component.ended", Event, "core", parents: [Any], outlives: false,
         fields: ["component", "outcome", "pii.message"];
+    /// The time zone's rules could not be read at start, so "what time is it" speaks UTC until
+    /// the next start.
+    LOCAL_TIME_UNREAD = "local_time.unread", Event, "core", parents: [Any], outlives: false, fields: ["error"];
+    /// The OS would not deliver a stop signal, so only a component's failure or a kill from
+    /// outside ends the run.
+    SIGNAL_UNHEARD = "signal.unheard", Event, "core", parents: [Any], outlives: false, fields: ["signal", "error"];
+    /// The OS has no pipes for Eileen, so the run serves no dispatcher and no session's shim
+    /// can connect.
+    DISPATCHER_UNSERVED = "dispatcher.unserved", Event, "core", parents: [Any], outlives: false, fields: ["reason"];
+    /// The OS has no pipes for Eileen, so the run starts no speech process, hears nothing and
+    /// speaks nothing.
+    SPEECH_UNSERVED = "speech.unserved", Event, "core", parents: [Any], outlives: false, fields: ["reason"];
+    /// A flag of `eileen run` put a test's part in place of a real one: a recording for the
+    /// microphone, a file for the speakers, or a stub for the speech models or the claude CLI.
+    /// One line per flag at start, and one with `error` when a stub's script could not be placed.
+    TEST_ROUTE = "test.route", Event, "core", parents: [Any], outlives: false, fields: ["flag", "error"];
+    /// A part of the harness's configuration could not be found at start (the shim or the
+    /// `claude` executable), so a session's start refuses until it is.
+    HARNESS_UNSET = "harness.unset", Event, "core", parents: [Any], outlives: false, fields: ["part", "error"];
+    /// The run-wide folders were read in part: variables that could not be used, and folders
+    /// whose final path could not be read.
+    PATHS_PARTIAL = "paths.partial", Event, "core", parents: [Any], outlives: false, fields: ["unread", "unresolved"];
 }
 
 /// The row for `name`, if it is declared.

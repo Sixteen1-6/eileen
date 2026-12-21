@@ -4,4 +4,9 @@
 #[cfg(test)]
 mod commands;
 #[cfg(test)]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod local_time;
+#[cfg(test)]
 mod process;
+#[cfg(test)]
+mod run;

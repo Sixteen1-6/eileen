@@ -66,6 +66,37 @@ fn the_name_is_taken_off_the_start_or_the_end() {
 }
 
 #[test]
+fn a_greeting_or_a_filler_may_come_before_the_name() {
+    for (said, rest) in [
+        ("Hey Eileen, what time is it?", "what time is it"),
+        ("Okay, Aileen, open Resolve.", "open resolve"),
+        ("Um, no, Eileen, stop!", "stop"),
+        ("Hi Eileen", "hi"),
+        ("Okay, Eileen.", "okay"),
+        ("Yes, Eileen.", "yes"),
+    ] {
+        let led = strip_name(said, &names(), false);
+        assert_eq!((led.named, led.rest.as_str()), (true, rest), "{said}");
+        assert!(!strip_name(said, &names(), true).named, "a call needs the name first: {said}");
+    }
+    for said in [
+        "hey, I told Eileen about it",
+        "the Eileen I know said so",
+        "hey there",
+        "okay",
+        "so Eileen said it would rain",
+        "yeah Eileen did that",
+        "oh Eileen was great",
+        "well Eileen can't hear us",
+    ] {
+        assert!(!strip_name(said, &names(), false).named, "{said}");
+    }
+    let aliases = vec!["Eileen".to_owned(), "Hi Lean".to_owned()];
+    let alias = strip_name("hi lean what time is it", &aliases, false);
+    assert_eq!((alias.named, alias.rest.as_str()), (true, "what time is it"), "an alias like hi");
+}
+
+#[test]
 fn backchannels_are_short_and_from_the_list() {
     for said in ["mm-hm", "Yeah.", "right", "yeah yeah"] {
         assert!(is_backchannel(said), "{said}");
@@ -89,7 +120,7 @@ fn the_gate_applies_rules_one_three_and_four_in_order() {
     let facts = |named, in_window, command| Facts { named, in_window, command };
     assert_eq!(decide(facts(true, false, false), || false), Decision::Named, "rule 1");
     assert_eq!(decide(facts(false, true, true), || false), Decision::Window, "rule 3, command");
-    assert_eq!(decide(facts(false, true, false), || true), Decision::Window, "rule 3, follow-up");
+    assert_eq!(decide(facts(false, true, false), || true), Decision::Unsure, "rule 3, follow-up");
     assert_eq!(decide(facts(false, true, false), || false), Decision::Greyed, "room talk");
     assert_eq!(decide(facts(false, false, true), || false), Decision::Command, "rule 4");
     assert_eq!(

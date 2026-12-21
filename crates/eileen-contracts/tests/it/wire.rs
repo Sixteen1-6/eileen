@@ -307,9 +307,12 @@ fn the_shim_s_pipe_lines_have_the_plan_s_shape() {
             id: 7,
             tool: "jobs_status".parse().unwrap(),
             args: Untrusted::new(json!({ "job": null })),
-            meta: CallMeta { traceparent: Some(traceparent.to_owned()) },
+            meta: CallMeta {
+                traceparent: Some(traceparent.to_owned()),
+                tool_use_id: Some("toolu_01A".to_owned()),
+            },
         }),
-        &json!({ "call": { "id": 7, "tool": "jobs_status", "args": { "job": null }, "meta": { "traceparent": traceparent } } }),
+        &json!({ "call": { "id": 7, "tool": "jobs_status", "args": { "job": null }, "meta": { "traceparent": traceparent, "tool_use_id": "toolu_01A" } } }),
     );
     round_trip(
         &DispatcherLine::Result(ResultLine {
@@ -324,8 +327,14 @@ fn the_shim_s_pipe_lines_have_the_plan_s_shape() {
     )
     .unwrap();
     assert!(
-        matches!(bare, ShimLine::Call(CallLine { meta: CallMeta { traceparent: None }, .. })),
-        "a call with no traceparent"
+        matches!(
+            bare,
+            ShimLine::Call(CallLine {
+                meta: CallMeta { traceparent: None, tool_use_id: None },
+                ..
+            })
+        ),
+        "a call with neither, as from another client"
     );
     let wrong_way = json!({ "welcome": { "tools": [] } });
     assert!(serde_json::from_value::<ShimLine>(wrong_way).is_err(), "a shim never sends a welcome");

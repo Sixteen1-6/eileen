@@ -125,11 +125,12 @@ pub(crate) const fn is_full_command(resolution: &Resolution) -> bool {
     )
 }
 
-/// Only routed turns reach the bus. Speech heard during a call stays out of the event log.
+/// Only routed turns reach the bus. Speech heard during a call stays out of the event log, and
+/// so do an unsure turn's words until the brain takes them as meant for Eileen (section 2.12).
 fn emit_routed(cx: &mut Cx<'_>, routed: Routed<'_>, route: TurnRoute, reason: &str) {
     let ctx = turn_ctx(routed.turn);
     cx.emit(ctx, BusEvent::TurnRouted { route, reason: reason.to_owned() });
-    if !routed.during_call {
+    if !routed.during_call && !routed.unsure {
         cx.emit(ctx, BusEvent::Heard { text: Personal::new(routed.text.to_owned()) });
     }
 }
@@ -145,6 +146,8 @@ pub(crate) struct Routed<'t> {
     /// Who a cancel asked for in the turn is recorded as, from the turn's source; `None` when
     /// the source cannot cancel.
     pub(crate) by: Option<CancelSource>,
+    /// The gate passed it on a score: the brain decides whether it was for Eileen.
+    pub(crate) unsure: bool,
 }
 
 impl Core {
@@ -249,7 +252,7 @@ impl Core {
             self.spans.close_turn_if_done(turn);
             return;
         }
-        self.window.addressed(cx.now);
+        let unsure = decision == Decision::Unsure;
         let authority = if matches!(source, TurnSource::Cli) {
             TurnAuthority::Ambient
         } else {
@@ -257,9 +260,22 @@ impl Core {
         };
         let by = cancel_by(&source);
         cx.emit(turn_ctx(turn), BusEvent::TurnStarted { source, authority });
-        self.route(cx, Routed { turn, text, authority, during_call, by }, &resolution);
+        if !unsure {
+            self.engaged(cx.now, turn, authority);
+        }
+        let routed = Routed { turn, text, authority, during_call, by, unsure };
+        self.route(cx, routed, &resolution);
         if self.after_stop.as_ref().is_none_or(|next| next.turn() != turn) {
             self.spans.close_turn_if_done(turn);
+        }
+    }
+
+    /// The user addressed Eileen with `turn`: the conversation window stays open for longer, and
+    /// the turn is the current topic.
+    pub(crate) const fn engaged(&mut self, now: MonoTime, turn: TurnId, authority: TurnAuthority) {
+        self.window.addressed(now);
+        if matches!(authority, TurnAuthority::Addressed) {
+            self.hud.asked(turn, now);
         }
     }
 
@@ -298,8 +314,15 @@ impl Core {
         if refused.is_some() {
             return;
         }
-        if fast != Fast::Unmute {
-            self.interrupt_reply(cx);
+        // "Go on" replaces the reply in flight only when it has something to play instead: the rest
+        // of one that was stopped. Otherwise it urges that reply on, and the brain finishes it.
+        let keeps_reply = match fast {
+            Fast::Unmute => true,
+            Fast::GoOn => !self.turns.waiting_for_stop() && self.turns.rest().is_none(),
+            Fast::Mute | Fast::Stop | Fast::Cancel(_) | Fast::WhatTime => false,
+        };
+        if !keeps_reply {
+            self.drop_reply(cx);
         }
         match fast {
             Fast::Mute => self.set_mute(cx, true, routed.during_call),
@@ -325,14 +348,15 @@ impl Core {
     fn not_built(&mut self, cx: &mut Cx<'_>, routed: Routed<'_>) {
         emit_routed(cx, routed, TurnRoute::FastPath, "not_built");
         self.spans.router(routed.turn, "fast_path", "not_built");
-        self.interrupt_reply(cx);
+        self.drop_reply(cx);
         self.stop_speaking(cx, true);
         self.say(cx, Owner::turn(routed.turn), SpeakCause::Reply, NOT_BUILT);
     }
 
     /// The brain, with the depth the user's words set (an L1 override), if any.
     fn route_to_brain(&mut self, cx: &mut Cx<'_>, routed: Routed<'_>, depth: Option<Depth>) {
-        emit_routed(cx, routed, TurnRoute::Brain, "brain");
+        let reason = if routed.unsure { "addressee_unsure" } else { "brain" };
+        emit_routed(cx, routed, TurnRoute::Brain, reason);
         self.spans.router(routed.turn, "brain", "not a core command");
         self.stop_speaking(cx, true);
         self.send_brain_turn(cx, routed, depth);

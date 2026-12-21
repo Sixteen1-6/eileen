@@ -19,7 +19,9 @@ use std::time::Duration;
 
 use eileen_contracts::ids::{Personal, TurnId};
 use eileen_contracts::speech::{AUDIO_FRAME_SAMPLES, AudioFlags, LanguageSupport, VoiceEvent};
+use tokio::sync::oneshot;
 
+use crate::lane::Unfit;
 use crate::pipe::AudioIn;
 use crate::turn::{Turn, TurnDetector};
 
@@ -52,20 +54,30 @@ const LEVELS: usize = FLOOR_DB as usize + 1;
 const WINDOW_LEN: f64 = 512.0;
 const _: () = assert!(AUDIO_FRAME_SAMPLES == 512, "WINDOW_LEN is the window's length");
 
+/// The windows in a row, about a second of them, that voice activity may fail to score before the
+/// source counts as deaf. A failed window reads as the one before it, so nothing else would show
+/// it.
+const DEAF_AFTER: u32 = 30;
+
 /// The probability that each window holds speech.
 pub(crate) trait VoiceActivity {
-    /// Scores the next window of the source, 0 to 1. Windows come in capture order.
+    /// Scores the next window of the source, 0 to 1. Windows come in capture order. One that
+    /// cannot be scored gets 0 and counts in `failures`.
     fn speech_probability(&mut self, window: &[i16; AUDIO_FRAME_SAMPLES]) -> f32;
+    /// How many of the latest windows, without a scored one between them, could not be scored.
+    fn failures(&self) -> u32;
     /// Forgets the audio scored so far, after a break in capture.
     fn reset(&mut self);
     /// The languages the engine handles.
+    #[expect(dead_code, reason = "the core asks for it once the engines report themselves")]
     fn languages(&self) -> LanguageSupport;
     /// The time one window takes, once measured.
+    #[expect(dead_code, reason = "the core asks for it once the engines report themselves")]
     fn measured_cost(&self) -> Option<Duration>;
 }
 
-/// The recognizer's final words for a turn.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The recognizer's final words for a turn; by default none, and not sure of that either.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Heard {
     /// The final transcript.
     pub(crate) text: String,
@@ -73,22 +85,49 @@ pub(crate) struct Heard {
     pub(crate) confidence_pct: u8,
 }
 
-/// A streaming recognizer for one source, fed one turn at a time.
+/// The words of a turn that goes on.
+#[derive(Debug, Clone)]
+pub(crate) struct Partial {
+    /// The text so far.
+    pub(crate) text: String,
+    /// The recognizer will not change it.
+    pub(crate) stable: bool,
+    /// It covers every window the recognizer was given. One on a thread of its own can be behind,
+    /// and words that are missing must not let a turn end early.
+    #[expect(dead_code, reason = "the end-of-turn rules read it once a recognizer can be behind")]
+    pub(crate) current: bool,
+}
+
+/// A turn's final words, or where they will come.
+#[derive(Debug)]
+pub(crate) enum Final {
+    Ready(Heard),
+    /// Dropping it tells the recognizer that nobody waits any more. One that closes without an
+    /// answer has no words to give: the turn was lost, or the recognizer's thread is gone, which
+    /// [`Stages::fit`](crate::pipe::Stages::fit) then has to say.
+    #[cfg_attr(not(test), expect(dead_code, reason = "a recognizer's thread answers so"))]
+    Awaited(oneshot::Receiver<Heard>),
+}
+
+/// A streaming recognizer for one source, fed one turn at a time. Its calls return at once, as
+/// every call from the connection's task must: one that is slow works on a thread of its own.
 pub(crate) trait Recognizer {
     /// Takes the next window of the turn's audio.
     fn accept(&mut self, window: &[i16; AUDIO_FRAME_SAMPLES]);
     /// Speech paused: decodes the audio taken so far, so the partial catches up while the turn
     /// waits for its end. More audio of the same turn may follow.
     fn settle(&mut self);
-    /// The text so far, and whether the recognizer will not change it.
-    fn partial(&self) -> (&str, bool);
-    /// Ends the turn's audio and returns its words; the next window starts a new turn.
-    fn finish(&mut self) -> Heard;
+    /// The latest words of the turn.
+    fn partial(&mut self) -> Partial;
+    /// Ends the turn's audio and asks for its words; the next window starts a new turn.
+    fn finish(&mut self) -> Final;
     /// Drops the turn's audio unheard, after a break in capture.
     fn reset(&mut self);
     /// The languages the engine handles.
+    #[expect(dead_code, reason = "the core asks for it once the engines report themselves")]
     fn languages(&self) -> LanguageSupport;
     /// The time one window takes, once measured.
+    #[expect(dead_code, reason = "the core asks for it once the engines report themselves")]
     fn measured_cost(&self) -> Option<Duration>;
 }
 
@@ -151,6 +190,16 @@ impl<V: VoiceActivity, R: Recognizer> Listener<V, R> {
         self.open.as_ref().map(|open| open.id).or_else(|| self.pending.map(|(id, _)| id))
     }
 
+    /// Whether the source can still be heard.
+    pub(crate) fn fit(&self) -> Result<(), Unfit> {
+        let failures = self.vad.failures();
+        if failures < DEAF_AFTER {
+            return Ok(());
+        }
+        let why = format!("it could not score {failures} windows in a row");
+        Err(Unfit::Failing { engine: "voice activity", why })
+    }
+
     /// Takes the source's next window and appends the events it causes to `out`.
     pub(crate) fn hear(
         &mut self,
@@ -171,8 +220,14 @@ impl<V: VoiceActivity, R: Recognizer> Listener<V, R> {
         }
         let window = &*frame.samples;
         let probability = self.vad.speech_probability(window);
-        // A NaN compares false either way, so it reads as silence.
-        let speech = probability >= if self.speaking { LEAVE } else { ENTER };
+        let speech = if self.vad.failures() > 0 {
+            // Nothing is known of this window. Read as silence it would end the turn of someone
+            // who speaks on, and the core would drop what was said before `fit` can tell.
+            self.speaking
+        } else {
+            // A NaN compares false either way, so it reads as silence.
+            probability >= if self.speaking { LEAVE } else { ENTER }
+        };
         let started = speech && !self.speaking;
         let stopped = !speech && self.speaking;
         self.speaking = speech;
@@ -252,17 +307,23 @@ impl<V: VoiceActivity, R: Recognizer> Listener<V, R> {
             keep(&mut self.pre_roll, window);
         }
         // Quiet windows too: a settling recognizer can change its words during a pause.
-        let (partial, stable) = self.asr.partial();
-        if partial != open.partial || stable != open.stable {
-            partial.clone_into(&mut open.partial);
+        let Partial { text, stable, .. } = self.asr.partial();
+        if text != open.partial || stable != open.stable {
+            open.partial.clone_from(&text);
             open.stable = stable;
-            let text = Personal::new(open.partial.clone());
-            out.push(VoiceEvent::Partial { turn: open.id, text, stable });
+            out.push(VoiceEvent::Partial { turn: open.id, text: Personal::new(text), stable });
         }
         let Some(end) = self.turn.frame(window, speech, &open.partial, detector) else {
             return;
         };
-        let heard = self.asr.finish();
+        let heard = match self.asr.finish() {
+            Final::Ready(heard) => heard,
+            // Nothing holds an end back for its words yet, so one whose words are late has none.
+            Final::Awaited(mut words) => words.try_recv().unwrap_or_else(|_| {
+                tracing::warn!("a turn ended before its words were there, so it has none");
+                Heard::default()
+            }),
+        };
         out.push(VoiceEvent::EndOfTurn {
             turn: open.id,
             text: Personal::new(heard.text),
@@ -294,7 +355,7 @@ fn count(levels: &mut [u32; LEVELS], window: &[i16; AUDIO_FRAME_SAMPLES]) {
 
 /// A window's RMS level in whole dB below full scale (32,768), rounded to the nearest, from 0
 /// to [`FLOOR_DB`].
-fn level_below_full_scale(window: &[i16; AUDIO_FRAME_SAMPLES]) -> u8 {
+pub(crate) fn level_below_full_scale(window: &[i16; AUDIO_FRAME_SAMPLES]) -> u8 {
     let energy: f64 = window.iter().map(|&sample| f64::from(sample) * f64::from(sample)).sum();
     let full_scale = f64::from(i16::MIN) * f64::from(i16::MIN);
     let mean_square = energy / (full_scale * WINDOW_LEN);

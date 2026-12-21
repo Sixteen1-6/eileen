@@ -3,6 +3,7 @@
 //! and the brain): the core's `WorkerCmd`s go in as effects, its `WorkerEvent`s come out as
 //! inputs, and the fake records each `open` and `close`.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -14,19 +15,24 @@ use eileen_contracts::harness::{
 };
 use eileen_contracts::ids::WorkerSessionId;
 use eileen_contracts::ids::{Envelope, JobId, MonoTime, SessionId, TraceCtx, WallTime};
-use eileen_contracts::jobs::Route;
+use eileen_contracts::jobs::{CallOrigin, Route};
 use eileen_contracts::ports::{
     Backpressure, ComponentCtx, ComponentError, EffectSource, InputSink, ShutdownSignal,
 };
 use eileen_harness::component::MAX_COMMANDS;
-use eileen_harness::{EndpointError, SessionEndpoints, component};
+use eileen_harness::{
+    Doing, EndpointError, HarnessConfig, SessionEndpoints, SessionGrounds, component,
+};
+use eileen_supervisor::ipc::{JobKey, Jobs};
 use eileen_trace::Redactor;
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
+use super::models::hanging_probe;
 use super::worker::{
-    HANG, Scratch, VENDOR_SESSION, binding, config, faults, recorded_envs, spec, summary, with_logs,
+    DENIED, HANG, Scratch, VENDOR_SESSION, binding, config, faults, recorded_envs, spec, summary,
+    with_logs,
 };
 
 /// The init deadline of the tests that cancel a session while it starts: far past [`HANG`],
@@ -38,6 +44,8 @@ const LONG_START: Duration = Duration::from_secs(60);
 #[derive(Default)]
 struct Endpoints {
     calls: Mutex<Vec<String>>,
+    /// The grounds of each `open`, in order.
+    grounds: Mutex<Vec<SessionGrounds>>,
     refuse: bool,
     opened: Notify,
 }
@@ -53,9 +61,11 @@ impl SessionEndpoints for Endpoints {
         &self,
         session: WorkerSessionId,
         role: ShimRole,
+        grounds: &SessionGrounds,
     ) -> Result<(HookEndpoint, ShimEndpoint), EndpointError> {
         assert_eq!(role, ShimRole::Worker(session), "a worker opens as itself");
         self.calls.lock().unwrap().push(format!("open {session}"));
+        self.grounds.lock().unwrap().push(grounds.clone());
         self.opened.notify_one();
         if self.refuse {
             return Err(EndpointError::AlreadyOpen);
@@ -69,7 +79,7 @@ impl SessionEndpoints for Endpoints {
     }
 }
 
-struct Effects(mpsc::Receiver<Envelope<Effect>>);
+pub(super) struct Effects(pub(super) mpsc::Receiver<Envelope<Effect>>);
 
 impl EffectSource for Effects {
     fn recv(&mut self) -> Pin<Box<dyn Future<Output = Option<Envelope<Effect>>> + Send + '_>> {
@@ -77,7 +87,7 @@ impl EffectSource for Effects {
     }
 }
 
-struct Inputs(mpsc::Sender<Envelope<Input>>);
+pub(super) struct Inputs(pub(super) mpsc::Sender<Envelope<Input>>);
 
 impl InputSink for Inputs {
     fn send(&self, input: Envelope<Input>) -> Result<(), Backpressure> {
@@ -85,7 +95,7 @@ impl InputSink for Inputs {
     }
 }
 
-struct Shutdown(watch::Receiver<bool>);
+pub(super) struct Shutdown(pub(super) watch::Receiver<bool>);
 
 impl ShutdownSignal for Shutdown {
     fn wait(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
@@ -104,10 +114,14 @@ struct Harness {
     stop: watch::Sender<bool>,
     run: JoinHandle<Result<(), ComponentError>>,
     endpoints: Arc<Endpoints>,
+    /// The run's registry of jobs the sessions' processes enter.
+    jobs: Jobs,
+    /// The record of what each session is doing, as the dispatcher reads it.
+    doing: Doing,
 }
 
 /// The trace context every effect here carries, which every input must carry back.
-fn trace() -> TraceCtx {
+pub(super) fn trace() -> TraceCtx {
     TraceCtx { job: Some(JobId::from_parts(1_700_000_000_000, 9)), ..TraceCtx::default() }
 }
 
@@ -119,7 +133,13 @@ impl Harness {
     /// [`Harness::new`], with `init_deadline` as each session's readiness deadline.
     fn within(dir: &Path, script: &str, endpoints: Endpoints, init_deadline: Duration) -> Self {
         let endpoints = Arc::new(endpoints);
-        let cfg = config(dir, script, init_deadline);
+        let jobs = Jobs::new();
+        let doing = Doing::default();
+        let cfg = HarnessConfig {
+            jobs: Some(jobs.clone()),
+            doing: doing.clone(),
+            ..config(dir, script, init_deadline)
+        };
         let registry: Arc<dyn SessionEndpoints> = Arc::<Endpoints>::clone(&endpoints);
         let harness = component(&cfg, registry, Arc::new(Redactor::new()));
         let (effects, effect_rx) = mpsc::channel(16);
@@ -133,7 +153,7 @@ impl Harness {
             shutdown: Box::new(Shutdown(stop_rx)),
         };
         let run = eileen_rt::task::spawn("test.harness", harness.start(ctx));
-        Self { effects, inputs, stop, run, endpoints }
+        Self { effects, inputs, stop, run, endpoints, jobs, doing }
     }
 
     async fn send(&self, command: WorkerCmd) {
@@ -217,6 +237,10 @@ async fn a_job_runs_through_the_component_with_endpoints_open_only_while_its_pro
     };
     assert_ne!(pid, 0);
     assert_eq!(harness.endpoints.calls(), [format!("open {}", ws())], "open before the spawn");
+    let session = spec().session;
+    let key = JobKey::Session(session);
+    assert_eq!(harness.jobs.count(key), 1, "in the run's jobs under the id it opened with");
+    assert_eq!(harness.doing.origin(session, None), None, "no job yet");
     harness.send(WorkerCmd::Bind(binding())).await;
     let events = harness.until(|event| matches!(event, WorkerEvent::TurnDone { .. })).await;
     assert_eq!(
@@ -232,13 +256,40 @@ async fn a_job_runs_through_the_component_with_endpoints_open_only_while_its_pro
         "the job's events, as the driver gives them"
     );
     assert_eq!(harness.endpoints.calls(), [format!("open {}", ws())], "open while it runs");
+    let origin = CallOrigin::Worker { job: binding().job, session, route: Route::Claude };
+    assert_eq!(harness.doing.origin(session, None), Some(origin), "its calls are its job's");
     harness.send(WorkerCmd::Cancel).await;
     let exit = harness.until(|event| matches!(event, WorkerEvent::Exited { .. })).await;
+    assert_eq!(harness.doing.origin(session, None), None, "no job once it is cancelled");
     assert!(exit.len() == 1 && exit[0].starts_with("exited "), "{exit:?}");
     let both = [format!("open {}", ws()), format!("close {}", ws())];
     assert_eq!(harness.endpoints.calls(), both, "closed once the process ended");
+    assert!(harness.jobs.is_empty(), "out of the run's jobs with its process");
     assert_eq!(recorded_envs(&dir).len(), 1, "one process");
     assert_eq!(harness.stop().await, both);
+}
+
+#[tokio::test]
+async fn a_worker_opens_with_the_folder_and_environment_its_process_starts_with() {
+    let dir = Scratch::new();
+    let mut harness = Harness::new(&dir, "worker-hello.ndjson", Endpoints::default());
+    harness.send(WorkerCmd::Start(core_spec())).await;
+    assert!(matches!(harness.next().await, WorkerEvent::Ready { .. }), "readiness first");
+    let grounds = harness.endpoints.grounds.lock().unwrap().clone();
+    let [grounds] = grounds.as_slice() else { panic!("one open: {grounds:?}") };
+    let cwd = dir.join("data").join(format!("run/{}/cwd", ws())).display().to_string();
+    assert_eq!(grounds.cwd, cwd, "the folder the session's files start it in");
+    assert_eq!(grounds.job_folders, [cwd], "its scratch folder is its job's");
+    let [mut process] = recorded_envs(&dir).try_into().expect("one process");
+    for token in ["EILEEN_HOOK_TOKEN", "EILEEN_SHIM_TOKEN"] {
+        assert!(process.remove(token).is_some(), "the process has {token}");
+    }
+    let kept: BTreeMap<String, String> = grounds.env.iter().cloned().collect();
+    assert_eq!(kept, process, "the environment the process got, but its two tokens");
+    for (denied, _) in DENIED {
+        assert!(!kept.contains_key(denied), "the denylist ran before the grounds");
+    }
+    harness.stop().await;
 }
 
 #[tokio::test]
@@ -255,6 +306,34 @@ async fn a_refused_open_or_another_route_gives_only_an_exit_and_spawns_nothing()
     assert!(recorded_envs(&dir).is_empty(), "no process ran");
     let calls = harness.stop().await;
     assert_eq!(calls, [format!("open {}", ws())], "a refused open is never closed");
+}
+
+#[tokio::test]
+async fn a_model_no_name_or_alias_resolves_gives_only_an_exit_and_opens_nothing() {
+    let dir = Scratch::new();
+    let mut harness = Harness::new(&dir, "worker-hello.ndjson", Endpoints::default());
+    let mut unknown = core_spec();
+    unknown.model = "fastest".to_owned();
+    harness.send(WorkerCmd::Start(unknown)).await;
+    assert_eq!(harness.next().await, WorkerEvent::Exited { code: None });
+    assert!(recorded_envs(&dir).is_empty(), "no process ran");
+    assert_eq!(harness.stop().await, Vec::<String>::new(), "no endpoints opened");
+}
+
+#[tokio::test]
+async fn a_cancel_while_the_model_resolves_ends_the_session_with_no_endpoints() {
+    let dir = Scratch::new();
+    // The probe never answers, so the resolution would wait out `LONG_START`.
+    hanging_probe(&dir);
+    let mut harness =
+        Harness::within(&dir, "worker-hello.ndjson", Endpoints::default(), LONG_START);
+    let mut fast = core_spec();
+    fast.model = "fast".to_owned();
+    harness.send(WorkerCmd::Start(fast)).await;
+    harness.send(WorkerCmd::Cancel).await;
+    assert_eq!(harness.next().await, WorkerEvent::Exited { code: None });
+    assert!(recorded_envs(&dir).is_empty(), "no session process ran");
+    assert_eq!(harness.stop().await, Vec::<String>::new(), "no endpoints opened");
 }
 
 #[test]

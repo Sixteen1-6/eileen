@@ -20,7 +20,7 @@ a deadline, and tests may only touch fixtures they own.
 - Unsafe code lives only in `ffi/`, with `.claude/rules/ffi.md`'s policy.
 - Tests touch only what they own: documents the test creates and closes without saving, a
   silent-WAV media session, and in Resolve only the dedicated test project, with the owner's
-  agreement and both build slots while Resolve runs (BUILD.md section 6.1 rule 2).
+  agreement and every build slot while Resolve runs (BUILD.md section 6.1 rule 2).
 - The whole package is in nextest's `desktop` group, so its tests run one at a time, and
   `cargo xtask test` takes `desktop.lock` for them on the owner's PC.
 - Text from an app (titles, selections, recent file names) is `Untrusted` or `Personal` before it

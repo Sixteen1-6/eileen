@@ -1,15 +1,17 @@
 //! The HUD state the minimal core assembles (BUILD.md sections 2.3, 3.3.6 and 6.3): the
 //! microphone, the line Eileen shows during a call, while speech is down or the microphone is
 //! muted, or when the speech process made no clause of what she was saying, a job notice
-//! during a call, a lookup hint and the deep answer panel. Speech clears only the line. The
-//! full core fills the rest of `HudState`. The state goes out only when it changed.
+//! during a call, a lookup hint, the deep answer panel, and for 30 s the greyed words
+//! not taken as meant for Eileen. Speech clears only the line. The full core fills the
+//! rest of `HudState`. The state goes out only when it changed.
 
-use eileen_contracts::bus::BusEvent;
 use eileen_contracts::config::HudConfig;
 use eileen_contracts::core_io::Effect;
-use eileen_contracts::hud::{HudJob, HudLayout, HudPanel, HudState, Indicators, MAX_LINE_BYTES};
-use eileen_contracts::ids::{JobId, MonoTime, TraceCtx, TurnId, Untrusted};
-use eileen_contracts::jobs::{Job, TurnAuthority};
+use eileen_contracts::hud::{
+    HeardLine, HudJob, HudLayout, HudPanel, HudState, Indicators, MAX_LINE_BYTES,
+};
+use eileen_contracts::ids::{JobId, MonoTime, Personal, TraceCtx, TurnId, Untrusted};
+use eileen_contracts::jobs::Job;
 
 use crate::speech::Owner;
 use crate::{Core, Cx};
@@ -30,6 +32,13 @@ const ANSWER_MAX_BYTES: usize = MAX_LINE_BYTES / 2;
 /// have no bound. Its cut keeps the rest of the state inside its half of the pipe line, beside
 /// a full reply line, even when JSON escapes every character at six bytes.
 const NOTICE_MAX_BYTES: usize = 2 * 1024;
+
+/// The most of a greyed heard line sent, after JSON escaping: more than its two lines show.
+const HEARD_MAX_BYTES: usize = 1024;
+
+/// How long the words that were not for Eileen stay on the HUD, which is also how long a click
+/// on them runs them (section 2.8, rule 6).
+pub(crate) const GREYED_NS: u64 = 30_000_000_000;
 
 /// For 20 seconds after a change of topic, only a short notice may be spoken (section 2.3).
 const TOPIC_NS: u64 = 20_000_000_000;
@@ -58,8 +67,15 @@ pub(crate) struct Hud {
     request: Option<Request>,
     /// The panel is independent of the fallback line for speech.
     answer: Option<Untrusted<String>>,
+    /// The turn whose reply's screen part the panel shows, while it shows one.
+    answer_by: Option<TurnId>,
+    /// How many deep answers the panel has shown, so a reply knows whether one came after it
+    /// started.
+    answers: u64,
     /// One lookup hint beside the panel, independent of a reply still streaming in.
     hint: Option<String>,
+    /// Words that were not for Eileen, whole, while they show greyed. In memory only.
+    greyed: Option<(TurnId, String)>,
     /// The latest job notice during a call, separate from the streamed reply.
     notice: Option<HudJob>,
     /// The state last sent without the panel. A panel change invalidates it.
@@ -67,6 +83,32 @@ pub(crate) struct Hud {
 }
 
 impl Hud {
+    /// `turn`, addressed to Eileen, is the current topic.
+    pub(crate) const fn asked(&mut self, turn: TurnId, at: MonoTime) {
+        self.request = Some(Request { turn, at, job: None });
+    }
+
+    /// The turn that is the current topic.
+    #[cfg(test)]
+    pub(crate) fn topic(&self) -> Option<TurnId> {
+        self.request.map(|request| request.turn)
+    }
+
+    /// Shows `turn`'s words greyed: heard, but not taken as meant for Eileen.
+    pub(crate) fn grey(&mut self, turn: TurnId, words: String) {
+        self.greyed = Some((turn, words));
+    }
+
+    /// The greyed words have shown for long enough.
+    pub(crate) fn ungrey(&mut self) {
+        self.greyed = None;
+    }
+
+    /// The whole greyed words, once, when they are still `turn`'s.
+    pub(crate) fn take_greyed(&mut self, turn: TurnId) -> Option<String> {
+        self.greyed.take_if(|(shown, _)| *shown == turn).map(|(_, words)| words)
+    }
+
     /// Only an explicit request about the job counts. Automatic refocusing does not.
     pub(crate) const fn follow(&mut self, job: JobId) {
         if let Some(request) = &mut self.request {
@@ -95,6 +137,7 @@ impl Hud {
 
     /// The panel is left out of the cached state, so closing it must force a refresh.
     pub(crate) fn dismiss_panel(&mut self) {
+        self.answer_by = None;
         if self.answer.take().is_some() {
             self.sent = None;
         }
@@ -103,6 +146,29 @@ impl Hud {
     /// Keep the original Markdown, counting the bytes each character can take on the wire.
     pub(crate) fn show_answer(&mut self, text: &str) {
         self.hint = None;
+        self.answer_by = None;
+        self.answers = self.answers.wrapping_add(1);
+        self.set_answer(text);
+    }
+
+    /// Shows the screen part of `turn`'s reply on the panel. The lookup hint stays beside it.
+    pub(crate) fn show_reply_part(&mut self, turn: TurnId, text: &str) {
+        self.answer_by = Some(turn);
+        self.set_answer(text);
+    }
+
+    /// How many deep answers the panel has shown: a reply that started before the latest leaves
+    /// it in place.
+    pub(crate) const fn answers(&self) -> u64 {
+        self.answers
+    }
+
+    /// Whether the panel still shows `turn`'s reply, not closed or taken by another answer.
+    pub(crate) fn shows_reply_of(&self, turn: TurnId) -> bool {
+        self.answer_by == Some(turn)
+    }
+
+    fn set_answer(&mut self, text: &str) {
         let panel = Some(Untrusted::new(escaped_within(text, ANSWER_MAX_BYTES)));
         if self.answer != panel {
             self.answer = panel;
@@ -165,6 +231,15 @@ impl Hud {
         }
     }
 
+    /// Shows `text` before the line when the line is `owner`'s, and as a new line otherwise.
+    pub(crate) fn first(&mut self, owner: Owner, text: &str) {
+        if self.line.is_some() && self.owner == owner {
+            self.lead(owner, text);
+        } else {
+            self.show(owner, text);
+        }
+    }
+
     /// Adds `text` after a space, cutting the line at its limit on a character boundary.
     fn push(&mut self, text: &str) {
         if self.full {
@@ -185,6 +260,13 @@ impl Hud {
             line.truncate(kept);
             line.push_str(CUT);
             self.full = true;
+        }
+    }
+
+    /// Takes back the line when it is `owner`'s.
+    pub(crate) fn take_back(&mut self, owner: Owner) {
+        if self.owner == owner {
+            self.clear();
         }
     }
 
@@ -236,19 +318,6 @@ const fn layout(config: HudConfig) -> HudLayout {
 impl Core {
     /// After every step: sends the HUD state when it changed.
     pub(crate) fn refresh_hud(&mut self, cx: &mut Cx<'_>) {
-        // Follow addressed requests from both routes, including fast commands. The caller
-        // may reuse the output vector, so look only at events emitted by this step.
-        let added = usize::try_from(cx.seq.saturating_sub(self.seq)).unwrap_or_default();
-        for effect in cx.effects.iter().rev().take(added) {
-            if let Effect::Emit(BusEvent::TurnStarted {
-                authority: TurnAuthority::Addressed, ..
-            }) = &effect.body
-                && let Some(turn) = effect.ctx.turn
-            {
-                self.hud.request = Some(Request { turn, at: cx.now, job: None });
-                break;
-            }
-        }
         let in_call = self.turns.mic_in_use_elsewhere();
         if !in_call {
             self.hud.notice = None;
@@ -271,7 +340,12 @@ impl Core {
             layout: layout(self.config.config.hud),
             mic: self.mic_state(),
             conversation: None,
-            heard: None,
+            heard: self.hud.greyed.as_ref().map(|(turn, words)| HeardLine {
+                text: Personal::new(escaped_within(words, HEARD_MAX_BYTES)),
+                is_final: true,
+                addressed: Some(false),
+                turn: *turn,
+            }),
             speaking,
             jobs,
             approvals: Vec::new(),

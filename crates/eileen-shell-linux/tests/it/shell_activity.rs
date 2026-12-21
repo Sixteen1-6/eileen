@@ -1,10 +1,10 @@
 //! `watch_input`'s physical activity on Linux: `LinuxShell` through a bridge on the private bus,
-//! against a fake of GNOME's idle monitor, `org.gnome.Mutter.IdleMonitor`, beside the
-//! `GlobalShortcuts` portal fake that `watch_input` needs for its dictation key, with
-//! `shell_host`'s fakes, settings and shells. The dictation key's edges and the activity reach a
-//! sink through one channel, in the order they were sent, so a press of the key after a firing is
-//! the barrier that shows how many activities the firing sent. The fake's items are `pub(super)`
-//! for the `ShellHost` suite's stage.
+//! against fakes of GNOME's idle monitor, `org.gnome.Mutter.IdleMonitor`, and of the
+//! `GlobalShortcuts` portal for the dictation key, with `shell_host`'s fakes, settings and shells.
+//! A key press orders only what the follower has sent: activity comes on its own connection, edges
+//! on the shortcuts holder's, and the fake reports a watch added before it replies. So a test first
+//! waits for a firing's activity, or for the watch or refusals the follower sends after it, and
+//! the next edge shows no other came. The fake's items are `pub(super)` for the `ShellHost` suite.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -220,8 +220,9 @@ fn a_refused_watch_is_asked_for_again_and_its_firing_is_heard() {
     assert!(waited >= ACTIVITY_PAUSE * 2, "the third try came {waited:?} after the second");
     assert_eq!((second, again.as_str()), (first + 1, caller.as_str()), "by the same follower");
     fakes.runtime.block_on(fire(&monitor, &caller, second));
+    assert_eq!(events.blocking_recv(), Some(ACTIVITY), "and the watch that came back is heard");
     key(&fakes, &portal, &bind, KeyEdge::Up);
-    assert_eq!(until_edge(&mut events), [ACTIVITY, UP], "and the watch that came back is heard");
+    assert_eq!(until_edge(&mut events), [UP], "no second activity before the release");
 }
 
 #[test]
@@ -261,8 +262,9 @@ fn without_an_idle_monitor_the_key_works_alone_and_a_monitor_that_comes_gets_a_w
     let monitor = monitor_on(&mut fakes, &bus, monitor, SHELL_FLAGS);
     let (id, caller) = added(&mut watches);
     fakes.runtime.block_on(fire(&monitor, &caller, id));
+    assert_eq!(events.blocking_recv(), Some(ACTIVITY), "the monitor that came is followed");
     key(&fakes, &portal, &bind, KeyEdge::Up);
-    assert_eq!(until_edge(&mut events), [ACTIVITY, UP], "the monitor that came is followed");
+    assert_eq!(until_edge(&mut events), [UP], "no second activity before the release");
 }
 
 #[test]
@@ -283,8 +285,9 @@ fn a_restarted_idle_monitor_gets_a_new_watch() {
     let (id, again) = added(&mut second_watches);
     assert_eq!(again, caller, "the same follower adds one with the new owner");
     fakes.runtime.block_on(fire(&second, &caller, id));
+    assert_eq!(events.blocking_recv(), Some(ACTIVITY), "whose firing is heard");
     key(&fakes, &portal, &bind, KeyEdge::Down);
-    assert_eq!(until_edge(&mut events), [ACTIVITY, DOWN], "whose firing is heard");
+    assert_eq!(until_edge(&mut events), [DOWN], "no second activity before the press");
     // A GNOME Shell that leaves the bus, and the one that starts after it.
     let released = fakes.runtime.block_on(second.release_name(MONITOR)).unwrap();
     assert!(released, "the second has left the name");
@@ -293,6 +296,7 @@ fn a_restarted_idle_monitor_gets_a_new_watch() {
     let (id, again) = added(&mut third_watches);
     assert_eq!(again, caller, "the next owner gets one too");
     fakes.runtime.block_on(fire(&third, &caller, id));
+    assert_eq!(events.blocking_recv(), Some(ACTIVITY), "and its firing is heard");
     key(&fakes, &portal, &bind, KeyEdge::Up);
-    assert_eq!(until_edge(&mut events), [ACTIVITY, UP], "and its firing is heard");
+    assert_eq!(until_edge(&mut events), [UP], "no second activity before the release");
 }
