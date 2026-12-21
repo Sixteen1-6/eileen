@@ -26,11 +26,13 @@
 //!   [`COMPONENT_STOP_WAIT`]. It sends no input, and returns `Ok` whatever happened, since a
 //!   component's error ends the run.
 //!
-//! Left out, for the owner to decide (`docs/wp/WP10-linux.md`, Findings for other packages):
-//! the tray, the hotkeys, the dictation key, notification actions and mute. Each would be an
-//! input to the core, and approve, deny and unmute count only when they came from a device
+//! Left out: the tray, the hotkeys, the dictation key, notification actions and mute. Each would
+//! be an input to the core, and approve, deny and unmute count only when they came from a device
 //! (BUILD.md sections 2.5 and 2.9), which nothing on Linux shows: any program on the session bus
-//! can call the tray menu's `Event`, and a portal shortcut's press names no device. So the
+//! can call the tray menu's `Event`, and a portal shortcut's press names no device, so those
+//! wait for the owner (`docs/wp/WP10-linux.md`, Findings for other packages). Muting needs no
+//! proof, and [`LinuxShell::with_inputs`](crate::LinuxShell::with_inputs) turns the mute hotkey
+//! and the tray's mute item into mutes alone, which the component does not use yet. So the
 //! component sends no input at all, and opens no way to unmute.
 //!
 //! Traps:
