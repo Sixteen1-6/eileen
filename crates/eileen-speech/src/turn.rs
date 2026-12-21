@@ -27,7 +27,9 @@ pub(crate) struct Vote {
 /// the whole turn if shorter. An engine needing padding supplies its own.
 pub(crate) trait TurnDetector {
     fn vote(&mut self, audio: &[i16], partial: &str) -> Vote;
+    #[expect(dead_code, reason = "the core asks for it once the engines report themselves")]
     fn languages(&self) -> LanguageSupport;
+    #[expect(dead_code, reason = "the core asks for it once the engines report themselves")]
     fn measured_cost(&self) -> Option<Duration>;
 }
 

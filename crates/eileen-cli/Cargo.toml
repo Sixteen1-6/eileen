@@ -22,6 +22,8 @@ doc = false
 clap.workspace = true
 eileen-audio.workspace = true
 eileen-config.workspace = true
+eileen-core.workspace = true
+eileen-dictation.workspace = true
 eileen-fleet.workspace = true
 eileen-harness.workspace = true
 eileen-learn.workspace = true
@@ -29,16 +31,23 @@ eileen-record.workspace = true
 eileen-replay.workspace = true
 eileen-runtime.workspace = true
 eileen-scenarios.workspace = true
+eileen-skills.workspace = true
 thiserror.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 eileen-shell-win.workspace = true
+eileen-stdx.workspace = true
+eileen-trace.workspace = true
+tracing.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 eileen-shell-linux.workspace = true
 
 [dev-dependencies]
+eileen-contracts.workspace = true
+eileen-stdx.workspace = true
 eileen-supervisor.workspace = true
+eileen-trace.workspace = true
 tokio.workspace = true
 
 [lints]

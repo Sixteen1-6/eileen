@@ -15,8 +15,8 @@
 //! that grants only the current user. The DACL belongs to the pipe, so every later instance has
 //! it. That keeps another process from holding the name before the core starts, and nothing
 //! more: the user cannot be denied the right to add instances, so any process of the user can
-//! add one later and catch a client. Every client therefore reads [`PipeConn::server_pid`] and
-//! checks that process before it sends anything.
+//! add one later and catch a client. Every client therefore asks for the [`ServerFacts`] and checks
+//! that process before it sends anything.
 //!
 //! On Linux the folder is made with mode 0700, and its owner and mode are checked at every
 //! `bind` and `connect`, which keeps other users' processes from every socket and from a folder
@@ -35,6 +35,9 @@
 //!   place exists; when that instance cannot be made it says so and keeps the connection for
 //!   the next call (`tests::ipc::win::an_instance_listens_while_connections_are_open`,
 //!   `tests::ipc::win::a_next_instance_that_cannot_be_made_is_an_error_and_keeps_the_connection`).
+//! - A dropped connection closes, whatever the other end has not read: writes the OS had finished
+//!   still reach it, and what is unread of an unfinished one may be lost
+//!   (`tests::ipc::win::a_dropped_connection_closes_whatever_its_client_has_not_read`).
 //! - A connection names the process at each end
 //!   (`tests::ipc::win::a_connection_names_the_process_at_each_end`,
 //!   `tests::ipc::linux::a_connection_names_the_process_at_each_end`).
@@ -82,11 +85,20 @@
 //!   server keeps a task in `accept` for as long as it lives.
 //! - [`PipeServer::bind`] and [`PipeConn::connect`] need a tokio runtime with I/O. Outside a
 //!   runtime they answer [`IpcError::NoRuntime`]; in a runtime without I/O tokio panics.
+//! - On Windows a write takes a line of any size at once, and a pipe holds 64 KiB, so a written
+//!   line has not arrived: it shows at the next write that the other end has stopped reading, and
+//!   dropping the connection right after a long last line cuts it short.
 //! - A client that leaves before `accept` runs is handed over as a connection that reads
 //!   nothing: tokio takes such a client for a connected one.
-//! - On Linux the folder comes from `XDG_RUNTIME_DIR`, with no fallback, so `EILEEN_DATA_DIR`
-//!   does not move the sockets; and a socket's address holds 108 bytes, so a name longer than
-//!   85 bytes can fail at `bind` with `ENAMETOOLONG`.
+//! - On Linux the folder comes from `XDG_RUNTIME_DIR`, or is `/run/user/<euid>` when the
+//!   variable is unset, empty or relative, never a shared folder such as `/tmp`, so
+//!   `EILEEN_DATA_DIR` does not move the sockets; and a socket's address holds 108 bytes, so a
+//!   name longer than 85 bytes can fail at `bind` with `ENAMETOOLONG`.
+//! - On Linux a server whose `XDG_RUNTIME_DIR` is not `/run/user/<euid>`, as
+//!   `/mnt/wslg/runtime-dir` under Windows' WSL, and a client started without the variable look
+//!   in different folders: however often it retries, the client gets [`IpcError::NoServer`]
+//!   where `/run/user/<euid>` exists, and [`IpcError::Os`] (`open`) where it does not, so
+//!   whoever starts a client of such a server hands it the variable.
 //! - On Linux [`Peer::open`] opens a process by its number, as `SO_PEERCRED` gives it at the
 //!   client's connect, so one that took the number between the connect and `since`, or in the
 //!   clock tick after, passes; and [`tcp_client_pid`] reads every descriptor of every process
@@ -110,6 +122,7 @@ mod jobs;
 pub(crate) mod linux;
 #[cfg(not(any(windows, target_os = "linux")))]
 mod other;
+mod server;
 #[cfg(windows)]
 mod win;
 
@@ -124,6 +137,7 @@ pub(crate) use jobs::JobEntry;
 #[cfg(target_os = "linux")]
 pub(crate) use jobs::Leader;
 pub use jobs::{JobKey, Jobs, PeerFacts};
+pub use server::ServerFacts;
 
 /// The longest pipe name [`PipeServer::bind`] and [`PipeConn::connect`] take, in bytes. Windows
 /// allows 256 characters for the whole path; Eileen's names are a fixed word and an id. On Linux
@@ -268,12 +282,14 @@ impl PipeServer {
     /// pipe of that name exists. Call it inside a tokio runtime with I/O, which the pipe joins:
     /// outside one it answers [`IpcError::NoRuntime`].
     ///
-    /// On Linux it binds `$XDG_RUNTIME_DIR/eileen/<name>`, a stream Unix socket, first making the
-    /// folder with mode 0700, and refuses a folder that is not the user's alone. The server
-    /// holds the name with an exclusive `flock` on `<name>.lock` beside the socket, so of two
-    /// servers that start at once one gets [`IpcError::NameTaken`]. With the lock held, a socket
-    /// file that a connect is refused at, as a server that crashed leaves it, is replaced; any
-    /// other file at the name is [`IpcError::NameTaken`].
+    /// On Linux it binds a stream Unix socket at `$XDG_RUNTIME_DIR/eileen/<name>`, or at
+    /// `/run/user/<euid>/eileen/<name>` when the variable is unset, empty or relative, first
+    /// making the folder with mode 0700. A missing runtime folder is [`IpcError::Os`] (`open`),
+    /// and a folder that is not the user's alone is refused. The server holds the name with an
+    /// exclusive `flock` on `<name>.lock` beside the socket, so of two servers that start at
+    /// once one gets [`IpcError::NameTaken`]. With the lock held, a socket file that a connect
+    /// is refused at, as a server that crashed leaves it, is replaced; any other file at the
+    /// name is [`IpcError::NameTaken`].
     pub fn bind(name: &str) -> Result<Self, IpcError> {
         sys::Server::bind(name, None).map(|inner| Self { inner })
     }
@@ -342,9 +358,10 @@ impl PipeConn {
     /// The other end is whichever process owns the instance that answered, which need not be
     /// the one that made the pipe: check [`PipeConn::server_pid`] before sending anything.
     ///
-    /// On Linux it connects to `$XDG_RUNTIME_DIR/eileen/<name>` and refuses a folder that is not
-    /// the user's alone; a socket file nothing listens on is [`IpcError::NoServer`], and a full
-    /// backlog is [`IpcError::Busy`].
+    /// On Linux it connects to `<name>` in the folder `bind` uses and refuses a folder that is
+    /// not the user's alone; a missing `eileen` folder or socket file, or a socket file nothing
+    /// listens on, is [`IpcError::NoServer`], a missing runtime folder [`IpcError::Os`]
+    /// (`open`), and a full backlog [`IpcError::Busy`].
     pub fn connect(name: &str) -> Result<Self, IpcError> {
         sys::Conn::connect(name).map(|inner| Self { inner })
     }

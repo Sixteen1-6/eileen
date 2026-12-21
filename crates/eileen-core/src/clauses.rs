@@ -1,7 +1,8 @@
 //! Cutting the brain's streamed text into clauses to speak (BUILD.md section 2.8, the TTS row,
 //! and section 2.3, "Turn output"): a first clause of three to six words, so speech starts
 //! early, then whole clauses. A line starting with `---` (`---hud---`, `---ignore---`) ends the
-//! spoken part; what follows it is for the screen.
+//! spoken part. What follows `---hud---` is for the screen, kept up to [`SCREEN_MAX`] and given
+//! out a whole line at a time, so a half-written table row is never shown.
 
 /// Words after which the first clause is cut even with no punctuation.
 const FIRST_MAX_WORDS: usize = 6;
@@ -13,6 +14,13 @@ const LATER_COMMA_WORDS: usize = 6;
 const LATER_MAX_WORDS: usize = 30;
 /// The most text held back waiting for a boundary, in bytes; past it the text is cut anyway.
 const MAX_BUFFER: usize = 4_096;
+/// The marker line that starts the part for the screen.
+const HUD_MARKER: &str = "---hud---";
+/// The answer that says the utterance was not for Eileen: nothing of it is shown.
+const IGNORE_MARKER: &str = "---ignore---";
+/// The most of the marker and the screen part kept, in bytes: more than the HUD's panel takes
+/// once escaped, so the panel's own cut marks a longer one.
+const SCREEN_MAX: usize = 64 * 1024;
 
 /// Streamed text in, clauses out.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -22,18 +30,29 @@ pub(crate) struct Cutter {
     started: bool,
     /// A `---` line ended the spoken part.
     ended: bool,
+    /// From the `---` line on: the marker and what follows it.
+    tail: String,
+    /// How much of the screen part was given out already, in bytes.
+    shown: usize,
+    /// The reply ended: text pushed after it is dropped.
+    finished: bool,
 }
 
 impl Cutter {
     /// Adds streamed text and returns the clauses it completed.
     pub(crate) fn push(&mut self, text: &str) -> Vec<String> {
+        if self.finished {
+            return Vec::new();
+        }
         if self.ended {
+            self.keep(text);
             return Vec::new();
         }
         self.buffer.push_str(text);
         if let Some(at) = marker(&self.buffer) {
-            self.buffer.truncate(at);
+            let tail = self.buffer.split_off(at);
             self.ended = true;
+            self.keep(&tail);
         }
         let mut clauses = Vec::new();
         while let Some(at) = self.next_cut() {
@@ -55,7 +74,41 @@ impl Cutter {
         let rest = self.buffer.get(..held).unwrap_or_default().trim().to_owned();
         self.buffer.clear();
         self.ended = true;
+        self.finished = true;
         (!rest.is_empty()).then_some(rest)
+    }
+
+    /// The screen part when it changed since it was last given out: its complete lines while
+    /// the reply streams, and all of it at the end (`all`). `None` for a reply with no
+    /// `---hud---` line or one that answered `---ignore---`. Another `---` line before the
+    /// marker, a Markdown rule, ends the speech but not the screen part after it.
+    pub(crate) fn screen(&mut self, all: bool) -> Option<&str> {
+        if self.tail.starts_with(IGNORE_MARKER) {
+            return None;
+        }
+        let at = if self.tail.starts_with(HUD_MARKER) {
+            0
+        } else {
+            self.tail.find(&format!("\n{HUD_MARKER}"))?.saturating_add(1)
+        };
+        let part = self.tail.get(at..)?.strip_prefix(HUD_MARKER)?;
+        let end = if all { part.len() } else { part.rfind('\n').map_or(0, |at| at + 1) };
+        if end <= self.shown {
+            return None;
+        }
+        self.shown = end;
+        let text = part.get(..end)?.trim();
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// Adds text after the marker, up to [`SCREEN_MAX`] and on a character boundary.
+    fn keep(&mut self, text: &str) {
+        let room = SCREEN_MAX.saturating_sub(self.tail.len());
+        let mut end = text.len().min(room);
+        while !text.is_char_boundary(end) {
+            end = end.saturating_sub(1);
+        }
+        self.tail.push_str(text.get(..end).unwrap_or_default());
     }
 
     /// Where the next clause ends, if one is complete.
@@ -176,5 +229,53 @@ mod tests {
         let mut ignored = Cutter::default();
         assert!(ignored.push("---ignore---").is_empty(), "an ignore answer says nothing");
         assert_eq!(ignored.finish(), None, "nothing at the end either");
+        assert_eq!(ignored.screen(true), None, "and nothing for the screen");
+    }
+
+    #[test]
+    fn the_screen_part_comes_a_whole_line_at_a_time_and_the_rest_at_the_end() {
+        let mut cutter = Cutter::default();
+        assert_eq!(cutter.push("Here it is.\n---h"), ["Here it is."]);
+        assert_eq!(cutter.screen(false), None, "the marker is not complete yet");
+        assert!(cutter.push("ud---\n| River | Length |\n| Ni").is_empty(), "nothing to speak");
+        assert_eq!(cutter.screen(false), Some("| River | Length |"), "the first whole line");
+        assert_eq!(cutter.screen(false), None, "given out once");
+        assert_eq!(cutter.push("le | 6,650 km |"), Vec::<String>::new());
+        assert_eq!(cutter.screen(false), None, "a half row waits");
+        assert_eq!(cutter.finish(), None, "the spoken part ended at the marker");
+        assert_eq!(
+            cutter.screen(true),
+            Some("| River | Length |\n| Nile | 6,650 km |"),
+            "all of it at the end"
+        );
+        assert_eq!(cutter.screen(true), None, "and only once");
+        let mut other = Cutter::default();
+        assert_eq!(
+            other.push("---ignore---\nNot for me.\n---hud---\nNor this.\n"),
+            Vec::<String>::new()
+        );
+        assert_eq!(other.screen(true), None, "an answer not for Eileen shows nothing");
+        let mut ruled = Cutter::default();
+        assert_eq!(ruled.push("Hi there.\n---\nMore.\n---hud---\n| a |\n"), ["Hi there."]);
+        assert_eq!(ruled.screen(false), Some("| a |"), "a rule before the marker keeps it");
+        assert_eq!(ruled.finish(), None);
+        assert_eq!(ruled.push("---hud---\nlate\n"), Vec::<String>::new(), "after the end");
+        assert_eq!(ruled.screen(true), None, "nothing comes after the end");
+    }
+
+    #[test]
+    fn the_screen_part_is_kept_to_its_maximum_on_a_character_boundary() {
+        let mut cutter = Cutter::default();
+        assert_eq!(cutter.push("Done.\n---hud---\nx"), ["Done."]);
+        // One byte is left over, too few for another two-byte character.
+        for _ in 0..super::SCREEN_MAX {
+            cutter.push("é");
+        }
+        let shown = cutter.screen(true).map(str::len);
+        assert_eq!(
+            shown,
+            Some(super::SCREEN_MAX - super::HUD_MARKER.len() - 2),
+            "the marker, its newline, the x and whole characters fill all but one byte"
+        );
     }
 }

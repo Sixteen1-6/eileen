@@ -5,8 +5,9 @@
 //! checks is what the fake does itself: the two rules of form, which it applies to every path
 //! whatever is set for it, its simulated time, and giving back what was set. The rules' own
 //! substance on a real file system is the backend's run (`linux`). A mount it cannot have, since
-//! it answers by the path alone, and Windows reaches another host's files by a UNC path, which the
-//! allow-list case covers.
+//! it answers by the path alone. Windows reaches another host's files by a UNC path, which the
+//! allow-list case covers, or by a drive letter mapped to a share, which `WinPathProbe` refuses as
+//! "the drive is not a local volume": the rule the stage declares for another host's mount.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -16,7 +17,7 @@ use eileen_platform::{
     path_fully_qualified,
 };
 
-use super::suite::{self, Mount, PathStage};
+use super::suite::{self, Mount, MountRule, PathStage};
 use super::verdict::{Lacks, Verdict};
 
 /// The stage's folder.
@@ -29,9 +30,9 @@ const OWN_NAME: &str = "DESKTOP-EILEEN";
 const HELD: Duration = Duration::from_secs(3_600);
 
 /// What the fake lacks for the mount cases.
-const NO_MOUNTS: &str = "a mount table: FakePathProbe answers by the path alone, and Windows \
-                         names another host's files by a UNC path, which the allow-list case \
-                         covers";
+const NO_MOUNTS: &str = "a mount table: FakePathProbe answers by the path alone, so no drive \
+                         letter of its is mapped to a share or names a file system a program \
+                         serves";
 
 /// What the stage made at a path.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,6 +185,11 @@ impl PathStage for OnTheFake {
 
     fn on_a_mount(&mut self, _rel: &str, _mount: Mount) -> Result<String, Lacks> {
         Err(Lacks(NO_MOUNTS))
+    }
+
+    fn another_hosts_network_mount(&self) -> MountRule {
+        // Windows enters a drive only when it names a local volume.
+        MountRule::Refused
     }
 
     fn shortcut(&mut self, rel: &str, target: &str) -> Result<String, Lacks> {
@@ -340,9 +346,10 @@ fn a_file_on_a_mount_that_renames_this_machines_files_is_refused() {
 }
 
 #[test]
-fn a_file_on_another_hosts_network_mount_is_its_own_final_path() {
+fn a_file_on_another_hosts_network_mount_is_walked_or_refused_by_os() {
     let mut stage = OnTheFake::default();
-    let verdict = suite::a_file_on_another_hosts_network_mount_is_its_own_final_path(&mut stage);
+    let verdict =
+        suite::a_file_on_another_hosts_network_mount_is_walked_or_refused_by_os(&mut stage);
     assert_eq!(verdict, Verdict::Unchecked(NO_MOUNTS), "no mount table");
 }
 

@@ -4,9 +4,8 @@
 //! files, the CLI's location, `eileen doctor claude`, the single-session [`ClaudeWorker`] and
 //! [`ClaudeBrain`], the session endpoints' lifecycle ([`session::endpoints`]), the model
 //! aliases resolved per CLI version ([`models`]), the event shape comparison ([`contract`]),
-//! coding jobs' worktrees and snapshots ([`git`]) and the component's worker sessions
-//! ([`component()`]) are built. The component's brain slots, the pool and the benchmark are
-//! still to come.
+//! coding jobs' worktrees and snapshots ([`git`]) and the component's worker sessions and brain
+//! slots ([`component()`]) are built. The pool and the benchmark are still to come.
 //!
 //! # Owns
 //!
@@ -64,8 +63,9 @@
 //!   takes the id from its first `system/init` and kills the process there, and
 //!   `run/models.json` counts only for the CLI version it was written under
 //!   (`models::tests`, `eileen-stub-harness::it::models`).
-//! - A session's endpoints are opened before each spawn with the role `shim_role` gives, into
-//!   a copy of its spec; a refused `open` spawns and closes nothing, and `close` follows every
+//! - A session's endpoints are opened before each spawn with the role `shim_role` gives and the
+//!   grounds `session::session_grounds` builds from the same rules as its files, into a copy of
+//!   its spec; a refused `open` spawns and closes nothing, and `close` follows every
 //!   end of a process whose `open` succeeded (`session::endpoints` and its tests). The
 //!   component runs each worker session the core starts on a task of its own and gives the
 //!   core one `Exited` for each session it starts or refuses: a cancel ends a session still
@@ -209,8 +209,8 @@
 //!   with Eileen's session id and the driver's reason. `worker.fault` (warn) covers other
 //!   start failures, failed writes, a silent brain turn, a control reply that matched nothing
 //!   or carried an error, requests left unanswered until the next turn, a kill whose exit was
-//!   not seen, a recycle's failed cancel, and a start that ended before any spawn (a worker's
-//!   or a brain instance's, under its `ws_` id). Neither carries CLI text or a path
+//!   not seen, a recycle's failed cancel, a start that ended before any spawn (a worker's or a
+//!   brain instance's, under its `ws_` id), and a brain command no slot could carry out. Neither carries CLI text or a path
 //!   (`worker::claude::tests::the_initialize_reply_is_dropped_unread_and_never_logged`, and the
 //!   refusal tests in `eileen-stub-harness::it::worker` and `it::brain`). The rest of WP3's
 //!   spans come with the pool and the brain. Tool inputs are redacted in the
@@ -249,7 +249,7 @@ use eileen_contracts::core_io::EffectFamily;
 use eileen_contracts::jobs::Route;
 use eileen_contracts::ports::{Component, IdleComponent};
 use eileen_trace::Redactor;
-pub use session::endpoints::{EndpointError, SessionEndpoints};
+pub use session::endpoints::{EndpointError, SessionEndpoints, SessionGrounds};
 pub use worker::{
     AcpWorker, AnyWorker, ClaudeWorker, CodexWorker, WorkerDriver, WorkerSession, worker_for,
 };
@@ -289,6 +289,28 @@ pub struct HarnessConfig {
     /// How long a session may take from its spawn to being ready for its job
     /// ([`INIT_DEADLINE`]).
     pub init_deadline: Duration,
+    /// The brain the component keeps; `None` serves no brain effect, as for the stub drivers.
+    pub brain: Option<BrainSetup>,
+}
+
+/// The brain the harness component keeps (sections 2.3 and 3.3.8), each slot's model a full id
+/// the runtime resolved from `routing.models` ([`models::resolve`]) before it built the config.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrainSetup {
+    /// `routing.brain`: the primary's, and the spare's, which runs the same route.
+    pub primary: BrainModel,
+    /// `routing.fallback_brain`, only when it differs from the primary: the `Fallback` slot
+    /// starts nothing without it.
+    pub fallback: Option<BrainModel>,
+}
+
+/// One brain slot's route and model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrainModel {
+    /// The route, which [`brain_for`] builds.
+    pub route: Route,
+    /// The full model id.
+    pub model: String,
 }
 
 /// A config with no data folder, no shim and no CLI, for the stub drivers. `session::session_files`
@@ -304,6 +326,7 @@ impl Default for HarnessConfig {
             claude_exe: PathBuf::new(),
             host: session::HostEnv::default(),
             init_deadline: INIT_DEADLINE,
+            brain: None,
         }
     }
 }
@@ -418,9 +441,9 @@ pub enum DriverError {
     WriteDeadline,
 }
 
-/// The harness component (section 3.3.15): the worker sessions the core starts, each opening
-/// its endpoints through `endpoints` before every spawn and registering its tokens with
-/// `redactor`, the process's own, while it lives. The brain's slots are not built yet. The
+/// The harness component (section 3.3.15): the worker sessions the core starts and the brain's
+/// slots `cfg.brain` sets, each process opening its endpoints through `endpoints` before every
+/// spawn and registering its tokens with `redactor`, the process's own, while it lives. The
 /// core's `Jobs` joins the arguments with `wp2/supervisor-callers`, which adds the registry.
 #[must_use]
 pub fn component(

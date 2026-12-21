@@ -199,6 +199,15 @@ names! {
     /// quote a path, so it goes in `pii.message`.
     COMPONENT_ENDED = "component.ended", Event, "core", parents: [Any], outlives: false,
         fields: ["component", "outcome", "pii.message"];
+    /// The time zone's rules could not be read at start, so "what time is it" speaks UTC until
+    /// the next start.
+    LOCAL_TIME_UNREAD = "local_time.unread", Event, "core", parents: [Any], outlives: false, fields: ["error"];
+    /// The OS would not deliver a stop signal, so only a component's failure or a kill from
+    /// outside ends the run.
+    SIGNAL_UNHEARD = "signal.unheard", Event, "core", parents: [Any], outlives: false, fields: ["signal", "error"];
+    /// The OS has no pipes for Eileen, so the run serves no dispatcher and no session's shim
+    /// can connect.
+    DISPATCHER_UNSERVED = "dispatcher.unserved", Event, "core", parents: [Any], outlives: false, fields: ["reason"];
 }
 
 /// The row for `name`, if it is declared.

@@ -31,6 +31,8 @@ thiserror.workspace = true
 eileen-stdx.workspace = true
 # The integration tests (tests/it) drive the fake machine probe and its fixture machines.
 eileen-platform = { workspace = true, features = ["fake"] }
+# The chord grammar reads text from a model, so its tests try any text.
+proptest.workspace = true
 # The fixture machines round-trip through machine\facts.toml's format.
 toml.workspace = true
 

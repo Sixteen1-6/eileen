@@ -62,13 +62,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
 
 ## Progress
 
-- `eileen_desktop::keys` reads the chord text of `desktop_press_keys` into a key and its
-  modifiers, builds the events that press it, and judges it: the blocked combos of section 2.6
+- `eileen_platform::chord` reads the chord text of `desktop_press_keys` into a key and its
+  modifiers and builds the events that press it (moved there from `eileen_desktop::keys`, so
+  a shell that registers Eileen's hotkeys can read them the same way), and
+  `eileen_desktop::keys` judges it: the blocked combos of section 2.6
   (`Win+L`, `Win+R`, `Win+X`, `Ctrl+Shift+Esc`, `Win+Ctrl+Shift+B`, `Ctrl+Alt+Del`, `Alt+F4` on a
   window the job did not open) and every hotkey Eileen registered, the approve chord included,
   are refused, and `Shift+Delete` is tier 2. These are two of acceptance 10's cases. The
-  `key_chord` fuzz target and its seeds guard the parser. Run `cargo xtask test -p
-  eileen-desktop`.
+  `key_chord` fuzz target and its seeds guard both. Run `cargo xtask test -p
+  eileen-platform -p eileen-desktop`.
 - `app-categories.toml` and `eileen_desktop::categories` name the mail, chat and social apps
   and sites section 2.6 lists (Outlook, Thunderbird, Slack, Teams, Discord, WhatsApp, Telegram,
   Signal; Gmail, Outlook on the web, Slack, WhatsApp Web, Messenger, Discord, X, LinkedIn) and
@@ -122,9 +124,9 @@ None yet.
   forwards as Ctrl+Alt+Del. A modifier a chord holds counts as a key it presses, so a dictation
   key on Ctrl or Shift also refuses `ctrl+c` or `shift+a`.
 - While a hotkey in the settings cannot be read by the chord grammar, every chord is tier 2:
-  the shell may register that hotkey under a spelling a worker's chord reaches, and no settings
-  check reads hotkeys with this grammar yet. The grammar also reads the `KeyboardEvent.code`
-  names hotkey libraries write (`KeyM`, `ArrowUp`), so this stays rare.
+  no settings check reads hotkeys with this grammar yet, and a shell that does not read them
+  with it may register one under a spelling a worker's chord reaches. The grammar also reads the
+  `KeyboardEvent.code` names hotkey libraries write (`KeyM`, `ArrowUp`), so this stays rare.
 - `Show` counts a call as another app using the microphone, the only call signal the desktop
   server has, and quiet hours do not keep a window back: they limit what Eileen says, which the
   core's speech rules decide.

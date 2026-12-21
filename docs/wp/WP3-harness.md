@@ -176,11 +176,12 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   10 s timeout, the `PermissionRequest` tripwire, and the seven bus hooks at 5 s each, every
   one sending `Bearer $EILEEN_HOOK_TOKEN` and `$EILEEN_SESSION_ID` through `allowedEnvVars`.
   The MCP config starts `eileen-shim` with the session's pipe and role and names its token as
-  `${EILEEN_SHIM_TOKEN}`; approved third-party servers follow with Eileen's tokens blanked,
-  and each one's rung comes back beside the files from `mcp.servers.<app>.rung`. A server
-  whose app has no entry there, or whose entry does not list the session's job kind, is
-  refused, and so is any third-party server on the brain. Every session gets
-  `ENABLE_CLAUDEAI_MCP_SERVERS=false`,
+  `${EILEEN_SHIM_TOKEN}` and, since `wp3/core-pid`, the core's process id as
+  `${EILEEN_CORE_PID}`, which the shim checks the pipe's server against; approved third-party
+  servers follow with Eileen's tokens blanked, and each one's rung comes back beside the files
+  from `mcp.servers.<app>.rung`. A server whose app has no entry there, or whose entry does not
+  list the session's job kind, is refused, and so is any third-party server on the brain. Every
+  session gets `ENABLE_CLAUDEAI_MCP_SERVERS=false`,
   `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1`, its id,
   both tokens, `TRACEPARENT` and `MCP_TOOL_TIMEOUT=(hook_hold_s + 30) * 1000`.
   `CLAUDE_FLAGS` and `CLAUDE_UNLISTED_FLAGS` are the constants the nightly drift job reads.
@@ -622,7 +623,76 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   spare on the same account after a `rate_limit` or `overloaded` retry, waits for the event or
   a stall reason that carries the cause to the core. Two seeds join the `stream_json_line`
   corpus, and the fuzz entry checks that a new cause is cut.
-
+- `wp3/component-brain`: the brain half of `wp3/worker-brain`. With `HarnessConfig.brain` set
+  (`BrainSetup`: the primary's route and full model id, and the fallback's when
+  `routing.fallback_brain` differs), the component keeps the brain's `Primary`, `Spare` and
+  `Fallback` slots (`component::brains`): the primary starts with the component, so it is warm
+  by the first turn, and every other start, stop, recycle and promotion is the core's command.
+  Each process gets the next instance number, from 1 and never reused, and a `ws_` id derived
+  from the runtime's session id and the instance, with no clock or randomness, under which
+  `run_brain` opens its endpoints; its spec is section 2.3's (the `brain` and `act` toolsets,
+  the constructed allowlist, low effort) with the brain's prompt (`component/brain-prompt.txt`,
+  under 1,500 tokens) and, after a recycle, the core's summary as a `[summary]` block after the
+  CLI's dynamic boundary, so the fixed part stays cached and the summary reads as data. One
+  task drives one process, with a channel of its own: commands queue in order while it starts,
+  and its `Exited` goes only after its endpoints are closed, its channel is closed and each
+  turn still queued in it has ended as an error `TurnDone`, so a command the core sends once it
+  has the `Exited` finds the slot empty and is never lost. A turn no process can take ends at
+  once the same way (instance 0 for an empty slot), and a stop while starting drops the start.
+  A recycle stops the old process and starts the fresh one at once, so a turn sent after it
+  waits for the fresh process. `Promote` hands the primary's place to the named process, which
+  keeps its instance and sends a fresh `Ready` as the `Primary`; a promoted spare is replaced.
+  Events reach the core under the trace context of the turn they answer, offered again every
+  20 ms while its queue is full. Prior art read: LiveKit Agents' `llm/fallback_adapter.py`
+  (commit 35ad2fe, Apache-2.0), which retries each request on the next model in a list, marks a
+  failed one unavailable and checks it again in a background task. Nothing was copied. Eileen's
+  split is different on purpose: the core, which sees the user and the clock, decides when to
+  restart, promote or fall back (section 2.3's crash recycle, the rate-limit fallback), and the
+  harness only carries it out, with an instance number on every event so a late answer from a
+  process the core moved away from is dropped rather than spoken. Keeping warm processes in
+  named slots, rather than retrying per request, is what lets a promotion answer the next turn
+  with no cold start. `eileen-stub-harness::it::component_brain` runs it against the stub: the
+  primary's two turns in their trace contexts, a turn for an empty slot and an unset fallback, a
+  recycle, a stop and a recycle of the empty slot, a turn sent right behind a recycle, a promoted
+  spare answering as the primary with a new spare and a fallback started, a stop while the brain
+  starts (`driver-pending.ndjson`) and a brain that dies mid-answer (`brain-crash.ndjson`, new),
+  the last two on worker threads as the runtime runs, each with the registry's `open` and
+  `close` calls checked. Left for later: the core's own use of these commands (it sends `Turn`
+  and `Interrupt` to the primary, and `Start` after a crash once `wp1/brain-recovery` merges);
+  a core recycle must stop stamping turns with the instance it recycles; the core does not yet
+  write `[addressee: unsure]`, which the prompt names (it shows the part of a reply after
+  `---hud---` since `wp1/hud-part`); and `eileen-cli` building `BrainSetup` from `routing` with
+  `wp2/s1-live`. While a process is still starting, each merged utterance queues an interrupt
+  and a turn, so about eight of them in a cold start fill its channel of 16 and stop the start;
+  a queued interrupt with no turn running could be dropped instead.
+- `wp3/session-grounds` (after the amendment `amend/session-grounds`): `SessionEndpoints::open`
+  takes the session's `SessionGrounds`, which `session::session_grounds` builds from the same
+  rules as its files: the working folder they start the process in, the environment the process
+  gets without its two tokens (the registry keeps those), the job's folders (the working folder
+  and a worktree's folder, once) and the learned-skill snapshot, the first plugin folder when
+  the spec carries its manifest. The component builds them for each worker session and each
+  brain instance; `run_worker` and `run_brain` pass them to every `open`, a recycled process's
+  too. Built before `open`, they cannot fail: a working folder that is not UTF-8 is kept
+  lossily, which `session_files` refuses before any spawn, and a worktree path as written,
+  which the driver refuses today; the classifier reads a path that is not a full one as
+  `Unknown`.
+  Prior art read: OpenAI Codex's permission profiles (`codex-rs/protocol/src/permissions.rs`,
+  commit b758c4ec54, Apache-2.0), whose sandbox keeps the writable roots symbolic and resolves
+  them against the turn's working folder at each check. Nothing was copied. Eileen hands the
+  concrete folders over once, from the code that builds the process, so the classifier stays
+  pure and no second copy of the folder and environment rules can drift. Tests:
+  `session::tests::grounds::the_grounds_hold_the_folders_and_environment_the_files_start_with_and_no_token`,
+  `session::tests::grounds::the_grounds_of_a_relative_folder_lie_under_the_data_folder_with_the_snapshot_named`,
+  `session::endpoints::tests::recycle_closes_before_reopening_the_same_worker_with_fresh_tokens`
+  (both processes open with the same grounds) and
+  `eileen-stub-harness::it::component::a_worker_opens_with_the_folder_and_environment_its_process_starts_with`,
+  `it::component_brain::a_brain_opens_with_its_own_folder_and_the_brain_environment_without_tokens`
+  and `session::tests::grounds::the_grounds_debug_shows_counts_and_no_folder_or_value`.
+  Not here: a temporary folder of the session's own (a worker gets the user's `TEMP`, so a path
+  there is `Elsewhere` and asked), and git and common directories, which section 2.12 finds by
+  reading a `.git` file and `commondir` when the job starts: for a worktree Eileen makes, once
+  the driver makes them (it refuses a worktree spec today), and for a user's checkout that is
+  itself a linked worktree or a submodule, once a job's folder can be a repository (#5).
 ## Surprises
 
 - CLI 2.1.316 writes nothing on stdout, not even `system/init`, until the first user line

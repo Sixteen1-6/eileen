@@ -17,7 +17,8 @@
 //!   mcp__eileen__approve`, the route WP3's approval contract test picked.
 //! - The hook and shim tokens travel only in the environment: the settings file names them as
 //!   `$EILEEN_HOOK_TOKEN` through `allowedEnvVars`, and the MCP config as
-//!   `${EILEEN_SHIM_TOKEN}`, so neither file holds a secret.
+//!   `${EILEEN_SHIM_TOKEN}`, so neither file holds a secret. The core's process id, which the
+//!   shim checks the pipe's server against, travels as `${EILEEN_CORE_PID}` the same way.
 //! - Vendor memory and file checkpointing are off in every session (D77), through the
 //!   environment and the settings file both.
 //! - No path the harness generates or passes lies under a `.claude` folder, and every path it
@@ -38,6 +39,7 @@ use eileen_contracts::harness::{Effort, EnvPolicy, SessionSpec};
 use eileen_contracts::jobs::{JobKind, Toolset};
 use serde_json::{Map, Value, json};
 
+use self::endpoints::SessionGrounds;
 pub use self::env::{
     BRAIN_ALLOWLIST, HostEnv, PASS_THROUGH, SessionEnv, is_denylisted, mcp_tool_timeout_ms,
 };
@@ -215,8 +217,7 @@ pub fn session_files(
     let mcp_path = run_dir.join(MCP_FILE);
     let settings_text = path_text(&settings_path, "settings file")?;
     let mcp_text = path_text(&mcp_path, "MCP config")?;
-    // `join` keeps an absolute `cwd` as it is and puts a relative one under the data folder.
-    let cwd = cfg.data_dir.join(&spec.cwd);
+    let cwd = working_folder(spec, cfg);
     path_text(&cwd, "working folder")?;
     let plugin_dirs = spec
         .plugin_dirs
@@ -235,6 +236,39 @@ pub fn session_files(
         settings_path,
         mcp_path,
     })
+}
+
+/// The folder the session's process starts in. `join` keeps an absolute `cwd` as it is and puts
+/// a relative one under the data folder.
+fn working_folder(spec: &SessionSpec, cfg: &HarnessConfig) -> PathBuf {
+    cfg.data_dir.join(&spec.cwd)
+}
+
+/// What the registry places the session's path arguments against (section 2.12's path
+/// classes), from the same rules [`session_files`] builds the process with: its working folder,
+/// its environment without its two tokens, and its job's folders. Built before `open`, so it
+/// holds no token. A working folder that is not UTF-8 is kept lossily, which [`session_files`]
+/// refuses before any spawn; a worktree path is kept as written, and the driver refuses a
+/// worktree spec today. The classifier reads a path that is not a full one as `Unknown`.
+///
+/// Not here yet: a temporary folder of the session's own (a worker gets the user's `TEMP`, so a
+/// path there is `Elsewhere`), and git and common directories, which section 2.12 finds by
+/// reading a `.git` file and `commondir` when the job starts: for a worktree Eileen makes, once
+/// the driver makes them, and for a user's checkout that is itself a linked worktree or a
+/// submodule, once a job's folder can be a repository (FIXME(#5) in `eileen-core`'s worker).
+#[must_use]
+pub(crate) fn session_grounds(spec: &SessionSpec, cfg: &HarnessConfig) -> SessionGrounds {
+    let cwd = working_folder(spec, cfg).to_string_lossy().into_owned();
+    let env = env::grounds_env(spec, cfg, &cfg.host);
+    let mut job_folders = vec![cwd.clone()];
+    if let Some(worktree) = &spec.worktree
+        && *worktree.path.get() != cwd
+    {
+        job_folders.push(worktree.path.get().clone());
+    }
+    // The session's learned-skill snapshot is its first plugin folder (`SessionSpec::plugin_dirs`).
+    let snapshot = spec.snapshot.as_ref().and_then(|_| spec.plugin_dirs.first()).cloned();
+    SessionGrounds { cwd, env, job_folders, job_temp: Vec::new(), git_dirs: Vec::new(), snapshot }
 }
 
 /// Whether `spec` is the brain's session: the one with the brain's toolset.
@@ -456,7 +490,12 @@ fn mcp_config(
     eileen.insert("args".to_owned(), json!(args));
     eileen.insert(
         "env".to_owned(),
-        json!({ (env::SHIM_TOKEN): format!("${{{}}}", env::SHIM_TOKEN) }),
+        Value::Object(
+            [env::SHIM_TOKEN, env::CORE_PID]
+                .map(|name| (name.to_owned(), json!(format!("${{{name}}}"))))
+                .into_iter()
+                .collect(),
+        ),
     );
     if is_brain(spec) {
         // Tool search must never hide the brain's tools behind a search step (section 3.3.8).
@@ -483,7 +522,8 @@ fn mcp_config(
         }
         let command = path_text(Path::new(server.command.get()), "MCP server command")?;
         // A third-party server may inherit the CLI's environment, so Eileen's tokens are
-        // blanked for it: only Eileen's own shim may hold them.
+        // blanked for it: only Eileen's own shim may hold them. The core's process id is no
+        // secret and stays.
         let entry = json!({
             "type": "stdio",
             "command": command,
