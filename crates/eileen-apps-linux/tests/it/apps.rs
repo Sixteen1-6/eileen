@@ -41,21 +41,26 @@ const TAKE: &str = "taking a blocking thread";
 const SLOW_REPLY: Duration = Duration::from_millis(3200);
 
 /// Fake services on a multi-thread runtime of their own.
-struct Fakes {
+pub(crate) struct Fakes {
     runtime: tokio::runtime::Runtime,
     services: Vec<zbus::Connection>,
 }
 
 impl Fakes {
-    fn start() -> Self {
+    pub(crate) fn start() -> Self {
         let runtime =
             tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build();
         Self { runtime: runtime.unwrap(), services: Vec::new() }
     }
 
     /// Runs `work` on the fakes' runtime.
-    fn run<T>(&self, work: impl Future<Output = T>) -> T {
+    pub(crate) fn run<T>(&self, work: impl Future<Output = T>) -> T {
         self.runtime.block_on(work)
+    }
+
+    /// Keeps `service`, a fake's connection, until the fakes drop.
+    pub(crate) fn keep(&mut self, service: zbus::Connection) {
+        self.services.push(service);
     }
 
     /// Serves the fake portal, which answers as `answer` says, and returns what it sees.
@@ -207,15 +212,52 @@ fn an_activatable_app_launches_over_d_bus_and_answers_its_process_id() {
 }
 
 #[test]
-fn an_app_that_is_not_activatable_or_not_indexed_is_refused_before_any_call() {
+fn an_activatable_app_in_a_subfolder_answers_at_its_files_own_name() {
+    // The specification's D-Bus Activation section names the app by its desktop file's name
+    // less `.desktop`, as GLib does (`g_path_get_basename`): here `org.example.Editor`, where
+    // the desktop file ID is `vendor-org.example.Editor.desktop`.
+    let bus = PrivateBus::start();
+    let mut fakes = Fakes::start();
+    let (service, mut seen) =
+        fakes.run(app(&bus, "org.example.Editor", "/org/example/Editor", Behaviour::Answer));
+    fakes.keep(service);
+    let data = Scratch::new();
+    let vendor = data.path().join("applications").join("vendor");
+    std::fs::create_dir_all(&vendor).unwrap();
+    std::fs::write(
+        vendor.join("org.example.Editor.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Editor\nExec=editor %U\nDBusActivatable=true\n",
+    )
+    .unwrap();
+    let session = Session {
+        data_home: None,
+        cache_home: None,
+        data_dirs: vec![data.path().to_owned()],
+        locales: Vec::new(),
+        desktops: Vec::new(),
+        path: Vec::new(),
+    };
+    let apps = LinuxApps::new(Bridge::on_private_bus(&bus).unwrap(), session);
+    let editor = listed(&apps, "Editor");
+    assert_eq!(editor.id, "vendor-org.example.Editor.desktop", "the desktop file ID");
+    assert_eq!(apps.launch(&editor), Ok(std::process::id()), "activated at its file's name");
+    assert_eq!(fakes.run(app_seen(&mut seen)).method, "Activate", "not its Exec line");
+    let file = data.file("notes.txt");
+    assert_eq!(apps.open_path(file.to_str().unwrap(), Some(&editor)), Ok(()), "with a file");
+    assert_eq!(fakes.run(app_seen(&mut seen)).method, "Open", "the app's own Open");
+}
+
+#[test]
+fn an_app_in_a_terminal_or_not_indexed_is_refused_before_any_call() {
     let bus = PrivateBus::start();
     let mut fakes = Fakes::start();
     let mut seen = fakes.editor(&bus);
     let apps = apps(&bus);
     assert_eq!(
         apps.launch(&listed(&apps, "Htop")),
-        Err(PlatformError::Unavailable { what: "launching apps that are not D-Bus activatable" }),
-        "an app started from its Exec line waits for eileen_supervisor::user_launch"
+        Err(PlatformError::Unavailable { what: "apps that run in a terminal" }),
+        "an app that is not D-Bus activatable starts from its Exec line through the user's \
+         systemd manager (`launch`), but no terminal is chosen for one that runs in a terminal"
     );
     assert_eq!(
         apps.launch(&unlisted()),
@@ -471,12 +513,18 @@ fn a_path_or_an_app_that_cannot_open_it_is_refused_before_any_call() {
         Err(PlatformError::Invalid { what: "path", detail: "not absolute".to_owned() }),
         "a relative path"
     );
-    let exec_only = Err(PlatformError::Unavailable {
-        what: "opening files with apps that are not D-Bus activatable",
-    });
     let vlc = listed(&apps, "VLC media player");
-    assert_eq!(apps.open_path(path, Some(&vlc)), exec_only, "a Flatpak app's Exec line");
-    assert_eq!(apps.open_path(path, Some(&listed(&apps, "Htop"))), exec_only, "a classic one's");
+    assert_eq!(
+        apps.open_path(path, Some(&vlc)),
+        Err(PlatformError::Unavailable { what: "the user's systemd manager" }),
+        "a Flatpak app's Exec line goes to the user's systemd manager (`launch::open_with`), \
+         which the private bus lacks, and the app is still listed"
+    );
+    assert_eq!(
+        apps.open_path(path, Some(&listed(&apps, "Htop"))),
+        Err(PlatformError::Unavailable { what: "apps that run in a terminal" }),
+        "a classic one's, but no terminal is chosen for one that runs in a terminal"
+    );
     assert_eq!(
         apps.open_path(path, Some(&unlisted())),
         Err(PlatformError::NotFound { what: "desktop entry" }),

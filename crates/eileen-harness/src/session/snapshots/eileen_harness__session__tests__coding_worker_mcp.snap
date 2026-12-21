@@ -7,7 +7,7 @@ expression: portable_json(&files.mcp_config)
     "eileen": {
       "args": [
         "--pipe",
-        "\\\\.\\pipe\\eileen-dispatch-ws_01M3250V000000000000000001",
+        "eileen-dispatch-ws_01M3250V000000000000000001",
         "--role",
         "worker",
         "--session",
@@ -15,6 +15,7 @@ expression: portable_json(&files.mcp_config)
       ],
       "command": "/opt/eileen/eileen-shim",
       "env": {
+        "EILEEN_CORE_PID": "${EILEEN_CORE_PID}",
         "EILEEN_SHIM_TOKEN": "${EILEEN_SHIM_TOKEN}"
       },
       "type": "stdio"

@@ -3,18 +3,18 @@
 //! "Hotkeys and the dictation key"), with what the settings name them by, and the shell's events,
 //! the tray's choices among them.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{Context, Poll};
 use std::time::Duration;
 
 use eileen_contracts::core_io::KeyEdge;
-use eileen_contracts::ids::Untrusted;
-use eileen_dbus_linux::{Buses, Names, OwnerChange, OwnerChanges, Stream, owner_changes};
-use eileen_platform::Deadline;
+use eileen_contracts::ids::{MonoTime, Untrusted};
+use eileen_dbus_linux::{Buses, Names, OwnerChange, OwnerChanges, owner_changes};
+use eileen_platform::{Deadline, ShellInputEvent};
+use eileen_stdx::clock::Clock;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 use zbus::Connection;
@@ -33,9 +33,16 @@ pub const SETTLE: Duration = Duration::from_millis(100);
 /// binds the shortcut, or Eileen's next start, gets it without a dialog.
 pub const CONSENT_WAIT: Duration = Duration::from_secs(300);
 
+/// How long a hotkey's `Activated` signals pause before the next is a new press, though no
+/// `Deactivated` came between: GNOME sends none for a key let go after one of its chord's
+/// modifiers. GNOME repeats `Activated` while a key is held, by default every 30 ms after a
+/// 500 ms delay (`org.gnome.desktop.peripherals.keyboard`), so a held key stays one press.
+pub const PRESS_GAP: Duration = Duration::from_millis(600);
+
 /// How many asks wait for the holder, at most.
 pub(super) const ASKS: usize = 8;
-/// How many key edges wait for a listener, at most: one that falls this far behind is dropped.
+/// How many input events, the dictation key's edges and the activity beside them, wait for a
+/// listener, at most: one that falls this far behind is dropped.
 pub(super) const EDGES: usize = 32;
 
 /// The ID the desktop keeps the dictation key's trigger under, and the prefix of each hotkey's.
@@ -54,17 +61,21 @@ const CONNECTION_GONE: &str = "its connection closed";
 /// [`LinuxShell::with_events`](super::LinuxShell::with_events).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinuxShellEvent {
-    /// The hotkey `register_hotkey` was given this ID for went down: once for each press, though
-    /// GNOME repeats its `Activated` while the key is held.
+    /// The hotkey `register_hotkey` was given this ID for went down: once for each press. An
+    /// `Activated` is a press when the hotkey was up, or when none came for it in the last
+    /// [`PRESS_GAP`], since GNOME repeats it while the key is held and sends no `Deactivated`
+    /// for a key let go after one of its chord's modifiers.
     ///
     /// A press names no device. The portal does not say whether a keyboard sent the chord
     /// (xdg-desktop-portal-gnome drops the device gnome-shell names), and input injected through
     /// libei, as the `RemoteDesktop` portal hands it to Eileen's desktop server or any app the
-    /// user granted it, fires the shortcut too. So a press cannot meet the rule that the approve, deny
-    /// and unmute hotkeys count only when a keyboard sent them (BUILD.md sections 2.5 and 2.9,
-    /// and `UserInput`'s doc in `eileen-contracts`): a root must not map one to `Approve`,
-    /// `Deny` or an unmuting `SetMute` or `ToggleMute` until the owner decides how Linux meets
-    /// it.
+    /// user granted it, fires the shortcut too. So a press cannot meet the rule that the approve,
+    /// deny and unmute hotkeys count only when a keyboard sent them (BUILD.md sections 2.5 and
+    /// 2.9, and `UserInput`'s doc in `eileen-contracts`). The shell itself maps a press of
+    /// [`MUTE_HOTKEY`](super::MUTE_HOTKEY) to `SetMute(true)` alone, as the owner's Windows rule
+    /// lets a press nothing vouches for mute ([`mute_input`](super::mute_input)), and a root must
+    /// not map one to `Approve`, `Deny` or an unmuting `SetMute` or `ToggleMute` until the owner
+    /// decides how Linux meets it.
     Hotkey(u32),
     /// The shortcuts the desktop binds, each with its trigger: a bind's answer, and again the
     /// whole list each time the portal's `ShortcutsChanged` changes it, as when the user changes
@@ -77,7 +88,8 @@ pub enum LinuxShellEvent {
     /// session once the one before has closed, so the shortcuts bound before are off while its
     /// dialog waits. Once the desktop refuses the changed set, the holder binds the set it had
     /// again, which GNOME answers from what it stored, without a dialog, and the new shortcut
-    /// waits for the next call.
+    /// waits for the next call. When a call came while the refused dialog waited, the holder
+    /// binds the whole set instead, with its dialog, as it does for a call after the refusal.
     ShortcutsRefused(DbusError),
     /// The user chose the tray menu's item with this `TrayItem::id` (dbusmenu's `clicked`).
     ///
@@ -85,7 +97,9 @@ pub enum LinuxShellEvent {
     /// same event, and the item cannot tell a device's click from it, so a choice cannot meet the
     /// rule that the shell emits `Approve`, `Deny` and an unmuting `SetMute` or `ToggleMute` from
     /// the tray only when the click came from a device (BUILD.md section 3.3, beside
-    /// `UserInput`): a root must not map one to them until the owner decides how Linux meets it.
+    /// `UserInput`). The shell itself maps a choice of [`MUTE_ITEM`](super::MUTE_ITEM) to
+    /// `SetMute(true)` alone ([`mute_input`](super::mute_input)), and a root must not map one to
+    /// them until the owner decides how Linux meets it.
     TrayChoice(String),
 }
 
@@ -165,12 +179,11 @@ impl fmt::Debug for EventSink {
 #[derive(Debug)]
 pub(super) struct Ask {
     shortcut: Shortcut,
-    edges: Option<mpsc::Sender<KeyEdge>>,
+    edges: Option<mpsc::Sender<ShellInputEvent>>,
     answer: oneshot::Sender<Result<(), DbusError>>,
 }
 
 /// What a new holder takes from the shell that starts it.
-#[derive(Debug)]
 pub(super) struct Holder {
     /// The asks, from every call while the holder lives.
     pub(super) asks: mpsc::Receiver<Ask>,
@@ -179,18 +192,8 @@ pub(super) struct Holder {
     /// The app ID the portal's host registry is given.
     pub(super) app_id: String,
     pub(super) sink: Option<EventSink>,
-}
-
-/// One `watch_input`'s dictation-key edges, as the bridge's watch takes them.
-#[derive(Debug)]
-pub(super) struct Edges(pub(super) mpsc::Receiver<KeyEdge>);
-
-impl Stream for Edges {
-    type Item = KeyEdge;
-
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<KeyEdge>> {
-        self.0.poll_recv(cx)
-    }
+    /// What the hotkeys' presses are timed by ([`PRESS_GAP`]).
+    pub(super) clock: Arc<dyn Clock>,
 }
 
 /// Asks the holder to bind `shortcut` and send its edges to `edges`, first starting the holder
@@ -200,7 +203,7 @@ pub(super) async fn put(
     asks: mpsc::Sender<Ask>,
     holder: Option<Holder>,
     shortcut: Shortcut,
-    edges: Option<mpsc::Sender<KeyEdge>>,
+    edges: Option<mpsc::Sender<ShellInputEvent>>,
 ) -> Result<(), DbusError> {
     if let Some(holder) = holder {
         drop(tokio::task::spawn_local(hold(buses, holder)));
@@ -219,7 +222,7 @@ pub(super) async fn put(
 /// end of the asks drops, when the portal ends the session, or when a session cannot open,
 /// which every ask then waiting is answered with; the next ask starts a new holder.
 async fn hold(buses: Buses, holder: Holder) {
-    let Holder { asks, deadline, app_id, sink } = holder;
+    let Holder { asks, deadline, app_id, sink, clock } = holder;
     // A connect gives up on its own only at its method timeout, so the holder bounds its own by
     // the deadline, as the keep-awake holder does.
     let until = Instant::now().checked_add(deadline.budget());
@@ -238,11 +241,11 @@ async fn hold(buses: Buses, holder: Holder) {
         Err(error) => return refuse(asks, &error),
     };
     let wanted = Wanted::default();
-    Holding { conn, app_id, deadline, asks, owners, backends, sink, wanted }.run().await;
+    Holding { conn, app_id, deadline, asks, owners, backends, sink, clock, wanted }.run().await;
 }
 
 /// A started holder: its connection, the asks, the owner changes of the portal and its backends,
-/// the sink, and the set.
+/// the sink, the clock, and the set.
 struct Holding {
     conn: Connection,
     /// The app ID the portal's host registry is given.
@@ -256,6 +259,7 @@ struct Holding {
     /// keeps a session whose backend has gone, and tells no one (`crate::shortcuts`' Traps).
     backends: OwnerChanges,
     sink: Option<EventSink>,
+    clock: Arc<dyn Clock>,
     wanted: Wanted,
 }
 
@@ -389,10 +393,11 @@ impl Holding {
     /// Serves `session`: takes each ask in, binds the whole set [`SETTLE`] after the last ask
     /// that finds the session holding another, hands the session's events on, and follows the
     /// names of the portal and its backends; a session opened to bind again binds `first` at
-    /// once. A session takes one bind, so a set that changes once it has had one, a changed set
-    /// the desktop refuses, or a backend that loses its owner asks for a new session
-    /// ([`Next::Again`]). So after a refusal any call binds again, and shows the dialog again.
-    /// `Err` ends the holder, with what the asks still waiting are answered.
+    /// once, or the whole set once an ask taken before that bind settles. A session takes one
+    /// bind, so a set that changes once it has had one, a changed set the desktop refuses, or a
+    /// backend that loses its owner asks for a new session ([`Next::Again`]). So after a
+    /// refusal any call binds again, and shows the dialog again, as one made while the refused
+    /// dialog waited does. `Err` ends the holder, with what the asks still waiting are answered.
     async fn serve(
         &mut self,
         session: &ShortcutsSession,
@@ -412,11 +417,9 @@ impl Holding {
             tokio::select! {
                 ask = self.asks.recv() => {
                     let ask = ask.ok_or_else(|| ended(HOLDER, SHELL_GONE))?;
-                    if self.wanted.take(ask) && turn.held.as_ref() != Some(&self.wanted.whole()) {
-                        turn.bind_at = Instant::now().checked_add(SETTLE);
-                    }
+                    turn.take(&mut self.wanted, ask);
                 }
-                event = events.next() => self.wanted.hand_on(event, &report)?,
+                event = events.next() => self.wanted.hand_on(event, self.clock.mono(), &report)?,
                 change = self.owners.next() => {
                     let change = change.ok_or_else(|| ended(HOLDER, CONNECTION_GONE))?;
                     if let Some(next) = turn.after(session.portal(), &change) {
@@ -501,6 +504,15 @@ struct Turn {
 }
 
 impl Turn {
+    /// Takes `ask` into `wanted`. When that leaves a set other than the one the session's bind
+    /// sent, the session binds the whole set [`SETTLE`] from now, not `first`'s, which lacks the
+    /// ask's shortcut, or asks then for a new session once it has had its bind.
+    fn take(&mut self, wanted: &mut Wanted, ask: Ask) {
+        if wanted.take(ask) && self.held.as_ref() != Some(&wanted.whole()) {
+            (self.first, self.bind_at) = (None, Instant::now().checked_add(SETTLE));
+        }
+    }
+
     /// Starts the session's one bind: answers what it sends, `first`'s set or else the whole of
     /// `wanted`.
     fn start(&mut self, wanted: &Wanted) -> Vec<Shortcut> {
@@ -515,7 +527,9 @@ impl Turn {
 
     /// Takes the desktop's `answer` to the bind of `list`, reporting it; answers a new session
     /// that binds again the set the desktop bound last, once it refuses a changed set, since the
-    /// session before, which held that set, is closed.
+    /// session before, which held that set, is closed. A change asked while the dialog waited
+    /// is owed a bind of the whole set instead, as a call after the refusal is, which `serve`
+    /// gives it once the change settles.
     fn answered(
         &mut self,
         wanted: &mut Wanted,
@@ -533,7 +547,8 @@ impl Turn {
             Err(error) => {
                 self.held = None;
                 report(LinuxShellEvent::ShortcutsRefused(error));
-                let again = !wanted.accepted.is_empty() && list != wanted.accepted;
+                let changed = !wanted.accepted.is_empty() && list != wanted.accepted;
+                let again = changed && self.bind_at.is_none();
                 again.then(|| Next::Again(Some(Rebind::These(wanted.accepted.clone()))))
             }
         }
@@ -578,10 +593,14 @@ impl Turn {
 struct Wanted {
     /// The shortcuts, by their portal IDs.
     shortcuts: BTreeMap<String, Shortcut>,
-    /// One sender for each `watch_input` that is still subscribed.
-    listeners: Vec<mpsc::Sender<KeyEdge>>,
-    /// The shortcuts that went down in this session and have not come up.
-    down: BTreeSet<ShortcutId>,
+    /// One sender for each `watch_input` that is still subscribed, or ended since the last ask
+    /// or edge, each of which lets the ended ones go.
+    listeners: Vec<mpsc::Sender<ShellInputEvent>>,
+    /// Whether the dictation key went down in this session and has not come up.
+    dictation_down: bool,
+    /// The hotkeys that went down in this session and have not come up, each with the time of
+    /// its latest `Activated`.
+    hotkeys_down: BTreeMap<u32, MonoTime>,
     /// The set the desktop bound last, which a refused change of it binds again.
     accepted: Vec<Shortcut>,
     /// What the desktop has bound in this session, each with its trigger, as the sink last
@@ -590,9 +609,11 @@ struct Wanted {
 }
 
 impl Wanted {
-    /// Takes `ask` in and answers it; says whether it was taken. A caller that has stopped
-    /// waiting was answered `DeadlineExceeded` by the bridge, so its ask is passed over.
+    /// Takes `ask` in and answers it, once the listeners whose watch has ended are let go; says
+    /// whether it was taken. A caller that has stopped waiting was answered `DeadlineExceeded`
+    /// by the bridge, so its ask is passed over.
     fn take(&mut self, ask: Ask) -> bool {
+        self.listeners.retain(|listener| !listener.is_closed());
         let Ask { shortcut, edges, answer } = ask;
         if answer.send(Ok(())).is_err() {
             return false;
@@ -607,14 +628,16 @@ impl Wanted {
         self.shortcuts.values().cloned().collect()
     }
 
-    /// Hands `event`, the session's next, on: a hotkey's press and a change of what the desktop
-    /// binds to `report`, and the dictation key's edges to each listener. Only a change is an
-    /// edge: GNOME repeats `Activated` while a key is held, so one that is down already says
-    /// nothing, nor does a hotkey's release. `Err` once the session has ended, the portal having
-    /// closed it or its signals having stopped, which the asks still waiting are answered with.
+    /// Hands `event`, the session's next, which came at `at`, on: a hotkey's press and a change
+    /// of what the desktop binds to `report`, and the dictation key's edges to each listener.
+    /// GNOME repeats `Activated` while a key is held, so for the dictation key only a change is
+    /// an edge, and a hotkey's `Activated` is a press as [`Self::hotkey`] says; a hotkey's release
+    /// says nothing. `Err` once the session has ended, the portal having closed it or its signals
+    /// having stopped, which the asks still waiting are answered with.
     fn hand_on(
         &mut self,
         event: Option<ShortcutEvent>,
+        at: MonoTime,
         report: &impl Fn(LinuxShellEvent),
     ) -> Result<(), DbusError> {
         let (id, down) = match event.ok_or_else(|| ended(SESSION, "its signals ended"))? {
@@ -626,15 +649,32 @@ impl Wanted {
             }
             ShortcutEvent::Closed => return Err(ended(SESSION, CLOSED)),
         };
-        let Some(shortcut) = ShortcutId::of(&id) else { return Ok(()) };
-        let changed = if down { self.down.insert(shortcut) } else { self.down.remove(&shortcut) };
-        match shortcut {
-            _ if !changed => {}
-            ShortcutId::Hotkey(number) if down => report(LinuxShellEvent::Hotkey(number)),
-            ShortcutId::Hotkey(_) => {}
-            ShortcutId::Dictation => self.send(if down { KeyEdge::Down } else { KeyEdge::Up }),
+        match ShortcutId::of(&id) {
+            Some(ShortcutId::Hotkey(number)) => self.hotkey(number, down, at, report),
+            Some(ShortcutId::Dictation) if self.dictation_down != down => {
+                self.dictation_down = down;
+                self.send(if down { KeyEdge::Down } else { KeyEdge::Up });
+            }
+            Some(ShortcutId::Dictation) | None => {}
         }
         Ok(())
+    }
+
+    /// Takes hotkey `number`'s edge at `at`, reporting a press. An `Activated` is one when the
+    /// hotkey was up, or when no `Activated` came for it in the last [`PRESS_GAP`]: GNOME sends
+    /// no `Deactivated` for a key let go after one of its chord's modifiers, which would
+    /// otherwise leave the hotkey down, and every later press of it unheard, for the session's
+    /// life. A held key's repeats keep the latest `Activated` fresh, so they are no press.
+    fn hotkey(&mut self, number: u32, down: bool, at: MonoTime, report: &impl Fn(LinuxShellEvent)) {
+        if !down {
+            self.hotkeys_down.remove(&number);
+            return;
+        }
+        let since = |before: MonoTime| Duration::from_nanos(at.0.saturating_sub(before.0));
+        let before = self.hotkeys_down.insert(number, at);
+        if before.is_none_or(|before| since(before) >= PRESS_GAP) {
+            report(LinuxShellEvent::Hotkey(number));
+        }
     }
 
     /// Takes the desktop's `list` of what the session now binds (`ShortcutsChanged`), and
@@ -653,16 +693,17 @@ impl Wanted {
     /// `Deactivated` can no longer come, and the next session starts with every key up and
     /// nothing bound.
     fn session_ended(&mut self) {
-        if self.down.remove(&ShortcutId::Dictation) {
+        if std::mem::take(&mut self.dictation_down) {
             self.send(KeyEdge::Up);
         }
-        self.down.clear();
+        self.hotkeys_down.clear();
         self.bound = None;
     }
 
     /// Sends `edge` to each listener, dropping one that is full or gone.
     fn send(&mut self, edge: KeyEdge) {
-        self.listeners.retain(|listener| listener.try_send(edge).is_ok());
+        let event = ShellInputEvent::DictationKey(edge);
+        self.listeners.retain(|listener| listener.try_send(event).is_ok());
     }
 }
 
@@ -689,92 +730,4 @@ fn refuse(mut asks: mpsc::Receiver<Ask>, error: &DbusError) {
 }
 
 #[cfg(test)]
-mod tests {
-    use eileen_dbus_linux::OwnerChange;
-    use eileen_platform::PlatformError;
-    use zbus::message::Sequence;
-    use zbus::names::{OwnedBusName, OwnedUniqueName, UniqueName};
-
-    use super::{BACKENDS, Next, PORTAL, Rebind, Shortcut, ShortcutEvent, Turn, Wanted};
-
-    /// The bus's word that the portal's name went from `old` to `new`.
-    fn change(old: Option<&str>, new: Option<&str>) -> OwnerChange {
-        change_of(PORTAL, old, new)
-    }
-
-    /// The bus's word that `name` went from `old` to `new`.
-    fn change_of(name: &str, old: Option<&str>, new: Option<&str>) -> OwnerChange {
-        let owner = |name: &str| OwnedUniqueName::try_from(name).unwrap();
-        OwnerChange {
-            name: OwnedBusName::try_from(name).unwrap(),
-            old: old.map(owner),
-            new: new.map(owner),
-            received: Sequence::default(),
-        }
-    }
-
-    #[test]
-    fn a_backend_that_loses_its_owner_binds_the_set_again_once() {
-        let mute =
-            Shortcut { id: "hotkey-1".to_owned(), description: "Mute".to_owned(), trigger: None };
-        let held = vec![mute];
-        let turn = Turn { had_bind: true, held: Some(held.clone()), ..Turn::default() };
-        for name in BACKENDS {
-            // A restart: the name goes from its owner to none, then to the next; or straight on.
-            let gone = turn.after_backend(&change_of(name, Some(":1.30"), None));
-            assert!(
-                matches!(&gone, Some(Next::Again(Some(Rebind::These(list)))) if *list == held),
-                "{name} with no owner ended a session as {gone:?}"
-            );
-            let next = turn.after_backend(&change_of(name, None, Some(":1.40")));
-            assert!(next.is_none(), "{name}'s next owner ended a session as {next:?}");
-            let replaced = turn.after_backend(&change_of(name, Some(":1.30"), Some(":1.40")));
-            assert!(
-                matches!(&replaced, Some(Next::Again(Some(Rebind::These(list)))) if *list == held),
-                "{name} replaced ended a session as {replaced:?}"
-            );
-        }
-        let gtk = "org.freedesktop.impl.portal.desktop.gtk";
-        let other = turn.after_backend(&change_of(gtk, Some(":1.30"), None));
-        assert!(other.is_none(), "a backend with no GlobalShortcuts ended a session as {other:?}");
-        let refused = Turn { had_bind: true, ..Turn::default() };
-        let nothing = refused.after_backend(&change_of(BACKENDS[0], Some(":1.30"), None));
-        assert!(matches!(nothing, Some(Next::Again(None))), "with nothing bound, {nothing:?}");
-    }
-
-    #[test]
-    fn only_a_change_from_the_sessions_portal_moves_or_loses_it() {
-        let portal = UniqueName::try_from(":1.30").unwrap();
-        let turn = Turn { first: Some(Rebind::Whole), ..Turn::default() };
-        // Changes queued from before the session opened on `:1.30`, as when the name went from
-        // `:1.10` to `:1.20` to `:1.30` before the holder read the first change.
-        for (old, new) in [
-            (None, Some(":1.20")),
-            (Some(":1.10"), Some(":1.20")),
-            (Some(":1.20"), Some(":1.30")),
-            (Some(":1.20"), None),
-        ] {
-            let next = turn.after(&portal, &change(old, new));
-            assert!(
-                next.is_none(),
-                "a change from {old:?} to {new:?} ended a session on :1.30 as {next:?}"
-            );
-        }
-        let moved = turn.after(&portal, &change(Some(":1.30"), Some(":1.40")));
-        assert!(matches!(moved, Some(Next::Moved(Some(Rebind::Whole)))), "{moved:?}");
-        let lost = turn.after(&portal, &change(Some(":1.30"), None));
-        assert!(matches!(lost, Some(Next::Lost(Some(Rebind::Whole)))), "{lost:?}");
-    }
-
-    #[test]
-    fn a_session_that_ends_reaches_a_waiting_call_as_no_missing_portal() {
-        for event in [Some(ShortcutEvent::Closed), None] {
-            let ended = Wanted::default().hand_on(event.clone(), &|_event| {}).unwrap_err();
-            let answered = super::super::unavailable("global hotkey")(ended);
-            assert!(
-                matches!(answered, PlatformError::Io { what: "GlobalShortcuts session", .. }),
-                "{event:?} reached a waiting call as {answered:?}, not as Unavailable"
-            );
-        }
-    }
-}
+mod tests;

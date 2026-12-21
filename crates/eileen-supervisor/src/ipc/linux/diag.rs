@@ -2,7 +2,8 @@
 //! (`sock_diag(7)`) for the client's socket, which answers its user and inode, then a walk of the
 //! user's `/proc/<pid>/fd` folders for the link `socket:[<inode>]`, as `ss -p` does. The request
 //! and the answer are bytes built and read here, in safe code; the answer is read as untrusted
-//! input that never panics the parser.
+//! input that never panics the parser, whose fuzz target is `linux_sock_diag`
+//! (`crate::fuzz_entry`).
 //!
 //! A request without `NLM_F_DUMP` gets one answer, and the kernel's lookup behind it can find a
 //! socket other than the one asked for: a listener bound at the client end's address and port,
@@ -43,7 +44,7 @@ const IPPROTO_TCP: u8 = 6;
 /// `ENOENT`, the kernel's answer for no such socket.
 const ENOENT: i32 = 2;
 /// The sequence number of the one request each socket sends.
-const SEQUENCE: u32 = 1;
+pub(crate) const SEQUENCE: u32 = 1;
 
 /// `struct nlmsghdr`'s length.
 const HEADER: usize = 16;
@@ -63,7 +64,7 @@ const ANSWER_WITHIN: Duration = Duration::from_secs(1);
 
 /// What the kernel answered for the socket.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Answer {
+pub(crate) enum Answer {
     /// The socket, with its owner's user id and its inode, both 0 for one in `TIME_WAIT`.
     Socket { uid: u32, inode: u32 },
     /// No socket has these ends.
@@ -96,6 +97,14 @@ pub(in crate::ipc) fn tcp_client_pid(
 
 /// Asks the kernel for the TCP socket whose own end is `src` and whose other end is `dst`.
 fn ask(src: SocketAddrV4, dst: SocketAddrV4) -> Result<Answer, IpcError> {
+    parse(&exchange(src, dst)?, src, dst).ok_or_else(|| IpcError::Os {
+        call: "sock_diag",
+        source: io::Error::new(io::ErrorKind::InvalidData, "the kernel's answer was not read"),
+    })
+}
+
+/// Sends the kernel [`request`] for `src` and `dst`, and answers its reply as it came.
+fn exchange(src: SocketAddrV4, dst: SocketAddrV4) -> Result<Vec<u8>, IpcError> {
     let flags = SocketFlags::CLOEXEC;
     let socket = rustix::net::socket_with(
         AddressFamily::NETLINK,
@@ -111,10 +120,8 @@ fn ask(src: SocketAddrV4, dst: SocketAddrV4) -> Result<Answer, IpcError> {
     let mut answer = vec![0_u8; 8192];
     let (len, _whole) =
         rustix::net::recv(&socket, &mut answer[..], RecvFlags::empty()).map_err(os("recv"))?;
-    parse(answer.get(..len).unwrap_or_default(), src, dst).ok_or_else(|| IpcError::Os {
-        call: "sock_diag",
-        source: io::Error::new(io::ErrorKind::InvalidData, "the kernel's answer was not read"),
-    })
+    answer.truncate(len);
+    Ok(answer)
 }
 
 /// The request for the one TCP socket whose own end is `src` and other end `dst`.
@@ -154,7 +161,7 @@ fn socket_id(src: SocketAddrV4, dst: SocketAddrV4) -> [u8; SOCKET_ID] {
 /// The answer in `bytes` to [`request`] for `src` and `dst`, or `None` when no message in it
 /// answers that request. The one socket in the answer is [`Answer::NotFound`] unless it has the
 /// asked ends, as IPv4 or as their IPv4-mapped IPv6 forms.
-fn parse(mut bytes: &[u8], src: SocketAddrV4, dst: SocketAddrV4) -> Option<Answer> {
+pub(crate) fn parse(mut bytes: &[u8], src: SocketAddrV4, dst: SocketAddrV4) -> Option<Answer> {
     while bytes.len() >= HEADER {
         let len = usize::try_from(u32::from_ne_bytes(word(bytes, 0)?)).ok()?;
         let body = bytes.get(HEADER..len)?;
@@ -247,14 +254,16 @@ fn open_folder(at: impl std::os::fd::AsFd, name: &str) -> rustix::io::Result<Own
 
 #[cfg(test)]
 mod tests {
-    use std::net::{Ipv4Addr, SocketAddrV4};
+    use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
+    use std::path::PathBuf;
 
     use proptest::prelude::*;
 
     use super::{
         Answer, HEADER, INODE_AT, MESSAGE, NLMSG_ERROR, REQUEST, SEQUENCE, SOCK_DIAG_BY_FAMILY,
-        UID_AT, parse, request,
+        UID_AT, exchange, parse, request,
     };
+    use crate::fuzz_entry::linux_sock_diag;
 
     const CLIENT: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 40_000);
     const SERVER: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 8_080);
@@ -386,6 +395,68 @@ mod tests {
         assert_eq!(parse(&long, CLIENT, SERVER), None, "a length past the bytes");
         long[..4].copy_from_slice(&3_u32.to_ne_bytes());
         assert_eq!(parse(&long, CLIENT, SERVER), None, "a length shorter than its header");
+    }
+
+    /// An end of a loopback socket as IPv4, an IPv4-mapped IPv6 one as the IPv4 it maps.
+    fn v4(end: SocketAddr) -> SocketAddrV4 {
+        match end {
+            SocketAddr::V4(end) => end,
+            SocketAddr::V6(end) => {
+                SocketAddrV4::new(end.ip().to_ipv4_mapped().unwrap(), end.port())
+            }
+        }
+    }
+
+    /// The kernel's answers, as it sent them, for a loopback client, a dual-stack client, a
+    /// listener at the client end, a client that closed, and a port no socket holds: each is
+    /// read as the caller checks need and keeps `linux_sock_diag`'s invariants. With
+    /// `EILEEN_SV_SEEDS` naming a folder, each is written there under its name: the kernel's
+    /// answers in `fuzz/corpus/linux_sock_diag/` are this test's, on Ubuntu 24.04 under WSL2.
+    #[test]
+    fn the_kernels_answers_are_read_and_keep_the_fuzz_invariants() {
+        let euid = rustix::process::geteuid().as_raw();
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let server = v4(listener.local_addr().unwrap());
+        let ask = |client: SocketAddrV4| (exchange(client, server).unwrap(), client);
+        let _client = TcpStream::connect(server).unwrap();
+        let loopback = ask(v4(listener.accept().unwrap().1));
+        let dual = (Ipv4Addr::LOCALHOST.to_ipv6_mapped(), server.port());
+        let _dual = TcpStream::connect(dual).unwrap();
+        let dual_stack = ask(v4(listener.accept().unwrap().1));
+        let other = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let listening = ask(v4(other.local_addr().unwrap()));
+        let closing = TcpStream::connect(server).unwrap();
+        let (server_end, peer) = listener.accept().unwrap();
+        drop(closing);
+        drop(server_end);
+        let closed = ask(v4(peer));
+        let free = v4(TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap());
+        let nothing = ask(free);
+        let named = |(answer, client): &(Vec<u8>, SocketAddrV4)| parse(answer, *client, server);
+        for client in [&loopback, &dual_stack] {
+            let answer = named(client);
+            assert!(
+                matches!(answer, Some(Answer::Socket { uid, inode }) if uid == euid && inode != 0),
+                "a client of this test's own is its socket: {answer:?}"
+            );
+        }
+        assert_eq!(named(&listening), Some(Answer::NotFound), "a listener is no client");
+        let answer = named(&closed);
+        assert!(matches!(answer, Some(Answer::Socket { inode: 0, .. })), "orphaned: {answer:?}");
+        assert_eq!(named(&nothing), Some(Answer::NotFound), "and a free port holds none");
+        let seeds = std::env::var_os("EILEEN_SV_SEEDS").map(PathBuf::from);
+        for (name, (answer, _client)) in [
+            ("loopback-client", loopback),
+            ("dual-stack-client", dual_stack),
+            ("listener-at-the-client-end", listening),
+            ("closed-client", closed),
+            ("no-such-socket", nothing),
+        ] {
+            assert_eq!(linux_sock_diag(&answer), Ok(()), "{name}");
+            if let Some(seeds) = &seeds {
+                std::fs::write(seeds.join(name), &answer).unwrap();
+            }
+        }
     }
 
     proptest! {

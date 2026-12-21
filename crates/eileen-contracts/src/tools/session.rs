@@ -1,6 +1,6 @@
 //! The owner's own Claude sessions' toolset (`session`), through the plugin.
 //!
-//! Provisional: WP2 pins this module in its first pull request (BUILD.md section 3.3).
+//! Provisional: WP2 pins this module (BUILD.md section 3.3).
 
 use std::collections::BTreeMap;
 

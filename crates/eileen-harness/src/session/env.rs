@@ -20,6 +20,9 @@ pub(super) const SESSION_ID: &str = "EILEEN_SESSION_ID";
 pub(super) const HOOK_TOKEN: &str = "EILEEN_HOOK_TOKEN";
 /// The shim's token for the dispatcher pipe.
 pub(super) const SHIM_TOKEN: &str = "EILEEN_SHIM_TOKEN";
+/// The core's process id, which the shim holds the process behind the dispatcher's pipe to
+/// (section 2.12).
+pub(super) const CORE_PID: &str = "EILEEN_CORE_PID";
 
 /// What the brain's environment may hold besides the session's own variables (section 2.12).
 pub const BRAIN_ALLOWLIST: [&str; 16] = [
@@ -188,6 +191,20 @@ pub(super) fn session_env(spec: &SessionSpec, cfg: &HarnessConfig, host: &HostEn
     env
 }
 
+/// The environment the session's process gets, without its two tokens: what its path arguments
+/// are placed against, kept by the registry beside the tokens themselves.
+pub(super) fn grounds_env(
+    spec: &SessionSpec,
+    cfg: &HarnessConfig,
+    host: &HostEnv,
+) -> Vec<(String, String)> {
+    session_env(spec, cfg, host)
+        .vars()
+        .filter(|(name, _)| ![HOOK_TOKEN, SHIM_TOKEN].contains(name))
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect()
+}
+
 /// A worker's environment for a job of `kind`, before the session's own variables: the user's
 /// without the denylist, `PATH` from the registry when the runtime read it, the toolchain
 /// folders in front for a coding job, and the git configuration. `eileen doctor claude` checks
@@ -279,6 +296,8 @@ fn add_session_vars(env: &mut SessionEnv, spec: &SessionSpec, cfg: &HarnessConfi
     env.set(SESSION_ID, spec.session.to_string());
     env.set(HOOK_TOKEN, spec.hook_endpoint.token.expose().to_owned());
     env.set(SHIM_TOKEN, spec.shim.token.expose().to_owned());
+    // The harness is a library of the core, so this process is the core.
+    env.set(CORE_PID, std::process::id().to_string());
     env.set("MCP_TOOL_TIMEOUT", mcp_tool_timeout_ms(cfg.hook_hold_s).to_string());
     // The span of the spawn is the session's own: the low 64 bits of its ULID.
     let span = u64::try_from(spec.session.ulid().0 & u128::from(u64::MAX)).unwrap_or(u64::MAX);

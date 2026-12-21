@@ -3,21 +3,23 @@
 //! links and desktop entries in a folder of the test's own, which the stage removes when it drops,
 //! and nothing else of the session's touched. What it lacks the runner lacks: a read it can hold
 //! (the kernel serves the mount table and the name), a mount of its own making (a FUSE or network
-//! mount needs a program or privilege the lane does not give a test), an administrative drive
-//! share, and a file type of its own registering, since the session's MIME database and
-//! `mimeapps.list` are the session's. Linux's file systems keep no short names, so the short name
-//! case expects none. `handler` answers `Unavailable` until #460 (`wp10/path-probe-handler`).
+//! mount needs a program or privilege the lane does not give a test), and an administrative drive
+//! share. Linux's file systems keep no short names, so the short name case expects none.
+//! `handler` reads the session's XDG folders, as `LinuxPathProbe::system` takes them from the
+//! environment; `register` writes a file type in XDG folders of the stage's own, in its folder,
+//! and gives the probe them before the session's, as a user's own folders come first, so the
+//! session's MIME database and `mimeapps.list` files are read and left as they are.
 
 use std::fs;
-use std::os::unix::fs::{MetadataExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use eileen_platform::FileHandler;
-use eileen_shell_linux::LinuxPathProbe;
+use eileen_shell_linux::{LinuxPathProbe, XdgFolders};
 
 use super::judged;
 use super::verdict::{self, Lacks, Verdict};
-use suite::{Mount, PathStage};
+use suite::{Mount, MountRule, PathStage};
 
 #[path = "../../../conformance/path_probe.rs"]
 #[expect(unreachable_pub, reason = "the suites' items are public in eileen-platform, their home")]
@@ -29,10 +31,6 @@ const NO_MOUNT: &str = "a mount of the stage's making: FUSE and network mounts n
                         a privilege the lane gives no test";
 const NO_ADMIN_SHARES: &str = "an administrative drive share: Linux shares no drive as Windows \
                                shares C$, and no Linux path names a share";
-const NO_REGISTERING: &str = "a file type of the stage's registering: the session's MIME \
-                              database and mimeapps.list are its own";
-const UNSERVED: &str = "handler: LinuxPathProbe answers Unavailable until #460 \
-                        (wp10/path-probe-handler) reads the MIME database and mimeapps.list";
 
 /// What the hard link case finds, which the trait's doc does not allow (CS10).
 const HARD_LINKS: &str = "link_names of a file with two hard links answered Refused { what: \
@@ -155,6 +153,10 @@ impl PathStage for ThisMachine {
         Err(Lacks(NO_MOUNT))
     }
 
+    fn another_hosts_network_mount(&self) -> MountRule {
+        MountRule::Walked
+    }
+
     fn shortcut(&mut self, rel: &str, target: &str) -> Result<String, Lacks> {
         let entry = format!(
             "[Desktop Entry]\nType=Link\nName=Conformance\nURL=file://{}\n",
@@ -210,8 +212,35 @@ impl PathStage for ThisMachine {
         Err(Lacks(NO_ADMIN_SHARES))
     }
 
-    fn register(&mut self, _extension: &str) -> Result<FileHandler, Lacks> {
-        Err(Lacks(NO_REGISTERING))
+    fn register(&mut self, extension: &str) -> Result<FileHandler, Lacks> {
+        // As the CI stage registers it, in folders of the stage's own: shared-mime-info's globs,
+        // the app, the association GLib reads from `mimeinfo.cache`, and the default.
+        let kind = "application/x-eileen-conformance";
+        let program = self.write("bin/eileen-conformance", "#!/bin/sh\n");
+        let executable = fs::Permissions::from_mode(0o755);
+        fs::set_permissions(self.files.join("bin/eileen-conformance"), executable).unwrap();
+        self.write("xdg/data/mime/globs2", &format!("50:{kind}:*{extension}\n"));
+        let cache = format!("[MIME Cache]\n{kind}=eileen-conformance.desktop;\n");
+        self.write("xdg/data/applications/mimeinfo.cache", &cache);
+        let default = format!("[Default Applications]\n{kind}=eileen-conformance.desktop\n");
+        self.write("xdg/config/mimeapps.list", &default);
+        let command = format!("{program} %f");
+        let app = format!(
+            "[Desktop Entry]\nType=Application\nName=Conformance\n\
+             Exec={command}\nMimeType={kind};\n"
+        );
+        self.write("xdg/data/applications/eileen-conformance.desktop", &app);
+        // The stage's folders first, then the session's, each in its own order.
+        let session = XdgFolders::from_env();
+        let folders = XdgFolders {
+            config_home: Some(self.path("xdg/config")),
+            config_dirs: session.config_home.into_iter().chain(session.config_dirs).collect(),
+            data_home: Some(self.path("xdg/data")),
+            data_dirs: session.data_home.into_iter().chain(session.data_dirs).collect(),
+            ..session
+        };
+        self.probe = LinuxPathProbe::system().with_folders(folders);
+        Ok(FileHandler { program, command })
     }
 
     fn hold_the_file_system(&mut self) -> Result<(), Lacks> {
@@ -222,8 +251,8 @@ impl PathStage for ThisMachine {
         Err(Lacks(NO_HOLD))
     }
 
-    fn unserved(&self, method: &str) -> Option<Lacks> {
-        (method == "handler").then_some(Lacks(UNSERVED))
+    fn unserved(&self, _method: &str) -> Option<Lacks> {
+        None
     }
 }
 
@@ -264,9 +293,9 @@ fn a_file_on_a_mount_that_renames_this_machines_files_is_refused() {
 }
 
 #[test]
-fn a_file_on_another_hosts_network_mount_is_its_own_final_path() {
+fn a_file_on_another_hosts_network_mount_is_walked_or_refused_by_os() {
     let mut stage = ThisMachine::new("other_host_mount");
-    let found = suite::a_file_on_another_hosts_network_mount_is_its_own_final_path(&mut stage);
+    let found = suite::a_file_on_another_hosts_network_mount_is_walked_or_refused_by_os(&mut stage);
     judged(&found, &Verdict::Unchecked(NO_MOUNT));
 }
 
@@ -363,20 +392,20 @@ fn shortcut_target_of_a_file_that_is_not_a_shortcut_names_no_target() {
 fn handler_of_an_extension_nothing_handles_is_none() {
     let mut stage = ThisMachine::new("handler_none");
     let found = suite::handler_of_an_extension_nothing_handles_is_none(&mut stage);
-    judged(&found, &Verdict::Unchecked(UNSERVED));
+    judged(&found, &Verdict::Kept);
 }
 
 #[test]
 fn handler_names_the_program_registered_for_an_extension() {
     let mut stage = ThisMachine::new("handler_registered");
     let found = suite::handler_names_the_program_registered_for_an_extension(&mut stage);
-    judged(&found, &Verdict::Unchecked(UNSERVED));
+    judged(&found, &Verdict::Kept);
 }
 
 #[test]
 fn every_call_answers_within_its_deadline() {
     let found = suite::every_call_answers_within_its_deadline(&mut ThisMachine::new("within"));
-    judged(&found, &Verdict::Unchecked(UNSERVED));
+    judged(&found, &Verdict::Kept);
 }
 
 #[test]

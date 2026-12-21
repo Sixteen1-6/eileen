@@ -1,20 +1,21 @@
 //! The desktop process's platform implementations on Linux, as `eileen-desktop-win`'s on Windows
-//! (BUILD.md sections 2.6 and 3.4; docs/LINUX.md sections 3 and 4): `Grounding` and `Automation`.
+//! (BUILD.md 2.6 and 3.4; docs/LINUX.md sections 3 and 4): `Grounding`, `Automation` and idle time.
 //!
 //! # Owns
 //!
 //! - [`LinuxDesktop`], with [`LinuxDesktopSettings`], on the bridge: `Grounding` (windows, whose
 //!   `hwnd` is [`window_id`], the focus, its selection) and `Automation` (trees, finds, actions,
 //!   writes, through handles that pack an element's object); the rest `Unavailable`.
-//! - [`Atspi`], Eileen's own AT-SPI2 client on zbus: apps, their processes, each object's name,
-//!   role, states, interfaces ([`Accessible`]), children, text, selection, box, automation id,
-//!   actions, number and a bounded walk ([`Walk`]); [`accessibility_bus`], [`CALL_TIMEOUT`].
-//! - Tables of AT-SPI's numbers and names: [`Role`], [`State`], [`StateSet`], [`Interfaces`].
+//! - [`Atspi`], Eileen's own AT-SPI2 client on zbus (no `atspi` crate): apps, processes, each
+//!   object's name, role, states, interfaces ([`Accessible`]), children, text, selection, box,
+//!   automation id, actions, number, a walk ([`Walk`]); [`accessibility_bus`], [`CALL_TIMEOUT`],
+//!   [`toolkit_accessibility`]. Tables: [`Role`], [`State`], [`StateSet`], [`Interfaces`].
+//! - [`LinuxInput`] serves `Input::user_idle_ms` from GNOME, counting virtual devices too.
 //!
 //! # Does not own
 //!
-//! - The traits (`eileen-platform`, WP0). `TextInsertion`, `Input`, `Capture`, `SystemVolume`
-//!   and `Grounding::subscribe`, on AT-SPI's events, come next.
+//! - The traits (`eileen-platform`, WP0). `TextInsertion`, the rest of `Input`, `Capture`,
+//!   `SystemVolume` and `Grounding::subscribe`, on AT-SPI's events, come next.
 //! - D-Bus plumbing ([`DbusError`], re-exported, the buses, the bridge): `eileen-dbus-linux`'s.
 //! - The desktop server's tools, safety rules and selector identity (`eileen-desktop`, WP5).
 //!
@@ -39,17 +40,16 @@
 //!
 //! # Boundaries
 //!
-//! - Called by the desktop composition root. May depend on `eileen-platform`, `eileen-contracts`,
+//! - For the future desktop composition root. May depend on `eileen-platform`, `eileen-contracts`,
 //!   `eileen-dbus-linux`, `zbus`, `tokio`, `serde_json` (3.1 adds `eileen-stdx`, `eileen-trace`).
 //!
 //! # Testing
 //!
 //! - Fast command: `cargo nextest run -p eileen-desktop-linux`.
 //! - Layers: unit tests of the tables, the window id, process names, handles (by property) and
-//!   `find`'s scores; integration tests in `tests/it/` of the client, `Grounding` and `Automation`
-//!   through `Bridge::on_private_bus`, on fakes on two private buses, one app in a process of its
-//!   own. The client's walk tests run in paused time; in real time, deadlines and call timeouts of
-//!   100 ms to 480 ms, each kept by the code under test.
+//!   `find`'s scores; integration tests in `tests/it/` of the client, `LinuxInput` on a fake idle
+//!   monitor, and `Grounding` and `Automation` on two private buses, one app in its own process.
+//!   Walk tests run in paused time; the rest use real deadlines and timeouts of 100 ms to 480 ms.
 //! - A bug starts as a list or tree that misses what is on screen, a slow call or a forbidden read.
 //!
 //! # Traps
@@ -59,7 +59,7 @@
 //! - `ChildCount` can be wrong, and `GetChildren` on a big table makes the app build every child:
 //!   such an object is read child by child by index, and only as far as the room goes.
 //! - libatspi gives a new app 15 s, then 800 ms; [`CALL_TIMEOUT`] is 800 ms from an app's start.
-//! - Every call connects to the accessibility bus anew, and a listing reads one app after another:
+//! - Each grounding call reconnects to the accessibility bus. A listing reads apps in turn:
 //!   each that does not answer spends a call timeout and leaves the front window unknown.
 //! - [`accessibility_bus`] waits for the launcher's answer, then up to a call timeout to connect.
 //! - A process name is a hint: `comm`, the fallback, is the process's own choice, and a Flatpak
@@ -89,6 +89,7 @@ mod element;
 mod find;
 mod grounding;
 mod handle;
+mod input;
 mod toplevel;
 
 pub use adapter::{FOCUS_LIMITS, LinuxDesktop, LinuxDesktopSettings};
@@ -97,4 +98,5 @@ pub use atspi::{
     accessibility_bus, toolkit_accessibility,
 };
 pub use eileen_dbus_linux::DbusError;
+pub use input::LinuxInput;
 pub use toplevel::{KnownWindow, window_id};

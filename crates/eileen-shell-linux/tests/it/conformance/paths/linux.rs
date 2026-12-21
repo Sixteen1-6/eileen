@@ -10,19 +10,20 @@
 //! reached the FIFO (`release_the_file_system` says what it cannot end).
 //!
 //! What the stage lacks, Linux lacks: an administrative drive share. Linux's file systems keep no
-//! short names, so the short name case expects none. `handler` answers `Unavailable` until #460
-//! (`wp10/path-probe-handler`), which turns its cases on: the stage registers a file type in XDG
-//! folders of its own, for that probe to be given them.
+//! short names, so the short name case expects none. The probe's XDG folders for `handler` are
+//! the stage's own, under its folder, empty until `register` writes a file type there as a desktop
+//! installs one: shared-mime-info's `globs2`, the application's desktop entry, the association
+//! `GLib` reads from `mimeinfo.cache`, and the default in `mimeapps.list`.
 
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use eileen_platform::FileHandler;
-use eileen_shell_linux::{LinuxPathProbe, SysRoot};
+use eileen_shell_linux::{LinuxPathProbe, SysRoot, XdgFolders};
 use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, StatxFlags};
 
-use super::suite::{self, Mount, PathStage};
+use super::suite::{self, Mount, MountRule, PathStage};
 use super::verdict::{Lacks, Verdict};
 
 /// The two files under the stage's root, and this machine's name in the second.
@@ -31,8 +32,6 @@ const HOSTNAME: &str = "proc/sys/kernel/hostname";
 const OWN_NAME: &str = "myhost";
 
 /// What the stage lacks, as the cases' verdicts name it.
-const UNSERVED: &str = "handler: LinuxPathProbe answers Unavailable until #460 \
-                        (wp10/path-probe-handler) reads the MIME database and mimeapps.list";
 const NO_ADMIN_SHARES: &str = "an administrative drive share: Linux shares no drive as Windows \
                                shares C$, and no Linux path names a share";
 
@@ -58,6 +57,12 @@ struct OnATree {
     written: String,
     /// Whether FIFOs hold the two files' places.
     held: bool,
+    /// The rule the stage declares for another host's network mount: Linux's, unless a test
+    /// declares Windows' to show that the case judges it.
+    network: MountRule,
+    /// The source of the mount [`Mount::OtherHostsNetwork`] puts a file on: another host's,
+    /// unless a test names this machine to show what the case makes of a probe that refuses it.
+    other_host_source: &'static str,
 }
 
 impl OnATree {
@@ -83,10 +88,18 @@ impl OnATree {
                 table.push(line.to_owned());
             }
         }
-        let probe = LinuxPathProbe::new(SysRoot::at(&root));
+        let folder = |rel: &str| Some(files.join(rel).to_str().unwrap().to_owned());
+        let folders = XdgFolders {
+            config_home: folder("xdg/config"),
+            data_home: folder("xdg/data"),
+            ..XdgFolders::NONE
+        };
+        let probe = LinuxPathProbe::new(SysRoot::at(&root)).with_folders(folders);
         let own = own.unwrap();
+        let (written, held, network) = (String::new(), false, MountRule::Walked);
+        let other_host_source = "nas.lan:/export";
         let mut stage =
-            Self { probe, dir, files, root, table, own, written: String::new(), held: false };
+            Self { probe, dir, files, root, table, own, written, held, network, other_host_source };
         stage.mount("ext4", "/dev/eileen-conformance", "rw");
         stage
     }
@@ -206,7 +219,7 @@ impl PathStage for OnATree {
         let file = self.file(rel)?;
         match mount {
             Mount::OtherHostsNetwork => {
-                self.mount("nfs4", "nas.lan:/export", "rw,vers=4.2,addr=192.168.1.10");
+                self.mount("nfs4", self.other_host_source, "rw,vers=4.2,addr=192.168.1.10");
             }
             Mount::ThisMachinesNetwork => {
                 self.mount("nfs4", "myhost:/home", "rw,vers=4.2,addr=192.168.1.5");
@@ -216,6 +229,10 @@ impl PathStage for OnATree {
             }
         }
         Ok(file)
+    }
+
+    fn another_hosts_network_mount(&self) -> MountRule {
+        self.network
     }
 
     fn shortcut(&mut self, rel: &str, target: &str) -> Result<String, Lacks> {
@@ -273,12 +290,16 @@ impl PathStage for OnATree {
     }
 
     fn register(&mut self, extension: &str) -> Result<FileHandler, Lacks> {
-        // shared-mime-info's globs, the MIME Applications Associations' default, and the app.
+        // shared-mime-info's globs, the MIME Applications Associations' default, and the app,
+        // with the association `update-desktop-database` writes from its `MimeType` line, where
+        // GLib reads it: with none, `handler` refuses the default (the `handler` module's Traps).
         let kind = "application/x-eileen-conformance";
         let program = self.write("bin/eileen-conformance", "#!/bin/sh\n");
         let executable = fs::Permissions::from_mode(0o755);
         fs::set_permissions(self.on_disk("bin/eileen-conformance"), executable).unwrap();
         self.write("xdg/data/mime/globs2", &format!("50:{kind}:*{extension}\n"));
+        let cache = format!("[MIME Cache]\n{kind}=eileen-conformance.desktop;\n");
+        self.write("xdg/data/applications/mimeinfo.cache", &cache);
         let default = format!("[Default Applications]\n{kind}=eileen-conformance.desktop\n");
         self.write("xdg/config/mimeapps.list", &default);
         let command = format!("{program} %f");
@@ -320,8 +341,8 @@ impl PathStage for OnATree {
         Ok(())
     }
 
-    fn unserved(&self, method: &str) -> Option<Lacks> {
-        (method == "handler").then_some(Lacks(UNSERVED))
+    fn unserved(&self, _method: &str) -> Option<Lacks> {
+        None
     }
 }
 
@@ -362,10 +383,38 @@ fn a_file_on_a_mount_that_renames_this_machines_files_is_refused() {
 }
 
 #[test]
-fn a_file_on_another_hosts_network_mount_is_its_own_final_path() {
+fn a_file_on_another_hosts_network_mount_is_walked_or_refused_by_os() {
     let mut stage = OnATree::new("other_host_mount");
-    let verdict = suite::a_file_on_another_hosts_network_mount_is_its_own_final_path(&mut stage);
-    assert_eq!(verdict, Verdict::Kept, "NFS from nas.lan");
+    let verdict =
+        suite::a_file_on_another_hosts_network_mount_is_walked_or_refused_by_os(&mut stage);
+    assert_eq!(verdict, Verdict::Kept, "NFS from nas.lan, walked as Linux's rule has it");
+}
+
+#[test]
+fn a_file_on_another_hosts_network_mount_breaks_a_rule_that_refuses_it() {
+    let mut stage = OnATree::new("other_host_refused");
+    stage.network = MountRule::Refused;
+    let verdict =
+        suite::a_file_on_another_hosts_network_mount_is_walked_or_refused_by_os(&mut stage);
+    let file = stage.path("mounts/remote.txt");
+    let broken = format!(
+        "final_path of a file on another host's network mount answered Ok(FinalPath {{ existing: \
+         {file:?}, missing: [] }}), where its OS's rule is Refused"
+    );
+    assert_eq!(verdict, Verdict::Broken(broken), "walked, where Windows' rule refuses it");
+}
+
+/// The case's `Refused` side on a probe that refuses, as `WinPathProbe` refuses a mapped drive:
+/// the mount's source names this machine, so `LinuxPathProbe` refuses each call that opens the
+/// file, and a stage that declares Windows' rule keeps it.
+#[test]
+fn a_file_on_another_hosts_network_mount_keeps_a_rule_that_refuses_it_on_a_probe_that_refuses() {
+    let mut stage = OnATree::new("other_host_refusing");
+    stage.network = MountRule::Refused;
+    stage.other_host_source = "myhost:/export";
+    let verdict =
+        suite::a_file_on_another_hosts_network_mount_is_walked_or_refused_by_os(&mut stage);
+    assert_eq!(verdict, Verdict::Kept, "final_path, link_names and short_path refused");
 }
 
 #[test]
@@ -465,25 +514,25 @@ fn shortcut_target_of_a_file_that_is_not_a_shortcut_names_no_target() {
 fn handler_of_an_extension_nothing_handles_is_none() {
     let mut stage = OnATree::new("handler_none");
     let verdict = suite::handler_of_an_extension_nothing_handles_is_none(&mut stage);
-    assert_eq!(verdict, Verdict::Unchecked(UNSERVED), "until #460");
+    assert_eq!(verdict, Verdict::Kept, "nothing in the stage's folders");
 }
 
 #[test]
 fn handler_names_the_program_registered_for_an_extension() {
     let mut stage = OnATree::new("handler_registered");
     let verdict = suite::handler_names_the_program_registered_for_an_extension(&mut stage);
-    assert_eq!(verdict, Verdict::Unchecked(UNSERVED), "until #460");
+    assert_eq!(verdict, Verdict::Kept, "the desktop entry's Exec program and line, as stored");
 }
 
 #[test]
 fn every_call_answers_within_its_deadline() {
     let verdict = suite::every_call_answers_within_its_deadline(&mut OnATree::new("within"));
-    assert_eq!(verdict, Verdict::Unchecked(UNSERVED), "all five, then handler until #460");
+    assert_eq!(verdict, Verdict::Kept, "all five, then handler");
 }
 
 #[test]
 fn every_call_held_past_its_deadline_answers_deadline_exceeded() {
     let mut stage = OnATree::new("held");
     let verdict = suite::every_call_held_past_its_deadline_answers_deadline_exceeded(&mut stage);
-    assert_eq!(verdict, Verdict::Unchecked(UNSERVED), "all five held, then handler until #460");
+    assert_eq!(verdict, Verdict::Kept, "all five and handler held on the mount table, then not");
 }

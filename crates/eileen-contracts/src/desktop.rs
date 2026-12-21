@@ -1,7 +1,7 @@
 //! `DesktopState` (BUILD.md section 3.3.5): what is on the screen, as cheap context, in physical
 //! pixels and virtual-screen coordinates.
 //!
-//! Provisional: WP5 pins this module in its first pull request (BUILD.md section 3.3).
+//! Provisional: WP5 pins this module (BUILD.md section 3.3).
 //!
 //! [`sanitize`] is the only way text from UI Automation enters a contract type.
 

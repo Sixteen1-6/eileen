@@ -25,8 +25,8 @@ eileen-stdx.workspace = true
 rustix = { workspace = true, features = ["event", "net"] }
 thiserror.workspace = true
 tokio.workspace = true
-# Why a watch reports no display changes, or none until a count past its deadline returns: what
-# the crate logs.
+# Why a watch reports no display changes, or none until a count past its deadline returns, and
+# why an input watch reports no physical activity: what the crate logs.
 tracing.workspace = true
 # zbus 6 puts its client API behind `proxy` and its object server, which the tray serves on,
 # behind `service`; the workspace entry turns its default features off.
@@ -38,9 +38,18 @@ eileen-dbus-linux = { workspace = true, features = ["private-bus"] }
 # (tests/it/fixture_shapes.rs), and the trait's fake, which the ShellHost conformance suite runs
 # on too (tests/it/conformance/fake.rs).
 eileen-platform = { workspace = true, features = ["fake"] }
+# The desktop lane's test of where the core's sockets are found
+# (tests/session/linux_session/runtime_dir.rs): the `ipc` module's server and client, run in this
+# test binary started again through `spawn`, from an environment of the test's own, since a test
+# may not unset a variable of its own process.
+eileen-supervisor.workspace = true
 # The capture layer, to see what the probe logs.
 eileen-trace = { workspace = true, features = ["testing"] }
 proptest.workspace = true
+# rustix's process feature gives geteuid, which names that test's folder in /run/user.
+rustix = { workspace = true, features = ["process"] }
+# ExposeSecret, through which the SecretStore suite reads back the values it stores.
+secrecy.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints]

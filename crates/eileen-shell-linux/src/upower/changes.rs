@@ -38,7 +38,7 @@ use zbus::message::Type as MessageType;
 use zbus::{Connection, MatchRule, Message};
 use zbus::{OwnedObjectPath, Variant};
 
-use super::profiles::{ProfilesAnswer, read_profiles};
+use super::profiles::{Holds, ProfilesAnswer, read_profiles};
 use super::{DEVICE, LEGACY_PROFILES, PROFILES, PROPERTIES, UPOWER, UPOWER_PATH};
 use super::{PowerDaemon, Reach, UPowerAnswer, read_upower, state_of};
 use crate::DbusError;
@@ -226,7 +226,7 @@ impl Watch {
             }
         }
         if outdated.profiles
-            && let Ok(answer) = read_profiles(&self.bus, reach).await
+            && let Ok(answer) = read_profiles(&self.bus, reach, Holds::Read).await
         {
             self.profiles = Some(answer);
         }

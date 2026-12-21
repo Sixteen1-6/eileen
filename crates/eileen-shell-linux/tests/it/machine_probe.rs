@@ -2,7 +2,10 @@
 //! within a deadline, with a FIFO that no one writes standing in for a read a hung mount or
 //! device holds; and the changes `watch` reports, from the fake power daemons of the `upower`
 //! module, first as the stream `MachineChanges`, then through a bridge on the private bus, called
-//! from the test's thread as the core calls it.
+//! from the test's thread as the core calls it; and battery saver in the facts and the load
+//! through the same bridge: a program's hold on the profiles daemon, a daemon that stopped, which
+//! a monitor of the bus shows is not started again, one asked for its profile alone, one that
+//! does not answer, a system bus that hangs, and none.
 //!
 //! The stream's tests run in tokio's paused time and wait for each change with no timer of their
 //! own: the signals pass through the private bus's `dbus-daemon`, another process, so a timer
@@ -18,16 +21,18 @@ use std::time::Duration;
 use eileen_contracts::connectors::Platform;
 use eileen_contracts::ids::WallTime;
 use eileen_contracts::machine::{AudioFacts, MachineFacts, PowerState};
-use eileen_dbus_linux::Bridge;
-use eileen_dbus_linux::testing::{PrivateBus, round_trip};
+use eileen_dbus_linux::testing::{PrivateBus, SilentBus, round_trip};
+use eileen_dbus_linux::{Bridge, Names, owner_changes};
 use eileen_platform::{Deadline, MachineChange, MachineProbe, PlatformError};
 use eileen_shell_linux::{LinuxMachineProbe, MachineChanges, SysRoot, read_volume};
 use rustix::fs::{CWD, Mode, mkfifoat};
 use tokio::time::Instant;
+use zbus::Message;
 
 use crate::tree;
 use crate::upower::{
-    PROFILES_NAME, Profiles, UPOWER_NAME, current, follow, laptop, set_on_battery, set_profile,
+    Monitor, PROFILES_NAME, Profiles, UPOWER_NAME, calls, current, described, follow, hold_saver,
+    laptop, may_start_a_daemon, owner, set_on_battery, set_profile, stopped_in,
 };
 
 /// A deadline no read of a fixture tree comes near.
@@ -205,12 +210,19 @@ pub(super) struct Daemons {
 impl Daemons {
     /// A laptop on mains power with the balanced profile.
     pub(super) fn start(bus: &PrivateBus) -> Self {
-        let runtime =
-            tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build();
-        let runtime = runtime.unwrap();
+        let runtime = daemons_runtime();
         let services = runtime.block_on(async {
             vec![laptop(bus, false).await.0, current(bus, Profiles::active("balanced")).await]
         });
+        Self { runtime, services }
+    }
+
+    /// A laptop on mains power whose profiles daemon owns its name and answers no call, as one
+    /// that has hung.
+    fn hung(bus: &PrivateBus) -> Self {
+        let runtime = daemons_runtime();
+        let services = runtime
+            .block_on(async { vec![laptop(bus, false).await.0, owner(bus, PROFILES_NAME).await] });
         Self { runtime, services }
     }
 
@@ -223,6 +235,40 @@ impl Daemons {
     pub(super) fn set_profile(&self, active: &'static str) {
         self.runtime.block_on(set_profile(&self.services[1], active));
     }
+
+    /// Holds `power-saver` on the profiles daemon, as GNOME does when the battery runs low, or
+    /// releases the hold back to the balanced profile, and signals it.
+    pub(super) fn hold_saver(&self, held: bool) {
+        self.runtime.block_on(hold_saver(&self.services[1], held));
+    }
+
+    /// Stops the profiles daemon, as its user does with `systemctl stop`, and waits until the bus
+    /// has seen it go.
+    fn stop_profiles(&self, bus: &PrivateBus) {
+        self.runtime.block_on(async {
+            let client = bus.connect().await;
+            let mut owners = owner_changes(&client, Names::Name(PROFILES_NAME)).await.unwrap();
+            self.services[1].clone().close().await.unwrap();
+            stopped_in(&mut owners).await;
+        });
+    }
+
+    /// What `steps` answer, and the calls that every connection on `bus` made while they ran,
+    /// which a monitor on the daemons' runtime sees.
+    fn calls_during<T>(&self, bus: &PrivateBus, steps: impl FnOnce() -> T) -> (T, Vec<Message>) {
+        let (mut monitor, client) =
+            self.runtime.block_on(async { (Monitor::of_everyone(bus).await, bus.connect().await) });
+        let answer = steps();
+        let seen = self.runtime.block_on(monitor.seen(&client));
+        let _context = self.runtime.enter();
+        drop((monitor, client));
+        (answer, seen)
+    }
+}
+
+/// The runtime the fake daemons run on, whose workers serve them while the test's thread waits.
+fn daemons_runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap()
 }
 
 impl Drop for Daemons {
@@ -257,4 +303,129 @@ fn watch_reports_each_change_through_the_bridge_until_its_subscription_drops() {
         Err(mpsc::RecvTimeoutError::Disconnected),
         "the bridge dropped the sink with the subscription"
     );
+}
+
+/// What the facts name when the profiles daemon did not answer within half their deadline.
+const SAVER_LATE: &str = "battery saver: the system bus or the power-profiles daemon did not \
+                          answer in time; taken from the files";
+/// Each call's deadline when the daemon never answers: it waits out its half, and the files get
+/// the other 1.5 s. With 1 s, a loaded runner's files once took longer than their 500 ms.
+const PAST_THE_HALF: Deadline = Deadline::after(Duration::from_secs(3));
+
+/// A probe of the laptop fixture's tree, built afresh for the test `test`, on `bridge`.
+fn bridged(test: &str, bridge: Bridge) -> (LinuxMachineProbe, PathBuf) {
+    let root = tree::build("intel-hybrid-laptop", test);
+    (LinuxMachineProbe::new(SysRoot::at(&root), data_dir(test)).with_bridge(bridge), root)
+}
+
+/// Battery saver as the facts and then the load give it.
+fn saver_of(probe: &LinuxMachineProbe) -> (bool, bool) {
+    let facts = probe.facts(LONG).unwrap();
+    let (_, loaded) = probe.load_within(LONG).unwrap();
+    (facts.power.battery_saver, loaded.battery_saver)
+}
+
+#[test]
+fn a_programs_hold_on_power_saver_shows_in_the_facts_and_the_load() {
+    let bus = PrivateBus::start();
+    let daemons = Daemons::start(&bus);
+    let (probe, root) = bridged("probe_saver_held", Bridge::on_private_bus(&bus).unwrap());
+    // The files of a laptop whose user chose the balanced profile, which a hold does not change.
+    std::fs::write(root.join("sys/firmware/acpi/platform_profile"), "balanced\n").unwrap();
+    let state = root.join("var/lib/power-profiles-daemon/state.ini");
+    std::fs::write(state, "[State]\nProfile=balanced\n").unwrap();
+    assert_eq!(saver_of(&probe), (false, false), "the balanced profile");
+
+    daemons.hold_saver(true);
+    let facts = probe.facts(LONG).unwrap();
+    assert!(facts.power.battery_saver, "the hold, which no file shows");
+    let entries: Vec<&String> =
+        facts.degraded.iter().filter(|entry| entry.starts_with("battery saver")).collect();
+    assert!(entries.is_empty(), "read from the daemon, not degraded: {entries:?}");
+    assert!(probe.load_within(LONG).unwrap().1.battery_saver, "and the load's");
+    daemons.hold_saver(false);
+    assert_eq!(saver_of(&probe), (false, false), "released");
+}
+
+#[test]
+fn a_profiles_daemon_that_stopped_is_not_started_again_by_the_facts_or_the_load() {
+    let bus = PrivateBus::start();
+    let daemons = Daemons::start(&bus);
+    // The fixture's files say battery saver is on; the running daemon's balanced profile wins.
+    let (probe, _root) = bridged("probe_saver_stopped", Bridge::on_private_bus(&bus).unwrap());
+    assert_eq!(saver_of(&probe), (false, false), "the running daemon's answer");
+
+    daemons.stop_profiles(&bus);
+    let (saver, seen) = daemons.calls_during(&bus, || saver_of(&probe));
+    assert_eq!(saver, (true, true), "with no daemon running, the files' answer");
+    let starting: Vec<String> =
+        calls(&seen).into_iter().filter(|call| may_start_a_daemon(call)).map(described).collect();
+    assert_eq!(starting, Vec::<String>::new(), "no call the bus could start the daemon for");
+    let made: Vec<String> = calls(&seen).into_iter().map(described).collect();
+    let asked = made.iter().filter(|call| *call == "GetNameOwner to org.freedesktop.DBus").count();
+    assert!(asked >= 2, "the facts and the load asked who owns the name: {made:?}");
+}
+
+#[test]
+fn the_facts_and_the_load_read_the_running_daemons_profile_alone() {
+    let bus = PrivateBus::start();
+    let daemons = Daemons::start(&bus);
+    let (probe, _root) = bridged("probe_saver_profile", Bridge::on_private_bus(&bus).unwrap());
+    let (saver, seen) = daemons.calls_during(&bus, || saver_of(&probe));
+    assert_eq!(saver, (false, false), "the running daemon's balanced profile");
+    let read: Vec<String> = calls(&seen).into_iter().filter_map(profile_property).collect();
+    assert_eq!(read, ["ActiveProfile", "ActiveProfile"], "one each, not who holds it: {read:?}");
+}
+
+/// The profiles daemon's property that `call` gets, if it gets one of them.
+fn profile_property(call: &Message) -> Option<String> {
+    call.header().member().filter(|member| *member == "Get")?;
+    let body = call.body();
+    let (_, property) = body.deserialize::<(&str, &str)>().ok()?;
+    property.starts_with("ActiveProfile").then(|| property.to_owned())
+}
+
+#[test]
+fn a_profiles_daemon_that_does_not_answer_leaves_battery_saver_to_the_files() {
+    let bus = PrivateBus::start();
+    let _daemons = Daemons::hung(&bus);
+    let (probe, _root) = bridged("probe_saver_hung", Bridge::on_private_bus(&bus).unwrap());
+    // Half of each call's deadline for the daemon, which never answers, and the rest for the files.
+    let facts = probe.facts(PAST_THE_HALF).unwrap();
+    assert!(facts.power.battery_saver, "the fixture's files: the low-power platform profile");
+    assert!(facts.degraded.contains(&SAVER_LATE.to_owned()), "named: {:?}", facts.degraded);
+    let (_, loaded) = probe.load_within(PAST_THE_HALF).unwrap();
+    assert!(loaded.battery_saver, "the load's from the files too");
+}
+
+#[test]
+fn without_a_system_bus_battery_saver_comes_from_the_files_as_without_a_bridge() {
+    // A bus at a socket that does not exist: connecting fails at once.
+    let nowhere = "unix:path=/nonexistent-eileen-bus/socket";
+    let (bridged, root) =
+        bridged("probe_saver_no_bus", Bridge::on_addresses(nowhere, nowhere).unwrap());
+    let alone = LinuxMachineProbe::new(SysRoot::at(&root), data_dir("probe_saver_no_bus"));
+    assert_eq!(
+        without_free_space(bridged.facts(LONG).unwrap()),
+        without_free_space(alone.facts(LONG).unwrap()),
+        "the same facts, their degraded entries included"
+    );
+    assert_eq!(
+        bridged.load_within(LONG).unwrap().1,
+        alone.load_within(LONG).unwrap().1,
+        "the same power state"
+    );
+}
+
+#[test]
+fn a_system_bus_that_hangs_leaves_battery_saver_to_the_files() {
+    // A bus that takes the connect and never answers its handshake.
+    let silent = SilentBus::start();
+    let bridge = Bridge::on_addresses(silent.address(), silent.address()).unwrap();
+    let (probe, _root) = bridged("probe_saver_silent_bus", bridge);
+    let facts = probe.facts(PAST_THE_HALF).unwrap();
+    assert!(facts.power.battery_saver, "the fixture's files: the low-power platform profile");
+    assert!(facts.degraded.contains(&SAVER_LATE.to_owned()), "named: {:?}", facts.degraded);
+    let (_, loaded) = probe.load_within(PAST_THE_HALF).unwrap();
+    assert!(loaded.battery_saver, "the load's from the files too");
 }

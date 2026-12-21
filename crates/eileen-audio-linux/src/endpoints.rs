@@ -18,12 +18,14 @@
 //! bridge call starts a promoter task on the bridge's thread and waits for its answer within the
 //! settings' deadline; past it, the bridge cancels only that wait, never the task, since a
 //! promotion cut short could leave a thread real-time with no ticket to revert it. Once promoted,
-//! the task answers with a channel and waits. When the ticket drops, or at once when no ask can
-//! come (the call had given up, its answer arrived too late, or the ticket's ask was dropped
-//! unsent), the task reverts the thread with [`RealtimeKit::revert`], to the nice level read
-//! before, floored at `MinNiceLevel` ([`Promoted::restore`]), unless the promotion changed nothing
-//! ([`Promotion::reverts`]). Just before, it reads the thread's policy and nice level again, on
-//! the bridge's thread, since both are reads of this process's own task that nothing holds
+//! the task reads the policy a grant left the thread on, which rtkit reports nowhere (`SCHED_FIFO`
+//! from a rtkit-daemon started with `--scheduling-policy=FIFO`), answers with a channel and waits.
+//! When the ticket drops, or at once when no ask can come (the call had given up, its answer
+//! arrived too late, or the ticket's ask was dropped unsent), the task reverts the thread with
+//! [`RealtimeKit::revert`], to the nice level read before, floored at `MinNiceLevel`
+//! ([`Promoted::restore`]), unless the promotion changed nothing ([`Promotion::reverts`]). Just
+//! before, it reads the thread's policy and nice level again, on the bridge's thread, as it read
+//! the policy after a grant, since these are reads of this process's own task that nothing holds
 //! (`thread.rs`'s doc says why), and leaves a thread that something else changed since as it is
 //! ([`Promotion::changed`], [`RealtimeKit::leave`]). A request whose system-bus connection failed
 //! is reverted over the bridge's next one: the promoter waits for zbus to mark the failed
@@ -213,9 +215,10 @@ impl AudioEndpoints for LinuxAudioEndpoints {
 }
 
 /// The promoter task: promotes the thread of `now`, with its nice level and policy, as `policy`
-/// asks, hands the promotion over ([`hand_over`]), then reverts the thread ([`revert`], which
-/// reads it again through `reads`), and answers the ask, if one came. It keeps `bridge` until it
-/// has reverted, so the bridge's thread, which runs it, lives as long.
+/// asks, reads the policy a grant left it on through `reads`, hands the promotion over
+/// ([`hand_over`]), then reverts the thread ([`revert`], which reads it again), and answers the
+/// ask, if one came. It keeps `bridge` until it has reverted, so the bridge's thread, which runs
+/// it, lives as long.
 async fn promoter(
     bridge: Bridge,
     buses: Buses,
@@ -239,8 +242,13 @@ async fn promoter(
             return;
         }
     };
+    // rtkit-daemon grants the policy it was started with, which none of its properties reports.
+    let granted = match promoted.promotion {
+        Promotion::Realtime { .. } => (reads.scheduling)(thread).ok(),
+        Promotion::HighPriority { .. } | Promotion::Unchanged { .. } => None,
+    };
     let asked = hand_over(answer, promoted.promotion).await;
-    let outcome = revert(&buses, &reads, thread, promoted).await;
+    let outcome = revert(&buses, &reads, thread, promoted, granted).await;
     // Before the outcome goes out, so a ticket still waiting for it holds the last handle, if
     // this was the other one, and its drop ends the bridge's thread and waits for it.
     drop(bridge);
@@ -251,13 +259,15 @@ async fn promoter(
 
 /// Reverts what `promoted` made of `thread` ([`RealtimeKit::revert`]), unless it made nothing
 /// ([`Promotion::reverts`]) or something else changed the thread since, by its policy and nice
-/// level read through `reads` just before the call ([`Promotion::changed`]): then the thread is
-/// left as it is ([`RealtimeKit::leave`]).
+/// level read through `reads` just before the call, against `granted`, the policy read right
+/// after a grant ([`Promotion::changed`]): then the thread is left as it is
+/// ([`RealtimeKit::leave`]).
 async fn revert(
     buses: &Buses,
     reads: &Reads,
     thread: ThreadId,
     promoted: Promoted,
+    granted: Option<Scheduling>,
 ) -> Result<(), DbusError> {
     let Promoted { promotion, restore } = promoted;
     if !promotion.reverts() {
@@ -266,7 +276,7 @@ async fn revert(
     // The system bus of the moment: the bridge connects it again if it has closed since.
     let rtkit = RealtimeKit::new(&buses.system().await?);
     let (scheduling, nice) = reads.now(thread);
-    match promotion.changed(scheduling, nice) {
+    match promotion.changed(granted, scheduling, nice) {
         None => rtkit.revert(thread, restore).await,
         Some(changed) => rtkit.leave(thread, promotion, changed).await,
     }
