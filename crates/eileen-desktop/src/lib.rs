@@ -7,8 +7,8 @@
 //! # Owns
 //!
 //! - The tool handlers and their `ToolSpec`s, the target categories from
-//!   `app-categories.toml` ([`categories`]), the key chords of `desktop_press_keys` with the
-//!   blocked combos and Eileen's own hotkeys ([`keys`]), typed-text redaction, the send-like
+//!   `app-categories.toml` ([`categories`]), the key chords `desktop_press_keys`
+//!   refuses, Eileen's own hotkeys among them ([`keys`]), typed-text redaction, the send-like
 //!   word list with its localized forms ([`send_like`]), per-app grants, and the per-call tier
 //!   those rules set ([`tiers`]).
 //! - Element indexing and selector identity, evidence-based re-finding, set-of-mark drawing,
@@ -19,6 +19,7 @@
 //!
 //! # Does not own
 //!
+//! - What a key chord means (`eileen_platform::chord`).
 //! - The Windows backend: UI Automation, input, capture and windows (`eileen-desktop-win`), the
 //!   permission gate (`eileen-core`), or MCP itself (`eileen-mcp`).
 //!

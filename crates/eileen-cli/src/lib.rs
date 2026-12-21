@@ -8,8 +8,10 @@
 //!
 //! - [`Cli`] and [`Command`]: every subcommand of section 3.5, passed to the owning crate's
 //!   `cli` module by [`run`].
-//! - [`wiring`]: the components `eileen run` starts, with `--replay-models` swapping the
-//!   harness for `eileen_replay::responder`.
+//! - [`wiring`]: the core's configuration and ports, the components `eileen run` starts, what
+//!   the runtime's servers need from the platform, and the harness's `SessionEndpoints` over
+//!   the runtime's session registry with the run-wide folders, with `--replay-models` swapping
+//!   the harness for `eileen_replay::responder`.
 //! - `--console`, `eileen about`'s credits and the framework of `setup` and `doctor` (WP2).
 //!
 //! # Does not own
@@ -54,7 +56,10 @@
 //!
 //! # Logs and tracing
 //!
-//! - None yet; WP2 initialises tracing for the core process here (`eileen_trace::init`).
+//! - `eileen_runtime::cli::run` starts tracing for the core process before it calls
+//!   [`wiring::wire`], so the wiring's own lines are written: `local_time.unread`,
+//!   `harness.unset` (no shim or no `claude` found, so sessions refuse to start) and
+//!   `paths.partial` (run-wide folders it could not read, by variable name and count).
 //!
 //! # Do not change without a decision record
 //!
@@ -300,8 +305,7 @@ pub fn main() -> ExitCode {
 pub fn run(cli: Cli) -> Result<(), CommandError> {
     match cli.command {
         Command::Run(args) => {
-            let components = wiring::components(&args);
-            eileen_runtime::cli::run(args, components).map_err(CommandError::from)
+            eileen_runtime::cli::run(&args, wiring::wire).map_err(CommandError::from)
         }
         Command::Say(args) => eileen_runtime::cli::say(args).map_err(CommandError::from),
         Command::Bench { what: Some(BenchCommand::Brain(args)) } => {

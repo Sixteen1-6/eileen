@@ -59,8 +59,10 @@ pub(crate) trait VoiceActivity {
     /// Forgets the audio scored so far, after a break in capture.
     fn reset(&mut self);
     /// The languages the engine handles.
+    #[expect(dead_code, reason = "the core asks for it once the engines report themselves")]
     fn languages(&self) -> LanguageSupport;
     /// The time one window takes, once measured.
+    #[expect(dead_code, reason = "the core asks for it once the engines report themselves")]
     fn measured_cost(&self) -> Option<Duration>;
 }
 
@@ -87,8 +89,10 @@ pub(crate) trait Recognizer {
     /// Drops the turn's audio unheard, after a break in capture.
     fn reset(&mut self);
     /// The languages the engine handles.
+    #[expect(dead_code, reason = "the core asks for it once the engines report themselves")]
     fn languages(&self) -> LanguageSupport;
     /// The time one window takes, once measured.
+    #[expect(dead_code, reason = "the core asks for it once the engines report themselves")]
     fn measured_cost(&self) -> Option<Duration>;
 }
 
@@ -294,7 +298,7 @@ fn count(levels: &mut [u32; LEVELS], window: &[i16; AUDIO_FRAME_SAMPLES]) {
 
 /// A window's RMS level in whole dB below full scale (32,768), rounded to the nearest, from 0
 /// to [`FLOOR_DB`].
-fn level_below_full_scale(window: &[i16; AUDIO_FRAME_SAMPLES]) -> u8 {
+pub(crate) fn level_below_full_scale(window: &[i16; AUDIO_FRAME_SAMPLES]) -> u8 {
     let energy: f64 = window.iter().map(|&sample| f64::from(sample) * f64::from(sample)).sum();
     let full_scale = f64::from(i16::MIN) * f64::from(i16::MIN);
     let mean_square = energy / (full_scale * WINDOW_LEN);
