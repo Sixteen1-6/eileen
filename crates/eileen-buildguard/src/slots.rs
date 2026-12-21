@@ -1,35 +1,53 @@
-//! The two build slots and the desktop lock: OS file locks with holder records.
+//! The build slots and the desktop lock: OS file locks with holder records.
 //!
-//! Each lock is a file under the machine root (`build-slot-0.lock`, `build-slot-1.lock`,
-//! `desktop.lock`) held with [`File::try_lock`], so the OS releases it when its holder dies.
+//! Each lock is a file under the machine root (`build-slot-0.lock` to `build-slot-3.lock`,
+//! `build-next.lock`, `desktop.lock`) held with [`File::try_lock`], so the OS releases it when
+//! its holder dies.
 //! Windows' file locks are mandatory, so nobody else could read a record written inside the
 //! locked file; the holder's record (PID, worktree, command and start time) is written beside
 //! it instead, as `<name>.holder`, and removed when the lock is released. A record whose lock
 //! is free belongs to a holder that died; `cargo xtask slots --kill-stale` removes it.
+//!
+//! How many slots a computer uses depends on it ([`crate::capacity::Capacity`]), but everything
+//! that reads them (the probes, the list, `--kill-stale`) looks at all four, so a process that
+//! sees fewer processors than the rest still sees their builds.
+//!
+//! Guards from before there were more than two know only slots 0 and 1, in other worktrees and
+//! in an installed Eileen. Beside them the names and the record format stay as they were, and
+//! exclusive work is recognised by the two slots it always took ([`exclusive_held`]). A build in
+//! slot 2 or 3 moves down at its next 10 s tick once slot 0 or 1 is free, so that two free slots
+//! go on meaning that nothing builds. Until that tick, when both lower builds ended within it,
+//! such a guard may start exclusive work beside the one that is left.
 
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
-/// One of the two build slots.
+/// One of the build slots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Slot {
     /// The slot every build tries first.
     Zero,
     /// The second slot, for heavy-build days with memory to spare.
     One,
+    /// The third slot, on a computer with memory and processors for three builds.
+    Two,
+    /// The fourth and last slot.
+    Three,
 }
 
 impl Slot {
-    /// Both slots, in the order a build tries them.
-    pub const ALL: [Self; 2] = [Self::Zero, Self::One];
+    /// Every slot, in the order a build tries them.
+    pub const ALL: [Self; 4] = [Self::Zero, Self::One, Self::Two, Self::Three];
 
-    /// 0 or 1.
+    /// 0 to 3.
     #[must_use]
     pub const fn index(self) -> u8 {
         match self {
             Self::Zero => 0,
             Self::One => 1,
+            Self::Two => 2,
+            Self::Three => 3,
         }
     }
 
@@ -37,9 +55,15 @@ impl Slot {
         match self {
             Self::Zero => "build-slot-0",
             Self::One => "build-slot-1",
+            Self::Two => "build-slot-2",
+            Self::Three => "build-slot-3",
         }
     }
 }
+
+/// The lock of the waiting command that is next in line for a slot on a roomy computer:
+/// `build-next.lock` and `build-next.holder`.
+pub const NEXT: &str = "build-next";
 
 /// The desktop lock's name: `desktop.lock` and `desktop.holder`.
 pub const DESKTOP: &str = "desktop";
@@ -184,6 +208,14 @@ pub fn slot_holder(root: &Path, slot: Slot) -> Option<Holder> {
     holder(root, slot.name())
 }
 
+/// Whether slots 0 and 1, both held, are held by one exclusive command: they have one record.
+/// Older guards take only those two for it, so a third slot that is free says nothing.
+#[must_use]
+pub fn exclusive_held(root: &Path) -> bool {
+    let zero = slot_holder(root, Slot::Zero);
+    zero.is_some() && zero == slot_holder(root, Slot::One)
+}
+
 /// One slot, as `cargo xtask slots` lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotStatus {
@@ -197,7 +229,7 @@ pub struct SlotStatus {
     pub holder_alive: Option<bool>,
 }
 
-/// Both slots and their holders.
+/// Every slot and its holder.
 pub fn list(root: &Path) -> io::Result<Vec<SlotStatus>> {
     Slot::ALL
         .iter()
@@ -209,7 +241,7 @@ pub fn list(root: &Path) -> io::Result<Vec<SlotStatus>> {
         .collect()
 }
 
-/// Whether either build slot is held now.
+/// Whether any build slot is held now.
 #[must_use]
 pub fn any_slot_held(root: &Path) -> bool {
     Slot::ALL.iter().any(|slot| is_held(root, slot.name()).unwrap_or(false))
