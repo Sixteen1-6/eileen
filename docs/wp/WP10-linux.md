@@ -1034,8 +1034,9 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   a probe made at each call or one memory reading shared, and `start` under another root).
   It advances BUILD.md 6.12
   acceptance 3 as far as the root's Linux arm: #457's refresh onto #634's `wire` is to call
-  `shell_config()`, and the probes and the memory reading wait for `wp2/s1-live`'s loopback
-  server, memory sampler and machine profile, which #634 does not compose yet.
+  `shell_config()`, `path_probe()` is for the loopback endpoint and dispatcher that #641 composes
+  with no path probe off Windows, and the machine probe and the memory reading wait for
+  `wp2/s1-live`'s memory sampler and machine profile, which `main` does not compose yet.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
