@@ -1127,6 +1127,16 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   device-rule finding for the owner point to it, as do LINUX.md sections 3 and 7. It builds nothing, and
   advances BUILD.md 6.12 acceptance 3, mute and the tray, only to a question the owner can answer
   yes or no: unmute on Linux waits for the answer.
+- `wp10/fix-shell-activity-barrier` (fix): four checks of `shell_activity` that fired an idle
+  watch and pressed the dictation key at once take the firing's `PhysicalActivity` first, and the
+  key's next edge, with no activity before it, shows that the firing sent one (Surprises). The
+  key's edge had reached the sink first in push run 50694903805 on `main`, failing `logic-linux`.
+  With the follower made to wait 50 ms before it sends the activity, the old checks failed as
+  that run did
+  (`eileen-shell-linux::it::shell_activity::a_restarted_idle_monitor_gets_a_new_watch` and two
+  more) and the new ones pass; with a second activity sent for a firing, each new check fails.
+  Test code alone. It advances BUILD.md 6.12 acceptance 1, the pull request lane's Linux checks
+  passing.
 - `wp10/shell-mute-through-core` (feature, built on `wp10/shell-follows-mute`, above): the mute
   hotkey and the tray's mute item tested against the real core. The integration tests run
   `eileen-runtime`'s driver around `eileen-core`'s core, with stand-in ports that panic when
@@ -1150,6 +1160,30 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   did in `wp10/session-runtime-dir-fallback`. It advances BUILD.md 6.12 acceptance 3, mute and
   the tray, with the real core as evidence for point 34's `follow_hud` route; `eileen run`
   shows the mute on the tray only once #457 sets `follow_hud`.
+- `wp10/run-hook-admission` (feature, built on `wp10/shell-mute-through-core`, above): the
+  hooks' loopback endpoint of `eileen run` tested on Linux with its real caller check. The
+  integration tests make `eileen-runtime`'s `Loopback` as the run's servers make it since #641
+  (`OsCallers` over the run's `Jobs`, tokens from `OsRandom`, `NoProbe`), run it as a component
+  under a context of the test's own, and start this test binary again through
+  `eileen_supervisor::spawn`, from an empty environment, as the client that posts a worker's
+  `Stop` hook. From inside its session's job the hook is acknowledged and reaches the core as one
+  `Input::Hook` naming the session
+  (`eileen-shell-linux::it::run_admission::a_hook_from_inside_its_sessions_job_reaches_the_core`);
+  from no job
+  (`eileen-shell-linux::it::run_admission::the_same_hook_from_outside_every_job_is_refused`) and
+  from another session's job with this session's token
+  (`eileen-shell-linux::it::run_admission::the_hook_from_another_sessions_job_with_this_sessions_token_is_refused`)
+  it is refused with 403, with its head alone and whole, and nothing reaches the core. Each
+  failed when its part broke: with `hook_caller` admitting any process both refusals failed, the
+  head alone waiting for a body and the whole hook taken; with it admitting any process in any
+  job the other session's client was taken; and with the client entered in the registry under no
+  key the session's own hook was refused. The hook is a `Stop`, since a `PostToolUse` reaches no
+  core. No dependency is added: `eileen-runtime` and `eileen-supervisor` joined the crate's
+  Linux dev-dependencies in `wp10/shell-mute-through-core` and
+  `wp10/session-runtime-dir-fallback`, and their comments name the new test. It advances BUILD.md
+  6.12 acceptance 3, one Claude job: every worker hook on Linux must pass this check, and where
+  the claude CLI's own hook connections come from is still to be measured (Measured, and not yet
+  verified).
 - `wp10/session-run-start-stop` (feature, built on `wp10/shell-mute-through-core`, above):
   `eileen run` started with the Linux shell and the runtime's servers, and stopped at SIGINT. A
   helper, the test binary run again through `eileen-supervisor`'s `spawn` from an environment of
@@ -2312,7 +2346,8 @@ below).
     `tests::callers::linux`, `tests::jobs::linux` and the `ipc::linux` modules' unit tests); and
     the shell's component for `eileen run`, which shows toasts, tested as the runtime drives it
     against a fake notification server (#455, six of `eileen-shell-linux::it::shell_component`'s
-    ten tests; its four others are its mutes, under Advanced by). The `AudioEndpoints` suite
+    fourteen tests; its eight others are its mutes and the tray's following of them, under
+    Advanced by). The `AudioEndpoints` suite
     checks `register_audio_thread` too, since #527 merged on 2026-12-18 as 1b7e926
     (`eileen-audio-linux::it::conformance::linux`, ten tests, in `main`'s run 50312908705 at
     31dca73). Since 2026-12-20 the owner's speech process on its stand-in, the core's speech
@@ -2321,7 +2356,11 @@ below).
     (`eileen-speech::it::core::the_speech_process_hears_and_speaks_for_the_core_that_started_it`,
     `eileen-runtime::speech::tests::os::a_real_speech_process_connects_and_is_followed_to_its_end`
     and `eileen-shim::it::core::the_shim_connects_its_session_to_the_core`, in `main`'s run
-    50681040075 at 9c12b35). And measured on this WSL2 machine with the claude CLI 2.1.353
+    50681040075 at 9c12b35). Since `wp10/run-hook-admission`, the hooks' loopback endpoint as
+    `eileen run`'s servers make it (#641), with its real caller check, takes a worker's hook
+    only from a process in that session's job, for a client the test starts in that job, in
+    another session's or in none (three tests of `eileen-shell-linux::it::run_admission`, in
+    `logic-linux`). And measured on this WSL2 machine with the claude CLI 2.1.353
     (`wp10/measure-cli-mcp-session`): the CLI starts the shim as its own child, in its process
     group and session, so the dispatcher's session check (`shim_caller` in
     `crates/eileen-runtime/src/dispatch.rs`) can admit a Linux session's shim (Measured, and
@@ -3071,10 +3110,14 @@ job take on Ubuntu (acceptance 3), on `main` at 242712c (`wp10/record-harness-fi
 more, each with what it asks of whom and what holds until then. A claim marked [inferred] rests
 on how a real desktop behaves and stays so until measured there (Measured, and not yet verified).
 Points 21 to 27, above, are #515's, and point 28, above, is #522's
-(`wp10/audio-server-proposal`). One more thing is no gap yet: `OsCallers`, the loopback
-server's caller check (`crates/eileen-runtime/src/loopback/server.rs:147`), is composed nowhere
-and no test runs it on any OS, so once WP2 composes it a Linux test of it in `eileen-runtime` can
-follow as a WP10 amendment.
+(`wp10/audio-server-proposal`). One more thing was no gap: `OsCallers`, the loopback server's
+caller check (`crates/eileen-runtime/src/loopback/server.rs:147`), which no test ran on any OS.
+`eileen run`'s servers compose it since #641, and since `wp10/run-hook-admission` a Linux test
+runs it as they make it (`eileen-shell-linux::it::run_admission`), in WP10's crate, whose tests
+take both `eileen-runtime` and `eileen-supervisor`, so no amendment of `eileen-runtime` is needed.
+For WP2: `OsCallers`' own doc (`server.rs:143-145`) still says "Off Windows every check is
+`Unsupported`, so no hook is taken there until WP10", which since #463 holds only
+off Windows and Linux; it could read "Off Windows and Linux".
 
 29. **The sessions' folders stay out of the runtime folder** (WP2, WP3). The harness writes what
     it keeps of section 2.15's `run/` under `<data_dir>/run`: each session's folder with its
@@ -3630,6 +3673,18 @@ For WP1 and WP2, from the shell component's claim of `Hud` (`wp10/shell-follows-
   (the kernel's ext4 documentation, read on 2026-12-21). Since `wp10/fix-loaded-runner-flakes`
   each call of the two hung-daemon tests has 3 s, and the overflow test opens its two files for
   writing and closes them, with no truncation or write.
+- A press of the dictation key does not order an idle watch's firing before it. `shell_activity`'s
+  module doc called a key press after a firing the barrier that shows how many activities the
+  firing sent, and four of its checks fired a watch and pressed the key at once. In push run
+  50694903805 on `main` at 8b541a8c on 2026-12-20, the required `logic-linux` job failed
+  `shell_activity::a_restarted_idle_monitor_gets_a_new_watch` at `shell_activity.rs:287`, where
+  the sink took the key's `Down` with no `PhysicalActivity` before it. Both reach the sink through
+  one channel in the order they were sent, but different tasks send them, each from a signal on a
+  connection of its own: the watch's follower sends the activity at `WatchFired`, the shortcuts
+  holder the edge at the portal's `Activated`. The fake monitor also reports a watch added before
+  zbus sends its reply, so the follower can still be waiting for that reply when the test fires,
+  with the firing queued behind it. Since `wp10/fix-shell-activity-barrier` each of those checks
+  waits for the firing's activity before it presses the key.
 
 ## Decisions to record
 

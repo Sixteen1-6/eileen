@@ -1,10 +1,18 @@
-use eileen_contracts::harness::EnvPolicy;
-use eileen_contracts::ids::SessionId;
-use eileen_contracts::jobs::{Route, Toolset};
+use std::sync::{Arc, Mutex};
 
-use super::{BOUNDARY, PROMPT, brain_session, brain_spec, prompt};
-use crate::BrainModel;
+use eileen_contracts::core_io::{Input, ShimRole};
+use eileen_contracts::harness::{BrainEvent, BrainSlot, EnvPolicy, HookEndpoint, ShimEndpoint};
+use eileen_contracts::ids::{Envelope, SessionId, WorkerSessionId};
+use eileen_contracts::jobs::{Route, Toolset};
+use eileen_contracts::ports::{Backpressure, InputSink};
+use eileen_trace::Redactor;
+use tokio::sync::{mpsc, watch};
+
+use super::{
+    BOUNDARY, ModelIds, Out, PROMPT, Process, Shared, brain_session, brain_spec, prompt, run,
+};
 use crate::session::{is_brain, shim_role};
+use crate::{BrainModel, EndpointError, HarnessConfig, SessionEndpoints, SessionGrounds};
 
 fn model() -> BrainModel {
     BrainModel { route: Route::Claude, model: "claude-haiku-5-5".to_owned() }
@@ -28,7 +36,7 @@ fn the_spec_is_a_brain_with_the_allowlist_in_its_own_scratch_folder() {
     let spec = brain_spec(session, &model(), "");
     assert!(is_brain(&spec), "the brain toolset");
     assert_eq!(spec.toolsets, [Toolset::Brain, Toolset::Act], "and act, nothing else");
-    assert_eq!(shim_role(&spec), eileen_contracts::core_io::ShimRole::Brain, "its shim's role");
+    assert_eq!(shim_role(&spec), ShimRole::Brain, "its shim's role");
     assert_eq!(spec.env, EnvPolicy::ConstructedAllowlist, "no user environment");
     assert_eq!(spec.cwd, format!("run/{session}/cwd"), "a folder of its own");
     assert_eq!(spec.model, "claude-haiku-5-5", "the resolved id");
@@ -56,4 +64,71 @@ fn the_prompt_is_short_and_plain() {
     }
     assert!(!PROMPT.contains(['\u{2013}', '\u{2014}']), "no dashes");
     assert!(!PROMPT.contains(BOUNDARY), "the boundary is added per spawn");
+}
+
+/// Keeps what the harness tells the core.
+#[derive(Default)]
+struct Told(Mutex<Vec<Input>>);
+
+impl InputSink for Told {
+    fn send(&self, input: Envelope<Input>) -> Result<(), Backpressure> {
+        self.0.lock().unwrap().push(input.body);
+        Ok(())
+    }
+}
+
+/// Opens nothing: these processes end before they need an endpoint.
+struct Closed;
+
+impl SessionEndpoints for Closed {
+    fn open(
+        &self,
+        session: WorkerSessionId,
+        _role: ShimRole,
+        _grounds: &SessionGrounds,
+    ) -> Result<(HookEndpoint, ShimEndpoint), EndpointError> {
+        panic!("{session} opened")
+    }
+
+    fn close(&self, session: WorkerSessionId) {
+        panic!("{session} closed")
+    }
+}
+
+/// Runs a process whose route has no driver, so it ends at once, and gives what the core was
+/// told. `slot` does what the component does to the slot's stop flag first.
+async fn told(slot: impl FnOnce(watch::Sender<bool>) -> Option<watch::Sender<bool>>) -> Vec<Input> {
+    let session = SessionId::from_parts(1_700_000_000_000, 41);
+    let cfg = HarnessConfig::default();
+    let told = Arc::new(Told::default());
+    let inputs: Arc<dyn InputSink> = Arc::<Told>::clone(&told);
+    let shared = Shared {
+        ids: Arc::new(ModelIds::new(&cfg)),
+        cfg,
+        endpoints: Arc::new(Closed),
+        redactor: Arc::new(Redactor::new()),
+        out: Out { inputs },
+        session,
+    };
+    let model = BrainModel { route: Route::Codex, model: "gpt".to_owned() };
+    let (_commands, commands) = mpsc::channel(1);
+    let (stop, stopped) = watch::channel(false);
+    let (_which, which) = watch::channel(BrainSlot::Primary);
+    let spec = brain_spec(brain_session(session, 1), &model, "");
+    let _held = slot(stop);
+    run(shared, Process { instance: 1, spec, model, commands, stop: stopped, which }).await;
+    std::mem::take(&mut *told.0.lock().unwrap())
+}
+
+#[tokio::test]
+async fn a_process_that_ends_as_the_component_stops_tells_the_core_nothing() {
+    let is_exit =
+        |inputs: &[Input]| matches!(inputs, [Input::Brain(BrainEvent::Exited { instance: 1, .. })]);
+    assert!(is_exit(&told(Some).await), "its slot is still held");
+    let retired = told(|stop| {
+        stop.send_replace(true);
+        None
+    });
+    assert!(is_exit(&retired.await), "the core stopped it, and its slot has gone");
+    assert!(told(|_stop| None).await.is_empty(), "the component let go of the slot");
 }

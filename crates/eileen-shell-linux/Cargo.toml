@@ -42,14 +42,16 @@ eileen-dbus-linux = { workspace = true, features = ["private-bus"] }
 # on too (tests/it/conformance/fake.rs).
 eileen-platform = { workspace = true, features = ["fake"] }
 # The driver that runs that core with the shell component and the tests' own components, as
-# `eileen run` does (tests/it/core_mute.rs), and `eileen run` itself, its `cli::run` and servers,
-# in the helpers of tests/it/run_stop.rs and tests/session/linux_session/run.rs.
+# `eileen run` does (tests/it/core_mute.rs), the run's hooks endpoint with its session registry
+# (tests/it/run_admission.rs), and `eileen run` itself, its `cli::run` and servers, in the helpers
+# of tests/it/run_stop.rs and tests/session/linux_session/run.rs.
 eileen-runtime.workspace = true
 # The desktop lane's test of where the core's sockets are found
 # (tests/session/linux_session/runtime_dir.rs): the `ipc` module's server and client, run in this
 # test binary started again through `spawn`, from an environment of the test's own, since a test
 # may not unset a variable of its own process; the helpers that run `eileen run` start so too
-# (tests/common/eileen_run.rs).
+# (tests/common/eileen_run.rs); and the run's job registry, which the hooks endpoint's client,
+# started the same way, enters (tests/it/run_admission.rs).
 eileen-supervisor.workspace = true
 # The capture layer, to see what the probe logs.
 eileen-trace = { workspace = true, features = ["testing"] }
