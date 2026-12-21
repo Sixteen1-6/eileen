@@ -188,4 +188,4 @@ impl<N: Network> VoiceActivity for Silero<N> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
