@@ -324,11 +324,15 @@ mod tests {
     /// The words a desktop reads from the `Exec` line of the entry `text`: the file parsed, the
     /// value's string escapes resolved, and the value split by `exec_args`, from which
     /// `eileen-apps-linux`'s launcher starts an app. A string escape the specification does not
-    /// define is refused too, since `unescape` keeps one as written and would not show it.
+    /// define is refused too, since `unescape` keeps one as written and would not show it, and so
+    /// is a raw tab or carriage return, which `parse` keeps but the specification escapes.
     fn read_back(text: &str) -> Result<Vec<ExecArg>, &'static str> {
         let file = keyfile::parse(text).ok_or("not a desktop entry")?;
         let lines = file.group("Desktop Entry").ok_or("no Desktop Entry group")?;
         let exec = lines.iter().find(|line| line.key == "Exec").ok_or("no Exec line")?;
+        if exec.raw.contains(['\t', '\r']) {
+            return Err("a tab or carriage return not escaped");
+        }
         let mut chars = exec.raw.chars();
         while let Some(c) = chars.next() {
             if c == '\\' && !matches!(chars.next(), Some('s' | 'n' | 't' | 'r' | '\\')) {
