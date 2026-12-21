@@ -1,4 +1,10 @@
-//! Integration tests of the speech process's pipe protocol, without models or audio devices.
+//! Integration tests of the speech process, without models or audio devices: its pipe protocol,
+//! and the binary end to end.
 
 #[cfg(test)]
+#[cfg(any(windows, target_os = "linux"))]
+mod core;
+#[cfg(test)]
 mod fuzz_corpus;
+#[cfg(test)]
+mod process;

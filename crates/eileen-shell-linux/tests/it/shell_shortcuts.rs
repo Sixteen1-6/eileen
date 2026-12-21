@@ -10,8 +10,10 @@ use eileen_contracts::core_io::KeyEdge;
 use eileen_contracts::ids::Untrusted;
 use eileen_dbus_linux::testing::PrivateBus;
 use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE, Names, owner_changes};
+use eileen_platform::chord::ChordError;
 use eileen_platform::{PlatformError, ShellHost, ShellInputEvent, VirtualKey};
 use eileen_shell_linux::{BoundHotkey, DbusError, LinuxShell, LinuxShellEvent, ShortcutId};
+use eileen_stdx::clock::ManualClock;
 use tokio::sync::mpsc;
 use zbus::OwnedObjectPath;
 use zbus::fdo::RequestNameFlags;
@@ -25,7 +27,8 @@ use crate::shortcuts::{
 };
 
 /// A sink for the shell's events, and what it receives.
-fn events_sink() -> (Arc<dyn Fn(LinuxShellEvent) + Send + Sync>, mpsc::Receiver<LinuxShellEvent>) {
+pub(super) fn events_sink()
+-> (Arc<dyn Fn(LinuxShellEvent) + Send + Sync>, mpsc::Receiver<LinuxShellEvent>) {
     let (events, received) = mpsc::channel(64);
     let sink = move |event| {
         let _ignored = events.try_send(event);
@@ -34,7 +37,7 @@ fn events_sink() -> (Arc<dyn Fn(LinuxShellEvent) + Send + Sync>, mpsc::Receiver<
 }
 
 /// The next bind the fake reports that lists `count` shortcuts, passing over its other reports.
-fn bind_of(reports: &mut mpsc::Receiver<Report>, count: usize) -> Bind {
+pub(super) fn bind_of(reports: &mut mpsc::Receiver<Report>, count: usize) -> Bind {
     loop {
         if let Report::Bound(bind) = reports.blocking_recv().unwrap()
             && bind.shortcuts.len() == count
@@ -99,7 +102,10 @@ fn hotkeys_and_the_dictation_key_are_bound_together_and_report_presses() {
 }
 
 /// The next `count` hotkey presses `events` reports, passing over the desktop's answers.
-fn presses(events: &mut mpsc::Receiver<LinuxShellEvent>, count: usize) -> Vec<LinuxShellEvent> {
+pub(super) fn presses(
+    events: &mut mpsc::Receiver<LinuxShellEvent>,
+    count: usize,
+) -> Vec<LinuxShellEvent> {
     let mut presses = Vec::new();
     while presses.len() < count {
         let event = events.blocking_recv().unwrap();
@@ -136,7 +142,9 @@ fn a_held_key_is_one_press_and_one_release_though_the_desktop_repeats_it() {
     let (fake, mut reports) = FakeShortcuts::new(Modes::GRANT);
     let portal = fakes.shortcuts(&bus, fake);
     let (sink, mut events) = events_sink();
-    let shell = shell_on(&bus, DEFAULT_DEADLINE).with_events(sink);
+    // A clock that stays still, so that each repeat comes within the gap however slow the run.
+    let still = Arc::new(ManualClock::default());
+    let shell = shell_on(&bus, DEFAULT_DEADLINE).with_events(sink).with_clock(still);
     shell.register_hotkey("ctrl+alt+m", 1).unwrap();
     shell.register_hotkey("ctrl+alt+shift+b", 2).unwrap();
     let (edges, mut input) = mpsc::channel(8);
@@ -716,17 +724,22 @@ fn a_chord_the_portal_cannot_name_is_invalid() {
     let (fake, mut reports) = FakeShortcuts::new(Modes::GRANT);
     let _portal = fakes.shortcuts(&bus, fake);
     let shell = shell_on(&bus, DEFAULT_DEADLINE);
-    let detail = "a key no trigger can name".to_owned();
+    let invalid = |detail: String| Err(PlatformError::Invalid { what: "hotkey chord", detail });
     assert_eq!(
         shell.register_hotkey("ctrl+hyper+m", 1),
-        Err(PlatformError::Invalid { what: "hotkey chord", detail }),
-        "no keysym is called hyper"
+        invalid(ChordError::UnknownKey.to_string()),
+        "the chord grammar names no key hyper"
+    );
+    assert_eq!(
+        shell.register_hotkey("shift+a", 3),
+        invalid("a hotkey must hold ctrl, alt or super, or shift with a function key".to_owned()),
+        "a typing key with Shift alone, which every app would lose"
     );
     shell.register_hotkey("ctrl+alt+m", 2).unwrap();
     assert_eq!(
         ids(&bind_of(&mut reports, 1)),
         ["hotkey-2"],
-        "the first bind holds the valid chord alone: the other never reached the holder"
+        "the first bind holds the valid chord alone: the others never reached the holder"
     );
 }
 
