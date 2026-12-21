@@ -13,9 +13,12 @@
 //!   ends the run the same way, and its name is the error.
 //! - **Panics.** A panic in the core's step is caught, so the runtime still stops within its
 //!   deadline and the trace guard still writes the last lines; the run then fails.
-//! - **Flags not built yet.** `--audio-source`, `--audio-sink`, `--stub-harness`, `--muted`,
-//!   `--replay-models`, `--console` and `--test-harness` say they are not built rather than
-//!   being ignored.
+//! - **Flags.** `--muted` resumes the core from a snapshot that holds only the mute: its first
+//!   step turns capture off before it starts the speech process, so nothing the microphone gave
+//!   until then is ever heard. `--console` runs the view of [`view`]. The composition root reads
+//!   the flags that put a test's part in place of a real one (`--audio-source`, `--audio-sink`,
+//!   `--stub-speech` and `--stub-harness`). `--replay-models` and `--test-harness` say they are
+//!   not built yet rather than being ignored.
 //!
 //! Prior art read: Vector's `src/app.rs` (commit d34b1fc3b6, MPL-2.0; nothing taken), which
 //! prepares the process (options, tracing, configuration), starts its topology, waits on the
@@ -27,6 +30,7 @@
 //! [`Limits::stop_within`]: crate::driver::Limits
 
 use std::future::Future;
+use std::io;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::pin::pin;
@@ -35,6 +39,7 @@ use std::time::Duration;
 
 use eileen_contracts::ids::SessionId;
 use eileen_contracts::ports::Component;
+use eileen_contracts::record::CoreSnapshotV1;
 use eileen_core::{CoreConfig, CorePorts};
 use eileen_stdx::clock::{Clock, SystemClock};
 use eileen_stdx::rng::CoreRng;
@@ -130,9 +135,11 @@ pub fn run(
         jobs: &jobs,
     };
     let entered = runtime.enter();
-    let Wired { config, ports, components } = wire(args, &root)?;
+    let Wired { config, ports, mut components } = wire(args, &root)?;
+    let view = if args.console { Some(view::start(&mut components, io::stdout())?) } else { None };
     drop(entered);
-    let setup = Setup { data_dir, session, clock, rng, snapshot: None, limits: Limits::DEFAULT };
+    let snapshot = resumed(args);
+    let setup = Setup { data_dir, session, clock, rng, snapshot, limits: Limits::DEFAULT };
     let shutdown = Shutdown::new();
     // A panic in the core's step unwinds out of `block_on`. It is caught so the runtime still
     // stops within its deadline and the trace guard still writes the last lines, which a plain
@@ -144,6 +151,9 @@ pub fn run(
             ctrl_c,
         ))
     }));
+    if let Some(view) = view {
+        runtime.block_on(view.finish());
+    }
     // A blocking task cannot be cancelled, so the runtime waits a bounded time for any still
     // running. The trace guard outlives it, so the components' last lines are written.
     runtime.shutdown_timeout(RUNTIME_STOP_WITHIN);
@@ -196,20 +206,20 @@ async fn ctrl_c() {
 /// Refuses a flag of `eileen run` whose part is not built yet, rather than ignoring it.
 fn not_built_flag(args: &RunArgs) -> Result<(), CliError> {
     let unbuilt = [
-        (args.audio_source.is_some(), "eileen run --audio-source"),
-        (args.audio_sink.is_some(), "eileen run --audio-sink"),
-        (args.stub_harness.is_some(), "eileen run --stub-harness"),
-        // The core starts unmuted until a run can start from a snapshot that says muted.
-        (args.muted, "eileen run --muted"),
         // The responder accepts the brain's effects and reads no recording yet.
         (args.replay_models.is_some(), "eileen run --replay-models"),
-        (args.console, "eileen run --console"),
         (args.test_harness, "eileen run --test-harness"),
     ];
     match unbuilt.into_iter().find(|(set, _)| *set) {
         Some((_, command)) => Err(CliError::NotBuilt { command }),
         None => Ok(()),
     }
+}
+
+/// What the core resumes from: nothing yet but the mute `--muted` asks for, until the store keeps
+/// checkpoints (section 3.3.16).
+fn resumed(args: &RunArgs) -> Option<CoreSnapshotV1> {
+    args.muted.then(|| CoreSnapshotV1 { v: 1, muted: true, ..CoreSnapshotV1::default() })
 }
 
 /// Where the core's log files go (section 2.13).
@@ -244,6 +254,7 @@ impl From<RunError> for CliError {
 
 pub(crate) mod servers;
 pub(crate) mod speech;
+mod view;
 
 #[cfg(test)]
 mod tests;

@@ -70,6 +70,17 @@ async fn eileen_run_says_why_it_cannot_start() {
     assert!(!stderr.contains("not-a-folder"), "the path stays out of the message: {stderr}");
 }
 
+#[tokio::test]
+async fn a_flag_with_a_missing_file_ends_the_run_at_its_start() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("run-without-its-file");
+    let run = ["run", "--data-dir", root.to_str().unwrap(), "--audio-source", "wav:not-there.wav"];
+    let (success, _, stderr) = run_in(&run, &root).await;
+    assert!(!success, "a run without its recording exits with a failure");
+    let expected = "Eileen could not start: --audio-source: its file cannot be read";
+    assert!(stderr.contains(expected), "it said: {stderr}");
+    assert!(!stderr.contains("not-there"), "the path stays out of the message: {stderr}");
+}
+
 const NEWEST: &str = "inc_01K82Q8V7T0J4X3M2N8A5B6C7D";
 const OLDER: &str = "inc_01K82Q9V7T0J4X3M2N8A5B6C7D";
 

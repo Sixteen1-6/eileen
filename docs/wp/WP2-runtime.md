@@ -915,7 +915,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   still stops within 2 s and the last log lines are written. `--audio-source`, `--audio-sink`,
   `--stub-harness`, `--console`, `--test-harness`, `--muted` (the core starts unmuted until a
   run can start from a snapshot) and `--replay-models` (the responder reads no recording yet)
-  now say they are not built rather than being ignored. If the OS will not deliver Ctrl+C,
+  now say they are not built rather than being ignored (`wp2/run-flags` builds all but
+  `--test-harness` and `--replay-models`). If the OS will not deliver Ctrl+C,
   `signal.unheard` says so. Not handled yet: Windows' console close, log off and shut down
   events, which end the process without the driver's stop. Prior
   art read: Vector's `src/app.rs` (commit d34b1fc3b6), which prepares the process, starts its
@@ -1117,6 +1118,54 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `cli::run::speech::speech` itself: `speech::tests::os` proves the same path with a `Setup` of
     its own, so a launch given another `Jobs` or pipe name here would pass today's tests. The
     machine link's channels (section 6.6).
+- `wp2/run-flags` (feature, a part of W1 order item 13, after `wp2/run-origins` and
+  `wp2/run-speech`): `eileen run` takes the flags a conversation with no sound card, no models and
+  no account needs, which it refused before. `eileen-cli`'s `wiring::routes` reads them all before
+  a port or a pipe is made: `--audio-source wav:<file>` and `--audio-sink capture:<file>` are the
+  two ends of the audio component (`WavSource`, `CaptureSink`), `--stub-speech <file>` gives the
+  speech process its transcripts, and `--stub-harness <script>` starts `eileen-stub-harness` in
+  place of `claude`. `--console` adds the bus and prints its events with `Console::follow`, and
+  `--muted` resumes the core from a snapshot that holds only the mute. `--replay-models` and
+  `--test-harness` still say they are not built.
+  - **The transcript stub's flag.** Section 3.5 names none, so this adds one, spelled like
+    `--stub-harness`. The other ways were an environment variable, which a normal run could pick
+    up by accident, and words inside the recording's own file, which no player or editor would
+    show. BUILD.md needs an amendment: in section 3.5 the flag, that it needs `--audio-source` and
+    `--data-dir`, and that `--stub-harness` needs `--data-dir`; in section 6.6 the file, plain
+    UTF-8 with one turn a line; in section 4.7 that `eileen run` chooses the stub too.
+  - **Never by accident.** Only the command line opens a route. A stub needs a data folder named
+    for the run, so no scripted conversation lands among the user's; scripted words need a
+    recording, since beside a live microphone any noise would speak the next line; and the stub
+    of `claude` stands only in a build folder. Each route in use is one `test.route` warning.
+  - **Nothing weaker.** The speech stub is the same `eileen-speech` behind the same pipe, token
+    and caller checks. `eileen-harness` does not know the stub exists: it gets another executable,
+    and the endpoints given to it put the script in each session's scratch folder, where the stub
+    looks for one, since a brain's environment is an allowlist that drops the stub's variable.
+    The stub has no version, so no model id it answers with is kept for a later run.
+  - **Read** (ideas only; no code was copied): Pipecat (commit f5ebf3e39d:
+    `src/pipecat/evals/suite.py` and `transport.py`, `src/pipecat/runner/run.py`), LiveKit Agents
+    (commit 8be63d8b8f: `tests/fake_session.py`, `fake_stt.py` and `fake_io.py`), Home Assistant
+    (commit e9d82199c0: `homeassistant/components/assist_pipeline/run.py` and its tests'
+    `conftest.py`) and Zed (commit 424843ec7f: `crates/language_model/src/registry.rs`,
+    `crates/zed_env_vars` and `crates/zed/src/visual_test_runner.rs`).
+  - **Taken.** Pipecat's evaluations start the real bot as a process, check every file before
+    they start any, and stop it within a bound; Zed's fake model is not in the shipped program,
+    and its visual tests never touch the user's data.
+  - **Better here.** Pipecat's development server keeps its evaluation route open to any
+    connection, and Zed's variable for a run without saved data works in released builds: here a
+    route opens only for the run whose command line names it. LiveKit's and Home Assistant's
+    fakes replace the speech parts inside the test's own process: here the recording passes the
+    real audio component, pipe and speech process. Home Assistant's recording queue has no
+    bound and its writer is given up after 5 s: here the capture has a maximum and is complete
+    when the run ends.
+  - **Tests.** `wiring::routes::tests` (five), `wiring::routes::stub::tests` (four),
+    `wiring::speech::tests::a_recording_reaches_the_speech_process_and_its_voice_the_capture`,
+    `it::commands::a_stub_needs_a_data_folder_of_its_own_and_scripted_words_a_recording`,
+    `it::process::a_flag_with_a_missing_file_ends_the_run_at_its_start` and
+    `it::run::a_run_started_muted_first_tells_the_microphone_to_stop` in `eileen-cli`;
+    `cli::run::view::tests` (three), `cli::run::tests` and
+    `cli::run::speech::tests::the_speech_process_is_given_a_stub_only_when_the_run_names_one` in
+    `eileen-runtime`.
 
 ## Surprises
 
