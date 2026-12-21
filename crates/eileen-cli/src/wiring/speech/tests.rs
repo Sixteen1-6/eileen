@@ -6,17 +6,20 @@ use std::io;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::task::Poll;
 use std::time::Duration;
 
-use eileen_audio::{AcceptError, ConnectionError, ConnectionId, SpeechConnection, SpeechTransport};
+use eileen_audio::{
+    AcceptError, CaptureSink, ConnectionError, ConnectionId, Pace, SpeechConnection,
+    SpeechTransport, StreamFormat, WavClip, WavSource,
+};
 use eileen_contracts::connectors::{SidecarCmd, SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{Effect, EffectFamily, Input};
 use eileen_contracts::harness::SessionToken;
-use eileen_contracts::ids::{Envelope, MonoTime, SessionId, TraceCtx, WallTime};
+use eileen_contracts::ids::{Envelope, MonoTime, SessionId, SpeakId, TraceCtx, WallTime};
 use eileen_contracts::ports::{Backpressure, ComponentCtx, EffectSource, InputSink};
-use eileen_contracts::speech::{Frame, FrameBody, FrameReader, SpeechHelloFrame};
+use eileen_contracts::speech::{Frame, FrameBody, FrameReader, PcmHeader, SpeechHelloFrame};
 use eileen_rt::channel::{self, Receiver, Sender};
 use eileen_runtime::Component;
 use eileen_runtime::driver::Shutdown;
@@ -31,6 +34,7 @@ use tokio::time::{Instant, timeout};
 
 use super::Speech;
 use crate::wiring;
+use crate::wiring::routes::Sound;
 
 const SPEECH: &str = r"C:\eileen\eileen-speech.exe";
 
@@ -253,7 +257,7 @@ async fn an_accept_ends_with_the_run_and_none_begins_after_it() {
 #[tokio::test(start_paused = true)]
 async fn a_run_s_audio_talks_to_the_process_its_sidecars_started() {
     let (speech, mut rig) = rig();
-    for component in wiring::components(eileen_harness::unwired(), speech) {
+    for component in wiring::components(eileen_harness::unwired(), speech, Sound::default()) {
         let claims = component.accepts();
         // The others read the machine, or have no part in this.
         if claims.contains(&EffectFamily::Sidecar) || claims.contains(&EffectFamily::Speech) {
@@ -272,4 +276,52 @@ async fn a_run_s_audio_talks_to_the_process_its_sidecars_started() {
     speech.write_all(&Frame::new(FrameBody::Pong).encode().unwrap()).await.unwrap();
     assert!(matches!(rig.heard().await, SidecarEvent::Ready { .. }), "first");
     assert!(matches!(rig.heard().await, SidecarEvent::Heartbeat), "then alive");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_recording_reaches_the_speech_process_and_its_voice_the_capture() {
+    const LOUD: i16 = 8_000;
+    let mono = |sample_rate_hz| StreamFormat { sample_rate_hz, channels: 1 };
+    let file = std::env::temp_dir().join(format!("eileen-says-{}.wav", std::process::id()));
+    let recording = WavClip::new(mono(16_000), vec![0.25; 16_000]).unwrap();
+    let sound = Sound {
+        capture: Some(Arc::new(Mutex::new(WavSource::new(recording, Pace::RealTime).unwrap()))),
+        playback: Some(Arc::new(Mutex::new(
+            CaptureSink::create(&file, mono(48_000), Pace::RealTime).unwrap(),
+        ))),
+    };
+    let (speech, mut rig) = rig();
+    for component in wiring::components(eileen_harness::unwired(), speech, sound) {
+        if ["audio", "sidecars"].contains(&component.name()) {
+            rig.run(component);
+        }
+    }
+
+    let mut speech = rig.connect(&[]).await;
+    let mut frames = FrameReader::for_speech();
+    let mut read = vec![0; 16 * 1024];
+    let mut heard = false;
+    while !heard {
+        let came = timeout(PATIENCE, speech.read(&mut read)).await.expect("nothing was heard");
+        let mut bytes = &read[..came.unwrap()];
+        while !bytes.is_empty() {
+            let (used, frame) = frames.feed(bytes).unwrap();
+            bytes = &bytes[used..];
+            let Some(FrameBody::Audio(window)) = frame.map(|frame| frame.body) else { continue };
+            heard |= window.iter().all(|sample| (8_100..8_300).contains(sample));
+        }
+    }
+
+    let header = PcmHeader { speak: SpeakId::from_parts(1, 1), clause: 0, sample_rate: 24_000 };
+    let voice = Frame::new(FrameBody::Pcm { header, samples: vec![LOUD; 2_400] });
+    speech.write_all(&voice.encode().unwrap()).await.unwrap();
+    // The voice is a tenth of a second long, and the paused clock runs on to its end.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    rig.shutdown.trigger();
+    rig.effects.clear();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let says = WavClip::read(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    let voiced = says.samples().iter().filter(|sample| **sample > 0.2).count();
+    assert!((4_500..=4_900).contains(&voiced), "a tenth of a second at 48 kHz: {voiced}");
 }
