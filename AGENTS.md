@@ -15,6 +15,7 @@ and models run through each vendor's own signed-in CLI. Every coding tool reads 
 
 ## Read first
 
+- [docs/CONTEXT.md](docs/CONTEXT.md): where Eileen stands; its end says how to keep it so.
 - [ARCHITECTURE.md](ARCHITECTURE.md): the map, the processes, the invariants and the boundaries.
 - [docs/OWNER-DIRECTION.md](docs/OWNER-DIRECTION.md): what the owner asked for. Binding.
 - [docs/BUILD.md](docs/BUILD.md) section 0, then your work package in section 6 and every section
@@ -85,8 +86,7 @@ measured memory, and exits with code 75 when none comes within `--wait-max`: wai
   test created or the owner agreed to. Two desktop packages never run at once.
 - Inner loop on `-p <crate>`; build only the binary you need. No language server during build
   work: its background `cargo check` compiles outside the slots.
-- Do not start a long build, simulation, soak or benchmark at the end of a session, and stop every
-  process you started before you finish.
+- Session's end: start no long build, simulation, soak or benchmark; stop every process you started.
 - A target folder per worktree, deleted when its branch merges. Keep every open pull request up to
   date with `main` (merge `main` in); branch protection requires it.
 
