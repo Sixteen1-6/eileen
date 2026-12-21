@@ -731,9 +731,38 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   Claude driver starts each session's process with it,
   so the run's hook server and dispatcher, which check a caller against the registry, take the
   session's calls and its shim's as the session's own; the entry goes when the process does.
-  `None` (the default) enters nothing, as for the stub drivers and the model probes, which
-  serve no session. The runtime passes the run's registry in `wp2/run-brain`. Test:
+  `None` (the default) enters nothing, as for the stub drivers; the model probes, which serve no
+  session, enter with no key. The runtime passes the run's registry in `wp2/run-brain`. Test:
   `eileen-stub-harness::it::worker::a_sessions_process_is_in_the_runs_jobs_under_its_key_while_it_lives`.
+- `wp3/session-doing` (feature, a part of W1 order item 13): the harness records what each
+  session is doing, so the dispatcher can give each tool call its origin. `HarnessConfig` gains
+  `doing`, a `Doing`, whose clones are one record and whose `origin(session)` answers with the
+  brain's turn and its authority or the worker's job. `BrainCmd::Turn`'s authority, which the
+  component dropped, now reaches the brain's task. The record changes just before each line is
+  written (a turn, an interrupt, a bind), and on the `TurnDone` the task reads, a cancel, a stop
+  and the task's end. From an interrupt on a brain has no origin until every turn sent before it
+  has ended, so a call left from an interrupted ambient turn is refused, not taken for the
+  addressed turn sent after it. A worker keeps its job through an interrupt.
+  Prior art read: OpenAI Codex (`openai/codex` at `f3db1713`): `codex-rs/core/src/mcp_tool_call.rs`
+  (`build_mcp_tool_call_request_meta`) puts the call's id and the turn's own metadata
+  (`turn_metadata.rs`) in each MCP request's `_meta`, which it can because its loop makes the
+  call. Taken: the turn is fixed by whoever ran it, never asked of the server's side. Better
+  here: the Claude CLI makes Eileen's calls and says nothing of the turn, so the harness, which
+  wrote the turn, keeps the record in Eileen's own process, and nothing on the pipe can claim a
+  turn. Known limit: a call an interrupted turn sent just before its `result` can still be read
+  from the pipe after that `result`, and is then taken for the next turn's. The CLI closes that
+  gap itself: its `tools/call` carries `_meta["claudecode/toolUseId"]` (recorded in
+  `docs/research/fixtures/wp3-approval/mcp-approve.json`), the id of the `tool_use` block the
+  harness read in one turn. Carrying it in `CallMeta` and checking it is the next step, and
+  needs an amendment, since `tools` is pinned. Tests: `doing::tests`,
+  `eileen-stub-harness::it::component_brain::a_brains_calls_are_its_turns_and_nobodys_from_an_interrupt_until_that_turn_ends`
+  and `it::component::a_job_runs_through_the_component_with_endpoints_open_only_while_its_process_lives`.
+- `wp3/brain-shutdown-exit` (fix): a brain's task that the shutdown catches in the middle of a
+  poll sees its commands close, stops its process and used to report an `Exited`, which the core
+  would read as a crash. Now it tells the core nothing once its slot has gone with no stop
+  ordered. CI's `windows-test` found it on #674, as an input after the last one read in
+  `it::component_brain::a_brain_that_dies_mid_answer_exits_once_and_waits_for_the_core_to_restart_it`.
+  Test: `component::brains::tests::a_process_that_ends_as_the_component_stops_tells_the_core_nothing`.
 
 ## Surprises
 
