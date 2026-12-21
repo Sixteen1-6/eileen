@@ -33,6 +33,7 @@ eileen-replay.workspace = true
 eileen-runtime.workspace = true
 eileen-scenarios.workspace = true
 eileen-skills.workspace = true
+eileen-supervisor.workspace = true
 eileen-trace.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
@@ -43,7 +44,6 @@ eileen-stdx.workspace = true
 
 [dev-dependencies]
 eileen-stdx.workspace = true
-eileen-supervisor.workspace = true
 tokio.workspace = true
 
 [lints]
