@@ -23,6 +23,7 @@ eileen-apps-win = { path = "crates/eileen-apps-win" }
 eileen-audio = { path = "crates/eileen-audio" }
 eileen-audio-linux = { path = "crates/eileen-audio-linux" }
 eileen-audio-win = { path = "crates/eileen-audio-win" }
+eileen-audioserver-linux = { path = "crates/eileen-audioserver-linux" }
 eileen-buildguard = { path = "crates/eileen-buildguard" }
 eileen-cli = { path = "crates/eileen-cli" }
 eileen-config = { path = "crates/eileen-config" }

@@ -10,7 +10,9 @@
 # section 4.7's table lists neither yet), `key_chord`, which WP5 adds for the chord text of
 # `desktop_press_keys` (section 4.7's table does not list it yet), and `linux_proc_stat` and
 # `linux_sock_diag`, which WP10 adds for the Linux caller checks in `eileen-supervisor`, whose
-# Linux `ipc` forms decision D86 gives it (section 4.7's table lists neither yet). Each target
+# Linux `ipc` forms decision D86 gives it (section 4.7's table lists neither yet), and
+# `audioserver_packet`, which WP10 adds for the audio-server client's packets in
+# `eileen-audioserver-linux` (section 4.7's table lists it). Each target
 # calls `fuzz_entry::<target>` in a crate that builds on Linux, owned by the package section 4.7's
 # table names (`speech_frame`'s is in `eileen-speech`, its parser in `eileen-contracts`); that
 # crate's corpus replay test runs the same function on every OS (on Linux only for the Linux
@@ -33,6 +35,7 @@ members = ["."]
 libfuzzer-sys = "0.4.13"
 eileen-apps = { path = "../crates/eileen-apps" }
 eileen-apps-linux = { path = "../crates/eileen-apps-linux" }
+eileen-audioserver-linux = { path = "../crates/eileen-audioserver-linux" }
 eileen-config = { path = "../crates/eileen-config" }
 eileen-contracts = { path = "../crates/eileen-contracts" }
 eileen-core = { path = "../crates/eileen-core" }
@@ -55,6 +58,13 @@ eileen-speech = { path = "../crates/eileen-speech" }
 eileen-stub-harness = { path = "../crates/eileen-stub-harness" }
 eileen-supervisor = { path = "../crates/eileen-supervisor" }
 xtask = { path = "../xtask" }
+
+[[bin]]
+name = "audioserver_packet"
+path = "fuzz_targets/audioserver_packet.rs"
+test = false
+doc = false
+bench = false
 
 [[bin]]
 name = "cli_locate"

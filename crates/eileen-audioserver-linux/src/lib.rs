@@ -1,0 +1,72 @@
+//! Eileen's own client of the audio server on Linux, over the `PulseAudio` native protocol that
+//! `PulseAudio` and `pipewire-pulse` serve (BUILD.md section 3.1; docs/LINUX.md section 4; WP10's
+//! record, "The audio-server client on Linux"). It has no Windows twin.
+//!
+//! # Owns
+//!
+//! - The codec: [`tagstruct`]'s tagged values and [`packet`]'s frames, refusing what is over a
+//!   cap or what the client never asked for, with [`fuzz_entry`] for `audioserver_packet`.
+//! - [`AudioServer`]: the socket ([`socket_path`]), the handshake (`AUTH` with a cookie of zeros
+//!   and no shared memory, then `SET_CLIENT_NAME` as [`APPLICATION_NAME`]), on its own thread.
+//! - [`AudioServerError`], which mirrors `PlatformError` and maps the server's error codes.
+//!
+//! # Does not own
+//!
+//! - The traits it will serve and `PlatformError` (`eileen-platform`, WP0); their adapters:
+//!   `AudioEndpoints` in `eileen-audio-linux`, `SystemVolume` in `eileen-desktop-linux`.
+//! - The server's information, lists, events, volume and streams: later pull requests.
+//!
+//! # Invariants
+//!
+//! - Linux only (`cfg(target_os = "linux")`); no unsafe code (`forbid`).
+//! - Every wait has the caller's deadline, the socket's connect included: the caller waits on a
+//!   channel of one place with its budget, and drops its half past it, which stops the thread.
+//! - A request's reply is the packet with its tag; any other packet, and any audio, is dropped.
+//! - Nothing past a cap is read: a frame of at most [`packet::MAX_FRAME`], channel maps and
+//!   volumes of at most [`tagstruct::MAX_CHANNELS`], properties of at most
+//!   [`tagstruct::MAX_PROPERTY`], each length checked against the bytes left first. The fuzz
+//!   target and the property tests over its corpus hold the codec to it.
+//! - It never reads `~/.config/pulse/cookie` or any credential: the cookie is zeros.
+//!
+//! # Boundaries
+//!
+//! - May depend on `eileen-platform`, `eileen-contracts`, `eileen-stdx` and `eileen-trace`
+//!   (section 3.1); uses `eileen-platform`, `eileen-stdx`, `thiserror` and `tokio`.
+//!   `eileen-audio-linux` and `eileen-desktop-linux` may take it. Wire types: the protocol's.
+//!
+//! # Testing
+//!
+//! - Fast command: `cargo nextest run -p eileen-audioserver-linux`.
+//! - Layers: unit tests of the codec and the socket's path; property tests over the fuzz corpus;
+//!   integration tests in `tests/it/` against a fake server on a Unix socket in a folder of each
+//!   test's own, which a guard removes: the handshake, a server that never answers, a reply to
+//!   another tag, an oversize frame and an error reply. A bug starts as a fake server's script.
+//!
+//! # Traps
+//!
+//! - A server that checks the cookie lets the client in by its credentials, which the kernel
+//!   attaches once the server turns on `SO_PASSCRED`. `WSLg`'s `$XDG_RUNTIME_DIR/pulse/native`
+//!   refuses the client (access denied); the socket `$PULSE_SERVER` names takes it.
+//! - A frame over the cap ends the connection: the stream would be out of step after it.
+//! - The thread is the connection's: one per [`AudioServer`], which a process keeps one of.
+//!
+//! # Logs and tracing
+//!
+//! - None yet: errors carry the call and the server's code, never a property's text.
+//!
+//! # Do not change without a decision record
+//!
+//! - That it is Eileen's own client on tokio, with no shared memory and no native library
+//!   (WP10's proposed record, accepted by the amendment that added this crate's row).
+
+#![cfg(target_os = "linux")]
+#![forbid(unsafe_code)]
+
+mod client;
+mod error;
+pub mod fuzz_entry;
+pub mod packet;
+pub mod tagstruct;
+
+pub use client::{APPLICATION_NAME, AudioServer, OLDEST_VERSION, PROTOCOL_VERSION, socket_path};
+pub use error::AudioServerError;
