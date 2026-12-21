@@ -1,16 +1,23 @@
 //! Every command form of BUILD.md section 3.5 parses, every one not built yet reaches a crate
 //! that says so, and `eileen run` wires every component.
 
+use std::path::Path;
+use std::sync::Arc;
+
 use clap::Parser as _;
 use eileen_cli::{Cli, run, wiring};
-use eileen_runtime::cli::RunArgs;
+use eileen_contracts::ids::SessionId;
+use eileen_core::{CoreConfig, LocalTime};
+use eileen_runtime::cli::{Root, RunArgs};
+use eileen_trace::Redactor;
 
 /// One invocation of every form section 3.5 lists, flags included.
 const COMMANDS: &[&[&str]] = &[
-    &["run"],
     &["run", "--data-dir", "d", "--audio-source", "wav:in.wav", "--audio-sink", "capture:out.wav"],
     &["run", "--stub-harness", "s.ndjson", "--replay-models", "models", "--muted", "--no-hud"],
     &["run", "--console", "--test-harness"],
+    &["run", "--muted"],
+    &["run", "--replay-models", "models"],
     &["say", "what time is it"],
     &["bench", "brain", "--backend", "claude"],
     &["status"],
@@ -99,10 +106,12 @@ const COMMANDS: &[&[&str]] = &[
     &["bench"],
 ];
 
-/// The forms whose command is built. They are parsed here and not run: `eileen doctor claude`
-/// starts the installed claude CLI, `eileen doctor machine` reads this PC's machine-wide
-/// files, and the crate that implements each one tests it.
+/// The forms whose command is built. They are parsed here and not run: `eileen run` runs until
+/// Ctrl+C, `eileen doctor claude` starts the installed claude CLI, `eileen doctor machine`
+/// reads this PC's machine-wide files, and the crate that implements each one tests it.
 const BUILT: &[&[&str]] = &[
+    &["run"],
+    &["run", "--data-dir", "d", "--no-hud"],
     &["doctor", "claude"],
     &["doctor", "machine"],
     &["incident", "show"],
@@ -134,6 +143,30 @@ fn every_command_of_section_3_5_says_not_built_yet() {
 #[test]
 fn an_unknown_command_is_refused() {
     assert!(Cli::try_parse_from(["eileen", "dance"]).is_err(), "no such command");
+}
+
+#[test]
+fn eileen_run_wires_the_core_and_the_same_components() {
+    let redactor = Arc::new(Redactor::new());
+    let root = Root {
+        data_dir: Path::new("data"),
+        session: SessionId::from_parts(0, 1),
+        redactor: &redactor,
+    };
+    let args = RunArgs::default();
+    let wired = wiring::wire(&args, &root);
+    let names: Vec<&str> = wired.components.iter().map(|component| component.name()).collect();
+    let alone: Vec<&str> =
+        wiring::components(&args).iter().map(|component| component.name()).collect();
+    assert_eq!(names, alone);
+    if cfg!(not(windows)) {
+        assert_eq!(wired.config.local_time, LocalTime::default(), "UTC until WP10's zone reader");
+    }
+    assert_eq!(
+        wired.config.config,
+        CoreConfig::default().config,
+        "the defaults until settings load"
+    );
 }
 
 #[test]

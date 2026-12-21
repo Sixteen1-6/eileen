@@ -897,6 +897,82 @@ Every pull request also meets the rules section 6.1 sets for every package.
   to run under cargo-fuzz on Linux. Proposed for an amendment of section 2.12: the allow-list
   admits a drive path only when its drive names a local volume, which is what the probe now
   does and what keeps a mapped drive from starting an SMB connection.
+- `wp2/run-root` (feature, the first part of W1 order item 13, `wp2/s1-live`): `eileen run`
+  starts. `eileen_runtime::cli::run` finds the data folder (the resolver `incident show` used,
+  now shared), starts tracing with its files in `<data>\logs`, builds the process's tokio
+  runtime, mints the run's `sess_` id and the core's seed from the OS's random generator, and
+  runs the `Driver` until Ctrl+C or a component's failure ends it. The composition root now
+  supplies more than the components: `eileen_cli::wiring::wire` gets the run's arguments and a
+  `Root` (the data folder, the session id and the trace guard's `Redactor`, which the harness
+  needs in a later part) and returns the core's configuration, its ports (`SliceResolver`, the
+  dictation cleaner, the settings validator and the skill engine) and the components. On Windows
+  `CoreConfig.local_time` comes from the zone reader of `wp2/shell-local-time`, with a
+  `local_time.unread` warning and UTC when it fails. The first Ctrl+C triggers the run's
+  `Shutdown`, so the driver gives the components `Limits::stop_within` and aborts the rest; a
+  second drops the run at once. Every step that can fail before the core runs is checked
+  first and named in the error (`Eileen could not start: the data folder (...)`), so a run
+  that cannot start starts no component; a panic in the core's step is caught, so the runtime
+  still stops within 2 s and the last log lines are written. `--audio-source`, `--audio-sink`,
+  `--stub-harness`, `--console`, `--test-harness`, `--muted` (the core starts unmuted until a
+  run can start from a snapshot) and `--replay-models` (the responder reads no recording yet)
+  now say they are not built rather than being ignored. If the OS will not deliver Ctrl+C,
+  `signal.unheard` says so. Not handled yet: Windows' console close, log off and shut down
+  events, which end the process without the driver's stop. Prior
+  art read: Vector's `src/app.rs` (commit d34b1fc3b6), which prepares the process, starts its
+  topology, waits on the first of a signal or a component's crash, and stops within a deadline,
+  a second signal quitting at once. Eileen keeps the phases and the two signals; the deadline
+  and the crash watch were already the driver's, so this part only joins the pieces, and the
+  composition root gets what the runtime made instead of building beside it. Tests:
+  `cli::run::tests::the_first_ctrl_c_asks_the_run_to_stop_and_waits_for_it_to_end`,
+  `a_second_ctrl_c_drops_a_run_that_will_not_end`,
+  `a_component_that_fails_ends_the_run_with_its_name_and_no_press`,
+  `a_flag_whose_part_is_not_built_is_refused_not_ignored` and
+  `the_session_id_carries_the_wall_clock_and_the_random_bits`; in `eileen-cli`,
+  `it::commands::eileen_run_wires_the_core_and_the_same_components` and
+  `it::process::eileen_run_says_why_it_cannot_start`. Not here, in the next
+  parts of item 13: the loopback, dispatcher and speech servers, the `SessionEndpoints`
+  implementation over the registry, the harness wired with the `Redactor`, the stub scenario in
+  CI and the live run.
+- `wp2/run-wide-folders` (feature, a part of W1 order item 13): the run-wide lists of section
+  2.12's `PathScope`, which the harness's `SessionGrounds` leaves to `eileen-cli`.
+  `eileen_runtime::paths::wide::RunWide::read` takes the process's environment as a function and
+  lists, as Windows lays them out, the credential stores (the profile's `.ssh`, `.gnupg`,
+  `.aws`, `.azure`, `.kube`, `.docker`, `.git-credentials`, `.config\git\credentials`,
+  `.netrc` and `_netrc`, `.npmrc`, `.pypirc`, `.vault-token`, `.terraform.d`, `.terraformrc`,
+  `.config\gh`, `gcloud` and `op`, cargo's credentials, the Claude and Codex CLIs' credential
+  files; roaming `GitHub CLI`, `gcloud`, `gnupg`, `terraform.d`, `terraform.rc` and the DPAPI,
+  Credential Manager and certificate folders; local `Credentials`, `Vault` and
+  `.IdentityService`), the browser profiles (every Chrome and Edge channel, Chromium, all of
+  `BraveSoftware`, Vivaldi, Firefox's roaming and local folders and the Store package's, Opera),
+  and the toolchains (cargo's `registry` and `git`, rustup's `toolchains`, npm's global
+  `node_modules`, uv's cache). `HOME`, when it names another folder than `USERPROFILE`, gets
+  the profile's list too. A tool's own variable (`GH_CONFIG_DIR`, `GNUPGHOME`,
+  `AWS_SHARED_CREDENTIALS_FILE`, `AWS_CONFIG_FILE`, `AZURE_CONFIG_DIR`, `DOCKER_CONFIG`,
+  `CLOUDSDK_CONFIG`, `GOOGLE_APPLICATION_CREDENTIALS`, `TF_CLI_CONFIG_FILE`, `CARGO_HOME`,
+  `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_CONFIG_HOME` and the list `KUBECONFIG`) adds its
+  credential folder or files beside the defaults, and moves a toolchain (`CARGO_HOME`,
+  `RUSTUP_HOME`, `NPM_CONFIG_PREFIX`, `UV_CACHE_DIR`) to where it points. A variable that is
+  unset where a list needs it, or not a full path, gives no entry and is named in `unread` for
+  the caller to log, since one entry that is not a full path would make every path `Unknown`
+  or tier 3; a toolchain variable that is set but unusable lists nothing, not the default, and
+  a toolchain folder that is a root or holds a profile folder or a tier 3 entry is left out
+  and named, since it would lower every file under it. `finals` adds each folder's final path
+  through the `PathProbe` beside the written one for the tier 3 lists and in its place for the
+  toolchains, comparing by the broad rule so a `\\?\` answer is not listed twice, and counts
+  in `unresolved` each folder it could not read or whose final path it could not take;
+  `into_scope` puts the lists in a session's scope. Prior art read: nono's built-in policy
+  (`crates/nono-cli/data/policy.json`, commit 2568fb93bb), whose `deny_credentials` and browser
+  groups list these kinds of folders for macOS and Linux only, each by one spelling under the
+  home folder; Codex's Windows sandbox (`windows-sandbox-rs/src/deny_read_resolver.rs`, commit
+  bbbd405283) has no built-in list and reads only the user's own globs; Terraform's
+  `config_windows.go` and GitHub CLI's go-gh `config.go` for where those tools read on
+  Windows. Eileen takes nono's credential list, adds Windows's own stores and the vendor CLIs'
+  credential files, lists a moved folder in both places, refuses a toolchain too wide to
+  lower, and matches each folder by its final path as well as its spelling, so a junction to
+  another drive does not hide a key folder. Tests: `paths::wide::tests` (seven, through
+  `classify`). Not here: the call at start in `eileen-cli` and its log of `unread` and
+  `unresolved`, the Arc browser (an MSIX package whose folder name carries a publisher hash),
+  and Linux's names (WP10).
 
 ## Surprises
 
