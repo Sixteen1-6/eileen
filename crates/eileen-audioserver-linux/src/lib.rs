@@ -20,7 +20,8 @@
 //!
 //! - Linux only (`cfg(target_os = "linux")`); no unsafe code (`forbid`).
 //! - Every wait has the caller's deadline, the socket's connect included: the caller waits on a
-//!   channel of one place with its budget, and drops its half past it, which stops the thread.
+//!   channel of one place with its budget, and past it drops its half without joining the thread,
+//!   which ends at its next await or when the connect's path lookup returns.
 //! - A request's reply is the packet with its tag; any other packet, and any audio, is dropped.
 //! - Nothing past a cap is read: a frame of at most [`packet::MAX_FRAME`], channel maps and
 //!   volumes of at most [`tagstruct::MAX_CHANNELS`], properties of at most
@@ -31,7 +32,7 @@
 //! # Boundaries
 //!
 //! - May depend on `eileen-platform`, `eileen-contracts`, `eileen-stdx` and `eileen-trace`
-//!   (section 3.1); uses `eileen-platform`, `eileen-stdx`, `thiserror` and `tokio`.
+//!   (section 3.1); uses `eileen-platform`, `eileen-stdx`, `rustix`, `thiserror` and `tokio`.
 //!   `eileen-audio-linux` and `eileen-desktop-linux` may take it. Wire types: the protocol's.
 //!
 //! # Testing
@@ -40,13 +41,15 @@
 //! - Layers: unit tests of the codec and the socket's path; property tests over the fuzz corpus;
 //!   integration tests in `tests/it/` against a fake server on a Unix socket in a folder of each
 //!   test's own, which a guard removes: the handshake, a server that never answers, a reply to
-//!   another tag, an oversize frame and an error reply. A bug starts as a fake server's script.
+//!   another tag, an oversize frame, an error reply, a reply with bytes after its last value and
+//!   a socket file with no server. A bug starts as a fake server's script.
 //!
 //! # Traps
 //!
 //! - A server that checks the cookie lets the client in by the uid Linux attaches to its writes,
-//!   which it sends none of itself. `WSLg`'s `PulseAudio` took it at both its sockets on
-//!   2026-12-21, where it refused `pulse/native` on 2026-12-18 (WP10's record, Measured).
+//!   which `SO_PASSCRED` on the client's own socket makes sure of. Without it, an `AUTH` written
+//!   after the server's accept but before the server turns the option on carries no uid:
+//!   `WSLg`'s `pulse/native` refused 21 of 900 such handshakes (WP10's record, Measured).
 //! - A frame over the cap ends the connection: the stream would be out of step after it.
 //! - The thread is the connection's: one per [`AudioServer`], which a process keeps one of.
 //!

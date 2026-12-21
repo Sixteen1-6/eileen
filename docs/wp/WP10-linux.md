@@ -983,9 +983,12 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   and sends `AUTH` (version 35, no shared memory, a cookie of zeros) and `SET_CLIENT_NAME`
   (`application.name` "Eileen" alone), each tagged, within the caller's deadline; a reply to
   another tag, a command the server sends unasked and audio are dropped. Against a fake server on
-  a Unix socket, `eileen-audioserver-linux::it::handshake` (seven tests), and the corpus and the
-  entry under property tests, `it::fuzz_corpus` (three). It sends no `SCM_CREDENTIALS`: WSLg's
-  PulseAudio took the handshake at both its sockets without them (Measured; Surprises).
+  a Unix socket, `eileen-audioserver-linux::it::handshake` (eleven tests), and the corpus and
+  the entry under property tests, `it::fuzz_corpus` (three). It turns `SO_PASSCRED` on for its
+  socket before its first write, so the kernel attaches its uid to `AUTH` whenever the server
+  accepts: without it, WSLg's `pulse/native` refused 21 of 900 handshakes (Measured; Surprises).
+  Past the deadline the caller does not join the thread, which may be in the connect's path
+  lookup.
   `GET_SERVER_INFO`, the lists, the events and the streams come next. It advances BUILD.md 6.12
   acceptance 3 by the first code of the client its real microphone and speakers need, and
   acceptance 4 by a ninth target, not yet fuzzed.
@@ -1991,9 +1994,10 @@ below).
     `eileen-audioserver-linux::it::fuzz_corpus::audioserver_packet_holds_for_any_bytes` and
     `eileen-audioserver-linux::it::fuzz_corpus::audioserver_packet_holds_for_mutated_seeds`),
     whose row in section 4.7 is `wp10/audioserver-crate-row`'s; not yet built or fuzzed.
-    All eight entries are exercised on stable by property tests in `logic-linux`, which are not
-    the 10 minutes of `cargo fuzz` this item asks for (Missing): the six of the `-linux` crates
-    on any bytes and on their seeds mutated (`wp10/fuzz-entry-proptests`),
+    All nine entries are exercised on stable by property tests in `logic-linux`, which are not
+    the 10 minutes of `cargo fuzz` this item asks for (Missing): the seven of the `-linux` crates
+    on any bytes and on their seeds mutated (`wp10/fuzz-entry-proptests`, and
+    `wp10/audioserver-client` for `audioserver_packet`),
     `eileen-shell-linux::it::fuzz_corpus::linux_mountinfo_holds_for_any_bytes`,
     `eileen-shell-linux::it::fuzz_corpus::linux_mountinfo_holds_for_mutated_seeds`,
     `eileen-shell-linux::it::fuzz_corpus::linux_proc_status_holds_for_any_bytes`,
@@ -2004,8 +2008,10 @@ below).
     `eileen-shell-linux::it::fuzz_corpus::linux_uevent_holds_for_mutated_seeds`,
     `eileen-apps-linux::it::fuzz_corpus::desktop_entry_holds_for_any_bytes`,
     `eileen-apps-linux::it::fuzz_corpus::desktop_entry_holds_for_mutated_seeds`,
-    `eileen-apps-linux::it::fuzz_corpus::thumbnail_text_holds_for_any_bytes` and
-    `eileen-apps-linux::it::fuzz_corpus::thumbnail_text_holds_for_mutated_seeds`; and
+    `eileen-apps-linux::it::fuzz_corpus::thumbnail_text_holds_for_any_bytes`,
+    `eileen-apps-linux::it::fuzz_corpus::thumbnail_text_holds_for_mutated_seeds`,
+    `eileen-audioserver-linux::it::fuzz_corpus::audioserver_packet_holds_for_any_bytes` and
+    `eileen-audioserver-linux::it::fuzz_corpus::audioserver_packet_holds_for_mutated_seeds`; and
     `eileen-supervisor`'s two on any bytes and on lines and answers as the kernel writes them
     (#486), `eileen-supervisor::fuzz_entry::tests::linux_proc_stat_holds_for_any_bytes`,
     `eileen-supervisor::fuzz_entry::tests::linux_proc_stat_holds_for_any_line`,
@@ -3110,15 +3116,19 @@ For WP2, from reading the Linux shell's hotkey chords with the key chord grammar
   `--loop-playlist=inf`, both answer true wherever mpv is in the list; that change to
   `session.sh`, WP0's file by #83's amendment, is an amendment. Read in the source alone: the lane
   has not shown it.
-- WSLg's PulseAudio let a cookie of zeros in at `$XDG_RUNTIME_DIR/pulse/native` on 2026-12-21
-  (`wp10/audioserver-client`), where #522's scratch client had error 1, access denied, there on
-  2026-12-18, with the same WSLg (1.0.73.2) and the same `AUTH` (Measured). PulseAudio 17.0
-  lets a client in by the uid of the credentials on its packet before it checks the cookie
-  (`command_auth` in `pulsecore/protocol-native.c`), and Linux attaches the sender's
-  credentials to a write when either end has `SO_PASSCRED` on, as PulseAudio's end does, or the
-  server has not yet accepted the connection (`unix_maybe_add_creds` in `net/unix/af_unix.c`,
-  6.18, both read on 2026-12-21), so a client that sends none is let in by its uid. Why the
-  earlier attempt was not is not known; the kernel it ran on was not recorded.
+- WSLg's PulseAudio lets a cookie of zeros in at `$XDG_RUNTIME_DIR/pulse/native` only when the
+  kernel attaches the client's uid to its `AUTH`, and a client that sends no credentials gets
+  that by a race (`wp10/audioserver-client`, Measured). PulseAudio 17.0 lets a client in by the
+  uid of the credentials on its packet before it checks the cookie (`command_auth` in
+  `pulsecore/protocol-native.c`). Linux attaches the sender's credentials to a write when either
+  end has `SO_PASSCRED` on or the server has not yet accepted the connection
+  (`unix_maybe_add_creds` in `net/unix/af_unix.c`, 6.18), and PulseAudio turns the option on
+  for each connection only after accepting it (`pa_iochannel_creds_enable`), so an `AUTH`
+  written in between carries no uid (the overflow uid, 65534) and the cookie of zeros is
+  refused. That explains #522's error 1, access denied, there on 2026-12-18, and the first
+  measurement of this branch, which was let in. libpulse sends `SCM_CREDENTIALS` with its
+  `AUTH`; the client turns `SO_PASSCRED` on for its own socket before its first write, which
+  attaches its uid to every write whatever the server's timing.
 
 ## Decisions to record
 
@@ -3832,9 +3842,10 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   choice between cpal and the client. The codec is Eileen's to keep current with the protocol, as
   the D-Bus clients are with their specifications. The volume reads as a percent of the server's
   normal volume, capped at 100. The client sends a cookie of zeros and reads none
-  (`wp10/audioserver-client`): a server lets it in by the uid Linux attaches to its writes, as
-  WSLg's PulseAudio did at both its sockets on 2026-12-21, where on 2026-12-18 its `pulse/native`
-  socket had refused a cookie of zeros (Measured; Surprises). Whether `pipewire-pulse` lets it in
+  (`wp10/audioserver-client`): a server lets it in by the uid Linux attaches to its writes, which
+  `SO_PASSCRED` on the client's socket makes sure of; without it WSLg's `pulse/native` refused
+  21 of 900 handshakes on 2026-12-21, and #522's on 2026-12-18 (Measured; Surprises). Whether
+  `pipewire-pulse` lets it in
   so is to measure on 26.04; a server that does not would need the user's cookie as libpulse
   reads it (`PULSE_COOKIE`, then `~/.config/pulse/cookie`), which the client does not read. A
   desktop with neither `pipewire-pulse` nor PulseAudio has no default endpoints, as one without
@@ -4024,8 +4035,14 @@ Measured so far, each where it is recorded:
   `AudioServer::connect`, which took `$PULSE_SERVER` (`unix:/mnt/wslg/PulseServer`), version 35
   and index 2: `AUTH` with a cookie of 256 zero bytes and no `SCM_CREDENTIALS` was let in at
   both sockets. The same `AUTH` sent with an explicit `SCM_CREDENTIALS` (uid 1000) through
-  rustix's `sendmsg` had the same reply at both, version 35, so the client sends none, and the
-  `sendmsg` path that rustix's `net` and `process` features would give is not added.
+  rustix's `sendmsg` had the same reply at both, version 35. That first result was luck: a
+  review the same day had `pulse/native` refuse a socket-only `AUTH` 2 times in about 170. Then
+  `AudioServer::connect_to` in batches of 15 at once, 450 handshakes at each socket per run:
+  without `SO_PASSCRED` on the client's socket, two runs had 10 and 11 refusals (error 1, access
+  denied) at `pulse/native` and none at `/mnt/wslg/PulseServer`; with it, two runs had none at
+  either. In every run 1 to 20 connects at each socket failed with `EAGAIN` ("operation would
+  block"), the listening socket's backlog full under 15 connects at once, which libpulse's
+  non-blocking connect meets too; Eileen keeps one connection per process.
 
 Not yet verified:
 
