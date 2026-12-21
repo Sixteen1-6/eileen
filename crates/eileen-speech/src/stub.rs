@@ -10,10 +10,10 @@
 //! there on is the real process: the stub only stands in for the engines behind [`Listening`], so
 //! the turns, the partials, the pipe and its heartbeat are the ones the models will run under.
 
-use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::future::pending;
 use std::path::Path;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use std::{fs, io};
 
@@ -23,7 +23,10 @@ use eileen_contracts::speech::{
     SpeechEventFrame, VoiceEvent,
 };
 
-use crate::listen::{Heard, MintTurn, Recognizer, VoiceActivity, level_below_full_scale};
+use crate::lane::Unfit;
+use crate::listen::{
+    Final, Heard, MintTurn, Partial, Recognizer, VoiceActivity, level_below_full_scale,
+};
 use crate::pipe::{AudioIn, Replies, Stages};
 use crate::stages::{Engines, Listening};
 use crate::turn::{Ballot, TurnDetector, Vote};
@@ -50,9 +53,9 @@ const SAMPLES_PER_CHAR: usize = 1_600;
 /// The longest clause, 20 s, which still fits one PCM frame.
 const CLAUSE_MAX: usize = 20 * 24_000;
 
-/// What the next turns say, shared by every source's recognizer.
+/// What the next turns say, shared by every source's recognizer, on whichever thread it runs.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Script(Rc<RefCell<VecDeque<String>>>);
+pub(crate) struct Script(Arc<Mutex<VecDeque<String>>>);
 
 impl Script {
     /// Reads the lines of the file at `path`.
@@ -81,11 +84,15 @@ impl Script {
             return Err(long + 1);
         }
         let said = lines.filter(|line| !line.is_empty()).map(str::to_owned).collect();
-        Ok(Self(Rc::new(RefCell::new(said))))
+        Ok(Self(Arc::new(Mutex::new(said))))
+    }
+
+    fn lines(&self) -> MutexGuard<'_, VecDeque<String>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn next(&self) -> String {
-        self.0.borrow_mut().pop_front().unwrap_or_else(|| {
+        self.lines().pop_front().unwrap_or_else(|| {
             tracing::warn!("the stub's file has no line left, so this turn says nothing");
             String::new()
         })
@@ -93,7 +100,7 @@ impl Script {
 
     /// Gives back the line of a turn that was lost, for the turn that comes instead.
     fn give_back(&self, line: String) {
-        self.0.borrow_mut().push_front(line);
+        self.lines().push_front(line);
     }
 }
 
@@ -104,6 +111,10 @@ pub(crate) struct Loud;
 impl VoiceActivity for Loud {
     fn speech_probability(&mut self, window: &[i16; AUDIO_FRAME_SAMPLES]) -> f32 {
         if level_below_full_scale(window) <= SPEECH_WITHIN_DB { 1.0 } else { 0.0 }
+    }
+
+    fn failures(&self) -> u32 {
+        0
     }
 
     fn reset(&mut self) {}
@@ -152,14 +163,16 @@ impl Recognizer for Lines {
         self.heard = self.line.as_ref().map_or(0, String::len);
     }
 
-    fn partial(&self) -> (&str, bool) {
+    fn partial(&mut self) -> Partial {
         let line = self.line.as_deref().unwrap_or_default();
-        (line.get(..self.heard).unwrap_or_default(), self.heard == line.len())
+        let text = line.get(..self.heard).unwrap_or_default().to_owned();
+        Partial { text, stable: self.heard == line.len(), current: true }
     }
 
-    fn finish(&mut self) -> Heard {
+    fn finish(&mut self) -> Final {
         (self.heard, self.windows) = (0, 0);
-        Heard { text: self.line.take().unwrap_or_default(), confidence_pct: SURE_PCT }
+        let text = self.line.take().unwrap_or_default();
+        Final::Ready(Heard { text, confidence_pct: SURE_PCT })
     }
 
     fn reset(&mut self) {
@@ -184,6 +197,15 @@ impl Engines for Script {
 
     fn streams(&mut self, _source: u16) -> (Loud, Lines) {
         (Loud, Lines::new(self.clone()))
+    }
+
+    /// The script answers as it is asked, so nothing of it is ever on its way.
+    fn ready(&self) -> impl Future<Output = ()> {
+        pending()
+    }
+
+    fn fit(&self) -> Result<(), Unfit> {
+        Ok(())
     }
 }
 
@@ -304,6 +326,18 @@ impl<M: MintTurn> Stages for Stub<M> {
 
     fn open_turn(&self) -> Option<TurnId> {
         self.listening.open_turn()
+    }
+
+    fn ready(&self) -> impl Future<Output = ()> {
+        self.listening.ready()
+    }
+
+    fn pump(&mut self, replies: &mut Replies<'_>) -> Result<(), Unfit> {
+        self.listening.pump(replies)
+    }
+
+    fn fit(&self) -> Result<(), Unfit> {
+        self.listening.fit()
     }
 }
 

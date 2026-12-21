@@ -215,6 +215,12 @@ fn a_reply_is_a_tone_as_long_as_its_words_take_to_say() {
     assert!(sent.next().is_none());
 }
 
+/// The script goes where the engines will run: on a thread of their own.
+const _: fn() = || {
+    const fn moves<T: Send>() {}
+    moves::<(Script, Lines, Loud)>();
+};
+
 fn is_done(body: &FrameBody) -> bool {
     matches!(body, FrameBody::Event(frame) if matches!(frame.event, VoiceEvent::SpeakDone { .. }))
 }
