@@ -3,7 +3,8 @@
 //! check, the embedding model, and the speech pipe to the core. A lib and the `eileen-speech`
 //! binary. WP4 builds it in parts; so far the process (`run`) with its connection (`connect`,
 //! `pipe`), listening (`stages`, `listen`), voice activity (`silero`), the end-of-turn rules
-//! (`turn`), their model (`smart_turn`, `mel`), the model list (`models`) and a stand-in (`stub`).
+//! (`turn`), their model (`smart_turn`, `mel`), Kokoro's text step (`phonemes`), the model list
+//! (`models`) and a stand-in (`stub`).
 //!
 //! # Owns
 //!
@@ -92,6 +93,8 @@ mod mel;
 mod models;
 #[cfg(windows)]
 mod onnx;
+#[cfg_attr(not(test), expect(dead_code, reason = "Kokoro's engine reads it once it lands"))]
+mod phonemes;
 mod pipe;
 mod run;
 #[cfg_attr(not(test), expect(dead_code, reason = "the run uses it once every engine is there"))]
