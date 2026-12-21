@@ -1,7 +1,10 @@
 //! The holder's rules over a `Turn` or a `Wanted` the test builds: what follows an owner's
-//! change, an ask and a session's end.
+//! change, an ask, a shortcut's signals and a session's end.
+
+use std::cell::RefCell;
 
 use eileen_contracts::core_io::KeyEdge;
+use eileen_contracts::ids::MonoTime;
 use eileen_dbus_linux::OwnerChange;
 use eileen_platform::{PlatformError, ShellInputEvent};
 use tokio::sync::{mpsc, oneshot};
@@ -9,7 +12,10 @@ use tokio::time::Instant;
 use zbus::message::Sequence;
 use zbus::names::{OwnedBusName, OwnedUniqueName, UniqueName};
 
-use super::{Ask, BACKENDS, EDGES, Next, PORTAL, Rebind, Shortcut, ShortcutEvent, Turn, Wanted};
+use super::{
+    Ask, BACKENDS, EDGES, LinuxShellEvent, Next, PORTAL, Rebind, Shortcut, ShortcutEvent, Turn,
+    Wanted,
+};
 
 /// The bus's word that the portal's name went from `old` to `new`.
 fn change(old: Option<&str>, new: Option<&str>) -> OwnerChange {
@@ -83,7 +89,8 @@ fn only_a_change_from_the_sessions_portal_moves_or_loses_it() {
 #[test]
 fn a_session_that_ends_reaches_a_waiting_call_as_no_missing_portal() {
     for event in [Some(ShortcutEvent::Closed), None] {
-        let ended = Wanted::default().hand_on(event.clone(), &|_event| {}).unwrap_err();
+        let ended =
+            Wanted::default().hand_on(event.clone(), MonoTime(0), &|_event| {}).unwrap_err();
         let answered = super::super::unavailable("global hotkey")(ended);
         assert!(
             matches!(answered, PlatformError::Io { what: "GlobalShortcuts session", .. }),
@@ -140,4 +147,28 @@ fn the_sender_of_a_watch_that_ended_is_let_go_at_the_next_ask() {
     wanted.send(KeyEdge::Down);
     let down = ShellInputEvent::DictationKey(KeyEdge::Down);
     assert_eq!(subscribed.try_recv().ok(), Some(down), "and it hears the key");
+}
+
+#[test]
+fn a_hotkey_whose_release_never_came_is_pressed_again_once_its_signals_pause() {
+    let reported = RefCell::new(Vec::new());
+    let report = |event| reported.borrow_mut().push(event);
+    let (edges, mut heard) = mpsc::channel(EDGES);
+    let mut wanted = Wanted { listeners: vec![edges], ..Wanted::default() };
+    let at = |ms: u64| MonoTime(ms * 1_000_000);
+    let mut send = |event: ShortcutEvent, ms: u64| wanted.hand_on(Some(event), at(ms), &report);
+    let activated = |id: &str| ShortcutEvent::Activated(id.to_owned());
+    // No `Deactivated` between: a press, repeats each less than the gap after the one before,
+    // and an `Activated` the whole gap after the last.
+    for ms in [0, 500, 1_099, 1_699] {
+        send(activated("hotkey-1"), ms).unwrap();
+        send(activated("dictation"), ms).unwrap();
+    }
+    let press = LinuxShellEvent::Hotkey(1);
+    assert_eq!(*reported.borrow(), [press.clone(), press], "at 0 and 1699 ms alone");
+    assert_eq!(heard.try_recv().ok(), Some(ShellInputEvent::DictationKey(KeyEdge::Down)));
+    assert!(heard.try_recv().is_err(), "the dictation key went down once, its edges as before");
+    send(ShortcutEvent::Deactivated("hotkey-1".to_owned()), 1_700).unwrap();
+    send(activated("hotkey-1"), 1_701).unwrap();
+    assert_eq!(reported.borrow().len(), 3, "a release makes the next Activated a press at once");
 }

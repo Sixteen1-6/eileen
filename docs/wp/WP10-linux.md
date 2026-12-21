@@ -904,6 +904,25 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   WSLg, still needs its clients handed the variable (Surprises; #512's MCP config entry). It
   advances BUILD.md 6.12 acceptance 3: an `eileen-shim` whose session lacks the variable finds
   the dispatcher's socket of a core in a logind session.
+- `wp10/shell-mute-inputs` (feature): `LinuxShell::with_inputs` hands its sink `SetMute(true)`
+  for each press of the mute hotkey and each choice of the tray's mute item (`MUTE_HOTKEY` 1 and
+  `MUTE_ITEM` "mute", the ids `eileen-shell-win` uses), through the pure `mute_input`, and never
+  an input that unmutes, approves or denies, as the owner's `WinShell::start` does for a press or
+  a click nothing vouches for (#586, #590). The shortcuts holder counts a hotkey's `Activated` as
+  a press when the hotkey was up or when none came for it in the last 600 ms (`PRESS_GAP`), timed
+  by a clock port (`with_clock`): GNOME sends no `Deactivated` for a key let go after one of its
+  chord's modifiers, which left the hotkey down and every later press of it unheard for the
+  session's life. Each test failed when its part broke
+  (`eileen-shell-linux::it::shell_inputs::a_mute_press_whose_release_never_came_leaves_the_next_press_muting`
+  and `eileen-shell-linux::host::shortcuts::tests::a_hotkey_whose_release_never_came_is_pressed_again_once_its_signals_pause`
+  on `main`'s rule;
+  `eileen-shell-linux::it::shell_inputs::the_mute_hotkey_mutes_once_for_each_press_and_no_other_hotkey_asks_anything`,
+  `eileen-shell-linux::it::shell_inputs::the_trays_mute_item_mutes_and_no_other_item_asks_anything`
+  and the two `host::mute` tests with `mute_input` answering `ToggleMute`). The finding for the
+  owner and its Still open bullet narrow to unmute, approve and deny, and CS15 notes the owner's
+  constructor sink. It advances BUILD.md 6.12 acceptance 3, mute and the tray, as far as the
+  shell: the shell component does not send these inputs yet, and no GNOME 50 desktop has run
+  them.
 - `wp10/device-rule-linux` (docs): a proposed record for the owner, "The device rule on Linux:
   what may unmute, approve and deny" (Decisions to record), the work point 35 of Findings for
   other packages names as WP10's next. It says what can make each Linux input (the
@@ -1413,8 +1432,11 @@ the user's later changes, on 2026-12-13. Still open:
 - For the owner, from #107 and #110: a hotkey's press and a tray choice carry no device on Linux
   (any program on the session bus can send dbusmenu an `Event`), so they cannot meet BUILD.md
   sections 2.5 and 2.9's rule for approve, deny and unmute; and `ShellHost` has no way to return
-  a press or a tray click to the core on any OS (section 3.4). The shell component
-  (`wp10/shell-linux-component`) therefore sends no input at all (Findings for other packages).
+  a press or a tray click to the core on any OS (section 3.4). Muting needs no proof, so since
+  `wp10/shell-mute-inputs` `LinuxShell::with_inputs` turns the mute hotkey and the tray's mute
+  item into `SetMute(true)` alone, as the owner's `WinShell::start(on_input)` does; the shell
+  component (`wp10/shell-linux-component`) still sends no input at all (Findings for other
+  packages).
   The rule's Linux form is proposed since `wp10/device-rule-linux` (Decisions to record, "The
   device rule on Linux"), and the owner's yes or no to it closes this point but for `ShellHost`.
 - The shell component (`wp10/shell-linux-component`): `eileen-cli` does not start it yet, which
@@ -1857,13 +1879,14 @@ below).
     and the speech process's model runtime there (point 28, both in Findings for other
     packages), wiring the `-linux` crates into their processes (the shell's is #457, and
     `eileen run` itself is not built yet), a Linux
-    form of the runtime's path placement, which reads Windows' grammar (#443, above), the tray
-    and mute as inputs, which wait for the owner's answer on the device rule (Findings for other
-    packages; proposed as "The device rule on Linux" under Decisions to record, which would let
-    the mute hotkey unmute on 26.04), a check of the tray and the shortcuts against GNOME 50
-    (LINUX.md section 6's attended steps), and slice S1 itself, which has not passed on any OS
-    (WP2's acceptance 1); LINUX.md section 7 outlines what each of the slice's pieces waits for
-    on Linux.
+    form of the runtime's path placement, which reads Windows' grammar (#443, above), the mutes
+    the tray and the mute hotkey give (`LinuxShell::with_inputs`, `wp10/shell-mute-inputs`) sent
+    to the core, which no component does yet, unmute, approve and deny as inputs, which wait for
+    the owner's answer on the device rule (Findings for other packages; proposed as "The
+    device rule on Linux" under Decisions to record, which would let the mute hotkey unmute on
+    26.04), a check of the tray and the shortcuts against GNOME 50 (LINUX.md section 6's
+    attended steps), and slice S1 itself, which has not passed on any OS (WP2's acceptance 1);
+    LINUX.md section 7 outlines what each of the slice's pieces waits for on Linux.
   - Advanced by: the drafts #94 and #112 (`Grounding` and `Automation` on AT-SPI2),
     #460 (merged on 2026-12-17 as 55ed3fa: `LinuxPathProbe::handler`, the default application of
     a file's extension, on which `apps_open_path`'s `runs_code` rests, tested over fixture XDG
@@ -1873,9 +1896,11 @@ below).
     idle monitor, tested against a fake monitor on the private bus,
     `eileen-desktop-linux::it::input`, six tests), the amendment #457 (the shell in `eileen run`),
     #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
-    nothing) and `wp10/ipc-runtime-dir-fallback` (the `ipc` calls' fallback to
+    nothing), `wp10/ipc-runtime-dir-fallback` (the `ipc` calls' fallback to
     `/run/user/<euid>`, so a shim whose session lacks `XDG_RUNTIME_DIR` finds a core in a logind
-    session, `eileen-supervisor::tests::ipc::linux::bind_and_connect_find_the_folder_through_xdg_runtime_dir`),
+    session, `eileen-supervisor::tests::ipc::linux::bind_and_connect_find_the_folder_through_xdg_runtime_dir`)
+    and `wp10/shell-mute-inputs` (the tray's mute item and the mute hotkey as mute-only inputs,
+    `eileen-shell-linux::it::shell_inputs`, three tests),
     none of which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17 (#350), and
@@ -2149,13 +2174,18 @@ actions and mute. Each of them would reach the core as an input (`Input::User`: 
 approve, deny and unmute only when they came from a device, which nothing on Linux shows: any
 program on the session bus can call the tray menu's `Event` or the tray item's `Activate`, a
 `GlobalShortcuts` press names no device, and input injected through libei fires a shortcut as a
-keyboard does. So the component sends no input at all, and nothing on Linux is a way to unmute.
-What the rule's Linux form is, which of these inputs may then reach the core and from which
-source, is the owner's decision; `ShellHost` also has no way to hand a press or a click to the
-core on any OS yet (Still open, above). The proposed record "The device rule on Linux: what may
-unmute, approve and deny" (Decisions to record, `wp10/device-rule-linux`) says what can make
-each of these inputs and recommends that the portal's press of the mute hotkey unmute, with
-approve and deny by voice alone and the tray mute-only.
+keyboard does. Muting needs no proof: the owner's `WinShell::start` reports `SetMute(true)` for
+a press or a click nothing vouches for (#586, #590), and since `wp10/shell-mute-inputs`
+`LinuxShell::with_inputs` turns the mute hotkey's press and the tray's mute item into
+`SetMute(true)` alone in the same way, which the component does not send yet. So the finding is
+now about unmute, approve and deny: nothing on Linux is a way to unmute, and what the rule's Linux
+form is, which of those inputs may then reach the core and from which source, is the owner's
+decision. `ShellHost` still hands no press or click to the core: the owner's Windows answer is a
+sink given to the shell's constructor, not a trait method (CS15, below). The proposed record
+"The device rule on Linux: what may unmute, approve and deny" (Decisions to record,
+`wp10/device-rule-linux`) says what can make each of these inputs and recommends that the
+portal's press of the mute hotkey unmute, with approve and deny by voice alone and the tray
+mute-only.
 
 For WP2, from `LinuxPathProbe` (#298): `FakePathProbe` applies Windows' rules of form
 (`path_fully_qualified`, `path_allow_listed`) to every path, so it refuses `/home/u/job/x`, and
@@ -2244,7 +2274,7 @@ CS9 (#466), CS10 to CS12 (#479) and CS13 and CS14 (#487).
 
 | Finding | What the suite found | Suggested |
 |---|---|---|
-| CS15 | `FakeShellHost` records each hotkey and gives a test no way to read one or to press its chord, and refuses only a chord registered through itself, so on the fake no case can show a hotkey heard, nor one refused for a chord another app owns. `ShellHost` itself hands no press to anyone: no method takes a sink for it (Still open, above), so a stage reads a press where its implementation reports it, `LinuxShell::with_events` on Linux | The fake takes a press of a chord from a test and reports the hotkey's id to a sink the test reads, and takes a chord as another app's; the trait says where a press goes. Until then the two hotkey cases and the input watch's case that presses a chord are unchecked on the fake, with `FIXME(CS15)` |
+| CS15 | `FakeShellHost` records each hotkey and gives a test no way to read one or to press its chord, and refuses only a chord registered through itself, so on the fake no case can show a hotkey heard, nor one refused for a chord another app owns. `ShellHost` itself hands no press to anyone: no method takes a sink for it (Still open, above), so a stage reads a press where its implementation reports it, `LinuxShell::with_events` on Linux. The owner answered this for Windows with a sink given to the shell's constructor, `WinShell::start(on_input)` (#586, #590), not with the trait, and `LinuxShell::with_inputs` is Linux's twin (`wp10/shell-mute-inputs`); the fake still takes no press | The fake takes a press of a chord from a test and reports the hotkey's id to a sink the test reads, and takes a chord as another app's; the trait says where a press goes. Until then the two hotkey cases and the input watch's case that presses a chord are unchecked on the fake, with `FIXME(CS15)` |
 | CS16 | `register_hotkey` "fails if another app owns the chord", which no Linux desktop lets it do: the `GlobalShortcuts` portal settles a clash in its dialog and tells the app nothing, so `LinuxShell` answers `Ok` (LINUX.md section 4) | The doc says that a desktop which settles a clash itself answers `Ok`, the user's choice reaching the implementation's own report of what is bound (`LinuxShellEvent::ShortcutsBound` on Linux). Until then the case is unchecked on both Linux stages, with `FIXME(CS16)` |
 
 The `MachineIdentity` suite (`wp10/identity-suite`) found no case that `FileMachineIdentity` or
@@ -3783,26 +3813,26 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
      24.04 the same.
   2. A portal press counts as the user's for unmute only. A press of the mute hotkey that comes as
      the portal's `Activated` from the session's portal connection, as `ShortcutEvents` checks
-     today, and that counts as a press under `wp10/shell-mute-inputs`'s rule (#625), asks
-     `ToggleMute`, with Windows' 1 s doubt after a mute nothing vouched for. Approve and deny stay
-     voice-only, the tray's mute item only mutes, and a Linux HUD sends `physical: false`. On
-     26.04 the hotkey unmutes with no restart, so S1-L's checks need none and point 35 blocks
-     nothing. Besides the user's keyboard, the makers in the table's second to fifth rows can
-     unmute: a program the user let drive the desktop through the portal, once or with a restore
-     token, a remote session, a uinput device, and XTest where it goes through libei. GNOME
-     Shell's microphone indicator then shows the capture [inferred, LINUX.md section 7]. Eileen's
-     own desktop server must refuse to press the mute trigger once it sends input on Linux
-     (section 2.6's blocked combos), and on GNOME that trigger is the user's choice, read back
-     only as GNOME's translated text ("Press %s", `shortcuts_to_response_variant`). On 24.04
-     nothing changes: no portal press comes, so option 1 holds there.
+     today, and that counts as a press under `wp10/shell-mute-inputs`'s rule (#625,
+     `PRESS_GAP`), asks `ToggleMute`, with Windows' 1 s doubt after a mute nothing vouched for.
+     Approve and deny stay voice-only, the tray's mute item only mutes, and a Linux HUD sends
+     `physical: false`. On 26.04 the hotkey unmutes with no restart, so S1-L's checks need
+     none and point 35 blocks nothing. Besides the user's keyboard, the makers in the table's
+     second to fifth rows can unmute: a program the user let drive the desktop through the
+     portal, once or with a restore token, a remote session, a uinput device, and XTest where it
+     goes through libei. GNOME Shell's microphone indicator then shows the capture [inferred,
+     LINUX.md section 7]. Eileen's own desktop server must refuse to press the mute trigger once
+     it sends input on Linux (section 2.6's blocked combos), and on GNOME that trigger is the
+     user's choice, read back only as GNOME's translated text ("Press %s",
+     `shortcuts_to_response_variant`). On 24.04 nothing changes: no portal press comes, so
+     option 1 holds there.
   3. As 2, and the approve and deny hotkeys count too, each chord with at least two modifiers.
      Every maker of option 2 can then approve a tier-2 call, which section 2.5 keeps for the user
-     alone and Windows refuses to `SendInput`. The two modifiers
-     cannot be held to: the user picks each trigger in GNOME Settings' dialog, where Eileen's
-     `preferred_trigger` is a suggestion [inferred], and the bound trigger comes back only as
-     translated text, so section 2.9's settings validator has nothing to check but that text, and
-     the desktop server's block of the approve chord rests on reading it right. On 24.04 nothing
-     changes.
+     alone and Windows refuses to `SendInput`. The two modifiers cannot be held to: the user
+     picks each trigger in GNOME Settings' dialog, where Eileen's `preferred_trigger` is a
+     suggestion [inferred], and the bound trigger comes back only as translated text, so section
+     2.9's settings validator has nothing to check but that text, and the desktop server's block
+     of the approve chord rests on reading it right. On 24.04 nothing changes.
 - Decision (recommended, for the owner's yes or no): option 2. On Linux a press of the mute
   hotkey that comes as the `GlobalShortcuts` portal's `Activated`, from the connection that
   answered the session's `CreateSession`, counts as the user's for unmute; approve and deny stay
@@ -3831,21 +3861,22 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   device source on Linux (point 20); and section 7's risk (:4760); with a line in the revision
   log. The docs of `physical` and `UserInput` in `eileen-contracts` are WP0's, and
   `wp10/device-rule-linux`'s Suggested guidance changes give them. Then in `eileen-shell-linux`
-  the shell's mapping turns the mute hotkey's counted press into `ToggleMute` with the 1 s doubt,
-  the tray's choice stays `SetMute(true)`, each with a test, and the crate docs (`host.rs`'s
-  Traps, `component.rs`) and LINUX.md sections 3 and 7 follow. On no, the amendment says instead
+  `mute_input` (`src/host/mute.rs`, #625) turns the mute hotkey's counted press into
+  `ToggleMute` with the 1 s doubt, the tray's choice stays `SetMute(true)`, each with a test,
+  and the crate docs (`host.rs`'s Traps, `host/mute.rs`, `component.rs`) and LINUX.md sections 3
+  and 7 follow. On no, the amendment says instead
   in sections 2.5 and 2.9 that Linux has none of their physical sources, and point 35's ask of
   WP2 stands. Either way 24.04 is unchanged, and a Linux HUD sends `physical: false`; one drawn
   by a GNOME Shell extension (LINUX.md section 3's first option) would send its clicks over
   D-Bus, where a sender check like the portal's could apply [inferred].
 - Source: `wp10/device-rule-linux`; BUILD.md:541, :575, :757, :759, :1793, :1905, :2015 and
   :4760, and the revision log's entries for #587 and #591; `eileen-shell-win`'s `click.rs`,
-  `hotkey.rs` and `doubt.rs` (#586, #590); `eileen-shell-linux`'s `src/shortcuts.rs` and
-  `src/tray.rs`; `crates/eileen-contracts/src/hud.rs`; LINUX.md sections 3, 4 and 7; points 20
-  and 35 of Findings for other packages; mutter 50.7's `src/core/keybindings.c`,
-  xdg-desktop-portal-gnome 50.0's `src/globalshortcuts.c` and xdg-desktop-portal 1.21.2's
-  `src/remote-desktop.c`, each read on 2026-12-21; mutter 46's `src/core/events.c`, as the
-  physical activity record read it.
+  `hotkey.rs` and `doubt.rs` (#586, #590); `eileen-shell-linux`'s `src/shortcuts.rs`,
+  `src/tray.rs` and `src/host/mute.rs`; `crates/eileen-contracts/src/hud.rs`; LINUX.md sections
+  3, 4 and 7; points 20 and 35 of Findings for other packages; mutter 50.7's
+  `src/core/keybindings.c`, xdg-desktop-portal-gnome 50.0's `src/globalshortcuts.c` and
+  xdg-desktop-portal 1.21.2's `src/remote-desktop.c`, each read on 2026-12-21; mutter 46's
+  `src/core/events.c`, as the physical activity record read it.
 
 ## Owner direction to record
 
