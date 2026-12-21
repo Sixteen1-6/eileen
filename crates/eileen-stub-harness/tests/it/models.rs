@@ -1,6 +1,8 @@
-//! The model-alias probe against the supervised stub (BUILD.md section 2.3, WP3 acceptance 6):
+//! The model-alias probe against the supervised stub (BUILD.md section 2.3, WP3 acceptance
+//! 6):
 //! the full id read from the probe's first `system/init`, kept in `run/models.json` for that CLI
-//! version, and each way a probe can fail. Each script sits in the probe's own scratch folder
+//! version, and each way a probe can fail. The stub answers `initialize` with no model list, as
+//! a CLI from before `resolvedModel` does, so `resolve` falls back to these probes after it. Each script sits in the probe's own scratch folder
 //! (`run/model-probe/cwd/stub.ndjson`), which the stub finds through the probe's session id,
 //! since the brain's allowlist the probe starts with drops `EILEEN_STUB_SCRIPT`. That variable
 //! still names a script, one whose init names another model, so a leak shows as a wrong id.
@@ -80,6 +82,15 @@ fn probe_cfg(dir: &Path, lines: &str) -> HarnessConfig {
     }
 }
 
+/// Leaves a script in the probe's scratch folder under `dir` that answers `initialize` with no
+/// model list and never writes an init, so a resolution waits until its deadline or its drop.
+pub(super) fn hanging_probe(dir: &Path) {
+    let cwd = dir.join("data").join("run").join(PROBE_FOLDER).join("cwd");
+    fs::create_dir_all(&cwd).unwrap();
+    let line = json!({ "kind": "delay", "ms": 600_000 });
+    fs::write(cwd.join("stub.ndjson"), format!("{line}\n")).unwrap();
+}
+
 async fn probed(cfg: &HarnessConfig, alias: &str) -> Result<String, ModelError> {
     timeout(HANG + HANG, probe(cfg, alias)).await.expect("the probe hung")
 }
@@ -109,23 +120,31 @@ async fn resolve_probes_an_alias_once_per_cli_version_and_keeps_the_answer() {
         cli_version: "2.1.316".to_owned(),
         models: BTreeMap::from([("haiku".to_owned(), "claude-haiku-5-5".to_owned())]),
     };
-    let first = timeout(HANG + HANG, resolve(&cfg, &routing, CLI)).await.unwrap();
+    let first =
+        timeout(HANG + HANG, resolve(&cfg, &routing, Some(CLI), &ResolvedModels::default(), None))
+            .await
+            .unwrap();
     assert_eq!(first, Resolution { models: expected.clone(), error: None }, "probed");
     assert_eq!(load(&cfg.data_dir, CLI).await, expected, "kept in run/models.json");
     assert!(models_path(&cfg.data_dir).is_file(), "the file the plan names");
 
     // Under the same version nothing is started: a probe would fail on the missing executable.
     let stub = std::mem::replace(&mut cfg.claude_exe, dir.join("no-such-claude"));
-    let cached = resolve(&cfg, &routing, CLI).await;
+    let cached = resolve(&cfg, &routing, Some(CLI), &ResolvedModels::default(), None).await;
     assert_eq!(cached, Resolution { models: expected, error: None }, "from the file");
-    let again = resolve(&cfg, &routing, NEXT_CLI).await;
+    let again = resolve(&cfg, &routing, Some(NEXT_CLI), &ResolvedModels::default(), None).await;
     assert_eq!(
         again.error,
         Some(ModelError::Spawn { kind: std::io::ErrorKind::NotFound }),
         "a new CLI version probes again"
     );
     cfg.claude_exe = stub;
-    let next = timeout(HANG + HANG, resolve(&cfg, &routing, NEXT_CLI)).await.unwrap();
+    let next = timeout(
+        HANG + HANG,
+        resolve(&cfg, &routing, Some(NEXT_CLI), &ResolvedModels::default(), None),
+    )
+    .await
+    .unwrap();
     assert_eq!(next.error, None, "probed under the new version");
     assert_eq!(load(&cfg.data_dir, NEXT_CLI).await, next.models, "kept under the new version");
 }

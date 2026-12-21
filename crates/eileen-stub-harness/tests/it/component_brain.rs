@@ -26,6 +26,7 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use super::component::{Effects, Inputs, Shutdown};
+use super::models::hanging_probe;
 use super::worker::{HANG, Scratch, USER_PATH, config, spec};
 
 const MODEL: &str = "claude-haiku-5-5";
@@ -114,9 +115,20 @@ impl Harness {
         script: &'static str,
         init_deadline: Duration,
     ) -> Self {
+        Self::naming(dir, MODEL, fallback, script, init_deadline)
+    }
+
+    /// As [`Harness::playing`], with the primary naming `model`.
+    fn naming(
+        dir: &Path,
+        model: &str,
+        fallback: Option<&str>,
+        script: &'static str,
+        init_deadline: Duration,
+    ) -> Self {
         let mut cfg = config(dir, "brain-two-turns.ndjson", init_deadline);
         let brain = |model: &str| BrainModel { route: Route::Claude, model: model.to_owned() };
-        cfg.brain = Some(BrainSetup { primary: brain(MODEL), fallback: fallback.map(brain) });
+        cfg.brain = Some(BrainSetup { primary: brain(model), fallback: fallback.map(brain) });
         let endpoints = Arc::new(Endpoints {
             data_dir: cfg.data_dir.clone(),
             script,
@@ -340,6 +352,17 @@ async fn a_stop_while_the_brain_starts_ends_it_at_once_and_closes_its_endpoints(
     harness.expect(&["done 1 error=true", "exited Primary 1"]).await;
     assert_eq!(harness.endpoints.calls(), ["open 1", "close 1"], "closed before the exit");
     assert_eq!(harness.stop().await, ["open 1", "close 1"]);
+}
+
+#[tokio::test]
+async fn a_stop_while_the_brains_model_resolves_ends_it_with_no_endpoints() {
+    let dir = Scratch::new();
+    // The probe never answers, so the resolution would wait out `LONG_START`.
+    hanging_probe(&dir);
+    let mut harness = Harness::naming(&dir, "fast", None, PENDING, LONG_START);
+    harness.send(BrainCmd::Stop { slot: BrainSlot::Primary }, TraceCtx::default()).await;
+    harness.expect(&["exited Primary 1"]).await;
+    assert_eq!(harness.stop().await, Vec::<String>::new(), "no endpoints opened");
 }
 
 // On worker threads, as the runtime runs, so the core's next command can race the task that
