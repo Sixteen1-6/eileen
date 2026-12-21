@@ -4760,11 +4760,12 @@ Measured so far, each where it is recorded:
   settings file was read, and nothing left the namespace. The fake, a scratch Node script (Node
   26.15.0), answered each `POST /v1/messages` whose `tools` held `Bash` with one `Bash`
   `tool_use` until a `tool_result` had come, and every other one with an `end_turn` text,
-  streaming when asked; each run sent two model requests, both streaming, both with `Bash`
-  among their tools. As `eileen-supervisor` starts a `ClaudeSession` child, `setsid -w` ran a
-  `/bin/sh` script that recorded its PID, process group and session, one number in every run,
-  and exec'd the CLI. Two flag sets: the subset `-p probe --output-format stream-json --verbose
-  --setting-sources "" --settings <file> --strict-mcp-config --allowedTools Bash`, and a
+  streaming when asked; the model requests, two a run and one where the command still ran when
+  the run ended, all streamed and all had `Bash` among their tools. As `eileen-supervisor`
+  starts a `ClaudeSession` child, `setsid -w` ran a `/bin/sh` script that recorded its PID,
+  process group and session, one number in every run, and exec'd the CLI. Two flag sets: the
+  subset `-p probe --output-format stream-json --verbose --setting-sources "" --settings <file>
+  --strict-mcp-config --allowedTools Bash`, and a
   worker's `argv` as `session.rs` writes it (`argv`, :347), with the user message on stdin,
   `--model` a full id, `--append-system-prompt`, `--tools Bash`, `--allowedTools Bash`,
   `--disallowedTools Task,Agent,Workflow`, `--permission-mode dontAsk`,
