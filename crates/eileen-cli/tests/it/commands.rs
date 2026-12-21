@@ -186,28 +186,33 @@ fn eileen_run_wires_every_component() {
     }
     assert_eq!(names, expected, "the components of a normal run");
 
+    // The harness itself reads the machine (its CLI, its folders), so only the responder is
+    // made here; `wiring::endpoints` and `harness::config` are tested on their own.
     with_root(|root| {
-        let sessions = || Sessions::new(0, "eileen-dispatch-test".to_owned(), Arc::new(OsRandom));
-        let normal = wiring::models(&RunArgs::default(), root, sessions());
-        assert_eq!(normal.name(), "harness", "the harness over the run's registry");
+        let sessions = Sessions::new(0, "eileen-dispatch-test".to_owned(), Arc::new(OsRandom));
         let replay = RunArgs { replay_models: Some("models".into()), ..RunArgs::default() };
-        let replay = wiring::models(&replay, root, sessions());
+        let replay = wiring::models(&replay, root, sessions);
         assert_eq!(replay.name(), "responder", "the responder stands in for the harness");
     });
 }
 
 #[test]
 fn the_harness_is_configured_from_the_run_and_the_environment() {
-    with_root(|root| {
-        let vars = [("PATH", ""), ("EILEEN_TEST_VAR", "1")]
-            .map(|(name, value)| (OsString::from(name), OsString::from(value)));
-        let config = wiring::harness::config(root, vars);
-        assert_eq!(config.data_dir, Path::new("data"));
-        assert!(config.brain.is_none(), "no brain until its models are resolved at start");
-        assert!(config.claude_exe.as_os_str().is_empty(), "no claude on an empty PATH");
-        assert!(config.host.vars.iter().any(|(name, _)| name == "EILEEN_TEST_VAR"));
-        assert_eq!(config.host.names_ignore_case, cfg!(windows));
-    });
+    let data = std::env::temp_dir().join("eileen-data");
+    let vars = [("PATH", ""), ("EILEEN_TEST_VAR", "1")]
+        .map(|(name, value)| (OsString::from(name), OsString::from(value)));
+    let config = wiring::harness::config(data.clone(), vars);
+    assert_eq!(config.data_dir, data, "the data folder the registry places paths with");
+    assert!(config.brain.is_none(), "no brain until its models are resolved at start");
+    assert!(config.claude_exe.as_os_str().is_empty(), "no claude on an empty PATH");
+    let shim = format!("eileen-shim{}", std::env::consts::EXE_SUFFIX);
+    if cfg!(any(windows, target_os = "linux")) {
+        assert!(config.shim_exe.ends_with(shim), "beside eileen, as the OS names its image");
+    } else {
+        assert!(config.shim_exe.as_os_str().is_empty(), "this OS names no process's image");
+    }
+    assert!(config.host.vars.iter().any(|(name, _)| name == "EILEEN_TEST_VAR"));
+    assert_eq!(config.host.names_ignore_case, cfg!(windows));
 }
 
 /// A run's root over the data folder `data`.

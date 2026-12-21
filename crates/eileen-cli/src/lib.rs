@@ -57,7 +57,9 @@
 //! # Logs and tracing
 //!
 //! - `eileen_runtime::cli::run` starts tracing for the core process before it calls
-//!   [`wiring::wire`], so the wiring's own lines (`local_time.unread`) are written.
+//!   [`wiring::wire`], so the wiring's own lines are written: `local_time.unread`,
+//!   `harness.unset` (no shim or no `claude` found, so sessions refuse to start) and
+//!   `paths.partial` (run-wide folders it could not read, by variable name and count).
 //!
 //! # Do not change without a decision record
 //!

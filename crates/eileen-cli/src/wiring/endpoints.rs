@@ -4,8 +4,9 @@
 //! - **Grounds.** A session registers with what the harness built for it (its folder,
 //!   environment, job folders, git directories and snapshot) and what the run shares: Eileen's
 //!   data folder and the run-wide lists of [`RunWide`], read once at start. The environment's
-//!   names are kept in ASCII upper case, as the registry places paths with them; where the
-//!   harness gives one name twice in two cases, the later value wins, as Windows reads it.
+//!   names are kept in ASCII upper case, as the registry places paths with them. On Windows
+//!   the harness gives each name once; elsewhere two names may differ only in case, and the
+//!   later one wins, which places nothing until WP10 gives Linux a probe.
 //! - **All or nothing.** The registry mints both tokens and registers them under one lock, so
 //!   a refused `open` holds nothing; each refusal maps to the harness's own error.
 

@@ -8,7 +8,7 @@ use eileen_contracts::core_io::ShimRole;
 use eileen_contracts::ids::WorkerSessionId;
 use eileen_harness::{EndpointError, SessionEndpoints as _, SessionGrounds};
 use eileen_runtime::paths::wide::RunWide;
-use eileen_runtime::sessions::{OsRandom, Role, Sessions};
+use eileen_runtime::sessions::{OsRandom, RandomFailed, Role, Sessions, TOKEN_BYTES, TokenSource};
 
 use super::Endpoints;
 
@@ -83,4 +83,23 @@ fn the_registrys_refusals_are_the_harnesss_and_a_closed_session_opens_again() {
     assert!(sessions.is_empty(), "closed");
     endpoints.open(worker, ShimRole::Brain, &grounds()).unwrap();
     assert_eq!(sessions.len(), 1, "the id opens again once closed");
+}
+
+/// A generator that never gives a byte.
+struct NoRandom;
+
+impl TokenSource for NoRandom {
+    fn fill(&self, _: &mut [u8; TOKEN_BYTES]) -> Result<(), RandomFailed> {
+        Err(RandomFailed)
+    }
+}
+
+#[test]
+fn a_failed_random_generator_is_the_harnesss_random_refusal() {
+    let sessions = Sessions::new(4242, "eileen-dispatch-run".to_owned(), Arc::new(NoRandom));
+    let endpoints = Endpoints::new(sessions.clone(), DATA.to_owned(), RunWide::default());
+    let worker = WorkerSessionId::from_parts(1_790_000_000_000, 4);
+    let opened = endpoints.open(worker, ShimRole::Worker(worker), &grounds());
+    assert_eq!(opened, Err(EndpointError::Random));
+    assert!(sessions.is_empty(), "nothing held");
 }

@@ -1009,10 +1009,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen_runtime::sessions::Sessions`: a session registers with the grounds the harness built
   (its folder, its environment with names in ASCII upper case, its job folders, temporary
   folders, git directories and snapshot) and the run's (Eileen's data folder and the run-wide
-  lists), and each refusal of the registry is the harness's own. `wiring::harness` reads the
-  run-wide lists once at start on Windows, with their final paths and the data folder's
-  through `WinPathProbe`, and logs `paths.partial` when it could not use a variable or read a
-  folder; it builds the `HarnessConfig` from the data folder, `eileen-shim` beside `eileen`
+  lists), and each refusal of the registry is the harness's own. `wiring::harness` makes Eileen's
+  data folder one string for both sides, a full path and on Windows its final path
+  (`RunWide::data_folder`, which counts a folder it cannot read), so a session's own folders,
+  which the harness builds from it, never read as Eileen's data; it reads the run-wide lists once
+  at start on Windows and logs `paths.partial` when it could not use a variable or read a
+  folder. It builds the `HarnessConfig` from that folder, `eileen-shim` beside `eileen`
   (`eileen_runtime::cli::shim_path`, the same path the dispatcher admits), the `claude`
   executable `locate_claude` finds from the process's `PATH`, `%APPDATA%` and profile, and the
   process's environment; a shim or CLI that cannot be found is left empty, which the harness
@@ -1021,12 +1023,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `wiring::components` take the models component. Tests:
   `wiring::endpoints::tests::a_session_registers_with_its_own_grounds_and_the_runs_folders`,
   `the_registrys_refusals_are_the_harnesss_and_a_closed_session_opens_again`,
-  `paths::wide::tests::the_data_folder_is_its_final_path_or_as_written`, and in `eileen-cli`
-  `it::commands::eileen_run_wires_every_component` and
+  `a_failed_random_generator_is_the_harnesss_random_refusal`,
+  `paths::wide::tests::the_data_folder_is_its_final_path_or_as_written_and_counted`, and in
+  `eileen-cli` `it::commands::eileen_run_wires_every_component` and
   `the_harness_is_configured_from_the_run_and_the_environment`. Not here: the brain's models
   resolved at start (`models::resolve`, then `BrainSetup`), the harness entering its sessions
-  in the run's `Jobs` before any owner's token file exists, the registry `PATH` and the
-  toolchain folders of `HostEnv`, and the origins the harness reports.
+  in the run's `Jobs` before any owner's token file exists (until then the dispatcher refuses a
+  session's shim, which is in no job of the run), the registry `PATH` and the toolchain folders
+  of `HostEnv`, the origins the harness reports, and one time limit over all the start's
+  final-path reads (each has its own).
 
 ## Surprises
 

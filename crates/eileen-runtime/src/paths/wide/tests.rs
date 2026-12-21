@@ -7,7 +7,7 @@ use std::ffi::OsString;
 use eileen_contracts::core_io::PathClass;
 use eileen_platform::{Deadline, FakePathProbe, FinalPath, PlatformError};
 
-use super::RunWide;
+use super::{AT_START, RunWide};
 use crate::paths::{Located, PathScope, classify};
 
 const PROFILE: &str = r"C:\Users\u";
@@ -226,12 +226,16 @@ fn a_final_path_that_is_no_full_path_or_too_wide_is_not_taken_and_is_counted() {
 }
 
 #[test]
-fn the_data_folder_is_its_final_path_or_as_written() {
+fn the_data_folder_is_its_final_path_or_as_written_and_counted() {
     let probe = FakePathProbe::default();
     let at = |existing: &str| Ok(FinalPath { existing: existing.to_owned(), missing: Vec::new() });
     probe.set_final_path(r"C:\Users\u\AppData\Local\eileen", at(r"E:\eileen"));
     probe.set_final_path(r"D:\data", Err(PlatformError::Unavailable { what: "a test's refusal" }));
-    let final_of = |path: &str| super::final_or_written(&probe, path.to_owned());
-    assert_eq!(final_of(r"C:\Users\u\AppData\Local\eileen"), r"E:\eileen");
-    assert_eq!(final_of(r"D:\data"), r"D:\data", "unread, as written");
+    let mut wide = RunWide::default();
+    let data = r"C:\Users\u\AppData\Local\eileen".to_owned();
+    assert_eq!(wide.data_folder(data, &probe, AT_START), r"E:\eileen");
+    assert_eq!(wide.unresolved, 0);
+    let unread = wide.data_folder(r"D:\data".to_owned(), &probe, AT_START);
+    assert_eq!(unread, r"D:\data", "unread, as written");
+    assert_eq!(wide.unresolved, 1, "and counted");
 }

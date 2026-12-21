@@ -182,25 +182,30 @@ fn owner_token(random: &dyn TokenSource) -> Result<SessionToken, CliError> {
 ///
 /// # Errors
 ///
-/// [`CliError::Wiring`] when the OS cannot name this process's image.
-pub fn shim_path() -> Result<PathBuf, CliError> {
+/// [`ShimUnnamed`] when the OS cannot name this process's image.
+pub fn shim_path() -> Result<PathBuf, ShimUnnamed> {
     shim().map(PathBuf::from)
+}
+
+/// The OS could not name this process's image, so the shim beside it has no path.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the shim's folder: {reason}")]
+pub struct ShimUnnamed {
+    reason: String,
 }
 
 /// The image the dispatcher admits: [`shim_path`].
 fn shim_image() -> Result<Image, CliError> {
-    shim().map(Image::new)
+    shim().map(Image::new).map_err(|error| CliError::Wiring(error.to_string()))
 }
 
 /// `eileen-shim` beside this process's image, as the OS names the image.
-fn shim() -> Result<String, CliError> {
+fn shim() -> Result<String, ShimUnnamed> {
     let own = Peer::open(std::process::id(), Moment::now()).and_then(|peer| peer.image());
     match own {
         Ok(Some(image)) => Ok(shim_beside(&image)),
-        Ok(None) => {
-            Err(CliError::Wiring("the shim's folder: Eileen's image has no name".to_owned()))
-        }
-        Err(error) => Err(CliError::Wiring(format!("the shim's folder: {error}"))),
+        Ok(None) => Err(ShimUnnamed { reason: "Eileen's image has no name".to_owned() }),
+        Err(error) => Err(ShimUnnamed { reason: error.to_string() }),
     }
 }
 

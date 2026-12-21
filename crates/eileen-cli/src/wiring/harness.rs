@@ -1,16 +1,19 @@
 //! The harness `eileen run` starts: its configuration from this machine, the runtime's session
 //! registry as its [`Endpoints`], and the trace guard's redactor.
 //!
-//! - **Configuration.** Eileen's data folder, `eileen-shim` beside `eileen` as the dispatcher
-//!   names it, the `claude` executable `locate_claude` finds from the process's `PATH`,
-//!   `%APPDATA%` and profile, and the process's environment, from which each session's is
-//!   built. A part that cannot be found is left empty, which the harness refuses at a
-//!   session's start, and a `harness.unset` warning names it: the rest of Eileen still runs.
-//!   No brain yet: the brain's models are resolved at start in the next part.
+//! - **Data folder.** One string for both: a full path and, on Windows, its final path. The
+//!   harness builds each session's own folders from it and the registry places paths against
+//!   it, so a session's own folder never reads as Eileen's data.
+//! - **Configuration.** `eileen-shim` beside `eileen` as the dispatcher names it, the `claude`
+//!   executable `locate_claude` finds from the process's `PATH`, `%APPDATA%` and profile, and
+//!   the process's environment, from which each session's is built. A part that cannot be
+//!   found is left empty, which the harness refuses at a session's start, and a
+//!   `harness.unset` warning names it: the rest of Eileen still runs. No brain yet: the
+//!   brain's models are resolved at start in the next part.
 //! - **Run-wide folders.** Read once here on Windows ([`RunWide::read`], then their final
-//!   paths); a `paths.partial` warning names the variables it could not use and counts the
-//!   folders it could not resolve. Elsewhere the lists are empty until WP10, and every path is
-//!   `Unknown` anyway, since no probe reads it.
+//!   paths and the data folder's); a `paths.partial` warning names the variables it could not
+//!   use and counts the folders it could not resolve. Elsewhere the lists are empty until
+//!   WP10, and every path is `Unknown` anyway, since no probe reads it.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -31,18 +34,16 @@ use super::endpoints::Endpoints;
 #[must_use]
 pub fn component(root: &Root<'_>, sessions: Sessions) -> Box<dyn Component> {
     let (data_dir, wide) = run_wide(root);
+    let cfg = config(PathBuf::from(&data_dir), std::env::vars_os());
     let endpoints = Arc::new(Endpoints::new(sessions, data_dir, wide));
-    eileen_harness::component(
-        &config(root, std::env::vars_os()),
-        endpoints,
-        Arc::clone(root.redactor),
-    )
+    eileen_harness::component(&cfg, endpoints, Arc::clone(root.redactor))
 }
 
-/// The harness's configuration for the run `root` describes, in the environment `vars`.
+/// The harness's configuration over Eileen's data folder `data_dir`, as the run-wide scope
+/// holds it, in the environment `vars`.
 #[must_use]
 pub fn config(
-    root: &Root<'_>,
+    data_dir: PathBuf,
     vars: impl IntoIterator<Item = (OsString, OsString)>,
 ) -> HarnessConfig {
     let vars: Vec<(String, String)> = vars
@@ -61,13 +62,7 @@ pub fn config(
         }
     };
     let host = HostEnv { vars, names_ignore_case: cfg!(windows), ..HostEnv::default() };
-    HarnessConfig {
-        data_dir: root.data_dir.to_path_buf(),
-        shim_exe,
-        claude_exe,
-        host,
-        ..HarnessConfig::default()
-    }
+    HarnessConfig { data_dir, shim_exe, claude_exe, host, ..HarnessConfig::default() }
 }
 
 /// Where to look for the CLI: the process's `PATH`, `%APPDATA%` and profile.
@@ -96,10 +91,11 @@ fn locate_env(vars: &[(String, String)]) -> LocateEnv {
 /// Eileen's data folder as the classifier compares it, and the run-wide lists.
 #[cfg(windows)]
 fn run_wide(root: &Root<'_>) -> (String, RunWide) {
-    use eileen_runtime::paths::wide::{AT_START, final_or_written};
+    use eileen_runtime::paths::wide::AT_START;
 
     let probe = eileen_shell_win::WinPathProbe::new(Arc::clone(root.clock));
-    let wide = RunWide::read(std::env::var_os).finals(&probe, AT_START);
+    let mut wide = RunWide::read(var).finals(&probe, AT_START);
+    let data_dir = wide.data_folder(absolute(root.data_dir), &probe, AT_START);
     if !wide.unread.is_empty() || wide.unresolved > 0 {
         tracing::warn!(
             name: names::PATHS_PARTIAL,
@@ -107,7 +103,14 @@ fn run_wide(root: &Root<'_>) -> (String, RunWide) {
             unresolved = wide.unresolved
         );
     }
-    (final_or_written(&probe, absolute(root.data_dir)), wide)
+    (data_dir, wide)
+}
+
+/// The process's variable `name`: a function, not `std::env::var_os` itself, so it takes a
+/// name of any lifetime.
+#[cfg(windows)]
+fn var(name: &str) -> Option<OsString> {
+    std::env::var_os(name)
 }
 
 /// Eileen's data folder, and no run-wide lists until WP10 reads Linux's.
