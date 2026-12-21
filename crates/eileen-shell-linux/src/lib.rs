@@ -15,9 +15,9 @@
 //! - `ShellHost` for [`LinuxShell`], whose D-Bus calls run on `eileen-dbus-linux`'s `Bridge`, and
 //!   the trait's clients: the XDG autostart entry ([`set_run_at_sign_in`]), logind's lock state
 //!   ([`SessionLock`]), keeping the session awake ([`LinuxPowerRequest`]), toasts ([`Notifier`],
-//!   [`NotificationEvents`]), the `GlobalShortcuts` portal's shortcuts ([`ShortcutsSession`],
-//!   [`ShortcutEvents`], [`trigger_of_chord`]), GNOME's idle monitor's activity, the tray's item
-//!   and menu ([`TraySettings`]); and the shell's [`component()`] for `eileen run`, showing toasts.
+//!   [`NotificationEvents`]), the portal's shortcuts ([`ShortcutsSession`], [`ShortcutEvents`],
+//!   [`trigger_of_chord`]), GNOME's idle monitor's activity, the tray ([`TraySettings`]); and the
+//!   shell's [`component()`] for `eileen run`: toasts, and the mute hotkey's and tray's mutes.
 //!
 //! # Does not own
 //!
