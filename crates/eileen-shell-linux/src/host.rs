@@ -81,10 +81,10 @@
 //!   the `Deactivated` of a key let go after one of its chord's modifiers. A dictation key still
 //!   down when its session ends is released then.
 //! - `register_hotkey` never fails because another app owns the chord: the desktop resolves
-//!   that in its dialog. A chord no trigger can name is `Invalid`, before any call. Without the
-//!   portal's `GlobalShortcuts`, as on Ubuntu 24.04's GNOME 46, both calls are `Unavailable`:
-//!   docs/LINUX.md section 3's fallback there, GNOME custom shortcuts that run `eileen ctl`, is
-//!   a follow-up.
+//!   that in its dialog. A chord [`trigger_of_chord`] refuses is `Invalid`, before any call.
+//!   Without the portal's `GlobalShortcuts`, as on Ubuntu 24.04's GNOME 46, both calls are
+//!   `Unavailable`: docs/LINUX.md section 3's fallback there, GNOME custom shortcuts that run
+//!   `eileen ctl`, is a follow-up.
 //! - GNOME keeps the trigger the user chose for an ID over a changed chord, and shows its
 //!   dialog only for shortcuts it has not stored.
 //! - The holder follows the owner of the portal's name, `org.freedesktop.portal.Desktop`. A
