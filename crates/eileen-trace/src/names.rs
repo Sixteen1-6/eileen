@@ -206,7 +206,7 @@ names! {
     /// another stop signal, a component's failure or a kill from outside still ends it.
     SIGNAL_UNHEARD = "signal.unheard", Event, "core", parents: [Any], outlives: false, fields: ["signal", "error"];
     /// The run heard a stop signal: `sigint`, `sigterm` or `sighup` on Unix, `ctrl_c` elsewhere.
-    /// The first asks the components to stop, and a second drops the run at once.
+    /// The first asks the components to stop; then a second Ctrl+C drops the run at once.
     SIGNAL_RECEIVED = "signal.received", Event, "core", parents: [Any], outlives: false, fields: ["signal"];
     /// The OS has no pipes for Eileen, so the run serves no dispatcher and no session's shim
     /// can connect.
