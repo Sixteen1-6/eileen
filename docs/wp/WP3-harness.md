@@ -734,6 +734,12 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `None` (the default) enters nothing, as for the stub drivers and the model probes, which
   serve no session. The runtime passes the run's registry in `wp2/run-brain`. Test:
   `eileen-stub-harness::it::worker::a_sessions_process_is_in_the_runs_jobs_under_its_key_while_it_lives`.
+- `wp3/brain-shutdown-exit` (fix): a brain's task that the shutdown catches in the middle of a
+  poll sees its commands close, stops its process and used to report an `Exited`, which the core
+  would read as a crash. Now it tells the core nothing once its slot has gone with no stop
+  ordered. CI's `windows-test` found it on #674, as an input after the last one read in
+  `it::component_brain::a_brain_that_dies_mid_answer_exits_once_and_waits_for_the_core_to_restart_it`.
+  Test: `component::brains::tests::a_process_that_ends_as_the_component_stops_tells_the_core_nothing`.
 
 ## Surprises
 
