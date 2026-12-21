@@ -16,9 +16,10 @@
 #             session bus of every service below and of the tests.
 #   services  On that bus: checks that bwrap starts glycin's sandbox, starts the compositor and
 #             the services, waits up to 20 s for each to answer (the thumbnail service by making
-#             one thumbnail, the PulseAudio server by naming the microphone feed's source its
-#             default), prints what the session is, runs the command, says whether the
-#             thumbnail service still runs, and stops what it started.
+#             one thumbnail; the PulseAudio server by naming the microphone feed's source its
+#             default, in up to 25 s, since a 5 s try at the feed's monitor comes first), prints
+#             what the session is, runs the command, says whether the thumbnail service still
+#             runs, and stops what it started.
 # The exit status is the command's, or 1 naming what did not come up.
 #
 # weston's headless backend offers no seat (no keyboard or pointer), which GTK warns about and
@@ -52,6 +53,8 @@ queued=
 # server will not take a monitor.
 feed=eileen-mic-feed.monitor
 microphone="$feed"
+# What the server and PipeWire's default metadata held when the 5 s try at the monitor ended.
+state=
 
 # Retries a check until it passes or $1 seconds pass, and says which.
 within() {
@@ -222,6 +225,30 @@ microphone_is_default() {
   return 1
 }
 
+# The node that key $1 of PipeWire's default metadata names, from a pw-metadata line such as
+# update: id:0 key:'default.audio.source' value:'{ "name": "eileen-mic-feed" }' type:'...'
+default_node() {
+  timeout 5 pw-metadata -n default 2>/dev/null |
+    sed -n "s/.* key:'$1' value:'{ *\"name\": *\"\([^\"]*\)\".*/\1/p" | head -n 1
+}
+
+# Whether the server refused the feed's monitor as its default source: pipewire-pulse wrote the
+# feed into WirePlumber's configured default source, and WirePlumber names another node the
+# default all the same. Sets $state to what pactl and the default metadata answered.
+monitor_refused() {
+  local answered configured effective
+  answered="$(pulse get-default-source 2>&1)" || true
+  configured="$(default_node default.configured.audio.source)"
+  effective="$(default_node default.audio.source)"
+  state="pactl get-default-source answered ${answered:-nothing}; in pw-metadata -n default,"
+  state+=" default.configured.audio.source named ${configured:-nothing}"
+  state+=" and default.audio.source ${effective:-nothing}"
+  [ "$configured" = "${feed%.monitor}" ] && [ -n "$effective" ] && [ "$effective" != "$configured" ]
+}
+
+# A line for the step's log and the run's summary.
+note() { printf 'session.sh: %s\n\n' "$1" | tee -a "$GITHUB_STEP_SUMMARY" >&2; }
+
 # The accessibility bus's address, from at-spi-bus-launcher, which starts the bus on the call.
 a11y_address() {
   local reply
@@ -310,7 +337,7 @@ row() {
 }
 
 inventory() {
-  local package
+  local package info
   printf '### The headless session, for: %s\n\n| What | Found |\n|---|---|\n' "$*"
   row OS "$(sed -n 's/^PRETTY_NAME="\(.*\)"$/\1/p' /etc/os-release), kernel $(uname -r)"
   row "logind session" "$(loginctl show-session "$XDG_SESSION_ID" --property=Id --property=Type \
@@ -330,8 +357,9 @@ inventory() {
   row "thumbnail service" "$(thumbnail_service 2>&1)"
   row "its thumbnail of weston's background" "$(thumbnail_found 2>&1)"
   row "PulseAudio socket" "$(ls -l "$XDG_RUNTIME_DIR/pulse/native" 2>&1)"
-  row "PulseAudio server (pactl info)" "$(pulse info 2>&1 |
-    grep -E '^(Server Name|Server Version|Default Sink|Default Source):')"
+  info="$(pulse info 2>&1)" || true
+  row "PulseAudio server (pactl info)" "$(grep -E \
+    '^(Server Name|Server Version|Default Sink|Default Source):' <<<"$info" || printf '%s' "$info")"
   for package in systemd libpam-systemd polkitd dbus-daemon weston xvfb pipewire wireplumber \
     pipewire-pulse pulseaudio-utils at-spi2-core xdg-desktop-portal xdg-desktop-portal-gtk \
     notification-daemon bubblewrap glycin-loaders gnome-keyring mpv mpv-mpris upower \
@@ -361,12 +389,19 @@ services() {
   start pipewire-pulse pipewire-pulse
   await "the PulseAudio socket (pipewire-pulse)" test -S "$XDG_RUNTIME_DIR/pulse/native"
   await "the microphone feed among the PulseAudio sources (pipewire-pulse)" feed_listed
-  # A server that has not taken the monitor as its default source within 5 s is given a source
-  # that module-remap-source makes from the monitor, and asked to take that one instead.
+  # Where the monitor is not the default source after 5 s, the log and the summary say what the
+  # server and the metadata hold. A server that refused it is given a source that
+  # module-remap-source makes from the monitor, and asked to take that one instead; a slower one
+  # is given the rest of the wait.
   if ! within 5 microphone_is_default; then
-    microphone=eileen-microphone
-    pulse load-module module-remap-source source_name="$microphone" master="$feed" \
-      >/dev/null || true
+    if monitor_refused; then
+      microphone=eileen-microphone
+      note "the server refused $feed as its default source ($state); it gets $microphone instead"
+      pulse load-module module-remap-source source_name="$microphone" master="$feed" \
+        >/dev/null || true
+    else
+      note "$feed is not the default source after 5 s, and not refused ($state); still waiting"
+    fi
   fi
   await "the microphone feed as the default source (pipewire-pulse)" microphone_is_default
   await "the accessibility bus (at-spi-bus-launcher)" a11y_address
