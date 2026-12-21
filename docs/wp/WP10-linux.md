@@ -946,8 +946,9 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   them. It advances BUILD.md 6.12 acceptance 3, mute and the tray, as far as `eileen run`'s
   shell component: `eileen-cli` does not start it yet (#457), and no GNOME 50 desktop has run it.
 - `wp10/device-rule-linux` (docs): a proposed record for the owner, "The device rule on Linux:
-  what may unmute, approve and deny" (Decisions to record), the work point 35 of Findings for
-  other packages (#629) names as WP10's next. It says what can make each Linux input (the
+  what may unmute, approve and deny" (Decisions to record), the rule point 35 of Findings for
+  other packages (#629) names a blocker for Linux once WP2's store persists the core's snapshot.
+  It says what can make each Linux input (the
   `GlobalShortcuts` portal's `Activated`, the tray's dbusmenu `Event`, a later Linux HUD's
   `wl_pointer` click): the user's devices, libei through the `RemoteDesktop` portal with and
   without its restore token, uinput, Xwayland's XTest and any program on the session bus, each
@@ -956,8 +957,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   portal's press of the mute hotkey unmutes, approve and deny stay voice-only, the tray stays
   mute-only, and a Linux HUD sends `physical: false`. It reads mutter 50.7's
   `src/core/keybindings.c`, xdg-desktop-portal-gnome 50.0's `src/globalshortcuts.c` and
-  xdg-desktop-portal 1.21.2's `src/remote-desktop.c` (2026-12-21). Point 20 and the device-rule
-  finding for the owner point to it, as do LINUX.md sections 3 and 7. It builds nothing, and
+  xdg-desktop-portal 1.21.2's `src/remote-desktop.c` (2026-12-21). Points 20 and 35 and the
+  device-rule finding for the owner point to it, as do LINUX.md sections 3 and 7. It builds nothing, and
   advances BUILD.md 6.12 acceptance 3, mute and the tray, only to a question the owner can answer
   yes or no: unmute on Linux waits for the answer.
 
@@ -2732,11 +2733,11 @@ reach the core's input queue in `eileen run` on Linux:
     or tray click is vouched for by a device. Since `wp10/shell-component-mute`, a press of the
     mute hotkey or a choice of the tray's mute item, the user's or any program's on the session
     bus, mutes Eileen in `eileen run`. So the day WP2's store persists the snapshot, a Linux mute
-    lasts until the device rule's Linux form lets something unmute, and that rule, a proposed
-    record numbered when its pull request is published (Decisions to record), becomes a blocker
-    for Linux. WP10 takes it as its next wave's first work, and asks of the owner a decision on
-    it before or with the store; asked of WP2: the store's pull request says that Linux has no
-    unmute, so that the two land together.
+    lasts until the device rule's Linux form lets something unmute, and that rule, proposed in
+    `wp10/device-rule-linux` ("The device rule on Linux", Decisions to record), becomes a
+    blocker for Linux until the owner answers it. WP10 asks of the owner a decision on it before
+    or with the store; asked of WP2: the store's pull request says that Linux has no unmute, so
+    that the two land together.
     Until then S1-L's hotkey and tray checks run with a restart between them (LINUX.md section 7).
 
 ## Surprises
