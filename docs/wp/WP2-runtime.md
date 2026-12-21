@@ -1034,9 +1034,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   final-path reads (each has its own).
 - `wp2/jobs-debug` (fix, after `wp2/supervisor-callers`): the registry of jobs prints as
   `Jobs { .. }`, none of its entries and without taking its lock. The harness's config and
-  each session's files now hold the run's registry (`wp3/session-jobs`), so a derived `Debug`
-  would have printed every other session's id and its job's handle wherever either was
-  printed. `ChildSpec` already printed only whether it held one. Test:
+  each session's files are about to hold the run's registry (`wp3/session-jobs`), so a
+  derived `Debug` would have printed every other session's id and its job's handle wherever
+  either was printed; a `Child`, which holds its entry, printed them too. `ChildSpec` already
+  printed only whether it held one. Test:
   `eileen-supervisor::tests::jobs::the_registry_prints_none_of_its_entries`.
 
 ## Surprises

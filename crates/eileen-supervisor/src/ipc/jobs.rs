@@ -87,9 +87,9 @@ pub struct Jobs {
     inner: Arc<Mutex<Inner>>,
 }
 
-/// Prints none of the registry's entries: a config or a session's files that hold it would
-/// otherwise print every other session's id and its job's handle. It takes no lock either, so
-/// printing it never waits on a caller check.
+/// Prints none of the registry's entries: a config, a session's files or a [`crate::Child`]
+/// that holds it would otherwise print every other session's id and its job's handle. It takes
+/// no lock, so printing it never waits on a caller check.
 impl std::fmt::Debug for Jobs {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Jobs").finish_non_exhaustive()
