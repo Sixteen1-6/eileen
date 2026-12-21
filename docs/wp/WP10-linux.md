@@ -1012,6 +1012,53 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   tells the user to. Section 5's server check names `ServerFacts`. It advances none of BUILD.md
   6.12's acceptance items; acceptance 3's record gains the speech pieces now on `main` and
   tested in `logic-linux`.
+- `wp10/fix-loaded-runner-flakes` (fix): two Linux tests that timed out on loaded runners keep
+  their checks with room to spare (Surprises). The hung-daemon tests of `MachineProbe` give each
+  call 3 s, so the daemon still waits out its half and the files get 1.5 s, where 1 s left them
+  500 ms; the recent files' overflow test floods the inotify queue by opening its two files for
+  writing in turn and closing them, which queues the same `IN_CLOSE_WRITE` events as `fs::write`
+  did without a truncation to write back, in 0.08 s here where it took 1.35 s. Each still fails
+  when its behaviour breaks
+  (`eileen-shell-linux::it::machine_probe::a_profiles_daemon_that_does_not_answer_leaves_battery_saver_to_the_files`
+  and `eileen-shell-linux::it::machine_probe::a_system_bus_that_hangs_leaves_battery_saver_to_the_files`
+  with the daemon given the whole deadline;
+  `eileen-apps-linux::it::recent_watch::an_overflowed_queue_reads_the_list_again` without the
+  watch's overflow branch). It advances BUILD.md 6.12 acceptance 1, the pull request lane's
+  Linux checks passing, and keeps the desktop lane's nights from failing on a test the lane's
+  load slowed.
+- `wp10/session-runtime-dir-fallback` (feature): the desktop lane checks #624's fallback in a
+  real logind session, whose `/run/user/<uid>` no earlier test bound in. Two `linux_session`
+  tests run their binary again through `eileen-supervisor`'s `spawn`, as a server and as clients
+  from an empty environment: a client with no `XDG_RUNTIME_DIR` reaches a server in
+  `/run/user/<euid>`
+  (`eileen-shell-linux::session::linux_session::runtime_dir::a_client_without_xdg_runtime_dir_reaches_a_server_in_run_user`),
+  and gets `NoServer` from a server in the lane's own runtime folder, the shape of a core under
+  WSLg, until it is given the variable
+  (`eileen-shell-linux::session::linux_session::runtime_dir::a_client_without_the_variable_misses_a_server_in_another_runtime_folder`).
+  Each failed when its part of the fallback broke, run on this machine in a user namespace with a
+  `/run/user/0` of its own, since this WSL has no `/run/user/1000`; here they skip, saying why.
+  In a logind session (`XDG_SESSION_ID` set) a missing `/run/user/<euid>` fails them, and in the
+  lane (`EILEEN_SESSION_STEP` set) so does a runtime folder that is not elsewhere. A guard
+  removes the sockets, their locks and any `eileen` folder the test made. `eileen-supervisor`
+  joins the crate's Linux dev-dependencies, beyond its BUILD.md 3.1 row, as `eileen-stub-harness`
+  takes crates beyond its own. It advances BUILD.md 6.12 acceptance 3 by evidence for #624.
+- `wp10/autostart-run-args` (fix): the XDG autostart entry starts `eileen run`, where it ran
+  Eileen's executable bare, a usage error that exited at every sign-in, since `eileen-cli`'s
+  subcommand is required. `LinuxShellSettings::arguments` carries the entry's arguments,
+  `SIGN_IN_ARGUMENTS` (`run`) for Eileen's own executable, each quoted on its own by the
+  Desktop Entry rules (`Exec="/usr/bin/eileen" "run"`). An argument with `%`, a backslash or
+  a control character is refused, as such a program path already was, and so is one starting
+  with `~`, which systemd's autostart generator expands to the home folder, and a program path
+  or argument with `$` or `` ` ``, to which the generator's unit adds a backslash it keeps
+  (`eileen-shell-linux::autostart::tests::the_entry_starts_eileen_run`,
+  `eileen-shell-linux::it::autostart::the_program_and_its_arguments_are_quoted_by_the_desktop_entry_rules`,
+  `eileen-shell-linux::it::autostart::programs_arguments_and_ids_autostart_cannot_carry_are_refused`).
+  The `ShellHost` suite's sign-in case checks the `Exec` line's arguments on the private bus's
+  stage and in the desktop lane's session. Findings for other packages gains what command line
+  the sign-in entry runs on each OS (point 38). It advances BUILD.md 6.12 acceptance 2 for
+  `ShellHost`'s sign-in entry, and section 1's first E1 row on Linux, Eileen starting from the
+  sign-in entry, as far as the entry: nothing writes it yet, since no composition root gives
+  `LinuxShell` an autostart folder and `eileen setup` is not built.
 - `wp10/shell-follows-mute` (feature, built on `wp10/shell-component-mute`, above):
   `ShellConfig::follow_hud`, `false` by default, has the shell component claim `Hud` beside
   `Notify` and show each snapshot's mute on the tray: `MicState::Muted` draws the muted icon with
@@ -1032,7 +1079,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `follow_hud` on by default or `Hud` claimed without it, and
   `eileen-shell-linux::component::tests::a_snapshot_reaches_the_tray_only_with_follow_hud_and_otherwise_fails_a_soft_assertion`
   with a snapshot taken without `follow_hud`). Point 34 of Findings for other
-  packages narrows to the general route beside a HUD, and point 38 asks WP1 where a reply's
+  packages narrows to the general route beside a HUD, and point 39 asks WP1 where a reply's
   screen part goes with no HUD and WP2 to read `--no-hud`. It advances BUILD.md 6.12
   acceptance 3, mute and the tray: once a root sets `follow_hud` (#457) the tray shows the
   core's mute, and a first snapshot that is already muted from the tray's first draw, which a
@@ -2191,9 +2238,12 @@ below).
     idle monitor, tested against a fake monitor on the private bus,
     `eileen-desktop-linux::it::input`, six tests), the amendment #457 (the shell in `eileen run`),
     #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
-    nothing), `wp10/ipc-runtime-dir-fallback` (the `ipc` calls' fallback to
+    nothing), #624 (merged on 2026-12-20 as c9939059: the `ipc` calls' fallback to
     `/run/user/<euid>`, so a shim whose session lacks `XDG_RUNTIME_DIR` finds a core in a logind
-    session, `eileen-supervisor::tests::ipc::linux::bind_and_connect_find_the_folder_through_xdg_runtime_dir`),
+    session, `eileen-supervisor::tests::ipc::linux::bind_and_connect_find_the_folder_through_xdg_runtime_dir`;
+    since `wp10/session-runtime-dir-fallback` the desktop lane checks it in its logind session,
+    where a client with no variable reaches a server in `/run/user/<uid>` and misses one in the
+    lane's own folder, `eileen-shell-linux::session::linux_session::runtime_dir`, two tests),
     `wp10/shell-mute-inputs` (the tray's mute item and the mute hotkey as mute-only inputs,
     `eileen-shell-linux::it::shell_inputs`, three tests), `wp10/shell-component-mute` (the
     shell component sends those mutes to the core's input queue,
@@ -3070,9 +3120,31 @@ For the owner and WP2, from comparing the two path probes (`wp10/pathprobe-suite
     machine. Linux keeps its walks of another host's network storage either way; whether a cifs
     `multiuser` mount, which reaches the server with each user's own credentials, joins the
     refusals is LINUX.md section 5's caveat, for the same decision.
+
+For WP2 and the owner, from the Linux sign-in entry's command line (`wp10/autostart-run-args`):
+
+38. **What command line the sign-in entry runs** (WP2, the owner). BUILD.md names the entry and
+    not its command: section 2.1's rule 8 (an `HKCU\...\Run` entry that `eileen setup` creates
+    on request), section 3.4's `set_run_at_sign_in` ("The `HKCU` Run entry; Linux: the XDG
+    autostart entry under the home folder") and section 4.2's setup step 4. Eileen's executable
+    takes a required subcommand (`crates/eileen-cli/src/lib.rs:95-96`), so an entry that runs it
+    bare is a usage error at every sign-in, and section 3.5's `eileen run` is what starts
+    everything. Since `wp10/autostart-run-args` the Linux entry runs `<program> run`
+    (`Exec="<program>" "run"`, with `eileen_shell_linux::SIGN_IN_ARGUMENTS`), where before it
+    ran the program bare; the composition root gives the program, Eileen's own executable, and
+    the arguments in `LinuxShellSettings`. On Windows `WinShell::set_run_at_sign_in` answers
+    `Unavailable` (`crates/eileen-shell-win/src/lib.rs:139-141`), so there is no Run entry and
+    no command line yet. Asked of WP2: when `eileen-shell-win` writes the Run entry, its value is
+    the executable's quoted path and then `run` (`"<path>\eileen.exe" run`), so that both OSes
+    start the same command. Asked of the owner: a line in section 2.1's rule 8 or section 4.2's
+    step 4 that names that command line (an amendment), and whether `eileen setup` adds
+    `--data-dir` for a data folder that `EILEEN_DATA_DIR` names, since a variable set in a
+    terminal does not reach what the session starts at sign-in, and neither entry carries the
+    flag today.
+
 For WP1 and WP2, from the shell component's claim of `Hud` (`wp10/shell-follows-mute`):
 
-38. **With no HUD, a reply's screen part is lost, and `--no-hud` is not read** (WP1, WP2). The
+39. **With no HUD, a reply's screen part is lost, and `--no-hud` is not read** (WP1, WP2). The
     core puts the part of a reply meant for the screen on the HUD's panel (`eileen-core`'s
     `brain.rs`, `show_screen`) and counts a reply that reached the panel as answered
     (`brain.rs:150` and `:329`), so an error after it adds no "no answer" line and a new
@@ -3410,6 +3482,21 @@ For WP1 and WP2, from the shell component's claim of `Hud` (`wp10/shell-follows-
   `--loop-playlist=inf`, both answer true wherever mpv is in the list; that change to
   `session.sh`, WP0's file by #83's amendment, is an amendment. Read in the source alone: the lane
   has not shown it.
+- Two Linux tests that take about a second here timed out on loaded hosted runners. In the
+  desktop lane's scheduled run 50471673144 on 2026-12-19,
+  `machine_probe::a_profiles_daemon_that_does_not_answer_leaves_battery_saver_to_the_files`
+  failed after 1.048 s in `facts` (`machine_probe.rs:392`), with `DeadlineExceeded` naming
+  `MachineProbe::facts`, not in `load_within`: of its 1 s, the daemon that never answers waits
+  out half, and the fixture's files, which take under 4 ms here, did not finish in the other
+  500 ms. That night's session tests passed, and the run failed. In merge-queue run 50665420723
+  on 2026-12-20 (`mergify/merge-queue/d56272ff04`), the required `logic-linux` job stopped
+  `recent_watch::an_overflowed_queue_reads_the_list_again` at nextest's 60 s limit, failing the
+  whole batch with every pull request in it. That test flooded the inotify queue with `fs::write`
+  about 16,400 times, each an open with `O_TRUNC`, a write and a close, the pattern ext4's
+  default `auto_da_alloc` meets by forcing the file's data to disk at the next journal commit
+  (the kernel's ext4 documentation, read on 2026-12-21). Since `wp10/fix-loaded-runner-flakes`
+  each call of the two hung-daemon tests has 3 s, and the overflow test opens its two files for
+  writing and closes them, with no truncation or write.
 
 ## Decisions to record
 
