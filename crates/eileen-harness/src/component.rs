@@ -47,6 +47,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 use crate::session::endpoints::{SessionEndpoints, StartError, WorkerEnd, run_worker};
+use crate::session::session_grounds;
 
 mod brains;
 use crate::{ClaudeWorker, DriverError, HarnessConfig, WorkerDriver, WorkerSession};
@@ -279,6 +280,7 @@ async fn drive(
     out: Outbox,
 ) {
     let Driving { cfg, redactor, mut commands, cancel } = driving;
+    let grounds = session_grounds(&spec, &cfg);
     // Set while a process of the session is past `Ready`; its own loop carries a cancel out.
     let ready = Arc::new(AtomicBool::new(false));
     let new_driver = || ClaudeWorker::new(cfg.clone(), Arc::clone(&redactor));
@@ -299,7 +301,7 @@ async fn drive(
     let ended = tokio::select! {
         biased;
         () = cancelled_while_starting(&mut cancel, &ready) => None,
-        result = run_worker(&*endpoints, &spec, new_driver, run) => Some(result),
+        result = run_worker(&*endpoints, &spec, &grounds, new_driver, run) => Some(result),
     };
     match ended {
         None => out.deliver(WorkerEvent::Exited { code: None }).await,
