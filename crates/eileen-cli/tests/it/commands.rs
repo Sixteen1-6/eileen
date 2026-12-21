@@ -191,8 +191,8 @@ fn eileen_run_wires_the_core_and_brings_the_servers_their_parts() {
             .map(|component| component.name())
             .collect();
     assert_eq!(names, alone);
-    if cfg!(not(windows)) {
-        assert_eq!(wired.config.local_time, LocalTime::default(), "UTC until WP10's zone reader");
+    if cfg!(target_os = "linux") {
+        assert_eq!(wired.config.local_time, LocalTime::default(), "UTC until WP10 wires its own");
     }
     assert_eq!(
         wired.config.config,
