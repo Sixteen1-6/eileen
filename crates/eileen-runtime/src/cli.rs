@@ -8,6 +8,9 @@ pub(crate) mod incident;
 mod machine;
 mod run;
 
+pub use run::servers::{
+    NoOrigins, NoProbe, OWNER_PIPE, ServerParts, Servers, servers, sessions_pipe,
+};
 pub use run::{Root, Wired, run};
 
 use std::fmt;
@@ -68,7 +71,8 @@ pub enum CliError {
     /// The OS's random generator failed, so no session id was minted.
     #[error("Eileen could not start: the OS's random generator failed.")]
     Random,
-    /// The components cannot run together, found before any started: two claim one family.
+    /// A part the run needs could not be made, found before any component started: a server's
+    /// pipe, the core's own tools, or two components that claim one family.
     #[error("Eileen could not start: {0}.")]
     Wiring(String),
     /// A component or the core ended the run. Names the component, never what it said.

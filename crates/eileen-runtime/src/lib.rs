@@ -69,7 +69,8 @@
 //!   `sampler::tests::a_fake_source_reads_the_limit_and_writes_nothing` and
 //!   `machine::tests::a_plan_is_written_whole_for_a_real_probe_only`.
 //! - A doubtful path, spelling or scope entry never gets a lower class than an exact one, and a
-//!   credential, browser-profile or data path keeps tier 3 (`paths::tests`).
+//!   credential, browser-profile or data path keeps tier 3 (`paths::tests`); a run-wide list
+//!   holds only full paths, so no variable can make every path `Unknown` (`paths::wide::tests`).
 //! - Every command here but `run`, `incident show` and `doctor machine` says it is not built
 //!   yet (`eileen-cli`'s `every_command_of_section_3_5_says_not_built_yet`), and so does every
 //!   flag of `run` whose part is not built (`cli::run::tests`).

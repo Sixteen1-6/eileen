@@ -8,8 +8,9 @@
 //!
 //! - [`Cli`] and [`Command`]: every subcommand of section 3.5, passed to the owning crate's
 //!   `cli` module by [`run`].
-//! - [`wiring`]: the core's configuration and ports and the components `eileen run` starts,
-//!   with `--replay-models` swapping the harness for `eileen_replay::responder`.
+//! - [`wiring`]: the core's configuration and ports, the components `eileen run` starts and
+//!   what the runtime's servers need from the platform, with `--replay-models` swapping the
+//!   harness for `eileen_replay::responder`.
 //! - `--console`, `eileen about`'s credits and the framework of `setup` and `doctor` (WP2).
 //!
 //! # Does not own
