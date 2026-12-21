@@ -1016,8 +1016,9 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   busy at once when it is full, with a channel of one place for its reply, which the caller
   waits on within its deadline; the thread tags it and hands the caller the reply with that tag,
   a `REPLY`'s body or the error an `ERROR`'s code means, and drops a reply whose caller has
-  stopped waiting or whose tag no request has. At most 16 wait for their replies, so a seventeenth is busy at once, and when the
-  connection ends every waiting caller hears so at once. On it, `server_info` reads
+  stopped waiting or whose tag no request has. At most 16 wait for their replies, so a
+  seventeenth is busy at once, and when the connection ends every waiting caller hears so at
+  once. On it, `server_info` reads
   `GET_SERVER_INFO`'s default sink and source and sample spec, a default being `None` for the
   null string, an empty name or the `@DEFAULT_SINK@` that `pipewire-pulse` names when it has no
   device; `sink_by_name` reads `GET_SINK_INFO`'s index, name, sample spec, channel map and
