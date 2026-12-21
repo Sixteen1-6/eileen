@@ -290,8 +290,9 @@ fn call(message: &Value) -> Option<Call> {
     let params = message.get("params")?;
     let tool = ToolName::new(params.get("name")?.as_str()?).ok()?;
     let args = params.get("arguments").cloned().unwrap_or_else(|| Value::Object(Map::new()));
-    let traceparent = params.pointer("/_meta/traceparent").and_then(Value::as_str);
-    Some(Call { tool, args, meta: CallMeta { traceparent: traceparent.map(str::to_owned) } })
+    let traceparent =
+        params.pointer("/_meta/traceparent").and_then(Value::as_str).map(str::to_owned);
+    Some(Call { tool, args, meta: CallMeta { traceparent, ..CallMeta::default() } })
 }
 
 /// A tool as MCP shows it.
