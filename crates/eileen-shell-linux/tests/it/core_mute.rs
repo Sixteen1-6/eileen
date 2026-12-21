@@ -178,20 +178,24 @@ impl Driven {
     }
 
     /// Waits until the core has stepped `count` more inputs from a user, then hands it a mark and
-    /// waits until it has stepped that too, and answers those inputs. The driver steps one input
-    /// at a time and routes a step's effects before it takes the next, so by then every effect
-    /// of theirs has gone to its component's queue.
+    /// waits until it has stepped that too, and answers every input from a user it stepped before
+    /// the mark, so a stray one sent before the mark shows. The driver steps one input at a time
+    /// and routes a step's effects before it takes the next, so by then every effect of theirs
+    /// has gone to its component's queue.
     fn settle(&mut self, count: usize) -> Vec<Input> {
         let mut users = Vec::new();
-        while users.len() < count {
+        loop {
             let step = self.steps.blocking_recv().unwrap();
+            if step.input == mark() {
+                return users;
+            }
             if let Input::User(_) = step.input {
                 users.push(step.input.clone());
+                if users.len() == count {
+                    self.marks.blocking_send(()).unwrap();
+                }
             }
         }
-        self.marks.blocking_send(()).unwrap();
-        while self.steps.blocking_recv().unwrap().input != mark() {}
-        users
     }
 
     /// The next `count` commands the audio stand-in passes on, waiting for each.
