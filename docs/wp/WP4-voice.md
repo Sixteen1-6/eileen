@@ -1562,7 +1562,11 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     engine that had its say waits for the next read, unless there is nothing to read.
   - **Asked by the clock.** The question whether the engines work is asked on the one second tick
     and never waits for a bell: an engine that hangs does not ring. It is asked after each audio
-    frame too, because a replay brings minutes of audio between two ticks.
+    frame and each pump too, because a replay brings minutes of audio between two ticks, and
+    because what an engine said before it failed must not leave.
+  - **For the voice.** `Failing` drops what was said and has not left. A voice that is to be loaded
+    again therefore waits until no turn was open and nothing was said for longer than the 2 s a
+    write may take, or it swallows a turn that had just ended.
 
 Open questions the speech series has raised, each proposed in its pull request:
 

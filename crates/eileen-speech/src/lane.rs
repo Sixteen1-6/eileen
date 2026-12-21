@@ -2,9 +2,9 @@
 //! reads the core's audio and decides when Eileen is talked over, so it never waits for a model.
 //! A slow engine works on a thread of its own, rings a [`Bell`] when it has something, and marks
 //! each call into its model with a [`Beat`]. The task takes what is there
-//! ([`Stages::pump`](crate::pipe::Stages::pump)) and asks, each second and after each audio frame,
-//! whether the engines still work ([`Stages::fit`](crate::pipe::Stages::fit)); the answer that they
-//! do not is [`Unfit`].
+//! ([`Stages::pump`](crate::pipe::Stages::pump)) and asks, each second and after each audio frame
+//! and each pump, whether the engines still work ([`Stages::fit`](crate::pipe::Stages::fit)); the
+//! answer that they do not is [`Unfit`].
 //!
 //! `Beat` follows Chromium's `HangWatcher`: the watched thread only notes a time, and another one
 //! compares. Chromium has to guess whether a PC that slept in between is to blame; here nothing
@@ -89,6 +89,12 @@ impl Drop for Over<'_> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Unfit {
     /// The engine answers, but only with failures. The process ends, and the core starts it again.
+    ///
+    /// Whatever was said and has not left yet goes with the connection, a turn that ended in the
+    /// same step included: the next process hears its sound again, which is right for a recognizer
+    /// that failed on it. An engine that heard nothing wrong, such as a voice, may give this only
+    /// once no turn was open and nothing was said for longer than
+    /// [`WRITE_WITHIN`](crate::pipe::WRITE_WITHIN), or it swallows what the user just said.
     Failing {
         /// The engine, as the log names it.
         engine: &'static str,
