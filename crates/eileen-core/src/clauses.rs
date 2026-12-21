@@ -78,20 +78,15 @@ impl Cutter {
     /// `text` as a clause, if it says something: what stood around an ignore marker, such as
     /// quotes or brackets, does not.
     fn clause(&self, text: &str) -> Option<String> {
-        let clause = if self.ignored {
-            let words =
-                text.split_whitespace().filter(|word| word.contains(|c| !AROUND.contains(&c)));
-            words.collect::<Vec<_>>().join(" ")
-        } else {
-            text.trim().to_owned()
-        };
+        let spoken = |word: &&str| !self.ignored || word.contains(|c| !AROUND.contains(&c));
+        let clause = text.split_whitespace().filter(spoken).collect::<Vec<_>>().join(" ");
         clause.contains(|c: char| !self.ignored || c.is_alphanumeric()).then_some(clause)
     }
 
     /// The text left at the end of the turn, as a last clause. A reply cut off inside
     /// `---ignore---`, past the dashes every marker starts with, was being ignored.
     pub(crate) fn finish(&mut self) -> Option<String> {
-        self.ignored |= held(&self.buffer) > "---".len();
+        self.ignored |= self.held_back() > "---".len();
         let rest = self.clause(self.pending());
         self.buffer.clear();
         self.finished = true;
@@ -120,7 +115,14 @@ impl Cutter {
 
     /// Whether the text so far ends in what may still become `---ignore---`.
     pub(crate) fn may_be_ignored(&self) -> bool {
-        held(&self.buffer) + held(&self.tail) > 0
+        self.held_back() > 0
+    }
+
+    /// How much of the end of the reply may be the start of `---ignore---`, in bytes: none in
+    /// the screen part. After a Markdown rule the reply goes on in the tail.
+    fn held_back(&self) -> usize {
+        let text = if self.tail.is_empty() { &self.buffer } else { &self.tail };
+        if screen_part(text).is_some() { 0 } else { held(text) }
     }
 
     /// Whether the reply has a screen part that says something.
@@ -148,7 +150,9 @@ impl Cutter {
         self.tail.push_str(text.get(..end).unwrap_or_default());
     }
 
-    /// Where the next clause ends, if one is complete.
+    /// Where the next clause ends, if one is complete. The first one needs a letter or digit, or
+    /// its most words: punctuation alone, such as a quote or code fence, may open the ignore
+    /// marker, and is no answer then.
     fn next_cut(&self) -> Option<usize> {
         let text = self.pending();
         let (comma_words, max_words) = if self.started {
@@ -158,6 +162,7 @@ impl Cutter {
         };
         let mut words = 0_usize;
         let mut in_word = false;
+        let mut says = self.started;
         let mut chars = text.char_indices().peekable();
         while let Some((at, c)) = chars.next() {
             let following = chars.peek().map(|(_, n)| *n);
@@ -169,18 +174,19 @@ impl Cutter {
                         return Some(at);
                     }
                 }
-                if c == '\n' {
+                if c == '\n' && says {
                     return Some(at + 1);
                 }
                 continue;
             }
             in_word = true;
-            let followed_by_space = following.is_some_and(char::is_whitespace);
+            says |= c.is_alphanumeric();
+            let may_end = says && following.is_some_and(char::is_whitespace);
             let end = at + c.len_utf8();
-            if followed_by_space && matches!(c, '.' | '!' | '?' | ';' | ':') {
+            if may_end && matches!(c, '.' | '!' | '?' | ';' | ':') {
                 return Some(end);
             }
-            if followed_by_space && c == ',' && words + 1 >= comma_words {
+            if may_end && c == ',' && words + 1 >= comma_words {
                 return Some(end);
             }
         }
@@ -253,6 +259,22 @@ mod tests {
             ["Hello there.", "The render is at half, and it should finish soon.", "Then"],
             "a short comma clause stays whole; the rest comes at the end"
         );
+    }
+
+    /// A marker may follow them, and then they are no answer. With no marker nothing is lost.
+    #[test]
+    fn punctuation_before_the_first_words_waits_for_them() {
+        let mut cutter = Cutter::default();
+        assert!(cutter.push("... \n```\n").is_empty(), "no words yet");
+        assert_eq!(cutter.push("It is late. "), ["... ``` It is late."], "with them, on one line");
+        assert_eq!(cutter.push("...\n"), ["..."], "between words nothing waits");
+        for text in ["\u{1f44d}", "\u{1f44d}\n", "...\n"] {
+            let mut cutter = Cutter::default();
+            assert!(cutter.push(text).is_empty(), "{text:?}");
+            assert_eq!(cutter.finish().as_deref(), Some(text.trim()), "given out at the end");
+        }
+        let mut cutter = Cutter::default();
+        assert_eq!(cutter.push("- - - - - - - "), ["- - - - - -"], "six at most");
     }
 
     #[test]

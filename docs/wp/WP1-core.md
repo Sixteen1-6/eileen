@@ -799,27 +799,30 @@ Every pull request also meets the rules section 6.1 sets for every package.
   were, a tool call from the turn is refused, and the next turn does not carry its words. The marker
   has one rule: once complete, in capitals or not, anywhere in the reply before its `---hud---`
   part, it is taken out and never spoken, and neither are quotes or stars left around it or a clause
-  it leaves with no letter or digit; a reply cut off inside it counts as having it. On an unsure
-  turn that has not acted it counts from that moment, without waiting for the end of its line; on
-  any other turn it is only left out, and a reply of nothing else gets the apology, unless the brain
-  acted. Where it stands is not judged: on an unsure turn a wrong guess only greys words that a
-  click runs, while the other way round private words are published and she says the marker aloud.
-  When the marker comes after an unsure turn's answer began, the speech stops and its HUD line is
-  taken back, but no `Ignored` follows a `Heard`, the window and the topic stay moved, and what a
-  mute had cut from that answer can still be asked for with "go on"; once the core accepted a job
-  request from the turn it is only left out, since a click on the greyed words would start the job
-  again. An unsure turn that ends or fails with nothing said was not judged, and neither was one a
-  command cut off (the time, stop, cancel, mute, "go on" with something to play, or one not built
-  yet): a second `TurnRouted` says `Brain` with the reason `no_answer` and no `Heard` follows. A
-  failure (the brain's error or its exit) is apologised for too, as on a sure turn. The words of all
-  these turns, ignored or not judged, and those merged into them, show greyed on the HUD for 30 s
-  (`HeardLine.addressed` false, in memory only), and the user's own click there
-  (`HudInput::RunHeardLine` with `physical`) runs them as a new addressed turn. A turn the core
-  accepted a job request from is never merged into the next, whose words go out alone, marked when
-  unsure: sent again, the request could start its job twice. Accepted: unsure words merged into a
-  turn with words surely for Eileen are not marked, since an ignored reply would lose the sure
-  request; they then stay off the bus and out of a job's `override_words`, which keeps only the
-  words surely for Eileen. Unsure words over Eileen's speech still stop her within the barge-in's
+  it leaves with no letter or digit; fewer than six marks before the first words, such as "...", wait for
+  those words, so they are not spoken ahead of it; a reply cut off inside it, past its first three
+  dashes, counts as having it. On an unsure turn that has not acted it counts from that moment,
+  without waiting for the end of its line; on any other turn it is only left out, and a reply of
+  nothing else gets the apology, unless the brain acted. Where it stands is not judged: on an unsure
+  turn a wrong guess only greys words that a click runs, while the other way round private words are
+  published and she says the marker aloud. When the marker comes after an unsure turn's answer
+  began, the speech stops and its HUD line is taken back, but no `Ignored` follows a `Heard`, the
+  window and the topic stay moved, and what a mute had cut from that answer can still be asked for
+  with "go on"; once the core accepted a job request from the turn it is only left out, since a
+  click on the greyed words would start the job again. An unsure turn that ends or fails with
+  nothing said was not judged, and neither was one a command cut off (the time, stop, cancel, mute,
+  "go on" with something to play, or one not built yet): a second `TurnRouted` says `Brain` with the
+  reason `no_answer` and no `Heard` follows. A failure (the brain's error or its exit) is apologised
+  for too, as on a sure turn. The words of all these turns, ignored or not judged, and those merged
+  into them, show greyed on the HUD for 30 s (`HeardLine.addressed` false, in memory only), and the
+  user's own click there (`HudInput::RunHeardLine` with `physical`) runs them as a new addressed
+  turn. A turn the core accepted a job request from is never merged into the next, whose words go
+  out alone, marked when unsure: sent again, the request could start its job twice. Accepted: talked
+  over before its answer began, such a turn loses that answer, even when the new words are ignored;
+  its job still runs and is announced when it ends. Accepted too: unsure words merged into a turn
+  with words surely for Eileen are not marked, since an ignored reply would lose the sure request;
+  they then stay off the bus and out of a job's `override_words`, which keeps only the words surely
+  for Eileen. Unsure words over Eileen's speech still stop her within the barge-in's
   600 ms, and "go on" plays the rest after they were ignored. The cost for a real follow-up is the
   time the brain takes to write one sentence, and a model that writes two before the marker is
   caught late: the words are known by then, and only the speech stops. A brain that stalls while
@@ -842,8 +845,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
   Not here: greying words the gate itself turned away (rule 6), "that was for you" by voice, and
   the rest of rule 5's score, all with the full gate of item 4 above. The recorder keeps the brain's
   own text about such a turn (`TextDelta`), which may repeat the words: before anything writes its
-  lane to disk, `recording_lines` must empty that text for a turn whose last `TurnRouted` is
-  `Ignored` or has the reason `no_answer`.
+  lane to disk, `recording_lines` must empty that text for every turn with no `Heard` among the
+  events, as it does with the transcript. That covers a turn that was ignored, not judged, taken on
+  by the next or not decided yet, and a missing event costs the replay a reply, never the user's
+  privacy. A turn with a `Heard` that took unsure words on may still repeat them in its answer,
+  which is on the bus too once spoken (`Speaking`).
   `Resolution::Brain.addressee_unsure` is still read by nobody: the gate decides, not the resolver.
   Tests: `tests::ignored::*`,
   `clauses::tests::the_ignore_marker_is_taken_out_and_noted_wherever_it_stands`,

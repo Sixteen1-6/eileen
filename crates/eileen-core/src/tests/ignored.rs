@@ -80,6 +80,17 @@ fn replied(
     end: fn(TurnId) -> Input,
 ) -> (TurnId, Vec<Effect>) {
     let turn = ask_brain(h, "and streams");
+    (turn, streamed(h, turn, reply, split, end))
+}
+
+/// What comes of `reply` to `turn`, as above.
+fn streamed(
+    h: &mut Harness,
+    turn: TurnId,
+    reply: &str,
+    split: bool,
+    end: fn(TurnId) -> Input,
+) -> Vec<Effect> {
     let mut effects = Vec::new();
     if split {
         for c in reply.chars() {
@@ -89,7 +100,7 @@ fn replied(
         effects.extend(h.step(delta(turn, reply)));
     }
     effects.extend(h.step(end(turn)));
-    (turn, effects)
+    effects
 }
 
 #[test]
@@ -184,6 +195,8 @@ fn a_reply_cut_off_inside_the_marker_is_ignored() {
         "Not for me. ---ign",
         "Not for me. ---ignore--",
         "Not for me.\n---Ignore--",
+        "Not for me.\n---\n---ign",
+        "Not for me.\n----ignore--",
     ] {
         for end in ENDS {
             let mut h = talking();
@@ -193,6 +206,12 @@ fn a_reply_cut_off_inside_the_marker_is_ignored() {
             assert_eq!(greyed(&h), Some((turn, "and streams")), "{reply:?}");
         }
     }
+
+    // On the screen it is only text.
+    let mut h = talking();
+    let (_, effects) = replied(&mut h, "They feed rivers.\n---hud---\n# A\n---ign", true, done);
+    assert_eq!(heard(&effects), ["and streams"]);
+    assert!(!ignored(&effects) && greyed(&h).is_none(), "{effects:?}");
 }
 
 /// Punctuation, an empty screen part and the text after a Markdown rule say nothing, and neither
@@ -313,18 +332,16 @@ fn an_ignored_turn_that_fails_gets_no_apology() {
 
 #[test]
 fn a_sure_turn_can_not_be_ignored() {
-    let say = |h: &mut Harness, words: &str, reply: &str| {
-        let turn = brain_turn(&h.step(typed(words))).unwrap().0;
-        let mut effects = h.step(delta(turn, reply));
-        effects.extend(h.step(done(turn)));
-        assert!(!ignored(&effects) && greyed(h).is_none(), "{reply:?}: {effects:?}");
+    let say = |reply: &str, split: bool| {
+        let mut h = talking();
+        let turn = brain_turn(&h.step(typed("tell me about streams"))).unwrap().0;
+        let effects = streamed(&mut h, turn, reply, split, done);
+        assert!(!ignored(&effects) && greyed(&h).is_none(), "{reply:?}: {effects:?}");
         let clauses = spoken(&effects).into_iter().flat_map(|(_, clauses)| clauses);
         clauses.collect::<Vec<_>>().join(" ")
     };
-    let mut h = talking();
     let text = "I answer only `---ignore---` and stay quiet.";
-    let left = "I answer only and stay quiet.";
-    assert_eq!(say(&mut h, "what do you say to others", text), left, "it is left out");
+    assert_eq!(say(text, false), "I answer only and stay quiet.", "it is left out");
     let sorry = "Sorry, I could not get an answer to that.";
     for alone in [
         "---ignore---",
@@ -337,11 +354,19 @@ fn a_sure_turn_can_not_be_ignored() {
         "> ---ignore---",
         "---ignore---,",
         "(---ign",
+        "... ---ignore---",
+        "(\n---ignore---\n)",
+        "```\n---ignore---\n```",
+        "...\n---\n---ign",
     ] {
-        assert_eq!(say(&mut talking(), "tell me about streams", alone), sorry, "{alone:?}");
+        for split in [false, true] {
+            assert_eq!(say(alone, split), sorry, "{alone:?} {split}");
+        }
     }
-    let more = "---ignore---\nThey feed rivers.";
-    assert_eq!(say(&mut talking(), "tell me about streams", more), "They feed rivers.");
+    for split in [false, true] {
+        assert_eq!(say("---ignore---\nThey feed rivers.", split), "They feed rivers.");
+        assert_eq!(say("\u{1f44d}\n", split), "\u{1f44d}", "no marker: the HUD can show it");
+    }
 
     // The brain's own job is an answer: nothing failed.
     let mut h = talking();

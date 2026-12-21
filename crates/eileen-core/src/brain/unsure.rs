@@ -15,10 +15,11 @@
 //! Once a second sentence began, the words are known, and only the speech stops.
 //!
 //! A turn the brain ignored was not for Eileen: nothing is spoken, and its words show greyed. A
-//! reply cut off inside the marker is ignored too. When the marker comes after the answer began,
-//! the reply stops there: speech is cut and its line on the HUD taken back. Words already on the
-//! bus stay there, so no `Ignored` route follows them, and the window and the topic stay moved.
-//! What a mute had cut from that answer can still be asked for with "go on".
+//! reply cut off inside the marker, past its first three dashes, is ignored too. When the marker
+//! comes after the answer began, the reply stops there: speech is cut and its line on the HUD
+//! taken back. Words already on the bus stay there, so no `Ignored` route follows them, and the
+//! window and the topic stay moved. What a mute had cut from that answer can still be asked for
+//! with "go on".
 //!
 //! What ends or replaces an unsure turn before that, and what becomes of its words, which stay
 //! off the bus:
@@ -43,7 +44,9 @@
 //! an ignored reply would lose the sure request. So room talk can ride along with a request; its
 //! words then stay off the bus and out of a job's row (`Live::known`). It never rides with a
 //! request the brain acted on: that one is not sent again, or its job could start twice, so the
-//! new words go out alone, marked when unsure.
+//! new words go out alone, marked when unsure. Accepted too: talked over before its answer began,
+//! such a turn loses that answer, even when the new words are ignored. Its job still runs, and is
+//! announced when it ends.
 
 use eileen_contracts::bus::{BusEvent, TurnRoute};
 use eileen_contracts::ids::{MonoTime, Personal, TurnId};
