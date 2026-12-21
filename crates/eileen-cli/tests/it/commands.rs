@@ -11,7 +11,7 @@ use eileen_contracts::config::{BackendChoice, RoutingConfig};
 use eileen_contracts::ids::SessionId;
 use eileen_contracts::jobs::Route;
 use eileen_core::{CoreConfig, LocalTime};
-use eileen_harness::{BrainModel, BrainSetup};
+use eileen_harness::{BrainModel, BrainSetup, Doing};
 use eileen_runtime::cli::{OWNER_PIPE, Root, RunArgs};
 use eileen_runtime::sessions::{OsRandom, Sessions};
 use eileen_stdx::clock::{Clock, SystemClock};
@@ -172,7 +172,7 @@ fn eileen_run_wires_the_core_and_brings_the_servers_their_parts() {
 
     // The servers themselves are made by the runtime's tests, over pipes of their own.
     with_root(|root| {
-        let parts = wiring::server_parts(root);
+        let (parts, _doing) = wiring::server_parts(root);
         assert_eq!(parts.owner_pipe, OWNER_PIPE, "one owner's pipe per machine");
     });
 }
@@ -195,7 +195,7 @@ fn eileen_run_wires_every_component() {
         let sessions = Sessions::new(0, "eileen-dispatch-test".to_owned(), Arc::new(OsRandom));
         let replay = RunArgs { replay_models: Some("models".into()), ..RunArgs::default() };
         let routing = RoutingConfig::default();
-        let replay = wiring::models(&replay, root, sessions, &routing);
+        let replay = wiring::models(&replay, root, sessions, &routing, &Doing::default());
         assert_eq!(replay.name(), "responder", "the responder stands in for the harness");
     });
 }
@@ -210,7 +210,9 @@ fn the_harness_is_configured_from_the_run_and_the_environment() {
     routing.brain.model = "mid".to_owned();
     routing.models.insert("tiny".to_owned(), "claude-tiny-1".to_owned());
     let jobs = Jobs::new();
-    let config = wiring::harness::config(data.clone(), vars, &routing, &jobs);
+    let doing = Doing::default();
+    let config = wiring::harness::config(data.clone(), vars, &routing, &jobs, &doing);
+    assert_eq!(config.doing, doing, "the record the dispatcher reads, not another one");
     assert_eq!(config.jobs, Some(jobs), "the run's registry, the one the servers check");
     assert_eq!(config.data_dir, data, "the data folder the registry places paths with");
     let brain = |model: &str| BrainModel { route: Route::Claude, model: model.to_owned() };

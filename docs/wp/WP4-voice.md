@@ -514,7 +514,35 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   the listening part sends in a part of their own, and a run with the real core, which is
   `wp2/s1-live`'s.
 
+- `wp4/s1-speech-vad` (the voice activity engine): Silero VAD v6.2 behind `listen::VoiceActivity`,
+  crate-private in `eileen-speech` until the run has every engine. `silero::Silero` holds one
+  source's 64 samples of context and its memory, and is tested without a model through the
+  `silero::Network` trait; `silero::session` is that trait on `ort`, Windows only, one session
+  shared by every source. `models.toml` opens with the Silero entry of section 4.2, and
+  `models::Model::read` hands an engine a file's bytes only when their number and SHA-256 are the
+  listed ones (`sha2` 0.11.1 and `toml`, both pinned in section 4.1). Evidence: `silero::tests` and
+  `models::tests` on every OS, and `silero::tests::owner_pc`, which holds the real model to
+  `tests/fixtures/silero-vad.txt`: 260 scores (0.0002 to 0.98) that `tools/silero_reference.py`
+  made with Silero's own procedure from a clip built by arithmetic, so no audio and no model is
+  committed. That test has not run on Windows. On the owner's Mac, with `ort` moved out of the
+  Windows table for the trial only, it passed against ONNX Runtime 1.30.0 and 1.32.0, at most
+  5e-7 from the reference. The model came from a package cache already on that Mac and has the
+  pinned hash. Still to come: the run that loads it, `eileen-speech setup`, the start-up check of
+  `onnxruntime.dll`, the time per window, and what the process does when the model keeps failing.
+
 ## Surprises
+
+- sherpa-onnx 1.13.8 cannot serve `VoiceActivity`. Its Rust `VoiceActivityDetector` says only
+  whether speech is going on, after its own minimum speech and silence, and queues segments; the
+  score exists in its C++ `Compute`, which neither the C nor the Rust interface offers. The
+  listening part's two thresholds and `BargeInWindow.prob_pct` need the score, so the engine runs
+  the same model file through `ort`, which `amend/silero-through-ort` writes into BUILD.md.
+- `ort` turns ONNX Runtime's Windows telemetry on by default. `silero::session` turns it off when
+  it makes the process's one environment. sherpa-onnx has no switch for it in its Rust crates, so
+  the run has to load Silero before any engine that runs through sherpa-onnx.
+- `ort`'s `copy-dylibs` links the DLL beside every test binary where links are allowed (Developer
+  Mode). Elsewhere it copies it to one folder and stops, and an older `onnxruntime.dll` of
+  `System32` may load. The model test checks the version first.
 
 - The `speech_frame` target found a `Hello` that reads but cannot be written (#227). Serde accepts
   a one-element JSON array as the body. With 245 ASCII bytes in the token the array takes
@@ -1060,6 +1088,49 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   - A file of plain lines needs no parser of its own, so it needs no fuzz target. Scripting times,
     confidence or synthesis would need a format; a scenario that needs one can add it then.
 
+- Silero's memory (`wp4/s1-speech-vad`): a source starts warm, and its memory is cleared every
+  5 s, only in clear quiet.
+  - **Read.** Silero's
+    [utils_vad.py](https://github.com/snakers4/silero-vad/blob/446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4/src/silero_vad/utils_vad.py)
+    (MIT), sherpa-onnx's
+    [silero-vad-model.cc](https://github.com/k2-fsa/sherpa-onnx/blob/11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf/sherpa-onnx/csrc/silero-vad-model.cc)
+    (Apache-2.0), Pipecat's
+    [silero.py](https://github.com/pipecat-ai/pipecat/blob/f5ebf3e39d0ddf1a268972f077a5f88a988ccf21/src/pipecat/audio/vad/silero.py)
+    (BSD-2-Clause) and LiveKit's
+    [vad.py](https://github.com/livekit/agents/blob/a65a4396f5c545251af7827fdcabbff8215d007c/livekit-plugins/livekit-plugins-silero/livekit/plugins/silero/vad.py)
+    and `onnx_model.py` (Apache-2.0). Ideas only; no code was copied.
+  - **The same.** Windows of 512 samples behind 64 of context, one thread, and the thresholds
+    already in `listen`. From Pipecat, that the memory needs clearing and that clearing waits for
+    5 windows in a row under 0.1; from LiveKit, that the runtime's threads must not spin.
+  - **Where they differ.** Silero, sherpa-onnx and LiveKit clear the memory only when told to;
+    Pipecat does every 2 s. LiveKit also smooths the score, which delays an onset, so Eileen does
+    not. All four start from an empty memory.
+  - **Measured** with the pinned model: "no", "stop" and "yes" in 11 of macOS's synthetic voices,
+    and 60 instrumental loops at -30 dBFS for 2 minutes each. A word is missed when it gives no
+    run of 8 speech windows, which `listen` needs to open a turn. None of the audio is committed.
+
+    | Memory | Missed just after music, of 720 | Missed over music 10 dB quieter, of 720 | False turns in 2 hours of music |
+    |---|---|---|---|
+    | Never cleared | 100 | 103 | 9 |
+    | Cleared every 2 s (Pipecat's) | 0 | 2 | 258 |
+    | Cleared every 5 s (here) | 1 | 3 | 153 |
+    | Cleared every 10 s | 12 | 13 | 104 |
+
+    The false turns came from 12 of the 60 loops. They are the price: a false turn costs a
+    recognizer run and a line the addressee gate greys, a missed "stop" costs the user's trust.
+    The PC's own music mostly never gets here, since echo cancellation takes it out. Warming a
+    second memory beside the first before switching to it was tried and not kept: at best it took
+    over a third off the false turns, for 1.4 times the compute and 8 words missed over music
+    in place of 3.
+  - **Better here.** The start. A replay can begin right on a word, and with an empty memory 17
+    of 198 words that began at once were missed; after two windows of silence none was. A cleared memory stays
+    empty, because a warmed one takes music for speech about three times as often.
+  - A window that fails, a score outside 0 to 1 or a memory that is not a number counts as silence
+    and starts the source afresh. It is logged once until 5 s of good windows have passed. As
+    read, none of the others checks the memory for this.
+  - These are synthetic voices in clean audio. The owner's consented recordings (acceptance 4)
+    still decide the thresholds, the 5 s and the run of 8.
+
 Open questions the speech series has raised, each proposed in its pull request:
 
 - The stub's file (`wp4/speech-stub`). Section 6.6 builds `eileen-speech --stub <file>` and no
@@ -1077,6 +1148,12 @@ Open questions the speech series has raised, each proposed in its pull request:
   every first partial, which the core's barge-in verdict reads, comes 256 ms later. Acceptance
   4's clips and the calibration's VAD offset are where the run's length should be measured
   before the engines land; a shorter run is a one-line change.
+  First numbers (`wp4/s1-speech-vad`, clean synthetic voices): every "no", "stop" and "yes" from
+  a warm memory gave a run of at least 8 windows, but some only just, so a quick or quiet word
+  can fall short. That speaks for a run of 5 or 6 once real recordings can confirm it.
+- Voice activity that keeps failing. Each window then counts as silence, so Eileen is deaf with a
+  live heartbeat. `Stages` has no way to end the connection, which would make the core start the
+  process again; the run that loads the models should add one.
 - A turn dropped by a capture break. The contract has no event for it, so the core stays in
   its hearing phase until the next speech brings a new ID (above). An `EndOfTurn` reason for a
   lost turn, or a rule that the core leaves hearing on a ring overflow, would close it.

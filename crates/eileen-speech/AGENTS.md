@@ -15,9 +15,10 @@ that loads a model, the whole PC.
 - `sherpa-onnx` and `ort` sit only under the Windows target table. `cargo xtask fetch-native`
   fetches and verifies the pinned archive, and every cargo run through `cargo xtask` then points
   `SHERPA_ONNX_ARCHIVE_DIR` and `ORT_LIB_LOCATION` at it, so nothing downloads unchecked binaries.
-- `System32` holds an older `onnxruntime.dll` that the loader searches first; `ort`'s
-  `copy-dylibs` puts the right one beside every test binary, and the binary checks at start that
-  the loaded one is the shipped version.
+- `System32` holds an older `onnxruntime.dll`, which loads when the right one is not beside the
+  binary. `ort`'s `copy-dylibs` puts it beside every test binary only where links are allowed
+  (Developer Mode), so a test that runs a model checks `ort::info()` first, and the binary checks
+  at start that the loaded one is the shipped version.
 - Models are listed in `models.toml` with URL, size, SHA256, license and residency, downloaded by
   `eileen-speech setup` into the data folder and verified. Never commit a model file.
 - Any test or benchmark that loads a speech model takes both build slots (`--exclusive`), in a
