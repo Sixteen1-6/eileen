@@ -1127,7 +1127,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   device-rule finding for the owner point to it, as do LINUX.md sections 3 and 7. It builds nothing, and
   advances BUILD.md 6.12 acceptance 3, mute and the tray, only to a question the owner can answer
   yes or no: unmute on Linux waits for the answer.
-- `wp10/fuzz-recent-xbel` (feature): the `recent_xbel` fuzz target, WP10's ninth, over the
+- `wp10/recent-xbel-fuzz` (feature): the `recent_xbel` fuzz target, WP10's ninth, over the
   reader of `recently-used.xbel`, which any app of the user's writes: `fuzz_entry::recent_xbel`
   in `eileen-apps-linux` reads the bytes whole and a byte at a time, and holds that both give the
   same answer, that there are no more items than `<bookmark` start tags, each an absolute path
@@ -1878,7 +1878,7 @@ the user's later changes, on 2026-12-13. Still open:
   the inotify watch on the folder that LINUX.md section 5 proposes.
 - The nine Linux fuzz targets (#109's three, #202's `linux_tzif`, #459's `thumbnail_text`,
   #471's `linux_uevent`, #486's `linux_proc_stat` and `linux_sock_diag`, and
-  `wp10/fuzz-recent-xbel`'s `recent_xbel`) have never been built or run in CI: no workflow runs
+  `wp10/recent-xbel-fuzz`'s `recent_xbel`) have never been built or run in CI: no workflow runs
   `cargo fuzz build` yet, and `long.yml` does not exist. The first eight were built and fuzzed
   once locally, on 2026-12-18 at f8499449 under WSL2, each for 600 s with no crash
   (`wp10/fuzz-local-10m`; Measured, and not yet verified), by the steps LINUX.md section 11 lists
@@ -1887,7 +1887,7 @@ the user's later changes, on 2026-12-13. Still open:
   there. BUILD.md section 4.7's table lists the five newer ones once their amendment, #205,
   merges, and `recent_xbel` once #205 carries its row too, a sixth.
   All nine entries also run under property tests on stable (`wp10/fuzz-entry-proptests`, #486
-  and `wp10/fuzz-recent-xbel`). Those tests do not run the fuzz targets.
+  and `wp10/recent-xbel-fuzz`). Those tests do not run the fuzz targets.
 - The local time zone (#202): `eileen-cli` does not call `zone::local_offsets` yet, so Linux
   keeps UTC with the start-up warning. #584 (`wp2/shell-local-time`) settled the signature in the
   Linux reader's shape, `local_offsets(year)` answering on both OSes a `ZoneOffsets` of the same
@@ -2346,7 +2346,7 @@ below).
     `linux_proc_stat` and `linux_sock_diag` (#486, 9 and 5,
     `eileen-supervisor::it::fuzz_corpus::linux_proc_stat_corpus_replays` and
     `eileen-supervisor::it::fuzz_corpus::linux_sock_diag_corpus_replays`). And `recent_xbel`
-    (`wp10/fuzz-recent-xbel`, 13 seeds and one regression,
+    (`wp10/recent-xbel-fuzz`, 13 seeds and one regression,
     `eileen-apps-linux::it::fuzz_corpus::recent_xbel_corpus_replays`), which no `cargo fuzz` run
     has built yet; it runs under property tests on any bytes and on its seeds mutated
     (`eileen-apps-linux::it::fuzz_corpus::recent_xbel_holds_for_any_bytes` and
@@ -3585,7 +3585,7 @@ For WP1 and WP2, from the shell component's claim of `Hud` (`wp10/shell-follows-
 - quick-xml 0.42.0 passes a raw NUL in an attribute value on, though XML allows no NUL character:
   it refuses `&#0;` (its `escape.rs`), not the byte itself. So the bookmark reader read
   `href="file:///a<NUL>b"` as the path `/a<NUL>b`, where an escaped `%00` was refused, until
-  `wp10/fuzz-recent-xbel`, whose property tests found it at about 33,000 cases of seeds mutated.
+  `wp10/recent-xbel-fuzz`, whose property tests found it at about 33,000 cases of seeds mutated.
   The 256 cases of a pull request's run would rarely meet it.
 
 ## Decisions to record
