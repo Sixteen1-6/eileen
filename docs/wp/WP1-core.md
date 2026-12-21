@@ -763,6 +763,27 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `parts::tests::a_turn_for_an_empty_slot_is_refused_and_a_crash_ends_the_process_after_its_first_text`,
   `invariants::brain::tests::*` and
   `it::world::a_brain_that_dies_mid_answer_is_started_again_and_answers_the_next_turn`.
+- The part of a reply after its `---hud---` line (BUILD.md section 2.3, "Turn output") goes to the
+  HUD's panel as Markdown, a whole line at a time while it streams, at most ten times a second
+  (a line held back is shown by a timer once that time has passed, so a reply that stalls on a
+  tool call still shows it), and the rest at the end, and is never spoken. Its first lines replace
+  any panel shown before the turn started and any notice still to be spoken about one; a deep
+  answer that lands after the turn starts, or the user closing the panel once the reply's lines
+  are on it, keeps the panel from it for good. A reply that answered only on the panel
+  counts as an answer: a failed turn after it gets no apology, and the user's next turn does not
+  resend its request. A stopped reply shows nothing more, `---ignore---` shows nothing, and a
+  Markdown rule before the marker ends the speech but keeps the screen part. Before `wp1/hud-part`
+  the cutter threw it away. Read first: Pipecat's `utils/text/pattern_pair_aggregator.py` (commit
+  a5dc0dd478, BSD-2-Clause; nothing taken), which pulls delimited spans out of the stream to TTS
+  by start and end patterns, holding text while a span is open, and LiveKit Agents'
+  `voice/transcription/filters.py` (commit 35ad2fe, Apache-2.0), which strips Markdown from what
+  is spoken and shows the full text as the transcript. Eileen keeps section 2.3's single marker
+  line: the screen part is last, so no closing pattern exists to wait for and the spoken part is
+  never held for one (at most two dashes are). The screen part is kept to 64 KiB, more than the 32
+  KiB panel, where Pipecat's open span has no bound, and it goes out whole lines at a time, so the
+  HUD never draws a half table row, and at most ten times a second rather than once a token.
+  `---ignore---` and `[addressee: unsure]` stay for later. Tests: `tests::screen::*` and
+  `clauses::tests::the_screen_part_*`.
 - While speech is down announcements wait in their bounded queue, as they do while muted,
   rather than going to the HUD; a reply goes to the HUD because the user is waiting for it.
 - Simulator invariant 8 bounds each restart to 1 to 60 s after the child went down (its kill or
