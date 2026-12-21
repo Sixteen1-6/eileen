@@ -119,8 +119,8 @@ impl fmt::Debug for Transcripts {
     }
 }
 
-/// Where the audio component captures and plays; neither without a flag, until WP4 builds the
-/// endpoints.
+/// Where the audio component captures and plays; neither without a flag, until the run is given
+/// the real microphone and speakers.
 #[derive(Default)]
 pub struct Sound {
     /// The recording that stands in for the microphone.
