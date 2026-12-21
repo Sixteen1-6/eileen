@@ -4,6 +4,9 @@
 //! - The primary starts with the component, before the core's first turn. Nothing else starts,
 //!   stops or restarts on its own: `Start`, `Stop`, `Recycle` and `Promote` are the core's
 //!   decisions, which see the user and the clock, and this part carries them out.
+//! - A process's model is resolved to its full id in its own task, before its spawn, through
+//!   the ids the workers share; a model that cannot be resolved ends the process with
+//!   `Exited`, as a failed spawn does.
 //! - Every process gets the next instance number, from 1 and never reused, so the core can drop a
 //!   late answer from a process it moved away from, and a `ws_` id of its own, derived from the
 //!   runtime's session id and the instance, under which it opens its endpoints.
@@ -46,8 +49,10 @@ use eileen_trace::{Redactor, names};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
+use super::model_ids::ModelIds;
 use super::{MAX_COMMANDS, MAX_SESSIONS, RETRY_EVERY};
 use crate::session::endpoints::{SessionEndpoints, StartError, run_brain};
+use crate::session::session_grounds;
 use crate::{AnyBrain, BrainBackend as _, BrainModel, DriverError, HarnessConfig};
 
 /// The brain's fixed instructions (section 2.3), under 1,500 tokens. The turn carries the
@@ -79,6 +84,8 @@ struct Shared {
     redactor: Arc<Redactor>,
     out: Out,
     session: SessionId,
+    /// The full ids of the models the slots name, shared with the workers.
+    ids: Arc<ModelIds>,
 }
 
 /// One occupied slot: where its process's commands go, its stop flag, the slot it reports, and
@@ -104,13 +111,15 @@ enum Command {
 }
 
 impl Brains {
-    /// The slots for `cfg.brain`, none started; `None` when the config names no brain.
+    /// The slots for `cfg.brain`, none started, resolving their models through `ids`, which
+    /// the workers share; `None` when the config names no brain.
     pub(super) fn new(
         cfg: &HarnessConfig,
         endpoints: &Arc<dyn SessionEndpoints>,
         redactor: &Arc<Redactor>,
         inputs: &Arc<dyn InputSink>,
         session: SessionId,
+        ids: &Arc<ModelIds>,
     ) -> Option<Self> {
         cfg.brain.as_ref()?;
         let shared = Shared {
@@ -119,6 +128,7 @@ impl Brains {
             redactor: Arc::clone(redactor),
             out: Out { inputs: Arc::clone(inputs) },
             session,
+            ids: Arc::clone(ids),
         };
         Some(Self { shared, slots: BTreeMap::new(), ending: Vec::new(), last: 0 })
     }
@@ -275,11 +285,29 @@ struct Process {
 /// One process from its spawn to its `Exited`, which goes after its endpoints are closed and
 /// after every turn still queued for it has ended.
 async fn run(shared: Shared, process: Process) {
-    let Process { instance, spec, model, mut commands, stop, which } = process;
+    let Process { instance, mut spec, model, mut commands, stop, which } = process;
     let code = match crate::brain_for(model.route, &shared.cfg) {
         Ok(brain) => {
-            let held = Held { commands: &mut commands, stop: &stop, which: &which, instance };
-            spawned(&shared, brain, &spec, held).await
+            // The model next, since only a full id reaches a command line; a stop ends the wait.
+            let mut stopping = stop.clone();
+            let resolved = tokio::select! {
+                biased;
+                _stopped = stopping.wait_for(|stopped| *stopped) => None,
+                id = shared.ids.full_id(&model.model) => Some(id),
+            };
+            match resolved {
+                Some(Ok(id)) => {
+                    spec.model = id;
+                    let held =
+                        Held { commands: &mut commands, stop: &stop, which: &which, instance };
+                    spawned(&shared, brain, &spec, held).await
+                }
+                Some(Err(error)) => {
+                    super::unresolved(spec.session, error);
+                    None
+                }
+                None => None,
+            }
         }
         Err(error) => {
             fault_with(spec.session, &error);
@@ -322,7 +350,8 @@ async fn spawned(
     let start_which = *which.borrow();
     // The brain moves into the spawn, so it is dropped, killing its process, before
     // `run_brain` closes the endpoints.
-    let run = run_brain(&*shared.endpoints, spec, async move |launch| {
+    let grounds = session_grounds(spec, &shared.cfg);
+    let run = run_brain(&*shared.endpoints, spec, &grounds, async move |launch| {
         let mut brain = brain;
         brain.start(launch, start_which, instance, redactor).await?;
         ready_ref.store(true, Ordering::Release);

@@ -37,8 +37,10 @@ use std::path::{Component, Path, PathBuf};
 use eileen_contracts::core_io::{Rung, ShimRole};
 use eileen_contracts::harness::{Effort, EnvPolicy, SessionSpec};
 use eileen_contracts::jobs::{JobKind, Toolset};
+use eileen_supervisor::ipc::{JobKey, Jobs};
 use serde_json::{Map, Value, json};
 
+use self::endpoints::SessionGrounds;
 pub use self::env::{
     BRAIN_ALLOWLIST, HostEnv, PASS_THROUGH, SessionEnv, is_denylisted, mcp_tool_timeout_ms,
 };
@@ -140,6 +142,9 @@ pub struct SessionFiles {
     pub mcp_rungs: BTreeMap<String, Rung>,
     /// The whole environment the session starts with.
     pub env: SessionEnv,
+    /// The run's registry of jobs and the session's key in it, under which its process enters
+    /// while it lives; `None` when the config holds no registry.
+    pub job: Option<(Jobs, JobKey)>,
 }
 
 /// Why a session's files could not be built.
@@ -216,8 +221,7 @@ pub fn session_files(
     let mcp_path = run_dir.join(MCP_FILE);
     let settings_text = path_text(&settings_path, "settings file")?;
     let mcp_text = path_text(&mcp_path, "MCP config")?;
-    // `join` keeps an absolute `cwd` as it is and puts a relative one under the data folder.
-    let cwd = cfg.data_dir.join(&spec.cwd);
+    let cwd = working_folder(spec, cfg);
     path_text(&cwd, "working folder")?;
     let plugin_dirs = spec
         .plugin_dirs
@@ -231,11 +235,45 @@ pub fn session_files(
         mcp_config,
         mcp_rungs,
         env: env::session_env(spec, cfg, host),
+        job: cfg.jobs.clone().map(|jobs| (jobs, JobKey::Session(spec.session))),
         run_dir,
         cwd,
         settings_path,
         mcp_path,
     })
+}
+
+/// The folder the session's process starts in. `join` keeps an absolute `cwd` as it is and puts
+/// a relative one under the data folder.
+fn working_folder(spec: &SessionSpec, cfg: &HarnessConfig) -> PathBuf {
+    cfg.data_dir.join(&spec.cwd)
+}
+
+/// What the registry places the session's path arguments against (section 2.12's path
+/// classes), from the same rules [`session_files`] builds the process with: its working folder,
+/// its environment without its two tokens, and its job's folders. Built before `open`, so it
+/// holds no token. A working folder that is not UTF-8 is kept lossily, which [`session_files`]
+/// refuses before any spawn; a worktree path is kept as written, and the driver refuses a
+/// worktree spec today. The classifier reads a path that is not a full one as `Unknown`.
+///
+/// Not here yet: a temporary folder of the session's own (a worker gets the user's `TEMP`, so a
+/// path there is `Elsewhere`), and git and common directories, which section 2.12 finds by
+/// reading a `.git` file and `commondir` when the job starts: for a worktree Eileen makes, once
+/// the driver makes them, and for a user's checkout that is itself a linked worktree or a
+/// submodule, once a job's folder can be a repository (FIXME(#5) in `eileen-core`'s worker).
+#[must_use]
+pub(crate) fn session_grounds(spec: &SessionSpec, cfg: &HarnessConfig) -> SessionGrounds {
+    let cwd = working_folder(spec, cfg).to_string_lossy().into_owned();
+    let env = env::grounds_env(spec, cfg, &cfg.host);
+    let mut job_folders = vec![cwd.clone()];
+    if let Some(worktree) = &spec.worktree
+        && *worktree.path.get() != cwd
+    {
+        job_folders.push(worktree.path.get().clone());
+    }
+    // The session's learned-skill snapshot is its first plugin folder (`SessionSpec::plugin_dirs`).
+    let snapshot = spec.snapshot.as_ref().and_then(|_| spec.plugin_dirs.first()).cloned();
+    SessionGrounds { cwd, env, job_folders, job_temp: Vec::new(), git_dirs: Vec::new(), snapshot }
 }
 
 /// Whether `spec` is the brain's session: the one with the brain's toolset.

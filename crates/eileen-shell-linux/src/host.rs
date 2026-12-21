@@ -81,10 +81,10 @@
 //!   the `Deactivated` of a key let go after one of its chord's modifiers. A dictation key still
 //!   down when its session ends is released then.
 //! - `register_hotkey` never fails because another app owns the chord: the desktop resolves
-//!   that in its dialog. A chord no trigger can name is `Invalid`, before any call. Without the
-//!   portal's `GlobalShortcuts`, as on Ubuntu 24.04's GNOME 46, both calls are `Unavailable`:
-//!   docs/LINUX.md section 3's fallback there, GNOME custom shortcuts that run `eileen ctl`, is
-//!   a follow-up.
+//!   that in its dialog. A chord [`trigger_of_chord`] refuses is `Invalid`, before any call.
+//!   Without the portal's `GlobalShortcuts`, as on Ubuntu 24.04's GNOME 46, both calls are
+//!   `Unavailable`: docs/LINUX.md section 3's fallback there, GNOME custom shortcuts that run
+//!   `eileen ctl`, is a follow-up.
 //! - GNOME keeps the trigger the user chose for an ID over a changed chord, and shows its
 //!   dialog only for shortcuts it has not stored.
 //! - The holder follows the owner of the portal's name, `org.freedesktop.portal.Desktop`. A
@@ -307,6 +307,10 @@ pub struct LinuxShellSettings {
     /// The program the entry starts: Eileen's own executable, an absolute path, checked when the
     /// entry is written.
     pub program: PathBuf,
+    /// The arguments the entry gives `program`, each quoted on its own and checked when the entry
+    /// is written: [`crate::SIGN_IN_ARGUMENTS`] for Eileen's own executable, since a bare
+    /// `eileen` is a usage error.
+    pub arguments: Vec<String>,
     /// How long each D-Bus call may take: `eileen_dbus_linux::DEFAULT_DEADLINE`, as for any trait
     /// method that takes none, unless a caller, such as a test, sets a shorter one.
     pub deadline: Deadline,
@@ -501,11 +505,12 @@ impl ShellHost for LinuxShell {
         self.bridge.watch(INPUT, self.settings.deadline, open, sink)
     }
 
-    /// [`set_run_at_sign_in`] with the settings' folder, ID and program.
+    /// [`set_run_at_sign_in`] with the settings' folder, ID, program and arguments.
     fn set_run_at_sign_in(&self, on: bool) -> Result<(), PlatformError> {
-        let LinuxShellSettings { autostart_dir, autostart_id, program, .. } = &self.settings;
+        let LinuxShellSettings { autostart_dir, autostart_id, program, arguments, .. } =
+            &self.settings;
         let dir = autostart_dir.as_deref().ok_or(PlatformError::Unavailable { what: AUTOSTART })?;
-        Ok(set_run_at_sign_in(dir, autostart_id, program, on)?)
+        Ok(set_run_at_sign_in(dir, autostart_id, program, arguments, on)?)
     }
 
     /// [`LinuxPowerRequest::keep_awake`], held by a task on the bridge's thread until the
