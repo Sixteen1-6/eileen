@@ -11,6 +11,8 @@ use eileen_contracts::ports::ShutdownSignal;
 use eileen_stdx::clock::Clock;
 use tokio::time::timeout;
 
+#[cfg(unix)]
+use super::stop_asked;
 use super::{RunArgs, mint_session, not_built_flag, until_stopped};
 use crate::cli::CliError;
 use crate::driver::{RunError, Shutdown};
@@ -61,6 +63,50 @@ async fn a_second_ctrl_c_drops_a_run_that_will_not_end() {
     assert_eq!(ended.expect("the run ended"), Ok(()), "the second press ends it");
     assert!(shutdown.is_triggered());
     assert_eq!(presses.load(Ordering::Relaxed), 2);
+}
+
+/// Sends this process `signal`, as Ctrl+C (SIGINT), a log out (SIGTERM) or a closed terminal
+/// (SIGHUP) would. Only one test sends any, so no other test's listener can hear it.
+#[cfg(unix)]
+fn send(signal: rustix::process::Signal) {
+    rustix::process::kill_process(rustix::process::getpid(), signal).unwrap();
+}
+
+/// Real signals, so real time: the OS delivers them through tokio's I/O driver, and paused
+/// time would reach the guard the moment the runtime waited on it.
+#[cfg(unix)]
+#[tokio::test]
+async fn sigterm_and_sighup_stop_the_run_as_ctrl_c_does() {
+    use rustix::process::Signal;
+
+    let pairs =
+        [(Signal::INT, Signal::TERM), (Signal::TERM, Signal::HUP), (Signal::HUP, Signal::INT)];
+    for (first, second) in pairs {
+        // The run sends each signal once it is polled, after `stop_asked` listened.
+        let shutdown = Shutdown::new();
+        let watched = shutdown.clone();
+        let run = async move {
+            send(first);
+            ShutdownSignal::wait(&watched).await;
+            Err(RunError::Panicked { component: "late" })
+        };
+        let ended = timeout(HANG, until_stopped(run, &shutdown, stop_asked)).await;
+        let ended = ended.unwrap_or_else(|_| panic!("{first:?} was not heard"));
+        assert_eq!(ended, Err(RunError::Panicked { component: "late" }), "the run's own end");
+        assert!(shutdown.is_triggered(), "{first:?} triggers the shutdown");
+
+        let shutdown = Shutdown::new();
+        let watched = shutdown.clone();
+        let run = async move {
+            send(first);
+            ShutdownSignal::wait(&watched).await;
+            send(second);
+            pending::<Result<(), RunError>>().await
+        };
+        let ended = timeout(HANG, until_stopped(run, &shutdown, stop_asked)).await;
+        let ended = ended.unwrap_or_else(|_| panic!("{second:?} after {first:?} was not heard"));
+        assert_eq!(ended, Ok(()), "{second:?} drops a run that will not end");
+    }
 }
 
 #[tokio::test]
