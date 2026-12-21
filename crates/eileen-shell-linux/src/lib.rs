@@ -112,7 +112,7 @@ mod uevent;
 mod upower;
 pub mod zone;
 
-pub use autostart::{default_autostart_dir, set_run_at_sign_in};
+pub use autostart::{SIGN_IN_ARGUMENTS, default_autostart_dir, set_run_at_sign_in};
 pub use component::{COMPONENT_STOP_WAIT, ShellConfig, component};
 pub use disk::{Volume, read_volume};
 pub use eileen_dbus_linux::DbusError;

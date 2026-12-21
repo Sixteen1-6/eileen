@@ -289,6 +289,7 @@ fn serve(
         autostart_dir: None,
         autostart_id: String::new(),
         program: PathBuf::new(),
+        arguments: Vec::new(),
         deadline,
         shortcut_names,
         tray,
