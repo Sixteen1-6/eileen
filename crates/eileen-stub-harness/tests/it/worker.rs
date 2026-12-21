@@ -30,6 +30,7 @@ use eileen_contracts::jobs::{JobKind, PoolClass, Route, Toolset};
 use eileen_harness::session::{HostEnv, MCP_FILE, SETTINGS_FILE, is_denylisted};
 use eileen_harness::{ClaudeWorker, DriverError, HarnessConfig, WorkerDriver as _};
 use eileen_stub_harness::{ENV_FILE_ENV, SCRIPT_ENV};
+use eileen_supervisor::ipc::{JobKey, Jobs};
 use eileen_trace::test_support::{Captured, capture};
 use eileen_trace::{Redactor, names};
 use serde_json::Value;
@@ -55,10 +56,11 @@ const SHIM_TOKEN: &str = "shim-token-for-the-stub";
 const HOOK_TOKEN: &str = "hook-token-for-the-stub";
 
 /// The `PATH` the user's environment holds, which a worker gets as it is.
-const USER_PATH: &str = if cfg!(windows) { r"C:\eileen-test\bin" } else { "/eileen-test/bin" };
+pub(super) const USER_PATH: &str =
+    if cfg!(windows) { r"C:\eileen-test\bin" } else { "/eileen-test/bin" };
 
 /// Variables the user's environment holds that the worker denylist removes (section 2.12).
-const DENIED: [(&str, &str); 6] = [
+pub(super) const DENIED: [(&str, &str); 6] = [
     ("ANTHROPIC_API_KEY", "not-a-real-key"),
     ("CLAUDE_CONFIG_DIR", "/nowhere/claude-config"),
     ("GH_TOKEN", "not-a-real-token"),
@@ -69,7 +71,7 @@ const DENIED: [(&str, &str); 6] = [
 
 /// The variables Eileen sets in every session after the policy has run, whatever the user's
 /// environment held (`eileen_harness::session`).
-const SESSION_VARS: [&str; 11] = [
+const SESSION_VARS: [&str; 12] = [
     "ENABLE_CLAUDEAI_MCP_SERVERS",
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
     "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING",
@@ -79,6 +81,7 @@ const SESSION_VARS: [&str; 11] = [
     "EILEEN_SESSION_ID",
     "EILEEN_HOOK_TOKEN",
     "EILEEN_SHIM_TOKEN",
+    "EILEEN_CORE_PID",
     "MCP_TOOL_TIMEOUT",
     "TRACEPARENT",
 ];
@@ -466,6 +469,21 @@ async fn cancel_kills_the_session_and_its_process_is_gone() {
 }
 
 #[tokio::test]
+async fn a_sessions_process_is_in_the_runs_jobs_under_its_key_while_it_lives() {
+    let dir = Scratch::new();
+    let jobs = Jobs::new();
+    let cfg =
+        HarnessConfig { jobs: Some(jobs.clone()), ..config(&dir, "driver-hold.ndjson", HANG) };
+    let mut worker = ClaudeWorker::new(cfg, Arc::new(Redactor::new()));
+    let key = JobKey::Session(spec().session);
+    start_and_bind(&mut worker).await;
+    assert_eq!(jobs.count(key), 1, "the session's process, under its own key");
+    assert_eq!(jobs.len(), 1, "and nothing else");
+    cancel(&mut worker).await;
+    assert!(jobs.is_empty(), "gone with its process");
+}
+
+#[tokio::test]
 async fn a_new_session_after_a_cancel_gives_none_of_the_old_ones_events() {
     let dir = Scratch::new();
     let mut worker = started(&dir, "driver-hold.ndjson").await;
@@ -677,5 +695,7 @@ async fn the_session_starts_in_its_folder_with_the_denylist_applied_and_memory_o
     assert_eq!(get("HTTPS_PROXY"), Some("http://127.0.0.1:3128"), "the pass-through list");
     assert_eq!(get("PATH"), Some(USER_PATH), "the user's PATH, as it is");
     assert_eq!(get("EILEEN_SESSION_ID"), Some(session_id().to_string().as_str()), "its id");
+    let core = std::process::id().to_string();
+    assert_eq!(get("EILEEN_CORE_PID"), Some(core.as_str()), "the process that started it");
     cancel(&mut worker).await;
 }

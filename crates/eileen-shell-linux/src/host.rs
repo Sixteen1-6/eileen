@@ -76,13 +76,15 @@
 //!   [`LinuxShellEvent`]s. The dictation key's press and release reach each `watch_input` sink as
 //!   `DictationKey(Down)` and `DictationKey(Up)`, through the channel its `PhysicalActivity` comes
 //!   through too ("Physical activity", below). Each press counts once, though GNOME repeats
-//!   `Activated` while a key is held, and a dictation key still down when its session ends is
-//!   released then.
+//!   `Activated` while a key is held: the dictation key's edges as they change, and a hotkey's
+//!   `Activated` when it was up or none came for it in the last [`PRESS_GAP`], since GNOME drops
+//!   the `Deactivated` of a key let go after one of its chord's modifiers. A dictation key still
+//!   down when its session ends is released then.
 //! - `register_hotkey` never fails because another app owns the chord: the desktop resolves
-//!   that in its dialog. A chord no trigger can name is `Invalid`, before any call. Without the
-//!   portal's `GlobalShortcuts`, as on Ubuntu 24.04's GNOME 46, both calls are `Unavailable`:
-//!   docs/LINUX.md section 3's fallback there, GNOME custom shortcuts that run `eileen ctl`, is
-//!   a follow-up.
+//!   that in its dialog. A chord [`trigger_of_chord`] refuses is `Invalid`, before any call.
+//!   Without the portal's `GlobalShortcuts`, as on Ubuntu 24.04's GNOME 46, both calls are
+//!   `Unavailable`: docs/LINUX.md section 3's fallback there, GNOME custom shortcuts that run
+//!   `eileen ctl`, is a follow-up.
 //! - GNOME keeps the trigger the user chose for an ID over a changed chord, and shows its
 //!   dialog only for shortcuts it has not stored.
 //! - The holder follows the owner of the portal's name, `org.freedesktop.portal.Desktop`. A
@@ -164,6 +166,16 @@
 //!   activity as an idle user. The follower logs each loss of its watch once, and says when one
 //!   comes back.
 //!
+//! # Inputs
+//!
+//! [`LinuxShell::with_inputs`] turns the shell's events into the core's inputs on the bridge's
+//! thread, with [`mute_input`]: a press of [`MUTE_HOTKEY`] and a choice of the tray's
+//! [`MUTE_ITEM`], the ids `eileen-shell-win` uses, each give `SetMute(true)`, and no event gives
+//! an input that unmutes, approves or denies. Neither names a device (Traps), and the owner's
+//! Windows shell lets a press or a click nothing vouches for mute and never unmute
+//! (`WinShell::start`): stopping the microphone is always safe. Unmute, approve and deny wait for
+//! the device rule's Linux form, which the owner decides.
+//!
 //! # Traps
 //!
 //! - `eileen-dbus-linux` bounds a connect, its handshake and `Hello` included, only by its
@@ -183,8 +195,16 @@
 //!   stalls every call, and one that calls the shell is refused.
 //! - A hotkey's press names no device, and injected input (libei through the `RemoteDesktop`
 //!   portal) fires it as a keyboard does, so it cannot meet the rule that the approve, deny and
-//!   unmute hotkeys count only when a keyboard sent them (BUILD.md sections 2.5 and 2.9):
+//!   unmute hotkeys count only when a keyboard sent them (BUILD.md sections 2.5 and 2.9): the
+//!   shell maps the mute hotkey's press to a mute alone ("Inputs"), and
 //!   [`LinuxShellEvent::Hotkey`] says what a root must not map it to, until the owner decides.
+//! - A hotkey held on a desktop whose key repeat delay is longer than [`PRESS_GAP`] is a press
+//!   again at its first repeat, and so is one whose first repeat reaches the holder that late:
+//!   presses are timed when the holder reads `Activated`, not by the signal's own time, so a
+//!   portal, bus daemon or sink slowed by load lengthens the gap as a longer delay would. A
+//!   press within [`PRESS_GAP`] of the last `Activated` of one whose `Deactivated` GNOME dropped
+//!   is none. For the mute hotkey none of these changes anything: the first press has muted
+//!   already.
 //! - `PhysicalActivity` may not come from a physical device. Mutter counts input from virtual
 //!   devices as activity, the `RemoteDesktop` portal's and libei's among them, and passes over
 //!   only Clutter's own synthetic events (mutter 46's `src/core/events.c`), so another app's
@@ -200,7 +220,8 @@
 //! - Of the backends, only GNOME's and KDE's are followed: a restart of another that serves
 //!   `GlobalShortcuts`, such as Hyprland's, is not seen here. The portal names no session's
 //!   backend, so a restart of either just before a session opens binds the set once more.
-//! - A tray choice may not come from a person, as [`LinuxShellEvent::TrayChoice`] says.
+//! - A tray choice may not come from a person, as [`LinuxShellEvent::TrayChoice`] says: the mute
+//!   item's mutes ("Inputs"), and any program on the session bus can make Eileen mute through it.
 //! - A watcher that never answers keeps its registration under way for the holder connection's
 //!   method timeout (5 s), and the next one waits for that to end. Past its first half second,
 //!   the calls meanwhile answer `Unavailable` as soon as their state is shown, though a watcher
@@ -209,20 +230,23 @@
 //! [`DEFAULT_DEADLINE`]: eileen_dbus_linux::DEFAULT_DEADLINE
 
 mod activity;
+mod mute;
 mod shortcuts;
 mod tray;
 
+use std::fmt;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use eileen_contracts::core_io::Toast;
+use eileen_contracts::core_io::{Toast, UserInput};
 use eileen_dbus_linux::{Bridge, Buses};
 use eileen_platform::{
     Deadline, PlatformError, PowerRequest, ShellHost, ShellInputEvent, Subscription, TrayState,
     VirtualKey,
 };
+use eileen_stdx::clock::Clock;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
@@ -233,8 +257,9 @@ use crate::{
 use shortcuts::{ASKS, Ask, EDGES, EventSink, Holder, put};
 
 pub use activity::ACTIVITY_PAUSE;
+pub use mute::{MUTE_HOTKEY, MUTE_ITEM, mute_input};
 pub use shortcuts::{
-    BoundHotkey, CONSENT_WAIT, LinuxShellEvent, SETTLE, ShortcutId, ShortcutNames,
+    BoundHotkey, CONSENT_WAIT, LinuxShellEvent, PRESS_GAP, SETTLE, ShortcutId, ShortcutNames,
 };
 
 /// How long dropping a `PowerRequest` waits for its holds to end, at most. A desktop that answers
@@ -282,6 +307,10 @@ pub struct LinuxShellSettings {
     /// The program the entry starts: Eileen's own executable, an absolute path, checked when the
     /// entry is written.
     pub program: PathBuf,
+    /// The arguments the entry gives `program`, each quoted on its own and checked when the entry
+    /// is written: [`crate::SIGN_IN_ARGUMENTS`] for Eileen's own executable, since a bare
+    /// `eileen` is a usage error.
+    pub arguments: Vec<String>,
     /// How long each D-Bus call may take: `eileen_dbus_linux::DEFAULT_DEADLINE`, as for any trait
     /// method that takes none, unless a caller, such as a test, sets a shorter one.
     pub deadline: Deadline,
@@ -294,7 +323,6 @@ pub struct LinuxShellSettings {
 }
 
 /// `ShellHost` on Linux, over a [`Bridge`]; the module's doc says what each method uses.
-#[derive(Debug)]
 pub struct LinuxShell {
     bridge: Bridge,
     settings: LinuxShellSettings,
@@ -304,6 +332,21 @@ pub struct LinuxShell {
     tray: Mutex<Option<mpsc::Sender<tray::Ask>>>,
     /// Where the shell's own events go; with none, they are dropped.
     events: Option<EventSink>,
+    /// Where the inputs [`mute_input`] makes of those events go; with none, none are made.
+    inputs: Option<Arc<dyn Fn(UserInput) + Send + Sync>>,
+    /// What the hotkeys' presses are timed by; `eileen_stdx`'s system clock when `None`.
+    clock: Option<Arc<dyn Clock>>,
+}
+
+impl fmt::Debug for LinuxShell {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LinuxShell")
+            .field("bridge", &self.bridge)
+            .field("settings", &self.settings)
+            .field("events", &self.events)
+            .field("inputs", &self.inputs.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl LinuxShell {
@@ -311,7 +354,15 @@ impl LinuxShell {
     /// nothing yet.
     #[must_use]
     pub const fn new(bridge: Bridge, settings: LinuxShellSettings) -> Self {
-        Self { bridge, settings, shortcuts: Mutex::new(None), tray: Mutex::new(None), events: None }
+        Self {
+            bridge,
+            settings,
+            shortcuts: Mutex::new(None),
+            tray: Mutex::new(None),
+            events: None,
+            inputs: None,
+            clock: None,
+        }
     }
 
     /// The shell, with `sink` for what no `ShellHost` method returns: each hotkey's press, the
@@ -322,6 +373,42 @@ impl LinuxShell {
     pub fn with_events(mut self, sink: Arc<dyn Fn(LinuxShellEvent) + Send + Sync>) -> Self {
         self.events = Some(EventSink(sink));
         self
+    }
+
+    /// The shell, with `on_input` for what the user asks of the core through it: `SetMute(true)`
+    /// for each press of [`MUTE_HOTKEY`] and each choice of the tray's [`MUTE_ITEM`], as
+    /// [`mute_input`] makes them, and never an input that unmutes, approves or denies (the
+    /// module's doc, "Inputs"). Each event reaches `on_input` before the sink of
+    /// [`Self::with_events`] when the shell has both. It runs on the bridge's thread too, so it
+    /// must not block, nor call the shell.
+    #[must_use]
+    pub fn with_inputs(mut self, on_input: Arc<dyn Fn(UserInput) + Send + Sync>) -> Self {
+        self.inputs = Some(on_input);
+        self
+    }
+
+    /// The shell, timing the hotkeys' presses ([`PRESS_GAP`]) by `clock`, because the clock is a
+    /// port (`clippy.toml`): `eileen_stdx::clock::system()` unless a caller, such as a test with a
+    /// `ManualClock`, gives another.
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = Some(clock);
+        self
+    }
+
+    /// The one sink the holders report to: each event reaches the inputs sink first, as the
+    /// input [`mute_input`] makes of it, if any, then the events sink. `None` with neither.
+    fn sink(&self) -> Option<EventSink> {
+        let Some(on_input) = self.inputs.clone() else { return self.events.clone() };
+        let events = self.events.clone();
+        Some(EventSink(Arc::new(move |event| {
+            if let Some(input) = mute_input(&event) {
+                on_input(input);
+            }
+            if let Some(EventSink(events)) = &events {
+                events(event);
+            }
+        })))
     }
 
     /// The shortcuts holder's asks, and, when there is no holder yet or the last has ended, a
@@ -337,8 +424,10 @@ impl LinuxShell {
         let LinuxShellSettings { notifier, deadline, .. } = &self.settings;
         let entry = &notifier.desktop_entry;
         let app_id = entry.strip_suffix(".desktop").unwrap_or(entry).to_owned();
-        let sink = self.events.clone();
-        (asks, Some(Holder { asks: taken, deadline: *deadline, app_id, sink }))
+        let system = || -> Arc<dyn Clock> { Arc::new(*eileen_stdx::clock::system()) };
+        let clock = self.clock.clone().unwrap_or_else(system);
+        let (sink, deadline) = (self.sink(), *deadline);
+        (asks, Some(Holder { asks: taken, deadline, app_id, sink, clock }))
     }
 
     /// The tray holder's asks, and, when there is no holder yet or the last has ended, a new one
@@ -353,7 +442,7 @@ impl LinuxShell {
         drop(held);
         let LinuxShellSettings { notifier, tray: settings, .. } = &self.settings;
         let (id, settings) = (notifier.desktop_entry.clone(), settings.clone());
-        (asks, Some(tray::Holder { asks: taken, id, settings, sink: self.events.clone() }))
+        (asks, Some(tray::Holder { asks: taken, id, settings, sink: self.sink() }))
     }
 }
 
@@ -416,11 +505,12 @@ impl ShellHost for LinuxShell {
         self.bridge.watch(INPUT, self.settings.deadline, open, sink)
     }
 
-    /// [`set_run_at_sign_in`] with the settings' folder, ID and program.
+    /// [`set_run_at_sign_in`] with the settings' folder, ID, program and arguments.
     fn set_run_at_sign_in(&self, on: bool) -> Result<(), PlatformError> {
-        let LinuxShellSettings { autostart_dir, autostart_id, program, .. } = &self.settings;
+        let LinuxShellSettings { autostart_dir, autostart_id, program, arguments, .. } =
+            &self.settings;
         let dir = autostart_dir.as_deref().ok_or(PlatformError::Unavailable { what: AUTOSTART })?;
-        Ok(set_run_at_sign_in(dir, autostart_id, program, on)?)
+        Ok(set_run_at_sign_in(dir, autostart_id, program, arguments, on)?)
     }
 
     /// [`LinuxPowerRequest::keep_awake`], held by a task on the bridge's thread until the

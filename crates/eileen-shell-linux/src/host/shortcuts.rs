@@ -3,7 +3,7 @@
 //! "Hotkeys and the dictation key"), with what the settings name them by, and the shell's events,
 //! the tray's choices among them.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
@@ -11,9 +11,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use eileen_contracts::core_io::KeyEdge;
-use eileen_contracts::ids::Untrusted;
+use eileen_contracts::ids::{MonoTime, Untrusted};
 use eileen_dbus_linux::{Buses, Names, OwnerChange, OwnerChanges, owner_changes};
 use eileen_platform::{Deadline, ShellInputEvent};
+use eileen_stdx::clock::Clock;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 use zbus::Connection;
@@ -31,6 +32,12 @@ pub const SETTLE: Duration = Duration::from_millis(100);
 /// the same: an accept that comes later is stored but binds nothing, and the next call that
 /// binds the shortcut, or Eileen's next start, gets it without a dialog.
 pub const CONSENT_WAIT: Duration = Duration::from_secs(300);
+
+/// How long a hotkey's `Activated` signals pause before the next is a new press, though no
+/// `Deactivated` came between: GNOME sends none for a key let go after one of its chord's
+/// modifiers. GNOME repeats `Activated` while a key is held, by default every 30 ms after a
+/// 500 ms delay (`org.gnome.desktop.peripherals.keyboard`), so a held key stays one press.
+pub const PRESS_GAP: Duration = Duration::from_millis(600);
 
 /// How many asks wait for the holder, at most.
 pub(super) const ASKS: usize = 8;
@@ -54,17 +61,21 @@ const CONNECTION_GONE: &str = "its connection closed";
 /// [`LinuxShell::with_events`](super::LinuxShell::with_events).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinuxShellEvent {
-    /// The hotkey `register_hotkey` was given this ID for went down: once for each press, though
-    /// GNOME repeats its `Activated` while the key is held.
+    /// The hotkey `register_hotkey` was given this ID for went down: once for each press. An
+    /// `Activated` is a press when the hotkey was up, or when none came for it in the last
+    /// [`PRESS_GAP`], since GNOME repeats it while the key is held and sends no `Deactivated`
+    /// for a key let go after one of its chord's modifiers.
     ///
     /// A press names no device. The portal does not say whether a keyboard sent the chord
     /// (xdg-desktop-portal-gnome drops the device gnome-shell names), and input injected through
     /// libei, as the `RemoteDesktop` portal hands it to Eileen's desktop server or any app the
-    /// user granted it, fires the shortcut too. So a press cannot meet the rule that the approve, deny
-    /// and unmute hotkeys count only when a keyboard sent them (BUILD.md sections 2.5 and 2.9,
-    /// and `UserInput`'s doc in `eileen-contracts`): a root must not map one to `Approve`,
-    /// `Deny` or an unmuting `SetMute` or `ToggleMute` until the owner decides how Linux meets
-    /// it.
+    /// user granted it, fires the shortcut too. So a press cannot meet the rule that the approve,
+    /// deny and unmute hotkeys count only when a keyboard sent them (BUILD.md sections 2.5 and
+    /// 2.9, and `UserInput`'s doc in `eileen-contracts`). The shell itself maps a press of
+    /// [`MUTE_HOTKEY`](super::MUTE_HOTKEY) to `SetMute(true)` alone, as the owner's Windows rule
+    /// lets a press nothing vouches for mute ([`mute_input`](super::mute_input)), and a root must
+    /// not map one to `Approve`, `Deny` or an unmuting `SetMute` or `ToggleMute` until the owner
+    /// decides how Linux meets it.
     Hotkey(u32),
     /// The shortcuts the desktop binds, each with its trigger: a bind's answer, and again the
     /// whole list each time the portal's `ShortcutsChanged` changes it, as when the user changes
@@ -86,7 +97,9 @@ pub enum LinuxShellEvent {
     /// same event, and the item cannot tell a device's click from it, so a choice cannot meet the
     /// rule that the shell emits `Approve`, `Deny` and an unmuting `SetMute` or `ToggleMute` from
     /// the tray only when the click came from a device (BUILD.md section 3.3, beside
-    /// `UserInput`): a root must not map one to them until the owner decides how Linux meets it.
+    /// `UserInput`). The shell itself maps a choice of [`MUTE_ITEM`](super::MUTE_ITEM) to
+    /// `SetMute(true)` alone ([`mute_input`](super::mute_input)), and a root must not map one to
+    /// them until the owner decides how Linux meets it.
     TrayChoice(String),
 }
 
@@ -171,7 +184,6 @@ pub(super) struct Ask {
 }
 
 /// What a new holder takes from the shell that starts it.
-#[derive(Debug)]
 pub(super) struct Holder {
     /// The asks, from every call while the holder lives.
     pub(super) asks: mpsc::Receiver<Ask>,
@@ -180,6 +192,8 @@ pub(super) struct Holder {
     /// The app ID the portal's host registry is given.
     pub(super) app_id: String,
     pub(super) sink: Option<EventSink>,
+    /// What the hotkeys' presses are timed by ([`PRESS_GAP`]).
+    pub(super) clock: Arc<dyn Clock>,
 }
 
 /// Asks the holder to bind `shortcut` and send its edges to `edges`, first starting the holder
@@ -208,7 +222,7 @@ pub(super) async fn put(
 /// end of the asks drops, when the portal ends the session, or when a session cannot open,
 /// which every ask then waiting is answered with; the next ask starts a new holder.
 async fn hold(buses: Buses, holder: Holder) {
-    let Holder { asks, deadline, app_id, sink } = holder;
+    let Holder { asks, deadline, app_id, sink, clock } = holder;
     // A connect gives up on its own only at its method timeout, so the holder bounds its own by
     // the deadline, as the keep-awake holder does.
     let until = Instant::now().checked_add(deadline.budget());
@@ -227,11 +241,11 @@ async fn hold(buses: Buses, holder: Holder) {
         Err(error) => return refuse(asks, &error),
     };
     let wanted = Wanted::default();
-    Holding { conn, app_id, deadline, asks, owners, backends, sink, wanted }.run().await;
+    Holding { conn, app_id, deadline, asks, owners, backends, sink, clock, wanted }.run().await;
 }
 
 /// A started holder: its connection, the asks, the owner changes of the portal and its backends,
-/// the sink, and the set.
+/// the sink, the clock, and the set.
 struct Holding {
     conn: Connection,
     /// The app ID the portal's host registry is given.
@@ -245,6 +259,7 @@ struct Holding {
     /// keeps a session whose backend has gone, and tells no one (`crate::shortcuts`' Traps).
     backends: OwnerChanges,
     sink: Option<EventSink>,
+    clock: Arc<dyn Clock>,
     wanted: Wanted,
 }
 
@@ -404,7 +419,7 @@ impl Holding {
                     let ask = ask.ok_or_else(|| ended(HOLDER, SHELL_GONE))?;
                     turn.take(&mut self.wanted, ask);
                 }
-                event = events.next() => self.wanted.hand_on(event, &report)?,
+                event = events.next() => self.wanted.hand_on(event, self.clock.mono(), &report)?,
                 change = self.owners.next() => {
                     let change = change.ok_or_else(|| ended(HOLDER, CONNECTION_GONE))?;
                     if let Some(next) = turn.after(session.portal(), &change) {
@@ -581,8 +596,11 @@ struct Wanted {
     /// One sender for each `watch_input` that is still subscribed, or ended since the last ask
     /// or edge, each of which lets the ended ones go.
     listeners: Vec<mpsc::Sender<ShellInputEvent>>,
-    /// The shortcuts that went down in this session and have not come up.
-    down: BTreeSet<ShortcutId>,
+    /// Whether the dictation key went down in this session and has not come up.
+    dictation_down: bool,
+    /// The hotkeys that went down in this session and have not come up, each with the time of
+    /// its latest `Activated`.
+    hotkeys_down: BTreeMap<u32, MonoTime>,
     /// The set the desktop bound last, which a refused change of it binds again.
     accepted: Vec<Shortcut>,
     /// What the desktop has bound in this session, each with its trigger, as the sink last
@@ -610,14 +628,16 @@ impl Wanted {
         self.shortcuts.values().cloned().collect()
     }
 
-    /// Hands `event`, the session's next, on: a hotkey's press and a change of what the desktop
-    /// binds to `report`, and the dictation key's edges to each listener. Only a change is an
-    /// edge: GNOME repeats `Activated` while a key is held, so one that is down already says
-    /// nothing, nor does a hotkey's release. `Err` once the session has ended, the portal having
-    /// closed it or its signals having stopped, which the asks still waiting are answered with.
+    /// Hands `event`, the session's next, which came at `at`, on: a hotkey's press and a change
+    /// of what the desktop binds to `report`, and the dictation key's edges to each listener.
+    /// GNOME repeats `Activated` while a key is held, so for the dictation key only a change is
+    /// an edge, and a hotkey's `Activated` is a press as [`Self::hotkey`] says; a hotkey's release
+    /// says nothing. `Err` once the session has ended, the portal having closed it or its signals
+    /// having stopped, which the asks still waiting are answered with.
     fn hand_on(
         &mut self,
         event: Option<ShortcutEvent>,
+        at: MonoTime,
         report: &impl Fn(LinuxShellEvent),
     ) -> Result<(), DbusError> {
         let (id, down) = match event.ok_or_else(|| ended(SESSION, "its signals ended"))? {
@@ -629,15 +649,32 @@ impl Wanted {
             }
             ShortcutEvent::Closed => return Err(ended(SESSION, CLOSED)),
         };
-        let Some(shortcut) = ShortcutId::of(&id) else { return Ok(()) };
-        let changed = if down { self.down.insert(shortcut) } else { self.down.remove(&shortcut) };
-        match shortcut {
-            _ if !changed => {}
-            ShortcutId::Hotkey(number) if down => report(LinuxShellEvent::Hotkey(number)),
-            ShortcutId::Hotkey(_) => {}
-            ShortcutId::Dictation => self.send(if down { KeyEdge::Down } else { KeyEdge::Up }),
+        match ShortcutId::of(&id) {
+            Some(ShortcutId::Hotkey(number)) => self.hotkey(number, down, at, report),
+            Some(ShortcutId::Dictation) if self.dictation_down != down => {
+                self.dictation_down = down;
+                self.send(if down { KeyEdge::Down } else { KeyEdge::Up });
+            }
+            Some(ShortcutId::Dictation) | None => {}
         }
         Ok(())
+    }
+
+    /// Takes hotkey `number`'s edge at `at`, reporting a press. An `Activated` is one when the
+    /// hotkey was up, or when no `Activated` came for it in the last [`PRESS_GAP`]: GNOME sends
+    /// no `Deactivated` for a key let go after one of its chord's modifiers, which would
+    /// otherwise leave the hotkey down, and every later press of it unheard, for the session's
+    /// life. A held key's repeats keep the latest `Activated` fresh, so they are no press.
+    fn hotkey(&mut self, number: u32, down: bool, at: MonoTime, report: &impl Fn(LinuxShellEvent)) {
+        if !down {
+            self.hotkeys_down.remove(&number);
+            return;
+        }
+        let since = |before: MonoTime| Duration::from_nanos(at.0.saturating_sub(before.0));
+        let before = self.hotkeys_down.insert(number, at);
+        if before.is_none_or(|before| since(before) >= PRESS_GAP) {
+            report(LinuxShellEvent::Hotkey(number));
+        }
     }
 
     /// Takes the desktop's `list` of what the session now binds (`ShortcutsChanged`), and
@@ -656,10 +693,10 @@ impl Wanted {
     /// `Deactivated` can no longer come, and the next session starts with every key up and
     /// nothing bound.
     fn session_ended(&mut self) {
-        if self.down.remove(&ShortcutId::Dictation) {
+        if std::mem::take(&mut self.dictation_down) {
             self.send(KeyEdge::Up);
         }
-        self.down.clear();
+        self.hotkeys_down.clear();
         self.bound = None;
     }
 

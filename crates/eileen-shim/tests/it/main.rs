@@ -2,4 +2,7 @@
 //! clippy holds it to the test rules.
 
 #[cfg(test)]
+#[cfg(any(windows, target_os = "linux"))]
+mod core;
+#[cfg(test)]
 mod process;

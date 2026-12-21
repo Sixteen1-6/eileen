@@ -23,7 +23,7 @@ use eileen_platform::FileHandler;
 use eileen_shell_linux::{LinuxPathProbe, SysRoot, XdgFolders};
 use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, StatxFlags};
 
-use super::suite::{self, Mount, PathStage};
+use super::suite::{self, Mount, MountRule, PathStage};
 use super::verdict::{Lacks, Verdict};
 
 /// The two files under the stage's root, and this machine's name in the second.
@@ -57,6 +57,12 @@ struct OnATree {
     written: String,
     /// Whether FIFOs hold the two files' places.
     held: bool,
+    /// The rule the stage declares for another host's network mount: Linux's, unless a test
+    /// declares Windows' to show that the case judges it.
+    network: MountRule,
+    /// The source of the mount [`Mount::OtherHostsNetwork`] puts a file on: another host's,
+    /// unless a test names this machine to show what the case makes of a probe that refuses it.
+    other_host_source: &'static str,
 }
 
 impl OnATree {
@@ -90,8 +96,10 @@ impl OnATree {
         };
         let probe = LinuxPathProbe::new(SysRoot::at(&root)).with_folders(folders);
         let own = own.unwrap();
+        let (written, held, network) = (String::new(), false, MountRule::Walked);
+        let other_host_source = "nas.lan:/export";
         let mut stage =
-            Self { probe, dir, files, root, table, own, written: String::new(), held: false };
+            Self { probe, dir, files, root, table, own, written, held, network, other_host_source };
         stage.mount("ext4", "/dev/eileen-conformance", "rw");
         stage
     }
@@ -211,7 +219,7 @@ impl PathStage for OnATree {
         let file = self.file(rel)?;
         match mount {
             Mount::OtherHostsNetwork => {
-                self.mount("nfs4", "nas.lan:/export", "rw,vers=4.2,addr=192.168.1.10");
+                self.mount("nfs4", self.other_host_source, "rw,vers=4.2,addr=192.168.1.10");
             }
             Mount::ThisMachinesNetwork => {
                 self.mount("nfs4", "myhost:/home", "rw,vers=4.2,addr=192.168.1.5");
@@ -221,6 +229,10 @@ impl PathStage for OnATree {
             }
         }
         Ok(file)
+    }
+
+    fn another_hosts_network_mount(&self) -> MountRule {
+        self.network
     }
 
     fn shortcut(&mut self, rel: &str, target: &str) -> Result<String, Lacks> {
@@ -371,10 +383,38 @@ fn a_file_on_a_mount_that_renames_this_machines_files_is_refused() {
 }
 
 #[test]
-fn a_file_on_another_hosts_network_mount_is_its_own_final_path() {
+fn a_file_on_another_hosts_network_mount_is_walked_or_refused_by_os() {
     let mut stage = OnATree::new("other_host_mount");
-    let verdict = suite::a_file_on_another_hosts_network_mount_is_its_own_final_path(&mut stage);
-    assert_eq!(verdict, Verdict::Kept, "NFS from nas.lan");
+    let verdict =
+        suite::a_file_on_another_hosts_network_mount_is_walked_or_refused_by_os(&mut stage);
+    assert_eq!(verdict, Verdict::Kept, "NFS from nas.lan, walked as Linux's rule has it");
+}
+
+#[test]
+fn a_file_on_another_hosts_network_mount_breaks_a_rule_that_refuses_it() {
+    let mut stage = OnATree::new("other_host_refused");
+    stage.network = MountRule::Refused;
+    let verdict =
+        suite::a_file_on_another_hosts_network_mount_is_walked_or_refused_by_os(&mut stage);
+    let file = stage.path("mounts/remote.txt");
+    let broken = format!(
+        "final_path of a file on another host's network mount answered Ok(FinalPath {{ existing: \
+         {file:?}, missing: [] }}), where its OS's rule is Refused"
+    );
+    assert_eq!(verdict, Verdict::Broken(broken), "walked, where Windows' rule refuses it");
+}
+
+/// The case's `Refused` side on a probe that refuses, as `WinPathProbe` refuses a mapped drive:
+/// the mount's source names this machine, so `LinuxPathProbe` refuses each call that opens the
+/// file, and a stage that declares Windows' rule keeps it.
+#[test]
+fn a_file_on_another_hosts_network_mount_keeps_a_rule_that_refuses_it_on_a_probe_that_refuses() {
+    let mut stage = OnATree::new("other_host_refusing");
+    stage.network = MountRule::Refused;
+    stage.other_host_source = "myhost:/export";
+    let verdict =
+        suite::a_file_on_another_hosts_network_mount_is_walked_or_refused_by_os(&mut stage);
+    assert_eq!(verdict, Verdict::Kept, "final_path, link_names and short_path refused");
 }
 
 #[test]
