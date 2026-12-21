@@ -1410,7 +1410,7 @@ merged, merged after it in that order (their lines above).
   - #457 (`wp10/cli-wire-shell-linux`, draft, into `main`): the amendment that wires the shell
     component and the zone reader into `eileen run` on Linux, in WP2's `eileen-cli`
     (`wiring.rs`'s `platform_components` and `local_time`, the crate's Linux target table) and
-    one line of WP0's root manifest (its line above). It merged `main` at 96ad7425, after #634
+    one line of WP0's root manifest (its line above). It merged `main` at afa0bc29, after #634
     built `run` and #629 gave the component its mutes. AGENTS.md rule 8 makes it the owner's to
     review.
   - #94 (`wp10/desktop-grounding`, draft, into `main`) and #112 (`wp10/desktop-automation`, draft,
