@@ -7,7 +7,7 @@
 //! - The codec: [`tagstruct`]'s tagged values and [`packet`]'s frames, refusing what is over a
 //!   cap or what the client never asked for, with [`fuzz_entry`] for `audioserver_packet`.
 //! - [`AudioServer`], on its own thread: the socket ([`socket_path`]), the handshake (`AUTH`, no
-//!   shared memory, a cookie of zeros; [`APPLICATION_NAME`]) and requests, such as [`ServerInfo`].
+//!   shared memory, a cookie of zeros, then [`APPLICATION_NAME`]) and requests ([`ServerInfo`]).
 //! - [`AudioServerError`], which mirrors `PlatformError` and maps the server's error codes.
 //!
 //! # Does not own

@@ -21,14 +21,14 @@
 //! turns `SO_PASSCRED` on for its own socket before its first write, so every write carries them.
 //!
 //! After the handshake the thread serves its callers' requests ([`AudioServer::request`]): each
-//! comes on a queue of [`QUEUE`] places with a channel of one place for its reply, which the caller
-//! waits on within its deadline as it did for the connect. The thread sends it with the next tag
-//! and hands the caller the reply with that tag, as libpulse's `pdispatch.c` matches replies:
-//! the body of a `REPLY`, or the error an `ERROR`'s code means. A reply to a caller that has
-//! stopped waiting is dropped, and so is one whose tag no request has. At most [`IN_FLIGHT`]
-//! requests wait for their replies, so one that comes while that many do is busy at once: a
-//! server that stops answering holds no more than that, and its connection stays busy until it
-//! answers them. When the connection ends, every waiting caller hears so at once.
+//! comes on a queue of [`QUEUE`] places, busy at once when it is full, with a channel of one place
+//! for its reply, which the caller waits on within its deadline as it did for the connect. The
+//! thread sends it with the next tag and hands the caller the reply with that tag, as libpulse's
+//! `pdispatch.c` matches replies: the body of a `REPLY`, or the error an `ERROR`'s code means. A
+//! reply to a caller that has stopped waiting is dropped, and so is one whose tag no request has.
+//! At most [`IN_FLIGHT`] requests wait for their replies, so one that comes while that many do is
+//! busy at once: a server that stops answering holds no more than that, and its connection stays
+//! busy until it answers them. When the connection ends, every waiting caller hears so at once.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
