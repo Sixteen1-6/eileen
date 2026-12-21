@@ -1064,6 +1064,18 @@ Every pull request also meets the rules section 6.1 sets for every package.
   resolution, one shared "the fallback differs" check in `eileen-contracts` for the core's
   later stall rule, settings loaded from the config file (the defaults until then), and the
   origins the harness reports.
+- `wp2/run-origins` (feature, a part of W1 order item 13, after `wp2/run-brain` and
+  `wp3/session-doing`): `wiring::server_parts` makes one `eileen_harness::Doing` with the
+  dispatcher's `Origins` over it, and `wiring::wire` gives that record to the harness, which
+  writes it. So an addressed brain turn's `jobs_dispatch` and `jobs_control` reach the core with
+  the turn and its authority, where every session's call was refused before. A worker's calls
+  are still refused: this build serves no worker's tool yet. `NoOrigins` stays for the runtime's
+  own tests. Left, before the first live run: the gap `eileen_harness::doing` names. A call an
+  interrupted turn made just before its `result` can pass the core's check as the next turn's,
+  so "no, leave it" said over `jobs_control cancel` could still cancel the job; the call's tool
+  use id closes it (`wp3/late-calls`). The path from a CLI's call to the core will be covered by
+  the stub scenario in CI. Test:
+  `it::commands::the_harness_is_configured_from_the_run_and_the_environment`.
 
 ## Surprises
 
