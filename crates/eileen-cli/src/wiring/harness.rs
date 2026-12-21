@@ -12,8 +12,9 @@
 //! - **Brain and models.** From the same `routing` the core runs with: the brain's slots
 //!   (`routing.brain`, and `routing.fallback_brain` when it differs), the names each session's
 //!   model is resolved through (`routing.models`), and the located CLI's version, under which
-//!   the harness keeps what it resolved. The harness resolves a name when the first session
-//!   naming it starts, so nothing here waits on the CLI.
+//!   the harness keeps what it resolved when the install layout records one (for the run only
+//!   otherwise). The harness resolves a name when the first session naming it starts, so
+//!   nothing here waits on the CLI.
 //! - **Run-wide folders.** Read once here on Windows ([`RunWide::read`], then their final
 //!   paths and the data folder's); a `paths.partial` warning names the variables it could not
 //!   use and counts the folders it could not resolve. Elsewhere the lists are empty until

@@ -11,8 +11,8 @@
 //!   the harness registers its sessions in their registry.
 //! - **Harness.** [`harness::component`]: its configuration from this machine and the core's
 //!   `routing` (the brain's slots and the model names), and the registry as its
-//!   [`endpoints::Endpoints`]. The core's configuration is made first, so the two read one
-//!   `routing`.
+//!   [`endpoints::Endpoints`]. The core's configuration is made before the harness, so the two
+//!   read one `routing`.
 //! - **Local time.** On Windows the PC's offsets from UTC for this year and the next come from
 //!   `eileen-shell-win`'s zone reader; when it cannot read them, and off Windows until WP10, the
 //!   core speaks UTC, and on Windows a `local_time.unread` warning says so.

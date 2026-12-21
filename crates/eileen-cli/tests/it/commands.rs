@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use clap::Parser as _;
 use eileen_cli::{Cli, run, wiring};
-use eileen_contracts::config::RoutingConfig;
+use eileen_contracts::config::{BackendChoice, RoutingConfig};
 use eileen_contracts::ids::SessionId;
 use eileen_contracts::jobs::Route;
 use eileen_core::{CoreConfig, LocalTime};
@@ -205,10 +205,16 @@ fn the_harness_is_configured_from_the_run_and_the_environment() {
     let data = std::env::temp_dir().join("eileen-data");
     let vars = [("PATH", ""), ("EILEEN_TEST_VAR", "1")]
         .map(|(name, value)| (OsString::from(name), OsString::from(value)));
-    let routing = RoutingConfig::default();
+    // Not the defaults, so a config built from anything but this routing fails.
+    let mut routing = RoutingConfig::default();
+    routing.brain.model = "mid".to_owned();
+    routing.models.insert("tiny".to_owned(), "claude-tiny-1".to_owned());
     let config = wiring::harness::config(data.clone(), vars, &routing);
     assert_eq!(config.data_dir, data, "the data folder the registry places paths with");
-    assert_eq!(config.brain, Some(wiring::harness::brain(&routing)), "the core's brain");
+    let brain = |model: &str| BrainModel { route: Route::Claude, model: model.to_owned() };
+    let expected = BrainSetup { primary: brain("mid"), fallback: Some(brain("fast")) };
+    assert_eq!(config.brain, Some(expected), "the core's brain");
+    assert_eq!(config.models.get("tiny").map(String::as_str), Some("claude-tiny-1"));
     assert_eq!(config.models, routing.models, "the names sessions are resolved through");
     assert!(config.claude_exe.as_os_str().is_empty(), "no claude on an empty PATH");
     assert_eq!(config.claude_version, None, "no version without a CLI");
@@ -231,7 +237,12 @@ fn the_brain_is_the_routings_and_a_fallback_only_when_it_differs() {
     routing.fallback_brain.model = "claude-haiku-5-5".to_owned();
     let other = BrainModel { route: Route::Claude, model: "claude-haiku-5-5".to_owned() };
     let differs = wiring::harness::brain(&routing);
-    assert_eq!(differs, BrainSetup { primary: fast, fallback: Some(other) }, "its own model");
+    let expected = BrainSetup { primary: fast.clone(), fallback: Some(other) };
+    assert_eq!(differs, expected, "its own model");
+    routing.fallback_brain = BackendChoice { backend: Route::Codex, model: "fast".to_owned() };
+    let codex = BrainModel { route: Route::Codex, model: "fast".to_owned() };
+    let route = wiring::harness::brain(&routing);
+    assert_eq!(route, BrainSetup { primary: fast, fallback: Some(codex) }, "its own route");
 }
 
 /// A run's root over the data folder `data`.
