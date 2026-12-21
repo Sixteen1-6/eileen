@@ -46,6 +46,7 @@ use eileen_trace::{Redactor, names};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
+use crate::doing::Entry;
 use crate::session::endpoints::{SessionEndpoints, StartError, WorkerEnd, run_worker};
 use crate::session::session_grounds;
 
@@ -320,10 +321,13 @@ async fn drive(
     let events = out.clone();
     let mut process_cancel = cancel.clone();
     let process_ready = Arc::clone(&ready);
+    let work = Work { entry: cfg.doing.enter(spec.session), route: spec.route };
     let run = async move |driver: &mut ClaudeWorker, started: WorkerSession| {
         process_ready.store(true, Ordering::Release);
         events.deliver(WorkerEvent::Ready { pid: started.pid }).await;
-        let end = drive_process(driver, &mut commands, &mut process_cancel, &events).await;
+        let end = drive_process(driver, &mut commands, &mut process_cancel, &work, &events).await;
+        // Its process has ended or is about to; a fresh one has no job until it is bound.
+        work.entry.idle();
         // A recycle's restart is a start again, which a cancel ends by dropping it.
         process_ready.store(false, Ordering::Release);
         end
@@ -361,11 +365,18 @@ async fn cancel_set(cancel: &mut watch::Receiver<bool>) -> bool {
     cancel.wait_for(|cancelled| *cancelled).await.is_ok()
 }
 
+/// Where a session's task records its job, for the origin of the session's tool calls.
+struct Work {
+    entry: Entry,
+    route: Route,
+}
+
 /// One process of a session, from its `Ready` to its exit or a recycle.
 async fn drive_process<D: WorkerDriver>(
     driver: &mut D,
     commands: &mut mpsc::Receiver<WorkerCmd>,
     cancel: &mut watch::Receiver<bool>,
+    work: &Work,
     out: &Outbox,
 ) -> WorkerEnd {
     let mut cancelled = false;
@@ -375,6 +386,7 @@ async fn drive_process<D: WorkerDriver>(
             biased;
             _set = cancel_set(cancel), if !cancelled => {
                 cancelled = true;
+                work.entry.idle();
                 if let Err(error) = driver.send(WorkerCmd::Cancel).await {
                     fault_with(out.ws, error);
                 }
@@ -394,13 +406,20 @@ async fn drive_process<D: WorkerDriver>(
                     | WorkerCmd::RemoveWorktree
                     | WorkerCmd::RestoreSnapshot { .. }),
                 ) => {
-                    let binding = matches!(command, WorkerCmd::Bind(_));
+                    let binding = if let WorkerCmd::Bind(binding) = &command {
+                        // Before its line is written, since a call can follow it at once.
+                        work.entry.job(binding.job, work.route);
+                        true
+                    } else {
+                        false
+                    };
                     if let Err(error) = driver.send(command).await {
                         fault_with(out.ws, error);
-                        if binding
-                            && let Err(error) = driver.send(WorkerCmd::Cancel).await
-                        {
-                            fault_with(out.ws, error);
+                        if binding {
+                            work.entry.idle();
+                            if let Err(error) = driver.send(WorkerCmd::Cancel).await {
+                                fault_with(out.ws, error);
+                            }
                         }
                     }
                 }

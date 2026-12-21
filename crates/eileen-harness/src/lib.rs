@@ -75,6 +75,12 @@
 //!   session's own key while it lives, so the hook server and the dispatcher take its calls
 //!   and its children's as that session's (`eileen-stub-harness::it::worker`, the session
 //!   that enters the run's jobs under its key).
+//! - What each session is doing is on record ([`Doing`]) from just before its turn or job is
+//!   written to its process: a brain's turn until its end is read, a worker's job until it is
+//!   cancelled or its process ends. From an interrupt on, a brain has no origin until every
+//!   turn sent before it has ended, so a call left over from one turn never gets the next
+//!   one's authority (`doing::tests`, `eileen-stub-harness::it::component` and
+//!   `it::component_brain`).
 //! - A session's endpoints are opened before each spawn with the role `shim_role` gives and the
 //!   grounds `session::session_grounds` builds from the same rules as its files, into a copy of
 //!   its spec; a refused `open` spawns and closes nothing, and `close` follows every
@@ -239,6 +245,7 @@ mod brain;
 pub mod cli;
 pub mod component;
 pub mod contract;
+mod doing;
 #[doc(hidden)]
 pub mod fuzz_entry;
 pub mod git;
@@ -258,6 +265,7 @@ pub use brain::{
     AnyBrain, BrainBackend, BrainBenchResult, BrainSuite, ClaudeBrain, CodexBrain, DeepSeekBrain,
     LocalBrain, brain_benchmark, brain_for,
 };
+pub use doing::Doing;
 use eileen_contracts::config::{ApprovalsConfig, McpConfig, RoutingConfig};
 use eileen_contracts::core_io::EffectFamily;
 use eileen_contracts::jobs::Route;
@@ -306,6 +314,10 @@ pub struct HarnessConfig {
     /// know it and its children as that session's (section 3.1, decision D86). `None` for the
     /// stub drivers and tools that serve no session.
     pub jobs: Option<Jobs>,
+    /// Where the component records what each session is doing: the turn a brain is in, the job
+    /// a worker has. The composition root answers the dispatcher from a clone of it, which asks
+    /// for the origin of each session's tool calls (section 2.12).
+    pub doing: Doing,
     /// How long a session may take from its spawn to being ready for its job
     /// ([`INIT_DEADLINE`]).
     pub init_deadline: Duration,
@@ -354,6 +366,7 @@ impl Default for HarnessConfig {
             claude_exe: PathBuf::new(),
             host: session::HostEnv::default(),
             jobs: None,
+            doing: Doing::default(),
             init_deadline: INIT_DEADLINE,
             brain: None,
             models: RoutingConfig::default().models,
