@@ -945,6 +945,29 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   snapshot, and LINUX.md section 7 runs the hotkey's check and the tray's with a restart between
   them. It advances BUILD.md 6.12 acceptance 3, mute and the tray, as far as `eileen run`'s
   shell component: `eileen-cli` does not start it yet (#457), and no GNOME 50 desktop has run it.
+- `wp10/shell-linux-platform` (feature): `eileen-shell-linux`'s `LinuxPlatform`, what Linux's
+  composition root takes from the crate on the process's one D-Bus bridge. `start(data_dir)`
+  starts the bridge (`Bridge::start`) and reads under `/` with the session's XDG folders;
+  `on_bridge` takes a bridge, a root, the folders and the data folder. `shell_config()` is
+  `ShellConfig::default()` with the platform's bridge, so the shell component starts none of its
+  own; `machine_probe()` and `path_probe()` answer one `LinuxMachineProbe`, on the bridge, and
+  one `LinuxPathProbe`, with the folders, as the `Arc<dyn ..>` the runtime takes, the same one
+  at each call so each probe's bound on its held threads holds for the process; and
+  `system_memory()` opens a `LinuxSystemMemory` under the root for each caller, since each
+  sample moves its paging counter. The crate re-exports `Bridge`, so `eileen-cli`, which may
+  take no other `-linux` crate, can name it. Each new test failed when its part broke
+  (`eileen-shell-linux::kit::tests::the_root_pieces_share_one_bridge`,
+  `eileen-shell-linux::kit::tests::the_shell_config_carries_the_platform_bridge_and_the_defaults`,
+  `eileen-shell-linux::kit::tests::start_reads_this_machine_and_this_session_on_one_bridge`,
+  `eileen-shell-linux::kit::tests::the_path_probe_finds_handlers_under_the_platform_folders`,
+  `eileen-shell-linux::kit::tests::a_memory_reading_reads_under_the_platform_root` and
+  `eileen-shell-linux::kit::tests::the_probes_are_made_once_and_each_memory_reading_anew`, with
+  the machine probe or the shell config on a bridge of its own, the config with none, the path
+  probe without the folders, the memory read from the real `/proc`, a probe made at each call
+  or one memory reading shared, and `start` under another root). It advances BUILD.md 6.12
+  acceptance 3 as far as the root's Linux arm: #457's refresh onto #634's `wire` calls
+  `shell_config()`, and the probes and the memory reading wait for `wp2/s1-live`'s loopback
+  server, memory sampler and machine profile, which #634 does not compose yet.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1371,7 +1394,8 @@ the user's later changes, on 2026-12-13. Still open:
   and logs, starting no other until it returns; `watch` waits at most twice `DEFAULT_DEADLINE`,
   the first count's and the bus's; `load` reads within `DEFAULT_DEADLINE`, since the trait gives
   it none; the composition root on
-  Linux must give the probe a bridge, or `watch` is `Unavailable`; Intel's
+  Linux must give the probe a bridge, or `watch` is `Unavailable`, which
+  `LinuxPlatform::machine_probe` does (`wp10/shell-linux-platform`) and nothing calls yet; Intel's
   integrated GPU and NPU report no memory in sysfs, so the owner's shape reads 0 MB for both
   where Windows gives the fixture's figures (`tests/it/fixture_shapes.rs`); and timing the facts
   on a real Ubuntu desktop.
@@ -1445,7 +1469,11 @@ the user's later changes, on 2026-12-13. Still open:
   `wp10/shell-component-mute` the shell component sends those mutes and no other input; nothing
   on Linux unmutes (Findings for other packages, points 34 and 35).
 - The shell component (`wp10/shell-linux-component`): `eileen-cli` does not start it yet, which
-  the amendment #457 to WP2's `wiring.rs` does, once the owner takes it (open, above); it asks for
+  the amendment #457 to WP2's `wiring.rs` does, once the owner takes it (open, above); #457's
+  refresh onto #634's `wire` calls `LinuxPlatform` (`wp10/shell-linux-platform`) for the
+  shell's config on the process's one bridge, and `zone::local_offsets` for the core's local
+  time, where #634's off-Windows `local_time` says `eileen-shell-linux` has no zone reader,
+  which it has had since #202; it asks for
   the session bus once, at start, so a bus that comes up later waits for the next run; it reads
   the server's capabilities for every toast, as `LinuxShell::toast` does; a toast that finds
   its queue of 16 full, while a server holds each toast to its deadline, is dropped unlogged; it

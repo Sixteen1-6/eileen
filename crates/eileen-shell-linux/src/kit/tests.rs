@@ -199,7 +199,8 @@ fn the_path_probe_finds_handlers_under_the_platform_folders() {
     let platform = fixture.platform(&bus);
     let program = fixture.text("bin/eileen-kit");
     let expected = FileHandler { command: format!("{program} %f"), program };
-    assert_eq!(platform.path_probe().handler(".eileenkit", SOON), Ok(Some(expected)));
+    let handler = platform.path_probe().handler(".eileenkit", SOON);
+    assert_eq!(handler, Ok(Some(expected)), "the application the platform's folders register");
 }
 
 #[test]
