@@ -205,6 +205,15 @@ names! {
     /// The OS would not deliver a stop signal, so only a component's failure or a kill from
     /// outside ends the run.
     SIGNAL_UNHEARD = "signal.unheard", Event, "core", parents: [Any], outlives: false, fields: ["signal", "error"];
+    /// The OS has no pipes for Eileen, so the run serves no dispatcher and no session's shim
+    /// can connect.
+    DISPATCHER_UNSERVED = "dispatcher.unserved", Event, "core", parents: [Any], outlives: false, fields: ["reason"];
+    /// A part of the harness's configuration could not be found at start (the shim or the
+    /// `claude` executable), so a session's start refuses until it is.
+    HARNESS_UNSET = "harness.unset", Event, "core", parents: [Any], outlives: false, fields: ["part", "error"];
+    /// The run-wide folders were read in part: variables that could not be used, and folders
+    /// whose final path could not be read.
+    PATHS_PARTIAL = "paths.partial", Event, "core", parents: [Any], outlives: false, fields: ["unread", "unresolved"];
 }
 
 /// The row for `name`, if it is declared.

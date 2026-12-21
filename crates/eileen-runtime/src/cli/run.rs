@@ -4,8 +4,9 @@
 //! the components `eileen-cli` wires, until Ctrl+C or a component's failure ends it.
 //!
 //! - **Phases.** Every step that can fail before the core runs (the data folder, tracing, the
-//!   runtime, the OS's random generator) is checked first and reported as a [`CliError`], so a
-//!   run that cannot start says why and starts no component.
+//!   runtime, the OS's random generator, the wiring with its servers' port and pipes) is
+//!   checked first and reported as a [`CliError`], so a run that cannot start says why and
+//!   starts no component.
 //! - **Stopping.** The first Ctrl+C triggers the run's [`Shutdown`]: the driver stops stepping
 //!   and gives the components [`Limits::stop_within`] to end, then aborts the rest. A second
 //!   Ctrl+C drops the run at once, which aborts every component's task. A component that fails
@@ -39,6 +40,8 @@ use eileen_stdx::clock::{Clock, SystemClock};
 use eileen_stdx::rng::CoreRng;
 use eileen_trace::{ProcessKind, Redactor, TraceConfig, TraceError, names};
 
+use eileen_supervisor::ipc::Jobs;
+
 use super::{CliError, RunArgs, incident};
 use crate::driver::{Driver, Limits, RunError, Setup, Shutdown};
 
@@ -67,7 +70,6 @@ impl std::fmt::Debug for Wired {
 }
 
 /// What the run gives the composition root to wire with.
-#[derive(Debug)]
 pub struct Root<'a> {
     /// Eileen's data folder.
     pub data_dir: &'a Path,
@@ -76,11 +78,22 @@ pub struct Root<'a> {
     /// The process's redactor, which the log sinks share: every component that starts a process
     /// registers that process's secrets with it.
     pub redactor: &'a Arc<Redactor>,
+    /// The process's clock, the one the core steps with.
+    pub clock: &'a Arc<dyn Clock>,
+    /// Every job Eileen starts its children in, which the servers check callers against.
+    pub jobs: &'a Jobs,
+}
+
+impl std::fmt::Debug for Root<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Root").field("session", &self.session).finish_non_exhaustive()
+    }
 }
 
 /// Runs `eileen run`: `wire` builds the core's configuration, its ports and the components
-/// from the run's arguments and its [`Root`]. Returns once the run has ended and every
-/// component's task with it.
+/// from the run's arguments and its [`Root`], inside the process's tokio runtime, so it can
+/// make the servers' pipes; nothing it made has started yet when it fails. Returns once the run
+/// has ended and every component's task with it.
 ///
 /// # Errors
 ///
@@ -88,7 +101,7 @@ pub struct Root<'a> {
 /// the run.
 pub fn run(
     args: &RunArgs,
-    wire: impl FnOnce(&RunArgs, &Root<'_>) -> Wired,
+    wire: impl FnOnce(&RunArgs, &Root<'_>) -> Result<Wired, CliError>,
 ) -> Result<(), CliError> {
     not_built_flag(args)?;
     let data_dir = match &args.data_dir {
@@ -108,8 +121,17 @@ pub fn run(
     let session = mint_session(&*clock, random_bits()?);
     // The high half of 128 bits always fits.
     let rng = CoreRng::from_seed(u64::try_from(random_bits()? >> 64).unwrap_or_default());
-    let root = Root { data_dir: &data_dir, session, redactor: trace.redactor() };
-    let Wired { config, ports, components } = wire(args, &root);
+    let jobs = Jobs::new();
+    let root = Root {
+        data_dir: &data_dir,
+        session,
+        redactor: trace.redactor(),
+        clock: &clock,
+        jobs: &jobs,
+    };
+    let entered = runtime.enter();
+    let Wired { config, ports, components } = wire(args, &root)?;
+    drop(entered);
     let setup = Setup { data_dir, session, clock, rng, snapshot: None, limits: Limits::DEFAULT };
     let shutdown = Shutdown::new();
     // A panic in the core's step unwinds out of `block_on`. It is caught so the runtime still
@@ -219,6 +241,8 @@ impl From<RunError> for CliError {
         }
     }
 }
+
+pub(crate) mod servers;
 
 #[cfg(test)]
 mod tests;

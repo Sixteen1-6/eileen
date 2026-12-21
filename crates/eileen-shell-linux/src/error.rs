@@ -65,10 +65,11 @@ pub enum AutostartError {
         /// Why, in a few words: `not writable`.
         reason: &'static str,
     },
-    /// The desktop file ID or the program's path cannot make an entry that starts Eileen.
+    /// The desktop file ID, the program's path or one of its arguments cannot make an entry that
+    /// starts Eileen.
     #[error("invalid {what}: {detail}")]
     Invalid {
-        /// The argument, as a bare noun: `autostart ID` or `program path`.
+        /// The argument, as a bare noun: `autostart ID`, `program path` or `program argument`.
         what: &'static str,
         /// What is wrong with it.
         detail: String,
