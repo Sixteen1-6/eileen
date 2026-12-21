@@ -85,6 +85,42 @@ is linked.
 `SystemMemory` also names the largest process outside Eileen's own tree, read through
 `libproc`, so admission can name what crowds a job out.
 
+A2 started on 2026-12-21 with the real microphone and speakers. The new `eileen-audio-mac`
+opens the default device each way through an AUHAL unit, hears of a new default, a lost
+device and a new rate from Core Audio's own listeners, and reads the microphone's access
+state. `eileen-audio`'s device layer (WP4 part 10) runs on it unchanged but for what macOS
+needs and every OS can test: a refused microphone stays closed and is named in the log and
+in the stream's health, one that gives exact zeros for 5 s is told from a quiet room, and a
+microphone at 24 kHz, a Bluetooth headset's rate, has a conversion of its own, offered on
+macOS alone until BUILD.md sections 2.8 and 6.6 list the rate.
+
+After review (2026-12-23): a panic in a callback is caught at the edge of the frameworks'
+C, where it would have ended the whole core, and that stream gives no more buffers, so the
+device thread opens another within 1 s. A captured buffer is stamped less the device's own
+latency, safety offset and stream latency as well, read at the open: some 127 ms on an
+iPhone used as the microphone, which the first stamps left out.
+
+What was read, with commits, is in the module doc of
+[`device/coreaudio.rs`](../../crates/eileen-audio/src/device/coreaudio.rs): cpal 0.18.2's
+Core Audio host, coreaudio-rs 0.14.2 under it, Chromium `087107eee2d3`, OBS Studio
+`8057a2e642bd`, WebRTC in `LiveKit`'s tree `02b23792db1a` and Zed `424843ec7fd8`. Taken:
+AUHAL, capture at the device's own rate, listeners on Core Audio's own thread, a state read
+that never asks. Better here: no lock or allocation on the audio thread, no pointer in a
+listener's hands, no device setting changed, and a refusal or a run of zeros that is named.
+
+Measured on the reference Mac (macOS 27.2.1), playing exact silence on its own speakers:
+the owner tests found 48 000 frames a second, within 7 percent over half a second, and
+nothing allocated by `eileen-audio`'s code on the real audio thread. A C program making the
+same calls found 512 frames a buffer, an open in 5 to 8 ms, a first buffer some 20 ms after
+the start, a stop in 2 to 12 ms and no callback after it.
+
+Left for A2: the wiring into `eileen run`, with the moment that asks for the microphone; the
+process tap as the echo reference; `AudioEndpoints`; the global mute, the menu-bar item and
+the mute key; a microphone at 8 kHz (an older hands-free headset), 32, 88.2 or 96 kHz, all
+refused and logged today; the amendment that lists 24 kHz capture. Not verified: everything that needs an
+open microphone, a headset, or a default device that changes. The owner tests in
+`device::coreaudio::owner_pc` say how to run what a person has to watch.
+
 The build guard's crash cleanup tests run on the macOS lane too: killing `cargo xtask`
 mid-build or a guarded cargo leaves no stand-in rustc running, and both run 10 nice levels
 down. They wait on a socket each stand-in listens on, a short path in the temporary folder.
@@ -104,6 +140,10 @@ paging; low memory short of swap still refuses through the headroom check.
 On macOS, `/var` is a link to `/private/var`, so a temporary folder's canonical path
 differs from `std::env::temp_dir()`. The runners have no GNU `timeout` either.
 
+Core Audio's header says that listeners are called on the main thread's run loop unless a
+process says otherwise, which would leave a process without one deaf to a changed device. On
+macOS 27.2.1 they are called either way. `eileen-audio-mac` still says so, for 15.4.
+
 GitHub's macOS runners ship BSD `touch`, which has no `-d @seconds`. The step that dates
 cached build artifacts before `main` saves them now uses `touch -t`, which GNU, Git Bash
 and BSD all accept.
@@ -118,6 +158,16 @@ and BSD all accept.
   which job a session's tool call comes from, so every such call would be refused. The
   other way was to accept a weaker proof there, or to say at start that sessions have no
   tools; nobody has to stay on 15.0 to 15.3, since the same Macs run 15.4.
+- Core Audio directly, not cpal, for the microphone and speakers (2026-12-21). cpal's macOS
+  host sets the device's rate for every app and fails where it cannot, never reports a new
+  default microphone, says nothing of a refused one, and may close a stream after its drop
+  returns. System frameworks need no crate, so no dependency joins the lock file.
+- Recommended, for the owner to settle: Eileen's own canceller with the process tap, not
+  Apple's voice processing unit. The unit is one call and Apple's own, but while it runs
+  it turns every other app's sound down, and its least setting is not none; it takes over both devices at once; and it cannot be tested in CI. With the
+  tap, sonora cancels music and videos as it does on Windows. The tap needs a permission of
+  its own, so until it is granted Eileen's own PCM is the reference, which needs none and
+  cancels her own voice, though no other sound.
 - Before A2, hold `desktop.lock` while verifying which signed process macOS names
   for each permission. Record the result for both manual start and start at login.
 

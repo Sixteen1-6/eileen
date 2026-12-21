@@ -17,7 +17,7 @@ use eileen_stdx::clock::Clock;
 
 use crate::capture::ToSpeech;
 use crate::stream::{
-    AudioError, CaptureCallback, CaptureInfo, RenderCallback, RenderInfo, StreamFormat,
+    AudioError, CaptureCallback, CaptureInfo, Refusal, RenderCallback, RenderInfo, StreamFormat,
 };
 
 /// A lock whose data stays usable after a panic elsewhere: every holder only moves a value.
@@ -40,6 +40,10 @@ pub(super) struct Run {
     buffers: AtomicU64,
     /// Devices that have given or taken a buffer, one after the other.
     devices: AtomicU32,
+    /// Nanoseconds of exact zeros captured since the last sample that was not one.
+    blank: AtomicU64,
+    /// Why the system keeps the device from Eileen, as the device thread last read it.
+    refused: Mutex<Option<Refusal>>,
     /// Its last stream is closed and its callback dropped.
     closed: Mutex<bool>,
     closing: Condvar,
@@ -63,6 +67,31 @@ impl Run {
         self.devices.load(Ordering::Relaxed)
     }
 
+    /// How long its devices have captured nothing but exact zeros.
+    pub(super) fn blank(&self) -> Duration {
+        Duration::from_nanos(self.blank.load(Ordering::Relaxed))
+    }
+
+    /// Notes a captured buffer of this length, on the audio thread, the one thread that does.
+    fn captured(&self, buffer: &[f32], length: Duration) {
+        let blank = if buffer.iter().any(|sample| *sample != 0.0) {
+            0
+        } else {
+            let length = u64::try_from(length.as_nanos()).unwrap_or(u64::MAX);
+            self.blank.load(Ordering::Relaxed).saturating_add(length)
+        };
+        self.blank.store(blank, Ordering::Relaxed);
+    }
+
+    pub(super) fn refusal(&self) -> Option<Refusal> {
+        *lock(&self.refused)
+    }
+
+    /// Notes whether the system keeps the device from Eileen.
+    pub(super) fn refuse(&self, refusal: Option<Refusal>) {
+        *lock(&self.refused) = refusal;
+    }
+
     /// Notes that its last stream is closed.
     pub(super) fn close(&self) {
         *lock(&self.closed) = true;
@@ -82,7 +111,8 @@ impl Run {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub(super) enum Reason {
-    /// Another device is the default now. Windows may have moved the stream to it already.
+    /// Another device is the default now, to which Windows may have moved the stream already, or
+    /// the device runs at another rate.
     Changed = 1,
     /// The endpoint was invalidated: unplugged, or only reconfigured, so another may be there.
     Gone = 2,
@@ -90,6 +120,8 @@ pub(super) enum Reason {
     Failed = 3,
     /// The device stopped giving or taking buffers and said nothing.
     Quiet = 4,
+    /// The system keeps the device from Eileen now, and sends zeros in its place.
+    Refused = 5,
 }
 
 /// One stream's trouble. Each stream has its own, so a late report on a closed stream cannot
@@ -115,7 +147,7 @@ impl Trouble {
     /// What was reported last, if anything was.
     pub(super) fn reason(&self) -> Option<Reason> {
         let reported = self.reason.load(Ordering::Acquire);
-        [Reason::Changed, Reason::Gone, Reason::Failed, Reason::Quiet]
+        [Reason::Changed, Reason::Gone, Reason::Failed, Reason::Quiet, Reason::Refused]
             .into_iter()
             .find(|reason| *reason as u8 == reported)
     }
@@ -193,7 +225,7 @@ impl Feed<CaptureCallback> {
     /// The feed of a device that captures at `format`, or why it cannot be captured.
     pub(super) fn capturing(self, format: StreamFormat) -> Result<CaptureFeed, AudioError> {
         let speech = ToSpeech::new(format).map_err(|_| AudioError::Unsupported(format))?;
-        Ok(CaptureFeed { feed: self, speech })
+        Ok(CaptureFeed { feed: self, speech, behind: Duration::ZERO })
     }
 }
 
@@ -201,13 +233,24 @@ impl Feed<CaptureCallback> {
 pub(super) struct CaptureFeed {
     feed: Feed<CaptureCallback>,
     speech: ToSpeech,
+    /// How long before its buffer comes a sample was heard, besides the buffer's own length.
+    behind: Duration,
 }
 
 impl CaptureFeed {
+    /// The same feed for a device whose samples come `delay` after they were heard, besides the
+    /// buffer they are in.
+    pub(super) fn behind(self, delay: Duration) -> Self {
+        Self { behind: delay, ..self }
+    }
+
     /// Takes a device's buffer.
     pub(super) fn push(&mut self, buffer: &[f32]) {
-        // It comes once its last sample is captured, and is stamped with its first one's time.
-        let captured_at = now(&*self.feed.clock).saturating_sub(self.speech.length(buffer));
+        // It comes once its last sample is captured and has been on its way, and is stamped with
+        // its first one's time.
+        let length = self.speech.length(buffer);
+        let captured_at = now(&*self.feed.clock).saturating_sub(length.saturating_add(self.behind));
+        self.feed.run.captured(buffer, length);
         let Some(on_buffer) = self.feed.buffer() else { return };
         self.speech.convert(buffer, captured_at, |samples, captured_at| {
             on_buffer(samples, CaptureInfo { captured_at });

@@ -14,10 +14,10 @@ use eileen_trace::test_support::{Captured, capture};
 
 use super::feed::{CaptureFeed, Feed, Reason, Run, Trouble, lock, now};
 use super::keeper::{Host, Keeper, Next, Order, Orders};
-use super::{CAPTURED, Device, RENDERED, STALLED_AFTER};
+use super::{BLANK_AFTER, CAPTURED, Device, RENDERED, STALLED_AFTER};
 use crate::stream::{
-    AudioError, AudioSink, AudioSource, AudioStream, CaptureCallback, RenderCallback, RenderInfo,
-    SetupError, StreamFormat, StreamHealth,
+    AudioError, AudioSink, AudioSource, AudioStream, CaptureCallback, Refusal, RenderCallback,
+    RenderInfo, SetupError, StreamFormat, StreamHealth,
 };
 use crate::testing::{Heard, recorder, samples, times};
 
@@ -41,6 +41,8 @@ struct Live<F> {
 }
 
 struct State<F> {
+    /// Why the system keeps the device from Eileen.
+    refusal: Option<Refusal>,
     /// The answers to come; with none left, an open gives 48 kHz stereo.
     answers: VecDeque<Answer>,
     /// When each open was made.
@@ -67,6 +69,7 @@ struct Fake<F> {
 impl<F> Fake<F> {
     fn new() -> Arc<Self> {
         let state = State {
+            refusal: None,
             answers: VecDeque::new(),
             opens: Vec::new(),
             live: None,
@@ -155,6 +158,10 @@ impl Host for Mic {
     const DEVICE: &'static str = "microphone";
     type Callback = CaptureCallback;
     type Stream = FakeStream<CaptureFeed>;
+
+    fn refusal(&mut self) -> Option<Refusal> {
+        self.0.state().refusal
+    }
 
     fn open(&mut self, feed: Feed<CaptureCallback>) -> Result<Self::Stream, AudioError> {
         self.0.open(feed.trouble(), |format| feed.capturing(format))
@@ -248,7 +255,8 @@ impl Stepped {
 fn a_microphone_gives_16_khz_mono_on_its_own_clock_whatever_the_endpoint_runs_at() {
     // Frames in 10 ms, and the 16 kHz samples the first second gives, whose first buffer is a
     // sample ahead where a conversion starts with one.
-    for (rate, channels) in [(48_000, 2), (44_100, 2), (16_000, 1)] {
+    let headset = cfg!(target_os = "macos").then_some((24_000, 1));
+    for (rate, channels) in [(48_000, 2), (44_100, 2), (16_000, 1)].into_iter().chain(headset) {
         let mut mic = stepped();
         mic.mic.answer([Answer::Runs(StreamFormat { sample_rate_hz: rate, channels })]);
         let _next = mic.settle();
@@ -268,6 +276,18 @@ fn a_microphone_gives_16_khz_mono_on_its_own_clock_whatever_the_endpoint_runs_at
         let times = times(&mic.heard);
         assert_eq!((times[0], times[99]), (ms(0), ms(990)), "{rate} Hz: each first sample's time");
     }
+}
+
+#[test]
+fn a_captured_buffer_is_stamped_less_the_delay_before_the_device_gave_it() {
+    let mut mic = stepped();
+    mic.mic.answer([Answer::Runs(StreamFormat { sample_rate_hz: 16_000, channels: 1 })]);
+    let _next = mic.settle();
+    mic.mic.clock.advance(ms(1_000));
+    let Live { feed, .. } = mic.mic.state().live.take().unwrap();
+    let mut feed = feed.behind(ms(127));
+    feed.push(&[0.25; 160]);
+    assert_eq!(times(&mic.heard), [ms(1_000 - 10 - 127)], "heard 127 ms before its buffer came");
 }
 
 #[test]
@@ -360,6 +380,80 @@ fn opens_that_gave_nothing_do_not_delay_the_one_after_a_device_that_worked() {
         let _next = mic.settle();
         assert_eq!(mic.opens().last(), Some(&changed), "{before}: the new default, at once");
     }
+}
+
+/// What the log says a device did not open for, or was lost to.
+fn why(captured: &Captured) -> Vec<&str> {
+    let fields = captured.events.iter().map(|event| &event.fields);
+    fields.filter_map(|f| f.get("error").or_else(|| f.get("reason"))?.as_str()).collect()
+}
+
+#[test]
+fn a_refused_microphone_stays_closed_says_why_and_opens_once_it_is_allowed() {
+    let mut mic = stepped();
+    for refusal in [Refusal::NotAsked, Refusal::Denied, Refusal::Restricted] {
+        mic.mic.state().refusal = Some(refusal);
+        let ((), captured) = capture(|| mic.run_for(Duration::from_secs(9), true));
+        assert_eq!(why(&captured), [refusal.to_string()], "once, however often it is tried");
+        assert_eq!(told(&captured), [("WARN", "the audio device did not open")]);
+        assert_eq!(mic.run.refusal(), Some(refusal), "the stream's state names it too");
+    }
+    assert!(mic.opens().is_empty(), "an open would ask the user, or give zeros");
+    mic.mic.state().refusal = None;
+    mic.run_for(Duration::from_secs(4), true);
+    assert_eq!((mic.opens().len(), mic.run.refusal()), (1, None), "within 4 s of the user's yes");
+    assert!(!mic.heard.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_microphone_taken_away_while_it_runs_is_closed_once_it_gives_only_zeros() {
+    let mut mic = stepped();
+    mic.run_for(ms(100), true);
+    mic.mic.state().refusal = Some(Refusal::Denied);
+    mic.run_for(ms(1_000), true);
+    assert_eq!(mic.mic.state().closed, 0, "while there is sound there is no reason to ask");
+    let zeros = |mic: &mut Stepped| {
+        for _ in 0..500 {
+            let _next = mic.settle();
+            if let Some(live) = mic.mic.state().live.as_mut() {
+                live.feed.push(&[0.0; 960]);
+            }
+            mic.mic.clock.advance(ms(10));
+        }
+        let _next = mic.settle();
+    };
+    let ((), captured) = capture(|| zeros(&mut mic));
+    assert_eq!(mic.mic.state().closed, 1, "after 5 s of zeros");
+    assert_eq!(why(&captured), ["Refused", &Refusal::Denied.to_string()]);
+    assert_eq!(mic.run.refusal(), Some(Refusal::Denied));
+
+    // The same zeros from a microphone that is allowed are its own business: a mute on it, say.
+    let mut muted = stepped();
+    let ((), captured) = capture(|| zeros(&mut muted));
+    assert_eq!((muted.mic.state().closed, muted.run.blank()), (0, BLANK_AFTER), "{captured:?}");
+}
+
+#[test]
+fn exact_zeros_are_told_from_a_quiet_room() {
+    let fake = Fake::new();
+    let clock: Arc<dyn Clock> = Arc::<ManualClock>::clone(&fake.clock);
+    let mut source = Device::new(Mic(Arc::clone(&fake)), clock);
+    let mut stream = source.start(recorder().0).unwrap();
+    drop(fake.wait(|state| state.live.is_some()));
+    let mut second = |sample: f32| {
+        let mut buffer = vec![0.0; 96_000];
+        // The least a 24-bit device can say, once in the second.
+        buffer[95_999] = sample;
+        fake.state().live.as_mut().unwrap().feed.push(&buffer);
+        fake.clock.advance(ms(10));
+        stream.health()
+    };
+    for _ in 0..10 {
+        assert!(!second(-1.0 / 8_388_608.0).blank, "a quiet room");
+    }
+    // Both zeros a float has are silence.
+    let blank: Vec<_> = [0.0, -0.0, 0.0, 0.0, 0.0, 0.0, 1e-7].map(|s| second(s).blank).into();
+    assert_eq!(blank, [false, false, false, false, true, true, false], "after 5 s, until a sound");
 }
 
 #[test]
@@ -600,13 +694,13 @@ fn speakers_play_the_components_audio_and_silence_once_it_stops_them() {
 fn a_streams_health_tells_a_stall_and_each_device_it_ran_on() {
     let (fake, mut stream) = speakers();
     let take = || fake.state().live.as_mut().unwrap().feed.fill(&mut [0.0; 4]);
-    let runs = |devices| StreamHealth { stalled: false, devices };
+    let runs = |devices| StreamHealth { devices, ..StreamHealth::default() };
     take();
     assert_eq!(stream.health(), runs(1));
     fake.clock.advance(STALLED_AFTER.checked_sub(ms(1)).unwrap());
     assert_eq!(stream.health(), runs(1), "not yet");
     fake.clock.advance(ms(1));
-    assert_eq!(stream.health(), StreamHealth { stalled: true, devices: 1 }, "2 s of nothing");
+    assert_eq!(stream.health(), StreamHealth { stalled: true, ..runs(1) }, "2 s of nothing");
 
     fake.report(Reason::Changed);
     drop(fake.wait(|state| state.opens.len() == 2 && state.live.is_some()));
@@ -627,6 +721,7 @@ fn no_audio_callback_allocates() {
     let _next = mic.settle();
     // Longer than one chunk, so the chunking runs too.
     let buffer = vec![0.1_f32; 2 * 1_323];
+    let zeros = vec![0.0_f32; 2 * 441];
     let mut out = vec![0.0_f32; 960];
     let mut captured = mic.mic.state().live.take().unwrap();
     let mut played = speakers.state().live.take().unwrap();
@@ -636,6 +731,7 @@ fn no_audio_callback_allocates() {
         std::hint::black_box(now(&clock));
         for _ in 0..10 {
             captured.feed.push(&buffer);
+            captured.feed.push(&zeros);
             played.feed.fill(&mut out);
         }
         // An error, and the buffers after a stop, come on the audio thread too.
@@ -644,5 +740,5 @@ fn no_audio_callback_allocates() {
         captured.feed.push(&buffer);
     });
     assert_eq!(counted, AllocationInfo::default(), "no allocation, reallocation or free");
-    assert_eq!(mic.run.buffers(), 11, "every buffer was counted");
+    assert_eq!(mic.run.buffers(), 21, "every buffer was counted");
 }

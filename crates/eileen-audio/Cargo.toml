@@ -41,6 +41,10 @@ tracing.workspace = true
 cpal.workspace = true
 eileen-audio-win.workspace = true
 
+# The device streams on macOS, over Core Audio itself: `device::coreaudio` says why not cpal.
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+eileen-audio-mac.workspace = true
+
 # The ring's own atomics come from loom under `--cfg loom`, so its loom tests explore them; no
 # build without that flag takes loom.
 [target.'cfg(loom)'.dependencies]

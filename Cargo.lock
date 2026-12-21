@@ -864,6 +864,7 @@ dependencies = [
  "allocation-counter",
  "cpal",
  "eileen-audio",
+ "eileen-audio-mac",
  "eileen-audio-win",
  "eileen-contracts",
  "eileen-rt",
@@ -892,6 +893,13 @@ dependencies = [
  "tokio",
  "tracing",
  "zbus",
+]
+
+[[package]]
+name = "eileen-audio-mac"
+version = "0.0.0"
+dependencies = [
+ "thiserror 2.0.21",
 ]
 
 [[package]]

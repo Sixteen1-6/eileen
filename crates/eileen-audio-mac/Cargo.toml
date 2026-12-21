@@ -1,0 +1,23 @@
+[package]
+name = "eileen-audio-mac"
+description = "Eileen's audio on macOS: the default microphone and speakers through Core Audio, and the microphone's access state"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[package.metadata.eileen]
+process = "core"
+owns = "WP13"
+unsafe = "ffi"
+
+# Apple silicon only, as the -win and -linux crates are Windows and Linux only: elsewhere the
+# crate is empty and has no dependencies (docs/MACOS.md section 2). The frameworks it links
+# (Core Audio, Audio Toolbox and AVFoundation) are part of macOS, so no crate brings them.
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+thiserror.workspace = true
+
+[lints]
+workspace = true

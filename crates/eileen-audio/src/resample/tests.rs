@@ -187,6 +187,11 @@ fn capture_at_44k1_meets_the_decimator_bar() {
 }
 
 #[test]
+fn capture_from_a_headset_at_24k_meets_the_decimator_bar() {
+    assert_capture_bar(Conversion::From24kTo16k);
+}
+
+#[test]
 fn synthesis_to_44k1_meets_the_interpolator_bar() {
     assert_synthesis_bar(Conversion::From24kTo44k1);
 }
@@ -300,8 +305,15 @@ fn a_short_output_is_refused_before_any_input_is_taken() {
 }
 
 #[test]
-fn only_the_four_conversions_are_offered() {
-    for conversion in Conversion::ALL {
+fn capture_from_24k_is_offered_on_macos_only_until_the_plan_lists_it() {
+    let offered = Conversion::between(24_000, 16_000);
+    let macos = cfg!(target_os = "macos");
+    assert_eq!(offered, macos.then_some(Conversion::From24kTo16k));
+}
+
+#[test]
+fn only_these_conversions_are_offered() {
+    for conversion in Conversion::ALL.into_iter().filter(|c| *c != Conversion::From24kTo16k) {
         let resampler = Resampler::between(conversion.input_hz(), conversion.output_hz()).unwrap();
         assert_eq!(resampler.conversion(), conversion);
     }
@@ -347,12 +359,13 @@ fn the_callback_path_allocates_nothing() {
     let synthesis = signal(240);
     let mut capture_48k = Resampler::new(Conversion::From48kTo16k);
     let mut capture_44k1 = Resampler::new(Conversion::From44k1To16k);
+    let mut capture_24k = Resampler::new(Conversion::From24kTo16k);
     let mut render_48k = Resampler::new(Conversion::From24kTo48k);
     let mut render_44k1 = Resampler::new(Conversion::From24kTo44k1);
     let mut mono = [0.0; 480];
     let mut speech = [0.0; 160];
     let mut playback = [0.0; 480];
-    let mut written = Vec::with_capacity(16);
+    let mut written = Vec::with_capacity(20);
 
     let counted = allocation_counter::measure(|| {
         for _ in 0..4 {
@@ -360,12 +373,13 @@ fn the_callback_path_allocates_nothing() {
             written.push(capture_48k.process(&mono[..frames], &mut speech));
             let frames = downmix(&stereo_44k1, 2, &mut mono).unwrap_or(0);
             written.push(capture_44k1.process(&mono[..frames], &mut speech));
+            written.push(capture_24k.process(&synthesis, &mut speech));
             written.push(render_48k.process(&synthesis, &mut playback));
             written.push(render_44k1.process(&synthesis, &mut playback));
         }
     });
     assert_eq!(counted, AllocationInfo::default(), "no allocation, reallocation or free");
-    let expected = [Ok(160), Ok(160), Ok(480), Ok(441)];
+    let expected = [Ok(160), Ok(160), Ok(160), Ok(480), Ok(441)];
     assert_eq!(written, expected.repeat(4));
 }
 
