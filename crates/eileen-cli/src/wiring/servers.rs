@@ -19,8 +19,8 @@ use eileen_runtime::dispatch::server::Origins;
 struct Recorded(Doing);
 
 impl Origins for Recorded {
-    fn origin(&self, session: WorkerSessionId) -> Option<CallOrigin> {
-        self.0.origin(session)
+    fn origin(&self, session: WorkerSessionId, call: Option<&str>) -> Option<CallOrigin> {
+        self.0.origin(session, call)
     }
 }
 

@@ -12,7 +12,7 @@ const TOLERANCE: f64 = 1e-5;
 
 /// The clip `tools/mel_reference.py` makes: a 400 Hz triangle, a 667 Hz square in odd half
 /// seconds and noise, under a gain that changes every half second and is 0 in two of eight.
-fn clip(length: usize, seed: u32) -> Vec<i16> {
+pub(crate) fn clip(length: usize, seed: u32) -> Vec<i16> {
     const GAINS: [i32; 8] = [0, 1, 3, 2, 4, 1, 0, 2];
     let mut state = seed;
     (0..length)

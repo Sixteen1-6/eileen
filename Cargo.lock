@@ -864,6 +864,7 @@ dependencies = [
  "allocation-counter",
  "cpal",
  "eileen-audio",
+ "eileen-audio-win",
  "eileen-contracts",
  "eileen-rt",
  "eileen-stdx",
@@ -898,6 +899,7 @@ name = "eileen-audio-win"
 version = "0.0.0"
 dependencies = [
  "eileen-platform",
+ "windows",
 ]
 
 [[package]]

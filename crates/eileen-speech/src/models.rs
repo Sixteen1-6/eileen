@@ -20,6 +20,9 @@ const LIST: &str = include_str!("../models.toml");
 /// The voice activity model's name in the list.
 pub(crate) const SILERO_VAD: &str = "silero-vad";
 
+/// The end-of-turn model's name in the list.
+pub(crate) const SMART_TURN: &str = "smart-turn";
+
 /// One model of the list.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]

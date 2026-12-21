@@ -320,8 +320,48 @@ The audio series after the amendment:
    soft assertion and a warning each; and speakers at 96 kHz get no render stream, say why, report
    `Stalled` once per utterance and answer a `Stop`. Still to come: earcons (the next part), echo
    cancellation and the capture flags, the energy fallback while no connection is up, and the
-   cpal device streams, whose part reports a render device lost mid-reply as `Stalled` or
-   `DeviceChanged`.
+   cpal device streams (part 10), whose part reports a render device lost mid-reply as `Stalled`
+   or `DeviceChanged`.
+10. `wp4/s1-audio-devices`: the real microphone, speakers and loopback on Windows. The crate root
+   gains `microphone()`, `loopback()` and `speakers()` (Windows only), two `SharedSource`s and a
+   `SharedSink`, ready for `AudioConfig`. Each is a `device::Device` with a device thread of its
+   own that opens the default endpoint through cpal, watches its buffers and opens the next one
+   when the device changes, is lost, fails or goes quiet, the loopback too. The source always
+   gives 16 kHz mono, converted in its callback from 48, 44.1 or 16 kHz; the sink always takes
+   48 kHz stereo. A mute closes the endpoint. `AudioStream` gains `health()`, which playback reads
+   with its events: the core hears `Stalled` when no buffer has moved for 2 s, and `DeviceChanged`
+   when the sink runs on another device. `capture.rs` gives its 16 kHz conversion its own type,
+   `ToSpeech`, which the source and the framer share. `eileen-audio-win` gains its `ffi` module and
+   `AudioThreadBoost`, MMCSS for the threads cpal starts; its endpoints stay a stub.
+   Everything but `device/wasapi.rs` is neutral and tested on every OS over a host the tests play,
+   with a manual clock (`device::tests`), and through the component in `tests/it/lost_device.rs`:
+   a device lost mid-reply stalls it once and none of it plays when a device is back; while it is
+   lost each utterance is stalled once and not kept; a reply that comes just after a device is back
+   plays whole, though the last look, up to a second old, found it lost; a change mid-reply leaves
+   the queue as it was, so all the reply loses is what the old endpoint had been handed and not
+   played, some 10 to 20 ms, which counts as played; and a lost device with audio queued wakes the
+   component once a second, not once a pump.
+   Prior art, read in the code: cpal 0.18.2's WASAPI host, OBS Studio (`8057a2e642bd`,
+   `plugins/win-wasapi/win-wasapi.cpp`), `RustDesk` (`0d0ed8b3ebaf`, `src/server/audio_service.rs`
+   and its `audio_capture_error.rs`), Chromium (`e0a32e5a3929`,
+   `media/audio/win/audio_low_latency_input_win.cc`), Zed (`424843ec7fd8`,
+   `crates/livekit_client/src/livekit_client/playback.rs`), `LiveKit`'s Rust SDK (`3e9c6ef26537`,
+   `examples/local_audio`) and Pipecat (`f5ebf3e39d0d`, `src/pipecat/transports/local/audio.py`).
+   The module doc of `device.rs` says what was taken from each and what is better here.
+   Not verified: what the lines under `cfg(windows)` (`device/wasapi.rs` and `eileen-audio-win`)
+   do on a real device. They were read against cpal 0.18.2's and `windows` 0.62.2's source, and
+   CI's Windows machines, which have no audio device, compile and lint them and test how
+   `wasapi.rs` takes cpal's errors.
+   Left: the wiring in `eileen-cli`; the `owner_pc::` test that decision D82 asks for, on the real
+   callbacks, which also changes the default device twice while each of the three streams is being
+   opened, and says of each whether it moves to a new default by itself (findings above the
+   decisions); the loopback's consumer, which comes with echo cancellation, and the measure of the
+   loopback's lag on which it depends: `plays_at` is when the device asked, sooner than the sound by
+   what waits in its queue, and `captured_at` is late by as long as the audio thread was held up, so
+   both use up part of the 40 ms `aec` allows; the Communications category and ducking opt-out,
+   which cpal does not offer; a break flag for the gap a change of device leaves in capture; a HUD
+   notice for a microphone that is gone, which no contract carries; and resting the render stream
+   (decisions below).
 
 The speech series has not opened yet. When it does, `tts.synth` cannot take its remote `speak`
 parent from the command frame, since the audio component sends `span` 0 until the plan settles
@@ -543,12 +583,40 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   Evidence: `setup::fetch::tests` (scripted answers on paused time), `setup::curl::tests` (the real
   `curl` against a server on the same machine, with made-up bytes), `setup::tests`,
   `it::process::setup_with_nobody_to_ask_says_what_it_would_fetch_and_makes_nothing` and the fuzz
-  target `download_head`. No model was downloaded: GitHub's answer for the Silero file was read by
-  its head only, and has the listed size and the listed host. On Windows and Linux only the tests
+  target `download_head`. No model was downloaded: the answers for the Silero and Smart Turn files
+  were read by their heads only, and have the listed sizes and hosts. Hugging Face picks the host
+  it sends a download on to: from the Mac this was built on it is `us.aws.cdn.hf.co`. A user sent
+  elsewhere gets a refusal that names the host, which then goes on the list. On Windows and Linux only the tests
   have run, in CI. Still to come: the other models' entries, unpacking an archive, choosing models
   by the machine's plan, the self-test and the timing of voice cloning, and `eileen setup` starting
   this command, which has to hand it `EILEEN_DATA_DIR` outside Windows: there setup has no folder
   of its own accord, while `eileen run` falls back to one.
+
+- `wp4/s1-speech-smart-turn` (the end-of-turn engine): Smart Turn v3.2 behind
+  `turn::TurnDetector`, crate-private in `eileen-speech` until the run has every engine.
+  `smart_turn::SmartTurn` puts each question to a thread of its own, which makes the log-mel and
+  runs the model; `TurnDetector::vote` now returns a `turn::Ballot`, a vote or the place it will
+  come to, and `turn::Turn` looks there at each quiet window. The rules around the vote are as
+  they were. `smart_turn::session` is the model on `ort`, Windows only. What the two ONNX engines
+  share (the environment with telemetry off, sleeping threads, the check of input and output
+  names, the read of an output) moved from `silero::session` to `onnx`; Silero does what it did.
+  `models.toml` has the entry of section 4.2, with a download address that names a commit.
+  - **Evidence.** `smart_turn::tests`, three new tests in `turn::tests`, and
+    `models::tests::the_list_pins_the_end_of_turn_model_of_the_plan`, on every OS.
+  - **Not run.** No model file was on the Mac this was built on, so the real model has never run
+    here. The Windows code was only type-checked and linted there, with `ort` moved out of the
+    Windows table for that check alone. To check the model: put it in the data folder's `models`
+    folder; run `tools/smart_turn_reference.py` once, which writes the expected scores of eight
+    synthetic turns; then
+    `cargo xtask test --owner --exclusive --success-output final -p eileen-speech
+    smart_turn::tests::owner_pc::`. It allows 0.05 and prints what a vote takes.
+  - **Cost.** The log-mel takes 1.3 ms at p50 and 1.6 ms at p95 on the Mac (release build, 200
+    runs), the same for a turn of 1 s and of 8 s, and the copy of 8 s of audio 3 microseconds,
+    which is all that is left on the connection's task. The model itself is unmeasured here:
+    section 4.3's 70 to 100 ms, up to about 250 ms on a busy PC, stand until the test above runs.
+  - **Still to come.** The run that loads it, the `turn.detect` span, votes that keep up with a
+    replay (decision below), and acceptance 4, on the synthetic set and on real sentences. `tests/fixtures/smart-turn.txt`, the reference the real-model test reads, is
+    committed with the first run of the model; until then that test fails by saying so.
 
 ## Surprises
 
@@ -651,6 +719,36 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
 - `AudioConfig` was a unit struct, which `eileen-cli`'s wiring named as a value. Giving it its
   first field changed that one call to `AudioConfig::default()`, a line in WP2's crate.
 
+- cpal 0.18.2 goes on with a stream after it reports a new default device, waits for buffers
+  without a limit, and joins its audio thread when a stream drops, also without one. So a stream is
+  closed and opened again on any report but an `Xrun`, its buffers are counted and watched, and
+  every cpal call is made on a thread the component never waits for unbounded.
+- cpal 0.18.2 says in a comment that such a stream stays on the old device. That is wrong, and cpal
+  has taken it back (issue 1339, pull request 1350): Microsoft's "Automatic Stream Routing" has
+  streams opened the way cpal opens the default devices move to a new default by themselves, from
+  Windows 10 1607. So opening one again on a change is a second move, about 50 ms by that issue's
+  measure. It stays for now: it is safe either way, it takes the new device's own format, and
+  nothing says that a loopback moves. If the owner's PC shows all three streams moving, a change
+  could only count the new device. The next cpal release reports a new default as `DeviceChanged`,
+  which `wasapi::report` takes already; `StreamInvalidated` then means a failure and should map to
+  `Failed`.
+- cpal 0.18.2 passes on a capture driver's timestamps without a look at the flag that marks them
+  bad, and Chromium guards against a first stamp over 500 ms out (crbug 1439283). Stamps that stand
+  still would send speech from before a restart of the speech process out as live, so the devices'
+  buffers are stamped on Eileen's own clock as they come, a captured one less its own length.
+- cpal 0.18.2 reports an `Xrun` at every start of a loopback, though nothing was lost (issue 1433),
+  so a count of them would mislead; none is kept.
+- A shared, event-driven stream that asks for no queue length gets the shortest there is, and one
+  that asks for a shorter one gets the same (Microsoft's `IAudioClient::Initialize`). On capture a
+  longer queue adds no delay, since only what waits in it does, and Chromium asks for 100 ms after
+  glitches with the shortest, about 22 ms. So the speakers ask for none, and the microphone and the
+  loopback for 100 ms.
+- cpal's `default_input_config` and `default_output_config` activate the endpoint with no timeout,
+  and its set-up has `expect` calls that a failing driver could reach. The device thread takes a
+  panic there as a failed open.
+- cpal raises its audio threads' priority only with its `realtime` feature, which brings another
+  dependency. Joining MMCSS from the first callback needs neither.
+
 ## Decisions
 
 - D81: the audio component owns every frame of the speech pipe, WP2 the transport, and the core
@@ -737,6 +835,44 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   endpoint needs Eileen's 160:441 conversion. A render stream could be opened at 48 kHz through
   Windows' converter at its default quality, which CI cannot measure, so the synthesis path
   keeps Eileen's own 147:80 conversion as well; the render part chooses between them.
+- The render part's choice (part 10) is 48 kHz through Windows' converter on every endpoint.
+  Playback converts a reply as it queues it, up to 30 s ahead, so a queue at the endpoint's own
+  rate would be wrong after a change to a device at another, and the sink would have to ask a
+  device for its rate before the component starts. How Windows' converter sounds on a 44.1 kHz
+  endpoint is for the owner's ears; 147:80 stays, tested, should it not be good enough.
+- A device that changes does not restart the component (part 10): the source and the sink keep one
+  format for life, and the component's callback, with a reply's queued audio in it, moves from
+  stream to stream. The callback comes back when the audio thread drops its closure, so no callback
+  takes a lock. The other way, a component that rebuilds its framer and player for each device,
+  would lose the queued reply or convert it again.
+- What the core hears of a lost device (part 10): `Stalled` after 2 s without a buffer, which ends
+  the reply unheard, and `DeviceChanged` once the sink runs on another device. The device thread
+  sees a quiet device within 1.5 s and opens it again at once, so a reply survives a device that
+  comes back in the half second after; past that the user has heard two seconds of nothing. A
+  device that opens and takes no buffer is not reported as a change. The component tells time
+  without a buffer itself, from a count, so a driver call that never returns is a stall like any
+  other. For the microphone the same count only logs, since no contract carries its loss.
+- Retries (part 10): at once after a first loss, since most losses are a new default that is
+  already there, then 0.25 s, doubling to 4 s, for as long as the stream is wanted; ten seconds of
+  running count as a success. OBS waits a fixed 3 s. Opens that gave nothing stop counting once a
+  device gives or takes a buffer: after a wake or an undocking there may be no device for a few
+  seconds, and a headset that connects soon after the speakers are back must be opened at once.
+- A stop holds the component's task for at most 50 ms while the device closes (part 10), half of
+  what the core waits for a `Stopped`; the gate has shut by then either way. A stream opens and
+  starts in two steps with a look at the stop between them, so a mute while the microphone is still
+  opening leaves it unstarted; one that lands between the look and the start closes it at once.
+- The render stream does not rest while Eileen is silent (part 10): a reply's first sample then
+  waits for no device, and a `Stop` is answered by the next callback. The cost is a callback each
+  10 ms, the device thread's look twice a second, and, to be confirmed with `powercfg /requests`
+  on the owner's PC, that Windows does not let an idle PC sleep while an audio stream runs. An
+  open microphone would do the same, so the speakers make a difference only while muted. Resting
+  them after some minutes of silence and a mute is the suggested next step, with section 4.5's
+  idle budget measured first. The running stream is also what gives the loopback buffers while
+  nothing plays, so whoever lets it rest must look again at the rule that opens a quiet loopback
+  again: it would do so every few seconds.
+- `AudioThreadBoost` stands beside `AudioEndpoints::register_audio_thread` (part 10): that one's
+  `ThreadTicket` is not `Send` and boxes its revert, and a cpal callback must be `Send` and may not
+  allocate. The boost carries its thread's ID instead and leaves MMCSS only on that thread.
 - The loopback is a capture stream too: cpal opens it as an input stream on the render endpoint
   with `AUDCLNT_STREAMFLAGS_LOOPBACK` and no converter, so a 44.1 kHz endpoint's echo reference
   also arrives at 44.1 kHz and takes the 160:441 conversion, even when playback runs at 48 kHz
@@ -1151,6 +1287,63 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   - These are synthetic voices in clean audio. The owner's consented recordings (acceptance 4)
     still decide the thresholds, the 5 s and the run of 8.
 
+- Smart Turn's vote (`wp4/s1-speech-smart-turn`): complete from 90 percent, on a thread of its own,
+  and "not complete" whenever there is no answer.
+  - **Read.** Smart Turn's
+    [inference.py](https://github.com/pipecat-ai/smart-turn/blob/4e12f2bbef04e47c348836f57100885f6973a5ae/inference.py)
+    and `train.py` (BSD-2-Clause), with its issues 41, 47 and 48; Pipecat's
+    [base_smart_turn.py](https://github.com/pipecat-ai/pipecat/blob/f5ebf3e39d0ddf1a268972f077a5f88a988ccf21/src/pipecat/audio/turn/smart_turn/base_smart_turn.py)
+    and `local_smart_turn_v3.py` (BSD-2-Clause); LiveKit's
+    [inference/eot](https://github.com/livekit/agents/tree/8be63d8b8f2c15ce26892e99e5728f823ac4836f/livekit-agents/livekit/agents/inference/eot)
+    and `voice/audio_recognition.py` (Apache-2.0); Deepgram's and AssemblyAI's published
+    end-of-turn settings. Ideas only; no code was copied.
+  - **The same.** One question per pause, 200 ms into it; at most 8 s of sound with zeros before
+    it; an answer to a pause the speaker has left is dropped; the model runs off the thread that
+    moves audio (Pipecat moved it there after it had held up its own loop).
+  - **How 90 was chosen.** 50 is inherited from Smart Turn's own scripts, not chosen.
+    LiveKit publishes this model's score at every pause of its
+    [eot-bench](https://github.com/livekit/eot-bench/tree/d9b56757027dc0bc95d1cb31d70d030792872e0a/output/livekit__eot-bench-data__validation__min_silence_100ms/en/smart_turn_audio_adapter__cb4f57229a),
+    real English turns: 2,158 hesitations of 0.2 to 5 s and 1,744 ends. Worked out from that file for
+    one vote at 0.2 s and a cap of 1.2 s, without the words:
+
+    | Complete from | Hesitations cut off | Mean wait after a real end | Ends the vote catches |
+    |---|---|---|---|
+    | 50 | 32.7% | 437 ms | 76% |
+    | 70 | 28.3% | 500 ms | 70% |
+    | 80 | 25.6% | 548 ms | 65% |
+    | **90** | **21.7%** | **624 ms** | **58%** |
+    | 95 | 17.4% | 724 ms | 48% |
+    | never (cap only) | 8.6% | 1,200 ms | 0% |
+
+    The table leaves out the model's own time. With a vote of 100 ms, which ends a turn at 352 ms, a
+    bar of 90 cuts off 19.0% at a mean wait of 711 ms.
+    From below: between 50 and 90 the model is guessing on this set, where 45% of the pauses are
+    ends (326 ends, 287 hesitations), and a cut sentence costs more than a second of waiting; from
+    90 it is right three times in four. In real calls, where more pauses are ends (84% in issue 41),
+    most such scores would be ends, which then wait for the cap. From above: the voice-stack
+    report's ten complete utterances scored 95 to 99, and a score moves by a few hundredths between
+    builds of ONNX Runtime (issue 47), so a higher bar would make plain commands wait. No bar is
+    enough alone: seven of that report's nine cut sentences scored 96 to 98, so only the words can
+    hold those. 90 is provisional until acceptance 4. A second source agrees: of the 160 pauses inside spoken English numbers that
+    [numhold](https://github.com/Rehansanjay/numhold/blob/ac82d615bd375b2521313197b45819de3edbe659/eval/results/smart_turn.csv)
+    (MIT) scored with this very file, 50 calls 44% complete and 90 calls 17%.
+  - **Better here.** Failures: Pipecat takes a timeout for "complete" and LiveKit any failure,
+    which cuts the speaker off when the PC is busy. Here every failure is "not complete", since the
+    1.2 s cap ends the turn anyway. Questions nobody waits for any more are skipped, the queue holds
+    one for each source, and the words can still veto the vote. A model that cannot run is known
+    before the connection opens.
+  - **Different, and not measured.** Pipecat also gives the model a little of the sound before the
+    speech. Here the turn's sound starts at the first window scored as speech, though the recognizer
+    hears up to 320 ms before it. If the real model scores better with them, `listen` can hand them
+    to `Turn` too.
+  - **The price.** The vote counts from the first window after it arrives, up to 32 ms late. In a
+    replay after a restart the audio comes faster than the model answers, so a pause of 224 ms to
+    1.2 s that would have ended a turn live does not, and two commands arrive as one turn. The
+    recognizer will fall behind in the same way, so one rule in the pipe should serve both: while a
+    question asked on a replayed frame is open, read no further, up to a deadline.
+  - **What these numbers do not say.** LiveKit ran the model's full-precision build, not the 8-bit
+    one Eileen ships, on conversations and not on commands to a PC. The owner's recordings
+    (acceptance 4) still decide.
 - How setup fetches (`wp4/s1-speech-setup`): the OS's `curl`, checked by Eileen.
   - **Read.** rustup's
     [download/mod.rs](https://github.com/rust-lang/rustup/blob/8a5817139a439da992c1e28a65fb3fd94352dae0/src/download/mod.rs)
@@ -1206,6 +1399,17 @@ Open questions the speech series has raised, each proposed in its pull request:
   First numbers (`wp4/s1-speech-vad`, clean synthetic voices): every "no", "stop" and "yes" from
   a warm memory gave a run of at least 8 windows, but some only just, so a quick or quiet word
   can fall short. That speaks for a run of 5 or 6 once real recordings can confirm it.
+- What a middling end-of-turn score does (`wp4/s1-speech-smart-turn`). Section 2.8 knows only
+  "complete" and "not complete". On the same eot-bench file, ending at once from 95 and after 600 ms
+  of silence from 50 cuts off about as many hesitations as one bar at 90 (21.6% and 21.7%) with
+  70 ms less waiting (552 and 624 ms); from 97, 19.6% at 587 ms. It needs no second run of the model.
+  Proposed as an amendment of section 2.8's end-of-turn row, once the owner's recordings can
+  check it.
+- A number broken off ("my number is five five"). It ends on no continuation cue, and the model
+  often calls it complete (numhold's 17% above, even at 90). numhold's rule on the transcript took
+  the spoken numbers cut off at least once, at a bar of 50, from 28% to 5% in English (30% to 8%
+  with Hindi) and held back 6% of real ends; its audio is read speech at 8 kHz. Proposed as a part of its
+  own in `turn`.
 - Voice activity that keeps failing. Each window then counts as silence, so Eileen is deaf with a
   live heartbeat. `Stages` has no way to end the connection, which would make the core start the
   process again; the run that loads the models should add one.

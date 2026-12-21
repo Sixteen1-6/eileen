@@ -14,7 +14,7 @@ owns = "WP4"
 unsafe = "forbid"
 
 # sherpa-onnx and ort are native libraries of BUILD.md section 4.1, declared from W0 so their
-# build failures show up before WP4 uses them. `silero` uses ort, on Windows only.
+# build failures show up before WP4 uses them. `silero` and `smart_turn` use ort, on Windows only.
 [package.metadata.cargo-machete]
 ignored = ["ort", "sherpa-onnx"]
 
