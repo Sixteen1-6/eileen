@@ -333,7 +333,8 @@ async fn run(shared: Shared, process: Process) {
 }
 
 /// Whether the component is stopping: the slot has gone with no stop ordered. A slot the core
-/// stops or replaces sets the flag before it goes.
+/// stops or replaces sets the flag before it goes, and one whose process ended goes only once
+/// its commands are closed, so [`run`] asks this before it closes them.
 fn shut_down(stop: &watch::Receiver<bool>) -> bool {
     stop.has_changed().is_err() && !*stop.borrow()
 }
