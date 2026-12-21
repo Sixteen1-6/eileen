@@ -9,10 +9,14 @@ on the owner's Mac" need a test with the signed processes that will use them.
 
 - **Apple Silicon only.** [D90](DECISIONS.md#d90-macos-is-a-v01-platform) makes macOS a
   v0.1 platform alongside Windows 11. Slice S1 must pass on both before v0.1 ships.
-- **Oldest supported release.** Target macOS 15.0 Sequoia, `aarch64-apple-darwin`. Apple
+- **Oldest supported release.** Target macOS 15.4 Sequoia, `aarch64-apple-darwin`. Apple
   documents macOS 14.2 or later for its [Core Audio tap sample][tap] and 15 or later for
   its [ScreenCaptureKit sample][screen]. Starting at 15 lets us exercise both examples
   and run the pull request checks on the same major release on [GitHub's arm64 runners][ci].
+  From 15.4 the kernel records which program a process's parent was running at the fork
+  ([XNU 11417.101.15][xnu-parent]; 11215.81.4, of 15.3, has no such field). Without it
+  Eileen cannot prove which job a session's tool call comes from, and has to refuse it.
+  Every Mac that runs 15.0 can update to 15.4.
 - **Reference machine.** The [owner's MacBook Pro](OWNER-DIRECTION.md#2026-12-12)
   (M5 Max, 64 GB, macOS 27) is where we measure live speech, idle cost and desktop actions.
   Record the OS build with each result. Test the signed app on the oldest release too.
@@ -48,7 +52,7 @@ explain any required restart and never replay a refused action automatically.
 | Microphone | When the user enables listening, the core checks [AVCaptureDevice audio access][mic]. Request only if undecided. Explain listening in `NSMicrophoneUsageDescription`. | Keep capture closed. Listening, dictation and voice enrolment are off. Typed requests, jobs and the menu still work. |
 | System Audio Recording | Explain echo cancellation in `NSAudioCaptureUsageDescription`. Starting the [Core Audio tap][tap] in an aggregate device can prompt separately. | Use Eileen's own playback as the echo reference (BUILD.md 2.8). Warn that other audio can leak through. Disable voice approval when quiet cannot be established. Never ask for screen pixels to recover audio. |
 | Accessibility | When asked to inspect or operate controls, the desktop process calls [AXIsProcessTrustedWithOptions][trust]. Set `kAXTrustedCheckOptionPrompt` only after the user opts in. Recheck after Settings returns. | No control tree, field insertion or synthetic input. Voice and permitted app APIs still work. Apps can start, but Eileen cannot verify their main windows. Never use a screenshot to bypass a refusal. |
-| Pasteboard | Before a clipboard paste, explain why the desktop helper needs to read and restore the clipboard. On macOS 15.4 or later check [`NSPasteboard.general.accessBehavior`][pasteboard]. | Skip the clipboard transaction. Direct insertion through Accessibility remains available. If the field cannot accept it, leave the text in the HUD for the user. |
+| Pasteboard | Before a clipboard paste, explain why the desktop helper needs to read and restore the clipboard. Check [`NSPasteboard.general.accessBehavior`][pasteboard], which came with macOS 15.4. | Skip the clipboard transaction. Direct insertion through Accessibility remains available. If the field cannot accept it, leave the text in the HUD for the user. |
 | Screen Recording | When a chart, canvas or requested live view needs pixels that Accessibility cannot supply, name the target. [Check screen access][cg] with `CGPreflightScreenCaptureAccess`, then offer `CGRequestScreenCaptureAccess` before capture. | Stop the stream and clear its preview. Omit screenshots and live thumbnails. Keep reading accessible controls and drawing the rest of the HUD. |
 | Input Monitoring | Explain the dictation key and how moving the mouse stops a job. Before observing global events, [check listen access][cg] with `CGPreflightListenEventAccess` and offer `CGRequestListenEventAccess`. | No global event watch, hold-to-dictate or input sequence that depends on detecting a takeover. Keep menu mute, typed requests and voice. Never infer physical input from a shortcut alone. |
 | Automation | Before sending Apple events, name the target and operation. Call [AEDeterminePermissionToAutomateTarget][ae] with prompting off first. Ask for that target only after the user agrees. Explain why in `NSAppleEventsUsageDescription`. | Stop scripting that app. Other apps' grants and ordinary launches still work. Do not retry the refused operation through simulated clicks. |
@@ -58,9 +62,9 @@ Apple events. A system grant never supplies Eileen's approval for an action.
 
 For the general pasteboard, `.default` and `.ask` can prompt on a programmatic read.
 In either case, attempt the snapshot only after the user explicitly chooses paste
-in the foreground. Apply the same rule to unknown values and to macOS 15.0 through
-15.3, where the check is unavailable. Skip the read on `.alwaysDeny`. A worker may
-request an otherwise permitted snapshot only on `.alwaysAllow`. Never read to test access.
+in the foreground. Apply the same rule to unknown values. Skip the read on
+`.alwaysDeny`. A worker may request an otherwise permitted snapshot only on
+`.alwaysAllow`. Never read to test access.
 
 Request notifications only when the user enables alerts. If refused, keep status in the
 menu and HUD. If a file or Keychain item is unavailable, name the affected folder or
@@ -210,7 +214,7 @@ core restart it with bounded backoff. The menu and mute must keep working throug
 ### Signing and notarization
 
 Give the app and helpers stable identifiers. Build for arm64 with deployment target
-`15.0`. Keep the usage descriptions from section 3 with the responsible bundles.
+`15.4`. Keep the usage descriptions from section 3 with the responsible bundles.
 Limit [Audio Input][audio-entitlement] to the recorder and [Apple Events][events-entitlement]
 to the sender. An entitlement does not replace the user's permission.
 
@@ -350,6 +354,7 @@ traits, contracts, guidance and workflows go through their owners by amendment.
 [ci]: https://docs.github.com/en/actions/reference/runners/github-hosted-runners
 [tap]: https://developer.apple.com/documentation/CoreAudio/capturing-system-audio-with-core-audio-taps
 [screen]: https://developer.apple.com/documentation/screencapturekit/capturing-screen-content-in-macos
+[xnu-parent]: https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.101.15/bsd/sys/proc_info_private.h#L50
 [mic]: https://developer.apple.com/documentation/bundleresources/requesting-authorization-for-media-capture-on-macos
 [trust]: https://developer.apple.com/documentation/applicationservices/1459186-axisprocesstrustedwithoptions
 [pasteboard]: https://developer.apple.com/documentation/appkit/nspasteboard/accessbehavior-swift.enum

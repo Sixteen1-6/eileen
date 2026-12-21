@@ -112,8 +112,12 @@ and BSD all accept.
 
 - [D90](../DECISIONS.md#d90-macos-is-a-v01-platform) sets Apple Silicon only and
   requires S1 on macOS and Windows before v0.1 ships.
-- [The plan](../MACOS.md#1-summary) sets macOS 15.0 as the oldest release so the
-  hosted arm64 checks can run on the same major release as the deployment target.
+- [The plan](../MACOS.md#1-summary) set macOS 15.0 as the oldest release so the
+  hosted arm64 checks can run on the same major release as the deployment target. It is
+  15.4 since 2026-12-21: before it the kernel does not record what Eileen needs to prove
+  which job a session's tool call comes from, so every such call would be refused. The
+  other way was to accept a weaker proof there, or to say at start that sessions have no
+  tools; nobody has to stay on 15.0 to 15.3, since the same Macs run 15.4.
 - Before A2, hold `desktop.lock` while verifying which signed process macOS names
   for each permission. Record the result for both manual start and start at login.
 
