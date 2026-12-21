@@ -320,8 +320,48 @@ The audio series after the amendment:
    soft assertion and a warning each; and speakers at 96 kHz get no render stream, say why, report
    `Stalled` once per utterance and answer a `Stop`. Still to come: earcons (the next part), echo
    cancellation and the capture flags, the energy fallback while no connection is up, and the
-   cpal device streams, whose part reports a render device lost mid-reply as `Stalled` or
-   `DeviceChanged`.
+   cpal device streams (part 10), whose part reports a render device lost mid-reply as `Stalled`
+   or `DeviceChanged`.
+10. `wp4/s1-audio-devices`: the real microphone, speakers and loopback on Windows. The crate root
+   gains `microphone()`, `loopback()` and `speakers()` (Windows only), two `SharedSource`s and a
+   `SharedSink`, ready for `AudioConfig`. Each is a `device::Device` with a device thread of its
+   own that opens the default endpoint through cpal, watches its buffers and opens the next one
+   when the device changes, is lost, fails or goes quiet, the loopback too. The source always
+   gives 16 kHz mono, converted in its callback from 48, 44.1 or 16 kHz; the sink always takes
+   48 kHz stereo. A mute closes the endpoint. `AudioStream` gains `health()`, which playback reads
+   with its events: the core hears `Stalled` when no buffer has moved for 2 s, and `DeviceChanged`
+   when the sink runs on another device. `capture.rs` gives its 16 kHz conversion its own type,
+   `ToSpeech`, which the source and the framer share. `eileen-audio-win` gains its `ffi` module and
+   `AudioThreadBoost`, MMCSS for the threads cpal starts; its endpoints stay a stub.
+   Everything but `device/wasapi.rs` is neutral and tested on every OS over a host the tests play,
+   with a manual clock (`device::tests`), and through the component in `tests/it/lost_device.rs`:
+   a device lost mid-reply stalls it once and none of it plays when a device is back; while it is
+   lost each utterance is stalled once and not kept; a reply that comes just after a device is back
+   plays whole, though the last look, up to a second old, found it lost; a change mid-reply leaves
+   the queue as it was, so all the reply loses is what the old endpoint had been handed and not
+   played, some 10 to 20 ms, which counts as played; and a lost device with audio queued wakes the
+   component once a second, not once a pump.
+   Prior art, read in the code: cpal 0.18.2's WASAPI host, OBS Studio (`8057a2e642bd`,
+   `plugins/win-wasapi/win-wasapi.cpp`), `RustDesk` (`0d0ed8b3ebaf`, `src/server/audio_service.rs`
+   and its `audio_capture_error.rs`), Chromium (`e0a32e5a3929`,
+   `media/audio/win/audio_low_latency_input_win.cc`), Zed (`424843ec7fd8`,
+   `crates/livekit_client/src/livekit_client/playback.rs`), `LiveKit`'s Rust SDK (`3e9c6ef26537`,
+   `examples/local_audio`) and Pipecat (`f5ebf3e39d0d`, `src/pipecat/transports/local/audio.py`).
+   The module doc of `device.rs` says what was taken from each and what is better here.
+   Not verified: what the lines under `cfg(windows)` (`device/wasapi.rs` and `eileen-audio-win`)
+   do on a real device. They were read against cpal 0.18.2's and `windows` 0.62.2's source, and
+   CI's Windows machines, which have no audio device, compile and lint them and test how
+   `wasapi.rs` takes cpal's errors.
+   Left: the wiring in `eileen-cli`; the `owner_pc::` test that decision D82 asks for, on the real
+   callbacks, which also changes the default device twice while each of the three streams is being
+   opened, and says of each whether it moves to a new default by itself (findings above the
+   decisions); the loopback's consumer, which comes with echo cancellation, and the measure of the
+   loopback's lag on which it depends: `plays_at` is when the device asked, sooner than the sound by
+   what waits in its queue, and `captured_at` is late by as long as the audio thread was held up, so
+   both use up part of the 40 ms `aec` allows; the Communications category and ducking opt-out,
+   which cpal does not offer; a break flag for the gap a change of device leaves in capture; a HUD
+   notice for a microphone that is gone, which no contract carries; and resting the render stream
+   (decisions below).
 
 The speech series has not opened yet. When it does, `tts.synth` cannot take its remote `speak`
 parent from the command frame, since the audio component sends `span` 0 until the plan settles
@@ -530,6 +570,20 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   pinned hash. Still to come: the run that loads it, `eileen-speech setup`, the start-up check of
   `onnxruntime.dll`, the time per window, and what the process does when the model keeps failing.
 
+- `wp4/s1-speech-nemo-mel` (the recognizer's log-mel): what Nemotron reads, made from the
+  microphone's windows as they come, crate-private in `eileen-speech` (`nemo_mel`) until its engine
+  lands. `nemo_mel::NemoMel::feed` takes a stream's next samples and adds each frame of 128 values
+  they complete, 12.5 ms after the frame's centre. A stream is a `MelState`, at most 400 samples
+  between two calls, so the recognizer can copy one at every pause. The window, FFT and Slaney
+  filters are one `mel::MelBank`, which Smart Turn's log-mel now runs on too, its features
+  the same bit for bit. One 512-sample window costs 5 microseconds in a release build on an Apple
+  silicon Mac (the median of 6,240; the slowest took 52).
+  Evidence: `nemo_mel::tests` holds three synthetic clips, one at -71 dBFS and one cut off at full
+  scale, to `tests/fixtures/nemo-mel.txt`, where `tools/nemo_mel_reference.py` repeats NeMo's
+  arithmetic in numpy: within 4e-6, held to 1e-5. Digital silence gives ln(2^-24) everywhere, and a
+  stream cut into parts of any size gives the exact bits of one feed. Not run: NeMo's own code and
+  `transformers`' extractor, which need torch, and the model on these features; its word error rate
+  is the engine's gate.
 - `wp4/s1-speech-smart-turn` (the end-of-turn engine): Smart Turn v3.2 behind
   `turn::TurnDetector`, crate-private in `eileen-speech` until the run has every engine.
   `smart_turn::SmartTurn` puts each question to a thread of its own, which makes the log-mel and
@@ -658,6 +712,36 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
 - `AudioConfig` was a unit struct, which `eileen-cli`'s wiring named as a value. Giving it its
   first field changed that one call to `AudioConfig::default()`, a line in WP2's crate.
 
+- cpal 0.18.2 goes on with a stream after it reports a new default device, waits for buffers
+  without a limit, and joins its audio thread when a stream drops, also without one. So a stream is
+  closed and opened again on any report but an `Xrun`, its buffers are counted and watched, and
+  every cpal call is made on a thread the component never waits for unbounded.
+- cpal 0.18.2 says in a comment that such a stream stays on the old device. That is wrong, and cpal
+  has taken it back (issue 1339, pull request 1350): Microsoft's "Automatic Stream Routing" has
+  streams opened the way cpal opens the default devices move to a new default by themselves, from
+  Windows 10 1607. So opening one again on a change is a second move, about 50 ms by that issue's
+  measure. It stays for now: it is safe either way, it takes the new device's own format, and
+  nothing says that a loopback moves. If the owner's PC shows all three streams moving, a change
+  could only count the new device. The next cpal release reports a new default as `DeviceChanged`,
+  which `wasapi::report` takes already; `StreamInvalidated` then means a failure and should map to
+  `Failed`.
+- cpal 0.18.2 passes on a capture driver's timestamps without a look at the flag that marks them
+  bad, and Chromium guards against a first stamp over 500 ms out (crbug 1439283). Stamps that stand
+  still would send speech from before a restart of the speech process out as live, so the devices'
+  buffers are stamped on Eileen's own clock as they come, a captured one less its own length.
+- cpal 0.18.2 reports an `Xrun` at every start of a loopback, though nothing was lost (issue 1433),
+  so a count of them would mislead; none is kept.
+- A shared, event-driven stream that asks for no queue length gets the shortest there is, and one
+  that asks for a shorter one gets the same (Microsoft's `IAudioClient::Initialize`). On capture a
+  longer queue adds no delay, since only what waits in it does, and Chromium asks for 100 ms after
+  glitches with the shortest, about 22 ms. So the speakers ask for none, and the microphone and the
+  loopback for 100 ms.
+- cpal's `default_input_config` and `default_output_config` activate the endpoint with no timeout,
+  and its set-up has `expect` calls that a failing driver could reach. The device thread takes a
+  panic there as a failed open.
+- cpal raises its audio threads' priority only with its `realtime` feature, which brings another
+  dependency. Joining MMCSS from the first callback needs neither.
+
 ## Decisions
 
 - D81: the audio component owns every frame of the speech pipe, WP2 the transport, and the core
@@ -744,6 +828,44 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   endpoint needs Eileen's 160:441 conversion. A render stream could be opened at 48 kHz through
   Windows' converter at its default quality, which CI cannot measure, so the synthesis path
   keeps Eileen's own 147:80 conversion as well; the render part chooses between them.
+- The render part's choice (part 10) is 48 kHz through Windows' converter on every endpoint.
+  Playback converts a reply as it queues it, up to 30 s ahead, so a queue at the endpoint's own
+  rate would be wrong after a change to a device at another, and the sink would have to ask a
+  device for its rate before the component starts. How Windows' converter sounds on a 44.1 kHz
+  endpoint is for the owner's ears; 147:80 stays, tested, should it not be good enough.
+- A device that changes does not restart the component (part 10): the source and the sink keep one
+  format for life, and the component's callback, with a reply's queued audio in it, moves from
+  stream to stream. The callback comes back when the audio thread drops its closure, so no callback
+  takes a lock. The other way, a component that rebuilds its framer and player for each device,
+  would lose the queued reply or convert it again.
+- What the core hears of a lost device (part 10): `Stalled` after 2 s without a buffer, which ends
+  the reply unheard, and `DeviceChanged` once the sink runs on another device. The device thread
+  sees a quiet device within 1.5 s and opens it again at once, so a reply survives a device that
+  comes back in the half second after; past that the user has heard two seconds of nothing. A
+  device that opens and takes no buffer is not reported as a change. The component tells time
+  without a buffer itself, from a count, so a driver call that never returns is a stall like any
+  other. For the microphone the same count only logs, since no contract carries its loss.
+- Retries (part 10): at once after a first loss, since most losses are a new default that is
+  already there, then 0.25 s, doubling to 4 s, for as long as the stream is wanted; ten seconds of
+  running count as a success. OBS waits a fixed 3 s. Opens that gave nothing stop counting once a
+  device gives or takes a buffer: after a wake or an undocking there may be no device for a few
+  seconds, and a headset that connects soon after the speakers are back must be opened at once.
+- A stop holds the component's task for at most 50 ms while the device closes (part 10), half of
+  what the core waits for a `Stopped`; the gate has shut by then either way. A stream opens and
+  starts in two steps with a look at the stop between them, so a mute while the microphone is still
+  opening leaves it unstarted; one that lands between the look and the start closes it at once.
+- The render stream does not rest while Eileen is silent (part 10): a reply's first sample then
+  waits for no device, and a `Stop` is answered by the next callback. The cost is a callback each
+  10 ms, the device thread's look twice a second, and, to be confirmed with `powercfg /requests`
+  on the owner's PC, that Windows does not let an idle PC sleep while an audio stream runs. An
+  open microphone would do the same, so the speakers make a difference only while muted. Resting
+  them after some minutes of silence and a mute is the suggested next step, with section 4.5's
+  idle budget measured first. The running stream is also what gives the loopback buffers while
+  nothing plays, so whoever lets it rest must look again at the rule that opens a quiet loopback
+  again: it would do so every few seconds.
+- `AudioThreadBoost` stands beside `AudioEndpoints::register_audio_thread` (part 10): that one's
+  `ThreadTicket` is not `Send` and boxes its revert, and a cpal callback must be `Send` and may not
+  allocate. The boost carries its thread's ID instead and leaves MMCSS only on that thread.
 - The loopback is a capture stream too: cpal opens it as an input stream on the render endpoint
   with `AUDCLNT_STREAMFLAGS_LOOPBACK` and no converter, so a 44.1 kHz endpoint's echo reference
   also arrives at 44.1 kHz and takes the 160:441 conversion, even when playback runs at 48 kHz
@@ -1158,6 +1280,43 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   - These are synthetic voices in clean audio. The owner's consented recordings (acceptance 4)
     still decide the thresholds, the 5 s and the run of 8.
 
+- The recognizer's log-mel (`wp4/s1-speech-nemo-mel`) follows NeMo, which trained the model, where
+  sherpa-onnx, which exported it, differs.
+  - **Read.** NeMo's
+    [features.py](https://github.com/NVIDIA-NeMo/NeMo/blob/8e1deee609bf5cbf59f993c51c7d15378ec9d5f9/nemo/collections/asr/parts/preprocessing/features.py)
+    and its cache-aware `streaming_utils.py`; the model's
+    [processor_config.json](https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b/blob/ebe59e5a817142986528bbbee5dba8db7b38ed50/processor_config.json);
+    `transformers` 5.27.1's `feature_extraction_nemotron_asr_streaming.py`; sherpa-onnx's
+    [export script](https://github.com/k2-fsa/sherpa-onnx/blob/bf08db5e635a17e2b16fb44fddc115a0c7b87dff/scripts/nemo/nemotron-speech-streaming-en-0.6b/export_onnx.py),
+    which quotes the model's preprocessor settings, and
+    [online-recognizer-transducer-nemo-impl.h](https://github.com/k2-fsa/sherpa-onnx/blob/11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf/sherpa-onnx/csrc/online-recognizer-transducer-nemo-impl.h)
+    (1.13.8); kaldi-native-fbank's
+    [feature-window.cc](https://github.com/csukuangfj/kaldi-native-fbank/blob/b09e686fe2084732ddd30d1ef80acfc0f13eaf01/kaldi-native-fbank/csrc/feature-window.cc)
+    (1.22.3, the one 1.13.8 uses); and `mlx_audio` 0.6.10's `stt/models/nemotron_asr/audio.py`.
+    Ideas only; no code was copied.
+  - **The same.** Every setting: 128 Slaney mels to 8 kHz, 25 ms symmetric Hann windows every 10 ms
+    in an FFT of 512, pre-emphasis 0.97, `ln(energy + 2^-24)`, no normalising, no dither.
+  - **Where they differ.** For this model sherpa-onnx 1.13.8 centres each frame 5 ms later, reflects
+    the audio at the start, takes a periodic window and floors the energy at 1.2e-7 instead of
+    adding 2^-24. By a copy of its arithmetic in numpy, a value moves by 0.6 on average, mostly
+    from the 5 ms, and from the floor where it is quiet (2.0.4 adds 2^-24 again, and keeps the
+    rest). It also starts pre-emphasis anew in each frame, which changes nothing, because the
+    window's first weight is 0. The 2.35 percent word error rate of section 2.8 was measured with
+    those features, so the engine's test decides whether NeMo's do better.
+  - **The start.** NeMo padded by reflection until
+    [0fd4de5](https://github.com/NVIDIA-NeMo/NeMo/commit/0fd4de534b7b6ad59271850904d0759deac3fd6a)
+    (2025-07-02) and with zeros since. Section 4.2 pins the export of 2026-04-25, which is of the
+    checkpoint NVIDIA released on 13 March 2026 in place of its first. Its card names NeMo 25.11,
+    so zeros it is; `transformers` does the same, and `mlx_audio` reflects unless told not to.
+    Only the first two frames differ. When its training began is not published.
+  - **Better here.** A frame's numbers do not depend on how the audio was cut. NeMo's live pipeline
+    ([cache_feature_bufferer.py](https://github.com/NVIDIA-NeMo/NeMo/blob/8e1deee609bf5cbf59f993c51c7d15378ec9d5f9/nemo/collections/asr/inference/streaming/buffering/cache_feature_bufferer.py))
+    makes each chunk's frames from the chunk and the 10 ms before it, which cuts 40 samples off the
+    window of the first and the last. `mlx_audio` keeps a stream as here, but waits for 256 samples
+    from a frame's centre on where the window needs 200. The arithmetic is `f64`: the `f32` FFT of
+    `mlx_audio` moves values beside a loud tone by up to 2e-4, and NeMo's is `f32` too.
+  - The recognizer ends a stream with zero samples. NeMo pads after the pre-emphasis, so it lacks
+    the one small step from the last sample to zero, which a pause makes smaller still.
 - Smart Turn's vote (`wp4/s1-speech-smart-turn`): complete from 90 percent, on a thread of its own,
   and "not complete" whenever there is no answer.
   - **Read.** Smart Turn's
