@@ -1137,12 +1137,11 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   to the CLI ended a running command with it but not that `sleep`. The CLI sent every `http`
   hook of a run from its own process, in its session, over one connection only it held, so the
   hook check can admit the real CLI (Measured, and not yet verified). Findings for other
-  packages gains point 44 for WP3 and the
-  owner; the cgroup scope's Planned and Still open entries say a routine cancel needs it;
-  point 31 gains the npm package's layout on Linux; and LINUX.md section 5 gives both results,
-  in place of the hooks' [inferred] sentence. It advances BUILD.md 6.12 acceptance 3, the Claude
-  job, by evidence that the hooks' caller check holds on Linux and that a cancel does not reach
-  the job's commands until the cgroup scope.
+  packages gains point 44 for WP3 and the owner; the cgroup scope's Planned and Still open
+  entries say a routine cancel needs it; point 31 gains the npm package's layout on Linux; and
+  LINUX.md section 5 gives both results, in place of the hooks' [inferred] sentence. It
+  advances BUILD.md 6.12 acceptance 3, the Claude job, by evidence that the hooks' caller check
+  holds on Linux and that a cancel does not reach the job's commands until the cgroup scope.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -3269,7 +3268,7 @@ For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-ba
     `other_caller`, `crates/eileen-runtime/src/sessions.rs:302`), so on Linux a worker's own
     commands meet the endpoints' rule for a process Eileen did not start, routinely and not
     only when one leaves on purpose (LINUX.md section 5's open risk). A hook or a shim's role
-    that a command claims with the tokens in its environment fails closed (`hook_caller`,
+    that a command claims, with whatever tokens it holds, fails closed (`hook_caller`,
     `sessions.rs:288-294`). The hooks hold: the CLI posts every hook from its own process, in
     its session, over one connection it reuses and holds alone. A `SIGTERM` to the CLI ends a
     command that is running with it, but not a process a finished command left behind. Asked of
