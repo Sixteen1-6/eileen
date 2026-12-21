@@ -1039,22 +1039,31 @@ Every pull request also meets the rules section 6.1 sets for every package.
   either was printed; a `Child`, which holds its entry, printed them too. `ChildSpec` already
   printed only whether it held one. Test:
   `eileen-supervisor::tests::jobs::the_registry_prints_none_of_its_entries`.
-- `wp2/run-brain` (feature, a part of W1 order item 13, after `wp2/run-endpoints` and
-  `wp3/model-list`): `eileen run` gives the harness its brain and model names from the same
-  `routing` the core runs with, so the two never disagree: `wiring::core_config` makes the
-  core's configuration first, `wiring::models` and `harness::component` take its `routing`,
-  and `wiring::core` takes the configuration. `harness::brain` builds the `BrainSetup`
-  (`routing.brain` for the primary and its spare, `routing.fallback_brain` for the fallback
-  only when it differs, as section 2.3 keeps one), `HarnessConfig.models` is
-  `routing.models`, and `claude_version` is the located CLI's, so resolved ids are kept per
-  version in `run/models.json`. The harness resolves a name when the first session naming it
-  starts, so `eileen run` never waits on the CLI; until the harness enters its sessions in the
-  run's `Jobs`, the dispatcher refuses the brain's shim, so the brain exits at its readiness
-  check (before any turn, so no model is called) and the core restarts it after its backoff.
-  Tests: `it::commands::the_harness_is_configured_from_the_run_and_the_environment` and
-  `it::commands::the_brain_is_the_routings_and_a_fallback_only_when_it_differs`. Not here:
-  the harness entering its sessions in the run's `Jobs`, settings loaded from the config file
-  (the defaults until then), the origins the harness reports.
+- `wp2/run-brain` (feature, a part of W1 order item 13, after `wp2/run-endpoints`,
+  `wp3/model-list` and `wp3/session-jobs`): `eileen run` gives the harness the run's registry
+  of jobs and its brain and model names from the same `routing` the core runs with.
+  `wiring::core_config` makes the core's configuration before the harness, `wiring::models`
+  and `harness::component` take its `routing`, and `wiring::core` takes the configuration.
+  `harness::brain` builds the `BrainSetup` (`routing.brain` for the primary and its spare,
+  `routing.fallback_brain` for the fallback only when its route or model differs, as section
+  2.3 keeps one), `HarnessConfig.models` is `routing.models`, `claude_version` is the located
+  CLI's (so resolved ids are kept per version in `run/models.json` when the install layout
+  records one, and for the run only otherwise), and `HarnessConfig.jobs` is `Root::jobs`, so
+  each session's process enters the registry the hook server and the dispatcher check callers
+  against. The harness resolves a name when the first session naming it starts, so `eileen
+  run` never waits on the CLI. The core and the harness cannot disagree on the brain: the core
+  names no model (`BrainCmd::Start` carries a slot only) and ignores the model `Ready` reports.
+  With the CLI present the primary brain now starts with the run. Where the OS serves no
+  dispatcher (macOS), its shim answers the CLI with no tools, so the brain is ready with none.
+  With no CLI, or a name that never resolves, each start fails with `worker.fault` and the core
+  restarts it after its backoff (1 s doubling to 60 s); with the CLI present that starts the
+  CLI for its model list about once a minute. Tests:
+  `it::commands::the_harness_is_configured_from_the_run_and_the_environment` (a routing of its
+  own) and `it::commands::the_brain_is_the_routings_and_a_fallback_only_when_it_differs`
+  (model and route). Not here: a pause before the harness asks the CLI again after a failed
+  resolution, one shared "the fallback differs" check in `eileen-contracts` for the core's
+  later stall rule, settings loaded from the config file (the defaults until then), and the
+  origins the harness reports.
 
 ## Surprises
 

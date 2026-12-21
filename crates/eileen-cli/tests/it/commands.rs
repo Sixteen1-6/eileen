@@ -209,7 +209,9 @@ fn the_harness_is_configured_from_the_run_and_the_environment() {
     let mut routing = RoutingConfig::default();
     routing.brain.model = "mid".to_owned();
     routing.models.insert("tiny".to_owned(), "claude-tiny-1".to_owned());
-    let config = wiring::harness::config(data.clone(), vars, &routing);
+    let jobs = Jobs::new();
+    let config = wiring::harness::config(data.clone(), vars, &routing, &jobs);
+    assert_eq!(config.jobs, Some(jobs), "the run's registry, the one the servers check");
     assert_eq!(config.data_dir, data, "the data folder the registry places paths with");
     let brain = |model: &str| BrainModel { route: Route::Claude, model: model.to_owned() };
     let expected = BrainSetup { primary: brain("mid"), fallback: Some(brain("fast")) };

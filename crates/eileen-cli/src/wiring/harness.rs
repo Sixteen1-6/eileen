@@ -9,6 +9,9 @@
 //!   the process's environment, from which each session's is built. A part that cannot be
 //!   found is left empty, which the harness refuses at a session's start, and a
 //!   `harness.unset` warning names it: the rest of Eileen still runs.
+//! - **Jobs.** The run's registry of jobs, which the servers check callers against: each
+//!   session's process enters it under the session's key, so its hooks and its shim are taken
+//!   as that session's.
 //! - **Brain and models.** From the same `routing` the core runs with: the brain's slots
 //!   (`routing.brain`, and `routing.fallback_brain` when it differs), the names each session's
 //!   model is resolved through (`routing.models`), and the located CLI's version, under which
@@ -32,6 +35,7 @@ use eileen_runtime::Component;
 use eileen_runtime::cli::{Root, shim_path};
 use eileen_runtime::paths::wide::RunWide;
 use eileen_runtime::sessions::Sessions;
+use eileen_supervisor::ipc::Jobs;
 use eileen_trace::names;
 
 use super::endpoints::Endpoints;
@@ -44,18 +48,19 @@ pub fn component(
     routing: &RoutingConfig,
 ) -> Box<dyn Component> {
     let (data_dir, wide) = run_wide(root);
-    let cfg = config(PathBuf::from(&data_dir), std::env::vars_os(), routing);
+    let cfg = config(PathBuf::from(&data_dir), std::env::vars_os(), routing, root.jobs);
     let endpoints = Arc::new(Endpoints::new(sessions, data_dir, wide));
     eileen_harness::component(&cfg, endpoints, Arc::clone(root.redactor))
 }
 
 /// The harness's configuration over Eileen's data folder `data_dir`, as the run-wide scope
-/// holds it, in the environment `vars`, with the core's `routing`.
+/// holds it, in the environment `vars`, with the core's `routing` and the run's `jobs`.
 #[must_use]
 pub fn config(
     data_dir: PathBuf,
     vars: impl IntoIterator<Item = (OsString, OsString)>,
     routing: &RoutingConfig,
+    jobs: &Jobs,
 ) -> HarnessConfig {
     let vars: Vec<(String, String)> = vars
         .into_iter()
@@ -78,6 +83,7 @@ pub fn config(
         shim_exe,
         claude_exe,
         host,
+        jobs: Some(jobs.clone()),
         brain: Some(brain(routing)),
         models: routing.models.clone(),
         claude_version,
