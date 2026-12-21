@@ -2,7 +2,7 @@
 //! phrasings, route proposals and statistics, the learning store's events and commands, and the
 //! replay engine's data.
 //!
-//! Provisional: WP7 pins this module in its first pull request (BUILD.md section 3.3).
+//! Provisional: WP7 pins this module (BUILD.md section 3.3).
 //!
 //! `eileen-skills` holds the pure functions over these types (template, ladder, lint,
 //! provenance, slots, facts, routes, sources, shadow, verdict, the replay machine, forget plans);

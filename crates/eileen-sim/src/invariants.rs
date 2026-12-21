@@ -39,7 +39,9 @@
 //!   start, and a crashed or hung child is restarted only after it went down, between
 //!   [`BACKOFF_MIN_MS`] and [`BACKOFF_MAX_MS`] later, and at most [`RESTARTS_PER_WINDOW`] times
 //!   in any [`RESTART_WINDOW_MS`]. That killed children leave no descendants waits for the
-//!   simulated Job Objects.
+//!   simulated Job Objects. The primary brain, `the_primary_brain_restarts`: once its process
+//!   exits the core starts it again within [`BACKOFF_MAX_MS`], before any turn it sends it,
+//!   and never while one runs.
 //! - 9, [`nothing_sounds_while_muted`]: capture stops within one 10 ms frame of a mute the user
 //!   asks for, and nothing is spoken, played or handed to the device while muted or while
 //!   another app uses the microphone. The world also checks each call turn against its routing
@@ -66,6 +68,7 @@ use serde_json::Value;
 
 mod audio;
 mod audio_watch;
+mod brain;
 mod jobs;
 mod rows;
 mod speeds;
@@ -77,6 +80,7 @@ pub use audio::{
     barge_in_pauses_in_time, heard_prefix_matches_playback, nothing_sounds_while_muted,
 };
 pub(crate) use audio_watch::AudioWatch;
+pub(crate) use brain::BrainWatch;
 pub use jobs::{JOB_DEADLINE_MS, KILL_BOUND_MS};
 pub(crate) use jobs::{JobWatch, jobs_end_on_time};
 pub(crate) use rows::{
@@ -92,6 +96,7 @@ pub const CHECKED: &[(u8, &str)] = &[
     (5, "job_states_follow_the_graph"),
     (6, "bus_events_are_attributed"),
     (8, "children_restart_with_bounded_backoff"),
+    (8, BrainWatch::NAME),
     (9, "nothing_sounds_while_muted"),
     (9, "call_turns_require_a_leading_name"),
     (10, "utterances_do_not_overlap"),

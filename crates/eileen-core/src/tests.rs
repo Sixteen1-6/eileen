@@ -302,6 +302,13 @@ fn room_talk_outside_the_window_is_greyed_and_never_a_bus_event() {
 }
 
 #[test]
+fn hey_and_the_name_address_a_request() {
+    let mut h = Harness::new();
+    let (_, message) = brain_turn(&h.say("Hey Eileen, tell me about rivers")).expect("addressed");
+    assert!(message.contains("[heard] Hey Eileen, tell me about rivers"), "{message}");
+}
+
+#[test]
 fn a_built_in_command_is_addressed_without_the_name() {
     let mut h = Harness::new();
     let effects = h.say("what time is it");
@@ -379,6 +386,24 @@ fn a_brain_turn_starts_with_the_earcon_and_is_spoken_clause_by_clause() {
         )),
         "the whole answer was heard: {effects:?}"
     );
+}
+
+/// The speech process makes no sound for a clause it has nothing to say for, or no room for.
+#[test]
+fn a_reply_whose_last_clause_has_no_sound_still_ends() {
+    let mut h = Harness::new();
+    let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
+    let speak =
+        spoken(&h.step(delta(turn, "Rivers carry water to the sea. And so on."))).remove(0).0;
+    let ready = |clause, samples| {
+        Input::Voice(VoiceEvent::ClauseReady { speak, clause, chars: 20, samples })
+    };
+    h.step(ready(0, 1_000));
+    h.step(done(turn));
+    h.step(Input::Playback(PlaybackEvent::Drained { speak }));
+    assert_eq!(h.core.turns().speaking(), Some(speak), "the second clause is not ready yet");
+    let effects = h.step(ready(1, 0));
+    assert_eq!(h.core.turns().speaking(), None, "nothing is left to play: {effects:?}");
 }
 
 #[test]
@@ -605,6 +630,7 @@ fn safety_commands_not_built_yet_are_answered_and_never_reach_the_brain() {
 
 mod apps;
 mod barge_in;
+mod brain_life;
 mod calls;
 mod cancels;
 mod fan_out;
@@ -612,5 +638,6 @@ mod jobs;
 mod life;
 mod refusals;
 mod router;
+mod screen;
 mod scripted;
 mod steering;

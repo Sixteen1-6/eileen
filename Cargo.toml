@@ -150,7 +150,6 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Syste
   # buildguard (sampling, Job Object, disk; procinfo later) and tokio's dependencies (mio, socket2), plus the
   # test tools' (console, tempfile, rustix, errno, winapi-util), so a -p build, xtask and the workspace build share one set
 tray-icon = { version = "0.26.1", default-features = false }   # drops the Linux libappindicator default
-global-hotkey = "0.9.0"
 tauri-winrt-notification = "0.8.1"
 keyring-core = "1.0.1"
 windows-native-keyring-store = "1.1.0"

@@ -1,6 +1,6 @@
 //! The apps toolset's arguments and op results.
 //!
-//! Provisional: WP6 pins this module in its first pull request (BUILD.md section 3.3).
+//! Provisional: WP6 pins this module (BUILD.md section 3.3).
 //!
 //! A tool whose argument struct chooses its operation through one enum field (`op` or
 //! `action`) has one op per variant, named by the variant's `snake_case` tag. The result

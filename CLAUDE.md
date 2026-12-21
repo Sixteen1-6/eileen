@@ -2,6 +2,9 @@
 
 ## Claude only
 
+- AGENTS.md's first rule (research, then build the better design) is the owner's top priority. In
+  plan mode or before the first edit of a new design, read the code of comparable projects with
+  `gh` and web search, and put what you found, what you chose and why in the plan.
 - Project skills (`sim-debug`, `add-fuzz-target`, `e2e-scenario`, `work-package` and
   `save-scenario`) arrive in `.claude/skills/` with WP0 phase B. Until then, follow AGENTS.md.
 - `.claude/settings.json` denies direct `cargo build`, `test`, `nextest`, `clippy`, `check`, `run`,

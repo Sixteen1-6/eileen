@@ -1,6 +1,6 @@
 //! The harness component (sections 3.3.8 and 3.3.15): the worker sessions the core starts,
-//! each driven by its own task from `WorkerCmd::Start` to its last exit. The brain's slots are
-//! not built yet: brain effects are logged as unserved and dropped.
+//! each driven by its own task from `WorkerCmd::Start` to its last exit, and the brain's slots
+//! (`brains`), whose primary starts with the component when the config names a brain.
 //!
 //! - Each `Start` runs the session through [`run_worker`], so its endpoints are opened before
 //!   every spawn and closed after every end, and a recycle opens fresh ones under the same `ws_`
@@ -29,7 +29,8 @@
 //! - At shutdown, or once the effect source closes, every task is aborted first, which drops
 //!   each driver (killing the process's Job Object) and closes its endpoints, then the
 //!   component waits up to [`STOP_DEADLINE`] for all of them to finish.
-//! - Brain effects are logged as `effect.unserved` once, then dropped.
+//! - With no brain in the config, brain effects are logged as `effect.unserved` once, then
+//!   dropped.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -45,8 +46,17 @@ use eileen_trace::{Redactor, names};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
+use crate::doing::Entry;
 use crate::session::endpoints::{SessionEndpoints, StartError, WorkerEnd, run_worker};
+use crate::session::session_grounds;
+
+mod brains;
+mod model_ids;
+use crate::models::ModelError;
 use crate::{ClaudeWorker, DriverError, HarnessConfig, WorkerDriver, WorkerSession};
+use brains::Brains;
+use eileen_contracts::harness::BrainSlot;
+use model_ids::ModelIds;
 
 /// The most worker sessions running at once, and the most refusals waiting to reach the core.
 pub const MAX_SESSIONS: usize = 64;
@@ -60,11 +70,13 @@ pub const RETRY_EVERY: Duration = Duration::from_millis(20);
 /// How long the component waits, in all, for its aborted tasks to finish at shutdown.
 pub const STOP_DEADLINE: Duration = Duration::from_secs(5);
 
-/// The harness component: the workers now, the brain's slots later.
+/// The harness component: the workers and the brain's slots.
 pub(crate) struct HarnessComponent {
     cfg: HarnessConfig,
     endpoints: Arc<dyn SessionEndpoints>,
     redactor: Arc<Redactor>,
+    /// The full ids of the models its sessions name, shared by every session it starts.
+    ids: Arc<ModelIds>,
 }
 
 /// One running session: where its commands go, its cancel flag, and its task.
@@ -79,7 +91,9 @@ struct Session {
 struct Tasks {
     sessions: BTreeMap<WorkerSessionId, Session>,
     refusals: Vec<JoinHandle<()>>,
-    /// Whether an effect the harness does not carry out yet was logged.
+    /// The brain's slots, when the config names a brain.
+    brains: Option<Brains>,
+    /// Whether an effect the harness does not carry out was logged.
     unserved: bool,
 }
 
@@ -89,13 +103,28 @@ impl HarnessComponent {
         endpoints: Arc<dyn SessionEndpoints>,
         redactor: Arc<Redactor>,
     ) -> Self {
-        Self { cfg, endpoints, redactor }
+        let ids = Arc::new(ModelIds::new(&cfg));
+        Self { cfg, endpoints, redactor, ids }
     }
 
     async fn run(self, ctx: ComponentCtx) -> Result<(), ComponentError> {
-        let ComponentCtx { inputs, mut effects, shutdown, .. } = ctx;
+        let ComponentCtx { inputs, mut effects, shutdown, session, .. } = ctx;
         let inputs: Arc<dyn InputSink> = Arc::from(inputs);
-        let mut tasks = Tasks::default();
+        let mut tasks = Tasks {
+            brains: Brains::new(
+                &self.cfg,
+                &self.endpoints,
+                &self.redactor,
+                &inputs,
+                session,
+                &self.ids,
+            ),
+            ..Tasks::default()
+        };
+        // Started before the first effect, so the brain is warm by the first turn.
+        if let Some(brains) = &mut tasks.brains {
+            brains.start(BrainSlot::Primary, "");
+        }
         let mut stop = shutdown.wait();
         loop {
             let effect = tokio::select! {
@@ -116,9 +145,14 @@ impl HarnessComponent {
         for refusal in &tasks.refusals {
             refusal.abort();
         }
-        let Tasks { sessions, refusals, .. } = tasks;
-        let handles: Vec<JoinHandle<()>> =
-            sessions.into_values().map(|session| session.task).chain(refusals).collect();
+        let Tasks { sessions, refusals, brains, .. } = tasks;
+        let brains = brains.map(Brains::abort).unwrap_or_default();
+        let handles: Vec<JoinHandle<()>> = sessions
+            .into_values()
+            .map(|session| session.task)
+            .chain(refusals)
+            .chain(brains)
+            .collect();
         // An aborted task ends at its next await; its error says only that it was aborted.
         let _stopped = tokio::time::timeout(STOP_DEADLINE, async {
             for handle in handles {
@@ -133,6 +167,13 @@ impl HarnessComponent {
     fn route(&self, effect: Envelope<Effect>, tasks: &mut Tasks, inputs: &Arc<dyn InputSink>) {
         let Envelope { ctx, body, .. } = effect;
         let family = body.family();
+        let body = match (body, &mut tasks.brains) {
+            (Effect::Brain(command), Some(brains)) => {
+                brains.command(command, ctx);
+                return;
+            }
+            (body, _) => body,
+        };
         // Logged without its content, which can hold what the user said.
         let Effect::Worker(ws, command) = body else {
             if !tasks.unserved {
@@ -212,6 +253,7 @@ impl HarnessComponent {
                     redactor: Arc::clone(&self.redactor),
                     commands: receiver,
                     cancel: cancelled,
+                    ids: Arc::clone(&self.ids),
                 },
                 out,
             ),
@@ -243,6 +285,7 @@ struct Driving {
     redactor: Arc<Redactor>,
     commands: mpsc::Receiver<WorkerCmd>,
     cancel: watch::Receiver<bool>,
+    ids: Arc<ModelIds>,
 }
 
 /// One session from its start to its last end.
@@ -252,28 +295,49 @@ async fn drive(
     driving: Driving,
     out: Outbox,
 ) {
-    let Driving { cfg, redactor, mut commands, cancel } = driving;
+    let Driving { cfg, redactor, mut commands, mut cancel, ids } = driving;
     // Set while a process of the session is past `Ready`; its own loop carries a cancel out.
     let ready = Arc::new(AtomicBool::new(false));
+    // The model first, since only a full id reaches a command line; a cancel ends the wait.
+    let model = tokio::select! {
+        biased;
+        () = cancelled_while_starting(&mut cancel, &ready) => None,
+        model = ids.full_id(&spec.model) => Some(model),
+    };
+    let spec = match model {
+        Some(Ok(model)) => Box::new(SessionSpec { model, ..*spec }),
+        Some(Err(error)) => {
+            unresolved(spec.session, error);
+            out.deliver(WorkerEvent::Exited { code: None }).await;
+            return;
+        }
+        None => {
+            out.deliver(WorkerEvent::Exited { code: None }).await;
+            return;
+        }
+    };
+    let grounds = session_grounds(&spec, &cfg);
     let new_driver = || ClaudeWorker::new(cfg.clone(), Arc::clone(&redactor));
     let events = out.clone();
     let mut process_cancel = cancel.clone();
     let process_ready = Arc::clone(&ready);
+    let work = Work { entry: cfg.doing.enter(spec.session), route: spec.route };
     let run = async move |driver: &mut ClaudeWorker, started: WorkerSession| {
         process_ready.store(true, Ordering::Release);
         events.deliver(WorkerEvent::Ready { pid: started.pid }).await;
-        let end = drive_process(driver, &mut commands, &mut process_cancel, &events).await;
+        let end = drive_process(driver, &mut commands, &mut process_cancel, &work, &events).await;
+        // Its process has ended or is about to; a fresh one has no job until it is bound.
+        work.entry.idle();
         // A recycle's restart is a start again, which a cancel ends by dropping it.
         process_ready.store(false, Ordering::Release);
         end
     };
-    let mut cancel = cancel;
     // Both futures are dropped when this ends, so a cancelled start's process and endpoints
     // are gone before its exit is sent.
     let ended = tokio::select! {
         biased;
         () = cancelled_while_starting(&mut cancel, &ready) => None,
-        result = run_worker(&*endpoints, &spec, new_driver, run) => Some(result),
+        result = run_worker(&*endpoints, &spec, &grounds, new_driver, run) => Some(result),
     };
     match ended {
         None => out.deliver(WorkerEvent::Exited { code: None }).await,
@@ -301,11 +365,18 @@ async fn cancel_set(cancel: &mut watch::Receiver<bool>) -> bool {
     cancel.wait_for(|cancelled| *cancelled).await.is_ok()
 }
 
+/// Where a session's task records its job, for the origin of the session's tool calls.
+struct Work {
+    entry: Entry,
+    route: Route,
+}
+
 /// One process of a session, from its `Ready` to its exit or a recycle.
 async fn drive_process<D: WorkerDriver>(
     driver: &mut D,
     commands: &mut mpsc::Receiver<WorkerCmd>,
     cancel: &mut watch::Receiver<bool>,
+    work: &Work,
     out: &Outbox,
 ) -> WorkerEnd {
     let mut cancelled = false;
@@ -315,6 +386,7 @@ async fn drive_process<D: WorkerDriver>(
             biased;
             _set = cancel_set(cancel), if !cancelled => {
                 cancelled = true;
+                work.entry.idle();
                 if let Err(error) = driver.send(WorkerCmd::Cancel).await {
                     fault_with(out.ws, error);
                 }
@@ -334,19 +406,27 @@ async fn drive_process<D: WorkerDriver>(
                     | WorkerCmd::RemoveWorktree
                     | WorkerCmd::RestoreSnapshot { .. }),
                 ) => {
-                    let binding = matches!(command, WorkerCmd::Bind(_));
+                    let binding = if let WorkerCmd::Bind(binding) = &command {
+                        // Before its line is written, since a call can follow it at once.
+                        work.entry.job(binding.job, work.route);
+                        true
+                    } else {
+                        false
+                    };
                     if let Err(error) = driver.send(command).await {
                         fault_with(out.ws, error);
-                        if binding
-                            && let Err(error) = driver.send(WorkerCmd::Cancel).await
-                        {
-                            fault_with(out.ws, error);
+                        if binding {
+                            work.entry.idle();
+                            if let Err(error) = driver.send(WorkerCmd::Cancel).await {
+                                fault_with(out.ws, error);
+                            }
                         }
                     }
                 }
             },
             event = driver.next_event() => match event {
                 Some(WorkerEvent::Exited { code }) => {
+                    work.entry.idle();
                     out.deliver(WorkerEvent::Exited { code }).await;
                     return WorkerEnd::Exited { code };
                 }
@@ -390,5 +470,10 @@ fn fault(ws: WorkerSessionId, fault: &'static str) {
 }
 
 fn fault_with(ws: WorkerSessionId, error: DriverError) {
+    tracing::warn!(name: names::WORKER_FAULT, ws_id = %ws, fault = %error);
+}
+
+/// The session's model could not be resolved, so it never starts.
+pub(super) fn unresolved(ws: WorkerSessionId, error: ModelError) {
     tracing::warn!(name: names::WORKER_FAULT, ws_id = %ws, fault = %error);
 }

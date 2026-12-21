@@ -4,7 +4,7 @@
 //! The Linux tests, in `linux`, make real Unix sockets in a folder of each test's own. Every
 //! wait has a bound, and nothing sleeps.
 
-use crate::ipc::{IpcError, MAX_PIPE_NAME, pipe_path};
+use crate::ipc::{IpcError, MAX_PIPE_NAME, ServerFacts, pipe_path};
 
 #[cfg(target_os = "linux")]
 pub(super) mod linux;
@@ -40,6 +40,45 @@ fn a_pipe_name_is_one_plain_path_component() {
             "{bad:?} could name something other than one pipe"
         );
     }
+}
+
+#[test]
+fn a_server_is_ours_only_by_its_name_in_our_own_folder() {
+    let (ours, eileen) = if cfg!(windows) {
+        (r"C:\Eileen\eileen-shim.exe", r"C:\Eileen\eileen.exe")
+    } else {
+        ("/opt/e/eileen-shim", "/opt/e/eileen")
+    };
+    let runs = |image: Option<&str>, ours: Option<&str>| {
+        let (image, ours) = (image.map(str::to_owned), ours.map(str::to_owned));
+        ServerFacts { pid: 42, image, ours }.runs_beside_us("eileen")
+    };
+    assert!(runs(Some(eileen), Some(ours)));
+    let elsewhere = eileen.replace("ileen", "lsewhere");
+    let alone = eileen.rsplit(['\\', '/']).next();
+    for (image, why) in [
+        (Some(ours), "another program in the folder"),
+        (Some(&*elsewhere), "another folder"),
+        (alone, "no folder"),
+        (None, "an image with no name"),
+    ] {
+        assert!(!runs(image, Some(ours)), "{why}");
+    }
+    assert!(!runs(Some(eileen), None), "nothing to compare with");
+    let shouted = eileen.to_uppercase();
+    assert_eq!(runs(Some(&shouted), Some(ours)), cfg!(windows), "case counts where files differ");
+}
+
+/// The facts a client in this process reads of a server in this process, over `client`.
+#[cfg(any(windows, target_os = "linux"))]
+fn assert_names_this_process(client: &crate::ipc::PipeConn) {
+    let facts = ServerFacts::ask(client).unwrap()().unwrap();
+    assert_eq!(facts.pid, std::process::id(), "the server is this process");
+    assert!(facts.image.is_some(), "the OS names its executable");
+    assert_eq!(facts.image, facts.ours, "in the same words as this one's");
+    let exe = std::env::current_exe().unwrap();
+    assert!(facts.runs_beside_us(exe.file_stem().unwrap().to_str().unwrap()), "{facts:?}");
+    assert!(!facts.runs_beside_us("eileen"), "{facts:?}");
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
@@ -190,6 +229,17 @@ pub(super) mod win {
     }
 
     #[test]
+    fn a_client_is_told_who_serves_it() {
+        current_thread().block_on(async {
+            let name = unique("facts");
+            let mut server = PipeServer::bind(&name).unwrap();
+            let client = PipeConn::connect(&name).unwrap();
+            let _served = soon("accept", server.accept()).await.unwrap();
+            super::assert_names_this_process(&client);
+        });
+    }
+
+    #[test]
     fn an_instance_listens_while_connections_are_open() {
         current_thread().block_on(async {
             let name = unique("listens");
@@ -217,6 +267,35 @@ pub(super) mod win {
             let created = crate::ffi::pipe::this_process_created().unwrap();
             assert!(created <= before.as_filetime(), "a file time, after this process began");
             assert!(before.as_filetime().abs_diff(created) < 36_000_000_000, "and not long after");
+        });
+    }
+
+    #[test]
+    fn a_dropped_connection_closes_whatever_its_client_has_not_read() {
+        current_thread().block_on(async {
+            let name = unique("unread");
+            let mut server = PipeServer::bind(&name).unwrap();
+
+            // Far more than the pipe holds, so most of it is still waiting in this process.
+            let much = vec![b'x'; 1024 * 1024];
+            let mut client = PipeConn::connect(&name).unwrap();
+            let mut accepted = soon("the first accept", server.accept()).await.unwrap();
+            accepted.write_all(&much).await.unwrap();
+            // Reading some of it leaves the write under way, part delivered and part not.
+            let mut got = vec![0; 4096];
+            soon("the first bytes", client.read_exact(&mut got)).await.unwrap();
+            drop(accepted);
+            let _end = soon("the close", client.read_to_end(&mut got)).await;
+            assert!(got.len() < much.len(), "the unread write kept the pipe open and was read");
+
+            // What the pipe itself holds was sent, and the client still reads it.
+            let mut client = PipeConn::connect(&name).unwrap();
+            let mut accepted = soon("the second accept", server.accept()).await.unwrap();
+            accepted.write_all(b"last words").await.unwrap();
+            drop(accepted);
+            let mut got = Vec::new();
+            soon("the last words", client.read_to_end(&mut got)).await.unwrap();
+            assert_eq!(got, b"last words");
         });
     }
 

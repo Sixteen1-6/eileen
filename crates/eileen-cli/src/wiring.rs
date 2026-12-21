@@ -1,20 +1,100 @@
-//! The components `eileen run` starts (section 3.3.15): each crate's `component(cfg)`, with the
-//! recording's responder in place of the harness under `--replay-models`. WP0's stubs return
-//! components that accept their effects and do nothing.
+//! What `eileen run` runs (section 3.3.15): the core's configuration and ports, and each crate's
+//! `component(cfg)`, with the recording's responder in place of the harness under
+//! `--replay-models`. WP0's stubs return components that accept their effects and do nothing.
+//!
+//! - **Ports.** The intent resolver is slice S1's `SliceResolver` until WP7 builds
+//!   `eileen-intent`; the dictation cleaner, the settings validator and the skill engine are
+//!   their crates' own.
+//! - **Servers.** The runtime's loopback endpoint and dispatcher, made through
+//!   `eileen_runtime::cli::servers` with the parts of [`server_parts`]: the platform's path
+//!   probe, the harness's record of what each session is doing, and the machine's owner pipe.
+//!   They are made first, since the harness registers its sessions in their registry.
+//! - **Harness.** [`harness::component`]: its configuration from this machine and the core's
+//!   `routing` (the brain's slots and the model names), and the registry as its
+//!   [`endpoints::Endpoints`]. The core's configuration is made before the harness, so the two
+//!   read one `routing`.
+//! - **Local time.** On Windows the PC's offsets from UTC for this year and the next come from
+//!   `eileen-shell-win`'s zone reader; when it cannot read them, and off Windows until WP10, the
+//!   core speaks UTC, and on Windows a `local_time.unread` warning says so.
 
 use eileen_audio::AudioConfig;
+use eileen_contracts::config::RoutingConfig;
+use eileen_core::{CoreConfig, CorePorts, LocalTime};
+use eileen_harness::Doing;
 use eileen_learn::LearnConfig;
 use eileen_runtime::Component;
-use eileen_runtime::cli::RunArgs;
+use eileen_runtime::bootstrap::SliceResolver;
+use eileen_runtime::cli::{CliError, Root, RunArgs, Wired, servers};
+use eileen_runtime::sessions::Sessions;
 
-/// The components for a run with these arguments.
+pub mod endpoints;
+pub mod harness;
+mod servers;
+
+pub use servers::parts as server_parts;
+
+/// Everything a run with these arguments runs: the runtime's servers, then the core of
+/// [`core()`] with the models of [`models`] over the servers' session registry and the core's
+/// `routing`, all made and none started.
+///
+/// # Errors
+///
+/// A part that could not be made, named: a server's port or pipe, Eileen's own executable, or
+/// the OS's random generator.
+pub fn wire(args: &RunArgs, root: &Root<'_>) -> Result<Wired, CliError> {
+    let (parts, doing) = server_parts(root);
+    let made = servers(root, parts)?;
+    let config = core_config();
+    let models = models(args, root, made.sessions, &config.config.routing, &doing);
+    let mut wired = core(config, models);
+    wired.components.extend(made.components);
+    Ok(wired)
+}
+
+/// What answers the core's brain and worker effects: the recording's responder under
+/// `--replay-models`, otherwise the harness over `sessions` with the core's `routing`, which
+/// records in `doing` what each session is on.
 #[must_use]
-pub fn components(args: &RunArgs) -> Vec<Box<dyn Component>> {
-    let models = match &args.replay_models {
+pub fn models(
+    args: &RunArgs,
+    root: &Root<'_>,
+    sessions: Sessions,
+    routing: &RoutingConfig,
+    doing: &Doing,
+) -> Box<dyn Component> {
+    match &args.replay_models {
         Some(dir) => eileen_replay::responder(dir),
-        // `eileen_harness::component` once `wp2/s1-live` has the session registry to give it.
-        None => eileen_harness::unwired(),
-    };
+        None => harness::component(root, sessions, routing, doing),
+    }
+}
+
+/// The core's configuration: the defaults until settings load, in the PC's time zone, which
+/// needs no part of the machine but the zone reader.
+#[must_use]
+pub fn core_config() -> CoreConfig {
+    CoreConfig { local_time: local_time(), ..CoreConfig::default() }
+}
+
+/// The core with `config`, its ports and the components of [`components`] around `models`.
+#[must_use]
+pub fn core(config: CoreConfig, models: Box<dyn Component>) -> Wired {
+    Wired { config, ports: ports(), components: components(models) }
+}
+
+/// The core's pure parts.
+#[must_use]
+pub fn ports() -> CorePorts {
+    CorePorts {
+        resolver: Box::new(SliceResolver),
+        cleaner: Box::new(eileen_dictation::Cleaner),
+        settings: Box::new(eileen_config::Validator),
+        skills: Box::new(eileen_skills::Engine),
+    }
+}
+
+/// The components of every run, `models` first.
+#[must_use]
+pub fn components(models: Box<dyn Component>) -> Vec<Box<dyn Component>> {
     let mut components = vec![
         models,
         eileen_audio::component(&AudioConfig::default()),
@@ -34,4 +114,34 @@ fn platform_components() -> Vec<Box<dyn Component>> {
 #[cfg(not(windows))]
 const fn platform_components() -> Vec<Box<dyn Component>> {
     Vec::new()
+}
+
+/// The PC's offsets from UTC from the start of this year to the end of the next, read from the
+/// system's time zone.
+#[cfg(windows)]
+fn local_time() -> LocalTime {
+    use eileen_core::LocalOffset;
+    use eileen_stdx::clock::Clock as _;
+
+    let year = eileen_stdx::clock::system().wall().date().y;
+    match eileen_shell_win::zone::local_offsets(year) {
+        Ok(zone) => LocalTime {
+            initial_offset_min: zone.initial_min,
+            changes: zone
+                .changes
+                .into_iter()
+                .map(|(from, offset_min)| LocalOffset { from, offset_min })
+                .collect(),
+        },
+        Err(error) => {
+            tracing::warn!(name: eileen_trace::names::LOCAL_TIME_UNREAD, error = %error);
+            LocalTime::default()
+        }
+    }
+}
+
+/// UTC: `eileen-shell-linux` has no zone reader yet (WP10).
+#[cfg(not(windows))]
+fn local_time() -> LocalTime {
+    LocalTime::default()
 }

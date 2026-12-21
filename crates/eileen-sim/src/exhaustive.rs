@@ -803,9 +803,10 @@ impl Bench {
             samples,
         }))?;
         self.device.clause_ready(speak, clause, samples);
-        self.turns.clause_ready(speak, clause, samples);
+        let mut out = Vec::new();
+        self.turns.clause_ready(speak, clause, samples, &mut out);
         self.synth = Some(Synth { next: clause.saturating_add(1), ..synth });
-        Ok(())
+        self.apply_outs(out)
     }
 
     /// 32 ms pass: the decision timer at its own instant if it falls inside them, then the

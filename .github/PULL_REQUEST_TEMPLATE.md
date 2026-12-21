@@ -37,7 +37,9 @@ type: <!-- one of: feature, fix, refactor, docs, scenario, amendment, deps -->
 
 ## Why
 
-<!-- Why it is needed now. Link the owner direction, decision record or research it serves. -->
+<!-- Why it is needed now. Link the owner direction, decision record or research it serves.
+For a new or changed design, also: which projects you read (links), what you took from them, and
+where this is better than what they do. -->
 
 ## Tests at which layer
 
