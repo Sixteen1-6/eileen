@@ -326,6 +326,16 @@ fn no_sound_is_no_words() {
 }
 
 #[test]
+fn an_empty_feed_after_sound_does_not_hide_it_from_the_flush() {
+    let mut transducer = transducer(0);
+    let mut state = transducer.open();
+    transducer.feed(&mut state, &mel(&[say(DOT, 1), say(0, 1)])).unwrap();
+    transducer.feed(&mut state, &[]).unwrap();
+    assert!(transducer.flush(&mut state, || true).unwrap());
+    assert!(!transducer.network.windows.is_empty(), "the sound was decoded");
+}
+
+#[test]
 fn sound_without_a_word_is_no_words() {
     assert_eq!(heard(&mut transducer(0), &[QUIET; 9]), (String::new(), 0));
     assert_eq!(heard(&mut transducer(0), &[QUIET, say(DOT, 1)]), (String::new(), 0));
