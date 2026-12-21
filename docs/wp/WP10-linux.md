@@ -904,6 +904,16 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   WSLg, still needs its clients handed the variable (Surprises; #512's MCP config entry). It
   advances BUILD.md 6.12 acceptance 3: an `eileen-shim` whose session lacks the variable finds
   the dispatcher's socket of a core in a logind session.
+- `wp10/data-dir-linux` (amendment of BUILD.md section 2.15 and WP2's `eileen-runtime`): on Linux
+  Eileen's data folder, which `eileen run` and `eileen incident show` take from `eileen-runtime`'s
+  `cli::incident::data_dir`, is `$XDG_DATA_HOME/eileen` when that variable is absolute, else
+  `~/.local/share/eileen` when `HOME` is, after `EILEEN_DATA_DIR`, where it read `LOCALAPPDATA` on
+  every OS, fell back to the XDG state folder and took relative values. Section 2.15 gains that
+  Linux form, and LINUX.md section 5's table keeps logs and incidents in the one data folder for
+  v0.1, with the machine-wide files at the build guard's root
+  (`eileen-runtime::cli::incident::tests::the_data_folder_follows_section_2_15_on_each_os`; Findings
+  for other packages, point 38). It advances BUILD.md 6.12 acceptance 3: a Linux `eileen run` keeps
+  `eileen.db`, logs, learning and `run/` in the folder that WP10's `default_data_dir` names.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2615,6 +2625,20 @@ follow as a WP10 amendment.
     which a LibreOffice backend can serve, or a line on each op saying it is Windows' alone, so
     that a Linux `AppHost` answers `Unavailable` with that reason. Until then no Linux `AppHost`
     is planned past LINUX.md section 4's row.
+38. **The data folder on Linux** (WP2, the owner). Resolved by `wp10/data-dir-linux`, an amendment
+    (Progress). On `main` at 14af8c6e, `eileen-runtime`'s one resolver of the data folder,
+    `cli::incident::data_dir` (`crates/eileen-runtime/src/cli/incident.rs:48-70`), which
+    `eileen run` takes since #634 (`cli/run.rs:96`) and hands every component as `Root.data_dir`,
+    read `EILEEN_DATA_DIR`, then `LOCALAPPDATA` on every OS, then `$XDG_STATE_HOME/eileen` or
+    `~/.local/state/eileen`, and took relative values. LINUX.md section 5 and `eileen-shell-linux`'s
+    `default_data_dir` (`probe.rs:367-383`) said `$XDG_DATA_HOME/eileen`, else
+    `~/.local/share/eileen`, and BUILD.md 2.15 gave only `%LOCALAPPDATA%\eileen`. So the first Linux
+    runs would have put `eileen.db`, the learning store and the notes in the state folder, or under
+    any `LOCALAPPDATA` the session happened to have. The amendment gives section 2.15 its Linux
+    form, and the resolver follows it. Left as it is, and not amended here: WP0's build guard reads
+    a set `LOCALAPPDATA` first on Linux too for the machine-wide root
+    (`crates/eileen-buildguard/src/samples.rs:291`), which its tests set on every OS; without it the
+    root is `$XDG_STATE_HOME/eileen`, else `~/.local/state/eileen`, as LINUX.md section 5 has it.
 
 ## Surprises
 
