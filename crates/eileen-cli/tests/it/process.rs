@@ -91,17 +91,18 @@ async fn eileen_run_stops_at_sigterm_and_writes_its_last_lines() {
 }
 
 /// `nohup` starts the run with SIGHUP ignored, so its terminal can close under it: the run
-/// leaves SIGHUP ignored and still stops at SIGTERM. The kernel drops an ignored signal as it is
-/// sent, so a SIGHUP the run listened for would have stopped it first and been logged.
+/// leaves SIGHUP ignored and still stops at Ctrl+C. The kernel drops an ignored signal as it is
+/// sent. A SIGHUP the run listened for would have been heard and logged: the kernel delivers
+/// SIGHUP before SIGINT, and the run takes a pending SIGHUP before a pending SIGINT.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn eileen_run_under_nohup_leaves_sighup_ignored() {
     use rustix::process::Signal;
 
     let (child, root) = wired_run("nohup", Some("/usr/bin/nohup")).await;
-    let lines = signalled(child, &root, &[Signal::HUP, Signal::TERM]).await;
+    let lines = signalled(child, &root, &[Signal::HUP, Signal::INT]).await;
     assert!(!lines.lines().any(received("sighup")), "SIGHUP stays ignored: {lines}");
-    assert!(lines.lines().any(received("sigterm")), "SIGTERM still stops the run: {lines}");
+    assert!(lines.lines().any(received("sigint")), "SIGINT still stops the run: {lines}");
     fs::remove_dir_all(root).unwrap();
 }
 
