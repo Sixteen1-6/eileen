@@ -1012,6 +1012,24 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   tells the user to. Section 5's server check names `ServerFacts`. It advances none of BUILD.md
   6.12's acceptance items; acceptance 3's record gains the speech pieces now on `main` and
   tested in `logic-linux`.
+- `wp10/cli-wire-shell-linux`, #457 (amendment to WP2's `eileen-cli` and one line of WP0's root
+  manifest): `eileen run` composes the Linux shell and the Linux zone reader in #634's
+  `wiring::wire`. `platform_components` gives Linux `eileen_shell_linux::component` with
+  `ShellConfig`'s defaults written out: no bridge, so the component starts one of its own until
+  `wp10/shell-linux-platform` gives the process one, and the default configuration's mute chord
+  until `wp2/s1-live` loads the settings. `core` fills `CoreConfig.local_time` from
+  `zone::local_offsets(year)`, converted as the Windows arm converts #584's reader, and UTC with
+  a `local_time.unread` warning when `/etc/localtime` cannot be read
+  (`eileen-cli::wiring::tests::the_zones_offsets_become_the_cores_local_time`,
+  `eileen-cli::wiring::tests::an_unread_zone_gives_utc_and_says_why`,
+  `eileen-cli::it::commands::eileen_run_gives_the_core_the_linux_zones_offsets`,
+  `eileen-cli::it::commands::eileen_run_wires_every_component` and
+  `eileen-cli::it::commands::eileen_run_claims_each_effect_family_once`). Since #634's `run`
+  starts what is wired, a Linux run shows the core's toasts, binds the mute hotkey where the
+  portal has `GlobalShortcuts`, shows the tray's mute item where a tray watcher runs, and gives
+  the fast path the zone's hour. It closes the Still open bullet on the local time zone,
+  narrows the shell component's, and advances BUILD.md 6.12 acceptance 3's mute, tray and
+  fast-path pieces as far as the composition root: no GNOME 50 desktop has run it.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1389,14 +1407,12 @@ and #510 (`wp10/largest-process-tie`), #511 (`wp10/identity-suite`), #513
 merged, merged after it in that order (their lines above).
 
 - WP10's own, not in the merge queue:
-  - #457 (`wp10/cli-wire-shell-linux`, draft, into `main`, free of conflicts with it): the
-    amendment that wires #455's shell component into `eileen run` on Linux, in WP2's
-    `eileen-cli` (`wiring.rs`'s `platform_components` and the crate's Linux target table) and one
-    line of WP0's root manifest, with
-    `eileen-cli::it::commands::eileen_run_wires_every_component`. It was stacked on #455 and
-    builds on `main`, merged in at 31dca73 (head 82e5b84, whose CI run 50317471810 passed).
-    AGENTS.md rule 8 makes it the owner's to review; the runtime's `run` still says it is not
-    built, so nothing starts the shell on any OS until WP2 builds it.
+  - #457 (`wp10/cli-wire-shell-linux`, draft, into `main`): the amendment that wires the shell
+    component and the zone reader into `eileen run` on Linux, in WP2's `eileen-cli`
+    (`wiring.rs`'s `platform_components` and `local_time`, the crate's Linux target table) and
+    one line of WP0's root manifest (its line above). It merged `main` at e67c5582, after #634
+    built `run` and #629 gave the component its mutes. AGENTS.md rule 8 makes it the owner's to
+    review.
   - #94 (`wp10/desktop-grounding`, draft, into `main`) and #112 (`wp10/desktop-automation`, draft,
     into #94's branch): `Grounding` and `Automation` on the AT-SPI2 client. Both came onto `main`
     and zbus 6.5.0 on 2026-12-17: #94 merged `main` at 2b764a1 and moved its own code to zbus 6
@@ -1524,10 +1540,8 @@ Planned, not yet opened:
     that needs one is `Unknown` on Linux (D86), and the runtime's `place` reads Windows' grammar
     (#443, above);
   - `LocalTime` from `/etc/localtime`: #202 (above) is the reader, whose shape Windows' reader
-    took in #584 (`wp2/shell-local-time`, item 6, above), which wires neither. The call into
-    `CoreConfig.local_time` comes with the composition root's, which WP2's record puts in
-    `wp2/s1-live`. Until then Linux logs a warning at start and uses UTC (BUILD.md section
-    3.3.3).
+    took in #584 (`wp2/shell-local-time`, item 6, above), and `wp10/cli-wire-shell-linux`
+    (above) calls it from `eileen-cli`'s `core`, in #634's `wire`.
 - After the owner's answer on #113: `PrivateBus` starting its `dbus-daemon` through
   `eileen_supervisor::spawn`, with tests that the daemon dies on drop and on panic.
 - The rest of PL7, an amendment to WP0's `eileen-stdx`: `spawn_named` states Linux's 15-byte
@@ -1688,8 +1702,9 @@ the user's later changes, on 2026-12-13. Still open:
   item into `SetMute(true)` alone, as the owner's `WinShell::start(on_input)` does, and since
   `wp10/shell-component-mute` the shell component sends those mutes and no other input; nothing
   on Linux unmutes (Findings for other packages, points 34 and 35).
-- The shell component (`wp10/shell-linux-component`): `eileen-cli` does not start it yet, which
-  the amendment #457 to WP2's `wiring.rs` does, once the owner takes it (open, above); it asks for
+- The shell component (`wp10/shell-linux-component`): `eileen-cli` gives it `ShellConfig`'s
+  defaults (`wp10/cli-wire-shell-linux`), so it starts a D-Bus bridge of its own beside any
+  other in the process until `wp10/shell-linux-platform` gives it one to share; it asks for
   the session bus once, at start, so a bus that comes up later waits for the next run; it reads
   the server's capabilities for every toast, as `LinuxShell::toast` does; a toast that finds
   its queue of 16 full, while a server holds each toast to its deadline, is dropped unlogged; it
@@ -1745,12 +1760,6 @@ the user's later changes, on 2026-12-13. Still open:
   section 4.7's table lists the five newer ones once their amendment, #205, merges.
   All eight entries also run under property tests on stable (`wp10/fuzz-entry-proptests`
   and #486). Those tests do not run the fuzz targets.
-- The local time zone (#202): `eileen-cli` does not call `zone::local_offsets` yet, so Linux
-  keeps UTC with the start-up warning. #584 (`wp2/shell-local-time`) settled the signature in the
-  Linux reader's shape, `local_offsets(year)` answering on both OSes a `ZoneOffsets` of the same
-  shape (`initial_min` and `changes`), each crate's own like its `ZoneError`, and wired neither
-  reader: what remains is the composition root's call and its conversion to `LocalTime` from
-  each crate's struct, which WP2's record puts in `wp2/s1-live`, with the same call on Linux.
 - The desktop lane (#83): tests that need input or a clipboard need a compositor with a seat; and
   the owner profile's `all()` filter takes the `linux_session` tests, so it must not run on a
   Linux desktop (it is harmless on the owner's Windows PC, where that binary is empty). Since
@@ -1906,8 +1915,6 @@ the user's later changes, on 2026-12-13. Still open:
 
 Not started yet:
 
-- wiring #202's zone reader into `CoreConfig.local_time`, with the composition root's call in
-  `wp2/s1-live`, since #584 left its signature as it is (Planned above);
 - `Apps::main_window`, which answers `Unavailable` until L2 (`RecentSources::watch` and
   `thumbnail` are built, `wp10/recent-watch` and `wp10/recent-thumbnail`);
 - the Linux stage of `SecretStore`'s conformance suite, which runs on its fake alone since
@@ -2147,11 +2154,12 @@ below).
     and playback streams on Linux (the sentence before point 28, which joins #515's point 22)
     and the speech process's model runtime there, which S1-L's real recognition and voice need
     and the first live run's stand-in does not (point 28, both in Findings for other
-    packages), wiring the `-linux` crates into their processes (the shell's is #457, and
-    `eileen run` itself is not built yet), a Linux
+    packages), wiring the `-linux` crates into their processes (the shell's and the zone
+    reader's are `wp10/cli-wire-shell-linux`'s, in the `eileen run` that #634 built), a Linux
     form of the runtime's path placement, which reads Windows' grammar (#443, above), the mutes
-    the tray and the mute hotkey give sent to the core in a running `eileen run`, which the shell
-    component does since `wp10/shell-component-mute` and `eileen-cli` does not start yet (#457),
+    the tray and the mute hotkey give sent to the core in a running `eileen run` on a desktop,
+    which the shell component does since `wp10/shell-component-mute` and `eileen run` starts on
+    Linux since `wp10/cli-wire-shell-linux`,
     unmute, approve and deny as inputs, which wait for
     the owner's answer on the device rule (Findings for other packages), a check of the tray and the shortcuts against GNOME 50 (LINUX.md section 6's
     attended steps), and slice S1 itself, which has not passed on any OS (WP2's acceptance 1);
@@ -2163,7 +2171,10 @@ below).
     `paths::handler` and `paths::entry` unit and property tests), #524 (merged on 2026-12-18 as
     45d80cf: `LinuxInput`'s idle time, which section 2.6's `Show` and lease read, from GNOME's
     idle monitor, tested against a fake monitor on the private bus,
-    `eileen-desktop-linux::it::input`, six tests), the amendment #457 (the shell in `eileen run`),
+    `eileen-desktop-linux::it::input`, six tests), the amendment #457
+    (`wp10/cli-wire-shell-linux`: the shell and the zone reader in `eileen run`,
+    `eileen-cli::it::commands::eileen_run_wires_every_component` and
+    `eileen-cli::it::commands::eileen_run_gives_the_core_the_linux_zones_offsets`),
     #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
     nothing), `wp10/ipc-runtime-dir-fallback` (the `ipc` calls' fallback to
     `/run/user/<euid>`, so a shim whose session lacks `XDG_RUNTIME_DIR` finds a core in a logind
