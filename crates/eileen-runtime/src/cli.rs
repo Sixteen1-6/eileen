@@ -8,7 +8,9 @@ pub(crate) mod incident;
 mod machine;
 mod run;
 
-pub use run::servers::{OWNER_PIPE, ServerParts, Servers, servers, sessions_pipe};
+pub use run::servers::{
+    NoOrigins, NoProbe, OWNER_PIPE, ServerParts, Servers, servers, sessions_pipe,
+};
 pub use run::{Root, Wired, run};
 
 use std::fmt;

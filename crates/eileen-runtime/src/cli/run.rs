@@ -4,8 +4,9 @@
 //! the components `eileen-cli` wires, until Ctrl+C or a component's failure ends it.
 //!
 //! - **Phases.** Every step that can fail before the core runs (the data folder, tracing, the
-//!   runtime, the OS's random generator) is checked first and reported as a [`CliError`], so a
-//!   run that cannot start says why and starts no component.
+//!   runtime, the OS's random generator, the wiring with its servers' port and pipes) is
+//!   checked first and reported as a [`CliError`], so a run that cannot start says why and
+//!   starts no component.
 //! - **Stopping.** The first Ctrl+C triggers the run's [`Shutdown`]: the driver stops stepping
 //!   and gives the components [`Limits::stop_within`] to end, then aborts the rest. A second
 //!   Ctrl+C drops the run at once, which aborts every component's task. A component that fails

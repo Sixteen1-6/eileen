@@ -9,9 +9,21 @@
 //!   or pipe cannot be made fails at its start and starts no component, and none is made twice.
 //! - **One registry.** The loopback server and the dispatcher check callers against the same
 //!   [`Sessions`], which [`Servers`] hands back for the composition root's `SessionEndpoints`.
-//! - **What the composition root brings.** The platform's [`PathProbe`], the [`Origins`] of
-//!   what each session is doing, and the shim's executable: the runtime cannot depend on the
-//!   crates that know them.
+//! - **What the composition root brings.** The platform's [`PathProbe`] and the [`Origins`] of
+//!   what each session is doing: the runtime cannot depend on the crates that know them. Until
+//!   they are wired, [`NoProbe`] reads no path and [`NoOrigins`] knows of nothing sent, so
+//!   every path is unknown and every call from a session Eileen started is refused.
+//! - **No pipes.** Where `eileen_supervisor::ipc` answers `Unsupported`, the run logs
+//!   `dispatcher.unserved` once and serves no dispatcher (section 3.3.8): a session's shim
+//!   cannot connect, and its start ends at the readiness check. Any other pipe failure, such as
+//!   a second Eileen holding the owner's pipe, ends the run at its start.
+//! - **The shim.** The one executable the dispatcher admits is `eileen-shim` beside the
+//!   process's own image, as the OS names it, so the two compare by the same spelling.
+//! - **The owner's pipe.** A call on it carries the owner's authority and asks no origins, and
+//!   its caller must be outside every job of the run. No owner's session can reach it until a
+//!   later part writes the owner's token file, which must wait until the harness enters each
+//!   session it starts in the run's `Jobs`: before that, a session Eileen started would be
+//!   outside every job too.
 //!
 //! Prior art read: Vector's topology (`src/topology/running.rs`, `start_init_validated`, commit
 //! d34b1fc3b6), which builds every source, transform and sink, its listeners bound, and runs
@@ -19,12 +31,15 @@
 //! same with its servers, and goes further on one point: the registry the two servers share is
 //! made once here and passed to both, so no server can hold a registry the other does not see.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use eileen_contracts::harness::SessionToken;
-use eileen_contracts::ids::SessionId;
-use eileen_platform::PathProbe;
-use eileen_supervisor::ipc::{IpcError, PipeServer};
+use eileen_contracts::ids::{SessionId, WorkerSessionId};
+use eileen_contracts::jobs::CallOrigin;
+use eileen_platform::{Deadline, FileHandler, FinalPath, PathProbe, PlatformError, ShareKind};
+use eileen_supervisor::ipc::{IpcError, Moment, Peer, PipeServer};
+use eileen_trace::names;
 
 use super::Root;
 use crate::Component;
@@ -38,14 +53,15 @@ use crate::sessions::{self, OsRandom, Sessions, TokenSource};
 /// The pipe the owner's own Claude sessions reach the dispatcher by: one per machine.
 pub const OWNER_PIPE: &str = "eileen-dispatch-owner";
 
+/// The shim's executable, beside Eileen's own.
+const SHIM: &str = "eileen-shim";
+
 /// What the composition root brings to the servers.
 pub struct ServerParts {
     /// Reads the paths in a worker's tool calls.
     pub probe: Arc<dyn PathProbe>,
     /// What each session Eileen started is doing, which a call's authority comes from.
     pub origins: Arc<dyn Origins>,
-    /// The one executable that may connect to the dispatcher: `eileen-shim`.
-    pub shim: Image,
     /// The name of the owner's pipe: [`OWNER_PIPE`], or a test's own.
     pub owner_pipe: String,
 }
@@ -61,7 +77,7 @@ pub struct Servers {
     /// The registry both servers check callers against, for the composition root's
     /// `SessionEndpoints`.
     pub sessions: Sessions,
-    /// The loopback server and the dispatcher, for the driver to start.
+    /// The loopback server, then the dispatcher where the OS has pipes, for the driver to start.
     pub components: Vec<Box<dyn Component>>,
 }
 
@@ -86,11 +102,30 @@ pub fn sessions_pipe(session: SessionId) -> String {
 ///
 /// # Errors
 ///
-/// [`CliError::Start`] when the loopback port cannot be bound, [`CliError::Wiring`] when a pipe
-/// cannot be made (another Eileen holds the owner's pipe, or the OS has no pipes yet) or the
-/// OS's random generator fails, naming the part.
+/// [`CliError::Start`] when the loopback port cannot be bound; [`CliError::Wiring`] when a pipe
+/// cannot be made for a reason other than an OS with no pipes, Eileen's own executable cannot
+/// be named, or the core's tools do not match their contract; [`CliError::Random`] when the
+/// OS's random generator fails. Each names the part.
 pub fn servers(root: &Root<'_>, parts: ServerParts) -> Result<Servers, CliError> {
-    let ServerParts { probe, origins, shim, owner_pipe } = parts;
+    let Made { sessions, loopback, dispatcher } = make(root, parts)?;
+    let mut components: Vec<Box<dyn Component>> = vec![Box::new(loopback)];
+    if let Some(dispatcher) = dispatcher {
+        components.push(Box::new(dispatcher));
+    }
+    Ok(Servers { sessions, components })
+}
+
+/// The servers of [`servers`], by their own types.
+#[derive(Debug)]
+struct Made {
+    sessions: Sessions,
+    loopback: Loopback,
+    /// `None` where the OS has no pipes for Eileen.
+    dispatcher: Option<Dispatcher>,
+}
+
+fn make(root: &Root<'_>, parts: ServerParts) -> Result<Made, CliError> {
+    let ServerParts { probe, origins, owner_pipe } = parts;
     let listener =
         loopback::bind().map_err(|e| CliError::Start("the loopback endpoint", e.kind()))?;
     let port = listener
@@ -98,37 +133,41 @@ pub fn servers(root: &Root<'_>, parts: ServerParts) -> Result<Servers, CliError>
         .map_err(|e| CliError::Start("the loopback endpoint", e.kind()))?
         .port();
     let pipe = sessions_pipe(root.session);
-    let sessions_door = pipe_named(&pipe, root, "the sessions' dispatcher pipe")?;
-    let owner_door = pipe_named(&owner_pipe, root, "the owner's dispatcher pipe")?;
     let random: Arc<dyn TokenSource> = Arc::new(OsRandom);
-    let sessions = Sessions::new(port, pipe, Arc::clone(&random));
-    let owner = owner_token(&*random)?;
-    let tools = core_tools().map_err(|error| CliError::Wiring(error.to_string()))?;
+    let sessions = Sessions::new(port, pipe.clone(), Arc::clone(&random));
     let callers = Arc::new(OsCallers(root.jobs.clone()));
     let loopback =
         Loopback::new(listener, sessions.clone(), callers, probe, loopback::Limits::default());
+    let Some(sessions_door) = pipe_named(&pipe, root, "the sessions' dispatcher pipe")? else {
+        tracing::warn!(
+            name: names::DISPATCHER_UNSERVED,
+            reason = "this OS has no pipes for Eileen yet"
+        );
+        return Ok(Made { sessions, loopback, dispatcher: None });
+    };
+    let Some(owner_door) = pipe_named(&owner_pipe, root, "the owner's dispatcher pipe")? else {
+        return Err(CliError::Wiring("the owner's dispatcher pipe: unsupported here".to_owned()));
+    };
     let setup = dispatch::Setup {
         sessions: sessions.clone(),
-        owner,
-        shim,
+        owner: owner_token(&*random)?,
+        shim: shim_image()?,
         origins,
-        tools,
+        tools: core_tools().map_err(|error| CliError::Wiring(error.to_string()))?,
         clock: Arc::clone(root.clock),
         random,
         limits: dispatch::Limits::default(),
     };
     let pipes = Pipes { sessions: Box::new(sessions_door), owner: Box::new(owner_door) };
-    let dispatcher = Dispatcher::new(pipes, setup);
-    Ok(Servers { sessions, components: vec![Box::new(loopback), Box::new(dispatcher)] })
+    Ok(Made { sessions, loopback, dispatcher: Some(Dispatcher::new(pipes, setup)) })
 }
 
-/// The pipe `name`, whose callers are checked against the run's jobs.
-fn pipe_named(name: &str, root: &Root<'_>, part: &'static str) -> Result<OsPipe, CliError> {
+/// The pipe `name`, whose callers are checked against the run's jobs; `None` where the OS has
+/// no pipes for Eileen.
+fn pipe_named(name: &str, root: &Root<'_>, part: &'static str) -> Result<Option<OsPipe>, CliError> {
     match PipeServer::bind(name) {
-        Ok(server) => Ok(OsPipe { server, jobs: root.jobs.clone() }),
-        Err(IpcError::Unsupported) => {
-            Err(CliError::Wiring(format!("{part}: this OS has no pipes for Eileen yet")))
-        }
+        Ok(server) => Ok(Some(OsPipe { server, jobs: root.jobs.clone() })),
+        Err(IpcError::Unsupported) => Ok(None),
         Err(error) => Err(CliError::Wiring(format!("{part}: {error}"))),
     }
 }
@@ -136,6 +175,90 @@ fn pipe_named(name: &str, root: &Root<'_>, part: &'static str) -> Result<OsPipe,
 /// This run's token for the owner's own sessions.
 fn owner_token(random: &dyn TokenSource) -> Result<SessionToken, CliError> {
     sessions::mint(random).map_err(|_| CliError::Random)
+}
+
+/// `eileen-shim` beside this process's image, as the OS names the image.
+fn shim_image() -> Result<Image, CliError> {
+    let own = Peer::open(std::process::id(), Moment::now()).and_then(|peer| peer.image());
+    match own {
+        Ok(Some(image)) => Ok(Image::new(shim_beside(&image))),
+        Ok(None) => {
+            Err(CliError::Wiring("the shim's folder: Eileen's image has no name".to_owned()))
+        }
+        Err(error) => Err(CliError::Wiring(format!("the shim's folder: {error}"))),
+    }
+}
+
+/// The path of `eileen-shim` in the folder of the executable at `image`.
+fn shim_beside(image: &str) -> String {
+    let shim = format!("{SHIM}{}", std::env::consts::EXE_SUFFIX);
+    Path::new(image).with_file_name(shim).to_string_lossy().into_owned()
+}
+
+/// Knows of nothing Eileen sent any session, so the dispatcher refuses every call from a
+/// session Eileen started: the composition root's until the harness reports what it sent.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoOrigins;
+
+impl Origins for NoOrigins {
+    fn origin(&self, _session: WorkerSessionId) -> Option<CallOrigin> {
+        None
+    }
+}
+
+/// Reads no path: every answer is that no probe is available here, so the classifier reads
+/// every path as unknown. For an OS whose probe is not wired yet.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoProbe;
+
+/// What [`NoProbe`] answers.
+const NO_PROBE: PlatformError = PlatformError::Unavailable { what: "a path probe" };
+
+impl PathProbe for NoProbe {
+    fn full_path(&self, _path: &str) -> Result<String, PlatformError> {
+        Err(NO_PROBE)
+    }
+
+    fn final_path(&self, _path: &str, _deadline: Deadline) -> Result<FinalPath, PlatformError> {
+        Err(NO_PROBE)
+    }
+
+    fn link_names(&self, _path: &str, _deadline: Deadline) -> Result<Vec<String>, PlatformError> {
+        Err(NO_PROBE)
+    }
+
+    fn short_path(
+        &self,
+        _path: &str,
+        _deadline: Deadline,
+    ) -> Result<Option<String>, PlatformError> {
+        Err(NO_PROBE)
+    }
+
+    fn share(
+        &self,
+        _host: &str,
+        _share: &str,
+        _deadline: Deadline,
+    ) -> Result<ShareKind, PlatformError> {
+        Err(NO_PROBE)
+    }
+
+    fn shortcut_target(
+        &self,
+        _path: &str,
+        _deadline: Deadline,
+    ) -> Result<Option<String>, PlatformError> {
+        Err(NO_PROBE)
+    }
+
+    fn handler(
+        &self,
+        _extension: &str,
+        _deadline: Deadline,
+    ) -> Result<Option<FileHandler>, PlatformError> {
+        Err(NO_PROBE)
+    }
 }
 
 #[cfg(test)]

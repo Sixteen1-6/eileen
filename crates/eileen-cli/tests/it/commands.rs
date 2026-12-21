@@ -8,7 +8,7 @@ use clap::Parser as _;
 use eileen_cli::{Cli, run, wiring};
 use eileen_contracts::ids::SessionId;
 use eileen_core::{CoreConfig, LocalTime};
-use eileen_runtime::cli::{CliError, Root, RunArgs};
+use eileen_runtime::cli::{OWNER_PIPE, Root, RunArgs};
 use eileen_stdx::clock::{Clock, SystemClock};
 use eileen_supervisor::ipc::Jobs;
 use eileen_trace::Redactor;
@@ -147,8 +147,24 @@ fn an_unknown_command_is_refused() {
     assert!(Cli::try_parse_from(["eileen", "dance"]).is_err(), "no such command");
 }
 
-#[tokio::test]
-async fn eileen_run_wires_the_core_the_components_and_the_servers() {
+#[test]
+fn eileen_run_wires_the_core_and_brings_the_servers_their_parts() {
+    let args = RunArgs::default();
+    let wired = wiring::core(&args);
+    let names: Vec<&str> = wired.components.iter().map(|component| component.name()).collect();
+    let alone: Vec<&str> =
+        wiring::components(&args).iter().map(|component| component.name()).collect();
+    assert_eq!(names, alone);
+    if cfg!(not(windows)) {
+        assert_eq!(wired.config.local_time, LocalTime::default(), "UTC until WP10's zone reader");
+    }
+    assert_eq!(
+        wired.config.config,
+        CoreConfig::default().config,
+        "the defaults until settings load"
+    );
+
+    // The servers themselves are made by the runtime's tests, over pipes of their own.
     let redactor = Arc::new(Redactor::new());
     let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
     let jobs = Jobs::new();
@@ -159,31 +175,8 @@ async fn eileen_run_wires_the_core_the_components_and_the_servers() {
         clock: &clock,
         jobs: &jobs,
     };
-    let args = RunArgs::default();
-    let wired = match wiring::wire(&args, &root) {
-        Ok(wired) => wired,
-        // This OS has no pipes for Eileen, or a running Eileen holds the owner's pipe: the
-        // runtime's own tests make the servers with a pipe of their own.
-        Err(CliError::Wiring(why))
-            if !cfg!(any(windows, target_os = "linux")) || why.starts_with("the owner's") =>
-        {
-            return;
-        }
-        Err(error) => panic!("{error}"),
-    };
-    let names: Vec<&str> = wired.components.iter().map(|component| component.name()).collect();
-    let mut expected: Vec<&str> =
-        wiring::components(&args).iter().map(|component| component.name()).collect();
-    expected.extend(["loopback", "dispatcher"]);
-    assert_eq!(names, expected, "the components, then the servers");
-    if cfg!(not(windows)) {
-        assert_eq!(wired.config.local_time, LocalTime::default(), "UTC until WP10's zone reader");
-    }
-    assert_eq!(
-        wired.config.config,
-        CoreConfig::default().config,
-        "the defaults until settings load"
-    );
+    let parts = wiring::server_parts(&root);
+    assert_eq!(parts.owner_pipe, OWNER_PIPE, "one owner's pipe per machine");
 }
 
 #[test]
