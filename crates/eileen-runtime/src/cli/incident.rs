@@ -45,8 +45,10 @@ pub(super) fn show() -> Result<(), CliError> {
     .map_err(|e| CliError::IncidentOutput(e.kind()))
 }
 
-/// Eileen's data folder: `EILEEN_DATA_DIR`, else `%LOCALAPPDATA%\eileen`, else (off Windows)
-/// the XDG state folder's `eileen`.
+/// Eileen's data folder (BUILD.md 2.15): `EILEEN_DATA_DIR`, else `%LOCALAPPDATA%\eileen` on
+/// Windows, else (off Windows) `$XDG_DATA_HOME/eileen` when that variable is an absolute path,
+/// else `$HOME/.local/share/eileen` when `HOME` is one, as `eileen_shell_linux::default_data_dir`
+/// finds it.
 pub(super) fn data_dir(
     var: impl Fn(&'static str) -> Option<OsString>,
 ) -> Result<PathBuf, CliError> {
@@ -54,16 +56,18 @@ pub(super) fn data_dir(
     if let Some(dir) = set("EILEEN_DATA_DIR") {
         return Ok(dir);
     }
+    #[cfg(windows)]
     if let Some(local) = set("LOCALAPPDATA") {
         return Ok(local.join("eileen"));
     }
     #[cfg(not(windows))]
     {
-        if let Some(state) = set("XDG_STATE_HOME") {
-            return Ok(state.join("eileen"));
+        let absolute = |key| set(key).filter(|base| base.is_absolute());
+        if let Some(data) = absolute("XDG_DATA_HOME") {
+            return Ok(data.join("eileen"));
         }
-        if let Some(home) = set("HOME") {
-            return Ok(home.join(".local/state/eileen"));
+        if let Some(home) = absolute("HOME") {
+            return Ok(home.join(".local/share/eileen"));
         }
     }
     Err(CliError::NoDataDir)
