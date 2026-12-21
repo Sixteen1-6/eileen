@@ -264,7 +264,8 @@ impl Connection {
         }
     }
 
-    /// The next frame and its bytes, a descriptor refused by [`packet::descriptor`] included.
+    /// The next frame and its bytes, or why its descriptor is refused ([`packet::descriptor`]):
+    /// a refused frame's bytes are never read, so the connection ends with it.
     async fn next_frame(
         &mut self,
         what: &'static str,
