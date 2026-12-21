@@ -9,15 +9,14 @@
 
 use std::ffi::OsString;
 use std::io::{self, Write as _};
-use std::net::SocketAddrV4;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 
 use rustix::fs::{AtFlags, Mode, OFlags};
 
-use super::{Moment, denied, os, started};
+use super::{Leader, Moment, lineage, os, started};
 use crate::ffi::{self, Kin};
-use crate::ipc::{IpcError, Jobs, PeerFacts};
+use crate::ipc::{IpcError, JobKey, Jobs, PeerFacts};
 
 /// A process, pinned.
 #[derive(Debug)]
@@ -80,19 +79,20 @@ impl Peer {
         Ok(if named { path.into_string().ok() } else { None })
     }
 
-    /// Refused: which job a process is in is not read yet.
-    pub(in crate::ipc) fn facts(&self, _jobs: &Jobs) -> Result<PeerFacts, IpcError> {
-        self.still()?;
-        Err(denied("facts", "whether the process is in one of Eileen's jobs is not read yet"))
+    /// Its image and the key of the registry's job it descends from. The registry is read
+    /// before the process's parents, so a child that enters meanwhile is unknown, not outside.
+    pub(in crate::ipc) fn facts(&self, jobs: &Jobs) -> Result<PeerFacts, IpcError> {
+        let image = self.image()?;
+        let entries: Vec<(Option<JobKey>, Leader)> = jobs.snapshot();
+        let leaders: Vec<Leader> = entries.iter().map(|&(_key, leader)| leader).collect();
+        let found = lineage::leader_of(self.pid, self.kin, &leaders)?;
+        let jobs = entries.into_iter().filter(|&(_key, leader)| Some(leader) == found);
+        Ok(PeerFacts {
+            image,
+            jobs: jobs.filter_map(|(key, _leader)| key).collect(),
+            in_any_job: found.is_some(),
+        })
     }
-}
-
-/// Refused: whose a loopback connection is is not read yet.
-pub(in crate::ipc) fn tcp_client_pid(
-    _local: SocketAddrV4,
-    _peer: SocketAddrV4,
-) -> Result<Option<u32>, IpcError> {
-    Err(denied("tcp_client_pid", "whose the connection is is not read yet"))
 }
 
 /// Writes `bytes` to a new file of mode 0600 beside `path`, synced, and renames it over `path`.

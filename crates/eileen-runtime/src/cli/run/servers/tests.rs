@@ -8,6 +8,9 @@ use eileen_platform::FakePathProbe;
 
 use super::{NoOrigins, ServerParts};
 
+#[cfg(target_os = "macos")]
+mod callers;
+
 /// The parts of a run, with an owner's pipe of the test's own.
 fn parts(owner_pipe: &str) -> ServerParts {
     ServerParts {

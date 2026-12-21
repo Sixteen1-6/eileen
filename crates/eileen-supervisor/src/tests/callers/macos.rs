@@ -2,10 +2,12 @@
 //! run again as a helper. Every wait has a bound, and nothing sleeps.
 
 use std::fs;
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 
+use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::time::timeout;
 
@@ -15,17 +17,21 @@ use super::super::{
 };
 use crate::ipc::{
     IpcError, Moment, Peer, PipeConn, PipeServer, ServerFacts, file_grants_only_user,
-    write_user_only,
+    tcp_client_pid, write_user_only,
 };
 use crate::{ChildSpec, spawn};
 
 /// The name the helper that runs another program connects to, in its test's folder.
 const NAME: &str = "eileen-test";
 
+/// The loopback client's variable for the port.
+const PORT_ENV: &str = "EILEEN_SV_PORT";
+
 /// The helpers only these tests use.
 pub(in crate::tests) fn helper_entry(mode: &str, dir: &Path) {
     match mode {
         "peer-execs" => connect_then_run_another_program(dir),
+        "tcp-client-macos" => tcp_client(),
         // Runs until it is killed, once it has said that it does.
         "peer-waits" => {
             say_ready("waiting");
@@ -44,6 +50,19 @@ fn connect_then_run_another_program(dir: &Path) {
         let mut cat = crate::child::base_command(&ChildSpec::new("test.cat", "/bin/cat"));
         panic!("cat did not start: {}", cat.exec());
     });
+}
+
+/// Connects to the loopback port its environment names, says its own end, and waits for the
+/// test to close the connection.
+fn tcp_client() {
+    use std::io::Read as _;
+
+    let port: u16 = std::env::var(PORT_ENV).unwrap().parse().unwrap();
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    stream.set_read_timeout(Some(EXITS_WITHIN)).unwrap();
+    say_ready(&stream.local_addr().unwrap().to_string());
+    let mut rest = Vec::new();
+    let _closed = stream.read_to_end(&mut rest);
 }
 
 /// When process `pid` started, as a file time.
@@ -212,4 +231,101 @@ fn a_path_with_no_folder_is_refused() {
         let refused = write_user_only(Path::new(path), b"x");
         assert!(matches!(refused, Err(IpcError::Os { .. })), "{path}: {refused:?}");
     }
+}
+
+/// The IPv4 address of a loopback socket.
+fn v4(address: SocketAddr) -> SocketAddrV4 {
+    let SocketAddr::V4(address) = address else { panic!("{address} is not IPv4") };
+    address
+}
+
+/// A listener on a loopback port, with its own end.
+fn listener() -> (TcpListener, SocketAddrV4) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let local = v4(listener.local_addr().unwrap());
+    (listener, local)
+}
+
+#[test]
+fn the_owner_of_a_loopback_connection_is_named() {
+    let dir = TempDir::new("tcp-owner");
+    let (listener, local) = listener();
+    current_thread().block_on(async {
+        let spec = helper("tcp-client-macos", &dir.0).envs([(PORT_ENV, local.port().to_string())]);
+        let mut child = spawn(&spec).unwrap();
+        let (end, _lines) = timeout(EXITS_WITHIN, read_ready(&mut child)).await.unwrap();
+        // The client said that it is connected, so this does not wait.
+        let (stream, peer) = listener.accept().unwrap();
+        assert_eq!(end, peer.to_string(), "the client's end is the one accepted");
+        assert_eq!(
+            tcp_client_pid(local, v4(peer)).unwrap(),
+            child.id(),
+            "the client end is the helper's, not this process's server end"
+        );
+        assert_eq!(
+            tcp_client_pid(v4(peer), local).unwrap(),
+            Some(std::process::id()),
+            "which is named when asked from the other side"
+        );
+        drop(stream);
+        let status = timeout(EXITS_WITHIN, child.wait()).await.unwrap().unwrap();
+        assert!(status.success(), "the helper saw the close and left: {status:?}");
+        assert_eq!(tcp_client_pid(local, v4(peer)).unwrap(), None, "nobody holds it any more");
+    });
+}
+
+/// Either of two processes that hold the client's end may have sent what the server read.
+#[test]
+fn a_loopback_client_two_processes_hold_is_not_named() {
+    let dir = TempDir::new("tcp-shared");
+    let _hold = hold_block(&dir.0);
+    let (listener, local) = listener();
+    let client = TcpStream::connect(local).unwrap();
+    let (_server_end, peer) = listener.accept().unwrap();
+    assert_eq!(tcp_client_pid(local, v4(peer)).unwrap(), Some(std::process::id()));
+    let again = client.try_clone().unwrap();
+    let named = tcp_client_pid(local, v4(peer)).unwrap();
+    assert_eq!(named, Some(std::process::id()), "two descriptors of one process are one holder");
+    // The helper's stdin is a copy of the client's socket.
+    let mut child = crate::child::base_command(&helper("block", &dir.0))
+        .stdin(std::os::fd::OwnedFd::from(again))
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let shared = tcp_client_pid(local, v4(peer));
+    child.kill().unwrap();
+    let _status = child.wait().unwrap();
+    assert_eq!(shared.unwrap(), None, "a socket two processes hold");
+    let named = tcp_client_pid(local, v4(peer)).unwrap();
+    assert_eq!(named, Some(std::process::id()), "and one again");
+}
+
+#[test]
+fn a_dual_stack_client_is_named_and_a_listener_is_no_client() {
+    let (listener, local) = listener();
+    let client = TcpStream::connect((Ipv4Addr::LOCALHOST.to_ipv6_mapped(), local.port())).unwrap();
+    let (_server_end, peer) = listener.accept().unwrap();
+    assert!(client.local_addr().unwrap().is_ipv6(), "the client's socket is IPv6");
+    assert_eq!(
+        tcp_client_pid(local, v4(peer)).unwrap(),
+        Some(std::process::id()),
+        "an IPv6 client that connected through ::ffff:127.0.0.1 is named"
+    );
+    let (_other, listening) = self::listener();
+    assert_eq!(tcp_client_pid(local, listening).unwrap(), None, "a listener is no client");
+}
+
+/// The kernel cuts a list short without saying so, so a long one is read again: a client
+/// behind more descriptors than the first read holds is still found.
+#[test]
+fn a_client_behind_many_descriptors_is_named() {
+    let limit = getrlimit(Resource::Nofile);
+    let many = Rlimit { current: Some(4096), maximum: limit.maximum };
+    setrlimit(Resource::Nofile, many).unwrap();
+    let files: Vec<_> = (0..2000).map(|_| fs::File::open("/dev/null").unwrap()).collect();
+    let (listener, local) = listener();
+    let _client = TcpStream::connect(local).unwrap();
+    let (_server_end, peer) = listener.accept().unwrap();
+    assert_eq!(tcp_client_pid(local, v4(peer)).unwrap(), Some(std::process::id()));
+    drop(files);
 }

@@ -1,7 +1,8 @@
 //! The `ipc` types on macOS (MACOS.md section 5). The pipes are a stream Unix socket in
 //! `eileen/` in the user's own cache folder, over tokio's `UnixListener` and `UnixStream`, with
 //! the folder and the socket made through rustix's safe calls; the caller checks are in
-//! `callers`. The few calls neither covers are in the crate's `ffi` module.
+//! `callers`, with which job a process is in in `lineage` and whose a loopback connection is in
+//! `tcp`. The few calls neither covers are in the crate's `ffi` module.
 //!
 //! The folder is `confstr`'s `_CS_DARWIN_USER_CACHE_DIR`, which macOS makes for each user with
 //! mode 0700 and never cleans while the user is signed in, as it does the temporary folder
@@ -51,10 +52,14 @@ use super::{Connection, IpcError, Moment, pipe_path};
 use crate::ffi;
 
 mod callers;
+mod lineage;
+mod tcp;
 
 #[cfg(test)]
 pub(super) use callers::file_grants_only_user;
-pub(super) use callers::{Peer, tcp_client_pid, write_user_only};
+pub(super) use callers::{Peer, write_user_only};
+pub(crate) use lineage::Leader;
+pub(super) use tcp::tcp_client_pid;
 
 /// The folder in the user's cache folder that holds Eileen's sockets.
 const FOLDER: &str = "eileen";

@@ -1,5 +1,6 @@
 //! Tests of each child's own Job Object and the registry it enters (decision D86); on Linux, in
-//! `linux`, of the session each child leads in its place. The helpers are this test binary run
+//! `linux`, of the session each child leads in its place, and on macOS, in `macos`, of what
+//! descends from each child. The helpers are this test binary run
 //! again; a helper that must stay alive blocks on `block.lock`, which the test holds. Every
 //! wait has a bound, and nothing sleeps.
 
@@ -40,7 +41,7 @@ fn the_registry_prints_none_of_its_entries() {
     });
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 #[test]
 fn a_dropped_child_leaves_the_registry_and_a_restarted_key_holds_both() {
     let dir = TempDir::new("registry");
@@ -70,6 +71,8 @@ fn a_dropped_child_leaves_the_registry_and_a_restarted_key_holds_both() {
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+pub(super) mod macos;
 
 #[cfg(windows)]
 pub(super) mod win {

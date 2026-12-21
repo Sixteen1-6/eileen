@@ -28,9 +28,11 @@
 //! On macOS the folder is checked as on Linux, its access control list too, and each socket is
 //! reached through the folder's inode, so the folder checked is the one used. The process at the
 //! other end is pinned by the version of its id that the kernel put in the socket's audit token,
-//! so one that ends or runs another program after it connected is refused. Which job a process
-//! is in is not read yet: [`Peer::facts`] and [`tcp_client_pid`] answer an error there, and
-//! every caller is refused.
+//! so one that ends or runs another program after it connected is refused. A child's job is the
+//! child and all that descends from it by living parents, each link shown by numbers the kernel
+//! never gives twice. A process that cannot be shown to be in a job or outside every one is an
+//! error, so it is refused wherever it calls (`macos/lineage.rs`, which also says what a
+//! descendant could still do).
 //!
 //! # Invariants
 //!
@@ -97,7 +99,16 @@
 //!   only while the path holds the file it runs
 //!   (`tests::callers::macos::an_image_removed_or_replaced_since_the_start_is_not_named`); and a
 //!   token file is replaced whole by one of mode 0600 with no access control list
-//!   (`tests::callers::macos::a_token_file_is_replaced_by_one_only_the_user_can_open`).
+//!   (`tests::callers::macos::a_token_file_is_replaced_by_one_only_the_user_can_open`). A
+//!   loopback connection's owner is named only when one process holds its socket
+//!   (`tests::callers::macos::the_owner_of_a_loopback_connection_is_named`,
+//!   `tests::callers::macos::a_loopback_client_two_processes_hold_is_not_named`).
+//! - On macOS a process is in a job while its living parents lead to the job's child, whatever
+//!   session or group it is in, and one that has cut that chain is unknown, not outside
+//!   (`tests::jobs::macos::a_caller_check_finds_a_child_in_its_own_job_alone`,
+//!   `tests::jobs::macos::a_descendant_cannot_leave_its_job_unseen`,
+//!   `tests::jobs::macos::what_a_reaped_child_left_behind_is_unknown`, and the tests of
+//!   `ipc::macos::lineage`).
 //! - On an OS other than Windows, Linux and macOS every caller check and every pipe call answers
 //!   [`IpcError::Unsupported`]
 //!   (`tests::callers::every_caller_check_answers_unsupported_off_windows_and_linux`,
@@ -145,6 +156,11 @@
 //!   lets a child use its connection is taken for that child. A client that runs another program
 //!   between its connect and the accept is taken for that program, which is no more than it could
 //!   have started.
+//! - On macOS a background process whose parent has exited is refused as a caller, in a job or
+//!   not, unless it is of another app than Eileen; Windows accepts it in its job. Before macOS
+//!   15.4 the kernel does not record what shows a parent, so only a job's own child is in it.
+//! - On macOS [`tcp_client_pid`] reads the open files of every process of the user's, about 2 ms
+//!   for 900 processes: call it off the runtime's workers.
 //! - On macOS no call opens a socket that closes on exec at once, so a child another thread starts
 //!   in the instant between can inherit a copy of a connection just accepted.
 //! - The module logs nothing. Its errors go to the caller, which logs them and raises the
@@ -554,7 +570,9 @@ impl Peer {
     /// Its image, the keys of the registry's jobs it is in, and whether it is in any of them
     /// (`IsProcessInJob` against each job `jobs` holds now). On Linux a job is the session its
     /// child leads: the process is in it when its session is the child's and the child is not
-    /// yet reaped, since a reaped child's number can lead a new session.
+    /// yet reaped, since a reaped child's number can lead a new session. On macOS a job is its
+    /// child and what descends from it, and a process that can be shown neither in a job nor
+    /// outside every one is [`IpcError::Os`] (`proc_pidinfo`).
     #[cfg_attr(
         not(any(windows, target_os = "linux", target_os = "macos")),
         expect(
@@ -578,6 +596,9 @@ impl Peer {
 /// more than one process holds it, as one does after a `fork`. The walk counts only processes
 /// whose descriptors it can read: a holder that is not dumpable is not counted, so with one
 /// beside it the other holder is named alone.
+///
+/// On macOS it reads the sockets of every process of the user's, and answers `None` in the same
+/// cases; a holder of another user's is not counted.
 #[cfg_attr(
     not(any(windows, target_os = "linux", target_os = "macos")),
     expect(clippy::missing_const_for_fn, reason = "it could be const only where it is not built")

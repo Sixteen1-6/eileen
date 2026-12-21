@@ -200,7 +200,14 @@ fn helper_entry() {
         #[cfg(target_os = "macos")]
         name @ ("pipe-client" | "pipe-out-of-fds") => ipc::macos::helper_entry(name, &dir),
         #[cfg(target_os = "macos")]
-        name @ ("peer-execs" | "peer-waits") => callers::macos::helper_entry(name, &dir),
+        name @ ("peer-execs" | "peer-waits" | "tcp-client-macos") => {
+            callers::macos::helper_entry(name, &dir);
+        }
+        // And its registry's: a job's child with descendants that leave its session or its tree.
+        #[cfg(target_os = "macos")]
+        name @ ("job-parent" | "job-leaves" | "job-orphans" | "job-execs") => {
+            jobs::macos::helper_entry(name, &dir);
+        }
         other => panic!("unknown helper {other}"),
     }
 }

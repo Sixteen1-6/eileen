@@ -141,8 +141,7 @@ pub enum CallerUnknown {
 }
 
 /// The OS's answer, through `eileen_supervisor::ipc`: the connection's owner opened once and
-/// checked against the registry's jobs. Off Windows every check is `Unsupported`, so no hook is
-/// taken there until WP10.
+/// checked against the registry's jobs. Where a check is `Unsupported` no hook is taken.
 #[derive(Debug, Clone)]
 pub struct OsCallers(pub Jobs);
 

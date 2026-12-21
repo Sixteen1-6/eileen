@@ -29,7 +29,10 @@
 //! the child leads its own process group, which is killed when the [`Child`] drops and on
 //! [`Child::start_kill`] while the child is unreaped. Once [`Child::wait`] or
 //! [`Child::try_wait`] has seen it exit, nothing signals its id or group again, since the id is
-//! free for reuse once the group is empty, and what is left of the group runs on.
+//! free for reuse once the group is empty, and what is left of the group runs on. On macOS the
+//! child also enters its [`Jobs`] registry by the unique number the kernel gave it, which finds
+//! its descendants in a caller check even when they have left the group; nothing kills those yet
+//! (docs/MACOS.md section 5).
 //!
 //! Stdout carries the protocol; stderr carries logs, which [`spawn`] forwards into
 //! `child.stderr` events from the start, on every OS, so no caller can leave the pipe
@@ -238,7 +241,8 @@ pub struct Child {
     /// job's last handle, which kills what is left in it.
     #[cfg(windows)]
     job: job::ChildJob,
-    /// The child's place in the registry where the OS has no Job Objects: on Linux its session.
+    /// The child's place in the registry where the OS has no Job Objects: on Linux its session,
+    /// on macOS its unique number.
     #[cfg(not(windows))]
     _entry: Option<crate::ipc::JobEntry>,
 }
@@ -300,7 +304,11 @@ pub fn spawn(spec: &ChildSpec) -> Result<Child, SupervisorError> {
     let mut inner = inner;
     #[cfg(target_os = "linux")]
     let entry = crate::linux::enter(spec, inner.as_mut()).map_err(error)?;
-    #[cfg(all(unix, not(target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    let mut inner = inner;
+    #[cfg(target_os = "macos")]
+    let entry = enter(spec, inner.as_mut()).map_err(error)?;
+    #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
     let entry = spec.jobs.as_ref().map(|jobs| jobs.enter(spec.job_key));
     let mut child = Child {
         name: spec.name,
@@ -319,6 +327,26 @@ pub fn spawn(spec: &ChildSpec) -> Result<Child, SupervisorError> {
         child.stderr_forwarding = child.start_forwarding().map_err(error)?;
     }
     Ok(child)
+}
+
+/// Enters `inner`, just spawned and not yet reaped, in `spec`'s registry when it names one, as
+/// the leader of its job. The child already runs, so what it starts before it is entered is
+/// unknown to a caller check, not outside. When the kernel does not say which process it is,
+/// its group is killed.
+#[cfg(target_os = "macos")]
+fn enter(
+    spec: &ChildSpec,
+    inner: &mut dyn ChildWrapper,
+) -> io::Result<Option<crate::ipc::JobEntry>> {
+    let Some(jobs) = &spec.jobs else { return Ok(None) };
+    let id = inner.id().ok_or_else(|| io::Error::other("the child was reaped at once"));
+    match id.and_then(crate::ipc::macos::Leader::of) {
+        Ok(leader) => Ok(Some(jobs.enter(spec.job_key, leader))),
+        Err(error) => {
+            let _ignored = inner.start_kill();
+            Err(error)
+        }
+    }
 }
 
 /// An error unless a tokio runtime is entered here: without one, tokio's spawn of the

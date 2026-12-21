@@ -42,7 +42,7 @@
 //!
 //! - Called by `eileen-runtime`, `eileen-harness`, `eileen-scenarios`, the sidecars.
 //! - May depend on `eileen-contracts` (job keys), `eileen-rt`, `eileen-stdx`, `eileen-trace`,
-//!   `process-wrap`, `thiserror`, `tokio` (`net`), `tracing`; `windows`; `rustix` on Linux and macOS.
+//!   `process-wrap`, `thiserror`, `tokio` (`net`), `tracing`; `windows`; `rustix` on Linux, macOS.
 //! - Wire types: none; the protocols on the pipes belong to their crates.
 //!
 //! # Testing
@@ -89,7 +89,7 @@ mod ffi;
 #[path = "ffi/linux.rs"]
 mod ffi;
 #[cfg(target_os = "macos")]
-#[expect(unsafe_code, reason = "the libSystem calls that say which process is at a pipe's end")]
+#[expect(unsafe_code, reason = "the libSystem calls that say who is at a connection's end")]
 #[path = "ffi/macos.rs"]
 mod ffi;
 #[cfg(target_os = "linux")]

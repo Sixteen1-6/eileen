@@ -110,18 +110,56 @@ steps. The first is the sockets and the process at the other end:
 - **Token files** are written whole with mode 0600 and an emptied access list, since a new file
   takes the entries its folder marks as inherited.
 
-Which job a caller is in, and whose a loopback connection is, come with the second step. Until
-then each answers an error, so on macOS the dispatcher and the hook endpoint are served and
-refuse every caller.
+The second step is which job a caller is in (`ipc/macos/lineage.rs`) and whose a loopback
+connection is (`ipc/macos/tcp.rs`):
+
+- **A job is a child and what descends from it.** The kernel numbers each process once and never
+  again, and each process keeps its parent's number and the version its parent's id had at the
+  fork. A link counts only when both match a living process, so an id taken over by another
+  process never passes for the parent. A caller whose chain reaches a registered child is in that
+  child's job.
+- **Outside must be shown too.** A caller is outside when it, or a process its chain reaches, is
+  older than the core, or when it is in another coalition than the core: launchd starts each app
+  in its own, and only launchd and programs Apple entitles can start one in another. Everything
+  else is unknown, and refused in every row of the
+  [caller table](../MACOS.md#6-testing-on-macos).
+- **Measured** on 27.2.1 (26B8132, arm64) over 1203 processes: 1196 chains reached launchd whole,
+  the longest of 8 links, and the 7 broken ones were crash reporters that orphan themselves. A
+  child changed its session, its process group and its responsible process at will, so none of
+  those can name a job. The audit session is the whole login's, and a coalition of its own takes
+  Apple's entitlement.
+- **What a descendant can still do.** Alone, it can only become unknown, by orphaning itself. It
+  can ask a program outside the job to start something for it: launchd (`launchctl`, `open`), a
+  terminal, a `tmux` or `ssh` server already running. What that starts is outside. Job Objects
+  have the same limit with the Task Scheduler and WMI.
+- **What it costs.** A background process whose parent has exited is refused where Windows
+  accepts it, and before macOS 15.4 the kernel does not record the parent's version, so there
+  only a registered child itself is in its job and a session's shim is refused.
+- **Left by a crash.** A server that is killed leaves its socket and lock file, both empty. The
+  next server of that name replaces them, but a session's name never comes back, so they add up
+  in the cache folder. A sweep at the start of a run, taking each name's lock first, is still to
+  be written.
+- **Loopback.** macOS names no owner for an address, so the sockets of every process of the
+  user's are read, 2 ms over 877 processes. Two holders of one connection name nobody.
+- **The watchdog of [MACOS.md section 5](../MACOS.md#5-processes-ipc-and-security-on-macos)** is
+  not built, and nothing here stands in its way. It kills by process group, whose id the core
+  knows from the same spawn that enters the registry. The numbers can also tell it that an id
+  still is the child it was given, and find a descendant that left the group while its parents
+  live. An orphan that left the group stays the open case of invariant 8.
+
+The test `each_server_takes_a_caller_only_from_its_own_place` runs the caller table over the real
+dispatcher sockets and the hook endpoint, with real processes in each place.
 
 Prior art, all read in code: Tailscale's `safesocket` (3b4da244) and `peercred` (35a0c7bd),
 Watchman's listener (3549ded8), Chromium's named channel and process requirement (af0fe44f), VS
-Code's `ipc.net.ts` (7c72ad73), Zed (424843ec) and XNU itself (xnu-12377.121.6, ac9718fb).
-Taken: the audit token in place of the process id alone (Chromium), the connect that tells a
-stale socket (Tailscale). Better here: the lock closes the race Tailscale's own comment
-admits, the token's version is kept with the connection rather than read when the check runs, the
-folder is checked and then used by its inode, and nothing is unlinked unchecked as Watchman and
-Chromium do.
+Code's `ipc.net.ts` (7c72ad73), Zed (424843ec), Santa's process tree (5d9cfbfb) and XNU itself
+(xnu-12377.121.6, ac9718fb). Taken: the audit token in place of the process id alone (Chromium,
+Santa), the connect that tells a stale socket (Tailscale), the chain of parents (Santa). Better
+here: a link is proven by numbers that are never reused and by the version the parent had at the
+fork, where Santa's first scan trusts the parent id and so reads an orphan as launchd's child;
+the lock closes the race Tailscale's own comment admits, the token's version is kept with the
+connection rather than read when the check runs, the folder is checked and then used by its
+inode, and nothing is unlinked unchecked as Watchman and Chromium do.
 
 ## Surprises
 

@@ -197,7 +197,13 @@ against the [caller rules](BUILD.md#212-permission-tiers-and-security).
   to session tools and non-gating notifications.
 
 Refuse a call if membership or its absence cannot be verified. A token, user ID or
-process group alone proves too little.
+process group alone proves too little. A job here is the child the supervisor started and
+every process whose living parents lead to it, each link shown by the kernel's unique
+process numbers and id versions. A child can change its session, group and responsible
+process, so none of those is used. The
+[module](../crates/eileen-supervisor/src/ipc/macos/lineage.rs) says what a descendant can
+still do. macOS records the parent's id version from 15.4, so on 15.0 to 15.3 a session's
+shim cannot be placed and is refused.
 
 Every cross-process wait has a deadline, including startup, permission checks, file
 access on mounted homes, shutdown and reaping. Use bounded queues. Set the

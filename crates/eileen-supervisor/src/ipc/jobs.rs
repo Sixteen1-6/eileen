@@ -1,6 +1,8 @@
 //! The registry of the Job Objects [`crate::spawn`] made, and the facts a caller check reads
 //! from it (BUILD.md section 3.1, decision D86). On Linux a child's job is the session it leads
-//! (LINUX.md section 5): its entry holds the session's id and a pidfd of the child.
+//! (LINUX.md section 5): its entry holds the session's id and a pidfd of the child. On macOS it
+//! is the child and every process that descends from it by living parents (MACOS.md section 5):
+//! its entry holds the child's unique number.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -25,7 +27,9 @@ pub struct PeerFacts {
     /// replaced since it started.
     pub image: Option<String>,
     /// The keys of the registry's jobs it is in, in key order, each once. On Linux a job is
-    /// its child's session, which a member can leave with `setsid`, though none can join one.
+    /// its child's session, which a member can leave with `setsid`, though none can join one. On
+    /// macOS a job is its child and what descends from it, which a member cannot leave alone; one
+    /// whose parent has exited is in none that can be shown, so its facts are an error.
     pub jobs: Vec<JobKey>,
     /// Whether it is in any job the registry holds, keyed or not.
     pub in_any_job: bool,
@@ -39,6 +43,8 @@ struct Entry {
     job: Arc<std::os::windows::io::OwnedHandle>,
     #[cfg(target_os = "linux")]
     leader: Arc<Leader>,
+    #[cfg(target_os = "macos")]
+    leader: super::macos::Leader,
 }
 
 /// A Linux child's job: the session it leads, whose id is the child's own process id, and a
@@ -137,13 +143,14 @@ impl Jobs {
     }
 
     /// Enters a child's `job` under `key`, until the returned entry drops: on Linux its
-    /// session's `leader`. Where the OS has neither, the entry holds only the key, so the
-    /// counts still follow the children.
+    /// session's `leader`, on macOS the `leader` its descendants have in common. Where the OS has
+    /// none of these, the entry holds only the key, so the counts still follow the children.
     pub(crate) fn enter(
         &self,
         key: Option<JobKey>,
         #[cfg(windows)] job: Arc<std::os::windows::io::OwnedHandle>,
         #[cfg(target_os = "linux")] leader: Leader,
+        #[cfg(target_os = "macos")] leader: super::macos::Leader,
     ) -> JobEntry {
         let entry = Entry {
             key,
@@ -151,6 +158,8 @@ impl Jobs {
             job,
             #[cfg(target_os = "linux")]
             leader: Arc::new(leader),
+            #[cfg(target_os = "macos")]
+            leader,
         };
         let id = {
             let mut inner = self.lock();
@@ -172,6 +181,12 @@ impl Jobs {
     #[cfg(target_os = "linux")]
     pub(crate) fn snapshot(&self) -> Vec<(Option<JobKey>, Arc<Leader>)> {
         self.lock().entries.values().map(|e| (e.key, Arc::clone(&e.leader))).collect()
+    }
+
+    /// Each entry's key and leader.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn snapshot(&self) -> Vec<(Option<JobKey>, super::macos::Leader)> {
+        self.lock().entries.values().map(|e| (e.key, e.leader)).collect()
     }
 }
 
