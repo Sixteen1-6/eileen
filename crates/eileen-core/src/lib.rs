@@ -13,7 +13,8 @@
 //!   and cancelled by name or pronoun, and app tasks that track an app's render with its
 //!   progress), mute, the completion announcement, the speech process's life (`life`: started
 //!   on the first step, hang-dumped, killed and restarted with a bounded backoff when it stops
-//!   answering), deep answers and the HUD's microphone state, reply line, hint and panel
+//!   answering) and the primary brain process's (restarted after an exit with the same
+//!   backoff), deep answers and the HUD's microphone state, reply line, hint and panel
 //!   (`hud`). Later: the rest of section 6.3's list, turns heard late first (`wp1/speech-late`).
 //! - [`turn`]: the pure, cloneable turn-taking machine `Core::step` delegates to.
 //! - [`lifecycle`]: the job registry `Core::step` keeps, pure and cloneable: the job states and
@@ -48,7 +49,8 @@
 //!   600 ms of the pause (invariant 2); the brain is told exactly the heard prefix (invariant 3).
 //! - Mute and calls silence speech and earcons (invariant 9). During a call only speech that
 //!   begins with the name is addressed, and its transcript stays off the bus. Replies go to
-//!   the HUD during calls, on mute and when speech is down.
+//!   the HUD during calls, on mute and when speech is down. The Markdown after a reply's
+//!   `---hud---` line is never spoken: it goes to the HUD's panel a whole line at a time.
 //! - A deep answer goes to the HUD's panel and replaces its turn's fast reply when no clause of
 //!   that reply has arrived. It is spoken at most once, as up to two sentences at arrival, and
 //!   only when the conversation is quiet, speech is available and the topic has not moved;
@@ -261,6 +263,10 @@ enum TimerKind {
     WorkerHooks,
     /// The speech process: its load deadline, its heartbeat check, or its restart.
     Speech,
+    /// The primary brain's restart after it exited.
+    Brain,
+    /// The reply's screen lines held back by the panel's limit of ten changes a second.
+    Panel,
 }
 
 /// The core's timers.
@@ -578,7 +584,9 @@ impl Core {
                 self.apply(cx, out);
             }
             VoiceEvent::ClauseReady { speak, clause, samples, .. } => {
-                self.turns.clause_ready(speak, clause, samples);
+                let mut out = Vec::new();
+                self.turns.clause_ready(speak, clause, samples, &mut out);
+                self.apply(cx, out);
             }
             VoiceEvent::SpeakDone { speak } => {
                 let mut out = Vec::new();
@@ -647,6 +655,8 @@ impl Core {
             }
             Some(TimerKind::Window) => self.window_deadline(cx),
             Some(TimerKind::Speech) => self.speech_timer(cx),
+            Some(TimerKind::Brain) => self.brain_timer(cx),
+            Some(TimerKind::Panel) => self.show_screen(cx, false),
             Some(TimerKind::Announce | TimerKind::WorkerHooks) | None => {}
         }
     }

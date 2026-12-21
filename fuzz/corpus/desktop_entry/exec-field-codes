@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Field Tool
+Icon=field-tool
+Path=/opt/field
+Exec="/opt/My \\$App/run" --name %c %i --file=%f %k 100%% %U @@u %u @@ %d "a \\"quoted\\" one"
+Terminal=false

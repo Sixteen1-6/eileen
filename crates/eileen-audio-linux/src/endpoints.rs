@@ -18,16 +18,21 @@
 //! bridge call starts a promoter task on the bridge's thread and waits for its answer within the
 //! settings' deadline; past it, the bridge cancels only that wait, never the task, since a
 //! promotion cut short could leave a thread real-time with no ticket to revert it. Once promoted,
-//! the task answers with a channel and waits. When the ticket drops, or at once when no ask can
-//! come (the call had given up, its answer arrived too late, or the ticket's ask was dropped
-//! unsent), the task reverts the thread with [`RealtimeKit::revert`], to the nice level read
-//! before, floored at `MinNiceLevel` ([`Promoted::restore`]), unless the promotion changed nothing
-//! ([`Promotion::reverts`]). A request whose system-bus connection failed is reverted over the
-//! bridge's next one: the promoter waits for zbus to mark the failed connection closed, which the
-//! socket's reader does only once it has failed the calls pending on it and handed the error to the
-//! connection's streams, so that `Buses::system` connects again. On the bridge's one thread the
-//! promoter runs between the two when a stream on the connection is full: the socket's reader then
-//! waits for that stream's consumer.
+//! the task reads the policy a grant left the thread on, which rtkit reports nowhere (`SCHED_FIFO`
+//! from a rtkit-daemon started with `--scheduling-policy=FIFO`), answers with a channel and waits.
+//! When the ticket drops, or at once when no ask can come (the call had given up, its answer
+//! arrived too late, or the ticket's ask was dropped unsent), the task reverts the thread with
+//! [`RealtimeKit::revert`], to the nice level read before, floored at `MinNiceLevel`
+//! ([`Promoted::restore`]), unless the promotion changed nothing ([`Promotion::reverts`]). Just
+//! before, it reads the thread's policy and nice level again, on the bridge's thread, as it read
+//! the policy after a grant, since these are reads of this process's own task that nothing holds
+//! (`thread.rs`'s doc says why), and leaves a thread that something else changed since as it is
+//! ([`Promotion::changed`], [`RealtimeKit::leave`]). A request whose system-bus connection failed
+//! is reverted over the bridge's next one: the promoter waits for zbus to mark the failed
+//! connection closed, which the socket's reader does only once it has failed the calls pending on
+//! it and handed the error to the connection's streams, so that `Buses::system` connects again. On
+//! the bridge's one thread the promoter runs between the two when a stream on the connection is
+//! full: the socket's reader then waits for that stream's consumer.
 //!
 //! Dropping the ticket asks the task to revert and waits at most [`REVERT_WAIT`] for it; past
 //! that, the task finishes on its own. The ticket keeps a handle to the bridge, so a registration
@@ -38,6 +43,8 @@
 //! ticket is not `Send`, and registering a thread that rtkit would be asked about is refused on the
 //! bridge's own thread, so no ticket that reverts is ever dropped there.
 
+use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 use eileen_dbus_linux::{Bridge, Buses, DEFAULT_DEADLINE, METHOD_TIMEOUT};
@@ -70,9 +77,35 @@ type Reverted = oneshot::Sender<Result<(), DbusError>>;
 type Revert = oneshot::Sender<Reverted>;
 /// What the promoter task answers the registration.
 type Answer = Result<(Promotion, Revert), PlatformError>;
-/// How a registration reads its thread's policy: [`ThreadId::scheduling`], unless a test sets
-/// another ([`LinuxAudioEndpoints::reading_scheduling_with`]).
-type ReadScheduling = fn(ThreadId) -> Result<Scheduling, PlatformError>;
+/// A read of a thread's policy or nice level.
+type Read<T> = Arc<dyn Fn(ThreadId) -> Result<T, PlatformError> + Send + Sync>;
+
+/// How a registration, and the revert of what it got, read the thread: its policy with
+/// [`ThreadId::scheduling`] and its nice level with [`ThreadId::nice`], unless a test sets others
+/// ([`LinuxAudioEndpoints::reading_scheduling_with`], [`LinuxAudioEndpoints::reading_nice_with`]).
+#[derive(Clone)]
+struct Reads {
+    scheduling: Read<Scheduling>,
+    nice: Read<i32>,
+}
+
+impl Reads {
+    /// The live reads, from procfs and `getpriority`.
+    fn live() -> Self {
+        Self { scheduling: Arc::new(ThreadId::scheduling), nice: Arc::new(ThreadId::nice) }
+    }
+
+    /// How `thread` runs now: its policy and its nice level, each `None` when its read failed.
+    fn now(&self, thread: ThreadId) -> (Option<Scheduling>, Option<i32>) {
+        ((self.scheduling)(thread).ok(), (self.nice)(thread).ok())
+    }
+}
+
+impl fmt::Debug for Reads {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Reads").finish_non_exhaustive()
+    }
+}
 
 /// What a [`LinuxAudioEndpoints`] needs besides its bridge, given by the composition root.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,24 +128,40 @@ impl Default for LinuxAudioSettings {
 pub struct LinuxAudioEndpoints {
     bridge: Bridge,
     settings: LinuxAudioSettings,
-    scheduling: ReadScheduling,
+    reads: Reads,
 }
 
 impl LinuxAudioEndpoints {
     /// Endpoints on `bridge`, a clone of the process's one bridge, as `settings` say. It calls
     /// nothing yet.
     #[must_use]
-    pub const fn new(bridge: Bridge, settings: LinuxAudioSettings) -> Self {
-        Self { bridge, settings, scheduling: ThreadId::scheduling }
+    pub fn new(bridge: Bridge, settings: LinuxAudioSettings) -> Self {
+        Self { bridge, settings, reads: Reads::live() }
     }
 
-    /// These endpoints, with each registration reading its thread's policy through `read`
-    /// instead of [`ThreadId::scheduling`]. For tests only: without privilege, a test cannot
-    /// make its thread real-time for the live read to see.
+    /// These endpoints, with each registration, and its revert, reading its thread's policy
+    /// through `read` instead of [`ThreadId::scheduling`]. For tests only: without privilege, a
+    /// test cannot make its thread real-time for the live read to see.
     #[doc(hidden)]
     #[must_use]
-    pub const fn reading_scheduling_with(mut self, read: ReadScheduling) -> Self {
-        self.scheduling = read;
+    pub fn reading_scheduling_with(
+        mut self,
+        read: impl Fn(ThreadId) -> Result<Scheduling, PlatformError> + Send + Sync + 'static,
+    ) -> Self {
+        self.reads.scheduling = Arc::new(read);
+        self
+    }
+
+    /// These endpoints, with each registration, and its revert, reading its thread's nice level
+    /// through `read` instead of [`ThreadId::nice`]. For tests only: without privilege, a test
+    /// cannot give its thread the negative level of a fallback for the live read to see.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn reading_nice_with(
+        mut self,
+        read: impl Fn(ThreadId) -> Result<i32, PlatformError> + Send + Sync + 'static,
+    ) -> Self {
+        self.reads.nice = Arc::new(read);
         self
     }
 }
@@ -139,22 +188,22 @@ impl AudioEndpoints for LinuxAudioEndpoints {
         if opt_out { Ok(()) } else { Err(PlatformError::Unavailable { what: DUCKING }) }
     }
 
-    /// [`RealtimeKit::promote`] for the calling thread, reverted when the ticket drops, and
-    /// nothing at all for a thread already real-time; the module's doc says how. The ticket's
-    /// task says which the thread got.
+    /// [`RealtimeKit::promote`] for the calling thread, reverted when the ticket drops unless
+    /// something else changed the thread since, and nothing at all for a thread already
+    /// real-time; the module's doc says how. The ticket's task says which the thread got.
     fn register_audio_thread(&self) -> Result<ThreadTicket, PlatformError> {
         let thread = ThreadId::current();
-        let nice = thread.nice()?;
-        let scheduling = (self.scheduling)(thread).ok();
+        let nice = (self.reads.nice)(thread)?;
+        let scheduling = (self.reads.scheduling)(thread).ok();
         if scheduling.is_some_and(Scheduling::is_realtime) {
             return Ok(ThreadTicket::new(Promotion::Unchanged { nice }.task(), || {}));
         }
         let policy = self.settings.policy;
-        let bridge = self.bridge.clone();
+        let (bridge, reads) = (self.bridge.clone(), self.reads.clone());
         let job = move |buses| async move {
             let (answer, answered) = oneshot::channel();
             let now = (thread, nice, scheduling);
-            drop(tokio::task::spawn_local(promoter(bridge, buses, now, policy, answer)));
+            drop(tokio::task::spawn_local(promoter(bridge, buses, now, reads, policy, answer)));
             // Cancelled, the job drops `answered`, which makes the promoter revert what it got.
             answered.await.unwrap_or_else(|_gone| {
                 Err(PlatformError::Io { what: REGISTER, detail: PROMOTER_GONE.to_owned() })
@@ -166,13 +215,15 @@ impl AudioEndpoints for LinuxAudioEndpoints {
 }
 
 /// The promoter task: promotes the thread of `now`, with its nice level and policy, as `policy`
-/// asks, hands the promotion over ([`hand_over`]), then reverts the thread, unless nothing
-/// changed, and answers the ask, if one came. It keeps `bridge` until it has reverted, so the
-/// bridge's thread, which runs it, lives as long.
+/// asks, reads the policy a grant left it on through `reads`, hands the promotion over
+/// ([`hand_over`]), then reverts the thread ([`revert`], which reads it again), and answers the
+/// ask, if one came. It keeps `bridge` until it has reverted, so the bridge's thread, which runs
+/// it, lives as long.
 async fn promoter(
     bridge: Bridge,
     buses: Buses,
     now: (ThreadId, i32, Option<Scheduling>),
+    reads: Reads,
     policy: RealtimePolicy,
     answer: oneshot::Sender<Answer>,
 ) {
@@ -184,28 +235,50 @@ async fn promoter(
         }
         Err(error) => Err(error),
     };
-    let Promoted { promotion, restore } = match promoted {
+    let promoted = match promoted {
         Ok(promoted) => promoted,
         Err(error) => {
             let _ignored = answer.send(Err(error.into()));
             return;
         }
     };
-    let asked = hand_over(answer, promotion).await;
-    // The system bus of the moment: the bridge connects it again if it has closed since.
-    let outcome = if promotion.reverts() {
-        match buses.system().await {
-            Ok(system) => RealtimeKit::new(&system).revert(thread, restore).await,
-            Err(error) => Err(error),
-        }
-    } else {
-        Ok(())
+    // rtkit-daemon grants the policy it was started with, which none of its properties reports.
+    let granted = match promoted.promotion {
+        Promotion::Realtime { .. } => (reads.scheduling)(thread).ok(),
+        Promotion::HighPriority { .. } | Promotion::Unchanged { .. } => None,
     };
+    let asked = hand_over(answer, promoted.promotion).await;
+    let outcome = revert(&buses, &reads, thread, promoted, granted).await;
     // Before the outcome goes out, so a ticket still waiting for it holds the last handle, if
     // this was the other one, and its drop ends the bridge's thread and waits for it.
     drop(bridge);
     if let Some(reverted) = asked {
         let _ignored = reverted.send(outcome);
+    }
+}
+
+/// Reverts what `promoted` made of `thread` ([`RealtimeKit::revert`]), unless it made nothing
+/// ([`Promotion::reverts`]) or something else changed the thread since, by its policy and nice
+/// level read through `reads` just before the call, against `granted`, the policy read right
+/// after a grant ([`Promotion::changed`]): then the thread is left as it is
+/// ([`RealtimeKit::leave`]).
+async fn revert(
+    buses: &Buses,
+    reads: &Reads,
+    thread: ThreadId,
+    promoted: Promoted,
+    granted: Option<Scheduling>,
+) -> Result<(), DbusError> {
+    let Promoted { promotion, restore } = promoted;
+    if !promotion.reverts() {
+        return Ok(());
+    }
+    // The system bus of the moment: the bridge connects it again if it has closed since.
+    let rtkit = RealtimeKit::new(&buses.system().await?);
+    let (scheduling, nice) = reads.now(thread);
+    match promotion.changed(granted, scheduling, nice) {
+        None => rtkit.revert(thread, restore).await,
+        Some(changed) => rtkit.leave(thread, promotion, changed).await,
     }
 }
 

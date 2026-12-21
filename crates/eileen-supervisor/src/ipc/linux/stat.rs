@@ -2,16 +2,17 @@
 //! process's session, field 6, and its start in clock ticks since boot, field 22. The second
 //! field is the process's name in parentheses, which the process sets itself and which can hold
 //! spaces and `)`, so the fields are counted after the last `)`. The parser takes any bytes and
-//! answers `None` for text it cannot read, never a panic.
+//! answers `None` for text it cannot read, never a panic. Its fuzz target is `linux_proc_stat`
+//! (`crate::fuzz_entry`).
 
 /// What a caller check reads of a process's `stat`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Stat {
+pub(crate) struct Stat {
     /// The id of the process's session, which is the process id of its leader: 0 when the
     /// leader is in another PID namespace.
-    pub(super) session: u32,
+    pub(crate) session: u32,
     /// When the process started, in clock ticks since boot.
-    pub(super) start: u64,
+    pub(crate) start: u64,
 }
 
 /// The index of field 6, the session, among the fields after the name, which start at field 3.
@@ -22,7 +23,7 @@ const START: usize = 22 - 3;
 
 /// The session and start in `text`, a process's `stat`, or `None` when `text` does not hold
 /// them as the kernel writes them.
-pub(super) fn parse(text: &[u8]) -> Option<Stat> {
+pub(crate) fn parse(text: &[u8]) -> Option<Stat> {
     let close = text.iter().rposition(|&byte| byte == b')')?;
     let rest = std::str::from_utf8(text.get(close.checked_add(1)?..)?).ok()?;
     let fields: Vec<&str> = rest.split_ascii_whitespace().take(START.checked_add(1)?).collect();
@@ -75,6 +76,30 @@ mod tests {
         let mut not_utf8 = line("eileen", "1", "2").into_bytes();
         not_utf8.insert(20, 0xff);
         assert_eq!(parse(&not_utf8), None, "the fields after the name are ASCII");
+    }
+
+    /// The kernel's own lines, the `stat` of every process this machine shows: each gives a
+    /// session and a start, and keeps `linux_proc_stat`'s invariants.
+    #[test]
+    fn every_stat_line_of_this_machine_reads_and_keeps_the_fuzz_invariants() {
+        let mut lines = 0;
+        for entry in std::fs::read_dir("/proc").unwrap() {
+            let folder = entry.unwrap().path();
+            let numbered = folder
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.bytes().all(|byte| byte.is_ascii_digit()));
+            if !numbered {
+                continue;
+            }
+            // A process can end between the listing and the read.
+            let Ok(line) = std::fs::read(folder.join("stat")) else { continue };
+            let shown = String::from_utf8_lossy(&line);
+            assert!(parse(&line).is_some(), "{}: {shown:?}", folder.display());
+            assert_eq!(crate::fuzz_entry::linux_proc_stat(&line), Ok(()), "{shown:?}");
+            lines += 1;
+        }
+        assert!(lines > 0, "this process at least has a stat line");
     }
 
     proptest! {

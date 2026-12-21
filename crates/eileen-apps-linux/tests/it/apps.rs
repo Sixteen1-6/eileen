@@ -12,6 +12,7 @@ mod conformance;
 
 use std::future::Future;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use eileen_apps_linux::{LinuxApps, Session, index};
@@ -19,13 +20,13 @@ use eileen_contracts::ids::Personal;
 use eileen_dbus_linux::testing::PrivateBus;
 use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE};
 use eileen_platform::{AppEntry, AppKind, Apps, Deadline, PlatformError};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time::Instant;
 
 use crate::index::session;
 use crate::open::{
-    Answer, AppCall, Behaviour, Event, Scratch, app, app_seen, call_seen, next,
-    one_blocking_thread, portal,
+    Answer, AppCall, Behaviour, Event, Scratch, app, app_seen, call_seen, closed, held_portal,
+    next, one_blocking_thread, portal,
 };
 
 /// The fixture's D-Bus-activatable Text Editor: its well-known name and its object path.
@@ -40,21 +41,26 @@ const TAKE: &str = "taking a blocking thread";
 const SLOW_REPLY: Duration = Duration::from_millis(3200);
 
 /// Fake services on a multi-thread runtime of their own.
-struct Fakes {
+pub(crate) struct Fakes {
     runtime: tokio::runtime::Runtime,
     services: Vec<zbus::Connection>,
 }
 
 impl Fakes {
-    fn start() -> Self {
+    pub(crate) fn start() -> Self {
         let runtime =
             tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build();
         Self { runtime: runtime.unwrap(), services: Vec::new() }
     }
 
     /// Runs `work` on the fakes' runtime.
-    fn run<T>(&self, work: impl Future<Output = T>) -> T {
+    pub(crate) fn run<T>(&self, work: impl Future<Output = T>) -> T {
         self.runtime.block_on(work)
+    }
+
+    /// Keeps `service`, a fake's connection, until the fakes drop.
+    pub(crate) fn keep(&mut self, service: zbus::Connection) {
+        self.services.push(service);
     }
 
     /// Serves the fake portal, which answers as `answer` says, and returns what it sees.
@@ -62,6 +68,18 @@ impl Fakes {
         let (service, seen) = self.run(portal(bus, answer));
         self.services.push(service);
         seen
+    }
+
+    /// Serves the fake portal, which answers as `answer` says, and returns what it sees and what
+    /// ends its holds.
+    fn held_portal(
+        &mut self,
+        bus: &PrivateBus,
+        answer: Answer,
+    ) -> (mpsc::Receiver<Event>, Arc<Notify>) {
+        let (service, seen, release) = self.run(held_portal(bus, answer));
+        self.services.push(service);
+        (seen, release)
     }
 
     /// Serves the fake Text Editor, and returns the calls it sees.
@@ -194,15 +212,52 @@ fn an_activatable_app_launches_over_d_bus_and_answers_its_process_id() {
 }
 
 #[test]
-fn an_app_that_is_not_activatable_or_not_indexed_is_refused_before_any_call() {
+fn an_activatable_app_in_a_subfolder_answers_at_its_files_own_name() {
+    // The specification's D-Bus Activation section names the app by its desktop file's name
+    // less `.desktop`, as GLib does (`g_path_get_basename`): here `org.example.Editor`, where
+    // the desktop file ID is `vendor-org.example.Editor.desktop`.
+    let bus = PrivateBus::start();
+    let mut fakes = Fakes::start();
+    let (service, mut seen) =
+        fakes.run(app(&bus, "org.example.Editor", "/org/example/Editor", Behaviour::Answer));
+    fakes.keep(service);
+    let data = Scratch::new();
+    let vendor = data.path().join("applications").join("vendor");
+    std::fs::create_dir_all(&vendor).unwrap();
+    std::fs::write(
+        vendor.join("org.example.Editor.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Editor\nExec=editor %U\nDBusActivatable=true\n",
+    )
+    .unwrap();
+    let session = Session {
+        data_home: None,
+        cache_home: None,
+        data_dirs: vec![data.path().to_owned()],
+        locales: Vec::new(),
+        desktops: Vec::new(),
+        path: Vec::new(),
+    };
+    let apps = LinuxApps::new(Bridge::on_private_bus(&bus).unwrap(), session);
+    let editor = listed(&apps, "Editor");
+    assert_eq!(editor.id, "vendor-org.example.Editor.desktop", "the desktop file ID");
+    assert_eq!(apps.launch(&editor), Ok(std::process::id()), "activated at its file's name");
+    assert_eq!(fakes.run(app_seen(&mut seen)).method, "Activate", "not its Exec line");
+    let file = data.file("notes.txt");
+    assert_eq!(apps.open_path(file.to_str().unwrap(), Some(&editor)), Ok(()), "with a file");
+    assert_eq!(fakes.run(app_seen(&mut seen)).method, "Open", "the app's own Open");
+}
+
+#[test]
+fn an_app_in_a_terminal_or_not_indexed_is_refused_before_any_call() {
     let bus = PrivateBus::start();
     let mut fakes = Fakes::start();
     let mut seen = fakes.editor(&bus);
     let apps = apps(&bus);
     assert_eq!(
         apps.launch(&listed(&apps, "Htop")),
-        Err(PlatformError::Unavailable { what: "launching apps that are not D-Bus activatable" }),
-        "an app started from its Exec line waits for eileen_supervisor::user_launch"
+        Err(PlatformError::Unavailable { what: "apps that run in a terminal" }),
+        "an app that is not D-Bus activatable starts from its Exec line through the user's \
+         systemd manager (`launch`), but no terminal is chosen for one that runs in a terminal"
     );
     assert_eq!(
         apps.launch(&unlisted()),
@@ -355,6 +410,28 @@ fn a_portal_slow_to_reply_still_has_its_request_closed_inside_the_deadline() {
 }
 
 #[test]
+fn a_request_the_portal_makes_past_the_budget_is_closed_from_the_bridge() {
+    // A real wait, to the end of the request's budget: the bridge's deadline is real time too.
+    let bus = PrivateBus::start();
+    let mut fakes = Fakes::start();
+    let (mut seen, release) = fakes.held_portal(&bus, Answer::HoldBefore);
+    // Kept to the end: the bridge's thread, where the late close runs, ends with its last handle.
+    let apps = apps(&bus);
+    assert_eq!(
+        apps.open_url("https://example.com"),
+        Err(PlatformError::DeadlineExceeded { call: "OpenURI request" }),
+        "the request's budget ended the portal's call, not the bridge's deadline"
+    );
+    let call = fakes.run(call_seen(&mut seen));
+    release.notify_one();
+    assert_eq!(
+        closed(fakes.run(next(&mut seen))),
+        call.handle,
+        "closed from the bridge once the portal named it, after the call had answered"
+    );
+}
+
+#[test]
 fn a_path_opens_through_the_portal_or_with_an_activatable_app() {
     let bus = PrivateBus::start();
     let mut fakes = Fakes::start();
@@ -436,12 +513,18 @@ fn a_path_or_an_app_that_cannot_open_it_is_refused_before_any_call() {
         Err(PlatformError::Invalid { what: "path", detail: "not absolute".to_owned() }),
         "a relative path"
     );
-    let exec_only = Err(PlatformError::Unavailable {
-        what: "opening files with apps that are not D-Bus activatable",
-    });
     let vlc = listed(&apps, "VLC media player");
-    assert_eq!(apps.open_path(path, Some(&vlc)), exec_only, "a Flatpak app's Exec line");
-    assert_eq!(apps.open_path(path, Some(&listed(&apps, "Htop"))), exec_only, "a classic one's");
+    assert_eq!(
+        apps.open_path(path, Some(&vlc)),
+        Err(PlatformError::Unavailable { what: "the user's systemd manager" }),
+        "a Flatpak app's Exec line goes to the user's systemd manager (`launch::open_with`), \
+         which the private bus lacks, and the app is still listed"
+    );
+    assert_eq!(
+        apps.open_path(path, Some(&listed(&apps, "Htop"))),
+        Err(PlatformError::Unavailable { what: "apps that run in a terminal" }),
+        "a classic one's, but no terminal is chosen for one that runs in a terminal"
+    );
     assert_eq!(
         apps.open_path(path, Some(&unlisted())),
         Err(PlatformError::NotFound { what: "desktop entry" }),

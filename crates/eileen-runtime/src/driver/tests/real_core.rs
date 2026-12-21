@@ -2,14 +2,18 @@
 
 mod recording;
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use eileen_contracts::config::{Config, Proposal, SettingChange, SettingSpecView, ValidationError};
 use eileen_contracts::connectors::{AppCapability, ConnectorManifest, SidecarCmd, SidecarId};
-use eileen_contracts::core_io::{ActivityEvent, Effect, EffectFamily, Input};
+use eileen_contracts::core_io::{
+    ActivityEvent, Caller, Content, Effect, EffectFamily, Input, ShimRole, ToolCallRequest,
+};
 use eileen_contracts::desktop::FieldCategory;
-use eileen_contracts::ids::SkillId;
+use eileen_contracts::ids::{SkillId, ToolName, TurnId, Untrusted};
 use eileen_contracts::intent::{Capabilities, FollowUp, Resolution, ResolveCtx, SlotValues};
+use eileen_contracts::jobs::{CallOrigin, TurnAuthority};
 use eileen_contracts::learn::{
     CheckPlan, Outcome, PhrasingFact, Recipe, ReplayRefusal, ReplayState, ReplayStep, RouteStat,
     ShadowVerdict, SkillMeta, SkillRef, StepResult, TrajectoryStep, Transition, UseRecord,
@@ -18,9 +22,13 @@ use eileen_contracts::learn::{
 use eileen_contracts::ports::{
     Cleaned, DictationCleaner, IntentResolver, SettingsValidator, SkillEngine,
 };
-use eileen_contracts::tools::ToolSpec;
+use eileen_contracts::tools::{ToolSpec, input_schemas};
 use eileen_core::{Core, CoreConfig, CorePorts};
+use eileen_stdx::rng::CoreRng;
+use serde_json::Value;
 use tokio::time::timeout;
+
+use crate::dispatch::catalogue::core_tools;
 
 use super::{Driver, Limits, Probes, Shutdown, envelope, next_seen, nz, recorded, secs, setup};
 
@@ -149,4 +157,40 @@ async fn the_core_it_owns_kills_a_speech_process_that_never_gets_ready() {
     }
     effects.retain(|effect| effect.body.family() == EffectFamily::Sidecar);
     assert_eq!(effects, [start, kill], "the same speech commands with the same stamps");
+}
+
+/// What the core answers when the brain calls `tool` with nothing to say.
+fn answer(core: &mut Core, rng: &mut CoreRng, tool: &'static str) -> String {
+    let turn = TurnId::from_parts(1, 1);
+    let request = ToolCallRequest {
+        caller: Caller::Shim { connection: 1, role: ShimRole::Brain },
+        origin: CallOrigin::Brain { turn, authority: TurnAuthority::Addressed },
+        tool: ToolName::new(tool).unwrap(),
+        args: Untrusted::new(Value::Null),
+        paths: Vec::new(),
+        urls: Vec::new(),
+        traceparent: None,
+    };
+    let mut effects = Vec::new();
+    core.step(secs(1), rng, envelope(Input::ToolCall(request)), &mut effects);
+    let said = effects.into_iter().find_map(|effect| {
+        let Effect::ToolReply { result, .. } = effect.body else { return None };
+        result.content.into_iter().next()
+    });
+    let Some(Content::Text(said)) = said else { panic!("{tool}: {said:?}") };
+    said.into_inner()
+}
+
+/// The catalogue offers a tool as soon as the core answers it, and none before.
+#[test]
+fn the_core_answers_exactly_the_tools_the_catalogue_lists() {
+    let listed = core_tools().unwrap();
+    let listed: BTreeSet<&str> = listed.iter().map(|spec| spec.name.as_str()).collect();
+    let mut core = Core::new(CoreConfig::default(), ports(), None);
+    let mut rng = setup(Limits::default()).rng;
+    let answered: BTreeSet<&str> = input_schemas()
+        .into_keys()
+        .filter(|tool| !answer(&mut core, &mut rng, tool).ends_with("is not available yet."))
+        .collect();
+    assert_eq!(answered, listed);
 }

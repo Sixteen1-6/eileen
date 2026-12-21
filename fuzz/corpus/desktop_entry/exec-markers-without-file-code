@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Marked Tool
+Exec=/usr/bin/flatpak run --command=marked --file-forwarding org.example.Marked @@u @@ --new-window
+X-Flatpak=org.example.Marked
