@@ -30,6 +30,7 @@ use eileen_contracts::jobs::{JobKind, PoolClass, Route, Toolset};
 use eileen_harness::session::{HostEnv, MCP_FILE, SETTINGS_FILE, is_denylisted};
 use eileen_harness::{ClaudeWorker, DriverError, HarnessConfig, WorkerDriver as _};
 use eileen_stub_harness::{ENV_FILE_ENV, SCRIPT_ENV};
+use eileen_supervisor::ipc::{JobKey, Jobs};
 use eileen_trace::test_support::{Captured, capture};
 use eileen_trace::{Redactor, names};
 use serde_json::Value;
@@ -465,6 +466,21 @@ async fn cancel_kills_the_session_and_its_process_is_gone() {
         Err(DriverError::NoSession),
         "a cancelled session takes no turn"
     );
+}
+
+#[tokio::test]
+async fn a_sessions_process_is_in_the_runs_jobs_under_its_key_while_it_lives() {
+    let dir = Scratch::new();
+    let jobs = Jobs::new();
+    let cfg =
+        HarnessConfig { jobs: Some(jobs.clone()), ..config(&dir, "driver-hold.ndjson", HANG) };
+    let mut worker = ClaudeWorker::new(cfg, Arc::new(Redactor::new()));
+    let key = JobKey::Session(spec().session);
+    start_and_bind(&mut worker).await;
+    assert_eq!(jobs.count(key), 1, "the session's process, under its own key");
+    assert_eq!(jobs.len(), 1, "and nothing else");
+    cancel(&mut worker).await;
+    assert!(jobs.is_empty(), "gone with its process");
 }
 
 #[tokio::test]

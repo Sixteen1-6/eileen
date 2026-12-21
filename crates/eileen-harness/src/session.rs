@@ -37,6 +37,7 @@ use std::path::{Component, Path, PathBuf};
 use eileen_contracts::core_io::{Rung, ShimRole};
 use eileen_contracts::harness::{Effort, EnvPolicy, SessionSpec};
 use eileen_contracts::jobs::{JobKind, Toolset};
+use eileen_supervisor::ipc::{JobKey, Jobs};
 use serde_json::{Map, Value, json};
 
 use self::endpoints::SessionGrounds;
@@ -141,6 +142,9 @@ pub struct SessionFiles {
     pub mcp_rungs: BTreeMap<String, Rung>,
     /// The whole environment the session starts with.
     pub env: SessionEnv,
+    /// The run's registry of jobs and the session's key in it, under which its process enters
+    /// while it lives; `None` when the config holds no registry.
+    pub job: Option<(Jobs, JobKey)>,
 }
 
 /// Why a session's files could not be built.
@@ -231,6 +235,7 @@ pub fn session_files(
         mcp_config,
         mcp_rungs,
         env: env::session_env(spec, cfg, host),
+        job: cfg.jobs.clone().map(|jobs| (jobs, JobKey::Session(spec.session))),
         run_dir,
         cwd,
         settings_path,
