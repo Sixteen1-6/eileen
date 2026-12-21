@@ -40,12 +40,14 @@
 //! list's class. A volume path with no drive letter matches no folder and is `Elsewhere`.
 //!
 //! [`place`] makes the two strings from a path argument as a tool call writes it, through
-//! `PathProbe`, and turns a built-in tool's call into its `PathFact`s. Not here yet: the `Notes`
+//! `PathProbe`, and turns a built-in tool's call into its `PathFact`s. [`wide`] reads the
+//! run-wide lists (toolchains, credentials, browser profiles) once when a run starts. Not here yet: the `Notes`
 //! class, which waits for WP7's amendment of D77's shapes, `runs_code` and `opens_web`.
 
 use eileen_contracts::core_io::PathClass;
 
 pub mod place;
+pub mod wide;
 
 /// The folders of one session's job that the classes test, each a full Windows path.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
