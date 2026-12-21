@@ -89,6 +89,40 @@ The build guard's crash cleanup tests run on the macOS lane too: killing `cargo 
 mid-build or a guarded cargo leaves no stand-in rustc running, and both run 10 nice levels
 down. They wait on a socket each stand-in listens on, a short path in the temporary folder.
 
+### Pipes and caller checks (`wp13/supervisor-ipc`)
+
+`eileen_supervisor::ipc` got its macOS side in `src/ipc/macos.rs` and `src/ffi/macos.rs`, in two
+steps. The first is the sockets and the process at the other end:
+
+- **Where.** `eileen/` in the user's own cache folder, which `confstr` names, mode 0700, checked
+  for owner, mode and access control list on an open descriptor at every bind and connect, never
+  repaired. The access list matters: macOS reads it before the mode, so a folder of mode 0700
+  can still let anyone in.
+- **The 104 bytes.** An address names the checked folder by device and inode
+  (`/.vol/<device>/<inode>/<name>`), about 25 bytes before the name. It also means that a
+  folder swapped after its check is not the one used.
+- **One server.** An `flock` on `<name>.lock` for the server's life, as on Linux. A socket left by
+  a crash is replaced only under that lock and only when a connect to it is refused.
+- **Who is there.** The socket's audit token names the process and the version of its id, which
+  the kernel changes at every fork and exec. The version travels with the connection's moment, so
+  a caller that has ended, or runs another program, by the time it is checked is refused. Its
+  image is the path the kernel names, and only while the file at that path is the one mapped.
+- **Token files** are written whole with mode 0600 and an emptied access list, since a new file
+  takes the entries its folder marks as inherited.
+
+Which job a caller is in, and whose a loopback connection is, come with the second step. Until
+then each answers an error, so on macOS the dispatcher and the hook endpoint are served and
+refuse every caller.
+
+Prior art, all read in code: Tailscale's `safesocket` (3b4da244) and `peercred` (35a0c7bd),
+Watchman's listener (3549ded8), Chromium's named channel and process requirement (af0fe44f), VS
+Code's `ipc.net.ts` (7c72ad73), Zed (424843ec) and XNU itself (xnu-12377.121.6, ac9718fb).
+Taken: the audit token in place of the process id alone (Chromium), the connect that tells a
+stale socket (Tailscale). Better here: the lock closes the race Tailscale's own comment
+admits, the token's version is kept with the connection rather than read when the check runs, the
+folder is checked and then used by its inode, and nothing is unlinked unchecked as Watchman and
+Chromium do.
+
 ## Surprises
 
 On macOS 27.2.1 arm64, `cargo xtask pre-push` stopped before formatting with
@@ -107,6 +141,12 @@ differs from `std::env::temp_dir()`. The runners have no GNU `timeout` either.
 GitHub's macOS runners ship BSD `touch`, which has no `-d @seconds`. The step that dates
 cached build artifacts before `main` saves them now uses `touch -t`, which GNU, Git Bash
 and BSD all accept.
+
+Of the sockets on macOS: an `accept` that finds no free descriptor closes the client it took
+from the backlog, where Linux leaves it waiting (`uipc_syscalls.c`). A connect to a full backlog
+is refused exactly like one to a socket nobody serves. A freshly copied program whose file is
+removed before it has finished starting is killed: 92 of 300 runs of a test did that until it
+waited for the program to say it runs.
 
 ## Decisions
 

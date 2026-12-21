@@ -37,6 +37,11 @@ windows.workspace = true
 # and time give the clock ticks and the boot clock that a process's start in /proc counts in.
 rustix = { workspace = true, features = ["process", "net", "param", "time"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# The ipc module's Unix sockets, their folder and the user's id, as safe calls. What only
+# libSystem offers is in src/ffi/macos.rs.
+rustix = { workspace = true, features = ["process", "net"] }
+
 [dev-dependencies]
 eileen-trace = { workspace = true, features = ["testing"] }
 

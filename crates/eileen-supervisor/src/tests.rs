@@ -59,7 +59,7 @@ fn lock_file(dir: &Path) -> File {
 }
 
 /// Holds `block.lock` so the blocking helpers stay alive until it is dropped.
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn hold_block(dir: &Path) -> File {
     let file = lock_file(dir);
     file.try_lock().unwrap();
@@ -86,7 +86,7 @@ fn say_ready(text: &str) {
 /// Blocks until a supervised child writes its `ready ...` line, skipping the test harness's
 /// own lines, and returns the rest of it with the reader, which the test keeps while the child
 /// runs. A child that ends without one fails the test.
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 async fn read_ready(
     child: &mut crate::Child,
 ) -> (String, tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>) {
@@ -194,6 +194,13 @@ fn helper_entry() {
         #[cfg(target_os = "linux")]
         name @ ("peer-undumpable" | "peer-own-session" | "peer-own-group" | "peer-parent"
         | "peer-parent-exits" | "tcp-client-linux") => callers::linux::helper_entry(name, &dir),
+        // The macOS pipe tests' helpers: a client, and a server whose accepts run out of
+        // descriptors; and the caller checks', a client that runs another program and a process
+        // that waits.
+        #[cfg(target_os = "macos")]
+        name @ ("pipe-client" | "pipe-out-of-fds") => ipc::macos::helper_entry(name, &dir),
+        #[cfg(target_os = "macos")]
+        name @ ("peer-execs" | "peer-waits") => callers::macos::helper_entry(name, &dir),
         other => panic!("unknown helper {other}"),
     }
 }
@@ -387,7 +394,7 @@ fn raw_stderr_hands_the_caller_every_byte() {
     assert!(captured.events_named(names::CHILD_STDERR).is_empty(), "nothing forwarded it");
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 #[test]
 fn a_quiet_child_leaves_the_blocking_pool_free() {
     let dir = TempDir::new("stderr-quiet");

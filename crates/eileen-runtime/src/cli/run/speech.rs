@@ -59,7 +59,7 @@ pub fn speech(root: &Root<'_>) -> Result<Option<(Sidecars, Connections)>, CliErr
 }
 
 #[cfg(test)]
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod tests {
     use eileen_contracts::ids::SessionId;
     use eileen_trace::{names, test_support::capture};

@@ -31,9 +31,9 @@
 //!   `tests::the_guard_spawn_outlives_its_parent` and `tests::linux::the_guard_spawn_is_reaped`.
 //! - A failing child restarts at most `max_restarts` times per window
 //!   (`watch::tests::restarts_back_off_and_give_up_inside_the_window`).
-//! - Unsafe code only in the private `ffi` module (on Linux `src/ffi/linux.rs`), one operation
-//!   per block (the `undocumented_unsafe_blocks` and `multiple_unsafe_ops_per_block` lints, and
-//!   check 10).
+//! - Unsafe code only in the private `ffi` module (`src/ffi/linux.rs` on Linux,
+//!   `src/ffi/macos.rs` on macOS), one operation per block (the `undocumented_unsafe_blocks` and
+//!   `multiple_unsafe_ops_per_block` lints, and check 10).
 //! - A child's stderr reaches the log files only as length and hash, in `pii.line` (test
 //!   `tests::stderr_lines_become_child_stderr_events`), and a [`ChildSpec`]'s `Debug` names its
 //!   environment without the values (`tests::a_spec_never_shows_its_environment_values_in_debug`).
@@ -42,7 +42,7 @@
 //!
 //! - Called by `eileen-runtime`, `eileen-harness`, `eileen-scenarios`, the sidecars.
 //! - May depend on `eileen-contracts` (job keys), `eileen-rt`, `eileen-stdx`, `eileen-trace`,
-//!   `process-wrap`, `thiserror`, `tokio` (`net`), `tracing`; `windows`; `rustix` on Linux.
+//!   `process-wrap`, `thiserror`, `tokio` (`net`), `tracing`; `windows`; `rustix` on Linux and macOS.
 //! - Wire types: none; the protocols on the pipes belong to their crates.
 //!
 //! # Testing
@@ -50,7 +50,7 @@
 //! - Fast command: `cargo xtask test -p eileen-supervisor`.
 //! - Layers: unit and property tests for the watch logic and Linux's `/proc` parsers; process
 //!   tests that run the test binary again as a helper child (Job Objects on Windows, sessions,
-//!   groups and parent death on Linux, stderr on both, real pipes and sockets for `ipc`).
+//!   groups and parent death on Linux, stderr on every OS, real pipes and sockets for `ipc`).
 //! - A bug here starts as an orphaned process after Eileen exits, or a restart storm.
 //!
 //! # Traps
@@ -87,6 +87,10 @@ mod ffi;
 #[cfg(target_os = "linux")]
 #[expect(unsafe_code, reason = "a Linux child's setup between fork and exec, and its pidfd")]
 #[path = "ffi/linux.rs"]
+mod ffi;
+#[cfg(target_os = "macos")]
+#[expect(unsafe_code, reason = "the libSystem calls that say which process is at a pipe's end")]
+#[path = "ffi/macos.rs"]
 mod ffi;
 #[cfg(target_os = "linux")]
 #[doc(hidden)]
