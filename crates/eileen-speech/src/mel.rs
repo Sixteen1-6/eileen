@@ -12,11 +12,14 @@
 //!
 //! `tests` checks the features against the extractor within 1e-5 on two synthetic clips, a
 //! short one and one over 8 s; `tools/mel_reference.py` writes that reference.
+//!
+//! [`MelBank`] is the part of it the recognizer's log-mel (`nemo_mel`) starts from too.
 
 use std::f64::consts::TAU;
-use std::fmt;
 use std::sync::Arc;
+use std::{fmt, iter};
 
+use realfft::num_complex::Complex;
 use realfft::{FftError, RealFftPlanner, RealToComplex};
 
 /// The model's mel rows.
@@ -35,12 +38,6 @@ const N_FFT: u16 = 400;
 
 /// 10 ms at 16 kHz.
 const HOP: usize = 160;
-
-/// The bins of the one-sided spectrum, 40 Hz apart.
-const BINS: u16 = N_FFT / 2 + 1;
-
-/// The bins' spacing in Hz.
-const BIN_HZ: f64 = 40.0;
 
 /// The reflected samples before and after the clip, so the first frame centres on its first
 /// sample.
@@ -68,25 +65,88 @@ struct Filter {
     weights: Box<[f64]>,
 }
 
-/// The log-mel extractor: its FFT plan, window and filters, made once.
-pub(crate) struct LogMel {
+/// One frame of 16 kHz samples to its mel energies: a window, the power spectrum, and triangular
+/// filters on the Slaney mel scale from 0 to 8 kHz with Slaney's area normalisation.
+pub(crate) struct MelBank {
     fft: Arc<dyn RealToComplex<f64>>,
     window: Box<[f64]>,
     filters: Box<[Filter]>,
 }
 
-impl fmt::Debug for LogMel {
+impl fmt::Debug for MelBank {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("LogMel").field("filters", &self.filters.len()).finish_non_exhaustive()
+        f.debug_struct("MelBank").field("filters", &self.filters.len()).finish_non_exhaustive()
     }
+}
+
+/// The buffers one frame goes through, kept from frame to frame.
+#[derive(Debug)]
+pub(crate) struct Scratch {
+    input: Vec<f64>,
+    spectrum: Vec<Complex<f64>>,
+    fft: Vec<Complex<f64>>,
+    power: Vec<f64>,
+}
+
+impl MelBank {
+    /// A bank of `mels` filters over an FFT of `n_fft` samples.
+    pub(crate) fn new(n_fft: u16, window: Box<[f64]>, mels: u8) -> Self {
+        let fft = RealFftPlanner::<f64>::new().plan_fft_forward(usize::from(n_fft));
+        Self { fft, window, filters: filters(n_fft, mels) }
+    }
+
+    pub(crate) fn scratch(&self) -> Scratch {
+        let spectrum = self.fft.make_output_vec();
+        Scratch {
+            input: self.fft.make_input_vec(),
+            power: vec![0.0; spectrum.len()],
+            spectrum,
+            fft: self.fft.make_scratch_vec(),
+        }
+    }
+
+    /// The energy each filter finds in `frame`, lowest first. The window cuts the frame to its own
+    /// length, and zeros fill the rest of the FFT.
+    pub(crate) fn energies(
+        &self,
+        frame: impl Iterator<Item = f64>,
+        scratch: &mut Scratch,
+    ) -> Result<impl Iterator<Item = f64>, MelError> {
+        let windowed = frame.zip(&*self.window).map(|(sample, weight)| sample * weight);
+        for (slot, value) in scratch.input.iter_mut().zip(windowed.chain(iter::repeat(0.0))) {
+            *slot = value;
+        }
+        self.fft.process_with_scratch(
+            &mut scratch.input,
+            &mut scratch.spectrum,
+            &mut scratch.fft,
+        )?;
+        for (bin, value) in scratch.power.iter_mut().zip(&scratch.spectrum) {
+            *bin = value.norm_sqr();
+        }
+        let power = &scratch.power;
+        Ok(self.filters.iter().map(move |filter| {
+            let bins = power.iter().skip(filter.first);
+            filter.weights.iter().zip(bins).map(|(w, p)| w * p).sum()
+        }))
+    }
+}
+
+/// A Hann window of `length` samples that comes back to zero after `period`: the length itself
+/// for a periodic window, one less for a symmetric one.
+pub(crate) fn hann(length: u16, period: u16) -> Box<[f64]> {
+    (0..length).map(|k| 0.5 - 0.5 * (TAU * f64::from(k) / f64::from(period)).cos()).collect()
+}
+
+/// The log-mel extractor: its FFT plan, window and filters, made once.
+#[derive(Debug)]
+pub(crate) struct LogMel {
+    bank: MelBank,
 }
 
 impl LogMel {
     pub(crate) fn new() -> Self {
-        let fft = RealFftPlanner::<f64>::new().plan_fft_forward(usize::from(N_FFT));
-        let length = f64::from(N_FFT);
-        let window = (0..N_FFT).map(|k| 0.5 - 0.5 * (TAU * f64::from(k) / length).cos()).collect();
-        Self { fft, window, filters: filters() }
+        Self { bank: MelBank::new(N_FFT, hann(N_FFT, N_FFT), 80) }
     }
 
     /// The features of `audio`, a turn's samples oldest first: [`MELS`] rows of [`FRAMES`].
@@ -97,23 +157,12 @@ impl LogMel {
         normalise(&mut signal);
         let padded = reflect(&signal);
 
-        let mut input = self.fft.make_input_vec();
-        let mut spectrum = self.fft.make_output_vec();
-        let mut scratch = self.fft.make_scratch_vec();
-        let mut power = vec![0.0; usize::from(BINS)];
+        let mut scratch = self.bank.scratch();
         let mut columns: Vec<[f64; MELS]> = Vec::with_capacity(FRAMES);
         for frame in padded.windows(usize::from(N_FFT)).step_by(HOP).take(FRAMES) {
-            for ((slot, &sample), &weight) in input.iter_mut().zip(frame).zip(&*self.window) {
-                *slot = sample * weight;
-            }
-            self.fft.process_with_scratch(&mut input, &mut spectrum, &mut scratch)?;
-            for (bin, value) in power.iter_mut().zip(&spectrum) {
-                *bin = value.norm_sqr();
-            }
             let mut column = [0.0; MELS];
-            for (cell, filter) in column.iter_mut().zip(&*self.filters) {
-                let bins = power.iter().skip(filter.first);
-                let energy: f64 = filter.weights.iter().zip(bins).map(|(w, p)| w * p).sum();
+            let energies = self.bank.energies(frame.iter().copied(), &mut scratch)?;
+            for (cell, energy) in column.iter_mut().zip(energies) {
                 *cell = energy.max(MEL_FLOOR).log10();
             }
             columns.push(column);
@@ -144,13 +193,16 @@ fn reflect(signal: &[f64]) -> Vec<f64> {
     before.chain(signal).chain(after).copied().collect()
 }
 
-/// The 80 filters, each a triangle between its neighbours' centres, scaled to unit area.
-fn filters() -> Box<[Filter]> {
+/// The filters, each a triangle between its neighbours' centres, scaled to unit area.
+fn filters(n_fft: u16, mels: u8) -> Box<[Filter]> {
+    let bin_hz = 16_000.0 / f64::from(n_fft);
     let top = hz_to_mel(8_000.0);
-    // The 82 edges, evenly spaced in mel as `numpy.linspace` spaces them, the last exact.
-    let step = top / 81.0;
-    let edges: Vec<f64> = (0..82_u8)
-        .map(|i| if i == 81 { top } else { f64::from(i) * step })
+    // Two edges more than filters, evenly spaced in mel as `numpy.linspace` spaces them, the last
+    // exact.
+    let last = u16::from(mels) + 1;
+    let step = top / f64::from(last);
+    let edges: Vec<f64> = (0..=last)
+        .map(|i| if i == last { top } else { f64::from(i) * step })
         .map(mel_to_hz)
         .collect();
     edges
@@ -158,9 +210,9 @@ fn filters() -> Box<[Filter]> {
         .filter_map(|edge| {
             let &[left, centre, right] = edge else { return None };
             let area = 2.0 / (right - left);
-            let dense: Vec<f64> = (0..BINS)
+            let dense: Vec<f64> = (0..=n_fft / 2)
                 .map(|bin| {
-                    let hz = f64::from(bin) * BIN_HZ;
+                    let hz = f64::from(bin) * bin_hz;
                     let rising = (hz - left) / (centre - left);
                     let falling = (right - hz) / (right - centre);
                     0.0_f64.max(rising.min(falling)) * area
@@ -193,8 +245,8 @@ fn mel_to_hz(mel: f64) -> f64 {
     }
 }
 
-#[expect(clippy::cast_possible_truncation, reason = "the model reads f32; rounding is intended")]
-const fn narrow(value: f64) -> f32 {
+#[expect(clippy::cast_possible_truncation, reason = "the models read f32; rounding is intended")]
+pub(crate) const fn narrow(value: f64) -> f32 {
     value as f32
 }
 

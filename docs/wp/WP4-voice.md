@@ -530,6 +530,20 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   pinned hash. Still to come: the run that loads it, `eileen-speech setup`, the start-up check of
   `onnxruntime.dll`, the time per window, and what the process does when the model keeps failing.
 
+- `wp4/s1-speech-nemo-mel` (the recognizer's log-mel): what Nemotron reads, made from the
+  microphone's windows as they come, crate-private in `eileen-speech` (`nemo_mel`) until its engine
+  lands. `nemo_mel::NemoMel::feed` takes a stream's next samples and adds each frame of 128 values
+  they complete, 12.5 ms after the frame's centre. A stream is a `MelState`, at most 400 samples
+  between two calls, so the recognizer can copy one at every pause. The window, FFT and Slaney
+  filters are one `mel::MelBank`, which Smart Turn's log-mel now runs on too, its features
+  the same bit for bit. One 512-sample window costs 5 microseconds in a release build on an Apple
+  silicon Mac (the median of 6,240; the slowest took 52).
+  Evidence: `nemo_mel::tests` holds three synthetic clips, one at -71 dBFS and one cut off at full
+  scale, to `tests/fixtures/nemo-mel.txt`, where `tools/nemo_mel_reference.py` repeats NeMo's
+  arithmetic in numpy: within 4e-6, held to 1e-5. Digital silence gives ln(2^-24) everywhere, and a
+  stream cut into parts of any size gives the exact bits of one feed. Not run: NeMo's own code and
+  `transformers`' extractor, which need torch, and the model on these features; its word error rate
+  is the engine's gate.
 - `wp4/s1-speech-smart-turn` (the end-of-turn engine): Smart Turn v3.2 behind
   `turn::TurnDetector`, crate-private in `eileen-speech` until the run has every engine.
   `smart_turn::SmartTurn` puts each question to a thread of its own, which makes the log-mel and
@@ -1158,6 +1172,43 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   - These are synthetic voices in clean audio. The owner's consented recordings (acceptance 4)
     still decide the thresholds, the 5 s and the run of 8.
 
+- The recognizer's log-mel (`wp4/s1-speech-nemo-mel`) follows NeMo, which trained the model, where
+  sherpa-onnx, which exported it, differs.
+  - **Read.** NeMo's
+    [features.py](https://github.com/NVIDIA-NeMo/NeMo/blob/8e1deee609bf5cbf59f993c51c7d15378ec9d5f9/nemo/collections/asr/parts/preprocessing/features.py)
+    and its cache-aware `streaming_utils.py`; the model's
+    [processor_config.json](https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b/blob/ebe59e5a817142986528bbbee5dba8db7b38ed50/processor_config.json);
+    `transformers` 5.27.1's `feature_extraction_nemotron_asr_streaming.py`; sherpa-onnx's
+    [export script](https://github.com/k2-fsa/sherpa-onnx/blob/bf08db5e635a17e2b16fb44fddc115a0c7b87dff/scripts/nemo/nemotron-speech-streaming-en-0.6b/export_onnx.py),
+    which quotes the model's preprocessor settings, and
+    [online-recognizer-transducer-nemo-impl.h](https://github.com/k2-fsa/sherpa-onnx/blob/11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf/sherpa-onnx/csrc/online-recognizer-transducer-nemo-impl.h)
+    (1.13.8); kaldi-native-fbank's
+    [feature-window.cc](https://github.com/csukuangfj/kaldi-native-fbank/blob/b09e686fe2084732ddd30d1ef80acfc0f13eaf01/kaldi-native-fbank/csrc/feature-window.cc)
+    (1.22.3, the one 1.13.8 uses); and `mlx_audio` 0.6.10's `stt/models/nemotron_asr/audio.py`.
+    Ideas only; no code was copied.
+  - **The same.** Every setting: 128 Slaney mels to 8 kHz, 25 ms symmetric Hann windows every 10 ms
+    in an FFT of 512, pre-emphasis 0.97, `ln(energy + 2^-24)`, no normalising, no dither.
+  - **Where they differ.** For this model sherpa-onnx 1.13.8 centres each frame 5 ms later, reflects
+    the audio at the start, takes a periodic window and floors the energy at 1.2e-7 instead of
+    adding 2^-24. By a copy of its arithmetic in numpy, a value moves by 0.6 on average, mostly
+    from the 5 ms, and from the floor where it is quiet (2.0.4 adds 2^-24 again, and keeps the
+    rest). It also starts pre-emphasis anew in each frame, which changes nothing, because the
+    window's first weight is 0. The 2.35 percent word error rate of section 2.8 was measured with
+    those features, so the engine's test decides whether NeMo's do better.
+  - **The start.** NeMo padded by reflection until
+    [0fd4de5](https://github.com/NVIDIA-NeMo/NeMo/commit/0fd4de534b7b6ad59271850904d0759deac3fd6a)
+    (2025-07-02) and with zeros since. Section 4.2 pins the export of 2026-04-25, which is of the
+    checkpoint NVIDIA released on 13 March 2026 in place of its first. Its card names NeMo 25.11,
+    so zeros it is; `transformers` does the same, and `mlx_audio` reflects unless told not to.
+    Only the first two frames differ. When its training began is not published.
+  - **Better here.** A frame's numbers do not depend on how the audio was cut. NeMo's live pipeline
+    ([cache_feature_bufferer.py](https://github.com/NVIDIA-NeMo/NeMo/blob/8e1deee609bf5cbf59f993c51c7d15378ec9d5f9/nemo/collections/asr/inference/streaming/buffering/cache_feature_bufferer.py))
+    makes each chunk's frames from the chunk and the 10 ms before it, which cuts 40 samples off the
+    window of the first and the last. `mlx_audio` keeps a stream as here, but waits for 256 samples
+    from a frame's centre on where the window needs 200. The arithmetic is `f64`: the `f32` FFT of
+    `mlx_audio` moves values beside a loud tone by up to 2e-4, and NeMo's is `f32` too.
+  - The recognizer ends a stream with zero samples. NeMo pads after the pre-emphasis, so it lacks
+    the one small step from the last sample to zero, which a pause makes smaller still.
 - Smart Turn's vote (`wp4/s1-speech-smart-turn`): complete from 90 percent, on a thread of its own,
   and "not complete" whenever there is no answer.
   - **Read.** Smart Turn's
