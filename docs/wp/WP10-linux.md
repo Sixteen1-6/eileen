@@ -1127,6 +1127,16 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   device-rule finding for the owner point to it, as do LINUX.md sections 3 and 7. It builds nothing, and
   advances BUILD.md 6.12 acceptance 3, mute and the tray, only to a question the owner can answer
   yes or no: unmute on Linux waits for the answer.
+- `wp10/fix-shell-activity-barrier` (fix): four checks of `shell_activity` that fired an idle
+  watch and pressed the dictation key at once take the firing's `PhysicalActivity` first, and the
+  key's next edge, with no activity before it, shows that the firing sent one (Surprises). The
+  key's edge had reached the sink first in push run 50694903805 on `main`, failing `logic-linux`.
+  With the follower made to wait 50 ms before it sends the activity, the old checks failed as
+  that run did
+  (`eileen-shell-linux::it::shell_activity::a_restarted_idle_monitor_gets_a_new_watch` and two
+  more) and the new ones pass; with a second activity sent for a firing, each new check fails.
+  Test code alone. It advances BUILD.md 6.12 acceptance 1, the pull request lane's Linux checks
+  passing.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -3557,6 +3567,18 @@ For WP1 and WP2, from the shell component's claim of `Hud` (`wp10/shell-follows-
   (the kernel's ext4 documentation, read on 2026-12-21). Since `wp10/fix-loaded-runner-flakes`
   each call of the two hung-daemon tests has 3 s, and the overflow test opens its two files for
   writing and closes them, with no truncation or write.
+- A press of the dictation key does not order an idle watch's firing before it. `shell_activity`'s
+  module doc called a key press after a firing the barrier that shows how many activities the
+  firing sent, and four of its checks fired a watch and pressed the key at once. In push run
+  50694903805 on `main` at 8b541a8c on 2026-12-20, the required `logic-linux` job failed
+  `shell_activity::a_restarted_idle_monitor_gets_a_new_watch` at `shell_activity.rs:287`, where
+  the sink took the key's `Down` with no `PhysicalActivity` before it. Both reach the sink through
+  one channel in the order they were sent, but different tasks send them, each from a signal on a
+  connection of its own: the watch's follower sends the activity at `WatchFired`, the shortcuts
+  holder the edge at the portal's `Activated`. The fake monitor also reports a watch added before
+  zbus sends its reply, so the follower can still be waiting for that reply when the test fires,
+  with the firing queued behind it. Since `wp10/fix-shell-activity-barrier` each of those checks
+  waits for the firing's activity before it presses the key.
 
 ## Decisions to record
 
