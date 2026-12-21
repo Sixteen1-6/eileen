@@ -15,9 +15,9 @@
 //!   --user stop` and `kill` send, and SIGHUP, which the terminal the run started in sends as
 //!   it closes: by default each would end the process at once, with no stop for the components
 //!   and the last log lines unwritten. SIGQUIT keeps its default, which ends a run that hangs
-//!   at once, with a core dump where the system keeps them. They are listened for from before
-//!   the wiring, so one that comes while the run starts stops it once it runs, and
-//!   `signal.received` names each one heard.
+//!   at once, with a core dump where the system keeps them. On Unix they are listened for from
+//!   before the wiring, so one that comes while the run starts stops it once it runs. A
+//!   `signal.received` names each stop signal heard.
 //! - **Panics.** A panic in the core's step is caught, so the runtime still stops within its
 //!   deadline and the trace guard still writes the last lines; the run then fails.
 //! - **Flags not built yet.** `--audio-source`, `--audio-sink`, `--stub-harness`, `--muted`,
@@ -140,8 +140,8 @@ pub fn run(
         jobs: &jobs,
     };
     let entered = runtime.enter();
-    // Listened for before the wiring, so a stop signal that comes while the run starts is
-    // heard once it runs, and from here on none ends the process at once.
+    // On Unix the stop signals are listened for from here, before the wiring, so one that
+    // comes while the run starts is heard once it runs instead of ending the process at once.
     let mut first_stop = Some(stop_asked());
     let Wired { config, ports, components } = wire(args, &root)?;
     drop(entered);
