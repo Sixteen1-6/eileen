@@ -4572,8 +4572,9 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   `wide.rs` with the lists above (7); in the order of 8.
 - Why: S1-L's Claude job needs the runtime to place a Linux path, and WP10's record has named
   the gap since #211 merged (its item under Progress, and Findings for other packages' "For WP2,
-  from `LinuxPathProbe` (#298)"), with no proposal for the runtime. #516's own description lists what WP2 still needs but leaves case,
-  the environment, the refusals, the lists and the data folders open, and each is a call on
+  from `LinuxPathProbe` (#298)"), with no proposal for the runtime. #516's own description lists
+  what WP2 still needs but leaves case, the environment, the refusals, the lists and the data
+  folders open, and each is a call on
   section 2.12's protection for the owner and WP2, not WP10. The recommendations keep the
   classifier's rule that a match errs strict both ways (paths.rs:19-31): the strict match turns
   exact where Linux's names are, so no spelling outside a job folder takes its tier; the broad
