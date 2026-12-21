@@ -4,7 +4,8 @@
 //! caller's deadline, and of `PlatformError`'s docs where they say which error a case expects,
 //! each named after its rule and citing its source, generic over the trait and run on a
 //! [`PathStage`], the place it runs in. It names no type of any one OS and takes and gives plain
-//! data, so it moves to `eileen-platform` unchanged, for every implementation to run.
+//! data, so it moves to `eileen-platform` unchanged, for every implementation to run. Where the
+//! docs leave a rule to each OS, the stage declares its OS's ([`MountRule`]).
 //!
 //! The trait's paths are strings as the OS writes them: Windows' on Windows and on the fake, and
 //! Linux's on Linux, whose forms LINUX.md section 5 gives in place of the two rules', which pass
@@ -33,6 +34,18 @@ pub enum Mount {
     /// A file system in user space that a user mounted, which shows whatever its program
     /// chooses, under any names.
     UsersFuse,
+}
+
+/// What an OS's rule makes of a file on another host's network mount, which the trait's docs
+/// and section 2.12 leave to each OS (CS21 in docs/wp/WP10-linux.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MountRule {
+    /// Read as any other file, within the call's deadline: Linux's rule for a kernel network
+    /// file system of another host, whose source no user can point elsewhere (LINUX.md section 5).
+    Walked,
+    /// `Refused`: Windows' rule, which enters a drive only when it names a local volume, so a
+    /// drive letter mapped to another host's share is refused.
+    Refused,
 }
 
 /// Where a case runs: the implementation, and the files, mounts, names and file types around it,
@@ -76,6 +89,9 @@ pub trait PathStage {
     /// Makes the file `rel` and puts it on a mount of the kind `mount`, until the next call
     /// moves it; answers its path.
     fn on_a_mount(&mut self, rel: &str, mount: Mount) -> Result<String, Lacks>;
+
+    /// What the implementation's OS makes of a file on [`Mount::OtherHostsNetwork`].
+    fn another_hosts_network_mount(&self) -> MountRule;
 
     /// Makes `rel`, with the extension of the OS's shortcuts added (`.lnk` on Windows, `.desktop`
     /// on Linux), a shortcut whose target is `target`, a full path; answers its path.
@@ -249,17 +265,46 @@ pub fn a_file_on_a_mount_that_renames_this_machines_files_is_refused<S: PathStag
 }
 
 /// The other side of that rule: a network mount of another host shows no file of this machine,
-/// so a file on it is on the allow-list, and `final_path` reads it within its deadline, as any
-/// other: the file is its own final path.
-pub fn a_file_on_another_hosts_network_mount_is_its_own_final_path<S: PathStage>(
+/// but whether a probe opens a file on it, which reaches that host, the trait's docs and section
+/// 2.12 leave to each OS (CS21 in docs/wp/WP10-linux.md), so the stage declares its OS's
+/// [`MountRule`]. Where the OS walks it, as Linux walks a kernel network mount of another host,
+/// `final_path` reads the file within its deadline, as any other: the file is its own final
+/// path. Where the OS refuses it, as Windows refuses a drive that is not a local volume, a drive
+/// mapped to a share among them, `final_path`, `link_names` and `short_path` answer `Refused`,
+/// since each would open the file and so reach the other host. `shortcut_target` is left out:
+/// `WinPathProbe` answers `Unavailable` there until its COM thread exists.
+pub fn a_file_on_another_hosts_network_mount_is_walked_or_refused_by_os<S: PathStage>(
     stage: &mut S,
 ) -> Verdict {
     verdict(|| {
         let file = stage.on_a_mount("mounts/remote.txt", Mount::OtherHostsNetwork)?;
+        let rule = stage.another_hosts_network_mount();
         let answer = stage.probe().final_path(&file, WITHIN);
-        check(answer == Ok(found(&file, &[])), || {
-            format!("final_path of a file on another host's network mount answered {answer:?}")
-        })
+        // Compared rather than matched, so that a binary whose stages all walk, as the desktop
+        // lane's does, still builds `Refused`.
+        let refuses = rule == MountRule::Refused;
+        let kept = if refuses { refused(&answer) } else { answer == Ok(found(&file, &[])) };
+        check(kept, || {
+            format!(
+                "final_path of a file on another host's network mount answered {answer:?}, where \
+                 its OS's rule is {rule:?}"
+            )
+        })?;
+        if refuses {
+            let probe = stage.probe();
+            for (call, answer) in [
+                ("link_names", probe.link_names(&file, WITHIN).map(drop)),
+                ("short_path", probe.short_path(&file, WITHIN).map(drop)),
+            ] {
+                check(refused(&answer), || {
+                    format!(
+                        "{call} of a file on another host's network mount answered {answer:?}, \
+                         where its OS's rule is Refused"
+                    )
+                })?;
+            }
+        }
+        Ok(())
     })
 }
 
@@ -329,7 +374,9 @@ pub fn final_path_after_dot_dot_names_the_file_every_program_reaches<S: PathStag
 /// the folder, answer the folder's final path and the two names. There, `link_names` ("every name
 /// of an existing file"), `short_path` ("the short (8.3) form of an existing path") and
 /// `shortcut_target` find no file, which is `PlatformError::NotFound`: "the window, element, app
-/// or file is gone or never existed".
+/// or file is gone or never existed". The methods' own docs name no error there, and Windows'
+/// `link_names` and `short_path` answer `Refused` for a path with a missing part or a link on it
+/// (CS22 in docs/wp/WP10-linux.md), which a Windows stage's test asserts as a break until they do.
 pub fn final_path_of_a_missing_file_names_its_deepest_existing_part_and_the_rest<S: PathStage>(
     stage: &mut S,
 ) -> Verdict {

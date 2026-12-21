@@ -1,7 +1,7 @@
 //! Scenarios (BUILD.md section 3.3.14): the format packages, contributors and CI all write and
 //! read, in `scenarios/<area>/<id>/scenario.toml`.
 //!
-//! Provisional: WP2 pins this module in its first pull request (BUILD.md section 3.3).
+//! Provisional: WP2 pins this module (BUILD.md section 3.3).
 //!
 //! A file is valid when it deserializes into [`Scenario`] and matches the JSON Schema generated
 //! from it into `scenarios/_schema/scenario.schema.json`. Both refuse an unknown field in every

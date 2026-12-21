@@ -1,5 +1,5 @@
-//! Replay the shim's handshake corpus on every OS (BUILD.md section 4.7), together with
-//! `fuzz/regressions/mcp_handshake/` when it exists.
+//! Replay the corpora of the shim's handshake and of the dispatcher pipe's lines on every OS
+//! (BUILD.md section 4.7), together with each target's `fuzz/regressions/` when it exists.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -38,19 +38,28 @@ fn only_a_missing_regression_directory_can_be_skipped() {
     assert!(error.contains(&file.display().to_string()), "missing path in {error}");
 }
 
-#[test]
-fn mcp_handshake_corpus_replays() -> Result<(), String> {
-    let corpus = files(&fuzz_dir().join("corpus/mcp_handshake"))?;
-    assert!(!corpus.is_empty(), "fuzz/corpus/mcp_handshake/ has no seeds");
+/// Runs every seed and regression of `target` through `entry`.
+fn replay(target: &str, entry: fn(&[u8]) -> Result<(), &'static str>) -> Result<(), String> {
+    let corpus = files(&fuzz_dir().join("corpus").join(target))?;
+    assert!(!corpus.is_empty(), "fuzz/corpus/{target}/ has no seeds");
     for seed in &corpus {
         let size = std::fs::metadata(seed).map_err(|e| format!("{}: {e}", seed.display()))?.len();
         assert!(size <= MAX_SEED_BYTES, "{} is {size} bytes, over the cap", seed.display());
     }
-    let regressions = files(&fuzz_dir().join("regressions/mcp_handshake"))?;
+    let regressions = files(&fuzz_dir().join("regressions").join(target))?;
     for seed in corpus.iter().chain(&regressions) {
         let bytes = std::fs::read(seed).map_err(|e| format!("{}: {e}", seed.display()))?;
-        fuzz_entry::mcp_handshake(&bytes)
-            .map_err(|broken| format!("{}: {broken}", seed.display()))?;
+        entry(&bytes).map_err(|broken| format!("{}: {broken}", seed.display()))?;
     }
     Ok(())
+}
+
+#[test]
+fn mcp_handshake_corpus_replays() -> Result<(), String> {
+    replay("mcp_handshake", fuzz_entry::mcp_handshake)
+}
+
+#[test]
+fn dispatch_line_corpus_replays() -> Result<(), String> {
+    replay("dispatch_line", fuzz_entry::dispatch_line)
 }

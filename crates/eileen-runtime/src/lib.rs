@@ -2,7 +2,9 @@
 //! the driver loop that owns `Core`, the store, the bus, the memory sampler, the machine profile,
 //! the loopback endpoint, path classification, the dispatcher pipe, the sidecar clients and the
 //! flight recorder wiring. Built so far: [`driver`], [`bus`], [`console`], [`sampler`],
-//! [`machine`], [`store`], [`sessions`], the hooks of [`loopback`] and part of [`paths`].
+//! [`machine`], [`store`], [`sessions`], the hooks of [`loopback`], the server of [`dispatch`],
+//! the speech process and its pipe ([`speech`]), the slice's resolver ([`bootstrap`]) and part of
+//! [`paths`].
 //!
 //! # Owns
 //!
@@ -49,6 +51,14 @@
 //!   (`loopback::tests::the_guard_s_replies_are_the_recorded_shapes_and_never_allow`).
 //! - A hook reaches the core only from inside its own session's job, with its own token, and
 //!   never a brain's (`loopback::server::tests`).
+//! - A shim is admitted only with its own session's token and role, as Eileen's own
+//!   `eileen-shim`, from inside that session's job; the owner's only from outside every job
+//!   (`dispatch::tests::every_role_is_admitted_only_from_its_own_place`,
+//!   `dispatch::tests::a_token_opens_only_with_the_role_it_was_registered_with`).
+//! - A tool its session is not served never reaches the core, a reply goes only to the connection
+//!   and role it names, and no connection outlives its session (`dispatch::server::tests`).
+//! - The audio side gets only connections of the speech process Eileen started last, and only the
+//!   core starts or ends that process (`speech::tests`).
 //! - No string of an `eileen.db` row holds a secret the redactor knows, and a purge reports done
 //!   only once no copy of its rows is left in the file or its WAL (section 2.10 item 12):
 //!   `store::db::tests::no_secret_reaches_any_row`,
@@ -59,9 +69,11 @@
 //!   `sampler::tests::a_fake_source_reads_the_limit_and_writes_nothing` and
 //!   `machine::tests::a_plan_is_written_whole_for_a_real_probe_only`.
 //! - A doubtful path, spelling or scope entry never gets a lower class than an exact one, and a
-//!   credential, browser-profile or data path keeps tier 3 (`paths::tests`).
-//! - Every command here but `incident show` and `doctor machine`, which read local files, says
-//!   it is not built yet (`eileen-cli`'s `every_command_of_section_3_5_says_not_built_yet`).
+//!   credential, browser-profile or data path keeps tier 3 (`paths::tests`); a run-wide list
+//!   holds only full paths, so no variable can make every path `Unknown` (`paths::wide::tests`).
+//! - Every command here but `run`, `incident show` and `doctor machine` says it is not built
+//!   yet (`eileen-cli`'s `every_command_of_section_3_5_says_not_built_yet`), and so does every
+//!   flag of `run` whose part is not built (`cli::run::tests`).
 //!
 //! # Boundaries
 //!
@@ -116,16 +128,20 @@
 /// composition root reaches it through the crate that runs the components.
 pub use eileen_contracts::ports::Component;
 
+pub mod bootstrap;
 pub mod bus;
 pub mod cli;
 pub mod console;
+pub mod dispatch;
 pub mod driver;
 #[doc(hidden)]
 pub mod fuzz_entry;
 pub mod loopback;
 pub mod machine;
 pub mod paths;
+pub mod pipes;
 pub mod sampler;
 pub mod sessions;
+pub mod speech;
 pub mod store;
 mod trouble;

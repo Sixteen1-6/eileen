@@ -1,7 +1,6 @@
 //! `modules.toml` lists exactly the crate's contract modules, and each provisional module says
 //! so in its own doc (BUILD.md section 3.3). WP0 pinned the modules on slice S1's path; every
-//! other module names the package that pins it in its first pull request, and keeps that name
-//! once pinned.
+//! other module names the package that pins it, and keeps that name once pinned.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -49,11 +48,10 @@ fn modules_toml_matches_the_crate() {
         assert_eq!(marker, entry.provisional, "{name}: the module doc's Provisional line");
         match (&entry.pinned_by, entry.provisional) {
             (Some(owner), true) => {
-                let line =
-                    format!("Provisional: {owner} pins this module in its first pull request");
+                let line = format!("Provisional: {owner} pins this module (BUILD.md section 3.3).");
                 assert!(doc.contains(&line), "{name}: the doc names {owner}: {line:?}");
             }
-            // Pinned by WP0, or by the package named, in its first pull request.
+            // Pinned by WP0, or by the package named.
             (_, false) => {}
             (None, true) => panic!("{name}: provisional, with no package named to pin it"),
         }

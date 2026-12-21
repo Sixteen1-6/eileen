@@ -29,6 +29,7 @@ use eileen_contracts::core_io::ShimRole;
 use eileen_contracts::harness::{HookEndpoint, SessionToken, ShimEndpoint};
 use eileen_contracts::ids::WorkerSessionId;
 use eileen_supervisor::ipc::{JobKey, PeerFacts};
+use tokio::sync::watch;
 
 use crate::paths::place::Grounds;
 
@@ -104,6 +105,8 @@ pub struct Sessions {
     hook_port: u16,
     pipe: String,
     random: Arc<dyn TokenSource>,
+    /// Told at every close, for whoever waits in [`Sessions::shim_closed`].
+    closes: watch::Sender<()>,
 }
 
 impl fmt::Debug for Sessions {
@@ -122,7 +125,7 @@ impl Sessions {
     /// `random`.
     #[must_use]
     pub fn new(hook_port: u16, pipe: String, random: Arc<dyn TokenSource>) -> Self {
-        Self { open: Arc::default(), hook_port, pipe, random }
+        Self { open: Arc::default(), hook_port, pipe, random, closes: watch::Sender::new(()) }
     }
 
     /// Mints `session`'s two tokens and registers them under `role`, all or nothing, and
@@ -165,6 +168,19 @@ impl Sessions {
     /// Forgets `session`'s tokens; nothing when it holds none.
     pub fn close(&self, session: WorkerSessionId) {
         self.open.lock().unwrap_or_else(PoisonError::into_inner).remove(&session);
+        self.closes.send_replace(());
+    }
+
+    /// Waits until the session whose shim token `token` is has closed, so a connection that
+    /// token opened ends with it; at once when no open session holds it.
+    pub async fn shim_closed(&self, token: &str) {
+        // Subscribed before the first look, so no close between the two is missed.
+        let mut closes = self.closes.subscribe();
+        while self.shim_session(token).is_some() {
+            if closes.changed().await.is_err() {
+                return;
+            }
+        }
     }
 
     /// The role `session` was registered with, when `token` is its hook token.
@@ -220,10 +236,15 @@ impl Sessions {
     }
 
     fn mint(&self) -> Result<SessionToken, OpenError> {
-        let mut bytes = [0_u8; TOKEN_BYTES];
-        self.random.fill(&mut bytes).map_err(|RandomFailed| OpenError::Random)?;
-        Ok(SessionToken::new(hex(&bytes)))
+        mint(&*self.random).map_err(|RandomFailed| OpenError::Random)
     }
+}
+
+/// A fresh token of `random`'s.
+pub(crate) fn mint(random: &dyn TokenSource) -> Result<SessionToken, RandomFailed> {
+    let mut bytes = [0_u8; TOKEN_BYTES];
+    random.fill(&mut bytes)?;
+    Ok(SessionToken::new(hex(&bytes)))
 }
 
 /// `bytes` as lowercase hex digits.
@@ -237,7 +258,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// Whether two tokens are equal, in a time that depends only on their lengths.
-fn same(expected: &str, given: &str) -> bool {
+pub(crate) fn same(expected: &str, given: &str) -> bool {
     let (expected, given) = (expected.as_bytes(), given.as_bytes());
     if expected.len() != given.len() {
         return false;

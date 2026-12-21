@@ -1,7 +1,7 @@
 //! Connectors (BUILD.md section 3.3.12): what each sidecar declares, and what passes between
 //! the core and a sidecar's client.
 //!
-//! Provisional: WP2 pins this module in its first pull request (BUILD.md section 3.3).
+//! Provisional: WP2 pins this module (BUILD.md section 3.3).
 //!
 //! Each sidecar answers a `connector_manifest` call (core-only, never shown to models) right
 //! after the MCP handshake. Each adapter fills `AppCapability.version` from the app itself,

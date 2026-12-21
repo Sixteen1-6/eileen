@@ -177,6 +177,13 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ],
       "type": "object"
     },
+    "ResultBudget": {
+      "description": "The most text one result of a tool may hold, in tokens as [`ResultBudget::count`] counts them\n(section 3.3.9, \"Result budgets\"). Claude Code replaces a longer result with the path of a\nfile, which the brain cannot read. A tool's handler keeps its results inside it with an\noutline; `eileen-mcp` turns one that is over into an error and never cuts it.",
+      "format": "uint16",
+      "maximum": 20000,
+      "minimum": 1,
+      "type": "integer"
+    },
     "ResultLine": {
       "description": "A call's result, as the shim returns it to the model.",
       "properties": {
@@ -288,6 +295,10 @@ source: crates/eileen-contracts/tests/it/schemas.rs
     "ToolSpec": {
       "description": "One tool, as a connector's manifest declares it.",
       "properties": {
+        "budget": {
+          "$ref": "#/$defs/ResultBudget",
+          "description": "The most text one result may hold."
+        },
         "connector": {
           "$ref": "#/$defs/ConnectorId",
           "description": "The connector that serves it."
@@ -343,6 +354,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "description",
         "ops",
         "timeout_ms",
+        "budget",
         "input_schema",
         "schema_hash",
         "rung"

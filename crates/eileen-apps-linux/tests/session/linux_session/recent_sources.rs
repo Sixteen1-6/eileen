@@ -32,12 +32,10 @@
 //! says which on its standard error, which nextest shows for a passing test only with
 //! `--success-output`. So where the bus names a thumbnailer that fails, the step fails and the
 //! case is never left unchecked: with its `Error`, with the bus's answer where its start fails at
-//! once, and with zbus's timeout at [`CALL_TIMEOUT`] where its start hangs. The lane's would be
-//! tumbler, XFCE's thumbnailer, which writes the same freedesktop cache with `Thumb::URI` and
-//! `Thumb::MTime`, but its `Thumb::MTime` holds the microseconds after the seconds, which the
-//! standard's whole seconds and `GLib`'s check, which `LinuxRecent` keeps, refuse: with tumbler
-//! the four, each of which reads a thumbnail back, break there, finding none, until
-//! `LinuxRecent` reads that form too (WP10's record, Surprises). GNOME 50 makes its thumbnails
+//! once, and with zbus's timeout at [`CALL_TIMEOUT`] where its start hangs. Tumbler, XFCE's
+//! thumbnailer, writes `Thumb::MTime` with six fractional digits, which `LinuxRecent` checks
+//! against the file's modification time to the microsecond (WP10's record, Surprises).
+//! GNOME 50 makes its thumbnails
 //! with its own thumbnail factory, inside its apps and through no service of the bus, and the
 //! factory, not the thumbnailer program it runs, adds those keys, so the cache as GNOME writes it
 //! stays for the attended desktop. Nor can the stage hold a read, which needs a hung mount, and

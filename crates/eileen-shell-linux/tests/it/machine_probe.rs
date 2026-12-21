@@ -308,6 +308,9 @@ fn watch_reports_each_change_through_the_bridge_until_its_subscription_drops() {
 /// What the facts name when the profiles daemon did not answer within half their deadline.
 const SAVER_LATE: &str = "battery saver: the system bus or the power-profiles daemon did not \
                           answer in time; taken from the files";
+/// Each call's deadline when the daemon never answers: it waits out its half, and the files get
+/// the other 1.5 s. With 1 s, a loaded runner's files once took longer than their 500 ms.
+const PAST_THE_HALF: Deadline = Deadline::after(Duration::from_secs(3));
 
 /// A probe of the laptop fixture's tree, built afresh for the test `test`, on `bridge`.
 fn bridged(test: &str, bridge: Bridge) -> (LinuxMachineProbe, PathBuf) {
@@ -387,12 +390,11 @@ fn a_profiles_daemon_that_does_not_answer_leaves_battery_saver_to_the_files() {
     let bus = PrivateBus::start();
     let _daemons = Daemons::hung(&bus);
     let (probe, _root) = bridged("probe_saver_hung", Bridge::on_private_bus(&bus).unwrap());
-    // Half of it for the daemon, which never answers, and the rest for the files.
-    let deadline = Deadline::after(Duration::from_secs(1));
-    let facts = probe.facts(deadline).unwrap();
+    // Half of each call's deadline for the daemon, which never answers, and the rest for the files.
+    let facts = probe.facts(PAST_THE_HALF).unwrap();
     assert!(facts.power.battery_saver, "the fixture's files: the low-power platform profile");
     assert!(facts.degraded.contains(&SAVER_LATE.to_owned()), "named: {:?}", facts.degraded);
-    let (_, loaded) = probe.load_within(deadline).unwrap();
+    let (_, loaded) = probe.load_within(PAST_THE_HALF).unwrap();
     assert!(loaded.battery_saver, "the load's from the files too");
 }
 
@@ -421,10 +423,9 @@ fn a_system_bus_that_hangs_leaves_battery_saver_to_the_files() {
     let silent = SilentBus::start();
     let bridge = Bridge::on_addresses(silent.address(), silent.address()).unwrap();
     let (probe, _root) = bridged("probe_saver_silent_bus", bridge);
-    let deadline = Deadline::after(Duration::from_secs(1));
-    let facts = probe.facts(deadline).unwrap();
+    let facts = probe.facts(PAST_THE_HALF).unwrap();
     assert!(facts.power.battery_saver, "the fixture's files: the low-power platform profile");
     assert!(facts.degraded.contains(&SAVER_LATE.to_owned()), "named: {:?}", facts.degraded);
-    let (_, loaded) = probe.load_within(deadline).unwrap();
+    let (_, loaded) = probe.load_within(PAST_THE_HALF).unwrap();
     assert!(loaded.battery_saver, "the load's from the files too");
 }
