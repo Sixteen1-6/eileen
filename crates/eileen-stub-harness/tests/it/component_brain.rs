@@ -464,10 +464,17 @@ async fn a_turn_sent_right_after_a_recycle_waits_for_the_fresh_process() {
         .send(BrainCmd::Recycle { slot: BrainSlot::Primary, summary }, TraceCtx::default())
         .await;
     harness.turn(BrainSlot::Primary, TURN_ONE, "What time is it?").await;
-    let mut seen = vec![harness.next_short().await, harness.next_short().await];
-    seen.sort();
-    assert_eq!(seen, ["exited Primary 1", "ready Primary 2"], "one goes, the fresh one comes");
-    harness.expect(&["text 2 It is ", "text 2 half past three.", "done 2 error=false"]).await;
+    // The old process may still be closing while the fresh one answers, so its exit can come
+    // anywhere among the fresh one's inputs; those keep their own order.
+    let mut fresh = Vec::new();
+    for _ in 0..5 {
+        fresh.push(harness.next_short().await);
+    }
+    let exit = fresh.iter().position(|input| input == "exited Primary 1").expect("the old exit");
+    fresh.remove(exit);
+    let expected =
+        ["ready Primary 2", "text 2 It is ", "text 2 half past three.", "done 2 error=false"];
+    assert_eq!(fresh, expected, "the turn waited for the fresh process");
     let mut calls = harness.stop().await;
     calls.sort();
     assert_eq!(calls, ["close 1", "close 2", "open 1", "open 2"]);
