@@ -1136,7 +1136,12 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `` ` ``, a control character, a leading `~`) is refused, naming the program or the argument
   (`eileen-shell-linux::autostart::tests::the_exec_line_reads_back_to_its_words_and_every_trap_is_refused`).
   It fails when the quoting stops escaping `"` or stops doubling the backslash before it, or when
-  `$` or a leading `~` is no longer refused. It advances BUILD.md 6.12 acceptance 2 for
+  `$` or a leading `~` is no longer refused. A second property reads `exec_value` back on its own,
+  past the Traps, so its `$`, `` ` `` and backslash escapes and its `\n`, `\t` and `\r` string
+  escapes are checked too
+  (`eileen-shell-linux::autostart::tests::the_exec_value_reads_back_to_its_words_past_the_traps`);
+  only its `%%` rule stays with the hand-written cases, since `exec_args` refuses a `%` in
+  quotes. It advances BUILD.md 6.12 acceptance 2 for
   `ShellHost`'s sign-in entry only in what CI checks: the launcher's reader agrees with the entry
   for any input the generator makes, where the tests checked a few by hand.
 
