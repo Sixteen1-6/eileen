@@ -914,6 +914,22 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   the target; `.github/CODEOWNERS` the crate's folder and the target's corpus. No code: the crate,
   its codec, fuzz target and fake server come after the merge. It advances none of BUILD.md
   6.12's acceptance items; acceptance 3's real microphone and speakers need the crate.
+- `wp10/audioserver-client` (feature, stacked on `wp10/audioserver-crate-row`): the crate
+  `eileen-audioserver-linux`, as that amendment's row has it, with the PulseAudio protocol's
+  codec (`tagstruct`, the tags the handshake, the server's information and the lists use, each
+  length checked before it is taken, and `packet`, the 20-byte descriptor, refusing a frame over
+  4 MiB, an empty one, a shared-memory one and a packet with flags), the `audioserver_packet`
+  fuzz target with 21 seeds, and `AudioServer`, which finds the socket from `$PULSE_SERVER` or
+  `$XDG_RUNTIME_DIR/pulse/native` and, on a named thread with a current-thread runtime, connects
+  and sends `AUTH` (version 35, no shared memory, a cookie of zeros) and `SET_CLIENT_NAME`
+  (`application.name` "Eileen" alone), each tagged, within the caller's deadline; a reply to
+  another tag, a command the server sends unasked and audio are dropped. Against a fake server on
+  a Unix socket, `eileen-audioserver-linux::it::handshake` (seven tests), and the corpus and the
+  entry under property tests, `it::fuzz_corpus` (three). It sends no `SCM_CREDENTIALS`: WSLg's
+  PulseAudio took the handshake at both its sockets without them (Measured; Surprises).
+  `GET_SERVER_INFO`, the lists, the events and the streams come next. It advances BUILD.md 6.12
+  acceptance 3 by the first code of the client its real microphone and speakers need, and
+  acceptance 4 by a ninth target, not yet fuzzed.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1635,7 +1651,8 @@ Not started yet:
 - the default audio endpoints, the endpoint list and its watch, and `SystemVolume` and #94's
   microphone use elsewhere in `eileen-desktop-linux`, which wait for the amendment
   `wp10/audioserver-crate-row`, whose merge answers the audio-server proposal (Decisions to
-  record), and then for the crate;
+  record), and then for the crate's server information, lists and events, after its codec and
+  handshake (`wp10/audioserver-client`);
 - wiring `eileen-desktop-linux` and `eileen-audio-linux` into their processes, which waits for
   WP5's and WP4's composition;
 - the rest of L2 (`TextInsertion`, synthetic input and capture through the portals, the HUD,
@@ -1847,7 +1864,8 @@ below).
     run 50312908705 at 31dca73).
   - Missing: the default audio endpoints on PipeWire and `SystemVolume`, which wait for the
     amendment `wp10/audioserver-crate-row` (whose merge answers the audio-server proposal in
-    Decisions to record) and then for the crate, `eileen-audio`'s capture
+    Decisions to record) and then for the crate, whose codec and handshake are
+    `wp10/audioserver-client`, `eileen-audio`'s capture
     and playback streams on Linux (the sentence before point 28, which joins #515's point 22)
     and the speech process's model runtime there (point 28, both in Findings for other
     packages), wiring the `-linux` crates into their processes (the shell's is #457, and
@@ -1865,6 +1883,8 @@ below).
     45d80cf: `LinuxInput`'s idle time, which section 2.6's `Show` and lease read, from GNOME's
     idle monitor, tested against a fake monitor on the private bus,
     `eileen-desktop-linux::it::input`, six tests), the amendment #457 (the shell in `eileen run`),
+    `wp10/audioserver-client` (the client's codec and handshake against a fake server,
+    `eileen-audioserver-linux::it::handshake`),
     #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
     nothing) and `wp10/ipc-runtime-dir-fallback` (the `ipc` calls' fallback to
     `/run/user/<euid>`, so a shim whose session lacks `XDG_RUNTIME_DIR` finds a core in a logind
@@ -1892,6 +1912,12 @@ below).
     `linux_proc_stat` and `linux_sock_diag` (#486, 9 and 5,
     `eileen-supervisor::it::fuzz_corpus::linux_proc_stat_corpus_replays` and
     `eileen-supervisor::it::fuzz_corpus::linux_sock_diag_corpus_replays`).
+    A ninth since `wp10/audioserver-client`: `audioserver_packet` (21 seeds,
+    `eileen-audioserver-linux::it::fuzz_corpus::audioserver_packet_corpus_replays`, and on any
+    bytes and its seeds mutated,
+    `eileen-audioserver-linux::it::fuzz_corpus::audioserver_packet_holds_for_any_bytes` and
+    `eileen-audioserver-linux::it::fuzz_corpus::audioserver_packet_holds_for_mutated_seeds`),
+    whose row in section 4.7 is `wp10/audioserver-crate-row`'s; not yet built or fuzzed.
     All eight entries are exercised on stable by property tests in `logic-linux`, which are not
     the 10 minutes of `cargo fuzz` this item asks for (Missing): the six of the `-linux` crates
     on any bytes and on their seeds mutated (`wp10/fuzz-entry-proptests`),
@@ -2952,6 +2978,15 @@ follow as a WP10 amendment.
   `--loop-playlist=inf`, both answer true wherever mpv is in the list; that change to
   `session.sh`, WP0's file by #83's amendment, is an amendment. Read in the source alone: the lane
   has not shown it.
+- WSLg's PulseAudio let a cookie of zeros in at `$XDG_RUNTIME_DIR/pulse/native` on 2026-12-21
+  (`wp10/audioserver-client`), where #522's scratch client had error 1, access denied, there on
+  2026-12-18, with the same WSLg (1.0.73.2) and the same `AUTH` (Measured). PulseAudio 17.0
+  lets a client in by the uid of the credentials on its packet before it checks the cookie
+  (`command_auth` in `pulsecore/protocol-native.c`), and Linux attaches the sender's
+  credentials to a write when either end has `SO_PASSCRED` on, as PulseAudio's end does, or the
+  server has not yet accepted the connection (`unix_maybe_add_creds` in `net/unix/af_unix.c`,
+  6.18, both read on 2026-12-21), so a client that sends none is let in by its uid. Why the
+  earlier attempt was not is not known; the kernel it ran on was not recorded.
 
 ## Decisions to record
 
@@ -3664,12 +3699,14 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   `SystemVolume` and the microphone check in `eileen-desktop-linux`. The streams wait for WP4's
   choice between cpal and the client. The codec is Eileen's to keep current with the protocol, as
   the D-Bus clients are with their specifications. The volume reads as a percent of the server's
-  normal volume, capped at 100. Where the server asks for a cookie, the client sends the user's as
-  libpulse does (`PULSE_COOKIE`, then `~/.config/pulse/cookie`) and never logs it: WSLg's
-  `pulse/native` socket refused a cookie of zeros, while the socket `PULSE_SERVER` names took it
-  (Measured), and whether `pipewire-pulse` checks one is to measure on 26.04. A desktop with neither
-  `pipewire-pulse` nor PulseAudio has no default endpoints, as one without rtkit has no real-time
-  threads.
+  normal volume, capped at 100. The client sends a cookie of zeros and reads none
+  (`wp10/audioserver-client`): a server lets it in by the uid Linux attaches to its writes, as
+  WSLg's PulseAudio did at both its sockets on 2026-12-21, where on 2026-12-18 its `pulse/native`
+  socket had refused a cookie of zeros (Measured; Surprises). Whether `pipewire-pulse` lets it in
+  so is to measure on 26.04; a server that does not would need the user's cookie as libpulse
+  reads it (`PULSE_COOKIE`, then `~/.config/pulse/cookie`), which the client does not read. A
+  desktop with neither `pipewire-pulse` nor PulseAudio has no default endpoints, as one without
+  rtkit has no real-time threads.
 - Source: `wp10/audio-server-proposal`; `crates/eileen-audio-linux/src/endpoints.rs`;
   `crates/eileen-platform/src/audio.rs` and `desktop.rs`; `crates/eileen-audio`'s `stream.rs`
   and `Cargo.toml`; #94's `grounding.rs`; BUILD.md sections 2.1, 3.1, 4.1 and 4.7; LINUX.md
@@ -3848,6 +3885,15 @@ Measured so far, each where it is recorded:
   `device.class` `monitor`; neither device has `device.form_factor` or `device.bus` (their
   `device.class` is `abstract`); no source output. At `$XDG_RUNTIME_DIR/pulse/native`
   (`/mnt/wslg/runtime-dir/pulse/native`) the same `AUTH` had error 1, access denied.
+- For `wp10/audioserver-client`, on this WSL2 machine (WSLg 1.0.73.2, kernel 6.18.33.2) on
+  2026-12-21, with the crate's own client in a scratch test that was not kept, and no cookie file
+  read: `AudioServer::connect_to` at `/mnt/wslg/PulseServer` answered version 35 and client
+  index 0, at `/mnt/wslg/runtime-dir/pulse/native` version 35 and index 1, and
+  `AudioServer::connect`, which took `$PULSE_SERVER` (`unix:/mnt/wslg/PulseServer`), version 35
+  and index 2: `AUTH` with a cookie of 256 zero bytes and no `SCM_CREDENTIALS` was let in at
+  both sockets. The same `AUTH` sent with an explicit `SCM_CREDENTIALS` (uid 1000) through
+  rustix's `sendmsg` had the same reply at both, version 35, so the client sends none, and the
+  `sendmsg` path that rustix's `net` and `process` features would give is not added.
 
 Not yet verified:
 
