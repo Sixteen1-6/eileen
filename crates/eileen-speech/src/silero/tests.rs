@@ -199,15 +199,14 @@ fn a_model_that_cannot_score_silence_is_refused_at_the_start() {
 /// The real model, from Eileen's model folder: `cargo xtask test --owner --exclusive
 /// -p eileen-speech silero::tests::owner_pc::`.
 #[cfg(windows)]
-mod owner_pc {
-    use std::path::PathBuf;
-
+pub(crate) mod owner_pc {
     use eileen_contracts::speech::AUDIO_FRAME_SAMPLES;
 
     use super::super::Silero;
     use super::super::session::OnnxSilero;
     use crate::listen::VoiceActivity as _;
-    use crate::models::{SILERO_VAD, listed};
+    use crate::models::SILERO_VAD;
+    use crate::onnx::on_this_pc;
 
     const REFERENCE: &str = include_str!("../../tests/fixtures/silero-vad.txt");
 
@@ -216,7 +215,7 @@ mod owner_pc {
     const TOLERANCE: f32 = 2e-3;
 
     /// The clip `tools/silero_reference.py` makes: bursts of a buzzing vowel over noise.
-    fn clip(windows: usize) -> Vec<i16> {
+    pub(crate) fn clip(windows: usize) -> Vec<i16> {
         const FORMANTS: [(f64, f64); 3] = [(1.8872, -0.9691), (1.7946, -0.9653), (1.1240, -0.9540)];
         let mut state = 7_u32;
         let mut memory = [[0.0_f64; 2]; 3];
@@ -243,15 +242,8 @@ mod owner_pc {
 
     #[test]
     fn the_real_model_scores_the_clip_as_silero_does() {
-        let data = std::env::var_os("EILEEN_DATA_DIR")
-            .map(PathBuf::from)
-            .or_else(|| Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("eileen")))
-            .unwrap();
-        // `System32` can hold an older ONNX Runtime, and the loader takes it when the shipped one
-        // is not beside this binary.
-        assert!(ort::info().contains("1.28.2"), "the wrong onnxruntime.dll: {}", ort::info());
-        let model = listed(SILERO_VAD).unwrap();
-        let network = OnnxSilero::load(&model.read(&data.join("models")).unwrap()).unwrap();
+        let (model, file) = on_this_pc(SILERO_VAD);
+        let network = OnnxSilero::load(&file).unwrap();
         let expected: Vec<f32> = REFERENCE.lines().filter_map(|line| line.parse().ok()).collect();
         assert_eq!(expected.len(), 260);
         // Two sources on one model, the second a window behind, keep their memories apart.

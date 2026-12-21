@@ -199,4 +199,4 @@ const fn narrow(value: f64) -> f32 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
