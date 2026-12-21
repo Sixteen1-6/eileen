@@ -454,9 +454,8 @@ pub fn component(
     Box::new(component::HarnessComponent::new(cfg.clone(), endpoints, redactor))
 }
 
-/// The harness for a runtime that has no session registry to give [`component()`] yet: it
-/// accepts the brain and worker families and does nothing. `eileen-cli` wires it until
-/// `wp2/s1-live` passes the registry and the process's redactor.
+/// A harness that accepts the brain and worker families and does nothing, for a test that
+/// wires components without a session registry to give [`component()`].
 #[must_use]
 pub fn unwired() -> Box<dyn Component> {
     Box::new(IdleComponent::new("harness", &[EffectFamily::Brain, EffectFamily::Worker]))
