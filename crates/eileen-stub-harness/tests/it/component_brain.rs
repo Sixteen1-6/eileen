@@ -4,6 +4,7 @@
 //! the stub's script in the instance's scratch folder, since a brain's allowlist leaves out the
 //! script variable.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -15,14 +16,18 @@ use eileen_contracts::ids::WorkerSessionId;
 use eileen_contracts::ids::{Envelope, MonoTime, SessionId, TraceCtx, TurnId, WallTime};
 use eileen_contracts::jobs::{Route, TurnAuthority};
 use eileen_contracts::ports::{ComponentCtx, ComponentError};
-use eileen_harness::{BrainModel, BrainSetup, EndpointError, SessionEndpoints, component};
+use eileen_harness::{
+    BrainModel, BrainSetup, EndpointError, SessionEndpoints, SessionGrounds, component,
+};
+use eileen_stub_harness::ENV_FILE_ENV;
 use eileen_trace::Redactor;
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use super::component::{Effects, Inputs, Shutdown};
-use super::worker::{HANG, Scratch, config, spec};
+use super::models::hanging_probe;
+use super::worker::{HANG, Scratch, USER_PATH, config, spec};
 
 const MODEL: &str = "claude-haiku-5-5";
 const TURNS: &str = include_str!("../../../../tests/harness-scripts/brain-two-turns.ndjson");
@@ -40,6 +45,8 @@ struct Endpoints {
     calls: Mutex<Vec<String>>,
     opened: Notify,
     seen: Mutex<Vec<WorkerSessionId>>,
+    /// The grounds of each `open`, in order, with its session.
+    grounds: Mutex<Vec<(WorkerSessionId, SessionGrounds)>>,
 }
 
 impl Endpoints {
@@ -62,8 +69,10 @@ impl SessionEndpoints for Endpoints {
         &self,
         session: WorkerSessionId,
         role: ShimRole,
+        grounds: &SessionGrounds,
     ) -> Result<(HookEndpoint, ShimEndpoint), EndpointError> {
         assert_eq!(role, ShimRole::Brain, "a brain instance opens as the brain");
+        self.grounds.lock().unwrap().push((session, grounds.clone()));
         let n = self.number(session);
         self.calls.lock().unwrap().push(format!("open {n}"));
         let cwd = self.data_dir.join("run").join(session.to_string()).join("cwd");
@@ -106,15 +115,27 @@ impl Harness {
         script: &'static str,
         init_deadline: Duration,
     ) -> Self {
+        Self::naming(dir, MODEL, fallback, script, init_deadline)
+    }
+
+    /// As [`Harness::playing`], with the primary naming `model`.
+    fn naming(
+        dir: &Path,
+        model: &str,
+        fallback: Option<&str>,
+        script: &'static str,
+        init_deadline: Duration,
+    ) -> Self {
         let mut cfg = config(dir, "brain-two-turns.ndjson", init_deadline);
         let brain = |model: &str| BrainModel { route: Route::Claude, model: model.to_owned() };
-        cfg.brain = Some(BrainSetup { primary: brain(MODEL), fallback: fallback.map(brain) });
+        cfg.brain = Some(BrainSetup { primary: brain(model), fallback: fallback.map(brain) });
         let endpoints = Arc::new(Endpoints {
             data_dir: cfg.data_dir.clone(),
             script,
             calls: Mutex::default(),
             opened: Notify::new(),
             seen: Mutex::default(),
+            grounds: Mutex::default(),
         });
         let registry: Arc<dyn SessionEndpoints> = Arc::<Endpoints>::clone(&endpoints);
         let harness = component(&cfg, registry, Arc::new(Redactor::new()));
@@ -226,6 +247,26 @@ async fn the_primary_starts_with_the_component_and_answers_turns_in_their_contex
 }
 
 #[tokio::test]
+async fn a_brain_opens_with_its_own_folder_and_the_brain_environment_without_tokens() {
+    let dir = Scratch::new();
+    let mut harness = Harness::new(&dir, None);
+    harness.expect(&["ready Primary 1"]).await;
+    let opened = harness.endpoints.grounds.lock().unwrap().clone();
+    let [(session, grounds)] = opened.as_slice() else { panic!("one open: {opened:?}") };
+    let cwd = dir.join("data").join(format!("run/{session}/cwd")).display().to_string();
+    assert_eq!(grounds.cwd, cwd, "the folder the brain's files start it in");
+    assert_eq!(grounds.job_folders, [cwd], "its scratch folder is its job's");
+    let env: BTreeMap<&str, &str> =
+        grounds.env.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+    assert_eq!(env.get("EILEEN_SESSION_ID").copied(), Some(session.to_string().as_str()));
+    assert_eq!(env.get("PATH").copied(), Some(USER_PATH), "an allowlisted variable is kept");
+    for left_out in ["EILEEN_HOOK_TOKEN", "EILEEN_SHIM_TOKEN", ENV_FILE_ENV] {
+        assert!(!env.contains_key(left_out), "{left_out} is not in a brain's grounds");
+    }
+    harness.stop().await;
+}
+
+#[tokio::test]
 async fn a_turn_nobody_can_take_ends_at_once_and_an_unset_fallback_only_exits() {
     let dir = Scratch::new();
     let mut harness = Harness::new(&dir, None);
@@ -311,6 +352,17 @@ async fn a_stop_while_the_brain_starts_ends_it_at_once_and_closes_its_endpoints(
     harness.expect(&["done 1 error=true", "exited Primary 1"]).await;
     assert_eq!(harness.endpoints.calls(), ["open 1", "close 1"], "closed before the exit");
     assert_eq!(harness.stop().await, ["open 1", "close 1"]);
+}
+
+#[tokio::test]
+async fn a_stop_while_the_brains_model_resolves_ends_it_with_no_endpoints() {
+    let dir = Scratch::new();
+    // The probe never answers, so the resolution would wait out `LONG_START`.
+    hanging_probe(&dir);
+    let mut harness = Harness::naming(&dir, "fast", None, PENDING, LONG_START);
+    harness.send(BrainCmd::Stop { slot: BrainSlot::Primary }, TraceCtx::default()).await;
+    harness.expect(&["exited Primary 1"]).await;
+    assert_eq!(harness.stop().await, Vec::<String>::new(), "no endpoints opened");
 }
 
 // On worker threads, as the runtime runs, so the core's next command can race the task that

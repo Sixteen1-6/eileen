@@ -665,6 +665,68 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `wp2/s1-live`. While a process is still starting, each merged utterance queues an interrupt
   and a turn, so about eight of them in a cold start fill its channel of 16 and stop the start;
   a queued interrupt with no turn running could be dropped instead.
+- `wp3/session-grounds` (after the amendment `amend/session-grounds`): `SessionEndpoints::open`
+  takes the session's `SessionGrounds`, which `session::session_grounds` builds from the same
+  rules as its files: the working folder they start the process in, the environment the process
+  gets without its two tokens (the registry keeps those), the job's folders (the working folder
+  and a worktree's folder, once) and the learned-skill snapshot, the first plugin folder when
+  the spec carries its manifest. The component builds them for each worker session and each
+  brain instance; `run_worker` and `run_brain` pass them to every `open`, a recycled process's
+  too. Built before `open`, they cannot fail: a working folder that is not UTF-8 is kept
+  lossily, which `session_files` refuses before any spawn, and a worktree path as written,
+  which the driver refuses today; the classifier reads a path that is not a full one as
+  `Unknown`.
+  Prior art read: OpenAI Codex's permission profiles (`codex-rs/protocol/src/permissions.rs`,
+  commit b758c4ec54, Apache-2.0), whose sandbox keeps the writable roots symbolic and resolves
+  them against the turn's working folder at each check. Nothing was copied. Eileen hands the
+  concrete folders over once, from the code that builds the process, so the classifier stays
+  pure and no second copy of the folder and environment rules can drift. Tests:
+  `session::tests::grounds::the_grounds_hold_the_folders_and_environment_the_files_start_with_and_no_token`,
+  `session::tests::grounds::the_grounds_of_a_relative_folder_lie_under_the_data_folder_with_the_snapshot_named`,
+  `session::endpoints::tests::recycle_closes_before_reopening_the_same_worker_with_fresh_tokens`
+  (both processes open with the same grounds) and
+  `eileen-stub-harness::it::component::a_worker_opens_with_the_folder_and_environment_its_process_starts_with`,
+  `it::component_brain::a_brain_opens_with_its_own_folder_and_the_brain_environment_without_tokens`
+  and `session::tests::grounds::the_grounds_debug_shows_counts_and_no_folder_or_value`.
+  Not here: a temporary folder of the session's own (a worker gets the user's `TEMP`, so a path
+  there is `Elsewhere` and asked), and git and common directories, which section 2.12 finds by
+  reading a `.git` file and `commondir` when the job starts: for a worktree Eileen makes, once
+  the driver makes them (it refuses a worktree spec today), and for a user's checkout that is
+  itself a linked worktree or a submodule, once a job's folder can be a repository (#5).
+- `wp3/model-list`: the component resolves the model a session names (a name from
+  `routing.models`, through its alias, or a full id) in that session's own task before its
+  spawn, so Eileen's start never waits on the CLI and a stop or cancel still ends the wait.
+  `HarnessConfig` gains `models` (`routing.models`, the default config's by default) and
+  `claude_version`; `BrainSetup` now carries names. `component::model_ids` keeps what the run
+  resolved behind a short lock of its own, so a name already resolved never waits, and runs
+  one resolution at a time behind another, so sessions starting together ask the CLI once; a
+  session asks only for its own alias, so one that fails never blocks another, and what a
+  resolution finds is added to what the run knows. `models::resolve` asks the CLI for its own
+  model list first (`probe_list`: one `initialize` control request, whose reply lists each
+  alias with its `resolvedModel`, so no turn runs and no model is called), then falls back to
+  the one-turn probe for the alias the list does not resolve (a CLI from before
+  `resolvedModel`, or the stub). The probe is skipped when the list failed the way it would
+  (no executable, the data folder, the start, the deadline). Only the alias and full id of
+  each row are read; the account the same reply names is parsed with the rest into a value
+  dropped once the rows are read, never kept, logged or traced. With no CLI version known,
+  nothing is read from or written to `run/models.json`. A brain checks its route before it
+  resolves. Prior art read: Zed's Claude Code adapter (`zed-industries/claude-code-acp`,
+  `src/known-models.ts`, commit 37be4f3713), which reads the same rows through the Agent SDK's
+  `initializationResult()`, and Codex's models manager (`openai/codex`,
+  `codex-rs/models-manager/src/manager.rs`), which initializes its catalog when a session
+  needs it, behind one refresh lock. Eileen keeps its per-version cache and full-id checks,
+  resolves per alias rather than the whole catalog, and keeps the one-turn probe as the
+  fallback. Tests: `models::tests::*` (the list's rows, the reply read alone, the list's
+  command line, no version, what the run knows and the alias asked for),
+  `component::model_ids::tests::*`, in `eileen-stub-harness`:
+  `it::component::a_model_no_name_or_alias_resolves_gives_only_an_exit_and_opens_nothing`,
+  `it::component::a_cancel_while_the_model_resolves_ends_the_session_with_no_endpoints` and
+  `it::component_brain::a_stop_while_the_brains_model_resolves_ends_it_with_no_endpoints`,
+  and the `hand-ready-models` seed of the `control_message` fuzz target, whose entry checks that every pair kept is one row's. Not
+  here: the stub answering `initialize` with a model list (its script format is a contract
+  type), a trace event for a list that failed when the probe then succeeded, fuzzing
+  `read_list` itself, and a pause before asking the CLI again after a failed resolution.
+
 ## Surprises
 
 - CLI 2.1.316 writes nothing on stdout, not even `system/init`, until the first user line
