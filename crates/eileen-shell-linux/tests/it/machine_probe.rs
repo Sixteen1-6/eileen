@@ -111,12 +111,16 @@ fn a_power_file_that_never_answers_holds_the_load_only_to_its_deadline() {
     let status = root.join("sys/class/power_supply/BAT0/status");
     let text = hold(&status);
     let probe = LinuxMachineProbe::new(SysRoot::at(&root), data_dir("held_load"));
+    // 200 ticks past the counters the probe primed, 100 of them busy, which a held call that
+    // read `/proc/stat` would keep as its baseline.
+    let stat = root.join("proc/stat");
+    std::fs::write(&stat, "cpu  4805 356 584 3799 23 0 23 0 0 0\n").unwrap();
     let held = Err(PlatformError::DeadlineExceeded { call: "MachineProbe::load" });
     assert_eq!(probe.load_within(SHORT), held, "the call answers at its deadline");
     assert_eq!(probe.load_within(SHORT), held, "and the next, which waits for the same read");
-    // A thousand ticks more, a quarter of them busy: 57% busy since boot, 25% since the probe
-    // primed the fixture's counters.
-    std::fs::write(root.join("proc/stat"), "cpu  4955 356 584 4449 23 0 23 0 0 0\n").unwrap();
+    // 800 ticks more, 150 of them busy: 25% since the primed counters (250 of 1,000), where a
+    // baseline the held calls kept would give 19% (150 of 800), and since boot 57%.
+    std::fs::write(&stat, "cpu  4955 356 584 4449 23 0 23 0 0 0\n").unwrap();
     release(&status, &text);
     let on_battery_saver = PowerState { has_battery: true, on_battery: true, battery_saver: true };
     assert_eq!(
