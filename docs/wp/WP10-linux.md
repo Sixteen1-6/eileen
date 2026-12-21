@@ -1569,7 +1569,7 @@ merged, merged after it in that order (their lines above).
   - #197 (`wp10/idle-io-priority`, ready, into `main`, free of conflicts with it): section 4.1
     with `libc` 0.2.190 in the root manifest, so that a `ClaudeSession` child on Linux runs in
     the idle I/O class (`ioprio_set` before exec in `eileen-supervisor`), part of the
-    supervisor's Still open point below; it builds on `main` at 83be1a02, with #456's and #463's
+    supervisor's Still open point below; it builds on `main` at 1961af46, with #456's and #463's
     Linux `ipc` forms and #486's fuzz entry.
   - #113 (`wp10/private-bus-spawn-route`, draft, into `main`, free of conflicts with it): section
     3.1 lets `eileen-dbus-linux` depend on `eileen-supervisor` under its `private-bus` feature, so
