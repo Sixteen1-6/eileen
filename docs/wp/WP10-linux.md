@@ -1085,6 +1085,29 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   core's mute, and a first snapshot that is already muted from the tray's first draw, which a
   core gives only once WP2's store resumes `CoreSnapshotV1::muted` (#634 refuses `--muted`
   until then). No GNOME 50 desktop has run it.
+- `wp10/shell-mute-through-core` (feature, built on `wp10/shell-follows-mute`, above): the mute
+  hotkey and the tray's mute item tested against the real core. The integration tests run
+  `eileen-runtime`'s driver around `eileen-core`'s core, with stand-in ports that panic when
+  called (`tests/common/core_ports.rs`, included by `#[path]` so that other test binaries can
+  share them), the shell component with `follow_hud` on the private bus, a stand-in for the audio
+  component, and a component whose marks give the test a barrier on the driver's steps. A press
+  of the hotkey
+  (`eileen-shell-linux::it::core_mute::the_mute_hotkey_mutes_the_real_core_and_the_tray_shows_it`)
+  or a choice of the tray's mute item
+  (`eileen-shell-linux::it::core_mute::the_trays_mute_item_mutes_the_real_core_once`) reaches the
+  core as one `SetMute(true)`; the core sends audio its earcon and `SetCapture(false)`, and the
+  tray shows the muted icon and "Microphone off" from the core's own snapshot, through the
+  driver's hold on snapshots; a second press or choice reaches the core and asks audio for
+  nothing more. A shutdown ends the run with `Ok` and takes the shell's connection off the bus
+  (`eileen-shell-linux::it::core_mute::a_shutdown_ends_the_run_and_takes_the_shells_connection_off_the_bus`).
+  Each failed when its part broke: with `follow_hud` off the tray was never redrawn, with the
+  shell's send of the mute dropped the core never stepped one, with a core that mutes again
+  when muted audio heard a second `SetCapture(false)`, and with the shell's thread kept past
+  shutdown the run ended only after the component's 2 s wait. `eileen-core` and `eileen-runtime`
+  join the crate's Linux dev-dependencies, beyond its BUILD.md 3.1 row, as `eileen-supervisor`
+  did in `wp10/session-runtime-dir-fallback`. It advances BUILD.md 6.12 acceptance 3, mute and
+  the tray, with the real core as evidence for point 34's `follow_hud` route; `eileen run`
+  shows the mute on the tray only once #457 sets `follow_hud`.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2247,11 +2270,13 @@ below).
     `wp10/shell-mute-inputs` (the tray's mute item and the mute hotkey as mute-only inputs,
     `eileen-shell-linux::it::shell_inputs`, three tests), `wp10/shell-component-mute` (the
     shell component sends those mutes to the core's input queue,
-    `eileen-shell-linux::it::shell_component`, four tests more) and `wp10/shell-follows-mute`
+    `eileen-shell-linux::it::shell_component`, four tests more), `wp10/shell-follows-mute`
     (with `follow_hud` the tray shows the core's mute where no HUD runs, from its first draw
     when the first snapshot is muted, `eileen-shell-linux::it::shell_component`, four tests more,
-    and one in `component`), none of which makes
-    the slice pass.
+    and one in `component`) and `wp10/shell-mute-through-core` (the hotkey's and the tray's
+    mutes through `eileen-runtime`'s driver and the real core, which sends audio capture off
+    once and whose snapshot draws the tray muted, `eileen-shell-linux::it::core_mute`, three
+    tests), none of which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17 (#350), and
     replay their corpora on Linux in `logic-linux`, all in run 50107321285. The three the item names:
@@ -3062,11 +3087,15 @@ reach the core's input queue in `eileen run` on Linux:
     `ShellConfig::follow_hud`, `false` by default, the shell component claims `Hud` and the tray
     shows each snapshot's `mic` (its icon and tooltip; the item still has no check mark), and
     #457's refresh turns it on only while nothing else in `wiring::wire` claims `Hud`, as nothing
-    does on Linux today. A Linux HUD (the planned `eileen-hud-linux`) would take the claim back,
-    and the tray would stop following. Asked of WP2, for `wp2/s1-live`, which wires the shell on
-    both OSes: a general way for the shell component to follow the core's mute beside a HUD, such
-    as an `Effect` family for the tray or a bus subscription in `ComponentCtx` (WP0's contracts,
-    by amendment). Until then Windows' tray says nothing of the mute.
+    does on Linux today. With the real core behind `eileen-runtime`'s driver, a press of the mute
+    hotkey or a choice of the tray's mute item draws the tray muted from the core's own snapshot
+    (`eileen-shell-linux::it::core_mute`, since `wp10/shell-mute-through-core`), so where no HUD
+    runs `follow_hud` closes this point once a root sets it. A Linux HUD (the planned
+    `eileen-hud-linux`) would take the claim back, and the tray would stop following. Asked of
+    WP2, for `wp2/s1-live`, which wires the shell on both OSes: a general way for the shell
+    component to follow the core's mute beside a HUD, such as an `Effect` family for the tray or
+    a bus subscription in `ComponentCtx` (WP0's contracts, by amendment). Until then Windows'
+    tray says nothing of the mute.
 35. **A Linux mute that nothing undoes once the snapshot persists** (WP2, the owner).
     `CoreSnapshotV1::muted` (`crates/eileen-contracts/src/record.rs`) keeps the mute, a core
     restarted muted turns capture off at its first step (`eileen-core`'s crate doc, invariant 9),
