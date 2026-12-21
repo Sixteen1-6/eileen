@@ -4,8 +4,9 @@
 use std::time::Duration;
 
 use eileen_contracts::speech::{AUDIO_FRAME_SAMPLES, LanguageSupport, TurnEndReason};
+use tokio::sync::oneshot;
 
-use super::{End, Turn, TurnDetector, Vote};
+use super::{Ballot, End, Turn, TurnDetector, Vote};
 
 const VOICE: [i16; AUDIO_FRAME_SAMPLES] = [1_000; AUDIO_FRAME_SAMPLES];
 const QUIET: [i16; AUDIO_FRAME_SAMPLES] = [0; AUDIO_FRAME_SAMPLES];
@@ -14,6 +15,8 @@ const UNFINISHED: Vote = Vote { complete: false, smart_turn_pct: 17 };
 
 struct Detector {
     answer: Vote,
+    /// The answer to the next question, in place of `answer`, when it takes its time.
+    late: Option<oneshot::Receiver<Vote>>,
     calls: usize,
     audio: Vec<i16>,
     partial: String,
@@ -21,16 +24,16 @@ struct Detector {
 
 impl Detector {
     fn new(answer: Vote) -> Self {
-        Self { answer, calls: 0, audio: Vec::new(), partial: String::new() }
+        Self { answer, late: None, calls: 0, audio: Vec::new(), partial: String::new() }
     }
 }
 
 impl TurnDetector for Detector {
-    fn vote(&mut self, audio: &[i16], partial: &str) -> Vote {
+    fn vote(&mut self, audio: &[i16], partial: &str) -> Ballot {
         self.calls += 1;
         self.audio = audio.to_vec();
         partial.clone_into(&mut self.partial);
-        self.answer
+        self.late.take().map_or(Ballot::Cast(self.answer), Ballot::Awaited)
     }
 
     fn languages(&self) -> LanguageSupport {
@@ -239,4 +242,70 @@ fn the_vote_hears_only_the_last_eight_seconds_in_order() {
     for (frame, value) in frames.iter().zip((58..=300).chain([0; 7])) {
         assert_eq!(*frame, [value; AUDIO_FRAME_SAMPLES], "the frame at {value}");
     }
+}
+
+#[test]
+fn a_vote_on_its_way_holds_nothing_back_and_counts_once_it_is_there() {
+    let mut turn = Turn::default();
+    let mut detector = Detector::new(UNFINISHED);
+    let (answer, late) = oneshot::channel();
+    detector.late = Some(late);
+    speak(&mut turn, &mut detector, "open the editor");
+    wait(&mut turn, &mut detector, "open the editor", 10);
+    answer.send(COMPLETE).unwrap();
+    // The words can still veto it, and it is not lost by the time they no longer do.
+    wait(&mut turn, &mut detector, "open the editor and", 2);
+    assert_eq!(
+        turn.frame(&QUIET, false, "open the editor", &mut detector),
+        Some(End { reason: TurnEndReason::SmartTurn, silence_ms: 416, smart_turn_pct: 98 }),
+        "the first window after the answer that the words allow"
+    );
+    assert_eq!(detector.calls, 1, "asked once");
+}
+
+#[test]
+fn an_answer_that_never_comes_leaves_the_turn_to_the_silence_cap() {
+    for engine_gone in [false, true] {
+        let mut turn = Turn::default();
+        let mut detector = Detector::new(COMPLETE);
+        let (answer, late) = oneshot::channel();
+        detector.late = Some(late);
+        let mut answer = Some(answer);
+        speak(&mut turn, &mut detector, "open the editor");
+        wait(&mut turn, &mut detector, "open the editor", 20);
+        if engine_gone {
+            answer = None;
+        }
+        wait(&mut turn, &mut detector, "open the editor", 17);
+        assert_eq!(
+            turn.frame(&QUIET, false, "open the editor", &mut detector),
+            Some(End { reason: TurnEndReason::Silence, silence_ms: 1_216, smart_turn_pct: 0 }),
+            "engine gone: {engine_gone}"
+        );
+        assert_eq!(detector.calls, 1, "not asked again");
+        drop(answer);
+    }
+}
+
+#[test]
+fn speaking_on_or_a_break_takes_the_question_back() {
+    let mut turn = Turn::default();
+    let mut detector = Detector::new(UNFINISHED);
+    let (answer, late) = oneshot::channel();
+    detector.late = Some(late);
+    speak(&mut turn, &mut detector, "my number is five five");
+    wait(&mut turn, &mut detector, "my number is five five", 8);
+    assert!(!answer.is_closed(), "the pause goes on");
+    speak(&mut turn, &mut detector, "my number is five five five");
+    assert!(answer.is_closed(), "the engine can see that nobody waits any more");
+    assert_eq!(answer.send(COMPLETE).unwrap_err().smart_turn_pct, 98);
+    wait(&mut turn, &mut detector, "my number is five five five", 37);
+    assert_eq!(detector.calls, 2, "the second pause has its own vote");
+
+    let (answer, late) = oneshot::channel();
+    detector.late = Some(late);
+    speak(&mut turn, &mut detector, "and");
+    wait(&mut turn, &mut detector, "and", 8);
+    turn.reset();
+    assert!(answer.is_closed(), "a break in capture ends the turn unheard");
 }

@@ -2,8 +2,8 @@
 //! recognition, end of turn, synthesis with the phrase cache, voices and cloning, the speaker
 //! check, the embedding model, and the speech pipe to the core. A lib and the `eileen-speech`
 //! binary. WP4 builds it in parts; so far the process (`run`) with its connection (`connect`,
-//! `pipe`), listening (`stages`, `listen`), the end-of-turn rules (`turn`), Smart Turn's log-mel
-//! (`mel`), the model list (`models`), voice activity (`silero`) and a stand-in (`stub`).
+//! `pipe`), listening (`stages`, `listen`), voice activity (`silero`), the end-of-turn rules
+//! (`turn`), their model (`smart_turn`, `mel`), the model list (`models`) and a stand-in (`stub`).
 //!
 //! # Owns
 //!
@@ -40,10 +40,10 @@
 //!   when the partial has words and does not end on a continuation cue; a break resets it all.
 //! - A turn's ID is minted at the first window of the 8-window run that opens it; the recognizer
 //!   hears only speech, each onset after up to 320 ms before it, and nothing between turns.
-//! - `mel` makes Smart Turn's features as the model's own preparation does, within 1e-5 of
-//!   `transformers`' Whisper extractor (`mel::tests`, reference from `tools/mel_reference.py`).
+//! - `mel`'s features are within 1e-5 of `transformers`' Whisper extractor (`mel::tests`).
 //! - An engine gets a model only as bytes whose size and SHA-256 `models.toml` lists.
 //! - `silero` clears its memory every 5 s, only in quiet; a window that fails is silence.
+//! - Nothing waits for `smart_turn`'s vote; without one of 90 percent only silence ends a turn.
 //!
 //! # Boundaries
 //!
@@ -59,15 +59,15 @@
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-speech`.
-//! - Layers: neutral unit tests (pipe on paused time, turn fusion, log-mel, voice activity on a
-//!   fake network), the `speech_frame` fuzz target, and model tests (`owner_pc::`).
+//! - Layers: neutral unit tests (pipe on paused time, turn fusion, log-mel, the engines on fake
+//!   networks), the `speech_frame` fuzz target, and model tests (`owner_pc::`).
 //! - A bug here starts as a turn that ended early, a misheard name, or a frame over its maximum.
 //!
 //! # Traps
 //!
 //! - `System32` holds an older `onnxruntime.dll`, which loads when the right one is not beside the
 //!   binary (AGENTS.md says when that is); a model test checks `ort::info()` first.
-//! - `ort` turns ONNX Runtime's telemetry on: the engine that starts first turns it off.
+//! - `ort` turns ONNX Runtime's telemetry on: the engine that starts first turns it off (`onnx`).
 //! - Model tests and benchmarks take the exclusive build slot (section 6.1 rule 2).
 //! - A stage's calls run on the connection's task: one that blocks holds back the heartbeat.
 //!
@@ -86,14 +86,17 @@ mod connect;
 #[doc(hidden)]
 pub mod fuzz_entry;
 mod listen;
-#[cfg_attr(not(test), expect(dead_code, reason = "Smart Turn's engine reads it once it lands"))]
 mod mel;
 #[cfg_attr(not(test), expect(dead_code, reason = "the engines load through it once wired"))]
 mod models;
+#[cfg(windows)]
+mod onnx;
 mod pipe;
 mod run;
 #[cfg_attr(not(test), expect(dead_code, reason = "the run uses it once every engine is there"))]
 mod silero;
+#[cfg_attr(not(test), expect(dead_code, reason = "the run uses it once every engine is there"))]
+mod smart_turn;
 mod stages;
 mod stub;
 mod turn;

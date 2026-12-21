@@ -13,3 +13,16 @@ sha256 = "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3"
 license = "MIT"
 languages = "any"
 residency = "always"
+
+[smart-turn]
+role = "turn"
+file = "turn/smart-turn-v3.2-cpu.onnx"
+url = "https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/f766f81d3cfdf7737ac64aad813d91bbfd56bf93/smart-turn-v3.2-cpu.onnx"
+size = 8679182
+sha256 = "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f"
+license = "BSD-2-Clause"
+languages = { listed = [
+    "ar", "bn", "da", "de", "en", "es", "fi", "fr", "hi", "id", "it", "ja",
+    "ko", "mr", "nl", "no", "pl", "pt", "ru", "tr", "uk", "vi", "zh",
+] }
+residency = "always"
