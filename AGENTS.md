@@ -69,7 +69,7 @@ measured memory, and exits with code 75 when none comes within `--wait-max`: wai
    reach an effect or a snapshot is a `BTreeMap` or an `IndexMap`.
 10. Only `eileen-contracts` types cross a process, pipe, file or socket. Only `eileen-mcp` knows
     rmcp; only `eileen-harness` knows vendor CLI flags.
-11. Native libraries appear only under the Windows target tables BUILD.md section 4.1 allows, and
+11. Native libraries appear only under the Windows and macOS tables BUILD.md section 4.1 allows, and
     the `-win` crates are `#![cfg(windows)]`, so the neutral crates build and test on Linux.
 12. Docs, comments and messages are plain and editorial: no em or en dashes, no marketing words.
 

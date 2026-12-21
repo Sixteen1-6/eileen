@@ -25,9 +25,16 @@ The [platform crate](../crates/eileen-platform/src/lib.rs) has 16 of the 18 plan
 WP0 supplies `MachineProbe` with `wp0/machine-contracts`. WP2 supplies `PathProbe` and its fake.
 
 WP13 adds five crates, each gated by `#![cfg(target_os = "macos")]`. Native dependencies
-go only in macOS target tables. The first native dependency needs amendments to AGENTS.md rule 11 and
-[BUILD.md section 4.1](BUILD.md#41-dependency-pins). No framework type enters the core.
-Only `eileen-contracts` types cross a process boundary.
+go only in macOS target tables. The first native dependency of a `-mac` crate still needs an
+amendment to [BUILD.md section 4.1](BUILD.md#41-dependency-pins), which AGENTS.md rule 11 follows.
+No framework type enters the core. Only `eileen-contracts` types cross a process boundary.
+
+One native library reaches macOS before those crates: ONNX Runtime 1.28.2, which the speech process
+and the apps process open through `ort`. `ort` stands in one target table for Windows and macOS
+([decision D98](DECISIONS.md#d98-every-speech-engine-runs-through-ort-on-windows-and-macos-and-sherpa-onnx-leaves-the-build)),
+so the speech engines are the same code on both, and WP4 builds them.
+`cargo xtask fetch-native` fetches Microsoft's arm64 archive and checks its hash. Microsoft
+[builds it for macOS 14.0 and later][ort-mac], so it runs on every release Eileen supports.
 
 ## 3. The reference desktop and its permissions
 
@@ -157,7 +164,8 @@ reach the same signed core and only one may own the microphone. Run the menu bar
 AppKit's main thread. Keep blocking work off that thread and the Core Audio callbacks.
 
 The core owns mute, capture, playback and echo cancellation. Only the speech sidecar
-loads speech models. Keep the [existing processes](BUILD.md#21-processes), including
+loads speech models. It opens `libonnxruntime.dylib` by its full path beside its own program,
+and release builds take no other path. Keep the [existing processes](BUILD.md#21-processes), including
 separate desktop, apps and HUD sidecars and a supervised session per worker. Apps opened
 for the user go through `eileen_supervisor::user_launch` and Launch Services, with no
 Eileen tokens or worker environment. They must survive a core restart.
@@ -217,6 +225,9 @@ to the sender. An entitlement does not replace the user's permission.
 1. Follow Apple's [signing order][sign]. Sign nested libraries, helpers and sidecars
    first, then the enclosing app, using Developer ID Application, hardened runtime for
    executables and secure timestamps. Verify each signature and its entitlements.
+   `libonnxruntime.dylib` is one of those nested libraries. Sign it again with Eileen's own
+   identity. Under the hardened runtime macOS loads only [libraries signed by Apple or by the
+   same team][library-validation]. Never turn that check off to load it.
 2. In a trusted release job, sign the disk image and submit it with `notarytool`.
    Check the [notary service][notary] result and log. On acceptance, staple and validate
    the ticket on the image. Keep signing and notarization credentials out of the repository,
@@ -306,7 +317,7 @@ test ends. Use only windows and devices the test created or the owner agreed to.
 |---|---|---|
 | A0 | This plan and the living file, the build guard portability amendment (#226), then the arm64 CI amendment that adds `logic-macos`. | Passing guard tests and a green GitHub-hosted macOS run over neutral and available `-mac` crates. The documents alone leave A0 open. |
 | A1 | `eileen-shell-mac` implements `SystemMemory`, `MachineIdentity` and `MachineProbe`. Amend the supervisor and validate build guard admission against runtime memory samples. | Trait results, memory and slot decisions under load, stable machine hash and process cleanup after a crash. |
-| A2 | Core Audio, the speech sidecar, the menu-bar item and mute hotkey. | Live S1 on the owner's Mac, both mute checks and the timings in section 6. |
+| A2 | Core Audio, the speech sidecar with WP4's engines on ONNX Runtime, the menu-bar item and mute hotkey. | Live S1 on the owner's Mac, both mute checks and the timings in section 6. |
 | A3 | Accessibility grounding and automation, ScreenCaptureKit only where needed, `Apps`, `RecentSources`, HUD and distribution. | Each backend passes its suite on the owner's Mac. Record the refusal tests and a signed, notarized build passing the installation checks. |
 
 ## 8. Work package and dependencies
@@ -341,6 +352,9 @@ traits, contracts, guidance and workflows go through their owners by amendment.
   Accessibility windows to capture targets and converting points to physical pixels
   across mixed scales are **to verify on the owner's Mac**. Refuse a capture if the
   target is ambiguous. Check each player's supported events and each app's editable fields.
+- **The speech library.** That a signed, notarized app loads the re-signed `libonnxruntime.dylib`,
+  and that Nemotron, Smart Turn, Silero and Kokoro meet WP4's bars on arm64, are
+  **to verify on the owner's Mac**.
 - **Admission and containment.** The memory estimates, visibility of the largest
   outside process, worker memory limits, caller identity across sockets and loopback,
   and watchdog behaviour after a crash are **to verify on the owner's Mac**.
@@ -377,4 +391,6 @@ traits, contracts, guidance and workflows go through their owners by amendment.
 [audio-entitlement]: https://developer.apple.com/documentation/BundleResources/Entitlements/com.apple.security.device.audio-input
 [events-entitlement]: https://developer.apple.com/documentation/BundleResources/Entitlements/com.apple.security.automation.apple-events
 [sign]: https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/
+[library-validation]: https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.disable-library-validation
+[ort-mac]: https://github.com/microsoft/onnxruntime/blob/33ca9628233dc8f002435e868d4c2e9f82766ca1/tools/ci_build/github/azure-pipelines/templates/mac-cpu-packing-jobs.yml
 [notary]: https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution/

@@ -24,7 +24,7 @@ Sources are linked where they are used. Crate versions were read from crates.io 
   - On Linux the speech pipe is a Unix socket under `$XDG_RUNTIME_DIR/eileen/`, mode 0700, and the speech process checks its server with `SO_PEERCRED` (BUILD.md 3.3.7, section 5 below).
   - The fleet's machine hash reads `/etc/machine-id`, then `/var/lib/dbus/machine-id` (owner answer 6; `eileen_platform::machine::FileMachineIdentity`).
   - `ConnectorManifest.platforms` and `MachineFacts.os` carry `Linux` (3.3.12, 3.3.17).
-  - Native libraries appear only under Windows target tables, so the Linux lane never links them (4.1).
+  - Native libraries appear only under Windows target tables or, for `ort`, under one for Windows and macOS, so the Linux lane never links them (4.1).
 
 ## 3. The reference desktop and what it allows
 
