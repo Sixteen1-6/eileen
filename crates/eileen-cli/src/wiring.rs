@@ -9,15 +9,19 @@
 //!   `eileen_runtime::cli::servers` with the parts of [`server_parts`]: the platform's path
 //!   probe, the harness's record of what each session is doing, and the machine's owner pipe.
 //!   They are made first, since the harness registers its sessions in their registry.
+//! - **Test routes.** [`routes::read`], before anything is made: the recording, the capture and
+//!   the stubs a run's flags put in place of the sound card, the speech models and the claude
+//!   CLI. Their files are made last, by [`Routes::make`].
 //! - **Speech.** [`speech::parts`]: the component that runs `eileen-speech`, and its connections
 //!   for the audio component, or neither where the OS has no pipes for Eileen.
 //! - **Harness.** [`harness::component`]: its configuration from this machine and the core's
 //!   `routing` (the brain's slots and the model names), and the registry as its
 //!   [`endpoints::Endpoints`]. The core's configuration is made before the harness, so the two
 //!   read one `routing`.
-//! - **Local time.** On Windows the PC's offsets from UTC for this year and the next come from
-//!   `eileen-shell-win`'s zone reader; when it cannot read them, and off Windows until WP10, the
-//!   core speaks UTC, and on Windows a `local_time.unread` warning says so.
+//! - **Local time.** On Windows and macOS the offsets from UTC for this year and the next come
+//!   from the zone reader of `eileen-shell-win` or `eileen-shell-mac`; when it cannot read them
+//!   the core speaks UTC and a `local_time.unread` warning says so. On Linux it speaks UTC until
+//!   WP10 wires `eileen-shell-linux`'s reader.
 
 use eileen_audio::AudioConfig;
 use eileen_contracts::config::RoutingConfig;
@@ -31,34 +35,43 @@ use eileen_runtime::sessions::Sessions;
 
 pub mod endpoints;
 pub mod harness;
+pub mod routes;
 mod servers;
 pub mod speech;
 
+use routes::stub::Stub;
+use routes::{Routes, Sound};
 pub use servers::parts as server_parts;
 use speech::Speech;
 
-/// Everything a run with these arguments runs: the runtime's servers and the speech process's
-/// pipe, then the core of [`core()`] with the models of [`models`] over the servers' session
-/// registry and the core's `routing`, all made and none started.
+/// Everything a run with these arguments runs: its test routes, the runtime's servers and the
+/// speech process's pipe, then the core of [`core()`] with the models of [`models`] over the
+/// servers' session registry and the core's `routing`, all made and none started.
 ///
 /// # Errors
 ///
-/// A part that could not be made, named: a server's port or pipe, the speech pipe, Eileen's own
-/// executable, or the OS's random generator.
+/// A part that could not be made, named: a test route, a server's port or pipe, the speech
+/// pipe, Eileen's own executable, or the OS's random generator.
 pub fn wire(args: &RunArgs, root: &Root<'_>) -> Result<Wired, CliError> {
+    let mut routes = routes::read(args, root.data_dir, std::env::current_exe)?;
     let (parts, doing) = server_parts(root);
     let made = servers(root, parts)?;
-    let speech = speech::parts(root)?;
+    let speech = speech::parts(root, routes.transcripts.as_ref().map(|said| &*said.copy))?;
+    // Last of all that can fail here: a run refused for a port or a pipe makes no file, and
+    // changes none that the Eileen holding the owner's pipe reads.
+    routes.make()?;
+    let Routes { sound, stub, .. } = routes;
     let config = core_config();
-    let models = models(args, root, made.sessions, &config.config.routing, &doing);
-    let mut wired = core(config, models, speech);
+    let models = models(args, root, made.sessions, &config.config.routing, &doing, stub);
+    let mut wired = core(config, models, speech, sound);
     wired.components.extend(made.components);
     Ok(wired)
 }
 
 /// What answers the core's brain and worker effects: the recording's responder under
 /// `--replay-models`, otherwise the harness over `sessions` with the core's `routing`, which
-/// records in `doing` what each session is on.
+/// records in `doing` what each session is on and starts `stub` in place of `claude` when there
+/// is one.
 #[must_use]
 pub fn models(
     args: &RunArgs,
@@ -66,10 +79,11 @@ pub fn models(
     sessions: Sessions,
     routing: &RoutingConfig,
     doing: &Doing,
+    stub: Option<Stub>,
 ) -> Box<dyn Component> {
     match &args.replay_models {
         Some(dir) => eileen_replay::responder(dir),
-        None => harness::component(root, sessions, routing, doing),
+        None => harness::component(root, sessions, routing, doing, stub),
     }
 }
 
@@ -80,11 +94,11 @@ pub fn core_config() -> CoreConfig {
     CoreConfig { local_time: local_time(), ..CoreConfig::default() }
 }
 
-/// The core with `config`, its ports and the components of [`components`] around `models` and
-/// `speech`.
+/// The core with `config`, its ports and the components of [`components`] around `models`,
+/// `speech` and `sound`.
 #[must_use]
-pub fn core(config: CoreConfig, models: Box<dyn Component>, speech: Speech) -> Wired {
-    Wired { config, ports: ports(), components: components(models, speech) }
+pub fn core(config: CoreConfig, models: Box<dyn Component>, speech: Speech, sound: Sound) -> Wired {
+    Wired { config, ports: ports(), components: components(models, speech, sound) }
 }
 
 /// The core's pure parts.
@@ -99,10 +113,15 @@ pub fn ports() -> CorePorts {
 }
 
 /// The components of every run, `models` first, with the audio component over `speech`'s
-/// connections. It has no microphone and no speakers yet: WP4 builds the endpoints.
+/// connections and the two ends of `sound`.
 #[must_use]
-pub fn components(models: Box<dyn Component>, speech: Speech) -> Vec<Box<dyn Component>> {
-    let audio = AudioConfig { speech: speech.transport, ..AudioConfig::default() };
+pub fn components(
+    models: Box<dyn Component>,
+    speech: Speech,
+    sound: Sound,
+) -> Vec<Box<dyn Component>> {
+    let Sound { capture, playback } = sound;
+    let audio = AudioConfig { speech: speech.transport, capture, playback };
     let mut components =
         vec![models, eileen_audio::component(&audio), eileen_learn::component(&LearnConfig)];
     components.extend(speech.sidecars);
@@ -122,15 +141,19 @@ const fn platform_components() -> Vec<Box<dyn Component>> {
     Vec::new()
 }
 
-/// The PC's offsets from UTC from the start of this year to the end of the next, read from the
-/// system's time zone.
-#[cfg(windows)]
+/// The local offsets from UTC from the start of this year to the end of the next, as the OS's
+/// zone reader gives them.
+#[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
 fn local_time() -> LocalTime {
     use eileen_core::LocalOffset;
+    #[cfg(target_os = "macos")]
+    use eileen_shell_mac::zone;
+    #[cfg(windows)]
+    use eileen_shell_win::zone;
     use eileen_stdx::clock::Clock as _;
 
     let year = eileen_stdx::clock::system().wall().date().y;
-    match eileen_shell_win::zone::local_offsets(year) {
+    match zone::local_offsets(year) {
         Ok(zone) => LocalTime {
             initial_offset_min: zone.initial_min,
             changes: zone
@@ -146,8 +169,8 @@ fn local_time() -> LocalTime {
     }
 }
 
-/// UTC: `eileen-shell-linux` has no zone reader yet (WP10).
-#[cfg(not(windows))]
+/// UTC: WP10 wires `eileen-shell-linux`'s zone reader here.
+#[cfg(not(any(windows, all(target_os = "macos", target_arch = "aarch64"))))]
 fn local_time() -> LocalTime {
     LocalTime::default()
 }

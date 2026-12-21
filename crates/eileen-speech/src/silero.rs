@@ -85,6 +85,8 @@ pub(crate) struct Silero<N> {
     age: u32,
     /// Clearly quiet windows in a row.
     quiet: u32,
+    /// The latest windows that could not be scored, in a row.
+    failures: u32,
     /// The good windows left before a failure is logged again: a model that fails now and then
     /// would otherwise write many lines a second.
     unsettled: u32,
@@ -105,6 +107,7 @@ impl<N: Network> Silero<N> {
             warm: [0.0; MEMORY],
             age: 0,
             quiet: 0,
+            failures: 0,
             unsettled: 0,
         };
         for _ in 0..WARM_UP {
@@ -121,6 +124,7 @@ impl<N: Network> Silero<N> {
         N: Clone,
     {
         let mut other = self.clone();
+        other.failures = 0;
         other.unsettled = 0;
         other.reset();
         other
@@ -150,19 +154,21 @@ impl<N: Network> Silero<N> {
 }
 
 impl<N: Network> VoiceActivity for Silero<N> {
-    /// A window that cannot be scored counts as silence, and the next one starts afresh.
+    /// The window after one that cannot be scored starts afresh.
     fn speech_probability(&mut self, window: &[i16; AUDIO_FRAME_SAMPLES]) -> f32 {
         let score = match self.score(window) {
             Ok(score) => score,
             Err(error) => {
                 if self.unsettled == 0 {
-                    tracing::warn!(%error, "voice activity is not working; hearing silence");
+                    tracing::warn!(%error, "voice activity is not working");
                 }
                 self.unsettled = SETTLED;
+                self.failures = self.failures.saturating_add(1);
                 self.reset();
                 return 0.0;
             }
         };
+        self.failures = 0;
         self.unsettled = self.unsettled.saturating_sub(1);
         self.age = self.age.saturating_add(1);
         self.quiet = if score < QUIET { self.quiet.saturating_add(1) } else { 0 };
@@ -171,6 +177,10 @@ impl<N: Network> VoiceActivity for Silero<N> {
             self.restart();
         }
         score
+    }
+
+    fn failures(&self) -> u32 {
+        self.failures
     }
 
     fn reset(&mut self) {
