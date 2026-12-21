@@ -1012,6 +1012,20 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   tells the user to. Section 5's server check names `ServerFacts`. It advances none of BUILD.md
   6.12's acceptance items; acceptance 3's record gains the speech pieces now on `main` and
   tested in `logic-linux`.
+- `wp10/fix-loaded-runner-flakes` (fix): two Linux tests that timed out on loaded runners keep
+  their checks with room to spare (Surprises). The hung-daemon tests of `MachineProbe` give each
+  call 3 s, so the daemon still waits out its half and the files get 1.5 s, where 1 s left them
+  500 ms; the recent files' overflow test floods the inotify queue by opening its two files for
+  writing in turn and closing them, which queues the same `IN_CLOSE_WRITE` events as `fs::write`
+  did without a truncation to write back, in 0.08 s here where it took 1.35 s. Each still fails
+  when its behaviour breaks
+  (`eileen-shell-linux::it::machine_probe::a_profiles_daemon_that_does_not_answer_leaves_battery_saver_to_the_files`
+  and `eileen-shell-linux::it::machine_probe::a_system_bus_that_hangs_leaves_battery_saver_to_the_files`
+  with the daemon given the whole deadline;
+  `eileen-apps-linux::it::recent_watch::an_overflowed_queue_reads_the_list_again` without the
+  watch's overflow branch). It advances BUILD.md 6.12 acceptance 1, the pull request lane's
+  Linux checks passing, and keeps the desktop lane's nights from failing on a test the lane's
+  load slowed.
 - `wp10/cli-wire-shell-linux`, #457 (amendment to WP2's `eileen-cli` and one line of WP0's root
   manifest): `eileen run` composes the Linux shell and the Linux zone reader in #634's
   `wiring::wire`. `platform_components` gives Linux `eileen_shell_linux::component` with
@@ -1410,7 +1424,7 @@ merged, merged after it in that order (their lines above).
   - #457 (`wp10/cli-wire-shell-linux`, draft, into `main`): the amendment that wires the shell
     component and the zone reader into `eileen run` on Linux, in WP2's `eileen-cli`
     (`wiring.rs`'s `platform_components` and `local_time`, the crate's Linux target table) and
-    one line of WP0's root manifest (its line above). It merged `main` at afa0bc29, after #634
+    one line of WP0's root manifest (its line above). It merged `main` at d658dd45, after #634
     built `run` and #629 gave the component its mutes. AGENTS.md rule 8 makes it the owner's to
     review.
   - #94 (`wp10/desktop-grounding`, draft, into `main`) and #112 (`wp10/desktop-automation`, draft,
@@ -3374,6 +3388,21 @@ For the owner and WP2, from comparing the two path probes (`wp10/pathprobe-suite
   `--loop-playlist=inf`, both answer true wherever mpv is in the list; that change to
   `session.sh`, WP0's file by #83's amendment, is an amendment. Read in the source alone: the lane
   has not shown it.
+- Two Linux tests that take about a second here timed out on loaded hosted runners. In the
+  desktop lane's scheduled run 50471673144 on 2026-12-19,
+  `machine_probe::a_profiles_daemon_that_does_not_answer_leaves_battery_saver_to_the_files`
+  failed after 1.048 s in `facts` (`machine_probe.rs:392`), with `DeadlineExceeded` naming
+  `MachineProbe::facts`, not in `load_within`: of its 1 s, the daemon that never answers waits
+  out half, and the fixture's files, which take under 4 ms here, did not finish in the other
+  500 ms. That night's session tests passed, and the run failed. In merge-queue run 50665420723
+  on 2026-12-20 (`mergify/merge-queue/d56272ff04`), the required `logic-linux` job stopped
+  `recent_watch::an_overflowed_queue_reads_the_list_again` at nextest's 60 s limit, failing the
+  whole batch with every pull request in it. That test flooded the inotify queue with `fs::write`
+  about 16,400 times, each an open with `O_TRUNC`, a write and a close, the pattern ext4's
+  default `auto_da_alloc` meets by forcing the file's data to disk at the next journal commit
+  (the kernel's ext4 documentation, read on 2026-12-21). Since `wp10/fix-loaded-runner-flakes`
+  each call of the two hung-daemon tests has 3 s, and the overflow test opens its two files for
+  writing and closes them, with no truncation or write.
 
 ## Decisions to record
 
