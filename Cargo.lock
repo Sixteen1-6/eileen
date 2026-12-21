@@ -1339,8 +1339,13 @@ name = "eileen-speech"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "eileen-audio",
+ "eileen-config",
  "eileen-contracts",
+ "eileen-core",
+ "eileen-dictation",
  "eileen-rt",
+ "eileen-skills",
  "eileen-stdx",
  "eileen-supervisor",
  "eileen-trace",

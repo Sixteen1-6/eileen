@@ -58,6 +58,13 @@ sherpa-onnx.workspace = true
 ort = { workspace = true, features = ["load-dynamic"] }
 
 [dev-dependencies]
+# The core's end of the pipe: its ring of audio and its turns. The order of the listening events is
+# for these two, so it is tested on them (`stages::tests::core`). The core takes three more ports.
+eileen-audio.workspace = true
+eileen-config.workspace = true
+eileen-core.workspace = true
+eileen-dictation.workspace = true
+eileen-skills.workspace = true
 eileen-trace = { workspace = true, features = ["testing"] }
 # The pipe's deadlines run on a paused clock in its unit tests.
 tokio = { workspace = true, features = ["test-util"] }

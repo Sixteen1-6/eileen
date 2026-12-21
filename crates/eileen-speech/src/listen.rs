@@ -1,7 +1,8 @@
 //! Listening on one audio source (BUILD.md sections 2.2 step 2, 2.8 and 3.3.7): voice activity
 //! on every window, the turn ID minted at the first onset after the previous end of turn, the
 //! recognizer fed while voice activity reports speech with 300 ms of pre-roll before each
-//! onset, [`Turn`] deciding the end, and the events the core hears, in order.
+//! onset, [`Turn`] deciding the end, and the events the core hears, which go into the [`Outbox`]
+//! in the order they happen.
 //!
 //! A turn opens once voice activity has held for [`OPEN_AFTER`] windows in a row, so a click or
 //! a cough opens none. Its ID is minted at the run's first window and reported from then on, so
@@ -10,9 +11,12 @@
 //! the recognizer has not heard wait in a pre-roll, and it hears the newest of them before each
 //! onset. At each offset the recognizer settles the words it holds, and its partial is read on
 //! every window of the turn, so a word that lands in a pause reaches the core and the vote. A
-//! capture break drops everything, the open turn included, which the core's `hear` forgets once
-//! a new ID arrives. Barge-in windows, the stricter threshold while Eileen speaks and the input
-//! gain from calibration come in later parts.
+//! turn that reaches its longest ends while someone speaks, and the next speech window opens the
+//! next turn at once, with no run to wait for and an ID and a `REPLAYED` mark of its own, so no
+//! window of the speech that goes on is outside a turn. A capture break drops everything, the open turn included, which the
+//! core's `hear` forgets once a new ID arrives; a turn that is over keeps its end and its words.
+//! Barge-in windows, the stricter threshold while Eileen speaks and the input gain from
+//! calibration come in later parts.
 
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -22,6 +26,7 @@ use eileen_contracts::speech::{AUDIO_FRAME_SAMPLES, AudioFlags, LanguageSupport,
 use tokio::sync::oneshot;
 
 use crate::lane::Unfit;
+use crate::outbox::{Ended, Outbox};
 use crate::pipe::AudioIn;
 use crate::turn::{Turn, TurnDetector};
 
@@ -94,7 +99,6 @@ pub(crate) struct Partial {
     pub(crate) stable: bool,
     /// It covers every window the recognizer was given. One on a thread of its own can be behind,
     /// and words that are missing must not let a turn end early.
-    #[expect(dead_code, reason = "the end-of-turn rules read it once a recognizer can be behind")]
     pub(crate) current: bool,
 }
 
@@ -103,8 +107,9 @@ pub(crate) struct Partial {
 pub(crate) enum Final {
     Ready(Heard),
     /// Dropping it tells the recognizer that nobody waits any more. One that closes without an
-    /// answer has no words to give: the turn was lost, or the recognizer's thread is gone, which
-    /// [`Stages::fit`](crate::pipe::Stages::fit) then has to say.
+    /// answer has no words to give: the turn was lost, or the recognizer's thread is gone. The
+    /// [`Outbox`] asks [`Engines::fit`](crate::stages::Engines::fit) which, once it finds it
+    /// closed, so a thread that leaves has to be unfit before it lets go of this.
     #[cfg_attr(not(test), expect(dead_code, reason = "a recognizer's thread answers so"))]
     Awaited(oneshot::Receiver<Heard>),
 }
@@ -119,9 +124,11 @@ pub(crate) trait Recognizer {
     fn settle(&mut self);
     /// The latest words of the turn.
     fn partial(&mut self) -> Partial;
-    /// Ends the turn's audio and asks for its words; the next window starts a new turn.
+    /// Ends the turn's audio and asks for its words; the next window starts a new turn, whether or
+    /// not they are there by then.
     fn finish(&mut self) -> Final;
-    /// Drops the turn's audio unheard, after a break in capture.
+    /// Drops the audio of the turn that is open unheard, after a break in capture. Turns that are
+    /// finished still get their words.
     fn reset(&mut self);
     /// The languages the engine handles.
     #[expect(dead_code, reason = "the core asks for it once the engines report themselves")]
@@ -137,12 +144,27 @@ pub(crate) trait MintTurn {
     fn mint(&mut self) -> TurnId;
 }
 
+/// A turn's ID and the window it was minted at, a run's first.
+#[derive(Debug, Clone, Copy)]
+struct Minted {
+    id: TurnId,
+    /// The window's number.
+    since: u64,
+    /// The window was replayed, so every `SpeechStarted` of the turn says so.
+    replayed: bool,
+}
+
+impl Minted {
+    fn at(frame: &AudioIn, mint: &mut dyn MintTurn) -> Self {
+        let replayed = frame.flags.contains(AudioFlags::REPLAYED);
+        Self { id: mint.mint(), since: frame.seq, replayed }
+    }
+}
+
 /// The turn between its first onset and its end.
 #[derive(Debug)]
 struct Open {
-    id: TurnId,
-    /// Its speech began in a replayed window, so every `SpeechStarted` of it says so.
-    replayed: bool,
+    turn: Minted,
     /// The partial last sent, so an unchanged one is not sent again.
     partial: String,
     stable: bool,
@@ -161,8 +183,8 @@ pub(crate) struct Listener<V, R> {
     speaking: bool,
     /// Speech windows in a row so far, while no turn is open.
     run: usize,
-    /// The ID minted at the run's first window, and whether that window was replayed.
-    pending: Option<(TurnId, bool)>,
+    /// The ID minted at the run's first window.
+    pending: Option<Minted>,
     /// The windows the recognizer has not heard, oldest first, at most [`HELD`].
     pre_roll: VecDeque<[i16; AUDIO_FRAME_SAMPLES]>,
     open: Option<Open>,
@@ -184,10 +206,12 @@ impl<V: VoiceActivity, R: Recognizer> Listener<V, R> {
         }
     }
 
-    /// The open turn, or the one a run of speech is opening, which each `Pong` reports so the
-    /// core's ring keeps its audio.
-    pub(crate) fn open_turn(&self) -> Option<TurnId> {
-        self.open.as_ref().map(|open| open.id).or_else(|| self.pending.map(|(id, _)| id))
+    /// The open turn, or the one a run of speech is opening, after the number of the audio frame
+    /// its ID was minted at. A `Pong` reports it so the core's ring keeps its audio. One that is
+    /// over is the [`Outbox`]'s to tell.
+    pub(crate) fn open_turn(&self) -> Option<(u64, TurnId)> {
+        let turn = self.open.as_ref().map(|open| open.turn).or(self.pending)?;
+        Some((turn.since, turn.id))
     }
 
     /// Whether the source can still be heard.
@@ -200,13 +224,13 @@ impl<V: VoiceActivity, R: Recognizer> Listener<V, R> {
         Err(Unfit::Failing { engine: "voice activity", why })
     }
 
-    /// Takes the source's next window and appends the events it causes to `out`.
+    /// Takes the source's next window and hands the events it causes to `out`.
     pub(crate) fn hear(
         &mut self,
         frame: &AudioIn,
         detector: &mut dyn TurnDetector,
         mint: &mut dyn MintTurn,
-        out: &mut Vec<VoiceEvent>,
+        out: &mut Outbox,
     ) {
         if frame.flags.contains(AudioFlags::BREAK) {
             self.vad.reset();
@@ -216,7 +240,9 @@ impl<V: VoiceActivity, R: Recognizer> Listener<V, R> {
             self.run = 0;
             self.pending = None;
             self.pre_roll.clear();
-            self.open = None;
+            if let Some(lost) = self.open.take() {
+                out.forget(lost.turn.id);
+            }
         }
         let window = &*frame.samples;
         let probability = self.vad.speech_probability(window);
@@ -236,14 +262,15 @@ impl<V: VoiceActivity, R: Recognizer> Listener<V, R> {
             return;
         }
         let Some(open) = self.open.as_ref() else { return };
-        let (turn, replayed) = (open.id, open.replayed);
+        let Minted { id: turn, replayed, .. } = open.turn;
+        let source = self.source;
         if started || opened {
-            out.push(VoiceEvent::SpeechStarted { turn, source: self.source, replayed });
+            out.say(source, frame.seq, VoiceEvent::SpeechStarted { turn, source, replayed });
         } else if stopped {
-            out.push(VoiceEvent::SpeechEnded { turn });
+            out.say(source, frame.seq, VoiceEvent::SpeechEnded { turn });
             self.asr.settle();
         }
-        self.follow(window, speech, started && !opened, detector, out);
+        self.follow(frame, speech, started && !opened, detector, out);
     }
 
     /// While no turn is open: mints the ID at a run's first window, counts the run, and opens
@@ -258,7 +285,7 @@ impl<V: VoiceActivity, R: Recognizer> Listener<V, R> {
         mint: &mut dyn MintTurn,
     ) -> bool {
         if started {
-            self.pending = Some((mint.mint(), frame.flags.contains(AudioFlags::REPLAYED)));
+            self.pending = Some(Minted::at(frame, mint));
         } else if !speech {
             self.pending = None;
         }
@@ -268,7 +295,7 @@ impl<V: VoiceActivity, R: Recognizer> Listener<V, R> {
             return false;
         }
         self.run = 0;
-        let (id, replayed) = self.pending.take().unwrap_or_else(|| (mint.mint(), false));
+        let turn = self.pending.take().unwrap_or_else(|| Minted::at(frame, mint));
         let mut levels = [0; LEVELS];
         // The run's earlier windows are the newest held.
         let run_from = self.pre_roll.len().saturating_sub(OPEN_AFTER - 1);
@@ -276,26 +303,27 @@ impl<V: VoiceActivity, R: Recognizer> Listener<V, R> {
             if index >= run_from {
                 count(&mut levels, &held);
                 // A speech window: the turn takes it in and decides nothing.
-                self.turn.frame(&held, true, "", detector);
+                self.turn.frame(&held, true, "", false, detector);
             }
             self.asr.accept(&held);
         }
-        self.open = Some(Open { id, replayed, partial: String::new(), stable: false, levels });
+        self.open = Some(Open { turn, partial: String::new(), stable: false, levels });
         true
     }
 
     /// Inside the open turn: feeds the recognizer each speech window, after the pre-roll at a
     /// renewed onset, sends a changed partial, and ends the turn when [`Turn`] says so with the
-    /// latest one.
+    /// latest one, the words of its end being there or on their way.
     fn follow(
         &mut self,
-        window: &[i16; AUDIO_FRAME_SAMPLES],
+        frame: &AudioIn,
         speech: bool,
         resumed: bool,
         detector: &mut dyn TurnDetector,
-        out: &mut Vec<VoiceEvent>,
+        out: &mut Outbox,
     ) {
         let Some(open) = self.open.as_mut() else { return };
+        let (turn, window) = (open.turn.id, &*frame.samples);
         if speech {
             count(&mut open.levels, window);
             let skip = if resumed { self.pre_roll.len().saturating_sub(PRE_ROLL) } else { 0 };
@@ -307,34 +335,27 @@ impl<V: VoiceActivity, R: Recognizer> Listener<V, R> {
             keep(&mut self.pre_roll, window);
         }
         // Quiet windows too: a settling recognizer can change its words during a pause.
-        let Partial { text, stable, .. } = self.asr.partial();
+        let Partial { text, stable, current } = self.asr.partial();
         if text != open.partial || stable != open.stable {
             open.partial.clone_from(&text);
             open.stable = stable;
-            out.push(VoiceEvent::Partial { turn: open.id, text: Personal::new(text), stable });
+            let partial = VoiceEvent::Partial { turn, text: Personal::new(text), stable };
+            out.say(self.source, frame.seq, partial);
         }
-        let Some(end) = self.turn.frame(window, speech, &open.partial, detector) else {
+        let Some(end) = self.turn.frame(window, speech, &open.partial, current, detector) else {
             return;
         };
-        let heard = match self.asr.finish() {
-            Final::Ready(heard) => heard,
-            // Nothing holds an end back for its words yet, so one whose words are late has none.
-            Final::Awaited(mut words) => words.try_recv().unwrap_or_else(|_| {
-                tracing::warn!("a turn ended before its words were there, so it has none");
-                Heard::default()
-            }),
-        };
-        out.push(VoiceEvent::EndOfTurn {
-            turn: open.id,
-            text: Personal::new(heard.text),
-            smart_turn_pct: end.smart_turn_pct,
-            silence_ms: end.silence_ms,
-            asr_confidence_pct: heard.confidence_pct,
-            reason: end.reason,
-            source: self.source,
-            level_db: median_level(&open.levels),
-        });
+        let level_db = median_level(&open.levels);
+        let since = open.turn.since;
+        let words = self.asr.finish();
+        out.end(self.source, frame.seq, Ended { turn, since, end, level_db, words });
         self.open = None;
+        if speech {
+            // Only `MaxLength` ends a turn on a speech window. The speech that goes on needs no run
+            // to open the next turn: it opens at the next speech window, at the threshold of one
+            // who speaks.
+            self.run = OPEN_AFTER - 1;
+        }
     }
 }
 
