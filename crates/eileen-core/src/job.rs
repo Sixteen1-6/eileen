@@ -437,6 +437,7 @@ impl Core {
             parent: None,
             chrome: false,
         };
+        self.brain_acts(cx);
         let jobs = if fanout > 1 {
             self.fan_out(cx, &spec, &routed)
         } else {
@@ -449,9 +450,7 @@ impl Core {
                 .map(|job| vec![job])
         };
         let result = jobs.as_deref().and_then(started).ok_or_else(|| refusal(FULL))?;
-        if args.anticipated {
-            self.jobs.follow_up_available = false;
-        }
+        self.jobs.follow_up_available &= !args.anticipated;
         Ok(result)
     }
 
@@ -614,7 +613,8 @@ impl Core {
         // Retire the stale promise to check before testing quiet. A user who started
         // talking while the brain was thinking still holds the floor.
         if self.brain.pending_reply(job.spec.authorized_by) {
-            self.interrupt_brain(cx);
+            // It started this job, so it is not unsure.
+            drop(self.interrupt_brain(cx));
         }
         if self.turns.mic_in_use_elsewhere() {
             // Nothing is said during a call, not even the notice. The panel holds the answer,

@@ -659,9 +659,9 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   the last two on worker threads as the runtime runs, each with the registry's `open` and
   `close` calls checked. Left for later: the core's own use of these commands (it sends `Turn`
   and `Interrupt` to the primary, and `Start` after a crash once `wp1/brain-recovery` merges);
-  a core recycle must stop stamping turns with the instance it recycles; the core does not yet
-  write `[addressee: unsure]`, which the prompt names (it shows the part of a reply after
-  `---hud---` since `wp1/hud-part`); and `eileen-cli` building `BrainSetup` from `routing` with
+  a core recycle must stop stamping turns with the instance it recycles (the core shows the part of
+  a reply after `---hud---` since `wp1/hud-part`, and writes the `[addressee: unsure]` the prompt
+  names since `wp1/brain-ignore`); and `eileen-cli` building `BrainSetup` from `routing` with
   `wp2/s1-live`. While a process is still starting, each merged utterance queues an interrupt
   and a turn, so about eight of them in a cold start fill its channel of 16 and stop the start;
   a queued interrupt with no turn running could be dropped instead.
