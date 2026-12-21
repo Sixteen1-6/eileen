@@ -933,6 +933,46 @@ Every pull request also meets the rules section 6.1 sets for every package.
   parts of item 13: the loopback, dispatcher and speech servers, the `SessionEndpoints`
   implementation over the registry, the harness wired with the `Redactor`, the stub scenario in
   CI and the live run.
+- `wp2/run-wide-folders` (feature, a part of W1 order item 13): the run-wide lists of section
+  2.12's `PathScope`, which the harness's `SessionGrounds` leaves to `eileen-cli`.
+  `eileen_runtime::paths::wide::RunWide::read` takes the process's environment as a function and
+  lists, as Windows lays them out, the credential stores (the profile's `.ssh`, `.gnupg`,
+  `.aws`, `.azure`, `.kube`, `.docker`, `.git-credentials`, `.config\git\credentials`,
+  `.netrc` and `_netrc`, `.npmrc`, `.pypirc`, `.vault-token`, `.terraform.d`, `.terraformrc`,
+  `.config\gh`, `gcloud` and `op`, cargo's credentials, the Claude and Codex CLIs' credential
+  files; roaming `GitHub CLI`, `gcloud`, `gnupg`, `terraform.d`, `terraform.rc` and the DPAPI,
+  Credential Manager and certificate folders; local `Credentials`, `Vault` and
+  `.IdentityService`), the browser profiles (every Chrome and Edge channel, Chromium, all of
+  `BraveSoftware`, Vivaldi, Firefox's roaming and local folders and the Store package's, Opera),
+  and the toolchains (cargo's `registry` and `git`, rustup's `toolchains`, npm's global
+  `node_modules`, uv's cache). `HOME`, when it names another folder than `USERPROFILE`, gets
+  the profile's list too. A tool's own variable (`GH_CONFIG_DIR`, `GNUPGHOME`,
+  `AWS_SHARED_CREDENTIALS_FILE`, `AWS_CONFIG_FILE`, `AZURE_CONFIG_DIR`, `DOCKER_CONFIG`,
+  `CLOUDSDK_CONFIG`, `GOOGLE_APPLICATION_CREDENTIALS`, `TF_CLI_CONFIG_FILE`, `CARGO_HOME`,
+  `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_CONFIG_HOME` and the list `KUBECONFIG`) adds its
+  credential folder or files beside the defaults, and moves a toolchain (`CARGO_HOME`,
+  `RUSTUP_HOME`, `NPM_CONFIG_PREFIX`, `UV_CACHE_DIR`) to where it points. A variable that is
+  unset where a list needs it, or not a full path, gives no entry and is named in `unread` for
+  the caller to log, since one entry that is not a full path would make every path `Unknown`
+  or tier 3; a toolchain variable that is set but unusable lists nothing, not the default, and
+  a toolchain folder that is a root or holds a profile folder or a tier 3 entry is left out
+  and named, since it would lower every file under it. `finals` adds each folder's final path
+  through the `PathProbe` beside the written one for the tier 3 lists and in its place for the
+  toolchains, comparing by the broad rule so a `\\?\` answer is not listed twice, and counts
+  in `unresolved` each folder it could not read or whose final path it could not take;
+  `into_scope` puts the lists in a session's scope. Prior art read: nono's built-in policy
+  (`crates/nono-cli/data/policy.json`, commit 2568fb93bb), whose `deny_credentials` and browser
+  groups list these kinds of folders for macOS and Linux only, each by one spelling under the
+  home folder; Codex's Windows sandbox (`windows-sandbox-rs/src/deny_read_resolver.rs`, commit
+  bbbd405283) has no built-in list and reads only the user's own globs; Terraform's
+  `config_windows.go` and GitHub CLI's go-gh `config.go` for where those tools read on
+  Windows. Eileen takes nono's credential list, adds Windows's own stores and the vendor CLIs'
+  credential files, lists a moved folder in both places, refuses a toolchain too wide to
+  lower, and matches each folder by its final path as well as its spelling, so a junction to
+  another drive does not hide a key folder. Tests: `paths::wide::tests` (seven, through
+  `classify`). Not here: the call at start in `eileen-cli` and its log of `unread` and
+  `unresolved`, the Arc browser (an MSIX package whose folder name carries a publisher hash),
+  and Linux's names (WP10).
 
 ## Surprises
 
