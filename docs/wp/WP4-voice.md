@@ -644,6 +644,48 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     replay (decision below), and acceptance 4, on the synthetic set and on real sentences. `tests/fixtures/smart-turn.txt`, the reference the real-model test reads, is
     committed with the first run of the model; until then that test fails by saying so.
 
+- `wp4/s1-speech-seams` (how slow engines meet the pipe): the joints the recognizer's and the
+  voice's threads will use, with no engine behind them yet, so the core sees what it saw before.
+  - **The pipe.** `pipe::Stages` has three more calls. `ready` waits until an engine rings, `pump`
+    sends what it has, between two reads, and `fit`, asked once a second and after each audio
+    frame, says whether the engines still work. An engine and the core's audio take turns, so a
+    replay does not hold up the engine's words and an engine that rings without end does not hold
+    up the audio. A call that hangs stops the `Pong`s and nothing else, and they come back when it
+    does; an engine that keeps failing ends the connection, and the process with it.
+    `Replies::event_at` stamps an event that waited with the number of the audio frame that caused
+    it, and `Replies::has_room` is what a pump asks before each reply, since a refused one is gone.
+  - **The threads.** `lane` has what every engine's thread shares: the `Bell` it rings, the `Beat`
+    around each call into its model, and `Unfit`. `decoder` and `synth` have what the two threads
+    are given and what they drive, `Decoder` and `Synth`, with the `Stop` that takes a clause back
+    and the `Pieces` it answers through, which always have a place left for the clause's end.
+  - **Listening.** `listen::Recognizer` answers with a `Partial`, which says whether it covers every
+    window heard, and with a `Final`, the words or the place they will come to. Until the outbox
+    part, an end whose words are not there goes out without them; no recognizer does that yet.
+  - **Voice activity that keeps failing** now ends the connection: 30 windows in a row, about a
+    second, that could not be scored. The next process hears what the core's ring still holds, so
+    until then nothing may tell the core that such audio is done with. A replay can bring all of it
+    between two ticks of the clock, so `fit` is asked after each frame too. And a window that was
+    not scored now reads as the one before it, not as silence: as silence it ended the turn of
+    someone who spoke on, after 0.2 s with a vote of "complete" and after 1.2 s without.
+  - **The contract.** Which `seq` an event carries that waited for an engine, and from when until
+    when a turn counts as open for `turn`, are in `FrameHeader`'s comments by
+    `amend/speech-through-ort` (decision D98). No field, type or byte changed.
+  - **For the parts that follow.** Each later module is in `lib.rs` as a file that holds its plan
+    only (`outbox`, `asr`, `nemotron`, `speaking`, `voice`, `kokoro`, `phonemes`, `engines`), so
+    none of them edits `lib.rs`. `lane`, `decoder` and `synth` each expect `dead_code` at their
+    top, and the part that first uses one takes that line out.
+  - **Evidence.** `pipe::tests::engines` (paused time, one of them with a real thread inside a
+    real call that hangs), `stages::tests::deaf` (voice activity that breaks in a full replay and
+    at each point of live speech, over a real connection), `lane::tests`, `synth::tests`, and new
+    tests in `listen::tests`, `stages::tests` and `silero::tests`. The stub's tests are unchanged
+    but for a check, made as it compiles, that its script can move to another thread.
+  - **Still to come.** The engines' threads themselves; the pipe leaving a replay unread while a
+    question asked on it is open (Smart Turn's decision below); `Listening::open_turn` naming the
+    oldest open turn over all sources, not the first source's (the outbox part), which matters once
+    the core sends more than one. And a smaller hole: when voice activity breaks while no turn is
+    open, a `Pong` or the end of a turn already in its pause can still free the windows that failed
+    before the 30th, under a second of audio, with the start of a sentence if one began just then.
+
 ## Surprises
 
 - sherpa-onnx 1.13.8 cannot serve `VoiceActivity`. Its Rust `VoiceActivityDetector` says only
@@ -1307,8 +1349,8 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   - **Better here.** The start. A replay can begin right on a word, and with an empty memory 17
     of 198 words that began at once were missed; after two windows of silence none was. A cleared memory stays
     empty, because a warmed one takes music for speech about three times as often.
-  - A window that fails, a score outside 0 to 1 or a memory that is not a number counts as silence
-    and starts the source afresh. It is logged once until 5 s of good windows have passed. As
+  - A window that fails, a score outside 0 to 1 or a memory that is not a number is not scored
+    and starts the source afresh; `listen` takes it as the window before it. It is logged once until 5 s of good windows have passed. As
     read, none of the others checks the memory for this.
   - These are synthetic voices in clean audio. The owner's consented recordings (acceptance 4)
     still decide the thresholds, the 5 s and the run of 8.
@@ -1490,6 +1532,42 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   - `curl` gets no configuration file and only the variables for the proxy, the certificates and
     Windows' own TLS. All a server learns is the user agent `eileen-setup`.
 
+- How slow engines meet the pipe (`wp4/s1-speech-seams`): each on a thread of its own, heard
+  through a bell, and watched from the connection's task.
+  - **Read.** Chromium's
+    [hang_watcher](https://github.com/chromium/chromium/blob/0cbe3453ec86d231fd41483b85653289e5c02cc0/base/threading/hang_watcher.h)
+    (BSD-3-Clause); Kyutai's Moshi server,
+    [batched_asr.rs](https://github.com/kyutai-labs/moshi/blob/e6a55d2722a65870ef52a6c9f6ecfc0e90f38362/rust/moshi-server/src/batched_asr.rs),
+    `asr.rs` and `tts.rs` (Apache-2.0 for the Rust code); LiveKit agents'
+    [supervised_proc.py](https://github.com/livekit/agents/blob/8be63d8b8f2c15ce26892e99e5728f823ac4836f/livekit-agents/livekit/agents/ipc/supervised_proc.py)
+    and `inference_proc_lazy_main.py` (Apache-2.0); llama.cpp's
+    [server-queue.h](https://github.com/ggml-org/llama.cpp/blob/d106dbe71754139eb02cee17317ee915e8ffc0cd/tools/server/server-queue.h)
+    (MIT); .NET's
+    [CancellationTokenSource](https://github.com/dotnet/runtime/blob/ed5178e2e200b3a083d37757e93b8cbc28f458d9/src/libraries/System.Private.CoreLib/src/System/Threading/CancellationTokenSource.cs)
+    (MIT). Ideas only; no code was copied.
+  - **The same.** The model runs on a thread of its own, and work for a listener who has gone is
+    dropped (Moshi). The watched thread only notes a time, and another one compares (Chromium). A
+    hook set on a clause that is already stopped runs at once (.NET), so a stop between two runs of
+    a model is never missed.
+  - **Better here.** As read, LiveKit answers its pings from an event loop beside the model, and
+    Moshi pings its client whatever the model's thread does, so a model that hangs still looks
+    alive in both. Here a hung call stops the `Pong`s, which is what the core already acts on.
+    Only the call counts, never time in a queue, so an engine that is behind is not taken for one
+    that hangs. Chromium has to set scopes aside after the PC slept; here the question is asked
+    afresh every second and nothing is remembered, so a call that comes back is forgiven. Moshi
+    looks for new work every 2 ms over channels without a limit; here a bell wakes the task, and
+    every queue has a maximum.
+  - **Turns, not a fixed order.** Putting the engines before the read keeps a replay from holding
+    them up, but alone it lets an engine that always has more keep the core from being heard. So an
+    engine that had its say waits for the next read, unless there is nothing to read.
+  - **Asked by the clock.** The question whether the engines work is asked on the one second tick
+    and never waits for a bell: an engine that hangs does not ring. It is asked after each audio
+    frame and each pump too, because a replay brings minutes of audio between two ticks, and
+    because what an engine said before it failed must not leave.
+  - **For the voice.** `Failing` drops what was said and has not left. A voice that is to be loaded
+    again therefore waits until no turn was open and nothing was said for longer than the 2 s a
+    write may take, or it swallows a turn that had just ended.
+
 Open questions the speech series has raised, each proposed in its pull request:
 
 - Setup's fuzz target (`wp4/s1-speech-setup`). Section 4.7's table does not list `download_head`;
@@ -1530,9 +1608,6 @@ Open questions the speech series has raised, each proposed in its pull request:
   the spoken numbers cut off at least once, at a bar of 50, from 28% to 5% in English (30% to 8%
   with Hindi) and held back 6% of real ends; its audio is read speech at 8 kHz. Proposed as a part of its
   own in `turn`.
-- Voice activity that keeps failing. Each window then counts as silence, so Eileen is deaf with a
-  live heartbeat. `Stages` has no way to end the connection, which would make the core start the
-  process again; the run that loads the models should add one.
 - A turn dropped by a capture break. The contract has no event for it, so the core stays in
   its hearing phase until the next speech brings a new ID (above). An `EndOfTurn` reason for a
   lost turn, or a rule that the core leaves hearing on a ring overflow, would close it.

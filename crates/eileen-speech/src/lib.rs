@@ -1,10 +1,10 @@
 //! Eileen's speech process (BUILD.md sections 2.8, 3.3.7 and 4.2): voice activity, streaming
 //! recognition, end of turn, synthesis with the phrase cache, voices and cloning, the speaker
 //! check, the embedding model, and the speech pipe to the core. A lib and the `eileen-speech`
-//! binary. WP4 builds it in parts; so far the process (`run`) with its connection (`connect`,
-//! `pipe`), listening (`stages`, `listen`), voice activity (`silero`), the end-of-turn rules
-//! (`turn`), their model (`smart_turn`, `mel`), the models' list and download (`models`, `setup`)
-//! and a stand-in (`stub`).
+//! binary. WP4 builds it in parts; so far the process (`run`) and its pipe (`connect`, `pipe`),
+//! listening (`stages`, `listen`, `silero`), the end of a turn (`turn`, `smart_turn`, `mel`), the
+//! models (`models`, `setup`), a stand-in (`stub`), slow engines' joints (`lane`, `decoder`,
+//! `synth`), the recognizer's `nemo_mel` and `transducer`, and plans.
 //!
 //! # Owns
 //!
@@ -22,14 +22,14 @@
 //! # Invariants
 //!
 //! - Nothing is sent before the OS has named the pipe's server as the core (`connect::tests`).
-//! - On every connection the `Hello` goes first, each frame sent carries the newest audio frame
-//!   read, and a `Pong` goes only after the stages took the audio read with its `Ping`; it
-//!   reports a turn while any source has one open or opening (`pipe::tests`, `stages::tests`).
-//! - A connection ends on a frame the codec refuses, when the core takes no byte for 2 s while
-//!   some wait, and when it sends nothing for 5 s while this end reads; reading, handing frames
-//!   to the stages and taking their replies stop while over 2 MiB waits for it.
-//! - The shipped `eileen` binary never links ONNX Runtime: `eileen voice` and `eileen setup` run
-//!   this one through the supervisor (section 3.1's table; check 15 for `ort`'s target tables).
+//! - The `Hello` goes first on a connection; each frame sent carries the newest audio frame read
+//!   (an event that waited for an engine, the one that caused it); a `Pong` goes only after the
+//!   stages took the audio read with its `Ping`, and names a turn while one is open or opening.
+//! - A connection ends on a frame the codec refuses, when an engine keeps failing, when the core
+//!   takes no byte for 2 s while some wait, and when it sends nothing for 5 s while this end reads.
+//!   While over 2 MiB waits for it, nothing is read, handed to the stages or pumped from them.
+//! - Engines and reads take turns, and an engine's call that hangs stops the `Pong`s alone.
+//! - The shipped `eileen` binary never links ONNX Runtime but runs this one (3.1, check 15).
 //! - At start it checks that the loaded `onnxruntime.dll` sits beside this binary and is 1.28.2 (by
 //!   its commit, all its build text names), and exits with a clear error if not (acceptance 9).
 //! - No watermark stage runs with default settings (WP4 acceptance 11).
@@ -41,7 +41,7 @@
 //!   hears only speech, each onset after up to 320 ms before it, and nothing between turns.
 //! - `mel`'s features are within 1e-5 of `transformers`' Whisper extractor (`mel::tests`).
 //! - A model is put in place, and given to an engine, only with the size and SHA-256 listed.
-//! - `silero` clears its memory every 5 s, only in quiet; a window that fails is silence.
+//! - `silero` clears its memory every 5 s, in quiet only; a window it fails on reads as the last.
 //! - Nothing waits for `smart_turn`'s vote; without one of 90 percent only silence ends a turn.
 //! - Only `setup` uses the network: after the user's yes, over HTTPS, from the hosts listed.
 //!
@@ -69,7 +69,7 @@
 //!   binary (AGENTS.md says when that is); a model test checks `ort::info()` first.
 //! - `ort` turns ONNX Runtime's telemetry on: the engine that starts first turns it off (`onnx`).
 //! - Model tests and benchmarks take the exclusive build slot (section 6.1 rule 2).
-//! - A stage's calls run on the connection's task: one that blocks holds back the heartbeat.
+//! - A stage call that blocks holds back the heartbeat: slow work goes on a thread (`lane`).
 //!
 //! # Logs and tracing
 //!
@@ -81,17 +81,25 @@
 
 #![forbid(unsafe_code)]
 
+mod asr;
 pub mod cli;
 mod connect;
+mod decoder;
+mod engines;
 #[doc(hidden)]
 pub mod fuzz_entry;
+mod kokoro;
+mod lane;
 mod listen;
 mod mel;
 #[cfg_attr(not(test), expect(dead_code, reason = "the engines load through it once wired"))]
 mod models;
 mod nemo_mel;
+mod nemotron;
 #[cfg(windows)]
 mod onnx;
+mod outbox;
+mod phonemes;
 mod pipe;
 mod run;
 mod setup;
@@ -99,7 +107,10 @@ mod setup;
 mod silero;
 #[cfg_attr(not(test), expect(dead_code, reason = "the run uses it once every engine is there"))]
 mod smart_turn;
+mod speaking;
 mod stages;
 mod stub;
+mod synth;
 mod transducer;
 mod turn;
+mod voice;
