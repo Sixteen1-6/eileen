@@ -3925,10 +3925,10 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   amendments come first, from WP10 for the owner's review: section 2.5 (:541), where the approve
   and deny hotkeys count on Windows alone; section 2.9 (:757 and :759), for a Linux HUD's
   `physical` and the Linux mute hotkey's rule; section 3.3.3's comment on `UserInput` (:1793 and
-  :1794) and section 3.3.4's `ApprovalSource::Hotkey` (:1905), which say "Raw Input"; section
-  3.3.6 (:2015), for `physical` on Linux; section 2.6 (:575), whose stop on physical input has no
-  device source on Linux (point 20); and section 7's risk (:4760); with a line in the revision
-  log. The docs of `physical` and `UserInput` in `eileen-contracts` are WP0's, and
+  :1794) and section 3.3.4's `ApprovalSource` (`HudClick` and `Hotkey`, :1904 and :1905),
+  which say "Raw Input"; section 3.3.6 (:2015), for `physical` on Linux; section 2.6 (:575),
+  whose stop on physical input has no device source on Linux (point 20); and section 7's risk
+  (:4760); with a line in the revision log. The docs of `physical` and `UserInput` in `eileen-contracts` are WP0's, and
   `wp10/device-rule-linux`'s Suggested guidance changes give them. Then in `eileen-shell-linux`
   `mute_input` (`src/host/mute.rs`, #625) turns the mute hotkey's counted press into
   `ToggleMute` with the 1 s doubt, the tray's choice stays `SetMute(true)`, each with a test,
@@ -3938,9 +3938,9 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   WP2 stands. Either way 24.04 is unchanged, and a Linux HUD sends `physical: false`; one drawn
   by a GNOME Shell extension (LINUX.md section 3's first option) would send its clicks over
   D-Bus, where a sender check like the portal's could apply [inferred].
-- Source: `wp10/device-rule-linux`; BUILD.md:541, :575, :757, :759, :1793, :1905, :2015 and
-  :4760, and the revision log's entries for #587 and #591; `eileen-shell-win`'s `click.rs`,
-  `hotkey.rs` and `doubt.rs` (#586, #590); `eileen-shell-linux`'s `src/shortcuts.rs`,
+- Source: `wp10/device-rule-linux`; BUILD.md:541, :575, :757, :759, :1793, :1904, :1905,
+  :2015 and :4760, and the revision log's entries for #587 and #591; `eileen-shell-win`'s
+  `click.rs`, `hotkey.rs` and `doubt.rs` (#586, #590); `eileen-shell-linux`'s `src/shortcuts.rs`,
   `src/tray.rs` and `src/host/mute.rs`; `crates/eileen-contracts/src/hud.rs`; LINUX.md sections
   3, 4 and 7; points 20 and 35 of Findings for other packages; mutter 50.7's
   `src/core/keybindings.c`, xdg-desktop-portal-gnome 50.0's `src/globalshortcuts.c` and
