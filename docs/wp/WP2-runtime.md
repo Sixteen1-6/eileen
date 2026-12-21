@@ -897,6 +897,42 @@ Every pull request also meets the rules section 6.1 sets for every package.
   to run under cargo-fuzz on Linux. Proposed for an amendment of section 2.12: the allow-list
   admits a drive path only when its drive names a local volume, which is what the probe now
   does and what keeps a mapped drive from starting an SMB connection.
+- `wp2/run-root` (feature, the first part of W1 order item 13, `wp2/s1-live`): `eileen run`
+  starts. `eileen_runtime::cli::run` finds the data folder (the resolver `incident show` used,
+  now shared), starts tracing with its files in `<data>\logs`, builds the process's tokio
+  runtime, mints the run's `sess_` id and the core's seed from the OS's random generator, and
+  runs the `Driver` until Ctrl+C or a component's failure ends it. The composition root now
+  supplies more than the components: `eileen_cli::wiring::wire` gets the run's arguments and a
+  `Root` (the data folder, the session id and the trace guard's `Redactor`, which the harness
+  needs in a later part) and returns the core's configuration, its ports (`SliceResolver`, the
+  dictation cleaner, the settings validator and the skill engine) and the components. On Windows
+  `CoreConfig.local_time` comes from the zone reader of `wp2/shell-local-time`, with a
+  `local_time.unread` warning and UTC when it fails. The first Ctrl+C triggers the run's
+  `Shutdown`, so the driver gives the components `Limits::stop_within` and aborts the rest; a
+  second drops the run at once. Every step that can fail before the core runs is checked
+  first and named in the error (`Eileen could not start: the data folder (...)`), so a run
+  that cannot start starts no component; a panic in the core's step is caught, so the runtime
+  still stops within 2 s and the last log lines are written. `--audio-source`, `--audio-sink`,
+  `--stub-harness`, `--console`, `--test-harness`, `--muted` (the core starts unmuted until a
+  run can start from a snapshot) and `--replay-models` (the responder reads no recording yet)
+  now say they are not built rather than being ignored. If the OS will not deliver Ctrl+C,
+  `signal.unheard` says so. Not handled yet: Windows' console close, log off and shut down
+  events, which end the process without the driver's stop. Prior
+  art read: Vector's `src/app.rs` (commit d34b1fc3b6), which prepares the process, starts its
+  topology, waits on the first of a signal or a component's crash, and stops within a deadline,
+  a second signal quitting at once. Eileen keeps the phases and the two signals; the deadline
+  and the crash watch were already the driver's, so this part only joins the pieces, and the
+  composition root gets what the runtime made instead of building beside it. Tests:
+  `cli::run::tests::the_first_ctrl_c_asks_the_run_to_stop_and_waits_for_it_to_end`,
+  `a_second_ctrl_c_drops_a_run_that_will_not_end`,
+  `a_component_that_fails_ends_the_run_with_its_name_and_no_press`,
+  `a_flag_whose_part_is_not_built_is_refused_not_ignored` and
+  `the_session_id_carries_the_wall_clock_and_the_random_bits`; in `eileen-cli`,
+  `it::commands::eileen_run_wires_the_core_and_the_same_components` and
+  `it::process::eileen_run_says_why_it_cannot_start`. Not here, in the next
+  parts of item 13: the loopback, dispatcher and speech servers, the `SessionEndpoints`
+  implementation over the registry, the harness wired with the `Redactor`, the stub scenario in
+  CI and the live run.
 
 ## Surprises
 
