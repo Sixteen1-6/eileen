@@ -1,0 +1,76 @@
+//! The list as shipped, and files that do and do not match an entry.
+
+use std::fs;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use eileen_contracts::machine::ModelRole;
+use eileen_contracts::speech::LanguageSupport;
+
+use super::{Checked, Model, ModelError, Residency, SILERO_VAD, SMART_TURN, listed};
+
+/// An entry for a file that holds `abc`, whose hash is the first example of FIPS 180-4.
+fn abc() -> Model {
+    Model {
+        role: ModelRole::Vad,
+        file: "vad/abc.onnx".to_owned(),
+        url: String::new(),
+        size: 3,
+        sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".to_owned(),
+        license: "MIT".to_owned(),
+        languages: LanguageSupport::Any,
+        residency: Residency::Always,
+    }
+}
+
+/// What reading [`abc`] gives when its file holds `content`, or when there is none.
+fn read(content: Option<&[u8]>) -> Result<Checked, ModelError> {
+    static READS: AtomicU32 = AtomicU32::new(0);
+    let nth = READS.fetch_add(1, Ordering::Relaxed);
+    let models = std::env::temp_dir().join(format!("eileen-models-{}-{nth}", std::process::id()));
+    fs::create_dir_all(models.join("vad")).unwrap();
+    if let Some(content) = content {
+        fs::write(models.join("vad/abc.onnx"), content).unwrap();
+    }
+    let read = abc().read(&models);
+    fs::remove_dir_all(models).unwrap();
+    read
+}
+
+#[test]
+fn the_list_pins_the_voice_activity_model_of_the_plan() {
+    let model = listed(SILERO_VAD).unwrap();
+    assert_eq!((model.role, model.size), (ModelRole::Vad, 2_327_524));
+    assert_eq!(model.sha256, "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3");
+    assert_eq!((model.languages, model.residency), (LanguageSupport::Any, Residency::Always));
+    assert!(model.url.starts_with("https://"), "{}", model.url);
+    assert!(
+        matches!(listed("no-such-model"), Err(ModelError::Unlisted(name)) if name == "no-such-model")
+    );
+}
+
+#[test]
+fn the_list_pins_the_end_of_turn_model_of_the_plan() {
+    let model = listed(SMART_TURN).unwrap();
+    assert_eq!((model.role, model.size), (ModelRole::Turn, 8_679_182));
+    assert_eq!(model.sha256, "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f");
+    assert_eq!((model.license.as_str(), model.residency), ("BSD-2-Clause", Residency::Always));
+    assert!(model.file.ends_with("/smart-turn-v3.2-cpu.onnx"), "{}", model.file);
+    // A commit, which cannot be moved to another file as a branch or a tag can.
+    assert!(model.url.contains("/f766f81d3cfdf7737ac64aad813d91bbfd56bf93/"), "{}", model.url);
+    let LanguageSupport::Listed(languages) = model.languages else { panic!("any language") };
+    assert_eq!(languages.len(), 23);
+    assert!(languages.is_sorted() && languages.contains(&"en".to_owned()), "{languages:?}");
+}
+
+#[test]
+fn a_file_that_matches_its_entry_is_handed_over() {
+    assert_eq!(read(Some(b"abc")).unwrap().bytes(), b"abc");
+}
+
+#[test]
+fn a_changed_short_long_or_missing_file_is_refused() {
+    assert!(matches!(read(Some(b"abd")), Err(ModelError::WrongHash { .. })));
+    assert!(matches!(read(Some(b"ab")), Err(ModelError::WrongSize { size: 3, .. })));
+    assert!(matches!(read(Some(b"abcd")), Err(ModelError::WrongSize { size: 3, .. })));
+    assert!(matches!(read(None), Err(ModelError::Unreadable { .. })));
+}

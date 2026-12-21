@@ -14,7 +14,7 @@ owns = "WP4"
 unsafe = "forbid"
 
 # sherpa-onnx and ort are native libraries of BUILD.md section 4.1, declared from W0 so their
-# build failures show up before WP4 uses them; the stub does not use them yet.
+# build failures show up before WP4 uses them. `silero` and `smart_turn` use ort, on Windows only.
 [package.metadata.cargo-machete]
 ignored = ["ort", "sherpa-onnx"]
 
@@ -34,11 +34,15 @@ eileen-supervisor.workspace = true
 eileen-trace.workspace = true
 # Where a process's turn IDs start.
 getrandom.workspace = true
+# The model list, and the hash each model file must have.
+serde.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 # The FFT under Smart Turn's log-mel (`mel`), the pin section 4.1 lists for audio and speech.
 realfft.workspace = true
 # The pipe's reads, writes and deadlines.
 tokio.workspace = true
+toml.workspace = true
 tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]

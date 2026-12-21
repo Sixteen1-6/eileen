@@ -1,0 +1,28 @@
+# The models Eileen's speech process loads (BUILD.md section 4.2): where each comes from, its size
+# and SHA-256, its license, the languages its publisher names and when it is in memory. A model is
+# loaded only from a file that matches its entry (`models`), and no model file is committed.
+#
+# `file` is the path under the data folder's `models` folder (BUILD.md section 2.15).
+
+[silero-vad]
+role = "vad"
+file = "vad/silero_vad.onnx"
+url = "https://github.com/snakers4/silero-vad/raw/v6.2/src/silero_vad/data/silero_vad.onnx"
+size = 2327524
+sha256 = "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3"
+license = "MIT"
+languages = "any"
+residency = "always"
+
+[smart-turn]
+role = "turn"
+file = "turn/smart-turn-v3.2-cpu.onnx"
+url = "https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/f766f81d3cfdf7737ac64aad813d91bbfd56bf93/smart-turn-v3.2-cpu.onnx"
+size = 8679182
+sha256 = "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f"
+license = "BSD-2-Clause"
+languages = { listed = [
+    "ar", "bn", "da", "de", "en", "es", "fi", "fr", "hi", "id", "it", "ja",
+    "ko", "mr", "nl", "no", "pl", "pt", "ru", "tr", "uk", "vi", "zh",
+] }
+residency = "always"

@@ -2,8 +2,8 @@
 //! recognition, end of turn, synthesis with the phrase cache, voices and cloning, the speaker
 //! check, the embedding model, and the speech pipe to the core. A lib and the `eileen-speech`
 //! binary. WP4 builds it in parts; so far the process (`run`) with its connection (`connect`,
-//! `pipe`), the listening stages (`stages`, `listen`), the end-of-turn rules (`turn`), Smart
-//! Turn's log-mel (`mel`), and a stand-in for the models (`stub`), which are still to come.
+//! `pipe`), listening (`stages`, `listen`), voice activity (`silero`), the end-of-turn rules
+//! (`turn`), their model (`smart_turn`, `mel`), the model list (`models`) and a stand-in (`stub`).
 //!
 //! # Owns
 //!
@@ -31,8 +31,9 @@
 //! - The shipped `eileen` binary never links ONNX Runtime: `eileen voice` and `eileen setup`
 //!   run this binary through the supervisor (section 3.1's table keeps this crate out of
 //!   `eileen-cli`'s row; check 15 keeps `ort` in the target tables section 4.1 allows).
-//! - At start it checks that the loaded `onnxruntime.dll` sits beside the executable and reports
-//!   1.28.2, and exits with a clear error otherwise (WP4 acceptance 9).
+//! - At start it checks that the loaded `onnxruntime.dll` sits beside the executable and is 1.28.2
+//!   (its build text names only the commit), and exits with a clear error otherwise (WP4
+//!   acceptance 9).
 //! - No watermark stage runs with default settings (WP4 acceptance 11).
 //! - No GPL component in a release build (owner answer 12; check 13's license list for crates,
 //!   WP4 acceptance 11 for the native libraries).
@@ -40,13 +41,14 @@
 //!   when the partial has words and does not end on a continuation cue; a break resets it all.
 //! - A turn's ID is minted at the first window of the 8-window run that opens it; the recognizer
 //!   hears only speech, each onset after up to 320 ms before it, and nothing between turns.
-//! - `mel` makes Smart Turn's features as the model's own preparation does, within 1e-5 of
-//!   `transformers`' Whisper extractor (`mel::tests`, reference from `tools/mel_reference.py`).
+//! - `mel`'s features are within 1e-5 of `transformers`' Whisper extractor (`mel::tests`).
+//! - An engine gets a model only as bytes whose size and SHA-256 `models.toml` lists.
+//! - `silero` clears its memory every 5 s, only in quiet; a window that fails is silence.
+//! - Nothing waits for `smart_turn`'s vote; without one of 90 percent only silence ends a turn.
 //!
 //! # Boundaries
 //!
-//! - Called by the core process through the pipe; started by `eileen-runtime` through the
-//!   supervisor.
+//! - Called by the core through the pipe; started by `eileen-runtime` through the supervisor.
 //! - May depend on `eileen-supervisor`, `eileen-rt`, `eileen-contracts`, `eileen-stdx` and
 //!   `eileen-trace`; `eileen-audio-win`, `sherpa-onnx` and `ort` under the Windows target table.
 //! - Must not depend on `eileen-core`, `eileen-runtime` or `eileen-audio`, which it reaches only
@@ -58,22 +60,21 @@
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-speech`.
-//! - Layers: neutral unit tests on Linux (pipe protocol on paused tokio time, turn fusion,
-//!   log-mel, clause splitter, phrase cache), the `speech_frame` fuzz target, and model tests
-//!   under the exclusive build slot.
+//! - Layers: neutral unit tests (pipe on paused time, turn fusion, log-mel, the engines on fake
+//!   networks), the `speech_frame` fuzz target, and model tests (`owner_pc::`).
 //! - A bug here starts as a turn that ended early, a misheard name, or a frame over its maximum.
 //!
 //! # Traps
 //!
-//! - `System32` holds an older `onnxruntime.dll` the loader searches first; `ort`'s
-//!   `copy-dylibs` puts the right one beside every test binary.
+//! - `System32` holds an older `onnxruntime.dll`, which loads when the right one is not beside the
+//!   binary (AGENTS.md says when that is); a model test checks `ort::info()` first.
+//! - `ort` turns ONNX Runtime's telemetry on: the engine that starts first turns it off (`onnx`).
 //! - Model tests and benchmarks take the exclusive build slot (section 6.1 rule 2).
 //! - A stage's calls run on the connection's task: one that blocks holds back the heartbeat.
 //!
 //! # Logs and tracing
 //!
-//! - No spans yet: WP4's are in `eileen_trace::names`, each with its remote parent from the
-//!   pipe's `TraceCtx` (docs/wp/WP4-voice.md says what `tts.synth` waits for).
+//! - No spans yet: WP4's are in `eileen_trace::names` (docs/wp/WP4-voice.md says what is next).
 //!
 //! # Do not change without a decision record
 //!
@@ -86,10 +87,17 @@ mod connect;
 #[doc(hidden)]
 pub mod fuzz_entry;
 mod listen;
-#[cfg_attr(not(test), expect(dead_code, reason = "Smart Turn's engine reads it once it lands"))]
 mod mel;
+#[cfg_attr(not(test), expect(dead_code, reason = "the engines load through it once wired"))]
+mod models;
+#[cfg(windows)]
+mod onnx;
 mod pipe;
 mod run;
+#[cfg_attr(not(test), expect(dead_code, reason = "the run uses it once every engine is there"))]
+mod silero;
+#[cfg_attr(not(test), expect(dead_code, reason = "the run uses it once every engine is there"))]
+mod smart_turn;
 mod stages;
 mod stub;
 mod turn;

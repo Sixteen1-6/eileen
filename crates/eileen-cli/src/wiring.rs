@@ -7,17 +7,22 @@
 //!   their crates' own.
 //! - **Servers.** The runtime's loopback endpoint and dispatcher, made through
 //!   `eileen_runtime::cli::servers` with the parts of [`server_parts`]: the platform's path
-//!   probe, no session origins yet, and the machine's owner pipe. They are made first, since
-//!   the harness registers its sessions in their registry.
-//! - **Harness.** [`harness::component`]: its configuration from this machine and the
-//!   registry as its [`endpoints::Endpoints`], with no brain until the brain's models are
-//!   resolved at start.
+//!   probe, the harness's record of what each session is doing, and the machine's owner pipe.
+//!   They are made first, since the harness registers its sessions in their registry.
+//! - **Speech.** [`speech::parts`]: the component that runs `eileen-speech`, and its connections
+//!   for the audio component, or neither where the OS has no pipes for Eileen.
+//! - **Harness.** [`harness::component`]: its configuration from this machine and the core's
+//!   `routing` (the brain's slots and the model names), and the registry as its
+//!   [`endpoints::Endpoints`]. The core's configuration is made before the harness, so the two
+//!   read one `routing`.
 //! - **Local time.** On Windows the PC's offsets from UTC for this year and the next come from
 //!   `eileen-shell-win`'s zone reader; when it cannot read them, and off Windows until WP10, the
 //!   core speaks UTC, and on Windows a `local_time.unread` warning says so.
 
 use eileen_audio::AudioConfig;
+use eileen_contracts::config::RoutingConfig;
 use eileen_core::{CoreConfig, CorePorts, LocalTime};
+use eileen_harness::Doing;
 use eileen_learn::LearnConfig;
 use eileen_runtime::Component;
 use eileen_runtime::bootstrap::SliceResolver;
@@ -27,40 +32,59 @@ use eileen_runtime::sessions::Sessions;
 pub mod endpoints;
 pub mod harness;
 mod servers;
+pub mod speech;
 
 pub use servers::parts as server_parts;
+use speech::Speech;
 
-/// Everything a run with these arguments runs: the runtime's servers, then the core of
-/// [`core()`] with the models of [`models`] over the servers' session registry, all made and
-/// none started.
+/// Everything a run with these arguments runs: the runtime's servers and the speech process's
+/// pipe, then the core of [`core()`] with the models of [`models`] over the servers' session
+/// registry and the core's `routing`, all made and none started.
 ///
 /// # Errors
 ///
-/// A part that could not be made, named: a server's port or pipe, Eileen's own executable, or
-/// the OS's random generator.
+/// A part that could not be made, named: a server's port or pipe, the speech pipe, Eileen's own
+/// executable, or the OS's random generator.
 pub fn wire(args: &RunArgs, root: &Root<'_>) -> Result<Wired, CliError> {
-    let made = servers(root, server_parts(root))?;
-    let mut wired = core(models(args, root, made.sessions));
+    let (parts, doing) = server_parts(root);
+    let made = servers(root, parts)?;
+    let speech = speech::parts(root)?;
+    let config = core_config();
+    let models = models(args, root, made.sessions, &config.config.routing, &doing);
+    let mut wired = core(config, models, speech);
     wired.components.extend(made.components);
     Ok(wired)
 }
 
 /// What answers the core's brain and worker effects: the recording's responder under
-/// `--replay-models`, otherwise the harness over `sessions`.
+/// `--replay-models`, otherwise the harness over `sessions` with the core's `routing`, which
+/// records in `doing` what each session is on.
 #[must_use]
-pub fn models(args: &RunArgs, root: &Root<'_>, sessions: Sessions) -> Box<dyn Component> {
+pub fn models(
+    args: &RunArgs,
+    root: &Root<'_>,
+    sessions: Sessions,
+    routing: &RoutingConfig,
+    doing: &Doing,
+) -> Box<dyn Component> {
     match &args.replay_models {
         Some(dir) => eileen_replay::responder(dir),
-        None => harness::component(root, sessions),
+        None => harness::component(root, sessions, routing, doing),
     }
 }
 
-/// The core's configuration and ports and the components of [`components`] around `models`,
-/// which need no part of the machine but the zone reader.
+/// The core's configuration: the defaults until settings load, in the PC's time zone, which
+/// needs no part of the machine but the zone reader.
 #[must_use]
-pub fn core(models: Box<dyn Component>) -> Wired {
-    let config = CoreConfig { local_time: local_time(), ..CoreConfig::default() };
-    Wired { config, ports: ports(), components: components(models) }
+pub fn core_config() -> CoreConfig {
+    CoreConfig { local_time: local_time(), ..CoreConfig::default() }
+}
+
+/// The core with `config`, its ports and the components of [`components`] around `models` and
+/// `speech`.
+#[must_use]
+pub fn core(config: CoreConfig, models: Box<dyn Component>, speech: Speech) -> Wired {
+    Wired { config, ports: ports(), components: components(models, speech) }
 }
 
 /// The core's pure parts.
@@ -74,14 +98,14 @@ pub fn ports() -> CorePorts {
     }
 }
 
-/// The components of every run, `models` first.
+/// The components of every run, `models` first, with the audio component over `speech`'s
+/// connections. It has no microphone and no speakers yet: WP4 builds the endpoints.
 #[must_use]
-pub fn components(models: Box<dyn Component>) -> Vec<Box<dyn Component>> {
-    let mut components = vec![
-        models,
-        eileen_audio::component(&AudioConfig::default()),
-        eileen_learn::component(&LearnConfig),
-    ];
+pub fn components(models: Box<dyn Component>, speech: Speech) -> Vec<Box<dyn Component>> {
+    let audio = AudioConfig { speech: speech.transport, ..AudioConfig::default() };
+    let mut components =
+        vec![models, eileen_audio::component(&audio), eileen_learn::component(&LearnConfig)];
+    components.extend(speech.sidecars);
     components.extend(platform_components());
     components
 }

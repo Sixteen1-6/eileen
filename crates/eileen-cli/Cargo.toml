@@ -33,8 +33,11 @@ eileen-replay.workspace = true
 eileen-runtime.workspace = true
 eileen-scenarios.workspace = true
 eileen-skills.workspace = true
+eileen-supervisor.workspace = true
 eileen-trace.workspace = true
 thiserror.workspace = true
+# The speech connections' byte halves and the deadline of each wait for one.
+tokio.workspace = true
 tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]
@@ -42,9 +45,10 @@ eileen-shell-win.workspace = true
 eileen-stdx.workspace = true
 
 [dev-dependencies]
+eileen-rt.workspace = true
 eileen-stdx.workspace = true
-eileen-supervisor.workspace = true
-tokio.workspace = true
+# The speech transport's deadlines run on a paused clock in its unit tests.
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

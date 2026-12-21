@@ -11,7 +11,8 @@
 //! The core alone decides when a process starts or ends. It is told [`SidecarEvent::Ready`] when
 //! the audio component takes a process's first connection, and [`SidecarEvent::Exited`] when the
 //! process is gone or could not be started, in that order and never about a process it has
-//! replaced.
+//! replaced. A start that keeps failing, as with no `eileen-speech` installed, is warned about
+//! once, until one works.
 
 use std::future::Future;
 use std::mem::Discriminant;
@@ -26,6 +27,7 @@ use eileen_contracts::core_io::{Effect, EffectFamily, Input};
 use eileen_contracts::harness::SessionToken;
 use eileen_contracts::ids::{ConnectorId, Envelope, MonoTime, SessionId, TraceCtx, WallTime};
 use eileen_contracts::ports::{Component, ComponentCtx, ComponentError, InputSink};
+use eileen_trace::Redactor;
 use tokio::sync::{Notify, Semaphore, watch};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
@@ -33,11 +35,13 @@ use tokio::time::timeout;
 use crate::pipes::refusals::Refusals;
 use crate::pipes::{self, Entrance, Image, Listener, Stream};
 use crate::sessions::TokenSource;
+use crate::trouble::Trouble;
 
 mod door;
 mod process;
 
 use door::Refused;
+pub(crate) use process::BINARY;
 use process::Running;
 pub use process::{Launch, OsLaunch, Process};
 
@@ -87,6 +91,8 @@ pub struct Setup {
     pub launch: Arc<dyn Launch>,
     /// Where each process's token comes from.
     pub random: Arc<dyn TokenSource>,
+    /// Keeps each process's token out of this process's logs for as long as the process lives.
+    pub redactor: Arc<Redactor>,
     /// The transport's bounds.
     pub limits: Limits,
 }
@@ -107,6 +113,7 @@ pub fn new(pipe: Box<dyn Listener>, setup: Setup) -> (Sidecars, Connections) {
         changed: watch::Sender::new(()),
         owing: Notify::new(),
         refusals: Refusals::default(),
+        starts: Mutex::new(Trouble::new("starting eileen-speech", "at the core's next restart")),
     });
     (Sidecars { pipe, closing: Closing(Arc::clone(&shared)) }, Connections(shared))
 }
@@ -171,6 +178,9 @@ struct Shared {
     /// OS lets it end.
     checks: Arc<Semaphore>,
     refusals: Refusals<Discriminant<Refused>>,
+    /// Whether the last start failed. The core asks again for as long as Eileen runs, so a
+    /// missing executable is said once.
+    starts: Mutex<Trouble>,
 }
 
 #[derive(Default)]
@@ -239,7 +249,7 @@ fn ready() -> Option<Input> {
     let manifest = ConnectorManifest {
         id: ConnectorId::new("pc.speech").ok()?,
         version: env!("CARGO_PKG_VERSION").to_owned(),
-        runs: RunsIn::Sidecar { binary: process::BINARY.to_owned() },
+        runs: RunsIn::Sidecar { binary: BINARY.to_owned() },
         platforms: vec![Platform::Windows, Platform::Linux],
         tools: Vec::new(),
         events: Vec::new(),
@@ -374,13 +384,13 @@ impl Sidecars {
 
 impl Processes {
     /// Does what the core says.
-    fn obey(&mut self, effect: &Effect, shared: &Shared) {
+    fn obey(&mut self, effect: &Effect, shared: &Arc<Shared>) {
         let Effect::Sidecar(which, cmd) = effect else { return };
         match (which, cmd) {
             (SidecarId::Speech, SidecarCmd::Start | SidecarCmd::Restart) => self.start(shared),
             (SidecarId::Speech, SidecarCmd::HangDumpThenKill) => {
                 // The guard writes hang dumps, and it is not built yet.
-                tracing::warn!(sidecar = process::BINARY, "killed, and no hang dump was written");
+                tracing::warn!(sidecar = BINARY, "killed, and no hang dump was written");
                 shared.forget();
                 if let Some(current) = &mut self.current {
                     current.kill();
@@ -393,7 +403,7 @@ impl Processes {
     }
 
     /// Starts a process, in place of any there is.
-    fn start(&mut self, shared: &Shared) {
+    fn start(&mut self, shared: &Arc<Shared>) {
         self.replaced.retain(|task| !task.is_finished());
         // The core asked for this one without waiting for what it is still owed about the last,
         // and would take that for news of this one.
@@ -406,7 +416,7 @@ impl Processes {
         match crate::sessions::mint(&*shared.setup.random) {
             Ok(token) => {
                 shared.expect(token.clone());
-                self.current = Some(Running::start(Arc::clone(&shared.setup.launch), token));
+                self.current = Some(Running::start(Arc::clone(shared), token));
             }
             Err(error) => {
                 tracing::warn!(%error, "no speech process was started, for want of a token");
