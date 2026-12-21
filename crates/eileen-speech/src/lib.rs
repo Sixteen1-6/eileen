@@ -31,8 +31,9 @@
 //! - The shipped `eileen` binary never links ONNX Runtime: `eileen voice` and `eileen setup`
 //!   run this binary through the supervisor (section 3.1's table keeps this crate out of
 //!   `eileen-cli`'s row; check 15 keeps `ort` in the target tables section 4.1 allows).
-//! - At start it checks that the loaded `onnxruntime.dll` sits beside the executable and reports
-//!   1.28.2, and exits with a clear error otherwise (WP4 acceptance 9).
+//! - At start it checks that the loaded `onnxruntime.dll` sits beside the executable and is 1.28.2
+//!   (its build text names only the commit), and exits with a clear error otherwise (WP4
+//!   acceptance 9).
 //! - No watermark stage runs with default settings (WP4 acceptance 11).
 //! - No GPL component in a release build (owner answer 12; check 13's license list for crates,
 //!   WP4 acceptance 11 for the native libraries).

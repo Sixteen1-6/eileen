@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use eileen_contracts::speech::{AUDIO_FRAME_SAMPLES, LanguageSupport, TurnEndReason};
+use eileen_trace::test_support::capture;
 use tokio::sync::oneshot;
 
 use super::{Ballot, End, Turn, TurnDetector, Vote};
@@ -277,11 +278,14 @@ fn an_answer_that_never_comes_leaves_the_turn_to_the_silence_cap() {
             answer = None;
         }
         wait(&mut turn, &mut detector, "open the editor", 17);
+        let (end, log) = capture(|| turn.frame(&QUIET, false, "open the editor", &mut detector));
         assert_eq!(
-            turn.frame(&QUIET, false, "open the editor", &mut detector),
+            end,
             Some(End { reason: TurnEndReason::Silence, silence_ms: 1_216, smart_turn_pct: 0 }),
             "engine gone: {engine_gone}"
         );
+        // A model that is always too slow looks like a score of 0 but for this line.
+        assert_eq!(log.events.len(), usize::from(!engine_gone), "engine gone: {engine_gone}");
         assert_eq!(detector.calls, 1, "not asked again");
         drop(answer);
     }

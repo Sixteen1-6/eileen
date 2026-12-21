@@ -1,5 +1,6 @@
 //! End of turn for one audio source (BUILD.md sections 2.2 and 2.8). Silence is measured
-//! in captured audio, so even frames replayed at load time keep their original timing.
+//! in captured audio, so frames replayed at load time keep the length of each silence. A vote that
+//! takes time does not keep up with a replay: there the silence cap ends nearly every turn.
 //! Smart Turn scored seven of nine synthetic cuts as complete (voice-stack report, section 5).
 //! A continuation word therefore holds the turn open even with a high score. The recognizer
 //! may revise the partial while it flushes, so only the model vote is cached for the pause.
@@ -132,6 +133,9 @@ impl Turn {
             silence_ms: self.silence_ms,
             smart_turn_pct: vote.smart_turn_pct,
         };
+        if end.reason == TurnEndReason::Silence && matches!(self.ballot, Some(Ballot::Awaited(_))) {
+            tracing::info!(silence_ms = end.silence_ms, "the silence cap came before the vote");
+        }
         self.reset();
         Some(end)
     }

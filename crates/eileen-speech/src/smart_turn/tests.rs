@@ -193,7 +193,7 @@ fn a_thread_that_dies_leaves_every_vote_not_complete_and_is_logged_once() {
 }
 
 /// The real model, from Eileen's model folder: `cargo xtask test --owner --exclusive
-/// -p eileen-speech smart_turn::tests::owner_pc::`, once `tools/smart_turn_reference.py` has
+/// --success-output final -p eileen-speech smart_turn::tests::owner_pc::`, once `tools/smart_turn_reference.py` has
 /// written the reference.
 #[cfg(windows)]
 mod owner_pc {

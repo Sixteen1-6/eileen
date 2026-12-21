@@ -60,8 +60,10 @@ pub(crate) fn on_this_pc(name: &str) -> (crate::models::Model, Checked) {
     use std::path::PathBuf;
 
     // `System32` can hold an older ONNX Runtime, and the loader takes it when the shipped one is
-    // not beside this binary.
-    assert!(ort::info().contains("1.28.2"), "the wrong onnxruntime.dll: {}", ort::info());
+    // not beside this binary. Its build text names no version, only the commit it was built from:
+    // this one is the tag v1.28.2.
+    let build = ort::info();
+    assert!(build.contains("git-commit-id=33ca962"), "the wrong onnxruntime.dll: {build}");
     let data = std::env::var_os("EILEEN_DATA_DIR")
         .map(PathBuf::from)
         .or_else(|| Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("eileen")))

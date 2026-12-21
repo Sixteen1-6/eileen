@@ -11,7 +11,7 @@
 //! measured 95 to 99, and a score moves by a few hundredths between builds of ONNX Runtime.
 //! docs/wp/WP4-voice.md has the numbers, and what is better still but `turn`'s to change.
 //!
-//! **What a vote costs, and where it runs.** 60 to 250 ms on several threads (BUILD.md section
+//! **What a vote costs, and where it runs.** 70 to 250 ms on four threads (BUILD.md section
 //! 4.3), far more than the 32 ms between windows, and the same however short the turn, since the
 //! input is always 8 s. So [`SmartTurn`] only copies the turn's audio to a thread of its own, the
 //! log-mel included, and `turn` looks for the answer as it hears each next window. Nothing waits
