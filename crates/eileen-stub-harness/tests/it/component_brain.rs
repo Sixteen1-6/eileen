@@ -268,8 +268,11 @@ async fn the_primary_starts_with_the_component_and_answers_turns_in_their_contex
     assert!(jobs.is_empty(), "out of the run's jobs with its process");
 }
 
-/// Turn one stops after its first words until another user line comes, and turn two after its
-/// first words for good, so the test can look while each is running.
+/// The id of the tool call turn one of [`held_turns`] makes.
+const CALL: &str = "toolu_01TurnOne";
+
+/// Turn one makes a tool call and stops after its first words until another user line comes, and
+/// turn two stops after its first words for good, so the test can look while each is running.
 fn held_turns() -> &'static str {
     let lines: Vec<&str> = TURNS.lines().collect();
     let first_words = |from: usize| {
@@ -279,7 +282,11 @@ fn held_turns() -> &'static str {
     let second = lines.iter().rposition(|line| line.contains("await_user")).unwrap();
     let one = first_words(0);
     let hold = r#"{"kind":"delay","ms":600000}"#;
-    let mut script = lines[..=one].to_vec();
+    let call = format!(
+        r#"{{"kind":"event","json":{{"type":"assistant","message":{{"role":"assistant","content":[{{"type":"tool_use","id":"{CALL}","name":"mcp__eileen__jobs_control","input":{{}}}}]}},"parent_tool_use_id":null}}}}"#
+    );
+    let mut script = lines[..one].to_vec();
+    script.extend([call.as_str(), lines[one]]);
     script.push(lines[second]);
     script.push(lines[second - 1]);
     script.extend(&lines[second + 1..=first_words(second)]);
@@ -295,27 +302,35 @@ async fn a_brains_calls_are_its_turns_and_nobodys_from_an_interrupt_until_that_t
     let session = harness.endpoints.seen.lock().unwrap()[0];
     let doing = harness.doing.clone();
     let origin = |turn, authority| Some(CallOrigin::Brain { turn, authority });
-    assert_eq!(doing.origin(session), None, "ready and idle");
+    assert_eq!(doing.origin(session, None), None, "ready and idle");
     let (ambient, addressed) = (TurnAuthority::Ambient, TurnAuthority::Addressed);
     harness.turn_as(BrainSlot::Primary, TURN_ONE, "A job finished.", ambient).await;
     harness.expect(&["text 1 It is "]).await;
-    assert_eq!(doing.origin(session), origin(TURN_ONE, ambient), "with its own authority");
+    assert_eq!(doing.origin(session, None), origin(TURN_ONE, ambient), "with its own authority");
+    assert_eq!(doing.origin(session, Some(CALL)), origin(TURN_ONE, ambient), "by its id as well");
     // Refused, since turn one is still running: it must leave no trace in the record.
     harness.turn_as(BrainSlot::Primary, TURN_TWO, "Yes, push it.", addressed).await;
     harness.expect(&["done 1 error=true"]).await;
-    assert_eq!(doing.origin(session), origin(TURN_ONE, ambient), "a refused turn changes nothing");
+    assert_eq!(
+        doing.origin(session, None),
+        origin(TURN_ONE, ambient),
+        "a refused turn changes nothing"
+    );
     harness.send(BrainCmd::Interrupt { slot: BrainSlot::Primary }, TraceCtx::default()).await;
     let interrupted = async {
-        while doing.origin(session).is_some() {
+        while doing.origin(session, None).is_some() {
             tokio::task::yield_now().await;
         }
     };
     timeout(HANG, interrupted).await.expect("an interrupted turn still had an origin");
     harness.turn_as(BrainSlot::Primary, TURN_TWO, "Yes, push it.", addressed).await;
     harness.expect(&["done 1 error=false", "text 1 You have "]).await;
-    assert_eq!(doing.origin(session), origin(TURN_TWO, addressed), "once turn one has ended");
+    assert_eq!(doing.origin(session, None), origin(TURN_TWO, addressed), "once turn one has ended");
+    assert_eq!(doing.origin(session, Some(CALL)), None, "turn one's call, read only now");
+    let new = Some("toolu_01TurnTwo");
+    assert_eq!(doing.origin(session, new), origin(TURN_TWO, addressed), "sooner than its block");
     harness.stop().await;
-    assert_eq!(doing.origin(session), None, "gone with its process");
+    assert_eq!(doing.origin(session, None), None, "gone with its process");
 }
 
 #[tokio::test]
