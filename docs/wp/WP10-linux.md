@@ -1244,6 +1244,23 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   side is done, its ask of `MachineProbe::load`'s doc stays WP0's, and the suite keeps its interim
   rule for every stage. It advances none of BUILD.md 6.12's acceptance items directly: it fixes the
   load's first figure within L0's tests over fixture trees.
+- `wp10/autostart-exec-roundtrip` (feature): a property test writes the sign-in entry for any
+  program path and arguments and reads its `Exec` line back as a desktop does, with
+  `eileen-dbus-linux`'s `keyfile::parse`, `unescape` and `exec_args`, the reader
+  `eileen-apps-linux`'s launcher starts an app from. What the entry takes comes back as the same
+  words, each in double quotes and with only the string escapes the specification defines; every
+  path or argument the module's Traps name (a relative or non-UTF-8 path, `%`, a backslash, `$`,
+  `` ` ``, a control character, a leading `~`) is refused, naming the program or the argument
+  (`eileen-shell-linux::autostart::tests::the_exec_line_reads_back_to_its_words_and_every_trap_is_refused`).
+  It fails when the quoting stops escaping `"` or stops doubling the backslash before it, or when
+  `$` or a leading `~` is no longer refused. A second property reads `exec_value` back on its own,
+  past the Traps, so its `$`, `` ` `` and backslash escapes and its `\n`, `\t` and `\r` string
+  escapes are checked too
+  (`eileen-shell-linux::autostart::tests::the_exec_value_reads_back_to_its_words_past_the_traps`);
+  only its `%%` rule stays with the hand-written cases, since `exec_args` refuses a `%` in
+  quotes. It advances BUILD.md 6.12 acceptance 2 for
+  `ShellHost`'s sign-in entry only in what CI checks: the launcher's reader agrees with the entry
+  for any input the generator makes, where the tests checked a few by hand.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
