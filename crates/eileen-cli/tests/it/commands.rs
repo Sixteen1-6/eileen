@@ -7,8 +7,11 @@ use std::sync::Arc;
 
 use clap::Parser as _;
 use eileen_cli::{Cli, run, wiring};
+use eileen_contracts::config::{BackendChoice, RoutingConfig};
 use eileen_contracts::ids::SessionId;
+use eileen_contracts::jobs::Route;
 use eileen_core::{CoreConfig, LocalTime};
+use eileen_harness::{BrainModel, BrainSetup};
 use eileen_runtime::cli::{OWNER_PIPE, Root, RunArgs};
 use eileen_runtime::sessions::{OsRandom, Sessions};
 use eileen_stdx::clock::{Clock, SystemClock};
@@ -151,7 +154,7 @@ fn an_unknown_command_is_refused() {
 
 #[test]
 fn eileen_run_wires_the_core_and_brings_the_servers_their_parts() {
-    let wired = wiring::core(eileen_harness::unwired());
+    let wired = wiring::core(wiring::core_config(), eileen_harness::unwired());
     let names: Vec<&str> = wired.components.iter().map(|component| component.name()).collect();
     let alone: Vec<&str> = wiring::components(eileen_harness::unwired())
         .iter()
@@ -191,7 +194,8 @@ fn eileen_run_wires_every_component() {
     with_root(|root| {
         let sessions = Sessions::new(0, "eileen-dispatch-test".to_owned(), Arc::new(OsRandom));
         let replay = RunArgs { replay_models: Some("models".into()), ..RunArgs::default() };
-        let replay = wiring::models(&replay, root, sessions);
+        let routing = RoutingConfig::default();
+        let replay = wiring::models(&replay, root, sessions, &routing);
         assert_eq!(replay.name(), "responder", "the responder stands in for the harness");
     });
 }
@@ -201,10 +205,21 @@ fn the_harness_is_configured_from_the_run_and_the_environment() {
     let data = std::env::temp_dir().join("eileen-data");
     let vars = [("PATH", ""), ("EILEEN_TEST_VAR", "1")]
         .map(|(name, value)| (OsString::from(name), OsString::from(value)));
-    let config = wiring::harness::config(data.clone(), vars);
+    // Not the defaults, so a config built from anything but this routing fails.
+    let mut routing = RoutingConfig::default();
+    routing.brain.model = "mid".to_owned();
+    routing.models.insert("tiny".to_owned(), "claude-tiny-1".to_owned());
+    let jobs = Jobs::new();
+    let config = wiring::harness::config(data.clone(), vars, &routing, &jobs);
+    assert_eq!(config.jobs, Some(jobs), "the run's registry, the one the servers check");
     assert_eq!(config.data_dir, data, "the data folder the registry places paths with");
-    assert!(config.brain.is_none(), "no brain until its models are resolved at start");
+    let brain = |model: &str| BrainModel { route: Route::Claude, model: model.to_owned() };
+    let expected = BrainSetup { primary: brain("mid"), fallback: Some(brain("fast")) };
+    assert_eq!(config.brain, Some(expected), "the core's brain");
+    assert_eq!(config.models.get("tiny").map(String::as_str), Some("claude-tiny-1"));
+    assert_eq!(config.models, routing.models, "the names sessions are resolved through");
     assert!(config.claude_exe.as_os_str().is_empty(), "no claude on an empty PATH");
+    assert_eq!(config.claude_version, None, "no version without a CLI");
     let shim = format!("eileen-shim{}", std::env::consts::EXE_SUFFIX);
     if cfg!(any(windows, target_os = "linux")) {
         assert!(config.shim_exe.ends_with(shim), "beside eileen, as the OS names its image");
@@ -213,6 +228,23 @@ fn the_harness_is_configured_from_the_run_and_the_environment() {
     }
     assert!(config.host.vars.iter().any(|(name, _)| name == "EILEEN_TEST_VAR"));
     assert_eq!(config.host.names_ignore_case, cfg!(windows));
+}
+
+#[test]
+fn the_brain_is_the_routings_and_a_fallback_only_when_it_differs() {
+    let mut routing = RoutingConfig::default();
+    let fast = BrainModel { route: Route::Claude, model: "fast".to_owned() };
+    let same = wiring::harness::brain(&routing);
+    assert_eq!(same, BrainSetup { primary: fast.clone(), fallback: None }, "the defaults");
+    routing.fallback_brain.model = "claude-haiku-5-5".to_owned();
+    let other = BrainModel { route: Route::Claude, model: "claude-haiku-5-5".to_owned() };
+    let differs = wiring::harness::brain(&routing);
+    let expected = BrainSetup { primary: fast.clone(), fallback: Some(other) };
+    assert_eq!(differs, expected, "its own model");
+    routing.fallback_brain = BackendChoice { backend: Route::Codex, model: "fast".to_owned() };
+    let codex = BrainModel { route: Route::Codex, model: "fast".to_owned() };
+    let route = wiring::harness::brain(&routing);
+    assert_eq!(route, BrainSetup { primary: fast, fallback: Some(codex) }, "its own route");
 }
 
 /// A run's root over the data folder `data`.
