@@ -426,6 +426,7 @@ async fn drive_process<D: WorkerDriver>(
             },
             event = driver.next_event() => match event {
                 Some(WorkerEvent::Exited { code }) => {
+                    work.entry.idle();
                     out.deliver(WorkerEvent::Exited { code }).await;
                     return WorkerEnd::Exited { code };
                 }

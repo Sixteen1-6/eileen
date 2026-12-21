@@ -300,6 +300,10 @@ async fn a_brains_calls_are_its_turns_and_nobodys_from_an_interrupt_until_that_t
     harness.turn_as(BrainSlot::Primary, TURN_ONE, "A job finished.", ambient).await;
     harness.expect(&["text 1 It is "]).await;
     assert_eq!(doing.origin(session), origin(TURN_ONE, ambient), "with its own authority");
+    // Refused, since turn one is still running: it must leave no trace in the record.
+    harness.turn_as(BrainSlot::Primary, TURN_TWO, "Yes, push it.", addressed).await;
+    harness.expect(&["done 1 error=true"]).await;
+    assert_eq!(doing.origin(session), origin(TURN_ONE, ambient), "a refused turn changes nothing");
     harness.send(BrainCmd::Interrupt { slot: BrainSlot::Primary }, TraceCtx::default()).await;
     let interrupted = async {
         while doing.origin(session).is_some() {

@@ -7,11 +7,15 @@
 //!   for it has been read.
 //! - From the moment an interrupt is about to be written, no turn sent before it has an origin.
 //!   A turn sent after it gets one only once every turn before it has ended, so a call left over
-//!   from an interrupted turn is never taken for the next turn's, with that turn's authority.
+//!   from an interrupted turn is refused until then. One limit is left: a call that turn made
+//!   just before its `result` may be read from the shim's pipe after the `result` was read
+//!   here, and is then taken for the next turn's. Only the call's own tool use id can tell
+//!   them apart, and the dispatcher does not carry it yet.
 //! - A worker has its job from its `Bind` until it is cancelled or its process ends. An interrupt
 //!   changes nothing: what it was doing and what it does next are the same job.
 //! - A session that is not running is doing nothing: its entry goes with the task that drives
-//!   it, aborted or not.
+//!   it, aborted or not. One task at a time drives a session: the component refuses a start for
+//!   one that still runs, and every brain process has an id of its own.
 //!
 //! Every read and write is one short lock, never held across a wait.
 
@@ -123,9 +127,14 @@ impl Entry {
         });
     }
 
-    /// `job` is about to be bound to the worker.
+    /// `job` is about to be bound to the worker. A worker that has a job keeps it: its driver
+    /// refuses another.
     pub(crate) fn job(&self, job: JobId, route: Route) {
-        self.change(|work| *work = Work::Job(job, route));
+        self.change(|work| {
+            if !matches!(work, Work::Job(..)) {
+                *work = Work::Job(job, route);
+            }
+        });
     }
 
     /// The session has no turn and no job any more.
@@ -234,6 +243,8 @@ mod tests {
         entry.job(job, Route::Claude);
         let origin = Some(CallOrigin::Worker { job, session: session(1), route: Route::Claude });
         assert_eq!(doing.origin(session(1)), origin);
+        entry.job(JobId::from_parts(AT, 8), Route::Claude);
+        assert_eq!(doing.origin(session(1)), origin, "a second bind is refused");
         entry.interrupted();
         assert_eq!(doing.origin(session(1)), origin, "the same job goes on");
         entry.idle();
