@@ -1,5 +1,7 @@
 //! The Linux zone reader's answer as the core's `LocalTime`.
 
+#![cfg(target_os = "linux")]
+
 use eileen_contracts::ids::WallTime;
 use eileen_core::{LocalOffset, LocalTime};
 use eileen_shell_linux::zone::{ZoneError, ZoneOffsets};
