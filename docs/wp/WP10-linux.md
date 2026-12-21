@@ -1144,10 +1144,11 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `eileen-shell-linux::it::machine_probe::a_power_file_that_never_answers_holds_the_load_only_to_its_deadline`),
   and the unprimed probe's case
   (`eileen-shell-linux::it::machines::a_probe_made_without_proc_stat_gives_the_share_since_boot_first`)
-  with a failed priming taking the first read as the baseline. CS19's Linux side is done, its ask
-  of `MachineProbe::load`'s doc stays WP0's, and the suite keeps its interim rule for every stage.
-  It advances BUILD.md 6.12 acceptance 1, the machine reading over recorded `/proc` fixtures, for
-  the load's first figure.
+  with a failed priming taking the first read as the baseline; the held-load test also failed with
+  `load_within` storing its `/proc/stat` sample before the power read (19 where 25). CS19's Linux
+  side is done, its ask of `MachineProbe::load`'s doc stays WP0's, and the suite keeps its interim
+  rule for every stage. It advances none of BUILD.md 6.12's acceptance items directly: it fixes the
+  load's first figure within L0's tests over fixture trees.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
