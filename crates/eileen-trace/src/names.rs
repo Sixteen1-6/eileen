@@ -208,6 +208,9 @@ names! {
     /// The OS has no pipes for Eileen, so the run serves no dispatcher and no session's shim
     /// can connect.
     DISPATCHER_UNSERVED = "dispatcher.unserved", Event, "core", parents: [Any], outlives: false, fields: ["reason"];
+    /// The OS has no pipes for Eileen, so the run starts no speech process, hears nothing and
+    /// speaks nothing.
+    SPEECH_UNSERVED = "speech.unserved", Event, "core", parents: [Any], outlives: false, fields: ["reason"];
     /// A part of the harness's configuration could not be found at start (the shim or the
     /// `claude` executable), so a session's start refuses until it is.
     HARNESS_UNSET = "harness.unset", Event, "core", parents: [Any], outlives: false, fields: ["part", "error"];

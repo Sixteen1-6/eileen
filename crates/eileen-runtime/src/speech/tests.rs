@@ -19,7 +19,7 @@ use eileen_contracts::speech::{Frame, FrameBody, SpeechHelloFrame};
 use eileen_rt::channel::{self, Receiver, Sender};
 use eileen_supervisor::SupervisorError;
 use eileen_supervisor::ipc::{IpcError, JobKey, PeerFacts};
-use eileen_trace::{EventRecord, test_support::capture};
+use eileen_trace::{EventRecord, Redactor, test_support::capture};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -34,6 +34,7 @@ use crate::sessions::{OsRandom, RandomFailed, TOKEN_BYTES, TokenSource};
 
 #[cfg(any(windows, target_os = "linux"))]
 mod os;
+mod starting;
 
 const SPEECH: &str = r"C:\eileen\eileen-speech.exe";
 
@@ -133,11 +134,17 @@ struct Options {
     /// How many inputs the core has room for.
     inputs: usize,
     random: Arc<dyn TokenSource>,
+    redactor: Arc<Redactor>,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { stand: Stand::default(), inputs: 64, random: Arc::new(OsRandom) }
+        Self {
+            stand: Stand::default(),
+            inputs: 64,
+            random: Arc::new(OsRandom),
+            redactor: Arc::new(Redactor::new()),
+        }
     }
 }
 
@@ -148,6 +155,7 @@ fn rig(options: Options) -> Rig {
         image: Image::new(SPEECH.to_owned()),
         launch: Arc::<Stand>::clone(&stand),
         random: options.random,
+        redactor: options.redactor,
         limits: Limits::default(),
     };
     run(Box::new(Door(from_door)), setup, options.inputs, stand, door)
@@ -680,6 +688,7 @@ async fn a_component_that_never_runs_ends_the_audio_side_s_wait() {
         image: Image::new(SPEECH.to_owned()),
         launch: Arc::new(Stand::default()),
         random: Arc::new(OsRandom),
+        redactor: Arc::new(Redactor::new()),
         limits: Limits::default(),
     };
     let (sidecars, connections) = new(Box::new(Door(from_door)), setup);
