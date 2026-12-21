@@ -42,7 +42,7 @@
 //!   under way ends, and a core that starts muted, once WP2's store resumes
 //!   `CoreSnapshotV1::muted`, shows muted from its first snapshot (`eileen run` refuses
 //!   `--muted` until then). The claim is opt-in because the driver refuses a family two
-//!   components claim, and no HUD runs on Linux in v0.1: a root sets it while nothing else it
+//!   components claim, and no HUD runs on Linux yet: a root sets it only while nothing else it
 //!   starts claims `Hud` (WP10's record, point 34).
 //! - **Each toast** is one bridge call within the config's deadline: a [`Notifier`] made on the
 //!   bridge's thread from the session connection, as `LinuxShell`'s `toast` makes one, so the

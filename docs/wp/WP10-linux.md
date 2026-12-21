@@ -2744,7 +2744,7 @@ For WP1 and WP2, from the shell component's claim of `Hud` (`wp10/shell-follows-
     core puts the part of a reply meant for the screen on the HUD's panel (`eileen-core`'s
     `brain.rs`, `show_screen`) and counts a reply that reached the panel as answered
     (`brain.rs:150` and `:329`), so an error after it adds no "no answer" line and a new
-    utterance is not merged into the turn. Where nothing claims `Hud`, as on Linux in v0.1, the
+    utterance is not merged into the turn. Where nothing claims `Hud`, as on Linux today, the
     driver drops each snapshot with its panel (`eileen-runtime`'s `driver.rs`, `route`), and
     the shell component's `follow_hud` claim reads `mic` alone and drops the panel the same way:
     the user never sees that part, and nothing says so. `eileen run --no-hud`
