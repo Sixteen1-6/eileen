@@ -155,6 +155,8 @@ fn the_root_pieces_share_one_bridge() {
     let shell = LinuxShell::new(config.bridge.unwrap(), settings());
     let unavailable = Err(PlatformError::Unavailable { what: "logind session" });
     assert_eq!(shell.session_locked(), unavailable, "the shell's call, on the private bus");
+    // Counted once a job has run on every bridge the pieces use: a thread takes its name once it
+    // runs, which can be after the bridge's start has returned.
     assert_eq!(threads_named(BRIDGE_THREAD), 1, "the platform's bridge, and no other");
 }
 
@@ -183,7 +185,9 @@ fn start_reads_this_machine_and_this_session_on_one_bridge() {
     // The path probe's debug form shows its root and folders, and no walk has run in either.
     let system = format!("{:?}", LinuxPathProbe::system());
     assert_eq!(format!("{:?}", platform.paths), system, "the path probe of this session");
-    assert_eq!(threads_named(BRIDGE_THREAD), 1, "one bridge started");
+    // No thread count here: a second bridge, such as one the machine probe started, may not
+    // have named its thread yet, and only a call to the real buses would make it run. The test
+    // on the private bus counts them.
     let config = platform.shell_config();
     assert_eq!(
         thread_of(config.bridge.as_ref().unwrap()),
