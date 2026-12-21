@@ -232,7 +232,7 @@ fn beside(image: &str, name: &str) -> String {
 pub struct NoOrigins;
 
 impl Origins for NoOrigins {
-    fn origin(&self, _session: WorkerSessionId) -> Option<CallOrigin> {
+    fn origin(&self, _session: WorkerSessionId, _call: Option<&str>) -> Option<CallOrigin> {
         None
     }
 }

@@ -13,7 +13,7 @@ use eileen_contracts::speech::{
 use super::{Engines, Listening, MAX_SOURCES};
 use crate::listen::{Heard, MintTurn, Recognizer, VoiceActivity};
 use crate::pipe::{AudioIn, Replies, Stages};
-use crate::turn::{TurnDetector, Vote};
+use crate::turn::{Ballot, TurnDetector, Vote};
 
 /// Speech wherever a window has sound after its first sample, which holds the window's number.
 struct Loud;
@@ -87,8 +87,8 @@ impl Engines for Fakes {
 struct Complete;
 
 impl TurnDetector for Complete {
-    fn vote(&mut self, _audio: &[i16], _partial: &str) -> Vote {
-        Vote { complete: true, smart_turn_pct: 97 }
+    fn vote(&mut self, _audio: &[i16], _partial: &str) -> Ballot {
+        Ballot::Cast(Vote { complete: true, smart_turn_pct: 97 })
     }
 
     fn languages(&self) -> LanguageSupport {

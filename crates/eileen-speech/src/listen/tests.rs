@@ -11,7 +11,7 @@ use eileen_contracts::speech::{
 
 use super::{Heard, Listener, MintTurn, OPEN_AFTER, PRE_ROLL, Recognizer, VoiceActivity};
 use crate::pipe::AudioIn;
-use crate::turn::{TurnDetector, Vote};
+use crate::turn::{Ballot, TurnDetector, Vote};
 
 /// Speech probabilities, one per window, then silence.
 #[derive(Default)]
@@ -105,9 +105,9 @@ struct Detector {
 }
 
 impl TurnDetector for Detector {
-    fn vote(&mut self, audio: &[i16], _partial: &str) -> Vote {
+    fn vote(&mut self, audio: &[i16], _partial: &str) -> Ballot {
         self.votes.push(audio.iter().step_by(AUDIO_FRAME_SAMPLES).copied().collect());
-        Vote { complete: self.complete, smart_turn_pct: 98 }
+        Ballot::Cast(Vote { complete: self.complete, smart_turn_pct: 98 })
     }
 
     fn languages(&self) -> LanguageSupport {
