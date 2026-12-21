@@ -294,8 +294,14 @@ fn an_overflowed_queue_reads_the_list_again() {
     replace(&share, &[a]);
     assert_eq!(next(&reports), "/home/sam/Documents/a.txt", "the thread now waits in the sink");
     // Two names in turn, since the kernel folds an event into the same one queued before it.
+    // Each close of a file opened for writing queues one IN_CLOSE_WRITE; opening without a
+    // truncation leaves no writeback to start, which a loaded runner made take past a minute.
+    let flood = ["flood-a", "flood-b"].map(|name| share.join(name));
+    for file in &flood {
+        fs::write(file, "x").unwrap();
+    }
     for n in 0..=limit + 1 {
-        fs::write(share.join(["flood-a", "flood-b"][n % 2]), "x").unwrap();
+        drop(fs::OpenOptions::new().write(true).open(&flood[n % 2]).unwrap());
     }
     // Its events come after the overflow, so the kernel drops them.
     replace(&share, &[a, ("/home/sam/Documents/lost.txt", "2026-12-02T10:00:00Z")]);
