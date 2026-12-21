@@ -14,9 +14,11 @@
 //!   session tests: the profile's slow-timeout ends one that never ends, and the helpers die with
 //!   the test (the supervisor's parent-death signal).
 //! - A guard removes what a server leaves in a runtime folder's `eileen` folder, however the test
-//!   ends, and that folder too when the test made it. Each test skips, saying why, where
-//!   `/run/user/<euid>` is missing or is not the user's own with mode 0700, as under WSL without
-//!   systemd, unless logind made a session here, as it did for the lane's: there it fails.
+//!   ends short of being killed (the slow-timeout's signal runs no `Drop`), and that folder too
+//!   when the test made it. Each test skips, saying why, where `/run/user/<euid>` is missing or is
+//!   not the user's own with mode 0700, as under WSL without systemd, unless logind made a session
+//!   here, as it did for the lane's: there it fails. The second test also skips where
+//!   `XDG_RUNTIME_DIR` names no other folder, as on a GNOME desktop, but fails so in the lane.
 
 use std::env::{current_exe, var, var_os};
 use std::fs;
@@ -153,23 +155,26 @@ fn run_user() -> Option<PathBuf> {
 }
 
 /// This process's own runtime folder, when `XDG_RUNTIME_DIR` names one other than `run_user`,
-/// as the lane's does, or `None`, saying why.
+/// as the lane's does, or `None`, saying why. In the lane (`EILEEN_SESSION_STEP` set, which only
+/// `session.sh` sets) the variable names a folder of the lane's own, so a skip there fails the
+/// test. `XDG_SESSION_ID` alone would not tell: a GNOME desktop has it too, with this folder.
 fn elsewhere(run_user: &Path) -> Option<PathBuf> {
     let own = var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|dir| dir.is_absolute());
-    let Some(own) = own else {
-        let why = "XDG_RUNTIME_DIR is not an absolute path, so this process's folder is";
-        println!("skipped: {why} {} too", run_user.display());
-        return None;
-    };
     let file = |dir: &Path| fs::metadata(dir).map(|found| (found.dev(), found.ino())).ok();
-    if file(&own).is_some() && file(&own) == file(run_user) {
-        println!(
-            "skipped: XDG_RUNTIME_DIR is {}, the folder a client without it takes",
-            own.display()
-        );
-        return None;
-    }
-    Some(own)
+    let lack = match own {
+        None => format!(
+            "XDG_RUNTIME_DIR is not an absolute path, so this process's folder is {} too",
+            run_user.display()
+        ),
+        Some(own) if file(&own).is_some() && file(&own) == file(run_user) => {
+            format!("XDG_RUNTIME_DIR is {}, the folder a client without it takes", own.display())
+        }
+        Some(own) => return Some(own),
+    };
+    let lane = var_os("EILEEN_SESSION_STEP");
+    assert!(lane.is_none(), "session.sh's step {lane:?} gives a folder of its own, yet {lack}");
+    println!("skipped: {lack}");
+    None
 }
 
 /// A run of this binary as a helper, and what it has printed that it did not say.
@@ -218,10 +223,11 @@ impl Helper {
     }
 }
 
-/// Removes, however the test ends, what a server of the pipe `name` leaves in a runtime folder's
-/// `eileen` folder, its socket and lock file, and that folder too when the test made it and
-/// nothing else is in it. A server removes both as it ends, but not one the test kills. Make it
-/// before the server, so that it drops after.
+/// Removes, however the test ends short of being killed, what a server of the pipe `name` leaves
+/// in a runtime folder's `eileen` folder, its socket and lock file, and that folder too when the
+/// test made it and nothing else is in it. A server removes both as it ends, but not one the test
+/// kills. A run the slow-timeout kills can leave them. Make it before the server, so that it drops
+/// after.
 struct Leftovers {
     eileen: PathBuf,
     name: String,
