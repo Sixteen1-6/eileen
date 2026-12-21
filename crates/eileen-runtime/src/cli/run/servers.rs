@@ -165,7 +165,11 @@ fn make(root: &Root<'_>, parts: ServerParts) -> Result<Made, CliError> {
 
 /// The pipe `name`, whose callers are checked against the run's jobs; `None` where the OS has
 /// no pipes for Eileen.
-fn pipe_named(name: &str, root: &Root<'_>, part: &'static str) -> Result<Option<OsPipe>, CliError> {
+pub(super) fn pipe_named(
+    name: &str,
+    root: &Root<'_>,
+    part: &'static str,
+) -> Result<Option<OsPipe>, CliError> {
     match PipeServer::bind(name) {
         Ok(server) => Ok(Some(OsPipe { server, jobs: root.jobs.clone() })),
         Err(IpcError::Unsupported) => Ok(None),
@@ -202,18 +206,24 @@ fn shim_image() -> Result<Image, CliError> {
 
 /// `eileen-shim` beside this process's image, as the OS names the image.
 fn shim() -> Result<String, ShimUnnamed> {
+    beside_eileen(SHIM).map_err(|reason| ShimUnnamed { reason })
+}
+
+/// Eileen's executable `name` beside this process's image, as the OS names the image, or why
+/// the OS cannot name it.
+pub(super) fn beside_eileen(name: &str) -> Result<String, String> {
     let own = Peer::open(std::process::id(), Moment::now()).and_then(|peer| peer.image());
     match own {
-        Ok(Some(image)) => Ok(shim_beside(&image)),
-        Ok(None) => Err(ShimUnnamed { reason: "Eileen's image has no name".to_owned() }),
-        Err(error) => Err(ShimUnnamed { reason: error.to_string() }),
+        Ok(Some(image)) => Ok(beside(&image, name)),
+        Ok(None) => Err("Eileen's image has no name".to_owned()),
+        Err(error) => Err(error.to_string()),
     }
 }
 
-/// The path of `eileen-shim` in the folder of the executable at `image`.
-fn shim_beside(image: &str) -> String {
-    let shim = format!("{SHIM}{}", std::env::consts::EXE_SUFFIX);
-    Path::new(image).with_file_name(shim).to_string_lossy().into_owned()
+/// The path of the executable `name` in the folder of the one at `image`.
+fn beside(image: &str, name: &str) -> String {
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    Path::new(image).with_file_name(file).to_string_lossy().into_owned()
 }
 
 /// Knows of nothing Eileen sent any session, so the dispatcher refuses every call from a
@@ -222,7 +232,7 @@ fn shim_beside(image: &str) -> String {
 pub struct NoOrigins;
 
 impl Origins for NoOrigins {
-    fn origin(&self, _session: WorkerSessionId) -> Option<CallOrigin> {
+    fn origin(&self, _session: WorkerSessionId, _call: Option<&str>) -> Option<CallOrigin> {
         None
     }
 }

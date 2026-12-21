@@ -1,7 +1,8 @@
 //! The addressee gate in its minimal form (BUILD.md section 2.8, rules 1, 3 and 4): the name,
 //! the conversation window, and a full built-in command. The score of rule 5, the speech
-//! level and suspension while other audio plays come with the full core. During a call the
-//! name must come first, even for a built-in command.
+//! level and suspension while other audio plays come with the full core: until then a follow-up
+//! that resolves is the score, worth the two points it needs (rule 5), so it passes as unsure.
+//! During a call the name must come first, even for a built-in command.
 //!
 //! The name matches phonetically: a word matches when its Soundex code equals the name's
 //! (two leading vowels count as one letter, since recognizers swap them) and its normalised
@@ -197,9 +198,11 @@ pub(crate) fn content_words(text: &str) -> Vec<String> {
 pub(crate) enum Decision {
     /// Rule 1: it began, after any [`OPENERS`], or ended with the name.
     Named,
-    /// Rule 3: inside the conversation window, a full built-in command or a follow-up that
-    /// resolves against Eileen's last turn.
+    /// Rule 3: inside the conversation window, a full built-in command.
     Window,
+    /// Rules 3 and 5: inside the conversation window, a follow-up that resolves against
+    /// Eileen's last turn. It passes on a score, so the brain has the last word.
+    Unsure,
     /// Rule 4: a full built-in command, outside the window.
     Command,
     /// Typed in Eileen's own UI or sent from the command line: no gate.
@@ -219,6 +222,7 @@ impl Decision {
         match self {
             Self::Named => "name",
             Self::Window => "window",
+            Self::Unsure => "unsure",
             Self::Command => "command",
             Self::Typed => "typed",
             Self::Greyed => "greyed",
@@ -229,7 +233,8 @@ impl Decision {
     pub(crate) const fn reason(self) -> &'static str {
         match self {
             Self::Named => "it began or ended with the name",
-            Self::Window => "inside the conversation window",
+            Self::Window => "a command inside the conversation window",
+            Self::Unsure => "a follow-up inside the conversation window",
             Self::Command => "a full built-in command",
             Self::Typed => "typed or sent, not spoken",
             Self::Greyed => "not addressed",
@@ -253,8 +258,10 @@ pub(crate) struct Facts {
 pub(crate) fn decide(facts: Facts, follow_up: impl FnOnce() -> bool) -> Decision {
     if facts.named {
         Decision::Named
-    } else if facts.in_window && (facts.command || follow_up()) {
+    } else if facts.in_window && facts.command {
         Decision::Window
+    } else if facts.in_window && follow_up() {
+        Decision::Unsure
     } else if facts.command {
         Decision::Command
     } else {

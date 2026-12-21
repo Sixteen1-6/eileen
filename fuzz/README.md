@@ -27,7 +27,8 @@ crates, `linux_mountinfo`, `linux_proc_status`, `linux_tzif` and `linux_uevent`
 (`eileen-apps-linux`), and the two of the Linux caller checks, `linux_proc_stat` and
 `linux_sock_diag` (`eileen-supervisor`, Linux only). BUILD.md section 4.7's table does not list
 `linux_tzif`, `linux_uevent`, `thumbnail_text`, `recent_xbel`, `linux_proc_stat` or
-`linux_sock_diag` yet: each waits for an amendment of the table.
+`linux_sock_diag` yet, nor WP4's `download_head` (`eileen-speech`), which is real from the start
+too: each waits for an amendment of the table.
 
 ## Running
 

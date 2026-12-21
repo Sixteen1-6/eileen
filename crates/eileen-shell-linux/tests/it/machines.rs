@@ -10,7 +10,7 @@ use eileen_contracts::machine::{
     AdapterFacts, AdapterKind, AudioFacts, CoreClass, CpuFacts, CpuFeature, CpuVendor, DiskFacts,
     DiskMedia, MachineFacts, PowerState,
 };
-use eileen_platform::MachineProbe;
+use eileen_platform::{MachineProbe, PlatformError};
 use eileen_shell_linux::{LinuxMachineProbe, ReadError, SysRoot, Volume};
 
 use crate::tree;
@@ -358,10 +358,39 @@ fn the_load_is_the_busy_share_since_the_previous_call_with_the_power_state() {
     let root = tree::build("intel-hybrid-laptop", "load");
     let probe = LinuxMachineProbe::new(SysRoot::at(&root), "/unused");
     let on_battery_saver = PowerState { has_battery: true, on_battery: true, battery_saver: true };
-    assert_eq!(probe.load().unwrap(), (60, on_battery_saver), "since boot: 5,668 of 9,390 ticks");
+    assert_eq!(probe.load().unwrap(), (0, on_battery_saver), "no tick since the probe was made");
     std::fs::write(root.join("proc/stat"), "cpu  5705 356 784 4699 23 0 23 0 0 0\n").unwrap();
     assert_eq!(probe.load().unwrap().0, 55, "1,200 busy of 2,200 ticks since the first call");
     assert_eq!(probe.load().unwrap().0, 55, "no tick since: the previous share");
+}
+
+#[test]
+fn the_first_load_is_the_busy_share_since_the_probe_was_made() {
+    let root = tree::build("intel-hybrid-laptop", "first_load");
+    let probe = LinuxMachineProbe::new(SysRoot::at(&root), "/unused");
+    // Since boot the CPU has been busy 6,868 of 11,590 ticks, 59%.
+    std::fs::write(root.join("proc/stat"), "cpu  5705 356 784 4699 23 0 23 0 0 0\n").unwrap();
+    assert_eq!(
+        probe.load().unwrap().0,
+        55,
+        "1,200 busy of 2,200 ticks since the fixture's counters, which the probe primed"
+    );
+}
+
+#[test]
+fn a_probe_made_without_proc_stat_gives_the_share_since_boot_first() {
+    let root = tree::build("intel-hybrid-laptop", "unprimed_load");
+    let stat = root.join("proc/stat");
+    let text = std::fs::read_to_string(&stat).unwrap();
+    std::fs::remove_file(&stat).unwrap();
+    let probe = LinuxMachineProbe::new(SysRoot::at(&root), "/unused");
+    let unread = probe.load();
+    assert!(
+        matches!(unread, Err(PlatformError::Io { what: "/proc/stat", .. })),
+        "the load names the file: {unread:?}"
+    );
+    std::fs::write(&stat, text).unwrap();
+    assert_eq!(probe.load().unwrap().0, 60, "nothing primed: 5,668 of 9,390 ticks since boot");
 }
 
 #[test]

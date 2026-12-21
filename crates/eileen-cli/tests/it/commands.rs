@@ -6,6 +6,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use clap::Parser as _;
+use eileen_cli::wiring::routes::Sound;
+use eileen_cli::wiring::speech::Speech;
 use eileen_cli::{Cli, run, wiring};
 use eileen_contracts::config::{BackendChoice, RoutingConfig};
 use eileen_contracts::ids::SessionId;
@@ -20,11 +22,8 @@ use eileen_trace::Redactor;
 
 /// One invocation of every form section 3.5 lists, flags included.
 const COMMANDS: &[&[&str]] = &[
-    &["run", "--data-dir", "d", "--audio-source", "wav:in.wav", "--audio-sink", "capture:out.wav"],
-    &["run", "--stub-harness", "s.ndjson", "--replay-models", "models", "--muted", "--no-hud"],
     &["run", "--console", "--test-harness"],
-    &["run", "--muted"],
-    &["run", "--replay-models", "models"],
+    &["run", "--replay-models", "models", "--muted", "--no-hud"],
     &["say", "what time is it"],
     &["bench", "brain", "--backend", "claude"],
     &["status"],
@@ -119,6 +118,10 @@ const COMMANDS: &[&[&str]] = &[
 const BUILT: &[&[&str]] = &[
     &["run"],
     &["run", "--data-dir", "d", "--no-hud"],
+    &["run", "--muted", "--console"],
+    &["run", "--audio-source", "wav:in.wav", "--audio-sink", "capture:out.wav"],
+    &["run", "--data-dir", "d", "--audio-source", "wav:in.wav", "--stub-speech", "said.txt"],
+    &["run", "--data-dir", "d", "--stub-harness", "script.ndjson"],
     &["doctor", "claude"],
     &["doctor", "machine"],
     &["incident", "show"],
@@ -148,21 +151,48 @@ fn every_command_of_section_3_5_says_not_built_yet() {
 }
 
 #[test]
+fn a_stub_needs_a_data_folder_of_its_own_and_scripted_words_a_recording() {
+    let recording = ["--audio-source", "wav:in.wav"];
+    let folder = ["--data-dir", "d"];
+    let speech = ["--stub-speech", "said.txt"];
+    let harness = ["--stub-harness", "script.ndjson"];
+    let refused = [
+        // Beside a live microphone, any noise would speak the script's next line.
+        [speech, folder].concat(),
+        // In the user's own folder, a scripted conversation would become one of theirs.
+        [speech, recording].concat(),
+        harness.to_vec(),
+        // Two stand-ins for one part.
+        [harness, folder, ["--replay-models", "models"]].concat(),
+    ];
+    for flags in refused {
+        let parsed = Cli::try_parse_from(["eileen", "run"].into_iter().chain(flags.clone()));
+        assert!(parsed.is_err(), "{flags:?} is refused");
+    }
+}
+
+#[test]
 fn an_unknown_command_is_refused() {
     assert!(Cli::try_parse_from(["eileen", "dance"]).is_err(), "no such command");
 }
 
 #[test]
 fn eileen_run_wires_the_core_and_brings_the_servers_their_parts() {
-    let wired = wiring::core(wiring::core_config(), eileen_harness::unwired());
+    let wired = wiring::core(
+        wiring::core_config(),
+        eileen_harness::unwired(),
+        Speech::default(),
+        Sound::default(),
+    );
     let names: Vec<&str> = wired.components.iter().map(|component| component.name()).collect();
-    let alone: Vec<&str> = wiring::components(eileen_harness::unwired())
-        .iter()
-        .map(|component| component.name())
-        .collect();
+    let alone: Vec<&str> =
+        wiring::components(eileen_harness::unwired(), Speech::default(), Sound::default())
+            .iter()
+            .map(|component| component.name())
+            .collect();
     assert_eq!(names, alone);
-    if cfg!(not(windows)) {
-        assert_eq!(wired.config.local_time, LocalTime::default(), "UTC until WP10's zone reader");
+    if cfg!(target_os = "linux") {
+        assert_eq!(wired.config.local_time, LocalTime::default(), "UTC until WP10 wires its own");
     }
     assert_eq!(
         wired.config.config,
@@ -179,7 +209,7 @@ fn eileen_run_wires_the_core_and_brings_the_servers_their_parts() {
 
 #[test]
 fn eileen_run_wires_every_component() {
-    let names = wiring::components(eileen_harness::unwired())
+    let names = wiring::components(eileen_harness::unwired(), Speech::default(), Sound::default())
         .iter()
         .map(|component| component.name())
         .collect::<Vec<_>>();
@@ -195,7 +225,7 @@ fn eileen_run_wires_every_component() {
         let sessions = Sessions::new(0, "eileen-dispatch-test".to_owned(), Arc::new(OsRandom));
         let replay = RunArgs { replay_models: Some("models".into()), ..RunArgs::default() };
         let routing = RoutingConfig::default();
-        let replay = wiring::models(&replay, root, sessions, &routing, &Doing::default());
+        let replay = wiring::models(&replay, root, sessions, &routing, &Doing::default(), None);
         assert_eq!(replay.name(), "responder", "the responder stands in for the harness");
     });
 }
@@ -211,7 +241,7 @@ fn the_harness_is_configured_from_the_run_and_the_environment() {
     routing.models.insert("tiny".to_owned(), "claude-tiny-1".to_owned());
     let jobs = Jobs::new();
     let doing = Doing::default();
-    let config = wiring::harness::config(data.clone(), vars, &routing, &jobs, &doing);
+    let config = wiring::harness::config(data.clone(), vars, &routing, &jobs, &doing, None);
     assert_eq!(config.doing, doing, "the record the dispatcher reads, not another one");
     assert_eq!(config.jobs, Some(jobs), "the run's registry, the one the servers check");
     assert_eq!(config.data_dir, data, "the data folder the registry places paths with");
