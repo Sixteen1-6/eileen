@@ -63,10 +63,18 @@ pub fn recent_xbel(data: &[u8]) -> Result<(), &'static str> {
 
 /// `items`, read from `data`, are no more than its `<bookmark` start tags, and each is an
 /// absolute path without a NUL and, when it has one, an app name that is not empty; together
-/// they hold no more text than `data`.
+/// they hold no more text than `data`. A start tag's name ends at XML's whitespace, `/` or `>`,
+/// as quick-xml reads it, so GLib's `<bookmark:application` and the like do not count.
 fn check_bookmarks(data: &[u8], items: &[RecentItem]) -> Result<(), &'static str> {
     const TAG: &[u8] = b"<bookmark";
-    if items.len() > data.windows(TAG.len()).filter(|window| *window == TAG).count() {
+    let tags = data
+        .windows(TAG.len() + 1)
+        .filter(|window| {
+            matches!(window.split_last(), Some((end, name))
+                if name == TAG && matches!(end, b' ' | b'\t' | b'\r' | b'\n' | b'/' | b'>'))
+        })
+        .count();
+    if items.len() > tags {
         return Err("more bookmarks than the input has bookmark start tags");
     }
     let mut text = 0_usize;
