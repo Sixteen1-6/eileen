@@ -28,11 +28,12 @@
 //! On macOS the folder is checked as on Linux, its access control list too, and each socket is
 //! reached through the folder's inode, so the folder checked is the one used. The process at the
 //! other end is pinned by the version of its id that the kernel put in the socket's audit token,
-//! so one that ends or runs another program after it connected is refused. A child's job is the
+//! so one that ends or runs another program after the accept is refused. A child's job is the
 //! child and all that descends from it by living parents, each link shown by numbers the kernel
 //! never gives twice. A process that cannot be shown to be in a job or outside every one is an
-//! error, so it is refused wherever it calls (`macos/lineage.rs`, which also says what a
-//! descendant could still do).
+//! error, so it is refused wherever it calls. What outlived the Eileen that started it is outside
+//! every job of the next one (`macos/lineage.rs`, which also says what else a descendant could
+//! still do).
 //!
 //! # Invariants
 //!
@@ -109,7 +110,8 @@
 //!   (`tests::callers::macos::the_owner_of_a_loopback_connection_is_named`,
 //!   `tests::callers::macos::a_loopback_client_two_processes_hold_is_not_named`).
 //! - On macOS a process is in a job while its living parents lead to the job's child, whatever
-//!   session or group it is in, and one that has cut that chain is unknown, not outside
+//!   session or group it is in, and one that has cut that chain is unknown, not outside, for as
+//!   long as the Eileen that started it lives
 //!   (`tests::jobs::macos::a_caller_check_finds_a_child_in_its_own_job_alone`,
 //!   `tests::jobs::macos::a_descendant_cannot_leave_its_job_unseen`,
 //!   `tests::jobs::macos::what_a_reaped_child_left_behind_is_unknown`, and the tests of
@@ -168,7 +170,9 @@
 //!   not, unless it is of another app than Eileen; Windows accepts it in its job. Before macOS
 //!   15.4 the kernel does not record what shows a parent, so only a job's own child is in it.
 //! - On macOS [`tcp_client_pid`] reads the open files of every process of the user's, about 2 ms
-//!   for 900 processes: call it off the runtime's workers.
+//!   for 900 processes: call it off the runtime's workers. It counts open descriptors alone, so a
+//!   client that hands its connection on by a Mach file port, or in a message not yet read, is
+//!   still named for it. That takes the client's own doing, and it could relay the bytes as well.
 //! - On macOS no call opens a socket that closes on exec at once, so a child another thread starts
 //!   in the instant between would inherit it. Eileen's pipes and [`spawn`](crate::spawn) keep out
 //!   of each other's way through one lock of the process's own, and a listener that is not a
@@ -622,7 +626,8 @@ pub async fn accept_uninherited<T>(poll_accept: impl FnMut(&mut Context<'_>) -> 
 /// beside it the other holder is named alone.
 ///
 /// On macOS it reads the sockets of every process of the user's, and answers `None` in the same
-/// cases; a holder of another user's is not counted.
+/// cases; a holder of another user's is not counted, nor is one by any other means than an open
+/// descriptor.
 #[cfg_attr(
     not(any(windows, target_os = "linux", target_os = "macos")),
     expect(clippy::missing_const_for_fn, reason = "it could be const only where it is not built")

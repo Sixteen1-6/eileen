@@ -10,26 +10,33 @@
 //!
 //! - In a job: the chain of living parents reaches the job's leader.
 //! - Outside every job: the process, or one the chain reaches, is older than this one, since
-//!   everything in a job was started after it. Or, when the chain is broken, the process is in
-//!   another coalition than this one: launchd puts each app and service in a coalition, every
-//!   descendant is born into its parent's, and only launchd and programs Apple entitles can
-//!   start one in another (XNU's `kern_exec.c`), so nothing in a job is ever in another.
+//!   everything in a job of this one's was started after it. Or, when the chain is broken, the
+//!   process is in another coalition than this one: launchd puts each app and service in a
+//!   coalition, every descendant is born into its parent's, and only launchd and programs Apple
+//!   entitles can start one in another (XNU's `kern_exec.c`), so nothing in a job is ever in
+//!   another.
 //! - Anything else is unknown, and refused: a parent that has exited, or that ran another
 //!   program since, and a child of this process that no registry holds.
 //!
 //! # What a descendant can and cannot do
 //!
-//! It cannot pass for a process outside its job, or in another, by itself. Leaving its session
-//! or its process group (`setsid`, `setpgid`) and disclaiming its responsible process change
-//! nothing here. Orphaning itself makes it unknown. An orphan that runs another program is
-//! recorded as launchd's own child, number and all, but keeps the version of its first parent,
-//! which is not launchd's; the same version catches a process a debugger adopted and gave back
-//! to whoever has its dead parent's id.
+//! While the core that started it lives, it cannot pass for a process outside its job, or in
+//! another, by itself. Leaving its session or its process group (`setsid`, `setpgid`) and
+//! disclaiming its responsible process change nothing here. Orphaning itself makes it unknown.
+//! An orphan that runs another program is recorded as launchd's own child, number and all, but
+//! keeps the version of its first parent, which is not launchd's; the same version catches a
+//! process a debugger adopted and gave back to whoever has its dead parent's id.
 //!
 //! It can have a process outside the job start something for it: launchd (`launchctl`, `open`),
 //! a terminal or another app told to by Apple events, a `tmux` or `ssh` server already running.
 //! What that starts is that process's child, and outside. Windows' Job Objects have the same
 //! limit (the Task Scheduler, WMI, the shell), and only what a worker may run closes it.
+//!
+//! If it outlives that core, it is outside every job of the next one, and so is all it starts
+//! from then on: it is older than that core, as the user's own processes are, and nothing here
+//! tells the two apart (`a_survivor_of_an_earlier_core_is_taken_for_the_users_own`). A crash
+//! leaves such survivors, since macOS kills no child with its parent. docs/wp/WP13-macos.md has
+//! the rule that will refuse them; until then "outside" must not give the user's own authority.
 //!
 //! # What was measured
 //!
@@ -327,6 +334,24 @@ mod tests {
         assert_eq!(table.place(603, &[leader]), Place::Unknown, "nor is its child outside");
         table.exits(600);
         assert_eq!(table.place(602, &[leader]), Place::Unknown, "nor when its leader is gone");
+    }
+
+    /// FIXME(survivor of a core): both must be refused. docs/wp/WP13-macos.md has the rule, which
+    /// needs a record of each earlier core of this boot.
+    #[test]
+    fn a_survivor_of_an_earlier_core_is_taken_for_the_users_own() {
+        let mut table = Table::new();
+        let leader = table.forks(CORE, 600);
+        table.forks(600, 601);
+        assert_eq!(table.place(601, &[leader]), Place::In(leader));
+        table.exits(600);
+        table.exits(CORE);
+        assert!(table.starts(CORE, LAUNCHD, OURS) != leader, "the next core");
+        table.forks(601, 602);
+        for pid in [601, 602] {
+            assert_eq!(table.place(pid, &[]), Place::Outside, "process {pid}");
+            assert_eq!(table.place(pid, &[leader]), Place::Outside, "its leader known or not");
+        }
     }
 
     #[test]

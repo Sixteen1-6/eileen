@@ -14,7 +14,9 @@ use crate::ipc::IpcError;
 
 /// The process that holds the connected socket whose own end is `peer` and whose other end is
 /// `local`. `None` when no process of the user's holds one, and when more than one does, as
-/// after a fork, since either may have sent what was read.
+/// after a fork, since either may have sent what was read. Only open descriptors are counted: a
+/// holder that hands its connection on by a Mach file port, or in a message not yet read, is still
+/// named, as it is when it relays another's bytes.
 pub(in crate::ipc) fn tcp_client_pid(
     local: SocketAddrV4,
     peer: SocketAddrV4,

@@ -147,10 +147,12 @@ connection is (`ipc/macos/tcp.rs`):
   child changed its session, its process group and its responsible process at will, so none of
   those can name a job. The audit session is the whole login's, and a coalition of its own takes
   Apple's entitlement.
-- **What a descendant can still do.** Alone, it can only become unknown, by orphaning itself. It
-  can ask a program outside the job to start something for it: launchd (`launchctl`, `open`), a
-  terminal, a `tmux` or `ssh` server already running. What that starts is outside. Job Objects
-  have the same limit with the Task Scheduler and WMI.
+- **What a descendant can still do.** Alone, while its core lives, it can only become unknown, by
+  orphaning itself. If it outlives that core, the next one takes it, and all it starts later, for
+  a process of the user's own ("Left open: a survivor of an earlier core" below). It can ask a
+  program outside the job to start something for it: launchd (`launchctl`, `open`), a terminal, a
+  `tmux` or `ssh` server already running. What that starts is outside. Job Objects have the same
+  limit with the Task Scheduler and WMI.
 - **What it costs.** A background process whose parent has exited is refused where Windows
   accepts it, and before macOS 15.4 the kernel does not record the parent's version, so there
   only a registered child itself is in its job and a session's shim is refused.
@@ -159,7 +161,19 @@ connection is (`ipc/macos/tcp.rs`):
   in the cache folder. A sweep at the start of a run, taking each name's lock first, is still to
   be written.
 - **Loopback.** macOS names no owner for an address, so the sockets of every process of the
-  user's are read, 2 ms over 877 processes. Two holders of one connection name nobody.
+  user's are read, 2 ms over 877 processes. Two holders of one connection name nobody. Only open
+  descriptors are counted: a client that hands its connection on by a Mach file port or in an
+  unread message is still named, and could relay the bytes as well.
+- **More rules no test fails without**, found the same way: the IPv4 flag of a socket's record, the
+  addresses beside the ports in the loopback match, and the kill of a child that could not be
+  entered in its job.
+- **Left open: a survivor of an earlier core**, for the watchdog's part. It is older than the new
+  core, so it reads as outside every job, and a crash leaves such processes behind. The rule: save
+  each core's own unique number and coalition with the boot id, and ask the same `place` of every
+  earlier core of this boot, with no leaders. A caller is outside only if it is outside for all of
+  them. Saved leaders would not help, since an orphan's chain is already broken, and asking for a
+  whole chain to launchd would refuse everything under a `tmux` server older than the core. Until
+  then nothing may write the owner's token file, which `cli/run/servers.rs` lists.
 - **The watchdog of [MACOS.md section 5](../MACOS.md#5-processes-ipc-and-security-on-macos)** is
   not built, and nothing here stands in its way. It kills by process group, whose id the core
   knows from the same spawn that enters the registry. The numbers can also tell it that an id
