@@ -16,10 +16,12 @@
 //! and this machine's own id, read only (`conformance`, `live`); `MachineProbe` through
 //! `LinuxMachineProbe`, its facts within a deadline and its changes from the fake power daemons
 //! and, over a fixture tree, from uevents the test sends on sockets it gives the probe
-//! (`displays`); the local time zone under a root of each test's own; and the path probe and its
-//! handlers over real trees and fixture XDG folders in folders a guard removes. Linux only, as the
-//! crate is. Each module is `cfg(test)`, so clippy holds it to the test rules (`clippy.toml`'s test
-//! allowances and `tests_outside_test_module`).
+//! (`displays`); the local time zone under a root of each test's own; the path probe and its
+//! handlers over real trees and fixture XDG folders in folders a guard removes; and `eileen run`'s
+//! hooks endpoint with the real caller check, for a client this binary starts again in a session's
+//! job or in none (`run_admission`). Linux only, as the crate is. Each module is `cfg(test)`, so
+//! clippy holds it to the test rules (`clippy.toml`'s test allowances and
+//! `tests_outside_test_module`).
 
 #![cfg(target_os = "linux")]
 
@@ -56,6 +58,8 @@ mod memory;
 mod notifications;
 #[cfg(test)]
 mod paths;
+#[cfg(test)]
+mod run_admission;
 #[cfg(test)]
 mod session_lock;
 #[cfg(test)]
