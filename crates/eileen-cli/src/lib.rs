@@ -2,14 +2,15 @@
 //! the components through each crate's `component(cfg)`, and the command line that passes each
 //! subcommand to the crate that implements it. WP0's stub wires the components whose crates
 //! exist (harness or responder, audio, learning, shell) and every subcommand, each saying it is
-//! not built yet; WP2 adds the speech, sidecar and HUD clients and owns it from then on.
+//! not built yet; WP2 adds the other sidecars' and the HUD's clients and owns it from then on.
 //!
 //! # Owns
 //!
 //! - [`Cli`] and [`Command`]: every subcommand of section 3.5, passed to the owning crate's
 //!   `cli` module by [`run`].
 //! - [`wiring`]: the core's configuration and ports, the components `eileen run` starts, what
-//!   the runtime's servers need from the platform, and the harness's `SessionEndpoints` over
+//!   the runtime's servers need from the platform, the audio component's `SpeechTransport` over
+//!   the runtime's speech connections, and the harness's `SessionEndpoints` over
 //!   the runtime's session registry with the run-wide folders, with `--replay-models` swapping
 //!   the harness for `eileen_replay::responder`.
 //! - `--console`, `eileen about`'s credits and the framework of `setup` and `doctor` (WP2).
@@ -58,7 +59,8 @@
 //!
 //! - `eileen_runtime::cli::run` starts tracing for the core process before it calls
 //!   [`wiring::wire`], so the wiring's own lines are written: `local_time.unread`,
-//!   `harness.unset` (no shim or no `claude` found, so sessions refuse to start) and
+//!   `harness.unset` (no shim or no `claude` found, so sessions refuse to start),
+//!   `speech.unserved` (this OS has no pipes for Eileen, so the run has no speech) and
 //!   `paths.partial` (run-wide folders it could not read, by variable name and count).
 //!
 //! # Do not change without a decision record
