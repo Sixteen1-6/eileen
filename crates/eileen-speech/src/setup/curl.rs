@@ -6,6 +6,10 @@
 //! needs, only the one scheme allowed and no redirects: where a redirect may go is for
 //! [`super::fetch`] to say. The answer's head comes first on its output (`--include`), then the
 //! file.
+//!
+//! `curl` itself gives up a connection that is too slow. That ends the wait on a server that sends
+//! a byte now and then. It also ends a `curl` left behind on macOS, where nothing stops a child
+//! when Ctrl+C ends setup.
 
 use std::ffi::OsString;
 use std::io;
@@ -23,6 +27,10 @@ use super::fetch::{Answer, Head, NoAnswer, Transport};
 const MAX_HEAD: u64 = 64 * 1024;
 /// The most kept of what `curl` says went wrong.
 const MAX_SAID: u64 = 300;
+/// How long, in seconds, `curl` waits for a connection, and lets one be slower than [`SLOWEST`].
+const PATIENCE: u32 = 30;
+/// The slowest a download may be, in bytes a second.
+const SLOWEST: u32 = 16 * 1024;
 /// All a server learns of who asks.
 const USER_AGENT: &str = "eileen-setup";
 
@@ -43,14 +51,16 @@ const PASSED: [&str; 11] = [
 ];
 
 /// `curl`'s exit codes for a failure that can pass: no name or connection, a cut or an empty
-/// answer, a timeout, a handshake that broke off, and HTTP/2's stream errors.
-const PASSING: [i32; 11] = [5, 6, 7, 16, 18, 28, 35, 52, 55, 56, 92];
+/// answer, a timeout, and a handshake that broke off.
+const PASSING: [i32; 9] = [5, 6, 7, 18, 28, 35, 52, 55, 56];
 
 /// The OS's `curl`.
 pub(crate) struct Curl {
     program: PathBuf,
     env: Vec<(OsString, OsString)>,
     scheme: &'static str,
+    /// [`PATIENCE`], but for the tests.
+    patience: u32,
 }
 
 impl Curl {
@@ -63,16 +73,20 @@ impl Curl {
             PathBuf::from("/usr/bin/curl")
         };
         let env = PASSED.iter().filter_map(|name| Some((name.into(), var(name)?))).collect();
-        Self { program, env, scheme: "https://" }
+        Self { program, env, scheme: "https://", patience: PATIENCE }
     }
 
     fn spec(&self, url: &str, from: u64) -> ChildSpec {
         let scheme = self.scheme.trim_end_matches("://");
-        // `--disable` is read only as the first argument.
+        let patience = self.patience.to_string();
+        // `--disable` is read only as the first argument. One version of HTTP, whichever `curl`
+        // the OS has, leaves one kind of answer to read.
         let mut spec = ChildSpec::new("curl", &self.program)
-            .args(["--disable", "--silent", "--show-error", "--no-buffer", "--globoff"])
+            .args(["--disable", "--silent", "--show-error", "--globoff"])
             .args(["--include", "--suppress-connect-headers", "--http1.1", "--tlsv1.2"])
             .args(["--proto", &format!("={scheme}"), "--user-agent", USER_AGENT])
+            .args(["--connect-timeout", &patience, "--speed-time", &patience])
+            .args(["--speed-limit", &SLOWEST.to_string()])
             .class(ChildClass::Tool);
         if from > 0 {
             spec = spec.args(["--range", &format!("{from}-")]);
@@ -114,7 +128,7 @@ impl Transport for Curl {
     }
 }
 
-/// Why `curl` ended without an answer: its own words, and by its exit code whether it can pass.
+/// Why `curl` ended without an answer.
 async fn why(mut curl: Child) -> NoAnswer {
     let mut said = Vec::new();
     if let Some(stderr) = curl.take_stderr() {
@@ -122,13 +136,21 @@ async fn why(mut curl: Child) -> NoAnswer {
         drop(stderr.take(MAX_SAID).read_to_end(&mut said).await);
     }
     let code = curl.wait().await.ok().and_then(|status| status.code());
-    let said = String::from_utf8_lossy(&said);
-    let why = match (said.trim(), code) {
-        ("", Some(code)) => format!("curl ended with code {code}"),
-        ("", None) => "curl was stopped".to_owned(),
-        (said, _) => said.to_owned(),
-    };
-    NoAnswer { why, passes: code.is_some_and(|code| PASSING.contains(&code)) }
+    NoAnswer::from_curl(&said, code)
+}
+
+impl NoAnswer {
+    /// The first line `curl` said, since what follows is advice on `curl`'s own options, and by its
+    /// exit code whether it can pass.
+    fn from_curl(said: &[u8], code: Option<i32>) -> Self {
+        let said = String::from_utf8_lossy(said);
+        let why = match (said.trim().lines().next(), code) {
+            (Some(said), _) => said.to_owned(),
+            (None, Some(code)) => format!("curl ended with code {code}"),
+            (None, None) => "curl was stopped".to_owned(),
+        };
+        Self { why, passes: code.is_some_and(|code| PASSING.contains(&code)) }
+    }
 }
 
 /// The file as `curl` writes it. Dropping it stops `curl`.

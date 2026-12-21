@@ -125,7 +125,8 @@ async fn without_a_terminal_it_takes_the_flag() {
     ended.unwrap();
     assert_eq!(folder.files(), ALL);
     for name in ["asr", "turn", "vad"] {
-        assert!(said.contains(&format!("{name}: fetched and checked")), "{said}");
+        let both = format!("{name}: fetching\n{name}: fetched and checked\n");
+        assert!(said.contains(&both), "{said}");
     }
 
     // The second time there is nothing to ask, and nobody is.
@@ -160,6 +161,8 @@ async fn one_model_that_fails_does_not_stop_the_others() {
     let flags = ["--yes", "--accept-license", NVIDIA];
     let (ended, said) = run(&world, &folder, &flags, None).await;
     assert!(matches!(ended, Err(SetupError::Failed(1))), "{ended:?}");
+    // Asking again cannot help here, so nothing says it would.
+    assert_eq!(ended.unwrap_err().to_string(), "1 of the models could not be fetched");
     assert!(said.contains("asr: not fetched: no answer: curl: (60) no such file"), "{said}");
     assert!(said.contains("vad: fetched and checked"), "{said}");
     // Only what is missing is fetched the next time.
@@ -168,6 +171,17 @@ async fn one_model_that_fails_does_not_stop_the_others() {
     ended.unwrap();
     assert!(said.contains("Fetching 1 file, 2.5 MB."), "{said}");
     assert_eq!(*again.1.asked.borrow(), ["https://models.example/asr.onnx"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_place_that_cannot_be_read_stops_only_its_own_model() {
+    let (world, folder) = (three(), Folder::new("unreadable"));
+    std::fs::create_dir_all(folder.0.join(ALL[1])).unwrap();
+    let flags = ["--yes", "--accept-license", NVIDIA];
+    let (ended, said) = run(&world, &folder, &flags, None).await;
+    assert!(matches!(ended, Err(SetupError::Failed(1))), "{ended:?}");
+    assert!(said.contains("asr: not fetched: ") && said.contains("asr.onnx: "), "{said}");
+    assert_eq!(folder.files(), [ALL[0], ALL[2], ALL[3]], "the others are fetched");
 }
 
 #[tokio::test(start_paused = true)]
@@ -184,7 +198,7 @@ async fn a_large_file_says_how_far_it_is() {
 }
 
 #[test]
-fn the_data_folder_is_the_one_every_process_uses() {
+fn the_data_folder_is_the_variables_else_windows_own() {
     let with = |set: &'static [(&str, &str)]| {
         data_folder(|name| set.iter().find(|(key, _)| *key == name).map(|(_, value)| value.into()))
     };

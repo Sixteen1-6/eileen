@@ -6,11 +6,15 @@ use std::time::Duration;
 
 use tokio::io::AsyncWriteExt as _;
 use tokio::net::{TcpListener, TcpStream};
+use tokio::time::timeout;
 
 use super::super::fetch::{FetchError, Fetched, Fetcher, Waits};
 use super::super::testing::{Folder, entry};
 use super::*;
 use crate::models::Model;
+
+/// A guard against a hang, never a measurement. It is shorter than [`PATIENCE`].
+const HANG: Duration = Duration::from_secs(25);
 
 /// What the server does once it has sent an answer.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -156,7 +160,7 @@ async fn a_wrong_size_or_hash_over_http_leaves_no_file() {
     for (sent, kind) in [
         (whole(9, b"too short"), "WrongSize"),
         (whole(file.len(), &wrong), "WrongHash"),
-        (no_length, "TooLong"),
+        (no_length, "NoLength"),
     ] {
         let (server, folder) = (Server::new().await, Folder::new("http-wrong"));
         let model = model(&server, &file);
@@ -225,9 +229,46 @@ async fn a_curl_that_fails_says_why_and_whether_it_can_pass() {
     assert!(refused.why.contains("/no/such/curl") && !refused.passes, "{refused:?}");
 }
 
+#[test]
+fn what_curl_says_is_shown_to_its_first_line_end() {
+    let said = b"curl: (60) SSL certificate problem: self signed certificate\n\
+        More details here: https://curl.example/docs/sslcerts.html\n\ncurl failed to verify the";
+    let why = "curl: (60) SSL certificate problem: self signed certificate".to_owned();
+    assert_eq!(NoAnswer::from_curl(said, Some(60)), NoAnswer { why, passes: false });
+    // No name, no connection, a cut, a timeout, a broken handshake and an empty answer can pass.
+    // A wrong address, an unknown certificate and too large a head stay.
+    for (codes, passes) in
+        [(&[5, 6, 7, 18, 28, 35, 52, 55, 56][..], true), (&[1, 3, 23, 60, 77, 100][..], false)]
+    {
+        for code in codes {
+            let why = format!("curl ended with code {code}");
+            assert_eq!(NoAnswer::from_curl(b" \r\n", Some(*code)), NoAnswer { why, passes });
+        }
+    }
+    let why = "curl was stopped".to_owned();
+    assert_eq!(NoAnswer::from_curl(b"", None), NoAnswer { why, passes: false });
+}
+
+#[tokio::test]
+async fn a_curl_nobody_stops_ends_by_itself() {
+    // The server takes the connection and never says a word, not even over TLS.
+    for scheme in ["http://", "https://"] {
+        let server = Server::new().await;
+        let curl = Curl { scheme, patience: 1, ..plain() };
+        let url = format!("{scheme}{}/", server.at);
+        let gone = timeout(HANG, curl.get(&url, 0)).await.expect("a hang").map(|_| ()).unwrap_err();
+        assert!(gone.why.starts_with("curl: (28)") && gone.passes, "{gone:?}");
+    }
+    // A byte now and then is no connection either: a model of 464 MB would take years.
+    let args = plain().spec("http://models.example/", 0).args;
+    assert!(args.windows(2).any(|pair| pair == ["--speed-limit", "16384"]), "{args:?}");
+}
+
 #[tokio::test]
 async fn an_answer_that_is_not_http_or_never_ends_its_head_is_refused() {
-    let endless = [&b"HTTP/1.1 200 OK\r\n"[..], &b"X: y\r\n".repeat(20_000)].concat();
+    // Over our limit, and under those of every `curl`: 5,000 lines and 300 KB.
+    let line = [&b"X: "[..], &[b'y'; 1_000], b"\r\n"].concat();
+    let endless = [&b"HTTP/1.1 200 OK\r\n"[..], &line.repeat(150)].concat();
     // `curl` itself refuses the second as HTTP/0.9.
     for (sent, why) in
         [(endless, "does not read as HTTP"), (b"SSH-2.0-OpenSSH_9.9\r\n\r\n".to_vec(), "curl: (1)")]
@@ -264,7 +305,20 @@ async fn the_users_own_curl_settings_are_not_read() {
 fn curl_gets_the_proxy_and_no_token() {
     let curl = Curl::new(|name| Some(name.into()));
     let names: Vec<_> = curl.env.iter().map(|(name, _)| name.to_str().unwrap()).collect();
-    assert_eq!(names, PASSED);
+    let expected = [
+        "SystemRoot",
+        "SystemDrive",
+        "windir",
+        "HTTPS_PROXY",
+        "https_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "NO_PROXY",
+        "no_proxy",
+        "CURL_CA_BUNDLE",
+        "SSL_CERT_FILE",
+    ];
+    assert_eq!(names, expected);
     assert!(curl.spec("https://models.example/", 0).env_clear, "and nothing else");
     assert!(curl.program.is_absolute() || cfg!(windows), "{:?}", curl.program);
     let end = if cfg!(windows) { "curl.exe" } else { "/usr/bin/curl" };

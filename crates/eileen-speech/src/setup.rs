@@ -13,13 +13,15 @@
 //! `huggingface_hub`'s `file_download.py` (be0facfc). Ideas only; no
 //! code was copied.
 //!
-//! - From rustup: hashing the partial file again before going on, a count of tries that starts
-//!   again after progress, and a fresh start when a resumed file has the wrong hash. From Ollama:
-//!   refusing a redirect before following it, and giving up a silent connection.
+//! - From rustup: hashing the partial file again before going on, a fresh start when a resumed file
+//!   has the wrong hash, and 1 MiB as the progress a try has to make. rustup does not count a try
+//!   that made it. Here the count starts again, and only past the furthest byte reached, so a
+//!   server that has to start over each time is given up. From Ollama: refusing a redirect before
+//!   following it, and giving up a silent connection.
 //! - Better here: the size is known before the first byte, so a wrong one is refused then and no
 //!   more than it is ever written. The hosts a model may come from are in its entry, where rustup
-//!   and `huggingface_hub` follow a redirect to any host. A whole try has a deadline, not only
-//!   each piece. And a license that asks for acceptance is never accepted by a general yes.
+//!   and `huggingface_hub` follow a redirect to any host. A slow connection is given up, not only
+//!   a silent one. And a license that asks for acceptance is never accepted by a general yes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -45,7 +47,7 @@ const SAY_PROGRESS: u64 = 20_000_000;
 /// Why setup did not put every model in place.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum SetupError {
-    #[error("cannot find Eileen's data folder: set EILEEN_DATA_DIR")]
+    #[error("cannot find Eileen's data folder: set EILEEN_DATA_DIR to the one Eileen starts with")]
     NoDataFolder,
     #[error("{0}")]
     List(#[from] ModelError),
@@ -55,7 +57,7 @@ pub(crate) enum SetupError {
     Terminal(#[from] io::Error),
     #[error("{0}")]
     Folder(#[from] FetchError),
-    #[error("{0} of the models could not be fetched; run setup again to go on")]
+    #[error("{0} of the models could not be fetched")]
     Failed(usize),
     #[error("nothing was fetched: there is no terminal to ask on, so say yes with --yes")]
     NoTerminal,
@@ -83,7 +85,8 @@ pub(crate) fn run(args: &SetupArgs) -> Result<(), SetupError> {
     let runtime = eileen_rt::runtime::build("eileen-setup", Some(1), 2);
     let runtime = runtime.map_err(SetupError::Runtime)?;
     let mut stdin = io::stdin().lock();
-    let terminal = stdin.is_terminal();
+    // A question that goes to a file is one nobody sees.
+    let terminal = stdin.is_terminal() && io::stdout().is_terminal();
     let mut talk = Talk { out: &mut io::stdout(), answers: terminal.then_some(&mut stdin) };
     let ended = runtime.block_on(setup(&list, args, &fetcher, &mut talk));
     drop(stdin);
@@ -125,7 +128,8 @@ async fn setup<T: Transport>(
     writeln!(talk.out, "Eileen's speech models go to {}", fetcher.models.display())?;
     let mut missing = Vec::new();
     for (name, model) in list {
-        let in_place = fetcher.in_place(model)?;
+        // A place that cannot be read is said when its own turn to be fetched comes.
+        let in_place = fetcher.in_place(model).unwrap_or(false);
         let state = if in_place { " (in place)" } else { "" };
         writeln!(talk.out, "  {name}: {} MB, {}{state}", mb(model.size), model.license)?;
         if !in_place {
@@ -199,6 +203,7 @@ async fn fetch_all<T: Transport>(
     let held = fetcher.hold()?;
     let mut failed = 0;
     for (name, model) in wanted {
+        writeln!(out, "{name}: fetching")?;
         let mut told = 0;
         let mut progress = |len: u64| {
             let tenth = len.saturating_mul(10) / model.size.max(1);

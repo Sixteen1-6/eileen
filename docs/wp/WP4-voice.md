@@ -536,17 +536,19 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   its size and SHA-256 are the listed ones. A license whose entry has `terms` is accepted by a yes
   of its own or `--accept-license <name>`; none in the list has them yet. The exit code is 0 when
   every model is in place, 1 when something failed, 2 for a wrong command line and 3 when only the
-  user's yes is missing. The data folder is `EILEEN_DATA_DIR`, else `%LOCALAPPDATA%\eileen`.
+  user's yes is missing, as it is when the question or the answer would not be on a terminal. The
+  data folder is `EILEEN_DATA_DIR`, else `%LOCALAPPDATA%\eileen`.
   `setup::fetch` holds the rules over a small `Transport` trait and `setup::curl` is the OS's own
   `curl` behind it, so there is no new dependency. The entries gained `redirects` and `terms`.
   Evidence: `setup::fetch::tests` (scripted answers on paused time), `setup::curl::tests` (the real
   `curl` against a server on the same machine, with made-up bytes), `setup::tests`,
   `it::process::setup_with_nobody_to_ask_says_what_it_would_fetch_and_makes_nothing` and the fuzz
   target `download_head`. No model was downloaded: GitHub's answer for the Silero file was read by
-  its head only, and has the listed size and the listed host. Not run on Windows or Linux. Still to
-  come: the other models' entries, unpacking an archive, choosing models by the machine's plan, the
-  self-test and the timing of voice cloning, and `eileen setup` starting this command, which has
-  to hand it `EILEEN_DATA_DIR` outside Windows.
+  its head only, and has the listed size and the listed host. On Windows and Linux only the tests
+  have run, in CI. Still to come: the other models' entries, unpacking an archive, choosing models
+  by the machine's plan, the self-test and the timing of voice cloning, and `eileen setup` starting
+  this command, which has to hand it `EILEEN_DATA_DIR` outside Windows: there setup has no folder
+  of its own accord, while `eileen run` falls back to one.
 
 ## Surprises
 
@@ -1162,14 +1164,19 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     `curl.exe` through the supervisor for its registry query, so setup does the same: no HTTP or
     TLS crate to pin, and the OS keeps `curl` patched. Its price is a process for each request and
     an answer's head to read, which is why `download_head` exists.
-  - **The same.** From rustup, hashing a partial file again before going on, counting tries afresh
-    after 1 MiB of progress, and starting once more when a resumed file has the wrong hash. From
-    Ollama, giving up a silent connection and judging a redirect before following it.
+  - **The same.** From rustup, hashing a partial file again before going on, starting once more when
+    a resumed file has the wrong hash, and 1 MiB as the progress a try has to make. rustup does not
+    count a try that made it; here the count starts again, and only 1 MiB past the furthest byte
+    reached, so a server that serves no ranges and keeps cutting is given up. From Ollama, giving
+    up a silent connection and judging a redirect before following it.
   - **Better here.** The size is known beforehand, so a wrong one is refused before the first byte
     and no byte over it is written. Each entry names the hosts it may be sent on to, compared
-    exactly; rustup and huggingface_hub follow a redirect to any host. A whole try has a deadline,
-    so a server that sends a byte at a time cannot hold setup for ever. One lock covers the folder,
-    and a second run says so at once and touches nothing.
+    exactly; rustup and huggingface_hub follow a redirect to any host. `curl` gives up a connection
+    that stays under 16 KiB/s for 30 s, so a server that sends a byte at a time cannot hold setup
+    for hours, and on macOS a `curl` whose setup was stopped by Ctrl+C ends too. One lock covers the
+    folder: after its yes, a second run says so and touches nothing.
+  - **Refused, not worked with.** An answer that names no length, since the size could then be judged
+    only after the bytes. A proxy that strips the length is told so in plain words.
   - `curl` gets no configuration file and only the variables for the proxy, the certificates and
     Windows' own TLS. All a server learns is the user agent `eileen-setup`.
 

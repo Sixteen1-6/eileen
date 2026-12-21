@@ -26,11 +26,8 @@ const REDIRECTS: u32 = 3;
 const MAX_URL: usize = 8 * 1024;
 /// Tries in a row that bring less than [`PROGRESS`], before a model is given up.
 const TRIES: u32 = 5;
-/// What a try has to bring for the count of tries to start again.
+/// How far past every try before it a try has to get for the count of tries to start again.
 const PROGRESS: u64 = 1024 * 1024;
-/// The slowest a whole try may be, in bytes a second. Each piece in time is not enough: a server
-/// could send one byte a piece for years.
-const SLOWEST: u64 = 16 * 1024;
 
 /// How the bytes get here. The product's one is `curl`, the OS's own.
 pub(crate) trait Transport {
@@ -86,16 +83,14 @@ pub(crate) enum FetchError {
     Status(u16),
     #[error("the server sent another part of the file than the one asked for")]
     Range,
+    #[error("the server does not say how many bytes it has to send")]
+    NoLength,
     #[error("the server has {0} bytes to send, not the {1} that are missing")]
     WrongSize(u64, u64),
-    #[error("the server sent more than the {0} bytes listed")]
-    TooLong(u64),
-    #[error("the connection was cut after {0} of {1} bytes")]
+    #[error("the connection was cut, or was too slow, after {0} of {1} bytes")]
     Cut(u64, u64),
     #[error("the server went silent")]
     Stalled,
-    #[error("the download was too slow to ever end")]
-    Slow,
     #[error("the file does not have the SHA-256 listed, so it was deleted")]
     WrongHash,
 }
@@ -107,7 +102,7 @@ pub(crate) enum Fetched {
     Already,
 }
 
-/// How long each wait on the network may last.
+/// How long each wait on the transport may last.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Waits {
     /// For an answer's head, from the start of the connection.
@@ -181,7 +176,13 @@ impl<T: Transport> Fetcher<T> {
             return Ok(Fetched::Already);
         }
         let mut part = self.part(model)?;
-        match self.fill(model, &mut part, progress).await {
+        let left_over = part.len() > 0;
+        let mut filled = self.fill(model, &mut part, progress).await;
+        if left_over && matches!(filled, Err(FetchError::WrongHash)) {
+            // The wrong bytes may be those an earlier run left, so the server gets one more go.
+            filled = self.fill(model, &mut part, progress).await;
+        }
+        match filled {
             Ok(()) => part.rename(&self.models.join(&model.file)).map(|()| Fetched::Now),
             Err(error) => {
                 part.leave();
@@ -201,7 +202,8 @@ impl<T: Transport> Fetcher<T> {
         Part::open(path.into(), model.size)
     }
 
-    /// Asks until the partial file is the whole model, or until asking again is no use.
+    /// Asks until the partial file is the whole model, or until asking again is no use. A whole
+    /// file with another hash is emptied.
     async fn fill(
         &self,
         model: &Model,
@@ -209,24 +211,16 @@ impl<T: Transport> Fetcher<T> {
         progress: &mut dyn FnMut(u64),
     ) -> Result<(), FetchError> {
         let mut tries = 0;
-        loop {
-            if part.len() == model.size {
-                if part.sha256() == model.sha256 {
-                    return Ok(());
-                }
-                let from_an_earlier_run = part.earlier;
-                part.empty()?;
-                if !from_an_earlier_run {
-                    return Err(FetchError::WrongHash);
-                }
-            }
-            let before = part.len();
-            let Err(error) = self.one_try(model, part, progress).await else { continue };
+        // Bytes that come again, after the file was emptied, are no progress.
+        let mut furthest = part.len();
+        while part.len() < model.size {
+            let Err(error) = self.ask(model, part, progress).await else { continue };
             if !error.passes() {
                 return Err(error);
             }
-            if part.len() >= before.saturating_add(PROGRESS) {
+            if part.len() >= furthest.saturating_add(PROGRESS) {
                 tries = 0;
+                furthest = part.len();
             }
             tries += 1;
             if tries >= TRIES {
@@ -234,22 +228,11 @@ impl<T: Transport> Fetcher<T> {
             }
             sleep(self.waits.pause * tries).await;
         }
-    }
-
-    /// One connection, and those it is sent on to, in the time a whole try may take.
-    async fn one_try(
-        &self,
-        model: &Model,
-        part: &mut Part,
-        progress: &mut dyn FnMut(u64),
-    ) -> Result<(), FetchError> {
-        let whole = self.whole(model.size.saturating_sub(part.len()));
-        timeout(whole, self.ask(model, part, progress)).await.unwrap_or(Err(FetchError::Slow))
-    }
-
-    /// The most a try for `left` bytes may take.
-    fn whole(&self, left: u64) -> Duration {
-        self.waits.answer * (REDIRECTS + 1) + Duration::from_secs(left / SLOWEST)
+        if part.sha256() == model.sha256 {
+            return Ok(());
+        }
+        part.empty()?;
+        Err(FetchError::WrongHash)
     }
 
     /// Asks for what is missing, and writes it once the answer is one that fits.
@@ -279,13 +262,15 @@ impl<T: Transport> Fetcher<T> {
                 status => return Err(FetchError::Status(status)),
             };
             let missing = model.size - from;
-            if let Some(length) = head.length.filter(|length| *length != missing) {
+            let length = head.length.ok_or(FetchError::NoLength)?;
+            if length != missing {
                 return Err(FetchError::WrongSize(length, missing));
             }
             if from == 0 {
                 part.empty()?;
             }
-            return self.write(model, body, part, progress).await;
+            // More can come than the head says: `curl` writes a chunked answer's trailer too.
+            return self.write(model, body.take(missing), part, progress).await;
         }
         Err(FetchError::Redirects)
     }
@@ -307,32 +292,27 @@ impl<T: Transport> Fetcher<T> {
         }
     }
 
-    /// Writes the body to the partial file until it ends.
+    /// Writes the body to the partial file until that is as long as the model.
     async fn write(
         &self,
         model: &Model,
-        mut body: Box<dyn AsyncRead + Send + Unpin>,
+        mut body: impl AsyncRead + Unpin,
         part: &mut Part,
         progress: &mut dyn FnMut(u64),
     ) -> Result<(), FetchError> {
         let mut buffer = vec![0; PIECE];
-        loop {
+        while part.len() < model.size {
             let read = timeout(self.waits.piece, body.read(&mut buffer)).await;
-            // An error of the pipe is the end of the answer too, and the count says if it is whole.
+            // An error of the pipe is the end of the answer too.
             let read = read.map_err(|_| FetchError::Stalled)?.unwrap_or(0);
             let piece = buffer.get(..read).unwrap_or_default();
-            let len = part.len().saturating_add(num::saturating_u64_from_usize(read));
             if piece.is_empty() {
-                let whole = len == model.size;
-                return if whole { Ok(()) } else { Err(FetchError::Cut(len, model.size)) };
-            }
-            if len > model.size {
-                part.empty()?;
-                return Err(FetchError::TooLong(model.size));
+                return Err(FetchError::Cut(part.len(), model.size));
             }
             part.add(piece)?;
-            progress(len);
+            progress(part.len());
         }
+        Ok(())
     }
 }
 
@@ -342,13 +322,13 @@ impl FetchError {
         match self {
             Self::NoAnswer(no) => no.passes,
             Self::Status(status) => matches!(status, 408 | 429 | 500..=599),
-            Self::Range | Self::Cut(..) | Self::Stalled | Self::Slow => true,
+            Self::Range | Self::Cut(..) | Self::Stalled => true,
             Self::Busy
             | Self::File { .. }
             | Self::NotAllowed(_)
             | Self::Redirects
+            | Self::NoLength
             | Self::WrongSize(..)
-            | Self::TooLong(_)
             | Self::WrongHash => false,
         }
     }
@@ -396,8 +376,6 @@ struct Part {
     path: PathBuf,
     file: File,
     seen: Seen,
-    /// Whether its first bytes were there when this run began.
-    earlier: bool,
 }
 
 impl Part {
@@ -407,7 +385,7 @@ impl Part {
         let options = options.read(true).write(true).create(true).truncate(false);
         let mut file = options.open(&path).map_err(at(&path))?;
         let seen = Seen::read(&mut file, most).map_err(at(&path))?;
-        let mut part = Self { path, file, earlier: seen.len > 0, seen };
+        let mut part = Self { path, file, seen };
         if part.len() > most {
             part.empty()?;
         }
@@ -429,7 +407,6 @@ impl Part {
     fn empty(&mut self) -> Result<(), FetchError> {
         self.file.set_len(0).and_then(|()| self.file.rewind()).map_err(at(&self.path))?;
         self.seen = Seen::default();
-        self.earlier = false;
         Ok(())
     }
 
@@ -443,7 +420,7 @@ impl Part {
 
     /// Leaves the file for the next run, unless it is empty.
     fn leave(self) {
-        let Self { path, file, seen, .. } = self;
+        let Self { path, file, seen } = self;
         drop(file);
         if seen.len == 0 {
             // An empty file left behind does no harm.

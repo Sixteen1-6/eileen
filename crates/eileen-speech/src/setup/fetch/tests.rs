@@ -4,10 +4,9 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::fs;
 use std::future::ready;
-use std::time::Duration;
 
 use tokio::io::{AsyncWriteExt as _, DuplexStream, duplex};
-use tokio::time::{Instant, sleep};
+use tokio::time::Instant;
 
 use super::super::testing::{Folder, entry};
 use super::*;
@@ -60,8 +59,8 @@ fn status(status: u16) -> Head {
     Head { status, ..Head::default() }
 }
 
-fn sent_on(to: &str) -> Head {
-    Head { status: 302, location: Some(to.to_owned()), ..Head::default() }
+fn sent_on(status: u16, to: &str) -> Head {
+    Head { status, location: Some(to.to_owned()), ..Head::default() }
 }
 
 fn fetcher<'a>(script: &'a Script, folder: &Folder) -> Fetcher<&'a Script> {
@@ -187,6 +186,25 @@ async fn a_file_with_another_hash_is_deleted_and_not_asked_for_again() {
     script.then(whole(FILE.len()), b"another file's by");
     assert!(matches!(fetch(&script, &folder, &model).await, Err(FetchError::WrongHash)));
     assert_eq!(folder.files(), [".setup.lock"]);
+
+    // Bytes an earlier run left are given one fresh start, and no second one.
+    let (script, folder) = (Script::default(), Folder::new("hash"));
+    folder.write("test/file.onnx.part", &FILE[..5]);
+    script.then(rest(5, FILE.len()), b"r file's by.");
+    script.then(whole(FILE.len()), b"another file's by");
+    assert!(matches!(fetch(&script, &folder, &model).await, Err(FetchError::WrongHash)));
+    assert_eq!(script.asked_from(), [5, 0]);
+    assert_eq!(folder.files(), [".setup.lock"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_that_names_no_length_is_refused_before_its_first_byte() {
+    let (script, folder, model) = (Script::default(), Folder::new("no-length"), entry(FILE));
+    folder.write("test/file.onnx.part", &FILE[..5]);
+    script.then(status(200), b"<p>Sign in to this network</p>");
+    let refused = fetch(&script, &folder, &model).await.unwrap_err();
+    assert_eq!(refused.to_string(), "the server does not say how many bytes it has to send");
+    assert_eq!(folder.read("test/file.onnx.part"), &FILE[..5], "what was there is kept");
 }
 
 #[tokio::test(start_paused = true)]
@@ -204,17 +222,19 @@ async fn a_file_of_another_size_is_refused_before_its_first_byte() {
 
 #[tokio::test(start_paused = true)]
 async fn no_more_than_the_listed_bytes_are_taken() {
-    // The first piece fills the file exactly, and the byte after it is one too many.
-    let file = vec![7; PIECE];
-    let (script, folder, model) = (Script::default(), Folder::new("long"), entry(&file));
-    script.then(status(200), &vec![7; PIECE + 1]);
-    let mut most = 0;
-    let fetcher = fetcher(&script, &folder);
-    let held = fetcher.hold().unwrap();
-    let refused = fetcher.fetch(&held, &model, &mut |len| most = len).await;
-    assert!(matches!(refused, Err(FetchError::TooLong(_))), "{refused:?}");
-    assert_eq!(most, PIECE as u64);
-    assert_eq!(folder.files(), [".setup.lock"]);
+    // `curl` writes a chunked answer's trailer after the file, whatever length the head names.
+    for size in [FILE.len(), PIECE] {
+        let file = vec![7; size];
+        let (script, folder, model) = (Script::default(), Folder::new("long"), entry(&file));
+        script.then(whole(size), &[&file[..], b"X-Trailer: hello\r\n"].concat());
+        let mut most = 0;
+        let fetcher = fetcher(&script, &folder);
+        let held = fetcher.hold().unwrap();
+        let ended = fetcher.fetch(&held, &model, &mut |len| most = len).await;
+        assert_eq!(ended.unwrap(), Fetched::Now);
+        assert_eq!(most, size as u64);
+        assert_eq!(folder.read("test/file.onnx"), file);
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -243,6 +263,30 @@ async fn a_server_that_keeps_cutting_the_connection_is_given_up_too() {
     assert_eq!(start.elapsed().as_secs(), 10, "the pauses between five tries");
 }
 
+#[tokio::test(start_paused = true)]
+async fn bytes_that_are_fetched_again_are_no_progress() {
+    let mib = usize::try_from(PROGRESS).unwrap();
+    let file = vec![7; 8 * mib];
+    let model = entry(&file);
+    // It serves no ranges, so each try starts the file again.
+    let (script, folder) = (Script::default(), Folder::new("again"));
+    for cut in [2, 0, 2, 0, 2] {
+        let head = if cut == 0 { status(416) } else { whole(file.len()) };
+        script.then(head, &file[..cut * mib]);
+    }
+    let gone = fetch(&script, &folder, &model).await;
+    assert!(matches!(gone, Err(FetchError::Cut(..))), "{gone:?}");
+    assert_eq!(script.asked_from(), [0, PROGRESS * 2, 0, PROGRESS * 2, 0]);
+
+    // The first two tries each got further than any before, and the four after them did not.
+    let (script, folder) = (Script::default(), Folder::new("again"));
+    for cut in [1, 3, 1, 3, 1, 3] {
+        script.then(whole(file.len()), &file[..cut * mib]);
+    }
+    let gone = fetch(&script, &folder, &model).await;
+    assert!(matches!(gone, Err(FetchError::Cut(..))), "{gone:?}");
+}
+
 /// Never answers.
 struct Nobody;
 
@@ -264,44 +308,25 @@ async fn a_server_that_never_answers_is_given_up() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_server_that_sends_a_byte_at_a_time_is_given_up() {
-    let (script, folder, model) = (Script::default(), Folder::new("trickle"), entry(FILE));
-    let mut far = script.then_silence(whole(FILE.len()), b"").await;
-    let fetcher = fetcher(&script, &folder);
-    let held = fetcher.hold().unwrap();
-    let trickle = async {
-        for byte in FILE {
-            sleep(Duration::from_secs(25)).await;
-            far.write_all(&[*byte]).await.unwrap();
-        }
-        std::future::pending::<()>().await;
-    };
-    let whole = fetcher.whole(FILE.len() as u64);
-    assert_eq!(whole.as_secs(), 4 * 30 + FILE.len() as u64 / SLOWEST);
-    let mut len = 0;
-    let first = async {
-        let mut progress = |now| len = now;
-        let mut part = fetcher.part(&model).unwrap();
-        fetcher.one_try(&model, &mut part, &mut progress).await
-    };
-    let slow = tokio::select! { slow = first => slow, () = trickle => unreachable!() };
-    drop(held);
-    assert!(matches!(slow, Err(FetchError::Slow)), "{slow:?}");
-    assert_eq!(len, 4, "a byte each 25 s of the 120");
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_download_that_keeps_getting_on_is_not_given_up() {
     let progress = usize::try_from(PROGRESS).unwrap();
     let file: Vec<u8> = (0..progress * 8).map(|at| (at / 251).to_le_bytes()[0]).collect();
-    let (script, folder, model) = (Script::default(), Folder::new("on"), entry(&file));
-    script.then(whole(file.len()), &file[..progress]);
-    for step in 1..8 {
-        let from = step * progress;
-        script.then(rest(from, file.len()), &file[from..from + progress]);
+    let model = entry(&file);
+    // Nor when it starts afresh because an earlier run left other bytes.
+    for spoiled in [0, progress * 7] {
+        let (script, folder) = (Script::default(), Folder::new("on"));
+        if spoiled > 0 {
+            folder.write("test/file.onnx.part", &vec![1; spoiled]);
+            script.then(rest(spoiled, file.len()), &file[spoiled..]);
+        }
+        script.then(whole(file.len()), &file[..progress]);
+        for step in 1..8 {
+            let from = step * progress;
+            script.then(rest(from, file.len()), &file[from..from + progress]);
+        }
+        assert_eq!(fetch(&script, &folder, &model).await.unwrap(), Fetched::Now);
+        assert!(script.asked_from().len() >= 8, "more tries than are allowed without progress");
     }
-    assert_eq!(fetch(&script, &folder, &model).await.unwrap(), Fetched::Now);
-    assert_eq!(script.asked_from().len(), 8, "more tries than are allowed without progress");
 }
 
 #[tokio::test(start_paused = true)]
@@ -335,12 +360,18 @@ async fn only_what_can_pass_is_asked_again() {
 async fn a_redirect_goes_only_where_the_list_allows() {
     let model = Model { redirects: vec!["cdn.example".to_owned()], ..entry(FILE) };
     let (script, folder) = (Script::default(), Folder::new("redirect"));
-    script.then(sent_on("https://cdn.example/a?signed=1"), b"moved");
-    script.then(sent_on("https://models.example/b"), b"moved");
+    script.then(sent_on(302, "https://cdn.example/a?signed=1"), b"moved");
+    script.then(sent_on(302, "https://models.example/b"), b"moved");
     script.then(whole(FILE.len()), FILE);
     assert_eq!(fetch(&script, &folder, &model).await.unwrap(), Fetched::Now);
     let to: Vec<_> = script.asked.borrow().iter().map(|(url, _)| url.clone()).collect();
     assert_eq!(to, [URL, "https://cdn.example/a?signed=1", "https://models.example/b"]);
+    for status in [301, 302, 303, 307, 308] {
+        let (script, folder) = (Script::default(), Folder::new("redirect"));
+        script.then(sent_on(status, "https://cdn.example/a"), b"moved");
+        script.then(whole(FILE.len()), FILE);
+        assert_eq!(fetch(&script, &folder, &model).await.unwrap(), Fetched::Now, "{status}");
+    }
 
     let long = format!("https://cdn.example/{}", "a".repeat(MAX_URL));
     for to in [
@@ -361,7 +392,7 @@ async fn a_redirect_goes_only_where_the_list_allows() {
         &long,
     ] {
         let (script, folder) = (Script::default(), Folder::new("redirect"));
-        script.then(sent_on(to), b"moved");
+        script.then(sent_on(302, to), b"moved");
         let refused = fetch(&script, &folder, &model).await.unwrap_err();
         assert!(matches!(refused, FetchError::NotAllowed(_)), "{to}: {refused:?}");
         assert!(refused.to_string().len() < 400, "{refused}");
@@ -370,7 +401,7 @@ async fn a_redirect_goes_only_where_the_list_allows() {
 
     let (script, folder) = (Script::default(), Folder::new("redirect"));
     for _ in 0..=REDIRECTS {
-        script.then(sent_on(URL), b"moved");
+        script.then(sent_on(302, URL), b"moved");
     }
     assert!(matches!(fetch(&script, &folder, &model).await, Err(FetchError::Redirects)));
     assert_eq!(script.asked.borrow().len(), 4, "the listed address and three more");
