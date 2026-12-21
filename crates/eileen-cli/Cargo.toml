@@ -42,6 +42,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 eileen-contracts.workspace = true
+eileen-stdx.workspace = true
 eileen-supervisor.workspace = true
 eileen-trace.workspace = true
 tokio.workspace = true
