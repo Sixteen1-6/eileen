@@ -757,6 +757,12 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   needs an amendment, since `tools` is pinned. Tests: `doing::tests`,
   `eileen-stub-harness::it::component_brain::a_brains_calls_are_its_turns_and_nobodys_from_an_interrupt_until_that_turn_ends`
   and `it::component::a_job_runs_through_the_component_with_endpoints_open_only_while_its_process_lives`.
+- `wp3/brain-shutdown-exit` (fix): a brain's task that the shutdown catches in the middle of a
+  poll sees its commands close, stops its process and used to report an `Exited`, which the core
+  would read as a crash. Now it tells the core nothing once its slot has gone with no stop
+  ordered. CI's `windows-test` found it on #674, as an input after the last one read in
+  `it::component_brain::a_brain_that_dies_mid_answer_exits_once_and_waits_for_the_core_to_restart_it`.
+  Test: `component::brains::tests::a_process_that_ends_as_the_component_stops_tells_the_core_nothing`.
 
 ## Surprises
 
