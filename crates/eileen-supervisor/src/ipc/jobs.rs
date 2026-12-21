@@ -82,9 +82,18 @@ struct Inner {
 /// hands to every component that spawns, never a process-wide static. Each child spawned with
 /// it enters under its own entry for as long as its [`crate::Child`] lives, so a key restarted
 /// before its old child drops holds both jobs until it does. Clones share one registry.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct Jobs {
     inner: Arc<Mutex<Inner>>,
+}
+
+/// Prints none of the registry's entries: a config or a session's files that hold it would
+/// otherwise print every other session's id and its job's handle. It takes no lock either, so
+/// printing it never waits on a caller check.
+impl std::fmt::Debug for Jobs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Jobs").finish_non_exhaustive()
+    }
 }
 
 /// Two registries are equal when they are the same registry, so specs that share one compare
