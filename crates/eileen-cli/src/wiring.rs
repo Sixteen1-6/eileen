@@ -92,6 +92,7 @@ pub fn platform(data_dir: &Path) -> Result<Platform, CliError> {
 ///
 /// None off Linux.
 #[cfg(not(target_os = "linux"))]
+#[expect(clippy::unnecessary_wraps, reason = "Linux's form of the same call, which can fail")]
 pub const fn platform(_data_dir: &Path) -> Result<Platform, CliError> {
     Ok(Platform)
 }
