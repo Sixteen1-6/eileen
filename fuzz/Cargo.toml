@@ -239,6 +239,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "recent_xbel"
+path = "fuzz_targets/recent_xbel.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "recording"
 path = "fuzz_targets/recording.rs"
 test = false
