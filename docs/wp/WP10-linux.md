@@ -923,6 +923,20 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   constructor sink. It advances BUILD.md 6.12 acceptance 3, mute and the tray, as far as the
   shell: the shell component does not send these inputs yet, and no GNOME 50 desktop has run
   them.
+- `wp10/fix-loaded-runner-flakes` (fix): two Linux tests that timed out on loaded runners keep
+  their checks with room to spare (Surprises). The hung-daemon tests of `MachineProbe` give each
+  call 3 s, so the daemon still waits out its half and the files get 1.5 s, where 1 s left them
+  500 ms; the recent files' overflow test floods the inotify queue by opening its two files for
+  writing in turn and closing them, which queues the same `IN_CLOSE_WRITE` events as `fs::write`
+  did without a truncation to write back, in 0.08 s here where it took 1.35 s. Each still fails
+  when its behaviour breaks
+  (`eileen-shell-linux::it::machine_probe::a_profiles_daemon_that_does_not_answer_leaves_battery_saver_to_the_files`
+  and `eileen-shell-linux::it::machine_probe::a_system_bus_that_hangs_leaves_battery_saver_to_the_files`
+  with the daemon given the whole deadline;
+  `eileen-apps-linux::it::recent_watch::an_overflowed_queue_reads_the_list_again` without the
+  watch's overflow branch). It advances BUILD.md 6.12 acceptance 1, the pull request lane's
+  Linux checks passing, and keeps the desktop lane's nights from failing on a test the lane's
+  load slowed.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2969,6 +2983,21 @@ follow as a WP10 amendment.
   `--loop-playlist=inf`, both answer true wherever mpv is in the list; that change to
   `session.sh`, WP0's file by #83's amendment, is an amendment. Read in the source alone: the lane
   has not shown it.
+- Two Linux tests that take about a second here timed out on loaded hosted runners. In the
+  desktop lane's scheduled run 50471673144 on 2026-12-19,
+  `machine_probe::a_profiles_daemon_that_does_not_answer_leaves_battery_saver_to_the_files`
+  failed after 1.048 s in `facts` (`machine_probe.rs:392`), with `DeadlineExceeded` naming
+  `MachineProbe::facts`, not in `load_within`: of its 1 s, the daemon that never answers waits
+  out half, and the fixture's files, which take under 4 ms here, did not finish in the other
+  500 ms. That night's session tests passed, and the run failed. In merge-queue run 50665420723
+  on 2026-12-20 (`mergify/merge-queue/d56272ff04`), the required `logic-linux` job stopped
+  `recent_watch::an_overflowed_queue_reads_the_list_again` at nextest's 60 s limit, failing the
+  whole batch with every pull request in it. That test flooded the inotify queue with `fs::write`
+  about 16,400 times, each an open with `O_TRUNC`, a write and a close, the pattern ext4's
+  default `auto_da_alloc` meets by forcing the file's data to disk at the next journal commit
+  (the kernel's ext4 documentation, read on 2026-12-21). Since `wp10/fix-loaded-runner-flakes`
+  each call of the two hung-daemon tests has 3 s, and the overflow test opens its two files for
+  writing and closes them, with no truncation or write.
 
 ## Decisions to record
 
