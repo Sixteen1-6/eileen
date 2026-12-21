@@ -6,8 +6,8 @@
 //! property at most [`MAX_PROPERTY`] bytes. [`Writer`] writes them.
 //!
 //! The tags are the ones the handshake, the server's information, the lists and the streams use;
-//! a timeval, a single volume and a format info (`T`, `V`, `f`) join with the replies that carry
-//! them, and until then read as an unknown tag.
+//! a timeval, a single volume and a format info (`T`, `V`, `f`) join when a reply is read as far
+//! as them, and until then read as an unknown tag.
 
 /// The most channels a channel map or a volume holds: `PulseAudio`'s `PA_CHANNELS_MAX`.
 pub const MAX_CHANNELS: usize = 32;
@@ -137,6 +137,9 @@ pub enum TagError {
     /// Bytes after the reply's last value.
     #[error("bytes left after the last value")]
     Trailing,
+    /// The null string where the reply always has text, such as a device's name.
+    #[error("{0} is the null string")]
+    Missing(&'static str),
 }
 
 /// Reads values from the front of a payload.
@@ -176,20 +179,9 @@ impl<'a> Reader<'a> {
             NULL_STRING => Value::String(None),
             STRING => Value::String(Some(self.text()?)),
             ARBITRARY => Value::Arbitrary(self.sized()?.to_vec()),
-            SAMPLE_SPEC => Value::SampleSpec(SampleSpec {
-                format: self.byte()?,
-                channels: self.byte()?,
-                rate: u32::from_be_bytes(self.array()?),
-            }),
-            CHANNEL_MAP => {
-                let channels = self.channels()?;
-                Value::ChannelMap(self.take(channels)?.to_vec())
-            }
-            CVOLUME => {
-                let channels = self.channels()?;
-                let volumes = (0..channels).map(|_| self.array().map(u32::from_be_bytes));
-                Value::Cvolume(volumes.collect::<Result<_, _>>()?)
-            }
+            SAMPLE_SPEC => Value::SampleSpec(self.sample_spec_after_tag()?),
+            CHANNEL_MAP => Value::ChannelMap(self.channel_map_after_tag()?),
+            CVOLUME => Value::Cvolume(self.cvolume_after_tag()?),
             PROPLIST => Value::Proplist(self.proplist()?),
             other => return Err(TagError::UnknownTag(other)),
         })
@@ -199,6 +191,57 @@ impl<'a> Reader<'a> {
     pub fn u32(&mut self) -> Result<u32, TagError> {
         self.tag(U32, "a u32")?;
         self.array().map(u32::from_be_bytes)
+    }
+
+    /// The next value, which must be a string or the null string, `None`.
+    pub fn string(&mut self) -> Result<Option<String>, TagError> {
+        match self.byte()? {
+            NULL_STRING => Ok(None),
+            STRING => self.text().map(Some),
+            found => Err(TagError::Unexpected { expected: "a string", found }),
+        }
+    }
+
+    /// The next value, which must be a boolean.
+    pub fn boolean(&mut self) -> Result<bool, TagError> {
+        match self.byte()? {
+            TRUE => Ok(true),
+            FALSE => Ok(false),
+            found => Err(TagError::Unexpected { expected: "a boolean", found }),
+        }
+    }
+
+    /// The next value, which must be a sample spec.
+    pub fn sample_spec(&mut self) -> Result<SampleSpec, TagError> {
+        self.tag(SAMPLE_SPEC, "a sample spec")?;
+        self.sample_spec_after_tag()
+    }
+
+    /// The next value, which must be a channel map: each channel's position.
+    pub fn channel_map(&mut self) -> Result<Vec<u8>, TagError> {
+        self.tag(CHANNEL_MAP, "a channel map")?;
+        self.channel_map_after_tag()
+    }
+
+    /// The next value, which must be a volume: each channel's.
+    pub fn cvolume(&mut self) -> Result<Vec<u32>, TagError> {
+        self.tag(CVOLUME, "a volume")?;
+        self.cvolume_after_tag()
+    }
+
+    fn sample_spec_after_tag(&mut self) -> Result<SampleSpec, TagError> {
+        let (format, channels) = (self.byte()?, self.byte()?);
+        Ok(SampleSpec { format, channels, rate: u32::from_be_bytes(self.array()?) })
+    }
+
+    fn channel_map_after_tag(&mut self) -> Result<Vec<u8>, TagError> {
+        let channels = self.channels()?;
+        Ok(self.take(channels)?.to_vec())
+    }
+
+    fn cvolume_after_tag(&mut self) -> Result<Vec<u32>, TagError> {
+        let channels = self.channels()?;
+        (0..channels).map(|_| self.array().map(u32::from_be_bytes)).collect()
     }
 
     /// Takes the tag `tag`, which the reply has at this place.

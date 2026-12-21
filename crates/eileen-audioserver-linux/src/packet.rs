@@ -26,6 +26,12 @@ pub const ERROR: u32 = 0;
 pub const AUTH: u32 = 8;
 /// The handshake's second command: the client's properties.
 pub const SET_CLIENT_NAME: u32 = 9;
+/// The server's information: its defaults among them.
+pub const GET_SERVER_INFO: u32 = 20;
+/// One sink's information, by index or name.
+pub const GET_SINK_INFO: u32 = 21;
+/// One source's information, by index or name.
+pub const GET_SOURCE_INFO: u32 = 23;
 /// The tag of a command the server sends unasked, such as an event: no request has it.
 pub const NO_TAG: u32 = u32::MAX;
 
