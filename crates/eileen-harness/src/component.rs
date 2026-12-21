@@ -50,9 +50,12 @@ use crate::session::endpoints::{SessionEndpoints, StartError, WorkerEnd, run_wor
 use crate::session::session_grounds;
 
 mod brains;
+mod model_ids;
+use crate::models::ModelError;
 use crate::{ClaudeWorker, DriverError, HarnessConfig, WorkerDriver, WorkerSession};
 use brains::Brains;
 use eileen_contracts::harness::BrainSlot;
+use model_ids::ModelIds;
 
 /// The most worker sessions running at once, and the most refusals waiting to reach the core.
 pub const MAX_SESSIONS: usize = 64;
@@ -71,6 +74,8 @@ pub(crate) struct HarnessComponent {
     cfg: HarnessConfig,
     endpoints: Arc<dyn SessionEndpoints>,
     redactor: Arc<Redactor>,
+    /// The full ids of the models its sessions name, shared by every session it starts.
+    ids: Arc<ModelIds>,
 }
 
 /// One running session: where its commands go, its cancel flag, and its task.
@@ -97,14 +102,16 @@ impl HarnessComponent {
         endpoints: Arc<dyn SessionEndpoints>,
         redactor: Arc<Redactor>,
     ) -> Self {
-        Self { cfg, endpoints, redactor }
+        let ids = Arc::new(ModelIds::new(&cfg));
+        Self { cfg, endpoints, redactor, ids }
     }
 
     async fn run(self, ctx: ComponentCtx) -> Result<(), ComponentError> {
         let ComponentCtx { inputs, mut effects, shutdown, session, .. } = ctx;
         let inputs: Arc<dyn InputSink> = Arc::from(inputs);
         let mut tasks = Tasks {
-            brains: Brains::new(&self.cfg, &self.endpoints, &self.redactor, &inputs, session),
+            brains: Brains::new(&self.cfg, &self.endpoints, &self.redactor, &inputs, session)
+                .map(|brains| brains.with_ids(Arc::clone(&self.ids))),
             ..Tasks::default()
         };
         // Started before the first effect, so the brain is warm by the first turn.
@@ -239,6 +246,7 @@ impl HarnessComponent {
                     redactor: Arc::clone(&self.redactor),
                     commands: receiver,
                     cancel: cancelled,
+                    ids: Arc::clone(&self.ids),
                 },
                 out,
             ),
@@ -270,6 +278,7 @@ struct Driving {
     redactor: Arc<Redactor>,
     commands: mpsc::Receiver<WorkerCmd>,
     cancel: watch::Receiver<bool>,
+    ids: Arc<ModelIds>,
 }
 
 /// One session from its start to its last end.
@@ -279,10 +288,28 @@ async fn drive(
     driving: Driving,
     out: Outbox,
 ) {
-    let Driving { cfg, redactor, mut commands, cancel } = driving;
-    let grounds = session_grounds(&spec, &cfg);
+    let Driving { cfg, redactor, mut commands, mut cancel, ids } = driving;
     // Set while a process of the session is past `Ready`; its own loop carries a cancel out.
     let ready = Arc::new(AtomicBool::new(false));
+    // The model first, since only a full id reaches a command line; a cancel ends the wait.
+    let model = tokio::select! {
+        biased;
+        () = cancelled_while_starting(&mut cancel, &ready) => None,
+        model = ids.full_id(&spec.model) => Some(model),
+    };
+    let spec = match model {
+        Some(Ok(model)) => Box::new(SessionSpec { model, ..*spec }),
+        Some(Err(error)) => {
+            unresolved(spec.session, error);
+            out.deliver(WorkerEvent::Exited { code: None }).await;
+            return;
+        }
+        None => {
+            out.deliver(WorkerEvent::Exited { code: None }).await;
+            return;
+        }
+    };
+    let grounds = session_grounds(&spec, &cfg);
     let new_driver = || ClaudeWorker::new(cfg.clone(), Arc::clone(&redactor));
     let events = out.clone();
     let mut process_cancel = cancel.clone();
@@ -418,5 +445,10 @@ fn fault(ws: WorkerSessionId, fault: &'static str) {
 }
 
 fn fault_with(ws: WorkerSessionId, error: DriverError) {
+    tracing::warn!(name: names::WORKER_FAULT, ws_id = %ws, fault = %error);
+}
+
+/// The session's model could not be resolved, so it never starts.
+pub(super) fn unresolved(ws: WorkerSessionId, error: ModelError) {
     tracing::warn!(name: names::WORKER_FAULT, ws_id = %ws, fault = %error);
 }

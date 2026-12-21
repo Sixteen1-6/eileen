@@ -693,6 +693,29 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   reading a `.git` file and `commondir` when the job starts: for a worktree Eileen makes, once
   the driver makes them (it refuses a worktree spec today), and for a user's checkout that is
   itself a linked worktree or a submodule, once a job's folder can be a repository (#5).
+- `wp3/model-list`: the component resolves the model a session names (a name from
+  `routing.models`, through its alias, or a full id) in that session's own task before its
+  spawn, so Eileen's start never waits on the CLI and a stop or cancel still ends the wait.
+  `HarnessConfig` gains `models` (`routing.models`, the default config's by default) and
+  `claude_version`; `BrainSetup` now carries names. One lock in `component::model_ids` makes
+  sessions starting together resolve once. `models::resolve` asks the CLI for its own model
+  list first (`probe_list`: one `initialize` control request, whose reply lists each alias
+  with its `resolvedModel`, so no turn runs and no model is called), then falls back to the
+  one-turn probe for an alias the list does not resolve (a CLI from before `resolvedModel`, or
+  the stub). Only the alias and full id of each row are read; the account the same reply
+  names is never read into anything. With no CLI version known, nothing is read from or
+  written to `run/models.json`. Prior art read: Zed's Claude Code adapter
+  (`zed-industries/claude-code-acp`, `src/known-models.ts`, commit 37be4f3713), which reads the
+  same rows through the Agent SDK's `initializationResult()`, and Codex's models manager
+  (`openai/codex`, `codex-rs/models-manager/src/manager.rs`), which initializes its catalog
+  when a session needs it, behind one refresh lock. Eileen keeps its per-version cache and
+  full-id checks, and the one-turn probe as the fallback. Tests: `models::tests::*` (the list's
+  rows, the reply read alone, the list's command line, no version), `component::model_ids::
+  tests::*`, `eileen-stub-harness::it::component::a_model_no_name_or_alias_resolves_gives_only_
+  an_exit_and_opens_nothing`, and the `hand-ready-models` seed of the `control_message` fuzz
+  target, whose entry checks every listed row. Not here: the stub answering `initialize` with a
+  model list (its script format is a contract type), and a pause before asking the CLI again
+  after a failed resolution.
 ## Surprises
 
 - CLI 2.1.316 writes nothing on stdout, not even `system/init`, until the first user line

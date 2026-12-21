@@ -286,6 +286,18 @@ async fn a_refused_open_or_another_route_gives_only_an_exit_and_spawns_nothing()
     assert_eq!(calls, [format!("open {}", ws())], "a refused open is never closed");
 }
 
+#[tokio::test]
+async fn a_model_no_name_or_alias_resolves_gives_only_an_exit_and_opens_nothing() {
+    let dir = Scratch::new();
+    let mut harness = Harness::new(&dir, "worker-hello.ndjson", Endpoints::default());
+    let mut unknown = core_spec();
+    unknown.model = "fastest".to_owned();
+    harness.send(WorkerCmd::Start(unknown)).await;
+    assert_eq!(harness.next().await, WorkerEvent::Exited { code: None });
+    assert!(recorded_envs(&dir).is_empty(), "no process ran");
+    assert_eq!(harness.stop().await, Vec::<String>::new(), "no endpoints opened");
+}
+
 #[test]
 fn a_failed_connection_is_refused_then_exits_and_its_endpoints_close() {
     let dir = Scratch::new();

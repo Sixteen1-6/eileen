@@ -4,6 +4,9 @@
 //! - The primary starts with the component, before the core's first turn. Nothing else starts,
 //!   stops or restarts on its own: `Start`, `Stop`, `Recycle` and `Promote` are the core's
 //!   decisions, which see the user and the clock, and this part carries them out.
+//! - A process's model is resolved to its full id in its own task, before its spawn, through
+//!   the ids the workers share; a model that cannot be resolved ends the process with
+//!   `Exited`, as a failed spawn does.
 //! - Every process gets the next instance number, from 1 and never reused, so the core can drop a
 //!   late answer from a process it moved away from, and a `ws_` id of its own, derived from the
 //!   runtime's session id and the instance, under which it opens its endpoints.
@@ -46,6 +49,7 @@ use eileen_trace::{Redactor, names};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
+use super::model_ids::ModelIds;
 use super::{MAX_COMMANDS, MAX_SESSIONS, RETRY_EVERY};
 use crate::session::endpoints::{SessionEndpoints, StartError, run_brain};
 use crate::session::session_grounds;
@@ -80,6 +84,8 @@ struct Shared {
     redactor: Arc<Redactor>,
     out: Out,
     session: SessionId,
+    /// The full ids of the models the slots name, shared with the workers.
+    ids: Arc<ModelIds>,
 }
 
 /// One occupied slot: where its process's commands go, its stop flag, the slot it reports, and
@@ -120,8 +126,15 @@ impl Brains {
             redactor: Arc::clone(redactor),
             out: Out { inputs: Arc::clone(inputs) },
             session,
+            ids: Arc::new(ModelIds::new(cfg)),
         };
         Some(Self { shared, slots: BTreeMap::new(), ending: Vec::new(), last: 0 })
+    }
+
+    /// These slots resolving their models through `ids`, which the workers share.
+    pub(super) fn with_ids(mut self, ids: Arc<ModelIds>) -> Self {
+        self.shared.ids = ids;
+        self
     }
 
     /// Carries out one of the core's commands, without waiting on anything.
@@ -276,16 +289,34 @@ struct Process {
 /// One process from its spawn to its `Exited`, which goes after its endpoints are closed and
 /// after every turn still queued for it has ended.
 async fn run(shared: Shared, process: Process) {
-    let Process { instance, spec, model, mut commands, stop, which } = process;
-    let code = match crate::brain_for(model.route, &shared.cfg) {
-        Ok(brain) => {
-            let held = Held { commands: &mut commands, stop: &stop, which: &which, instance };
-            spawned(&shared, brain, &spec, held).await
+    let Process { instance, mut spec, model, mut commands, stop, which } = process;
+    // The model first, since only a full id reaches a command line; a stop ends the wait.
+    let mut stopping = stop.clone();
+    let resolved = tokio::select! {
+        biased;
+        _stopped = stopping.wait_for(|stopped| *stopped) => None,
+        id = shared.ids.full_id(&model.model) => Some(id),
+    };
+    let code = match resolved {
+        Some(Ok(id)) => {
+            spec.model = id;
+            match crate::brain_for(model.route, &shared.cfg) {
+                Ok(brain) => {
+                    let held =
+                        Held { commands: &mut commands, stop: &stop, which: &which, instance };
+                    spawned(&shared, brain, &spec, held).await
+                }
+                Err(error) => {
+                    fault_with(spec.session, &error);
+                    None
+                }
+            }
         }
-        Err(error) => {
-            fault_with(spec.session, &error);
+        Some(Err(error)) => {
+            super::unresolved(spec.session, error);
             None
         }
+        None => None,
     };
     // Closed first, so a command sent once the core has the `Exited` finds the slot empty.
     commands.close();

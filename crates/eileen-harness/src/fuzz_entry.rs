@@ -17,6 +17,7 @@ use serde_json::Value;
 use crate::cli::doctor::MAX_STDOUT;
 use crate::contract::{self, Shapes};
 use crate::locate::{self, ClaudeVersion, MAX_SMALL_FILE};
+use crate::models;
 use crate::stream::control::{self, INTERRUPT_CAPABILITY, MAX_REQUEST_ID_BYTES, Message, Requests};
 use crate::stream::{
     self, Block, BrainAt, Init, Line, MAX_KIND_BYTES, MAX_LINE_BYTES, MAX_SKILL_NAME_BYTES,
@@ -273,7 +274,8 @@ pub fn control_message(data: &[u8]) -> Result<(), &'static str> {
 /// line is a reply to the request asked exactly when the parser reads a response to its id, and
 /// a success exactly when the parser finds no error, except for a subtype the parser refuses,
 /// which the driver takes as an error, and a line over the cap, which the driver never reads
-/// whole. Eileen's status is read from any success's response.
+/// whole. Eileen's status is read from any success's response, and the model list from the
+/// same keeps only aliases and full ids that pass their checks (`models::listed`).
 fn readiness_agrees(data: &[u8], parsed: Option<&Message>) -> Result<(), &'static str> {
     let reply = reply_to(data, READY_ID);
     if let Some(Ok(response)) = &reply
@@ -281,6 +283,13 @@ fn readiness_agrees(data: &[u8], parsed: Option<&Message>) -> Result<(), &'stati
         && !response.to_string().contains("\"connected\"")
     {
         return Err("eileen read as connected from a response naming no connected server");
+    }
+    if let Some(Ok(response)) = &reply
+        && models::listed(response)
+            .iter()
+            .any(|(alias, id)| !models::is_alias(alias) || !models::is_full_id(id))
+    {
+        return Err("the model list kept an alias or a full id that fails its checks");
     }
     let success = match parsed {
         Some(Message::Response { request_id, error }) if request_id == READY_ID => {
