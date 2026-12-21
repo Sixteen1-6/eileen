@@ -93,9 +93,10 @@ impl LinuxPlatform {
     }
 
     /// The shell component's config on the platform's bridge, every other field
-    /// [`ShellConfig::default`]'s. Its `mute_chord` is therefore `ctrl+alt+m`, not the user's:
-    /// a root that reads the configuration sets the configuration's `hotkeys.mute` with struct
-    /// update, `ShellConfig { mute_chord, ..platform.shell_config() }`.
+    /// [`ShellConfig::default`]'s. Its `mute_chord` is therefore `ctrl+alt+m`, not the user's,
+    /// and its `follow_hud` is off: a root that reads the configuration sets the configuration's
+    /// `hotkeys.mute` with struct update, `ShellConfig { mute_chord, ..platform.shell_config() }`,
+    /// and one that starts nothing else that claims `Hud` sets `follow_hud: true` the same way.
     #[must_use]
     pub fn shell_config(&self) -> ShellConfig {
         ShellConfig { bridge: Some(self.bridge()), ..ShellConfig::default() }

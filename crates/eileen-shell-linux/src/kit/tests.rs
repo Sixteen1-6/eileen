@@ -16,8 +16,8 @@ use eileen_platform::{Deadline, FileHandler, PlatformError, ShellHost};
 
 use super::LinuxPlatform;
 use crate::{
-    LinuxPathProbe, LinuxShell, LinuxShellSettings, NotifierSettings, ShellConfig, ShortcutNames,
-    SysRoot, TraySettings, XdgFolders,
+    LinuxPathProbe, LinuxShell, LinuxShellSettings, NotifierSettings, SIGN_IN_ARGUMENTS,
+    ShellConfig, ShortcutNames, SysRoot, TraySettings, XdgFolders,
 };
 
 /// A deadline no call here comes near.
@@ -135,6 +135,7 @@ fn settings() -> LinuxShellSettings {
         autostart_dir: None,
         autostart_id: "eileen".to_owned(),
         program: PathBuf::from("/usr/bin/eileen"),
+        arguments: SIGN_IN_ARGUMENTS.iter().copied().map(str::to_owned).collect(),
         deadline: DEFAULT_DEADLINE,
         shortcut_names: ShortcutNames::default(),
         tray: TraySettings::default(),
@@ -178,6 +179,7 @@ fn the_shell_config_carries_the_platform_bridge_and_the_defaults() {
     assert_eq!(config.mute_chord, defaults.mute_chord, "the mute hotkey's chord");
     assert_eq!(config.shortcut_names, defaults.shortcut_names, "the shortcuts' names");
     assert_eq!(config.tray, defaults.tray, "the tray's icons");
+    assert_eq!(config.follow_hud, defaults.follow_hud, "no claim of `Hud` unless the root sets it");
 }
 
 #[test]

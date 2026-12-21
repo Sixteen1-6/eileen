@@ -307,6 +307,10 @@ pub struct LinuxShellSettings {
     /// The program the entry starts: Eileen's own executable, an absolute path, checked when the
     /// entry is written.
     pub program: PathBuf,
+    /// The arguments the entry gives `program`, each quoted on its own and checked when the entry
+    /// is written: [`crate::SIGN_IN_ARGUMENTS`] for Eileen's own executable, since a bare
+    /// `eileen` is a usage error.
+    pub arguments: Vec<String>,
     /// How long each D-Bus call may take: `eileen_dbus_linux::DEFAULT_DEADLINE`, as for any trait
     /// method that takes none, unless a caller, such as a test, sets a shorter one.
     pub deadline: Deadline,
@@ -501,11 +505,12 @@ impl ShellHost for LinuxShell {
         self.bridge.watch(INPUT, self.settings.deadline, open, sink)
     }
 
-    /// [`set_run_at_sign_in`] with the settings' folder, ID and program.
+    /// [`set_run_at_sign_in`] with the settings' folder, ID, program and arguments.
     fn set_run_at_sign_in(&self, on: bool) -> Result<(), PlatformError> {
-        let LinuxShellSettings { autostart_dir, autostart_id, program, .. } = &self.settings;
+        let LinuxShellSettings { autostart_dir, autostart_id, program, arguments, .. } =
+            &self.settings;
         let dir = autostart_dir.as_deref().ok_or(PlatformError::Unavailable { what: AUTOSTART })?;
-        Ok(set_run_at_sign_in(dir, autostart_id, program, on)?)
+        Ok(set_run_at_sign_in(dir, autostart_id, program, arguments, on)?)
     }
 
     /// [`LinuxPowerRequest::keep_awake`], held by a task on the bridge's thread until the

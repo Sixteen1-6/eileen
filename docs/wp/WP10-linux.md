@@ -1012,12 +1012,86 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   tells the user to. Section 5's server check names `ServerFacts`. It advances none of BUILD.md
   6.12's acceptance items; acceptance 3's record gains the speech pieces now on `main` and
   tested in `logic-linux`.
+- `wp10/fix-loaded-runner-flakes` (fix): two Linux tests that timed out on loaded runners keep
+  their checks with room to spare (Surprises). The hung-daemon tests of `MachineProbe` give each
+  call 3 s, so the daemon still waits out its half and the files get 1.5 s, where 1 s left them
+  500 ms; the recent files' overflow test floods the inotify queue by opening its two files for
+  writing in turn and closing them, which queues the same `IN_CLOSE_WRITE` events as `fs::write`
+  did without a truncation to write back, in 0.08 s here where it took 1.35 s. Each still fails
+  when its behaviour breaks
+  (`eileen-shell-linux::it::machine_probe::a_profiles_daemon_that_does_not_answer_leaves_battery_saver_to_the_files`
+  and `eileen-shell-linux::it::machine_probe::a_system_bus_that_hangs_leaves_battery_saver_to_the_files`
+  with the daemon given the whole deadline;
+  `eileen-apps-linux::it::recent_watch::an_overflowed_queue_reads_the_list_again` without the
+  watch's overflow branch). It advances BUILD.md 6.12 acceptance 1, the pull request lane's
+  Linux checks passing, and keeps the desktop lane's nights from failing on a test the lane's
+  load slowed.
+- `wp10/session-runtime-dir-fallback` (feature): the desktop lane checks #624's fallback in a
+  real logind session, whose `/run/user/<uid>` no earlier test bound in. Two `linux_session`
+  tests run their binary again through `eileen-supervisor`'s `spawn`, as a server and as clients
+  from an empty environment: a client with no `XDG_RUNTIME_DIR` reaches a server in
+  `/run/user/<euid>`
+  (`eileen-shell-linux::session::linux_session::runtime_dir::a_client_without_xdg_runtime_dir_reaches_a_server_in_run_user`),
+  and gets `NoServer` from a server in the lane's own runtime folder, the shape of a core under
+  WSLg, until it is given the variable
+  (`eileen-shell-linux::session::linux_session::runtime_dir::a_client_without_the_variable_misses_a_server_in_another_runtime_folder`).
+  Each failed when its part of the fallback broke, run on this machine in a user namespace with a
+  `/run/user/0` of its own, since this WSL has no `/run/user/1000`; here they skip, saying why.
+  In a logind session (`XDG_SESSION_ID` set) a missing `/run/user/<euid>` fails them, and in the
+  lane (`EILEEN_SESSION_STEP` set) so does a runtime folder that is not elsewhere. A guard
+  removes the sockets, their locks and any `eileen` folder the test made. `eileen-supervisor`
+  joins the crate's Linux dev-dependencies, beyond its BUILD.md 3.1 row, as `eileen-stub-harness`
+  takes crates beyond its own. It advances BUILD.md 6.12 acceptance 3 by evidence for #624.
+- `wp10/autostart-run-args` (fix): the XDG autostart entry starts `eileen run`, where it ran
+  Eileen's executable bare, a usage error that exited at every sign-in, since `eileen-cli`'s
+  subcommand is required. `LinuxShellSettings::arguments` carries the entry's arguments,
+  `SIGN_IN_ARGUMENTS` (`run`) for Eileen's own executable, each quoted on its own by the
+  Desktop Entry rules (`Exec="/usr/bin/eileen" "run"`). An argument with `%`, a backslash or
+  a control character is refused, as such a program path already was, and so is one starting
+  with `~`, which systemd's autostart generator expands to the home folder, and a program path
+  or argument with `$` or `` ` ``, to which the generator's unit adds a backslash it keeps
+  (`eileen-shell-linux::autostart::tests::the_entry_starts_eileen_run`,
+  `eileen-shell-linux::it::autostart::the_program_and_its_arguments_are_quoted_by_the_desktop_entry_rules`,
+  `eileen-shell-linux::it::autostart::programs_arguments_and_ids_autostart_cannot_carry_are_refused`).
+  The `ShellHost` suite's sign-in case checks the `Exec` line's arguments on the private bus's
+  stage and in the desktop lane's session. Findings for other packages gains what command line
+  the sign-in entry runs on each OS (point 38). It advances BUILD.md 6.12 acceptance 2 for
+  `ShellHost`'s sign-in entry, and section 1's first E1 row on Linux, Eileen starting from the
+  sign-in entry, as far as the entry: nothing writes it yet, since no composition root gives
+  `LinuxShell` an autostart folder and `eileen setup` is not built.
+- `wp10/shell-follows-mute` (feature, built on `wp10/shell-component-mute`, above):
+  `ShellConfig::follow_hud`, `false` by default, has the shell component claim `Hud` beside
+  `Notify` and show each snapshot's mute on the tray: `MicState::Muted` draws the muted icon with
+  the tooltip "Microphone off" and the mute item alone, any other state the microphone on, as at
+  start, and every other field is dropped. The task keeps the latest mute in a watch channel and
+  hands the thread a job only when it changed, so a new `Hearing` level draws nothing and takes
+  no toast's room; the thread reads the mute at start and before each job and calls `set_tray`
+  within the config's deadline, so a first snapshot that is already muted shows from the tray's
+  first draw, and of the changes that come while a toast holds the thread only the latest is
+  drawn. Each new test failed when its part broke
+  (`eileen-shell-linux::it::shell_component::the_tray_shows_each_snapshots_mute_and_a_new_level_draws_nothing`
+  with the task handing the thread no job,
+  `eileen-shell-linux::it::shell_component::a_first_snapshot_that_is_muted_shows_the_tray_muted_from_the_start`
+  with the start drawing the microphone on whatever the snapshot said,
+  `eileen-shell-linux::it::shell_component::a_held_thread_shows_only_the_latest_mute_and_unchanged_snapshots_cost_no_toast`
+  with every snapshot handed over as a job and with each change drawn in turn,
+  `eileen-shell-linux::it::shell_component::by_default_the_component_claims_toasts_alone` with
+  `follow_hud` on by default or `Hud` claimed without it, and
+  `eileen-shell-linux::component::tests::a_snapshot_reaches_the_tray_only_with_follow_hud_and_otherwise_fails_a_soft_assertion`
+  with a snapshot taken without `follow_hud`). Point 34 of Findings for other
+  packages narrows to the general route beside a HUD, and point 39 asks WP1 where a reply's
+  screen part goes with no HUD and WP2 to read `--no-hud`. It advances BUILD.md 6.12
+  acceptance 3, mute and the tray: once a root sets `follow_hud` (#457) the tray shows the
+  core's mute, and a first snapshot that is already muted from the tray's first draw, which a
+  core gives only once WP2's store resumes `CoreSnapshotV1::muted` (#634 refuses `--muted`
+  until then). No GNOME 50 desktop has run it.
 - `wp10/shell-linux-platform` (feature): `eileen-shell-linux`'s `LinuxPlatform`, what Linux's
   composition root takes from the crate on the process's one D-Bus bridge. `start(data_dir)`
   starts the bridge (`Bridge::start`) and reads under `/` with the session's XDG folders;
   `on_bridge` takes a bridge, a root, the folders and the data folder. `shell_config()` is
   `ShellConfig::default()` with the platform's bridge, so the shell component starts none of its
-  own; `machine_probe()` and `path_probe()` answer one `LinuxMachineProbe`, on the bridge, and
+  own, and with `follow_hud` off, as by default, for the root to set (`wp10/shell-follows-mute`,
+  above); `machine_probe()` and `path_probe()` answer one `LinuxMachineProbe`, on the bridge, and
   one `LinuxPathProbe`, with the folders, as the `Arc<dyn ..>` the runtime takes, the same one
   at each call so each probe's bound on its held threads holds for the process; and
   `system_memory()` opens a `LinuxSystemMemory` under the root for each caller, since each
@@ -1030,13 +1104,13 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `eileen-shell-linux::kit::tests::a_memory_reading_reads_under_the_platform_root` and
   `eileen-shell-linux::kit::tests::the_probes_are_made_once_and_each_memory_reading_anew`, with
   the machine probe on a bridge of its own or with none, the shell config on a bridge of its
-  own or with none, the path probe without the folders, the memory read from the real `/proc`,
-  a probe made at each call or one memory reading shared, and `start` under another root).
-  It advances BUILD.md 6.12
-  acceptance 3 as far as the root's Linux arm: #457's refresh onto #634's `wire` is to call
-  `shell_config()`, `path_probe()` is for the loopback endpoint and dispatcher that #641 composes
-  with no path probe off Windows, and the machine probe and the memory reading wait for
-  `wp2/s1-live`'s memory sampler and machine profile, which `main` does not compose yet.
+  own, with none or following the HUD, the path probe without the folders, the memory read from
+  the real `/proc`, a probe made at each call or one memory reading shared, and `start` under
+  another root). It advances BUILD.md 6.12 acceptance 3 as far as the root's Linux arm: #457's
+  refresh onto #634's `wire` is to call `shell_config()`, `path_probe()` is for the loopback
+  endpoint and dispatcher that #641 composes with no path probe off Windows, and the machine
+  probe and the memory reading wait for `wp2/s1-live`'s memory sampler and machine profile,
+  which `main` does not compose yet.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1725,8 +1799,8 @@ the user's later changes, on 2026-12-13. Still open:
   its queue of 16 full, while a server holds each toast to its deadline, is dropped unlogged; it
   registers the mute hotkey once, at start, so a shortcuts session the portal closes leaves the
   hotkey off until the next run, and drops the hotkey's and the tray's answers unlogged; and its
-  tray's icon keeps the microphone-on state shown at start, since the mute reaches only the
-  components that claim `Audio` and `Hud`, and the shell claims neither (point 34).
+  tray's icon keeps the microphone-on state shown at start unless a root sets `follow_hud`, which
+  has it claim `Hud` in place of a HUD (`wp10/shell-follows-mute`, point 34).
 - The AT-SPI2 client (#87): the first reads of a just-launched app get 800 ms where libatspi
   allows up to 15 s (the AT-SPI2 record below). Its connect ends within `call_timeout` since
   `wp10/bus-connect-bound`, its handshake and `Hello` included.
@@ -2195,14 +2269,20 @@ below).
     idle monitor, tested against a fake monitor on the private bus,
     `eileen-desktop-linux::it::input`, six tests), the amendment #457 (the shell in `eileen run`),
     #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
-    nothing), `wp10/ipc-runtime-dir-fallback` (the `ipc` calls' fallback to
+    nothing), #624 (merged on 2026-12-20 as c9939059: the `ipc` calls' fallback to
     `/run/user/<euid>`, so a shim whose session lacks `XDG_RUNTIME_DIR` finds a core in a logind
-    session, `eileen-supervisor::tests::ipc::linux::bind_and_connect_find_the_folder_through_xdg_runtime_dir`),
+    session, `eileen-supervisor::tests::ipc::linux::bind_and_connect_find_the_folder_through_xdg_runtime_dir`;
+    since `wp10/session-runtime-dir-fallback` the desktop lane checks it in its logind session,
+    where a client with no variable reaches a server in `/run/user/<uid>` and misses one in the
+    lane's own folder, `eileen-shell-linux::session::linux_session::runtime_dir`, two tests),
     `wp10/shell-mute-inputs` (the tray's mute item and the mute hotkey as mute-only inputs,
-    `eileen-shell-linux::it::shell_inputs`, three tests) and `wp10/shell-component-mute` (the
+    `eileen-shell-linux::it::shell_inputs`, three tests), `wp10/shell-component-mute` (the
     shell component sends those mutes to the core's input queue,
-    `eileen-shell-linux::it::shell_component`, four tests more), none of which makes the slice
-    pass.
+    `eileen-shell-linux::it::shell_component`, four tests more) and `wp10/shell-follows-mute`
+    (with `follow_hud` the tray shows the core's mute where no HUD runs, from its first draw
+    when the first snapshot is muted, `eileen-shell-linux::it::shell_component`, four tests more,
+    and one in `component`), none of which makes
+    the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17 (#350), and
     replay their corpora on Linux in `logic-linux`, all in run 50107321285. The three the item names:
@@ -3000,21 +3080,24 @@ follow as a WP10 amendment.
 For WP2 and the owner, from the shell component's mutes (`wp10/shell-component-mute`), which
 reach the core's input queue in `eileen run` on Linux:
 
-34. **The shell component cannot follow the mute** (WP2, WP0). The core's mute reaches two
-    components: the one that claims `Audio`, as `AudioCmd::SetCapture(false)`, "the mute
-    control" (`crates/eileen-contracts/src/core_io.rs`), and the one that claims `Hud`, in every
-    snapshot's `HudState::mic` (`MicState::Muted` while muted; `eileen-core`'s `hud.rs` and
-    `life.rs`), besides `Effect::Emit(BusEvent::MuteChanged)` to the runtime's bus. Each family
-    has one claimant (`eileen-runtime`'s invariants: a second claim refuses to start), the audio
-    component and the HUD hold those two, and `ComponentCtx` gives a component no subscription to
-    the bus. So neither OS's shell component can keep the tray's icon, tooltip or check mark
-    true: `WinShell::start` draws the `TrayState` it is given, and Linux's component shows the
-    microphone on for the whole run. Asked of WP2, for `wp2/s1-live`, which wires the shell on
-    both OSes: a way for the shell component to follow the core's mute, such as an `Effect`
-    family for the tray or a bus subscription in `ComponentCtx` (WP0's contracts, by amendment).
-    Meanwhile a Linux build with no HUD could have the shell claim `Hud` and read `mic` from it,
-    at the cost of a claim that conflicts with a later Linux HUD. Until then the tray's icon says
-    nothing of the mute on either OS, as the Linux component's Traps say.
+34. **The shell component follows the mute only in place of a HUD** (WP2, WP0). The core's
+    mute reaches two components: the one that claims `Audio`, as `AudioCmd::SetCapture(false)`,
+    "the mute control" (`crates/eileen-contracts/src/core_io.rs`), and the one that claims
+    `Hud`, in every snapshot's `HudState::mic` (`MicState::Muted` while muted; `eileen-core`'s
+    `hud.rs` and `life.rs`), besides `Effect::Emit(BusEvent::MuteChanged)` to the runtime's bus.
+    Each family has one claimant (`eileen-runtime`'s invariants: a second claim refuses to
+    start), the audio component and the HUD hold those two, and `ComponentCtx` gives a component
+    no subscription to the bus. So a shell component keeps the tray's icon, tooltip or check mark
+    true only where it claims `Hud` itself: `WinShell::start` draws the `TrayState` it is given.
+    Since `wp10/shell-follows-mute`, Linux follows the mute where no HUD runs: with
+    `ShellConfig::follow_hud`, `false` by default, the shell component claims `Hud` and the tray
+    shows each snapshot's `mic` (its icon and tooltip; the item still has no check mark), and
+    #457's refresh turns it on only while nothing else in `wiring::wire` claims `Hud`, as nothing
+    does on Linux today. A Linux HUD (the planned `eileen-hud-linux`) would take the claim back,
+    and the tray would stop following. Asked of WP2, for `wp2/s1-live`, which wires the shell on
+    both OSes: a general way for the shell component to follow the core's mute beside a HUD, such
+    as an `Effect` family for the tray or a bus subscription in `ComponentCtx` (WP0's contracts,
+    by amendment). Until then Windows' tray says nothing of the mute.
 35. **A Linux mute that nothing undoes once the snapshot persists** (WP2, the owner).
     `CoreSnapshotV1::muted` (`crates/eileen-contracts/src/record.rs`) keeps the mute, a core
     restarted muted turns capture off at its first step (`eileen-core`'s crate doc, invariant 9),
@@ -3068,6 +3151,43 @@ For the owner and WP2, from comparing the two path probes (`wp10/pathprobe-suite
     machine. Linux keeps its walks of another host's network storage either way; whether a cifs
     `multiuser` mount, which reaches the server with each user's own credentials, joins the
     refusals is LINUX.md section 5's caveat, for the same decision.
+
+For WP2 and the owner, from the Linux sign-in entry's command line (`wp10/autostart-run-args`):
+
+38. **What command line the sign-in entry runs** (WP2, the owner). BUILD.md names the entry and
+    not its command: section 2.1's rule 8 (an `HKCU\...\Run` entry that `eileen setup` creates
+    on request), section 3.4's `set_run_at_sign_in` ("The `HKCU` Run entry; Linux: the XDG
+    autostart entry under the home folder") and section 4.2's setup step 4. Eileen's executable
+    takes a required subcommand (`crates/eileen-cli/src/lib.rs:95-96`), so an entry that runs it
+    bare is a usage error at every sign-in, and section 3.5's `eileen run` is what starts
+    everything. Since `wp10/autostart-run-args` the Linux entry runs `<program> run`
+    (`Exec="<program>" "run"`, with `eileen_shell_linux::SIGN_IN_ARGUMENTS`), where before it
+    ran the program bare; the composition root gives the program, Eileen's own executable, and
+    the arguments in `LinuxShellSettings`. On Windows `WinShell::set_run_at_sign_in` answers
+    `Unavailable` (`crates/eileen-shell-win/src/lib.rs:139-141`), so there is no Run entry and
+    no command line yet. Asked of WP2: when `eileen-shell-win` writes the Run entry, its value is
+    the executable's quoted path and then `run` (`"<path>\eileen.exe" run`), so that both OSes
+    start the same command. Asked of the owner: a line in section 2.1's rule 8 or section 4.2's
+    step 4 that names that command line (an amendment), and whether `eileen setup` adds
+    `--data-dir` for a data folder that `EILEEN_DATA_DIR` names, since a variable set in a
+    terminal does not reach what the session starts at sign-in, and neither entry carries the
+    flag today.
+
+For WP1 and WP2, from the shell component's claim of `Hud` (`wp10/shell-follows-mute`):
+
+39. **With no HUD, a reply's screen part is lost, and `--no-hud` is not read** (WP1, WP2). The
+    core puts the part of a reply meant for the screen on the HUD's panel (`eileen-core`'s
+    `brain.rs`, `show_screen`) and counts a reply that reached the panel as answered
+    (`brain.rs:150` and `:329`), so an error after it adds no "no answer" line and a new
+    utterance is not merged into the turn. Where nothing claims `Hud`, as on Linux today, the
+    driver drops each snapshot with its panel (`eileen-runtime`'s `driver.rs`, `route`), and
+    the shell component's `follow_hud` claim reads `mic` alone and drops the panel the same way:
+    the user never sees that part, and nothing says so. `eileen run --no-hud`
+    (`RunArgs::no_hud`) has been accepted since #634, but `wiring::wire` does not read it, so it
+    can switch neither a HUD off nor `follow_hud` on. Asked of WP1: where no HUD runs, the
+    panel's text goes where the user sees it, such as a toast (`Effect::Notify`), or a reply
+    shown only there does not count as answered. Asked of WP2: `wire` reads `--no-hud` and
+    gives `Hud` to the HUD, or with none to the shell component.
 
 ## Surprises
 
@@ -3393,6 +3513,21 @@ For the owner and WP2, from comparing the two path probes (`wp10/pathprobe-suite
   `--loop-playlist=inf`, both answer true wherever mpv is in the list; that change to
   `session.sh`, WP0's file by #83's amendment, is an amendment. Read in the source alone: the lane
   has not shown it.
+- Two Linux tests that take about a second here timed out on loaded hosted runners. In the
+  desktop lane's scheduled run 50471673144 on 2026-12-19,
+  `machine_probe::a_profiles_daemon_that_does_not_answer_leaves_battery_saver_to_the_files`
+  failed after 1.048 s in `facts` (`machine_probe.rs:392`), with `DeadlineExceeded` naming
+  `MachineProbe::facts`, not in `load_within`: of its 1 s, the daemon that never answers waits
+  out half, and the fixture's files, which take under 4 ms here, did not finish in the other
+  500 ms. That night's session tests passed, and the run failed. In merge-queue run 50665420723
+  on 2026-12-20 (`mergify/merge-queue/d56272ff04`), the required `logic-linux` job stopped
+  `recent_watch::an_overflowed_queue_reads_the_list_again` at nextest's 60 s limit, failing the
+  whole batch with every pull request in it. That test flooded the inotify queue with `fs::write`
+  about 16,400 times, each an open with `O_TRUNC`, a write and a close, the pattern ext4's
+  default `auto_da_alloc` meets by forcing the file's data to disk at the next journal commit
+  (the kernel's ext4 documentation, read on 2026-12-21). Since `wp10/fix-loaded-runner-flakes`
+  each call of the two hung-daemon tests has 3 s, and the overflow test opens its two files for
+  writing and closes them, with no truncation or write.
 
 ## Decisions to record
 
