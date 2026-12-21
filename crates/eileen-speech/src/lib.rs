@@ -101,4 +101,5 @@ mod silero;
 mod smart_turn;
 mod stages;
 mod stub;
+mod transducer;
 mod turn;
