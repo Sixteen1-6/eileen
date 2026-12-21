@@ -47,9 +47,11 @@ thumbnailer=org.freedesktop.thumbnails.Thumbnailer1
 picture=none
 thumbnail=none
 queued=
-# The source the PulseAudio server should name its default: the microphone feed's monitor, or
-# the source the services step remaps from it where the server will not take a monitor.
-microphone=eileen-mic-feed.monitor
+# The microphone feed's monitor, as the PulseAudio server names it, and the source the server
+# should name its default: that monitor, or a source the services step remaps from it where the
+# server will not take a monitor.
+feed=eileen-mic-feed.monitor
+microphone="$feed"
 
 # Retries a check until it passes or $1 seconds pass, and says which.
 within() {
@@ -208,6 +210,9 @@ null_sink_is_default() {
 # PulseAudio of its own when the socket does not answer.
 pulse() { timeout 5 pactl --server="unix:$XDG_RUNTIME_DIR/pulse/native" "$@"; }
 
+# Whether the PulseAudio server lists the microphone feed's monitor among its sources.
+feed_listed() { [[ "$(pulse list short sources)" == *$'\t'"$feed"$'\t'* ]]; }
+
 # Whether the PulseAudio server's default source is $microphone; if not, asks for it, so the
 # next try sees whether the server took it. pipewire-pulse names a sink's monitor
 # <sink>.monitor, and records the sink in WirePlumber's configured default source.
@@ -355,12 +360,13 @@ services() {
   await "the null sink as the default sink (PipeWire and WirePlumber)" null_sink_is_default
   start pipewire-pulse pipewire-pulse
   await "the PulseAudio socket (pipewire-pulse)" test -S "$XDG_RUNTIME_DIR/pulse/native"
+  await "the microphone feed among the PulseAudio sources (pipewire-pulse)" feed_listed
   # A server that has not taken the monitor as its default source within 5 s is given a source
   # that module-remap-source makes from the monitor, and asked to take that one instead.
   if ! within 5 microphone_is_default; then
     microphone=eileen-microphone
-    pulse load-module module-remap-source source_name="$microphone" \
-      master=eileen-mic-feed.monitor >/dev/null || true
+    pulse load-module module-remap-source source_name="$microphone" master="$feed" \
+      >/dev/null || true
   fi
   await "the microphone feed as the default source (pipewire-pulse)" microphone_is_default
   await "the accessibility bus (at-spi-bus-launcher)" a11y_address
