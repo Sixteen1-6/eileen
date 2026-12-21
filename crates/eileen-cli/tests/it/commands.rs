@@ -8,7 +8,9 @@ use clap::Parser as _;
 use eileen_cli::{Cli, run, wiring};
 use eileen_contracts::ids::SessionId;
 use eileen_core::{CoreConfig, LocalTime};
-use eileen_runtime::cli::{Root, RunArgs};
+use eileen_runtime::cli::{OWNER_PIPE, Root, RunArgs};
+use eileen_stdx::clock::{Clock, SystemClock};
+use eileen_supervisor::ipc::Jobs;
 use eileen_trace::Redactor;
 
 /// One invocation of every form section 3.5 lists, flags included.
@@ -146,15 +148,9 @@ fn an_unknown_command_is_refused() {
 }
 
 #[test]
-fn eileen_run_wires_the_core_and_the_same_components() {
-    let redactor = Arc::new(Redactor::new());
-    let root = Root {
-        data_dir: Path::new("data"),
-        session: SessionId::from_parts(0, 1),
-        redactor: &redactor,
-    };
+fn eileen_run_wires_the_core_and_brings_the_servers_their_parts() {
     let args = RunArgs::default();
-    let wired = wiring::wire(&args, &root);
+    let wired = wiring::core(&args);
     let names: Vec<&str> = wired.components.iter().map(|component| component.name()).collect();
     let alone: Vec<&str> =
         wiring::components(&args).iter().map(|component| component.name()).collect();
@@ -167,6 +163,20 @@ fn eileen_run_wires_the_core_and_the_same_components() {
         CoreConfig::default().config,
         "the defaults until settings load"
     );
+
+    // The servers themselves are made by the runtime's tests, over pipes of their own.
+    let redactor = Arc::new(Redactor::new());
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+    let jobs = Jobs::new();
+    let root = Root {
+        data_dir: Path::new("data"),
+        session: SessionId::from_parts(0, 1),
+        redactor: &redactor,
+        clock: &clock,
+        jobs: &jobs,
+    };
+    let parts = wiring::server_parts(&root);
+    assert_eq!(parts.owner_pipe, OWNER_PIPE, "one owner's pipe per machine");
 }
 
 #[test]
