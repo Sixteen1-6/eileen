@@ -31,14 +31,14 @@ const SHORT: Deadline = Deadline::after(Duration::from_millis(100));
 const WAIT: Duration = Duration::from_secs(10);
 
 /// The fake, on a multi-thread runtime of its own.
-struct Fakes {
+pub(super) struct Fakes {
     runtime: tokio::runtime::Runtime,
     service: Option<zbus::Connection>,
 }
 
 impl Fakes {
     /// Serves `fake` as rtkit on `bus` until the fakes drop.
-    fn serve(bus: &PrivateBus, fake: FakeRtkit) -> Self {
+    pub(super) fn serve(bus: &PrivateBus, fake: FakeRtkit) -> Self {
         let runtime =
             tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build();
         let runtime = runtime.unwrap();
@@ -63,7 +63,7 @@ impl Drop for Fakes {
 }
 
 /// Endpoints on a bridge to `bus`, with `deadline` and the default policy.
-fn endpoints_on(bus: &PrivateBus, deadline: Deadline) -> LinuxAudioEndpoints {
+pub(super) fn endpoints_on(bus: &PrivateBus, deadline: Deadline) -> LinuxAudioEndpoints {
     let settings = LinuxAudioSettings { deadline, ..LinuxAudioSettings::default() };
     LinuxAudioEndpoints::new(Bridge::on_private_bus(bus).unwrap(), settings)
 }
@@ -72,7 +72,10 @@ fn endpoints_on(bus: &PrivateBus, deadline: Deadline) -> LinuxAudioEndpoints {
 /// `fake`'s calls acted on it (`FakeRtkit::scheduling` and `FakeRtkit::nice`), at registration
 /// and at the revert. Without privilege they do not act on it, so the live reads would find a
 /// thread that rtkit made real-time back on `SCHED_OTHER`, and its revert would leave it.
-fn as_the_fake_schedules(endpoints: LinuxAudioEndpoints, fake: &FakeRtkit) -> LinuxAudioEndpoints {
+pub(super) fn as_the_fake_schedules(
+    endpoints: LinuxAudioEndpoints,
+    fake: &FakeRtkit,
+) -> LinuxAudioEndpoints {
     let (policy, nice) = (fake.clone(), fake.clone());
     endpoints
         .reading_scheduling_with(move |thread| policy.scheduling(thread))
@@ -111,6 +114,27 @@ fn register_audio_thread_promotes_the_calling_thread_and_its_ticket_reverts_it()
 }
 
 #[test]
+fn a_ticket_reverts_a_grant_that_rtkit_made_sched_fifo() {
+    let bus = PrivateBus::start();
+    let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
+    // As rtkit-daemon grants when started with --scheduling-policy=FIFO.
+    fake.fifo.store(true, Ordering::SeqCst);
+    let _fakes = Fakes::serve(&bus, fake.clone());
+    let endpoints = as_the_fake_schedules(endpoints_on(&bus, DEFAULT_DEADLINE), &fake);
+    let (thread, nice) = (this_thread(), lower_priority());
+    let ticket = endpoints.register_audio_thread().unwrap();
+    assert_eq!(ticket.task(), "RealtimeKit real-time", "as the fake grants");
+    assert_eq!(calls.try_recv(), Ok(Call::Realtime(thread, 10)), "SCHED_FIFO at 10");
+    drop(ticket);
+    assert_eq!(
+        calls.try_recv(),
+        Ok(Call::HighPriority(thread, nice)),
+        "rtkit's own SCHED_FIFO grant is reverted, to the nice level the thread had"
+    );
+    assert_eq!(fake.resume(), [], "and forgotten, so a resume after a suspend leaves it alone");
+}
+
+#[test]
 fn a_refused_registration_falls_back_to_high_priority_and_its_ticket_reverts_it() {
     let bus = PrivateBus::start();
     let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
@@ -132,25 +156,34 @@ fn a_refused_registration_falls_back_to_high_priority_and_its_ticket_reverts_it(
 
 #[test]
 fn a_ticket_leaves_a_thread_made_real_time_since_it_registered_as_it_is() {
-    let bus = PrivateBus::start();
-    let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
-    let _fakes = Fakes::serve(&bus, fake.clone());
-    let endpoints = as_the_fake_schedules(endpoints_on(&bus, DEFAULT_DEADLINE), &fake);
-    let thread = this_thread();
-    let ticket = endpoints.register_audio_thread().unwrap();
-    assert_eq!(calls.try_recv(), Ok(Call::Realtime(thread, 10)), "real-time at 10");
-    // Another library of the process has rtkit make the thread real-time at its own priority.
-    fake.grant(thread, 15);
-    fake.report_reads.store(true, Ordering::SeqCst);
-    // The drop returns once the promoter has its outcome, which comes after the read's report.
-    drop(ticket);
-    assert_eq!(
-        calls.try_recv(),
-        Ok(Call::Read("RTTimeUSecMax")),
-        "no revert, which would put it on SCHED_OTHER: only the read that follows one"
-    );
-    assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "and nothing after it");
-    assert_eq!(fake.resume(), [(thread, 15)], "still real-time at the other library's priority");
+    // Under rtkit's default SCHED_RR, and under SCHED_FIFO, which rtkit-daemon started with
+    // --scheduling-policy=FIFO grants to both requests.
+    for fifo in [false, true] {
+        let bus = PrivateBus::start();
+        let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
+        fake.fifo.store(fifo, Ordering::SeqCst);
+        let _fakes = Fakes::serve(&bus, fake.clone());
+        let endpoints = as_the_fake_schedules(endpoints_on(&bus, DEFAULT_DEADLINE), &fake);
+        let thread = this_thread();
+        let ticket = endpoints.register_audio_thread().unwrap();
+        assert_eq!(calls.try_recv(), Ok(Call::Realtime(thread, 10)), "real-time at 10 ({fifo})");
+        // Another library of the process has rtkit make the thread real-time at its own priority.
+        fake.grant(thread, 15);
+        fake.report_reads.store(true, Ordering::SeqCst);
+        // The drop returns once the promoter has its outcome, which comes after the read's report.
+        drop(ticket);
+        assert_eq!(
+            calls.try_recv(),
+            Ok(Call::Read("RTTimeUSecMax")),
+            "no revert, which would put it on SCHED_OTHER: only the read that follows one ({fifo})"
+        );
+        assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "and nothing after it ({fifo})");
+        assert_eq!(
+            fake.resume(),
+            [(thread, 15)],
+            "still real-time at the other library's priority ({fifo})"
+        );
+    }
 }
 
 /// What something else does to a thread after its registration, named, as the fake records it.

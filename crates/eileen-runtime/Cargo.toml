@@ -18,6 +18,7 @@ clap.workspace = true
 eileen-buildguard.workspace = true
 eileen-contracts.workspace = true
 eileen-core.workspace = true
+eileen-mcp.workspace = true
 eileen-platform.workspace = true
 eileen-rt.workspace = true
 eileen-stdx.workspace = true

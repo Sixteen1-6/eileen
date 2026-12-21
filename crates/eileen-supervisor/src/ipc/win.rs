@@ -147,6 +147,20 @@ impl Conn {
     }
 }
 
+/// Closes the pipe at once, whatever the other end has not read. mio, under tokio, takes a write
+/// of any size whole and leaves it running when the pipe is dropped, so that it is flushed, and
+/// until it ends the handle and the buffer stay: for as long as the other end likes.
+impl Drop for Conn {
+    fn drop(&mut self) {
+        let handle = match &self.end {
+            End::Server(pipe) => pipe.as_handle(),
+            End::Client(pipe) => pipe.as_handle(),
+        };
+        // An error only says that nothing was waiting.
+        let _nothing_waiting = pipe::cancel_all(handle);
+    }
+}
+
 impl Connection for Conn {
     fn client_pid(&self) -> Result<u32, IpcError> {
         let handle = match &self.end {

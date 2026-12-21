@@ -58,6 +58,11 @@ pub(crate) struct Hud {
     request: Option<Request>,
     /// The panel is independent of the fallback line for speech.
     answer: Option<Untrusted<String>>,
+    /// The turn whose reply's screen part the panel shows, while it shows one.
+    answer_by: Option<TurnId>,
+    /// How many deep answers the panel has shown, so a reply knows whether one came after it
+    /// started.
+    answers: u64,
     /// One lookup hint beside the panel, independent of a reply still streaming in.
     hint: Option<String>,
     /// The latest job notice during a call, separate from the streamed reply.
@@ -95,6 +100,7 @@ impl Hud {
 
     /// The panel is left out of the cached state, so closing it must force a refresh.
     pub(crate) fn dismiss_panel(&mut self) {
+        self.answer_by = None;
         if self.answer.take().is_some() {
             self.sent = None;
         }
@@ -103,6 +109,29 @@ impl Hud {
     /// Keep the original Markdown, counting the bytes each character can take on the wire.
     pub(crate) fn show_answer(&mut self, text: &str) {
         self.hint = None;
+        self.answer_by = None;
+        self.answers = self.answers.wrapping_add(1);
+        self.set_answer(text);
+    }
+
+    /// Shows the screen part of `turn`'s reply on the panel. The lookup hint stays beside it.
+    pub(crate) fn show_reply_part(&mut self, turn: TurnId, text: &str) {
+        self.answer_by = Some(turn);
+        self.set_answer(text);
+    }
+
+    /// How many deep answers the panel has shown: a reply that started before the latest leaves
+    /// it in place.
+    pub(crate) const fn answers(&self) -> u64 {
+        self.answers
+    }
+
+    /// Whether the panel still shows `turn`'s reply, not closed or taken by another answer.
+    pub(crate) fn shows_reply_of(&self, turn: TurnId) -> bool {
+        self.answer_by == Some(turn)
+    }
+
+    fn set_answer(&mut self, text: &str) {
         let panel = Some(Untrusted::new(escaped_within(text, ANSWER_MAX_BYTES)));
         if self.answer != panel {
             self.answer = panel;
@@ -162,6 +191,15 @@ impl Hud {
         self.show(owner, text);
         if let Some(rest) = rest {
             self.push(&rest);
+        }
+    }
+
+    /// Shows `text` before the line when the line is `owner`'s, and as a new line otherwise.
+    pub(crate) fn first(&mut self, owner: Owner, text: &str) {
+        if self.line.is_some() && self.owner == owner {
+            self.lead(owner, text);
+        } else {
+            self.show(owner, text);
         }
     }
 

@@ -17,8 +17,8 @@
 //!   buses, or a session connection of the job's own), within a `Deadline` ([`Bridge::call`]) or
 //!   behind a `Subscription` ([`Bridge::watch`]); [`DEFAULT_DEADLINE`] for a call with none;
 //!   [`bounded`], file reads that a mount can hold, on a thread of their own within a deadline;
-//!   [`keyfile`], the desktop entry format; and, behind the `private-bus` feature, `testing`: the
-//!   private and silent buses, and fakes.
+//!   [`keyfile`], the desktop entry format, `Exec`'s arguments and `mimeapps.list`'s MIME-type
+//!   keys; and, behind the `private-bus` feature, `testing`: the private and silent buses, fakes.
 //!
 //! # Does not own
 //!
@@ -46,9 +46,9 @@
 //! # Boundaries
 //!
 //! - May depend on `eileen-platform` (the error, `Deadline`, `Subscription`), `eileen-stdx`
-//!   (the named threads), `zbus` (on tokio only: its `default-rt` stays off), `tokio` (the bridge's
-//!   runtime, the timer of a signal-answered wait) and `thiserror`. The Linux crates depend on it.
-//!   Product code never turns on `private-bus`: only dev-dependencies do.
+//!   (the named threads, the clock), `zbus` (on tokio only: its `default-rt` stays off), `tokio`
+//!   (the bridge's runtime, the timer of a signal-answered wait) and `thiserror`. The Linux crates
+//!   depend on it. Product code never turns on `private-bus`: only dev-dependencies do.
 //!
 //! # Testing
 //!

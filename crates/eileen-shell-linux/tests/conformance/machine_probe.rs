@@ -55,6 +55,11 @@ pub trait MachineStage {
     /// Battery saver turns on or off, as when its user switches it.
     fn battery_saver(&mut self, on: bool) -> Result<(), Lacks>;
 
+    /// Battery saver turns on or off without its user, as the OS or its desktop turns it on when
+    /// the battery runs low and off again once it charges, leaving the user's own choice as it
+    /// was.
+    fn battery_saver_by_the_os(&mut self, on: bool) -> Result<(), Lacks>;
+
     /// A display is plugged in.
     fn plug_a_display(&mut self) -> Result<(), Lacks>;
 }
@@ -207,6 +212,31 @@ pub fn watch_reports_a_battery_saver_change_once<S: MachineStage>(stage: &mut S)
     })
 }
 
+/// Section 2.16: the facts "are read again when Windows reports a change: ... the power source
+/// or battery saver changing", which `watch` reports (`MachineChange::BatterySaver`: "Battery
+/// saver turned on or off"). So the facts read after the report show battery saver as it now is
+/// (`MachineFacts::power`: "The power source and battery saver"), and so does `load` ("and the
+/// power state"). Its user switches it on and back, then the OS does, which some OSes keep apart
+/// from the user's choice.
+pub fn the_facts_show_a_battery_saver_change_watch_reported<S: MachineStage>(
+    stage: &mut S,
+) -> Verdict {
+    verdict(|| {
+        let found = stage.power()?.battery_saver;
+        let (_watch, changes) = watched(stage)?;
+        for (on, by_the_os) in [(!found, false), (found, false), (!found, true), (found, true)] {
+            if by_the_os {
+                stage.battery_saver_by_the_os(on)?;
+            } else {
+                stage.battery_saver(on)?;
+            }
+            heard(&changes, MachineChange::BatterySaver)?;
+            shown(stage, on, if by_the_os { "the OS" } else { "its user" })?;
+        }
+        Ok(())
+    })
+}
+
 /// `watch` reports the display count's changes (`MachineChange::Displays`: "The number of displays
 /// changed"), each once: a display plugged in is reported before a battery saver switch made after
 /// it, and alone.
@@ -258,6 +288,22 @@ fn loaded_power<S: MachineStage>(
     let (_, loaded) = stage.probe().load().map_err(failed("load"))?;
     check(loaded == expected, || {
         format!("{when}, load gave {loaded:?}, the OS reports {expected:?}")
+    })
+}
+
+/// A step that holds when the facts and then `load` both show battery saver `on`, as `who`
+/// switched it.
+fn shown<S: MachineStage>(stage: &S, on: bool, who: &str) -> Result<(), Verdict> {
+    let word = |on: bool| if on { "on" } else { "off" };
+    let facts = stage.probe().facts(WITHIN).map_err(failed("facts"))?;
+    let read = facts.power.battery_saver;
+    check(read == on, || {
+        format!("after {who} turned battery saver {}, the facts read it {}", word(on), word(read))
+    })?;
+    let (_, loaded) = stage.probe().load().map_err(failed("load"))?;
+    let read = loaded.battery_saver;
+    check(read == on, || {
+        format!("after {who} turned battery saver {}, load gave it {}", word(on), word(read))
     })
 }
 

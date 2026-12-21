@@ -6,8 +6,9 @@
 //! - `eileen-platform`'s `Apps` for [`LinuxApps`], a thin adapter like the other two trait
 //!   implementations, over the index of desktop entries (the XDG Desktop Entry Specification 1.5):
 //!   which entries the menu shows, the data folders' precedence, desktop file IDs and which apps
-//!   are packaged; and over [`Opener`]: opening through the `OpenURI` portal, and D-Bus activation
-//!   for the entry that [`entry_for`] finds from the trait's `AppEntry`.
+//!   are packaged; over [`Opener`]: opening through the `OpenURI` portal, and D-Bus activation
+//!   for the entry that [`entry_for`] finds from the trait's `AppEntry`; and over the user's
+//!   systemd manager, which runs the `Exec` line of an app that D-Bus cannot start or hand a file.
 //! - `RecentSources` for [`LinuxRecent`], over `recently-used.xbel` (the Desktop Bookmark
 //!   Specification 0.8.5), watched with inotify, and the thumbnail cache ([`ThumbnailCache`], the
 //!   Thumbnail Managing Standard 0.9.0). [`RecentItem`] keeps app names `Untrusted`.
@@ -21,8 +22,6 @@
 //! - The traits (`eileen-platform`, WP0), whose types [`AppEntry`], [`AppKind`], [`RecentItem`] and
 //!   [`FileError`] mirror, but for the app's name, for the adapters to convert; the D-Bus plumbing,
 //!   the bridge and the desktop entry parser (`eileen-dbus-linux`'s, [`DbusError`] re-exported).
-//! - Launching apps that are not D-Bus activatable, and opening files with packaged apps: they need
-//!   `eileen_supervisor::user_launch` and its Linux process model (docs/LINUX.md section 5).
 //! - Ranking recent files, and the media history: the recent-work index (BUILD.md section 2.7).
 //! - Matching a spoken name to an app (the app-name scorer, WP5).
 //!
@@ -30,15 +29,16 @@
 //!
 //! - Linux only: `cfg(target_os = "linux")`, an empty library elsewhere, as `-win` crates are.
 //! - It starts apps only through the desktop, never as its children: the portal starts the default
-//!   app, and D-Bus activation has the bus start the app (BUILD.md section 2.1). Clippy's
-//!   disallowed methods keep `Command` out. It calls a media player only through the unique name
-//!   that owns it, so no call starts one; a test pins a missing player as `NotFound`.
+//!   app, D-Bus activation has the bus start the app, and the user's systemd manager any other
+//!   (BUILD.md section 2.1). Clippy's disallowed methods keep `Command` out. It calls a media
+//!   player only through the unique name that owns it, so no call starts one; a test pins a
+//!   missing player as `NotFound`.
 //! - The first data folder holding a desktop file ID decides it, as the specification orders them:
 //!   `XDG_DATA_HOME`, read once into [`Session`] for the recent files too, then `XDG_DATA_DIRS`.
-//! - Another app's text is sanitized and kept to 512 characters: a media player's where the MPRIS
-//!   readers read it, `Untrusted`, and a recent file's app name where [`LinuxRecent`] unwraps it.
-//! - No error holds a path, a URI, a file's text or a service's message: only I/O kinds, error
-//!   names and fixed descriptions, which the tests check.
+//! - Another app's text is sanitized: a media player's, `Untrusted`, in the MPRIS readers, and a
+//!   recent file's app name where [`LinuxRecent`] unwraps it, each within 512 characters, and the
+//!   index's app names within 256 (the `app_name` module's rule).
+//! - An error holds only I/O kinds, error names and fixed descriptions, which the tests check.
 //!
 //! # Boundaries
 //!
@@ -50,8 +50,8 @@
 //! # Testing
 //!
 //! - Fast command: `cargo nextest run -p eileen-apps-linux`.
-//! - Layers: unit tests for the formats and MPRIS calls, a property test for file URIs; the two
-//!   fuzz targets' corpora ([`fuzz_entry`]; `desktop_entry`: the parser, then the index) as
+//! - Layers: unit and property tests for the formats, file URIs, app names and MPRIS calls; the two
+//!   fuzz targets' corpora ([`fuzz_entry`]; `desktop_entry`: the parser, index and launch) as
 //!   tests; integration tests over `tests/fixtures/`, the live session, fakes on the private bus;
 //!   the three traits' suites (`tests/conformance/`) on fakes, fake services and `tests/session/`.
 //!
@@ -59,7 +59,7 @@
 //!
 //! - A user's `Hidden=true` copy removes an app, and a user's `NoDisplay=true` copy keeps it out of
 //!   the menu: both decide the ID, so lower folders' copies stay hidden. A file that is not a valid
-//!   application entry (another `Type`, no `Name`, no `Exec`) does not decide its ID.
+//!   application entry (another `Type`, no `Name` once cleaned, no `Exec`) does not decide its ID.
 //! - `XDG_DATA_DIRS` usually lists Flatpak's and Snap's exports through the login profile; a
 //!   runtime started without that profile would miss those apps, so the index adds them.
 //! - `GLib` refuses a whole bookmark file over a bad date or a repeated `href`; the reader skips
@@ -82,12 +82,14 @@
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
 
+mod app_name;
 mod apps;
 mod entry;
 mod error;
 #[doc(hidden)]
 pub mod fuzz_entry;
 mod index;
+mod launch;
 mod media;
 mod mpris;
 mod open;

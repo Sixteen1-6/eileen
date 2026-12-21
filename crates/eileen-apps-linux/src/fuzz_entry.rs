@@ -1,11 +1,11 @@
 //! Entry points for the fuzz targets this crate owns (BUILD.md section 4.7): `desktop_entry`, a
-//! desktop entry file through `eileen-dbus-linux`'s parser and the index's reading of it, since
-//! apps and users write these files, and `thumbnail_text`, a thumbnail's PNG file through the
-//! reader of its text chunks, since any app of the user's writes the thumbnail cache. The seed
-//! corpora under `fuzz/corpus/<target>/` replay through them as ordinary tests
-//! (`it::fuzz_corpus`). Each returns `Ok` for every input that keeps the invariants it guards and
-//! `Err` naming the broken one; it never panics. The tests and the cargo-fuzz targets turn an
-//! `Err` into a failure.
+//! desktop entry file through `eileen-dbus-linux`'s parser, the index's reading of it and the
+//! start's of its `Exec` line, with no file and with one, since apps and users write these files,
+//! and `thumbnail_text`, a thumbnail's PNG file through the reader of its text chunks, since any
+//! app of the user's writes the thumbnail cache. The seed corpora under `fuzz/corpus/<target>/`
+//! replay through them as ordinary tests (`it::fuzz_corpus`). Each returns `Ok` for every input
+//! that keeps the invariants it guards and `Err` naming the broken one; it never panics. The tests
+//! and the cargo-fuzz targets turn an `Err` into a failure.
 //!
 //! `desktop_entry` decodes bytes lossily, as `uia_text` decodes them, so every input reaches the
 //! parser. An absolute `TryExec` is looked up on the machine the target runs on, which can only
@@ -15,11 +15,14 @@
 
 use std::path::Path;
 
-use eileen_dbus_linux::keyfile::{KeyFile, Line, list, locale_keys, parse, unescape};
+use eileen_dbus_linux::keyfile::{
+    ExecArg, KeyFile, Line, boolean, exec_args, list, locale_keys, parse, unescape,
+};
 
-use crate::Session;
 use crate::entry::{DesktopEntry, Meaning, interpret};
+use crate::launch::Launch;
 use crate::thumbnail::png::{self, Text};
+use crate::{Session, app_name};
 
 /// The fewest bytes a PNG chunk takes: its length, type and CRC.
 const CHUNK_BYTES: usize = 12;
@@ -106,15 +109,29 @@ const ID: &str = "org.example.Fuzzed.desktop";
 /// Where the target says the file is.
 const PATH: &str = "/usr/share/applications/org.example.Fuzzed.desktop";
 
+/// The file's own name less `.desktop`, a well-known name: the bus name of an app that says
+/// `DBusActivatable`.
+const BUS_NAME: &str = "org.example.Fuzzed";
+
 /// The escapes of a string value, as written.
 const STRING_ESCAPES: [&str; 4] = [r"\s", r"\n", r"\t", r"\r"];
+
+/// The characters the Desktop Entry Specification reserves in `Exec` beside its blanks, as its
+/// text lists them, which an unquoted argument never holds.
+const RESERVED: [char; 17] =
+    ['"', '\'', '\\', '>', '<', '~', '|', '&', ';', '$', '*', '?', '#', '(', ')', '`', '\n'];
 
 /// A desktop entry file. Its text as a string value, and its lines as a list, written with the
 /// format's escapes, read back as written. Parsed, it is bounded by the input, its keys and
 /// group names stay in the format's alphabet, its values resolve their escapes without growing,
 /// and written back it parses to the same file. Read by the index, an app it lists is what the
-/// file says: the ID it was found at, the name of the `Name` line its locales pick,
-/// `Type=Application`, not `Hidden`, and an `Exec` line or D-Bus activation to start it.
+/// file says: the ID it was found at, the `Name` line its locales pick, cleaned, and a clean name
+/// (one line of 1 to 256 characters, no control, format or default ignorable character but a
+/// joiner with a job or a variation selector after a character outside ASCII),
+/// `Type=Application`, neither `Hidden` nor `NoDisplay`, `Terminal` as written, the file's own
+/// name as its bus name exactly when it says `DBusActivatable`, each boolean read as `GLib` reads
+/// it, and an `Exec` line or that bus name to start it, which splits and starts as `check_launch`
+/// says. An entry whose `Name` cleans to nothing is not listed.
 pub fn desktop_entry(data: &[u8]) -> Result<(), &'static str> {
     let text = String::from_utf8_lossy(data).into_owned();
     round_trips(&text)?;
@@ -132,9 +149,167 @@ pub fn desktop_entry(data: &[u8]) -> Result<(), &'static str> {
         path: Vec::new(),
     };
     match interpret(&file, ID, Path::new(PATH), false, &session) {
-        Some(Meaning::App(app)) => check_app(&file, &app, &session.locales),
+        Some(Meaning::App(app)) => {
+            check_app(&file, &app, &session.locales)?;
+            check_launch(&app)
+        }
         Some(Meaning::Masked) | None => Ok(()),
     }
+}
+
+/// An app's `Exec` line splits into arguments that keep the specification's quoting: a program
+/// that is not empty, no NUL, no field code in quotes, and no blank or reserved character outside
+/// them. Its start without D-Bus, when it has one, runs an absolute program, the first of its
+/// arguments, with every `$` doubled, as a unit whose name systemd takes, and opens [`FILE`] and
+/// [`OTHER_FILE`] as `check_opening` says. The session has no `PATH`, so no program is looked up
+/// on the machine the target runs on, and the starts skip the check of the entry's file, which no
+/// machine has.
+fn check_launch(app: &DesktopEntry) -> Result<(), &'static str> {
+    let exec = app.exec.as_ref().map_or("", |exec| exec.get().as_str());
+    let unquoted =
+        |text: &str| !text.contains(|c: char| " \t".contains(c) || RESERVED.contains(&c));
+    let args = exec_args(exec).unwrap_or_default();
+    for (at, arg) in args.iter().enumerate() {
+        let kept = if arg.quoted { !arg.text.contains('%') } else { unquoted(&arg.text) };
+        if !kept || arg.text.contains('\0') || (at == 0 && arg.text.is_empty()) {
+            return Err("an Exec argument broke the specification's quoting");
+        }
+    }
+    let opening = [FILE, OTHER_FILE].map(|file| Launch::from_entry(app, &[], Some(file)).ok());
+    let Ok(launch) = Launch::from_entry(app, &[], None) else {
+        return if opening.iter().all(Option::is_none) {
+            Ok(())
+        } else {
+            Err("a file started a start refused without")
+        };
+    };
+    check_started(&launch)?;
+    check_opening(&args, &launch, opening)
+}
+
+/// The start runs an absolute program, the first of its arguments, with every `$` doubled, as a
+/// unit whose name systemd takes.
+fn check_started(launch: &Launch) -> Result<(), &'static str> {
+    let undoubled = |arg: &String| arg.replace("$$", "").contains('$');
+    if !launch.program.starts_with('/')
+        || launch.argv.first() != Some(&launch.program.replace('$', "$$"))
+        || launch.argv.iter().any(undoubled)
+    {
+        return Err("a start's program is not absolute and first, or a $ is not doubled");
+    }
+    let unit = launch.unit.as_str();
+    let named = unit.starts_with("app-") && unit.ends_with(".service") && unit.len() <= 255;
+    if !named || !unit.bytes().all(|b| b.is_ascii_alphanumeric() || b":_.\\@-".contains(&b)) {
+        return Err("a start's unit name is not one systemd takes");
+    }
+    Ok(())
+}
+
+/// The file the target opens with each app: spaces, a `$` that systemd would expand, a `%c` that
+/// a second expansion would read as a field code, and a character outside ASCII.
+const FILE: &str = "/home/sam/Notes 100%c $HOME caf\u{e9}.txt";
+
+/// [`FILE`]'s `file:` URI, every byte outside RFC 3986's unreserved characters and `/`
+/// percent-encoded.
+const FILE_URI: &str = "file:///home/sam/Notes%20100%25c%20%24HOME%20caf%C3%A9.txt";
+
+/// Another file, whose start tells where the start of [`FILE`] put it, and its URI.
+const OTHER_FILE: &str = "/tmp/b";
+const OTHER_URI: &str = "file:///tmp/b";
+
+/// Flatpak's markers around the files `flatpak run` forwards.
+const MARKERS: [&str; 2] = ["@@u", "@@"];
+
+/// `opening`, the starts that open [`FILE`] and [`OTHER_FILE`], beside `launch`, the start with
+/// none, of the `Exec` line `args`: refused for a line with more than one file field code, which
+/// the specification allows once; else starts of the same program and app. For a line with no
+/// file code they pass no file, so their arguments are the launch's. For a line with one, the
+/// file goes in once, as its path (each `$` doubled) for `%f` and `%F` and its URI for `%u` and
+/// `%U`, in the one argument where the two starts differ, and Flatpak's markers written outside
+/// quotes stay, which the launch drops: taking the file and those markers out gives the launch's.
+fn check_opening(
+    args: &[ExecArg],
+    launch: &Launch,
+    opening: [Option<Launch>; 2],
+) -> Result<(), &'static str> {
+    let codes = file_codes(args);
+    if codes.len() > 1 {
+        let refused = opening.iter().all(Option::is_none);
+        return if refused { Ok(()) } else { Err("a file opened with two file codes") };
+    }
+    let [Some(opening), Some(other)] = opening else {
+        return Err("a start with a file was refused where one with none was not");
+    };
+    check_started(&opening)?;
+    let app = |unit: &str| unit.rsplit_once('@').map(|(app, _random)| app.to_owned());
+    if opening.program != launch.program || app(&opening.unit) != app(&launch.unit) {
+        return Err("a start with a file runs another program or app");
+    }
+    let Some(&code) = codes.first() else {
+        return if opening.argv == launch.argv && other.argv == launch.argv {
+            Ok(())
+        } else {
+            Err("a file went into an Exec line with no file field code")
+        };
+    };
+    let forms = if code.eq_ignore_ascii_case(&'f') {
+        [FILE.replace('$', "$$"), OTHER_FILE.to_owned()]
+    } else {
+        [FILE_URI.to_owned(), OTHER_URI.to_owned()]
+    };
+    let taken = taken_out(&forms, &opening.argv, &other.argv)
+        .ok_or("a start with a file does not hold it once, in its code's form")?;
+    let marker = |text: &str| MARKERS.contains(&text);
+    let markers = |argv: &[String]| argv.iter().filter(|arg| marker(arg)).count();
+    let written = args.iter().skip(1).filter(|arg| !arg.quoted && marker(&arg.text)).count();
+    let unmarked = |argv: &[String]| -> Vec<String> {
+        argv.iter().filter(|arg| !marker(arg)).cloned().collect()
+    };
+    if markers(&taken) != markers(&launch.argv) + written
+        || unmarked(&taken) != unmarked(&launch.argv)
+    {
+        return Err("a start with a file differs from one with none but for the file and markers");
+    }
+    Ok(())
+}
+
+/// `opening` with the file taken out of the argument it went in, which goes if left empty: the
+/// one argument where `opening` and `other`, the same start with another file, differ, and where
+/// putting `forms[1]` for one `forms[0]` gives `other`'s.
+fn taken_out(forms: &[String; 2], opening: &[String], other: &[String]) -> Option<Vec<String>> {
+    let [form, other_form] = forms;
+    let mut differ = opening.iter().zip(other).enumerate().filter(|(_at, (arg, its))| arg != its);
+    let (at, (arg, its)) = differ.next()?;
+    if differ.next().is_some() || opening.len() != other.len() {
+        return None;
+    }
+    let swapped = |&(start, _form): &(usize, &str)| {
+        let mut swapped = arg.clone();
+        swapped.replace_range(start..start + form.len(), other_form);
+        swapped == *its
+    };
+    let (start, _form) = arg.match_indices(form.as_str()).find(swapped)?;
+    let mut rest = arg.clone();
+    rest.replace_range(start..start + form.len(), "");
+    let mut argv = opening.to_vec();
+    if rest.is_empty() {
+        argv.remove(at);
+    } else if let Some(slot) = argv.get_mut(at) {
+        *slot = rest;
+    }
+    Some(argv)
+}
+
+/// The file field codes the arguments after the program hold outside quotes, the specification's
+/// `f`, `F`, `u` and `U`, each `%%` read as the `%` it gives: within the text between two, each
+/// `%` is a code's.
+fn file_codes(args: &[ExecArg]) -> Vec<char> {
+    let codes = |part: &str| -> Vec<char> {
+        let after = |(at, _percent): (usize, &str)| part.get(at + 1..)?.chars().next();
+        part.match_indices('%').filter_map(after).filter(|code| "fFuU".contains(*code)).collect()
+    };
+    let unquoted = args.iter().skip(1).filter(|arg| !arg.quoted);
+    unquoted.flat_map(|arg| arg.text.split("%%").flat_map(codes).collect::<Vec<_>>()).collect()
 }
 
 /// `text` as a string value, and its lines as the items of a list, written with the format's
@@ -285,23 +460,36 @@ fn check_app(file: &KeyFile, app: &DesktopEntry, locales: &[String]) -> Result<(
     };
     let picked =
         locales.iter().find_map(|locale| name_line(Some(locale))).or_else(|| name_line(None));
-    if picked.is_none_or(|line| unescape(&line.raw) != app.name) {
-        return Err("an app's name is not the Name line its locales pick");
+    // A `Name` that cleans to nothing cleans to `None`, which no listed app's name equals. The
+    // whole value unescaped first, as the index does not, checks that its lazy reading agrees.
+    let cleaned = picked.and_then(|line| app_name::clean(unescape(&line.raw).chars()));
+    if cleaned.as_ref() != Some(&app.name) {
+        return Err("an app's name is not the Name line its locales pick, cleaned");
     }
-    // The first unlocalized line of a key decides, as the index reads every key.
-    let says = |key: &str, value: &str| {
-        lines
-            .iter()
-            .find(|line| line.key == key && line.locale.is_none())
-            .is_some_and(|line| line.raw.trim() == value)
-    };
-    if !says("Type", "Application") {
+    if !app_name::is_clean(&app.name) {
+        return Err("an app's name is not one line of 1 to 256 characters without control or \
+                    format characters but joiners with a job");
+    }
+    // The first unlocalized line of a key decides, as the index reads every key, `Type` is
+    // compared exactly and a boolean reads as `GLib` reads it.
+    let line = |key: &str| lines.iter().find(|line| line.key == key && line.locale.is_none());
+    let flag = |key: &str| line(key).is_some_and(|line| boolean(&line.raw) == Some(true));
+    if line("Type").is_none_or(|line| line.raw != "Application") {
         return Err("an app's file does not say Type=Application");
     }
-    if says("Hidden", "true") {
-        return Err("a Hidden entry is listed");
+    if flag("Hidden") || flag("NoDisplay") {
+        return Err("a Hidden or NoDisplay entry is listed");
     }
-    let startable = app.exec.as_ref().map_or(app.dbus_activatable, |exec| !exec.get().is_empty());
+    if app.terminal != flag("Terminal") {
+        return Err("an app's terminal is not what its Terminal line says");
+    }
+    if app.bus_name.as_deref() != flag("DBusActivatable").then_some(BUS_NAME) {
+        return Err(
+            "an app's bus name is not its file's name exactly when it says DBusActivatable",
+        );
+    }
+    let startable =
+        app.exec.as_ref().is_some_and(|exec| !exec.get().is_empty()) || app.bus_name.is_some();
     if !startable {
         return Err("an app has no Exec line and is not started over D-Bus");
     }

@@ -18,7 +18,8 @@ use eileen_dbus_linux::testing::{PrivateBus, SilentBus, serve};
 use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE, Names, name_owner, owner_changes};
 use eileen_platform::{Deadline, PlatformError, ShellHost, TrayState};
 use eileen_shell_linux::{
-    LinuxShell, LinuxShellEvent, LinuxShellSettings, NotifierSettings, ShortcutNames, TraySettings,
+    LinuxShell, LinuxShellEvent, LinuxShellSettings, NotifierSettings, SIGN_IN_ARGUMENTS,
+    ShortcutNames, TraySettings,
 };
 use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
@@ -91,6 +92,28 @@ impl Fakes {
         iface: I,
     ) -> zbus::Connection {
         let service = self.runtime.block_on(serve(bus, name, path, iface));
+        self.services.push(service.clone());
+        service
+    }
+
+    /// Serves `iface` at `path` on a connection of its own, which then asks for `name` with
+    /// `flag`, until the fakes drop, and answers the connection: the object is there before the
+    /// name's owner changes, as a service's is.
+    pub(super) fn serve_with<I: zbus::object_server::Interface>(
+        &mut self,
+        bus: &PrivateBus,
+        name: &str,
+        path: &str,
+        iface: I,
+        flag: RequestNameFlags,
+    ) -> zbus::Connection {
+        let service = self.runtime.block_on(async {
+            let service = bus.connect().await;
+            service.object_server().at(path, iface).await.unwrap();
+            let reply = service.request_name_with_flags(name, flag).await.unwrap();
+            assert_eq!(reply, RequestNameReply::PrimaryOwner, "the fake owns {name}");
+            service
+        });
         self.services.push(service.clone());
         service
     }
@@ -204,8 +227,8 @@ impl Silent {
     }
 }
 
-/// The settings the tests give: `deadline`, the autostart folder `autostart_dir`, and the
-/// shortcuts' default names and the tray's default icons.
+/// The settings the tests give: `deadline`, the autostart folder `autostart_dir`, Eileen's
+/// arguments at sign-in, and the shortcuts' default names and the tray's default icons.
 pub(super) fn settings(deadline: Deadline, autostart_dir: Option<PathBuf>) -> LinuxShellSettings {
     LinuxShellSettings {
         notifier: NotifierSettings {
@@ -215,6 +238,7 @@ pub(super) fn settings(deadline: Deadline, autostart_dir: Option<PathBuf>) -> Li
         autostart_dir,
         autostart_id: "eileen".to_owned(),
         program: PathBuf::from(PROGRAM),
+        arguments: SIGN_IN_ARGUMENTS.iter().copied().map(str::to_owned).collect(),
         deadline,
         shortcut_names: ShortcutNames::default(),
         tray: TraySettings::default(),
@@ -560,7 +584,8 @@ fn run_at_sign_in_writes_and_removes_the_entry_in_the_settings_folder() {
     let shell = LinuxShell::new(bridge, settings(DEFAULT_DEADLINE, Some(folder.clone())));
     shell.set_run_at_sign_in(true).unwrap();
     let entry = fs::read_to_string(folder.join("eileen.desktop")).unwrap();
-    assert!(entry.contains(&format!("\nExec=\"{PROGRAM}\"\n")), "the settings' program: {entry}");
+    let exec = format!("\nExec=\"{PROGRAM}\" \"run\"\n");
+    assert!(entry.contains(&exec), "the settings' program and arguments: {entry}");
     shell.set_run_at_sign_in(false).unwrap();
     assert!(!folder.join("eileen.desktop").exists(), "removed");
 }

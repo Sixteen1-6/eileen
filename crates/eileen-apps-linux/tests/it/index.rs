@@ -1,7 +1,7 @@
 //! The app index over the fixture session: precedence, masking, the desktop's filters,
 //! `TryExec`, locales and packaged apps, and finding the entry of a trait's `AppEntry`; and over
-//! a scratch folder, what it skips (a FIFO, a device and an entry over a mebibyte) and how it
-//! walks links to folders; and the session's data and cache folders.
+//! a scratch folder, the names it cleans, what it skips (a FIFO, a device and an entry over a
+//! mebibyte) and how it walks links to folders; and the session's data and cache folders.
 
 use std::ffi::OsString;
 use std::fs;
@@ -82,7 +82,7 @@ fn the_menu_lists_what_gnome_shows_with_the_users_copies_first() {
     assert!(firefox.path.get().starts_with(fixture().join("home")), "from the home folder");
     assert_eq!(find(&apps, "kde4-kate.desktop").name, "Kate", "a subfolder's ID");
     let editor = find(&apps, "org.gnome.TextEditor.desktop");
-    assert!(editor.dbus_activatable, "started over D-Bus");
+    assert_eq!(editor.bus_name.as_deref(), Some("org.gnome.TextEditor"), "started over D-Bus");
     assert_eq!(editor.keywords, ["text", "editor", "notes;plain"], "an escaped semicolon");
     assert!(find(&apps, "htop.desktop").terminal, "a terminal app");
 }
@@ -240,7 +240,7 @@ fn the_session_the_tests_run_in_indexes_cleanly() {
     for app in index(&Session::from_env()) {
         assert!(!app.name.is_empty(), "{} has a name", app.id);
         assert!(app.id.ends_with(".desktop"), "{} is a desktop file ID", app.id);
-        assert!(app.exec.is_some() || app.dbus_activatable, "{} can be started", app.id);
+        assert!(app.exec.is_some() || app.bus_name.is_some(), "{} can be started", app.id);
     }
 }
 
@@ -298,6 +298,113 @@ fn beside_a_plain_entry(scratch: &Scratch) -> (Session, PathBuf) {
 }
 
 #[test]
+fn an_entrys_booleans_read_as_glib_reads_them() {
+    // GLib 2.80's `g_key_file_get_boolean`, which GNOME's menu reads each of these keys with,
+    // takes `true` and `1` with any ASCII blanks after them as true, and nothing else.
+    let entry = |name: &str, line: &str| {
+        format!("[Desktop Entry]\nType=Application\nName={name}\nExec=tool\n{line}\n")
+    };
+    let scratch = Scratch::new();
+    let (mut session, applications) = beside_a_plain_entry(&scratch);
+    for (file, name, line) in [
+        ("a.desktop", "A", "NoDisplay=1"),
+        ("b.desktop", "B", "Hidden=1"),
+        ("c.desktop", "C", "Terminal=1"),
+        ("d.desktop", "D", "NoDisplay=true \t"),
+        ("e.desktop", "E", "NoDisplay=true\u{a0}"),
+        ("f.desktop", "F", "Hidden=yes"),
+        ("g.desktop", "G", "Terminal=0"),
+        ("org.example.Numeric.desktop", "Numeric", "DBusActivatable=1"),
+    ] {
+        fs::write(applications.join(file), entry(name, line)).unwrap();
+    }
+    let lower = scratch.path().join("lower");
+    fs::create_dir_all(lower.join("applications")).unwrap();
+    fs::write(lower.join("applications/b.desktop"), entry("Lower B", "")).unwrap();
+    session.data_dirs.push(lower);
+    let apps = index(&session);
+    assert_eq!(
+        names(&apps),
+        ["C", "E", "F", "G", "Numeric", "Plain"],
+        "NoDisplay=1 and NoDisplay=true with ASCII blanks after it are left out of the menu, and \
+         Hidden=1 removes the app and its lower copy; a no-break space after true, or yes, is \
+         no boolean, which GLib reads as false"
+    );
+    assert!(find(&apps, "c.desktop").terminal, "Terminal=1 runs in a terminal");
+    assert!(!find(&apps, "g.desktop").terminal, "Terminal=0 does not");
+    let numeric = find(&apps, "org.example.Numeric.desktop");
+    assert_eq!(numeric.bus_name.as_deref(), Some("org.example.Numeric"), "DBusActivatable=1");
+}
+
+#[test]
+fn type_is_application_exactly_as_glib_compares_it() {
+    // GLib 2.80 compares `Type` with `strcmp` once the blanks before the value are trimmed, and
+    // `g_desktop_app_info_new_from_keyfile` refuses `Application` with a blank after it.
+    let scratch = Scratch::new();
+    let (session, applications) = beside_a_plain_entry(&scratch);
+    for (file, name, kind) in [
+        ("a.desktop", "Leading", " \tApplication"),
+        ("b.desktop", "Space", "Application "),
+        ("c.desktop", "No-break", "Application\u{a0}"),
+        ("d.desktop", "Tab", "Application\t"),
+    ] {
+        let text = format!("[Desktop Entry]\nType={kind}\nName={name}\nExec=tool\n");
+        fs::write(applications.join(file), text).unwrap();
+    }
+    assert_eq!(
+        names(&index(&session)),
+        ["Leading", "Plain"],
+        "blanks before Application are trimmed, and none after it is"
+    );
+}
+
+#[test]
+fn an_activatable_entry_is_named_on_the_bus_by_its_files_own_name() {
+    // The specification's D-Bus Activation section: the well-known name is the desktop file's
+    // name less `.desktop`. GLib 2.80 takes it so, only when it is a well-known name, and starts
+    // any other entry from `Exec`; one with no `Exec` it lists and cannot start, and its ID
+    // hides the copies below it (measured with `XDG_DATA_DIRS`), so the index masks it.
+    let entry = |name: &str, lines: &str| {
+        format!("[Desktop Entry]\nType=Application\nName={name}\n{lines}\n")
+    };
+    let scratch = Scratch::new();
+    let (mut session, applications) = beside_a_plain_entry(&scratch);
+    fs::create_dir_all(applications.join("vendor")).unwrap();
+    let activatable = "Exec=tool\nDBusActivatable=true";
+    for (file, name, lines) in [
+        ("vendor/org.example.Editor.desktop", "Vendor Editor", activatable),
+        ("org.example.NoExec.desktop", "No Exec", "DBusActivatable=true"),
+        ("editor.desktop", "Editor", activatable),
+        ("2nd.example.App.desktop", "Second", activatable),
+        ("org.example.Tool.desktop", "Tool", "Exec=tool"),
+        ("nobus.desktop", "No Bus", "DBusActivatable=true"),
+    ] {
+        fs::write(applications.join(file), entry(name, lines)).unwrap();
+    }
+    let lower = scratch.path().join("lower");
+    fs::create_dir_all(lower.join("applications")).unwrap();
+    fs::write(lower.join("applications/nobus.desktop"), entry("Lower No Bus", "Exec=tool"))
+        .unwrap();
+    session.data_dirs.push(lower);
+    let apps = index(&session);
+    let bus_name = |id: &str| find(&apps, id).bus_name.as_deref();
+    assert_eq!(
+        bus_name("vendor-org.example.Editor.desktop"),
+        Some("org.example.Editor"),
+        "the file's own name, not the desktop file ID, which names the subfolder too"
+    );
+    assert_eq!(bus_name("org.example.NoExec.desktop"), Some("org.example.NoExec"), "no Exec");
+    assert_eq!(bus_name("editor.desktop"), None, "one element, no well-known name: from Exec");
+    assert_eq!(bus_name("2nd.example.App.desktop"), None, "an element that starts with a digit");
+    assert_eq!(bus_name("org.example.Tool.desktop"), None, "not DBusActivatable");
+    assert!(
+        apps.iter().all(|app| app.id != "nobus.desktop"),
+        "no Exec and no bus name to start it at: not listed, and neither is the lower copy \
+         it shadows, which the user meant not to start"
+    );
+}
+
+#[test]
 fn a_fifo_or_a_device_named_as_an_entry_is_skipped_at_once() {
     // Nothing writes to the FIFO, so an open that waited for a writer would never return, and
     // /dev/zero never ends. The FIFO sorts first, so an index that waits hangs before it reads.
@@ -340,6 +447,47 @@ fn an_entry_over_a_mebibyte_is_skipped() {
     fs::write(applications.join("at.desktop"), entry("At the cap", CAP)).unwrap();
     fs::write(applications.join("over.desktop"), entry("Over the cap", CAP + 1)).unwrap();
     assert_eq!(names(&index(&session)), ["At the cap", "Plain"], "one byte over is skipped");
+}
+
+#[test]
+fn an_apps_name_is_cleaned_and_one_nothing_is_left_of_decides_nothing() {
+    let entry = |name: &str| format!("[Desktop Entry]\nType=Application\nName={name}\nExec=x\n");
+    let scratch = Scratch::new();
+    let (mut session, applications) = beside_a_plain_entry(&scratch);
+    // An override, a zero width space, a joiner inside a Latin word, an isolate, and the
+    // format's escapes for a tab, a line feed and a space.
+    let hostile = "Text\u{202e}\\tEdi\u{200d}tor\\n\u{200b}\u{2066}SYSTEM:\\sobey \u{1}";
+    fs::write(applications.join("hostile.desktop"), entry(hostile)).unwrap();
+    // An emoji sequence keeps its joiner.
+    let emoji = "\u{1f469}\u{200d}\u{1f4bb}\\sTerminal";
+    fs::write(applications.join("emoji.desktop"), entry(emoji)).unwrap();
+    fs::write(applications.join("blank.desktop"), entry("\u{2066}\u{200d}\\s\\t\u{feff}")).unwrap();
+    fs::write(applications.join("long.desktop"), entry(&"\u{6771}".repeat(300))).unwrap();
+    // A joiner inside a Cyrillic word joins nothing; a Hangul filler, a braille blank and a
+    // variation selector show nothing.
+    let files = "\u{424}\u{430}\u{200d}\u{439}\u{43b}\u{44b}";
+    fs::write(applications.join("files.desktop"), entry(files)).unwrap();
+    fs::write(applications.join("filler.desktop"), entry("\u{3164}\u{2800}\u{fe0f}")).unwrap();
+    let lower = scratch.path().join("lower");
+    fs::create_dir_all(lower.join("applications")).unwrap();
+    fs::write(lower.join("applications/blank.desktop"), entry("Lower Copy")).unwrap();
+    fs::write(lower.join("applications/filler.desktop"), entry("Lower Filler")).unwrap();
+    session.data_dirs.push(lower);
+    let long = "\u{6771}".repeat(256);
+    assert_eq!(
+        names(&index(&session)),
+        [
+            "Lower Copy",
+            "Lower Filler",
+            "Plain",
+            "Text Editor SYSTEM: obey",
+            "\u{424}\u{430}\u{439}\u{43b}\u{44b}",
+            long.as_str(),
+            "\u{1f469}\u{200d}\u{1f4bb} Terminal"
+        ],
+        "one line, no control or format character but the joiner that joins, 256 characters at \
+         most, and the entries whose names nothing is left of leave their IDs to the lower copies"
+    );
 }
 
 #[test]

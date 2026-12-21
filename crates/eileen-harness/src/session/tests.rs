@@ -27,7 +27,7 @@ use crate::HarnessConfig;
 const ROOT: &str = if cfg!(windows) { "C:" } else { "" };
 
 /// `path`, which starts with a slash, made absolute on this OS.
-fn abs(path: &str) -> String {
+pub(super) fn abs(path: &str) -> String {
     format!("{ROOT}{path}")
 }
 
@@ -35,7 +35,7 @@ const HOOK_TOKEN: &str = "hook-token-c0ffee-0123456789";
 const SHIM_TOKEN: &str = "shim-token-decaf-9876543210";
 
 /// The variables Eileen sets in every session, whatever the user's environment held.
-pub(super) const SESSION_VARS: [&str; 11] = [
+pub(super) const SESSION_VARS: [&str; 12] = [
     "ENABLE_CLAUDEAI_MCP_SERVERS",
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
     "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING",
@@ -45,6 +45,7 @@ pub(super) const SESSION_VARS: [&str; 11] = [
     "EILEEN_SESSION_ID",
     "EILEEN_HOOK_TOKEN",
     "EILEEN_SHIM_TOKEN",
+    "EILEEN_CORE_PID",
     "MCP_TOOL_TIMEOUT",
     "TRACEPARENT",
 ];
@@ -88,7 +89,7 @@ fn base_spec(session: WorkerSessionId, kind: JobKind, toolsets: Vec<Toolset>) ->
             token: SessionToken::new(HOOK_TOKEN.to_owned()),
         },
         shim: ShimEndpoint {
-            pipe: format!(r"\\.\pipe\eileen-dispatch-{session}"),
+            pipe: format!("eileen-dispatch-{session}"),
             token: SessionToken::new(SHIM_TOKEN.to_owned()),
         },
     }
@@ -141,7 +142,7 @@ pub(super) fn brain() -> SessionSpec {
 /// The approved browser server's command, under the data folder.
 const BROWSER_SERVER: &str = "/data/eileen/mcp/browser/node_modules/.bin/mcp-server";
 
-fn config() -> HarnessConfig {
+pub(super) fn config() -> HarnessConfig {
     let browser = McpServerConfig {
         registry_id: "io.example/browser-mcp".to_owned(),
         package_type: PackageType::Npm,
@@ -242,6 +243,7 @@ pub(super) fn host() -> HostEnv {
         ("NODE_EXTRA_CA_CERTS", "/etc/ssl/extra.pem"),
         ("ENABLE_CLAUDEAI_MCP_SERVERS", "true"),
         ("max_mcp_output_tokens", "5000"),
+        ("eileen_core_pid", "1"),
         ("Claude_Code_Disable_Background_Tasks", "0"),
         ("CLAUDE_AUTO_BACKGROUND_TASKS", "1"),
     ];
@@ -488,6 +490,8 @@ fn a_session_variable_replaces_the_users_in_every_spelling() {
         assert_eq!(spellings, 1, "{var} appears once, whatever case the user's copy had");
     }
     assert_eq!(files.env.get("ENABLE_CLAUDEAI_MCP_SERVERS"), Some("false"), "connectors are off");
+    let pid = std::process::id().to_string();
+    assert_eq!(files.env.get("EILEEN_CORE_PID"), Some(pid.as_str()), "not the user's");
 }
 
 #[test]
@@ -552,6 +556,9 @@ fn no_token_appears_in_either_file_or_the_command_line() {
         assert_eq!(files.env.get("EILEEN_SHIM_TOKEN"), Some(SHIM_TOKEN), "{kind}: shim token");
         assert!(settings.contains("Bearer $EILEEN_HOOK_TOKEN"), "{kind}: interpolated");
         assert!(mcp.contains("${EILEEN_SHIM_TOKEN}"), "{kind}: interpolated by the CLI");
+        let core = std::process::id().to_string();
+        assert_eq!(files.env.get("EILEEN_CORE_PID"), Some(core.as_str()), "{kind}: this process");
+        assert!(mcp.contains("${EILEEN_CORE_PID}"), "{kind}: interpolated by the CLI");
         let debug = format!("{files:?}");
         assert!(!debug.contains(HOOK_TOKEN) && !debug.contains(SHIM_TOKEN), "{kind}: Debug");
     }
@@ -786,4 +793,5 @@ fn the_denylist_matches_any_case_and_spares_the_pass_through_list() {
     }
 }
 
+mod grounds;
 mod off_switches;

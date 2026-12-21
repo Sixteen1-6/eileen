@@ -8,12 +8,13 @@ expression: portable_json(&files.mcp_config)
       "alwaysLoad": true,
       "args": [
         "--pipe",
-        "\\\\.\\pipe\\eileen-dispatch-ws_01M3250V000000000000000003",
+        "eileen-dispatch-ws_01M3250V000000000000000003",
         "--role",
         "brain"
       ],
       "command": "/opt/eileen/eileen-shim",
       "env": {
+        "EILEEN_CORE_PID": "${EILEEN_CORE_PID}",
         "EILEEN_SHIM_TOKEN": "${EILEEN_SHIM_TOKEN}"
       },
       "type": "stdio"

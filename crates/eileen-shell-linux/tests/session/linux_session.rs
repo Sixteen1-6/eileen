@@ -1,10 +1,13 @@
 //! The shell crate on the session's real services: `ShellHost` through `LinuxShell`, the
-//! conformance suites of `ShellHost`, `SystemMemory` and `MachineProbe` (`conformance`), the
-//! clients behind `LinuxShell` where the trait does not show what they did, and `MachineProbe`
-//! through `LinuxMachineProbe`. On the system bus: logind, `UPower`
-//! and power-profiles-daemon; on the session bus: the notification server and the Inhibit portal.
-//! What the tests share: the shell they test, a runtime of the test's own with a connection to the
-//! system bus, to see what logind did, and a guard that sets the power profile back.
+//! conformance suites of `ShellHost`, `SystemMemory`, `MachineProbe` and `PathProbe`
+//! (`conformance`), the clients behind `LinuxShell` where the trait does not show what they did,
+//! and `MachineProbe` through `LinuxMachineProbe`. On the system bus: logind, `UPower` and
+//! power-profiles-daemon; on the session bus: the notification server and the Inhibit portal;
+//! and the session's autostart folder, where the conformance stage puts back the entry it found.
+//! Beside the crate, the core's sockets in the user's runtime folders (`runtime_dir`), whose
+//! helpers are this binary run again through `eileen-supervisor`.
+//! What the other tests share: the shell they test, a runtime of the test's own with a connection
+//! to the system bus, to see what logind did, and a guard that sets the power profile back.
 //!
 //! - A test of the shell makes its own bridge with `Bridge::start()`, as the core makes one, and
 //!   a test of a client gives it connections of the test's own. The profile runs the tests one at
@@ -24,7 +27,8 @@ use std::path::PathBuf;
 
 use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE, system_bus};
 use eileen_shell_linux::{
-    LinuxShell, LinuxShellSettings, NotifierSettings, ShortcutNames, TraySettings,
+    LinuxShell, LinuxShellSettings, NotifierSettings, SIGN_IN_ARGUMENTS, ShortcutNames,
+    TraySettings,
 };
 use zbus::{OwnedVariant, Variant};
 
@@ -34,6 +38,7 @@ mod lock;
 mod machine;
 mod notifications;
 mod power;
+mod runtime_dir;
 mod toast;
 
 /// logind's name, its manager's object and the manager's interface.
@@ -158,6 +163,7 @@ fn settings() -> LinuxShellSettings {
         autostart_dir: None,
         autostart_id: "eileen".to_owned(),
         program: PathBuf::from("/usr/bin/eileen"),
+        arguments: SIGN_IN_ARGUMENTS.iter().copied().map(str::to_owned).collect(),
         deadline: DEFAULT_DEADLINE,
         shortcut_names: ShortcutNames::default(),
         tray: TraySettings::default(),

@@ -16,8 +16,9 @@
 //! # Which are valid
 //!
 //! A thumbnail is valid while its text (the `png` submodule) says it was made from the file as
-//! the file is now, as `GLib`'s check has it: `Thumb::URI` is the file's URI and `Thumb::MTime`
-//! its modification time in whole seconds, both required, and `Thumb::Size`, when there, its
+//! the file is now: `Thumb::URI` is the file's URI and `Thumb::MTime`
+//! its modification time in whole seconds or, for tumbler, seconds with six fractional digits.
+//! Both are required. `Thumb::Size`, when there, must match its
 //! size in bytes; each time a key appears it must agree. One that is stale, missing, not a file,
 //! over 8 MiB, broken, or wider or taller than 1024 pixels is passed over for the next size, and
 //! when no size holds a valid one there is none. A file the user cannot read, or that is gone,
@@ -123,6 +124,8 @@ struct Original {
     uri: String,
     /// `Thumb::MTime`, in decimal.
     mtime: String,
+    /// Tumbler uses GIO's modification time in seconds and microseconds.
+    tumbler_mtime: String,
     /// `Thumb::Size`, in decimal.
     size: String,
 }
@@ -132,7 +135,9 @@ impl Original {
     fn of(path: &str, uri: String) -> Option<Self> {
         rustix::fs::access(path, Access::READ_OK).ok()?;
         let meta = fs::metadata(path).ok()?;
-        Some(Self { uri, mtime: meta.mtime().to_string(), size: meta.size().to_string() })
+        let mtime = meta.mtime().to_string();
+        let tumbler_mtime = format!("{mtime}.{:06}", meta.mtime_nsec() / 1_000);
+        Some(Self { uri, mtime, tumbler_mtime, size: meta.size().to_string() })
     }
 
     /// Whether `file` is a PNG file whose text says it was made from this file as it is now:
@@ -151,6 +156,9 @@ impl Original {
                 }
                 b"Thumb::MTime" => {
                     mtime = true;
+                    if text.text == self.tumbler_mtime.as_bytes() {
+                        continue;
+                    }
                     &self.mtime
                 }
                 b"Thumb::Size" => &self.size,

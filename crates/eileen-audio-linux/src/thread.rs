@@ -70,12 +70,13 @@ impl ThreadId {
 pub enum Scheduling {
     /// `SCHED_OTHER` (0), every thread's default: by nice level.
     Other,
-    /// `SCHED_FIFO` (1).
+    /// `SCHED_FIFO` (1), which `RealtimeKit` grants when rtkit-daemon runs with
+    /// `--scheduling-policy=FIFO`.
     Fifo {
         /// Its real-time priority, from 1 to 99.
         priority: u32,
     },
-    /// `SCHED_RR` (2), which `RealtimeKit` grants.
+    /// `SCHED_RR` (2), which `RealtimeKit` grants by default.
     RoundRobin {
         /// Its real-time priority, from 1 to 99.
         priority: u32,
