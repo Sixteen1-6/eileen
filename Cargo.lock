@@ -864,6 +864,7 @@ dependencies = [
  "allocation-counter",
  "cpal",
  "eileen-audio",
+ "eileen-audio-win",
  "eileen-contracts",
  "eileen-rt",
  "eileen-stdx",
@@ -898,6 +899,7 @@ name = "eileen-audio-win"
 version = "0.0.0"
 dependencies = [
  "eileen-platform",
+ "windows",
 ]
 
 [[package]]
@@ -926,11 +928,14 @@ dependencies = [
  "eileen-rt",
  "eileen-runtime",
  "eileen-scenarios",
+ "eileen-shell-mac",
  "eileen-shell-win",
  "eileen-skills",
  "eileen-stdx",
  "eileen-supervisor",
  "eileen-trace",
+ "rustix",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -1243,6 +1248,8 @@ dependencies = [
  "eileen-contracts",
  "eileen-platform",
  "eileen-stdx",
+ "eileen-supervisor",
+ "tokio",
 ]
 
 [[package]]

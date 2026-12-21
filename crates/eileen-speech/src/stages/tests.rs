@@ -2,6 +2,10 @@
 //! hears any window with non-zero samples after the first, and the replies read back with the
 //! core's codec.
 
+use std::cell::{Cell, RefCell};
+use std::pin::pin;
+use std::rc::Rc;
+use std::task::{Context, Waker};
 use std::time::Duration;
 
 use eileen_contracts::ids::{SpeakId, TraceCtx, TurnId};
@@ -11,16 +15,27 @@ use eileen_contracts::speech::{
 };
 
 use super::{Engines, Listening, MAX_SOURCES};
-use crate::listen::{Heard, MintTurn, Recognizer, VoiceActivity};
+use crate::lane::{Bell, Unfit};
+use crate::listen::{Final, Heard, MintTurn, Partial, Recognizer, VoiceActivity};
 use crate::pipe::{AudioIn, Replies, Stages};
 use crate::turn::{Ballot, TurnDetector, Vote};
 
+mod deaf;
+
 /// Speech wherever a window has sound after its first sample, which holds the window's number.
-struct Loud;
+/// It claims the failures the test gives its source.
+#[derive(Default)]
+struct Loud {
+    failures: Rc<Cell<u32>>,
+}
 
 impl VoiceActivity for Loud {
     fn speech_probability(&mut self, window: &[i16; AUDIO_FRAME_SAMPLES]) -> f32 {
         if window[1] == 0 { 0.0 } else { 0.9 }
+    }
+
+    fn failures(&self) -> u32 {
+        self.failures.get()
     }
 
     fn reset(&mut self) {}
@@ -47,12 +62,12 @@ impl Recognizer for Go {
 
     fn settle(&mut self) {}
 
-    fn partial(&self) -> (&str, bool) {
-        (&self.text, false)
+    fn partial(&mut self) -> Partial {
+        Partial { text: self.text.clone(), stable: false, current: true }
     }
 
-    fn finish(&mut self) -> Heard {
-        Heard { text: std::mem::take(&mut self.text), confidence_pct: 90 }
+    fn finish(&mut self) -> Final {
+        Final::Ready(Heard { text: std::mem::take(&mut self.text), confidence_pct: 90 })
     }
 
     fn reset(&mut self) {
@@ -68,10 +83,14 @@ impl Recognizer for Go {
     }
 }
 
-/// Opens [`Loud`] and [`Go`] streams and keeps the sources it opened them for.
+/// Opens [`Loud`] and [`Go`] streams and keeps the sources it opened them for, with the count of
+/// failures each claims.
 #[derive(Default)]
 struct Fakes {
     opened: Vec<u16>,
+    failures: Vec<Rc<Cell<u32>>>,
+    bell: Bell,
+    unfit: RefCell<Option<Unfit>>,
 }
 
 impl Engines for Fakes {
@@ -80,7 +99,17 @@ impl Engines for Fakes {
 
     fn streams(&mut self, source: u16) -> (Loud, Go) {
         self.opened.push(source);
-        (Loud, Go::default())
+        let loud = Loud::default();
+        self.failures.push(Rc::clone(&loud.failures));
+        (loud, Go::default())
+    }
+
+    fn ready(&self) -> impl Future<Output = ()> {
+        self.bell.rung()
+    }
+
+    fn fit(&self) -> Result<(), Unfit> {
+        self.unfit.borrow().clone().map_or(Ok(()), Err)
     }
 }
 
@@ -285,4 +314,33 @@ fn a_command_is_taken_and_answered_with_nothing_until_synthesis_lands() {
     let mut out = Vec::new();
     run.stages.command(frame, &mut Replies::stamped(0, &mut out));
     assert!(out.is_empty(), "replied {out:?}");
+}
+
+#[test]
+fn a_source_whose_voice_activity_fails_for_a_second_makes_the_stages_unfit() {
+    let mut run = Run::new();
+    assert_eq!(run.stages.fit(), Ok(()), "before any source");
+    run.hear(0, 1, false);
+    run.hear(3, 1, false);
+    run.stages.engines.failures[1].set(29);
+    assert_eq!(run.stages.fit(), Ok(()));
+    // One deaf source is enough, whatever the others hear.
+    run.stages.engines.failures[1].set(30);
+    let why = "it could not score 30 windows in a row".to_owned();
+    assert_eq!(run.stages.fit(), Err(Unfit::Failing { engine: "voice activity", why }));
+    run.stages.engines.failures[1].set(0);
+    assert_eq!(run.stages.fit(), Ok(()));
+}
+
+#[test]
+fn the_recognizers_thread_is_heard_through_the_stages() {
+    let run = Run::new();
+    let ready =
+        || pin!(run.stages.ready()).poll(&mut Context::from_waker(Waker::noop())).is_ready();
+    assert!(!ready());
+    run.stages.engines.bell.ring();
+    assert!(ready());
+    let stuck = Unfit::Stuck { engine: "the recognizer" };
+    *run.stages.engines.unfit.borrow_mut() = Some(stuck.clone());
+    assert_eq!(run.stages.fit(), Err(stuck));
 }
