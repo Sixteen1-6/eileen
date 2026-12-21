@@ -20,6 +20,7 @@ use std::collections::btree_map::Entry;
 use eileen_contracts::ids::{TraceCtx, TurnId};
 use eileen_contracts::speech::{SpeechCommandFrame, SpeechEventFrame, VoiceEvent};
 
+use crate::lane::Unfit;
 use crate::listen::{Listener, MintTurn, Recognizer, VoiceActivity};
 use crate::pipe::{AudioIn, Replies, Stages};
 use crate::turn::TurnDetector;
@@ -28,8 +29,8 @@ use crate::turn::TurnDetector;
 /// 2.14). A source keeps its place for the connection.
 pub(crate) const MAX_SOURCES: usize = 8;
 
-/// Opens the engines' streams for each source. The models load before the connection opens
-/// (section 6.6), so opening a stream on them cannot fail.
+/// Opens the engines' streams for each source, and speaks for the threads behind them. The models
+/// load before the connection opens (section 6.6), so opening a stream on them cannot fail.
 pub(crate) trait Engines {
     /// Voice activity for one source.
     type Vad: VoiceActivity;
@@ -37,6 +38,11 @@ pub(crate) trait Engines {
     type Asr: Recognizer;
     /// Fresh streams for a source heard for the first time.
     fn streams(&mut self, source: u16) -> (Self::Vad, Self::Asr);
+    /// Waits until a recognizer has new words, as [`Stages::ready`] does: its thread's
+    /// [`Bell`](crate::lane::Bell).
+    fn ready(&self) -> impl Future<Output = ()>;
+    /// Whether the recognizers' thread still works, as [`Stages::fit`] asks.
+    fn fit(&self) -> Result<(), Unfit>;
 }
 
 /// Listening on every source the core sends.
@@ -92,6 +98,20 @@ where
 
     fn open_turn(&self) -> Option<TurnId> {
         self.listeners.values().find_map(Listener::open_turn)
+    }
+
+    fn ready(&self) -> impl Future<Output = ()> {
+        self.engines.ready()
+    }
+
+    /// Nothing waits here yet: words that come between two frames go out with the next.
+    fn pump(&mut self, _replies: &mut Replies<'_>) -> Result<(), Unfit> {
+        Ok(())
+    }
+
+    fn fit(&self) -> Result<(), Unfit> {
+        self.listeners.values().try_for_each(Listener::fit)?;
+        self.engines.fit()
     }
 }
 

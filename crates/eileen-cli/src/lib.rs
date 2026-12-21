@@ -2,17 +2,19 @@
 //! the components through each crate's `component(cfg)`, and the command line that passes each
 //! subcommand to the crate that implements it. WP0's stub wires the components whose crates
 //! exist (harness or responder, audio, learning, shell) and every subcommand, each saying it is
-//! not built yet; WP2 adds the speech, sidecar and HUD clients and owns it from then on.
+//! not built yet; WP2 adds the other sidecars' and the HUD's clients and owns it from then on.
 //!
 //! # Owns
 //!
 //! - [`Cli`] and [`Command`]: every subcommand of section 3.5, passed to the owning crate's
 //!   `cli` module by [`run`].
 //! - [`wiring`]: the core's configuration and ports, the components `eileen run` starts, what
-//!   the runtime's servers need from the platform, and the harness's `SessionEndpoints` over
+//!   the runtime's servers need from the platform, the audio component's `SpeechTransport` over
+//!   the runtime's speech connections, and the harness's `SessionEndpoints` over
 //!   the runtime's session registry with the run-wide folders, with `--replay-models` swapping
-//!   the harness for `eileen_replay::responder`.
-//! - `--console`, `eileen about`'s credits and the framework of `setup` and `doctor` (WP2).
+//!   the harness for `eileen_replay::responder`; and the test routes of `eileen run`
+//!   ([`wiring::routes`]).
+//! - `eileen about`'s credits and the framework of `setup` and `doctor` (WP2).
 //!
 //! # Does not own
 //!
@@ -26,6 +28,12 @@
 //!   not built yet (integration test
 //!   `it::commands::every_command_of_section_3_5_says_not_built_yet`); `eileen --version` runs
 //!   (`it::process::eileen_version_runs`).
+//! - A test's part stands in for a real one only when this run's command line names it, never
+//!   for a setting or a variable, and each one in use is in the log
+//!   (`wiring::routes::tests::a_run_without_the_flags_opens_no_route_and_logs_none`,
+//!   `wiring::routes::tests::each_flag_opens_its_route_and_is_named_in_the_log`,
+//!   `it::commands::a_stub_needs_a_data_folder_of_its_own_and_scripted_words_a_recording`,
+//!   `it::process::a_stub_is_refused_in_the_data_folder_of_a_normal_run`).
 //! - The shipped `eileen` binary links no ONNX Runtime and no app automation (section 3.1's
 //!   table keeps `eileen-speech` and `eileen-apps` out of this crate's row; check 15 keeps `ort`
 //!   in their Windows target tables).
@@ -34,8 +42,8 @@
 //!
 //! - Nothing calls it: it is the binary.
 //! - May depend on every crate that makes up the core process (section 3.1's table), with
-//!   `eileen-shell-win` under the Windows target table and `eileen-shell-linux` under the Linux
-//!   one.
+//!   `eileen-shell-win` under the Windows target table, `eileen-shell-mac` under the Apple
+//!   silicon one and `eileen-shell-linux` under the Linux one.
 //! - Must not depend on `eileen-speech`, `eileen-desktop`, `eileen-apps` or `eileen-hud`, which
 //!   run as their own processes, on the development-only `eileen-sim`, `eileen-e2e` and
 //!   `eileen-stub-harness`, or on rmcp except through `eileen-mcp`, nor know vendor CLI flags
@@ -46,20 +54,26 @@
 //!
 //! - Fast command: `cargo xtask test -p eileen-cli`.
 //! - Layers: every command form parsed and dispatched in-process, and the binary run through
-//!   the supervisor.
+//!   the supervisor, slice S1's conversation included (`it::run::e2e`). That one needs
+//!   `eileen-speech` and `eileen-stub-harness` beside `eileen`, which `cargo xtask test -p
+//!   eileen-cli -p eileen-speech -p eileen-stub-harness e2e` builds first.
 //! - A bug here starts as a subcommand that reaches the wrong crate, or a component not wired.
 //!
 //! # Traps
 //!
 //! - `eileen voice ...` passes its arguments through to `eileen-speech.exe voice` unparsed,
 //!   which parses them itself.
+//! - `--stub-harness` needs `eileen-stub-harness` beside `eileen`: an installed Eileen has none.
 //!
 //! # Logs and tracing
 //!
 //! - `eileen_runtime::cli::run` starts tracing for the core process before it calls
 //!   [`wiring::wire`], so the wiring's own lines are written: `local_time.unread`,
-//!   `harness.unset` (no shim or no `claude` found, so sessions refuse to start) and
-//!   `paths.partial` (run-wide folders it could not read, by variable name and count).
+//!   `harness.unset` (no shim or no `claude` found, so sessions refuse to start),
+//!   `speech.unserved` (this OS has no pipes for Eileen, so the run has no speech),
+//!   `paths.partial` (run-wide folders it could not read, by variable name and count) and
+//!   `test.route` (a flag put a test's part in place of a real one; with `error`, a session's
+//!   script could not be written).
 //!
 //! # Do not change without a decision record
 //!

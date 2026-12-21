@@ -4,14 +4,9 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use eileen_contracts::ids::SessionId;
 use eileen_platform::FakePathProbe;
-use eileen_stdx::clock::{Clock, SystemClock};
-use eileen_supervisor::ipc::Jobs;
-use eileen_trace::Redactor;
 
 use super::{NoOrigins, ServerParts};
-use crate::cli::Root;
 
 /// The parts of a run, with an owner's pipe of the test's own.
 fn parts(owner_pipe: &str) -> ServerParts {
@@ -22,30 +17,20 @@ fn parts(owner_pipe: &str) -> ServerParts {
     }
 }
 
-fn with_root<T>(session: SessionId, use_root: impl FnOnce(&Root<'_>) -> T) -> T {
-    let redactor = Arc::new(Redactor::new());
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
-    let jobs = Jobs::new();
-    let root = Root {
-        data_dir: Path::new("data"),
-        session,
-        redactor: &redactor,
-        clock: &clock,
-        jobs: &jobs,
-    };
-    use_root(&root)
-}
-
 #[test]
 fn the_shim_is_the_executable_beside_eileen() {
     let exe = Path::new("install").join(format!("eileen{}", std::env::consts::EXE_SUFFIX));
     let shim = Path::new("install").join(format!("eileen-shim{}", std::env::consts::EXE_SUFFIX));
-    assert_eq!(super::shim_beside(&exe.to_string_lossy()), shim.to_string_lossy());
+    assert_eq!(super::beside(&exe.to_string_lossy(), super::SHIM), shim.to_string_lossy());
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
 #[tokio::test]
 async fn an_os_with_no_pipes_serves_the_hooks_and_no_dispatcher() {
+    use eileen_contracts::ids::SessionId;
+
+    use crate::cli::run::tests::with_root;
+
     let made = with_root(SessionId::from_parts(1_790_000_000_000, 7), |root| {
         super::servers(root, parts("eileen-test-owner"))
     })
@@ -70,9 +55,11 @@ mod os {
     use tokio::io::AsyncReadExt as _;
     use tokio::time::timeout;
 
-    use super::{parts, with_root};
+    use super::parts;
     use crate::cli::CliError;
     use crate::cli::run::servers::{make, sessions_pipe};
+    use crate::cli::run::speech::speech;
+    use crate::cli::run::tests::with_root;
     use crate::paths::place::Grounds;
     use crate::sessions::Role;
 
@@ -130,5 +117,12 @@ mod os {
         let again = with_root(other, |root| make(root, parts(&owner)));
         let Err(CliError::Wiring(why)) = again else { panic!("a second owner pipe is refused") };
         assert!(why.starts_with("the owner's dispatcher pipe"), "{why}");
+
+        let speech_of_the_run = || with_root(session, |root| speech(root, None));
+        let _held = speech_of_the_run().unwrap().expect("this OS has pipes");
+        let Err(CliError::Wiring(why)) = speech_of_the_run() else {
+            panic!("a speech pipe whose name is taken is refused")
+        };
+        assert!(why.starts_with("the speech pipe"), "{why}");
     }
 }
