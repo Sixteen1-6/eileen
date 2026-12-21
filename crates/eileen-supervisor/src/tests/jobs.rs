@@ -23,6 +23,23 @@ fn a_key_with_no_registry_is_refused() {
     });
 }
 
+#[test]
+fn the_registry_prints_none_of_its_entries() {
+    let dir = TempDir::new("registry-debug");
+    current_thread().block_on(async {
+        let jobs = crate::ipc::Jobs::new();
+        let spec = crate::ChildSpec {
+            jobs: Some(jobs.clone()),
+            job_key: Some(SPEECH),
+            ..helper("block", &dir.0)
+        };
+        let child = spawn(&spec).unwrap();
+        assert_eq!(jobs.count(SPEECH), 1, "the entry lives with its child");
+        assert_eq!(format!("{jobs:?}"), "Jobs { .. }", "no key and no handle");
+        drop(child);
+    });
+}
+
 #[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn a_dropped_child_leaves_the_registry_and_a_restarted_key_holds_both() {

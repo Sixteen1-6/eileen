@@ -1032,6 +1032,13 @@ Every pull request also meets the rules section 6.1 sets for every package.
   session's shim, which is in no job of the run), the registry `PATH` and the toolchain folders
   of `HostEnv`, the origins the harness reports, and one time limit over all the start's
   final-path reads (each has its own).
+- `wp2/jobs-debug` (fix, after `wp2/supervisor-callers`): the registry of jobs prints as
+  `Jobs { .. }`, none of its entries and without taking its lock. The harness's config and
+  each session's files are about to hold the run's registry (`wp3/session-jobs`), so a
+  derived `Debug` would have printed every other session's id and its job's handle wherever
+  either was printed; a `Child`, which holds its entry, printed them too. `ChildSpec` already
+  printed only whether it held one. Test:
+  `eileen-supervisor::tests::jobs::the_registry_prints_none_of_its_entries`.
 - `wp2/run-brain` (feature, a part of W1 order item 13, after `wp2/run-endpoints` and
   `wp3/model-list`): `eileen run` gives the harness its brain and model names from the same
   `routing` the core runs with, so the two never disagree: `wiring::core_config` makes the

@@ -726,6 +726,14 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   here: the stub answering `initialize` with a model list (its script format is a contract
   type), a trace event for a list that failed when the probe then succeeded, fuzzing
   `read_list` itself, and a pause before asking the CLI again after a failed resolution.
+- `wp3/session-jobs`: `HarnessConfig` gains `jobs`, the run's registry of jobs, which
+  `session_files` puts in `SessionFiles::job` with the session's key (`JobKey::Session`), and the
+  Claude driver starts each session's process with it,
+  so the run's hook server and dispatcher, which check a caller against the registry, take the
+  session's calls and its shim's as the session's own; the entry goes when the process does.
+  `None` (the default) enters nothing, as for the stub drivers and the model probes, which
+  serve no session. The runtime passes the run's registry in `wp2/run-brain`. Test:
+  `eileen-stub-harness::it::worker::a_sessions_process_is_in_the_runs_jobs_under_its_key_while_it_lives`.
 
 ## Surprises
 

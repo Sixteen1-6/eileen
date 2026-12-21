@@ -23,7 +23,8 @@
 //!   before they reach a command line or the file: ASCII letters, digits, `-`, `.`, `_` and
 //!   brackets only, at most [`MAX_MODEL_BYTES`], and never a leading `-`, which the CLI would read
 //!   as a flag rather than the value of `--model`.
-//! - Both probes start the CLI through `eileen_supervisor` in the Claude class with no tools,
+//! - Both probes start the CLI through `eileen_supervisor` in the Claude class, in the run's
+//!   registry of jobs with no key (`HarnessConfig::jobs`), with no tools,
 //!   no MCP server, no settings source and no session persistence, in the brain's environment
 //!   allowlist with vendor memory, file checkpointing and connectors off, read stdout within the
 //!   init deadline, and kill the process there with its stdin still open, then wait up to 10 s
@@ -447,6 +448,9 @@ async fn start_probe(cfg: &HarnessConfig, argv: Vec<String>) -> Result<Started, 
     let spec = ChildSpec {
         env_clear: true,
         cwd: Some(cwd),
+        // In the run's jobs with no key, as section 3.1 has every child of the core: a caller
+        // check then knows it as Eileen's, though as no session's.
+        jobs: cfg.jobs.clone(),
         ..ChildSpec::new("claude.model_probe", &cfg.claude_exe)
             .args(argv)
             .envs(env.vars())
