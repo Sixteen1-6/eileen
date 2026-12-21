@@ -963,6 +963,22 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   BUILD.md 6.12 acceptance 3's mute piece only in reading the mute hotkey's chord, which the
   shell component registers from `ShellConfig::mute_chord`, as the settings and the desktop
   server read it: the default `ctrl+alt+m` gave the same trigger before.
+- `wp10/autostart-run-args` (fix): the XDG autostart entry starts `eileen run`, where it ran
+  Eileen's executable bare, a usage error that exited at every sign-in, since `eileen-cli`'s
+  subcommand is required. `LinuxShellSettings::arguments` carries the entry's arguments,
+  `SIGN_IN_ARGUMENTS` (`run`) for Eileen's own executable, each quoted on its own by the
+  Desktop Entry rules (`Exec="/usr/bin/eileen" "run"`). An argument with `%`, a backslash or
+  a control character is refused, as such a program path already was, and so is one starting
+  with `~`, which systemd's autostart generator expands to the home folder
+  (`eileen-shell-linux::autostart::tests::the_entry_starts_eileen_run`,
+  `eileen-shell-linux::it::autostart::the_program_and_its_arguments_are_quoted_by_the_desktop_entry_rules`,
+  `eileen-shell-linux::it::autostart::programs_arguments_and_ids_autostart_cannot_carry_are_refused`).
+  The `ShellHost` suite's sign-in case checks the `Exec` line's arguments on the private bus's
+  stage and in the desktop lane's session. Findings for other packages gains what command line
+  the sign-in entry runs on each OS (point 38). It advances BUILD.md 6.12 acceptance 2 for
+  `ShellHost`'s sign-in entry, and section 1's first E1 row on Linux, Eileen starting from the
+  sign-in entry, as far as the entry: nothing writes it yet, since no composition root gives
+  `LinuxShell` an autostart folder and `eileen setup` is not built.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2747,6 +2763,27 @@ For WP2, from reading the Linux shell's hotkey chords with the key chord grammar
     spelling that reads back, or refuse a key that is a modifier the chord already holds, add
     `lwin` to that property's words, and add a `win+lwin` seed to `key_chord`'s corpus with the
     fix.
+
+For WP2 and the owner, from the Linux sign-in entry's command line (`wp10/autostart-run-args`):
+
+38. **What command line the sign-in entry runs** (WP2, the owner). BUILD.md names the entry and
+    not its command: section 2.1's rule 8 (an `HKCU\...\Run` entry that `eileen setup` creates
+    on request), section 3.4's `set_run_at_sign_in` ("The `HKCU` Run entry; Linux: the XDG
+    autostart entry under the home folder") and section 4.2's setup step 4. Eileen's executable
+    takes a required subcommand (`crates/eileen-cli/src/lib.rs:91-92`), so an entry that runs it
+    bare is a usage error at every sign-in, and section 3.5's `eileen run` is what starts
+    everything. Since `wp10/autostart-run-args` the Linux entry runs `<program> run`
+    (`Exec="<program>" "run"`, with `eileen_shell_linux::SIGN_IN_ARGUMENTS`), where before it
+    ran the program bare; the composition root gives the program, Eileen's own executable, and
+    the arguments in `LinuxShellSettings`. On Windows `WinShell::set_run_at_sign_in` answers
+    `Unavailable` (`crates/eileen-shell-win/src/lib.rs:139-141`), so there is no Run entry and
+    no command line yet. Asked of WP2: when `eileen-shell-win` writes the Run entry, its value is
+    the executable's quoted path and then `run` (`"<path>\eileen.exe" run`), so that both OSes
+    start the same command. Asked of the owner: a line in section 2.1's rule 8 or section 4.2's
+    step 4 that names that command line (an amendment), and whether `eileen setup` adds
+    `--data-dir` for a data folder that `EILEEN_DATA_DIR` names, since a variable set in a
+    terminal does not reach what the session starts at sign-in, and neither entry carries the
+    flag today.
 
 ## Surprises
 
