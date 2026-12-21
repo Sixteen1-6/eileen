@@ -1150,6 +1150,38 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   did in `wp10/session-runtime-dir-fallback`. It advances BUILD.md 6.12 acceptance 3, mute and
   the tray, with the real core as evidence for point 34's `follow_hud` route; `eileen run`
   shows the mute on the tray only once #457 sets `follow_hud`.
+- `wp10/session-run-start-stop` (feature, built on `wp10/shell-mute-through-core`, above):
+  `eileen run` started with the Linux shell and the runtime's servers, and stopped at SIGINT. A
+  helper, the test binary run again through `eileen-supervisor`'s `spawn` from an environment of
+  the test's own, calls `eileen_runtime::cli::run` with the Linux arm of `eileen-cli`'s wiring
+  as the amendment #457 composes it at 8edb4530 (`LinuxPlatform::start` first, the servers on
+  its path probe, the shell component on its bridge with `follow_hud`), the core on the stand-in
+  ports of `tests/common/core_ports.rs` (`tests/common/eileen_run.rs`, which both test binaries
+  include). On the private bus with a runtime folder of the test's own
+  (`eileen-shell-linux::it::run_stop::eileen_run_with_the_linux_shell_stops_at_sigint_and_leaves_nothing`),
+  and in the desktop lane's logind session with no `XDG_RUNTIME_DIR`, so that the sockets are in
+  `/run/user/<uid>`
+  (`eileen-shell-linux::session::linux_session::run::eileen_run_serves_from_run_user_with_the_linux_shell_and_stops_at_sigint`):
+  the run serves both dispatcher pipes, the shell's thread connects to the session bus, and at
+  SIGINT the run exits 0 within the driver's 5 s for its components and the runtime's 2 s for
+  its blocking tasks, plus 5 s, with both sockets and their lock files gone and its log in the
+  data folder. The test sends SIGINT only once the helper's `SigCgt` holds it: the run's
+  `ctrl_c` listens from the first poll of its stop, and a SIGINT before that ends the process at
+  once. Each failed when its part broke: with the shell left out of the wiring no connection of
+  the helper's came on the bus, the session case too (run in a user namespace with a
+  `/run/user/0` of its own, as for `wp10/session-runtime-dir-fallback`); with `ctrl_c` taking
+  the signal and then pending the run did not end in 12 s; with `ctrl_c` pending without
+  listening the helper never caught SIGINT. Here the session case skips, saying why, and in the
+  lane (`EILEEN_SESSION_STEP`) a skip fails it. The wiring is the test's own copy, since this
+  crate cannot depend on `eileen-cli`, so it can drift from #457: real-binary evidence, a
+  `linux_session` test that starts `CARGO_BIN_EXE_eileen` in the same session (the lane builds
+  every test target, and the profile's filter takes `linux_session::` tests in any crate), is an
+  amendment of `eileen-cli`, best folded into `wp10/run-stops-on-sigterm` once #457 merges. No
+  SIGTERM case here: that branch tests SIGTERM in `eileen-cli`'s `process.rs`. It adds no
+  dependency: `eileen-runtime`, `eileen-core` and `eileen-supervisor`, already Linux
+  dev-dependencies, now serve these tests too, and rustix's `process` feature gives
+  `kill_process` and `getppid`. It advances BUILD.md 6.12 acceptance 3 with the start and stop
+  that S1-L's checks rest on.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2293,8 +2325,9 @@ below).
     and playback streams on Linux (the sentence before point 28, which joins #515's point 22)
     and the speech process's model runtime there, which S1-L's real recognition and voice need
     and the first live run's stand-in does not (point 28, both in Findings for other
-    packages), wiring the `-linux` crates into their processes (the shell's is #457, and
-    `eileen run` itself is not built yet), a Linux
+    packages), wiring the `-linux` crates into their processes (the shell's is #457; `eileen run`
+    starts the core since #634, and `wp10/session-run-start-stop` starts and stops #457's
+    composition in a test), a Linux
     form of the runtime's path placement, which reads Windows' grammar (#443, above), the mutes
     the tray and the mute hotkey give sent to the core in a running `eileen run`, which the shell
     component does since `wp10/shell-component-mute` and `eileen-cli` does not start yet (#457),
@@ -2328,7 +2361,12 @@ below).
     and one in `component`) and `wp10/shell-mute-through-core` (the hotkey's and the tray's
     mutes through `eileen-runtime`'s driver and the real core, which sends audio capture off
     once and whose snapshot draws the tray muted, `eileen-shell-linux::it::core_mute`, three
-    tests), none of which makes the slice pass.
+    tests) and `wp10/session-run-start-stop` (`eileen run` with the shell and the servers as
+    #457 composes them, started and stopped at SIGINT on the private bus and, in the desktop
+    lane's logind session, from `/run/user/<uid>`, `eileen-shell-linux::it::run_stop` and
+    `eileen-shell-linux::session::linux_session::run`, one test each, on the test's own copy of
+    the wiring until a `linux_session` test of `eileen-cli` starts the real binary), none of
+    which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17 (#350), and
     replay their corpora on Linux in `logic-linux`, all in run 50107321285. The three the item names:
