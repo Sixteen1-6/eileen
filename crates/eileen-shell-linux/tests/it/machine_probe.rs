@@ -309,7 +309,7 @@ fn watch_reports_each_change_through_the_bridge_until_its_subscription_drops() {
 const SAVER_LATE: &str = "battery saver: the system bus or the power-profiles daemon did not \
                           answer in time; taken from the files";
 /// Each call's deadline when the daemon never answers: it waits out its half, and the files get
-/// the other 1.5 s. Under 1 s, a loaded runner's files once took longer than their 500 ms.
+/// the other 1.5 s. With 1 s, a loaded runner's files once took longer than their 500 ms.
 const PAST_THE_HALF: Deadline = Deadline::after(Duration::from_secs(3));
 
 /// A probe of the laptop fixture's tree, built afresh for the test `test`, on `bridge`.
