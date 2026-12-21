@@ -7,8 +7,8 @@
 //!   their crates' own.
 //! - **Servers.** The runtime's loopback endpoint and dispatcher, made through
 //!   `eileen_runtime::cli::servers` with the parts of [`server_parts`]: the platform's path
-//!   probe, no session origins yet, and the machine's owner pipe. They are made first, since
-//!   the harness registers its sessions in their registry.
+//!   probe, the harness's record of what each session is doing, and the machine's owner pipe.
+//!   They are made first, since the harness registers its sessions in their registry.
 //! - **Speech.** [`speech::parts`]: the component that runs `eileen-speech`, and its connections
 //!   for the audio component, or neither where the OS has no pipes for Eileen.
 //! - **Harness.** [`harness::component`]: its configuration from this machine and the core's
@@ -22,6 +22,7 @@
 use eileen_audio::AudioConfig;
 use eileen_contracts::config::RoutingConfig;
 use eileen_core::{CoreConfig, CorePorts, LocalTime};
+use eileen_harness::Doing;
 use eileen_learn::LearnConfig;
 use eileen_runtime::Component;
 use eileen_runtime::bootstrap::SliceResolver;
@@ -45,27 +46,30 @@ use speech::Speech;
 /// A part that could not be made, named: a server's port or pipe, the speech pipe, Eileen's own
 /// executable, or the OS's random generator.
 pub fn wire(args: &RunArgs, root: &Root<'_>) -> Result<Wired, CliError> {
-    let made = servers(root, server_parts(root))?;
+    let (parts, doing) = server_parts(root);
+    let made = servers(root, parts)?;
     let speech = speech::parts(root)?;
     let config = core_config();
-    let models = models(args, root, made.sessions, &config.config.routing);
+    let models = models(args, root, made.sessions, &config.config.routing, &doing);
     let mut wired = core(config, models, speech);
     wired.components.extend(made.components);
     Ok(wired)
 }
 
 /// What answers the core's brain and worker effects: the recording's responder under
-/// `--replay-models`, otherwise the harness over `sessions` with the core's `routing`.
+/// `--replay-models`, otherwise the harness over `sessions` with the core's `routing`, which
+/// records in `doing` what each session is on.
 #[must_use]
 pub fn models(
     args: &RunArgs,
     root: &Root<'_>,
     sessions: Sessions,
     routing: &RoutingConfig,
+    doing: &Doing,
 ) -> Box<dyn Component> {
     match &args.replay_models {
         Some(dir) => eileen_replay::responder(dir),
-        None => harness::component(root, sessions, routing),
+        None => harness::component(root, sessions, routing, doing),
     }
 }
 
