@@ -270,8 +270,9 @@ pub(crate) fn owner(pid: u32) -> io::Result<Owner> {
     })
 }
 
-/// The device and inode of the file at the lowest mapping of the user's process `pid`: its
-/// executable's, since nothing maps below a 64-bit program's own image.
+/// The device and inode of the file at the lowest mapping of the user's process `pid`. It is its
+/// executable's, since nothing maps below a 64-bit program's own image, unless the process has
+/// mapped another file over that itself.
 pub(crate) fn running_file(pid: u32) -> io::Result<(u32, u64)> {
     // struct proc_regionwithpathinfo, 1272 bytes.
     let record: Record<159> = info(pid, REGION_PATH_INFO, 0)?;
@@ -318,7 +319,8 @@ pub(crate) fn peer(socket: impl AsFd) -> io::Result<(u32, u32)> {
 }
 
 /// The user's own cache folder, `/var/folders/<..>/<..>/C`, which macOS makes with mode 0700
-/// and finds by the user, not through the environment.
+/// and finds by the user; or the folder in it that `DIRHELPER_USER_DIR_SUFFIX` names, which it
+/// makes too.
 pub(crate) fn user_cache_dir() -> io::Result<PathBuf> {
     let mut path = vec![0_u8; PATH_MOST];
     // SAFETY: `path` is writable for the length given.

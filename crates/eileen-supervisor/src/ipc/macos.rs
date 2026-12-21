@@ -6,8 +6,9 @@
 //!
 //! The folder is `confstr`'s `_CS_DARWIN_USER_CACHE_DIR`, which macOS makes for each user with
 //! mode 0700 and never cleans while the user is signed in, as it does the temporary folder
-//! after three days. It is found by the user, not through the environment, so a server and a
-//! client always look in the same place. The `eileen` folder in it is opened once per call,
+//! after three days. It is found by the user, not through the environment, but for one variable,
+//! `DIRHELPER_USER_DIR_SUFFIX`: a process that has it set is refused its own folder, so a server
+//! and a client look in the same place or not at all. The `eileen` folder is opened once per call,
 //! without following a link, and its owner, its mode and its access control list are checked on
 //! that descriptor. The list counts because macOS reads it before the mode: a folder of mode
 //! 0700 can still let anyone in through one.
@@ -51,10 +52,14 @@ use tokio::net::{UnixListener, UnixStream};
 use super::{Connection, IpcError, Moment, pipe_path};
 use crate::ffi;
 
+mod apart;
 mod callers;
 mod lineage;
 mod tcp;
 
+#[cfg(test)]
+pub(crate) use apart::{POLLS, STARTING};
+pub(crate) use apart::{accept, alone};
 #[cfg(test)]
 pub(super) use callers::file_grants_only_user;
 pub(super) use callers::{Peer, write_user_only};
@@ -107,11 +112,13 @@ fn ready(name: &str) -> Result<(), IpcError> {
 }
 
 /// A new stream socket that never blocks and closes on exec. macOS has no flag that makes it
-/// so at once, so a child another thread starts between the two calls keeps a copy of an
-/// unbound, unconnected socket, which holds no name and carries nothing.
+/// so at once, so it is made while no child starts. A child's copy would be the same socket, not
+/// an empty one: once this process binds it and listens, the child could take its clients.
 fn new_socket() -> Result<OwnedFd, Errno> {
-    let socket = rustix::net::socket(AddressFamily::UNIX, SocketType::STREAM, None)?;
-    rustix::io::fcntl_setfd(&socket, FdFlags::CLOEXEC)?;
+    let socket = alone(|| {
+        let socket = rustix::net::socket(AddressFamily::UNIX, SocketType::STREAM, None)?;
+        rustix::io::fcntl_setfd(&socket, FdFlags::CLOEXEC).map(|()| socket)
+    })?;
     rustix::io::ioctl_fionbio(&socket, true)?;
     Ok(socket)
 }
@@ -285,8 +292,12 @@ fn out_of_descriptors(error: &io::Error) -> bool {
         .is_some_and(|e| matches!(e, Errno::MFILE | Errno::NFILE | Errno::NOBUFS | Errno::NOMEM))
 }
 
-/// The user's cache folder, which holds [`FOLDER`].
+/// The user's cache folder, which holds [`FOLDER`]. Two servers of one name that found it in two
+/// places would both hold the name, so it is refused where the one variable that moves it is set.
 fn cache_dir() -> Result<std::path::PathBuf, IpcError> {
+    if std::env::var_os("DIRHELPER_USER_DIR_SUFFIX").is_some_and(|suffix| !suffix.is_empty()) {
+        return Err(denied("confstr", "DIRHELPER_USER_DIR_SUFFIX moves the user's cache folder"));
+    }
     ffi::user_cache_dir().map_err(|source| IpcError::Os { call: "confstr", source })
 }
 
@@ -338,7 +349,7 @@ impl Server {
     }
 
     pub(super) async fn accept(&mut self) -> Result<Conn, IpcError> {
-        match self.listener.accept().await {
+        match accept(|cx| self.listener.poll_accept(cx)).await {
             Ok((stream, _address)) => Ok(Conn::new(stream, true)),
             Err(source) if out_of_descriptors(&source) => {
                 Err(IpcError::NextInstance { name: self.name.clone(), call: "accept", source })

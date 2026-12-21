@@ -90,13 +90,18 @@
 //!   `tests::ipc::macos::a_stale_socket_from_a_crash_is_replaced`), and fits however deep the
 //!   folder is
 //!   (`tests::ipc::macos::a_name_fits_however_deep_the_folder_is_and_one_too_long_is_refused`).
+//! - On macOS a child inherits no connection being accepted and no socket being made: it starts
+//!   only once each closes on exec, and an accept holds it up for no longer than one poll
+//!   (`tests::ipc::macos::a_child_starts_only_once_no_socket_is_half_made`,
+//!   `tests::ipc::macos::an_accept_keeps_a_child_from_starting_only_while_it_polls`).
 //! - On macOS a [`Peer`] is never another user's, never started after its connection's moment,
-//!   and still runs the program that connected
+//!   and still runs the program that had the other end when the connection was accepted
 //!   (`tests::callers::macos::a_process_that_cannot_be_opened_is_refused`,
 //!   `tests::callers::macos::a_process_created_after_the_connection_is_refused`,
 //!   `tests::callers::macos::a_caller_that_runs_another_program_after_it_connected_is_refused`,
 //!   `tests::callers::macos::a_peer_that_ends_is_refused_whoever_has_its_id`); its image is named
-//!   only while the path holds the file it runs
+//!   only while the path holds the file mapped as its program, which tells an update, a removal
+//!   or a mistake, not a process that means to deceive
 //!   (`tests::callers::macos::an_image_removed_or_replaced_since_the_start_is_not_named`); and a
 //!   token file is replaced whole by one of mode 0600 with no access control list
 //!   (`tests::callers::macos::a_token_file_is_replaced_by_one_only_the_user_can_open`). A
@@ -144,17 +149,20 @@
 //!   [`Peer::image`] and [`Peer::facts`] stat the peer's executable on its own file system,
 //!   which can block without end on a FUSE mount whose daemon is stopped, so run them off the
 //!   runtime's workers within a bound too, as the loopback server runs the whole check.
-//! - On macOS the sockets are in `eileen/` in the user's cache folder, which neither
-//!   `EILEEN_DATA_DIR` nor any other variable moves, so a test that serves a fixed name shares it
-//!   with a running Eileen.
+//! - On macOS the sockets are in `eileen/` in the user's cache folder, which `EILEEN_DATA_DIR`
+//!   does not move, so a test that serves a fixed name shares it with a running Eileen. The one
+//!   variable that would move it, `DIRHELPER_USER_DIR_SUFFIX`, is refused at `bind` and `connect`
+//!   (`tests::ipc::macos::a_cache_folder_moved_by_its_variable_is_refused`).
 //! - On macOS a connect to a socket whose backlog is full is refused like one to a socket nothing
 //!   listens on, so [`PipeConn::connect`] answers [`IpcError::NoServer`] for both and never
 //!   [`IpcError::Busy`].
 //! - On macOS an accept that finds no free descriptor ends that client's connection
 //!   (`tests::ipc::macos::an_accept_out_of_descriptors_is_an_error_and_ends_that_connection_alone`).
 //! - On macOS the audit token names the last process that used the other end, so a client that
-//!   lets a child use its connection is taken for that child. A client that runs another program
-//!   between its connect and the accept is taken for that program, which is no more than it could
+//!   lets a child use its connection is taken for that child. The kernel finds that process by its
+//!   number at the accept, not at the connect, so one that took the number of a client that ended
+//!   in between passes, as on Linux; an accept that is always waiting keeps that time short. A
+//!   client that runs another program in between is taken for it, which is no more than it could
 //!   have started.
 //! - On macOS a background process whose parent has exited is refused as a caller, in a job or
 //!   not, unless it is of another app than Eileen; Windows accepts it in its job. Before macOS
@@ -162,7 +170,10 @@
 //! - On macOS [`tcp_client_pid`] reads the open files of every process of the user's, about 2 ms
 //!   for 900 processes: call it off the runtime's workers.
 //! - On macOS no call opens a socket that closes on exec at once, so a child another thread starts
-//!   in the instant between can inherit a copy of a connection just accepted.
+//!   in the instant between would inherit it. Eileen's pipes and [`spawn`](crate::spawn) keep out
+//!   of each other's way through one lock of the process's own, and a listener that is not a
+//!   [`PipeServer`] does through [`accept_uninherited`]. A socket made in any other way, such as an
+//!   HTTP client's, can still be inherited.
 //! - The module logs nothing. Its errors go to the caller, which logs them and raises the
 //!   incident for a pipe that cannot make its next instance.
 
@@ -534,7 +545,7 @@ impl Peer {
     /// process id, neither of which the kernel gives out twice, and every later answer reads them
     /// again: once the process has exited or runs another program, each is
     /// [`IpcError::PeerGone`]. So is a process that runs with any user id but the user's, and,
-    /// for a pipe's `since`, one that is not running the program that connected. A start is
+    /// for a pipe's `since`, one that is not running the program it ran at the accept. A start is
     /// stamped in microseconds of the wall clock, which bounds the check for a `since` that
     /// carries no version, as a loopback connection's.
     pub fn open(pid: u32, since: Moment) -> Result<Self, IpcError> {
@@ -583,6 +594,19 @@ impl Peer {
     pub fn facts(&self, jobs: &Jobs) -> Result<PeerFacts, IpcError> {
         self.inner.facts(jobs)
     }
+}
+
+/// The next connection from `poll_accept`, a listener's own, that no child started here inherits:
+/// for a listener that is not a [`PipeServer`]. macOS gives out an accepted socket before it can be
+/// marked to close on exec, so there `poll_accept` runs only while no child is starting, and waits
+/// under a millisecond for one that is. Elsewhere this is `poll_accept` alone.
+///
+/// `poll_accept` must not block, nor start a child. The future is as cancel safe as it is.
+pub async fn accept_uninherited<T>(poll_accept: impl FnMut(&mut Context<'_>) -> Poll<T>) -> T {
+    #[cfg(target_os = "macos")]
+    return sys::accept(poll_accept).await;
+    #[cfg(not(target_os = "macos"))]
+    std::future::poll_fn(poll_accept).await
 }
 
 /// The process that owns the client end of a loopback TCP connection: `local` is the

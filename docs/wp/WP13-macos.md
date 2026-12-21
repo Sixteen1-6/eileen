@@ -97,7 +97,8 @@ steps. The first is the sockets and the process at the other end:
 - **Where.** `eileen/` in the user's own cache folder, which `confstr` names, mode 0700, checked
   for owner, mode and access control list on an open descriptor at every bind and connect, never
   repaired. The access list matters: macOS reads it before the mode, so a folder of mode 0700
-  can still let anyone in.
+  can still let anyone in. The one variable that moves the folder, `DIRHELPER_USER_DIR_SUFFIX`,
+  is refused, since two servers in two folders would both hold one name.
 - **The 104 bytes.** An address names the checked folder by device and inode
   (`/.vol/<device>/<inode>/<name>`), about 25 bytes before the name. It also means that a
   folder swapped after its check is not the one used.
@@ -105,8 +106,26 @@ steps. The first is the sockets and the process at the other end:
   a crash is replaced only under that lock and only when a connect to it is refused.
 - **Who is there.** The socket's audit token names the process and the version of its id, which
   the kernel changes at every fork and exec. The version travels with the connection's moment, so
-  a caller that has ended, or runs another program, by the time it is checked is refused. Its
-  image is the path the kernel names, and only while the file at that path is the one mapped.
+  a caller that has ended, or runs another program, by the time it is checked is refused. The
+  kernel finds the process by its id at the accept, so one that took over the id of a caller that
+  was gone by then passes, as on Linux. Its image is the path the kernel names, and only while the
+  file at that path is the one mapped. That tells an update, a removal or a mistake, not a hostile
+  process of the same user: it can map the real file itself, or load its code into the real
+  program. The check to add for that is the peer's code signature by its audit token, once builds
+  are signed with the hardened runtime and library validation.
+- **A child inherits no half-made socket.** macOS marks a socket to close on exec only once it
+  exists, so a child that started in between kept a copy of another caller's connection for its
+  whole life: 42 and 49 of 4000 children did, with two processes connecting without a pause. One
+  lock of the process's own (`ipc/macos/apart.rs`) keeps the two apart, and then none did. An
+  accept waits for a child's start, under 1 ms, and a start for one poll. The loopback listener takes
+  the same lock through `ipc::accept_uninherited`. A socket another crate opens, such as an HTTP
+  client's, does not. Go has this lock (`syscall.ForkLock`, 0066243b) but accepts without it on
+  macOS. Chromium (8ea731f8) and libuv (a60e2b55) have the kernel do it
+  (`POSIX_SPAWN_CLOEXEC_DEFAULT`), which is better once Rust's `Command` can ask for it.
+- **Rules no test fails without**, each found by taking it out: the check of the caller's user ids,
+  the second read of the pin in `Peer::open`, the size of a kernel record, the owner of the sockets'
+  folder, the clock read before the peer, and the lock at the loopback listener's accept. A test of
+  one needs a process of another user, another kernel or a moment that cannot be held still.
 - **Token files** are written whole with mode 0600 and an emptied access list, since a new file
   takes the entries its folder marks as inherited.
 

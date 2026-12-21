@@ -194,11 +194,13 @@ fn helper_entry() {
         #[cfg(target_os = "linux")]
         name @ ("peer-undumpable" | "peer-own-session" | "peer-own-group" | "peer-parent"
         | "peer-parent-exits" | "tcp-client-linux") => callers::linux::helper_entry(name, &dir),
-        // The macOS pipe tests' helpers: a client, and a server whose accepts run out of
-        // descriptors; and the caller checks', a client that runs another program and a process
-        // that waits.
+        // The macOS pipe tests' helpers: a client, a server whose accepts run out of descriptors,
+        // and both with the cache folder moved; and the caller checks', a client that runs
+        // another program and a process that waits.
         #[cfg(target_os = "macos")]
-        name @ ("pipe-client" | "pipe-out-of-fds") => ipc::macos::helper_entry(name, &dir),
+        name @ ("pipe-client" | "pipe-out-of-fds" | "pipe-moved") => {
+            ipc::macos::helper_entry(name, &dir);
+        }
         #[cfg(target_os = "macos")]
         name @ ("peer-execs" | "peer-waits" | "tcp-client-macos") => {
             callers::macos::helper_entry(name, &dir);

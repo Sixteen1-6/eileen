@@ -4,13 +4,16 @@
 //! test binary run again. Every wait has a bound, and nothing sleeps.
 
 use std::fs;
+use std::future::poll_fn;
 use std::os::fd::{AsFd as _, AsRawFd as _};
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::task::Poll;
 
 use rustix::fs::{FlockOperation, flock};
-use rustix::io::Errno;
+use rustix::io::{Errno, FdFlags, fcntl_setfd};
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketType};
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
@@ -19,8 +22,9 @@ use tokio::time::timeout;
 use super::super::{
     EXITS_WITHIN, TempDir, current_thread, helper, hold_block, read_ready, say_ready,
 };
+use crate::ipc::macos::{POLLS, STARTING, accept};
 use crate::ipc::{IpcError, MAX_PIPE_NAME, Moment, PipeConn, PipeServer};
-use crate::spawn;
+use crate::{spawn, spawn_detached};
 
 /// The helpers' variable for the socket's name.
 const PIPE_ENV: &str = "EILEEN_SV_PIPE";
@@ -77,6 +81,7 @@ pub(in crate::tests) fn helper_entry(mode: &str, dir: &Path) {
         match mode {
             "pipe-client" => helper_client().await,
             "pipe-out-of-fds" => helper_out_of_fds(dir).await,
+            "pipe-moved" => helper_moved(),
             other => panic!("unknown helper {other}"),
         }
     });
@@ -90,6 +95,14 @@ async fn helper_client() {
     conn.write_all(line.as_bytes()).await.unwrap();
     let mut rest = Vec::new();
     let _closed = soon("the server's close", conn.read_to_end(&mut rest)).await;
+}
+
+/// Says whether the public calls refuse the user's cache folder, in the helper's environment.
+fn helper_moved() {
+    let name = format!("eileen-test-moved-{}", std::process::id());
+    let calls = [PipeServer::bind(&name).map(drop), PipeConn::connect(&name).map(drop)];
+    let refused = calls.map(|call| matches!(call, Err(IpcError::Os { call: "confstr", .. })));
+    say_ready(&format!("{refused:?}"));
 }
 
 /// Accepts twice while this process can open no descriptor, then once more after it can, and
@@ -235,12 +248,18 @@ fn a_child_started_while_a_server_lives_does_not_hold_its_name() {
         // A copy of the socket in the child would keep it listening after its server went.
         let path = folder(&cache).join(NAME);
         fs::hard_link(&path, cache.0.join("second-name")).unwrap();
+        // And a copy of the lock's descriptor would keep the lock, whatever became of its file.
+        let lock = cache.0.join("second-lock");
+        fs::hard_link(folder(&cache).join(format!("{NAME}.lock")), &lock).unwrap();
         drop(server);
         assert!(!path.exists(), "a server removes its socket's file as it goes");
         assert!(
             UnixStream::connect(short(&cache.0.join("second-name"))).is_err(),
             "nothing listens on it, though the child runs"
         );
+        let lock = fs::File::open(&lock).unwrap();
+        let free = flock(&lock, FlockOperation::NonBlockingLockExclusive);
+        assert_eq!(free, Ok(()), "and nothing holds its lock");
         assert!(
             PipeServer::bind_in(&cache.0, NAME, None).is_ok(),
             "and the name is free for the next server"
@@ -304,6 +323,95 @@ fn a_connection_names_the_process_at_each_end() {
         drop(lines);
         let status = soon("the child's exit", child.wait()).await.unwrap();
         assert!(status.success(), "the helper saw the close and left: {status:?}");
+    });
+}
+
+/// The one variable that moves the folder `confstr` names, whatever it is set to: two servers of
+/// one name in two folders would both hold it.
+#[test]
+fn a_cache_folder_moved_by_its_variable_is_refused() {
+    let dir = TempDir::new("ipc-moved");
+    current_thread().block_on(async {
+        for (suffix, refused) in [("eileen-test", true), ("C", true), ("", false)] {
+            let spec = helper("pipe-moved", &dir.0).envs([("DIRHELPER_USER_DIR_SUFFIX", suffix)]);
+            let mut child = spawn(&spec).unwrap();
+            let (said, _lines) = soon("the helper's report", read_ready(&mut child)).await;
+            assert_eq!(said, format!("{:?}", [refused; 2]), "bind and connect with {suffix:?}");
+            let _status = soon("the helper's exit", child.wait()).await.unwrap();
+        }
+    });
+}
+
+/// Runs `act` on another thread while this one stands inside an accept, between the accept and
+/// the mark that closes the connection on exec, and answers what it gave once that is over. It
+/// must wait for the accept: a writer that waits for the lock keeps new readers out, and an
+/// `act` that takes no lock ends.
+fn beside_an_accept<T: Send + 'static>(what: &str, act: impl FnOnce() -> T + Send + 'static) -> T {
+    let (mut client, accepted) = UnixStream::pair().unwrap();
+    let accepting = STARTING.read().unwrap();
+    fcntl_setfd(&accepted, FdFlags::empty()).unwrap();
+    let runtime = tokio::runtime::Handle::current();
+    let acts = eileen_stdx::thread::spawn_named("test.act", move || {
+        let _runtime = runtime.enter();
+        act()
+    });
+    let acts = acts.unwrap();
+    while !acts.is_finished() && STARTING.try_read().is_ok() {
+        std::thread::yield_now();
+    }
+    assert!(!acts.is_finished(), "{what} does not wait for the accept");
+    fcntl_setfd(&accepted, FdFlags::CLOEXEC).unwrap();
+    drop(accepting);
+    let done = acts.join().unwrap();
+    drop(accepted);
+    client.set_nonblocking(true).unwrap();
+    let read = std::io::Read::read(&mut client, &mut [0; 1]);
+    assert_eq!(read.unwrap(), 0, "{what} left no copy of the connection, so its client is told");
+    done
+}
+
+#[test]
+fn a_child_starts_only_once_no_socket_is_half_made() {
+    let cache = TempDir::new("ipc-window");
+    let block = hold_block(&cache.0);
+    current_thread().block_on(async {
+        let blocks = [helper("block", &cache.0), helper("block", &cache.0)];
+        let [supervised, detached] = blocks;
+        let mut child = beside_an_accept("a child", move || spawn(&supervised)).unwrap();
+        beside_an_accept("a detached child", move || spawn_detached(&detached)).unwrap();
+        // A socket is made and marked as an accept's is, so it keeps out what an accept does.
+        let dir = cache.0.clone();
+        let bind = move || PipeServer::bind_in(&dir, NAME, None);
+        let _server = beside_an_accept("a server's socket", bind).unwrap();
+        let dir = cache.0.clone();
+        beside_an_accept("a client's", move || PipeConn::connect_in(&dir, NAME)).unwrap();
+        drop(block);
+        let status = soon("the child's exit", child.wait()).await.unwrap();
+        assert!(status.success(), "{status:?}");
+    });
+}
+
+#[test]
+fn an_accept_keeps_a_child_from_starting_only_while_it_polls() {
+    let cache = TempDir::new("ipc-accept");
+    current_thread().block_on(async {
+        let may_start = || STARTING.try_write().is_ok();
+        let mut polls = 0;
+        let accepted = accept(|_cx| {
+            assert!(!may_start(), "no child starts while a connection may be half accepted");
+            polls += 1;
+            if polls == 1 { Poll::Pending } else { Poll::Ready(()) }
+        });
+        let mut accepted = std::pin::pin!(accepted);
+        let first = poll_fn(|cx| Poll::Ready(accepted.as_mut().poll(cx).is_pending())).await;
+        assert!(first && may_start(), "one does while the accept waits for a client");
+        accepted.await;
+
+        let mut server = PipeServer::bind_in(&cache.0, NAME, None).unwrap();
+        let _client = PipeConn::connect_in(&cache.0, NAME).unwrap();
+        let before = POLLS.load(Ordering::Relaxed);
+        soon("the accept", server.accept()).await.unwrap();
+        assert!(POLLS.load(Ordering::Relaxed) > before, "a server accepts no other way");
     });
 }
 
@@ -409,10 +517,12 @@ fn the_folder_is_the_users_alone() {
         };
         let open = TempDir::new("ipc-folder-open");
         make_folder(&open);
-        fs::set_permissions(folder(&open), fs::Permissions::from_mode(0o755)).unwrap();
-        refuses(&open, "fstat", "others may list it");
-        let left = fs::metadata(folder(&open)).unwrap().mode() & 0o777;
-        assert_eq!(left, 0o755, "and the folder is left as it was");
+        for (mode, why) in [(0o755, "others may list it"), (0o701, "others may enter it")] {
+            fs::set_permissions(folder(&open), fs::Permissions::from_mode(mode)).unwrap();
+            refuses(&open, "fstat", why);
+            let left = fs::metadata(folder(&open)).unwrap().mode() & 0o777;
+            assert_eq!(left, mode, "and the folder is left as it was");
+        }
 
         let listed = TempDir::new("ipc-folder-acl");
         make_folder(&listed);

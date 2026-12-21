@@ -291,8 +291,11 @@ pub fn spawn(spec: &ChildSpec) -> Result<Child, SupervisorError> {
     // kills the group there instead, and only while the child is unreaped.
     #[cfg(any(windows, target_os = "linux"))]
     wrap.wrap(process_wrap::tokio::KillOnDrop);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let spawned = wrap.spawn();
+    // Alone, so it inherits no socket that another thread has made and not marked yet.
+    #[cfg(target_os = "macos")]
+    let spawned = crate::ipc::macos::alone(|| wrap.spawn());
     #[cfg(target_os = "linux")]
     let spawned = crate::linux::spawn(wrap);
     let inner = spawned.map_err(error)?;
