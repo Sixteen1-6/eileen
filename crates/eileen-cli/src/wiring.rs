@@ -94,7 +94,7 @@ fn platform_components() -> Vec<Box<dyn Component>> {
     vec![eileen_shell_linux::component(&config)]
 }
 
-/// None: no shell crate exists for this OS.
+/// None: section 3.1 gives `eileen-cli` no shell crate for this OS.
 #[cfg(not(any(windows, target_os = "linux")))]
 const fn platform_components() -> Vec<Box<dyn Component>> {
     Vec::new()
@@ -158,7 +158,7 @@ fn local_time_of(
     }
 }
 
-/// UTC: no zone reader exists for this OS.
+/// UTC: section 3.1 gives `eileen-cli` no zone reader for this OS.
 #[cfg(not(any(windows, target_os = "linux")))]
 fn local_time() -> LocalTime {
     LocalTime::default()
