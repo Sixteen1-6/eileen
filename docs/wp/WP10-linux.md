@@ -1648,7 +1648,10 @@ Planned, not yet opened:
 - The rest of PL7, an amendment to WP0's `eileen-stdx`: `spawn_named` states Linux's 15-byte
   limit and checks it, and its test's thread gets a name that fits.
 - The cgroup scope of LINUX.md section 5, which kills what outlives a supervised child in a
-  crash or leaves its group, and sets a Claude session's CPU weight. It also gives each `Jobs`
+  crash or leaves its group, and sets a Claude session's CPU weight. A routine cancel needs it
+  too, not only one after a crash or against a process that leaves: the claude CLI starts each
+  Bash command in a session of its own (point 44, `wp10/measure-cli-bash-session`), so until
+  the scope a cancel leaves a worker's commands running. It also gives each `Jobs`
   entry its scope: the job memory limit and `memory_limit_hit`, and `in_any_job` for a daemon
   that left its session by accident and a member that outlived its leader. It does not hold a
   process that leaves on purpose: a same-user process moves itself out of a user scope with one
@@ -1846,7 +1849,9 @@ the user's later changes, on 2026-12-13. Still open:
   `AudioEndpoints` suite (`wp10/audio-endpoints-suite`) runs against the fake rtkit alone: the
   desktop lane's `APT_PACKAGES` (`.github/workflows/linux-desktop.yml`) hold no `rtkit`, so a stage
   against the real daemon waits for an amendment of WP0's `.github/` that adds it, by #83's route.
-- The supervisor (#106, #115, #118): the cgroup scope (Planned above), and idle I/O priority for
+- The supervisor (#106, #115, #118): the cgroup scope (Planned above), without which a cancel
+  of a Claude session leaves its Bash commands running, since the CLI starts each in a session
+  of its own (point 44), and idle I/O priority for
   Claude sessions and builds, which needs an `ioprio_set` call (LINUX.md section 5): the
   amendment #197 for Claude sessions (open, above), and one for builds (Planned above).
 - The `ipc` module on Linux (`wp10/ipc-linux-pipes`, `wp10/ipc-linux-callers`): `Peer` from the
@@ -2278,7 +2283,10 @@ below).
     unmute, approve and deny as inputs, which wait for
     the owner's answer on the device rule (Findings for other packages; proposed as "The
     device rule on Linux" under Decisions to record, which would let the mute hotkey unmute on
-    26.04), a check of the tray and the shortcuts against GNOME 50 (LINUX.md section 6's
+    26.04), a cancel that reaches a Claude job's Bash commands and endpoints that refuse
+    them, which wait for the cgroup scope, since the CLI starts each command in a session of
+    its own (point 44; the hooks themselves come from the CLI's own process, Measured, and not
+    yet verified), a check of the tray and the shortcuts against GNOME 50 (LINUX.md section 6's
     attended steps), and slice S1 itself, which has not passed on any OS (WP2's acceptance 1);
     LINUX.md section 7 outlines what each of the slice's pieces waits for on Linux.
   - Advanced by: the drafts #94 and #112 (`Grounding` and `Automation` on AT-SPI2),
@@ -3068,7 +3076,14 @@ follow as a WP10 amendment.
     (`models.rs:287`, #295). So an L2 brain or job run there first needs a native install in
     `~/.local/bin`, which `search_dirs` finds, a download that waits for Ayham's approval;
     `wp10/measure-cli-mcp-session` ran the managed copy by hand, with scratch folders, for its
-    measurement alone (Measured, and not yet verified).
+    measurement alone (Measured, and not yet verified). `wp10/measure-cli-bash-session` ran
+    the npm package 2.1.353 instead, installed in a scratch folder with `npm install --prefix`,
+    not globally, for its measurement alone: there npm's link, `node_modules/.bin/claude`, leads
+    to `@anthropic-ai/claude-code/bin/claude.exe` on Linux too, the test's name, which the
+    package ships as a shell script that prints how to finish the install and exits 126, until
+    its install script, `install.cjs`, hard-links the native executable of
+    `@anthropic-ai/claude-code-linux-x64` over it (the script's own text says npm 12 and later
+    skip install scripts by default).
 32. **Dictation's focus checks have no Linux source** (WP5, WP0). The owner's draft #240
     (`wp5/dictation-insertion`, at 5c2085d) checks focus again before each insertion attempt
     through `eileen-desktop`'s `Focus` (`insertion.rs`): `SecureDesktop` and `ExcludedWindow`
@@ -3217,6 +3232,41 @@ For WP1 and WP2, from the shell component's claim of `Hud` (`wp10/shell-follows-
     panel's text goes where the user sees it, such as a toast (`Effect::Notify`), or a reply
     shown only there does not count as answered. Asked of WP2: `wire` reads `--no-hud` and
     gives `Hud` to the HUD, or with none to the shell component.
+
+For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-bash-session`):
+
+44. **The claude CLI starts each Bash command in a session of its own** (WP3, the owner).
+    Measured with the CLI 2.1.353 from npm on this WSL2 machine, with a worker's full `argv` and
+    under a worker's environment among others (Measured, and not yet verified): the Bash tool's
+    shell is the CLI's child but leads a session and process group of its own, and what a
+    command starts stays there, while the CLI's MCP servers and its hook connection stay in the
+    CLI's session. A Linux job is the session its child leads (LINUX.md section 5, the `Jobs`
+    registry), so every command a worker runs, and all it starts, is outside the worker's job
+    from its start, where a Windows worker's Job Object, which never allows breakaway
+    (`docs/BUILD.md:1072`), holds them. Until the cgroup scope (Planned) two things follow. A
+    cancel misses them: the supervisor kills the CLI's process group (`start_kill` and
+    `try_wait`, `crates/eileen-supervisor/src/linux.rs:158-167`), so a command that runs at the
+    cancel runs on with its children, and what a command left in the background outlives the
+    session, after the CLI's own exit too; a kill of every process in the CLI's session misses
+    them as well. And they pass the "outside every Eileen job" check of the state, control,
+    `say` and `handoff` endpoints and of the session role (`docs/BUILD.md:1062-1063`;
+    `other_caller`, `crates/eileen-runtime/src/sessions.rs:302`), so on Linux a worker's own
+    commands meet the endpoints' rule for a process Eileen did not start, routinely and not
+    only when one leaves on purpose (LINUX.md section 5's open risk). A hook or a shim's role
+    that a command claims with the tokens in its environment fails closed (`hook_caller`,
+    `sessions.rs:288-294`). The hooks hold: the CLI posts every hook from its own process, in
+    its session, over one connection it reuses and holds alone. A `SIGTERM` to the CLI ends a
+    command that is running with it, but not a process a finished command left behind. Asked of
+    the owner: whether S1-L's Claude job (BUILD.md 6.12 acceptance 3) waits for the cgroup
+    scope, which holds what calls `setsid`, since that leaves a session and not a cgroup; and
+    that section 2.12's Linux bullet (`docs/BUILD.md:1073`) says a worker's commands are
+    outside its job until then. Asked of WP3: a session's stop that asks the CLI to end first,
+    by `SIGTERM` within a bound, before the supervisor's kill, so that a running command ends on
+    Linux before the scope; and the Bash tool's session among what the credential-free CLI
+    drift job checks (section 4.6, which already installs the CLI from npm), against a fake
+    model endpoint on loopback as here, since a later CLI that kept its commands in its session
+    would change this point. Until then a cancel of a Linux worker leaves its commands running,
+    and its commands pass the endpoints' check.
 
 ## Surprises
 
