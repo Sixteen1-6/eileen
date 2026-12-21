@@ -152,6 +152,9 @@ fn the_root_pieces_share_one_bridge() {
     // fixture's files.
     let facts = probe.facts(SOON).map(|facts| facts.memory_total_mb);
     assert_eq!(facts, Ok(2048), "the facts, read under the platform's root");
+    // The facts fall back to the files without a bridge too; `watch` answers only on one.
+    let watch = probe.watch(Box::new(|_change| {})).map(drop);
+    assert_eq!(watch, Ok(()), "the probe watches on the platform bridge");
     let shell = LinuxShell::new(config.bridge.unwrap(), settings());
     let unavailable = Err(PlatformError::Unavailable { what: "logind session" });
     assert_eq!(shell.session_locked(), unavailable, "the shell's call, on the private bus");

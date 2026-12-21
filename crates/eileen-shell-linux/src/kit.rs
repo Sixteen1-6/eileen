@@ -2,7 +2,7 @@
 //! D-Bus [`Bridge`] (BUILD.md sections 3.4 and 6.4; docs/LINUX.md section 7). Its caller is the
 //! Linux arm of `eileen_cli::wiring::wire`, which the amendment #457 refreshes onto the owner's
 //! `wire` (#634, merged as 14af8c6e). That `wire` leaves its `Root` unused and composes no probe,
-//! memory sampler, machine profile or loopback server, so #457 calls
+//! memory sampler, machine profile or loopback server, so #457's refresh is to call
 //! [`LinuxPlatform::shell_config`] alone; the probes and the memory reading wait for
 //! `wp2/s1-live`'s servers, sampler and machine component, which take them as the `Arc<dyn ..>`
 //! these methods answer.
@@ -92,7 +92,9 @@ impl LinuxPlatform {
     }
 
     /// The shell component's config on the platform's bridge, every other field
-    /// [`ShellConfig::default`]'s.
+    /// [`ShellConfig::default`]'s. Its `mute_chord` is therefore `ctrl+alt+m`, not the user's:
+    /// a root that reads the configuration sets the configuration's `hotkeys.mute` with struct
+    /// update, `ShellConfig { mute_chord, ..platform.shell_config() }`.
     #[must_use]
     pub fn shell_config(&self) -> ShellConfig {
         ShellConfig { bridge: Some(self.bridge()), ..ShellConfig::default() }
