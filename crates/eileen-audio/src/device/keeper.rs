@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use eileen_stdx::clock::Clock;
 
-use super::feed::{Epoch, Feed, Home, Reason, Run, Trouble, lock};
+use super::feed::{Feed, Home, Reason, Run, Trouble, lock, now};
 use crate::stream::AudioError;
 
 /// The wait after the second failure in a row. The first retry comes at once, since most losses
@@ -28,10 +28,6 @@ const LONGEST_WAIT: Duration = Duration::from_secs(4);
 
 /// A stream that has run this long was a success: the next failure is again a first one.
 const STEADY: Duration = Duration::from_secs(10);
-
-/// A stream closed only because the default changed was no failure once it has run this long, so
-/// the next opens at once; a default that changes faster than this waits as a failure does.
-const SETTLED: Duration = Duration::from_secs(1);
 
 /// How often a running stream's buffers are looked at.
 const LOOK: Duration = Duration::from_millis(500);
@@ -48,9 +44,6 @@ const FIRST_BUFFER: Duration = Duration::from_secs(5);
 pub(super) trait Host: Clone + Send + 'static {
     /// What the logs call it. Never the endpoint's own name, which can hold the user's.
     const DEVICE: &'static str;
-    /// Whether a healthy stream has a buffer every period. A loopback has none while nothing
-    /// plays, so its silence is not trouble.
-    const STEADY_BUFFERS: bool = true;
     /// The component's callback for this direction.
     type Callback: Send + 'static;
     /// A running stream. Dropping it ends its callback for good and drops the feed.
@@ -106,7 +99,8 @@ pub(super) enum Next {
     End,
 }
 
-/// Time without a buffer, told from a count of buffers and the time of each look at it.
+/// Time without a buffer, told from a count of buffers and the time of each look at it. Time the
+/// PC slept counts, since a stream opened after it is safer than one the driver has to revive.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Watch {
     seen: u64,
@@ -132,9 +126,19 @@ struct Open<S> {
     stream: S,
     trouble: Arc<Trouble>,
     watch: Watch,
-    /// The run's count of buffers when it opened, and the time.
-    first: u64,
+    /// The run's count of buffers when it opened, until one more is seen.
+    first: Option<u64>,
+    /// When it opened.
     at: Duration,
+}
+
+impl<S> Open<S> {
+    /// What is wrong with it, if anything is.
+    fn trouble(&mut self, buffers: u64, now: Duration) -> Option<Reason> {
+        let limit = if self.first.is_some() { FIRST_BUFFER } else { QUIET };
+        let quiet = self.watch.quiet(buffers, now) >= limit;
+        self.trouble.reason().or_else(|| quiet.then_some(Reason::Quiet))
+    }
 }
 
 /// A start being served.
@@ -145,7 +149,8 @@ struct Job<H: Host> {
     /// Failures since a stream last ran steadily.
     failures: u32,
     retry_at: Duration,
-    /// What the last failed open was logged with, so a device that stays away is logged once.
+    /// The trouble logged last, until a device gives or takes a buffer, so that one which stays
+    /// away, or opens each time and does nothing, is logged once.
     logged: Option<String>,
 }
 
@@ -154,6 +159,15 @@ impl<H: Host> Job<H> {
     fn retry(&mut self, now: Duration) {
         self.retry_at = now.saturating_add(backoff(self.failures));
         self.failures = self.failures.saturating_add(1);
+    }
+
+    /// Notes `trouble` as logged, and says whether it was not yet.
+    fn is_news(&mut self, trouble: &str) -> bool {
+        let news = self.logged.as_deref() != Some(trouble);
+        if news {
+            self.logged = Some(trouble.to_owned());
+        }
+        news
     }
 
     /// Closes the stream, if one runs.
@@ -181,13 +195,12 @@ pub(super) struct Keeper<H: Host> {
     host: H,
     orders: Arc<Orders<H::Callback>>,
     clock: Arc<dyn Clock>,
-    epoch: Arc<Epoch>,
     job: Option<Job<H>>,
 }
 
 impl<H: Host> Keeper<H> {
     pub(super) fn new(host: H, orders: Arc<Orders<H::Callback>>, clock: Arc<dyn Clock>) -> Self {
-        Self { host, orders, clock, epoch: Arc::default(), job: None }
+        Self { host, orders, clock, job: None }
     }
 
     /// The device thread's loop.
@@ -223,15 +236,20 @@ impl<H: Host> Keeper<H> {
             self.open();
             return Next::Again;
         };
-        let Some(reason) = trouble::<H>(open, &job.run, now) else {
+        let buffers = job.run.buffers();
+        if open.first.take_if(|first| *first != buffers).is_some() {
+            job.logged = None;
+            tracing::info!(device = H::DEVICE, "the audio device is open");
+        }
+        let Some(reason) = open.trouble(buffers, now) else {
             if now.saturating_sub(open.at) >= STEADY {
                 job.failures = 0;
             }
             return Next::In(LOOK);
         };
-        tracing::warn!(device = H::DEVICE, ?reason, "the audio device was lost");
-        if reason == Reason::Changed && now.saturating_sub(open.at) >= SETTLED {
-            job.failures = 0;
+        let reason = format!("{reason:?}");
+        if job.is_news(&reason) {
+            tracing::warn!(device = H::DEVICE, reason, "the audio device was lost");
         }
         job.close();
         job.retry(now);
@@ -251,11 +269,11 @@ impl<H: Host> Keeper<H> {
 
     /// Opens a stream for the job, or sets its next try.
     fn open(&mut self) {
-        let Self { host, clock, epoch, job, .. } = self;
+        let Self { host, clock, job, .. } = self;
         let Some(job) = job.as_mut() else { return };
         let trouble = Arc::new(Trouble::new(thread::current()));
         let first = job.run.buffers();
-        let opened = match Feed::take(&job.home, &job.run, epoch, &trouble) {
+        let opened = match Feed::take(&job.home, &job.run, clock, &trouble) {
             Some(feed) => guarded(|| {
                 let stream = host.open(feed)?;
                 if job.run.is_stopped() {
@@ -273,10 +291,8 @@ impl<H: Host> Keeper<H> {
             // Stopped while it opened, and closed again; the next step closes the run.
             Ok(None) => {}
             Ok(Some(stream)) => {
-                job.open = Some(Open { stream, trouble, watch: Watch::new(first, at), first, at });
-                job.logged = None;
-                job.run.note_opened();
-                tracing::info!(device = H::DEVICE, "the audio device is open");
+                let (watch, first) = (Watch::new(first, at), Some(first));
+                job.open = Some(Open { stream, trouble, watch, first, at });
             }
             Err(error) => {
                 let error = match error {
@@ -285,9 +301,8 @@ impl<H: Host> Keeper<H> {
                         error.to_string()
                     }
                 };
-                if job.logged.as_ref() != Some(&error) {
+                if job.is_news(&error) {
                     tracing::warn!(device = H::DEVICE, error, "the audio device did not open");
-                    job.logged = Some(error);
                 }
                 job.failures = job.failures.max(1);
                 job.retry(at);
@@ -296,22 +311,6 @@ impl<H: Host> Keeper<H> {
     }
 }
 
-/// What is wrong with a running stream, if anything is.
-fn trouble<H: Host>(open: &mut Open<H::Stream>, run: &Run, now: Duration) -> Option<Reason> {
-    let reported = open.trouble.reason();
-    if reported.is_some() || !H::STEADY_BUFFERS {
-        return reported;
-    }
-    let buffers = run.buffers();
-    let limit = if buffers == open.first { FIRST_BUFFER } else { QUIET };
-    (open.watch.quiet(buffers, now) >= limit).then_some(Reason::Quiet)
-}
-
 fn failure(what: &'static str) -> AudioError {
     AudioError::Io(io::Error::other(what))
-}
-
-/// The clock's monotonic time.
-pub(super) fn now(clock: &dyn Clock) -> Duration {
-    Duration::from_nanos(clock.mono().0)
 }

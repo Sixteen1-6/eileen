@@ -9,13 +9,14 @@
 //! it holds the device's lock. The callback is the component's code on the audio thread, so it
 //! allocates, frees, blocks and logs nothing (this crate's invariant).
 //!
-//! The source or sink also says when each buffer was captured or will play, on its own clock, as
-//! cpal's callback infos do, so the callback never reads a clock of its own. The component needs
-//! those times for an audio frame's replayed flag (written more than 250 ms after capture,
-//! decision D81) and for playback accounting. A frame's age is the newest buffer's time less its
-//! own, so the component never maps one clock onto another. A device's times come from its
-//! stream's timestamps; a test source or sink derives them from its sample position, so both stay
-//! deterministic however fast the test paces its buffers and under paused tokio time.
+//! The source or sink also says when each buffer was captured or will play, on its own clock, so
+//! the callback never reads a clock of its own. The component needs those times for an audio
+//! frame's replayed flag (written more than 250 ms after capture, decision D81) and for playback
+//! accounting. A frame's age is the newest buffer's time less its own, so the component never maps
+//! one clock onto another. A device's source or sink stamps each buffer as it comes, since a
+//! driver's own timestamps can be wrong; a test source or sink derives the times from its sample
+//! position, so they stay deterministic however fast the test paces its buffers and under paused
+//! tokio time.
 
 use std::io;
 use std::time::Duration;
@@ -32,17 +33,18 @@ pub struct StreamFormat {
 /// When a captured buffer was captured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CaptureInfo {
-    /// When its first sample reached the source, on the source's clock: time since the source's
-    /// first stream started, which a later stream of the same source continues, so a mute and
-    /// unmute do not reset it.
+    /// When its first sample reached the source, on the source's clock, which a later stream of
+    /// the same source continues, so a mute and unmute do not reset it. A device's buffer has the
+    /// time it came whole, a period later.
     pub captured_at: Duration,
 }
 
 /// When a playback buffer will play.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RenderInfo {
-    /// When its first sample will leave the sink, on the sink's clock: time since the sink's
-    /// first stream started, which a later stream of the same sink continues.
+    /// When its first sample will leave the sink, on the sink's clock, which a later stream of the
+    /// same sink continues. A device's buffer has the time the device asked for it, up to the
+    /// length of its queue sooner.
     pub plays_at: Duration,
 }
 
@@ -92,7 +94,7 @@ pub struct StreamHealth {
     /// No buffer has moved for a while: the device is gone, failed or stuck, and the stream has
     /// not come back on another yet. It keeps trying. True as well of a loopback nothing plays on.
     pub stalled: bool,
-    /// Devices the stream has run on, one after the other.
+    /// Devices the stream has run on, one after the other, each from its first buffer.
     pub devices: u32,
 }
 

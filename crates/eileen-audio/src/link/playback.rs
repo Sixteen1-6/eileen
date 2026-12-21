@@ -91,10 +91,13 @@ impl Speakers {
         let stalled = match self {
             Self::Absent => None,
             Self::Failed { stalled } => Some(stalled),
-            Self::Running(playback) if playback.lost => Some(&mut playback.stalled),
             Self::Running(playback) => {
-                playback.play(header, samples);
-                return None;
+                // The last look at the device can be a second old, so one it found lost is asked.
+                if !playback.lost || !playback.stream.health().stalled {
+                    playback.play(header, samples);
+                    return None;
+                }
+                Some(&mut playback.stalled)
             }
         };
         tracing::debug!(

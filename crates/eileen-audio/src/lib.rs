@@ -31,15 +31,16 @@
 //!   and after a mute writes no audio frame it had not begun (`tests/it/speech_pipe.rs`).
 //! - A stopped device stream gives the component's callback nothing more, even if the driver
 //!   hangs, and is closed, not only silenced: the microphone is let go of on a mute, and one that
-//!   was still opening is never started. A stop waits at most 50 ms for that (`device::tests`).
+//!   was still opening is not started, or is closed at once. A stop waits at most 50 ms for that
+//!   (`device::tests`).
 //! - A device that is lost, changed, failed, or quiet for a second is opened again with the same
 //!   callback: at once, then after 0.25 s, doubling to 4 s, for as long as the stream is wanted.
 //!   Every call into cpal is made on the device thread, a panic there is a failed open, and a
 //!   start never waits for a device (`device::tests`).
 //! - The core hears `Stalled` once when the speakers' device is lost and at the first PCM of each
-//!   utterance until one is back, and `DeviceChanged` when the sink runs on another device;
-//!   nothing of a stopped reply plays on it, and a reply that was not stopped plays on
-//!   (`tests/it/lost_device.rs`).
+//!   utterance until one is back, and `DeviceChanged` when another device has taken the sink's
+//!   buffers; nothing of a stopped reply plays on it, a reply that was not stopped plays on, and
+//!   one whose first PCM comes once a device is back plays whole (`tests/it/lost_device.rs`).
 //! - Every accept, read and write on a speech connection has a deadline, and every queue of the
 //!   memory transport a maximum (tests in `fake::tests`). A shipped binary never enables `fake`.
 //! - On each new speech connection the component sends the latest `SetMode` and `SetHotwords`
@@ -138,12 +139,13 @@
 //!   duck and a stop while a write waits, a pause and resume, a stop's exact position and the PCM
 //!   refused after it, `PlayPhrase` and `Record` dropped and logged, and speakers that do not
 //!   start reporting `Stalled` and `Stopped`), and in `tests/it/lost_device.rs` on the same rig (a
-//!   device lost mid-reply, lost while nothing plays, and changed mid-reply); unit tests for the
-//!   devices over a host the tests play, on every OS (`device::tests`: each rate and the refused
-//!   ones, a changed, lost, quiet, late, hanging and panicking device, the waits between opens on
-//!   a manual clock, a mute and unmute, and the callbacks inside `allocation_counter::measure`),
-//!   while `device::wasapi`, the thin layer over cpal, runs only on Windows and has no test yet;
-//!   unit tests for the capture framing
+//!   device lost mid-reply, lost while nothing plays, back just before a reply, and changed
+//!   mid-reply); unit tests for the devices over a host the tests play, on every OS
+//!   (`device::tests`: each rate and the refused ones, a changed, lost, quiet, late, hanging and
+//!   panicking device, one that opens and does nothing, the waits between opens on a manual clock,
+//!   a mute and unmute, and the callbacks inside `allocation_counter::measure`), while of
+//!   `device::wasapi`, the thin layer over cpal on Windows, only how it takes cpal's errors is
+//!   tested yet; unit tests for the capture framing
 //!   (`capture::tests`, a buffer that ends inside a device frame among them, and the callback
 //!   inside `allocation_counter::measure`), the DSP, the ring's rules and the memory transport
 //!   (paused tokio time), loom for the ring's shared atomics (`RUSTFLAGS="--cfg loom"`, with
@@ -253,11 +255,12 @@
 //! - The render stream runs from the component's start to its stop, silent while nothing is queued.
 //!   A real endpoint's does too, so a reply's first sample waits for no device and every `Stop` is
 //!   answered by the next callback; its cost is a callback each 10 ms, and an idle PC may not sleep
-//!   while an audio stream runs (to be measured). A sink at a rate playback cannot convert to, or
-//!   one that does not start, leaves the component without playback, logged at warn: its PCM is
-//!   dropped, the core hears `Stalled` at each utterance's first PCM (it stops the utterance) and
-//!   `Stopped` at the first sample for each `Stop`. With no sink given at all, as in the stub runs,
-//!   PCM is dropped and nothing is reported.
+//!   while an audio stream runs (to be measured). It also keeps buffers coming on the loopback,
+//!   which has none while nothing plays and is opened again when it goes quiet. A sink at a rate
+//!   playback cannot convert to, or one that does not start, leaves the component without
+//!   playback, logged at warn: its PCM is dropped, the core hears `Stalled` at each utterance's
+//!   first PCM (it stops the utterance) and `Stopped` at the first sample for each `Stop`. With no
+//!   sink given at all, as in the stub runs, PCM is dropped and nothing is reported.
 //! - The component relies on the speech process sending a clause's PCM before its `ClauseReady`,
 //!   as `VoiceEvent::ClauseReady` says, since the player's filter of a stale `Drained` sees only
 //!   audio already queued. Should a `ClauseReady` come first, or its PCM span reads the pump runs
@@ -283,11 +286,11 @@
 //!   utterance that takes no more audio (stopped, or overtaken by a later one), PCM with no
 //!   playback, and a playback command with no playback, each at debug.
 //! - Each device by its kind (`device`: `microphone`, `speakers` or `loopback`), never by its
-//!   endpoint's name: opened at info; lost at warn with the reason; not opened at warn with the
-//!   error, once until the error changes or a device opens; and one that did not close within a
-//!   stop's 50 ms at warn. A microphone that gives nothing for 2 s, at warn, and one that is back,
-//!   at info, come from the component, which a stuck driver does not hold. None from an audio
-//!   callback.
+//!   endpoint's name: open at info, once a buffer has moved; lost at warn with the reason, or not
+//!   opened at warn with the error, each once until the trouble changes or a buffer moves; and one
+//!   that did not close within a stop's 50 ms at warn. A microphone that gives nothing for 2 s, at
+//!   warn, and one that is back, at info, come from the component, which a stuck driver does not
+//!   hold. None from an audio callback.
 //! - A `PlayPhrase` or `Record` effect, which the audio series does not serve, at warn with the
 //!   command and the reason, beside the failed `never!` (`soft_assert.failed` once tracing runs).
 //! - `channel.full` when playback drops something for want of room, each `channel` with its own

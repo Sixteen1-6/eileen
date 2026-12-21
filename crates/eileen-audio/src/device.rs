@@ -28,21 +28,35 @@
 //!   lets go of the endpoint when it drops.
 //! - [`AudioStream::health`] says whether buffers still move and how many devices the stream has
 //!   run on. It is worked out on the asking side from a count, so a device call that never returns
-//!   shows as a stall like any other.
+//!   shows as a stall like any other. A device counts from its first buffer, not from its open,
+//!   since cpal's `play` only queues the start, whose failure comes later as an error.
+//! - A buffer is stamped as it comes, on the source's or sink's own clock. That is a period after a
+//!   captured buffer's first sample, or up to its queue's 100 ms after it when the audio thread was
+//!   held up, and a frame's age is out by no more, well inside the 250 ms its replayed flag allows.
 //!
 //! # Prior art
 //!
 //! Read in their code on 2026-12-21, each at the commit given:
 //!
 //! - cpal 0.18.2, `src/host/wasapi/{device,stream}.rs`: a stream on the default device reports a
-//!   new default as `StreamInvalidated` and runs on with the old one, a failed one ends its
-//!   thread, a wait for a buffer has no deadline, and dropping a stream joins its thread. So a
-//!   stream is opened again on any report, and its buffers are watched.
+//!   new default as `StreamInvalidated`, a failed one ends its thread, a wait for a buffer has no
+//!   deadline, and dropping a stream joins its thread. So a stream is opened again on any report,
+//!   and its buffers are watched. Its comment that a stream stays on the old device is wrong, and
+//!   cpal has taken it back (issue 1339, pull request 1350, not released yet): from Windows 10
+//!   1607 a stream opened on the default device moves to the new one by itself (Microsoft's
+//!   "Automatic Stream Routing"). Opening it again is a second move, about 50 ms by that issue's
+//!   measure, kept because it takes the new device's own format and because nothing says that a
+//!   loopback moves too.
 //! - OBS Studio `8057a2e642bd`, `plugins/win-wasapi/win-wasapi.cpp`: capture and reconnection on
 //!   threads apart, MMCSS joined on the capture thread, at once after a default change and every
 //!   3 s after a failure. Taken: the two waits and MMCSS. Better: the wait grows from 0.25 s to 4 s
 //!   instead of a fixed 3 s, and a device that goes quiet without an error is opened again; OBS
-//!   waits for its buffers without a limit.
+//!   waits for its buffers without a limit. It stamps a microphone's buffers on its own clock
+//!   unless told otherwise, as every source does here.
+//! - Chromium `e0a32e5a3929`, `media/audio/win/audio_low_latency_input_win.cc`: a capture queue of
+//!   100 ms, since the shortest one had glitches, and its own clock for a stream whose first stamp
+//!   from the driver is over 500 ms out. Taken: the queue. Better: no driver's stamp is used, so
+//!   none has to be checked, and one that goes wrong later does no harm.
 //! - `RustDesk` `0d0ed8b3ebaf`, `src/server/audio_service.rs` and `audio_capture_error.rs`: the
 //!   error callback only sets a flag, each stream has its own flag, and the service thread opens
 //!   the next stream. Taken: all three. Better: the flag wakes the thread instead of being polled.
@@ -73,8 +87,8 @@ use crate::stream::{
     AudioError, AudioSink, AudioSource, AudioStream, CaptureCallback, RenderCallback, SetupError,
     StreamFormat, StreamHealth,
 };
-use feed::Run;
-use keeper::{Host, Keeper, Order, Orders, Watch, now};
+use feed::{Run, now};
+use keeper::{Host, Keeper, Order, Orders, Watch};
 #[cfg(windows)]
 pub use wasapi::{loopback, microphone, speakers};
 
@@ -189,7 +203,7 @@ impl AudioStream for DeviceStream {
 
     fn health(&mut self) -> StreamHealth {
         let quiet = self.watch.quiet(self.run.buffers(), now(&*self.clock));
-        StreamHealth { stalled: quiet >= STALLED_AFTER, devices: self.run.opened() }
+        StreamHealth { stalled: quiet >= STALLED_AFTER, devices: self.run.devices() }
     }
 }
 

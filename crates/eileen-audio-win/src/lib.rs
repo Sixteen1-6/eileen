@@ -10,7 +10,7 @@
 //! - `WinAudioEndpoints`, the Windows implementation of `AudioEndpoints`, and from WP0 phase B
 //!   its `endpoints` and `watch_endpoints` through `IMMNotificationClient`.
 //! - MMCSS registration for the audio threads, reverted on the registering thread:
-//!   [`AudioThreadBoost`] for the threads cpal starts, and `register_audio_thread` for Eileen's
+//!   `AudioThreadBoost` for the threads cpal starts, and `register_audio_thread` for Eileen's
 //!   own, which is still a stub.
 //!
 //! # Does not own
@@ -30,7 +30,7 @@
 //!
 //! # Boundaries
 //!
-//! - Called by `eileen-audio`, whose audio callbacks take an [`AudioThreadBoost`], and
+//! - Called by `eileen-audio`, whose audio callbacks take an `AudioThreadBoost`, and
 //!   `eileen-speech` (under their Windows target tables).
 //! - May depend on `eileen-platform`, `eileen-contracts`, `eileen-stdx`, `eileen-trace` and
 //!   `windows`.
@@ -49,7 +49,7 @@
 //! # Traps
 //!
 //! - An MMCSS ticket is not `Send`: it reverts on the thread that registered. An
-//!   [`AudioThreadBoost`] is, since cpal takes only callbacks that are, so it carries its thread's
+//!   `AudioThreadBoost` is, since cpal takes only callbacks that are, so it carries its thread's
 //!   ID and does nothing when it drops on another.
 //! - Joining MMCSS is a call to a service. cpal gives Eileen no code on its audio threads but the
 //!   callbacks, so the join is made in the first one, once, and allocates nothing of its own.

@@ -1,17 +1,19 @@
 //! What a device's own audio thread touches: the component's callback on loan, the counts and
 //! flags the other threads read, and the conversion to the format the component was promised.
 //!
-//! Everything here that a buffer or an error reaches is an atomic load or store, arithmetic on
-//! buffers allocated at the open, or the component's callback, so it allocates, frees, blocks and
-//! logs nothing (`tests::no_audio_callback_allocates`). The callback goes back to the device
-//! thread when the audio thread lets go of its closure, after its last buffer.
+//! Everything here that a buffer or an error reaches is an atomic load or store, a read of the
+//! monotonic clock, arithmetic on buffers allocated at the open, or the component's callback, so it
+//! allocates, frees, blocks and logs nothing (`tests::no_audio_callback_allocates`). The callback
+//! goes back to the device thread when the audio thread lets go of its closure, after its last
+//! buffer.
 
+use std::mem;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::Thread;
 use std::time::Duration;
 
-use eileen_stdx::num;
+use eileen_stdx::clock::Clock;
 
 use crate::capture::ToSpeech;
 use crate::stream::{
@@ -23,6 +25,11 @@ pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The clock's monotonic time.
+pub(super) fn now(clock: &dyn Clock) -> Duration {
+    Duration::from_nanos(clock.mono().0)
+}
+
 /// What one start of a source or sink shares between the component, the device thread and the
 /// audio threads of the devices it opens in turn.
 #[derive(Debug, Default)]
@@ -31,8 +38,8 @@ pub(super) struct Run {
     stopped: AtomicBool,
     /// Buffers its devices have given or taken.
     buffers: AtomicU64,
-    /// Devices it has opened.
-    opened: AtomicU32,
+    /// Devices that have given or taken a buffer, one after the other.
+    devices: AtomicU32,
     /// Its last stream is closed and its callback dropped.
     closed: Mutex<bool>,
     closing: Condvar,
@@ -52,12 +59,8 @@ impl Run {
         self.buffers.load(Ordering::Relaxed)
     }
 
-    pub(super) fn note_opened(&self) {
-        self.opened.fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub(super) fn opened(&self) -> u32 {
-        self.opened.load(Ordering::Relaxed)
+    pub(super) fn devices(&self) -> u32 {
+        self.devices.load(Ordering::Relaxed)
     }
 
     /// Notes that its last stream is closed.
@@ -75,39 +78,13 @@ impl Run {
     }
 }
 
-/// Where the source's or sink's clock starts: at the first buffer of its first stream, on the
-/// devices' own clock, which every stream shares.
-#[derive(Debug)]
-pub(super) struct Epoch(AtomicU64);
-
-impl Default for Epoch {
-    fn default() -> Self {
-        Self(AtomicU64::new(Self::UNSET))
-    }
-}
-
-impl Epoch {
-    const UNSET: u64 = u64::MAX;
-
-    /// The source's or sink's time at a device's time `at`. One audio thread at a time asks.
-    fn since(&self, at: Duration) -> Duration {
-        let at = num::saturating_u64_from_u128(at.as_nanos());
-        let mut start = self.0.load(Ordering::Relaxed);
-        if start == Self::UNSET {
-            start = at;
-            self.0.store(at, Ordering::Relaxed);
-        }
-        Duration::from_nanos(at.saturating_sub(start))
-    }
-}
-
 /// Why a stream has to be opened again, as its error callback tells the device thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub(super) enum Reason {
-    /// Another device is the default now; the stream still runs on the old one.
+    /// Another device is the default now. Windows may have moved the stream to it already.
     Changed = 1,
-    /// The device went away and no other took its place.
+    /// The endpoint was invalidated: unplugged, or only reconfigured, so another may be there.
     Gone = 2,
     /// The stream failed.
     Failed = 3,
@@ -154,7 +131,12 @@ pub(super) struct Feed<C> {
     callback: Option<C>,
     home: Home<C>,
     run: Arc<Run>,
-    epoch: Arc<Epoch>,
+    /// The source's or sink's own clock, which stamps each buffer as it comes. The driver's stamps
+    /// are not used: a bad driver's stand still or start hours away, and speech from before a
+    /// restart of the speech process would then go out as live.
+    clock: Arc<dyn Clock>,
+    /// Its device is counted: a buffer has moved.
+    counted: bool,
     trouble: Arc<Trouble>,
 }
 
@@ -171,12 +153,12 @@ impl<C> Feed<C> {
     pub(super) fn take(
         home: &Home<C>,
         run: &Arc<Run>,
-        epoch: &Arc<Epoch>,
+        clock: &Arc<dyn Clock>,
         trouble: &Arc<Trouble>,
     ) -> Option<Self> {
         let callback = Some(lock(home).take()?);
-        let (home, run) = (Arc::clone(home), Arc::clone(run));
-        Some(Self { callback, home, run, epoch: Arc::clone(epoch), trouble: Arc::clone(trouble) })
+        let (home, run, clock) = (Arc::clone(home), Arc::clone(run), Arc::clone(clock));
+        Some(Self { callback, home, run, clock, counted: false, trouble: Arc::clone(trouble) })
     }
 
     /// Where the stream's error callback reports.
@@ -184,18 +166,22 @@ impl<C> Feed<C> {
         Arc::clone(&self.trouble)
     }
 
-    /// Counts a buffer, and gives the callback unless the component stopped the stream.
+    /// Counts a buffer, and its device with the first one, and gives the callback unless the
+    /// component stopped the stream.
     fn buffer(&mut self) -> Option<&mut C> {
+        if !mem::replace(&mut self.counted, true) {
+            self.run.devices.fetch_add(1, Ordering::Relaxed);
+        }
         self.run.buffers.fetch_add(1, Ordering::Relaxed);
         if self.run.is_stopped() { None } else { self.callback.as_mut() }
     }
 }
 
 impl Feed<RenderCallback> {
-    /// Fills a device's buffer that will play at `at` on the device's clock: with the component's
-    /// audio, or with silence once it stopped the stream.
-    pub(super) fn fill(&mut self, out: &mut [f32], at: Duration) {
-        let plays_at = self.epoch.since(at);
+    /// Fills a device's buffer: with the component's audio, or with silence once it stopped the
+    /// stream.
+    pub(super) fn fill(&mut self, out: &mut [f32]) {
+        let plays_at = now(&*self.clock);
         match self.buffer() {
             Some(fill) => fill(out, RenderInfo { plays_at }),
             None => out.fill(0.0),
@@ -218,9 +204,9 @@ pub(super) struct CaptureFeed {
 }
 
 impl CaptureFeed {
-    /// Takes a device's buffer whose first sample it captured at `at` on its own clock.
-    pub(super) fn push(&mut self, buffer: &[f32], at: Duration) {
-        let captured_at = self.feed.epoch.since(at);
+    /// Takes a device's buffer.
+    pub(super) fn push(&mut self, buffer: &[f32]) {
+        let captured_at = now(&*self.feed.clock);
         let Some(on_buffer) = self.feed.buffer() else { return };
         self.speech.convert(buffer, captured_at, |samples, captured_at| {
             on_buffer(samples, CaptureInfo { captured_at });

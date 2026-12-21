@@ -30,6 +30,14 @@ fn told(rig: &mut Rig) -> Vec<PlaybackEvent> {
     events
 }
 
+/// Checks that the first sound in `played` is `reply`, whole.
+fn assert_first_sound(played: &[f32], reply: &[i16]) {
+    let first = |samples: &[f32]| samples.iter().position(|sample| sample.to_bits() != 0).unwrap();
+    let whole = heard(reply);
+    let start = first(played) - first(&whole);
+    assert_eq!(bits(&played[start..start + whole.len()]), bits(&whole), "the reply, whole");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_device_lost_mid_reply_stalls_it_once_and_none_of_it_plays_when_a_device_is_back() {
     let mut rig = Rig::start("lost-mid-reply");
@@ -73,16 +81,30 @@ async fn a_device_lost_mid_reply_stalls_it_once_and_none_of_it_plays_when_a_devi
 
     let speakers = rig.finish().await;
     // The loss was at 105 ms, so no more than the buffers up to 110 ms carried the first reply.
-    let after = &speakers[11 * BUFFER..];
-    let first = after.iter().position(|sample| sample.to_bits() != 0).unwrap();
-    let next = heard(&reply);
-    let lead = next.iter().position(|sample| sample.to_bits() != 0).unwrap();
-    let start = first - lead;
+    assert_first_sound(&speakers[11 * BUFFER..], &reply);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reply_that_comes_just_after_the_device_is_back_plays_whole() {
+    let mut rig = Rig::start("just-back");
+    rig.device.devices.store(1, Ordering::Relaxed);
+    let mut stand_in = rig.connect();
+    lose(&rig, true);
+    // Past the look that finds it lost and the pump after it, and well before the next look.
+    sleep(ms(1_500)).await;
+    assert_eq!(told(&mut rig), [PlaybackEvent::Stalled]);
+
+    rig.device.devices.store(2, Ordering::Relaxed);
+    lose(&rig, false);
+    let (one, reply) = (speak(1), tone(0, 500));
+    stand_in.pcm(one, 0, &reply).await;
+    sleep(ms(200)).await;
     assert_eq!(
-        bits(&after[start..start + next.len()]),
-        bits(&next),
-        "the first sound after the loss is the next reply, whole"
+        told(&mut rig),
+        [PlaybackEvent::DeviceChanged, PlaybackEvent::Drained { speak: one }],
+        "a device that is back takes it, whatever the last look found"
     );
+    assert_first_sound(&rig.finish().await, &reply);
 }
 
 #[tokio::test(start_paused = true)]

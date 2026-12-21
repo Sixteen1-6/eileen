@@ -2,8 +2,13 @@
 //!
 //! cpal converts nothing on capture, so an input stream opens at the endpoint's own rate and
 //! channels, and always converts on render, so an output stream opens at the sink's format on any
-//! endpoint. A buffer is one device period, 10 ms by default, whatever size is asked for; the
-//! size asked for here, 10 ms too, only keeps the endpoint's queue as short as it goes.
+//! endpoint.
+//!
+//! A buffer is one device period, 10 ms by default, whatever size is asked for: the size is that
+//! of the queue between Windows and cpal's thread. The speakers ask for none, which gives a shared
+//! stream the shortest queue it can have, since what waits there is what a reply is late by. The
+//! microphone and the loopback ask for 100 ms: cpal empties their queue at every period, so its
+//! length delays nothing, and a thread held up for a few periods loses nothing.
 //!
 //! cpal starts its audio threads at normal priority, so each joins MMCSS' `Pro Audio` in its first
 //! callback, the one place Eileen's code runs on that thread, and leaves it when cpal drops the
@@ -18,7 +23,7 @@ use std::time::Duration;
 use cpal::traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _};
 use cpal::{
     BufferSize, ErrorKind, InputCallbackInfo, OutputCallbackInfo, Stream, StreamConfig,
-    StreamInstant, SupportedStreamConfig,
+    SupportedStreamConfig,
 };
 use eileen_audio_win::AudioThreadBoost;
 use eileen_stdx::clock::SystemClock;
@@ -42,7 +47,8 @@ pub fn microphone() -> SharedSource {
 }
 
 /// What the default speakers play, Eileen included: echo cancellation's far-end reference. It
-/// gives no buffers while nothing plays.
+/// gives no buffers while nothing plays, and is then opened again every few seconds; the stream of
+/// [`speakers`], which plays silence between replies, keeps it going.
 #[must_use]
 pub fn loopback() -> SharedSource {
     Arc::new(Mutex::new(Device::new(Loopback, Arc::new(SystemClock::new()))))
@@ -78,7 +84,6 @@ struct Loopback;
 
 impl Host for Loopback {
     const DEVICE: &'static str = "loopback";
-    const STEADY_BUFFERS: bool = false;
     type Callback = CaptureCallback;
     type Stream = Stream;
 
@@ -108,10 +113,10 @@ impl Host for Speakers {
         let boost = OnceCell::new();
         device
             .build_output_stream(
-                ten_ms(RENDERED),
-                move |out: &mut [f32], info: &OutputCallbackInfo| {
+                stream_config(RENDERED, BufferSize::Default),
+                move |out: &mut [f32], _: &OutputCallbackInfo| {
                     let _boosted = boost.get_or_init(AudioThreadBoost::join);
-                    feed.fill(out, since_boot(info.timestamp().playback));
+                    feed.fill(out);
                 },
                 move |error: cpal::Error| report(&trouble, &error),
                 Some(ACTIVATE_WITHIN),
@@ -136,10 +141,10 @@ fn capture(
     let boost = OnceCell::new();
     device
         .build_input_stream(
-            ten_ms(format),
-            move |buffer: &[f32], info: &InputCallbackInfo| {
+            stream_config(format, BufferSize::Fixed(format.sample_rate_hz / 10)),
+            move |buffer: &[f32], _: &InputCallbackInfo| {
                 let _boosted = boost.get_or_init(AudioThreadBoost::join);
-                feed.push(buffer, since_boot(info.timestamp().capture));
+                feed.push(buffer);
             },
             move |error: cpal::Error| report(&trouble, &error),
             Some(ACTIVATE_WITHIN),
@@ -147,22 +152,15 @@ fn capture(
         .map_err(refused)
 }
 
-const fn ten_ms(format: StreamFormat) -> StreamConfig {
-    StreamConfig {
-        channels: format.channels,
-        sample_rate: format.sample_rate_hz,
-        buffer_size: BufferSize::Fixed(format.sample_rate_hz / 100),
-    }
-}
-
-/// A cpal instant as time on the performance counter, which every stream's instants are read from.
-fn since_boot(at: StreamInstant) -> Duration {
-    at.saturating_duration_since(StreamInstant::ZERO)
+const fn stream_config(format: StreamFormat, buffer_size: BufferSize) -> StreamConfig {
+    StreamConfig { channels: format.channels, sample_rate: format.sample_rate_hz, buffer_size }
 }
 
 /// Tells the device thread what ended or outdated a stream. Runs on the audio thread, inside its
 /// real-time work for an `Xrun`, a glitch the stream goes on after. It goes on after a refused
-/// priority too, which cpal reports only with its `realtime` feature, off here.
+/// priority too, which cpal reports only with its `realtime` feature, off here. cpal 0.18.2 calls
+/// a new default `StreamInvalidated`, and the release after it `DeviceChanged`; from then on the
+/// first means a failure only.
 fn report(trouble: &Trouble, error: &cpal::Error) {
     let kind = error.kind();
     if matches!(kind, ErrorKind::Xrun | ErrorKind::RealtimeDenied) {
@@ -180,9 +178,40 @@ fn report(trouble: &Trouble, error: &cpal::Error) {
 
 /// A call cpal refused. Its messages are its own and Windows', never an endpoint's name.
 fn refused(error: cpal::Error) -> AudioError {
-    if error.kind() == ErrorKind::DeviceNotAvailable {
-        AudioError::NoDevice
-    } else {
-        AudioError::Io(io::Error::other(error))
+    AudioError::Io(io::Error::other(error))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::thread;
+
+    use cpal::ErrorKind;
+
+    use super::{Reason, Trouble, refused, report};
+    use crate::stream::AudioError;
+
+    #[test]
+    fn a_refused_call_keeps_what_cpal_said() {
+        let refusal = cpal::Error::with_message(ErrorKind::DeviceNotAvailable, "why");
+        let AudioError::Io(source) = refused(refusal) else { panic!("cpal's words were dropped") };
+        assert_eq!(source.to_string(), "why");
+    }
+
+    #[test]
+    fn a_glitch_leaves_a_stream_running_and_any_other_error_opens_it_again() {
+        let trouble = Trouble::new(thread::current());
+        for kind in [ErrorKind::Xrun, ErrorKind::RealtimeDenied] {
+            report(&trouble, &kind.into());
+            assert_eq!(trouble.reason(), None, "{kind:?}");
+        }
+        for (kind, reason) in [
+            (ErrorKind::StreamInvalidated, Reason::Changed),
+            (ErrorKind::DeviceChanged, Reason::Changed),
+            (ErrorKind::DeviceNotAvailable, Reason::Gone),
+            (ErrorKind::BackendError, Reason::Failed),
+        ] {
+            report(&trouble, &kind.into());
+            assert_eq!(trouble.reason(), Some(reason), "{kind:?}");
+        }
     }
 }

@@ -325,8 +325,8 @@ The audio series after the amendment:
 10. `wp4/s1-audio-devices`: the real microphone, speakers and loopback on Windows. The crate root
    gains `microphone()`, `loopback()` and `speakers()` (Windows only), two `SharedSource`s and a
    `SharedSink`, ready for `AudioConfig`. Each is a `device::Device` with a device thread of its
-   own that opens the default endpoint through cpal, watches its buffers and
-   opens the next one when the device changes, is lost, fails or goes quiet. The source always
+   own that opens the default endpoint through cpal, watches its buffers and opens the next one
+   when the device changes, is lost, fails or goes quiet, the loopback too. The source always
    gives 16 kHz mono, converted in its callback from 48, 44.1 or 16 kHz; the sink always takes
    48 kHz stereo. A mute closes the endpoint. `AudioStream` gains `health()`, which playback reads
    with its events: the core hears `Stalled` when no buffer has moved for 2 s, and `DeviceChanged`
@@ -336,21 +336,26 @@ The audio series after the amendment:
    Everything but `device/wasapi.rs` is neutral and tested on every OS over a host the tests play,
    with a manual clock (`device::tests`), and through the component in `tests/it/lost_device.rs`:
    a device lost mid-reply stalls it once and none of it plays when a device is back; while it is
-   lost each utterance is stalled once and not kept; a change mid-reply leaves the queue as it was,
-   so all the reply loses is what the old endpoint had been handed and not played, some 10 ms,
-   which counts as played; and a lost device with audio queued wakes the component once a second,
-   not once a pump.
+   lost each utterance is stalled once and not kept; a reply that comes just after a device is back
+   plays whole, though the last look, up to a second old, found it lost; a change mid-reply leaves
+   the queue as it was, so all the reply loses is what the old endpoint had been handed and not
+   played, some 10 to 20 ms, which counts as played; and a lost device with audio queued wakes the
+   component once a second, not once a pump.
    Prior art, read in the code: cpal 0.18.2's WASAPI host, OBS Studio (`8057a2e642bd`,
    `plugins/win-wasapi/win-wasapi.cpp`), `RustDesk` (`0d0ed8b3ebaf`, `src/server/audio_service.rs`
-   and its `audio_capture_error.rs`), Zed (`424843ec7fd8`,
+   and its `audio_capture_error.rs`), Chromium (`e0a32e5a3929`,
+   `media/audio/win/audio_low_latency_input_win.cc`), Zed (`424843ec7fd8`,
    `crates/livekit_client/src/livekit_client/playback.rs`), `LiveKit`'s Rust SDK (`3e9c6ef26537`,
    `examples/local_audio`) and Pipecat (`f5ebf3e39d0d`, `src/pipecat/transports/local/audio.py`).
    The module doc of `device.rs` says what was taken from each and what is better here.
-   Not verified: every line under `cfg(windows)` (`device/wasapi.rs` and `eileen-audio-win`), read
-   against cpal 0.18.2's and `windows` 0.62.2's source and type-checked against a hand-written
-   copy of the signatures it uses, on a Mac; no Windows compiler and no device has run it.
+   Not verified: what the lines under `cfg(windows)` (`device/wasapi.rs` and `eileen-audio-win`)
+   do on a real device. They were read against cpal 0.18.2's and `windows` 0.62.2's source, and
+   CI's Windows machines, which have no audio device, compile and lint them and test how
+   `wasapi.rs` takes cpal's errors.
    Left: the wiring in `eileen-cli`; the `owner_pc::` test that decision D82 asks for, on the real
-   callbacks; the loopback's consumer, which comes with echo cancellation; the Communications
+   callbacks, which also changes the default device twice while each of the three streams is being
+   opened, and says of each whether it moves to a new default by itself (findings above the
+   decisions); the loopback's consumer, which comes with echo cancellation; the Communications
    category and ducking opt-out, which cpal does not offer; a break flag for the gap a change of
    device leaves in capture; a HUD notice for a microphone that is gone, which no contract
    carries; and resting the render stream (decisions below).
@@ -663,10 +668,30 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
 - `AudioConfig` was a unit struct, which `eileen-cli`'s wiring named as a value. Giving it its
   first field changed that one call to `AudioConfig::default()`, a line in WP2's crate.
 
-- cpal 0.18.2 keeps a stream on the old default device running after it reports the new one, waits
-  for buffers without a limit, and joins its audio thread when a stream drops, also without one.
-  So a stream is closed and opened again on any report but an `Xrun`, its buffers are counted and
-  watched, and every cpal call is made on a thread the component never waits for unbounded.
+- cpal 0.18.2 goes on with a stream after it reports a new default device, waits for buffers
+  without a limit, and joins its audio thread when a stream drops, also without one. So a stream is
+  closed and opened again on any report but an `Xrun`, its buffers are counted and watched, and
+  every cpal call is made on a thread the component never waits for unbounded.
+- cpal 0.18.2 says in a comment that such a stream stays on the old device. That is wrong, and cpal
+  has taken it back (issue 1339, pull request 1350): Microsoft's "Automatic Stream Routing" has
+  streams opened the way cpal opens the default devices move to a new default by themselves, from
+  Windows 10 1607. So opening one again on a change is a second move, about 50 ms by that issue's
+  measure. It stays for now: it is safe either way, it takes the new device's own format, and
+  nothing says that a loopback moves. If the owner's PC shows all three streams moving, a change
+  could only count the new device. The next cpal release reports a new default as `DeviceChanged`,
+  which `wasapi::report` takes already; `StreamInvalidated` then means a failure and should map to
+  `Failed`.
+- cpal 0.18.2 passes on a capture driver's timestamps without a look at the flag that marks them
+  bad, and Chromium guards against a first stamp over 500 ms out (crbug 1439283). Stamps that stand
+  still would send speech from before a restart of the speech process out as live, so the devices'
+  buffers are stamped on Eileen's own clock as they come.
+- cpal 0.18.2 reports an `Xrun` at every start of a loopback, though nothing was lost (issue 1433),
+  so a count of them would mislead; none is kept.
+- A shared, event-driven stream that asks for no queue length gets the shortest there is, and one
+  that asks for a shorter one gets the same (Microsoft's `IAudioClient::Initialize`). On capture a
+  longer queue adds no delay, since only what waits in it does, and Chromium asks for 100 ms after
+  glitches with the shortest, about 22 ms. So the speakers ask for none, and the microphone and the
+  loopback for 100 ms.
 - cpal's `default_input_config` and `default_output_config` activate the endpoint with no timeout,
   and its set-up has `expect` calls that a failing driver could reach. The device thread takes a
   panic there as a failed open.
@@ -778,8 +803,7 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   other. For the microphone the same count only logs, since no contract carries its loss.
 - Retries (part 10): at once after a first loss, since most losses are a new default that is
   already there, then 0.25 s, doubling to 4 s, for as long as the stream is wanted; ten seconds of
-  running count as a success, and a changed default counts as no failure once its stream ran for
-  one. OBS waits a fixed 3 s.
+  running count as a success. OBS waits a fixed 3 s.
 - A stop holds the component's task for at most 50 ms while the device closes (part 10), half of
   what the core waits for a `Stopped`; the gate has shut by then either way. A stream opens and
   starts in two steps with a look at the stop between them, so a mute while the microphone is still
@@ -790,7 +814,9 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   on the owner's PC, that Windows does not let an idle PC sleep while an audio stream runs. An
   open microphone would do the same, so the speakers make a difference only while muted. Resting
   them after some minutes of silence and a mute is the suggested next step, with section 4.5's
-  idle budget measured first.
+  idle budget measured first. The running stream is also what gives the loopback buffers while
+  nothing plays, so whoever lets it rest must look again at the rule that opens a quiet loopback
+  again: it would do so every few seconds.
 - `AudioThreadBoost` stands beside `AudioEndpoints::register_audio_thread` (part 10): that one's
   `ThreadTicket` is not `Send` and boxes its revert, and a cpal callback must be `Send` and may not
   allocate. The boost carries its thread's ID instead and leaves MMCSS only on that thread.
