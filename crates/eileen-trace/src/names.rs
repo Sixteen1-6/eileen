@@ -205,6 +205,9 @@ names! {
     /// The OS would not deliver a stop signal, so only a component's failure or a kill from
     /// outside ends the run.
     SIGNAL_UNHEARD = "signal.unheard", Event, "core", parents: [Any], outlives: false, fields: ["signal", "error"];
+    /// The OS has no pipes for Eileen, so the run serves no dispatcher and no session's shim
+    /// can connect.
+    DISPATCHER_UNSERVED = "dispatcher.unserved", Event, "core", parents: [Any], outlives: false, fields: ["reason"];
 }
 
 /// The row for `name`, if it is declared.
