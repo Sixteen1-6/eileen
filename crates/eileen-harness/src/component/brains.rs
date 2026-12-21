@@ -48,6 +48,7 @@ use tokio::task::JoinHandle;
 
 use super::{MAX_COMMANDS, MAX_SESSIONS, RETRY_EVERY};
 use crate::session::endpoints::{SessionEndpoints, StartError, run_brain};
+use crate::session::session_grounds;
 use crate::{AnyBrain, BrainBackend as _, BrainModel, DriverError, HarnessConfig};
 
 /// The brain's fixed instructions (section 2.3), under 1,500 tokens. The turn carries the
@@ -322,7 +323,8 @@ async fn spawned(
     let start_which = *which.borrow();
     // The brain moves into the spawn, so it is dropped, killing its process, before
     // `run_brain` closes the endpoints.
-    let run = run_brain(&*shared.endpoints, spec, async move |launch| {
+    let grounds = session_grounds(spec, &shared.cfg);
+    let run = run_brain(&*shared.endpoints, spec, &grounds, async move |launch| {
         let mut brain = brain;
         brain.start(launch, start_which, instance, redactor).await?;
         ready_ref.store(true, Ordering::Release);

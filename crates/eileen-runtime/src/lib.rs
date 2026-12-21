@@ -70,8 +70,9 @@
 //!   `machine::tests::a_plan_is_written_whole_for_a_real_probe_only`.
 //! - A doubtful path, spelling or scope entry never gets a lower class than an exact one, and a
 //!   credential, browser-profile or data path keeps tier 3 (`paths::tests`).
-//! - Every command here but `incident show` and `doctor machine`, which read local files, says
-//!   it is not built yet (`eileen-cli`'s `every_command_of_section_3_5_says_not_built_yet`).
+//! - Every command here but `run`, `incident show` and `doctor machine` says it is not built
+//!   yet (`eileen-cli`'s `every_command_of_section_3_5_says_not_built_yet`), and so does every
+//!   flag of `run` whose part is not built (`cli::run::tests`).
 //!
 //! # Boundaries
 //!
