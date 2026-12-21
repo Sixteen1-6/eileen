@@ -17,7 +17,6 @@ unsafe = "ffi"
 # before WP2 uses them; the parts still stubbed do not use these yet.
 [package.metadata.cargo-machete]
 ignored = [
-  "global-hotkey",
   "keyring-core",
   "tauri-winrt-notification",
   "windows-native-keyring-store",
@@ -29,7 +28,6 @@ ignored = [
 eileen-contracts.workspace = true
 eileen-platform.workspace = true
 eileen-stdx.workspace = true
-global-hotkey.workspace = true
 keyring-core.workspace = true
 tauri-winrt-notification.workspace = true
 thiserror.workspace = true
