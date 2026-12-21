@@ -1128,11 +1128,16 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   advances BUILD.md 6.12 acceptance 3, mute and the tray, only to a question the owner can answer
   yes or no: unmute on Linux waits for the answer.
 - `wp10/cli-wire-shell-linux`, #457 (amendment to WP2's `eileen-cli` and one line of WP0's root
-  manifest): `eileen run` composes the Linux shell and the Linux zone reader in #634's
-  `wiring::wire`. `platform_components` gives Linux `eileen_shell_linux::component` with
-  `ShellConfig`'s defaults written out: no bridge, so the component starts one of its own until
-  `wp10/shell-linux-platform` gives the process one, and the default configuration's mute chord
-  until `wp2/s1-live` loads the settings. `core` fills `CoreConfig.local_time` from
+  manifest): `eileen run` composes the Linux shell, the Linux zone reader and the Linux path
+  probe in #634's `wiring::wire`. Its Linux arm starts #665's `LinuxPlatform` first
+  (`wiring::platform`, a `CliError::Wiring` when the bridge does not start), so the process has
+  one D-Bus bridge. `platform_components` gives Linux `eileen_shell_linux::component` with
+  `ShellConfig { follow_hud: true, mute_chord, ..platform.shell_config() }`: the platform's
+  bridge, #661's `follow_hud`, since no Linux HUD claims `Hud`, so the tray shows the core's
+  mute (point 34), and the default configuration's mute chord until `wp2/s1-live` loads the
+  settings. The servers' parts take `platform.path_probe()` in place of `NoProbe`, which
+  changes no answer until the runtime's classifier reads Unix paths; the harness's Linux
+  `run_wide` takes no probe yet. `core` fills `CoreConfig.local_time` from
   `zone::local_offsets_under(root, year)` on the system root, converted as the Windows arm
   converts #584's reader, and UTC with a `local_time.unread` warning when `/etc/localtime`
   cannot be read (`eileen-cli::wiring::tests::the_zones_offsets_become_the_cores_local_time`,
@@ -1140,12 +1145,15 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `eileen-cli::wiring::tests::local_time_reads_the_roots_localtime`, which links a temporary
   root's `etc/localtime` to India's zone so a UTC host such as CI's checks the call too,
   `eileen-cli::it::commands::eileen_run_gives_the_core_the_linux_zones_offsets`,
-  `eileen-cli::it::commands::eileen_run_wires_every_component` and
-  `eileen-cli::it::commands::eileen_run_claims_each_effect_family_once`). Since #634's `run`
-  starts what is wired, a Linux run shows the core's toasts, binds the mute hotkey where the
-  portal has `GlobalShortcuts`, shows the tray's mute item where a tray watcher runs, and gives
-  the fast path the zone's hour. It closes the Still open bullet on the local time zone,
-  narrows the shell component's, and advances BUILD.md 6.12 acceptance 3's mute, tray and
+  `eileen-cli::it::commands::eileen_run_wires_every_component`,
+  `eileen-cli::it::commands::eileen_run_claims_each_effect_family_once`, where the Linux shell
+  claims `Hud` as well as `Notify` and which failed with `follow_hud` off, and
+  `eileen-cli::wiring::tests::the_servers_probe_reads_a_final_path_on_linux`, which failed with
+  `NoProbe` back). Since #634's `run` starts what is wired, a Linux run shows the core's toasts,
+  binds the mute hotkey where the portal has `GlobalShortcuts`, shows the tray's mute item
+  where a tray watcher runs and the tray muted after a mute, and gives the fast path the zone's
+  hour. It closes the Still open bullet on the local time zone, narrows the shell component's
+  and the path probe's, and advances BUILD.md 6.12 acceptance 3's mute, tray and
   fast-path pieces as far as the composition root: no GNOME 50 desktop has run it.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
@@ -1525,11 +1533,12 @@ merged, merged after it in that order (their lines above).
 
 - WP10's own, not in the merge queue:
   - #457 (`wp10/cli-wire-shell-linux`, ready, into `main`): the amendment that wires the shell
-    component and the zone reader into `eileen run` on Linux, in WP2's `eileen-cli`
-    (`wiring.rs`'s `platform_components` and `local_time`, the crate's Linux target table) and
-    one line of WP0's root manifest (its line above). It merged `main` at 70644508, after #634
-    built `run` and #629 gave the component its mutes. AGENTS.md rule 8 makes it the owner's to
-    review.
+    component, the zone reader and the path probe into `eileen run` on Linux, on one
+    `LinuxPlatform`'s bridge, in WP2's `eileen-cli` (`wiring.rs`'s `platform`,
+    `platform_components` and `local_time`, `servers.rs`'s probe, the crate's Linux target
+    table) and one line of WP0's root manifest (its line above). It merged `main` at 70644508,
+    after #634 built `run`, #629 gave the component its mutes, #665 gave the platform and #661
+    `follow_hud`. AGENTS.md rule 8 makes it the owner's to review.
   - #94 (`wp10/desktop-grounding`, draft, into `main`) and #112 (`wp10/desktop-automation`, draft,
     into #94's branch): `Grounding` and `Automation` on the AT-SPI2 client. Both came onto `main`
     and zbus 6.5.0 on 2026-12-17: #94 merged `main` at 2b764a1 and moved its own code to zbus 6
@@ -1759,9 +1768,9 @@ the user's later changes, on 2026-12-13. Still open:
   into a mount is charged to the parent mount, `/` most often, and the one such crossing known to
   wait, into an `autofs` mount point, is refused by the mount table before the open, shown over a
   recorded `mountinfo` line, not a real automount; what one read at a time on each mount costs a
-  burst of walks on a cold local disk is not measured; the probe is not wired: nothing composes a
-  `PathProbe` on Linux yet, and BUILD.md 3.4 has `eileen-cli` hand the runtime one that answers
-  `Unavailable` until WP2's classifier and composition take this one; a real FUSE mount, an
+  burst of walks on a cold local disk is not measured; the probe reaches the runtime's servers in
+  place of the `NoProbe` that answers `Unavailable` (`wp10/cli-wire-shell-linux`), but changes
+  no answer there until WP2's classifier reads Unix paths; a real FUSE mount, an
   automount point and a network mount are tested only as recorded `mountinfo` lines; and two
   points stay inferred: that `fusermount3` sets `user_id` to its caller's id, and that the claude
   CLI's file tools read `..` by name.
@@ -1820,16 +1829,17 @@ the user's later changes, on 2026-12-13. Still open:
   The rule's Linux form is proposed under Decisions to record ("The device rule on Linux",
   `wp10/device-rule-linux`), and the owner's yes or no to it closes this point but for
   `ShellHost`.
-- The shell component (`wp10/shell-linux-component`): `eileen-cli` gives it `ShellConfig`'s
-  defaults (`wp10/cli-wire-shell-linux`), so it starts a D-Bus bridge of its own beside any
-  other in the process until `wp10/shell-linux-platform` gives it one to share; it asks for
+- The shell component (`wp10/shell-linux-component`): `eileen-cli` gives it the platform's
+  config with `follow_hud` set (`wp10/cli-wire-shell-linux`), so it shares the process's one
+  D-Bus bridge and its tray shows the core's mute; it asks for
   the session bus once, at start, so a bus that comes up later waits for the next run; it reads
   the server's capabilities for every toast, as `LinuxShell::toast` does; a toast that finds
   its queue of 16 full, while a server holds each toast to its deadline, is dropped unlogged; it
   registers the mute hotkey once, at start, so a shortcuts session the portal closes leaves the
   hotkey off until the next run, and drops the hotkey's and the tray's answers unlogged; and its
-  tray's icon keeps the microphone-on state shown at start unless a root sets `follow_hud`, which
-  has it claim `Hud` in place of a HUD (`wp10/shell-follows-mute`, point 34).
+  tray's icon would keep the microphone-on state shown at start without `follow_hud`, which has
+  it claim `Hud` in place of a HUD (`wp10/shell-follows-mute`, point 34), and a Linux HUD, once
+  wired, takes that claim back.
 - The AT-SPI2 client (#87): the first reads of a just-launched app get 800 ms where libatspi
   allows up to 15 s (the AT-SPI2 record below). Its connect ends within `call_timeout` since
   `wp10/bus-connect-bound`, its handshake and `Hello` included.
@@ -2292,8 +2302,9 @@ below).
     45d80cf: `LinuxInput`'s idle time, which section 2.6's `Show` and lease read, from GNOME's
     idle monitor, tested against a fake monitor on the private bus,
     `eileen-desktop-linux::it::input`, six tests), the amendment #457
-    (`wp10/cli-wire-shell-linux`: the shell and the zone reader in `eileen run`,
-    `eileen-cli::it::commands::eileen_run_wires_every_component` and
+    (`wp10/cli-wire-shell-linux`: the shell, its tray following the mute, and the zone reader in
+    `eileen run`, `eileen-cli::it::commands::eileen_run_wires_every_component`,
+    `eileen-cli::it::commands::eileen_run_claims_each_effect_family_once` and
     `eileen-cli::it::commands::eileen_run_gives_the_core_the_linux_zones_offsets`),
     #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
     nothing), #624 (merged on 2026-12-20 as c9939059: the `ipc` calls' fallback to
@@ -3127,8 +3138,8 @@ reach the core's input queue in `eileen run` on Linux:
     Since `wp10/shell-follows-mute`, Linux follows the mute where no HUD runs: with
     `ShellConfig::follow_hud`, `false` by default, the shell component claims `Hud` and the tray
     shows each snapshot's `mic` (its icon and tooltip; the item still has no check mark), and
-    #457's refresh turns it on only while nothing else in `wiring::wire` claims `Hud`, as nothing
-    does on Linux today. A Linux HUD (the planned `eileen-hud-linux`) would take the claim back,
+    #457 turns it on in `wiring::wire`'s Linux arm, since nothing else there claims `Hud`. A
+    Linux HUD (the planned `eileen-hud-linux`) would take the claim back,
     and the tray would stop following. Asked of WP2, for `wp2/s1-live`, which wires the shell on
     both OSes: a general way for the shell component to follow the core's mute beside a HUD, such
     as an `Effect` family for the tray or a bus subscription in `ComponentCtx` (WP0's contracts,
